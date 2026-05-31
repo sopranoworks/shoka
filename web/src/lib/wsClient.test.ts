@@ -72,7 +72,7 @@ describe('WsRequestClient', () => {
     await expect(p).rejects.toThrow('file not found')
   })
 
-  it('fails in-flight requests when the socket closes (no reconnect in session 1)', async () => {
+  it('fails in-flight requests when the socket closes', async () => {
     fake.open()
     const p = client.request('GET_PROJECTS', {})
     fake.close()
