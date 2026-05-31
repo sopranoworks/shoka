@@ -6,22 +6,17 @@ export function StatusBar() {
   const { theme, toggle } = useTheme()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
 
-  // Mock connection indicator. The real WS points at a dead port, so we show a
-  // static "mock" state (amber) rather than a live status — by design.
+  // The bar shows the current location and the theme toggle. It has no live
+  // connection indicator.
   return (
     <footer className={styles.bar}>
       <div className={styles.left}>
-        <span className={styles.conn} title="WebSocket: mock target (not connected)">
-          <span className={styles.dot} />
-          mock&nbsp;WS
-        </span>
         <span className={styles.path} title={pathname}>
           {pathname}
         </span>
       </div>
 
       <div className={styles.right}>
-        <span className={styles.branch}>main</span>
         <button
           className={styles.themeBtn}
           onClick={toggle}
