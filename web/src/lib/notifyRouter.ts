@@ -3,15 +3,21 @@ import type { QueryClient } from '@tanstack/react-query'
 // Routes /ws/ui NOTIFY events (and reconnect revalidation) into TanStack Query
 // cache effects + user-facing banner/toast intents.
 //
-// Event shape is source-verified from internal/notify/center.go: the four kinds
-// that reach the browser are file.write, file.delete, project.create, and
+// Event shape is source-verified from internal/notify/center.go: the kinds that
+// reach the browser are file.write, file.delete, file.move, project.create, and
 // catalog.invariant_violation. `target` is the JOINED string "namespace/project"
 // (not separate fields); there is no project.delete event.
+//
+// `sourcePath` (wire `source_path`) is carried ONLY by file.move: it is the old
+// path, while `path` is the new path. Both the type and parseNotifyEvent keep
+// this field; without it the displayed view could not be matched against the move's
+// origin and the follow would be impossible.
 
 export interface NotifyEvent {
   kind: string
   target: string // "namespace/project"
   path?: string
+  sourcePath?: string // file.move only: the old path (wire `source_path`)
   seq?: number
   timestamp?: string
 }
@@ -57,6 +63,7 @@ export function parseNotifyEvent(payload: unknown): NotifyEvent | null {
     kind: p.kind,
     target: p.target,
     path: typeof p.path === 'string' ? p.path : undefined,
+    sourcePath: typeof p.source_path === 'string' ? p.source_path : undefined,
     seq: typeof p.seq === 'number' ? p.seq : undefined,
     timestamp: typeof p.timestamp === 'string' ? p.timestamp : undefined,
   }
