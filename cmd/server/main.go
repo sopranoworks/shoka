@@ -140,6 +140,14 @@ func main() {
 		s.StartLostFoundSweep(ctx, cfg.Storage.LostFound.Interval.Std())
 	}
 
+	// Index repair worker: the fourth periodic sweep,
+	// reconciling each project's derivative index.db with HEAD and rebuilding it
+	// from working-tree bytes when stale/missing/corrupt. Runs after StartupInit
+	// alongside the other sweeps; disabled via config.
+	if cfg.Storage.Index.IsEnabled() {
+		s.StartIndexSweep(ctx, cfg.Storage.Index.Interval.Std())
+	}
+
 	// Optional Prometheus metrics endpoint: default off, loopback-only (mirrors
 	// the pprof endpoint's defaults).
 	if cfg.Metrics.Addr != "" {
