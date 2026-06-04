@@ -86,9 +86,8 @@ func (s *FSGitStorage) indexForRead(namespace, projectName string) *index.Index 
 // indexPut records a write/move-destination in the index. Best-effort: a failure
 // is logged + counted but never fails the operation (the working tree, WAL, and
 // catalog have already succeeded; the repair sweep reconciles). content is the
-// new bytes already in scope at the call site — only the etag is derived from it,
-// but the signature carries content so bigrams/links can be derived here with no
-// change to the three call sites.
+// new bytes already in scope at the call site — the file's full-text bigram set
+// is derived from it here (in addition to the etag).
 func (s *FSGitStorage) indexPut(namespace, projectName, rel string, content []byte, etag string) {
 	ix, err := s.indexFor(namespace, projectName)
 	if err != nil {
@@ -97,7 +96,7 @@ func (s *FSGitStorage) indexPut(namespace, projectName, rel string, content []by
 		s.idxUpdateFailedWrite.Add(1)
 		return
 	}
-	if perr := ix.PutRecord(rel, index.IndexRecord{Etag: etag}); perr != nil {
+	if perr := ix.PutRecord(rel, index.IndexRecord{Etag: etag, Bigrams: index.Bigrams(string(content))}); perr != nil {
 		s.log().Warn("index update failed for write",
 			"namespace", namespace, "project", projectName, "path", rel, "err", perr)
 		s.idxUpdateFailedWrite.Add(1)
