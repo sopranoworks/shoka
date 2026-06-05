@@ -84,6 +84,15 @@ type FSGitStorage struct {
 	// worker is alive and how often it reconciles).
 	idxSweepRuns atomic.Int64
 
+	// Content-search fast-path outcome. One add per content-searching query at the
+	// engage/fallback decision in SearchFiles — fastpath when the healthy index narrows
+	// reads, fallback when no query bigram or an unhealthy/absent index means every
+	// file is read. One atomic per query, never per file (the WalkDir loop is
+	// untouched). Filename-only searches never reach the decision and are counted in
+	// neither. Read via SearchFastpathStats().
+	searchFastpath atomic.Int64
+	searchFallback atomic.Int64
+
 	// Catalog observability counters, surfaced through the metrics Source.
 	catUpdateFailedWrite   atomic.Int64
 	catUpdateFailedDelete  atomic.Int64
