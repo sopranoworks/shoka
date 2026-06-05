@@ -38,6 +38,12 @@ func (fakeSource) IndexCounters() (int64, int64, int64) { return 8, 5, 13 } // f
 func (fakeSource) IndexRebuildCounters() (int64, int64) { return 10, 3 }    // stale, recreated
 func (fakeSource) LazyRescanCount() int64               { return 11 }
 
+// Index subsystem sources.
+func (fakeSource) IndexSweepRuns() int64 { return 14 }
+func (fakeSource) IndexHealthStates() map[string]bool {
+	return map[string]bool{"shoka/notes-main": true, "gantry/dev": false}
+}
+
 // fakeNotifyDrops satisfies the NotifyDropSource bridge capability.
 type fakeNotifyDrops struct{ n int64 }
 
@@ -93,6 +99,12 @@ func TestMetrics_Exposition(t *testing.T) {
 	assert.Contains(t, out, `shoka_index_rebuilds_total{reason="stale"} 10`)
 	assert.Contains(t, out, `shoka_index_rebuilds_total{reason="recreated"} 3`)
 	assert.Contains(t, out, "shoka_lazy_rescans_total 11")
+
+	// Index subsystem families.
+	assert.Contains(t, out, "shoka_index_sweep_runs_total 14")
+	// Per-project index health: exactly the project's current health is emitted.
+	assert.Contains(t, out, `shoka_index_healthy{namespace="shoka",project="notes-main"} 1`)
+	assert.Contains(t, out, `shoka_index_healthy{namespace="gantry",project="dev"} 0`)
 
 	// With no bridge extra, the notify-drop family is absent and the endpoint
 	// still serves the rest.
