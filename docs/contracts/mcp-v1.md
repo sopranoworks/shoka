@@ -12,8 +12,8 @@ related:
 # Shoka MCP Interface Contract v1
 
 This is the single source of truth for Shoka's MCP interface. A client can build
-against Shoka using only this document. Every claim is sourced (code
-`file:line`). Where the code and an older document disagreed, **the code wins**;
+against Shoka using only this document. Every claim is sourced to code
+(`file:line`). Where code and an older revision of this document disagreed, **the code wins**;
 such cases are flagged inline.
 
 ---
@@ -41,10 +41,9 @@ such cases are flagged inline.
 - **Breaking**: removing or renaming any of the stable items, or making an
   optional argument required.
 
-> Note (code vs. history): an earlier version made all "optional" tool fields
-> *required* at the wire schema. This was fixed — optional fields now carry
-> `,omitempty` and are genuinely optional. This contract describes the **fixed**
-> behavior.
+> Note (code vs. history): an earlier version required every "optional" tool
+> field at the wire schema. This is fixed — optional fields now carry `,omitempty`
+> and are genuinely optional. This contract describes the **fixed** behavior.
 
 ---
 
