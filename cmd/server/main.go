@@ -172,11 +172,13 @@ func main() {
 	// address is set). There is no separate server.auth.oauth.enabled flag.
 	oauthEnabled := cfg.Server.MCP.OAuth.Listen != ""
 	discoveryCfg := oauth.DiscoveryConfig{ExternalURL: cfg.Server.MCP.OAuth.ExternalURL}
-	authConfig := auth.Config{
-		Enabled:        cfg.Server.Auth.Enabled,
-		Tokens:         cfg.Server.Auth.Tokens,
-		AllowedOrigins: cfg.Server.Auth.AllowedOrigins,
-	}
+	// authConfig carries ONLY the OAuth MCP transport's concerns — the RFC 9728
+	// challenge composer and the token-enforcement closure, both set below when the
+	// OAuth port is configured and consumed SOLELY by that port. server.auth's
+	// static-bearer/origin policy is deliberately NOT here: it is the Web/non-MCP
+	// routes' gate (webAuth, below) and the plain MCP port's bearer source. Keeping
+	// them apart is what stops the OAuth closure from reaching a Web route.
+	var authConfig auth.Config
 	var authServer *oauth.AuthServer
 	var oauthStore *oauthstore.Store
 	if oauthEnabled {
@@ -279,9 +281,16 @@ func main() {
 			return auth.Principal{Name: rec.Principal.Name, Email: rec.Principal.Email}, true
 		}
 	}
-	authenticator := auth.New(authConfig)
-	dm.SetOriginChecker(authenticator.OriginAllowed)
-	uim.SetOriginChecker(authenticator.OriginAllowed)
+	// The Web/non-MCP routes (/drafts/, /ws/ui, /api/) get their OWN authenticator
+	// carrying ONLY server.auth's static-bearer tokens + WS origin policy — never
+	// the OAuth ValidateToken closure. An OAuth access token is an
+	// MCP-client credential and must never gate a browser route: an OAuth-wrapped /api/
+	// would lock the browser Web-UI recovery dialog out. This is the
+	// existing server.auth gate the Web routes were always built on; the Web UI's own
+	// login is separate (see below).
+	webAuth := auth.New(webAuthConfig(cfg.Server.Auth))
+	dm.SetOriginChecker(webAuth.OriginAllowed)
+	uim.SetOriginChecker(webAuth.OriginAllowed)
 
 	// Optional Prometheus metrics endpoint: default off, loopback-only (mirrors
 	// the pprof endpoint's defaults). Started here — after the UI manager (the
@@ -314,7 +323,7 @@ func main() {
 
 	mcpServer := setupMCPServer(ctx, cfg, s, ts, logger, notifyCenter)
 
-	webHandler, err := setupWebHandler(s, dm, uim, authenticator)
+	webHandler, err := setupWebHandler(s, dm, uim, webAuth)
 	if err != nil {
 		log.Fatalf("failed to setup web handler: %v", err)
 	}
@@ -531,6 +540,20 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 	subMgr.StartReaper(ctx)
 
 	return mcpServer
+}
+
+// webAuthConfig returns the auth.Config for the Web/non-MCP routes (/drafts/,
+// /ws/ui, /api/): server.auth's static-bearer tokens + WS allowed-origins ONLY. It
+// deliberately carries NEITHER the OAuth ValidateToken closure nor the RFC 9728
+// ResourceMetadataURL — an OAuth access token is an MCP-client credential and must
+// never gate a browser route. This returns the gate the Web routes were always
+// built on (server.auth); the Web UI's own login is separate.
+func webAuthConfig(a config.AuthConfig) auth.Config {
+	return auth.Config{
+		Enabled:        a.Enabled,
+		Tokens:         a.Tokens,
+		AllowedOrigins: a.AllowedOrigins,
+	}
 }
 
 func setupWebHandler(s *storage.FSGitStorage, dm *drafts.Manager, uim *ui.Manager, authenticator *auth.Authenticator) (http.Handler, error) {
