@@ -171,7 +171,7 @@ func main() {
 	// "Is OAuth active" ≡ the OAuth MCP transport is configured (its listen
 	// address is set). There is no separate server.auth.oauth.enabled flag.
 	oauthEnabled := cfg.Server.MCP.OAuth.Listen != ""
-	discoveryCfg := oauth.DiscoveryConfig{ExternalURL: cfg.Server.MCP.OAuth.ExternalURL}
+	discoveryCfg := oauth.DiscoveryConfig{ExternalURL: cfg.Server.MCP.OAuth.ExternalURL, Logger: logger}
 	// authConfig carries ONLY the OAuth MCP transport's concerns — the RFC 9728
 	// challenge composer and the token-enforcement closure, both set below when the
 	// OAuth port is configured and consumed SOLELY by that port. server.auth's
