@@ -20,17 +20,31 @@ collapse):
 | `client`  | A strict OAuth 2.1 + PKCE-S256 + MCP test driver. Its **exit code is the end-to-end assertion**. |
 
 The client drives the COMPLETE flow against the public TLS proxy URL, exactly the
-way claude.ai does, through to the authenticated initialize. It proves **both**
-client-registration paths the AS advertises: **CIMD** (`client_id` = an https
-metadata URL) and **DCR** (RFC 7591 — `POST` client metadata to
-`registration_endpoint`, receive an opaque public `client_id`). claude.ai's
-connector docs *require* DCR, so claude.ai connects through the DCR path.
+way claude.ai does, through to the authenticated initialize.
+
+### Two registration modes, one per run
+
+The AS advertises **one** client-registration posture at a time — the two **cannot
+coexist**, because Claude's selection rule *skips* Dynamic Client Registration
+whenever the CIMD signal (`client_id_metadata_document_supported:true`) is
+advertised. So `run.sh` runs the whole stack **twice**, once per mode, configuring
+shoka via `REGISTRATION_MODE` (a config switch, `server.mcp.oauth.registration_mode`):
+
+| Mode | AS metadata advertises | Client path driven |
+|------|------------------------|--------------------|
+| `cimd` (default) | `client_id_metadata_document_supported:true`, **no** `registration_endpoint` | CIMD — `client_id` = an https metadata URL |
+| `dcr` | `registration_endpoint`, **withholds** the CIMD signal | DCR — `POST` client metadata to `/register` → opaque public `client_id` |
+
+Both modes keep `token_endpoint_auth_methods_supported:["none"]` (public client).
+Each run asserts shoka advertises **exactly** that mode's posture, then drives only
+that mode's path. The per-mode flow:
 
 1. unauthenticated MCP `initialize` probe → **401 + `WWW-Authenticate: Bearer
    resource_metadata="…"`**
-2. discovery: Protected Resource Metadata + Authorization Server Metadata
-   (asserts both `registration_endpoint` **and** `client_id_metadata_document_supported` — they coexist)
-3. *(DCR path only)* register: `POST` client metadata → **opaque public `client_id`
+2. discovery: Protected Resource Metadata + Authorization Server Metadata; assert
+   THIS mode's posture (cimd: CIMD signal present + `registration_endpoint` absent;
+   dcr: `registration_endpoint` present + CIMD signal absent)
+3. *(dcr only)* register: `POST` client metadata → **opaque public `client_id`
    (no secret, `token_endpoint_auth_method: none`)**
 4. authorize: `client_id` + consent → capture the code from the 302
 5. token: `code` + PKCE verifier → **strict parse** of the response (Content-Type
@@ -38,22 +52,31 @@ connector docs *require* DCR, so claude.ai connects through the DCR path.
 6. **authenticated MCP `initialize` with the bearer token → `tools/list` →
    `tools/call`** round-trip, all through the TLS reverse proxy
 
-Steps 4–6 run once per path (CIMD, then DCR). **Without `/register` the DCR path
-cannot proceed** (no `registration_endpoint` advertised), so the harness fails: it
-must fail without `/register` and pass with it.
+**In dcr mode, without `/register` the path cannot proceed** (no
+`registration_endpoint` advertised), so the harness fails — it must fail without
+`/register` and pass with it.
 
 ## Run it
 
 ```bash
 cd tests/e2e-oauth-proxy
-./run.sh            # build + run; exit code is the client's PASS/FAIL verdict
-./run.sh logs       # same, plus print the shoka container log at the end
+./run.sh            # build + run BOTH modes (cimd then dcr); exit non-zero if either fails
+./run.sh logs       # same, plus print the shoka container log per mode
 ```
 
-`run.sh` generates a local test CA (idempotent), then
-`docker compose up --build --exit-code-from client`. Exit `0` = the full proxied
-OAuth + MCP connect works end-to-end; non-zero = the failing step is named on the
-`[FAIL]` line (re-run with `logs` for the verbatim dump of what crossed the proxy).
+`run.sh` generates a local test CA (idempotent), then runs
+`docker compose ... up --build --exit-code-from client` once per mode. Exit `0` =
+the full proxied OAuth + MCP connect works end-to-end in **both** modes; non-zero =
+the failing step is named on the `[FAIL]` line (re-run with `logs` for the verbatim
+dump of what crossed the proxy).
+
+### Container scope (never touches other containers)
+
+Every compose command is scoped to a **dedicated project** (`-p shoka-b63-e2e`), so
+build / up / down / teardown only ever affect this harness's own stack. The harness
+never runs an unscoped `docker compose down`, `docker stop $(docker ps -q)`,
+`docker system prune`, or any broad name glob — unrelated containers on the same
+host are left untouched.
 
 ### Requirements
 - Docker + Docker Compose (the harness builds three images and one network).

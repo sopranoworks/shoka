@@ -10,7 +10,7 @@
 # the client's metadata document. A non-private subnet lets the REAL, unmodified
 # SSRF policy pass exactly as it would for a genuinely public CIMD host. This is a
 # harness network choice, not a product change.
-name: shoka-b61-e2e
+name: shoka-b63-e2e
 
 networks:
   shokanet:
@@ -23,6 +23,10 @@ services:
     build:
       context: ../..
       dockerfile: tests/e2e-oauth-proxy/shoka/Dockerfile
+    environment:
+      # The entrypoint renders the config template with this posture
+      # (cimd|dcr). run.sh sets it per run; default cimd preserves today's behaviour.
+      REGISTRATION_MODE: "${REGISTRATION_MODE:-cimd}"
     networks:
       - shokanet
     expose:
@@ -57,5 +61,7 @@ services:
       REDIRECT_URI: "https://client.test/callback"
       CONSENT_CREDENTIAL: "b61-e2e-consent-credential-not-a-secret"
       CA_CERT: "/etc/tls/ca.crt"
+      # Drive the path matching shoka's mode and assert that mode's posture.
+      REGISTRATION_MODE: "${REGISTRATION_MODE:-cimd}"
     networks:
       - shokanet
