@@ -21,9 +21,9 @@ import (
 // These two methods are the *complete* recovery vocabulary the storage submodule
 // exposes; there is no caller-selected "mode" on the public API. The mode→intent
 // mapping (the Web UI dialog's radio button, the CLI's --accept-* flag) lives at
-// the user-input boundary (internal/adminapi, cmd/server), which translates a user
-// choice into the one intent it means. The submodule receives only the resolved
-// intent.
+// the user-input boundary (internal/adminapi, cmd/shoka), which translates a
+// user choice into the one intent it means. The submodule receives only the
+// resolved intent.
 //
 // Both methods build their git state through atomic primitives (advanceHead /
 // resetIndexToTree from refwrite.go, the shared tree helpers from commit.go)
