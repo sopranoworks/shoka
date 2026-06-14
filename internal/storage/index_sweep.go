@@ -10,7 +10,7 @@ import (
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/shoka/mcp-server/internal/storage/index"
+	"github.com/sopranoworks/shoka/internal/storage/index"
 )
 
 // The index repair worker: a periodic single-goroutine sweep like StartDriftScan and
