@@ -83,3 +83,22 @@ describe('Sidebar History panel — tree retained, no cushion', () => {
     expect(tree).toHaveAttribute('data-active', 'doc.md')
   })
 })
+
+// The "+ New file" affordance is present (clearly visible at rest) in Explorer
+// mode, but hidden in History mode — creating a file from a history view is
+// meaningless.
+describe('Sidebar "+ New file" affordance — Explorer only', () => {
+  it('is present at rest in Explorer mode (its resting class, no hover needed)', async () => {
+    renderSidebar('explorer', '/p/ns/proj/blob/doc.md')
+    const btn = await screen.findByRole('button', { name: 'New file' })
+    // Rendered with its (resting) class — visibility is not gated behind a hover
+    // pseudo-class; the resting style itself is legible (set in CSS).
+    expect(btn.className).toMatch(/newFileBtn/)
+  })
+
+  it('is NOT rendered in History mode', async () => {
+    renderSidebar('history', '/p/ns/proj/history/doc.md')
+    await screen.findByTestId('filetree')
+    expect(screen.queryByRole('button', { name: 'New file' })).toBeNull()
+  })
+})
