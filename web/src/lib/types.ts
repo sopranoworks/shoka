@@ -76,6 +76,10 @@ export interface OAuthConnection {
   principal_email: string
   issued_at: string
   access_expiry: string
+  // The token's authorization grant: "*" = all-access (every DCR/self-issued
+  // token), or a namespace grant for a pre-issued scoped token. Non-secret; shown
+  // in the connections table.
+  scope: string
 }
 
 // The OAUTH_LIST response payload (mirrors Go's ui.OAuthListPayload). The slice
