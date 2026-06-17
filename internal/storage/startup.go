@@ -117,6 +117,11 @@ func (s *FSGitStorage) StartupInit(ctx context.Context) {
 	// pending-but-uncommitted write.)
 	s.WaitForWAL(2 * time.Minute)
 
+	// Auto-recover an interrupted project move BEFORE discovery/rescue: resume forward or
+	// roll back the journaled move so the managed set + on-disk state are consistent before
+	// anything else reads them — no operator action.
+	s.recoverInterruptedMove()
+
 	projects, leftovers := s.discoverProjects()
 
 	// Managed-namespace registry: the one-time rescue-adopt (only when the
