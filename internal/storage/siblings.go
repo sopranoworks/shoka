@@ -1,0 +1,23 @@
+package storage
+
+// Per-project derivative sibling DBs. A project directory <base>/<ns>/<proj> has up to
+// three derivative sibling files alongside it: the catalog <proj>.db, the index
+// <proj>.index.db, and the deleted-log <proj>.deleted.db. They
+// are disposable derivatives (rebuildable from git), but every lifecycle op that touches a
+// project — delete, move, rename, leftover relocation, orphan clean — MUST account for ALL
+// of them, or it strands a sibling (a stray DB with no project) that the health check then
+// flags as orphaned. An op that hard-codes its own list of siblings can forget one.
+// This is the SINGLE source of
+// truth for "what files travel with a project", so adding a future sibling is one edit here.
+
+// siblingDBPaths returns the absolute paths of every per-project derivative sibling DB for
+// (namespace, projectName), in a stable order (catalog, index, deleted-log). The files need
+// not exist; callers stat/remove/relocate best-effort. Use this everywhere a project's
+// sibling DBs are removed or relocated so no op forgets one.
+func (s *FSGitStorage) siblingDBPaths(namespace, projectName string) []string {
+	return []string{
+		s.catalogPath(namespace, projectName),
+		s.indexPath(namespace, projectName),
+		s.deletedLogPath(namespace, projectName),
+	}
+}
