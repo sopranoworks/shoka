@@ -92,6 +92,12 @@ var toolLevels = map[string]authz.Level{
 	"delete_file":    authz.LevelWrite,
 	// admin
 	"recover_project": authz.LevelAdmin,
+	// Deleted-file log: listing/reviving deleted files
+	// is admin on the target namespace (the recover_project template). Revival is a
+	// privileged, near-destructive-adjacent op; listing the deleted overlay is also
+	// admin-gated so the enumeration surface stays admin-only.
+	"list_deleted": authz.LevelAdmin,
+	"revive_file":  authz.LevelAdmin,
 	// admin on the target namespace: project
 	// create/delete are namespace:admin (create RAISED from write — a write-only
 	// principal can no longer create projects). The namespace ops carry admin here too,
