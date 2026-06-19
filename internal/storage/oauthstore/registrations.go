@@ -1,0 +1,189 @@
+package oauthstore
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	bolt "go.etcd.io/bbolt"
+)
+
+// registration_mode is a FIRST-CLASS, PER-ENTRY axis — it determines both the
+// registration/auth method and how the OAuth management screen will compose. It is NOT one
+// global server flag; each dynamic registration entry carries its own mode. The two
+// values:
+const (
+	// RegistrationModeDCR — Dynamic Client Registration / CIMD: the entry is a trusted
+	// DCR domain (managed per domain; tokens group
+	// under their domain).
+	RegistrationModeDCR = "dcr"
+	// RegistrationModeConfidential — pre-issued / confidential client (Client ID + Secret;
+	// the secret authenticates the client at /token).
+	RegistrationModeConfidential = "confidential"
+)
+
+// migrationKeyRegistrationsSeeded marks that the one-time bridge seed (dcr entries from the
+// static trusted_client_metadata_domains) has run. Lives in metaBucket, making the seed
+// idempotent.
+const migrationKeyRegistrationsSeeded = "registrations_seeded_v1"
+
+// RegistrationEntry is one dynamic OAuth registration entry. Its RegistrationMode is the
+// per-entry axis ("dcr" | "confidential"). The store only persists and CRUDs entries; it
+// attaches NO runtime behaviour (verification, consent and token issuance live elsewhere).
+//
+// TTL / Consent / Secret are optional per-entry material: the per-entry TTL, the consent,
+// and the confidential-client material — a HASHED secret, never raw. They are
+// omitempty, so an entry written without them decodes
+// to nil with no breaking migration — the
+// Scope-field precedent (absent JSON key ⇒ zero value; unknown keys are ignored by the
+// lenient decoder).
+type RegistrationEntry struct {
+	ID               string          `json:"id"`
+	RegistrationMode string          `json:"registration_mode"` // "dcr" | "confidential"
+	Identifier       string          `json:"identifier"`        // dcr: the trusted domain; confidential: the client identifier
+	CreatedAt        time.Time       `json:"created_at"`
+	TTL              json.RawMessage `json:"ttl,omitempty"`     // RESERVED — per-entry token lifetimes
+	Consent          json.RawMessage `json:"consent,omitempty"` // RESERVED — per-entry consent
+	Secret           json.RawMessage `json:"secret,omitempty"`  // RESERVED — confidential material (hashed)
+}
+
+func validRegistrationMode(m string) bool {
+	return m == RegistrationModeDCR || m == RegistrationModeConfidential
+}
+
+// CreateRegistration mints a new entry (opaque random ID) for the given per-entry mode and
+// identifier, persists it in one atomic transaction, and returns it. It errors on an
+// invalid mode or an empty identifier.
+func (s *Store) CreateRegistration(mode, identifier string, now time.Time) (RegistrationEntry, error) {
+	if !validRegistrationMode(mode) {
+		return RegistrationEntry{}, fmt.Errorf("oauthstore: invalid registration_mode %q", mode)
+	}
+	identifier = strings.TrimSpace(identifier)
+	if identifier == "" {
+		return RegistrationEntry{}, fmt.Errorf("oauthstore: registration identifier required")
+	}
+	id, err := NewHandle()
+	if err != nil {
+		return RegistrationEntry{}, err
+	}
+	entry := RegistrationEntry{ID: id, RegistrationMode: mode, Identifier: identifier, CreatedAt: now.UTC()}
+	val, err := json.Marshal(entry)
+	if err != nil {
+		return RegistrationEntry{}, fmt.Errorf("oauthstore: encode registration: %w", err)
+	}
+	if err := s.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket([]byte(registrationsBucket)).Put([]byte(id), val)
+	}); err != nil {
+		return RegistrationEntry{}, err
+	}
+	return entry, nil
+}
+
+// ListRegistrations returns every entry (bbolt key order = the opaque id).
+func (s *Store) ListRegistrations() ([]RegistrationEntry, error) {
+	var out []RegistrationEntry
+	err := s.db.View(func(tx *bolt.Tx) error {
+		return tx.Bucket([]byte(registrationsBucket)).ForEach(func(_, v []byte) error {
+			var e RegistrationEntry
+			if err := json.Unmarshal(v, &e); err != nil {
+				return fmt.Errorf("oauthstore: decode registration: %w", err)
+			}
+			out = append(out, e)
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GetRegistration returns one entry by id, or ErrNotFound. Decode is lenient (unknown JSON
+// keys are ignored, absent ones are zero), so a record with extra
+// fields still reads back here.
+func (s *Store) GetRegistration(id string) (RegistrationEntry, error) {
+	var e RegistrationEntry
+	err := s.db.View(func(tx *bolt.Tx) error {
+		v := tx.Bucket([]byte(registrationsBucket)).Get([]byte(id))
+		if v == nil {
+			return ErrNotFound
+		}
+		return json.Unmarshal(v, &e)
+	})
+	if err != nil {
+		return RegistrationEntry{}, err
+	}
+	return e, nil
+}
+
+// UpdateRegistration overwrites an existing entry (matched by ID) in one atomic
+// transaction. ErrNotFound if the ID does not exist (and nothing is written); the mode must
+// be valid and the identifier non-empty. The TTL/Consent/Secret fields are persisted
+// verbatim.
+func (s *Store) UpdateRegistration(entry RegistrationEntry) error {
+	if !validRegistrationMode(entry.RegistrationMode) {
+		return fmt.Errorf("oauthstore: invalid registration_mode %q", entry.RegistrationMode)
+	}
+	if strings.TrimSpace(entry.Identifier) == "" {
+		return fmt.Errorf("oauthstore: registration identifier required")
+	}
+	val, err := json.Marshal(entry)
+	if err != nil {
+		return fmt.Errorf("oauthstore: encode registration: %w", err)
+	}
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(registrationsBucket))
+		if b.Get([]byte(entry.ID)) == nil {
+			return ErrNotFound
+		}
+		return b.Put([]byte(entry.ID), val)
+	})
+}
+
+// DeleteRegistration removes an entry by id. Idempotent: deleting an unknown id is a no-op
+// (nil), like Revoke.
+func (s *Store) DeleteRegistration(id string) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket([]byte(registrationsBucket)).Delete([]byte(id))
+	})
+}
+
+// SeedDCRRegistrationsFromDomains is the one-time bridge from the static
+// trusted_client_metadata_domains to the dynamic store: it creates a "dcr"-mode entry per
+// domain so the CIMD verifier can read the dynamic store with the entries already present.
+// Idempotent + crash-safe: guarded by a marker in metaBucket and run in ONE atomic
+// transaction, so a re-run is a no-op and an empty list is safe (the marker is still set, so
+// a later non-empty call does not retro-seed).
+//
+// Nothing calls this at runtime — no consumer reads the registrations store, so the seed
+// changes no runtime behaviour. It is tested here; the call belongs alongside the first
+// reader of the store (a verifier working from the dynamic store).
+func (s *Store) SeedDCRRegistrationsFromDomains(domains []string, now time.Time) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		mb := tx.Bucket([]byte(metaBucket))
+		if mb.Get([]byte(migrationKeyRegistrationsSeeded)) != nil {
+			return nil // already seeded — never duplicate
+		}
+		rb := tx.Bucket([]byte(registrationsBucket))
+		for _, d := range domains {
+			d = strings.TrimSpace(d)
+			if d == "" {
+				continue
+			}
+			id, err := NewHandle()
+			if err != nil {
+				return err
+			}
+			entry := RegistrationEntry{ID: id, RegistrationMode: RegistrationModeDCR, Identifier: d, CreatedAt: now.UTC()}
+			val, err := json.Marshal(entry)
+			if err != nil {
+				return fmt.Errorf("oauthstore: encode registration: %w", err)
+			}
+			if err := rb.Put([]byte(id), val); err != nil {
+				return err
+			}
+		}
+		return mb.Put([]byte(migrationKeyRegistrationsSeeded), []byte("1"))
+	})
+}

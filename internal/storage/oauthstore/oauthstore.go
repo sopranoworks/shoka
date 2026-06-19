@@ -65,12 +65,13 @@ var (
 )
 
 const (
-	codesBucket   = "codes"
-	seriesBucket  = "series"
-	accessBucket  = "access"
-	refreshBucket = "refresh"
-	clientsBucket = "clients" // DCR-registered public clients (RFC 7591)
-	metaBucket    = "meta"    // store metadata (schema/migration markers)
+	codesBucket         = "codes"
+	seriesBucket        = "series"
+	accessBucket        = "access"
+	refreshBucket       = "refresh"
+	clientsBucket       = "clients"       // DCR-registered public clients (RFC 7591)
+	metaBucket          = "meta"          // store metadata (schema/migration markers)
+	registrationsBucket = "registrations" // dynamic OAuth registration entries
 )
 
 // migrationKeyTokensHashed marks that the one-time re-key (raw token →
@@ -204,7 +205,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("oauthstore: open %s: %w", path, err)
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range []string{codesBucket, seriesBucket, accessBucket, refreshBucket, clientsBucket, metaBucket} {
+		for _, b := range []string{codesBucket, seriesBucket, accessBucket, refreshBucket, clientsBucket, metaBucket, registrationsBucket} {
 			if _, e := tx.CreateBucketIfNotExists([]byte(b)); e != nil {
 				return e
 			}
