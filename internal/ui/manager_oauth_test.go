@@ -12,7 +12,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/sopranoworks/shoka/internal/identity"
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/internal/storage/oauthstore"
+	"github.com/sopranoworks/shoka/pkg/oauthstore"
 )
 
 // The OAUTH_LIST/OAUTH_REVOKE requests are the administrator-only management surface

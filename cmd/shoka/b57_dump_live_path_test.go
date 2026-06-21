@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sopranoworks/shoka/internal/auth"
 	"github.com/sopranoworks/shoka/internal/config"
 	"github.com/sopranoworks/shoka/internal/httplog"
-	"github.com/sopranoworks/shoka/internal/oauth"
 	"github.com/sopranoworks/shoka/internal/reqtrace"
+	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/oauth"
 )
 
 // Live-path proof, which a unit test of the middleware alone

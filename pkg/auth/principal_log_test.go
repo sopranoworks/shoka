@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sopranoworks/shoka/internal/tokenfp"
+	"github.com/sopranoworks/shoka/pkg/tokenfp"
 )
 
 // Discriminator: the one-way token fingerprint logged at the auth stage lets the
