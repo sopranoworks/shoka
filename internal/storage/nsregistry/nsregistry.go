@@ -1,21 +1,22 @@
 // Package nsregistry is the durable, go-git-free store for Shoka's MANAGED namespace
-// set. It records "what should be" — the namespaces Shoka manages and, within each,
-// the managed project names — as a record that OUTLIVES the on-disk directories it
-// describes. That outliving property is the whole point: detecting a MISSING managed
-// namespace/project (the health check) needs a record that survives the directory's
-// disappearance, which an in-directory marker cannot provide.
+// set (the B-28 ns/proj-management stage A). It records "what should be" — the
+// namespaces Shoka manages and, within each, the managed project names — as a record
+// that OUTLIVES the on-disk directories it describes. That outliving property is the
+// whole point: detecting a MISSING managed namespace/project (stage B's health check)
+// needs a record that survives the directory's disappearance, which an in-directory
+// marker cannot provide.
 //
 // It is a sibling of the per-project catalog, the userstore, and the oauthstore, reusing
 // the same embedded DB technology (bbolt) at a single global database
 // <base_dir>/namespaces.db. Like those stores it must never go through the go-git storage
-// layer. Records are JSON-encoded, so a field added later
-// decodes an older record with its zero value — the store evolves with NO migration.
+// layer (Architectural Anchor 1). Records are JSON-encoded, so a field added in a later
+// stage decodes an older record with its zero value — the store evolves with NO migration.
 //
 // Bucket layout (bbolt buckets are flat/top-level):
 //
 //	"namespaces"  namespace name -> JSON Record  (the managed namespace + its project names)
 //
-// Move-readiness: a project is keyed by its BARE NAME within its
+// Move-readiness (operator decision 6): a project is keyed by its BARE NAME within its
 // namespace's Record (Record.Projects), NOT by a global immutable "<ns>/<proj>" identity.
 // A future MoveProject(oldNs, proj, newNs) therefore just removes the name from one
 // Record and adds it to another — see the "move seam" note on MoveProject-shaped use in
@@ -38,12 +39,12 @@ import (
 
 const (
 	namespacesBucket = "namespaces"
-	// journalBucket holds the single-entry op-journal: an in-progress special op (move /
-	// rename_project / rename_namespace) records its intent here so an interruption can
-	// be AUTOMATICALLY resumed or rolled back at startup, with no operator action. Only
-	// one special op runs at a time (storage serialises via the op-mutex), so a single
-	// key suffices. The bucket name is kept as "move_journal" so a legacy in-flight
-	// move-journal survives the upgrade.
+	// journalBucket holds the single-entry op-journal (B-28 project move + ns/proj
+	// rename): an in-progress special op (move / rename_project / rename_namespace)
+	// records its intent here so an interruption can be AUTOMATICALLY resumed or rolled
+	// back at startup, with no operator action. Only one special op runs at a time
+	// (storage serialises via the op-mutex), so a single key suffices. The bucket name is
+	// kept as "move_journal" so a legacy in-flight move-journal survives the upgrade.
 	journalBucket = "move_journal"
 	journalKey    = "current"
 )
@@ -54,7 +55,7 @@ const (
 // three ops: a move changes the namespace (proj fixed), a project rename changes the project
 // (ns fixed), a namespace rename relabels the whole namespace (project empty).
 //
-// Backward compatibility: a LEGACY move-journal (written before this
+// Backward compatibility (B-28 ns/proj rename): a LEGACY move-journal (written before this
 // generalisation) decodes here with Op=="" and only the old `project` field set — recovery
 // treats Op=="" as a move and falls back to Project for OldProject/NewProject. JSON encoding
 // keeps the upgrade migration-free.
@@ -270,8 +271,8 @@ func loadRecord(b *bolt.Bucket, ns string) (Record, bool, error) {
 	return rec, true, nil
 }
 
-// MoveProject atomically re-keys proj from oldNs to newNs in the managed set. In ONE
-// bbolt transaction it: refuses if newNs already has a project of that name
+// MoveProject atomically re-keys proj from oldNs to newNs in the managed set (B-28 project
+// move). In ONE bbolt transaction it: refuses if newNs already has a project of that name
 // (the GitHub-repository-transfer no-overwrite rule); removes proj from oldNs's record; and
 // adds it to newNs's record (creating newNs's record if absent — though callers require the
 // target namespace to pre-exist and be managed). Idempotent-safe for recovery: if oldNs no
@@ -342,8 +343,8 @@ func (r *Registry) HasNamespace(ns string) (bool, error) {
 	return found, err
 }
 
-// RenameProject atomically re-keys a project name WITHIN one namespace's record: in
-// ONE bbolt transaction it refuses if the namespace already has a project named
+// RenameProject atomically re-keys a project name WITHIN one namespace's record (B-28 ns/proj
+// rename): in ONE bbolt transaction it refuses if the namespace already has a project named
 // `new` (the no-overwrite rule), removes `old` from the record's Projects, and adds `new`.
 // Idempotent-safe for recovery: if `old` is absent but `new` already present, it is a no-op
 // success (a prior partial rename already swapped the registry).
@@ -388,8 +389,8 @@ func (r *Registry) RenameProject(ns, old, new string) error {
 	})
 }
 
-// RenameNamespace atomically re-keys a whole namespace record from old→new: in ONE
-// bbolt transaction it refuses if `new` is already managed (the no-overwrite
+// RenameNamespace atomically re-keys a whole namespace record from old→new (B-28 ns/proj
+// rename): in ONE bbolt transaction it refuses if `new` is already managed (the no-overwrite
 // rule), then writes the SAME record (carrying its full Projects list) under the `new` key
 // with Name=new and deletes the `old` key. Idempotent-safe for recovery: if `old` is absent
 // but `new` already present, it is a no-op success (a prior partial rename already swapped).

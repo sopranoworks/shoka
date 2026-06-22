@@ -14,8 +14,8 @@ import (
 )
 
 // withScope wraps the manager so the upgrade request carries a session principal of
-// the given scope — the seam authapi.Middleware fills in production. This lets
-// /ws/ui authorization be tested with a real scoped principal.
+// the given scope — the seam authapi.Middleware fills in production (stage 1). This
+// lets the /ws/ui flip be tested with a real scoped principal.
 func withScope(scope string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := auth.Principal{Name: "u", Email: "u@example.com", Scope: scope}
@@ -35,10 +35,11 @@ func firstFrameType(t *testing.T, conn *websocket.Conn) MessageType {
 	return msg.Type
 }
 
-// TestWSUI_AuthzFlip_ReadOnlyScope covers /ws/ui authorization: a session principal
+// TestWSUI_AuthzFlip_ReadOnlyScope is the /ws/ui RED→GREEN flip: a session principal
 // scoped namespace:foo:r may READ foo, but SAVE/DELETE on foo, any op on bar, and the
 // admin RECOVER_PROJECT are refused with PERMISSION_DENIED — through the SAME
-// authz.Authorize the MCP middleware uses.
+// authz.Authorize the MCP middleware uses. (Before the flip the dormant gate passed
+// everything.)
 func TestWSUI_AuthzFlip_ReadOnlyScope(t *testing.T) {
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("foo", "proj"); err != nil {

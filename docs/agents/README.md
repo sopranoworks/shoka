@@ -53,9 +53,9 @@ shoka-cli skill install     # install the WHOLE set — no skill names to know
 ```
 
 You do **not** need to know individual skill names. The set is data-driven over
-what the source ships (today: `shoka-directive-onboarding` — fetch and execute the
-latest directive; `shoka-workspace-setup` — the interactive first run that
-records which namespace/project a working directory owns); a new skill is picked up
+what the source ships (today: `shoka-directive-onboarding` — fetch/execute the
+latest directive; `shoka-workspace-setup` — the interactive first-run that records
+which namespace/project a working directory owns); a new skill is picked up
 automatically.
 
 - `skill update` syncs from the **project's own public repo by default**

@@ -8,7 +8,7 @@ import styles from './FilePage.module.css'
 
 // CodeView pulls in CodeMirror; lazy-load it so the (markdown-dominant) viewer's
 // initial bundle stays free of the editor chunk. It only mounts for non-markdown
-// code files, which are rare.
+// code files, which are rare in the corpus.
 const CodeView = lazy(() => import('../components/CodeView'))
 
 export function BlobPage() {

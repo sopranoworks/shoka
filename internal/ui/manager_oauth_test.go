@@ -17,10 +17,13 @@ import (
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
-// The OAUTH_LIST/OAUTH_REVOKE requests are the administrator-only management surface
-// over the oauthstore's no-secret List and per-series Revoke. These tests exercise the
-// request/response cycle over a real ws connection with a fake store and a settable
-// admin seam.
+// The OAUTH_LIST/OAUTH_REVOKE requests (the 2026-06-03 MCP OAuth (c) directive)
+// are the administrator-only management surface over the (b) oauthstore's no-secret
+// List and per-series Revoke. These tests exercise the request/response cycle over
+// a real ws connection with a fake store and a settable admin seam.
+//
+// Confidentiality (directive §0): no concrete client-metadata domain or Shoka
+// deployment value appears here — fixtures use RFC 2606 placeholders.
 
 // fakeOAuthStore is an in-memory uiws.OAuthConnectionStore for the /ws/ui tests. It
 // deliberately models the real store's contract: List returns no-secret
@@ -58,7 +61,7 @@ func (f *fakeOAuthStore) Revoke(seriesID string) error {
 	return nil
 }
 
-// The fake has no dynamic "domain" registration store — these stubs satisfy
+// B-71 Stage 2d: the fake has no dynamic "domain" registration store — these stubs satisfy
 // the extended uiws.OAuthConnectionStore interface for the basic OAUTH_LIST/REVOKE tests. The
 // DOMAIN_* + grouping tests use a REAL *oauthstore.Store instead.
 func (f *fakeOAuthStore) ListRegistrations() ([]oauthstore.RegistrationEntry, error) { return nil, nil }
@@ -107,7 +110,7 @@ func (f *fakeOAuthStore) revokedIDs() []string {
 }
 
 // seedConnections returns two placeholder connections. The client_id values are
-// RFC 2606 example domains (NOT a real client metadata domain).
+// RFC 2606 example domains (NOT a real client metadata domain — §0(b)).
 func seedConnections() []oauthstore.SeriesInfo {
 	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
 	return []oauthstore.SeriesInfo{
@@ -131,8 +134,8 @@ func seedConnections() []oauthstore.SeriesInfo {
 }
 
 // newOAuthManager wires a manager with an optional OAuth store and connects a /ws/ui
-// client carrying the given session scope (admin authorization for
-// OAUTH_* is the dispatch authzGate, not a separate admin seam). An empty scope
+// client carrying the given session scope (B-28 stage 4: admin authorization for
+// OAUTH_* is the stage-2 dispatch authzGate, not a removed admin seam). An empty scope
 // = no session principal = the empty-store super-user pass-through (an admin-equivalent
 // connection); a non-super-user scope (e.g. "namespace:foo:r") is denied OAUTH_* by the
 // gate with a PERMISSION_DENIED frame.
@@ -142,7 +145,7 @@ func newOAuthManager(t *testing.T, scope string, store uiws.OAuthConnectionStore
 	s, err := storage.NewFSGitStorageWithOptions(dir, storage.Options{
 		Identity: identity.Defaults{
 			UserName:  "Osamu Takahashi",
-			UserEmail: "operator@example.invalid",
+			UserEmail: "forte.nit@gmail.com",
 			AgentName: "shoka-agent",
 		},
 	})
@@ -218,9 +221,9 @@ func TestWSUI_OAuthListReturnsSummaries(t *testing.T) {
 	}
 }
 
-// TestWSUI_OAuthListSortedNewestFirstAndCarriesScope pins what the admin UI relies
-// on: handleOAuthList returns connections in issued_at-DESCENDING order
-// (not Store.List()'s random bbolt-key order) and the wire DTO carries the
+// TestWSUI_OAuthListSortedNewestFirstAndCarriesScope pins the 2026-06-15 admin-UI
+// fixes: handleOAuthList returns connections in issued_at-DESCENDING order
+// (replacing Store.List()'s random bbolt-key order) and the wire DTO carries the
 // token Scope so the admin page can show it.
 func TestWSUI_OAuthListSortedNewestFirstAndCarriesScope(t *testing.T) {
 	base := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
@@ -271,7 +274,7 @@ func TestWSUI_OAuthListEmptyReturnsEmptySlice(t *testing.T) {
 	}
 }
 
-// NO secrets cross the wire. The store
+// The directive's non-negotiable constraint: NO secrets cross the wire. The store
 // view structurally cannot carry a token, but this guards the DTO against ever
 // reintroducing one (e.g. a future widening that leaks a field).
 func TestWSUI_OAuthListCarriesNoSecretFields(t *testing.T) {
@@ -326,8 +329,9 @@ func TestWSUI_OAuthRevokeEmptyIDIsError(t *testing.T) {
 	}
 }
 
-// A non-super-user session is denied OAUTH_* by the SOLE admin gate — the
-// dispatch authzGate — with a PERMISSION_DENIED frame, BEFORE the handler runs.
+// A non-super-user session is denied OAUTH_* by the SOLE admin gate now — the stage-2
+// dispatch authzGate — with a PERMISSION_DENIED frame, BEFORE the handler runs (the
+// retired adminGate/singleUserAdmin seam's OAUTH_DENIED "forbidden" is gone).
 func TestWSUI_OAuthListRefusedForNonAdmin(t *testing.T) {
 	store := &fakeOAuthStore{series: seedConnections()}
 	conn := newOAuthManager(t, "namespace:foo:r", store)

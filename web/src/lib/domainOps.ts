@@ -8,8 +8,8 @@ import type {
 } from './types'
 
 // The admin-only DOMAIN_* /ws/ui ops for domain-mode management: CRUD over the dynamic "domain"
-// registration store (trusted domain + per-domain TTL + per-domain consent). Per-domain
-// CONSENT is PLAINTEXT and operator-readable: it is server-GENERATED
+// registration store (trusted domain + per-domain TTL + per-domain consent). Per the 2026-06-20
+// threat model, per-domain CONSENT is now PLAINTEXT and operator-readable: it is server-GENERATED
 // (DOMAIN_GENERATE_CONSENT, re-rollable), returned + listed (so the card can always show it), and
 // never typed. Refusals come back as an OAUTH_DENIED frame, surfaced as OAuthDeniedError.
 

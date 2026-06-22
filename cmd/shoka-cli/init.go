@@ -27,7 +27,7 @@ func (s *stringSliceFlag) Set(v string) error {
 // independently callable. The skip checks below are orchestration (reads only), not
 // re-implementations.
 //
-// Idempotency (git-init-like): an already-established phase is
+// Idempotency (operator-confirmed, git-init-like): an already-established phase is
 // reported and skipped, not failed; --reconfigure forces re-running established
 // phases. --no-setup-config / --no-install-skill skip a phase entirely. The apt
 // skill lifecycle (update/upgrade) is NOT absorbed: init invokes install once; the

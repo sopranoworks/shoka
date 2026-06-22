@@ -8,9 +8,9 @@
 //
 // NOTIFY frames (server push, {type:"NOTIFY", payload:Event}) are distinguished
 // by their type and dispatched to a handler *before* the FIFO match step, so a
-// NOTIFY never consumes a pending request slot.
+// NOTIFY never consumes a pending request slot (session-2 constraint §2).
 //
-// Reconnect: on an unexpected close, in-flight requests reject and
+// Reconnect (session 2): on an unexpected close, in-flight requests reject and
 // the client reconnects with exponential backoff + jitter (cap 30s, infinite
 // retries). Connection state is observable for the status-bar indicator.
 
@@ -137,8 +137,8 @@ export class WsRequestClient {
 
   /**
    * Route inbound PERMISSION_DENIED payloads to this handler (set by the app layer
-   * to surface a non-fatal toast). PERMISSION_DENIED is the authz refusal frame:
-   * it is a RESPONSE to the request that was refused, so it also
+   * to surface a non-fatal toast). PERMISSION_DENIED is the authz refusal frame (the
+   * B-28 stage-2 flip): it is a RESPONSE to the request that was refused, so it also
    * rejects that request's promise — but it is surfaced globally here too so any op
    * (whichever caller sent it) shows the user a clear "no permission" message.
    */
@@ -274,7 +274,7 @@ export class WsRequestClient {
     const type = msg.type
     if (!type) return
     // NOTIFY frames are dispatched and consumed here, BEFORE the FIFO match, so
-    // they never dequeue a pending request.
+    // they never dequeue a pending request (session-2 §2 invariant).
     if (type === 'NOTIFY') {
       this.notifyHandler?.(msg.payload)
       return
@@ -287,7 +287,7 @@ export class WsRequestClient {
       return
     }
 
-    // PERMISSION_DENIED (authz refusal): surface a global toast AND
+    // PERMISSION_DENIED (authz refusal, B-28 stage-2): surface a global toast AND
     // reject the originating request so the caller is not left hanging.
     if (type === 'PERMISSION_DENIED') {
       this.denyHandler?.(msg.payload)

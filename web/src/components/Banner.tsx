@@ -11,7 +11,7 @@ export function Banner() {
     <div className={styles.banner} role="status">
       <span className={styles.text}>
         {banner.text}
-        {/* Authorship slot — rendered only if populated;
+        {/* Authorship slot (feasibility §1.2.1) — rendered only if populated;
             no NOTIFY carries an author yet. */}
         {banner.by ? <span className={styles.by}> · by {banner.by}</span> : null}
       </span>

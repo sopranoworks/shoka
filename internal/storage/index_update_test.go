@@ -10,9 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The synchronous best-effort index update at the catalogPut / Move / delete hooks. The
-// index tracks the catalog op; an injected index-update failure never fails the write and
-// leaves the index stale; the catalog op stays authoritative.
+// I1 §5.3 — the synchronous best-effort index update at the catalogPut / Move /
+// delete hooks. The index tracks the catalog op; an injected index-update failure
+// never fails the write and leaves the index stale; the catalog op stays
+// authoritative.
 
 // idxRecord opens the project's index read-only and returns the record at rel.
 func idxRecord(t *testing.T, s *FSGitStorage, ns, proj, rel string) (index.IndexRecord, bool) {
@@ -107,8 +108,8 @@ func TestIndexUpdate_CatalogStaysAuthoritativeWhenIndexBroken(t *testing.T) {
 	assert.Contains(t, names, "kept.md", "catalog-backed listing must include the file despite the broken index")
 }
 
-// TestIndexUpdate_WriteStoresBigrams — the write hook derives the file's full-text bigram
-// set from the content it already carries, matching index.Bigrams.
+// TestIndexUpdate_WriteStoresBigrams (I2 §3.2) — the write hook derives the file's
+// full-text bigram set from the content it already carries, matching index.Bigrams.
 func TestIndexUpdate_WriteStoresBigrams(t *testing.T) {
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))

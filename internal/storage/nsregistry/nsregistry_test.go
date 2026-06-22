@@ -156,7 +156,7 @@ func TestRegistry_OpJournal(t *testing.T) {
 	}
 }
 
-// TestRegistry_MoveReadiness proves the move seam: a project can be moved
+// TestRegistry_MoveReadiness proves the move seam (decision 6): a project can be moved
 // from one namespace record to another with no global immutable identity blocking it, and
 // the bare-name-within-namespace keying gives the exact target-collision check a future
 // MoveProject needs (GitHub-repository-transfer no-overwrite rule).

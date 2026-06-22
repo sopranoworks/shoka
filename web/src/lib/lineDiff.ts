@@ -4,9 +4,9 @@ export interface DiffRow {
   text: string
 }
 
-// A minimal LCS-based line diff for the conflict "Show diff" view. `left` is
-// the server-latest content, `right` is the editor buffer: lines only on the
-// server are `del`, lines only in the buffer are `add`, shared lines are
+// A minimal LCS-based line diff for the conflict "Show diff" view (§3.5).
+// `left` is the server-latest content, `right` is the editor buffer: lines only
+// on the server are `del`, lines only in the buffer are `add`, shared lines are
 // `same`. Hand-rolled (no diff dependency) — sufficient for a document store at
 // this scale.
 export function lineDiff(left: string, right: string): DiffRow[] {

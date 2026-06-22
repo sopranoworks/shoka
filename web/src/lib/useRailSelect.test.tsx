@@ -58,8 +58,9 @@ function setup(
   return router
 }
 
-// On a no-project route (the project list "/" and the admin screens) every rail
-// item is disabled — no mode is meaningful before a project is chosen.
+// D#2 (RED→GREEN): on a no-project route (the project list "/" and the admin
+// screens) every rail item is disabled — no mode is meaningful before a project is
+// chosen. RED before: Explorer was enabled and routed to "/".
 describe('useRailSelect — no-project route disables ALL rail items', () => {
   it.each([
     ['/', 'project list'],
@@ -128,7 +129,7 @@ describe('useRailSelect — consistent open/close toggle (project view)', () => 
 })
 
 // History opens the active file's history in the right pane directly (no cushion),
-// on open.
+// on open — the 4fc366f behaviour, preserved through the toggle change.
 describe('useRailSelect — History opens the active file’s history (on open)', () => {
   it('from a file view, navigates to that file’s history route', async () => {
     const router = setup('/p/ns/proj/blob/reports/doc.md', { rail: 'explorer' })
@@ -149,7 +150,7 @@ describe('useRailSelect — History opens the active file’s history (on open)'
   })
 })
 
-// Defect 1: Explorer leaving History returns the content to the SAME
+// Defect 1 (RED→GREEN): Explorer leaving History returns the content to the SAME
 // file's file view — symmetric to File→History. RED before: the URL stayed on
 // /history/<file> (Explorer click only set the rail).
 describe('useRailSelect — Explorer on a history route returns to /blob/<same file>', () => {
@@ -183,7 +184,7 @@ describe('useRailSelect — Explorer on a history route returns to /blob/<same f
   })
 })
 
-// Selecting a project defaults the rail to Explorer; navigating among a
+// D#4: selecting a project defaults the rail to Explorer; navigating among a
 // project's files/history does NOT reset it.
 describe('useResetRailToExplorerOnProjectChange', () => {
   function mountReset(url: string, setRail: (v: RailView) => void) {

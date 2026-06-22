@@ -2,17 +2,18 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { ActivityRail } from './ActivityRail'
 
-// The activity bar carries only the useful items. A "Namespaces" item is
-// deliberately absent: its icon would read like VSCode's extensions icon, and
-// opening the project list inside the file-explorer pane would be an
-// inconsistent surface. This test pins its absence.
+// B-31: the activity bar carries only the useful items. The "Namespaces" item
+// was removed (its icon read like VSCode's extensions icon and it opened the
+// project list inside the file-explorer pane — an inconsistent surface). This
+// test fails against the pre-fix rail (which had a fourth "Namespaces" button)
+// and passes after, guarding against reintroduction.
 describe('ActivityRail', () => {
   it('renders Explorer, Search, History and Settings', () => {
     render(<ActivityRail active="explorer" onSelect={() => {}} />)
     expect(screen.getByRole('button', { name: 'Explorer' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'History' })).toBeInTheDocument()
-    // The Settings gear is always present.
+    // The Settings gear (B-28 stage 3) is always present.
     expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
   })
 
@@ -53,10 +54,10 @@ describe('ActivityRail', () => {
   })
 })
 
-// A trash box at the bottom of the rail opens/collapses the trash pane and
-// doubles as the drag-to-trash drop target. It is a SEPARATE surface from the
-// activity items (it lives outside the nav region).
-describe('ActivityRail trash box', () => {
+// B-31 trash-can: a trash box at the bottom of the rail opens/collapses the trash
+// pane and doubles as the drag-to-trash drop target. It is a SEPARATE surface
+// from the activity items (it lives outside the nav region).
+describe('ActivityRail trash box (B-31)', () => {
   it('renders a Trash box that is NOT one of the activity items', () => {
     render(<ActivityRail active="explorer" onSelect={() => {}} />)
     const nav = screen.getByRole('navigation', { name: 'Activity bar' })
@@ -93,10 +94,10 @@ describe('ActivityRail trash box', () => {
     expect(onTrashClick).toHaveBeenCalledTimes(1)
   })
 
-  // Drag-to-trash is a react-dnd drop target: the rail attaches react-dnd's drop
-  // connector via trashDropRef and reflects the drag-over state via trashIsOver (the
-  // drop affordance). The end-to-end drop→enqueue is proven by the real-browser E2E
-  // (tests/e2e/trash-dnd.spec.ts), not a jsdom synthetic event.
+  // Drag-to-trash is now a react-dnd drop target (B-31 RE-OPEN): the rail attaches
+  // react-dnd's drop connector via trashDropRef and reflects the drag-over state via
+  // trashIsOver (the drop affordance). The end-to-end drop→enqueue is proven by the
+  // real-browser E2E (tests/e2e/trash-dnd.spec.ts), not a jsdom synthetic event.
   it('attaches the react-dnd drop connector to the trash box', () => {
     const trashDropRef = vi.fn()
     render(

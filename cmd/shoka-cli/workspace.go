@@ -11,7 +11,7 @@ import (
 // workspaceFileName is the per-working-dir workspace JSON the agent reads to learn
 // its namespace/project ASSIGNMENT. It lives in the runtime convention dir
 // (.claude/shoka-workspace.json, .gemini/...). This is the ONE place its name +
-// shape are defined; the setup skill does not hand-write it.
+// shape are defined; the setup skill no longer hand-writes it (B-15e).
 const workspaceFileName = "shoka-workspace.json"
 
 // workspaceConfig is the workspace JSON shape (the agent assignment). It is NOT the
@@ -45,8 +45,8 @@ func cmdWorkspace(args []string) error {
 // launchers, and humans all share one writer.
 //
 // It writes ONLY the workspace JSON — never the connection config (endpoint+token)
-// or skill files. It is non-interactive (flags only). Existing-JSON behaviour:
-// refuse to overwrite unless --force; with --force, overwrite
+// or skill files. It is non-interactive (flags only). Existing-JSON behaviour
+// (operator-confirmed): refuse to overwrite unless --force; with --force, overwrite
 // and print old→new so the change is never silent.
 func cmdWorkspaceSet(args []string) error {
 	fs := flag.NewFlagSet("workspace set", flag.ContinueOnError)

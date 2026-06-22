@@ -21,7 +21,7 @@ func newWorkerStorage(t *testing.T) (*FSGitStorage, *notify.Center) {
 		NotifyCenter: c,
 		Identity: identity.Defaults{
 			UserName:  "Osamu Takahashi",
-			UserEmail: "operator@example.invalid",
+			UserEmail: "forte.nit@gmail.com",
 			AgentName: "shoka-agent",
 		},
 	})

@@ -36,7 +36,7 @@ func hasOrphan(nh NamespaceHealth, name string) bool {
 	return false
 }
 
-// A MISSING managed project is detected by the health check and is NOT
+// #1 (core) — a MISSING managed project is detected by the health check and is NOT
 // auto-dropped; DropMissingProject removes the registry record only when called.
 func TestHealth_MissingDetectedNotAutoDropped(t *testing.T) {
 	s := newEmptyStorage(t)
@@ -75,8 +75,8 @@ func TestHealth_MissingDetectedNotAutoDropped(t *testing.T) {
 	}
 }
 
-// A CORRUPTED (drifted) project is aggregated by namespace health, and
-// RecoverCorruptedProject delegates to ResyncToHead (non-destructive: it does
+// #2 — a CORRUPTED project (c9f6827 drift) is aggregated by namespace health, and
+// RecoverCorruptedProject delegates to the existing ResyncToHead (non-destructive: it does
 // not paper over genuine drift, and clears the project once it is clean again).
 func TestHealth_CorruptedAggregatedAndRecovered(t *testing.T) {
 	s := newEmptyStorage(t)
@@ -119,7 +119,7 @@ func TestHealth_CorruptedAggregatedAndRecovered(t *testing.T) {
 	}
 }
 
-// An ORPHANED sibling (stray catalog/index .db, no project dir) is detected and
+// #3 — an ORPHANED sibling (stray catalog/index .db, no project dir) is detected and
 // CleanOrphanedSibling removes only the stray.
 func TestHealth_OrphanedDetectedAndCleaned(t *testing.T) {
 	s := newEmptyStorage(t)
@@ -164,7 +164,7 @@ func TestHealth_OrphanedDetectedAndCleaned(t *testing.T) {
 	}
 }
 
-// An UNTRACKED-FOREIGN dir does NOT make the namespace unhealthy; a valid .git
+// #4 (core) — an UNTRACKED-FOREIGN dir does NOT make the namespace unhealthy; a valid .git
 // untracked dir is flagged adoptable, an empty one is not; AdoptForeign registers a valid
 // one only on explicit call.
 func TestHealth_ForeignIgnorableButAdoptable(t *testing.T) {
@@ -208,7 +208,7 @@ func TestHealth_ForeignIgnorableButAdoptable(t *testing.T) {
 	}
 }
 
-// The health check is read-only: it mutates neither the registry nor the on-disk
+// #5 — the health check is read-only: it mutates neither the registry nor the on-disk
 // layout (for a healthy managed set).
 func TestHealth_ReadOnly(t *testing.T) {
 	s := newEmptyStorage(t)

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The full-text bigram fast path. The centrepiece is the identical-results
+// I2 — the full-text bigram fast path. The centrepiece is the identical-results
 // invariant: for any query, the healthy index path returns byte-for-byte the same
 // matches, in the same order, with the same snippets, as the fallback full scan.
 // The index only narrows which files are read; truth-verify (SearchFiles' exact
@@ -60,7 +60,7 @@ func writeCorpus(t *testing.T, s *FSGitStorage, files map[string]string) {
 	}
 }
 
-// TestSearchFiles_FastPathIdenticalToFallback pins the invariant: healthy
+// TestSearchFiles_FastPathIdenticalToFallback is the I2 non-negotiable: healthy
 // fast path == fallback full scan, for every query, including matches, order, and
 // snippets.
 func TestSearchFiles_FastPathIdenticalToFallback(t *testing.T) {
@@ -140,7 +140,7 @@ func TestSearchFiles_DegradesToFallbackWhenIndexCorrupt(t *testing.T) {
 	assert.NotEmpty(t, got[0].Snippet)
 }
 
-// TestSearchFiles_SkipsTransientStagingFiles pins the alignment of the two paths: the
+// TestSearchFiles_SkipsTransientStagingFiles pins the I2 finding-2 alignment: the
 // fallback (and the index corpus) skip .tmp-write-* staging files, so a
 // half-written staging file is never a search hit on either path.
 func TestSearchFiles_SkipsTransientStagingFiles(t *testing.T) {

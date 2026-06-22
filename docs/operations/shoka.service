@@ -41,7 +41,7 @@ RestartSec=5
 # SIGTERM (the KillSignal default), which is exactly the signal Shoka handles.
 # On stop Shoka drains IN ORDER:
 #   HTTP in-flight requests (up to 5s)
-#     -> leftover-relocation wait
+#     -> leftover-relocation wait (B-42)
 #     -> WAL worker pool drain (UP TO 30s — internal/storage/fs_git.go:329)
 #     -> store/index close
 #     -> webhook delivery drain.
@@ -60,7 +60,7 @@ TimeoutStopSec=45
 # Logging: by default Shoka writes to stderr, which journald captures (see
 # `journalctl -u shoka`). To have Shoka write a self-rotating log file instead,
 # set `server.log.output: file` in shoka.yaml — see docs/OPERATIONS.md
-# "Logging".
+# "Logging" (B-66).
 
 [Install]
 WantedBy=multi-user.target

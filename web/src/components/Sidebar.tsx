@@ -30,7 +30,8 @@ function useActiveHistoryPath(): string | null {
 }
 
 export function Sidebar({ view }: { view: RailView }) {
-  // All hooks unconditional, top-level, fixed order (Rules of Hooks).
+  // All hooks unconditional, top-level, fixed order (Rules of Hooks — respect the
+  // 1a370a4 #310 fix).
   const ref = useActiveProjectRef()
   const blobPath = useActiveFilePath()
   const historyPath = useActiveHistoryPath()
@@ -39,10 +40,10 @@ export function Sidebar({ view }: { view: RailView }) {
 
   // Explorer, History AND Settings keep the SAME ProjectTree mounted at the SAME
   // position (only hidden in Settings), so switching among them never remounts the
-  // tree — the file tree keeps its expansion state across the mode switch (the
-  // tree is display:none in Settings, not unmounted). In Settings the sidebar
-  // shows the permission-filtered settings-item list above the (hidden) tree; on
-  // return to Explorer/History the tree is reconciled in place.
+  // tree — the file tree keeps its expansion state across the mode switch (74a7c8c,
+  // extended to Settings: the tree is display:none in Settings, not unmounted). In
+  // Settings the sidebar shows the permission-filtered settings-item list above the
+  // (hidden) tree; on return to Explorer/History the tree is reconciled in place.
   const isHistory = view === 'history'
   const isSettings = view === 'settings'
   return (
@@ -84,7 +85,7 @@ function ProjectTree({
   // "+ New file" launches the create flow prefilled with the current location:
   // the directory of the open file (so the new file lands beside it), or the
   // project root when no file is open. The path stays editable to any nested
-  // target — this is the reach-it-from-anywhere affordance.
+  // target (B-31 fix #3/#4) — this is the reach-it-from-anywhere affordance.
   const launchDir = activePath ? dirOf(activePath) : ''
   return (
     <div className={styles.pane}>
@@ -114,7 +115,7 @@ function ProjectTree({
         )}
       </SectionHeader>
       <div className={styles.treeWrap}>
-        {/* Native external-file dropzone: wraps the whole tree pane so a
+        {/* Native external-file dropzone (B-28): wraps the whole tree pane so a
             drop anywhere — onto a folder row (→ that folder) or the empty area
             (→ project root) — adds the file. Distinct from the internal-node
             trash/move DnD; covers the empty/loading states too. */}

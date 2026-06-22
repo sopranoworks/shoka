@@ -8,7 +8,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-// Per-domain TTL + consent on a "domain" RegistrationEntry.
+// B-71 Stage 2b: per-domain TTL + consent on a "domain" RegistrationEntry.
 
 // TestEntryTTL_EffectiveTTL: a positive per-domain TTL wins; unset falls back to the global
 // finite default; a 0/negative per-domain value does NOT yield 0/infinite — it floors to the
@@ -42,8 +42,8 @@ func TestEntryTTL_EffectiveTTL(t *testing.T) {
 	}
 }
 
-// TestEntryConsent_PlaintextAndVerify: SetConsent stores the value PLAINTEXT
-// (operator-readable — consent secrecy is redundant), ConsentValue returns it,
+// TestEntryConsent_PlaintextAndVerify (2026-06-20 model): SetConsent stores the value PLAINTEXT
+// (operator-readable — the threat model found consent secrecy redundant), ConsentValue returns it,
 // and it IS present at rest; VerifyConsent (constant-time) accepts the correct value and rejects a
 // wrong/empty one; a no-consent entry denies (explicit). RED proof: hash it / hide it from
 // ConsentValue → the value is not readable → this fails.
@@ -100,7 +100,7 @@ func TestEntryConsent_PlaintextAndVerify(t *testing.T) {
 	}
 }
 
-// TestRegistrations_DecodeSafe_NoTTLConsent: an old-shaped entry (no ttl/consent keys)
+// TestRegistrations_DecodeSafe_NoTTLConsent: a Stage-1/2a-vintage entry (no ttl/consent keys)
 // decodes safely; EffectiveTTL falls back to the global defaults and VerifyConsent denies.
 func TestRegistrations_DecodeSafe_NoTTLConsent(t *testing.T) {
 	s := openTemp(t)
@@ -125,7 +125,7 @@ func TestRegistrations_DecodeSafe_NoTTLConsent(t *testing.T) {
 	}
 }
 
-// TestGenerateDomainConsent: mints a plaintext value, persists it readable, re-rolls
+// TestGenerateDomainConsent (2026-06-20): mints a plaintext value, persists it readable, re-rolls
 // on a second call, and errors on an unknown/non-domain id. RED proof: have it hash the value (or
 // not persist) → the value is not readable back / VerifyConsent fails → this fails.
 func TestGenerateDomainConsent(t *testing.T) {
@@ -169,10 +169,10 @@ func TestGenerateDomainConsent(t *testing.T) {
 	}
 }
 
-// TestEntryConsent_HashedRecordMigratesToNoValue: a record that
-// stores only a hash decodes with Value "" (the hash cannot be un-hashed) — so the domain shows no
-// readable consent and denies at /authorize until the operator regenerates. That is
-// acceptable.
+// TestEntryConsent_HashedRecordMigratesToNoValue (2026-06-20 transition): a pre-change record that
+// stored only a hash decodes with Value "" (the hash cannot be un-hashed) — so the domain shows no
+// readable consent and denies at /authorize until the operator regenerates. Acceptable per the
+// threat model.
 func TestEntryConsent_HashedRecordMigratesToNoValue(t *testing.T) {
 	s := openTemp(t)
 	old := `{"id":"h","registration_mode":"domain","identifier":"h.example","created_at":"2026-06-19T00:00:00Z","consent":{"hash":"deadbeef"}}`

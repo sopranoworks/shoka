@@ -15,7 +15,7 @@ entry links to where its implementation is now documented.
 | **FILE-02** | CRUD for Markdown files within a project. | [`docs/contracts/mcp-v1.md`](docs/contracts/mcp-v1.md) § 4.4–4.8, and the move + partial-edit tools § 4.13–4.15 |
 | **VER-01** | Every write is an atomic Git commit (`go-git`). | [`docs/contracts/mcp-v1.md`](docs/contracts/mcp-v1.md) § 7 |
 | **VER-02** | Git history exposed to agents as tools. | [`docs/contracts/mcp-v1.md`](docs/contracts/mcp-v1.md) § 4.9 (`get_history`), § 4.6 (`read_file_at_version`) |
-| **TRANS-01** | ~~Manual, human-triggered Japanese→English translation via Google Cloud Translation.~~ **RETIRED**: once external file drag-and-drop ADD landed, on-Shoka translate-to-write became vestigial; the `translate_file` tool + `services.google_cloud` config were removed. | [`docs/contracts/mcp-v1.md`](docs/contracts/mcp-v1.md) § 4.17 (retired) |
+| **TRANS-01** | ~~Manual, human-triggered Japanese→English translation via Google Cloud Translation.~~ **RETIRED** (2026-06-17, B-28): once external file drag-and-drop ADD landed, on-Shoka translate-to-write became vestigial; the `translate_file` tool + `services.google_cloud` config were removed. | [`docs/contracts/mcp-v1.md`](docs/contracts/mcp-v1.md) § 4.17 (retired) |
 | **DRAFT-01** | WebSocket `/drafts/{namespace}/{projectName}` real-time draft persistence with replay on reconnect. | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (Web UI component); [`docs/OPERATIONS.md`](docs/OPERATIONS.md) |
 
 ## v2 Requirements (deferred)
@@ -28,23 +28,23 @@ entry links to where its implementation is now documented.
 What the MCP interface intentionally does *not* cover (history rewriting, push
 subscriptions, arbitrary-commit diffing, ACLs) is documented in
 [`docs/contracts/mcp-v1.md`](docs/contracts/mcp-v1.md) § 8. Optional Bearer-token
-authentication was added post-v1 and is specified in
+authentication was added post-v1 (remediation directive) and is specified in
 [`docs/contracts/mcp-v1.md`](docs/contracts/mcp-v1.md) § 3.
 
 ## Traceability
 
-| Req ID | Status |
-|--------|--------|
-| META-01 | Validated |
-| META-02 | Validated |
-| FILE-01 | Validated |
-| FILE-02 | Validated |
-| VER-01 | Validated |
-| VER-02 | Validated |
-| TRANS-01 | Validated |
-| DRAFT-01 | Validated |
+| Req ID | Phase | Status |
+|--------|-------|--------|
+| META-01 | Phase 1 | Validated |
+| META-02 | Phase 1 | Validated |
+| FILE-01 | Phase 1 | Validated |
+| FILE-02 | Phase 2 | Validated |
+| VER-01 | Phase 2 | Validated |
+| VER-02 | Phase 2 | Validated |
+| TRANS-01 | Phase 3 | Validated |
+| DRAFT-01 | Phase 4 | Validated |
 
 ---
-*Historical record of the original scope. Architecture and operations content lives in
-`docs/` and `README.md`;
-this file links to those documents instead of duplicating them.*
+*Historical requirements record. Architecture and operations content moved to
+`docs/` and `README.md` on 2026-05-28 (documentation-consolidation directive);
+this file now links to those documents instead of duplicating them.*

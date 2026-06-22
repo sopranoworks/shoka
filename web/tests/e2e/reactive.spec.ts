@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { backendWrite } from './control'
 
-// Reactivity, against the real binary + /ws/ui NOTIFY stream.
+// Session-2 reactivity, against the real binary + /ws/ui NOTIFY stream.
 // Fixture (from global-setup): demo/docs (README.md, backlog.md, guides/intro.md,
 // config.yaml) and team/handbook (index.md).
 

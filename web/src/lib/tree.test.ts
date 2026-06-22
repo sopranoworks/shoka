@@ -60,7 +60,7 @@ describe('namespacesOf', () => {
   it('returns unique namespaces, sorted', () => {
     expect(
       namespacesOf([
-        { namespace: 'shoka', name: 'notes-main', state: 'healthy' },
+        { namespace: 'shoka', name: 'maintenance', state: 'healthy' },
         { namespace: 'demo', name: 'docs', state: 'healthy' },
         { namespace: 'shoka', name: 'design', state: 'healthy' },
       ]),

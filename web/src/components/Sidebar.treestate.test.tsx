@@ -68,11 +68,12 @@ function renderWithFlip(url: string) {
   return router
 }
 
-// The file tree must keep its expansion across Explorer↔History. The tree
-// must NOT remount on the switch (a remount re-initialises react-arborist to
-// all-collapsed). Different component types for the two views would remount
-// the tree (a new DOM node) on each switch.
-describe('Sidebar tree preserved across Explorer↔History', () => {
+// Defect 2 (RED→GREEN): the file tree must keep its expansion across Explorer↔
+// History. The tree must NOT remount on the switch (a remount re-initialises
+// react-arborist to all-collapsed — the 29→5 collapse). RED before: Sidebar
+// returned different ExplorerView/HistoryView component types, so the tree
+// remounted (a new DOM node) on each switch.
+describe('Sidebar tree preserved across Explorer↔History (B-31)', () => {
   it('does NOT remount the FileTree when switching Explorer→History→Explorer', async () => {
     renderWithFlip('/p/ns/proj/blob/doc.md')
     const initial = await screen.findByTestId('filetree')

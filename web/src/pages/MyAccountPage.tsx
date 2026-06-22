@@ -4,7 +4,7 @@ import { getAccount, setAccountName, setAccountPassword, type AccountInfo } from
 import { useToast } from '../lib/toast'
 import styles from './MyAccountPage.module.css'
 
-// My Account — the per-user self-service Settings item, visible to EVERY
+// My Account (B-28) — the per-user self-service Settings item, visible to EVERY
 // authenticated user (NOT super-user-only, unlike User management / OAuth). It lets the
 // signed-in user view their own info, change their display name, and reset their
 // password. Email is the account id and is shown read-only — there is no setter. All

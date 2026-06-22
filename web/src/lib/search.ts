@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { wsClient } from './wsClient'
 import type { SearchMatch } from './types'
 
-// Project-scoped full-text/filename search over /ws/ui SEARCH_FILES.
+// Project-scoped full-text/filename search over /ws/ui SEARCH_FILES (session 4).
 // The backend tool (storage.SearchFiles, the same one the MCP search_files tool
 // uses) searches one project at a time and returns {path, snippet} matches with
 // no line number — so this is deliberately not a cross-project search.

@@ -16,7 +16,7 @@ import {
 describe('issueSelfToken', () => {
   beforeEach(() => requestFrame.mockReset())
 
-  it('sends the chosen per-issuance finite expiry', async () => {
+  it('sends the chosen per-issuance finite expiry (B-71 Stage 4)', async () => {
     requestFrame.mockResolvedValue({
       type: 'OAUTH_ISSUE_SELF',
       payload: { access_token: 'tok', access_expiry: '2026-07-01T00:00:00Z' },

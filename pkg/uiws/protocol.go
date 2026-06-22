@@ -7,8 +7,8 @@ import (
 )
 
 // MessageType is the discriminator of a /ws/ui {type,payload} frame. The transport +
-// core message types live here; a consumer (Shoka's document Manager, or a git
-// host's handlers) declares its own additional MessageType constants of this type.
+// core message types live here; a consumer (Shoka's document Manager, GitYard's
+// Git/PR handlers) declares its own additional MessageType constants of this type.
 type MessageType string
 
 // WSMessage is the uniform /ws/ui envelope: a type plus an opaque payload.
@@ -21,10 +21,10 @@ const (
 	// Error is the generic error frame carrying a human-readable message.
 	Error MessageType = "ERROR"
 	// MsgPermissionDenied is the authorization-refusal frame for the /ws/ui dispatch
-	// gate: a session principal whose scope lacks the level the requested operation
-	// requires gets this instead of the handler running. Distinct from ERROR so the
-	// client can surface a clear, non-fatal "you do not have permission" toast (a
-	// read-only user attempting a write).
+	// gate (the B-28 stage-2 enforcement flip): a session principal whose scope lacks
+	// the level the requested operation requires gets this instead of the handler
+	// running. Distinct from ERROR so the client can surface a clear, non-fatal "you
+	// do not have permission" toast (a read-only user attempting a write).
 	MsgPermissionDenied MessageType = "PERMISSION_DENIED"
 
 	// --- OAuth/MCP connection management (admin-only) ---
@@ -36,16 +36,17 @@ const (
 	// is not enabled (no store).
 	MsgOAuthList   MessageType = "OAUTH_LIST"
 	MsgOAuthRevoke MessageType = "OAUTH_REVOKE"
-	// MsgOAuthIssueSelf mints a fresh access token for the current-mode operator and
-	// returns it ONCE — the single deliberate exception to "no secret crosses
-	// /ws/ui". Admin-gated; never logged or persisted beyond the normal token store.
+	// MsgOAuthIssueSelf mints a fresh access token for the current-mode operator (the
+	// "token to self" path, B-46b §2.2) and returns it ONCE — the single deliberate
+	// exception to "no secret crosses /ws/ui". Admin-gated; never logged or persisted
+	// beyond the normal token store.
 	MsgOAuthIssueSelf MessageType = "OAUTH_ISSUE_SELF"
 	// MsgOAuthDenied is the typed refusal frame for the admin-only OAuth requests:
 	// reason "forbidden" or "oauth_disabled". Distinct from ERROR so the client can
 	// recognise an authorization refusal rather than a transport error.
 	MsgOAuthDenied MessageType = "OAUTH_DENIED"
 
-	// Domain-mode management — CRUD over the dynamic "domain"
+	// B-71 Stage 2d: domain-mode management — CRUD over the dynamic "domain"
 	// registration store (trusted domain + per-domain TTL + per-domain consent),
 	// admin-gated.
 	MsgDomainList   MessageType = "DOMAIN_LIST"
@@ -53,31 +54,31 @@ const (
 	MsgDomainUpdate MessageType = "DOMAIN_UPDATE"
 	MsgDomainDelete MessageType = "DOMAIN_DELETE"
 	// MsgDomainGenerateConsent mints (or re-rolls) a domain's per-domain consent value
-	// and returns it PLAINTEXT (operator-readable, refreshable).
+	// and returns it PLAINTEXT (2026-06-20 model — operator-readable, refreshable).
 	MsgDomainGenerateConsent MessageType = "DOMAIN_GENERATE_CONSENT"
-	// Confidential-mode management — issue / list / revoke pre-issued
+	// B-71 Stage 3: confidential-mode management — issue / list / revoke pre-issued
 	// client credentials (Client ID + Secret), admin-gated. The secret is shown ONCE
 	// on issue, never returned by list.
 	MsgClientIssue  MessageType = "CLIENT_ISSUE"
 	MsgClientList   MessageType = "CLIENT_LIST"
 	MsgClientRevoke MessageType = "CLIENT_REVOKE"
 
-	// User-management ops — all super-user-only (admin level, global),
+	// User-management ops (B-28 stage 3) — all super-user-only (admin level, global),
 	// enforced by the dispatch gate; the destructive ones additionally refuse the
 	// caller's own account (server-side self-guard, defence in depth).
 	MsgAdminListUsers      MessageType = "ADMIN_LIST_USERS"
 	MsgAdminSetUserScope   MessageType = "ADMIN_SET_USER_SCOPE"
 	MsgAdminSetUserEnabled MessageType = "ADMIN_SET_USER_ENABLED"
 	// MsgAdminSetUserPassword resets a target user's password (admin recovery for a
-	// forgotten password). Admin-gated; argon2id re-hash; on success the target's
-	// sessions are dropped and their OAuth revoked.
+	// forgotten password — B-28 password recovery case 1). Admin-gated; argon2id
+	// re-hash; on success the target's sessions are dropped and their OAuth revoked.
 	MsgAdminSetUserPassword MessageType = "ADMIN_SET_USER_PASSWORD"
 	MsgAdminRemoveUser      MessageType = "ADMIN_REMOVE_USER"
 	MsgAdminCreateInvite    MessageType = "ADMIN_CREATE_INVITE"
 	MsgAdminListInvites     MessageType = "ADMIN_LIST_INVITES"
 	MsgAdminRevokeInvite    MessageType = "ADMIN_REVOKE_INVITE"
 
-	// Self-service "My Account" ops — reachable by ANY authenticated user for
+	// Self-service "My Account" ops (B-28) — reachable by ANY authenticated user for
 	// THEIR OWN account (read-level, global — NOT admin-gated). Self-access is
 	// STRUCTURAL: these act on the connection's session identity only and carry NO
 	// target-id field. Email is the account id and has no setter.
@@ -156,13 +157,13 @@ func target(payload json.RawMessage) (namespace, project string) {
 // Gate applies the shared authz decision to one /ws/ui message before its handler
 // runs. It returns true to PROCEED and false when the message was refused (a
 // PERMISSION_DENIED frame has been sent). The principal is the connection's session
-// principal; when absent — the no-lockout empty-store / single-operator path
+// principal (stage 1); when absent — the no-lockout empty-store / single-operator path
 // that RequireSession let through — the connection is treated as super-user (scope
 // "*", via Client.Scope). This is the ONE /ws/ui enforcement site (not per-handler),
 // calling the same authz.Authorize the MCP middleware uses.
 //
 // levels and superOps are supplied by the consumer (Shoka merges uiws.CoreLevels with
-// its document rows; a git host merges CoreLevels with its own rows), so the same gate
+// its document rows; GitYard merges CoreLevels with its Git/PR rows), so the same gate
 // serves both surfaces. superOps (the super-user-only ops, e.g. namespace management)
 // are checked FIRST, via the strict IsSuperUser predicate — never the namespace-targeted
 // Authorize a namespace-admin would satisfy for its own namespace. A message absent from

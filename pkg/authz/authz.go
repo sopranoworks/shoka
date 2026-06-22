@@ -1,9 +1,9 @@
 // Package authz is the single authorization decision shared by every Shoka access
-// surface. Both the MCP tools/call middleware
+// surface (the B-28 stage-2 enforcement flip). Both the MCP tools/call middleware
 // (internal/tools) and the WebUI /ws/ui dispatch gate (internal/ui) call the one
 // Authorize here — the same decision function, two callers — so there is exactly one
 // choke point even though the surfaces obtain their principal separately (the MCP
-// token vs the WebUI session, kept apart).
+// token vs the WebUI session, kept apart by the B-50 decoupling).
 //
 // Scope is the principal's grant list — the existing comma-separated scope string
 // also carried on auth.Principal.Scope, the OAuth token (oauthstore.SeriesRecord.Scope),

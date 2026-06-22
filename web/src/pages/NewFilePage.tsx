@@ -12,13 +12,14 @@ import { ConfirmDialog } from '../components/ConfirmDialog'
 import { PromptDialog } from '../components/PromptDialog'
 import styles from './EditorPage.module.css'
 
-// Path-less new-file workflow. The buffer (useEditorBuffer) is
-// path-less by design, so the editor opens empty, the user types, and the path is chosen
-// at Save time. Save creates the file with no if_match (the storage precondition:
-// a no-if_match write to a missing path
+// Path-less new-file workflow (session 4 §3.7). The buffer (useEditorBuffer) is
+// path-less by design — confirmed against source, the session-3 "half-built"
+// claim held — so the editor opens empty, the user types, and the path is chosen
+// at Save time. Save creates the file with no if_match (the storage precondition
+// from the ws-ui-versioning precursor: a no-if_match write to a missing path
 // creates it). A chosen path that already exists routes through an overwrite
-// confirm. The buffer is browser-memory only:
-// reloading /new yields an empty buffer (no draft restore).
+// confirm. No backend change. Per the operator's standing rule, the buffer is
+// browser-memory only: reloading /new yields an empty buffer (no draft restore).
 export function NewFilePage() {
   const { namespace, project } = newFileRoute.useParams()
   const { in: launchedFrom } = newFileRoute.useSearch()

@@ -76,7 +76,7 @@ async function seed(wsUrl: string): Promise<void> {
     path: 'guides/intro.md',
     content: '# Intro\n\nA nested document for expand-to-active.\n',
   })
-  // A recognised code file (yaml): it renders in a read-only
+  // A recognised code file (yaml): session 4 renders it in a read-only
   // CodeMirror (CodeView), highlighted — not markdown. The "#" line is a yaml
   // comment, never an <h1>.
   await rpc(ws, 'SAVE_FILE', {
@@ -93,7 +93,7 @@ async function seed(wsUrl: string): Promise<void> {
     path: 'notes.txt',
     content: 'plain notes\n# not a heading\n',
   })
-  // Markdown with a fenced code block: fences are highlighted via
+  // Markdown with a fenced code block: session 4 highlights fences via
   // rehype-highlight (the .hljs class is the stable hook).
   await rpc(ws, 'SAVE_FILE', {
     namespace: 'demo',
@@ -143,10 +143,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       'server:',
       '  http:',
       `    listen: ":${PORT}"`,
-      // Config schema: the MCP endpoint has two transports selected by config
+      // B-50 schema: the MCP endpoint has two transports selected by config
       // presence — `plain` (unauthenticated here) and `oauth`. The OAuth transport
       // is configured so the server opens the connection store and serves the admin
-      // OAUTH_LIST/OAUTH_REVOKE management requests; enforcement is
+      // OAUTH_LIST/OAUTH_REVOKE management requests (B-39 (c)); enforcement is
       // MCP-path only, so /ws/ui (the web UI these E2Es drive) is unaffected. A
       // trusted-domain allowlist is given so the store opens (the server only warns
       // on the empty consent credential — we seed the store directly below rather
@@ -158,7 +158,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       `      listen: ":${MCP_PORT - 1}"`,
       '      trusted_client_metadata_domains:',
       '        - "example.com"',
-      // A consent credential so the /authorize approval can succeed
+      // B-71 Stage 2c: a consent credential so the /authorize approval can succeed
       // (the oauth-connect.spec drives the real consent page). Seeded into the
       // example.com "domain" entry's per-domain consent at startup.
       '      consent_credential: "e2e-consent-secret"',
@@ -166,7 +166,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       '    level: "warn"',
       '  auth:',
       '    enabled: false',
-      // These existing E2Es predate the login gate and drive the app
+      // B-28 stage 1: these existing E2Es predate the login gate and drive the app
       // directly. Disable the first-run wizard so an empty user store renders the app
       // via the no-lockout single-operator path (the pre-login behaviour). The passkey
       // register+login flow is exercised by its own server in passkey.spec.ts.
@@ -184,7 +184,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   // Seed one OAuth token series BEFORE the server starts (so the bbolt
   // single-writer lock is free). The management view then has a real connection
   // to list and revoke. Test-only fixture tooling using the existing oauthstore
-  // public API — no backend/store change. Placeholder client_id only.
+  // public API — no backend/store change. Placeholder client_id only (§0(b)).
   execFileSync('go', ['run', './web/tests/e2e/seed-oauth', join(dataDir, 'data', 'oauth.db')], {
     cwd: repoRoot,
     stdio: 'inherit',

@@ -6,12 +6,13 @@ import (
 	"testing"
 )
 
-// TestDistBundleHasNoStrayKanji guards against the decorative literal kanji 蕉
-// (U+8549) appearing in the brand, of which it is no part.
-// This walks the ACTUAL embedded server/dist tree (what the
-// running server serves) and fails if the codepoint appears in any asset — catching
-// it at the shipped-artifact level, independent of the source-level
-// Vitest component tests.
+// TestDistBundleHasNoStrayKanji guards B-31: a prior Web-UI session's Coder added
+// a decorative literal kanji 蕉 (U+8549) to the brand. It was never in the design
+// spec and the operator wants it gone. This walks the ACTUAL embedded server/dist
+// tree (what the running server serves) and fails if the codepoint reappears in
+// any asset — catching a reintroduction at the shipped-artifact level, independent
+// of the source-level Vitest component tests. RED before the fix (the kanji was
+// minified into dist/assets/index-*.js); GREEN after the rebuilt bundle drops it.
 func TestDistBundleHasNoStrayKanji(t *testing.T) {
 	needle := []byte(string(rune(0x8549))) // 蕉, UTF-8 E8 95 89
 
@@ -41,15 +42,17 @@ func TestDistBundleHasNoStrayKanji(t *testing.T) {
 	}
 }
 
-// TestDistBundleHasNoRepositoryWording guards Shoka's terminology: its terms are
-// project + namespace, so the Web UI must not use GitHub-style "repository" wording
-// (the list heading "Repositories", the brand label "Back to repositories", the
-// sidebar "Choose a repository"). This walks the ACTUAL embedded server/dist tree
-// and fails if any of those specific removed phrases reappear in a shipped asset —
-// catching a stale (un-rebuilt) bundle at the artifact level, independent of the
-// source-level Vitest tests. The needles are the exact removed user-facing strings
-// (not the bare word "repository"), so legitimate "project"/"namespace" copy never
-// false-positives.
+// TestDistBundleHasNoRepositoryWording guards B-31's terminology fix: the Web UI
+// used GitHub-style "repository" wording (the list heading "Repositories", the
+// brand label "Back to repositories", the sidebar "Choose a repository") even
+// though Shoka's terms are project + namespace. This walks the ACTUAL embedded
+// server/dist tree and fails if any of those specific removed phrases reappear
+// in a shipped asset — catching a stale (un-rebuilt) bundle at the artifact
+// level, independent of the source-level Vitest tests. The needles are the exact
+// removed user-facing strings (not the bare word "repository"), so legitimate
+// "project"/"namespace" copy never false-positives. RED before the fix (the
+// phrases were minified into dist/assets/index-*.js); GREEN after the rebuilt
+// bundle drops them.
 func TestDistBundleHasNoRepositoryWording(t *testing.T) {
 	needles := [][]byte{
 		[]byte("Repositories"),         // the list heading

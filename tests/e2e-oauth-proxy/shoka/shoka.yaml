@@ -1,12 +1,12 @@
-# Shoka config TEMPLATE for the OAuth e2e harness.
+# Shoka config TEMPLATE for the B-61 / B-63 OAuth e2e harness.
 #
 # This is a template: the shoka image's entrypoint substitutes __REGISTRATION_MODE__
 # (from the REGISTRATION_MODE env, default cimd) before launching, so run.sh can run
-# the same image once per registration posture (cimd, then dcr).
+# the same image once per registration posture (cimd, then dcr) — B-63 §2.3.
 #
 # Production posture: TLS terminates at the Apache proxy, Shoka speaks plain HTTP,
 # and external_url is the public origin the proxy serves. The OAuth MCP transport
-# is the only one opened. dump_http is ON so the verbatim dump shows exactly
+# is the only one opened. dump_http is ON so the B-59 verbatim dump shows exactly
 # what crosses the proxy during a connect.
 #
 # Every value here is a TEST fixture (placeholder hostnames + a throwaway consent
@@ -25,7 +25,7 @@ server:
       access_token_ttl: "1h"
       refresh_token_ttl: "720h"
       authorization_code_ttl: "5m"
-      # cimd advertises the CIMD signal + no registration_endpoint; dcr
+      # B-63 §0.1: cimd advertises the CIMD signal + no registration_endpoint; dcr
       # advertises registration_endpoint + withholds the CIMD signal. Substituted by
       # the entrypoint from REGISTRATION_MODE so one image serves both runs.
       registration_mode: "__REGISTRATION_MODE__"
@@ -35,7 +35,7 @@ server:
     format: "text"
 
   debug:
-    dump_http: true            # verbatim dump — read what crosses the proxy
+    dump_http: true            # B-59 verbatim dump — read what crosses the proxy
 
 identity:
   user:

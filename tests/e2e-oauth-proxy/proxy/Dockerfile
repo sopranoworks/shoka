@@ -1,6 +1,6 @@
-# Apache httpd reverse proxy + TLS terminator for the OAuth e2e harness.
-# The harness uses Apache httpd (mod_proxy/mod_proxy_http/mod_ssl); no
-# other proxy is used.
+# Apache httpd reverse proxy + TLS terminator for the B-61 OAuth e2e harness.
+# The directive mandates Apache httpd (mod_proxy/mod_proxy_http/mod_ssl); no
+# other proxy is permitted.
 FROM httpd:2.4
 
 # Our vhost config supplies its own LoadModule lines, so just Include it from the

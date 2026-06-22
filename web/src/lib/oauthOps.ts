@@ -6,8 +6,8 @@ import type {
   OAuthIssueSelfPayload,
 } from './types'
 
-// The single imperative /ws/ui ops for the OAuth connection management surface.
-// No component touches wsClient
+// The single imperative /ws/ui ops for the OAuth connection management surface
+// (the 2026-06-03 MCP OAuth (c) directive). No component touches wsClient
 // directly — every list/revoke funnels through here, mirroring lib/fileOps. The
 // ops are administrator-only; the AUTHORITATIVE gate is server-side (manager.go),
 // so a non-admin or oauth-disabled caller comes back as an OAUTH_DENIED frame,
@@ -55,7 +55,7 @@ export async function revokeConnection(seriesId: string): Promise<void> {
 // issueSelfToken mints a fresh access token for the operator (the "token to self"
 // path) and returns it ONCE. This is the only op that receives a secret — the
 // caller must show it once for copy and never persist it. validitySeconds is the
-// operator's per-issuance FINITE expiry; omit/0 ⇒ the finite global
+// operator's per-issuance FINITE expiry (B-71 Stage 4); omit/0 ⇒ the finite global
 // default (never infinite). Throws OAuthDeniedError on an admin/oauth-disabled refusal.
 export async function issueSelfToken(
   validitySeconds = 0,
@@ -71,8 +71,8 @@ export async function issueSelfToken(
 }
 
 // clientDomain extracts the display host from a connecting client's CIMD
-// metadata URL (its identity — shown at runtime to tell connections apart).
-// Falls back to the raw value if it does not parse as a URL.
+// metadata URL (its identity — shown at runtime to tell connections apart,
+// directive §0(b)). Falls back to the raw value if it does not parse as a URL.
 // No concrete client-domain value is ever hardcoded — this derives it from
 // whatever the store holds at runtime.
 export function clientDomain(clientId: string): string {

@@ -10,7 +10,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
-// User-management /ws/ui handlers. Authorization (super-user only) is
+// User-management /ws/ui handlers (B-28 stage 3). Authorization (super-user only) is
 // enforced upstream by the single dispatch gate (these messages are admin-level in
 // wsLevels) — the handlers do NOT re-check the level. The DESTRUCTIVE ops add a
 // server-side SELF-GUARD (refuse acting on the caller's own account) as defence in
@@ -179,13 +179,13 @@ func (h *CoreHandlers) revokeOAuthForUser(email string) {
 	}
 }
 
-// handleAdminSetUserPassword resets a target user's password (password recovery: an admin
-// recovers any user who forgot, EXCEPT a locked-out sole admin — that is the server startup
-// flag's job). Admin-gated by the dispatch gate. It re-hashes the new password (argon2id,
-// shared ValidatePassword policy) and, via SetUserPassword, drops the target's sessions in
-// the same tx; it then revokes their OAuth (cross-store), so the user must re-login with
-// the new password. NO isSelf refusal — an admin may reset their own password — but the
-// existing password hash is never returned.
+// handleAdminSetUserPassword resets a target user's password (B-28 password recovery
+// case 1: an admin recovers any user who forgot, EXCEPT a locked-out sole admin — that
+// is the server startup-flag's job). Admin-gated by the dispatch gate. It re-hashes the
+// new password (argon2id, shared ValidatePassword policy) and, via SetUserPassword,
+// drops the target's sessions in the same tx; it then revokes their OAuth (cross-store),
+// so the user must re-login with the new password. NO isSelf refusal — an admin may
+// reset their own password — but the existing password hash is never returned.
 func (h *CoreHandlers) handleAdminSetUserPassword(client *Client, payload json.RawMessage) {
 	if !h.usersAvailable(client) {
 		return

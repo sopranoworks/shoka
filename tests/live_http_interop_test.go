@@ -11,6 +11,7 @@ package tests
 // Assertions are limited to "the protocol round-trip worked" (IsError==false,
 // content non-empty), never specific field names or values.
 //
+// See meta/directives/2026-05-29-shoka-http-transport.md §2.
 
 import (
 	"context"
@@ -62,7 +63,7 @@ func TestMain(m *testing.M) {
 // :0, reading the assigned port, and releasing the listener. There is an
 // unavoidable window between releasing the listener here and the server re-binding
 // the port, during which a concurrent binder (another package's harness under the
-// whole-module `go test -race -count=30 ./...` run) can steal it. That
+// whole-module `go test -race -count=30 ./...` gate) can steal it. That
 // close-before-rebind TOCTOU is closed STRUCTURALLY by startLiveServer, which
 // detects the resulting bind-failure process exit and relaunches on a freshly
 // chosen port (see startLiveServer / awaitReady) — never by widening this window
@@ -84,7 +85,7 @@ func mcpEndpoint(port int) string {
 
 // writeLiveConfig writes a minimal but complete Shoka config and returns its path.
 // authEnabled drives BOTH the plain MCP port's static-bearer enforcement
-// (server.mcp.plain.bearer_auth) and the Web/non-MCP
+// (server.mcp.plain.bearer_auth, the B-50 per-port auth source) and the Web/non-MCP
 // token policy (server.auth.enabled), so a single flag keeps the long-standing
 // "auth on → MCP requires the token" intent of the live suite after the two-transport
 // split. The single plain transport carries the documented /mcp endpoint.
@@ -131,9 +132,9 @@ const maxLaunchAttempts = 6
 
 // liveReadyTimeout bounds how long the harness waits for a launched server to begin
 // serving. It is deliberately generous: under the whole-module
-// `go test -race -count=30 ./...`, ~16 packages build and run at once and a
+// `go test -race -count=30 ./...` gate ~16 packages build and run at once and a
 // `-race` binary can take many seconds to start on a CPU-saturated host. It is NOT
-// a tuned timing knob — readiness is decided by the real post-condition (the
+// a tuned timing knob (B-29) — readiness is decided by the real post-condition (the
 // ports accept) and process death is surfaced immediately, so this only caps a
 // genuine hang rather than standing in for the readiness signal.
 const liveReadyTimeout = 60 * time.Second
@@ -256,11 +257,11 @@ type liveLaunch struct {
 // must allocate fresh ports, write the config, and return the launch spec; callers
 // capture the chosen ports via the closure so a retry's fresh ports are visible.
 //
-// This addresses two harness root causes: (1) the freePort close-before-rebind
-// TOCTOU is closed
+// This addresses both harness root causes named in the 2026-06-13 live-harness
+// robustness directive: (1) the freePort close-before-rebind TOCTOU is closed
 // structurally — a server that exits during startup with a bind failure in its log
 // (a stolen port) is relaunched on freshly chosen ports, up to maxLaunchAttempts;
-// (2) a fixed 10s readiness deadline is replaced by awaiting the real
+// (2) the former fixed 10s readiness deadline is replaced by awaiting the real
 // post-condition with a generous-under-load bound, with process death surfaced
 // immediately rather than waited out. No synthetic timing, no sleep band-aid: a
 // non-bind startup death or a genuine hang fails fast with the server log.
@@ -297,14 +298,16 @@ func startLiveServer(t *testing.T, build func() liveLaunch) func() {
 // (MCP-plain / MCP-oauth / Web), and never for a transport whose listen address
 // is absent from the config.
 //
-// This is the RACE-FREE alternative to asserting a NEGATIVE via portBound on a
+// This is the RACE-FREE replacement for asserting a NEGATIVE via portBound on a
 // port the test does not own. A "must NOT bind" check that picks a free port,
-// releases it, and probes that nothing is listening is unsound under a
-// whole-module `go test -race -count=30 ./...` run: between freePort releasing
+// releases it, and probes that nothing is listening is unsound under the
+// whole-module `go test -race -count=30 ./...` gate: between freePort releasing
 // the port and the probe, another package's harness can grab and hold that exact
-// ephemeral port, flipping the probe true. The server's own log is authoritative
-// about which listeners it opened and owns no contended port, so the signal is
-// deterministic.
+// ephemeral port, flipping the probe true. (c6d0e97 hardened only the must-BIND
+// direction — relaunching when OUR server loses a chosen port — and deliberately
+// left waitMCPPort as the bare must/must-not probe; the must-not direction is the
+// residual race this closes.) The server's own log is authoritative about which
+// listeners it opened and owns no contended port, so the signal is deterministic.
 //
 // Ordering is safe: each listener's line is logged in runServer's goroutine
 // immediately before its ListenAndServe, and slog writes straight to the log
@@ -326,7 +329,7 @@ func serverStartedListener(t *testing.T, logPath, name string) bool {
 // port THIS test owns (the server holds it for the test's lifetime), so it is
 // race-free. The NEGATIVE "must not bind" direction is NOT done this way — see
 // serverStartedListener — because a port the test does not own can be transiently
-// bound by another package under a whole-module test run. It is deliberately NOT the
+// bound by another package under the whole-module gate. It is deliberately NOT the
 // server-readiness path — that is awaitReady, which also watches the child process
 // so a crashed start is detected immediately instead of waited out.
 func waitMCPPort(mcpPort int, timeout time.Duration) bool {
@@ -389,7 +392,7 @@ func runLifecycle(t *testing.T, mcpURL string, httpClient *http.Client, phase st
 		t.Fatalf("[%s] ListTools returned no tools", phase)
 	}
 
-	// Registration guard: the real server must advertise the History
+	// B-31 phase 3 registration guard: the real server must advertise the History
 	// tools get_history and its diff sibling get_diff, so agents can list and diff
 	// versions over MCP. Asserted on the existing ListTools result (no extra
 	// round-trip).
@@ -413,7 +416,7 @@ func runLifecycle(t *testing.T, mcpURL string, httpClient *http.Client, phase st
 	}
 	if picked == "" {
 		t.Fatalf("[%s] no no-argument tool available among %d tools; "+
-			"wire smoke test needs at least one", phase, len(lt.Tools))
+			"wire smoke test needs at least one (this is itself a finding)", phase, len(lt.Tools))
 	}
 
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: picked})

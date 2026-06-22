@@ -1,8 +1,8 @@
 // Package oauthstore is the durable, go-git-free store for Shoka's built-in
-// OAuth 2.1 authorization server. It
+// OAuth 2.1 authorization server (the 2026-06-03 MCP OAuth (b) directive). It
 // holds the transient OAuth state that is NOT versioned project content —
 // authorization codes and the SET of issued token series — so it must never go
-// through the go-git storage layer. It is a sibling of
+// through the go-git storage layer (Architectural Anchor 1). It is a sibling of
 // the per-project catalog, reusing the same embedded DB technology (bbolt) at a
 // single global database <base_dir>/oauth.db.
 //
@@ -21,21 +21,21 @@
 //	"series"  series id      -> JSON SeriesRecord     (one live token pair per connection)
 //	"access"  access handle  -> series id              (O(1) bearer validation)
 //	"refresh" refresh handle -> series id              (O(1) refresh-grant lookup)
-//	"clients" client id      -> JSON RegisteredClient  (DCR-registered public clients)
+//	"clients" client id      -> JSON RegisteredClient  (DCR-registered public clients, B-63)
 //
 // A series owns exactly one live access token and one live refresh token at a
 // time; a refresh rotation atomically swaps both and deletes the predecessors,
 // so a rotated refresh invalidates only its own predecessor and leaves every
 // other series untouched.
 //
-// The "clients" bucket holds Dynamic Client Registration records: claude.ai's
-// official connector docs require DCR for OAuth servers, so a client POSTs its
-// metadata to /register and Shoka issues + PERSISTS a public client_id here (no
-// secret — public client + PKCE). This is ADDITIVE to CIMD, which remains
-// stateless (the CIMD client_id is the metadata URL, never stored). A DCR
-// client_id is an opaque handle (NewHandle), so it is trivially distinguishable
-// from a CIMD client_id (an https URL) at /authorize and /token; only the DCR path
-// consults this bucket.
+// The "clients" bucket holds Dynamic Client Registration records (RFC 7591, the
+// 2026-06-12 B-63 directive): claude.ai's official connector docs require DCR for
+// OAuth servers, so a client POSTs its metadata to /register and Shoka issues +
+// PERSISTS a public client_id here (no secret — public client + PKCE). This is
+// ADDITIVE to CIMD, which remains stateless (the CIMD client_id is the metadata
+// URL, never stored). A DCR client_id is an opaque handle (NewHandle), so it is
+// trivially distinguishable from a CIMD client_id (an https URL) at /authorize and
+// /token; only the DCR path consults this bucket.
 package oauthstore
 
 import (
@@ -69,12 +69,12 @@ const (
 	seriesBucket        = "series"
 	accessBucket        = "access"
 	refreshBucket       = "refresh"
-	clientsBucket       = "clients"       // DCR-registered public clients (RFC 7591)
-	metaBucket          = "meta"          // store metadata (schema/migration markers)
-	registrationsBucket = "registrations" // dynamic OAuth registration entries
+	clientsBucket       = "clients"       // DCR-registered public clients (B-63, RFC 7591)
+	metaBucket          = "meta"          // store metadata (schema/migration markers, B-71 Stage 0)
+	registrationsBucket = "registrations" // dynamic OAuth registration entries (B-71 Stage 1)
 )
 
-// migrationKeyTokensHashed marks that the one-time re-key (raw token →
+// migrationKeyTokensHashed marks that the one-time B-71 Stage 0 re-key (raw token →
 // hash at rest) has completed for this store. Its presence in metaBucket makes the
 // migration idempotent — it never re-runs once done.
 const migrationKeyTokensHashed = "tokens_hashed_v1"
@@ -82,7 +82,7 @@ const migrationKeyTokensHashed = "tokens_hashed_v1"
 // hashHandle is the one-way at-rest representation of an OAuth handle (access token,
 // refresh token, or authorization code). The buckets are keyed by hashHandle(raw) and
 // SeriesRecord persists only the hash, so a read of oauth.db never yields a usable
-// credential. Handles are 256-bit cryptographically-random (NewHandle),
+// credential (B-71 Stage 0). Handles are 256-bit cryptographically-random (NewHandle),
 // so a single fast SHA-256 is sufficient — there is nothing to brute-force, unlike a
 // user-chosen password (no argon2 needed). It uses the same one-way SHA-256 primitive
 // as internal/tokenfp.Fingerprint, but the FULL 64-hex digest (no truncation) because
@@ -97,8 +97,8 @@ func hashHandle(handle string) string {
 }
 
 // Principal is the bound current-mode principal for a token. Today this is the
-// single configured operator; under multi-user mode different series may carry
-// different principals — this type does not assume single-user.
+// single configured operator; under multi-user mode (a later B-28 leg) different
+// series may carry different principals — this type does not assume single-user.
 type Principal struct {
 	Name  string `json:"name"`
 	Email string `json:"email"`
@@ -119,7 +119,7 @@ type CodeRecord struct {
 // SeriesRecord is one connection's live token pair plus the binding that every
 // rotation preserves. A rotation replaces both tokens.
 //
-// At rest only the HASHES are persisted: AccessTokenHash /
+// At rest only the HASHES are persisted (B-71 Stage 0): AccessTokenHash /
 // RefreshTokenHash are hashHandle(rawToken), and the access/refresh buckets are keyed
 // by those hashes — so a read of oauth.db never yields a usable bearer/refresh token.
 // AccessToken/RefreshToken are the RAW handles; they are `json:"-"` (never written to
@@ -139,16 +139,16 @@ type SeriesRecord struct {
 	IssuedAt         time.Time `json:"issued_at"`
 	AccessExpiry     time.Time `json:"access_expiry"`
 	RefreshExpiry    time.Time `json:"refresh_expiry"`
-	// Scope is the authorization grant the token carries. "*" = all-access (every
-	// DCR token). A pre-issued non-DCR token would carry a namespace grant (e.g.
-	// "namespace:foo"). A record written before this field existed decodes Scope as
-	// "" (JSON omits the absent key), which the validation path and the authz gate
-	// both interpret as "*" — so old tokens stay all-access and age out as they
-	// expire; no migration is required.
+	// Scope is the authorization grant the token carries (the 2026-06-15 authz
+	// foundation). "*" = all-access (every DCR token). A pre-issued non-DCR token
+	// would carry a namespace grant (e.g. "namespace:foo"). A record written before
+	// this field existed decodes Scope as "" (JSON omits the absent key), which the
+	// validation path and the authz gate both interpret as "*" — so old tokens stay
+	// all-access and age out as they expire; no migration is required.
 	Scope string `json:"scope,omitempty"`
 }
 
-// RegisteredClient is a Dynamic Client Registration record (RFC 7591): a
+// RegisteredClient is a Dynamic Client Registration record (RFC 7591, B-63): a
 // public client (no secret) that POSTed its metadata to /register and was issued
 // a persistent ClientID. The redirect_uris bind the /authorize redirect_uri the
 // same way CIMD metadata's redirect_uris do; TokenEndpointAuthMethod is always
@@ -161,11 +161,11 @@ type RegisteredClient struct {
 	GrantTypes              []string  `json:"grant_types,omitempty"`
 	ResponseTypes           []string  `json:"response_types,omitempty"`
 	ClientIDIssuedAt        time.Time `json:"client_id_issued_at"`
-	// Domain is the DCR client's attributed trusted domain, derived from
+	// Domain is the DCR client's attributed trusted domain (B-71 Stage 2a), derived from
 	// its redirect_uris host at registration so a DCR-issued series can be grouped under a
-	// domain like a CIMD one. omitempty + decode-safe: a record written before this field
-	// existed (or a multi-host/unparseable client) has "" and is derived lazily by
-	// SeriesDomain. No migration.
+	// domain like a CIMD one. omitempty + decode-safe: a record written before Stage 2a (or
+	// a multi-host/unparseable client) has "" and is derived lazily by SeriesDomain. No
+	// migration. RECORD-ONLY this stage — it gates/groups nothing yet.
 	Domain string `json:"domain,omitempty"`
 }
 
@@ -174,7 +174,7 @@ type RegisteredClient struct {
 // the pre-issued/confidential world, not a domain, so SeriesDomain reports it unattributed.
 const SelfIssuedClientID = "shoka-cli"
 
-// SeriesInfo is the enumerable view of a live connection for the management
+// SeriesInfo is the enumerable view of a live connection for the (c) management
 // surface — never carries the secret token handles.
 type SeriesInfo struct {
 	SeriesID     string
@@ -184,7 +184,7 @@ type SeriesInfo struct {
 	IssuedAt     time.Time
 	AccessExpiry time.Time
 	// Scope is the token's authorization grant ("*" = all-access). Carried on the
-	// enumerable view for the admin surface.
+	// enumerable view for the admin surface (the display is a later directive).
 	Scope string
 }
 
@@ -194,7 +194,7 @@ type Store struct {
 	db   *bolt.DB
 	path string
 
-	// Process-lifetime observability counters.
+	// Process-lifetime observability counters (the 2026-06-05 M3 metrics directive).
 	// tokensIssued counts first-issue token pairs (NewSeries) — NOT rotations, since
 	// Rotate mints inline and never calls NewSeries, so this is the "new connections"
 	// signal. revocations counts actual series deletions (Revoke past its idempotent
@@ -228,7 +228,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("oauthstore: init buckets: %w", err)
 	}
 	s := &Store{db: db, path: path}
-	// One-time re-key: any store written by the old plaintext layout is
+	// One-time B-71 Stage 0 re-key: any store written by the old plaintext layout is
 	// transformed so no raw token remains at rest. Idempotent + crash-safe (a single
 	// atomic transaction guarded by a marker), so it is safe to run on every Open.
 	if err := s.migrateHashTokensAtRest(); err != nil {
@@ -260,7 +260,7 @@ func (s *Store) PutCode(code string, rec CodeRecord) error {
 		return fmt.Errorf("oauthstore: encode code: %w", err)
 	}
 	return s.db.Update(func(tx *bolt.Tx) error {
-		// Keyed by the hash of the code, not the code itself.
+		// Keyed by the hash of the code, not the code itself (B-71 Stage 0).
 		return tx.Bucket([]byte(codesBucket)).Put([]byte(hashHandle(code)), val)
 	})
 }
@@ -277,7 +277,7 @@ func (s *Store) TakeCode(code string, now time.Time) (CodeRecord, error) {
 	// signalled out-of-band — a non-nil return from db.Update rolls the tx back.
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(codesBucket))
-		ch := hashHandle(code) // the bucket is keyed by the code's hash
+		ch := hashHandle(code) // the bucket is keyed by the code's hash (B-71 Stage 0)
 		v := b.Get([]byte(ch))
 		if v == nil {
 			return ErrNotFound
@@ -368,7 +368,7 @@ func (s *Store) Rotate(oldRefresh string, now time.Time, accessTTL, refreshTTL t
 		}
 		// Predecessor invalidation: only the series' CURRENT refresh token may
 		// rotate. A stale handle (already rotated away) is rejected. Compared by hash,
-		// since the raw refresh is never stored.
+		// since the raw refresh is never stored (B-71 Stage 0).
 		if rec.RefreshTokenHash != oldRefreshHash {
 			return ErrNotFound
 		}
@@ -416,7 +416,7 @@ func (s *Store) Rotate(oldRefresh string, now time.Time, accessTTL, refreshTTL t
 func (s *Store) Lookup(accessToken string, now time.Time) (SeriesRecord, error) {
 	var rec SeriesRecord
 	err := s.db.View(func(tx *bolt.Tx) error {
-		ah := hashHandle(accessToken) // the bucket is keyed by the token's hash
+		ah := hashHandle(accessToken) // the bucket is keyed by the token's hash (B-71 Stage 0)
 		ab := tx.Bucket([]byte(accessBucket))
 		sidRaw := ab.Get([]byte(ah))
 		if sidRaw == nil {
@@ -446,7 +446,7 @@ func (s *Store) Lookup(accessToken string, now time.Time) (SeriesRecord, error) 
 }
 
 // RefreshClientID resolves a refresh token to its series' ClientID WITHOUT rotating, so the
-// /token refresh grant can compute the per-domain issuance TTL before Rotate.
+// /token refresh grant can compute the per-domain issuance TTL before Rotate (B-71 Stage 2c).
 // ok=false if the refresh handle is unknown/rotated-away. O(1): two gets, no scan. Compared by
 // hash (the raw refresh is never stored).
 func (s *Store) RefreshClientID(refreshToken string) (clientID string, ok bool) {
@@ -474,7 +474,7 @@ func (s *Store) RefreshClientID(refreshToken string) (clientID string, ok bool) 
 }
 
 // List enumerates every live series as SeriesInfo (no secret handles), for the
-// management surface. Sorted by IssuedAt is the caller's concern; order here
+// (c) management surface. Sorted by IssuedAt is the caller's concern; order here
 // is bbolt key order (the series id).
 func (s *Store) List() ([]SeriesInfo, error) {
 	var out []SeriesInfo
@@ -530,11 +530,11 @@ func (s *Store) Revoke(seriesID string) error {
 
 // RevokeByPrincipalEmail deletes every token series AND every outstanding authorization
 // code bound to the given principal email (case-insensitive), returning the number of
-// series revoked. This is the cross-store access cut for user disable/delete: a removed or
-// disabled user's MCP/OAuth tokens must stop authorizing IMMEDIATELY, not age out. One
-// write transaction; keys/records are collected during each scan and removed after it,
-// never mutating mid-iteration (the DeleteDeadSeries discipline). Idempotent: an unknown or
-// empty principal is a no-op (0, nil). Counts toward revocations like Revoke.
+// series revoked. This is the cross-store access cut for user disable/delete (B-28): a
+// removed or disabled user's MCP/OAuth tokens must stop authorizing IMMEDIATELY, not age
+// out. One write transaction; keys/records are collected during each scan and removed
+// after it, never mutating mid-iteration (the DeleteDeadSeries discipline). Idempotent:
+// an unknown or empty principal is a no-op (0, nil). Counts toward revocations like Revoke.
 func (s *Store) RevokeByPrincipalEmail(email string) (int, error) {
 	target := strings.ToLower(strings.TrimSpace(email))
 	if target == "" {
@@ -599,7 +599,7 @@ func (s *Store) RevokeByPrincipalEmail(email string) (int, error) {
 // its refresh token are unusable. A series is dead once now is after its
 // RefreshExpiry (the refresh token is the longer-lived of the pair, so a passed
 // refresh-expiry means neither token can be used again), and a dead series is
-// swept IMMEDIATELY — there is no grace period (expiry ⇒ revoke,
+// swept IMMEDIATELY — there is no grace period (B-71 Stage 5: expiry ⇒ revoke,
 // matching GitHub PATs, which have no grace). It returns the number of series
 // deleted. An access-expired series whose refresh is still live is NOT deleted (it
 // remains a usable connection).
@@ -641,12 +641,13 @@ func (s *Store) DeleteDeadSeries(now time.Time) (int, error) {
 	return deleted, nil
 }
 
-// RewriteScopes applies fn to every token series' scope, rewriting any series whose scope
-// fn changes — the cascade cleanup after a namespace/project delete. Only the series
-// row's Scope field changes; the access/refresh handle buckets carry no scope and are
-// untouched. fn is a pure scope→scope transform (the authz prune helpers). It returns the
-// number of series changed. One write transaction; keys are collected during the scan and
-// written after it, never mutating mid-iteration (the DeleteDeadSeries discipline).
+// RewriteScopes applies fn to every token series' scope, rewriting any series whose
+// scope fn changes — the cascade cleanup after a namespace/project delete (B-28 ns/proj
+// management). Only the series row's Scope field changes; the access/refresh handle
+// buckets carry no scope and are untouched. fn is a pure scope→scope transform (the authz
+// prune helpers). It returns the number of series changed. One write transaction; keys
+// are collected during the scan and written after it, never mutating mid-iteration (the
+// DeleteDeadSeries discipline).
 func (s *Store) RewriteScopes(fn func(scope string) string) (int, error) {
 	changed := 0
 	err := s.db.Update(func(tx *bolt.Tx) error {
@@ -684,7 +685,7 @@ func (s *Store) RewriteScopes(fn func(scope string) string) (int, error) {
 	return changed, err
 }
 
-// --- registered clients ------
+// --- registered clients (DCR, RFC 7591 — the 2026-06-12 B-63 directive) ------
 
 // PutClient persists a DCR-registered client under its issued ClientID. The
 // ClientID is generated by the caller via NewHandle so /register controls the
@@ -720,7 +721,7 @@ func (s *Store) GetClient(clientID string) (RegisteredClient, error) {
 	return rec, nil
 }
 
-// --- metrics ----------------------------------
+// --- metrics (the 2026-06-05 M3 directive) ----------------------------------
 //
 // These three methods satisfy the metrics OAuthSource bridge capability. They
 // return counts/gauge ONLY — no series id, token, principal, or client domain —
@@ -813,7 +814,7 @@ func deleteSeries(tx *bolt.Tx, rec SeriesRecord) error {
 	return tx.Bucket([]byte(refreshBucket)).Delete([]byte(rec.RefreshTokenHash))
 }
 
-// migrateHashTokensAtRest performs the one-time re-key: a store written by
+// migrateHashTokensAtRest performs the one-time B-71 Stage 0 re-key: a store written by
 // the OLD plaintext layout (access/refresh buckets keyed by the RAW handle; raw tokens
 // embedded in the series JSON) is transformed so no raw token remains at rest — buckets
 // keyed by hashHandle, series JSON carrying only the hashes. Guarded by a marker in
@@ -925,7 +926,7 @@ func (s *Store) migrateHashTokensAtRest() error {
 // NewHandle returns a cryptographically-random opaque token handle (256 bits,
 // base64url, no padding). Opaque store-backed handles keep revocation immediate
 // and avoid key management — preferred over JWTs for a self-contained single-AS
-// + single-RS server.
+// + single-RS server (directive §2.4).
 func NewHandle() (string, error) {
 	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {

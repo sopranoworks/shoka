@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import styles from './ConfirmDialog.module.css'
 
-// A GitHub-repository-style "type the exact name to confirm" modal for irreversible ops.
-// Confirm is enabled ONLY when the typed text === the exact expected name —
-// the high-friction gate for every destructive namespace/project
+// A GitHub-repository-style "type the exact name to confirm" modal for irreversible ops
+// (B-28 part 2). Confirm is enabled ONLY when the typed text === the exact expected name —
+// the high-friction gate the operator requires for every destructive namespace/project
 // delete. Reused for both project and namespace delete, parameterised by the entity kind
 // and exact name. In-app (no native confirm), Escape-cancellable, unit-testable.
 export interface TypeToConfirmDialogProps {

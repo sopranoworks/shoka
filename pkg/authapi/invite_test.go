@@ -9,7 +9,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
-// The unauthenticated invite-redeem HTTP flow. /auth/invite/info shows
+// B-28 stage 3: the unauthenticated invite-redeem HTTP flow. /auth/invite/info shows
 // the fixed email/scope; /auth/invite/redeem creates the scoped account, establishes
 // the session, and is single-use.
 func TestInviteRedeem_Flow(t *testing.T) {

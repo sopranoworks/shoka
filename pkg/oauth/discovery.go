@@ -1,12 +1,13 @@
 // Package oauth implements the OAuth 2.1 discovery substrate for Shoka acting as
-// its own built-in authorization server. It serves RFC 9728 Protected Resource
-// Metadata and RFC 8414 Authorization Server Metadata, and provides the
-// resource_metadata URL the auth middleware advertises in its 401 challenge.
+// its own built-in authorization server (directive 2026-06-03, the (a) /
+// discovery half). It serves RFC 9728 Protected Resource Metadata and RFC 8414
+// Authorization Server Metadata, and provides the resource_metadata URL the auth
+// middleware advertises in its 401 challenge.
 //
 // This is discovery ONLY: it advertises the /authorize, /token, and (in DCR mode)
-// /register endpoints, but issues no tokens, runs
+// /register endpoints (built by directives (b) and B-63), but issues no tokens, runs
 // no consent, and validates nothing. The advertised client-registration posture is a
-// config switch: CIMD mode (default) signals
+// config switch (B-63 §0.1): CIMD mode (default) signals
 // client_id_metadata_document_supported and NO registration_endpoint; DCR mode
 // advertises registration_endpoint (RFC 7591) and WITHHOLDS the CIMD signal. The two
 // CANNOT both be advertised if DCR is to be reachable — Claude's selection rule skips
@@ -25,7 +26,7 @@ import (
 )
 
 // RegistrationMode selects which client-registration posture the AS metadata
-// advertises. Both client-resolution code paths (CIMD https-URL client_id;
+// advertises (B-63 §0.1). Both client-resolution code paths (CIMD https-URL client_id;
 // DCR issued handle) remain in the binary and /register stays mounted in either mode;
 // only the advertised metadata differs, because Claude's selection rule skips DCR
 // whenever the CIMD signal is advertised. The empty value is treated as CIMD.
@@ -47,10 +48,10 @@ const (
 // (Server.MCP.OAuth.ExternalURL); empty falls back to per-request forwarded headers.
 type DiscoveryConfig struct {
 	ExternalURL string
-	// RegistrationMode selects the advertised registration posture. The
+	// RegistrationMode selects the advertised registration posture (B-63 §0.1). The
 	// empty value (and anything other than "dcr") is treated as CIMD — the default.
 	RegistrationMode RegistrationMode
-	// Logger records which discovery document was served, so a
+	// Logger records which discovery document was served (B-52), so a
 	// discovery-path failure is visible. Nil → slog.Default().
 	Logger *slog.Logger
 }
@@ -80,8 +81,8 @@ type ProtectedResourceMetadata struct {
 
 // AuthorizationServerMetadata is the RFC 8414 document for Shoka-as-AS. It
 // advertises PKCE S256 (mandatory) and the authorization-code + refresh-token grants,
-// plus EITHER the CIMD signal OR the RFC 7591 Dynamic Client Registration
-// endpoint — never both, selected by DiscoveryConfig.RegistrationMode.
+// plus EITHER the CIMD signal OR (B-63) the RFC 7591 Dynamic Client Registration
+// endpoint — never both, selected by DiscoveryConfig.RegistrationMode (§0.1).
 // registration_endpoint and client_id_metadata_document_supported are both omitempty
 // so exactly the active posture's field is emitted.
 type AuthorizationServerMetadata struct {
@@ -138,12 +139,12 @@ func AuthorizationServerMetadataHandler(cfg DiscoveryConfig) http.Handler {
 			ResponseTypesSupported:        []string{"code"},
 			GrantTypesSupported:           []string{"authorization_code", "refresh_token"},
 			CodeChallengeMethodsSupported: []string{"S256"},
-			// The token endpoint also authenticates confidential pre-issued
+			// B-71 Stage 3: the token endpoint now also authenticates confidential pre-issued
 			// clients (Client ID + Secret) via client_secret_basic / client_secret_post, IN ADDITION
 			// to PKCE. "none" stays — public clients (CIMD/DCR/self) still exist.
 			TokenEndpointAuthMethodsSupported: []string{"none", "client_secret_basic", "client_secret_post"},
 		}
-		// Advertise EXACTLY one registration posture. DCR mode →
+		// B-63 §0.1: advertise EXACTLY one registration posture. DCR mode →
 		// registration_endpoint, CIMD signal withheld; CIMD mode (default) → CIMD
 		// signal, registration_endpoint withheld. The two cannot coexist or Claude
 		// skips DCR. token_endpoint_auth_methods_supported stays ["none"] in both.
@@ -163,7 +164,7 @@ func AuthorizationServerMetadataHandler(cfg DiscoveryConfig) http.Handler {
 // served at both the RFC 9728 §3.1 path-inserted location (canonical, matching the
 // resource identifier) and the root location (the fallback clients probe).
 func RegisterDiscovery(mux *http.ServeMux, cfg DiscoveryConfig) {
-	// reqtrace.Route tags the routing stage so a discovery request's
+	// reqtrace.Route tags the routing stage (B-53 §2.5) so a discovery request's
 	// response line names route="oauth-discovery" under the shared request_id.
 	prm := reqtrace.Route("oauth-discovery", ProtectedResourceMetadataHandler(cfg))
 	mux.Handle(serverurl.ProtectedResourceMetadataPath(), prm)

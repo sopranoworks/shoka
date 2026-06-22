@@ -3,7 +3,7 @@
 // markdown/json/yaml format allowlist. It is shared by every server-side write
 // front door — the MCP write_file tool (internal/tools) and the WebUI /ws/ui
 // SAVE_FILE handler (internal/ui) — so the base64 + allowlist rule has ONE
-// implementation, never a divergent copy.
+// implementation, never a divergent copy (B-28 external file drag-and-drop add).
 package ingest
 
 import (
@@ -19,7 +19,8 @@ import (
 // including extensionless paths, so a binary "foreign object" an agent cannot use
 // is refused at the boundary. Extension-based and case-insensitive; no content
 // sniffing (predictable, no guessing). The restriction is scoped to the base64
-// ingest path only — a plain (utf8) write is unaffected.
+// ingest path only — a plain (utf8) write is unaffected (operator-confirmed
+// 2026-06-05, B-46c).
 var allowedExts = map[string]bool{
 	".md":       true,
 	".markdown": true,

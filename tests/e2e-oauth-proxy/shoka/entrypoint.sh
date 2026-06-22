@@ -1,5 +1,5 @@
 #!/bin/sh
-# Entrypoint for the harness shoka image: render the config template by
+# Entrypoint for the harness shoka image (B-63 §2.3): render the config template by
 # substituting the registration posture (REGISTRATION_MODE, default cimd) into the
 # __REGISTRATION_MODE__ placeholder, then exec shoka. One image therefore serves BOTH
 # the cimd and dcr runs — run.sh runs the stack once per mode and passes the value here.

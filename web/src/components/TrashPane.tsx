@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import type { TrashItem } from '../lib/trashQueue'
 import styles from './TrashPane.module.css'
 
-// The VS-Code-style collapsible trash pane, counting down inside the trash: one
-// row per reserved file showing its path and a live countdown, with a LARGE,
+// The VS-Code-style collapsible trash pane ("ゴミ箱の中でカウントダウン"): one row
+// per reserved file showing its path and a live countdown, with a LARGE,
 // mis-click-safe Cancel as the prominent action and a small, separated "Delete
 // now" for the impatient. There is no confirm dialog anywhere — the grace IS the
 // confirm, so Cancel is deliberately the easy, oversized target.

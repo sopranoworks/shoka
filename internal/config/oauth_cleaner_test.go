@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The OAuth cleaner has NO grace (removed entirely), and the OAuth token
+// B-71 Stage 5: the OAuth cleaner has NO grace (removed entirely), and the OAuth token
 // TTL defaults are finite & GitHub-informed with a no-indefinite floor.
 
 func TestOAuthCleanerConfig_Defaults(t *testing.T) {
@@ -38,8 +38,8 @@ func TestOAuthCleanerConfig_ExplicitDisableKept(t *testing.T) {
 }
 
 // TestOAuthTokenTTLDefaults_Finite: with the TTLs unset, applyDefaults resolves them to
-// the finite GitHub-informed defaults (access 1h, refresh 90d, code 1m) — never
-// 0/infinite.
+// the finite GitHub-informed defaults (access 1h, refresh 90d, code 1m) — never the old
+// un-reviewed 30d, never 0/infinite.
 func TestOAuthTokenTTLDefaults_Finite(t *testing.T) {
 	c := baseValidConfig()
 	c.applyDefaults()
@@ -81,7 +81,7 @@ func TestOAuthTokenTTL_NoIndefiniteFloor(t *testing.T) {
 }
 
 // TestOAuthCleaner_GraceKeyRemoved: the former oauth_cleaner.grace key no longer exists,
-// so strict-KnownFields load REJECTS a config still carrying it (a breaking
+// so strict-KnownFields load REJECTS a config still carrying it (the B-71 Stage 5 breaking
 // config change). A config without it loads and the cleaner runs grace-free.
 func TestOAuthCleaner_GraceKeyRemoved(t *testing.T) {
 	withGrace := minimalServerStorage + `  oauth_cleaner:

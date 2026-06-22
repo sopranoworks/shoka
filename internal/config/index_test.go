@@ -12,7 +12,7 @@ func TestLoad_IndexDefaults(t *testing.T) {
 	cfg, err := Load(writeConfig(t, minimalServerStorage))
 	require.NoError(t, err)
 
-	// Index repair worker defaults: enabled, 5m interval (mirroring lost+found).
+	// Index repair worker defaults: enabled, 5m interval (I1, mirroring lost+found).
 	assert.True(t, cfg.Storage.Index.IsEnabled())
 	assert.Equal(t, 5*time.Minute, cfg.Storage.Index.Interval.Std())
 }

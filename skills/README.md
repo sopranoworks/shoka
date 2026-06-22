@@ -45,7 +45,8 @@ Shape (minimal):
 It is **per-working-directory** (like `.git/config` is per-repo): each working
 directory declares its own assignment. Skills that operate on Shoka read this
 file for their namespace/project instead of hard-coding it; if it is absent, the
-agent runs the initial-setup guidance skill (`shoka-workspace-setup`) or asks the user, rather than assuming a default.
+agent runs the initial-setup guidance skill (`shoka-workspace-setup`, B-15 step
+c — not built yet) or asks the user, rather than assuming a default.
 
 ### Three distinct layers — do not conflate
 
@@ -61,7 +62,7 @@ of the CLI client config's connection fields, nor of its `default_namespace`/
 CLI* write by default", a different question from "which ns/project is *this
 agent in this working dir* responsible for").
 
-There is **no Go reader** of the workspace JSON — the **agent** is
+There is **no Go reader** of the workspace JSON in this step — the **agent** is
 the reader, by following the skill prose.
 
 ## Skills here

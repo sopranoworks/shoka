@@ -7,11 +7,11 @@ import { LibrarianStatusPage } from './LibrarianStatusPage'
 import { useIsSuperUser, useManagesAnyNamespace } from '../lib/authStatus'
 import styles from './SettingsPage.module.css'
 
-// SettingsPage is the right-pane content of the Settings rail mode. It reads the
-// selected item from the URL (`?item=`) — the sidebar's SettingsItemList drives it —
-// and renders that item's screen. Permission is re-checked here (not just hidden in
-// the list): a non-super-user reaching the user-management item sees a forbidden
-// notice (the authoritative gate is server-side on each ADMIN_* op).
+// SettingsPage is the right-pane content of the Settings rail mode (B-28 stage 3). It
+// reads the selected item from the URL (`?item=`) — the sidebar's SettingsItemList
+// drives it — and renders that item's screen. Permission is re-checked here (not just
+// hidden in the list): a non-super-user reaching the user-management item sees a
+// forbidden notice (the authoritative gate is server-side on each ADMIN_* op).
 export function SettingsPage() {
   const item = useRouterState({ select: (s) => (s.location.search as { item?: string }).item })
   const isSuperUser = useIsSuperUser()

@@ -3,9 +3,10 @@
 The Shoka web UI: a client-only React SPA, served as a static bundle embedded in
 the Go server, that reads project documentation over the `/ws/ui` WebSocket.
 
-> **Status:** a viewing-only experience (browse + read) at VS Code Web
-> calibre. There is no editor; file editing happens via the Shoka MCP
-> `write_file` tool.
+> **Status:** session 1 of the rebuild — a viewing-only experience (browse +
+> read) at VS Code Web calibre. Live auto-refresh (session 2), the editor
+> (session 3), and full-text search (session 4) land in later sessions. Until
+> the editor ships, file editing happens via the Shoka MCP `write_file` tool.
 
 ## Stack
 
@@ -45,10 +46,10 @@ new bundle. The Go server serves the SPA at the domain root and falls back to
 
 `vite.config.ts` sets `base: '/'` so `index.html` references assets with
 **absolute** paths (`/assets/...`). Shoka serves the UI only at the domain root,
-and a deep-link boot (opening e.g. `/p/shoka/notes-main/blob/backlog.md`
+and a deep-link boot (opening e.g. `/p/shoka/maintenance/blob/backlog.md`
 directly) must resolve its JS/CSS from the root, not against the deep URL. The
-prototype's `base: './'` produced relative paths that 404 at depth, so this build
-uses the absolute base instead.
+prototype's `base: './'` produced relative paths that 404 at depth — the v3 §0
+correction this build applies.
 
 ## Test
 
@@ -60,7 +61,8 @@ npm run test:e2e    # builds the bundle, then Playwright against a real binary
 `test:e2e` builds the Shoka binary (embedding the bundle), seeds a fixture data
 dir over `/ws/ui`, starts the server, and runs the calibre smoke suite
 (URL-as-state, deep-link boot, command palette, quick-open, theme persistence,
-responsive reflow). See `tests/e2e/global-setup.ts`.
+responsive reflow). See `tests/e2e/global-setup.ts`. CI wiring is a later,
+separate task.
 
 ## Keybindings
 
@@ -81,6 +83,7 @@ Theme, Copy Deep-link — each shows its keybinding inline (VS Code style).
 - `/p/$namespace/$project` — project view (tree in the sidebar, welcome content).
 - `/p/$namespace/$project/blob/$path` — rendered markdown / plain text (splat).
 
+The `/edit/$path` route lands in session 3.
 
 ## Data flow
 
@@ -90,7 +93,7 @@ client correlates responses to requests by FIFO order (the server answers one
 response per request, in order). Responses flow through TanStack Query, keyed
 `['projects']`, `['tree', ns, project]`, `['file', ns, project, path]`, so
 navigation is cache-driven and instant on revisit. Inbound `NOTIFY` frames are
-ignored.
+ignored in session 1; auto-refresh on `NOTIFY` is session 2.
 
 ## Layout
 

@@ -141,7 +141,7 @@ func TestMiddleware_PreservesFlusher(t *testing.T) {
 }
 
 func TestMiddleware_PreservesHijacker(t *testing.T) {
-	// The WebSocket-upgrade contract: the ResponseWriter the inner handler
+	// The WebSocket-upgrade contract (B-31): the ResponseWriter the inner handler
 	// receives must expose http.Hijacker, or gorilla/websocket's Upgrade (a direct
 	// w.(http.Hijacker) assertion) 500s and /ws/ui + /drafts/ break. Sibling of
 	// TestMiddleware_PreservesFlusher above.

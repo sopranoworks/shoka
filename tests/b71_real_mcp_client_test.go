@@ -24,14 +24,18 @@ import (
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
 )
 
-// End-to-end via the REAL test MCP client: internal/mcpclient, the thin Bearer-injecting
-// Streamable-HTTP client cmd/shoka-cli runs (the standalone full-OAuth-flow test client
-// lives at tests/e2e-oauth-proxy/client/main.go). This test drives that client over the
-// wire to a throwaway in-process server, exercising the whole OAuth surface (connect +
-// call a tool) under (a)–(e).
+// B-71 end-to-end via the REAL test MCP client (the original test-MCP-client lineage). STEP 1
+// (identification, in the completion report): the "original test MCP client" used during the
+// 2026-06-03 OAuth-core work is the loopback, self-started-server, real-mcp-go-sdk-client
+// integration-test pattern (the "B-45b lineage", e.g. cmd/shoka-cli/e2e_test.go). It is not a
+// distinct binary today: it was productized into internal/mcpclient (B-46b) — the thin
+// Bearer-injecting Streamable-HTTP client cmd/shoka-cli runs — and the standalone full-OAuth-flow
+// test client lives at tests/e2e-oauth-proxy/client/main.go (B-61/B-63). This test drives that
+// REAL client (internal/mcpclient) over the wire to a throwaway in-process server, exercising the
+// whole B-71 OAuth surface (connect + call a tool) under (a)–(e).
 //
-// NOTE: internal/mcpclient does NOT perform OAuth token ACQUISITION — by design
-// it is a thin Bearer client (it has no browser/PKCE OAuthHandler). So confidential
+// FINDING (directive §2b): internal/mcpclient does NOT perform OAuth token ACQUISITION — by design
+// it is a thin Bearer client (the richer browser/PKCE OAuthHandler is deferred). So confidential
 // (and DCR-domain) token acquisition is driven here by a minimal TEST-SCOPED OAuth-flow helper
 // (raw /authorize + /token), then the REAL client connects with the acquired bearer and calls a
 // tool. This keeps the product client thin while testing the end-to-end path through the real client.
@@ -97,7 +101,7 @@ func newB71Env(t *testing.T) b71Env {
 
 	// --- The built-in OAuth authorization server (/authorize, /token, /register) ---
 	verifier := oauth.NewVerifier(nil)
-	verifier.SetTrustedSource(store.TrustedDomain) // dynamic-domain trust
+	verifier.SetTrustedSource(store.TrustedDomain) // dynamic-domain trust (Stage 2c/2e)
 	var oauthTS *httptest.Server
 	mux := http.NewServeMux()
 	as := oauth.NewAuthServer(store, verifier, oauth.AuthServerConfig{
@@ -215,7 +219,7 @@ func connectAndCall(t *testing.T, mcpURL, token, tool string, args map[string]an
 	return nil, res.IsError
 }
 
-// (a) self-issued parity: the operator self-issued bearer still connects + calls a tool.
+// (a) self-issued parity: the operator self-issued bearer still connects + calls a tool after B-71.
 func TestB71RealClient_SelfIssued(t *testing.T) {
 	env := newB71Env(t)
 	rec, err := env.store.NewSeries(oauthstore.SelfIssuedClientID,
@@ -307,12 +311,13 @@ func TestB71RealClient_FiniteExpiry(t *testing.T) {
 
 // (e) dynamic-domain trust: a DCR client under a TRUSTED dynamic "domain" entry completes the full
 // flow and the real client calls a tool; an UNTRUSTED domain is rejected at /register, so no token
-// is ever issued.
+// is ever issued. (The MCP client is a bearer client — domain trust is enforced at the OAuth
+// registration/authorize layer the harness drives, "where applicable" per the directive.)
 func TestB71RealClient_DynamicDomainTrust(t *testing.T) {
 	env := newB71Env(t)
 	now := time.Now()
 
-	// Trust "trusted.example" with a per-domain consent.
+	// Trust "trusted.example" with a per-domain consent (Stage 2c/2e).
 	dom, err := env.store.CreateRegistration(oauthstore.RegistrationModeDomain, "trusted.example", now)
 	if err != nil {
 		t.Fatal(err)

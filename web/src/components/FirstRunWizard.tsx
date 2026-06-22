@@ -8,10 +8,10 @@ import {
 } from '../lib/authClient'
 import styles from './AuthScreen.module.css'
 
-// FirstRunWizard is the zero-config first-run setup: with no users yet, the first
-// person to complete it becomes the wildcard admin. Password is the required
-// floor; TOTP is an optional companion enrolled here; a passkey can be added
-// immediately after when the origin is secure-context capable.
+// FirstRunWizard is the zero-config first-run setup (B-28 stage 1): with no users
+// yet, the first person to complete it becomes the wildcard admin. Password is the
+// required floor; TOTP is an optional companion enrolled here; a passkey can be
+// added immediately after when the origin is secure-context capable.
 export function FirstRunWizard({
   passkeyEnabled,
   onDone,

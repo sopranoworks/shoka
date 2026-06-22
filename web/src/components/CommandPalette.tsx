@@ -76,8 +76,8 @@ export function CommandPalette() {
   searchProjectRef.current = searchProject
 
   // New file in the project in context (path chosen at Save time). When a file is
-  // open, carry its directory so the create dialog prefills that location;
-  // the path stays editable to any nested target.
+  // open, carry its directory so the create dialog prefills that location
+  // (B-31 fix #3); the path stays editable to any nested target.
   const newFileInProject = useCallback(() => {
     if (!view.namespace || !view.project) return
     const launchDir = view.path ? dirOf(view.path) : ''
@@ -88,9 +88,9 @@ export function CommandPalette() {
     })
   }, [view, navigate])
 
-  // Move / Rename the file in context. These open the move/rename dialog; the
-  // move is a pure path change, so the dialog goes straight to the move with no
-  // link interstitial.
+  // Move / Rename the file in context. These open the move/rename dialog (the
+  // operator's primary surface); the move is a pure path change, so the dialog
+  // goes straight to the move with no link interstitial.
   const moveCurrentFile = useCallback(() => {
     if (
       (view.route !== 'blob' && view.route !== 'edit') ||
@@ -301,7 +301,7 @@ export function CommandPalette() {
 
             {/* Admin group — exposed only when the admin predicate is true. This
                 UI gate is SECONDARY; the authoritative gate is the server-side
-                admin check on OAUTH_LIST/OAUTH_REVOKE (manager.go). */}
+                admin check on OAUTH_LIST/OAUTH_REVOKE (manager.go §2.1a). */}
             {isAdmin && (
               <Command.Group heading="Admin" className={styles.group}>
                 <CmdItem

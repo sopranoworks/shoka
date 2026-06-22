@@ -84,7 +84,7 @@ storage:
 }
 
 func TestLoad_OAuthTransport(t *testing.T) {
-	// The OAuth transport's fields live under server.mcp.oauth; "is OAuth
+	// B-50: the OAuth transport's fields live under server.mcp.oauth; "is OAuth
 	// active" is the presence of mcp.oauth.listen (no separate enable flag). The
 	// former server.auth.oauth block is gone.
 	yamlContent := `
@@ -121,12 +121,12 @@ storage:
 	assert.Equal(t, []string{"connector.example"}, cfg.Server.MCP.OAuth.TrustedClientMetadataDomains)
 	assert.Equal(t, 2*time.Hour, cfg.Server.MCP.OAuth.AccessTokenTTL.Std())
 	assert.False(t, cfg.Server.Auth.Enabled)
-	// registration_mode defaults to cimd (today's behaviour) when absent.
+	// B-63 §2.3: registration_mode defaults to cimd (today's behaviour) when absent.
 	assert.Equal(t, "", cfg.Server.MCP.OAuth.RegistrationMode)
 	assert.Equal(t, "cimd", cfg.Server.MCP.OAuth.RegistrationModeOrDefault())
 }
 
-// TestLoad_OAuthRegistrationMode is the mode switch: registration_mode is
+// TestLoad_OAuthRegistrationMode is the B-63 §2.3 mode switch: registration_mode is
 // loaded verbatim, defaults to cimd when absent, and rejects any value other than
 // cimd|dcr so a typo cannot leave the AS advertising neither posture.
 func TestLoad_OAuthRegistrationMode(t *testing.T) {
@@ -219,7 +219,7 @@ storage:
 	assert.False(t, cfg.Server.MCP.Plain.BearerAuth)
 }
 
-// TestLoad_MCPTransportPresence is the presence matrix: each MCP transport
+// TestLoad_MCPTransportPresence is the B-50 presence matrix: each MCP transport
 // opens iff its listen is set; both is valid; neither is a startup error.
 func TestLoad_MCPTransportPresence(t *testing.T) {
 	write := func(t *testing.T, mcpBlock string) string {
@@ -330,7 +330,7 @@ server:
 		assert.Contains(t, err.Error(), "log.format")
 	})
 
-	// The destination selector (output) + the bounded file knobs.
+	// B-66 — the destination selector (output) + the bounded file knobs.
 	t.Run("output defaults to empty (stderr resolved later)", func(t *testing.T) {
 		cfg, err := Load(write(t, base))
 		require.NoError(t, err)
@@ -461,7 +461,7 @@ server:
 	})
 }
 
-// writeConfig is a small helper for the config tests.
+// writeConfig is a small helper for the storage-redesign config tests.
 func writeConfig(t *testing.T, body string) string {
 	t.Helper()
 	tmpFile, err := os.CreateTemp("", "config*.yaml")
@@ -488,7 +488,7 @@ func TestLoad_StorageRedesignDefaults(t *testing.T) {
 	cfg, err := Load(writeConfig(t, minimalServerStorage))
 	require.NoError(t, err)
 
-	// Baked-in defaults applied when the blocks are absent.
+	// §12 baked-in defaults applied when the blocks are absent.
 	assert.Equal(t, 5*time.Minute, cfg.FileLock.MaxLeaseDuration.Std())
 	assert.Equal(t, 1*time.Second, cfg.FileLock.ReaperInterval.Std())
 	assert.Equal(t, 1000, cfg.WAL.MaxEntries)

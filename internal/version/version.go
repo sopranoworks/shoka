@@ -2,8 +2,8 @@
 //
 // Both binaries (cmd/shoka, the server, and cmd/shoka-cli) import this so a
 // `--version` flag and the MCP get_server_info implementation report one
-// consistent string. Bump Version here for a release; the repository is tagged
-// separately (the version string and the git tag are kept in step by
+// consistent string. Bump Version here for a release; the operator tags the
+// repository separately (the version string and the git tag are kept in step by
 // convention, not wired together).
 package version
 

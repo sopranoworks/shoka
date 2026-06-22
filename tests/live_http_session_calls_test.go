@@ -17,7 +17,7 @@ import (
 
 func TestLiveHTTPSessionCalls(t *testing.T) {
 	// Parameterized on log level like the interop test, so the debug run produces
-	// a server-side log.
+	// a server-side log the completion report can include.
 	for _, level := range []string{"info", "debug"} {
 		level := level
 		t.Run(level, func(t *testing.T) {
@@ -45,7 +45,7 @@ func TestLiveHTTPSessionCalls(t *testing.T) {
 			noArg := discoverNoArgTools(ctx, t, sess)
 			if len(noArg) == 0 {
 				t.Fatalf("no no-argument tool discovered; cannot exercise sequential "+
-					"calls on one session. server log: %s", logPath)
+					"calls on one session (this is itself a finding). server log: %s", logPath)
 			}
 
 			// Build the call sequence: if there are at least 3 no-arg tools, call

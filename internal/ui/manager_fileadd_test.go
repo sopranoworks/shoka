@@ -12,7 +12,7 @@ import (
 )
 
 // b64 is the standard base64 encoding of b — the wire form a dropped file's bytes
-// take on the external file drag-and-drop ADD path.
+// take on the external file drag-and-drop ADD path (B-28).
 func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
 
 // TestWSUI_SaveBase64_AllowlistedWritesByteFaithful: a SAVE_FILE with
@@ -54,10 +54,11 @@ func TestWSUI_SaveBase64_DisallowedFormatRejected(t *testing.T) {
 	}
 }
 
-// TestWSUI_SaveBase64_NoSilentOverwrite is the core no-silent-overwrite guard: a
-// base64 SAVE_FILE whose destination already exists, sent with NO if_match, is REFUSED
-// with a CONFLICT carrying the current etag (it does NOT clobber) — mirroring
-// move_file. Re-sending with that etag as if_match confirms the overwrite and succeeds.
+// TestWSUI_SaveBase64_NoSilentOverwrite is the core no-silent-overwrite guard
+// (operator decision ②): a base64 SAVE_FILE whose destination already exists, sent
+// with NO if_match, is REFUSED with a CONFLICT carrying the current etag (it does
+// NOT clobber) — mirroring move_file. Re-sending with that etag as if_match
+// confirms the overwrite and succeeds.
 func TestWSUI_SaveBase64_NoSilentOverwrite(t *testing.T) {
 	conn, s, _, _ := versioningFixture(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "exists.md", "original\n", nil); err != nil {

@@ -26,7 +26,7 @@ func newHandleBytes() ([]byte, error) {
 // used, or expired.
 var ErrInvalidInvite = errors.New("userstore: invalid or expired invite")
 
-// --- user administration -------------------------------------
+// --- user administration (B-28 stage 3) -------------------------------------
 
 // UserInfo is the no-secret view of a user for the management screen.
 type UserInfo struct {
@@ -139,7 +139,7 @@ func (s *Store) SetUserDisabled(email string, disabled bool) error {
 // password. The caller supplies the already-hashed PHC string (argon2id), keeping the
 // store policy-agnostic (HashPassword/ValidatePassword live at the call site). Returns
 // ErrNotFound if the user does not exist. This is the shared primitive behind BOTH the
-// admin reset ws op and the operator-local startup-flag reset. The
+// admin reset ws op (case 1) and the operator-local startup-flag reset (case 2). The
 // caller is responsible for any cross-store cleanup (OAuth token revocation) since
 // oauthstore is separate.
 func (s *Store) SetUserPassword(email, passwordHash string) error {
@@ -225,11 +225,11 @@ func dropSessionsTx(tx *bolt.Tx, emailKey string) error {
 
 // RewriteScopes applies fn to every user's scope AND every pending invite's scope,
 // rewriting any record whose scope fn changes — the cascade cleanup after a namespace/
-// project delete. fn is a pure scope→scope transform (the authz prune helpers); the
-// store stays grammar-agnostic (it treats Scope as opaque). It returns the number of
-// records changed (users + invites). One write transaction; keys are collected during
-// each scan and written after it, never mutating mid-iteration (the RemoveUser /
-// DeleteDeadSeries discipline).
+// project delete (B-28 ns/proj management). fn is a pure scope→scope transform (the
+// authz prune helpers); the store stays grammar-agnostic (it treats Scope as opaque). It
+// returns the number of records changed (users + invites). One write transaction; keys
+// are collected during each scan and written after it, never mutating mid-iteration
+// (the RemoveUser / DeleteDeadSeries discipline).
 func (s *Store) RewriteScopes(fn func(scope string) string) (int, error) {
 	changed := 0
 	err := s.db.Update(func(tx *bolt.Tx) error {
@@ -300,7 +300,7 @@ func (s *Store) RewriteScopes(fn func(scope string) string) (int, error) {
 	return changed, err
 }
 
-// --- invites --------------------------------------------------
+// --- invites (B-28 stage 3) --------------------------------------------------
 
 // InviteRecord is one outstanding invitation: a hash of the single-use code (the
 // code itself is shown once at creation and never stored), the invited email, the

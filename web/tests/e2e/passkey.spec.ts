@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// The real-browser passkey ceremony. WebAuthn needs a genuine secure context, so this
-// MUST run in a real browser with a virtual authenticator (a jsdom unit test cannot —
-// the trash-DnD spec is the same case). It stands up its OWN Shoka server with passkeys
-// enabled (rp_id=localhost, the secure-context dev origin) and an EMPTY user store so
-// the first-run wizard appears, then drives:   register: first-run wizard -> create
-// admin -> enrol a passkey (attestation);   assert:   drop the session -> login screen
-// -> sign in with the passkey (assertion).
+// B-28 stage 1 — the real-browser passkey ceremony. WebAuthn needs a genuine secure
+// context, so this MUST run in a real browser with a virtual authenticator (a jsdom
+// unit test cannot — the trash-DnD lesson). It stands up its OWN Shoka server with
+// passkeys enabled (rp_id=localhost, the secure-context dev origin) and an EMPTY user
+// store so the first-run wizard appears, then drives:
+//   register: first-run wizard -> create admin -> enrol a passkey (attestation);
+//   assert:   drop the session -> login screen -> sign in with the passkey (assertion).
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '..', '..', '..')

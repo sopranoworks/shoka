@@ -1,6 +1,6 @@
 import { wsClient } from './wsClient'
 
-// Self-service "My Account" ops over /ws/ui. Unlike adminOps these are NOT
+// Self-service "My Account" ops over /ws/ui (B-28). Unlike adminOps these are NOT
 // super-user-only — any authenticated user may call them, and they act on the
 // caller's OWN account only (the server takes the identity from the session, never
 // from these payloads — there is no target field to send). Email is the account id

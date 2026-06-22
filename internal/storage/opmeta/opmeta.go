@@ -1,6 +1,6 @@
 // Package opmeta defines the machine-readable operation metadata Shoka embeds in
 // each commit message as a single `Shoka-Op:` trailer line, and the FORMAT gate
-// that validates it.
+// that validates it (the 2026-06-18 deleted-log accuracy directive).
 //
 // Why a commit-message trailer: Shoka is an agent-facing store and git is a
 // non-exposed backend, so a commit message is a fine carrier for structured

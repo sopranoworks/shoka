@@ -2,7 +2,7 @@
   display: flex;
   flex-direction: column;
   /* flex:1 (not height:100%) so the sidebar view shares the flex-column sidebar
-     Panel with the in-column trash pane below it: the view yields
+     Panel with the in-column trash pane below it (B-31 fix G): the view yields
      space when the trash pane opens, instead of the trash floating over it. */
   flex: 1;
   min-height: 0;
@@ -104,7 +104,7 @@
 }
 
 
-/* Settings rail mode: the permission-filtered item list. */
+/* Settings rail mode: the permission-filtered item list (B-28 stage 3). */
 .settingsItem {
   display: block;
   padding: 0.45rem 0.75rem;

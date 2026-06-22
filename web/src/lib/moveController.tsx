@@ -23,7 +23,7 @@ import { MoveCollisionWarning } from '../components/MoveCollisionWarning'
 // directly; they all call requestMove (open the dialog) or executeMove (move a
 // known target directly, e.g. drag-drop / inline rename).
 //
-// A move is a PURE PATH CHANGE: there is NO link surface anywhere here —
+// A move is a PURE PATH CHANGE (B-33): there is NO link surface anywhere here —
 // no pre-scan, no "N links" count, no links_rewritten display. Submitting the
 // dialog goes straight to the move; the only interstitial is the collision
 // warning, and only when the target is already occupied.

@@ -62,9 +62,9 @@ export function FileTree({
   const { add: addToast } = useToast()
   // The shared react-dnd manager from Shell's DndProvider: passing it to <Tree
   // dndManager> makes react-arborist use the SAME manager the trash box's useDrop
-  // uses, so a row dragged onto the trash box is delivered by react-dnd. Without
-  // this, arborist would spin up its own HTML5 backend and the trash box could
-  // never receive an arborist drag.
+  // uses, so a row dragged onto the trash box is delivered by react-dnd (B-31
+  // RE-OPEN fix F). Without this, arborist would spin up its own HTML5 backend and
+  // the trash box could never receive an arborist drag.
   const dndManager = useDragDropManager()
   const data = useMemo(() => toTreeNodes(nodes), [nodes])
   const treeRef = useRef<TreeApi<TreeNode> | null>(null)
@@ -325,13 +325,13 @@ function Row({
       data-active={isActive}
       data-reserved={isReserved}
       // Folder rows carry their path so the external-file dropzone (FileDropzone)
-      // can resolve a drop onto this folder to that destination prefix; file rows
-      // have none, so a drop on a file falls through to the project root.
+      // can resolve a drop onto this folder to that destination prefix (B-28); file
+      // rows have none, so a drop on a file falls through to the project root.
       data-dir-path={!node.data.isFile ? node.data.path : undefined}
       // The drag is driven entirely by react-arborist's react-dnd useDrag (via the
       // dragHandle ref). Dropping a row on the trash box is delivered by react-dnd to
       // ShellRail's useDrop, which reads the node id (a file path) — no out-of-band
-      // drag bridge.
+      // drag bridge (B-31 RE-OPEN fix F).
       onClick={(e) => {
         e.stopPropagation()
         if (node.data.isFile) {

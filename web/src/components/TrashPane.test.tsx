@@ -32,7 +32,7 @@ describe('TrashPane', () => {
     ).toBeInTheDocument()
   })
 
-  // Structural mis-click safety: Cancel is the PROMINENT action;
+  // Directive #6 — structural mis-click safety: Cancel is the PROMINENT action;
   // the immediate "Delete now" is separated and non-prominent, so a mis-click
   // lands on "keep my file", never on destruction.
   it('#6 mis-click safety: Cancel is prominent; Delete-now is separated/non-prominent', () => {

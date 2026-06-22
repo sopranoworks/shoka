@@ -34,7 +34,7 @@ func okHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 }
 
-// The OAuth listener handler: the discovery documents are reachable
+// The OAuth listener handler (B-50 phase 2): the discovery documents are reachable
 // without a token while the MCP catch-all stays auth-enforced.
 func TestOAuthListenerHandlerDiscoveryReachable(t *testing.T) {
 	a := auth.New(auth.Config{Enabled: true, Tokens: []string{"secret"}})
@@ -78,7 +78,7 @@ func TestOAuthListenerHandlerMountsAuthServer(t *testing.T) {
 	}
 }
 
-// The plain port wraps the bare MCP handler with its own
+// The plain port (B-50 phase 2) wraps the bare MCP handler with its own
 // static-bearer-or-none authenticator and mounts NO discovery/AS surface. With
 // bearer_auth on (Enabled+Tokens) it enforces the static token and the well-known
 // paths fall through to the auth gate; with bearer_auth off (the zero Config) it
@@ -100,7 +100,7 @@ func TestPlainPortHandlerAuthAndNoDiscovery(t *testing.T) {
 	}
 }
 
-// The Web/non-MCP routes (/drafts/, /ws/ui, /api/) authenticate
+// B-50 phase 3: the Web/non-MCP routes (/drafts/, /ws/ui, /api/) authenticate
 // against server.auth's static-bearer tokens + WS origin policy ONLY — never the
 // OAuth ValidateToken closure (an OAuth access token is an MCP-client credential
 // and must not gate a browser route). webAuthConfig must therefore strip all OAuth
@@ -136,8 +136,9 @@ func TestWebAuthConfigHasNoOAuthClosure(t *testing.T) {
 
 // With server.auth disabled (the default single-operator local mode) the Web /api
 // route is open — the pinned non-OAuth gate when server.auth is unset. This proves
-// a browser with NO token can reach /api/ (the recovery dialog): an OAuth-wrapped
-// /api/ would lock the browser out whenever the OAuth transport is configured.
+// a browser with NO token can reach /api/ (the recovery dialog), the intended
+// latent-bug fix: at HEAD, /api/ was OAuth-wrapped and locked the browser out
+// whenever the OAuth transport was configured.
 func TestWebAuthConfigDisabledIsOpen(t *testing.T) {
 	gate := auth.New(webAuthConfig(config.AuthConfig{Enabled: false})).Middleware(okHandler())
 	if code := mcpProbe(t, gate, "/api/recover"); code != http.StatusOK {
@@ -145,9 +146,11 @@ func TestWebAuthConfigDisabledIsOpen(t *testing.T) {
 	}
 }
 
-// /drafts/ and /ws/ui run on the same server.auth policy via the non-OAuth
-// webAuth. Their gate carries the ?token= query fallback (browsers cannot
-// set an Authorization header on a WS handshake) and the WS origin policy.
+// /drafts/ and /ws/ui already used the static-bearer/query-token path at HEAD;
+// after decoupling they run on the same server.auth policy via the non-OAuth
+// webAuth. Their gate is unchanged: the ?token= query fallback (browsers cannot
+// set an Authorization header on a WS handshake) and the WS origin policy are
+// carried through exactly as before — only the authenticator instance changed.
 func TestWebAuthConfigCarriesWSPolicyUnchanged(t *testing.T) {
 	a := auth.New(webAuthConfig(config.AuthConfig{
 		Enabled:        true,
@@ -175,7 +178,7 @@ func TestWebAuthConfigCarriesWSPolicyUnchanged(t *testing.T) {
 	}
 }
 
-// startupPostures by case: each opened surface is summarised by
+// startupPostures by case (B-50 phase 4): each opened surface is summarised by
 // presence + auth posture as a category — plain unauthenticated vs static-bearer
 // per bearer_auth, oauth always OAuth-protected, web always OAuth-free (open vs
 // static-bearer per server.auth.enabled). The MCP ports appear only when their
@@ -229,7 +232,7 @@ func TestDescribeStartupPostures(t *testing.T) {
 		if !ok || p.Auth != "oauth-protected" {
 			t.Fatalf("oauth posture = %+v, ok=%v; want auth=oauth-protected", p, ok)
 		}
-		// The posture names the advertised registration mode (default cimd).
+		// B-63 §0.1: the posture names the advertised registration mode (default cimd).
 		if p.Policy != "cimd-registration" {
 			t.Fatalf("oauth posture policy = %q; want cimd-registration (default)", p.Policy)
 		}
@@ -265,7 +268,7 @@ func TestDescribeStartupPostures(t *testing.T) {
 	})
 }
 
-// The KEY CHECK: no startup posture field may contain a listen address,
+// The phase-4 KEY CHECK: no startup posture field may contain a listen address,
 // external_url, token, or trusted-domain value. We seed the config with sentinel
 // secrets/addresses and assert NONE of them appears in any posture field.
 func TestDescribeStartupPostures_NoAddressOrSecret(t *testing.T) {

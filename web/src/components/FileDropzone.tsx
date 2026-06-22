@@ -6,8 +6,8 @@ import { useToast } from '../lib/toast'
 import { addDroppedFile, type AddOutcome } from '../lib/fileAdd'
 import styles from './FileDropzone.module.css'
 
-// External file drag-and-drop ADD. A NATIVE file dropzone over the explorer panel:
-// it accepts OS files (react-dnd NativeTypes.FILE / DataTransfer.files), a
+// External file drag-and-drop ADD (B-28). A NATIVE file dropzone over the explorer
+// panel: it accepts OS files (react-dnd NativeTypes.FILE / DataTransfer.files), a
 // DIFFERENT drop type from the internal-node 'NODE' trash drag — so dropping a
 // tree row is still a trash/move, and dropping an OS file ADDS it. The actual
 // ingest reuses the existing /ws/ui SAVE_FILE base64 path (lib/fileAdd).

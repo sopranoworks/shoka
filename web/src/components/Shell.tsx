@@ -65,7 +65,7 @@ export function Shell({ children }: { children: ReactNode }) {
         tree (react-arborist, via FileTree's <Tree dndManager>) and the trash box
         (ShellRail's useDrop) participate in the SAME DnD context, so dragging a
         tree row onto the trash box is delivered by react-dnd natively — the same
-        path as an in-tree move. The earlier native-event
+        path as an in-tree move (B-31 RE-OPEN fix F). The earlier native-event
         bridge could not receive the drop: react-dnd suppresses the native drop over
         a non-react-dnd target. */}
     <DndProvider backend={HTML5Backend}>
@@ -97,7 +97,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 >
                   {/* The sidebar column splits vertically: the view (file tree)
                       above, the trash pane as an in-column collapsible section
-                      below. SidebarTrash renders nothing when the
+                      below (B-31 fix G). SidebarTrash renders nothing when the
                       pane is closed, so the view fills the column. */}
                   <Sidebar view={activeRail} />
                   <SidebarTrash />
@@ -152,7 +152,7 @@ function useActiveProjectRef(): { ns: string; proj: string } | null {
 // it, react-dnd delivers the node and we enqueue that file through the SAME
 // enqueuePath as right-click Delete… (deferred grace, etag unchanged). `isOver`
 // drives the drop affordance. ShellRail lives inside Shell's DndProvider, so its
-// useDrop shares the manager react-arborist uses.
+// useDrop shares the manager react-arborist uses (B-31 RE-OPEN fix F).
 function ShellRail({
   active,
   onSelect,

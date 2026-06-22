@@ -42,19 +42,19 @@ const (
 	// carries the current etag) without parsing a free-form error string.
 	MsgConflict      MessageType = "CONFLICT"
 	MsgCreateProject MessageType = "CREATE_PROJECT"
-	// Project and namespace management: the destructive + identity ops. Project
+	// B-28 ns/proj management part 1: the destructive + identity ops. Project
 	// create/delete = admin on the target namespace; namespace create/delete =
 	// super-user only (gated via authz.IsSuperUser in the gate, see wsSuperUserOps).
 	MsgDeleteProject   MessageType = "DELETE_PROJECT"
 	MsgCreateNamespace MessageType = "CREATE_NAMESPACE"
 	MsgDeleteNamespace MessageType = "DELETE_NAMESPACE"
-	// Managed-namespace health (read, admin-filtered) + the recovery
+	// B-28 stage B: managed-namespace health (read, admin-filtered) + the recovery
 	// actions (drop_missing / clean_orphaned / adopt).
 	MsgNamespaceHealth  MessageType = "NAMESPACE_HEALTH"
 	MsgNamespaceRecover MessageType = "NAMESPACE_RECOVER"
-	// MsgMoveProject moves a project between namespaces — super-user only.
+	// MsgMoveProject moves a project between namespaces (B-28 project move) — super-user only.
 	MsgMoveProject MessageType = "MOVE_PROJECT"
-	// Rename: RENAME_PROJECT renames a project within its namespace (admin on the
+	// B-28 ns/proj rename: RENAME_PROJECT renames a project within its namespace (admin on the
 	// namespace — wsLevels), RENAME_NAMESPACE relabels a whole namespace (super-user —
 	// wsSuperUserOps).
 	MsgRenameProject   MessageType = "RENAME_PROJECT"
@@ -87,10 +87,10 @@ const (
 	MsgRecoverProject MessageType = "RECOVER_PROJECT"
 	MsgRecoverAck     MessageType = "RECOVER_ACK"
 	// MsgNotify carries one notify.Event pushed from the server to the browser (the
-	// auto-refresh path). It rides the same {type,payload} envelope.
+	// 2026-05-31 auto-refresh directive). It rides the same {type,payload} envelope.
 	MsgNotify MessageType = "NOTIFY"
-	// MsgLibrarianStatus returns the cached ask_the_librarian health snapshot;
-	// MsgRefreshLibrarianStatus re-runs the one-call
+	// MsgLibrarianStatus returns the cached ask_the_librarian health snapshot
+	// (B-73 config-and-validation); MsgRefreshLibrarianStatus re-runs the one-call
 	// health-check and returns the fresh snapshot. Both carry a LibrarianStatus
 	// payload and are admin-only (they expose config validity, never the API key).
 	MsgLibrarianStatus        MessageType = "LIBRARIAN_STATUS"
@@ -166,7 +166,7 @@ type MoveFilePayload struct {
 
 // MoveAckPayload is the MOVE_ACK frame's body. LinksRewritten is currently always 0
 // (a move is a pure path change); the field is reserved for the future reverse-link
-// index re-enablement.
+// index re-enablement (B-33/B-34).
 type MoveAckPayload struct {
 	SourcePath     string `json:"source_path"`
 	TargetPath     string `json:"target_path"`
@@ -222,17 +222,18 @@ type FileNode struct {
 // admin-level in uiws.CoreLevels) — there is no separate admin seam.
 
 type Manager struct {
-	// CoreHandlers is the embedded auth/user/OAuth slice, living in pkg/uiws: it owns the
-	// user + OAuth stores and the ACCOUNT_*/ADMIN_*/OAUTH_* handlers. Embedding a pointer (so
-	// the setters mutate the shared holder) promotes every core method/field onto *Manager,
-	// so the dispatch switch, the SetUserStore/SetOAuthStore wiring in cmd/shoka, and the
-	// tests reach them directly. The holder needs NO StorageService, so the slice is
-	// independently constructible by a second program.
+	// CoreHandlers is the embedded auth/user/OAuth slice (the 2026-06-21 extraction,
+	// now living in pkg/uiws): it owns the user + OAuth stores and the ACCOUNT_*/
+	// ADMIN_*/OAUTH_* handlers. Embedding a pointer (so the setters mutate the shared
+	// holder) promotes every core method/field onto *Manager, so the dispatch switch,
+	// the SetUserStore/SetOAuthStore wiring in cmd/shoka, and the tests reach them
+	// exactly as before — Shoka's behaviour is unchanged. The holder needs NO
+	// StorageService, so the slice is independently constructible by a second program.
 	*uiws.CoreHandlers
 	storage storage.StorageService
 	drafts  *drafts.Manager
 	notify  *notify.Center
-	// librarianStatus holds the cached ask_the_librarian health; nil when
+	// librarianStatus holds the cached ask_the_librarian health (B-73); nil when
 	// the librarian is not wired (e.g. the LLM is not configured). The handlers
 	// treat nil as "unconfigured".
 	librarianStatus *libstatus.Checker
@@ -297,7 +298,7 @@ func (m *Manager) SetOriginChecker(fn func(*http.Request) bool) {
 func (m *Manager) NotifyDrops() int64 { return m.notifyDrops.Load() }
 
 // userIdentity returns the owning-user identity for a web write. When the connection
-// carries an authenticated session principal, the logged-in user's
+// carries an authenticated session principal (B-28 stage 1), the logged-in user's
 // email is the git Author (email = account = git author). Otherwise it returns the
 // empty User, which identity.Resolve fills with the configured single operator — the
 // pre-login behaviour, preserved so an empty user store is never locked out. It reads
@@ -329,9 +330,9 @@ var wsLevels = map[MessageType]uiws.Op{
 	MsgMoveFile:   {Level: authz.LevelWrite, Global: false},
 	MsgDeleteFile: {Level: authz.LevelWrite, Global: false},
 
-	// Project create/delete = admin on the target namespace. The namespace ops
-	// (CREATE/DELETE_NAMESPACE) are super-user only — wsSuperUserOps, not this
-	// namespace-targeted table.
+	// Project create/delete = admin on the target namespace (B-28; create RAISED from
+	// write). The namespace ops (CREATE/DELETE_NAMESPACE) are super-user only —
+	// wsSuperUserOps, not this namespace-targeted table.
 	MsgCreateProject: {Level: authz.LevelAdmin, Global: false},
 	MsgDeleteProject: {Level: authz.LevelAdmin, Global: false},
 
@@ -358,7 +359,7 @@ var wsLevels = map[MessageType]uiws.Op{
 }
 
 // wsSuperUserOps are the /ws/ui messages that require a SUPER-USER (wildcard admin), not
-// merely admin-on-a-namespace — namespace create/delete/move/rename. They are
+// merely admin-on-a-namespace — namespace create/delete/move/rename (B-28). They are
 // gated via authz.IsSuperUser, checked FIRST, and are deliberately absent from the level
 // tables. They are all document ops (the auth/user/OAuth core contributes none).
 var wsSuperUserOps = map[MessageType]bool{
@@ -375,19 +376,20 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
-	// NewClient captures the WebUI session principal from the upgrade
+	// NewClient captures the WebUI session principal (B-28 stage 1) from the upgrade
 	// request context (attached by authapi.Middleware) so web writes are authored as
 	// the logged-in user and the gate can read the connection's scope.
 	client := uiws.NewClient(conn, fmt.Sprintf("ws-%d", m.connSeq.Add(1)), r)
 
 	// Subscribe to the notification center and forward events to this browser as
 	// NOTIFY messages. The callback is non-blocking: it pushes onto a bounded
-	// buffer and drops on full so a slow client cannot stall the publisher. A nil center
-	// yields a no-op subscription.
+	// buffer and drops on full so a slow client cannot stall the publisher
+	// (directive §4.2 / §5.3). A nil center yields a no-op subscription.
 	//
 	// SubscribeAs ties the subscription to this connection's sender id so the
-	// center excludes this connection from events it originated: a write made on this
-	// connection is not echoed back to it as if a second actor had made it.
+	// center excludes this connection from events it originated (2026-06-01
+	// sender-exclusion directive): a write made on this connection is not echoed
+	// back to it as if a second actor had made it.
 	events := make(chan notify.Event, 64)
 	unsubscribe := m.notify.SubscribeAs(client.ID, func(e notify.Event) {
 		select {
@@ -422,7 +424,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		// The single /ws/ui authorization gate: every message is
+		// The single /ws/ui authorization gate (B-28 stage-2 flip): every message is
 		// checked here, before its handler, through the shared authz.Authorize — not
 		// scattered into the handlers. A refusal sends PERMISSION_DENIED and skips the
 		// handler.
@@ -503,7 +505,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // ProjectInfo is one project entry in the GET_PROJECTS response: its namespace,
 // name, and health state (healthy | corrupted | dangerous) for the status badge.
-// The namespace lets the Web UI group and filter across namespaces.
+// The namespace lets the Web UI group and filter across namespaces (B-13 / B-22).
 type ProjectInfo struct {
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
@@ -524,7 +526,7 @@ type projectRecoverer interface {
 }
 
 // projectDeleter / namespaceManager are the optional storage capabilities behind the
-// project/namespace destructive ops, type-asserted (like projectRecoverer) so
+// B-28 ns/proj-management destructive ops, type-asserted (like projectRecoverer) so
 // StorageService stays unwidened.
 type projectDeleter interface {
 	DeleteProject(ctx context.Context, namespace, projectName string) error
@@ -535,13 +537,13 @@ type namespaceManager interface {
 	DeleteNamespace(ctx context.Context, namespace string) error
 }
 
-// projectMover is the optional storage capability behind MOVE_PROJECT.
+// projectMover is the optional storage capability behind MOVE_PROJECT (B-28 project move).
 type projectMover interface {
 	MoveProject(ctx context.Context, oldNamespace, projectName, newNamespace string) error
 }
 
 // projectRenamer / namespaceRenamer are the optional storage capabilities behind
-// RENAME_PROJECT / RENAME_NAMESPACE.
+// RENAME_PROJECT / RENAME_NAMESPACE (B-28 ns/proj rename).
 type projectRenamer interface {
 	RenameProject(ctx context.Context, namespace, oldName, newName string) error
 }
@@ -551,7 +553,7 @@ type namespaceRenamer interface {
 }
 
 // namespaceHealthReader / namespaceRecoverer are the optional storage capabilities behind
-// the health + recovery ops, type-asserted like the others.
+// the B-28 stage-B health + recovery ops, type-asserted like the others.
 type namespaceHealthReader interface {
 	CheckAllHealth() storage.HealthReport
 }
@@ -565,8 +567,9 @@ type namespaceRecoverer interface {
 
 // handleGetProjects returns one entry per project across every namespace, each
 // carrying its namespace, name, and health state. The payload's namespace field
-// is ignored: the Web UI receives the full set and filters client-side. The state
-// badge and recovery dialog read the same state field.
+// is ignored: the Web UI receives the full set and filters client-side (B-13 /
+// B-22). The state badge and recovery dialog (storage redesign) read the same
+// state field, unchanged.
 func (m *Manager) handleGetProjects(client *uiws.Client, payload json.RawMessage) {
 	namespaces, err := m.storage.ListNamespaces()
 	if err != nil {
@@ -582,7 +585,7 @@ func (m *Manager) handleGetProjects(client *uiws.Client, payload json.RawMessage
 			client.SendError(fmt.Sprintf("Failed to list projects: %v", err))
 			return
 		}
-		// Global-read filter: a logged-in
+		// Global-read filter (B-28 stage 3, the deferred stage-2 item): a logged-in
 		// scoped user sees only the namespaces it has at least read on; a super-user
 		// (or the no-principal no-lockout connection) sees all. Result-shaping after
 		// the gate already authorized the global read.
@@ -608,7 +611,7 @@ func (m *Manager) handleCreateProject(client *uiws.Client, payload json.RawMessa
 	}
 
 	// Sender identity: this connection originated the create, so the resulting
-	// project.create NOTIFY must not be echoed back to it.
+	// project.create NOTIFY must not be echoed back to it (2026-06-01 directive).
 	ctx := notify.WithSender(context.Background(), client.ID)
 	if err := m.storage.CreateProjectCtx(ctx, p.Namespace, p.ProjectName); err != nil {
 		client.SendError(fmt.Sprintf("Failed to create project: %v", err))
@@ -681,7 +684,7 @@ func (m *Manager) handleDeleteNamespace(client *uiws.Client, payload json.RawMes
 	client.SendResponse(MsgDeleteNamespace, map[string]string{"status": "ok"})
 }
 
-// MoveProjectPayload is the /ws/ui project-move request. namespace is the SOURCE;
+// MoveProjectPayload is the /ws/ui project-move request (B-28). namespace is the SOURCE;
 // newNamespace the TARGET (must pre-exist). super-user-gated (wsSuperUserOps).
 type MoveProjectPayload struct {
 	Namespace    string `json:"namespace"`
@@ -708,7 +711,7 @@ func (m *Manager) handleMoveProject(client *uiws.Client, payload json.RawMessage
 	client.SendResponse(MsgMoveProject, map[string]string{"status": "ok"})
 }
 
-// RenameProjectPayload is the /ws/ui project-rename request. namespace + projectName
+// RenameProjectPayload is the /ws/ui project-rename request (B-28). namespace + projectName
 // identify the project; newProjectName is the new name (must be free in the namespace).
 // admin-on-namespace-gated (wsLevels). Keys match wsTarget (namespace/projectName).
 type RenameProjectPayload struct {
@@ -736,7 +739,7 @@ func (m *Manager) handleRenameProject(client *uiws.Client, payload json.RawMessa
 	client.SendResponse(MsgRenameProject, map[string]string{"status": "ok"})
 }
 
-// RenameNamespacePayload is the /ws/ui namespace-rename request. namespace is the
+// RenameNamespacePayload is the /ws/ui namespace-rename request (B-28). namespace is the
 // current name; newNamespace the new name. super-user-gated (wsSuperUserOps).
 type RenameNamespacePayload struct {
 	Namespace    string `json:"namespace"`
@@ -781,7 +784,7 @@ func (m *Manager) handleNamespaceHealth(client *uiws.Client) {
 	client.SendResponse(MsgNamespaceHealth, filterHealthByAdminScope(hr.CheckAllHealth(), client.Scope()))
 }
 
-// SetLibrarianStatus wires the cached ask_the_librarian health checker.
+// SetLibrarianStatus wires the cached ask_the_librarian health checker (B-73).
 // Called once at startup from cmd/shoka; nil leaves the status "unconfigured".
 func (m *Manager) SetLibrarianStatus(c *libstatus.Checker) { m.librarianStatus = c }
 
@@ -994,7 +997,7 @@ func (m *Manager) handleSearchFiles(client *uiws.Client, payload json.RawMessage
 // existing target with no if_match) returns the same CONFLICT frame SAVE_FILE
 // uses; success returns MOVE_ACK with the new etag and an always-0
 // links_rewritten count (a move is a pure path change; inbound-link rewriting is
-// disabled and the rewriter retained dormant).
+// disabled and the rewriter retained dormant per B-33).
 func (m *Manager) handleMoveFile(client *uiws.Client, payload json.RawMessage) {
 	var p MoveFilePayload
 	if err := json.Unmarshal(payload, &p); err != nil {
@@ -1122,8 +1125,8 @@ func (m *Manager) handleRecoverProject(client *uiws.Client, payload json.RawMess
 }
 
 // The OAuth/domain/confidential handlers (OAUTH_*/DOMAIN_*/CLIENT_*) live on the
-// embedded *CoreHandlers in core_oauth.go and are
-// promoted onto *Manager, so the dispatch switch reaches them directly.
+// embedded *CoreHandlers in core_oauth.go (the 2026-06-21 extraction) and are
+// promoted onto *Manager, so the dispatch switch reaches them unchanged.
 
 func (m *Manager) handleWriteDraft(client *uiws.Client, payload json.RawMessage) {
 	var p WriteDraftPayload
@@ -1163,14 +1166,14 @@ func (m *Manager) handleSaveFile(client *uiws.Client, payload json.RawMessage) {
 	// agent).
 	ctx := identity.WithUser(context.Background(), userIdentity(client))
 	// Sender identity: this connection originated the write, so the resulting
-	// file.write NOTIFY must not be echoed back to it.
+	// file.write NOTIFY must not be echoed back to it (2026-06-01 directive).
 	ctx = notify.WithSender(ctx, client.ID)
 
 	// Resolve Content per content_encoding through the SAME shared helper the MCP
 	// write_file tool uses (no duplicate allowlist): empty/"utf8" is literal text
 	// (the existing editor/create behaviour); "base64" decodes byte-faithfully and
 	// enforces the closed markdown/json/yaml allowlist. This is the external file
-	// drag-and-drop ADD path. A rejection (disallowed format / malformed
+	// drag-and-drop ADD path (B-28). A rejection (disallowed format / malformed
 	// base64) is surfaced as an ERROR frame and nothing is written.
 	content, msg, _, ok := ingest.DecodeContent(p.Path, p.Content, p.ContentEncoding)
 	if !ok {
@@ -1185,8 +1188,8 @@ func (m *Manager) handleSaveFile(client *uiws.Client, payload json.RawMessage) {
 		ifMatch = &p.IfMatch
 	}
 
-	// No-silent-overwrite on the base64 ingest (drag-and-drop ADD) path. A dropped
-	// file landing on an existing name must be
+	// No-silent-overwrite on the base64 ingest (drag-and-drop ADD) path (B-28,
+	// operator decision ②). A dropped file landing on an existing name must be
 	// REFUSED rather than silently clobbered — mirroring move_file's policy
 	// (storage.Move: a target that exists with no ifMatch is refused). The guard is
 	// scoped to the base64 path so the existing utf8 create/editor flow is

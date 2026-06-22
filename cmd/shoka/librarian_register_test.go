@@ -51,7 +51,7 @@ func listToolNames(t *testing.T, cfg *config.Config) map[string]bool {
 
 // TestAskTheLibrarian_ConditionalRegistration: the tool is ABSENT when the LLM is
 // not configured and PRESENT when it is (the translate_file/OAuth conditional
-// pattern). The on-config uses a local placeholder, so no
+// pattern, B-73 Stage 5). The on-config uses the local-ollama placeholder, so no
 // real key or network is involved — registration builds the client but never
 // calls it.
 func TestAskTheLibrarian_ConditionalRegistration(t *testing.T) {
@@ -65,8 +65,8 @@ func TestAskTheLibrarian_ConditionalRegistration(t *testing.T) {
 	on := &config.Config{}
 	on.Librarian = config.LLMConfig{
 		Provider: "anthropic",
-		BaseURL:  "http://localhost:18434",
-		Model:    "Logprob3:1.7b-q4_K_M",
+		BaseURL:  "http://localhost:11434",
+		Model:    "Qwen3:1.7b-q4_K_M",
 		MaxSteps: 4,
 	}
 	names := listToolNames(t, on)

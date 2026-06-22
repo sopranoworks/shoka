@@ -1,10 +1,10 @@
 import { wsClient } from './wsClient'
 
-// Client ops for the admin deleted-file log. list_deleted is a cheap read of the
-// per-project deleted-file log; revive_file re-creates a deleted file
-// forward-only. Both are admin-only — the server is the authoritative gate
-// (manager.go wsLevels); the admin predicate only decides whether the surface is
-// EXPOSED.
+// Client ops for the admin deleted-file log (the 2026-06-18 deleted-log
+// directive). list_deleted is a cheap read of the per-project deleted-file log;
+// revive_file re-creates a deleted file forward-only. Both are admin-only — the
+// server is the authoritative gate (manager.go wsLevels); the admin predicate only
+// decides whether the surface is EXPOSED.
 
 export interface DeletedEntry {
   path: string

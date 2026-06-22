@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import styles from './ConflictBanner.module.css'
 
-// The four-button conflict resolution banner, shown when a SAVE_FILE
+// The four-button conflict resolution banner (§1.1/§3.5), shown when a SAVE_FILE
 // comes back CONFLICT (the file changed under the editor). Each action is the
-// user's explicit choice — the buffer is never replaced without one. The Save-as
-// and Show-diff handlers are optional.
+// user's explicit choice — the buffer is never replaced without one. Save-as and
+// Show-diff handlers are optional so the banner can be built up across commits.
 export interface ConflictBannerProps {
   message: string
   busy?: boolean

@@ -2,12 +2,13 @@ package storage
 
 // Per-project derivative sibling DBs. A project directory <base>/<ns>/<proj> has up to
 // three derivative sibling files alongside it: the catalog <proj>.db, the index
-// <proj>.index.db, and the deleted-log <proj>.deleted.db. They
+// <proj>.index.db, and the deleted-log <proj>.deleted.db (the last added 2026-06-18). They
 // are disposable derivatives (rebuildable from git), but every lifecycle op that touches a
 // project — delete, move, rename, leftover relocation, orphan clean — MUST account for ALL
 // of them, or it strands a sibling (a stray DB with no project) that the health check then
-// flags as orphaned. An op that hard-codes its own list of siblings can forget one.
-// This is the SINGLE source of
+// flags as orphaned. Before this helper existed each op hard-coded catalog+index and the
+// deleted-log (the newest sibling) was forgotten by DeleteProject/move/rename/leftover/clean
+// — the bug class behind the namespace-orphaned mis-detection. This is the SINGLE source of
 // truth for "what files travel with a project", so adding a future sibling is one edit here.
 
 // siblingDBPaths returns the absolute paths of every per-project derivative sibling DB for

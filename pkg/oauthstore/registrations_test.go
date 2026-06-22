@@ -8,7 +8,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-// The registration_mode axis + dynamic registration-entry store.
+// B-71 Stage 1: the registration_mode axis + dynamic registration-entry store.
 
 // TestRegistrations_CRUDPerEntryMode: create/list/get/update/delete entries, and the
 // round-trip preserves registration_mode PER ENTRY — a "domain" entry and a "confidential"
@@ -86,10 +86,10 @@ func TestRegistrations_InvalidModeRejectedNoWrite(t *testing.T) {
 	if _, err := s.CreateRegistration("bogus-mode", "x", now); err == nil {
 		t.Fatal("an invalid registration_mode must be rejected")
 	}
-	// "dcr" is the registration PROCEDURE, NOT a management-axis value: it must be rejected. The axis
-	// values are "domain"/"confidential" (both accepted — proven in
-	// TestRegistrations_CRUDPerEntryMode). RED proof: leave the validation accepting "dcr" and this
-	// assertion fails.
+	// "dcr" is the registration PROCEDURE, NOT a management-axis value (B-71 Stage 1
+	// value-set correction): it must be rejected. The axis values are "domain"/"confidential"
+	// (both accepted — proven in TestRegistrations_CRUDPerEntryMode). RED proof: leave the
+	// validation accepting "dcr" and this assertion fails.
 	if _, err := s.CreateRegistration("dcr", "connector.example", now); err == nil {
 		t.Fatal(`"dcr" is a procedure, not a management-axis mode — CreateRegistration("dcr") must be rejected`)
 	}
@@ -112,10 +112,10 @@ func TestRegistrations_InvalidModeRejectedNoWrite(t *testing.T) {
 	}
 }
 
-// TestRegistrations_LenientDecodeReservedFields proves the TTL/Consent fields and the
-// still-reserved Secret field round-trip, an entry without them decodes with them nil
-// (decode-safe), and a "future" record with an UNKNOWN extra key still decodes (lenient), core
-// intact.
+// TestRegistrations_LenientDecodeReservedFields proves the TTL/Consent fields (now typed,
+// B-71 Stage 2b) and the still-reserved Secret field round-trip, an entry without them
+// decodes with them nil (decode-safe — Stage 1/2a vintage), and a "future" record with an
+// UNKNOWN extra key still decodes (lenient), core intact.
 //
 // RED proof: make GetRegistration's decode strict (DisallowUnknownFields) → the future
 // record fails to decode → this test fails.
@@ -133,7 +133,7 @@ func TestRegistrations_LenientDecodeReservedFields(t *testing.T) {
 		t.Fatalf("TTL/Consent/Secret must decode to nil when absent: %+v", got)
 	}
 
-	// Populated fields round-trip.
+	// Populated fields round-trip (TTL/Consent/Secret all typed since B-71 Stage 3).
 	got.TTL = &EntryTTL{AccessSeconds: 3600, RefreshSeconds: 7_776_000}
 	got.SetConsent("the-domain-consent-value")
 	got.SetSecret("the-confidential-client-secret")
@@ -144,7 +144,7 @@ func TestRegistrations_LenientDecodeReservedFields(t *testing.T) {
 	if reread.TTL == nil || reread.TTL.AccessSeconds != 3600 || reread.TTL.RefreshSeconds != 7_776_000 {
 		t.Fatalf("TTL not preserved: %+v", reread.TTL)
 	}
-	// Consent is PLAINTEXT: the value round-trips readable.
+	// Consent is PLAINTEXT (2026-06-20): the value round-trips readable.
 	if reread.ConsentValue() != "the-domain-consent-value" {
 		t.Fatalf("Consent value not preserved: %+v", reread.Consent)
 	}
@@ -234,7 +234,7 @@ func TestRegistrations_SeedEmptyConfigSafe(t *testing.T) {
 	if len(infos) != 0 {
 		t.Fatalf("empty-config seed must create no entries; got %d", len(infos))
 	}
-	// Marker set: a later call is still a no-op.
+	// Marker set: a later call is still a no-op (the static config remains the source until Stage 2).
 	if err := s.SeedDomainRegistrationsFromDomains([]string{"late.example"}, "", time.Hour, 90*24*time.Hour, now); err != nil {
 		t.Fatalf("seed after empty: %v", err)
 	}

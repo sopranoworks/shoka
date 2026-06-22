@@ -61,7 +61,7 @@ func TestASMetadataFields(t *testing.T) {
 }
 
 // assertCommonASFields checks the mode-independent AS-metadata fields shared by both
-// the CIMD and DCR postures.
+// the CIMD and DCR postures (B-63 §0.1).
 func assertCommonASFields(t *testing.T, m map[string]any) {
 	t.Helper()
 	if m["issuer"] != "https://public.example" {
@@ -79,7 +79,7 @@ func assertCommonASFields(t *testing.T, m map[string]any) {
 		t.Fatalf("code_challenge_methods_supported must be [S256], got %v", m["code_challenge_methods_supported"])
 	}
 	// token_endpoint_auth_methods_supported: "none" (public CIMD/DCR/self clients) PLUS the
-	// confidential methods — client_secret_basic / client_secret_post — in BOTH
+	// confidential methods (B-71 Stage 3) — client_secret_basic / client_secret_post — in BOTH
 	// registration modes.
 	team, _ := m["token_endpoint_auth_methods_supported"].([]any)
 	want := map[string]bool{"none": true, "client_secret_basic": true, "client_secret_post": true}
@@ -93,7 +93,7 @@ func assertCommonASFields(t *testing.T, m map[string]any) {
 	}
 }
 
-// TestASMetadataFields_DCRMode is the DCR posture: registration_endpoint is
+// TestASMetadataFields_DCRMode is the B-63 §0.1 DCR posture: registration_endpoint is
 // advertised and the CIMD signal is WITHHELD, so Claude's selection rule lands on DCR
 // and POSTs to /register. (While the CIMD signal is present Claude skips DCR — that is
 // why the two cannot coexist.)

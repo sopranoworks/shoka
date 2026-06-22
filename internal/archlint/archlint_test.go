@@ -103,16 +103,16 @@ func moduleRoot(t *testing.T) string {
 	}
 }
 
-// TestNoGoGitImportsOutsideStorage is the import guarantee: scanning the whole
+// TestNoGoGitImportsOutsideStorage is the Anchor-2 guarantee: scanning the whole
 // module, go-git must appear only under internal/storage. A violation fails the
-// `go test ./...` gate, which is what enforces the rule at build time.
+// `go test ./...` gate — the build-fail enforcement the directive requires.
 func TestNoGoGitImportsOutsideStorage(t *testing.T) {
 	root := moduleRoot(t)
 	violations := scanGoGitImports(t, root, root, true)
 	if len(violations) > 0 {
 		t.Fatalf("go-git imported outside %s/ (Anchor 1 violation):\n  %s\n\n"+
 			"All git access must go through the storage submodule's business-intent API; "+
-			"no go-git import is permitted elsewhere (gitwrap).",
+			"no go-git import is permitted elsewhere (2026-06-01 gitwrap directive).",
 			allowedDir, strings.Join(violations, "\n  "))
 	}
 }
@@ -132,12 +132,12 @@ func TestScannerDetectsViolation(t *testing.T) {
 	}
 }
 
-// ----- Every git-ref write is atomic -----
+// ----- Anchor 3: every git-ref write is atomic (2026-06-02 directive) -----
 //
-// go-git's loose-ref write truncates the ref (O_TRUNC) before writing the new
-// hash, which concurrent lock-free readers can observe as an empty ref. So every
-// ref write goes through the atomic temp+rename funnel in
-// internal/storage/refwrite.go. This rule mechanically
+// The 2026-06-02 ref-write race was go-git's loose-ref write truncating the ref
+// (O_TRUNC) before writing the new hash, which concurrent lock-free readers
+// observed as an empty ref. The fix routes every ref write through the atomic
+// temp+rename funnel in internal/storage/refwrite.go. This rule mechanically
 // enforces that property: no file in internal/storage may write a ref through
 // go-git — not via the storer (SetReference family) and not via the porcelain
 // (Worktree.Commit / Reset / Checkout, Repository/Remote Push / Pull / Fetch /
@@ -162,7 +162,7 @@ var refWriteStorerNames = map[string]bool{
 // when the call also references the go-git package in its arguments — every such
 // porcelain call takes a go-git options value (git.CommitOptions, git.ResetOptions,
 // …) (tier 2). A call with a variable options arg would evade this; that residual
-// is acceptable (the import rule confines go-git to internal/storage, the storer
+// is acceptable (Anchor 1 confines go-git to internal/storage, the storer
 // primitive is caught unconditionally by tier 1, and porcelain is conventionally
 // written with an inline options literal).
 var refWritePorcelainNames = map[string]bool{
@@ -272,7 +272,7 @@ func scanRefWriteCalls(t *testing.T, walkRoot, modRoot string, pruneTestdata boo
 	return violations
 }
 
-// TestNoNonAtomicRefWritesInStorage is the ref-write guarantee: scanning
+// TestNoNonAtomicRefWritesInStorage is the Anchor-3 guarantee: scanning
 // internal/storage, no file may write a git ref through go-git (storer or
 // porcelain). A violation fails the `go test ./...` gate. The atomic funnel
 // (refwrite.go) writes the ref file directly with os primitives and calls no
@@ -287,12 +287,12 @@ func TestNoNonAtomicRefWritesInStorage(t *testing.T) {
 			"(internal/storage/refwrite.go: advanceHead/writeRefAtomic). go-git's storer "+
 			"(SetReference family) and porcelain (Worktree.Commit/Reset/Checkout, Push/Pull/"+
 			"Fetch/Clone) write refs non-atomically (O_TRUNC before write) and would re-open "+
-			"the 2026-06-02 ref-write race (atomic ref write enforcement).",
+			"the 2026-06-02 ref-write race (atomic-ref-write-enforcement directive).",
 			strings.Join(violations, "\n  "))
 	}
 }
 
-// TestRefWriteScannerDetectsViolation is the ref-write rule's self-test: the
+// TestRefWriteScannerDetectsViolation is the Anchor-3 rule's self-test: the
 // deliberately-bad fixture under testdata/badrefwrite calls both a tier-1 storer
 // ref write and tier-2 porcelain ref writes from outside the funnel. The go tool
 // ignores testdata, so it never breaks the build and the storage scan never sees

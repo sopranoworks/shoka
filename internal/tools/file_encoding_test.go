@@ -53,8 +53,8 @@ func TestWriteFileHandler_Base64UTF8Markdown(t *testing.T) {
 	}
 }
 
-// TestWriteFileHandler_Base64NonUTF8Survives is the failure case that base64 exists
-// for: genuinely non-UTF-8 bytes survive intact via base64, where a plain
+// TestWriteFileHandler_Base64NonUTF8Survives is the B-46a failure case, now
+// closed: genuinely non-UTF-8 bytes survive intact via base64, where a plain
 // (utf8) write would have silently mangled them to U+FFFD at the JSON layer.
 func TestWriteFileHandler_Base64NonUTF8Survives(t *testing.T) {
 	s := newWriteStorage(t)
@@ -175,7 +175,7 @@ func TestWriteFileHandler_UnsupportedEncodingRejected(t *testing.T) {
 
 // TestWriteFileHandler_PlainWriteUnaffectedByAllowlist: a plain (utf8) write is
 // NOT gated by the allowlist — the restriction is scoped to the base64 ingest
-// path only. A .txt plain write still succeeds.
+// path only (operator-confirmed). A .txt plain write still succeeds.
 func TestWriteFileHandler_PlainWriteUnaffectedByAllowlist(t *testing.T) {
 	s := newWriteStorage(t)
 	h := WriteFileHandler(s)
@@ -197,7 +197,7 @@ func TestWriteFileHandler_PlainWriteUnaffectedByAllowlist(t *testing.T) {
 	}
 }
 
-// TestWriteFileHandler_Base64CreatesParentDirs confirms that ingesting
+// TestWriteFileHandler_Base64CreatesParentDirs confirms §3.5 layer 3: ingesting
 // to a multi-segment path whose intermediate directory does not yet exist
 // succeeds (writeTransformed MkdirAll's the parent) — no directory-creation
 // command needed.

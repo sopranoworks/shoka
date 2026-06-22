@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
-# Run the Docker multi-host OAuth e2e harness.
+# Run the B-61 / B-63 Docker multi-host OAuth e2e harness.
 #
 #   ./run.sh           build + run BOTH registration modes; exit non-zero if either fails
-#   ./run.sh logs      same, but also print the shoka container log
+#   ./run.sh logs      same, but also print the shoka container log (the B-59 dump)
 #                      for each mode on completion — read exactly what crossed the proxy
 #
-# The harness runs the full proxied OAuth + MCP flow ONCE PER registration
+# B-63 §2.3: the harness runs the full proxied OAuth + MCP flow ONCE PER registration
 # posture — cimd then dcr — because the two postures CANNOT be advertised together
-# (while the CIMD signal is present Claude skips DCR). Each run configures shoka
+# (while the CIMD signal is present Claude skips DCR, §0.1). Each run configures shoka
 # in that mode (REGISTRATION_MODE), asserts the AS metadata advertises exactly that
 # mode's posture, and drives ONLY that mode's client path. Both must PASS.
+#
+# CONTAINER SCOPE (B-63 §3, NON-NEGOTIABLE): every compose command is scoped to the
+# dedicated project `shoka-b63-e2e` via `-p`. This harness NEVER runs an unscoped
+# `docker compose down`, `docker stop $(docker ps -q)`, `docker system prune`, or any
+# broad name glob — it tears down ONLY its own project-scoped stack, so the operator's
+# unrelated containers on the same host are never touched.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -44,7 +50,7 @@ run_mode() {
   set -e
 
   if [[ "$SHOW_LOGS" == "logs" ]]; then
-    echo "==> [${mode}] shoka container log (verbatim dump of what crossed the proxy):"
+    echo "==> [${mode}] shoka container log (B-59 verbatim dump of what crossed the proxy):"
     "${COMPOSE[@]}" logs shoka || true
   fi
   echo "==> [${mode}] client exit code: $code"
@@ -54,17 +60,17 @@ run_mode() {
 overall=0
 for mode in cimd dcr; do
   if ! run_mode "$mode"; then
-    echo "==> OAuth proxy E2E [${mode}]: FAIL — see the [FAIL] line above; re-run './run.sh logs' for the dump"
+    echo "==> B-63 E2E [${mode}]: FAIL — see the [FAIL] line above; re-run './run.sh logs' for the dump"
     overall=1
     break
   fi
-  echo "==> OAuth proxy E2E [${mode}]: PASS"
+  echo "==> B-63 E2E [${mode}]: PASS"
 done
 
 echo
 if [[ $overall -eq 0 ]]; then
-  echo "==> OAuth proxy E2E: PASS — the full proxied OAuth + MCP connect works end-to-end in BOTH cimd and dcr modes"
+  echo "==> B-63 E2E: PASS — the full proxied OAuth + MCP connect works end-to-end in BOTH cimd and dcr modes"
 else
-  echo "==> OAuth proxy E2E: FAIL"
+  echo "==> B-63 E2E: FAIL"
 fi
 exit $overall

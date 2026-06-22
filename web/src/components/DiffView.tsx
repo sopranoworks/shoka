@@ -3,8 +3,8 @@ import { lineDiff } from '../lib/lineDiff'
 import styles from './DiffView.module.css'
 
 // Modal showing a unified line diff of server-latest (left/del) vs the editor
-// buffer (right/add) during conflict resolution (the "Show diff" action). The
-// user reads, closes, then picks one of the other resolution actions.
+// buffer (right/add) during conflict resolution (§3.5 "Show diff"). The user
+// reads, closes, then picks one of the other resolution actions.
 export interface DiffViewProps {
   open: boolean
   serverContent: string

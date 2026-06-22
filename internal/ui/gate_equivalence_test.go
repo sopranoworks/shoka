@@ -8,8 +8,8 @@ import (
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
-// TestGateTables_MatchPreExtraction is the behaviour-preserving proof for
-// the ui split: after the auth/user/OAuth core rows moved to
+// TestGateTables_MatchPreExtraction is the directive's behaviour-preserving proof for
+// the 2026-06-21 ui-split: after the auth/user/OAuth core rows moved to
 // uiws.CoreLevels and the gate became table-parameterized (Client.Gate), the MERGED
 // table NewManager builds (uiws.CoreLevels ∪ the document wsLevels) and the super-user
 // set must be byte-for-byte what the single pre-extraction internal/ui.wsLevels /
@@ -44,7 +44,7 @@ func TestGateTables_MatchPreExtraction(t *testing.T) {
 		MsgNamespaceHealth:  {Level: authz.LevelAdmin, Global: true},
 		MsgNamespaceRecover: {Level: authz.LevelAdmin, Global: false},
 
-		// --- document rows added after the extraction ---
+		// --- document rows added after the extraction (B-73 librarian status) ---
 		MsgLibrarianStatus:        {Level: authz.LevelAdmin, Global: true},
 		MsgRefreshLibrarianStatus: {Level: authz.LevelAdmin, Global: true},
 

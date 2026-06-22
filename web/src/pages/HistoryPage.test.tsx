@@ -89,7 +89,7 @@ beforeEach(() => {
   })
 })
 
-describe('HistoryPage', () => {
+describe('HistoryPage (B-31 phase 2)', () => {
   it('renders the commit list with subject + committer + date, and no changed-file list', async () => {
     renderHistory('/p/ns/proj/history/doc.md')
 

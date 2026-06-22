@@ -7,10 +7,10 @@ import react from '@vitejs/plugin-react'
 // used. Code-based routing keeps the whole route tree in one typed file.
 //
 // base: '/' — absolute asset paths so a deep-link SPA boot (e.g. opening
-// /p/shoka/notes-main/blob/backlog.md directly) resolves its JS/CSS from the
+// /p/shoka/maintenance/blob/backlog.md directly) resolves its JS/CSS from the
 // domain root rather than against the deep URL. Shoka serves the UI only at the
 // domain root, so absolute-at-root is correct; the prototype's base:'./' would
-// 404 its assets at depth (see README "Asset base").
+// 404 its assets at depth (see README "Asset base"). This is the v3 §0 fix.
 //
 // build.outDir -> ../server/dist, the directory the Go server embeds
 // (server/embed.go: //go:embed dist). Go's embed pattern cannot use "..", so

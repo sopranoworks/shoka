@@ -1,4 +1,4 @@
-// Package metrics exposes Shoka's storage metrics in Prometheus text
+// Package metrics exposes Shoka's storage-redesign metrics in Prometheus text
 // exposition format. The collector reads live values from a Source (the storage
 // layer) on each scrape, so gauges are always current and counters never
 // double-count. The HTTP endpoint is wired in cmd/shoka: off by default,
@@ -26,25 +26,27 @@ type Source interface {
 	LockStats() (activeLeases int, forcedReleases int64)
 	ProjectStates() map[string]string // "namespace/project" -> "healthy|corrupted|dangerous"
 
-	// Catalog metrics.
+	// Catalog metrics (the 2026-05-30 catalog directive §10).
 	CatalogCounters() (updateFailedWrite, updateFailedDelete, invariantViolations, rebuildMissing, rebuildCorrupt, rebuildSchema, rebuildUnreadable int64)
 	CatalogFileCounts() map[string][2]int // "namespace/project" -> {files, dirs}
 
-	// Counters the storage layer keeps, exported here.
+	// Class-A wiring (the 2026-06-05 M1 directive): counters that already exist on
+	// the storage layer, now exported.
 	QuarantineStats() (quarantined, failed int64) // WAL-entry quarantine (D3)
 	IndexCounters() (updateFailedWrite, updateFailedDelete, rebuilds int64)
 	IndexRebuildCounters() (stale, recreated int64) // reason-split rebuilds (I1)
-	LazyRescanCount() int64                         // lazy rescans (a self-extinguishing cost)
+	LazyRescanCount() int64                         // D1/B-25 self-extinguishing cost
 
-	// The index subsystems. All storage-reachable (no bridge).
-	IndexSweepRuns() int64                             // index repair-sweep passes
+	// Class-B wiring (the 2026-06-05 M2 directive): the index line — subsystems
+	// that had no counter before. All storage-reachable (no bridge).
+	IndexSweepRuns() int64                             // index repair-sweep passes (I1)
 	IndexHealthStates() map[string]bool                // "namespace/project" -> index healthy (I1)
 	SearchFastpathStats() (fastpath, fallback int64)   // I2 content-search engage/fallback
-	FixLinksKickStats() (enqueued, dropped int64)      // post-move kick enqueue vs full-channel drop
+	FixLinksKickStats() (enqueued, dropped int64)      // I3 post-move kick enqueue vs full-channel drop
 	FixLinksWriteStats() (rewrites, conflicts int64)   // I3 referrer rewrites vs if_match conflicts
 	FixLinksReferrerLookups() (index, truthscan int64) // I3 referrer source: index vs truth-scan
 
-	// lost+found worker: storage-reachable (no bridge).
+	// lost+found worker (the 2026-06-05 M3 directive): storage-reachable (no bridge).
 	LostFoundSweeps() int64                                 // sweep passes (initial + each tick)
 	LostFoundActions() (disposed, moved int64)              // per-file action: disposed vs moved
 	LostFoundProjectsSkipped() (corrupted, dangerous int64) // healthy-only-gate skips by state
@@ -55,18 +57,20 @@ type Source interface {
 // one of the optional "extra" sources Handler accepts beyond the storage Source;
 // the collector type-asserts each extra to the capabilities it knows. Every
 // bridge capability returns counts only — never an identity, token, or secret —
-// so no secret can reach a metric label by construction.
+// so no secret can reach a metric label by construction (the 2026-06-05 M1
+// directive's structural protection, carried into M3's OAuth extra).
 type NotifyDropSource interface {
 	NotifyDrops() int64
 }
 
 // OAuthSource is the bridge capability for the OAuth authorization server's
-// connection/token counts. oauthstore.Store
+// connection/token counts (the 2026-06-05 M3 directive). oauthstore.Store
 // satisfies it. Like NotifyDropSource it is an optional "extra" Handler accepts
 // beyond the storage Source, type-asserted by the collector. Every method returns
 // a COUNT or the active-connection gauge ONLY — never a series id, token, refresh,
 // code, PKCE verifier, principal, or client domain — so no OAuth secret or
-// identity can reach a metric label by construction.
+// identity can reach a metric label by construction (the M1 structural protection,
+// here type-enforcing the directive's OAuth HARD RULE).
 //
 // Nil-safety note: the oauth store is nil when OAuth is disabled. A nil
 // *oauthstore.Store must NOT be boxed into an extra — a typed-nil interface is
@@ -110,7 +114,7 @@ type collector struct {
 	catalogFiles        *prometheus.Desc
 	catalogDirs         *prometheus.Desc
 
-	// Class-A families.
+	// Class-A families (the 2026-06-05 M1 directive).
 	walQuarantined      *prometheus.Desc
 	walQuarantineFailed *prometheus.Desc
 	indexUpdateFailed   *prometheus.Desc
@@ -118,7 +122,7 @@ type collector struct {
 	lazyRescans         *prometheus.Desc
 	notifyDrops         *prometheus.Desc // emitted only when notifyDropSrc != nil
 
-	// Index subsystem families.
+	// Class-B index-line families (the 2026-06-05 M2 directive).
 	indexSweepRuns         *prometheus.Desc
 	indexHealthy           *prometheus.Desc
 	searchFastpath         *prometheus.Desc
@@ -127,12 +131,12 @@ type collector struct {
 	fixlinksConflicts      *prometheus.Desc
 	fixlinksReferrerLookup *prometheus.Desc
 
-	// lost+found worker families.
+	// lost+found worker families (the 2026-06-05 M3 directive).
 	lostfoundSweeps          *prometheus.Desc
 	lostfoundActions         *prometheus.Desc
 	lostfoundProjectsSkipped *prometheus.Desc
 
-	// OAuth families, emitted only when oauthSrc != nil.
+	// OAuth families (the 2026-06-05 M3 directive), emitted only when oauthSrc != nil.
 	oauthActiveConnections *prometheus.Desc
 	oauthTokensIssued      *prometheus.Desc
 	oauthRevocations       *prometheus.Desc
@@ -280,7 +284,7 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.catalogDirs, prometheus.GaugeValue, float64(fd[1]), ns, project)
 	}
 
-	// Class-A families.
+	// Class-A families (the 2026-06-05 M1 directive).
 	quarantined, quarantineFailed := c.src.QuarantineStats()
 	cnt(c.walQuarantined, quarantined)
 	cnt(c.walQuarantineFailed, quarantineFailed)
@@ -297,7 +301,7 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 
 	cnt(c.lazyRescans, c.src.LazyRescanCount())
 
-	// Index subsystem families.
+	// Class-B index-line families (the 2026-06-05 M2 directive).
 	cnt(c.indexSweepRuns, c.src.IndexSweepRuns())
 	for key, healthy := range c.src.IndexHealthStates() {
 		ns, project := splitProjectKey(key)
@@ -317,7 +321,7 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 	cnt(c.fixlinksReferrerLookup, fixLookupIndex, "index")
 	cnt(c.fixlinksReferrerLookup, fixLookupTruthscan, "truthscan")
 
-	// lost+found worker families. Storage-reachable.
+	// lost+found worker families (the 2026-06-05 M3 directive). Storage-reachable.
 	cnt(c.lostfoundSweeps, c.src.LostFoundSweeps())
 	lfDisposed, lfMoved := c.src.LostFoundActions()
 	cnt(c.lostfoundActions, lfDisposed, "disposed")
@@ -347,8 +351,8 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 // each is type-asserted to the capability interfaces the collector knows (e.g.
 // NotifyDropSource), and anything that matches none is ignored. A nil or absent
 // extra is safe — the corresponding family is simply not emitted. This is the one
-// bridge the storage-only Source needs to see beyond itself; OAuth comes in by
-// passing the oauth store as another extra, with the same signature.
+// bridge the storage-only Source needs to see beyond itself; M3 adds OAuth by
+// passing the oauth store as another extra, with no change to this signature.
 func Handler(src Source, extras ...any) http.Handler {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(newCollector(src, extras...))

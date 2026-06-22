@@ -2,10 +2,10 @@ import { test, expect } from '@playwright/test'
 import { backendCreateProject, backendWrite } from './control'
 
 // mermaid.js diagram rendering in the markdown viewer, against the REAL binary + production
-// bundle in a real Chromium (a Vitest render test can't prove mermaid actually renders SVG
-// in a browser — only this can). Seeds a throwaway project demo/diagrams over the shared
-// /ws/ui (super-user pass-through), then drives the real blob view. No live data, no live
-// Chrome — a throwaway project run headless.
+// bundle in a real Chromium (the trash-D&D bar: a Vitest render test can't prove mermaid
+// actually renders SVG in a browser — only this can). Seeds a throwaway project
+// demo/diagrams over the shared /ws/ui (super-user pass-through), then drives the real blob
+// view. No live data, no live Chrome — a throwaway project the Coder ran headless.
 
 const NS = 'demo'
 const PROJ = 'diagrams'
@@ -24,7 +24,7 @@ test.beforeAll(async () => {
   await backendWrite(NS, PROJ, 'second.md', '# Second doc\n\n' + fence('mermaid', 'graph LR\n  X --> Y'))
 })
 
-// A valid mermaid fence renders an actual SVG diagram, NOT the raw code.
+// #1 (core) — a valid mermaid fence renders an actual SVG diagram, NOT the raw code.
 test('renders a valid mermaid block as an SVG diagram', async ({ page }) => {
   await page.goto(`/p/${NS}/${PROJ}/blob/valid.md`)
   const diagram = page.getByTestId('mermaid-diagram')
@@ -34,8 +34,8 @@ test('renders a valid mermaid block as an SVG diagram', async ({ page }) => {
   await expect(page.getByText('graph TD', { exact: false })).toHaveCount(0)
 })
 
-// A malformed mermaid block shows an inline error + raw fallback, and the rest of the
-// document still renders. The viewer does not crash/blank.
+// #2 (core) — a malformed mermaid block shows an inline error + raw fallback, and the rest of
+// the document still renders. The viewer does not crash/blank.
 test('a malformed mermaid block degrades gracefully', async ({ page }) => {
   await page.goto(`/p/${NS}/${PROJ}/blob/broken.md`)
   await expect(page.getByTestId('mermaid-error')).toBeVisible({ timeout: 15000 })

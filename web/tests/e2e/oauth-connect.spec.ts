@@ -1,13 +1,13 @@
 import { test, expect } from '@playwright/test'
 import crypto from 'node:crypto'
 
-// The real-browser proof of the live OAuth connect flow on top of the dynamic "domain"
-// store. The auth server (verifier/consent/TTL) reads the dynamic store, seeded at startup
-// from the static config (trusted_client_metadata_domains "example.com" + the
-// consent_credential carried into that domain). These specs drive the REAL server-rendered
+// B-71 Stage 2c — the real-browser proof of the live OAuth connect flow AFTER the switch onto
+// the dynamic "domain" store. The auth server (verifier/consent/TTL) now reads the dynamic
+// store, seeded at startup from the static config (trusted_client_metadata_domains "example.com"
+// + the consent_credential carried into that domain). These specs drive the REAL server-rendered
 // /authorize consent page in a real browser and exchange at /token — NOT page.goto shortcuts.
 //
-// Coverage split: the CIMD connect cannot be hermetically
+// Coverage split (a standing finding, not a shortcut): the CIMD connect cannot be hermetically
 // real-browser-tested because the AS fetches the client-metadata document over HTTPS with SSRF
 // hardening (loopback/private blocked, no relax knob in the shipped binary) — CIMD's live-switch
 // is covered by Go regression (verifier reads the store; in-package SSRF relaxation, never
@@ -51,8 +51,8 @@ test('DCR client connects through the real /authorize consent page + /token, the
   expect(resource).toBeTruthy()
 
   // Register a DCR client whose redirect host (app.example.com) is a subdomain of the seeded
-  // trusted "example.com" — so the DCR trusted-domain gate ADMITS it. (Without the startup seed
-  // this 201 would be a 400.)
+  // trusted "example.com" — so the Stage 2c DCR gate ADMITS it. (Skip the startup seed and this
+  // 201 becomes a 400 — the seed-skip regression the switch must not introduce.)
   const redirectURI = 'https://app.example.com/cb'
   const reg = await request.post(`${OAUTH_BASE}/register`, {
     headers: { 'Content-Type': 'application/json' },

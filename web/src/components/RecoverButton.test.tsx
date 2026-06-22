@@ -30,21 +30,21 @@ describe('RecoverButton', () => {
   it('re-syncs the named project and refreshes the projects badge', async () => {
     recoverProject.mockResolvedValueOnce({
       namespace: 'shoka',
-      project: 'notes-main',
+      project: 'maintenance',
       state: 'healthy',
       recovered: true,
       message: 'Re-synced to the on-disk HEAD; the project is healthy and writes are enabled.',
     })
     const { invalidate } = wrap(
-      <RecoverButton namespace="shoka" project="notes-main" />,
+      <RecoverButton namespace="shoka" project="maintenance" />,
     )
 
     fireEvent.click(
-      screen.getByRole('button', { name: /recover shoka\/notes-main/i }),
+      screen.getByRole('button', { name: /recover shoka\/maintenance/i }),
     )
 
     await waitFor(() =>
-      expect(recoverProject).toHaveBeenCalledWith('shoka', 'notes-main'),
+      expect(recoverProject).toHaveBeenCalledWith('shoka', 'maintenance'),
     )
     await waitFor(() =>
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ['projects'] }),
@@ -54,13 +54,13 @@ describe('RecoverButton', () => {
   it('still refreshes the badge when recovery reports genuine drift', async () => {
     recoverProject.mockResolvedValueOnce({
       namespace: 'shoka',
-      project: 'notes-main',
+      project: 'maintenance',
       state: 'corrupted',
       recovered: false,
       message: 'genuine uncommitted drift; use accept-working-tree or accept-head',
     })
     const { invalidate } = wrap(
-      <RecoverButton namespace="shoka" project="notes-main" />,
+      <RecoverButton namespace="shoka" project="maintenance" />,
     )
     fireEvent.click(screen.getByRole('button', { name: /recover/i }))
     await waitFor(() =>

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Each discovery/metadata serve is logged with which document was
+// B-52 §2.3: each discovery/metadata serve is logged with which document was
 // served, so a discovery-path failure is visible (not a black box).
 
 func TestDiscoveryLog_PRMServed(t *testing.T) {

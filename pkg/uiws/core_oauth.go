@@ -11,14 +11,16 @@ import (
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
 )
 
-// OAuth/domain/confidential management handlers — the OAuth slice of CoreHandlers. They need ONLY the OAuth stores
-// (h.oauth / h.selfIssuer), never a document StorageService.
+// OAuth/domain/confidential management handlers — the OAuth slice of CoreHandlers
+// (the 2026-06-21 core-handler extraction). They need ONLY the OAuth stores
+// (h.oauth / h.selfIssuer), never a document StorageService. Moved verbatim from
+// manager.go; behaviour is unchanged.
 
 // oauthAvailable is the OAUTH_* CAPABILITY check: it returns false (sending an
 // OAUTH_DENIED "oauth_disabled" frame) when OAuth is off so there is no store, so the
 // handlers never nil-panic. Administrator AUTHORIZATION is NOT checked here — it is
-// enforced upstream by the single dispatch authzGate (OAUTH_* are admin-level
-// in wsLevels).
+// enforced upstream by the single stage-2 dispatch authzGate (OAUTH_* are admin-level
+// in wsLevels). This replaced the retired adminGate/singleUserAdmin seam (stage 4).
 func (h *CoreHandlers) oauthAvailable(client *Client) bool {
 	if h.oauth == nil {
 		client.SendResponse(MsgOAuthDenied, OAuthDeniedPayload{
@@ -44,7 +46,7 @@ func (h *CoreHandlers) handleOAuthList(client *Client) {
 		client.SendError(fmt.Sprintf("Failed to list OAuth connections: %v", err))
 		return
 	}
-	// Defined order: newest connection first.
+	// Defined order (the 2026-06-15 admin-UI directive): newest connection first.
 	// Store.List() iterates bbolt key order (= random series-id order), which left
 	// the admin table in an unexplained sequence; the handler is the sort owner so
 	// the wire response is authoritatively issued_at-descending. Ties (same issue
@@ -58,7 +60,7 @@ func (h *CoreHandlers) handleOAuthList(client *Client) {
 	conns := make([]OAuthConnectionInfo, 0, len(infos))
 	for _, s := range infos {
 		c := toOAuthConnectionInfo(s)
-		// Tag each connection with the trusted-"domain" entry it groups under
+		// B-71 Stage 2d: tag each connection with the trusted-"domain" entry it groups under
 		// (CIMD + DCR sit under their domain; self-issued/confidential/untrusted ⇒ ""). The
 		// UI groups by this; OAUTH_LIST stays a flat array so existing readers are unaffected.
 		if entry, ok := h.oauth.DomainEntryForClient(s.ClientID); ok {
@@ -95,13 +97,13 @@ func (h *CoreHandlers) handleOAuthRevoke(client *Client, payload json.RawMessage
 	client.SendResponse(MsgOAuthRevoke, OAuthRevokePayload{SeriesID: p.SeriesID, Status: "ok"})
 }
 
-// --- Domain-mode management (DOMAIN_* ws ops) ---
+// --- B-71 Stage 2d: domain-mode management (DOMAIN_* ws ops) ---
 
-// DomainInfo is the no-secret view of a "domain" RegistrationEntry: its identifier, per-domain TTL
-// (seconds; 0 = unset → the finite global default), and its per-domain consent VALUE. The consent
-// is PLAINTEXT and intentionally operator-readable — it is returned here so the card can always
-// show it; "" means no consent is set (⇒ the domain cannot authorize connections until the
-// operator generates one).
+// DomainInfo is the no-secret view of a "domain" RegistrationEntry: its identifier, per-domain
+// TTL (seconds; 0 = unset → the finite global default), and its per-domain consent VALUE. The
+// consent is PLAINTEXT and intentionally operator-readable (the 2026-06-20 threat model) — it is
+// returned here so the card can always show it; "" means no consent is set (⇒ the domain cannot
+// authorize connections until the operator generates one).
 type DomainInfo struct {
 	ID                string `json:"id"`
 	Domain            string `json:"domain"`
@@ -116,7 +118,7 @@ type DomainListPayload struct {
 }
 
 // DomainCreateRequest creates a "domain" entry. Consent is NOT set here — the operator generates it
-// afterwards via DOMAIN_GENERATE_CONSENT.
+// afterwards via DOMAIN_GENERATE_CONSENT (the 2026-06-20 plaintext/generate model).
 type DomainCreateRequest struct {
 	Domain            string `json:"domain"`
 	AccessTTLSeconds  int64  `json:"access_ttl_seconds"`
@@ -290,7 +292,7 @@ func (h *CoreHandlers) handleDomainDelete(client *Client, payload json.RawMessag
 		client.SendError("Domain not found")
 		return
 	}
-	// Policy: deleting a domain makes it untrusted AND revokes its live tokens
+	// Policy (B-71 Stage 2d): deleting a domain makes it untrusted AND revokes its live tokens
 	// (mirroring the user-delete OAuth-revoke cascade) — its connections cannot keep working.
 	revoked, _ := h.oauth.RevokeByDomain(entry.Identifier)
 	if err := h.oauth.DeleteRegistration(p.ID); err != nil {
@@ -300,7 +302,7 @@ func (h *CoreHandlers) handleDomainDelete(client *Client, payload json.RawMessag
 	client.SendResponse(MsgDomainDelete, DomainDeletePayload{ID: p.ID, RevokedTokens: revoked, Status: "ok"})
 }
 
-// --- Confidential-client management --------------------------
+// --- Confidential-client management (B-71 Stage 3) --------------------------
 
 // ConfidentialClientInfo is the no-secret view of a "confidential" RegistrationEntry: its issued
 // client_id, pre-issued scope, finite credential expiry, and creation time. The secret/hash is
@@ -435,12 +437,12 @@ func (h *CoreHandlers) handleConfidentialRevoke(client *Client, payload json.Raw
 }
 
 // handleOAuthIssueSelf mints a fresh access token bound to the current-mode
-// operator and returns it ONCE. It is the only place a secret token crosses
-// /ws/ui — a deliberate, admin-gated exception so the operator can paste the
-// token into their CLI client config. The token is NOT logged (no log statement
-// carries it) and is persisted only in the normal token store.
-// Administrator-only via the dispatch authz gate, like List/Revoke; the issuer
-// being nil (OAuth disabled) is reported as oauth_disabled.
+// operator (the "token to self" path, B-46b §2.2) and returns it ONCE. It is the
+// only place a secret token crosses /ws/ui — a deliberate, admin-gated exception
+// so the operator can paste the token into their CLI client config. The token is
+// NOT logged (no log statement carries it) and is persisted only in the normal
+// token store. Administrator-only via the dispatch authz gate, like List/Revoke; the
+// issuer being nil (OAuth disabled) is reported as oauth_disabled.
 func (h *CoreHandlers) handleOAuthIssueSelf(client *Client, payload json.RawMessage) {
 	if !h.oauthAvailable(client) {
 		return
@@ -452,7 +454,7 @@ func (h *CoreHandlers) handleOAuthIssueSelf(client *Client, payload json.RawMess
 		})
 		return
 	}
-	// The operator chooses a per-issuance FINITE expiry. An absent/empty payload
+	// B-71 Stage 4 — the operator chooses a per-issuance FINITE expiry. An absent/empty payload
 	// (validity_seconds 0) falls back to the finite global default; a NEGATIVE value is rejected
 	// (no indefinite). A positive value sets the issued token's lifetime.
 	var p OAuthIssueSelfRequest

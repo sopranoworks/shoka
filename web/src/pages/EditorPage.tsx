@@ -31,11 +31,11 @@ interface ConflictState {
   message: string
 }
 
-// Editor for an existing file. Loads the file over /ws/ui READ_FILE
+// Editor for an existing file (session 3). Loads the file over /ws/ui READ_FILE
 // (which returns {path, content, etag}), copies the content into an in-memory
 // buffer, and keeps the etag for the eventual save's if_match. The buffer is
 // decoupled from the TanStack Query cache, so a background invalidation never
-// silently replaces what the user is editing.
+// silently replaces what the user is editing (§2).
 export function EditorPage() {
   const { namespace, project, _splat } = editRoute.useParams()
   const path = _splat ?? ''
@@ -64,7 +64,7 @@ export function EditorPage() {
   // One hook covers every exit path while the buffer is dirty: shouldBlockFn
   // intercepts in-app navigation (Cancel, palette, Back/Forward, view↔edit) and
   // surfaces a confirm dialog; enableBeforeUnload arms the browser's native
-  // prompt for reload / tab close. The predicate reads
+  // prompt for reload / tab close (§3.4, §1.4 calibre). The predicate reads
   // bypassGuard.current LIVE (not a precomputed boolean) so the bypass set just
   // before the editor's own post-save navigate() takes effect that same tick.
   const guardActive = useCallback(() => dirty && !bypassGuard.current, [dirty])
@@ -240,7 +240,7 @@ export function EditorPage() {
   }, [clearExtSignal, withBusy, namespace, project, path])
 
   //  - delete "Save mine as new file": the Save-as dialog (defaulting to the
-  //    deleted path, which a no-if_match write recreates).
+  //    deleted path, which a no-if_match write recreates — precursor §7).
   const saveMineAsNew = useCallback(() => {
     clearExtSignal()
     setSaveAsOpen(true)
@@ -266,8 +266,8 @@ export function EditorPage() {
     })
   }, [navigate, namespace, project, path])
 
-  // Language extension by file extension: markdown gets
-  // @codemirror/lang-markdown; code files get their language. The packages
+  // Language extension by file extension (session 4): markdown gets
+  // @codemirror/lang-markdown back; code files get their language. The packages
   // travel in the lazy editor chunk, not the initial bundle.
   const langExtensions = useMemo(() => languageForPath(path), [path])
 

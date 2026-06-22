@@ -24,7 +24,7 @@ vi.mock('../lib/queries', () => ({
 
 import { RepoListPage } from './RepoListPage'
 
-describe('RepoListPage terminology', () => {
+describe('RepoListPage terminology (B-31)', () => {
   it('uses Shoka’s "project" wording, not "repository"', () => {
     const { container } = render(<RepoListPage />)
     // Heading is "Projects", not the wrong-term "Repositories".

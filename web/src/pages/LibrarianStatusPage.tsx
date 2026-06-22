@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { librarianStatus, refreshLibrarianStatus } from '../lib/librarianStatus'
 import styles from './LibrarianStatusPage.module.css'
 
-// Human labels for the server's health kinds. Never shows the API key.
+// Human labels for the server's health kinds (B-73). Never shows the API key.
 const KIND_LABEL: Record<string, string> = {
   ready: 'Ready',
   model_not_found: 'Model not found',

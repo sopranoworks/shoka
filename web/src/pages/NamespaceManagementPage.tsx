@@ -21,7 +21,7 @@ import {
 } from '../lib/nsManageOps'
 
 // DefaultNamespace is rename-protected (server-enforced); the UI also shows no rename
-// affordance for it. Mirrors the server's DefaultNamespace constant.
+// affordance for it (decision 3). Mirrors the server's DefaultNamespace constant.
 const DEFAULT_NAMESPACE = 'default'
 import styles from './NamespaceManagementPage.module.css'
 
@@ -42,14 +42,14 @@ type DelTarget =
   | { kind: 'namespace'; name: string }
   | null
 // RenameTarget: the edit-the-name dialog is renaming a project (within its namespace) or a
-// namespace.
+// namespace (B-28 ns/proj rename).
 type RenameTarget =
   | { kind: 'project'; namespace: string; name: string }
   | { kind: 'namespace'; name: string }
   | null
 
-// Namespace / project management, the third Settings item (visible to a
-// super-user OR any namespace-admin). It renders the admin-filtered
+// Namespace / project management (B-28 part 2), the third Settings item (visible to a
+// super-user OR any namespace-admin). It renders the stage-B admin-filtered
 // namespace→projects listing WITH per-entry HEALTH, capability-gated ADD (namespace add =
 // super-user; project add = admin-on-ns), and DELETE that is deliberate, sequential, and
 // high-friction (type-the-exact-name-then-confirm; a namespace deletes only once empty).
@@ -61,9 +61,9 @@ export function NamespaceManagementPage() {
 
   const [add, setAdd] = useState<AddTarget>(null)
   const [del, setDel] = useState<DelTarget>(null)
-  // The project being moved, or null. Move is super-user only and DISTINCT from delete.
+  // The project being moved (B-28), or null. Move is super-user only and DISTINCT from delete.
   const [move, setMove] = useState<{ namespace: string; project: string } | null>(null)
-  // The project/namespace being renamed, or null. DISTINCT from move and delete.
+  // The project/namespace being renamed (B-28), or null. DISTINCT from move and delete.
   const [rename, setRename] = useState<RenameTarget>(null)
 
   function refresh() {
@@ -281,7 +281,7 @@ function NamespaceBlock({
         <button className={styles.btn} onClick={onAddProject}>
           + Add project
         </button>
-        {/* Namespace rename: super-user only, and NO affordance for the protected
+        {/* Namespace rename (B-28): super-user only, and NO affordance for the protected
             `default` namespace (decision 3). Neutral styling — distinct from the danger Delete. */}
         {isSuperUser && nh.name !== DEFAULT_NAMESPACE && (
           <button

@@ -107,7 +107,7 @@ func TestWSUI_AdminSetUserEnabled_SelfGuard(t *testing.T) {
 
 // TestWSUI_AdminSetUserEnabled_DisableRevokesSessionsAndOAuth: disabling a user flips the
 // flag, drops their live UI sessions, and revokes their OAuth/MCP token series — leaving
-// an unrelated user's tokens untouched.
+// an unrelated user's tokens untouched (the immediate-lockout decision, B-28).
 func TestWSUI_AdminSetUserEnabled_DisableRevokesSessionsAndOAuth(t *testing.T) {
 	m, _, _ := newSharedCenterManager(t)
 	us := testUserStore(t)
@@ -150,8 +150,8 @@ func TestWSUI_AdminSetUserEnabled_DisableRevokesSessionsAndOAuth(t *testing.T) {
 	}
 }
 
-// TestWSUI_AdminRemoveUser_RevokesOAuth: deleting a user (the existing path) also
-// revokes their OAuth/MCP token series, which live in a separate store.
+// TestWSUI_AdminRemoveUser_RevokesOAuth: deleting a user (the existing path) now also
+// revokes their OAuth/MCP token series — the cross-store gap the investigation found.
 func TestWSUI_AdminRemoveUser_RevokesOAuth(t *testing.T) {
 	m, _, _ := newSharedCenterManager(t)
 	us := testUserStore(t)

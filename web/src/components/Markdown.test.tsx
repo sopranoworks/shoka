@@ -3,8 +3,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // mermaid is dynamically imported by MermaidDiagram; mock it so the Vitest (jsdom) suite can
 // drive the fence-routing + graceful-failure LOGIC deterministically. The REAL browser render
-// (an actual <svg>) is proven by the Playwright E2E — jsdom cannot render mermaid's SVG, so a
-// Vitest-only assertion would not prove the library works.
+// (an actual <svg>) is proven by the Playwright E2E (the trash-D&D bar) — jsdom cannot render
+// mermaid's SVG, so a Vitest-only assertion would not prove the library works.
 const { parse, mermaidRender, initialize } = vi.hoisted(() => ({
   parse: vi.fn(),
   mermaidRender: vi.fn(),
@@ -35,8 +35,8 @@ describe('Markdown mermaid integration', () => {
     expect(initialize).toHaveBeenCalledWith(expect.objectContaining({ startOnLoad: false }))
   })
 
-  // A malformed mermaid fence shows an inline error + raw fallback, and the REST of the
-  // document still renders. The viewer does not crash/blank.
+  // #2 (core) — a malformed mermaid fence shows an inline error + raw fallback, and the REST of
+  // the document still renders. The viewer does not crash/blank.
   it('shows an inline error + raw fallback for a malformed mermaid block, rest still renders', async () => {
     parse.mockResolvedValue(false) // invalid syntax
     render(<Markdown content={'# Heading stays\n\n' + fence('mermaid', 'not a diagram !!!')} />)

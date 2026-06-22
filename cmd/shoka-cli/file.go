@@ -29,10 +29,10 @@ func cmdFile(args []string) error {
 
 // cmdFileAdd ingests a LOCAL file into Shoka, byte-faithful. It is a thin client:
 // it reads the raw bytes, base64-encodes them, resolves <dest> in the Shoka
-// address grammar into the write_file tool's namespace/project_name/path
+// address grammar (B-47) into the write_file tool's namespace/project_name/path
 // fields, and calls write_file with content_encoding="base64". It carries NO
 // Shoka judgement — the format allowlist and the base64 decode are enforced
-// server-side; the only thing done here is the mechanical address split.
+// server-side; the only thing done here is the mechanical B-47 address split.
 func cmdFileAdd(args []string) error {
 	fs := flag.NewFlagSet("file add", flag.ContinueOnError)
 	env := fs.String("env", clientconfig.DefaultEnvironment, "environment name (selects the instance)")
@@ -92,7 +92,7 @@ func cmdFileAdd(args []string) error {
 	}
 
 	// Print the resolved destination back so the operator sees exactly where the
-	// file landed (the location must be unambiguous). The etag is read from
+	// file landed (B-47: the location must be unambiguous). The etag is read from
 	// the tool's own structured output — this is display only, not judgement.
 	etag := etagFromResult(res)
 	if etag != "" {
@@ -103,17 +103,17 @@ func cmdFileAdd(args []string) error {
 	return nil
 }
 
-// resolveDest applies the address grammar to a destination, filling the
+// resolveDest applies the B-47 address grammar to a destination, filling the
 // write_file tool's namespace/project_name/path fields.
 //
 //   - An ABSOLUTE dest (leading "/") is /namespace/project/path: the first two
 //     root-anchored segments are namespace and project, the remainder is the
 //     in-project path. It carries ns/project itself, so the flags are not
 //     consulted — a flag that CONFLICTS with the absolute dest is an error
-//     (ambiguous addressing is never silently resolved).
+//     (ambiguous addressing is never silently resolved; B-37/B-47).
 //   - A RELATIVE dest (no leading "/") is an in-project path; ns/project come from
 //     the flags, else the config defaults. If neither supplies them it is an
-//     explicit error — never a silent "default" normalisation.
+//     explicit error — never a silent "default" normalisation (B-37/B-47).
 func resolveDest(dest, flagNS, flagProj, defNS, defProj string) (ns, proj, path string, err error) {
 	if strings.HasPrefix(dest, "/") {
 		segs := strings.SplitN(strings.TrimPrefix(dest, "/"), "/", 3)

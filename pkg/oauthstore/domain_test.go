@@ -7,7 +7,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-// DCR domain attribution + the SeriesDomain helper.
+// B-71 Stage 2a: DCR domain attribution + the SeriesDomain helper.
 
 func TestDomainFromRedirectURIs(t *testing.T) {
 	cases := []struct {
@@ -30,7 +30,7 @@ func TestDomainFromRedirectURIs(t *testing.T) {
 	}
 }
 
-// A RegisteredClient.Domain round-trips, and an old-shaped record (no "domain" key) decodes
+// A RegisteredClient.Domain round-trips, and a pre-Stage-2a record (no "domain" key) decodes
 // safely to "" — no breaking migration.
 func TestRegisteredClient_DomainRoundTripAndDecodeSafe(t *testing.T) {
 	s := openTemp(t)
@@ -41,7 +41,7 @@ func TestRegisteredClient_DomainRoundTripAndDecodeSafe(t *testing.T) {
 	if err != nil || got.Domain != "app.example" {
 		t.Fatalf("domain must round-trip: %+v err=%v", got, err)
 	}
-	// A record with no "domain" key decodes with Domain == "".
+	// A record written before Stage 2a (no "domain" key) decodes with Domain == "".
 	old := `{"client_id":"old","redirect_uris":["https://old.example/cb"],"token_endpoint_auth_method":"none","client_id_issued_at":"2026-06-01T00:00:00Z"}`
 	if err := s.db.Update(func(tx *bolt.Tx) error {
 		return tx.Bucket([]byte(clientsBucket)).Put([]byte("old"), []byte(old))
@@ -77,7 +77,7 @@ func TestSeriesDomain(t *testing.T) {
 		t.Fatalf("DCR recorded: got (%q, %q, %v), want (recorded.example, dcr, true)", d, proc, ok)
 	}
 
-	// DCR with NO recorded domain — derived lazily from redirect_uris.
+	// DCR with NO recorded domain (pre-Stage-2a) — derived lazily from redirect_uris.
 	lazyID, _ := NewHandle()
 	if err := s.PutClient(RegisteredClient{ClientID: lazyID, RedirectURIs: []string{"https://lazy.example/cb"}}); err != nil {
 		t.Fatalf("PutClient: %v", err)
@@ -107,7 +107,7 @@ func TestSeriesDomain(t *testing.T) {
 	}
 }
 
-// TrustedDomain + DomainEntryForHost/ForClient read the dynamic "domain" store.
+// B-71 Stage 2c: TrustedDomain + DomainEntryForHost/ForClient read the dynamic "domain" store.
 
 func TestTrustedDomain_AndEntryForHost(t *testing.T) {
 	s := openTemp(t)
@@ -173,7 +173,7 @@ func TestDomainEntryForClient(t *testing.T) {
 	}
 }
 
-// TestRevokeByDomain: revokes series under a domain (exact + subdomain), leaves
+// TestRevokeByDomain (B-71 Stage 2d): revokes series under a domain (exact + subdomain), leaves
 // other domains' and self-issued series alone.
 func TestRevokeByDomain(t *testing.T) {
 	s := openTemp(t)

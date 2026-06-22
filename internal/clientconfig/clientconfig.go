@@ -1,5 +1,5 @@
 // Package clientconfig is the reader/writer for the Shoka CLI's per-environment
-// client configuration. It is greenfield: no client-side config existed
+// client configuration (B-46b). It is greenfield: no client-side config existed
 // before the CLI. The config is deliberately SEPARATE from the server's startup
 // config (shoka.example.yaml) — the server config never carries a client token,
 // and this client config is the ONLY place the operator's access token lives, on
@@ -13,7 +13,7 @@
 //
 // This package carries NO Shoka-specific judgement — it only persists and loads a
 // small struct. All ingest/catalog/format logic stays server-side (the thin-client
-// principle the CLI follows).
+// principle the whole CLI line follows).
 package clientconfig
 
 import (

@@ -21,7 +21,7 @@ func TestDiscoverProjects_SkipsDotPrefixedProjectDirs(t *testing.T) {
 
 	// A real, git-backed project and a Shoka-internal lost+found area, side by side.
 	// proj must be a genuine project (CreateProject git-inits); a bare directory
-	// without .git is leftover, not a project, and discovery rightly skips it.
+	// without .git is leftover, not a project, and discovery rightly skips it (B-37).
 	if err := s.CreateProject("ns", "proj"); err != nil {
 		t.Fatal(err)
 	}
@@ -40,14 +40,14 @@ func TestDiscoverProjects_SkipsDotPrefixedProjectDirs(t *testing.T) {
 	}
 }
 
-// TestListProjects_ExcludesNonProjectEntries is the regression guard for project
-// enumeration: the UI/MCP enumeration path (ListProjects / ListAllProjects) shares
-// discoverProjects's single project-eligibility predicate, so a populated .shoka-lostfound
-// area, the other dot-prefixed Shoka-internal dirs (.shoka/.drafts/.git), and a repo-less
-// leftover dir are NEVER listed as projects. Before the fix, ListProjects returned every
-// directory verbatim and surfaced .shoka-lostfound as a phantom "project" the load path
-// then rejected ("invalid project name"). The ListProjects assertion below FAILS against
-// the pre-fix code (which listed every entry.IsDir()).
+// TestListProjects_ExcludesNonProjectEntries is the B-31 regression guard: the
+// UI/MCP enumeration path (ListProjects / ListAllProjects) shares discoverProjects's
+// single project-eligibility predicate, so a populated .shoka-lostfound area, the
+// other dot-prefixed Shoka-internal dirs (.shoka/.drafts/.git), and a repo-less
+// leftover dir are NEVER listed as projects. Before B-31, ListProjects returned every
+// directory verbatim and surfaced .shoka-lostfound as a phantom "project" the load
+// path then rejected ("invalid project name"). The ListProjects assertion below FAILS
+// against the pre-fix code (which listed every entry.IsDir()).
 func TestListProjects_ExcludesNonProjectEntries(t *testing.T) {
 	dir := t.TempDir()
 	s, err := NewFSGitStorage(dir)

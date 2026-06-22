@@ -15,12 +15,12 @@ import (
 	"github.com/sopranoworks/shoka/internal/notify"
 )
 
-// This file implements scoped MCP change notifications. An MCP client
+// This file implements B-45b: scoped MCP change notifications. An MCP client
 // subscribes to fully-addressed file-change patterns; Shoka delivers only the
 // matching, non-self-originated, external file events to that session over the
 // standard MCP logging notification channel.
 //
-// Design:
+// Design (the 2026-06-05 B-45b directive, operator-confirmed):
 //   - Model: Redis pub/sub. Each session holds a FLAT SET of patterns; subscribe
 //     adds, unsubscribe removes one or clears all, and an event is delivered if it
 //     matches ANY pattern in the set (OR-match).
@@ -31,16 +31,17 @@ import (
 //     recursive "**" is not supported (it would add a dependency) and is rejected.
 //   - Filter: only file.write / file.move / file.delete are notification-worthy.
 //     project.create, catalog.*, and lostfound.* (sweep/internal kinds) are
-//     dropped — background-sweep observability is metrics' job, not this.
+//     dropped — background-sweep observability is metrics' job (B-41), not this.
 //   - Delivery: ServerSession.Log (notifications/message) carrying
 //     {kind,target,path,source_path}. It is per-session and the client opts in via
 //     logging/setLevel. Log performs a network write, so it runs on a per-session
 //     DRAIN goroutine fed by a bounded channel that drops on full — never on the
-//     notify.Center dispatch path.
+//     notify.Center dispatch path (the B-44a no-slow-work-on-dispatch discipline).
 //   - Sender-exclusion: each session subscribes to the Center as
 //     SubscribeAs("mcp:"+sessionID), reusing the built-in exclusion so a session
 //     never receives its own writes (MCP writes are already tagged "mcp:"+id).
-//   - Lifetime: session-scoped, reaped against Server.Sessions().
+//   - Lifetime: session-scoped, reaped against Server.Sessions() (the SDK exposes
+//     no tool-session close hook, so Shoka reaps — the B-21 precedent).
 
 // reaperInterval is how often the background reaper drops subscriptions whose MCP
 // session is no longer live. Low-churn, single-user: a coarse interval is fine.
@@ -64,8 +65,8 @@ type projectResolver interface {
 
 // notificationPayload is the structured Data carried on the notifications/message.
 // It is pure content addressing (namespace/project/path) plus the change kind —
-// never a token, secret, or deployment address. source_path is set only for file.move
-// (the old path).
+// never a token, secret, or deployment address (the directive's confidentiality
+// constraint). source_path is set only for file.move (the old path).
 type notificationPayload struct {
 	Kind       string `json:"kind"`
 	Target     string `json:"target"`
@@ -187,7 +188,7 @@ func (sub *sessionSub) onEvent(e notify.Event) {
 	case sub.ch <- e:
 	default:
 		// Buffer full: drop. Lossy-but-safe — a slow/dead subscriber must never
-		// stall the Center.
+		// stall the Center. Drop observability is a B-41 follow-up.
 	}
 }
 

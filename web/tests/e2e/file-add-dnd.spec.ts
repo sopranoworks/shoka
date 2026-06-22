@@ -2,20 +2,21 @@ import { test, expect, type Page } from '@playwright/test'
 import { backendCreateProject, backendWrite } from './control'
 import { dropFile } from './dndHelpers'
 
-// External file drag-and-drop ADD, PROVEN in a REAL browser (a unit/mock seam
-// can be green while the real browser path is broken). These run against the real
-// Shoka binary + the real production bundle and drive a REAL native OS-file drop
-// (a DataTransfer carrying a File, dispatched as dragenter→dragover→drop) onto the
-// explorer dropzone, exercising the real /ws/ui SAVE_FILE base64 round-trip end
-// to end.
+// B-28 — external file drag-and-drop ADD, PROVEN in a REAL browser (the trash-D&D
+// class: a unit/mock seam can be green while the real browser path is broken). These
+// run against the real Shoka binary + the real production bundle and drive a REAL
+// native OS-file drop (a DataTransfer carrying a File, dispatched as
+// dragenter→dragover→drop) onto the explorer dropzone, exercising the real /ws/ui
+// SAVE_FILE base64 round-trip end to end.
 //
 // THROWAWAY project only (default/file-add-test) — never live data; the dropped
 // files are synthetic File objects built in the page, never real OS files.
 //
-// The test exercises the real drop path, not a mock: without the
-// <FileDropzone> wrapper in Sidebar.tsx (or without the content_encoding handling
-// in handleSaveFile) the "adds a file" test fails — the drop does nothing and
-// the new row never appears.
+// RED PROOF (performed during development, then reverted): removing the
+// <FileDropzone> wrapper in Sidebar.tsx (or dropping the content_encoding handling
+// in handleSaveFile) turns the "adds a file" test RED — the drop does nothing and
+// the new row never appears. Restoring the wiring turns it GREEN, confirming the
+// test exercises the real drop path, not a mock.
 
 const NS = 'default'
 const PROJ = 'file-add-test'
@@ -59,9 +60,9 @@ test('drops a file onto a FOLDER row → it lands under that folder', async ({ p
   // The per-file toast is emitted only after addDroppedFile resolves (the save committed
   // AND the tree query was invalidated). dropFile only DISPATCHES the drop and returns;
   // navigating before the save completes would tear the page down mid-save and the file
-  // would never be created. This waits on the real completion signal
-  // (duration-independent), accepting either outcome — a fresh "Added …" or, when the
-  // file already exists (e.g. under --repeat-each), the "Kept the existing …" settle.
+  // would never be created — the historical flake. This waits on the real completion
+  // signal (duration-independent), accepting either outcome — a fresh "Added …" or, when
+  // the file already exists (e.g. under --repeat-each), the "Kept the existing …" settle.
   await expect(
     page.getByText(/(Added|Kept the existing) dropdir\/in-folder\.md/),
   ).toBeVisible({ timeout: 10_000 })

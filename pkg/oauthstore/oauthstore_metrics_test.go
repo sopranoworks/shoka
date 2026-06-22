@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// OAuth observability counts, surfaced
+// The 2026-06-05 M3 metrics directive: OAuth observability counts, surfaced
 // through the metrics OAuthSource bridge. These pin the three counts-only methods:
 // active connections (len of the live set), tokens issued (first-issue ONLY — not
 // rotations), and revocations (actual deletions, not the idempotent no-op).

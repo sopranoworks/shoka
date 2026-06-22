@@ -9,19 +9,20 @@ import (
 	"strings"
 )
 
-// Namespace health: the check that compares the managed
-// registry ("what should be") against on-disk + catalog + git ("what is"), plus
-// the per-divergence recovery actions. Health is the namespace-level counterpart of the
-// project-level check: a managed thing that is missing or broken is UNHEALTHY; a foreign
+// Namespace health (B-28 ns/proj-management stage B): the check that compares the managed
+// registry ("what should be" — stage A) against on-disk + catalog + git ("what is"), plus
+// the per-divergence recovery actions. Health is the namespace-level lift of the c9f6827
+// project-level lesson: a managed thing that is missing or broken is UNHEALTHY; a foreign
 // dir Shoka does not manage is IGNORABLE (it never fails health, though a valid one is
 // surfaced as operator-adoptable). The check is READ-ONLY in the "what should be" sense —
 // it never drops a registry record, deletes a dir, or adopts; the only side effect is the
-// existing catalog re-sync that DetectDrift performs for a stale-but-clean project.
+// existing c9f6827 catalog re-sync that DetectDrift performs for a stale-but-clean project
+// (non-destructive healing, reused per the directive, not reinvented).
 
 const projectStateMissing = "missing" // a managed project the registry records but no .git dir exists for
 
 // ProjectHealth is one managed project's health: its name and state — "healthy" /
-// "corrupted" / "dangerous" (the per-project verdict) or "missing" (registry has
+// "corrupted" / "dangerous" (the c9f6827 per-project verdict) or "missing" (registry has
 // it, the on-disk .git project is gone).
 type ProjectHealth struct {
 	Name  string `json:"name"`
@@ -40,8 +41,8 @@ type ForeignDir struct {
 // <proj>.index.db / <proj>.deleted.db) whose project dir is gone — a managed thing left
 // broken/incomplete (UNHEALTHY). Name is the project base name the stray DBs belong to;
 // Files are the actual on-disk sibling filenames so the UI can show the FULL filename
-// (e.g. "shoka.db") rather than the bare base (which can collide confusingly with a
-// namespace name).
+// (e.g. "shoka.db") rather than the bare base (which collided confusingly with a namespace
+// name in the field).
 type OrphanSibling struct {
 	Name  string   `json:"name"`
 	Files []string `json:"files,omitempty"`
@@ -65,7 +66,7 @@ type HealthReport struct {
 
 // CheckAllHealth reconciles the entire managed set against disk/catalog/git and returns the
 // structured health picture. It is read-only (it never mutates the registry or removes
-// anything; DetectDrift's stale-catalog re-sync is the only — non-destructive —
+// anything; DetectDrift's c9f6827 stale-catalog re-sync is the only — non-destructive —
 // side effect). Surfacing layers filter the result by the principal's admin scope.
 func (s *FSGitStorage) CheckAllHealth() HealthReport {
 	var report HealthReport
@@ -79,7 +80,7 @@ func (s *FSGitStorage) CheckAllHealth() HealthReport {
 		report.Namespaces = append(report.Namespaces, s.checkNamespaceHealth(ns))
 	}
 	// Foreign namespaces: non-hidden base-dir subdirs not in the registry. Adoptable iff
-	// the dir contains ≥1 .git project (the namespace adopt predicate).
+	// the dir contains ≥1 .git project (the stage-A namespace adopt predicate).
 	if entries, err := os.ReadDir(s.baseDir); err == nil {
 		for _, e := range entries {
 			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || managedSet[e.Name()] {
@@ -153,7 +154,7 @@ func (s *FSGitStorage) checkNamespaceHealth(ns string) NamespaceHealth {
 		}
 	}
 
-	// Managed projects: present (.git) → the per-project verdict; absent → MISSING.
+	// Managed projects: present (.git) → the c9f6827 per-project verdict; absent → MISSING.
 	for _, p := range rec.Projects {
 		if projDirs[p] {
 			sum, derr := s.DetectDrift(ns, p)
@@ -202,8 +203,8 @@ func sortProjects(ps []ProjectHealth) {
 
 // dbBaseName returns the project base name of a per-project sibling DB file and true;
 // ("", false) for any other file. Shoka keeps THREE derivative siblings per project:
-// the catalog <proj>.db, the index <proj>.index.db, and the deleted-log <proj>.deleted.db.
-// The longer compound suffixes (".index.db", ".deleted.db")
+// the catalog <proj>.db, the index <proj>.index.db, and the deleted-log <proj>.deleted.db
+// (the last added 2026-06-18). The longer compound suffixes (".index.db", ".deleted.db")
 // MUST be checked before the bare ".db" — otherwise "<proj>.deleted.db" would map to base
 // "<proj>.deleted" (a phantom with no project dir) and a LIVE project's deleted-log would
 // be falsely flagged orphaned (and Clean would delete it). All three map to base <proj>.
@@ -221,7 +222,7 @@ func dbBaseName(fileName string) (string, bool) {
 }
 
 // namespaceHasProject reports whether a directory <base>/<ns> contains ≥1 .git project —
-// the predicate for an adoptable namespace.
+// the stage-A predicate for an adoptable namespace.
 func (s *FSGitStorage) namespaceHasProject(ns string) bool {
 	entries, err := os.ReadDir(filepath.Join(s.baseDir, ns))
 	if err != nil {
@@ -276,7 +277,7 @@ func (s *FSGitStorage) DropMissingNamespace(namespace string) error {
 }
 
 // RecoverCorruptedProject re-syncs a corrupted project's write-path baseline to the live
-// git HEAD — the same ResyncToHead path that recover_project uses. It
+// git HEAD — the existing c9f6827 ResyncToHead/recover_project path, not a reinvention. It
 // is non-destructive (neither commits nor discards); genuine drift stays corrupted.
 func (s *FSGitStorage) RecoverCorruptedProject(namespace, projectName string) (ProjectState, error) {
 	return s.ResyncToHead(namespace, projectName)
@@ -285,7 +286,7 @@ func (s *FSGitStorage) RecoverCorruptedProject(namespace, projectName string) (P
 // CleanOrphanedSibling removes a stray catalog/index .db (<name>.db / <name>.index.db)
 // that has no project directory — the ORPHANED case. It refuses when a live .git project of
 // that name exists (so a present project's catalog is never deleted), and removes only the
-// stray sibling DBs, evicting any in-memory handle
+// stray sibling DBs (the part-1 atomic-delete discipline), evicting any in-memory handle
 // first. Explicit operator action only.
 func (s *FSGitStorage) CleanOrphanedSibling(namespace, name string) error {
 	if namespace == "" {
@@ -321,11 +322,11 @@ func (s *FSGitStorage) CleanOrphanedSibling(namespace, name string) error {
 }
 
 // AdoptForeign brings a valid untracked namespace/project under management — the explicit,
-// operator-driven adopt of an UNTRACKED-FOREIGN dir (where managed info exists this is
-// never automatic; the auto-rescue runs only when the registry is empty). With
+// operator-driven adopt of an UNTRACKED-FOREIGN dir (managed info now exists, so this is
+// never automatic; the auto-rescue only ran in stage A when the registry was empty). With
 // a project name it adopts that project (which must be a valid .git project), auto-
 // registering its parent namespace. With an empty project name it adopts the namespace and
-// every .git project under it. It refuses a target that is not a
+// every .git project under it (the stage-A predicate). It refuses a target that is not a
 // valid project/namespace, so genuine foreign junk is never absorbed. Idempotent on an
 // already-managed target.
 func (s *FSGitStorage) AdoptForeign(namespace, projectName string) error {

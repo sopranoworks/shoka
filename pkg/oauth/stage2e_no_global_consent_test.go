@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// The global consent_credential fallback is retired: /authorize consent is
+// B-71 Stage 2e retires the global consent_credential fallback: /authorize consent is now
 // PER-DOMAIN only. A client whose domain has no per-domain consent set (Consent == nil), or no
 // "domain" entry at all, CANNOT be approved — it is denied (never silently allow). A domain WITH
 // per-domain consent still authorizes (parity with a seeded deployment).
@@ -27,7 +27,7 @@ func TestStage2e_ConsentRequiresPerDomain_NoGlobalFallback(t *testing.T) {
 		form.Set("consent_credential", testCredential) // the FORMER global secret
 		rec := h.authorize(t, http.MethodPost, form)
 		if rec.Code == http.StatusFound {
-			t.Fatal("a trusted domain with no per-domain consent must NOT authorize (no global fallback)")
+			t.Fatal("a trusted domain with no per-domain consent must NOT authorize (Stage 2e: no global fallback)")
 		}
 	})
 

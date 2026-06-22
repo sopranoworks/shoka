@@ -93,7 +93,7 @@ describe('TitleBar brand', () => {
 
 // The breadcrumb is a position trail continuing the brand "Shoka ›": it is
 // derived purely from the route (pathname + ?ns=) so it can never disagree with
-// the page. These assert the trail per route state.
+// the page. These assert the trail per route state (B-31).
 describe('TitleBar breadcrumb', () => {
   it('renders no segment and NO brand chevron at the all-projects home "/"', async () => {
     renderTitleBar('/')
@@ -133,9 +133,9 @@ describe('TitleBar breadcrumb', () => {
     expect(screen.queryByText('repositories')).toBeNull()
   })
 
-  // The History route is a mode of an open file, so the trail must still read
-  // ns(link) / proj(link) / file(current) — not collapse to bare "Shoka" (which a
-  // pattern matching only blob|edit would cause).
+  // B-31 phase 2: the History route is a mode of an open file, so the trail must
+  // still read ns(link) / proj(link) / file(current) — not collapse to bare
+  // "Shoka" (which the pre-fix regex, matching only blob|edit, would have caused).
   it('keeps the full trail on a history route', async () => {
     renderTitleBar('/p/shoka/design/history/spec.md')
     const nav = await screen.findByRole('navigation', { name: 'Breadcrumb' })
@@ -146,13 +146,13 @@ describe('TitleBar breadcrumb', () => {
   })
 })
 
-// A SUB-DIRECTORY breadcrumb segment must not link to the blob (file) route — that
-// 404s as "File not found". And only the final segment may be aria-current
-// (TanStack's prefix-active Links would otherwise mark ancestors current too).
-describe('TitleBar breadcrumb — sub-directory segment', () => {
-  const url = '/p/shoka/notes-main/blob/reports/2026-06-15.md'
+// B-31 (this fix): a SUB-DIRECTORY breadcrumb segment must not link to the blob
+// (file) route — that 404s as "File not found". And only the final segment may be
+// aria-current (TanStack's prefix-active Links were marking ancestors current too).
+describe('TitleBar breadcrumb — sub-directory segment (B-31 fix)', () => {
+  const url = '/p/shoka/maintenance/blob/reports/2026-06-15.md'
 
-  it('renders the sub-dir crumb as plain text, NOT a broken blob/<dir> link', async () => {
+  it('renders the sub-dir crumb as plain text, NOT a broken blob/<dir> link (RED→GREEN)', async () => {
     renderTitleBar(url)
     const nav = await screen.findByRole('navigation', { name: 'Breadcrumb' })
     // `reports` is a directory: it must not be a link at all (and certainly not to
@@ -173,19 +173,19 @@ describe('TitleBar breadcrumb — sub-directory segment', () => {
     const current = nav.querySelectorAll('[aria-current="page"]')
     expect(current).toHaveLength(1)
     expect(current[0].textContent).toBe('2026-06-15.md')
-    // The project ancestor `notes-main` is a link and NOT current.
-    const proj = within(nav).getByRole('link', { name: 'notes-main' })
+    // The project ancestor `maintenance` is a link and NOT current.
+    const proj = within(nav).getByRole('link', { name: 'maintenance' })
     expect(proj).not.toHaveAttribute('aria-current')
   })
 
-  it('keeps the root/project/ns crumbs working', async () => {
+  it('keeps the root/project/ns crumbs working (no 01e8a0f regression)', async () => {
     renderTitleBar(url)
     const nav = await screen.findByRole('navigation', { name: 'Breadcrumb' })
     expect(
       within(nav).getByRole('link', { name: 'shoka' }).getAttribute('href'),
     ).toContain('ns=shoka')
     expect(
-      within(nav).getByRole('link', { name: 'notes-main' }).getAttribute('href'),
-    ).toContain('/p/shoka/notes-main')
+      within(nav).getByRole('link', { name: 'maintenance' }).getAttribute('href'),
+    ).toContain('/p/shoka/maintenance')
   })
 })

@@ -8,7 +8,7 @@ const NONE_DISABLED: RailView[] = []
 // (`/admin/*`) — Explorer/Search/History are not meaningful (no project to explore,
 // search, or view history for), so they are disabled. Settings is NOT disabled: it is
 // a GLOBAL view (its items, e.g. user management, are server-level), available
-// everywhere.
+// everywhere (B-28 stage 3).
 const NO_PROJECT_DISABLED: RailView[] = ['explorer', 'search', 'history']
 
 // isSettingsPath reports whether a pathname is a settings route — global (/settings) or
@@ -56,9 +56,10 @@ export interface RailControls {
 // The activity-rail behaviour. The rail is a consistent TOGGLE: clicking the
 // active item while its pane is open closes the sidebar; clicking any other item
 // (or a closed pane) opens that pane. History additionally opens the active file's
-// history in the right pane — but only on open, never when toggling closed. Off a
-// project route ("/" and `/admin/*`) every item is disabled (no mode is
-// meaningful before a project is chosen), so onSelect is never reached there.
+// history in the right pane (the 4fc366f behaviour) — but only on open, never when
+// toggling closed. Off a project route ("/" and `/admin/*`) every item is disabled
+// (no mode is meaningful before a project is chosen), so onSelect is never reached
+// there.
 export function useRailSelect(
   rail: RailView,
   sidebarOpen: boolean,

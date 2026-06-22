@@ -246,6 +246,7 @@ test('REJECTION (drag): dropping onto a folder that already holds the name → c
   await expect(source).toBeVisible()
   await expect(target).toBeVisible()
 
+  // The real offending drop.
   await htmlDragAndDrop(page, source, target)
 
   // Refused: the three-action collision warning appears (no silent overwrite).

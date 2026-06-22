@@ -5,10 +5,11 @@ import { yaml } from '@codemirror/lang-yaml'
 import { javascript } from '@codemirror/lang-javascript'
 import { go } from '@codemirror/lang-go'
 
-// Map a file path's extension to a CodeMirror language extension.
-// Curated to the languages Shoka projects usually hold — markdown
-// dominates; Unknown extensions get no language (plain text), which
-// is correct for .txt files.
+// Map a file path's extension to a CodeMirror language extension (session 4).
+// Curated to the languages the Shoka corpus actually produces — markdown
+// dominates; Go/YAML/JSON/TS/JS appear (mostly inside markdown fences, possibly
+// as standalone files). Unknown extensions get no language (plain text), which
+// is correct for the .txt files that make up the rest of the corpus.
 //
 // These @codemirror/lang-* packages are imported only here, and this module is
 // pulled in only by the lazy editor/code-view chunk, so they never weigh on the

@@ -13,7 +13,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
-// RenameProject relocates the 3 artefacts as-is within the namespace, preserves
+// #1 (core) — RenameProject relocates the 3 artefacts as-is within the namespace, preserves
 // git history, re-keys the registry to the new name, and leaves the project healthy.
 func TestRenameProject_HappyPath(t *testing.T) {
 	s := newEmptyStorage(t)
@@ -59,7 +59,7 @@ func TestRenameProject_HappyPath(t *testing.T) {
 	}
 }
 
-// RenameNamespace relabels a NON-EMPTY namespace (≥2 projects) in one whole-dir
+// #2 (core) — RenameNamespace relabels a NON-EMPTY namespace (≥2 projects) in one whole-dir
 // move: every project dir + sibling DB now lives under the new namespace; the registry
 // namespace record is re-keyed carrying its projects; git history of each is intact.
 func TestRenameNamespace_HappyPath(t *testing.T) {
@@ -104,7 +104,7 @@ func TestRenameNamespace_HappyPath(t *testing.T) {
 	}
 }
 
-// The DUAL grant cascade-REWRITE on namespace rename: BOTH namespace-wide AND every
+// #3 — the DUAL grant cascade-REWRITE on namespace rename: BOTH namespace-wide AND every
 // project-specific grant naming the old namespace follow it; wildcard + other-namespace grants
 // are untouched; across user + oauth + invite scopes.
 func TestRenameNamespace_DualGrantRewrite(t *testing.T) {
@@ -163,7 +163,7 @@ func TestRenameNamespace_DualGrantRewrite(t *testing.T) {
 	}
 }
 
-// The project-rename grant rewrite: the project-specific grant follows the new name; the
+// #4 — the project-rename grant rewrite: the project-specific grant follows the new name; the
 // namespace-wide grant is untouched.
 func TestRenameProject_GrantRewrite(t *testing.T) {
 	s, us, _ := storageWithStores(t)
@@ -189,7 +189,7 @@ func TestRenameProject_GrantRewrite(t *testing.T) {
 	}
 }
 
-// Collision + `default` protection + non-empty-allowed + validity.
+// #5 — collision + `default` protection + non-empty-allowed + validity.
 func TestRename_CollisionProtectionValidity(t *testing.T) {
 	s := newEmptyStorage(t)
 	ctx := context.Background()
@@ -247,7 +247,7 @@ func TestRename_CollisionProtectionValidity(t *testing.T) {
 	}
 }
 
-// Locking + AUTOMATIC interrupted-rename recovery for BOTH ops, plus the legacy
+// #6 (core) — locking + AUTOMATIC interrupted-rename recovery for BOTH ops, plus the legacy
 // move-journal still recovering as a move.
 func TestRename_LockingAndAutoRecovery(t *testing.T) {
 	t.Run("namespace quiesce fences writes", func(t *testing.T) {

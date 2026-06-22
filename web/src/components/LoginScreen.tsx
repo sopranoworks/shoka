@@ -3,10 +3,10 @@ import { login, loginPasskey, isPasskeyCapable } from '../lib/authClient'
 import { RedeemInvite } from './RedeemInvite'
 import styles from './AuthScreen.module.css'
 
-// LoginScreen authenticates an existing user. A passkey is offered as the primary,
-// passwordless factor where the origin supports WebAuthn; password (+ TOTP when
-// enrolled) is the universal floor that works on every origin — including a bare
-// internal IP where passkeys cannot run.
+// LoginScreen authenticates an existing user (B-28 stage 1). A passkey is offered
+// as the primary, passwordless factor where the origin supports WebAuthn; password
+// (+ TOTP when enrolled) is the universal floor that works on every origin —
+// including a bare internal IP where passkeys cannot run.
 export function LoginScreen({
   passkeyEnabled,
   onDone,

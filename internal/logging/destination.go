@@ -64,7 +64,7 @@ func Stderr() *Destination {
 
 // OpenFile resolves a bounded file destination backed by lumberjack. It FAILS
 // LOUD if the path's parent directory cannot be created or the file cannot be
-// opened for appending — it never silently falls back to stderr. The
+// opened for appending — it never silently falls back to stderr (B-58). The
 // returned writer is lumberjack, so the on-disk footprint is bounded by size +
 // retention; with RotateDaily the active file also cycles at least daily once
 // StartDailyRotation is called.

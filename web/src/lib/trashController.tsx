@@ -27,9 +27,9 @@ import { TrashQueue, type TrashItem } from './trashQueue'
 // sender-excluded from its own file.delete NOTIFY, so it self-refreshes here —
 // mirroring moveController.applyMoved). React state only: no localStorage, so a
 // reload starts with an empty queue. All hooks are unconditional, top-level,
-// fixed order (Rules of Hooks).
+// fixed order (Rules of Hooks — respect the 1a370a4 #310 fix).
 
-// Default grace before a queued delete fires (10s, configurable via
+// Default grace before a queued delete fires (directive §0: 10s, configurable via
 // the TrashProvider graceMs prop).
 export const DEFAULT_TRASH_GRACE_MS = 10_000
 
@@ -132,7 +132,7 @@ export function TrashProvider({
   // Teardown clears every pending timer → no deferred delete fires on unmount.
   useEffect(() => () => queue.teardown(), [queue])
 
-  // Auto-collapse rule: the pane auto-OPENS on enqueue (below); here it
+  // Auto-collapse rule (B-31 fix H): the pane auto-OPENS on enqueue (below); here it
   // auto-COLLAPSES the moment the queue transitions to empty (every item cancelled or
   // elapsed), so a right-click Delete… never strands an empty pane open. The effect
   // fires only on the items→0 transition (keyed on items.length), so a manually-
@@ -190,7 +190,7 @@ export function TrashProvider({
 
   // The pane itself is NOT rendered here: it is mounted as an in-column collapsible
   // section at the bottom of the sidebar column (Shell → SidebarTrash), so it splits
-  // the sidebar vertically instead of floating over it.
+  // the sidebar vertically instead of floating over it (B-31 fix G).
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }
 

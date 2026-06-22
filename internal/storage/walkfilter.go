@@ -6,8 +6,8 @@ import "strings"
 // derivative-index corpus AND the SearchFiles content scan. Sharing one predicate
 // across workingTreeContentHashes (drift.go), workingTreeIndexRecords
 // (index_sweep.go), and SearchFiles (discovery.go) keeps the index corpus and the
-// fast path's fallback-scan corpus identical by construction — so the bigram fast
-// path can never miss a file the full scan would
+// fast path's fallback-scan corpus identical by construction (I2, decision A +
+// finding 2) — so the bigram fast path can never miss a file the full scan would
 // find, nor return one it would not.
 
 // derivativeWalkSkipDir reports whether a directory (other than the project root)
@@ -24,7 +24,7 @@ func derivativeWalkSkipDir(name string) bool {
 
 // derivativeWalkSkipFile reports whether a file is excluded. .tmp-write-* are
 // transient atomic-write staging files: a half-written staging file is never a
-// valid search hit, and excluding it from SearchFiles too
+// valid search hit, and excluding it from SearchFiles (the I2 finding-2 alignment)
 // keeps the fast path and the fallback identical even on that edge.
 func derivativeWalkSkipFile(name string) bool {
 	return strings.HasPrefix(name, ".tmp-write-")

@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test'
 
+// These tests pin the v3 §2 / directive §1.3 calibre properties against the
+// real Shoka binary serving the production bundle (see global-setup.ts).
 // Fixture data: demo/docs (README.md, backlog.md, guides/intro.md) and
 // team/handbook (index.md).
 
@@ -42,7 +44,7 @@ test('recognised code files render highlighted in CodeView, not markdown', async
   page,
 }) => {
   await page.goto('/p/demo/docs/blob/config.yaml')
-  // A read-only CodeMirror mounts (syntax highlighting)...
+  // A read-only CodeMirror mounts (session 4 syntax highlighting)...
   await expect(page.locator('.cm-editor')).toBeVisible()
   await expect(page.getByText('name: docs')).toBeVisible()
   // ...and the yaml "# not a heading" comment is never an <h1>.

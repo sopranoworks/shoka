@@ -1,9 +1,9 @@
-// Package scopeclean is the cascade-cleanup adapter for the namespace/project management
-// ops: when a namespace or project is deleted, every authorization grant that referenced it
-// BY NAME must be removed from every persisted scope, so re-creating the same name never
-// resurrects old access (leave-graceful is rejected). It spans the userstore (user accounts
-// + pending invites) and the optional oauthstore (issued token series), pruning each scope
-// with the authz grammar helpers.
+// Package scopeclean is the cascade-cleanup adapter for the B-28 namespace/project
+// management ops: when a namespace or project is deleted, every authorization grant that
+// referenced it BY NAME must be removed from every persisted scope, so re-creating the
+// same name never resurrects old access (leave-graceful is rejected). It spans the
+// userstore (user accounts + pending invites) and the optional oauthstore (issued token
+// series), pruning each scope with the authz grammar helpers.
 //
 // The Cleaner satisfies storage.ScopeCleaner structurally (it is NOT imported by storage —
 // storage holds only the interface), so the go-git storage layer stays decoupled from the

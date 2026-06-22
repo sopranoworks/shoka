@@ -16,7 +16,8 @@ import type {
 // The OAuth connections list query key — invalidated after a revoke so the list
 // reflects the store. There is no oauth NOTIFY (the store emits none), so a
 // live-refresh is manual: invalidate-on-revoke is the floor, plus an explicit
-// Refresh action on the management view.
+// Refresh action on the management view (a NOTIFY-driven live list is a possible
+// later (b)-store enhancement, out of scope for (c)).
 export const OAUTH_CONNECTIONS_KEY = ['oauth-connections'] as const
 
 // The live OAuth/MCP connections, for the admin management view. `enabled` gates
@@ -29,7 +30,7 @@ export function useConnectionsQuery(enabled = true) {
   })
 }
 
-// The dynamic "domain" entries (trusted domain + per-domain TTL + a
+// B-71 Stage 2d: the dynamic "domain" entries (trusted domain + per-domain TTL + a
 // consent-set indicator) for the domain-mode management screen. Admin-gated like the
 // connections query; invalidated after a create/update/delete.
 export const OAUTH_DOMAINS_KEY = ['oauth-domains'] as const
@@ -42,7 +43,7 @@ export function useDomainsQuery(enabled = true) {
   })
 }
 
-// The confidential pre-issued clients (Client ID + Secret) for the
+// B-71 Stage 3: the confidential pre-issued clients (Client ID + Secret) for the
 // confidential-mode management screen. Admin-gated like the domains query; invalidated after an
 // issue/revoke. The secret is never in this list (only on the issue response, once).
 export const OAUTH_CLIENTS_KEY = ['oauth-confidential-clients'] as const
@@ -58,8 +59,8 @@ export function useConfidentialClientsQuery(enabled = true) {
 // All data is read over the /ws/ui request/response surface (lib/wsClient) and
 // flows through TanStack Query, so navigation is cache-driven and instant on
 // revisit. Cache keys: ['projects'], ['tree', ns, project], ['file', ns,
-// project, path]. There is no invalidation on NOTIFY; data is fetched once per
-// key and refreshed by a full reload.
+// project, path]. Invalidation on NOTIFY is session 2; here data is fetched
+// once per key and refreshed by a full reload.
 
 export function useProjectsQuery() {
   return useQuery({
@@ -92,7 +93,7 @@ export function useFileQuery(namespace: string, project: string, path: string) {
   })
 }
 
-// --- History -------------------------------------------------
+// --- History (B-31 phase 2) -------------------------------------------------
 // All three read over the same lock-free storage reads as the rest of the app.
 // Keys: ['history', ns, project, path], ['file-at', ns, project, path, hash],
 // ['diff', ns, project, path, from, to]. Immutable-commit reads, so once fetched
@@ -164,10 +165,10 @@ export interface GlobalFile {
   path: string
 }
 
-// Every file across every project, for global quick-open. Lazily enabled (only
-// when the quick-open page is open) so the N GET_TREE round-trips happen on
-// demand; results share the ['tree', ns, project] cache with the sidebar, so an
-// already-browsed project's files are already present.
+// Every file across every project, for global quick-open (palette §1.5). Lazily
+// enabled (only when the quick-open page is open) so the N GET_TREE round-trips
+// happen on demand; results share the ['tree', ns, project] cache with the
+// sidebar, so an already-browsed project's files are already present.
 export function useAllProjectFiles(enabled: boolean): GlobalFile[] {
   const { data: projects = [] } = useProjectsQuery()
 

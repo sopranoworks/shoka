@@ -79,17 +79,17 @@ export function ActivityRail({
   // aria-disabled — never an active-looking button that does nothing.
   disabled?: RailView[]
   // The trash box at the bottom of the rail: it opens/collapses the trash pane
-  // AND doubles as the drag-to-trash drop target. It is deliberately SEPARATE
-  // from the Explorer/Search/History nav items (a distinct surface, its own
-  // region), so the "exactly three activity items" invariant still holds.
+  // AND doubles as the drag-to-trash drop target (B-31). It is deliberately
+  // SEPARATE from the Explorer/Search/History nav items (a distinct surface, its
+  // own region), so the "exactly three activity items" invariant still holds.
   trashCount?: number
   trashActive?: boolean
   onTrashClick?: () => void
-  // Drag-to-trash: the trash box is a react-dnd drop target. trashDropRef is
-  // react-dnd's drop connector (attached to the trash button so react-dnd
-  // delivers a dropped tree node here); trashIsOver drives the drop affordance
-  // while a valid drag hovers. Both are optional so the rail still renders
-  // standalone (no DnD context) in unit tests.
+  // Drag-to-trash (B-31 RE-OPEN fix F): the trash box is a react-dnd drop target.
+  // trashDropRef is react-dnd's drop connector (attached to the trash button so
+  // react-dnd delivers a dropped tree node here); trashIsOver drives the drop
+  // affordance while a valid drag hovers. Both are optional so the rail still
+  // renders standalone (no DnD context) in unit tests.
   trashDropRef?: (el: HTMLButtonElement | null) => void
   trashIsOver?: boolean
 }) {

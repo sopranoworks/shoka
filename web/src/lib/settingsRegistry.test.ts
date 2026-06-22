@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { visibleSettingsItems } from './settingsRegistry'
 
-// The settings item list is permission-filtered. User management +
+// B-28 stage 3 + part 2: the settings item list is permission-filtered. User management +
 // OAuth connections are super-user-only; the namespace/project-management item is visible
 // to a super-user OR any namespace-admin; My Account is visible to EVERY authenticated user
 // (the gear/Settings view itself is always shown).

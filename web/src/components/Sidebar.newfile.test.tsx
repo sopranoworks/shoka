@@ -64,9 +64,9 @@ function renderExplorer(url: string) {
   return router
 }
 
-// The create flow must be reachable from the Explorer header, prefilled with
-// the current location.
-describe('Explorer "+ New file" affordance', () => {
+// Fix #3: the create flow must be reachable from the Explorer header, prefilled
+// with the current location.
+describe('Explorer "+ New file" affordance (B-31 #3)', () => {
   it('from a file view, navigates to /new carrying the file’s directory (in=subdir)', async () => {
     const router = renderExplorer('/p/ns/proj/blob/subdir/note.md')
     fireEvent.click(await screen.findByRole('button', { name: 'New file' }))

@@ -31,7 +31,7 @@
   --z-titlebar: 30;
   --z-overlay: 100;
 
-  /* motion — restrained, and disabled under
+  /* motion (session 4 polish) — restrained, and disabled under
      prefers-reduced-motion (see the guard at the bottom of this file). */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --dur-fast: 120ms;
@@ -159,7 +159,7 @@ kbd {
 }
 
 /* ============================================================
-   Motion keyframes. Used by banners, the
+   Motion keyframes (session 4 polish). Used by banners, the
    command palette, dialogs, and toasts. Kept small and subtle.
    ============================================================ */
 @keyframes shoka-fade-in {

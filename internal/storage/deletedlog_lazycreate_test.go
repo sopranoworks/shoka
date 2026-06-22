@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// A <p>.deleted.db is created ONLY on the first real
+// item 2 (2026-06-18 lazy-create fix): a <p>.deleted.db is created ONLY on the first real
 // op:"delete". write/move use the no-create accessor and skip when no log exists, so a
 // project that never deletes anything never gets an empty deleted-log.
 
@@ -27,7 +27,7 @@ func lcDelete(t *testing.T, s *FSGitStorage, path string) {
 	s.WaitForWAL(30 * time.Second)
 }
 
-// Core: a write-only history creates NO deleted-log file.
+// Core (RED-proven): a write-only history creates NO deleted-log file.
 func TestDeletedLog_WriteOnlyCreatesNoFile(t *testing.T) {
 	s := newEmptyStorage(t)
 	if err := s.CreateProject("ns", "p"); err != nil {

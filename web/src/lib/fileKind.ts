@@ -1,5 +1,6 @@
-// Classify a file for the viewer: markdown is rendered, other text is
-// shown as plain <pre>, binary gets a placeholder.
+// Classify a file for the viewer (directive §1.4.1): markdown is rendered,
+// other text is shown as plain <pre>, binary gets a placeholder. Syntax
+// highlighting for source files is deferred to session 4.
 
 export type FileKind = 'markdown' | 'text' | 'binary'
 
@@ -30,7 +31,8 @@ const CODE_EXTS = new Set([
 
 // isHighlightableCode reports whether a non-markdown text file has a language
 // the CodeView highlights. .txt and unknown extensions return false and stay a
-// plain <pre>, which avoids loading CodeMirror to show plain text.
+// plain <pre> — correct for the corpus, and avoids loading CodeMirror to show
+// plain text.
 export function isHighlightableCode(path: string): boolean {
   const ext = path.includes('.') ? path.split('.').pop()!.toLowerCase() : ''
   return CODE_EXTS.has(ext)

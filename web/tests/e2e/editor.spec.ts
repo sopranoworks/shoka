@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { backendWrite } from './control'
 
-// The editor, against the real binary + /ws/ui (see global-setup.ts).
+// Session-3 editor, against the real binary + /ws/ui (see global-setup.ts).
 // Each test seeds its OWN file under _e2e/ via the control socket, so saves
 // never mutate the shared fixture files the other specs depend on.
 
@@ -180,7 +180,7 @@ test('other-source delete raises a delete banner with save/discard options', asy
 }) => {
   await seed('_e2e/extdel.md', '# Original\n')
 
-  // No /ws/ui delete op exists, so inject the file.delete
+  // No /ws/ui delete op exists (backend frozen), so inject the file.delete
   // NOTIFY the server would broadcast, exercising the client's delete handling.
   let liveWs: import('@playwright/test').WebSocketRoute | null = null
   await page.routeWebSocket(/\/ws\/ui$/, (ws) => {

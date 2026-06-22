@@ -15,7 +15,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
-// OAUTH_ISSUE_SELF is the admin-gated "token to self" mint: the only
+// OAUTH_ISSUE_SELF (B-46b §2.2) is the admin-gated "token to self" mint: the only
 // place a secret access token deliberately crosses /ws/ui, so the operator can
 // paste it into their CLI client config. These tests exercise the request/response
 // cycle over a real ws connection with a fake issuer and the same admin/store
@@ -23,7 +23,7 @@ import (
 
 // newOAuthIssueSelfManager wires an uiws.OAuthConnectionStore (so the oauth!=nil capability
 // check passes) and a self-issuer, connecting a /ws/ui client at the given session
-// scope (admin authorization is the dispatch authzGate; "" = empty-store
+// scope (B-28 stage 4: admin authorization is the dispatch authzGate; "" = empty-store
 // super-user, a non-super-user scope is denied by the gate).
 func newOAuthIssueSelfManager(t *testing.T, scope string, store uiws.OAuthConnectionStore, issuer uiws.OAuthSelfIssuer) *websocket.Conn {
 	t.Helper()
@@ -31,7 +31,7 @@ func newOAuthIssueSelfManager(t *testing.T, scope string, store uiws.OAuthConnec
 	s, err := storage.NewFSGitStorageWithOptions(dir, storage.Options{
 		Identity: identity.Defaults{
 			UserName:  "Osamu Takahashi",
-			UserEmail: "operator@example.invalid",
+			UserEmail: "forte.nit@gmail.com",
 			AgentName: "shoka-agent",
 		},
 	})
@@ -99,9 +99,9 @@ func TestWSUI_OAuthIssueSelfReturnsToken(t *testing.T) {
 	}
 }
 
-// TestWSUI_OAuthIssueSelfThreadsChosenExpiry: the operator's chosen per-issuance
-// finite expiry reaches the issuer; a NEGATIVE value is rejected. Without the
-// validity_seconds threading (a fixed TTL always passed), gotTTL != the chosen value.
+// TestWSUI_OAuthIssueSelfThreadsChosenExpiry (B-71 Stage 4): the operator's chosen per-issuance
+// finite expiry reaches the issuer; a NEGATIVE value is rejected. RED proof: drop the
+// validity_seconds threading (always pass the old fixed TTL) → gotTTL != the chosen value → fail.
 func TestWSUI_OAuthIssueSelfThreadsChosenExpiry(t *testing.T) {
 	var gotTTL time.Duration
 	issuer := uiws.OAuthSelfIssuerFunc(func(_ *http.Request, accessTTL time.Duration) (string, time.Time, error) {

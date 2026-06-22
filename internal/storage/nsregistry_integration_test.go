@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Registry lifecycle through FSGitStorage: CreateProject auto-registers its parent
+// #2 — registry lifecycle through FSGitStorage: CreateProject auto-registers its parent
 // namespace and records the project; DeleteProject removes the project but the namespace
 // record survives; CreateNamespace registers an empty namespace; DeleteNamespace deregisters.
 func TestRegistry_LifecycleThroughStorage(t *testing.T) {
@@ -60,7 +60,7 @@ func TestRegistry_LifecycleThroughStorage(t *testing.T) {
 	}
 }
 
-// The default namespace is always managed (registered at StartupInit) and is
+// #3 — the default namespace is always managed (registered at StartupInit) and is
 // delete-protected.
 func TestRegistry_DefaultAlwaysManaged(t *testing.T) {
 	s := newEmptyStorage(t)
@@ -79,7 +79,7 @@ func TestRegistry_DefaultAlwaysManaged(t *testing.T) {
 	}
 }
 
-// The one-time rescue-adopt migration: a deployment with real .git projects
+// #4 (core) — the one-time rescue-adopt migration: a deployment with real .git projects
 // but NO registry adopts them on the first StartupInit; default is ensured; repo-less /
 // empty dirs are NOT adopted; re-running does not re-run the rescue or double-register.
 func TestRegistry_RescueMigration(t *testing.T) {

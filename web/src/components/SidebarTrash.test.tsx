@@ -13,7 +13,7 @@ import { ToastProvider } from '../lib/toast'
 import { TrashProvider, useTrashController } from '../lib/trashController'
 import { SidebarTrash } from './SidebarTrash'
 
-// The trash pane must be an IN-COLUMN collapsible section beneath the
+// B-31 fix G: the trash pane must be an IN-COLUMN collapsible section beneath the
 // file tree (mounted by SidebarTrash inside the sidebar column), NOT a floating
 // dialog/overflow popover rendered by TrashProvider over the whole shell. These
 // assert the STRUCTURE (not pixels): where the pane mounts, and that the provider no
@@ -58,7 +58,7 @@ function renderUnderProviders(body: ReactNode) {
   )
 }
 
-describe('trash pane is in-column, not a floating dialog', () => {
+describe('trash pane is in-column, not a floating dialog (B-31 G)', () => {
   beforeEach(() => {
     readFileFreshSpy.mockReset()
     readFileFreshSpy.mockResolvedValue({ path: 'a.md', content: 'x', etag: 'cur' })
@@ -93,7 +93,7 @@ describe('trash pane is in-column, not a floating dialog', () => {
 
   it('TrashProvider no longer renders the pane itself (the float was removed)', async () => {
     // Provider with children but WITHOUT SidebarTrash: enqueue, and assert no pane
-    // appears anywhere — the provider must not float it, as it would if the
+    // appears anywhere — the provider must not float it. RED before the fix: the
     // provider rendered the position:fixed pane here.
     renderUnderProviders(<EnqueueButton />)
 

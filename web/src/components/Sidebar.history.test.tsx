@@ -61,9 +61,9 @@ function renderSidebar(view: 'explorer' | 'history', url: string) {
   return router
 }
 
-// The History rail keeps the file tree in place and shows history in the
-// right pane, with no "View history →" cushion.
-describe('Sidebar History panel — tree retained, no cushion', () => {
+// Fix A: the History rail keeps the file tree in place and shows history in the
+// right pane — the old "View history →" cushion is gone.
+describe('Sidebar History panel — tree retained, no cushion (B-31)', () => {
   it('renders the file tree (openMode="history") and NO "View history →" cushion', async () => {
     renderSidebar('history', '/p/ns/proj/history/doc.md')
     const tree = await screen.findByTestId('filetree')
@@ -90,19 +90,19 @@ describe('Sidebar History panel — tree retained, no cushion', () => {
   })
 })
 
-// The "+ New file" affordance is present (clearly visible at rest) in Explorer
-// mode, but hidden in History mode — creating a file from a history view is
-// meaningless.
-describe('Sidebar "+ New file" affordance — Explorer only', () => {
+// E (B-31 consistency fix): the "+ New file" affordance is present (clearly
+// visible at rest) in Explorer mode, but hidden in History mode — creating a file
+// from a history view is meaningless.
+describe('Sidebar "+ New file" affordance — Explorer only (B-31 E)', () => {
   it('is present at rest in Explorer mode (its resting class, no hover needed)', async () => {
     renderSidebar('explorer', '/p/ns/proj/blob/doc.md')
     const btn = await screen.findByRole('button', { name: 'New file' })
     // Rendered with its (resting) class — visibility is not gated behind a hover
-    // pseudo-class; the resting style itself is legible (set in CSS).
+    // pseudo-class; the resting style itself is legible (E1, a CSS change).
     expect(btn.className).toMatch(/newFileBtn/)
   })
 
-  it('is NOT rendered in History mode', async () => {
+  it('is NOT rendered in History mode (RED→GREEN)', async () => {
     renderSidebar('history', '/p/ns/proj/history/doc.md')
     await screen.findByTestId('filetree')
     expect(screen.queryByRole('button', { name: 'New file' })).toBeNull()

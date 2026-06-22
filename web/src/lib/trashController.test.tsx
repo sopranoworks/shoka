@@ -95,10 +95,10 @@ describe('TrashProvider enqueue (retained unit coverage; NOT the proof of drag-t
   })
 })
 
-// Auto-open / auto-collapse. The rule: auto-open on enqueue; auto-
+// B-31 fix H (auto-open / auto-collapse). The rule: auto-open on enqueue; auto-
 // collapse the moment the queue empties; the manual toggle is respected while items
-// remain.
-describe('TrashProvider auto-open / auto-collapse', () => {
+// remain. (Kept from 5be545d; not reported broken — re-verified here.)
+describe('TrashProvider auto-open / auto-collapse (B-31 H)', () => {
   beforeEach(() => {
     readFileFreshSpy.mockReset()
     deleteFileSpy.mockReset()

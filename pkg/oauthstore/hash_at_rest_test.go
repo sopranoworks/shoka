@@ -9,7 +9,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-// OAuth access/refresh tokens + authorization codes are stored HASHED at
+// B-71 Stage 0: OAuth access/refresh tokens + authorization codes are stored HASHED at
 // rest (the buckets are keyed by hashHandle(raw); SeriesRecord persists only the hashes).
 // A read of oauth.db must never yield a usable bearer/refresh token or code.
 
@@ -150,7 +150,7 @@ func TestHashAtRest_CodeStoredHashed(t *testing.T) {
 	}
 }
 
-// oldSeriesJSON is the plaintext on-disk shape: raw tokens embedded, no hash fields.
+// oldSeriesJSON is the PRE-Stage-0 on-disk shape: raw tokens embedded, no hash fields.
 // Used only to seed a store in the old plaintext layout for the migration test.
 type oldSeriesJSON struct {
 	SeriesID      string    `json:"series_id"`

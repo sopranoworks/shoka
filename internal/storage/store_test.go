@@ -230,7 +230,7 @@ func TestStore_DangerousStateAndRecovery(t *testing.T) {
 	// Recovery (A) re-initialises .git and returns to healthy. (Tracked-only: the
 	// re-init has no HEAD, so nothing is adopted; the project is healthy with its
 	// prior files left untracked on disk — bootstrapping a bare tree's content is
-	// the job of the lost+found/shoka.ignore handling.)
+	// the later lost+found/shoka.ignore directive's job.)
 	_, rerr := s.RepairTrackedChanges(context.Background(), "ns", "proj")
 	require.NoError(t, rerr)
 	assert.Equal(t, StateHealthy, s.State("ns", "proj"))

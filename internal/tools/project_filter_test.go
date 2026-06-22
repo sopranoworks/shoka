@@ -7,8 +7,8 @@ import (
 	"github.com/sopranoworks/shoka/pkg/auth"
 )
 
-// list_projects results are filtered to the namespaces the principal
-// has at least read on. A super-user sees all.
+// B-28 stage 3: list_projects results are filtered to the namespaces the principal
+// has at least read on (the deferred stage-2 global-read item). A super-user sees all.
 func TestFilterProjectsByReadScope(t *testing.T) {
 	all := []string{"foo/a", "foo/b", "bar/c", "baz/d"}
 

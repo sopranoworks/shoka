@@ -42,24 +42,24 @@ function renderHistoryRouter(initial: string) {
   return router
 }
 
-// Selecting a file in History mode flips the HistoryPage path from '' to a value
-// on the SAME instance. An empty-path placeholder returning ABOVE useHistoryQuery
-// would change the hook count between the two renders → React error #310, so the
-// early return sits below all hooks.
+// Issue 1 (REGRESSION, RED→GREEN): selecting a file in History mode flips the
+// HistoryPage path from '' to a value on the SAME instance. With the empty-path
+// placeholder returning ABOVE useHistoryQuery, the hook count changed between the
+// two renders → React error #310. The fix hoists the early return below all hooks.
 describe('HistoryPage — no React #310 selecting a file in History mode', () => {
   it('does not crash going from no-file (placeholder) to a SUB-DIRECTORY file', async () => {
-    const router = renderHistoryRouter('/p/shoka/notes-main/history/')
+    const router = renderHistoryRouter('/p/shoka/maintenance/history/')
     expect(
       await screen.findByText(/select a file to see its history/i),
     ).toBeInTheDocument()
-    // Re-render the same instance with a sub-dir path. A hook count that varies
-    // between renders throws #310 (more hooks than the previous render) here.
+    // Re-render the same instance with a sub-dir path (the live repro). RED before
+    // the fix: this throws #310 (more hooks than the previous render).
     await act(async () => {
       await router.navigate({
         to: '/p/$namespace/$project/history/$',
         params: {
           namespace: 'shoka',
-          project: 'notes-main',
+          project: 'maintenance',
           _splat: 'reports/2026-06-15.md',
         },
       })
@@ -74,11 +74,11 @@ describe('HistoryPage — no React #310 selecting a file in History mode', () =>
   })
 
   it('also handles a ROOT-LEVEL file (empty path → doc.md)', async () => {
-    const router = renderHistoryRouter('/p/shoka/notes-main/history/')
+    const router = renderHistoryRouter('/p/shoka/maintenance/history/')
     await act(async () => {
       await router.navigate({
         to: '/p/$namespace/$project/history/$',
-        params: { namespace: 'shoka', project: 'notes-main', _splat: 'doc.md' },
+        params: { namespace: 'shoka', project: 'maintenance', _splat: 'doc.md' },
       })
     })
     expect(await screen.findByText('doc.md')).toBeInTheDocument()

@@ -4,7 +4,7 @@ import { wsClient } from '../lib/wsClient'
 import { FirstRunWizard } from './FirstRunWizard'
 import { LoginScreen } from './LoginScreen'
 
-// AuthGate is the WebUI boot gate. It fetches /auth/status and:
+// AuthGate is the WebUI boot gate (B-28 stage 1). It fetches /auth/status and:
 //   - no users + first-run allowed  -> the first-run wizard (create the admin);
 //   - users exist + not logged in   -> the login screen;
 //   - otherwise (authenticated, or the no-lockout empty/first-run-disabled case)

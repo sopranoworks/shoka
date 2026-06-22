@@ -4,10 +4,10 @@ import { mkdtempSync, writeFileSync, rmSync, openSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-// The self-service "My Account" Settings page, in a real browser, reached the
+// B-28 — the self-service "My Account" Settings page, in a real browser, reached the
 // way a user reaches it (the Settings gear → the My Account item), NOT page.goto. Its
 // own server (first-run wizard on, empty store), seeded with a demo/docs project so an
-// invite can grant a namespace and the app renders. Covers the E2E cores:
+// invite can grant a namespace and the app renders. Covers the directive's E2E cores:
 // a NORMAL non-admin user views their info (email read-only), changes their name (it
 // persists across a reload), and resets their password (re-login with the NEW one
 // succeeds; the OLD one fails) — plus visibility (a non-admin sees My Account but NOT

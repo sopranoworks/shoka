@@ -15,7 +15,7 @@ function hhmm(ms: number | null): string {
   })
 }
 
-// Always-visible connection-status indicator, healthy state included:
+// Always-visible connection-status indicator (the operator's 「正常な状態も欲しい」):
 // connected / connecting / reconnecting / disconnected. Lives in the status bar.
 export function ConnectionStatus() {
   const state = useConnectionStatus()

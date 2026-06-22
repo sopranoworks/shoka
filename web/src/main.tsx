@@ -20,7 +20,7 @@ const queryClient = new QueryClient({
 
 // The /ws/ui connection is opened by AuthGate once the user is authenticated (or
 // the no-lockout single-operator case): opening it from the login screen would be
-// 401'd by the server's session gate once a user exists.
+// 401'd by the server's session gate once a user exists (B-28 stage 1).
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -30,7 +30,7 @@ createRoot(document.getElementById('root')!).render(
           <BannerProvider>
             <EditSignalProvider>
               {/* Single-user mode: the sole operator is the administrator, so
-                  admin defaults to true. Wire the real authenticated
+                  admin defaults to true. B-28 wires the real authenticated
                   identity here (and the matching server seam). */}
               <AdminProvider>
                 <PaletteProvider>

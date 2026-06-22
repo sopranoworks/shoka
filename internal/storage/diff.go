@@ -14,8 +14,9 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
-// Diff caps. No clean config seam fits, so these live as package consts. Every cap
-// is surfaced via FileDiff.Suppressed — the content is never silently truncated.
+// Diff caps (directive §2.3). No clean config seam fits, so these live as
+// package consts. Every cap is surfaced via FileDiff.Suppressed — the content
+// is never silently truncated.
 const (
 	// maxDiffInputBytes is the per-side blob byte cap; either side larger than
 	// this skips the diff with Suppressed="too_large".

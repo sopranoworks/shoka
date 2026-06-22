@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// Lost+found worker counters. These pin the three families' increment sites — the
-// sweep-pass counter (once per pass, not per file), the disposed/moved action split,
-// and the corrupted/dangerous skip split — and confirm there is no "quarantined"
-// action (the sweep never quarantines).
+// The 2026-06-05 M3 metrics directive: lost+found worker counters. These pin the
+// three families' increment sites — the sweep-pass counter (once per pass, not per
+// file), the disposed/moved action split, and the corrupted/dangerous skip split —
+// and confirm there is no "quarantined" action (the sweep never quarantines).
 
 func TestLostFoundMetrics_SweepCounterCountsPasses(t *testing.T) {
 	s, _ := newWorkerStorage(t)

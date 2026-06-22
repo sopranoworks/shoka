@@ -35,13 +35,13 @@ type testAS struct {
 	as       *AuthServer
 	store    *oauthstore.Store
 	clientID string
-	verifier *Verifier // so a test can switch trust onto the dynamic store
+	verifier *Verifier // B-71 Stage 2c: so a test can switch trust onto the dynamic store
 	host     string    // the CIMD metadata server host (the trusted-domain under test)
 }
 
-// useDynamicTrust switches the verifier's DomainTrusted onto the dynamic "domain" store,
-// exactly as production wires it. After this, a CIMD client_id host is trusted iff a
-// "domain" entry covers it.
+// useDynamicTrust switches the verifier's DomainTrusted onto the dynamic "domain" store
+// (B-71 Stage 2c), exactly as production wires it. After this, a CIMD client_id host is
+// trusted iff a "domain" entry covers it.
 func (h testAS) useDynamicTrust() {
 	h.verifier.SetTrustedSource(h.store.TrustedDomain)
 }
@@ -119,7 +119,7 @@ func baseAuthForm(clientID, challenge string) url.Values {
 // rotate refresh. Verifies the principal + resource binding and rotation.
 func TestFullFlow(t *testing.T) {
 	h := newTestAS(t)
-	h.trustDomainWithConsent(t, h.host) // per-domain consent (no global fallback)
+	h.trustDomainWithConsent(t, h.host) // B-71 Stage 2e: per-domain consent (no global fallback)
 	verifier, challenge := pkcePair()
 
 	form := baseAuthForm(h.clientID, challenge)
@@ -185,17 +185,17 @@ func TestFullFlow(t *testing.T) {
 	}
 }
 
-// Regression: a freshly-issued access token must validate through the
+// B-54 regression: a freshly-issued access token must validate through the
 // OAuth-port auth middleware (bearer extraction + the main.go ValidateToken closure
-// over the SAME store) — the round-trip whose failure shows as
-// reason=invalid-token. This crosses the one combination the other tests leave
+// over the SAME store) — the exact round-trip the live connect reported failing as
+// reason=invalid-token. This crosses the one combination the prior tests left
 // untested: TestFullFlow calls store.Lookup directly (not through the middleware),
-// and the two-transport test validates a SEEDED token (not a /token-issued one)
+// and the live two-transport test validates a SEEDED token (not a /token-issued one)
 // through the middleware. Here a /token-ISSUED token is presented as
 // `Authorization: Bearer` exactly as claude.ai's MCP initialize does.
 func TestIssuedToken_ValidatesThroughOAuthPortAuthMiddleware(t *testing.T) {
 	h := newTestAS(t)
-	h.trustDomainWithConsent(t, h.host) // per-domain consent (no global fallback)
+	h.trustDomainWithConsent(t, h.host) // B-71 Stage 2e: per-domain consent (no global fallback)
 	verifier, challenge := pkcePair()
 
 	// authorize (consent) -> code
@@ -263,7 +263,7 @@ func TestIssuedToken_ValidatesThroughOAuthPortAuthMiddleware(t *testing.T) {
 
 	if served.Code != http.StatusOK {
 		t.Fatalf("freshly-issued token REJECTED by the OAuth-port auth middleware: got %d "+
-			"(the reason=invalid-token symptom)", served.Code)
+			"(this is the live reason=invalid-token symptom reproduced)", served.Code)
 	}
 	if !ok || attached.Name != "Operator" {
 		t.Fatalf("principal not attached after accept: %+v ok=%v", attached, ok)
@@ -371,7 +371,7 @@ func TestToken_UnsupportedGrant(t *testing.T) {
 // Helper that drives authorize->code and returns the issued code.
 func (h testAS) issueCode(t *testing.T, challenge string) string {
 	t.Helper()
-	h.trustDomainWithConsent(t, h.host) // the connecting domain needs its own consent
+	h.trustDomainWithConsent(t, h.host) // B-71 Stage 2e: the connecting domain needs its own consent
 	form := baseAuthForm(h.clientID, challenge)
 	form.Set("approve", "1")
 	form.Set("consent_credential", testCredential)

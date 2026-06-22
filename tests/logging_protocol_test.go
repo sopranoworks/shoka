@@ -17,8 +17,8 @@ import (
 )
 
 // TestLogging_Protocol drives a real authenticated Streamable HTTP session at
-// DEBUG and asserts the four protocol layers (request, response, session
-// establishment, SDK session state) are visible, with redaction
+// DEBUG and asserts the four protocol layers (§3.1 request, §3.2 response, §3.3
+// session establishment, §3.4 SDK session state) are visible, with §4 redaction
 // applied to write_file content and read_file result content. The secret
 // invariant (content + token never logged) is also re-checked here.
 func TestLogging_Protocol(t *testing.T) {
@@ -72,18 +72,18 @@ func TestLogging_Protocol(t *testing.T) {
 		t.Log("\n--- BEGIN CAPTURED DEBUG LOG ---\n" + logs + "\n--- END CAPTURED DEBUG LOG ---")
 	}
 
-	// Invariants (must hold under the new logging).
+	// Invariants (must hold under the new logging — §4 / §7.2).
 	require.NotContains(t, logs, content, "file content must never appear in logs")
 	require.NotContains(t, logs, token, "bearer token must never appear in logs")
 
-	// Request visibility + write_file content redaction.
+	// §3.1 request visibility + write_file content redaction.
 	require.Contains(t, logs, "mcp message received", "§3.1 request line")
 	require.Contains(t, logs, "rpc_method=tools/call")
 	require.Contains(t, logs, "rpc_id=")
 	require.Contains(t, logs, "<redacted ", "write_file content must be redacted with a byte-length placeholder")
 	require.Contains(t, logs, "a.md", "non-secret path stays verbatim in params")
 
-	// Response visibility + session establishment. Streamable HTTP has no
+	// §3.2 response visibility + §3.3 session establishment. Streamable HTTP has no
 	// SSE "endpoint" event; the session id is assigned on the initialize response's
 	// Mcp-Session-Id header, which the middleware surfaces as "mcp session
 	// established" with a session_id attribute.
@@ -91,7 +91,7 @@ func TestLogging_Protocol(t *testing.T) {
 	require.Contains(t, logs, "mcp session established", "§3.3 assigned session id must be logged")
 	require.Contains(t, logs, "session_id=", "session id correlation value must be visible")
 
-	// Session state (emitted by the SDK via the wired logger).
+	// §3.4 session state (emitted by the SDK via the wired logger).
 	require.Contains(t, logs, "server session connected")
 	require.Contains(t, logs, "session initialized")
 }

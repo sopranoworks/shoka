@@ -47,7 +47,7 @@
 .trash[data-active='true'] {
   color: var(--c-text);
 }
-/* Drop affordance: while a valid tree-row drag hovers the
+/* Drop affordance (B-31 RE-OPEN fix F): while a valid tree-row drag hovers the
    trash box (react-dnd isOver), highlight it so the drop target is obvious. */
 .trash[data-drop-active='true'] {
   color: var(--c-accent);

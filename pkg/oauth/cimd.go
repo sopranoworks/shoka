@@ -50,7 +50,7 @@ type ClientMetadata struct {
 	GrantTypes              []string `json:"grant_types"`
 	ResponseTypes           []string `json:"response_types"`
 	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
-	// Confidential marks a confidential pre-issued client (resolved from the dynamic
+	// Confidential marks a B-71 Stage 3 confidential pre-issued client (resolved from the dynamic
 	// store, NOT a fetched CIMD document). It is never parsed from or serialized to a metadata
 	// document (json:"-"); it is an internal signal so /authorize accepts any https redirect_uri
 	// (a pre-issued credential has no fixed redirect; the client SECRET at /token is the gate).
@@ -74,7 +74,7 @@ type Verifier struct {
 	resolver    *net.Resolver
 	isBlockedIP func(net.IP) bool
 	tlsConfig   *tls.Config            // nil in production (system roots); set by tests
-	trustedSrc  func(host string) bool // dynamic trusted-domain source; nil ⇒ static list
+	trustedSrc  func(host string) bool // B-71 Stage 2c: dynamic trusted-domain source; nil ⇒ static list
 }
 
 // NewVerifier builds a Verifier trusting exactly the given client-metadata
@@ -105,18 +105,18 @@ func (v *Verifier) TrustedCount() int {
 	return len(v.trusted)
 }
 
-// SetTrustedSource switches DomainTrusted onto a dynamic trusted-domain source: the production
-// wiring injects oauthstore.Store.TrustedDomain, so a domain is trusted iff a "domain"
-// RegistrationEntry covers it (exact-or-subdomain — same semantics as the static list). With no
-// source set, the static config allowlist (NewVerifier) is used — the path tests exercise. The
-// dynamic store is seeded from the static config at startup, so the switch preserves exactly the
-// previously-trusted set.
+// SetTrustedSource switches DomainTrusted onto a dynamic trusted-domain source (B-71 Stage
+// 2c): the production wiring injects oauthstore.Store.TrustedDomain, so a domain is trusted
+// iff a "domain" RegistrationEntry covers it (exact-or-subdomain — same semantics as the
+// static list). With no source set, the static config allowlist (NewVerifier) is used — the
+// path tests exercise. The dynamic store is seeded from the static config at startup, so the
+// switch preserves exactly the previously-trusted set.
 func (v *Verifier) SetTrustedSource(fn func(host string) bool) {
 	v.trustedSrc = fn
 }
 
 // DomainTrusted reports whether host (no port) is allowed: an exact match or a subdomain of a
-// trusted entry. The dynamic source (when set) is the source of truth;
+// trusted entry. The dynamic source (when set) is the source of truth (B-71 Stage 2c);
 // otherwise the static config allowlist. Default-deny.
 func (v *Verifier) DomainTrusted(host string) bool {
 	host = strings.ToLower(strings.TrimSpace(host))
@@ -266,7 +266,7 @@ func blockedIP(ip net.IP) bool {
 // loopback hosts ONLY (127.0.0.1 / ::1 / localhost) — the port is ignored there
 // because native apps use ephemeral ports (Claude Code). For every NON-loopback
 // redirect the match is byte-for-byte exact (anything looser is an open-redirect
-// hole); hosted Claude uses a fixed https redirect.
+// hole — operator constraint O3); hosted Claude uses a fixed https redirect.
 func RedirectURIAllowed(presented string, registered []string) bool {
 	pp, err := url.Parse(presented)
 	if err != nil {
@@ -292,7 +292,7 @@ func RedirectURIAllowed(presented string, registered []string) bool {
 	return false
 }
 
-// isHTTPSURL reports whether raw is a well-formed absolute https URL with a host:
+// isHTTPSURL reports whether raw is a well-formed absolute https URL with a host (B-71 Stage 3):
 // the minimal open-redirect guard for a confidential client's accept-any redirect_uri — any https
 // host is allowed, but a non-https or hostless URL is not.
 func isHTTPSURL(raw string) bool {

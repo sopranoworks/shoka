@@ -20,8 +20,8 @@ type DriftSummary struct {
 	Modified []string // in both, content differs from the catalog etag
 	Deleted  []string // in the catalog, missing from the working tree (invariant violation)
 	// EmptyDirs lists absolute working-tree directories with NO file descendant
-	// anywhere beneath them — empty-directory reclaim candidates. Free by-product of the
-	// same working-tree walk that computes
+	// anywhere beneath them — empty-directory reclaim candidates (B-48,
+	// Direction Y). Free by-product of the same working-tree walk that computes
 	// Added (the walk visits every directory; a dir with no file under it
 	// contributes no Added entry but is recorded here). The lost+found sweep
 	// reaps them one level per pass; informational for every other caller.
@@ -33,11 +33,11 @@ func (d DriftSummary) HasDrift() bool {
 	return len(d.Added)+len(d.Modified)+len(d.Deleted) > 0
 }
 
-// DetectDrift computes a project's state from the catalog invariant: catalog →
-// working tree (a catalog entry with no working-tree file is a "Deleted"
-// violation), catalog ↔ working tree etag (a mismatch is "Modified"), and
-// working tree → catalog (files on disk that the catalog does not know about
-// are "Added" — external noise like .DS_Store/.claude/, reported for the
+// DetectDrift computes a project's state from the catalog invariant (directive
+// §8): catalog → working tree (a catalog entry with no working-tree file is a
+// "Deleted" violation), catalog ↔ working tree etag (a mismatch is "Modified"),
+// and working tree → catalog (files on disk that the catalog does not know
+// about are "Added" — external noise like .DS_Store/.claude/, reported for the
 // operator but NOT a corrupting condition). Dangerous is reserved for a project
 // whose .git cannot be opened. The catalog is disposable: if it cannot be
 // opened it is rebuilt from git HEAD before verification.
@@ -45,7 +45,7 @@ func (d DriftSummary) HasDrift() bool {
 // Catalog violations are reconciled against the LIVE on-disk git HEAD before they
 // become a verdict (see the block below): a catalog left stale by an EXTERNAL HEAD
 // move over a clean working tree is re-synced from HEAD and reads healthy, not
-// corrupted. Only a working tree that genuinely diverges
+// corrupted (2026-06-16 stale-HEAD fix). Only a working tree that genuinely diverges
 // from HEAD stays corrupted.
 func (s *FSGitStorage) DetectDrift(namespace, projectName string) (DriftSummary, error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
@@ -88,10 +88,10 @@ func (s *FSGitStorage) DetectDrift(namespace, projectName string) (DriftSummary,
 	// EXTERNAL HEAD move (a host `git reset`, the documented out-of-band "git add"
 	// landing, a revert) changes the working tree WITHOUT updating the catalog,
 	// leaving stale etags that VerifyInvariant reports as drift. That false positive
-	// would strand a clean project in `corrupted`
-	// permanently — the `.db` persists, so every restart would re-derive it, and the
-	// lazy rescan would re-confirm it against the same stale catalog. state.go documents
-	// corrupted as "working tree drifted from HEAD"; this keeps to that meaning.
+	// is the stale-HEAD defect: it stranded a clean project in `corrupted`
+	// permanently — the `.db` persists, so every restart re-derived it, and the D1
+	// lazy-rescan re-confirmed it against the same stale catalog. state.go documents
+	// corrupted as "working tree drifted from HEAD"; this restores that intent.
 	//
 	// When the catalog reports drift but the working tree is CLEAN against the
 	// current HEAD, the catalog is merely stale: rebuild it from HEAD (re-sync the
@@ -124,7 +124,7 @@ func (s *FSGitStorage) DetectDrift(namespace, projectName string) (DriftSummary,
 	}
 	// Added: working-tree files the catalog does not record. Informational only;
 	// they never change the state (the catalog deliberately filters this noise).
-	// EmptyDirs rides the same walk — empty-directory reclaim candidates.
+	// EmptyDirs (B-48) rides the same walk — empty-directory reclaim candidates.
 	if wt, emptyDirs, werr := workingTreeContentHashes(projectPath); werr == nil {
 		for p := range wt {
 			if has, herr := cat.HasFile(p); herr == nil && !has {
@@ -186,14 +186,14 @@ func worktreeCleanVsHead(r *git.Repository) (bool, error) {
 // workingTreeContentHashes maps each working-tree path to the sha256 of its
 // content, skipping .git/.shoka/.drafts and transient atomic-write temp files.
 //
-// It also returns the empty-directory reclaim candidates: every visited
+// It also returns the empty-directory reclaim candidates (B-48): every visited
 // directory (other than the project root and the derivative dirs it SkipDirs)
 // that has NO file descendant anywhere beneath it. This rides the same single
-// walk — WalkDir already VISITS every directory even though the d.IsDir() branch
-// omits dirs from the file map. A dir is a candidate iff no file marks it as an
-// ancestor; this identifies whole empty chains, but the sweep reaps with rm
-// semantics so non-leaf candidates simply no-op (ENOTEMPTY) until their subdirs
-// are gone — one level per pass.
+// walk — the addendum's finding that WalkDir already VISITS every directory even
+// though the d.IsDir() branch omits dirs from the file map. A dir is a candidate
+// iff no file marks it as an ancestor; this identifies whole empty chains, but
+// the sweep reaps with rm semantics so non-leaf candidates simply no-op
+// (ENOTEMPTY) until their subdirs are gone — one level per pass.
 func workingTreeContentHashes(projectPath string) (map[string]string, []string, error) {
 	m := map[string]string{}
 	dirSeen := map[string]struct{}{}     // every visited non-root, non-derivative dir

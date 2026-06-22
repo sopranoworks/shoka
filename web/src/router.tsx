@@ -27,12 +27,12 @@ const SearchPage = lazy(() =>
 const NewFilePage = lazy(() =>
   import('./pages/NewFilePage').then((m) => ({ default: m.NewFilePage })),
 )
-// The Settings view's right pane — the gear rail mode's content,
+// The Settings view's right pane (B-28 stage 3) — the gear rail mode's content,
 // lazy since it pulls the user-management + OAuth connections screens.
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 )
-// The admin "Deleted files" view:
+// The admin "Deleted files" view (B-28, the 2026-06-18 deleted-log directive):
 // lists a project's deleted files and revives one forward-only. Lazy — it is an
 // admin-only power-user surface, off the initial bundle.
 const DeletedPage = lazy(() =>
@@ -83,14 +83,14 @@ const projectRoute = createRoute({
 })
 
 // "/p/$namespace/$project/blob/$" file view (splat captures the rest as path).
-// Viewing is the primary surface; the edit route below is the editor.
+// Viewing is the primary surface; the edit route below is the session-3 editor.
 const blobRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/p/$namespace/$project/blob/$',
   component: BlobPage,
 })
 
-// "/p/$namespace/$project/history/$" per-file History view: the
+// "/p/$namespace/$project/history/$" per-file History view (B-31 phase 2): the
 // file's commit list → a chosen version's content → a diff of two versions. The
 // selected version (?at=), the diff pair (?from=/?to=), and the panel mode
 // (?mode=version|diff) live in the URL so reload/back/forward restore the view.
@@ -117,18 +117,19 @@ const historyRoute = createRoute({
   component: HistoryPage,
 })
 
-// "/p/$namespace/$project/edit/$" editor for an existing file. Same splat
-// convention as blob, so view↔edit is a navigation between sibling routes.
+// "/p/$namespace/$project/edit/$" editor for an existing file (session 3). Same
+// splat convention as blob, so view↔edit is a navigation between sibling routes.
 const editRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/p/$namespace/$project/edit/$',
   component: lazyRoute(EditorPage),
 })
 
-// "/p/$namespace/$project/search" project-scoped full-text/filename search.
-// The query lives in the URL (?q=) so results are deep-linkable,
+// "/p/$namespace/$project/search" project-scoped full-text/filename search
+// (session 4). The query lives in the URL (?q=) so results are deep-linkable,
 // reload-safe, and Back/Forward navigable. Search is scoped to one project,
-// matching the backend SEARCH_FILES capability.
+// matching the backend SEARCH_FILES capability and design v3 §6.5's reserved
+// per-project search route.
 interface SearchSearch {
   q?: string
 }
@@ -143,10 +144,10 @@ const searchRoute = createRoute({
   component: lazyRoute(SearchPage),
 })
 
-// "/p/$namespace/$project/new" path-less new-file editor. Additive
+// "/p/$namespace/$project/new" path-less new-file editor (session 4). Additive
 // and parallel to /edit/$ — an empty editor where the path is chosen at Save.
-// The optional ?in= search carries the directory the create was launched from,
-// so the Save-path dialog can be prefilled with that location
+// The optional ?in= search carries the directory the create was launched from
+// (B-31 fix #3/#4), so the Save-path dialog can be prefilled with that location
 // (sibling-ready); the path stays fully editable to any nested target.
 interface NewFileSearch {
   in?: string
@@ -162,11 +163,11 @@ const newFileRoute = createRoute({
   component: lazyRoute(NewFilePage),
 })
 
-// "/admin/connections" REDIRECTS to the OAuth connections Settings item
-// (`/settings?item=oauth`), which is where the screen lives. The path is kept as
-// a redirect so existing links/bookmarks never break. Authorization is the
-// server-side admin gate on OAUTH_*; the Settings item is super-user-only via
-// the registry filter.
+// "/admin/connections" now REDIRECTS to the OAuth connections Settings item
+// (`/settings?item=oauth`) — the screen's real home as of the OAuth-settings-item
+// work. The old path is kept as a redirect so existing links/bookmarks never break.
+// Authorization is unchanged (server-side admin gate on OAUTH_*; the Settings item is
+// super-user-only via the registry filter).
 const connectionsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/admin/connections',
@@ -175,7 +176,7 @@ const connectionsRoute = createRoute({
   },
 })
 
-// Settings: the gear rail mode's content. The selected item lives in
+// Settings (B-28 stage 3): the gear rail mode's content. The selected item lives in
 // `?item=`. Project-scoped (`/p/$ns/$proj/settings`) keeps the project in the URL so
 // the sidebar file tree stays mounted (no remount/collapse) while in Settings; the
 // global form (`/settings`) is reachable off-project (e.g. from the repo list).
@@ -201,7 +202,7 @@ const settingsRoute = createRoute({
   component: lazyRoute(SettingsPage),
 })
 
-// "/p/$namespace/$project/deleted" the admin deleted-files view. Lists the
+// "/p/$namespace/$project/deleted" the admin deleted-files view (B-28). Lists the
 // project's currently-deleted files and revives one. Admin-only (server gate
 // authoritative; the page also hides for a non-admin).
 const deletedRoute = createRoute({
@@ -227,7 +228,7 @@ const routeTree = rootRoute.addChildren([
 export const router = createRouter({
   routeTree,
   defaultPreload: 'intent',
-  // Scroll-position restoration.
+  // Scroll-position restoration (session 4, closing session 1's open finding).
   // The cache persists in sessionStorage and is keyed by the location href, so a
   // reload, Back/Forward, or deep-link returns to the same scroll offset. Page
   // scroll containers opt in via data-scroll-restoration-id (the app scrolls

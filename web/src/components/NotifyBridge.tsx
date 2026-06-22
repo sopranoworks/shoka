@@ -63,7 +63,7 @@ export function NotifyBridge() {
     return () => wsClient().setNotifyHandler(() => {})
   }, [queryClient, showBanner, addToast, setEditSignal, clearEditSignal, navigate])
 
-  // Route PERMISSION_DENIED into a non-fatal toast:
+  // Route PERMISSION_DENIED (the B-28 stage-2 authz refusal) into a non-fatal toast:
   // a user whose scope lacks the required level (e.g. a read-only user attempting a
   // write) sees a clear reason; the app keeps running.
   useEffect(() => {

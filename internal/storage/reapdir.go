@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Empty-directory reclamation: Shoka holds no empty
+// Empty-directory reclamation (B-48, Direction Y): Shoka holds no empty
 // directories. A directory exists only as a by-product of a file's path, so when
 // the last file leaves a directory that directory is reaped. Reaping is ALWAYS
 // one level at a time, with rm semantics (remove iff empty), serialised against

@@ -23,7 +23,7 @@ import (
 var emptyTreeHash = plumbing.NewHash("4b825dc642cb6eb9a060e54bf8d69288fbee4904")
 
 // The atomic ref-write funnel (advanceHead / writeRefAtomic) and the index
-// rebuild (resetIndexToTree) live in refwrite.go.
+// rebuild (resetIndexToTree) live in refwrite.go — the Anchor 3 primitive.
 
 // commitEntry is the walworker CommitFunc: it records one WAL entry into git in
 // the background. The commit captures the entry's *own* content (from the WAL),
@@ -43,15 +43,16 @@ func (s *FSGitStorage) commitEntry(ctx context.Context, e wal.Entry) error {
 			// Repo absent: this entry can NEVER commit (there is no repository to
 			// commit into). Signal permanence so the walworker quarantines it to
 			// lost+found and stops looping — instead of holding a worker slot
-			// forever. The cause stays in the chain (multi-%w), so errors.Is still
-			// finds git.ErrRepositoryNotExists for diagnostics while the walworker
-			// recognises ErrCommitPermanent without importing go-git.
+			// forever (the B-38.2 pool-saturation hole). The cause stays in the
+			// chain (multi-%w), so errors.Is still finds git.ErrRepositoryNotExists
+			// for diagnostics while the walworker recognises ErrCommitPermanent
+			// without importing go-git.
 			//
-			// CLASSIFICATION SEAM (deliberately conservative): ONLY repo-absent
-			// is permanent. The other deterministic failures below — storeBlob
+			// CLASSIFICATION SEAM (D3 is deliberately conservative): ONLY repo-absent
+			// is permanent today. The other deterministic failures below — storeBlob
 			// / applyToTree / buildMoveTree (a bad tree/path/encoding) — are also
 			// effectively permanent but rarer; to widen, wrap their returned errors
-			// with walworker.ErrCommitPermanent the same way. They are left transient.
+			// with walworker.ErrCommitPermanent the same way. Left transient in D3.
 			return fmt.Errorf("open repo: %w: %w", err, walworker.ErrCommitPermanent)
 		}
 		return fmt.Errorf("open repo: %w", err)
@@ -68,8 +69,8 @@ func (s *FSGitStorage) commitEntry(ctx context.Context, e wal.Entry) error {
 
 	// Build the new tree, commit subject, and change-event kind per op. A "move"
 	// folds ONLY the rename into one tree (a pure, history-preserving path change),
-	// landing as a single atomic commit. Inbound-link auto-update is decoupled from
-	// moves, so a move entry carries no Aux.
+	// landing as a single atomic commit. Inbound-link auto-update was decoupled on
+	// 2026-06-03 (backlog B-33), so a move entry carries no Aux.
 	var newTree plumbing.Hash
 	var subject, event string
 	switch e.Op {
@@ -102,10 +103,10 @@ func (s *FSGitStorage) commitEntry(ctx context.Context, e wal.Entry) error {
 	}
 
 	now := time.Now()
-	// Intentional commit author: agent-as-author, owning user as committer, all three
-	// layers (user/agent/worker) in canonical Shoka-* trailers. Older entries (no
-	// identity) fall back to the configured default. PROVISIONAL — see
-	// internal/identity.
+	// Intentional commit author (the 2026-06-01 identity-config directive):
+	// agent-as-author, owning user as committer, all three layers (user/agent/
+	// worker) in canonical Shoka-* trailers. Older entries (no identity) fall back
+	// to the configured default. PROVISIONAL — see internal/identity (B-28).
 	id := identity.CommitIdentity{
 		UserName:     e.UserName,
 		UserEmail:    e.UserEmail,
@@ -122,7 +123,7 @@ func (s *FSGitStorage) commitEntry(ctx context.Context, e wal.Entry) error {
 	}
 	committer := object.Signature{Name: id.UserName, Email: id.UserEmail, When: now}
 
-	// Append the machine-readable Shoka-Op trailer:
+	// Append the machine-readable Shoka-Op trailer (the 2026-06-18 accuracy fix):
 	// one JSON line describing the operation, so BOTH the live deleted-log hook and
 	// the bounded repair walk read the SAME truth and classify delete-vs-move
 	// identically. Built from the WAL entry; no timestamp (the commit time is
@@ -147,18 +148,18 @@ func (s *FSGitStorage) commitEntry(ctx context.Context, e wal.Entry) error {
 	// working tree, so an operator's `git status` reflects reality. Best-effort.
 	// This rebuilds the index directly rather than via go-git's Reset(MixedReset):
 	// Reset's setHEADCommit re-advances the ref with a redundant, non-atomic
-	// O_TRUNC write that would re-open the race the atomic advanceHead above
-	// closes. The index write touches no ref.
+	// O_TRUNC write that would re-open the race the atomic advanceHead above closes
+	// (the 2026-06-02 ref-write race). The index write touches no ref.
 	if ierr := resetIndexToTree(r, newTree); ierr != nil {
 		s.log().Warn("walworker: index reset after commit failed (non-fatal)",
 			"project", projectKey(e.Namespace, e.Project), "error", ierr)
 	}
 
-	// Update the per-project deleted-file log at the commit-land funnel: the deletion
-	// commit hash exists only now, after advanceHead. Best-effort and keyed off the
-	// commit Op — one hook captures every delete path (single delete + move-source) and
-	// nets out re-creates; a failure is logged + counted but never fails the commit (the
-	// bounded repair is the net).
+	// Update the per-project deleted-file log (the 2026-06-18 deleted-log directive)
+	// at the commit-land funnel: the deletion commit hash exists only now, after
+	// advanceHead. Best-effort and keyed off the commit Op — one hook captures every
+	// delete path (single delete + move-source) and nets out re-creates; a failure
+	// is logged + counted but never fails the commit (the bounded repair is the net).
 	s.deletedLogApply(e, commitHash.String(), now)
 
 	s.emit(ChangeEvent{
@@ -196,7 +197,7 @@ func opMetaForEntry(e wal.Entry) opmeta.Meta {
 // failure it returns the error so the walworker KEEPS the entry (its content is not
 // yet safely preserved) rather than removing it. It writes no git ref, and the
 // walworker — calling this injected func — touches no go-git and no storage
-// internals, staying policy-only.
+// internals, staying policy-only (the Anchor-1 split).
 func (s *FSGitStorage) quarantineEntry(e wal.Entry) error {
 	dest, err := s.depositBytes(e.Namespace, e.Project, e.Path, e.Content, time.Now())
 	if err != nil {
@@ -214,15 +215,16 @@ func (s *FSGitStorage) quarantineEntry(e wal.Entry) error {
 // atomically: the source path is removed and the destination is added carrying the
 // moved file's (unchanged) bytes. Because the destination blob is rebuilt from the
 // unchanged Content, its hash equals the source's last-committed blob hash — which
-// is exactly what lets `git log --follow` recognise the rename. The move is a PURE
-// rename: it folds no other file's content. Returns one tree hash; commitEntry turns
-// it into one commit.
+// is exactly what lets `git log --follow` recognise the rename (the move-file
+// directive §1.1). The move is a PURE rename: it folds no other file's content.
+// Returns one tree hash; commitEntry turns it into one commit.
 //
-// RE-ENABLEMENT SEAM: inbound-link auto-update on move is decoupled, so e.Aux is always
-// empty for a move. To restore link-update-on-move once a reverse-link index exists,
-// re-fold e.Aux here — store each AuxFile.Content as a blob and applyToTree it onto the
-// tree — alongside re-wiring storage.Move to populate Aux (see
-// rewriteInboundLinksForMove). Until then a move touches only the two paths.
+// RE-ENABLEMENT SEAM (B-33): inbound-link auto-update on move was decoupled on
+// 2026-06-03, so e.Aux is always empty for a move. To restore link-update-on-move
+// once a reverse-link index exists, re-fold e.Aux here — store each AuxFile.Content
+// as a blob and applyToTree it onto the tree — alongside re-wiring storage.Move to
+// populate Aux (see rewriteInboundLinksForMove). Until then a move touches only the
+// two paths.
 func buildMoveTree(r *git.Repository, baseTree plumbing.Hash, e wal.Entry) (plumbing.Hash, error) {
 	tree, err := applyToTree(r, baseTree, strings.Split(e.MoveFrom, "/"), plumbing.ZeroHash, true)
 	if err != nil {

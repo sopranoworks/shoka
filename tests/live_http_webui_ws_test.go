@@ -1,7 +1,7 @@
 package tests
 
-// Regression guard: the Web UI shows its project list (and ALL read data)
-// only over the /ws/ui WebSocket — there is no REST read API. The request-
+// B-31 regression guard: the Web UI shows its project list (and ALL read data)
+// only over the /ws/ui WebSocket — there is no REST read API. The B-53 request-
 // tracing middleware (reqtrace.statusRecorder) wraps every Web-listener request as
 // the outermost layer; when that recorder failed to forward http.Hijacker, every
 // /ws/ui (and /drafts/) WebSocket upgrade returned HTTP 500 "response does not
@@ -106,7 +106,7 @@ func TestLiveWebUI_WSUpgradeAndGetProjects(t *testing.T) {
 	}
 }
 
-// TestLiveWebUI_WSGetProjects_ExcludesLostFound is the phantom-project guard:
+// TestLiveWebUI_WSGetProjects_ExcludesLostFound is the B-31 phantom-project guard:
 // the per-project .shoka-lostfound quarantine area is NOT a project and must never
 // appear in the Web UI's project list. Before the shared-predicate fix the UI's
 // enumeration path (ListProjects/ListAllProjects) returned every directory verbatim,

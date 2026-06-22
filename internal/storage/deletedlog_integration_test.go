@@ -71,7 +71,7 @@ func headMessage(t *testing.T, s *FSGitStorage) string {
 	return c.Message
 }
 
-// --- write-at-commit + live net-state + Shoka-Op trailer ---
+// --- Mandatory test #1: write-at-commit + live net-state + Shoka-Op trailer ---
 
 func TestDeletedLog_WriteAtCommit_LiveNetState(t *testing.T) {
 	s := newDeletedLogStorage(t, DeletedLogOptions{})
@@ -126,7 +126,7 @@ func hasOpTrailer(message, op, path, from string) bool {
 }
 
 // TestReviveFile_DropsFromDeletedSetSynchronouslyAtAckTime guards the revive→LIST_DELETED
-// race: ReviveFile must drop the revived path
+// race (deleted-revive.spec was red since 8536bcc): ReviveFile must drop the revived path
 // from the currently-deleted set BY THE TIME IT RETURNS — not only when the async WAL commit
 // later lands — so a LIST_DELETED read taken on the REVIVE_FILE ack (the Web UI refetches the
 // deleted list immediately on success and never again) is correct.
@@ -171,7 +171,7 @@ func TestReviveFile_DropsFromDeletedSetSynchronouslyAtAckTime(t *testing.T) {
 	}
 }
 
-// --- cheap list + FIFO cap ---
+// --- Mandatory test #2: cheap list + FIFO cap ---
 
 func TestDeletedLog_List_FIFOCap(t *testing.T) {
 	s := newDeletedLogStorage(t, DeletedLogOptions{MaxEntries: 2})
@@ -197,7 +197,7 @@ func TestDeletedLog_List_FIFOCap(t *testing.T) {
 	}
 }
 
-// --- bounded repair, trigger (a), net-state agreement,
+// --- Mandatory test #3: bounded repair, trigger (a), net-state agreement,
 // raw-diff fallback for a metadata-less (external) commit, and bounded depth. ---
 
 func TestDeletedLog_Repair_NetStateAgrees(t *testing.T) {
@@ -297,7 +297,7 @@ func TestDeletedLog_Repair_Bounded(t *testing.T) {
 	}
 }
 
-// --- authenticity (the meaning gate) ---
+// --- Mandatory test #4: authenticity (the meaning gate) ---
 
 func TestDeletedLog_Authenticity_ContradictedClaimRejected(t *testing.T) {
 	s := newDeletedLogStorage(t, DeletedLogOptions{})
@@ -350,7 +350,7 @@ func TestDeletedLog_Authenticity_MatchingMoveHonoured(t *testing.T) {
 	}
 }
 
-// --- revival O(1) + divergence + name-specified last resort ---
+// --- Mandatory test #5: revival O(1) + divergence + name-specified last resort ---
 
 func TestDeletedLog_Revive_ForwardOnly(t *testing.T) {
 	s := newDeletedLogStorage(t, DeletedLogOptions{})

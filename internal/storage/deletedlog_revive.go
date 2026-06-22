@@ -11,12 +11,12 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/storer"
 )
 
-// ErrDeletionDiverged is the typed divergence error: a revival cannot proceed
-// because the recorded deletion commit is no longer in git (FIFO-cap eviction's
-// content, or an external history rewrite like git filter-repo), or git simply has
-// no such deletion for a name-specified path. It is surfaced clearly, never a silent
-// failure — and a revival that hits it also triggers the bounded refresh (trigger
-// b).
+// ErrDeletionDiverged is the typed divergence error (the directive's policy 4): a
+// revival cannot proceed because the recorded deletion commit is no longer in git
+// (FIFO-cap eviction's content, or an external history rewrite like git
+// filter-repo), or git simply has no such deletion for a name-specified path. It
+// is surfaced clearly, never a silent failure — and a revival that hits it also
+// triggers the bounded refresh (trigger b).
 var ErrDeletionDiverged = errors.New("deleted file can no longer be restored: the deletion record is out of sync with git history")
 
 // ReviveFile re-creates a deleted file forward-only: it reads the file's content

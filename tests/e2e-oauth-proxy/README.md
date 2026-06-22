@@ -1,12 +1,14 @@
-# Docker multi-host OAuth + MCP end-to-end harness
+# B-61 / B-63 — Docker multi-host OAuth + MCP end-to-end harness
 
 A local reproduction of the production posture **Cloudflare → reverse proxy →
 Shoka**, built so the complete proxied OAuth 2.1 + PKCE + MCP connect can be
 exercised — and any spec deviation caught — **without claude.ai and without
 restart/reconnect cycles**.
 
-In-process tests do not exercise Shoka's OAuth/MCP transport with a real OAuth
-client over a real reverse-proxy + TLS path. This harness does.
+Shoka's OAuth/MCP transport had never been connection-tested by a real OAuth
+client over a real reverse-proxy + TLS path: in-process tests pass while the live
+proxied flow was only ever exercised by pointing claude.ai at it and reading logs.
+This harness closes that gap.
 
 ## What it runs
 
@@ -16,13 +18,14 @@ collapse):
 | Container | Role |
 |-----------|------|
 | `proxy`   | **Apache httpd** (`mod_proxy`/`mod_proxy_http`/`mod_ssl`) terminating **TLS** with a local-CA cert, forwarding **plain HTTP** to `shoka:8082`, sending the real `Host` / `X-Forwarded-For` / `X-Forwarded-Proto: https` / `X-Forwarded-Host` headers. Two vhosts: `shoka.test` (the public OAuth/MCP origin) and `client.test` (serves the client's CIMD metadata document). |
-| `shoka`   | The Shoka server built **from source at HEAD**, OAuth MCP transport only, `external_url = https://shoka.test`, `server.debug.dump_http: true`. The local CA is installed so Shoka's outbound CIMD fetch over TLS verifies. |
+| `shoka`   | The Shoka server built **from source at HEAD**, OAuth MCP transport only, `external_url = https://shoka.test`, `server.debug.dump_http: true` (the B-59 verbatim dump shows exactly what crosses the proxy). The local CA is installed so Shoka's outbound CIMD fetch over TLS verifies. |
 | `client`  | A strict OAuth 2.1 + PKCE-S256 + MCP test driver. Its **exit code is the end-to-end assertion**. |
 
 The client drives the COMPLETE flow against the public TLS proxy URL, exactly the
-way claude.ai does, through to the authenticated initialize.
+way claude.ai does — and one step further, to the authenticated initialize
+claude.ai never reaches.
 
-### Two registration modes, one per run
+### Two registration modes, one per run (B-63 §0.1)
 
 The AS advertises **one** client-registration posture at a time — the two **cannot
 coexist**, because Claude's selection rule *skips* Dynamic Client Registration
@@ -33,7 +36,7 @@ shoka via `REGISTRATION_MODE` (a config switch, `server.mcp.oauth.registration_m
 | Mode | AS metadata advertises | Client path driven |
 |------|------------------------|--------------------|
 | `cimd` (default) | `client_id_metadata_document_supported:true`, **no** `registration_endpoint` | CIMD — `client_id` = an https metadata URL |
-| `dcr` | `registration_endpoint`, **withholds** the CIMD signal | DCR — `POST` client metadata to `/register` → opaque public `client_id` |
+| `dcr` (B-63, RFC 7591) | `registration_endpoint`, **withholds** the CIMD signal | DCR — `POST` client metadata to `/register` → opaque public `client_id` |
 
 Both modes keep `token_endpoint_auth_methods_supported:["none"]` (public client).
 Each run asserts shoka advertises **exactly** that mode's posture, then drives only
@@ -53,15 +56,15 @@ that mode's path. The per-mode flow:
    `tools/call`** round-trip, all through the TLS reverse proxy
 
 **In dcr mode, without `/register` the path cannot proceed** (no
-`registration_endpoint` advertised), so the harness fails — it must fail without
-`/register` and pass with it.
+`registration_endpoint` advertised), so the harness fails — the B-63 "fail without
+`/register`, pass with it" bar.
 
 ## Run it
 
 ```bash
 cd tests/e2e-oauth-proxy
 ./run.sh            # build + run BOTH modes (cimd then dcr); exit non-zero if either fails
-./run.sh logs       # same, plus print the shoka container log per mode
+./run.sh logs       # same, plus print the shoka container log (B-59 dump) per mode
 ```
 
 `run.sh` generates a local test CA (idempotent), then runs
@@ -104,9 +107,9 @@ it catch a post-token defect, temporarily break the token response in
 `text/plain` — and re-run: step 4 fails with
 `STRICT token-response Content-Type rejected …`. Revert and it passes again.
 
-With an unmodified server the full proxied connect **passes**: the strict client
-accepts Shoka's discovery, token response, and the authenticated MCP session
-round-trips through the proxy.
+At HEAD the full proxied connect **passes**: the strict client accepts Shoka's
+discovery, token response, and the authenticated MCP session round-trips through
+the proxy. See `reports/2026-06-12-shoka-b61-docker-multihost-oauth-e2e-test-complete.md`.
 
 ## Confidentiality
 

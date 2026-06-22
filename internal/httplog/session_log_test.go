@@ -9,9 +9,10 @@ import (
 	"testing"
 )
 
-// At INFO, the initialize handshake and the assigned session id are both visible
-// (the id is read from the request header, empty until the server assigns one on
-// the response).
+// B-52 §2.4: at INFO, the initialize handshake and the assigned session id are both
+// visible — resolving the "session_id empty in every line" mystery (the id is read
+// from the request header, empty until the server assigns one on the response,
+// which was previously only surfaced at DEBUG).
 
 func TestMiddleware_INFO_LogsInitializeAndAssignedSession(t *testing.T) {
 	var buf bytes.Buffer

@@ -17,11 +17,11 @@ import (
 )
 
 // filterProjectsByReadScope narrows a list of "<namespace>/<name>" entries to the
-// namespaces the request's principal has at least read access on. A super-user
-// (scope "" or "*") keeps every entry, so behaviour is unchanged for today's tokens;
-// a namespace-scoped principal sees only its granted namespaces. This is
-// result-shaping AFTER the call is authorized by the gate (list_projects is a global
-// read), not a second gate.
+// namespaces the request's principal has at least read access on (B-28 stage 3 — the
+// deferred stage-2 global-read filter). A super-user (scope "" or "*") keeps every
+// entry, so behaviour is unchanged for today's tokens; a namespace-scoped principal
+// sees only its granted namespaces. This is result-shaping AFTER the call is
+// authorized by the gate (list_projects is a global read), not a second gate.
 func filterProjectsByReadScope(ctx context.Context, projects []string) []string {
 	p, _ := auth.PrincipalFrom(ctx)
 	out := make([]string, 0, len(projects))
@@ -63,7 +63,7 @@ func CreateProjectHandler(s storage.StorageService) func(context.Context, *mcp.C
 		}
 
 		// Sender identity so the center does not echo project.create back to an
-		// MCP-side subscriber that originated it. MCP
+		// MCP-side subscriber that originated it (2026-06-01 directive). MCP
 		// sessions do not subscribe today, so this reaches every /ws/ui client.
 		ctx = notify.WithSender(ctx, mcpSender(req))
 		err := s.CreateProjectCtx(ctx, input.Namespace, input.ProjectName)
@@ -89,7 +89,7 @@ type ListProjectsOutput struct {
 // ListProjectsHandler returns "<namespace>/<name>" entries. With no namespace
 // argument it returns every project across all namespaces; with an explicit
 // namespace it returns only that namespace's projects, in the same prefixed
-// shape.
+// shape. (Restores the B-13 namespace surface; see B-22.)
 func ListProjectsHandler(s storage.StorageService) func(context.Context, *mcp.CallToolRequest, ListProjectsInput) (*mcp.CallToolResult, ListProjectsOutput, error) {
 	return func(ctx context.Context, req *mcp.CallToolRequest, input ListProjectsInput) (*mcp.CallToolResult, ListProjectsOutput, error) {
 		// No namespace → all namespaces, "<ns>/<name>", sorted.

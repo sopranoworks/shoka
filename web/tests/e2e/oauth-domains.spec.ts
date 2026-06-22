@@ -1,7 +1,7 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test'
 import crypto from 'node:crypto'
 
-// The real-browser, THROUGH-UI proof of DOMAIN-mode OAuth management. The
+// B-71 Stage 2d — the real-browser, THROUGH-UI proof of DOMAIN-mode OAuth management. The
 // operator (single-user admin) drives the OAuth settings screen to:
 //   • see the config-seeded trusted domain (example.com) with its consent SET,
 //   • CREATE a new trusted domain (with per-domain TTLs),
@@ -11,8 +11,8 @@ import crypto from 'node:crypto'
 //   • DELETE a domain (its tokens revoked) and watch it disappear.
 // Real binary serving the freshly-built bundle over /ws/ui; no page.goto shortcuts into the
 // store. The grouping case mints its OWN connection via a real DCR + consent + /token exchange
-// (the same recipe as the connect spec), so this spec is self-contained — independent of the
-// seeded series that connections.spec revokes, and of any other spec's leftover state.
+// (the Stage 2c-proven recipe), so this spec is self-contained — independent of the seeded
+// series that connections.spec revokes, and of any other spec's leftover state.
 
 const OAUTH_PORT = Number(process.env.SHOKA_E2E_PORT ?? 8099) - 2
 const OAUTH_BASE = `http://localhost:${OAUTH_PORT}`
@@ -28,8 +28,8 @@ function b64url(b: Buffer): string {
 //
 // The consent flow is driven on a THROWAWAY page: the post-consent redirect targets
 // app.example.com, which never resolves (route.fulfill answers the request, but the navigation
-// still ends on a chrome-error page). Isolating it to a page we close keeps the caller's main
-// `page` pristine for the subsequent /settings navigation.
+// still ends on a chrome-error page — the Stage-2c finding). Isolating it to a page we close
+// keeps the caller's main `page` pristine for the subsequent /settings navigation.
 async function connectUnderExampleCom(
   page: Page,
   request: APIRequestContext,
@@ -160,13 +160,13 @@ async function dcrConnect(
   return (await tok.json()).access_token as string
 }
 
-test.describe.serial('domain-mode OAuth management (through the UI)', () => {
+test.describe.serial('B-71 Stage 2d — domain-mode OAuth management (through the UI)', () => {
   test('the config-seeded domain shows its consent value in plaintext (operator-readable)', async ({
     page,
   }) => {
     await page.goto('/settings?item=oauth')
     await expect(page.getByTestId('domain-row-example.com')).toBeVisible()
-    // Consent is plaintext + always visible: the seeded value is shown so the operator
+    // Consent is plaintext + always visible (2026-06-20): the seeded value is shown so the operator
     // can read/copy it to type at the /authorize callback.
     await expect(page.getByTestId('domain-consent-value-example.com')).toHaveText(CONSENT)
   })
@@ -267,8 +267,8 @@ test.describe.serial('domain-mode OAuth management (through the UI)', () => {
     // domain-attributed connection groups beneath its domain card, while the
     // domain-less self-issued token renders in its own section. (A connection's
     // client cell shows the client's own id — an opaque DCR handle — so grouping is
-    // asserted structurally by where the row lands: the server's per-connection
-    // `domain` decides the bucket.)
+    // asserted structurally by where the row lands, which is exactly the Stage 2d
+    // behaviour: the server's per-connection `domain` decides the bucket.)
     await page.goto('/settings?item=oauth')
     const grouped = page.getByTestId('domain-tokens-example.com')
     await expect(grouped.locator('[data-testid^="token-row-"]')).not.toHaveCount(0)

@@ -1,8 +1,9 @@
 import { test, expect, type Page, type Locator } from '@playwright/test'
 import { backendCreateProject, backendWrite, backendRead } from './control'
 
-// Drag-to-trash, PROVEN in a REAL browser: a jsdom unit seam cannot render
-// react-arborist rows. These run against the real Shoka binary + the real
+// B-31 (RE-OPEN) — drag-to-trash, PROVEN in a REAL browser. The 5be545d fix passed
+// only a jsdom unit seam (which can't render react-arborist rows); on a real browser
+// drag-to-trash was fully broken. These run against the real Shoka binary + the real
 // production bundle and drive a REAL mouse drag (Playwright dragTo: mouse down →
 // move → up), which this Chromium initiates as a native HTML5 drag — so react-arborist
 // / react-dnd drive it end-to-end.
@@ -11,14 +12,14 @@ import { backendCreateProject, backendWrite, backendRead } from './control'
 // files are fixtures created over the control socket. No real file is ever deleted:
 // the grace is never allowed to elapse; the assertion is that the item ENQUEUES.
 //
-// WHY the trash box is a react-dnd drop target:
-//  - over a non-react-dnd rail, react-dnd sets dropEffect="none", so a real drag
-//    fires dragstart→dragenter→dragover→DRAGLEAVE→dragend with NO `drop` — the
-//    browser refuses to fire it. A dragend fallback keyed on an over-trash flag
-//    fails too: `dragleave` fires BEFORE `dragend`, clearing the flag first, so
-//    nothing enqueues.
-//  - as a first-class react-dnd drop target sharing react-arborist's manager, the
-//    trash box gets a `drop` from the browser and react-dnd delivers it.
+// ROOT CAUSE proven here (event traces from the instrumented drag):
+//  - 5be545d (RED): a real drag over the trash box fires dragstart→dragenter→
+//    dragover→DRAGLEAVE→dragend with NO `drop` — the browser refuses to fire `drop`
+//    because react-dnd set dropEffect="none" over the non-react-dnd rail. 5be545d's
+//    dragend-fallback also fails: `dragleave` fires BEFORE `dragend`, clearing its
+//    overTrash flag first. → nothing enqueues (the operator's report).
+//  - the fix (GREEN): the trash box is a first-class react-dnd drop target sharing
+//    react-arborist's manager, so the browser fires `drop` and react-dnd delivers it.
 
 const NS = 'default'
 const PROJ = 'trash-dnd-test'
@@ -60,7 +61,7 @@ async function instrument(page: Page) {
 const dndLog = (page: Page) =>
   page.evaluate(() => (window as unknown as { __dnd: string[] }).__dnd)
 
-test('drag a tree row onto the trash box → it enqueues (real browser; RED on 4b70688)', async ({
+test('drag a tree row onto the trash box → it enqueues (real browser; RED on 5be545d)', async ({
   page,
 }) => {
   await openProject(page, 'junk.md')
@@ -73,8 +74,8 @@ test('drag a tree row onto the trash box → it enqueues (real browser; RED on 4
   await instrument(page)
   await row.dragTo(trash) // real native HTML5 drag
 
-  // The dragged file appears in the trash pane with a live countdown. A rail that
-  // is not a react-dnd target gets no `drop`, and this would never appear.
+  // The dragged file appears in the trash pane with a live countdown. On 5be545d the
+  // real drag fires no `drop` on the rail, so this never appears (the RED).
   await expect(page.getByText(/Deleting in \d+s/)).toBeVisible({ timeout: 5000 })
   // Evidence: the browser fired a real `drop` on the trash box.
   expect((await dndLog(page)).some((e) => e.startsWith('drop@TRASH'))).toBe(true)
@@ -153,8 +154,8 @@ test('the trash box shows its drop affordance while a valid drag hovers it', asy
   // Begin a react-dnd drag and HOLD it over the trash box (dragstart→dragenter→
   // dragover, no drop). react-dnd's monitor.isOver() drives the affordance. (The
   // affordance is a pure react-dnd hover-state assertion; the actual enqueue is
-  // proven by the real dragTo test above. If the rail were not a react-dnd
-  // target, data-drop-active would always be false.)
+  // proven by the real dragTo test above. On 5be545d the rail is not a react-dnd
+  // target, so data-drop-active is always false — RED.)
   const s = await row.elementHandle()
   const t = await trash.elementHandle()
   if (!s || !t) throw new Error('row/trash not found')

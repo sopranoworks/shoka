@@ -4,7 +4,7 @@ import { useIsSuperUser, useManagesAnyNamespace } from '../lib/authStatus'
 import styles from './Sidebar.module.css'
 
 // SettingsItemList is the Settings rail mode's sidebar: the permission-filtered list
-// of settings items. The gear/Settings view is always present; this
+// of settings items (B-28 stage 3). The gear/Settings view is always present; this
 // list shows only the items the current principal may open. Selecting an item sets
 // the `?item=` search on the current settings route (project-scoped or global), which
 // the SettingsPage reads to render the item's screen in the right pane.

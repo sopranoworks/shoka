@@ -12,13 +12,13 @@ import (
 	"github.com/sopranoworks/shoka/internal/utils"
 )
 
-// Partial-edit MCP tools: append_to_file and patch_file let an
+// Partial-edit MCP tools (backlog B-36): append_to_file and patch_file let an
 // agent change a large append-mostly file by sending only the changed span. They
 // mirror write_file's handler shape exactly — same identity/sender ctx wiring,
 // same if_match conflict + project-state mapping via classifyWriteErr — and add
 // one branch for the partial-edit-specific typed errors (a non-unique anchor /
 // old_string, or a bad argument combination). Integrity is if_match only; there
-// is deliberately no sha256 argument.
+// is deliberately no sha256 argument (see the directive §2.4 / the contract).
 
 // classifyPartialEditErr maps the partial-edit-specific typed errors (a
 // *storage.MatchError for a zero/ambiguous anchor or old_string, or one of the

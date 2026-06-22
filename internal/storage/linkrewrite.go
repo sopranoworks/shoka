@@ -14,9 +14,10 @@ import (
 )
 
 // linkrewrite.go implements the internal markdown link rewriting that rides a
-// move. When a file moves from movedSrc to movedDst, every *other* markdown
-// file that links to movedSrc is rewritten so the reference follows — all
-// inside the move's single atomic commit.
+// move (the move-file directive §1.4, the Obsidian signature feature). When a
+// file moves from movedSrc to movedDst, every *other* markdown file that links
+// to movedSrc is rewritten so the reference follows — all inside the move's
+// single atomic commit.
 //
 // Why a real parser: the one hard requirement is "a markdown link inside a code
 // block (or code span, or raw HTML) must NOT be rewritten." goldmark is the
@@ -26,12 +27,13 @@ import (
 // (including the code that was protected) is preserved verbatim. We do not regex
 // the document.
 //
-// Scope: inline links `[text](dest)` and inline images `![alt](dest)`. Reference-style
-// links (`[t][ref]` with a `[ref]: dest` definition) and autolinks (`<https://…>`) are
-// not in the `[text](path)` / `![alt](path)` pattern set; they are not rewritten. The
-// moved file's OWN outbound links are intentionally left untouched (this preserves
-// `git log --follow` by keeping the moved blob byte-identical; inbound references
-// only).
+// Scope (per the directive's explicit pattern list): inline links `[text](dest)`
+// and inline images `![alt](dest)`. Reference-style links (`[t][ref]` with a
+// `[ref]: dest` definition) and autolinks (`<https://…>`) are not in the
+// directive's `[text](path)` / `![alt](path)` pattern set; they are not
+// rewritten. The moved file's OWN outbound links are intentionally left untouched
+// (operator decision: preserve `git log --follow` by keeping the moved blob
+// byte-identical; inbound references only).
 
 // span is a half-open byte range [start, stop) in a source document.
 type span struct{ start, stop int }
@@ -304,7 +306,7 @@ func resolveLinkTarget(content []byte, pStart, pStop int, referrerPath string) (
 }
 
 // derivedOutboundLinks returns the file's outbound internal-link targets for the
-// reverse-link index, or nil for a non-markdown file. The .md-only gate
+// reverse-link index (I3), or nil for a non-markdown file. The .md-only gate
 // matches discoverReferrers' corpus exactly, so the healthy-path Referrers() set
 // equals the not-healthy discoverReferrers() set — link repair is identical
 // whether or not the index is consulted. rel is a within-project slash path.

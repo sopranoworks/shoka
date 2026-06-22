@@ -1,6 +1,6 @@
 package tests
 
-// Live, wire-level coverage for the two-MCP-transport wiring: the
+// Live, wire-level coverage for the B-50 phase-2 two-MCP-transport wiring: the
 // real Shoka binary is started with each config-presence case and driven over the
 // network, asserting (1) which listeners bind for plain-only / oauth-only / both,
 // (2) per-port auth — the OAuth port is pure OAuth (enforces tokens, serves

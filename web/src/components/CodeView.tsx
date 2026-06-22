@@ -4,8 +4,9 @@ import { languageForPath } from '../lib/cmLanguages'
 import { useTheme } from '../lib/theme'
 import styles from './CodeView.module.css'
 
-// Read-only syntax-highlighted view for non-markdown source files. It reuses
-// the editor's CodeMirror infrastructure (and so its lazy chunk), rather than a
+// Read-only syntax-highlighted view for non-markdown source files (session 4).
+// It reuses the editor's CodeMirror infrastructure (and so its lazy chunk) per
+// the directive's "reuse the CodeMirror infrastructure" guidance, rather than a
 // second highlighter — markdown fences use rehype-highlight; standalone code
 // files use this. Files with no recognised language fall through to a plain
 // <pre> in the caller, so this only mounts when there is a language to show.

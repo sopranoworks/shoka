@@ -4,14 +4,14 @@ import { mkdirSync, copyFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join, basename, dirname, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// Failure-evidence archiver.
+// Failure-evidence archiver (directive 2026-06-21 file-add-dnd rootcause §2.5).
 //
 // Playwright clears `test-results/` at the start of each run, so a failure's artefacts are
-// gone by the next run, and a one-shot flake cannot be root-caused from them. This
-// reporter copies the COMPLETE failing moment OUT to a non-wiped, per-run archive (keyed
-// by timestamp + git commit) the instant a test fails, before any later run can wipe it.
-// It does NOT depend on provoking a flake: whenever a test ever fails — run 7 or run 700
-// — its evidence and replay inputs are on disk.
+// gone by the next run — which is exactly why the ab9286b one-shot flake could not be
+// root-caused afterward. This reporter copies the COMPLETE failing moment OUT to a
+// non-wiped, per-run archive (keyed by timestamp + git commit) the instant a test fails,
+// before any later run can wipe it. It does NOT depend on provoking the flake: whenever a
+// test ever fails — run 7 or run 700 — its evidence and replay inputs are on disk.
 //
 // Captured per failing attempt: the Playwright TRACE (which itself carries DOM snapshots,
 // console logs, network logs, and per-step timing), VIDEO, SCREENSHOT, the error(s), and

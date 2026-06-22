@@ -10,10 +10,10 @@ import {
 } from '../lib/authClient'
 import styles from './AuthScreen.module.css'
 
-// RedeemInvite is the invitee's flow off the login screen: enter the code → see the
-// fixed email/scope it grants → set up credentials (password floor + optional TOTP;
-// a passkey offered after, if the origin supports it). The email and scope come
-// from the invite (the invitee cannot choose them).
+// RedeemInvite is the invitee's flow off the login screen (B-28 stage 3): enter the
+// code → see the fixed email/scope it grants → set up credentials (password floor +
+// optional TOTP; a passkey offered after, if the origin supports it). The email and
+// scope come from the invite (the invitee cannot choose them).
 export function RedeemInvite({
   passkeyEnabled,
   onDone,

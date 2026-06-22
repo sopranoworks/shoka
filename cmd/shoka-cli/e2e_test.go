@@ -25,8 +25,8 @@ import (
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
-// TestEndToEndCredentialPath proves the credential path end to end, with real
-// clients (loopback, self-started servers, no mocked transport):
+// TestEndToEndCredentialPath proves the B-46b foundation end to end, in the B-45b
+// real-client lineage (loopback, self-started servers, no mocked transport):
 //
 //  1. the admin-gated OAUTH_ISSUE_SELF action mints a token over a real /ws/ui
 //     connection (the token-to-self path);
@@ -46,7 +46,7 @@ func TestEndToEndCredentialPath(t *testing.T) {
 	s, err := storage.NewFSGitStorageWithOptions(dir, storage.Options{
 		Identity: identity.Defaults{
 			UserName:  "Osamu Takahashi",
-			UserEmail: "operator@example.invalid",
+			UserEmail: "forte.nit@gmail.com",
 			AgentName: "shoka-agent",
 		},
 	})
@@ -97,7 +97,7 @@ func TestEndToEndCredentialPath(t *testing.T) {
 		}
 		rec, nerr := store.NewSeries(
 			"shoka-cli",
-			oauthstore.Principal{Name: "Osamu Takahashi", Email: "operator@example.invalid"},
+			oauthstore.Principal{Name: "Osamu Takahashi", Email: "forte.nit@gmail.com"},
 			"https://example.invalid/mcp",
 			"*",
 			time.Now(), accessTTL, 24*time.Hour,
@@ -151,13 +151,14 @@ func TestEndToEndCredentialPath(t *testing.T) {
 }
 
 // TestEndToEndFileAdd proves `shoka-cli file add` end to end against a real
-// auth-enforced MCP server: the actual
-// cmdFileAdd subcommand reads a local file, base64-encodes it, resolves the
+// auth-enforced MCP server (the B-45b/B-46b real-client lineage): the actual
+// cmdFileAdd subcommand reads a local file, base64-encodes it, resolves the B-47
 // destination, and calls the real write_file tool over a Bearer-authenticated
-// Streamable-HTTP connection. It exercises five cases:
+// Streamable-HTTP connection. It exercises the five directive cases:
 //
 //	(a) a UTF-8 markdown file lands byte-faithful at the resolved dest;
-//	(b) a file with genuinely non-UTF-8 bytes survives intact via base64;
+//	(b) a file with genuinely non-UTF-8 bytes survives intact via base64
+//	    (the B-46a failure case, closed);
 //	(c) a disallowed format is rejected server-side (the client surfaces it);
 //	(d) a relative dest uses the config default namespace/project;
 //	(e) an absolute /namespace/project/path dest is split and honoured.
@@ -169,7 +170,7 @@ func TestEndToEndFileAdd(t *testing.T) {
 	s, err := storage.NewFSGitStorageWithOptions(dir, storage.Options{
 		Identity: identity.Defaults{
 			UserName:  "Osamu Takahashi",
-			UserEmail: "operator@example.invalid",
+			UserEmail: "forte.nit@gmail.com",
 			AgentName: "shoka-agent",
 		},
 	})
@@ -208,7 +209,7 @@ func TestEndToEndFileAdd(t *testing.T) {
 	// A real token in the shared store; stored via the same client-config writer.
 	rec, err := store.NewSeries(
 		"shoka-cli",
-		oauthstore.Principal{Name: "Osamu Takahashi", Email: "operator@example.invalid"},
+		oauthstore.Principal{Name: "Osamu Takahashi", Email: "forte.nit@gmail.com"},
 		"https://example.invalid/mcp",
 		"*",
 		time.Now(), time.Hour, 24*time.Hour,

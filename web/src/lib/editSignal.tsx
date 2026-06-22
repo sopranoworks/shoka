@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from 'react'
 
-// An external-change signal for the edit route. The displayed-core
+// An external-change signal for the edit route. Session 2's displayed-core
 // mechanism couples (route → query key → refetch); the editor's "core" is the
 // in-memory buffer, which must NOT be refetch-replaced. So instead of routing an
 // edit-route NOTIFY into the generic banner (whose Reload refetches), the router

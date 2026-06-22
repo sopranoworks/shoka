@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 
-// The real-browser, through-UI proof that the operator's per-issuance
+// B-71 Stage 4 (final) — the real-browser, through-UI proof that the operator's per-issuance
 // FINITE expiry choice is honored on the self/operator-issued ("token to self") path, and that
 // the picker offers no indefinite option. Super-user → settings → choose a finite expiry →
 // Generate. The issued token's lifetime must reflect the choice, not the 1h global default.
