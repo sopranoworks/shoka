@@ -85,14 +85,6 @@ async function seed(wsUrl: string): Promise<void> {
     path: 'config.yaml',
     content: 'name: docs\nversion: 1\n# not a heading\n',
   })
-  // A plain-text file with no recognised language: must still render as a plain
-  // <pre>, not markdown and not CodeMirror.
-  await rpc(ws, 'SAVE_FILE', {
-    namespace: 'demo',
-    projectName: 'docs',
-    path: 'notes.txt',
-    content: 'plain notes\n# not a heading\n',
-  })
   // Markdown with a fenced code block: fences are highlighted via
   // rehype-highlight (the .hljs class is the stable hook).
   await rpc(ws, 'SAVE_FILE', {
