@@ -30,7 +30,9 @@ const NewFilePage = lazy(() =>
 // The Settings view's right pane — the gear rail mode's content,
 // lazy since it pulls the user-management + OAuth connections screens.
 const SettingsPage = lazy(() =>
-  import('@shoka/web-core').then((m) => ({ default: m.SettingsPage })),
+  import('@shoka/web-core/pages/SettingsPage').then((m) => ({
+    default: m.SettingsPage,
+  })),
 )
 // The admin "Deleted files" view:
 // lists a project's deleted files and revives one forward-only. Lazy — it is an
