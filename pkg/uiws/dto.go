@@ -23,12 +23,12 @@ type OAuthConnectionInfo struct {
 	PrincipalEmail string    `json:"principal_email"`
 	IssuedAt       time.Time `json:"issued_at"`
 	AccessExpiry   time.Time `json:"access_expiry"`
-	// Scope is the token's authorization grant:
+	// Scope is the token's authorization grant (the 2026-06-15 authz foundation):
 	// "*" for an all-access (DCR/self-issued) token, or a namespace grant for a
 	// future pre-issued scoped token. It is non-secret routing metadata, shown in
 	// the admin connections table so the operator can see what each token may reach.
 	Scope string `json:"scope"`
-	// Domain is the trusted-"domain" entry this connection groups under —
+	// Domain is the trusted-"domain" entry this connection groups under (B-71 Stage 2d) —
 	// the matched entry's identifier (CIMD + DCR connections sit under their domain); "" for
 	// the operator self-issued / confidential / untrusted-leftover section. Non-secret.
 	Domain string `json:"domain"`
@@ -70,7 +70,7 @@ type OAuthIssueSelfPayload struct {
 	Scope        string    `json:"scope"`
 }
 
-// OAuthIssueSelfRequest carries the operator's per-issuance FINITE expiry:
+// OAuthIssueSelfRequest carries the operator's per-issuance FINITE expiry (B-71 Stage 4):
 // validity_seconds is the chosen token lifetime in whole seconds. 0/absent ⇒ the finite global
 // default (never infinite); a NEGATIVE value is rejected (no indefinite).
 type OAuthIssueSelfRequest struct {

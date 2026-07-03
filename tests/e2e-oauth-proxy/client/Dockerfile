@@ -1,4 +1,4 @@
-# Strict OAuth + PKCE + MCP test-client image for the e2e harness.
+# Strict OAuth + PKCE + MCP test-client image for the B-61 e2e harness.
 # Build context is the REPO ROOT (the client is a package in this module). The
 # client trusts the local test CA via its own RootCAs pool (CA_CERT), not the
 # system store, so it connects to https://shoka.test exactly as an external client.

@@ -25,9 +25,9 @@ func newEmptyStorage(t *testing.T) *FSGitStorage {
 func TestListAllProjects_CrossNamespaceSorted(t *testing.T) {
 	s := newEmptyStorage(t)
 	for _, p := range []struct{ ns, name string }{
-		{"shoka", "notes-main"},
-		{"gantry", "gantry-dev"},
-		{"gantry", "another"},
+		{"shoka", "maintenance"},
+		{"rohrpost", "rohrpost-dev"},
+		{"rohrpost", "another"},
 	} {
 		if err := s.CreateProject(p.ns, p.name); err != nil {
 			t.Fatal(err)
@@ -38,7 +38,7 @@ func TestListAllProjects_CrossNamespaceSorted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"gantry/another", "gantry/gantry-dev", "shoka/notes-main"}
+	want := []string{"rohrpost/another", "rohrpost/rohrpost-dev", "shoka/maintenance"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ListAllProjects() = %v, want %v", got, want)
 	}
@@ -56,16 +56,16 @@ func TestListAllProjects_EmptyBaseDir(t *testing.T) {
 }
 
 func TestListNamespaces_ManagedOnly(t *testing.T) {
-	// ListNamespaces returns the MANAGED set (the registry), NOT every
-	// base-dir subdir. A namespace appears once it is
+	// B-28 stage A: ListNamespaces returns the MANAGED set (the registry), NOT every
+	// base-dir subdir (the part-1 regression this rewrites). A namespace appears once it is
 	// managed — via CreateProject's auto-registration of the parent namespace, or an
 	// explicit CreateNamespace (even with zero projects). A bare directory dropped into
 	// base_dir is NOT managed and is NOT listed.
 	s := newEmptyStorage(t)
-	if err := s.CreateProject("shoka", "notes-main"); err != nil {
+	if err := s.CreateProject("shoka", "maintenance"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreateProject("gantry", "gantry-dev"); err != nil {
+	if err := s.CreateProject("rohrpost", "rohrpost-dev"); err != nil {
 		t.Fatal(err)
 	}
 	// An explicitly-created EMPTY managed namespace IS listed.
@@ -81,7 +81,7 @@ func TestListNamespaces_ManagedOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"emptyns", "gantry", "shoka"}
+	want := []string{"emptyns", "rohrpost", "shoka"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ListNamespaces() = %v, want %v (managed set: emptyns included, raw 'foreign' excluded)", got, want)
 	}

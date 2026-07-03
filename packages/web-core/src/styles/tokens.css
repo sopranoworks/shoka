@@ -3,7 +3,7 @@
    Dark is the default (:root); [data-theme="light"] overrides.
 
    Importable standalone (web-core re-exports this as the consumable
-   token sheet); global.css @imports it. This
+   token sheet); global.css @imports it. Behaviour is unchanged — this
    is the same token block previously inlined at the top of global.css.
    ============================================================ */
 :root {
@@ -35,7 +35,7 @@
   --z-titlebar: 30;
   --z-overlay: 100;
 
-  /* motion — restrained, and disabled under
+  /* motion (session 4 polish) — restrained, and disabled under
      prefers-reduced-motion (see the guard at the bottom of global.css). */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --dur-fast: 120ms;

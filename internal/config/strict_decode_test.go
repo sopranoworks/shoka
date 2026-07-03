@@ -9,12 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Strict config decoding. Before it, yaml.Unmarshal silently dropped any unknown or
-// misplaced key, so a typo'd / wrongly-nested setting took effect with NO error,
-// discoverable only by restart-and-trial-connect. Load now decodes with
-// KnownFields(true): an unrecognised or misplaced key is a hard load error naming the
-// offending key + line, while every currently-valid config (incl. shoka.example.yaml)
-// still decodes cleanly.
+// B-58 — strict config decoding. Before B-58, yaml.Unmarshal silently dropped any
+// unknown or misplaced key, so a typo'd / wrongly-nested setting (the B-57 root cause:
+// server.debug.dump_http landing nowhere) took effect with NO error, discoverable only
+// by restart-and-trial-connect. Load now decodes with KnownFields(true): an unrecognised
+// or misplaced key is a hard load error naming the offending key + line, while every
+// currently-valid config (incl. shoka.example.yaml) still decodes cleanly.
 
 // loadYAML writes content to a temp file and runs the real Load path.
 func loadYAML(t *testing.T, content string) (*Config, error) {
@@ -42,9 +42,9 @@ storagee:            # typo for "storage"
 }
 
 func TestLoad_StrictRejectsMisplacedKey(t *testing.T) {
-	// dump_http is a real key, but it belongs under server.debug — here it is one level too high
-	// (directly under server). Strict decoding must reject it by name; this is exactly the class
-	// of mistake that would otherwise take effect nowhere, silently.
+	// dump_http is a real key, but it belongs under server.debug — here it is one level
+	// too high (directly under server). Strict decoding must reject it by name; this is
+	// exactly the class of mistake (B-57) that previously took effect nowhere, silently.
 	_, err := loadYAML(t, `
 server:
   http:

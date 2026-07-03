@@ -84,12 +84,12 @@ func TestStartup_OneDBCorrupted(t *testing.T) {
 	assert.Contains(t, files, "a.md")
 }
 
-// TestStartup_GitlessDirectoryNotRegistered pins the contract that a
+// TestStartup_GitlessDirectoryNotRegistered pins the B-37 §2.2 contract: a
 // directory with no .git is not a project. Catalog init must NOT register it (it
 // formerly marked such a directory dangerous and the WAL worker looped on it
 // forever — the phantom). This supersedes the old "rebuild failure marks
 // dangerous" expectation: a .git-less directory is leftover, surfaced via the
-// discovery warning, never a
+// discovery warning (and routed to lost+found by the B-38 follow-up), never a
 // registered dangerous phantom. (A genuinely broken project that still HAS a .git
 // is a different, still-dangerous case.)
 func TestStartup_GitlessDirectoryNotRegistered(t *testing.T) {
@@ -101,7 +101,7 @@ func TestStartup_GitlessDirectoryNotRegistered(t *testing.T) {
 	s := freshStore(t, dir)
 	s.StartupInit(context.Background())
 	// Await the non-blocking relocation goroutine before the test returns, so
-	// t.TempDir() cleanup never races a mid-deposit lost+found dir.
+	// t.TempDir() cleanup never races a mid-deposit lost+found dir (B-42).
 	s.relocWG.Wait()
 
 	assert.Equal(t, StateHealthy, s.State("ns", "p1"), "the real project is unaffected")

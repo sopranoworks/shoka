@@ -66,7 +66,7 @@ func TestResolveDest(t *testing.T) {
 		},
 		{
 			name: "absolute ns-project shaped path resolves positionally",
-			// The counter-example: a path that itself looks like ns/project.
+			// The B-47 counter-example: a path that itself looks like ns/project.
 			dest:   "/nsA/projA/nsB/projB/foo.md",
 			wantNS: "nsA", wantProj: "projA", wantPath: "nsB/projB/foo.md",
 		},

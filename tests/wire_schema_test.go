@@ -17,7 +17,7 @@ import (
 // transport (auth disabled) with the file/project/discovery tools registered, and
 // connects a real MCP client. This exercises the actual wire-level
 // argument-schema validation — the layer the handler-direct unit tests bypass,
-// which is how a defect (optional fields wrongly required) shipped undetected.
+// which is how F2 (optional fields wrongly required) shipped undetected.
 func wireStart(t *testing.T) (*mcp.ClientSession, func()) {
 	t.Helper()
 	s, err := storage.NewFSGitStorage(t.TempDir())
@@ -72,7 +72,7 @@ func wireStructString(res *mcp.CallToolResult, key string) string {
 	return ""
 }
 
-// TestWireSchema_OptionalFieldsMayBeOmitted is the regression fixture: every
+// TestWireSchema_OptionalFieldsMayBeOmitted is the F2 regression fixture: every
 // field documented as optional must be omittable over the wire. If any silently
 // becomes required again, the corresponding sub-assertion fails.
 func TestWireSchema_OptionalFieldsMayBeOmitted(t *testing.T) {

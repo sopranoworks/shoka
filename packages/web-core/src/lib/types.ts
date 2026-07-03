@@ -32,9 +32,9 @@ export interface FileNode {
   children?: FileNode[]
 }
 
-// The READ_FILE response payload. `etag` is the sha256 of the content;
-// the editor uses it as the optimistic-concurrency `if_match` on the next
-// SAVE_FILE.
+// The READ_FILE response payload. `etag` is the sha256 of the content
+// (added by the ws-ui-versioning precursor); the editor uses it as the
+// optimistic-concurrency `if_match` on the next SAVE_FILE.
 export interface FileContent {
   path: string
   content: string
@@ -56,7 +56,7 @@ export interface ConflictPayload {
 }
 
 // The MOVE_ACK response payload (mirrors Go's ui.MoveAckPayload). A move is a
-// pure path change: new_etag is the moved file's etag (equal to the
+// pure path change (B-33): new_etag is the moved file's etag (equal to the
 // source's, since content is unchanged), and links_rewritten is ALWAYS 0 — the
 // field is retained for forward compatibility but the UI never surfaces it.
 export interface MoveAck {
@@ -97,11 +97,11 @@ export interface OAuthConnection {
   principal_email: string
   issued_at: string
   access_expiry: string
-  // The token's authorization grant: "*" = all-access (every DCR/self-issued
-  // token), or a namespace grant for a pre-issued scoped token. Non-secret; shown
-  // in the connections table.
+  // The token's authorization grant (the 2026-06-15 authz foundation): "*" =
+  // all-access (every DCR/self-issued token today), or a namespace grant for a
+  // future pre-issued scoped token. Non-secret; shown in the connections table.
   scope: string
-  // The trusted-"domain" entry this connection groups under — the
+  // The trusted-"domain" entry this connection groups under (B-71 Stage 2d) — the
   // matched entry's identifier; "" for the operator self-issued / confidential /
   // untrusted-leftover section. Non-secret.
   domain: string
@@ -113,18 +113,20 @@ export interface OAuthListPayload {
   connections: OAuthConnection[]
 }
 
-// DomainInfo is the no-secret view of a "domain" RegistrationEntry:
+// DomainInfo is the no-secret view of a "domain" RegistrationEntry (B-71 Stage 2d):
 // the trusted-domain identifier, its per-domain access/refresh TTL in seconds (0 =
 // unset → the finite global default), and whether a per-domain consent is SET. The
-// consent VALUE/hash is NEVER sent — only the set/unset indicator.
+// consent VALUE/hash is NEVER sent — only the set/unset indicator (Stage 0/2b).
 export interface DomainInfo {
   id: string
   domain: string
   access_ttl_seconds: number
   refresh_ttl_seconds: number
-  // The per-domain consent VALUE (PLAINTEXT, operator-readable). "" means no
+  // The per-domain consent VALUE (PLAINTEXT, operator-readable — the 2026-06-20 model). "" means no
   // consent is set, so the domain cannot authorize connections until the operator generates one.
   consent: string
+  scope: string
+  revoked_tokens?: number
 }
 
 // The DOMAIN_LIST response payload (mirrors Go's ui.DomainListPayload).
@@ -139,8 +141,8 @@ export interface DomainGenerateConsentPayload {
   consent: string
 }
 
-// ConfidentialClientInfo is the no-secret view of a "confidential" RegistrationEntry:
-// the issued client_id, its pre-issued scope, its finite credential expiry (RFC3339), and
+// ConfidentialClientInfo is the no-secret view of a "confidential" RegistrationEntry (B-71 Stage
+// 3): the issued client_id, its pre-issued scope, its finite credential expiry (RFC3339), and
 // creation time. The secret is NEVER sent here — only the issue response carries it, once.
 export interface ConfidentialClientInfo {
   id: string

@@ -118,7 +118,7 @@ func TestMCPTools_Integration(t *testing.T) {
 			t.Fatalf("tool returned error: %v", res.Content[0].(*mcp.TextContent).Text)
 		}
 		// list_projects returns the prefixed "<ns>/<name>" shape in both the
-		// scoped and unscoped cases.
+		// scoped and unscoped cases (B-22 / B-13 namespace surface).
 		if len(output.Projects) != 1 || output.Projects[0] != "tool-ns/tool-project" {
 			t.Errorf("expected projects ['tool-ns/tool-project'], got %v", output.Projects)
 		}
@@ -184,7 +184,9 @@ func TestFSGitStorage_Integration(t *testing.T) {
 			t.Fatal("WAL did not drain")
 		}
 
-		// Verify the commit landed, via the public history API.
+		// Verify the commit landed, via the public history API (the storage
+		// submodule owns git; tests assert through its business-intent surface,
+		// not a direct go-git open — 2026-06-01 gitwrap directive).
 		hist, err := s.GetHistory(namespace, projectName, "", 1)
 		if err != nil {
 			t.Fatalf("GetHistory failed: %v", err)
@@ -192,8 +194,8 @@ func TestFSGitStorage_Integration(t *testing.T) {
 		if len(hist) == 0 {
 			t.Fatalf("expected at least one commit")
 		}
-		// The message now carries identity trailers after the subject
-		// line; assert the subject.
+		// The message now carries identity trailers after the subject line
+		// (the 2026-06-01 identity-config directive); assert the subject.
 		if !strings.HasPrefix(hist[0].Message, "Update docs/README.md") {
 			t.Errorf("expected commit message to start with %q, got %q", "Update docs/README.md", hist[0].Message)
 		}

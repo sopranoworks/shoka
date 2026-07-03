@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// With the dump switch OFF, no dump line is emitted and the existing trace
+// B-56: with the dump switch OFF, no dump line is emitted and the existing B-53
 // lines + the response are unchanged.
 func TestDump_Off_NoDumpLines_BehaviourUnchanged(t *testing.T) {
 	logger, buf := jsonLogger()
@@ -25,14 +25,14 @@ func TestDump_Off_NoDumpLines_BehaviourUnchanged(t *testing.T) {
 		t.Fatalf("dump emitted while switch OFF:\n%s", out)
 	}
 	if !strings.Contains(out, "request received") || !strings.Contains(out, "request completed") {
-		t.Errorf("existing request lines missing while OFF:\n%s", out)
+		t.Errorf("existing B-53 lines missing while OFF:\n%s", out)
 	}
 	if rec.Body.String() != "ok" {
 		t.Errorf("response altered while OFF: %q", rec.Body.String())
 	}
 }
 
-// With the switch ON, for a request on EACH surface, the verbatim request
+// B-56 §5: with the switch ON, for a request on EACH surface, the verbatim request
 // (method/path/all headers/full body) and verbatim response (status/all headers/full
 // body) are emitted, correlated by ONE request_id, with no field selection.
 func TestDump_On_CompleteCapture_AllSurfaces_OneID(t *testing.T) {
@@ -76,9 +76,11 @@ func TestDump_On_CompleteCapture_AllSurfaces_OneID(t *testing.T) {
 	}
 }
 
-// NO redaction. The /token request (the secret-bearing one whose request dump
-// a redaction path would drop) is dumped VERBATIM — code/code_verifier/consent and
+// B-59 §5: NO redaction. The /token request (the secret-bearing one whose request dump
+// the redaction path was dropping) is dumped VERBATIM — code/code_verifier/consent and
 // the Authorization value all appear in clear, and the «redacted» marker NEVER appears.
+// This replaces B-56's TestDump_On_RedactionMaskedAndMinimal: the decision is reversed
+// by operator direction for this local, default-OFF debug switch.
 func TestDump_On_NoRedaction_Verbatim(t *testing.T) {
 	logger, buf := jsonLogger()
 	h := Middleware(logger, "mcp-oauth", true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -122,7 +124,7 @@ func TestDump_On_NoRedaction_Verbatim(t *testing.T) {
 	}
 }
 
-// Behaviour-preserving: the handler receives the unmodified request body and
+// B-56 §5: behaviour-preserving — the handler receives the unmodified request body and
 // the client receives the byte-identical response whether the dump is OFF or ON.
 func TestDump_BehaviourPreserving_OnVsOff(t *testing.T) {
 	run := func(dump bool) (handlerSawBody string, rec *httptest.ResponseRecorder) {
@@ -155,7 +157,7 @@ func TestDump_BehaviourPreserving_OnVsOff(t *testing.T) {
 	}
 }
 
-// No-exception pairing. A representative mix — a discovery GET, the /token
+// B-59 §5: no-exception pairing. A representative mix — a discovery GET, the /token
 // POST (whose body a downstream reader also consumes), an SSE/stream response, an error
 // response, and a junk/unparseable POST — driven through one middleware: EVERY
 // request_id must have BOTH an `http request dump` and an `http response dump`. None
@@ -236,9 +238,10 @@ func TestDump_On_NoExceptionPairing(t *testing.T) {
 	}
 }
 
-// The SSE stream is not broken AND its body is CAPTURED (not
+// B-59 §2.4/§3: the SSE stream is not broken AND its body is now CAPTURED (no longer
 // omitted). Flusher still works, the client still receives the streamed bytes, and the
-// streamed bytes appear in the response dump — no response is dumped bodyless.
+// streamed bytes appear in the response dump — no response is dumped bodyless. This
+// replaces B-56's TestDump_SSE_NotBroken_BodyOmitted.
 func TestDump_SSE_NotBroken_BodyCaptured(t *testing.T) {
 	logger, buf := jsonLogger()
 	h := Middleware(logger, "mcp-oauth", true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -262,10 +265,10 @@ func TestDump_SSE_NotBroken_BodyCaptured(t *testing.T) {
 		t.Fatalf("the SSE response dump is missing:\n%s", out)
 	}
 	if !strings.Contains(out, "STREAM_CHUNK") {
-		t.Errorf("SSE body was NOT captured into the dump:\n%s", out)
+		t.Errorf("SSE body was NOT captured into the dump (B-59 captures it):\n%s", out)
 	}
 	if strings.Contains(out, "body_omitted") {
-		t.Errorf("SSE body_omitted marker present — the omission was removed:\n%s", out)
+		t.Errorf("SSE body_omitted marker present — B-59 removed the omission:\n%s", out)
 	}
 	if !strings.Contains(out, "Content-Type: text/event-stream") || !strings.Contains(out, `"status":200`) {
 		t.Errorf("expected SSE headers+status still dumped:\n%s", out)

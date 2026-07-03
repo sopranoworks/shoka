@@ -3,11 +3,12 @@
 // project, kept open for the server's lifetime).
 //
 // The catalog records, for every Shoka-managed file, its etag, size, and
-// modification time. It exists to make list_files fast and to exclude working-tree
-// noise (.DS_Store, .claude/, anything Shoka did not write). It is a cache derived
-// from git, disposable, and rebuilt automatically when missing or unreadable. One
-// invariant governs it: if the catalog records a path, the working tree must
-// contain content at that path.
+// modification time. It exists to make list_files fast and to exclude
+// working-tree noise (.DS_Store, .claude/, anything Shoka did not write). It is
+// a cache derived from git, disposable, and rebuilt automatically when missing
+// or unreadable. One invariant governs it: if the catalog records a path, the
+// working tree must contain content at that path (see the 2026-05-30 catalog
+// design log and implementation directive).
 //
 // Bucket layout (bbolt buckets are flat/top-level; the path hierarchy is encoded
 // in bucket names): one bucket per directory, named by the directory's absolute
@@ -46,7 +47,7 @@ type FileEntry struct {
 
 // MetaKey constants — fields stored in the meta bucket.
 const (
-	MetaSchemaVersion = "schema_version" // "1" is the initial schema
+	MetaSchemaVersion = "schema_version" // "1" for this directive's release
 	MetaCreatedAt     = "created_at"     // RFC3339Nano UTC
 	MetaNamespace     = "namespace"
 	MetaProjectName   = "project_name"
@@ -256,9 +257,10 @@ type ListEntry struct {
 }
 
 // List returns the direct children of the given directory path. path is the
-// directory. Returns the file entries and the immediate subdirectory names
-// (without trailing slash), each sorted ascending. Returns an empty result (no
-// error) if the directory does not exist.
+// directory ("" = root, "directives" = directives directory). Returns the file
+// entries and the immediate subdirectory names (without trailing slash), each
+// sorted ascending. Returns an empty result (no error) if the directory does
+// not exist.
 func (c *Catalog) List(p string) (files []ListEntry, subdirs []string, err error) {
 	dir := normalizePath(p)
 	bn := bucketName(dir)

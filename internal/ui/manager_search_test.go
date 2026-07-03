@@ -8,7 +8,7 @@ import (
 )
 
 // The SEARCH_FILES request wires the existing project-scoped storage.SearchFiles
-// to /ws/ui. These tests exercise the request/response cycle
+// to /ws/ui (session-4 search). These tests exercise the request/response cycle
 // over a real ws connection using the shared versioningFixture (project ns/proj
 // with one committed file "f.md" containing "v1").
 

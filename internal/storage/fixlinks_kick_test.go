@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The post-move kick. A successful move enqueues exactly one
+// I3 §3.2 — the post-move kick. A successful move enqueues exactly one
 // fix_links kick carrying (ns, proj, src, dst); the move itself stays a pure
 // rename. The kick is the only trigger (no periodic backstop).
 func TestMove_EnqueuesFixLinksKick(t *testing.T) {

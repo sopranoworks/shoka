@@ -8,12 +8,13 @@ import (
 	"testing"
 )
 
-// TestRepairTrackedChanges_DoesNotAdoptUntracked is the regression pin against
-// contamination: a recovery using AddOptions{All:true} ("git add -A") would sweep
-// an untracked .DS_Store into a commit. RepairTrackedChanges uses tracked-only
+// TestRepairTrackedChanges_DoesNotAdoptUntracked is the regression pin for the
+// 2026-06-01 contamination: the old accept-working-tree recovery used
+// AddOptions{All:true} ("git add -A") and swept an untracked .DS_Store into a
+// commit (rohrpost-dev 3896bcd). The fixed RepairTrackedChanges uses tracked-only
 // staging ("git commit -a"), so a working tree carrying an untracked .DS_Store
 // alongside a real tracked modification produces a commit that contains the
-// tracked change but NOT the .DS_Store. This reproduces the contamination
+// tracked change but NOT the .DS_Store. This reproduces the real contamination
 // shape (tracked file changed + untracked junk present) against a fresh project.
 func TestRepairTrackedChanges_DoesNotAdoptUntracked(t *testing.T) {
 	s := newIdentityStorage(t)

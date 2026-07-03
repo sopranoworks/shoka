@@ -10,13 +10,13 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 )
 
-// shoka.disposable mechanism.
+// shoka.disposable mechanism (the 2026-06-02 lost+found worker directive).
 //
 // A shoka.disposable file declares patterns of UNTRACKED files the lost+found
 // worker is authorised to DELETE on sight (OS junk like .DS_Store that recurs no
 // matter how often it is removed, where preservation has no value). It is NOT a
-// .gitignore and must never be used to hide untracked files:
-// .gitignore means "git should not track this"; shoka.disposable
+// .gitignore and must never be used to hide untracked files (the operator's
+// standing rule): .gitignore means "git should not track this"; shoka.disposable
 // means "the worker may delete this". The two are distinct concepts with distinct
 // files. The pattern *syntax* reuses .gitignore format (via go-git's public
 // gitignore parser) only for operator familiarity.

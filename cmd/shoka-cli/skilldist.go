@@ -10,8 +10,8 @@ import (
 // DefaultSkillsRepo is the FIXED source of Shoka's bundled skills: the project's
 // own public repository, whose tracked skills/ subtree holds them. It is passed to
 // the reusable skilldist library as Config.Source. The public project-repo URL is
-// not a deployment detail (it says nothing about deployment topology), so it is
-// baked in as the default.
+// not a deployment detail, so baking it as the default is within the
+// confidentiality rule (which concerns deployment topology, not the public source).
 const DefaultSkillsRepo = "https://github.com/sopranoworks/shoka.git"
 
 // skillSignature is Shoka's distributor identity stamped into / verified against

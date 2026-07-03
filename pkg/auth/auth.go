@@ -23,21 +23,21 @@ const mcpSessionIDHeader = "Mcp-Session-Id"
 
 // Principal is the authenticated OAuth principal bound to a validated access
 // token. It is attached to the MCP request context on a successful OAuth-enforced
-// request so the write path can record it as the commit Committer. Name/Email come
-// from the token's binding, not a config constant.
+// request so the write path can record it as the commit Committer (the B-39 §2.5
+// decoupling). Name/Email come from the token's binding, not a config constant.
 // ClientID is the CIMD client_id (metadata URL) the token was issued to — a
-// non-secret identifier carried for diagnostic logging only; it does NOT
+// non-secret identifier carried for diagnostic logging only (B-52); it does NOT
 // participate in the commit identity.
 type Principal struct {
 	Name     string
 	Email    string
 	ClientID string
-	// Scope is the authorization grant the token carries. "*" — or empty, which is
-	// read AS "*" everywhere — means all-access: every DCR-issued token today. A
-	// future non-DCR pre-issued token carries a namespace grant (e.g.
-	// "namespace:foo"); the tools/call authz gate (internal/tools.AuthzMiddleware)
-	// enforces it. Empty is treated as "*" for backward compatibility with tokens
-	// minted before the field existed.
+	// Scope is the authorization grant the token carries (the 2026-06-15 authz
+	// foundation). "*" — or empty, which is read AS "*" everywhere — means
+	// all-access: every DCR-issued token today. A future non-DCR pre-issued token
+	// carries a namespace grant (e.g. "namespace:foo"); the tools/call authz gate
+	// (internal/tools.AuthzMiddleware) enforces it. Empty is treated as "*" for
+	// backward compatibility with tokens minted before the field existed.
 	Scope string
 	// ExtraPermissions is an opaque key-value store for application-specific
 	// permission extensions, carried from the token record through validation.
@@ -45,7 +45,7 @@ type Principal struct {
 	ExtraPermissions map[string]any
 }
 
-// RejectReason is a discrete OAuth token-rejection category, returned
+// RejectReason is a discrete OAuth token-rejection category (B-53 §2.4), returned
 // by ValidateToken so the auth stage can name WHY a 401 was issued instead of the
 // prior reasonless rejection. The reason already exists at the token store
 // (oauthstore.Lookup distinguishes not-found from expired) — widening the validator
@@ -92,19 +92,20 @@ type Config struct {
 	// server. Injected by the server when OAuth discovery is enabled; this keeps
 	// the auth package free of any URL-composition dependency.
 	ResourceMetadataURL func(*http.Request) string
-	// ValidateToken, when set, enables OAuth token ENFORCEMENT on the MCP path. It
-	// validates a bearer access token against the token store and returns the bound
-	// principal. When set it SUPERSEDES the static-bearer check on the MCP middleware:
-	// only a valid OAuth access token is accepted, and the bound principal is attached
-	// to the request context. When nil, the MCP middleware behaves exactly as before
-	// (static-bearer or disabled) — preserving the discovery-only semantics.
+	// ValidateToken, when set, enables OAuth token ENFORCEMENT on the MCP path
+	// (the B-39 (b) directive). It validates a bearer access token against the
+	// token store and returns the bound principal. When set it SUPERSEDES the
+	// static-bearer check on the MCP middleware: only a valid OAuth access token
+	// is accepted, and the bound principal is attached to the request context.
+	// When nil, the MCP middleware behaves exactly as before (static-bearer or
+	// disabled) — preserving the (a) discovery-only semantics.
 	//
-	// The RejectReason return is logging-only: it lets the auth stage
+	// The RejectReason return (B-53 §2.4) is logging-only: it lets the auth stage
 	// name a discrete rejection category. It is ignored for the allow/deny decision
 	// (the bool alone decides), so the wire behaviour is identical to the prior
 	// (Principal, bool) signature.
 	ValidateToken func(token string) (Principal, RejectReason, bool)
-	// Logger records the auth stage: every request that reaches an
+	// Logger records the auth stage (B-53 §2.4): every request that reaches an
 	// authenticator emits its result — authenticated (authenticator + principal/
 	// client_id) at INFO, or rejected with a discrete reason at WARN — all carrying
 	// the shared request_id. Nil → slog.Default(). The access token is never logged.
@@ -160,7 +161,7 @@ func (a *Authenticator) AuthenticateWebSocket(r *http.Request) bool {
 }
 
 // Middleware wraps next with authentication for the MCP endpoint. When an OAuth
-// token validator is injected (enforcement on) it SUPERSEDES the
+// token validator is injected (enforcement on, B-39 (b)) it SUPERSEDES the
 // static-bearer check: only a valid OAuth access token is accepted, a 401 with
 // the resource_metadata challenge is returned otherwise, and the bound principal
 // is attached to the request context so the write path can record it as the
@@ -174,22 +175,22 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 		bearer := bearerToken(r)
 		p, reason, ok := a.validateToken(bearer)
 		if !ok {
-			// So that a 401 is never logged without a reason, the OAuth auth stage names
-			// the discrete category and the shared request_id so the rejection correlates
+			// Close the reasonless-401 (B-53 §2.4): the OAuth auth stage names the
+			// discrete category and the shared request_id so the rejection correlates
 			// with this request's entry/response lines. The access token is never
-			// logged; a one-way fingerprint correlates the PRESENTED token with
-			// the "oauth token issued" line — showing whether the same value reached
+			// logged; a one-way fingerprint (B-54) correlates the PRESENTED token with
+			// the "oauth token issued" line — proving whether the same value reached
 			// Lookup. The wire response is unchanged (401 + challenge).
 			a.logRejected(r, "oauth", reason, tokenfp.Fingerprint(bearer))
 			w.Header().Set("WWW-Authenticate", a.challenge(r))
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		// Auth stage, success (always logged, not gated): which client/principal
+		// Auth stage, success (B-53 §2.4 — always, not gated): which client/principal
 		// the token bound to, under the shared request_id. is_handshake marks the
-		// initialize POST (no Mcp-Session-Id yet) — answering "which client got
+		// initialize POST (no Mcp-Session-Id yet) — answering B-52's "which client got
 		// bound to the new session" without a separate gated line. token_fingerprint
-		// is the one-way fingerprint of the accepted token, so a SUCCESSFUL
+		// (B-54) is the one-way fingerprint of the accepted token, so a SUCCESSFUL
 		// validation also correlates to its issuance. The token is NEVER logged.
 		a.logger.LogAttrs(r.Context(), slog.LevelInfo, "auth ok",
 			slog.String("request_id", reqtrace.ID(r.Context())),
@@ -244,9 +245,9 @@ func (a *Authenticator) middleware(next http.Handler, authed func(*http.Request)
 	})
 }
 
-// logRejected emits the auth-stage rejection line at WARN: the
+// logRejected emits the auth-stage rejection line (B-53 §2.4) at WARN: the
 // authenticator kind, the discrete reason category, the shared request_id, and the
-// one-way fingerprint of the PRESENTED token ("" when none) — so no 401 is
+// one-way fingerprint of the PRESENTED token (B-54 — "" when none) — so no 401 is
 // ever silent and the rejected token correlates to its issuance line. No credential
 // value is logged.
 func (a *Authenticator) logRejected(r *http.Request, authenticator string, reason RejectReason, fingerprint string) {

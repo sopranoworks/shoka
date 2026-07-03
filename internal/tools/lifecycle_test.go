@@ -7,8 +7,8 @@ import (
 	"github.com/sopranoworks/shoka/pkg/auth"
 )
 
-// MCP, project ops = admin on the target namespace. create_project needs
-// admin (a write-only principal cannot create); delete_project is admin-on-ns.
+// #4 (MCP, project ops = admin on the target namespace). create_project is RAISED to
+// admin (a write-only principal can no longer create); delete_project is admin-on-ns.
 // Both are enforced by the AuthzMiddleware via toolLevels, so the gate is the assertion.
 func TestProjectOps_AuthzOnTargetNamespace(t *testing.T) {
 	args := `{"namespace":"foo","project_name":"x"}`
@@ -48,7 +48,7 @@ func (f *fakeProjectMover) MoveProject(_ context.Context, oldNs, proj, newNs str
 	return nil
 }
 
-// MCP, project MOVE = SUPER-USER only. The handler's requireSuperUser
+// #6 (MCP, project MOVE = SUPER-USER only in this first cut). The handler's requireSuperUser
 // is authoritative: a namespace-admin — even on BOTH the source and target — is refused and
 // the move never runs; a super-user succeeds.
 func TestMoveProject_SuperUserOnly(t *testing.T) {
@@ -78,7 +78,7 @@ func TestMoveProject_SuperUserOnly(t *testing.T) {
 	}
 }
 
-// MCP, project RENAME = admin on the namespace. rename_project is enforced by the
+// #7 (MCP, project RENAME = admin on the namespace). rename_project is enforced by the
 // AuthzMiddleware via toolLevels (admin-on-ns, NOT super-user — the project stays in its
 // namespace), so the gate is the assertion. Mirrors create/delete_project.
 func TestRenameProject_AuthzOnTargetNamespace(t *testing.T) {
@@ -117,7 +117,7 @@ func (f *fakeNamespaceRenamer) RenameNamespace(_ context.Context, oldName, newNa
 	return nil
 }
 
-// MCP, namespace RENAME = SUPER-USER only. The handler's requireSuperUser is
+// #7 (MCP, namespace RENAME = SUPER-USER only). The handler's requireSuperUser is
 // authoritative: a namespace-admin is refused and the op never runs; a super-user succeeds.
 func TestRenameNamespace_SuperUserOnly(t *testing.T) {
 	scopedCtx := func(scope string) context.Context {

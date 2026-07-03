@@ -1,12 +1,13 @@
 // Package identity resolves and formats the "who wrote this" recorded on every
 // git commit Shoka produces: the owning user, the agent (MCP client) that
-// performed the write, and an optional worker id.
+// performed the write, and an optional Rohrpost worker id.
 //
-// This is single-user mode. There is no authentication here: User is the one
-// configured operator. The shape is chosen so that an authenticated multi-user
-// mechanism can substitute a per-request user at the one resolution site (Resolve)
-// without changing the commit format or the WAL, and so that a multi-worker
-// client can populate WorkerID with no format change.
+// PROVISIONAL. This is single-user mode — the floor of a larger authentication
+// design (maintenance backlog B-28), NOT that design. There is no authentication
+// here: User is the one configured operator. The shape is chosen so a future
+// authenticated multi-user mechanism substitutes a per-request user at the one
+// resolution site (Resolve) without changing the commit format or the WAL, and
+// so a suspended Rohrpost can populate WorkerID later with no format change.
 package identity
 
 import (
@@ -20,7 +21,7 @@ type CommitIdentity struct {
 	UserName  string // owning user (single-user mode; future: per-request user)
 	UserEmail string
 	AgentName string // the MCP client that wrote it, or the configured default
-	WorkerID  string // worker id, or "" (the reserved, optional slot)
+	WorkerID  string // Rohrpost worker id, or "" (the reserved, optional slot)
 
 	// AuthorIsUser flips the git Author from the agent to the owning user. Set by
 	// Resolve when the write carries a WithUser declaration (the web /ws/ui
@@ -47,11 +48,11 @@ type Agent struct {
 	Worker string
 }
 
-// User is a per-request owning-user declaration. It marks a write as performed by the
-// human operator acting as themselves (the web /ws/ui SAVE_FILE path) rather than by
-// an agent. In single-user mode the fields are left empty and Resolve falls back to
-// the configured operator user; a future authentication layer substitutes the
-// authenticated user here at the same call site.
+// User is a per-request owning-user declaration. It marks a write as performed by
+// the human operator acting as themselves (the web /ws/ui SAVE_FILE path) rather
+// than by an agent. In single-user mode the fields are left empty and Resolve
+// falls back to the configured operator user; a future authentication layer
+// (B-28) substitutes the authenticated user here at the same call site.
 type User struct {
 	Name  string
 	Email string
@@ -87,13 +88,14 @@ func UserFrom(ctx context.Context) (User, bool) {
 	return u, ok
 }
 
-// WithCommitter marks the write on ctx as performed by an agent ON BEHALF OF the given
-// principal (the MCP+OAuth path): the principal becomes the git Committer and the
-// Shoka-User trailer, while the self-declared agent (WithAgent) stays the git Author.
-// This is deliberately decoupled from WithUser — it does NOT set AuthorIsUser — so an
-// OAuth-authenticated MCP write records Author=agent / Committer=principal, not the
-// web path's Author=user. The principal is the current-mode principal sourced from the
-// OAuth flow, not a config constant; multi-user enablement reuses this seam unchanged.
+// WithCommitter marks the write on ctx as performed by an agent ON BEHALF OF the
+// given principal (the MCP+OAuth path): the principal becomes the git Committer
+// and the Shoka-User trailer, while the self-declared agent (WithAgent) stays the
+// git Author. This is deliberately decoupled from WithUser — it does NOT set
+// AuthorIsUser — so an OAuth-authenticated MCP write records Author=agent /
+// Committer=principal, not the web path's Author=user. The principal is the
+// current-mode principal sourced from the OAuth flow (premise 1), not a config
+// constant; multi-user enablement reuses this seam unchanged (B-28).
 func WithCommitter(ctx context.Context, u User) context.Context {
 	return context.WithValue(ctx, committerCtxKey{}, u)
 }
@@ -108,9 +110,9 @@ func CommitterFrom(ctx context.Context) (User, bool) {
 // declaration on ctx into the identity for one commit.
 //
 // PROVISIONAL: User is always the configured single-user identity. A future
-// authentication layer substitutes a per-request authenticated user HERE — this is the
-// single resolution site; no other code path treats single-user as a hardcoded
-// invariant.
+// authentication layer (B-28) substitutes a per-request authenticated user
+// HERE — this is the single resolution site the directive's feasibility check 1
+// relies on; no other code path treats single-user as a hardcoded invariant.
 func Resolve(ctx context.Context, d Defaults) CommitIdentity {
 	id := CommitIdentity{
 		UserName:  d.UserName,
@@ -193,7 +195,7 @@ func sanitizeEmailLocal(s string) string {
 
 // Trailers returns the canonical Shoka-* trailer block appended to the commit
 // message — the unambiguous, parseable-backwards record of all three layers.
-// Shoka-Worker is emitted only when present, so a client can populate it later with
+// Shoka-Worker is emitted only when present, so Rohrpost populates it later with
 // no format change. The block ends with a trailing newline.
 func (id CommitIdentity) Trailers() string {
 	var b strings.Builder

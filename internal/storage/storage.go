@@ -93,15 +93,16 @@ type StorageService interface {
 	// position "end" (default) appends; "before"/"after" insert relative to a
 	// unique anchor (zero/≥2 anchor matches are a typed *MatchError). The splice
 	// runs server-side on the file's faithful bytes under the per-file lock, so
-	// only the inserted fragment is LLM-mediated. Same write path,
+	// only the inserted fragment is LLM-mediated (backlog B-36). Same write path,
 	// etag, and conflict semantics as Write; returns the new etag.
 	AppendToFile(ctx context.Context, sessionID, namespace, projectName, path, content, position, anchor string, ifMatch *string) (string, error)
 
 	// PatchFile replaces the single unique occurrence of oldString with newString
 	// (str_replace-style; zero or ≥2 matches are a typed *MatchError — the server
 	// never guesses). The replace runs server-side on the file's faithful bytes
-	// under the per-file lock, so only old/new fragments are LLM-mediated. Same
-	// write path, etag, and conflict semantics as Write; returns the new etag.
+	// under the per-file lock, so only old/new fragments are LLM-mediated (backlog
+	// B-36). Same write path, etag, and conflict semantics as Write; returns the
+	// new etag.
 	PatchFile(ctx context.Context, sessionID, namespace, projectName, path, oldString, newString string, ifMatch *string) (string, error)
 
 	// Move renames sourcePath to targetPath within one project as a single atomic
@@ -110,7 +111,7 @@ type StorageService interface {
 	// ifMatch carries a dual semantic: it validates the target's etag when the
 	// target exists (overwrite intent) or the source's etag when it does not; a
 	// target that exists with no ifMatch is refused. Conflicts are
-	// *VersionConflictError.
+	// *VersionConflictError. (move-file directive, backlog B-24.)
 	Move(ctx context.Context, sessionID, namespace, projectName, sourcePath, targetPath string, ifMatch *string) (string, int, error)
 
 	// ListProjects returns a list of project names within a namespace.
@@ -123,6 +124,8 @@ type StorageService interface {
 	// ListAllProjects returns every project across every namespace as a sorted
 	// slice of "<namespace>/<name>" strings.
 	ListAllProjects() ([]string, error)
+
+	// New methods for Phase 2
 
 	// DeleteFile deletes a file from a project and performs an atomic Git commit.
 	DeleteFile(namespace, projectName, path string) error
@@ -138,10 +141,10 @@ type StorageService interface {
 	// ReadFileAtVersion reads the content of a file at a specific Git commit hash.
 	ReadFileAtVersion(namespace, projectName, path, hash string) (string, error)
 
-	// ListDeleted returns a project's currently-deleted files — a cheap O(cap)
-	// read of the per-project deleted-file log, no git walk and no on-read
-	// validation. If the log is absent it is first rebuilt by a bounded
-	// recent-commit repair walk (trigger a).
+	// ListDeleted returns a project's currently-deleted files (the 2026-06-18
+	// deleted-log directive) — a cheap O(cap) read of the per-project deleted-file
+	// log, no git walk and no on-read validation. If the log is absent it is first
+	// rebuilt by a bounded recent-commit repair walk (trigger a).
 	ListDeleted(namespace, projectName string) ([]DeletedFile, error)
 
 	// ReviveFile re-creates a deleted file forward-only: it reads the file's content
@@ -172,7 +175,7 @@ type StorageService interface {
 	// up to ctx cancellation.
 	SnapshotProject(ctx context.Context, namespace, projectName string, w io.Writer) error
 
-	// Optimistic concurrency.
+	// New methods for Phase 3 (optimistic concurrency)
 
 	// GetCurrentVersion returns the hash of the most recent commit that modified
 	// the file at path, or "" if the file has no commit history.
@@ -187,7 +190,7 @@ type StorageService interface {
 	// returning the hash of the new commit.
 	DeleteFileVersioned(namespace, projectName, path, expectedVersion string) (string, error)
 
-	// Change detection & discovery.
+	// New methods for Phase 5 (change detection & discovery)
 
 	// ListFilesSince returns files changed after the given point (an RFC3339
 	// timestamp or a commit hash, exclusive), each with its change kind.

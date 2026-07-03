@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import styles from './ConfirmDialog.module.css'
 
-// RenameDialog is the ns/proj RENAME flow, deliberately DISTINCT from BOTH move and
+// RenameDialog is the ns/proj RENAME flow (B-28), deliberately DISTINCT from BOTH move and
 // delete: it is a LOW-FRICTION edit-the-name input pre-filled with the current name — NOT the
 // pick-a-target-namespace dropdown of MoveProjectDialog, and NOT the type-the-exact-name
 // gate of TypeToConfirmDialog (renaming is not destructive; no danger styling). Confirm

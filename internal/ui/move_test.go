@@ -38,10 +38,14 @@ func readUntil(t *testing.T, conn *websocket.Conn, msgType MessageType, dst inte
 	}
 }
 
-// TestWSUI_MoveFileEndToEnd is the /ws/ui end-to-end check for moves: a
+// TestWSUI_MoveFileEndToEnd is the directive's /ws/ui completion criterion: a
 // MOVE_FILE from connection A produces a MOVE_ACK to A (new etag + links count),
 // a file.move NOTIFY to connection B (carrying source and target), and no echo of
-// that NOTIFY back to A (sender exclusion).
+// that NOTIFY back to A (sender exclusion). The operator-authored-commit half of
+// the guarantee is pinned inside the storage submodule
+// (storage.TestMove_WebIsUserAuthored) to avoid a go-git import in this package
+// (archlint Anchor 1); this test asserts the ui-layer wiring through the identity
+// ctx in TestWSUI_MoveAttachesOperatorIdentity below.
 func TestWSUI_MoveFileEndToEnd(t *testing.T) {
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("ns", "proj"); err != nil {
@@ -79,7 +83,7 @@ func TestWSUI_MoveFileEndToEnd(t *testing.T) {
 	if ack.NewETag == "" {
 		t.Error("ack missing new_etag")
 	}
-	// Link auto-update on move is disabled: the ref.md referrer is left
+	// Link auto-update on move is disabled (B-33): the ref.md referrer is left
 	// untouched, so MOVE_ACK always reports 0 links rewritten.
 	if ack.LinksRewritten != 0 {
 		t.Errorf("ack links_rewritten = %d, want 0 (link rewrite on move is disabled)", ack.LinksRewritten)
@@ -115,7 +119,9 @@ func TestWSUI_MoveFileEndToEnd(t *testing.T) {
 	expectNoNotify(t, connA, "file.move", "new.md", 500*time.Millisecond)
 }
 
-// It delegates to the embedded storage.
+// moveCtxCapturingStore records the context handleMoveFile hands to storage.Move,
+// so the ui layer's identity/sender wiring can be asserted without reaching into
+// git from another package (Anchor 1). It delegates to the embedded storage.
 type moveCtxCapturingStore struct {
 	storage.StorageService
 	mu      sync.Mutex

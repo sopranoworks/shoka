@@ -9,7 +9,7 @@ import (
 )
 
 // WALInfoProvider exposes the write-ahead log status surfaced by get_server_info
-// so non-Prometheus operators can see it over MCP. The storage layer
+// (§8.6) so non-Prometheus operators can see it over MCP. The storage layer
 // implements it.
 type WALInfoProvider interface {
 	WALPending() int
@@ -25,7 +25,7 @@ type GetServerInfoOutput struct {
 	HTTPListen     string `json:"http_listen"`
 	MCPListen      string `json:"mcp_listen"`
 	StorageBaseDir string `json:"storage_base_dir"`
-	// WAL status. These mirror the metrics endpoint so
+	// WAL status (storage redesign §8.6). These mirror the metrics endpoint so
 	// operators without Prometheus can observe write-path health over MCP.
 	WALPending            int     `json:"wal_pending"`
 	WALWriteDisabled      bool    `json:"wal_write_disabled"`

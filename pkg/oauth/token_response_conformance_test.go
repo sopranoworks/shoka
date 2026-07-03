@@ -8,25 +8,27 @@ import (
 	"testing"
 )
 
-// Pin Shoka's actual /token responses to RFC 6749 §5.1 (success) and §5.2
-// (error) header-by-header and field-by-field. The responses are CONFORMANT; this test
-// locks that shape so a regression — e.g. dropping Cache-Control: no-store, changing the
-// Content-Type, or breaking refresh-token predecessor-invalidation — FAILS here, locally,
-// under `go test ./...`.
+// B-62: pin Shoka's actual /token responses to RFC 6749 §5.1 (success) and §5.2
+// (error) header-by-header and field-by-field. The B-62 audit confirmed the
+// responses are CONFORMANT (no product change); this test locks that shape so a
+// regression — e.g. dropping Cache-Control: no-store, changing the Content-Type, or
+// breaking refresh-token predecessor-invalidation — FAILS here, locally, under
+// `go test ./...`. It is the runnable companion to the B-61 Docker harness's
+// strict-client assertions.
 //
-// Note on Content-Type: §5.1's normative text requires only the
+// Audit note on Content-Type: §5.1's normative text requires only the
 // `application/json` media type; the `;charset=UTF-8` in the RFC's examples is
 // non-normative, and RFC 8259 §11 gives the charset parameter no defined meaning
 // for application/json (JSON is always UTF-8). Shoka sends `application/json`,
-// which this test asserts exactly — adding charset is not required
-// (claude.ai's python-httpx consumer ignores
+// which this test asserts exactly — adding charset is neither required nor the
+// cause of the live failure (claude.ai's python-httpx consumer ignores
 // Content-Type when decoding JSON).
 
 // issueTokens runs authorize -> code -> token and returns the parsed success
 // response plus the raw recorder, so a test can assert both body and headers.
 func (h testAS) issueTokens(t *testing.T) (tokenResponse, *http.Header) {
 	t.Helper()
-	h.trustDomainWithConsent(t, h.host) // the connecting domain needs its own consent
+	h.trustDomainWithConsent(t, h.host) // B-71 Stage 2e: the connecting domain needs its own consent
 	verifier, challenge := pkcePair()
 	form := baseAuthForm(h.clientID, challenge)
 	form.Set("approve", "1")
@@ -163,8 +165,7 @@ func TestTokenErrorResponse_RFC6749_5_2(t *testing.T) {
 	switch body.Error {
 	case "invalid_request", "invalid_client", "invalid_grant",
 		"unauthorized_client", "unsupported_grant_type", "invalid_scope":
-		// a recognised RFC 6749
-		// §5.2 error code
+		// a recognised §5.2 code
 	default:
 		t.Errorf("error code = %q, not an RFC 6749 §5.2 code", body.Error)
 	}

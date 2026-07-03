@@ -7,11 +7,11 @@ import (
 	"testing"
 )
 
-// The config dry-run (`shoka --config-check`) loads + validates the config and
+// B-58 — the config dry-run (`shoka --config-check`) loads + validates the config and
 // reports OK / the exact error WITHOUT starting the server or binding any port.
 // runConfigCheck is the testable core: it calls config.Load (which binds nothing) and
 // writes the result; main() maps its error to a non-zero exit. These tests cover the
-// dry-run's OK and error paths.
+// directive §5 dry-run OK + error paths.
 
 func writeCheckConfig(t *testing.T, content string) string {
 	t.Helper()
@@ -82,7 +82,7 @@ storage:
 	}
 }
 
-// Error path 2: a semantic failure (neither MCP transport is configured) → non-nil error.
+// Error path 2: a semantic failure (neither MCP transport — B-50 rule) → non-nil error.
 func TestRunConfigCheck_SemanticFailure_NeitherMCPPort_Errors(t *testing.T) {
 	path := writeCheckConfig(t, `
 server:

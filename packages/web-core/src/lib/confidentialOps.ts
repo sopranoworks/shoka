@@ -7,7 +7,7 @@ import type {
   OAuthDenied,
 } from './types'
 
-// The admin-only CLIENT_* /ws/ui ops for confidential-mode management: issue / list
+// B-71 Stage 3 — the admin-only CLIENT_* /ws/ui ops for confidential-mode management: issue / list
 // / revoke pre-issued client credentials (Client ID + Secret). The client SECRET is shown ONCE in
 // the CLIENT_ISSUE response and never returned again (stored hashed server-side); CLIENT_LIST never
 // carries it. Refusals come back as an OAUTH_DENIED frame, surfaced as OAuthDeniedError (mirrors

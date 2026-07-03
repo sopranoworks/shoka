@@ -183,7 +183,7 @@ func TestSnapshotProject_CtxCancel(t *testing.T) {
 // under -race. Every snapshot is a VALID archive of SOME consistent HEAD (a
 // stable, never-rewritten file appears with its exact content in every one), and
 // BOTH the writer and the snapshotter run to completion — neither blocks the
-// other. Real post-conditions, no sleeps.
+// other. Real post-conditions (B-29), no sleeps.
 func TestSnapshotProject_ConcurrentWithWrites(t *testing.T) {
 	s := newTestStorage(t)
 	ctx := context.Background()

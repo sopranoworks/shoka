@@ -12,11 +12,11 @@ import (
 	"github.com/sopranoworks/shoka/pkg/tokenfp"
 )
 
-// Discriminator: the one-way token fingerprint logged at the auth stage lets the
+// B-54 discriminator: the one-way token fingerprint logged at the auth stage lets the
 // operator tell, on a freshly-issued token that is rejected as invalid-token, whether
 // the SAME value reached Lookup (fingerprint == the "oauth token issued" fingerprint
-// → store reset/split) or a DIFFERENT value arrived (fingerprint differs →
-// proxy/stale token). The token value is never logged.
+// → store reset/split, 5a/5b) or a DIFFERENT value arrived (fingerprint differs →
+// proxy/stale token, 5c/5d). The token value is never logged.
 func TestAuthFingerprint_DiscriminatesSameVsDifferentToken(t *testing.T) {
 	issued := "issued-access-token-value-AAAA"
 	issuedFP := tokenfp.Fingerprint(issued)
@@ -82,10 +82,10 @@ func TestAuthFingerprint_DiscriminatesSameVsDifferentToken(t *testing.T) {
 	}
 }
 
-// The OAuth auth stage logs its result on EVERY request — "auth ok" (INFO) with the
-// bound client/principal + the shared request_id, marking the handshake via
-// is_handshake; "auth rejected" (WARN) with a discrete reason. The access token is
-// never logged.
+// B-53 §2.4 (supersedes B-52's handshake-gated "mcp principal bound"): the OAuth
+// auth stage logs its result on EVERY request — "auth ok" (INFO) with the bound
+// client/principal + the shared request_id, marking the handshake via is_handshake;
+// "auth rejected" (WARN) with a discrete reason. The access token is never logged.
 
 func jsonBufLogger() (*slog.Logger, *bytes.Buffer) {
 	buf := &bytes.Buffer{}
@@ -152,7 +152,7 @@ func TestMiddleware_OAuth_LogsAuthOKOnHandshake(t *testing.T) {
 	}
 }
 
-// The auth stage logs ALWAYS, so a subsequent session-bearing request
+// B-53 §2.4: the auth stage logs ALWAYS, so a subsequent session-bearing request
 // also emits "auth ok" — but with is_handshake=false (it is not a new connect).
 func TestMiddleware_OAuth_AuthOKOnSubsequentRequestNotHandshake(t *testing.T) {
 	lg, buf := jsonBufLogger()
@@ -173,7 +173,7 @@ func TestMiddleware_OAuth_AuthOKOnSubsequentRequestNotHandshake(t *testing.T) {
 	}
 }
 
-// An OAuth rejection must name a discrete reason (not a silent
+// The headline gap: an OAuth rejection must name a discrete reason (not a silent
 // 401). missing-bearer vs expired vs invalid-token are all distinguished.
 func TestMiddleware_OAuth_RejectionNamesDiscreteReason(t *testing.T) {
 	lg, buf := jsonBufLogger()

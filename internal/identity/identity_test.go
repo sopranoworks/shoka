@@ -8,14 +8,14 @@ import (
 
 var defaults = Defaults{
 	UserName:    "Osamu Takahashi",
-	UserEmail:   "operator@example.invalid",
+	UserEmail:   "forte.nit@gmail.com",
 	AgentName:   "shoka-agent",
 	AgentWorker: "",
 }
 
 func TestResolve_DefaultAgentWhenNoneDeclared(t *testing.T) {
 	id := Resolve(context.Background(), defaults)
-	if id.UserName != "Osamu Takahashi" || id.UserEmail != "operator@example.invalid" {
+	if id.UserName != "Osamu Takahashi" || id.UserEmail != "forte.nit@gmail.com" {
 		t.Fatalf("user not from defaults: %+v", id)
 	}
 	if id.AgentName != "shoka-agent" || id.WorkerID != "" {
@@ -57,7 +57,7 @@ func TestResolve_WithUserEmptyMakesConfiguredUserAuthor(t *testing.T) {
 	if !id.AuthorIsUser {
 		t.Fatalf("AuthorIsUser should be set when WithUser present: %+v", id)
 	}
-	if id.UserName != "Osamu Takahashi" || id.UserEmail != "operator@example.invalid" {
+	if id.UserName != "Osamu Takahashi" || id.UserEmail != "forte.nit@gmail.com" {
 		t.Fatalf("user not from defaults: %+v", id)
 	}
 	if id.AgentName != "shoka-agent" {
@@ -66,7 +66,7 @@ func TestResolve_WithUserEmptyMakesConfiguredUserAuthor(t *testing.T) {
 }
 
 func TestResolve_WithUserPopulatedSubstitutesActor(t *testing.T) {
-	// The future-auth seam: a populated User substitutes the
+	// The future-auth seam (feasibility check 1): a populated User substitutes the
 	// authenticated actor at this single resolution site, no redesign.
 	ctx := WithUser(context.Background(), User{Name: "alice", Email: "alice@example.com"})
 	id := Resolve(ctx, defaults)
@@ -110,11 +110,11 @@ func TestTrailers(t *testing.T) {
 	// No worker -> no Shoka-Worker line.
 	id := CommitIdentity{
 		UserName:  "Osamu Takahashi",
-		UserEmail: "operator@example.invalid",
+		UserEmail: "forte.nit@gmail.com",
 		AgentName: "claude-code",
 	}
 	tr := id.Trailers()
-	if !strings.Contains(tr, "Shoka-User: Osamu Takahashi <operator@example.invalid>") {
+	if !strings.Contains(tr, "Shoka-User: Osamu Takahashi <forte.nit@gmail.com>") {
 		t.Fatalf("missing user trailer:\n%s", tr)
 	}
 	if !strings.Contains(tr, "Shoka-Agent: claude-code") {
@@ -132,8 +132,8 @@ func TestTrailers(t *testing.T) {
 }
 
 // WithCommitter sets the committer principal (UserName/UserEmail) WITHOUT setting
-// AuthorIsUser — so the agent stays the git Author (the OAuth+MCP case). This pins the
-// AuthorIsUser decoupling.
+// AuthorIsUser — so the agent stays the git Author (the OAuth+MCP case). This is
+// the AuthorIsUser decoupling (B-39 §2.5).
 func TestResolve_WithCommitterDoesNotFlipAuthor(t *testing.T) {
 	ctx := WithAgent(context.Background(), Agent{Name: "claude-code"})
 	ctx = WithCommitter(ctx, User{Name: "Alice", Email: "alice@example.test"})

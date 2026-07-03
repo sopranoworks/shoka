@@ -23,8 +23,8 @@ Ubuntu releases**, on **amd64** and **arm64**:
 | Debian | 13 (trixie) — current stable | ~2028 (then LTS) |
 | Debian | 12 (bookworm) — oldstable | 2026-07-11 (then LTS-only) |
 
-On each release above, the `.deb` installs in a clean container
-(`apt install ./shoka_*.deb` → clean install, the `shoka` account
+Each row above was verified by installing the rc1 `.deb` in a clean container of
+that release (`apt install ./shoka_*.deb` → clean install, the `shoka` account
 created, the binary runs, and `systemd-analyze verify` of the unit passes).
 Debian/Ubuntu **derivatives** (Linux Mint, Raspberry Pi OS on arm64, etc.) that
 track these bases are expected to work but are not individually tested.
@@ -175,7 +175,9 @@ MCP-OAuth — see *Connecting clients*). (Source:
 A devcontainer is provided at `.devcontainer/` (base image
 `mcr.microsoft.com/devcontainers/go:1-bookworm`; Go's toolchain management fetches
 the exact patch from `go.mod` at build time). `go build ./...`, `go vet ./...`,
-and `go test ./...` are expected to pass inside it. (Source:
+and `go test ./...` are expected to pass inside it; the suite is currently
+verified on the host, while the devcontainer test leg has not yet been run on a
+Docker-capable environment (maintenance backlog B-12 remains open). (Source:
 `.devcontainer/Dockerfile`.)
 
 ### Running as a service (systemd / launchd)
@@ -233,7 +235,7 @@ its stderr to a log file.
 **Logs.** Under either manager Shoka logs to **stderr**, captured by journald
 (systemd) or `StandardErrorPath` (launchd). Alternatively, have Shoka write a
 **self-rotating log file** itself by setting `server.log.output: file` in
-`shoka.yaml` — see [*Logging*](#logging). Either path works under a service
+`shoka.yaml` — see [*Logging*](#logging) (B-66). Either path works under a service
 manager; pick one.
 
 ## Connecting clients
@@ -258,7 +260,7 @@ Streamable HTTP directly:
 
 The `http://localhost:8081/mcp` shown is a **placeholder** matching
 `shoka.example.yaml`'s default `server.mcp.plain.listen` (`:8081`); substitute your own
-address. (Source: `shoka.example.yaml`.)
+address. (Source: maintenance backlog B-01; `shoka.example.yaml`.)
 
 ### Connecting claude.ai behind a CDN / WAF / bot-defense (Cloudflare etc.) — allowlist Anthropic's egress
 
@@ -326,7 +328,7 @@ section is optional and falls back to a built-in default.
 | `server.auth.tokens` | list of strings | no | [] | Accepted bearer tokens (constant-time compared); also the API-Token set for `server.mcp.plain.bearer_auth`. |
 | `server.auth.allowed_origins` | list of strings | no | [] | When auth is on, permitted WebSocket `Origin` values for `/ws/ui` and `/drafts` (empty Origin rejected). |
 | `server.mcp.oauth.{access_token_ttl, refresh_token_ttl, authorization_code_ttl}` | block | no | off | Built-in OAuth 2.1 authorization server, active when `server.mcp.oauth.listen` is set. These are the global default token lifetimes; per-domain trust/consent/TTL are managed in the web UI (Settings → OAuth). See *Enabling OAuth* below. |
-| `server.mcp.oauth.{consent_credential, trusted_client_metadata_domains}` | — | **DEPRECATED** | — | Retired as config: trusted domains and per-domain consent are managed in the web UI and held in the dynamic domain store. Still parse, but are consumed only ONCE to migrate a not-yet-seeded deployment, then ignored (a startup warning flags them). Remove them after the domains appear in the UI. See *Enabling OAuth*. |
+| `server.mcp.oauth.{consent_credential, trusted_client_metadata_domains}` | — | **DEPRECATED** | — | Retired as config (B-71 Stage 2e): trusted domains and per-domain consent are managed in the web UI and held in the dynamic domain store. Still parse, but are consumed only ONCE to migrate a not-yet-seeded deployment, then ignored (a startup warning flags them). Remove them after the domains appear in the UI. See *Enabling OAuth*. |
 
 † **At least one** of `server.mcp.plain.listen` / `server.mcp.oauth.listen` must be
 set (both is valid; neither is a startup error). There are **no `tls` fields** on
@@ -342,8 +344,8 @@ either MCP transport — Shoka terminates no TLS (see *TLS*).
 | `identity.user.name` / `.email` | string | no | `Shoka Operator` / `operator@shoka.local` | The one operator recorded as git Committer and `Shoka-User` trailer on every commit. |
 | `identity.agent_default.name` / `.worker` | string | no | `shoka-agent` / "" | Fallback author identity for MCP clients that declare no `clientInfo` name / worker id. |
 
-Provisional single-user mode; there is no authentication here.
-(Source: `internal/config/config.go:193-210`.)
+Provisional single-user mode (maintenance backlog B-28); there is no
+authentication here. (Source: `internal/config/config.go:193-210`.)
 
 ### `storage` — data root + background workers
 
@@ -354,13 +356,13 @@ Provisional single-user mode; there is no authentication here.
 | `storage.drift_scan.interval` | duration | no | `0` | Periodic re-scan cadence; `0` disables periodic re-scan. |
 | `storage.lost_found.enabled` / `.interval` | bool / duration | no | `true` / `5m` | Lost+found worker: per healthy project, deletes untracked `shoka.disposable` files and moves the rest to a per-project lost+found area, restoring the tracked-only invariant. |
 | `storage.index.enabled` / `.interval` | bool / duration | no | `true` / `5m` | Derivative-index repair worker: reconciles each project's `index.db` with HEAD, rebuilding from working-tree bytes when stale/missing/corrupt. |
-| `storage.backup.enabled` | bool | no | `false` | Periodic snapshot backups. **Off by default**; archives are written to disk so it runs only when explicitly enabled. |
+| `storage.backup.enabled` | bool | no | `false` | Periodic snapshot backups (B-70). **Off by default**; archives are written to disk so it runs only when explicitly enabled. |
 | `storage.backup.interval` | duration | no | `24h` | Snapshot cadence; `0` disables the scheduler even when enabled. Snapshots run on the tick (not at boot). |
 | `storage.backup.output_dir` | string | when enabled | — | Destination root. Archives land at `<output_dir>/<namespace>/<project>/<ts>.tar.gz` (each a lock-free archive of the project's immutable HEAD tree). **Required when `enabled`.** |
 | `storage.backup.scope` | string | no | `all` | Which projects to snapshot: `all` \| `namespace:<ns>` \| `project:<ns>/<proj>`. |
 | `storage.backup.retention_count` | int | no | `7` | Keep the N newest snapshots per project; explicit `0` disables count-based pruning. |
 | `storage.backup.retention_days` | int | no | `0` | Also prune snapshots older than N days; `0` disables age-based pruning. |
-| `storage.oauth_cleaner.enabled` / `.interval` | bool / duration | no | `true` / `1h` | OAuth dead-series cleaner: deletes token series that are **fully dead** (both access and refresh tokens expired) as soon as they are past their refresh-expiry — there is **no grace**. The OAuth store has no other GC, so dead series otherwise accumulate forever. Only runs when `server.mcp.oauth` is configured; sweeps at boot and then on the interval. Set `enabled:false` to keep dead series visible on the admin page. **Breaking change:** the former `.grace` key was removed; a config still carrying `oauth_cleaner.grace` fails to load (strict key checking). |
+| `storage.oauth_cleaner.enabled` / `.interval` | bool / duration | no | `true` / `1h` | OAuth dead-series cleaner: deletes token series that are **fully dead** (both access and refresh tokens expired) as soon as they are past their refresh-expiry — there is **no grace** (B-71 Stage 5: expiry ⇒ immediately swept). The OAuth store has no other GC, so dead series otherwise accumulate forever. Only runs when `server.mcp.oauth` is configured; sweeps at boot and then on the interval. Set `enabled:false` to keep dead series visible on the admin page. **Breaking change:** the former `.grace` key was removed; a config still carrying `oauth_cleaner.grace` fails to load (strict key checking). |
 
 On-demand: `shoka snapshot [--scope …]` triggers a snapshot cycle on the **running** server via the admin API (it never opens a second storage instance on the live data dir).
 
@@ -390,7 +392,7 @@ On-demand: `shoka snapshot [--scope …]` triggers a snapshot cycle on the **run
 
 ### `librarian` — ask_the_librarian (optional)
 
-When configured, Shoka registers the `ask_the_librarian` MCP tool: an
+When configured, Shoka registers the `ask_the_librarian` MCP tool (B-73): an
 internal LLM reads a project's documents through read-only, root-confined,
 ignore-filtered tools and returns only the **answer**, so a consulting agent's
 own context is never filled by the corpus. The tool rides the authorization
@@ -642,7 +644,7 @@ dropped (boring, secret-bearing, unparseable, error, SSE — all of it):
 - `http response dump` — `surface`, `status`, all `headers`, and the full response
   `body`.
 
-**The dump is RAW and UNREDACTED**. Tokens, authorization codes,
+**The dump is RAW and UNREDACTED** (B-59). Tokens, authorization codes,
 `code_verifier`/`code_challenge`, the consent credential, a `?token=` query value, and
 the `Authorization` header value are all dumped **verbatim**, like every other byte —
 no masking, no `«redacted»` marker, no fingerprint substitution. The earlier redaction
@@ -686,8 +688,9 @@ the operator's configuration — never in this repository.)
 
 ## Enabling OAuth
 
-Shoka includes a built-in **OAuth 2.1 authorization server**, surfaced as the **OAuth MCP transport** (`server.mcp.oauth`). It is
-**off unless configured**. The OAuth transport is
+Shoka includes a built-in **OAuth 2.1 authorization server** (maintenance backlog
+B-39), surfaced as the **OAuth MCP transport** (`server.mcp.oauth`). It is
+**code-complete but not stood up in this deployment**. The OAuth transport is
 **active when `server.mcp.oauth.listen` is set** — there is no separate enable
 flag (its presence is the switch). Standing it up is an operator task with
 prerequisites, named here by **config field and role only** — no endpoint,
@@ -699,7 +702,7 @@ domain, or address is given:
 - **`server.mcp.oauth.external_url`** set to the public origin — the field; the
   URL value lives only in your config, never in the docs.
 - **At least one trusted domain added in the web UI** (Settings → OAuth) with its
-  **consent secret set**. Trust is **default-deny**: with no domain
+  **consent secret set** (B-71 Stage 2e). Trust is **default-deny**: with no domain
   entries no client can connect, and a domain with no per-domain consent cannot grant
   `/authorize` consent — there is no global consent fallback. Per-domain token-TTL
   overrides are set there too. These settings live in the dynamic domain store, the
@@ -715,8 +718,8 @@ tokens are not accepted on it (mixing a bearer path onto the external port is
 forbidden by design). It enforces OAuth access tokens on its `/mcp` path and
 identifies clients by one of three registration paths, selected by
 `server.mcp.oauth.registration_mode`: **CIMD** (default — the `client_id` is an
-https metadata-document URL), **DCR** (RFC 7591 dynamic registration), or a
-**confidential pre-issued client** (Client ID + Secret — see below).
+https metadata-document URL), **DCR** (RFC 7591 dynamic registration, B-63), or a
+**confidential pre-issued client** (Client ID + Secret, B-71 Stage 3 — see below).
 The separate plain transport carries the static-bearer / unauthenticated path. For
 the protocol detail — discovery, `/authorize`, `/token`, PKCE — see
 [`docs/contracts/mcp-v1.md`](contracts/mcp-v1.md) § 3.1. Standing up OAuth means
@@ -736,7 +739,7 @@ Revoking the client in the UI cuts the tokens it issued.
 
 **Generating a CLI token (self-issued), in the UI.** The operator's "Generate CLI
 token" control (Settings → OAuth) mints an all-access token for the CLI, choosing a
-**per-issuance finite expiry** — shown once, copied into the CLI
+**per-issuance finite expiry** (B-71 Stage 4) — shown once, copied into the CLI
 config. No path offers an indefinite token.
 
 **Authorization model (live).** Every issued token carries a **scope** that says

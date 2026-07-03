@@ -24,7 +24,7 @@ import {
 } from '../lib/scope'
 import styles from './UserManagementPage.module.css'
 
-// User management, the super-user-only Settings item. Lists users
+// User management (B-28 stage 3), the super-user-only Settings item. Lists users
 // (SELF is omitted server-side, so self-deletion/demotion is structurally
 // impossible), edits each user's scope (one grant per namespace + a wildcard option),
 // removes users, and mints time-limited single-use invite codes shown on screen.
@@ -241,7 +241,7 @@ function UserRow({
   )
 }
 
-// PasswordResetEditor is the admin's per-user "Reset password" form. It
+// PasswordResetEditor is the admin's per-user "Reset password" form (B-28 case 1). It
 // mirrors the My Account reset discipline: labelled new-password + confirm fields,
 // disabled-until-valid, no existing password ever shown. The server re-hashes argon2id,
 // drops the target's sessions, and revokes their OAuth.

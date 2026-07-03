@@ -54,7 +54,7 @@ func TestAppendToFileHandler_EndSuccess(t *testing.T) {
 
 // TestAppendToFileHandler_AbsentPathIsErrorAndCreatesNothing: append_to_file to a
 // path that does not exist is an error result and creates no file — creation is
-// write_file's job (where the allowlist is enforced).
+// write_file's job (where the allowlist is enforced). (2026-06-22 no-create fix.)
 func TestAppendToFileHandler_AbsentPathIsErrorAndCreatesNothing(t *testing.T) {
 	s := newPartialEditStorage(t)
 	h := AppendToFileHandler(s)

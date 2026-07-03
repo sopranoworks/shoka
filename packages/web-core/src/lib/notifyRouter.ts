@@ -7,12 +7,14 @@ import type { FileContent } from './types'
 // Event shape is source-verified from internal/notify/center.go: the kinds that
 // reach the browser are file.write, file.delete, file.move, project.create, and
 // catalog.invariant_violation. `target` is the JOINED string "namespace/project"
-// (not separate fields); there is no project.delete event.
+// (not separate fields — the directive §1.2 hint was wrong here); there is no
+// project.delete event. See reports/progress/2026-06-01-session-2-notify-event-inventory.md.
 //
 // `sourcePath` (wire `source_path`) is carried ONLY by file.move: it is the old
-// path, while `path` is the new path. Both the type and parseNotifyEvent keep
-// this field; without it the displayed view could not be matched against the move's
-// origin and the follow would be impossible.
+// path, while `path` is the new path. Session 2's parse dropped unknown fields,
+// so the move-file directive extends both the type and parseNotifyEvent to keep
+// it — without this the displayed view could not be matched against the move's
+// origin and the follow (§2.9) would be impossible.
 
 export interface NotifyEvent {
   kind: string
@@ -33,7 +35,7 @@ export interface ViewContext {
 export interface BannerIntent {
   text: string
   reload: () => void
-  // Optional authorship slot. NOTIFY events carry no author
+  // Optional authorship slot (feasibility §1.2.1). NOTIFY events carry no author
   // today, so nothing populates this yet; the seam exists so a future
   // author-bearing event flows through routeNotify → BannerIntent.by → the
   // banner with a one-line change, not a rewrite.
@@ -156,7 +158,7 @@ export function routeNotify(
     if (editingThisFile) {
       // The edit route's "core" is the in-memory buffer, not a query. Mark the
       // file query stale WITHOUT refetching (a refetch-and-replace would discard
-      // the user's edits), refresh the sidebar tree (peripheral), and emit a
+      // the user's edits — §2), refresh the sidebar tree (peripheral), and emit a
       // buffer-safe signal the editor turns into its own banner. We deliberately
       // do NOT return a `banner` here: the generic banner's Reload refetches.
       queryClient.invalidateQueries({ queryKey: fileKey, refetchType: 'none' })
@@ -190,7 +192,7 @@ export function routeNotify(
   }
 
   if (kind === 'file.move') {
-    // A move is a pure path change: there is NO link surface here — no
+    // A move is a pure path change (B-33): there is NO link surface here — no
     // count, no banner about stale links. The issuer is sender-excluded and
     // drives its own follow from MOVE_ACK (lib/moveController), so this branch
     // only runs on OTHER connections.
@@ -252,16 +254,16 @@ export function routeNotify(
     return { toast: { level: 'warn', text: `Catalog inconsistency in ${where}` } }
   }
 
-  // Unknown kind: log and ignore (forward-compatible, no mapping).
+  // Unknown kind: log and ignore (forward-compatible; §1.6 "no mapping" case).
   if (typeof console !== 'undefined')
     console.warn('notifyRouter: unmapped NOTIFY kind', kind)
   return {}
 }
 
-// On reconnect (stale-while-revalidate): everything is potentially stale.
+// On reconnect (§1.4 stale-while-revalidate): everything is potentially stale.
 // Mark all queries stale without refetching, then background-refetch every
 // active query EXCEPT the displayed view's core (never auto-reload displayed
-// content); surface a banner so the user pulls the core when ready.
+// content — §2); surface a banner so the user pulls the core when ready.
 export function routeReconnect(
   queryClient: QueryClient,
   view: ViewContext,

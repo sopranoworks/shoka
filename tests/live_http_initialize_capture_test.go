@@ -10,7 +10,7 @@ package tests
 //
 // The test asserts ONLY that both lines exist; it makes no assertion about their
 // contents. The extracted rpc_params (request) and event_data (response) are
-// saved to a file and logged verbatim.
+// saved to a file and logged so the completion report can quote them verbatim.
 
 import (
 	"context"
@@ -138,9 +138,10 @@ func TestLiveHTTPInitializeCapture(t *testing.T) {
 	rpcParams, _ := extractSlogAttr(reqLine, "rpc_params")
 	eventData, _ := extractSlogAttr(respLine, "event_data")
 
-	// Persist the verbatim lines and the unquoted attribute values.
-	// Also log the content directly: t.TempDir() is removed when the test ends,
-	// so the -v test output is the durable capture.
+	// Persist the verbatim lines and the unquoted attribute values so the
+	// completion report can quote them. Also log the content directly: t.TempDir()
+	// is removed when the test ends, so the -v test output is the durable capture
+	// the report is built from.
 	capture := strings.Join([]string{
 		"=== initialize request log line (verbatim) ===",
 		reqLine,

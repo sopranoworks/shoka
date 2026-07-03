@@ -1,7 +1,7 @@
 package tests
 
 // Server-restart recovery: the exact failure that motivated the SSE → Streamable
-// HTTP migration.
+// HTTP migration (meta/directives/2026-05-29-shoka-http-transport.md §0, §2.5).
 //
 // Scenario:
 //  1. Start Shoka process #1. Connect an SDK client. Call a tool — succeeds.
@@ -16,7 +16,7 @@ package tests
 //
 // The whole run is at log.level=debug; process #2's log is read back and the
 // 404 issuance + re-initialize + successful recovery call are asserted and
-// logged.
+// surfaced for the completion report.
 //
 // Spec basis: "The server MAY terminate the session at any time, after which it
 // MUST respond to requests containing that session ID with HTTP 404 Not Found"
@@ -168,7 +168,7 @@ func runRestartScenario(t *testing.T, attempt int) bool {
 		t.Fatalf("REGRESSION: the SSE-era failure reappeared: %v", callErr)
 	}
 	if !errors.Is(callErr, mcp.ErrSessionMissing) {
-		// Not fatal on its own,
+		// Not fatal on its own (the directive accepts any clean-404-driven failure),
 		// but record it: the server-log assertion below is the authoritative check.
 		t.Logf("note: stale-call error does not wrap mcp.ErrSessionMissing (got %T: %v); "+
 			"relying on the server's 404 log line for confirmation", callErr, callErr)
@@ -197,9 +197,10 @@ func runRestartScenario(t *testing.T, attempt int) bool {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	// The stale-session 404 is surfaced on reqtrace's response-stage line
-	// ("request completed", WARN on non-2xx), which carries the correlation request_id,
-	// a reason category, the routing stage, and the stale session_id.
+	// B-53: the stale-session 404 is now surfaced on reqtrace's response-stage line
+	// ("request completed", WARN on non-2xx) — which supersedes httplog's removed
+	// "request rejected" line and additionally carries the correlation request_id, a
+	// reason category, the routing stage, and the stale session_id.
 	rejected404 := extractMatchingLines(log2Text, "request completed", "status=404")
 	if len(rejected404) == 0 {
 		t.Fatalf("server #2 never issued a 404 for the stale session id.\n--- server #2 log ---\n%s", log2Text)
@@ -210,7 +211,7 @@ func runRestartScenario(t *testing.T, attempt int) bool {
 	}
 	respSent := extractMatchingLines(log2Text, "mcp response sent", "")
 
-	// Surface the verbatim restart-moment log lines.
+	// Surface the verbatim restart-moment log lines for the completion report.
 	t.Logf("\n=== server #2 debug log around the restart moment ===\n"+
 		"--- 404 for the stale session id (the spec-mandated stale-session response) ---\n%s\n"+
 		"--- re-initialize (fresh session assigned) ---\n%s\n"+

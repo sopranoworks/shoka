@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { backendCreateProject, backendWrite, backendDelete } from './control'
 
-// The admin "Deleted files" view +
+// B-28 (the 2026-06-18 deleted-log directive) — the admin "Deleted files" view +
 // forward-only REVIVE, PROVEN in a REAL browser against the real Shoka binary +
 // production bundle + the real /ws/ui LIST_DELETED / REVIVE_FILE round-trip.
 //

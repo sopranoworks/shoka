@@ -130,10 +130,10 @@ describe('TitleBar breadcrumb', () => {
   })
 })
 
-describe('TitleBar breadcrumb — sub-directory segment', () => {
-  const url = '/p/shoka/notes-main/blob/reports/2026-06-15.md'
+describe('TitleBar breadcrumb — sub-directory segment (B-31 fix)', () => {
+  const url = '/p/shoka/maintenance/blob/reports/2026-06-15.md'
 
-  it('renders the sub-dir crumb as plain text, NOT a broken blob/<dir> link', async () => {
+  it('renders the sub-dir crumb as plain text, NOT a broken blob/<dir> link (RED→GREEN)', async () => {
     renderTitleBar(url)
     const nav = await screen.findByRole('navigation', { name: 'Breadcrumb' })
     expect(within(nav).queryByRole('link', { name: 'reports' })).toBeNull()
@@ -150,18 +150,18 @@ describe('TitleBar breadcrumb — sub-directory segment', () => {
     const current = nav.querySelectorAll('[aria-current="page"]')
     expect(current).toHaveLength(1)
     expect(current[0].textContent).toBe('2026-06-15.md')
-    const proj = within(nav).getByRole('link', { name: 'notes-main' })
+    const proj = within(nav).getByRole('link', { name: 'maintenance' })
     expect(proj).not.toHaveAttribute('aria-current')
   })
 
-  it('keeps the root/project/ns crumbs working', async () => {
+  it('keeps the root/project/ns crumbs working (no 01e8a0f regression)', async () => {
     renderTitleBar(url)
     const nav = await screen.findByRole('navigation', { name: 'Breadcrumb' })
     expect(
       within(nav).getByRole('link', { name: 'shoka' }).getAttribute('href'),
     ).toContain('ns=shoka')
     expect(
-      within(nav).getByRole('link', { name: 'notes-main' }).getAttribute('href'),
-    ).toContain('/p/shoka/notes-main')
+      within(nav).getByRole('link', { name: 'maintenance' }).getAttribute('href'),
+    ).toContain('/p/shoka/maintenance')
   })
 })

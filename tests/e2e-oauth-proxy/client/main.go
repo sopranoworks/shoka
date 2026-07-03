@@ -1,16 +1,16 @@
 // Command client is the strict OAuth 2.1 + PKCE-S256 + MCP test client for the
-// Docker multi-host e2e harness. It drives the COMPLETE proxied connect
-// flow against the public TLS proxy URL exactly the way claude.ai does, through
-// to the AUTHENTICATED MCP initialize.
+// B-61 / B-63 Docker multi-host e2e harness. It drives the COMPLETE proxied connect
+// flow against the public TLS proxy URL exactly the way claude.ai does — and one
+// step further, to the AUTHENTICATED MCP initialize claude.ai never reaches.
 //
 // It proves the ONE client-registration path the AS advertises for the configured
-// mode.
+// mode (B-63 §0.1 — the two postures CANNOT coexist, so each run drives exactly one).
 // REGISTRATION_MODE (cimd|dcr) selects it, matching the mode shoka is configured in;
 // run.sh runs the stack once per mode so both are proven across the two runs:
 //
 //   - cimd mode: AS signals client_id_metadata_document_supported and WITHHOLDS
 //     registration_endpoint; client_id is the https metadata URL (the CIMD flow).
-//   - dcr mode: AS advertises registration_endpoint and WITHHOLDS the
+//   - dcr mode (B-63, RFC 7591): AS advertises registration_endpoint and WITHHOLDS the
 //     CIMD signal; the client POSTs metadata to /register, receives an opaque public
 //     client_id, then runs the flow with it. This is the path the live connect uses.
 //
@@ -30,7 +30,7 @@
 // only inside claude.ai. Any failed step exits non-zero: that exit code IS the
 // end-to-end assertion the harness asserts on. In dcr mode, without the /register
 // endpoint the path cannot proceed (no registration_endpoint advertised / 404 POST),
-// so the harness fails — it must fail without /register and pass with it.
+// so the harness fails — exactly the B-63 "fail without /register, pass with it" bar.
 //
 // Everything is a test fixture (placeholder hostnames, a local CA, a throwaway
 // consent credential supplied by the harness) — no operator deployment value.
@@ -94,7 +94,7 @@ func main() {
 	resource, asMeta := discover(ctx, caClient, publicURL, prmURL)
 
 	// --- 3+. assert THIS mode's advertised posture, then drive ONLY that mode's
-	// registration path — exactly as claude.ai's selection rule would.
+	// registration path — exactly as claude.ai's selection rule would (B-63 §0.1).
 	// run.sh runs the stack once per mode (cimd, then dcr); shoka is configured in
 	// the matching mode and this client proves the corresponding path end-to-end.
 	switch mode {
@@ -127,7 +127,7 @@ func registrationMode() string {
 }
 
 // assertCIMDPosture asserts the AS advertises the CIMD selection signal and WITHHOLDS
-// registration_endpoint — the posture under which claude.ai chooses CIMD
+// registration_endpoint (B-63 §0.1) — the posture under which claude.ai chooses CIMD
 // and never calls /register.
 func assertCIMDPosture(as asMetadata) {
 	if !as.ClientIDMetadataDocumentSupported {
@@ -140,15 +140,15 @@ func assertCIMDPosture(as asMetadata) {
 }
 
 // assertDCRPosture asserts the AS advertises registration_endpoint and WITHHOLDS the
-// CIMD signal. The ABSENCE of the CIMD signal is load-bearing: while it is
+// CIMD signal (B-63 §0.1). The ABSENCE of the CIMD signal is load-bearing: while it is
 // present Claude skips DCR, so a DCR-mode AS that still advertised CIMD would never be
 // asked to register.
 func assertDCRPosture(as asMetadata) {
 	if as.RegistrationEndpoint == "" {
-		fatalf("DCR mode: AS metadata advertises no registration_endpoint — claude.ai's docs require DCR")
+		fatalf("DCR mode: AS metadata advertises no registration_endpoint — claude.ai's docs require DCR (B-63)")
 	}
 	if as.ClientIDMetadataDocumentSupported {
-		fatalf("DCR mode: AS metadata MUST withhold client_id_metadata_document_supported — while present Claude skips DCR")
+		fatalf("DCR mode: AS metadata MUST withhold client_id_metadata_document_supported — while present Claude skips DCR (B-63 §0.1)")
 	}
 	step("2 posture", "DCR mode confirmed: registration_endpoint present, cimd withheld -> DCR path drives")
 }
@@ -601,7 +601,7 @@ func strictJSONContentType(ct string) error {
 
 // --- step 5 -----------------------------------------------------------------
 
-// authenticatedMCP performs the last step: the authenticated
+// authenticatedMCP performs the step claude.ai never reaches: the authenticated
 // MCP initialize with the bearer token, then a tool round-trip — all through the
 // TLS reverse proxy. This proves the connect locally.
 func authenticatedMCP(ctx context.Context, caPath, publicURL, accessToken string) {

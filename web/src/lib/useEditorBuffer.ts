@@ -2,15 +2,15 @@ import { useCallback, useState } from 'react'
 
 // The editor's in-memory buffer state, deliberately isolated in one hook.
 //
-// Three structural seams are deliberately left open:
-//  - Draft persistence: all buffer state lives here, so a future
+// Three structural seams the session-3 directive (§1.2) requires be left open:
+//  - Draft persistence (§1.2.2): all buffer state lives here, so a future
 //    `usePersistedBuffer` can wrap or replace this hook to mirror it into
 //    localStorage on change — no caller restructuring.
-//  - Path-less new files: the buffer does not take a path. Dirty
+//  - Path-less new files (§1.2.3): the buffer does not take a path. Dirty
 //    tracking, content, and load/save transitions work whether or not a path
 //    exists, so a future "edit then choose a path at save time" flow reuses it.
 //  - The buffer is NEVER replaced except through an explicit user action that
-//    routes through `load`/`markSaved` (no silent overwrite).
+//    routes through `load`/`markSaved` (§2 no-silent-overwrite).
 export interface EditorBuffer {
   /** Current editor content. */
   content: string

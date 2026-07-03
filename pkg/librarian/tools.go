@@ -47,7 +47,7 @@ type searchArgs struct {
 
 // buildTools returns the read-only, constraint-wrapped tool set for one guard +
 // corpus. It is EXACTLY {read, list, search}; there is deliberately no
-// write/delete/move (an out-of-bounds operation is not a registered
+// write/delete/move (B-49 — an out-of-bounds operation is not a registered
 // hand). Every dispatch runs through the guard BEFORE the corpus is touched,
 // and every search hit is guard-filtered before the model sees it.
 func buildTools(g *Guard, c Corpus) []tool {

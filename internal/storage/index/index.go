@@ -1,13 +1,13 @@
-// Package index is the per-project derivative index store, backed by a single bbolt
-// database at the sibling path
+// Package index is the per-project derivative index store (the 2026-06-04 I1
+// directive), backed by a single bbolt database at the sibling path
 // <base_dir>/<namespace>/<project>.index.db (one per project, kept open for the
 // server's lifetime, alongside the catalog's <project>.db).
 //
-// The substrate is a forward map keyed by within-project path holding
-// the per-file derived record the other indexes build on, plus a per-project
-// last_indexed_commit marker. The full-text
-// bigram postings and the reverse-link referrer inversion
-// extend this store by adding fields to IndexRecord and/or new buckets.
+// I1 lays the substrate only: a forward map keyed by within-project path holding
+// the per-file derived record both later indexes build on, plus a per-project
+// last_indexed_commit marker. It deliberately does NOT define the full-text
+// bigram postings query schema (I2) or the reverse-link referrer inversion (I3);
+// those extend this store by adding fields to IndexRecord and/or new buckets.
 //
 // The store is a DERIVATIVE of the truth (the working tree / git): it is
 // disposable and rebuilt wholesale from working-tree bytes when missing, corrupt,
@@ -36,15 +36,15 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-// IndexRecord is the per-file derived record: the content etag and
-// the file's full-text bigram set (Bigrams). It is a struct so fields are
-// added with NO migration: a record holding only "etag" decodes with Bigrams
+// IndexRecord is the per-file derived record. I1 held only the content etag; I2
+// adds the file's full-text bigram set (Bigrams). It is a struct so fields are
+// added with NO migration: an I1-era record (only "etag") decodes with Bigrams
 // nil, and a query simply finds no candidate bigrams there until the repair sweep
 // re-derives it.
 //
 // Bigrams is the sorted, deduplicated set of overlapping rune-2-grams of the
 // file's content under the verifier's normalisation (see Bigrams). It is the
-// gated-walk fast path's narrowing signal: a file whose Bigrams
+// gated-walk fast path's narrowing signal (I2, decision A): a file whose Bigrams
 // do NOT contain every bigram of the query cannot contain the query as a
 // substring, so its content read is skipped; every file that survives the gate
 // (or is unindexed) is still truth-verified by SearchFiles' exact substring
@@ -53,11 +53,11 @@ type IndexRecord struct {
 	Etag    string   `json:"etag"`
 	Bigrams []string `json:"bigrams,omitempty"`
 	// OutboundLinks is the sorted, deduplicated set of project-relative targets
-	// of the file's internal markdown links (the reverse-link index). It is
+	// of the file's internal markdown links (I3, the reverse-link index). It is
 	// derived only for markdown files (see storage.scanOutboundLinks). The store
 	// inverts these forward sets to answer "what links to P" (Referrers), the
 	// signal the asynchronous fix_links reconciliation uses to repair referrers
-	// after a move. Additive: a record without it decodes with it nil.
+	// after a move. Additive over I1/I2: an older record decodes with it nil.
 	OutboundLinks []string `json:"outbound_links,omitempty"`
 }
 
@@ -114,8 +114,8 @@ const (
 	MetaLastIndexedCommit = "last_indexed_commit" // git HEAD the index reflects ("" = none yet)
 )
 
-// CurrentSchemaVersion is the schema version this build writes and requires. Fields
-// that extend IndexRecord additively (zero-valued new fields) do not
+// CurrentSchemaVersion is the schema version this build writes and requires. I2
+// and I3 extend IndexRecord additively (zero-valued new fields), so they do not
 // bump this; a bump is reserved for an incompatible on-disk layout change, which
 // — because the store is disposable — simply triggers a rebuild.
 const CurrentSchemaVersion = "1"
@@ -300,9 +300,9 @@ func (idx *Index) GetRecord(p string) (IndexRecord, bool, error) {
 
 // ReplaceAll atomically replaces the entire forward map with records and sets
 // last_indexed_commit to commit, in a single transaction. This is the wholesale
-// rebuild the repair sweep performs from working-tree bytes: the files bucket is
-// dropped and recreated so stale paths cannot survive, then every record is written
-// and the marker advanced — all-or-nothing.
+// rebuild the repair sweep performs from working-tree bytes (I1 build order §3.3,
+// decision 4): the files bucket is dropped and recreated so stale paths cannot
+// survive, then every record is written and the marker advanced — all-or-nothing.
 func (idx *Index) ReplaceAll(records map[string]IndexRecord, commit string) error {
 	return idx.db.Update(func(tx *bolt.Tx) error {
 		if b := tx.Bucket([]byte(filesBucket)); b != nil {

@@ -12,12 +12,12 @@ import (
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
-// The CLIENT_* ws ops (confidential-client management) against a REAL oauthstore.
+// B-71 Stage 3: the CLIENT_* ws ops (confidential-client management) against a REAL oauthstore.
 // The raw secret crosses the wire ONCE (the issue response) and never in LIST; admin-gated.
 
 // TestWSUI_ConfidentialCRUD: issue → list (no secret) → revoke, through the ws ops. The secret is
-// returned ONCE on issue and never by LIST. A LIST that included the secret/hash would put it
-// in the LIST payload and fail this test.
+// returned ONCE on issue and never by LIST. RED proof: have LIST include the secret/hash → it
+// appears in the LIST payload → this test fails.
 func TestWSUI_ConfidentialCRUD(t *testing.T) {
 	conn := newOAuthManager(t, "", realOAuthStore(t))
 

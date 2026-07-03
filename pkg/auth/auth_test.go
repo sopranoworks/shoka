@@ -81,7 +81,7 @@ func TestEnabledValidTokenQueryParamAcceptedOnWS(t *testing.T) {
 	}
 }
 
-// The header-only Middleware (MCP/SSE) must NOT honor a query-param token.
+// F1: the header-only Middleware (MCP/SSE) must NOT honor a query-param token.
 func TestQueryParamRejectedByHeaderOnlyMiddleware(t *testing.T) {
 	a := New(Config{Enabled: true, Tokens: []string{"secret"}})
 	if code := serveMiddleware(a, newReq("", "token=secret", "")); code != http.StatusUnauthorized {
@@ -166,7 +166,7 @@ func TestOriginRestrictedWhenEnabled(t *testing.T) {
 	}
 }
 
-// --- OAuth token enforcement -------------------------------------
+// --- OAuth token enforcement (B-39 (b)) -------------------------------------
 
 func TestMiddleware_OAuthEnforcement_RejectsAbsentAndInvalid(t *testing.T) {
 	a := New(Config{

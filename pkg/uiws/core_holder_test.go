@@ -1,11 +1,12 @@
 package uiws
 
-// Holder-without-StorageService proof. It proves the capability from pkg/.
+// Holder-without-StorageService proof (the 2026-06-21 core-handler extraction, step b;
+// moved to pkg/uiws by the ui-split step). It now proves the capability from pkg/.
 //
 // This file deliberately imports NO internal/storage (the document store): it proves the
 // auth/user/OAuth slice — CoreHandlers — is constructible and operable with ONLY a user
 // store + an OAuth store, never a document storage.StorageService. A second program
-// (a feature-reduced Shoka with no document store) can therefore mount these
+// (GitYard, a feature-reduced Shoka with no document store) can therefore mount these
 // handlers on its OWN ws manager. serveCoreOnly below IS that second ws manager, in
 // miniature: it upgrades the socket, attaches the session principal, runs the SAME
 // shared gate (Client.Gate over uiws.CoreLevels), and dispatches a few core ops to the
@@ -78,9 +79,9 @@ func dialCore(t *testing.T, core *CoreHandlers, scope string) *websocket.Conn {
 	return dialWS(t, srv.URL)
 }
 
-// TestCoreHandlers_OperateWithoutStorageService proves that a CoreHandlers built
-// with ONLY a user store + an OAuth store (NO StorageService) serves an ACCOUNT op
-// (session identity), an ADMIN op (admin-gated), and an OAUTH/DOMAIN op
+// TestCoreHandlers_OperateWithoutStorageService is the directive's binding proof: a
+// CoreHandlers built with ONLY a user store + an OAuth store (NO StorageService) serves
+// an ACCOUNT op (session identity), an ADMIN op (admin-gated), and an OAUTH/DOMAIN op
 // (admin-gated), with the same gating as on the full Manager.
 func TestCoreHandlers_OperateWithoutStorageService(t *testing.T) {
 	us := testUserStore(t)

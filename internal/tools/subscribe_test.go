@@ -101,7 +101,7 @@ func TestIsNotifiableKind_SweepDrop(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // End-to-end harness: two REAL MCP clients over a loopback Streamable-HTTP
-// server.
+// server, asserting the five acceptance criteria (the B-45b directive §2.1).
 // No mocked transport, no synthetic timing — non-delivery is proven with a
 // sentinel barrier (file.write is published synchronously inside Write, so once
 // a write_file call returns the event is already enqueued for matching sessions).
@@ -316,8 +316,8 @@ func TestMCPNotifications_RejectsUnresolvedAndMalformed(t *testing.T) {
 }
 
 // TestMCPNotifications_ReapOnSessionClose proves a subscription is dropped when
-// the session disconnects (the Server.Sessions() reaper): after session close, no
-// further delivery.
+// the session disconnects (the Server.Sessions() reaper — the directive's
+// "after ... session close, no further delivery").
 func TestMCPNotifications_ReapOnSessionClose(t *testing.T) {
 	ts := newNotifTestServer(t)
 	a := ts.connect(t, "subscriber-A")

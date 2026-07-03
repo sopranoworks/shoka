@@ -35,7 +35,7 @@ func nsHealthNames(t *testing.T, payload json.RawMessage) []string {
 	return names
 }
 
-// /ws/ui — NAMESPACE_HEALTH is admin-gated and admin-filtered: a namespace-admin sees
+// #6 (/ws/ui) — NAMESPACE_HEALTH is admin-gated and admin-filtered: a namespace-admin sees
 // only their namespace; a super-user sees all; a non-admin is denied. NAMESPACE_RECOVER's
 // whole-namespace actions are super-user only (the handler tightens beyond admin-on-ns).
 func TestWSUI_NamespaceHealth_Authz(t *testing.T) {

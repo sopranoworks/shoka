@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { backendWrite } from './control'
 
-// Features against the real binary + /ws/ui (see global-setup.ts):
+// Session-4 features against the real binary + /ws/ui (see global-setup.ts):
 // project-scoped search, markdown fence + code-file highlighting, the path-less
 // new-file workflow, and scroll-position restoration. Tests that depend on file
 // content seed their OWN file under _e2e/ via the control socket, so they never
@@ -123,7 +123,7 @@ test('scroll position is restored on Back navigation (long file view)', async ({
   // Navigate to another file client-side, then Back. The first file's content is
   // cached (tall on return), so the router restores its scroll offset. (Reload
   // restoration is best-effort: the file content reloads async, so the element is
-  // short when the auto-restore fires.)
+  // short when the auto-restore fires — see the honest finding in the report.)
   await page.getByRole('treeitem', { name: 'README.md' }).click()
   await expect(page.getByRole('heading', { name: 'Docs' })).toBeVisible()
   await page.goBack()

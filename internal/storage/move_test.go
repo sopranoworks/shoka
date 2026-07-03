@@ -195,11 +195,14 @@ func TestMove_SamePathRejected(t *testing.T) {
 	}
 }
 
-// TestMove_DoesNotRewriteInboundLinks pins the path-only contract: a move changes ONLY
+// TestMove_DoesNotRewriteInboundLinks pins the path-only contract (backlog B-33,
+// directives/2026-06-03-shoka-move-file-disable-link-rewrite): a move changes ONLY
 // the moved file's path. Inbound referrers are left byte-for-byte untouched and
 // links_rewritten is 0, while the rename is still a single atomic,
-// history-preserving commit. (The dormant rewriter's retained correctness is pinned
-// separately by TestMove_DormantInboundLinkRewriteSeam and TestRewriteLinks.)
+// history-preserving commit. (Converted from the former
+// TestMove_RewritesInboundLinksInOneCommit, which asserted the now-disabled
+// rewrite; the dormant rewriter's retained correctness is pinned separately by
+// TestMove_DormantInboundLinkRewriteSeam and TestRewriteLinks.)
 func TestMove_DoesNotRewriteInboundLinks(t *testing.T) {
 	s := newTestStorage(t)
 	mustWrite(t, s, "old.md", "# Old\n")
@@ -248,9 +251,9 @@ func TestMove_DoesNotRewriteInboundLinks(t *testing.T) {
 
 // TestMove_DormantInboundLinkRewriteSeam proves the retained-but-dormant inbound
 // link-rewrite pipeline (discoverReferrers + the goldmark rewriter + Aux assembly)
-// still works in isolation, even though storage.Move no longer calls it. It is the
-// retained direct unit test proving the rewriter still works, decoupled from the move
-// path.
+// still works in isolation, even though storage.Move no longer calls it (the B-33
+// re-enablement seam). This is the directive §2 non-negotiable: a retained direct
+// unit test proving the rewriter still works, decoupled from the move path.
 func TestMove_DormantInboundLinkRewriteSeam(t *testing.T) {
 	s := newTestStorage(t)
 	mustWrite(t, s, "old.md", "# Old\n")

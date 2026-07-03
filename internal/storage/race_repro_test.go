@@ -12,10 +12,11 @@ import (
 )
 
 // TestRefRewriteRace_GetHistoryAndListFilesSince is the regression pin for the
-// "WAL-vs-read" race: a reader (GetHistory, ListFilesSince) observing the live
-// ref while a commit rewrote it.
+// 2026-06-02 "WAL-vs-read" race investigation (directive
+// 2026-06-01-shoka-wal-vs-read-race-investigation.md).
 //
-// MECHANISM. The background commit worker advances an
+// MECHANISM (see reports/progress/2026-06-02-wal-vs-read-race-coldread-and-reframe.md
+// for the full source-cited write-up). The background commit worker advances an
 // existing branch ref via go-git's setRefRwfs, which opens refs/heads/<branch>
 // with O_TRUNC *before* taking the flock and *before* writing the new hash — so
 // the loose ref file is 0 bytes for a window on every commit after the first.
@@ -27,29 +28,31 @@ import (
 // TOCTOU on the ref file, which is exactly why `-race` never flags it (it
 // instruments shared memory, not file I/O across separate handles).
 //
-// This is a NATURAL-PATH reproduction: it calls only the public
+// This is a NATURAL-PATH reproduction (directive §3.3): it calls only the public
 // APIs under intense-but-ordinary concurrent load. There is NO synthetic timing
 // manipulation — no worker pauses, no injected sleeps, no forced channel/Cond
 // orderings. Repetition is the only mechanism.
 //
-// FOUR manifestations are counted (both modes, both
+// FOUR manifestations are counted (the operator's Option 1 — both modes, both
 // APIs):
 //   - GetHistory      loud  : returns "reference not found"
 //   - GetHistory      silent: returns an empty history though >=1 commit is durable
 //   - ListFilesSince  loud  : returns "reference not found"
 //   - ListFilesSince  silent: returns no changes though >=1 commit is durable
 //
-// VERIFICATION CONTRACT: this test asserts ZERO manifestations. It is RED on a
-// tree that has the race, which it demonstrates, and must be GREEN once the race is
-// fixed, with the same (or larger) load. Because an always-on red test would break
-// the `go test ./...` gate, the test is opt-in: set SHOKA_RACE_REPRO=1 to run it, and
-// require zero manifestations.
+// VERIFICATION CONTRACT (binds the future fix directive): this test asserts ZERO
+// manifestations. On the current (unfixed) tree it is RED — it demonstrates the
+// race. After the fix it must be GREEN with the same (or larger) load. Because a
+// committed always-on red test would break the `go test ./...` gate, the test is
+// opt-in: set SHOKA_RACE_REPRO=1 to run it. The fix directive runs it with that
+// env var set and requires zero manifestations; this investigation ran it the same
+// way to measure the rate recorded in the progress note.
 func TestRefRewriteRace_GetHistoryAndListFilesSince(t *testing.T) {
 	if os.Getenv("SHOKA_RACE_REPRO") == "" {
 		t.Skip("opt-in race reproduction: set SHOKA_RACE_REPRO=1 to run. " +
-			"Asserts ZERO ref-rewrite-race manifestations — RED when ref writes are not atomic " +
+			"Asserts ZERO ref-rewrite-race manifestations — RED on the unfixed tree " +
 			"(demonstrates the race), GREEN after the fix (its verification criterion). " +
-			"See reports/2026-06-02-sample-00019.md.")
+			"See reports/progress/2026-06-02-wal-vs-read-race-coldread-and-reframe.md.")
 	}
 
 	s := newTestStorage(t) // creates ns/proj, starts the worker pool, Close+cleanup
@@ -191,6 +194,6 @@ func TestRefRewriteRace_GetHistoryAndListFilesSince(t *testing.T) {
 
 	if total > 0 {
 		t.Fatalf("ref-rewrite race reproduced: %d manifestations (want 0; "+
-			"this is the zero-failure verification target)", total)
+			"this is the fix directive's zero-failure verification target)", total)
 	}
 }

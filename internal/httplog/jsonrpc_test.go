@@ -184,7 +184,7 @@ func TestRedactedResponse_ErrorResultTextVerbatim(t *testing.T) {
 }
 
 func TestRedactedResponse_ReadFileAtVersionContentRedacted(t *testing.T) {
-	// read_file_at_version returns {content}. Named explicitly.
+	// read_file_at_version returns {content}. Named explicitly per §4.
 	const body = "VERSIONED-FILE-BODY-secret-7g8h"
 	mirror, _ := json.Marshal(map[string]any{"content": body})
 	resp := map[string]any{

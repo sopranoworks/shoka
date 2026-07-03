@@ -15,7 +15,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
 )
 
-// Every OAuth/CIMD client-verification rejection must log (server-side,
+// B-51: every OAuth/CIMD client-verification rejection must log (server-side,
 // structured) what was received and why, so the empty-list / wrong-domain cases
 // are self-diagnosing — without leaking secrets or the trusted-domain values.
 

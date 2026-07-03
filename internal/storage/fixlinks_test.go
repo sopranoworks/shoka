@@ -10,11 +10,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fix_links, the asynchronous write-to-truth edge. move_file stays a pure rename;
-// fix_links is the worker-driven reconciliation that repairs referrers after a
-// move, as ordinary if_match writes that back off on conflict and converge. These
-// tests drive fixLinks directly (like the sweep tests drive reconcileIndex), not
-// through the kick goroutine.
+// I3 §3.2 — fix_links, the asynchronous write-to-truth edge. move_file stays a
+// pure rename; fix_links is the worker-driven reconciliation that repairs
+// referrers after a move, as ordinary if_match writes that back off on conflict
+// and converge. These tests drive fixLinks directly (like the sweep tests drive
+// reconcileIndex), not through the kick goroutine.
 
 func readBody(t *testing.T, s *FSGitStorage, ns, proj, rel string) string {
 	t.Helper()
@@ -173,7 +173,7 @@ func TestFixLinks_ConflictDoesNotClobberConcurrentEdit(t *testing.T) {
 	assert.Equal(t, concurrent, readBody(t, s, "ns", "proj", "ref.md"),
 		"a concurrent edit must survive: fix_links backs off on if_match conflict, never clobbers")
 
-	// The if_match back-off is counted (shoka_fixlinks_conflicts_total) and the
+	// The if_match back-off is counted (shoka_fixlinks_conflicts_total, M2) and the
 	// clobbered write is NOT counted as a rewrite.
 	rewrites, conflicts := s.FixLinksWriteStats()
 	assert.Equal(t, int64(1), conflicts, "the if_match back-off must be counted as a conflict")

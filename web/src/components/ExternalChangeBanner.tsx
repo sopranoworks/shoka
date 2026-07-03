@@ -1,6 +1,6 @@
 import styles from './ExternalChangeBanner.module.css'
 
-// The edit route's external-change banner. Raised when a NOTIFY
+// The edit route's external-change banner (§1.1 / §3.6). Raised when a NOTIFY
 // reports the file under edit changed (write) or was deleted by someone else.
 // It NEVER touches the editor buffer — every action is the user's explicit
 // choice. For a write, "Resolve now" surfaces the same conflict-resolution UX a

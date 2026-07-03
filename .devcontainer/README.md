@@ -3,7 +3,9 @@
 Provides a Go toolchain that matches `go.mod` (Go 1.26+) for building and testing Shoka.
 
 ## What you get
-- Go via `mcr.microsoft.com/devcontainers/go:1-bookworm`.
+- Go via `mcr.microsoft.com/devcontainers/go:1-bookworm` (latest Go 1.x, which satisfies
+  the `go 1.26.2` directive in `go.mod`; Go's automatic toolchain management fetches the
+  exact patch release if the base image lags).
 - Ports **8080** (web UI) and **8081** (MCP / SSE) forwarded to the host.
 
 ## Verify the toolchain

@@ -1,8 +1,8 @@
-// authClient — the WebUI multi-user login surface client. It talks
+// authClient — the WebUI multi-user login surface client (B-28 stage 1). It talks
 // to the server /auth/* endpoints over fetch (the session cookie is set/cleared by
 // the server; same-origin requests carry it automatically) and wraps the WebAuthn
 // browser ceremonies with the standard base64url <-> ArrayBuffer glue go-webauthn
-// expects. The MCP token surface is never involved here.
+// expects. The MCP token surface is never involved here (B-50 separation).
 
 export interface AuthPrincipal {
   email: string
@@ -17,7 +17,7 @@ export interface AuthStatus {
   passkey_enabled: boolean
   principal?: AuthPrincipal
   // manages_any_namespace: server-derived (super-user OR namespace-admin of ≥1 namespace),
-  // the namespace/project-management Settings item's visibility predicate.
+  // the B-28 part-2 ns/proj-management Settings item's visibility predicate.
   manages_any_namespace?: boolean
 }
 

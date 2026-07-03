@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test'
 
-// After opening Settings, clicking "Shoka" in the top bar returns to the projects list, and the
-// Settings (gear) rail item must not stay visually active. The rail derives its "settings"
-// active state from the current route (single source of truth), so it clears the moment
+// The settings-nav-stays-active bugfix (2026-06-20): after opening Settings, clicking "Shoka" in
+// the top bar returns to the projects list, but the Settings (gear) rail item used to STAY visually
+// active — the rail's active state drifted from the actual view. The fix derives the rail's
+// "settings" active state from the current route (single source of truth), so it clears the moment
 // "Shoka"/home navigates away. Driven through the real UI (clicks, not page.goto).
 
 test('the Settings gear clears its active state when returning to projects via "Shoka"', async ({

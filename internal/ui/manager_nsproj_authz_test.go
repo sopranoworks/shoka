@@ -7,10 +7,9 @@ import (
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
-// The /ws/ui side of namespace/project management. Project create/delete = admin on
-// the target namespace (CREATE_PROJECT needs admin, not write); namespace create/delete =
-// SUPER-USER only (via authz.IsSuperUser, NOT the namespace-targeted gate a
-// namespace-admin would satisfy).
+// #4 (/ws/ui side, B-28 ns/proj management). Project create/delete = admin on the target
+// namespace (CREATE_PROJECT raised from write); namespace create/delete = SUPER-USER only
+// (via authz.IsSuperUser, NOT the namespace-targeted gate a namespace-admin would satisfy).
 func TestWSUI_NamespaceProjectOps_Authz(t *testing.T) {
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("foo", "proj"); err != nil {

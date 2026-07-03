@@ -109,7 +109,8 @@ func TestWSUI_AccountSetName_EmptyRejected(t *testing.T) {
 // proof: even when the caller smuggles a foreign "email" into the payload, the op acts
 // on the SESSION identity only — the session user's name changes and the victim's does
 // NOT. (The request struct has no email field, so a target id cannot be honoured.)
-// A handler that acts on a payload "email" fails this (user A edits user B).
+// RED proof: temporarily making the handler act on a payload "email" makes this fail
+// (user A edits user B); the structural impl keeps it green.
 func TestWSUI_AccountSetName_IgnoresCallerSuppliedTarget(t *testing.T) {
 	m, us := accountTestManager(t)
 	ph, _ := userstore.HashPassword("hunter2hunter2")

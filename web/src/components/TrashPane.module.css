@@ -1,5 +1,5 @@
 /* The trash pane as a VS-Code-style IN-COLUMN collapsible section at the bottom of
-   the sidebar column: static flow (not fixed/floating), full column
+   the sidebar column (B-31 fix G): static flow (not fixed/floating), full column
    width, a top border separating it from the file tree above, and a capped height
    with its own scroll so the tree keeps the rest of the column. It is mounted by
    SidebarTrash inside the sidebar Panel — NOT an absolutely-positioned dialog. */

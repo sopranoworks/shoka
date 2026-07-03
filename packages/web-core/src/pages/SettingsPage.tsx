@@ -33,7 +33,7 @@ function Placeholder({ title, body }: { title: string; body: string }) {
   )
 }
 
-// SettingsPage is the right-pane content of the Settings rail mode. It
+// SettingsPage is the right-pane content of the Settings rail mode (B-28 stage 3). It
 // reads the selected item from the URL (`?item=`) — the sidebar's SettingsItemList
 // drives it — and renders that item's screen via registry-driven dispatch (look up the
 // item by id, render its component). Permission is re-checked here (not just hidden in

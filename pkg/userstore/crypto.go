@@ -17,7 +17,8 @@ import (
 var ErrTOTPDecrypt = errors.New("userstore: totp secret decrypt failed")
 
 // ResolveTOTPKey derives the 32-byte AES-256 key used to encrypt TOTP secrets at
-// rest. Key source, in priority order:
+// rest. Key source, in priority order (the directive §3.6 "pick the simplest
+// correct option and STATE it"):
 //
 //  1. configKey, when non-empty: any operator-supplied string, hashed with SHA-256
 //     to a fixed 32-byte key. This lets an operator pin the key (e.g. to share a

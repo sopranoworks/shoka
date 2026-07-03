@@ -2,29 +2,30 @@
 // collection point that records "something happened at <target>/<path>" events
 // as they occur during storage operations.
 //
-// The center is deliberately minimal: a bounded in-memory ring buffer plus the
-// Snapshot/Since readers. A push API, Subscribe, lets the /ws/ui WebSocket
-// forward events to browsers live. There is still no transport binding inside
-// the center, no persistence, and no coupling to the WAL — it is a lossy,
-// side-channel observation point. Publishing never affects storage correctness
-// and never blocks on a subscriber.
+// The center is deliberately minimal (the 2026-05-30 notification-center MVP
+// directive): a bounded in-memory ring buffer plus the Snapshot/Since readers.
+// The 2026-05-31 Web UI auto-refresh directive added a push API, Subscribe, so
+// the /ws/ui WebSocket can forward events to browsers live. There is still no
+// transport binding inside the center, no persistence, and no coupling to the
+// WAL — it is a lossy, side-channel observation point. Publishing never affects
+// storage correctness and never blocks on a subscriber.
 //
-// The center supports sender-exclusion: a write carries a sender identifier
-// (NotifyFrom), a subscriber declares its identity (SubscribeAs), and the dispatch
-// loop does not deliver an event back to the subscriber whose identity matches the
-// sender. This stops a /ws/ui connection from receiving its own write as if a
-// second actor had made it. The exclusion lives here, in the dispatch decision, so
-// every subscriber type benefits — not in any one transport's frame-emission path.
-// An empty sender (the legacy Notify/Subscribe pair) is "unidentified" and
-// dispatches to everyone, so callers that have not adopted sender identity are
-// unchanged.
+// The 2026-06-01 notify-dispatch directive added sender-exclusion: a write
+// carries a sender identifier (NotifyFrom), a subscriber declares its identity
+// (SubscribeAs), and the dispatch loop does not deliver an event back to the
+// subscriber whose identity matches the sender. This stops a /ws/ui connection
+// from receiving its own write as if a second actor had made it. The exclusion
+// lives here, in the dispatch decision, so every subscriber type benefits — not
+// in any one transport's frame-emission path. An empty sender (the legacy
+// Notify/Subscribe pair) is "unidentified" and dispatches to everyone, so
+// callers that have not adopted sender identity are unchanged.
 //
 // Event kinds published by storage:
 //   - "file.write"                  — a write_file succeeded (target=ns/project, path=rel)
 //   - "file.delete"                 — a delete_file succeeded
 //   - "project.create"              — a new project was created (empty path)
 //   - "catalog.invariant_violation" — read_file found a path in the catalog but
-//     not in the working tree
+//     not in the working tree (the 2026-05-30 catalog directive §5.6)
 package notify
 
 import (
@@ -47,10 +48,10 @@ type Event struct {
 	Kind      string    `json:"kind"`
 	Target    string    `json:"target"`         // "<namespace>/<project>"
 	Path      string    `json:"path,omitempty"` // file path within the project; "" for project-level events
-	// SourcePath is set only on a "file.move" event: it carries the file's OLD path
-	// while Path carries the NEW path, so a consumer can tell which file was renamed
-	// to what. Empty (and omitted) for every other kind, so the wire shape those
-	// consumers observe is unchanged.
+	// SourcePath is set only on a "file.move" event: it carries the file's OLD
+	// path while Path carries the NEW path, so a consumer can tell which file was
+	// renamed to what (the move-file directive §1.5). Empty (and omitted) for every
+	// other kind, so the wire shape those consumers observe is unchanged.
 	SourcePath string `json:"source_path,omitempty"`
 }
 
@@ -64,11 +65,12 @@ type Center struct {
 	writeIx int     // index in buf for the next write
 	count   int     // number of slots filled (<= len(buf)); caps at len(buf)
 
-	// Subscribers receive every event published from now on. Guarded by subMu,
-	// independent of mu so the ring-buffer write and the fan-out do not contend.
-	// Callbacks must be non-blocking. Each subscriber carries an identity used to
-	// suppress echoing an event back to its originator; an empty identity is
-	// never excluded.
+	// Subscribers receive every event published from now on (the 2026-05-31
+	// push API). Guarded by subMu, independent of mu so the ring-buffer write
+	// and the fan-out do not contend. Callbacks must be non-blocking. Each
+	// subscriber carries an identity (the 2026-06-01 sender-exclusion directive)
+	// used to suppress echoing an event back to its originator; an empty identity
+	// is never excluded.
 	subMu     sync.RWMutex
 	subs      map[uint64]subscriber
 	nextSubID uint64
@@ -107,22 +109,22 @@ func (c *Center) Notify(kind, target, path string) {
 	c.NotifyFrom("", kind, target, path)
 }
 
-// NotifyFrom is Notify with a sender identifier. The event is recorded and
-// dispatched exactly as Notify, except that the subscriber whose declared
-// identity (see SubscribeAs) equals a non-empty sender does NOT receive it — a
-// write does not echo back to its own originator. An empty sender behaves
-// identically to Notify (dispatch to all). The sender is internal to dispatch:
-// it is never written into the Event, so the wire shape subscribers observe is
-// unchanged.
+// NotifyFrom is Notify with a sender identifier (the 2026-06-01 sender-exclusion
+// directive). The event is recorded and dispatched exactly as Notify, except
+// that the subscriber whose declared identity (see SubscribeAs) equals a
+// non-empty sender does NOT receive it — a write does not echo back to its own
+// originator. An empty sender behaves identically to Notify (dispatch to all).
+// The sender is internal to dispatch: it is never written into the Event, so the
+// wire shape subscribers observe is unchanged.
 func (c *Center) NotifyFrom(sender, kind, target, path string) {
 	c.publishFrom(sender, Event{Kind: kind, Target: target, Path: path})
 }
 
 // NotifyMoveFrom publishes a "file.move" event carrying both the source (old) and
-// target (new) paths. It is the move analogue of NotifyFrom: the sender is the
-// originating connection/session, excluded from its own event exactly as for
-// file.write/file.delete. target is the joined "<namespace>/<project>"; sourcePath
-// is the old path, path is the new path.
+// target (new) paths (the move-file directive §1.5). It is the move analogue of
+// NotifyFrom: the sender is the originating connection/session, excluded from its
+// own event exactly as for file.write/file.delete. target is the joined
+// "<namespace>/<project>"; sourcePath is the old path, path is the new path.
 func (c *Center) NotifyMoveFrom(sender, target, sourcePath, path string) {
 	c.publishFrom(sender, Event{Kind: "file.move", Target: target, Path: path, SourcePath: sourcePath})
 }
@@ -185,12 +187,12 @@ func (c *Center) Subscribe(callback func(Event)) (unsubscribe func()) {
 	return c.SubscribeAs("", callback)
 }
 
-// SubscribeAs is Subscribe with a sender identity. The subscriber will not
-// receive an event whose NotifyFrom sender equals this id (when id is
-// non-empty) — its own writes are not echoed back to it. An empty id is
-// equivalent to Subscribe (never excluded). All other Subscribe semantics
-// (non-blocking callback contract, publish-order delivery,
-// nil-receiver/nil-callback no-op) are unchanged.
+// SubscribeAs is Subscribe with a sender identity (the 2026-06-01
+// sender-exclusion directive). The subscriber will not receive an event whose
+// NotifyFrom sender equals this id (when id is non-empty) — its own writes are
+// not echoed back to it. An empty id is equivalent to Subscribe (never
+// excluded). All other Subscribe semantics (non-blocking callback contract,
+// publish-order delivery, nil-receiver/nil-callback no-op) are unchanged.
 func (c *Center) SubscribeAs(id string, callback func(Event)) (unsubscribe func()) {
 	if c == nil || callback == nil {
 		return func() {}

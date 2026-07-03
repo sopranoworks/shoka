@@ -105,9 +105,9 @@ func (w *respRecorder) logFrame(frame []byte) {
 		slog.Int("data_bytes", len(data)))
 }
 
-// logMessage logs a JSON-RPC response payload with read-content redaction. It returns
-// false (logging nothing) if data is not a parseable JSON-RPC response, so callers can
-// fall back to a content-safe alternative.
+// logMessage logs a JSON-RPC response payload with §4 read-content redaction. It
+// returns false (logging nothing) if data is not a parseable JSON-RPC response,
+// so callers can fall back to a content-safe alternative.
 func (w *respRecorder) logMessage(data []byte) bool {
 	id, redacted, ok := redactedResponse(data)
 	if !ok {

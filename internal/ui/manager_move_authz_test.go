@@ -7,7 +7,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
-// The /ws/ui side of project MOVE. MOVE_PROJECT is SUPER-USER only (wsSuperUserOps):
+// #6 (/ws/ui side, B-28 project MOVE). MOVE_PROJECT is SUPER-USER only (wsSuperUserOps):
 // a namespace-admin — even on BOTH the source and the target — is refused; a super-user
 // passes and the project actually relocates.
 func TestWSUI_MoveProject_Authz(t *testing.T) {

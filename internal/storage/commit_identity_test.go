@@ -23,7 +23,7 @@ func newIdentityStorage(t *testing.T) *FSGitStorage {
 	s, err := NewFSGitStorageWithOptions(dir, Options{
 		Identity: identity.Defaults{
 			UserName:  "Osamu Takahashi",
-			UserEmail: "operator@example.invalid",
+			UserEmail: "forte.nit@gmail.com",
 			AgentName: "shoka-agent",
 		},
 	})
@@ -68,10 +68,10 @@ func TestCommitIdentity_DefaultAgent(t *testing.T) {
 	if c.Author.Email != "shoka-agent@agents.shoka.local" {
 		t.Errorf("author email = %q", c.Author.Email)
 	}
-	if c.Committer.Name != "Osamu Takahashi" || c.Committer.Email != "operator@example.invalid" {
+	if c.Committer.Name != "Osamu Takahashi" || c.Committer.Email != "forte.nit@gmail.com" {
 		t.Errorf("committer = %s <%s>, want the configured user", c.Committer.Name, c.Committer.Email)
 	}
-	if !strings.Contains(c.Message, "Shoka-User: Osamu Takahashi <operator@example.invalid>") {
+	if !strings.Contains(c.Message, "Shoka-User: Osamu Takahashi <forte.nit@gmail.com>") {
 		t.Errorf("missing user trailer:\n%s", c.Message)
 	}
 	if !strings.Contains(c.Message, "Shoka-Agent: shoka-agent") {
@@ -118,13 +118,13 @@ func TestCommitIdentity_WithUserMakesUserAuthor(t *testing.T) {
 	drain(t, s)
 
 	c := headCommit(t, s)
-	if c.Author.Name != "Osamu Takahashi" || c.Author.Email != "operator@example.invalid" {
+	if c.Author.Name != "Osamu Takahashi" || c.Author.Email != "forte.nit@gmail.com" {
 		t.Errorf("author = %s <%s>, want the operator user", c.Author.Name, c.Author.Email)
 	}
-	if c.Committer.Name != "Osamu Takahashi" || c.Committer.Email != "operator@example.invalid" {
+	if c.Committer.Name != "Osamu Takahashi" || c.Committer.Email != "forte.nit@gmail.com" {
 		t.Errorf("committer = %s <%s>, want the operator user", c.Committer.Name, c.Committer.Email)
 	}
-	if !strings.Contains(c.Message, "Shoka-User: Osamu Takahashi <operator@example.invalid>") {
+	if !strings.Contains(c.Message, "Shoka-User: Osamu Takahashi <forte.nit@gmail.com>") {
 		t.Errorf("missing user trailer:\n%s", c.Message)
 	}
 	if !strings.Contains(c.Message, "Shoka-Agent: shoka-agent") {
@@ -132,11 +132,11 @@ func TestCommitIdentity_WithUserMakesUserAuthor(t *testing.T) {
 	}
 }
 
-// An OAuth-authenticated MCP write (WithCommitter) records Author = the self-declared
-// agent and Committer = the OAuth principal — the AuthorIsUser decoupling. Contrast with
-// TestCommitIdentity_WithUserMakesUserAuthor, where the web path makes the user the
-// Author. The principal also lands in the Shoka-User trailer; the agent layer stays in
-// Shoka-Agent.
+// An OAuth-authenticated MCP write (WithCommitter) records Author = the
+// self-declared agent and Committer = the OAuth principal — the AuthorIsUser
+// decoupling (B-39 directive §2.5). Contrast with TestCommitIdentity_WithUserMakesUserAuthor,
+// where the web path makes the user the Author. The principal also lands in the
+// Shoka-User trailer; the agent layer stays in Shoka-Agent.
 func TestCommitIdentity_WithCommitterKeepsAgentAuthor(t *testing.T) {
 	s := newIdentityStorage(t)
 	ctx := identity.WithAgent(context.Background(), identity.Agent{Name: "claude-code"})

@@ -27,7 +27,7 @@ func seedProject(t *testing.T, s *FSGitStorage, ns, proj, path, content string) 
 	}
 }
 
-// MoveProject relocates the 3 artefacts as-is, preserves git history, re-keys
+// #1 (core) — MoveProject relocates the 3 artefacts as-is, preserves git history, re-keys
 // the registry, and leaves the project healthy at the new location.
 func TestMoveProject_HappyPath(t *testing.T) {
 	s := newEmptyStorage(t)
@@ -104,7 +104,7 @@ func TestMoveProject_TransferRules(t *testing.T) {
 	}
 }
 
-// Locking: a project marked moving refuses writes with the retriable ErrProjectMoving;
+// #4 — locking: a project marked moving refuses writes with the retriable ErrProjectMoving;
 // a held write lease on the source blocks the move.
 func TestMoveProject_Locking(t *testing.T) {
 	s := newEmptyStorage(t)
@@ -141,7 +141,7 @@ func TestMoveProject_Locking(t *testing.T) {
 	close(release)
 }
 
-// Interrupted-move AUTOMATIC recovery: a crash with the dir already at the new
+// #5 (core) — interrupted-move AUTOMATIC recovery: a crash with the dir already at the new
 // location (journal present, registry not yet swapped) is auto-completed at StartupInit; a
 // crash before the rename is rolled back. No operator action.
 func TestMoveProject_AutoRecovery_ForwardOnRestart(t *testing.T) {
@@ -218,7 +218,7 @@ func TestMoveProject_AutoRecovery_RollbackBeforeRename(t *testing.T) {
 	}
 }
 
-// The grant cascade-REWRITE on move: project-specific grants follow the project;
+// #2 — the grant cascade-REWRITE on move: project-specific grants follow the project;
 // namespace-wide and wildcard grants are untouched; across user + oauth + invite scopes.
 func TestMoveProject_GrantRewrite(t *testing.T) {
 	s, us, oas := storageWithStores(t)

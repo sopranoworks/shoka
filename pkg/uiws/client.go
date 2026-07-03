@@ -1,11 +1,13 @@
-// Package uiws is the reusable /ws/ui transport + protocol + auth/user/OAuth core of Shoka's
-// WebSocket management surface. It holds the ws Client transport, the MessageType protocol + the
+// Package uiws is the reusable /ws/ui transport + protocol + auth/user/OAuth core
+// of Shoka's WebSocket management surface (the 2026-06-21 GitYard core-extraction,
+// Shape B). It holds the ws Client transport, the MessageType protocol + the
 // table-parameterized authorization Gate, and the CoreHandlers slice (ACCOUNT_*/
-// ADMIN_*/OAUTH_*/DOMAIN_*/CLIENT_*) with its three store interfaces — everything a second program
-// (a feature-reduced Shoka with no document store) needs to mount the auth/user/OAuth ws
-// ops on its own manager. It depends ONLY on pkg/auth, pkg/authz, pkg/userstore, pkg/oauthstore
-// and the stdlib/gorilla transport — never on internal/storage, internal/ui's document Manager, or
-// internal/identity, so it can live under pkg/ and be imported across repos.
+// ADMIN_*/OAUTH_*/DOMAIN_*/CLIENT_*) with its three store interfaces — everything a
+// second program (GitYard, a feature-reduced Shoka with no document store) needs to
+// mount the auth/user/OAuth ws ops on its own manager. It depends ONLY on pkg/auth,
+// pkg/authz, pkg/userstore, pkg/oauthstore and the stdlib/gorilla transport — never
+// on internal/storage, internal/ui's document Manager, or internal/identity, so it
+// can live under pkg/ and be imported across repos.
 package uiws
 
 import (
@@ -23,11 +25,11 @@ import (
 // permits only one concurrent writer per connection; the read-loop's responses
 // and the notify-drain goroutine both write, so every write goes through here.
 //
-// ID is this connection's sender identity: the connection subscribes to the
-// notify center under it, and its own writes carry it (via notify.WithSender on
-// the write context) so the center does not echo the write back to this
-// connection. It is unique per connection for the life of the process
-// ("ws-<seq>").
+// ID is this connection's sender identity (the 2026-06-01 sender-exclusion
+// directive): the connection subscribes to the notify center under it, and its
+// own writes carry it (via notify.WithSender on the write context) so the center
+// does not echo the write back to this connection. It is unique per connection
+// for the life of the process ("ws-<seq>").
 type Client struct {
 	conn    *websocket.Conn
 	writeMu sync.Mutex
@@ -38,7 +40,7 @@ type Client struct {
 	// aware) the same way /authorize does. It is read-only after the upgrade.
 	req *http.Request
 	// principal is the authenticated WebUI session principal carried on the upgrade
-	// request context (authapi.Middleware attaches it). Zero
+	// request context (the B-28 stage-1 login: authapi.Middleware attaches it). Zero
 	// when no user has logged in yet (the no-lockout single-operator path); when set,
 	// hasPrincipal is true and the user's email becomes the git Author on web writes.
 	principal    auth.Principal
@@ -46,7 +48,7 @@ type Client struct {
 }
 
 // NewClient builds a Client over an upgraded connection. id is the manager-assigned
-// sender id ("ws-<seq>"). It captures the WebUI session principal from
+// sender id ("ws-<seq>"). It captures the WebUI session principal (B-28 stage 1) from
 // the upgrade request context — attached by authapi.Middleware from the session cookie
 // — so web writes can be authored as the logged-in user and the gate can read the
 // connection's scope. Absent when no user has logged in (the no-lockout path).
@@ -77,7 +79,7 @@ func (c *Client) Scope() string {
 }
 
 // CanRead reports whether the connection may read the given namespace (the
-// global-read result filter).
+// global-read result filter, B-28 stage 3).
 func (c *Client) CanRead(namespace string) bool {
 	return authz.Authorize(c.Scope(), namespace, "", authz.LevelRead) == nil
 }

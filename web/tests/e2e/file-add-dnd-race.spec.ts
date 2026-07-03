@@ -2,20 +2,24 @@ import { test, expect, type Page } from '@playwright/test'
 import { backendCreateProject, backendWrite } from './control'
 import { dropFile, legacyDropFolder } from './dndHelpers'
 
-// THE RACE: the folder drop's destination is COORDINATE-resolved by the
-// product — FileDropzone.resolveDestDir → elementFromPoint(dropOffset).closest(
-// '[data-dir-path]') (FileDropzone.tsx:26-31). A helper that measures the folder
-// row's box in a SEPARATE Playwright call (T1) then dispatches the drop in a LATER
-// evaluate (T2) is exposed: a tree relayout/remount in the T1→T2 gap (e.g. the
-// mount-time react-arborist ResizeObserver setSize, FileTree.tsx:96-105) moves the row,
-// so the precomputed point is stale → the product resolves the drop to the WRONG
-// directory (root). Gating the POST-drop navigation on the settle toast does not close
-// this PRE-drop resolve-then-dispatch window.
+// B-28 file-add-dnd rootcause — the DETERMINISTIC RED→GREEN proof of the resolve-then-
+// dispatch race that surfaced on the ab9286b full gate (file-add-dnd.spec.ts:96 failed
+// once, then passed on re-run/isolation — which is NOT proof of a fix).
 //
-// INJECTED DELAY (the deterministic reproduction): a test-scoped,
+// ROOT CAUSE (file:line): the folder drop's destination is COORDINATE-resolved by the
+// product — FileDropzone.resolveDestDir → elementFromPoint(dropOffset).closest(
+// '[data-dir-path]') (FileDropzone.tsx:26-31). The pre-fix helper measured the folder
+// row's box in a SEPARATE Playwright call (T1) then dispatched the drop in a LATER
+// evaluate (T2). A tree relayout/remount in the T1→T2 gap (e.g. the mount-time react-
+// arborist ResizeObserver setSize, FileTree.tsx:96-105) moves the row, so the precomputed
+// point is stale → the product resolves the drop to the WRONG directory (root). c2f19a2
+// only gated the POST-drop navigation on the settle toast; it never closed this PRE-drop
+// resolve-then-dispatch window — so a second, independent race remained.
+//
+// INJECTED DELAY (the deterministic reproduction, directive §2.5 hook): a test-scoped,
 // default-off sidebar SHIFT applied in the T1→T2 gap stands in for the real relayout,
-// making the stale-point failure happen EVERY time — not a repeat-count.
-// dndHelpers.dropFile resolves + dispatches ATOMICALLY after the row settles, so it
+// making the stale-point failure happen EVERY time — not a repeat-count. The fix
+// (dndHelpers.dropFile) resolves + dispatches ATOMICALLY after the row settles, so it
 // re-reads the row's CURRENT rect and is immune to the SAME injected shift.
 
 const NS = 'default'

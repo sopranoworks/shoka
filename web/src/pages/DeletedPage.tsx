@@ -6,15 +6,15 @@ import { listDeleted, reviveFile, type DeletedEntry } from '../lib/deletedOps'
 import { useToast } from '@shoka/web-core'
 import styles from './DeletedPage.module.css'
 
-// The administrator-only "Deleted files" view. It lists a project's
-// currently-deleted files from the cheap deleted-file log (no git walk) and lets
-// an admin REVIVE one — re-creating its last content as a NEW commit
-// (forward-only; history preserved). It also offers a name-specified restore (type
-// a path) for the last-resort case when a deletion has aged out of the log. The
-// server gate is authoritative; useIsAdmin() only governs UI exposure. This is
-// DISTINCT from the client-side grace-period trash can: that is recent + undoable;
-// this is the full git past with no grace — so the revive is a simple confirm-free
-// action (it is not destructive, only additive).
+// The administrator-only "Deleted files" view (B-28, the 2026-06-18 deleted-log
+// directive). It lists a project's currently-deleted files from the cheap
+// deleted-file log (no git walk) and lets an admin REVIVE one — re-creating its
+// last content as a NEW commit (forward-only; history preserved). It also offers a
+// name-specified restore (type a path) for the last-resort case when a deletion
+// has aged out of the log. The server gate is authoritative; useIsAdmin() only
+// governs UI exposure. This is DISTINCT from the client-side grace-period trash
+// can: that is recent + undoable; this is the full git past with no grace — so the
+// revive is a simple confirm-free action (it is not destructive, only additive).
 export function DeletedPage() {
   const isAdmin = useIsAdmin()
   const params = useParams({ strict: false }) as {

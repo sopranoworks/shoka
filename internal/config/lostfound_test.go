@@ -12,7 +12,7 @@ func TestLoad_LostFoundDefaults(t *testing.T) {
 	cfg, err := Load(writeConfig(t, minimalServerStorage))
 	require.NoError(t, err)
 
-	// Lost+found worker defaults: enabled, 5m interval.
+	// Lost+found worker defaults: enabled, 5m interval (the 2026-06-02 directive §3.7).
 	assert.True(t, cfg.Storage.LostFound.IsEnabled())
 	assert.Equal(t, 5*time.Minute, cfg.Storage.LostFound.Interval.Std())
 }

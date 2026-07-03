@@ -10,7 +10,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/authz"
 )
 
-// The MCP middleware looks up each tool's required level from the
+// B-28 stage-2 flip: the MCP middleware looks up each tool's required level from the
 // registry and enforces it via the shared authz.Authorize (the same function the
 // /ws/ui gate calls). The decision logic itself is tested in internal/authz; here we
 // test the registry + the middleware behaviour.
@@ -22,14 +22,14 @@ func TestToolLevel_Registry(t *testing.T) {
 		"write_file":      authz.LevelWrite,
 		"move_file":       authz.LevelWrite,
 		"recover_project": authz.LevelAdmin, // the formerly-unclassified gap
-		// Project and namespace management: project create/delete = admin on the target
+		// B-28 ns/proj management part 1: project create/delete = admin on the target
 		// namespace (create RAISED from write); namespace create/delete carry admin in the
 		// registry and their handlers tighten to super-user.
 		"create_project":   authz.LevelAdmin,
 		"delete_project":   authz.LevelAdmin,
 		"create_namespace": authz.LevelAdmin,
 		"delete_namespace": authz.LevelAdmin,
-		// ask_the_librarian is a read-only consultation.
+		// B-73: ask_the_librarian is a read-only consultation.
 		"ask_the_librarian": authz.LevelRead,
 	}
 	for tool, want := range cases {
@@ -41,7 +41,7 @@ func TestToolLevel_Registry(t *testing.T) {
 	if got := toolLevel("some_future_tool"); got != authz.LevelAdmin {
 		t.Errorf("unregistered tool must fail closed to admin, got %v", got)
 	}
-	// translate_file was RETIRED: it is no longer in the level registry, so
+	// translate_file was RETIRED (B-28): it is no longer in the level registry, so
 	// it now falls through to the fail-closed admin default rather than its former
 	// write level — a positive check that the retired tool is gone from the surface.
 	if got := toolLevel("translate_file"); got != authz.LevelAdmin {
@@ -51,7 +51,7 @@ func TestToolLevel_Registry(t *testing.T) {
 
 // TestAuthzMiddleware_AskTheLibrarian: the librarian tool rides the same gate at
 // read level — a read scope on the target namespace passes, a no-access scope is
-// denied, and a foreign namespace is denied (a scope is still required).
+// denied, and a foreign namespace is denied (B-73 Stage 5: scope still required).
 func TestAuthzMiddleware_AskTheLibrarian(t *testing.T) {
 	if reached, res := runGate(t, "namespace:foo:r", "ask_the_librarian", `{"namespace":"foo","project_name":"x"}`); !reached || isError(res) {
 		t.Fatal("read scope on foo must permit ask_the_librarian on foo")
@@ -101,9 +101,9 @@ func TestAuthzMiddleware_NoRegression(t *testing.T) {
 	}
 }
 
-// TestAuthzMiddleware_ScopedFlip is the core case: a namespace:foo:r token
+// TestAuthzMiddleware_ScopedFlip is the core RED→GREEN flip: a namespace:foo:r token
 // reads foo, is DENIED write_file on foo and ALL ops on bar, and recover_project needs
-// admin.
+// admin. Before the flip the dormant gate *-passed everything / ignored the level.
 func TestAuthzMiddleware_ScopedFlip(t *testing.T) {
 	const scope = "namespace:foo:r"
 
@@ -157,7 +157,7 @@ func TestAuthzMiddleware_NonToolsCallPassthrough(t *testing.T) {
 }
 
 // TestAuthzMiddleware_DeletedLogAdminOnly: list_deleted/revive_file are admin on
-// the target namespace. A read-write principal is denied; the
+// the target namespace (B-28 deleted-log). A read-write principal is denied; the
 // namespace admin and the super-user pass.
 func TestAuthzMiddleware_DeletedLogAdminOnly(t *testing.T) {
 	if got := toolLevel("list_deleted"); got != authz.LevelAdmin {

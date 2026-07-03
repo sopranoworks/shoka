@@ -8,7 +8,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
-// Self-service "My Account" /ws/ui handlers. Unlike the ADMIN_* ops these are
+// Self-service "My Account" /ws/ui handlers (B-28). Unlike the ADMIN_* ops these are
 // NOT admin-gated — the dispatch gate admits any authenticated user (read-level,
 // global). Authorization that the caller may touch ONLY their own account is
 // STRUCTURAL, not a checkable-and-forgettable guard: every handler acts on the
@@ -193,8 +193,8 @@ func (h *CoreHandlers) handleAccountTOTPDisable(client *Client) {
 // handleAccountSetPassword resets the acting user's password: it verifies the CURRENT
 // password, enforces the password policy on the new one, re-hashes with argon2id and
 // persists. It acts on the session identity only (no target email). The current
-// session stays valid; other sessions are deliberately NOT invalidated.
-// No password value is ever logged.
+// session stays valid; other sessions are deliberately NOT invalidated (operator
+// floor). No password value is ever logged.
 func (h *CoreHandlers) handleAccountSetPassword(client *Client, payload json.RawMessage) {
 	rec, ok := h.selfRecord(client)
 	if !ok {

@@ -38,9 +38,10 @@ func project(t *testing.T, s *storage.FSGitStorage, ns, proj string) {
 	}
 }
 
-// TestCorpus_GranularityFix is the substantive proof: a question answerable from a LARGE
-// single file (~hundreds of KB) reads only a BOUNDED span seeded from the search hit's
-// offset — never the whole file. A file-level hit must not pour the whole file into the
+// TestCorpus_GranularityFix is the substantive proof: a question answerable from
+// a LARGE single file (~hundreds of KB) reads only a BOUNDED span seeded from the
+// search hit's offset — never the whole file. This is the B-73 point (design
+// report §1.3): a file-level hit must not pour the whole file into the
 // librarian's context.
 func TestCorpus_GranularityFix(t *testing.T) {
 	s := newStore(t)

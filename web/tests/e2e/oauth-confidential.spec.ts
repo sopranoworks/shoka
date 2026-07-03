@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import crypto from 'node:crypto'
 
-// The real-browser, through-UI proof of the confidential-client (Client ID +
+// B-71 Stage 3 — the real-browser, through-UI proof of the confidential-client (Client ID +
 // Secret) pre-issued access mode. The super-user (single-user admin) issues a confidential
 // client from the OAuth settings screen (the secret shown ONCE), then a confidential connect
 // authenticates at /token with client_id + secret + PKCE and the issued token authorizes a real
@@ -60,7 +60,7 @@ test('issue a confidential client through the UI, connect with id+secret+PKCE, t
   const codeChallenge = b64url(crypto.createHash('sha256').update(codeVerifier).digest())
   const redirectURI = 'https://app.example.com/cb'
 
-  // Drive the consent on a throwaway page (the redirect host never resolves).
+  // Drive the consent on a throwaway page (the redirect host never resolves — the Stage 2c finding).
   const cb = await page.context().newPage()
   await cb.route(/^https:\/\/app\.example\.com\//, (route) =>
     route.fulfill({ status: 200, contentType: 'text/html', body: '<html>cb</html>' }),

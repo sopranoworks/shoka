@@ -1,8 +1,9 @@
 // Package userstore is the durable, go-git-free store for Shoka's multi-user
-// authentication. It holds the user accounts and their live web sessions —
-// server-level identity state that is NOT versioned project content — so, like the
-// OAuth store (internal/storage/oauthstore), it must never go through the go-git
-// storage layer. It is a sibling of the per-project catalog and the OAuth
+// authentication (the B-28 multi-user foundation, stage 1: user DB + login +
+// first-run). It holds the user accounts and their live web sessions — server-level
+// identity state that is NOT versioned project content — so, like the OAuth store
+// (internal/storage/oauthstore), it must never go through the go-git storage layer
+// (Architectural Anchor 1). It is a sibling of the per-project catalog and the OAuth
 // store, reusing the same embedded DB technology (bbolt) at a single global database
 // <base_dir>/users.db.
 //
@@ -11,16 +12,16 @@
 //	"users"    email          -> JSON UserRecord     (the account; email = PK = git author)
 //	"sessions" session handle -> JSON SessionRecord  (one logged-in browser session)
 //
-// Records are JSON-encoded, so a field added later decodes an older
-// record with its zero value — the store evolves with NO migration (as with
-// oauthstore's SeriesRecord.Scope). The first-admin create and the session create re-check
+// Records are JSON-encoded, so a field added in a later stage decodes an older
+// record with its zero value — the store evolves with NO migration (the oauthstore
+// SeriesRecord.Scope lesson). The first-admin create and the session create re-check
 // their precondition INSIDE the write transaction (the oauthstore "collect/decide in
 // the tx" discipline) so two concurrent first registrants cannot both become admin.
 //
 // The store deliberately carries only authentication state. Authorization is the
 // user's Scope (the same grant grammar as auth.Principal.Scope / oauthstore); the
-// first user is created "*:admin". The store holds the scope, which is bound to
-// the session principal; role-aware enforcement happens elsewhere.
+// first user is created "*:admin". The role-aware enforcement sweep is a later stage
+// — stage 1 stores and transports the scope and binds it to the session principal.
 package userstore
 
 import (
@@ -40,8 +41,8 @@ import (
 
 // AdminScope is the authorization grant the first registrant receives: wildcard
 // admin (manage users + all namespaces R/W). It is stored on the user and carried
-// onto the session principal; the role-aware authorization check parses the ":admin"
-// suffix.
+// onto the session principal; the role-aware authorize() that parses the ":admin"
+// suffix is a later stage (stage 1 transports it, the enforcement sweep consumes it).
 const AdminScope = "*:admin"
 
 // Errors returned by the package.
@@ -77,8 +78,8 @@ type UserRecord struct {
 	Credentials   []webauthn.Credential `json:"credentials,omitempty"`     // zero+ registered passkeys (public material only)
 	Scope         string                `json:"scope"`                     // authorization grant; first user = AdminScope
 	// Disabled, when true, locks the account out: login is refused after credential
-	// verification and the user's live sessions + OAuth tokens are revoked on disable.
-	// A record written before this field existed decodes Disabled as false
+	// verification and the user's live sessions + OAuth tokens are revoked on disable
+	// (B-28). A record written before this field existed decodes Disabled as false
 	// (JSON omits the absent key) — i.e. enabled — so no migration runs.
 	Disabled  bool      `json:"disabled,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
@@ -102,7 +103,7 @@ func (u *UserRecord) WebAuthnCredentials() []webauthn.Credential { return u.Cred
 func (u *UserRecord) HasTOTP() bool { return len(u.TOTPSecretEnc) > 0 }
 
 // IsAdmin reports whether the user's scope carries a wildcard admin grant. A thin
-// helper for the admin seam.
+// helper for the (stage-2) admin seam; stage 1 only the first user is admin.
 func (u *UserRecord) IsAdmin() bool {
 	for _, raw := range strings.Split(u.Scope, ",") {
 		if strings.TrimSpace(raw) == AdminScope {
@@ -223,7 +224,7 @@ func (s *Store) CreateFirstAdmin(rec *UserRecord) error {
 	})
 }
 
-// CreateUser creates a non-first user (invite redemption). Refuses
+// CreateUser creates a non-first user (invite redemption, a later stage). Refuses
 // with ErrExists if the email is already registered. The caller sets Scope.
 func (s *Store) CreateUser(rec *UserRecord) error {
 	if rec.Email == "" {

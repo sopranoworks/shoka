@@ -93,7 +93,7 @@ func TestNotify_FailedWriteByCorruptedStatePublishesNothing(t *testing.T) {
 	s, nc := newNotifyStore(t)
 	// GENUINE corruption: write a tracked file, then hand-edit it off the write
 	// path so the working tree diverges from the catalog. This must be a real
-	// divergence, not merely a stale in-memory mark — a clean tree
+	// divergence, not merely a stale in-memory mark — under D1 (B-25) a clean tree
 	// with a stale corrupted mark is lazily rescanned and the write proceeds, so
 	// only a true divergence keeps the corrupted refusal that this test pins.
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "v1", nil)

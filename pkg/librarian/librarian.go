@@ -1,11 +1,14 @@
 // Package librarian is the reusable, constraint-bearing LLM query module
-// behind the ask_the_librarian MCP tool. An internal "librarian"
+// behind the ask_the_librarian MCP tool (backlog B-73). An internal "librarian"
 // LLM reads a large corpus through a read-only, root-confined, ignore-filtered,
 // symlink-skipping tool set and returns only the ANSWER, so the calling agent's
 // context is never filled with the corpus.
 //
-// It holds the LLM-client seam (pkg/librarian/llm), the constraint kernel
-// (guard.go + ignore.go), and the tool set with its tool-call loop.
+// This is the Stages 0-2 vertical slice (per the design report): the LLM-client
+// seam (pkg/librarian/llm), the constraint kernel (guard.go + ignore.go), and a
+// read+list tool set + tool-call loop proven end-to-end against local ollama.
+// There is deliberately NO search tool, NO Shoka index/data-source adapter, NO
+// MCP registration, and NO result cache yet — those are later stages.
 //
 // pkg/librarian imports no internal/storage, internal/config, internal/ui, and
 // no go-git (the dependency-free IgnoreMatcher keeps the archlint boundary
@@ -21,7 +24,7 @@ import (
 
 // systemPrompt instructs the internal librarian LLM. The constraints it
 // describes are advisory framing only — actual enforcement is in the Go guard
-// that wraps every tool dispatch, not in this text.
+// that wraps every tool dispatch (B-49), not in this text.
 const systemPrompt = "You are a librarian answering questions about a corpus of files. " +
 	"Use the 'search' tool to find relevant files by content, the 'list' tool to " +
 	"discover files, and the 'read' tool to read them. For a large file, pass a search " +

@@ -1,6 +1,6 @@
 // Package librariansrc is the Shoka-side data source for the ask_the_librarian
-// module: it adapts a Shoka project (a namespace/project on the storage layer)
-// to the provider-neutral librarian.Corpus interface.
+// module (backlog B-73): it adapts a Shoka project (a namespace/project on the
+// storage layer) to the provider-neutral librarian.Corpus interface.
 //
 // This adapter — NOT pkg/librarian — is where the dependency on internal/storage
 // lives, keeping pkg/librarian free of internal/storage and go-git (the archlint
@@ -39,10 +39,10 @@ func NewCorpus(store Store, namespace, project string) *Corpus {
 
 var _ librarian.Corpus = (*Corpus)(nil)
 
-// Search runs Shoka's content search (the bigram index fast-path in
+// Search runs Shoka's content search (the B-34 bigram index fast-path in
 // SearchFiles) and carries each hit's passage line offset through to the
 // librarian, so the next read can be ranged to the hit instead of pulling the
-// whole file — which matters for very large single files.
+// whole file — the granularity fix for the ~368k single-file backlog.
 func (c *Corpus) Search(_ context.Context, query string, limit int) ([]librarian.Hit, error) {
 	matches, err := c.store.SearchFiles(c.namespace, c.project, query, "content")
 	if err != nil {
@@ -60,8 +60,8 @@ func (c *Corpus) Search(_ context.Context, query string, limit int) ([]librarian
 
 // Read returns only the [offset, offset+limit) line span of the file. The whole
 // file is loaded by storage (as any read does), but ONLY the bounded span is
-// returned, so a huge file never enters the librarian's context. limit <= 0
-// means to end.
+// returned, so a huge file never enters the librarian's context — the B-73
+// guarantee (design report §1.3). limit <= 0 means to end.
 func (c *Corpus) Read(_ context.Context, path string, offset, limit int) ([]byte, error) {
 	content, err := c.store.ReadFile(c.namespace, c.project, path)
 	if err != nil {

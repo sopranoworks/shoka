@@ -58,9 +58,9 @@ func LoggedTool[In, Out any](logger *slog.Logger, name string, h mcp.ToolHandler
 		outcome, class := classify(res, err)
 		safeLog(func() {
 			// A non-nil Go error is an unexpected handler failure: surface it at
-			// ERROR with the error ("tool handler returned an
+			// ERROR with the error (directive §3.3 "tool handler returned an
 			// error"). Ordinary tool-level failures (res.IsError, nil Go error)
-			// stay on the INFO "completed" line.
+			// stay on the INFO "completed" line per the directive.
 			if err != nil {
 				logger.LogAttrs(ctx, slog.LevelError, "tool handler returned an error",
 					slog.String("tool", name), slog.String("error_class", class), slog.Any("error", err))

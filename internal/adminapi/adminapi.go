@@ -1,6 +1,6 @@
 // Package adminapi serves the project state/recovery operations over HTTP. It is
 // the single internal entry point shared by the `shoka project` CLI subcommands
-// and the Web UI recovery dialog. It is mounted under /api/ on the
+// and the Web UI recovery dialog (directive §9). It is mounted under /api/ on the
 // Web UI listener behind the same auth middleware.
 package adminapi
 
@@ -17,7 +17,8 @@ import (
 //
 // Recovery is two business intents, not one mode-dispatched call: this layer —
 // the user-input boundary — maps the HTTP "mode" parameter to the intent it
-// means and calls that method directly.
+// means and calls that method directly (2026-06-01 gitwrap directive: the
+// submodule exposes intents, not caller-selected options).
 type Store interface {
 	State(namespace, projectName string) storage.ProjectState
 	DetectDrift(namespace, projectName string) (storage.DriftSummary, error)
@@ -29,7 +30,7 @@ type Store interface {
 	RestoreToLatest(ctx context.Context, namespace, projectName string) error
 	// RunSnapshotCycle runs one backup cycle (snapshot every project in scope to
 	// the output dir, then prune), returning the counts written/pruned and any
-	// per-project errors.
+	// per-project errors (B-70 phase 3).
 	RunSnapshotCycle(ctx context.Context, cfg storage.SnapshotSweepConfig) (written, pruned int, err error)
 }
 

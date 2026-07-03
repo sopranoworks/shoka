@@ -1,5 +1,5 @@
 // Minimal sanity validation for a user-entered file path in the path-less
-// new-file workflow. Returns an error message to show inline,
+// new-file workflow (session 4 §3.7). Returns an error message to show inline,
 // or null when the path is acceptable. Deliberately permissive about characters
 // (the storage layer accepts arbitrary relative paths); it only blocks the ways
 // a path would be malformed or escape the project.

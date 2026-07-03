@@ -13,7 +13,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/tokenfp"
 )
 
-// The WHOLE OAuth flow must be legible — /authorize (request, consent, code
+// B-52: the WHOLE OAuth flow must be legible — /authorize (request, consent, code
 // issuance) and /token (request, code/PKCE validation, issuance) — with discrete
 // reason categories on every failure branch, and NEVER a secret in any log line.
 
@@ -35,7 +35,7 @@ func loggedFlowAS(t *testing.T) (testAS, *bytes.Buffer) {
 		Logger:         logger,
 	})
 	h := testAS{as: as, store: store, clientID: cimd.clientID, host: cimd.host, verifier: cimd.verifier}
-	// A successful connect needs the connecting domain's own per-domain consent
+	// B-71 Stage 2e: a successful connect needs the connecting domain's own per-domain consent
 	// (the global consent_credential fallback is retired).
 	h.trustDomainWithConsent(t, cimd.host)
 	return h, buf
@@ -116,7 +116,7 @@ func TestFlowLog_SuccessfulFlowLegible(t *testing.T) {
 		t.Fatalf("decode token resp: %v", err)
 	}
 
-	// Discriminator: the issuance line carries an 8-hex one-way fingerprint of
+	// B-54 discriminator: the issuance line carries an 8-hex one-way fingerprint of
 	// the issued access token under the SAME field name (token_fingerprint) used at
 	// the auth-reject site, so the operator greps one field across both lines and
 	// reads match/differ at a glance. Assert it equals the issued token's fingerprint
@@ -225,7 +225,7 @@ func TestFlowLog_TokenPKCEMismatch(t *testing.T) {
 	}
 }
 
-// A missing code_verifier is the PKCE "missing" outcome — invalid_request +
+// A missing code_verifier is the §2.2 PKCE "missing" outcome — invalid_request +
 // code_verifier-missing.
 func TestFlowLog_TokenVerifierMissing(t *testing.T) {
 	h, buf := loggedFlowAS(t)

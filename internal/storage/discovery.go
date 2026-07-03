@@ -25,8 +25,8 @@ type FileChange struct {
 
 // SearchMatch is a file matching a query, with an optional context snippet.
 // Offset is the 0-based line of the first content match (0 for filename-only
-// matches); it lets a passage-oriented reader (e.g. the librarian's ranged read)
-// seek to the hit instead of reading the whole file.
+// matches); it lets a passage-oriented reader (e.g. the librarian's ranged read,
+// B-73) seek to the hit instead of reading the whole file.
 type SearchMatch struct {
 	Path    string `json:"path"`
 	Snippet string `json:"snippet,omitempty"`
@@ -166,7 +166,7 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName, query, searchIn strin
 	q := strings.ToLower(query)
 	matches := []SearchMatch{}
 
-	// Full-text fast path (gated walk): when content is searched,
+	// Full-text fast path (I2, decision A — gated-walk): when content is searched,
 	// the query has at least one bigram, and the project's derivative index is
 	// healthy, the index narrows which files have their content read. The walk,
 	// filename matching, order, and makeSnippet are the SAME code path as the
@@ -186,7 +186,7 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName, query, searchIn strin
 		if len(queryBigrams) > 0 && s.IndexHealthy(namespace, projectName) {
 			ix = s.indexForRead(namespace, projectName)
 		}
-		// One atomic add per content query: fastpath when the index engaged
+		// One atomic add per content query (M2): fastpath when the index engaged
 		// (narrowing reads), fallback when no query bigram or an unhealthy/absent
 		// index means every file is read. Filename-only searches never reach here,
 		// so they are counted in neither bucket. This is the only metric touch on

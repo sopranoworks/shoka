@@ -13,7 +13,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/authz"
 )
 
-// Confidential-client (Client ID + Secret) auth at /token, REQUIRED IN ADDITION to
+// B-71 Stage 3 — confidential-client (Client ID + Secret) auth at /token, REQUIRED IN ADDITION to
 // PKCE. A confidential client is pre-issued (operator UI); it authorizes through the real
 // /authorize consent (granted on the bare approve — no consent credential, the secret is the
 // gate) and authenticates at /token with its secret (client_secret_basic OR client_secret_post)

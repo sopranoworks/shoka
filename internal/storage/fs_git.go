@@ -30,7 +30,7 @@ import (
 )
 
 // FSGitStorage implements StorageService with the file system as the ground
-// truth and git as a background audit log.
+// truth and git as a background audit log (the 2026-05-30 storage redesign).
 //
 // Reads are pure os.ReadFile — no lock, no git. Writes take a per-file lock only
 // across the check-and-write critical section, append to a write-ahead log, and
@@ -47,30 +47,31 @@ type FSGitStorage struct {
 	stateMu sync.RWMutex
 	states  map[string]ProjectState
 
-	// catalogs holds one open per-project catalog keyed by
-	// "<namespace>/<project>". Catalogs are opened/rebuilt at startup, created on
-	// CreateProject, and opened lazily otherwise. The bbolt handles are
-	// concurrency-safe; catMu guards only the map.
+	// catalogs holds one open per-project catalog (the 2026-05-30 catalog
+	// directive) keyed by "<namespace>/<project>". Catalogs are opened/rebuilt at
+	// startup, created on CreateProject, and opened lazily otherwise. The bbolt
+	// handles are concurrency-safe; catMu guards only the map.
 	catMu    sync.Mutex
 	catalogs map[string]*catalog.Catalog
 
-	// indexes holds one open per-project derivative index keyed by
-	// "<namespace>/<project>", at the sibling path
+	// indexes holds one open per-project derivative index (the 2026-06-04 I1
+	// directive) keyed by "<namespace>/<project>", at the sibling path
 	// <base>/<ns>/<project>.index.db. Like the catalog it is a disposable
 	// derivative of the truth, opened lazily and rebuilt by StartIndexSweep when
 	// missing/stale/corrupt. The bbolt handles are concurrency-safe; idxMu guards
-	// only the map.
+	// only the map. I1 keeps this store warm but no query reads it yet (the fast
+	// path is I2/I3).
 	idxMu   sync.Mutex
 	indexes map[string]*index.Index
 
-	// deletedLogs holds one open per-project deleted-file log keyed by
-	// "<namespace>/<project>", at the sibling path <base>/<ns>/<project>.deleted.db.
-	// It is a SEPARATE store (not a bucket in the index — keeps the index's
-	// present-paths-only invariant), a disposable derivative of git: the commit-land
-	// hook keeps it live and a bounded two-trigger repair rebuilds it when absent.
-	// dlMu guards only the map; the bbolt handles are concurrency-safe. dlUpdateFailed
-	// counts best-effort hook failures (like idxUpdateFailed): a failure never fails
-	// the commit; repair is the net.
+	// deletedLogs holds one open per-project deleted-file log (the 2026-06-18
+	// deleted-log directive) keyed by "<namespace>/<project>", at the sibling path
+	// <base>/<ns>/<project>.deleted.db. It is a SEPARATE store (not a bucket in the
+	// index — keeps the index's present-paths-only invariant), a disposable
+	// derivative of git: the commit-land hook keeps it live and a bounded two-trigger
+	// repair rebuilds it when absent. dlMu guards only the map; the bbolt handles are
+	// concurrency-safe. dlUpdateFailed counts best-effort hook failures (the I1
+	// idxUpdateFailed precedent): a failure never fails the commit; repair is the net.
 	dlMu           sync.Mutex
 	deletedLogs    map[string]*deletedlog.Store
 	dlUpdateFailed atomic.Int64
@@ -83,7 +84,7 @@ type FSGitStorage struct {
 	deletedLogRepairDepth int
 	deletedLogMaxEntries  int
 
-	// fixLinksKicks carries post-move fix_links reconciliation requests. A
+	// fixLinksKicks carries post-move fix_links reconciliation requests (I3). A
 	// successful Move does a non-blocking send here (so a move never blocks on a
 	// full channel — it stays a pure rename); the StartIndexSweep goroutine drains
 	// it via its select loop and runs fixLinks. There is no periodic backstop: a
@@ -100,29 +101,29 @@ type FSGitStorage struct {
 	idxRebuildsStale      atomic.Int64
 	idxRebuildsRecreated  atomic.Int64
 
-	// Index repair-sweep passes. A plain atomic incremented once
-	// per reconcile pass, read on scrape via IndexSweepRuns(). Distinct from
-	// rebuilds: a pass that rebuilds nothing still counts (the metric shows the
-	// worker is alive and how often it reconciles).
+	// Index-line class-B: index repair-sweep passes (the 2026-06-05 M2 directive).
+	// A plain atomic incremented once per reconcile pass, read on scrape via
+	// IndexSweepRuns(). Distinct from rebuilds: a pass that rebuilds nothing still
+	// counts (the metric shows the worker is alive and how often it reconciles).
 	idxSweepRuns atomic.Int64
 
-	// Content-search fast-path outcome. One add per content-searching query at the
-	// engage/fallback decision in SearchFiles — fastpath when the healthy index narrows
-	// reads, fallback when no query bigram or an unhealthy/absent index means every
-	// file is read. One atomic per query, never per file (the WalkDir loop is
-	// untouched). Filename-only searches never reach the decision and are counted in
-	// neither. Read via SearchFastpathStats().
+	// I2 content-search fast-path outcome (the 2026-06-05 M2 directive). One add
+	// per content-searching query at the engage/fallback decision in SearchFiles —
+	// fastpath when the healthy index narrows reads, fallback when no query bigram
+	// or an unhealthy/absent index means every file is read. One atomic per query,
+	// never per file (the WalkDir loop is untouched). Filename-only searches never
+	// reach the decision and are counted in neither. Read via SearchFastpathStats().
 	searchFastpath atomic.Int64
 	searchFallback atomic.Int64
 
-	// fix_links worker counters. enqueued/dropped split the post-move kick at
-	// enqueueFixLinks (a full cap-256 channel drops — the dropped count is the key
-	// health signal that link repairs are being lost); this one pair is incremented on
-	// the Move (request) path, one atomic per move. The remaining four run on the
-	// sweep goroutine that drains the kick: rewrites (successful if_match referrer
-	// rewrites), conflicts (VersionConflictError back-offs), and
-	// lookupIndex/lookupTruthscan (referrers answered by the index vs the
-	// discoverReferrers truth-scan). Read via FixLinks* Source methods.
+	// I3 fix_links worker counters (the 2026-06-05 M2 directive). enqueued/dropped
+	// split the post-move kick at enqueueFixLinks (a full cap-256 channel drops —
+	// the dropped count is the key health signal that link repairs are being lost);
+	// this one pair is incremented on the Move (request) path, one atomic per move.
+	// The remaining four run on the sweep goroutine that drains the kick: rewrites
+	// (successful if_match referrer rewrites), conflicts (VersionConflictError
+	// back-offs), and lookupIndex/lookupTruthscan (referrers answered by the index
+	// vs the discoverReferrers truth-scan). Read via FixLinks* Source methods.
 	fixLinksEnqueued        atomic.Int64
 	fixLinksDropped         atomic.Int64
 	fixLinksRewrites        atomic.Int64
@@ -130,24 +131,25 @@ type FSGitStorage struct {
 	fixLinksLookupIndex     atomic.Int64
 	fixLinksLookupTruthscan atomic.Int64
 
-	// lost+found worker counters. sweeps is incremented once per sweepAllProjects pass
-	// (initial + each ticker tick), distinct from actions (a pass that acts on nothing
-	// still counts) — the sweep-pass analogue of idxSweepRuns. disposed/moved split
-	// the two action arms in sweepProject (an untracked file matching shoka.disposable
-	// is deleted; otherwise it is relocated to lost+found); the third arm (tracked →
-	// untouched) is not an action and is not counted. There is deliberately NO
-	// "quarantined" action: the sweep never quarantines — that is the WAL worker's
-	// deposit, already counted as shoka_wal_quarantined_total.
-	// skippedCorrupted/skippedDangerous split the healthy-only gate (sweepProject
-	// returns without acting on a non-healthy project), labelled by the two
-	// non-healthy ProjectStates. Read via LostFound* Source methods.
+	// lost+found worker counters (the 2026-06-05 M3 directive). sweeps is
+	// incremented once per sweepAllProjects pass (initial + each ticker tick),
+	// distinct from actions (a pass that acts on nothing still counts) — the
+	// sweep-pass analogue of idxSweepRuns. disposed/moved split the two action
+	// arms in sweepProject (an untracked file matching shoka.disposable is deleted;
+	// otherwise it is relocated to lost+found); the third arm (tracked → untouched)
+	// is not an action and is not counted. There is deliberately NO "quarantined"
+	// action: the sweep never quarantines — that is the D3 walworker's deposit,
+	// already counted as shoka_wal_quarantined_total (M1). skippedCorrupted/
+	// skippedDangerous split the healthy-only gate (sweepProject returns without
+	// acting on a non-healthy project), labelled by the two non-healthy
+	// ProjectStates. Read via LostFound* Source methods.
 	lostFoundSweeps           atomic.Int64
 	lostFoundDisposed         atomic.Int64
 	lostFoundMoved            atomic.Int64
 	lostFoundSkippedCorrupted atomic.Int64
 	lostFoundSkippedDangerous atomic.Int64
 
-	// Catalog observability counters, surfaced through the metrics Source.
+	// Catalog observability counters, surfaced through the metrics Source (§10).
 	catUpdateFailedWrite   atomic.Int64
 	catUpdateFailedDelete  atomic.Int64
 	catInvariantViolations atomic.Int64
@@ -156,9 +158,9 @@ type FSGitStorage struct {
 	catRebuildSchema       atomic.Int64
 	catRebuildUnreadable   atomic.Int64
 
-	// lazyRescans counts lazy-rescan-on-corrupted-hit invocations: a write that hit
-	// checkWritable's case StateCorrupted and re-ran DetectDrift before deciding.
-	// Observability for the self-extinguishing cost — a healthy project never
+	// lazyRescans counts D1 lazy-rescan-on-corrupted-hit invocations: a write that
+	// hit checkWritable's case StateCorrupted and re-ran DetectDrift before deciding
+	// (B-25). Observability for the self-extinguishing cost — a healthy project never
 	// increments it; a genuinely-corrupted one re-pays per write attempt until
 	// recovery clears it. Surfaced via LazyRescanCount().
 	lazyRescans atomic.Int64
@@ -170,7 +172,7 @@ type FSGitStorage struct {
 	notify *notify.Center
 
 	// scopeCleaner removes authorization grants that reference a deleted namespace/
-	// project BY NAME (the cascade cleanup) from the userstore + oauthstore + invite
+	// project BY NAME (the B-28 cascade cleanup) from the userstore + oauthstore + invite
 	// scopes, so re-creating the same name never resurrects old access. It is wired at
 	// composition (cmd/shoka) over those sibling stores via SetScopeCleaner; storage
 	// only knows the interface, keeping the go-git layer decoupled from the auth stores.
@@ -178,54 +180,56 @@ type FSGitStorage struct {
 	// then perform only the on-disk removal.
 	scopeCleaner ScopeCleaner
 
-	// nsReg is the managed-namespace registry: the EXPLICIT set of namespaces Shoka manages +
-	// their managed project names, at <base>/namespaces.db. It is "what should be" — the
-	// record that outlives a directory's disappearance, which ListNamespaces returns (the
-	// managed set, NOT every subdir) and which the namespace health check compares against
-	// on-disk/git reality. Storage-owned (opened here, not injected like
-	// userstore/oauthstore) because ListNamespaces / CreateNamespace / DeleteNamespace /
-	// Create-/DeleteProject all maintain it.
+	// nsReg is the managed-namespace registry (B-28 ns/proj-management stage A): the
+	// EXPLICIT set of namespaces Shoka manages + their managed project names, at
+	// <base>/namespaces.db. It is "what should be" — the record that outlives a directory's
+	// disappearance, which ListNamespaces returns (the managed set, NOT every subdir) and
+	// which stage B's health check compares against on-disk/git reality. Storage-owned
+	// (opened here, not injected like userstore/oauthstore) because ListNamespaces /
+	// CreateNamespace / DeleteNamespace / Create-/DeleteProject all maintain it.
 	nsReg *nsregistry.Registry
 
-	// moveMu serializes project moves. A move is a SPECIAL op for which coarse locking is
-	// acceptable for safety, so only one move runs at a time — no move-vs-move interleaving
-	// can occur. moving is the set of "<ns>/<project>" keys currently being moved (both the
-	// source and target keys for the duration), which checkWritable consults to refuse writes
-	// to a moving project with the retriable ErrProjectMoving; reads take no lock and are not
-	// fenced (the dir rename is atomic and handles are evicted first, so a racing read sees
-	// the old location or not-found). moveMu (the op-mutex) serializes every SPECIAL op — move
-	// + ns/proj rename — so only one runs at a time. moving holds the "<ns>/<project>" keys
-	// currently being moved or renamed; movingNs holds the namespace names currently being
-	// renamed (a whole-namespace quiesce: a namespace rename relabels every project under it
-	// at once, so checkWritable fences the namespace as a whole rather than
-	// enumerating-and-marking each project, which would race a concurrent project create).
-	// Both are consulted by checkWritable to refuse writes with the retriable ErrProjectMoving
-	// for the op's (short, serialized) duration.
+	// moveMu serializes project moves (B-28 project move). A move is a SPECIAL op for which
+	// coarse locking is acceptable for safety, so only one move runs at a time — no
+	// move-vs-move interleaving can occur. moving is the set of "<ns>/<project>" keys
+	// currently being moved (both the source and target keys for the duration), which
+	// checkWritable consults to refuse writes to a moving project with the retriable
+	// ErrProjectMoving; reads take no lock and are not fenced (the dir rename is atomic and
+	// handles are evicted first, so a racing read sees the old location or not-found).
+	// moveMu (the op-mutex) serializes every SPECIAL op — move + ns/proj rename (B-28) — so
+	// only one runs at a time. moving holds the "<ns>/<project>" keys currently being moved or
+	// renamed; movingNs holds the namespace names currently being renamed (a whole-namespace
+	// quiesce: a namespace rename relabels every project under it at once, so checkWritable
+	// fences the namespace as a whole rather than enumerating-and-marking each project, which
+	// would race a concurrent project create). Both are consulted by checkWritable to refuse
+	// writes with the retriable ErrProjectMoving for the op's (short, serialized) duration.
 	moveMu   sync.Mutex
 	movingMu sync.Mutex
 	moving   map[string]bool
 	movingNs map[string]bool
 
-	// identityDefaults is the configured single-user identity + agent fallback used to
-	// author commits. The per-request agent declaration arrives on the write's context;
-	// this is the floor it resolves against. PROVISIONAL — see internal/identity.
+	// identityDefaults is the configured single-user identity + agent fallback
+	// used to author commits (the 2026-06-01 identity-config directive). The
+	// per-request agent declaration arrives on the write's context; this is the
+	// floor it resolves against. PROVISIONAL — see internal/identity (B-28).
 	identityDefaults identity.Defaults
 
 	changeHandler ChangeHandler
 	logger        *slog.Logger
 
 	// relocWG tracks the non-blocking leftover-relocation goroutine StartupInit
-	// spawns. It is deliberately NOT awaited on the synchronous startup gate — that
-	// would undo the property that listener-startup latency must not include a
-	// whole-tree move. It is awaited only by Close (clean shutdown: an object awaits
-	// its own in-flight goroutine before tearing down) and by in-package tests, which
-	// use it to wait for the relocation deposit to finish before t.TempDir() cleanup
-	// runs.
+	// spawns (D4 / B-38.1). It is deliberately NOT awaited on the synchronous
+	// startup gate — that would undo the D4 §4 property (listener-startup latency
+	// must not include a whole-tree move). It is awaited only by Close (clean
+	// shutdown: an object awaits its own in-flight goroutine before tearing down)
+	// and by in-package tests, which use it to wait for the relocation deposit to
+	// finish before t.TempDir() cleanup runs (B-42 — closes the teardown race
+	// where RemoveAll caught a mid-deposit lost+found directory non-empty).
 	relocWG sync.WaitGroup
 }
 
-// Options carries the storage tunables. Zero values take the component packages'
-// defaults.
+// Options carries the storage-redesign tunables (§12). Zero values take the
+// component packages' defaults.
 type Options struct {
 	FileLock      filelock.Config
 	WALMaxEntries int
@@ -235,10 +239,10 @@ type Options struct {
 	// hooks become no-ops).
 	NotifyCenter *notify.Center
 
-	// Identity is the configured single-user identity + agent fallback used to author
-	// commits. Zero-valued fields fall back to safe built-in defaults so storage
-	// constructed without identity (e.g. in tests) still produces an intentional
-	// author. PROVISIONAL — see internal/identity.
+	// Identity is the configured single-user identity + agent fallback used to
+	// author commits. Zero-valued fields fall back to safe built-in defaults so
+	// storage constructed without identity (e.g. in tests) still produces an
+	// intentional author. PROVISIONAL — see internal/identity (B-28).
 	Identity identity.Defaults
 
 	// DeletedLog carries the deleted-file log tunables (config storage.deleted_log).
@@ -257,10 +261,10 @@ type DeletedLogOptions struct {
 	MaxEntries  int
 }
 
-// deletedLogDefaults resolves unset deleted-log tunables to their defaults (enabled
-// true, repair_depth 50, max_entries 1000). A nil Enabled or a non-positive
-// RepairDepth/MaxEntries means "unset"; the config layer applies its own defaults
-// too, so this only guards storage built without config (e.g. tests).
+// deletedLogDefaults resolves unset deleted-log tunables to the directive's
+// defaults (enabled true, repair_depth 50, max_entries 1000). A nil Enabled or a
+// non-positive RepairDepth/MaxEntries means "unset"; the config layer applies its
+// own defaults too, so this only guards storage built without config (e.g. tests).
 func deletedLogDefaults(o DeletedLogOptions) (enabled bool, repairDepth, maxEntries int) {
 	enabled = o.Enabled == nil || *o.Enabled
 	repairDepth = o.RepairDepth
@@ -283,7 +287,7 @@ type ChangeEvent struct {
 	Path       string
 	CommitHash string
 	Timestamp  time.Time
-	// OldNamespace/OldProject are set only for project_moved: the
+	// OldNamespace/OldProject are set only for project_moved (B-28 project move): the
 	// source the project moved FROM (Namespace/Project hold the new location).
 	OldNamespace string
 	OldProject   string
@@ -293,14 +297,14 @@ type ChangeEvent struct {
 // block (e.g. it should fan out to webhooks asynchronously).
 type ChangeHandler func(ChangeEvent)
 
-// Typed errors returned by the write path. Callers (and the MCP tool layer)
-// distinguish them to produce the structured {reason} responses.
+// Typed errors returned by the write path. Callers (and the MCP tool layer in
+// §8) distinguish them to produce the structured {reason} responses.
 var (
 	// ErrProjectDangerous means the project's .git is unreadable/absent.
 	ErrProjectDangerous = errors.New("project is in dangerous state: git repository is unreadable")
 	// ErrProjectNotFound means the mutation targeted a project that has no git
 	// repository — it was never created (CreateProject git-inits). Without this the
-	// write path silently half-creates a project; the guard in
+	// write path silently half-creates a project (the B-37 phantom); the guard in
 	// checkWritable refuses such ops before any side-effect.
 	ErrProjectNotFound = errors.New("project not found: no git repository at the target path")
 	// ErrProjectCorrupted means the working tree drifted from git HEAD outside
@@ -309,9 +313,9 @@ var (
 	// ErrWriteDisabled means the WAL has backed up past its threshold.
 	ErrWriteDisabled = errors.New("writes are disabled: write-ahead log is full")
 	// ErrProjectMoving means the project is being moved or renamed right now — or its
-	// namespace is being renamed. It is transient and RETRIABLE: the op is a brief,
-	// serialized special op, after which the project is writable again at its new
-	// location/name.
+	// namespace is being renamed (B-28 move + ns/proj rename). It is transient and RETRIABLE:
+	// the op is a brief, serialized special op, after which the project is writable again at
+	// its new location/name.
 	ErrProjectMoving = errors.New("project is being moved or renamed; retry shortly")
 )
 
@@ -376,7 +380,7 @@ func NewFSGitStorageWithOptions(baseDir string, opts Options) (*FSGitStorage, er
 		return nil, fmt.Errorf("failed to open WAL: %w", err)
 	}
 
-	// Managed-namespace registry: a storage-owned sibling bbolt store at
+	// Managed-namespace registry (stage A): a storage-owned sibling bbolt store at
 	// <base>/namespaces.db. Opened here so ListNamespaces/Create/Delete can consult the
 	// MANAGED set from the moment storage exists; the one-time rescue-adopt + the always-
 	// managed `default` are seeded in StartupInit (which captures registry-emptiness first).
@@ -429,7 +433,7 @@ func withIdentityFallback(d identity.Defaults) identity.Defaults {
 
 // Close stops the worker pool and lock reaper. WAL files on disk are preserved.
 func (s *FSGitStorage) Close() error {
-	// Await the non-blocking leftover-relocation goroutine before tearing
+	// Await the non-blocking leftover-relocation goroutine (B-42) before tearing
 	// anything down: an object's Close should not return while a goroutine it
 	// spawned is still depositing into lost+found. This is the shutdown side of
 	// relocWG — production gains a clean shutdown (it rides cmd/shoka/main.go's
@@ -499,8 +503,8 @@ func (s *FSGitStorage) getProjectPath(namespace, projectName string) (string, er
 
 // ProjectPath returns the absolute working-tree path of a project, validating
 // the namespace/project names the same way the read/write paths do. It is the
-// authorized root the ask_the_librarian guard confines reads to; it does not
-// require the project to exist.
+// authorized root the ask_the_librarian guard confines reads to (B-73); it does
+// not require the project to exist.
 func (s *FSGitStorage) ProjectPath(namespace, projectName string) (string, error) {
 	return s.getProjectPath(namespace, projectName)
 }
@@ -532,9 +536,9 @@ func (s *FSGitStorage) CreateProject(namespace, projectName string) error {
 
 // CreateProjectCtx is CreateProject carrying a context so a sender identity (the
 // originating /ws/ui connection or MCP session) flows to the project.create
-// notification, excluding the originator from its own event. A context with no
-// sender (the CreateProject wrapper) dispatches to all subscribers, preserving
-// prior behaviour.
+// notification, excluding the originator from its own event (2026-06-01
+// sender-exclusion directive). A context with no sender (the CreateProject
+// wrapper) dispatches to all subscribers, preserving prior behaviour.
 func (s *FSGitStorage) CreateProjectCtx(ctx context.Context, namespace, projectName string) error {
 	// Normalize the namespace-omitted entry point to the default namespace up front, so the
 	// path, catalog, managed registry, and notification all agree on "default" (the registry
@@ -553,27 +557,27 @@ func (s *FSGitStorage) CreateProjectCtx(ctx context.Context, namespace, projectN
 	if err != nil {
 		if err == git.ErrRepositoryAlreadyExists {
 			// Re-creating an existing project is not a user-visible mutation, but the
-			// managed record must still be consistent: ensure the project
+			// managed record must still be consistent (B-28 stage A): ensure the project
 			// (and its parent namespace) are registered as managed even on this path.
 			return s.registerManagedProject(namespace, projectName)
 		}
 		return fmt.Errorf("failed to initialize git repository: %w", err)
 	}
 	s.setState(namespace, projectName, StateHealthy)
-	// Catalog: the new project gets a catalog DB. catalogFor opens it if a stale DB
-	// somehow exists, else creates it. Failure here is a hard failure for
-	// create_project — the project directory and git repo are left for the operator
-	// to clean up (consistent with "surface the inconsistent state").
+	// Catalog (§5.5): the new project gets a catalog DB. catalogFor opens it if a
+	// stale DB somehow exists, else creates it. Failure here is a hard failure for
+	// create_project — the project directory and git repo are left for the
+	// operator to clean up (consistent with "surface the inconsistent state").
 	if _, cerr := s.catalogFor(namespace, projectName); cerr != nil {
 		s.log().Error("catalog create failed for new project",
 			"namespace", namespace, "project", projectName, "err", cerr)
 		return fmt.Errorf("create catalog: %w", cerr)
 	}
-	// Managed registry: record the project under its namespace, auto-registering the parent
-	// namespace if absent (the safety-net path; the primary route is explicit CreateNamespace
-	// via the management UI). Like the catalog above this is part of bringing the project
-	// under management, so a failure fails the create (the project would otherwise exist on
-	// disk but not in the managed set).
+	// Managed registry (B-28 stage A): record the project under its namespace, auto-
+	// registering the parent namespace if absent (decision 5 — the safety-net path; the
+	// primary route is explicit CreateNamespace via the management UI). Like the catalog
+	// above this is part of bringing the project under management, so a failure fails the
+	// create (the project would otherwise exist on disk but not in the managed set).
 	if rerr := s.registerManagedProject(namespace, projectName); rerr != nil {
 		return rerr
 	}
@@ -604,8 +608,8 @@ func (s *FSGitStorage) WriteFileVersioned(namespace, projectName, path, content,
 	return s.write(context.Background(), "", namespace, projectName, path, content, ifMatchPtr(expectedVersion))
 }
 
-// Write is the write entry point (used by the tool layer). ifMatch nil skips the
-// check; non-nil requires the current etag to equal *ifMatch.
+// Write is the redesign's write entry point (used by the §8 tool layer). ifMatch
+// nil skips the check; non-nil requires the current etag to equal *ifMatch.
 func (s *FSGitStorage) Write(ctx context.Context, sessionID, namespace, projectName, path, content string, ifMatch *string) (string, error) {
 	return s.write(ctx, sessionID, namespace, projectName, path, content, ifMatch)
 }
@@ -625,15 +629,16 @@ func (s *FSGitStorage) write(ctx context.Context, sessionID, namespace, projectN
 }
 
 // writeTransformed is the shared read-modify-write critical section behind write()
-// (whole-file replace) and the partial-edit ops AppendToFile / PatchFile. Under the
-// per-file lock it reads the file's current faithful bytes, enforces if_match against
-// their etag, hands them to transform to compute the new bytes (transform may return a
-// typed error — e.g. *MatchError — to abort with no write), writes the result atomically,
-// appends ONE ordinary "write" WAL entry (so the background worker makes one faithful
-// commit), updates the catalog, and publishes the file.write NOTIFY. transform always sees
-// the SERVER's bytes, so for a partial edit the only LLM-mediated bytes are whatever it
-// splices in. No new lock, WAL op, commit branch, or NOTIFY kind: append/patch are, to
-// every observer, just file writes.
+// (whole-file replace) and the B-36 partial-edit ops AppendToFile / PatchFile.
+// Under the per-file lock it reads the file's current faithful bytes, enforces
+// if_match against their etag, hands them to transform to compute the new bytes
+// (transform may return a typed error — e.g. *MatchError — to abort with no
+// write), writes the result atomically, appends ONE ordinary "write" WAL entry
+// (so the background worker makes one faithful commit), updates the catalog, and
+// publishes the file.write NOTIFY. transform always sees the SERVER's bytes, so
+// for a partial edit the only LLM-mediated bytes are whatever it splices in. No
+// new lock, WAL op, commit branch, or NOTIFY kind: append/patch are, to every
+// observer, just file writes.
 func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespace, projectName, path string, ifMatch *string, requireExisting bool, transform func(current []byte) ([]byte, error)) (string, error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
@@ -665,9 +670,9 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 		if terr != nil {
 			return terr
 		}
-		// Parent-create + atomic write run under the directory-scoped lock: it
-		// serialises this MkdirAll+create against a concurrent empty-dir reaper on
-		// the same parent, closing the MkdirAll→CreateTemp window so the reaper
+		// Parent-create + atomic write run under the directory-scoped lock (B-48):
+		// it serialises this MkdirAll+create against a concurrent empty-dir reaper
+		// on the same parent, closing the MkdirAll→CreateTemp window so the reaper
 		// can never delete the directory between its creation and the file landing
 		// in it. The dir-lock is INNER to the per-file lock already held here
 		// (file-outer, dir-inner — the deadlock-free order; see WithDirLock).
@@ -698,10 +703,10 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 		}); err != nil {
 			return fmt.Errorf("failed to append to WAL: %w", err)
 		}
-		// Catalog update (working tree → WAL → catalog). Best-effort: it never fails the
-		// write, since the working tree and WAL already succeeded.
+		// Catalog update (working tree → WAL → catalog, §5.1). Best-effort: it
+		// never fails the write, since the working tree and WAL already succeeded.
 		s.catalogPut(namespace, projectName, rel, newEtag, len(newContent), fullPath)
-		// Index update: strictly after the authoritative catalog op, equally
+		// Index update (I1): strictly after the authoritative catalog op, equally
 		// best-effort, under the same lock. A failure leaves the index stale for
 		// the repair sweep; it never fails the write.
 		s.indexPut(namespace, projectName, rel, newContent, newEtag)
@@ -712,10 +717,10 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 	}
 	s.pool.Notify()
 	// Notification center: publish only on success, after the write is durable
-	// (atomic file write + WAL append committed under the lock). rel is the cleaned
-	// within-project path, matching the WAL record. The ctx-borne sender (the
-	// originating /ws/ui connection or MCP session) is passed so the center does not
-	// echo this write back to its originator.
+	// (atomic file write + WAL append committed under the lock). rel is the
+	// cleaned within-project path, matching the WAL record. The ctx-borne sender
+	// (the originating /ws/ui connection or MCP session) is passed so the center
+	// does not echo this write back to its originator (2026-06-01 directive).
 	s.notify.NotifyFrom(notify.SenderFrom(ctx), "file.write", namespace+"/"+projectName, rel)
 	return newEtag, nil
 }
@@ -744,11 +749,11 @@ func (s *FSGitStorage) ReadFileWithETag(namespace, projectName, path string) (st
 	content, err := os.ReadFile(fullPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			// Not found in the working tree. Consult the catalog (cold path only): if the
-			// catalog claims this path exists, the core invariant is broken (catalog
-			// membership must imply working-tree presence). Surface it as a warning +
-			// metric + notify event, but still return not-found to the caller. Never
-			// creates a catalog on a read.
+			// Not found in the working tree. Consult the catalog (cold path only):
+			// if the catalog claims this path exists, the core invariant is broken
+			// (catalog membership must imply working-tree presence). Surface it as
+			// a warning + metric + notify event, but still return not-found to the
+			// caller (§5.4 / design-log §6.1). Never creates a catalog on a read.
 			if c := s.catalogForRead(namespace, projectName); c != nil {
 				if had, herr := c.HasFile(rel); herr == nil && had {
 					s.log().Warn("catalog invariant violation: catalog has path but working tree does not",
@@ -802,7 +807,7 @@ func (s *FSGitStorage) ListProjects(namespace string) ([]string, error) {
 	}
 	var projects []string
 	for _, entry := range entries {
-		// Share the single project-eligibility predicate with discoverProjects
+		// Share the single project-eligibility predicate with discoverProjects (B-31)
 		// so the listing the UI/MCP uses can never diverge from discovery: a
 		// dot-prefixed Shoka-internal dir (.shoka-lostfound, .shoka, .drafts, .git) or
 		// a repo-less leftover is not a project and must not be listed.
@@ -824,7 +829,7 @@ func (s *FSGitStorage) DeleteFileVersioned(namespace, projectName, path, expecte
 	return s.deleteFile(context.Background(), "", namespace, projectName, path, ifMatchPtr(expectedVersion))
 }
 
-// Delete is the delete entry point (used by the tool layer).
+// Delete is the redesign's delete entry point (used by the §8 tool layer).
 func (s *FSGitStorage) Delete(ctx context.Context, sessionID, namespace, projectName, path string, ifMatch *string) error {
 	_, err := s.deleteFile(ctx, sessionID, namespace, projectName, path, ifMatch)
 	return err
@@ -849,11 +854,11 @@ func (s *FSGitStorage) deleteFile(ctx context.Context, sessionID, namespace, pro
 		if ifMatch != nil && *ifMatch != currentEtag {
 			return &VersionConflictError{Expected: *ifMatch, Current: currentEtag}
 		}
-		// Delete ordering: catalog → WAL → working tree. Disown before destroying,
-		// so the catalog never claims a path the working tree still lacks. The
-		// catalog delete is best-effort.
+		// Delete ordering (§5.2 / design log §6.2): catalog → WAL → working tree.
+		// Disown before destroying, so the catalog never claims a path the working
+		// tree still lacks. The catalog delete is best-effort.
 		s.catalogDelete(namespace, projectName, rel)
-		// Index update: mirror the catalog delete, best-effort, under the lock.
+		// Index update (I1): mirror the catalog delete, best-effort, under the lock.
 		s.indexDelete(namespace, projectName, rel)
 		id := identity.Resolve(ctx, s.identityDefaults)
 		if _, err := s.wal.Append(wal.Entry{
@@ -872,12 +877,12 @@ func (s *FSGitStorage) deleteFile(ctx context.Context, sessionID, namespace, pro
 		if err := os.Remove(fullPath); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("failed to remove file from disk: %w", err)
 		}
-		// One-level empty-parent reap: the delete may have emptied the parent directory;
-		// reclaim it on the spot — one level only, rm semantics, dir-locked. The
-		// dir-lock is INNER to the per-file lock held here (file-outer, dir-inner). If
-		// the parent still holds other files the reap is a no-op (ENOTEMPTY); if
-		// removing it empties the grandparent, that is reaped only by a later operation
-		// or the sweep backstop (no chain ascent).
+		// One-level empty-parent reap (B-48): the delete may have emptied the
+		// parent directory; reclaim it on the spot — one level only, rm semantics,
+		// dir-locked. The dir-lock is INNER to the per-file lock held here
+		// (file-outer, dir-inner). If the parent still holds other files the reap
+		// is a no-op (ENOTEMPTY); if removing it empties the grandparent, that is
+		// reaped only by a later operation or the sweep backstop (no chain ascent).
 		s.reapEmptyDir(ctx, sessionID, projectPath, filepath.Dir(fullPath))
 		return nil
 	})
@@ -887,7 +892,7 @@ func (s *FSGitStorage) deleteFile(ctx context.Context, sessionID, namespace, pro
 	s.pool.Notify()
 	// Notification center: publish only on success. rel is the cleaned
 	// within-project path, matching the WAL record. The ctx-borne sender is
-	// passed so the originator is not notified of its own delete.
+	// passed so the originator is not notified of its own delete (2026-06-01).
 	s.notify.NotifyFrom(notify.SenderFrom(ctx), "file.delete", namespace+"/"+projectName, rel)
 	return "", nil
 }
@@ -896,8 +901,8 @@ func (s *FSGitStorage) deleteFile(ctx context.Context, sessionID, namespace, pro
 // WAL is full.
 func (s *FSGitStorage) checkWritable(namespace, projectName string) error {
 	// A project being moved/renamed — or any project under a namespace being renamed — is
-	// briefly fenced: refuse writes with a retriable error for the op's (short, serialized)
-	// duration.
+	// briefly fenced (B-28 move + ns/proj rename): refuse writes with a retriable error for
+	// the op's (short, serialized) duration.
 	if s.isMoving(namespace, projectName) || s.isMovingNs(namespace) {
 		return ErrProjectMoving
 	}
@@ -905,18 +910,19 @@ func (s *FSGitStorage) checkWritable(namespace, projectName string) error {
 	case StateDangerous:
 		return ErrProjectDangerous
 	case StateCorrupted:
-		// The in-memory corrupted state may merely be stale. An operator can reconcile
-		// drift out-of-band, after which the tree matches the catalog but nothing has
-		// re-run DetectDrift, so honest writes keep being refused with
-		// reason=corrupted until the next rescan/restart. Look again before refusing:
-		// re-run drift detection, then proceed iff the project is now genuinely
-		// healthy.
+		// B-25 (D1): the in-memory corrupted state may merely be stale. An operator
+		// can reconcile drift out-of-band (commit the working tree by hand — exactly
+		// how this project's own directives/reports are placed), after which the tree
+		// matches the catalog but nothing has re-run DetectDrift, so honest writes
+		// keep being refused with reason=corrupted until the next rescan/restart. Look
+		// again before refusing: re-run drift detection, then proceed iff the project
+		// is now genuinely healthy.
 		//
 		// This recomputes TRUTH, not success. If the bytes actually diverge from the
 		// catalog (an operator content-edit behind Shoka's back), DetectDrift reports
-		// Modified, the state stays corrupted, and the write is still (correctly) refused
-		// — the operator's path then is recovery (RepairTrackedChanges), not a write that
-		// papers over a real divergence.
+		// Modified, the state stays corrupted, and the write is still (correctly)
+		// refused — the operator's path then is recovery (RepairTrackedChanges), not a
+		// write that papers over a real divergence.
 		//
 		// No deadlock: this branch holds no lock (State() RLocked and released before
 		// the switch body), DetectDrift takes no file lock, and the per-file lock is
@@ -940,7 +946,7 @@ func (s *FSGitStorage) checkWritable(namespace, projectName string) error {
 	// so a legitimate project always has a repo; a repo-less path is "not a project".
 	// Without this, a write to a never-created project is silently accepted and
 	// half-creates one — a working-tree dir, a per-project .db, and an un-committable
-	// WAL entry the worker loops on forever. checkWritable is the
+	// WAL entry the worker loops on forever (the B-37 phantom). checkWritable is the
 	// single gate every mutation (write/delete/append/patch/move) funnels through, and
 	// it runs before any side-effect, so the half-project is never born. The state
 	// switch above stays first, so a KNOWN dangerous/corrupted project keeps its own
@@ -987,12 +993,13 @@ func atomicWriteFile(path string, data []byte) error {
 	return nil
 }
 
-// ListFiles returns the non-recursive listing of a project path: the entry names
-// (directories carry a trailing "/") and a parallel map of each entry's
+// ListFiles returns a list of files in a project path (non-recursive).
+// ListFiles returns the non-recursive listing of a project path: the entry
+// names (directories carry a trailing "/") and a parallel map of each entry's
 // working-tree modification time (os.Stat().ModTime()). The map is keyed by the
 // same display name that appears in the returned slice. An entry that vanishes
-// between the directory scan and its stat (fs.DirEntry.Info error) is omitted from
-// both the slice and the map.
+// between the directory scan and its stat (fs.DirEntry.Info error) is omitted
+// from both the slice and the map (§4.3 of the modified_at directive).
 func (s *FSGitStorage) ListFiles(namespace, projectName, path string) ([]string, map[string]time.Time, error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
@@ -1008,10 +1015,11 @@ func (s *FSGitStorage) ListFiles(namespace, projectName, path string) ([]string,
 	}
 
 	// Listing is sourced from the catalog — the set of files Shoka manages — so
-	// working-tree noise (.DS_Store, .claude/, …) never appears. Each entry's
-	// modified_at, by contrast, is the live working-tree mtime: this keeps it
-	// byte-identical with read_summary and the published modified_at contract, so it
-	// is not sourced from the catalog.
+	// working-tree noise (.DS_Store, .claude/, …) never appears (§5.3). Each
+	// entry's modified_at, by contrast, is the live working-tree mtime: this
+	// keeps it byte-identical with read_summary and the shipped 2026-05-30
+	// modified-at contract, whose tests are non-negotiable. (This refines §5.3,
+	// which would have sourced modified_at from the catalog.)
 	cat, err := s.catalogFor(namespace, projectName)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to open catalog: %w", err)
@@ -1151,13 +1159,13 @@ func (s *FSGitStorage) GetCurrentVersion(namespace, projectName, path string) (s
 	return sha256Hex(content), nil
 }
 
-// LazyRescanCount returns the number of lazy rescans run at checkWritable's corrupted
-// branch. It is 0 for a project that never went corrupted; it increments once when a
-// stale-corrupted clean project is unblocked, and once per write attempt for a
-// genuinely-corrupted project until recovery.
+// LazyRescanCount returns the number of D1 lazy rescans run at checkWritable's
+// corrupted branch (B-25 observability). It is 0 for a project that never went
+// corrupted; it increments once when a stale-corrupted clean project is unblocked,
+// and once per write attempt for a genuinely-corrupted project until recovery.
 func (s *FSGitStorage) LazyRescanCount() int64 { return s.lazyRescans.Load() }
 
-// --- WAL / worker observability (for get_server_info and metrics) ---
+// --- WAL / worker observability (for get_server_info §8.6 and metrics §11) ---
 
 // WALPending returns the number of WAL entries awaiting a git commit.
 func (s *FSGitStorage) WALPending() int { return s.wal.PendingCount() }

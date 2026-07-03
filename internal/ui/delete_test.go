@@ -15,13 +15,13 @@ import (
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
-// TestWSUI_DeleteFileEndToEnd covers, over /ws/ui,
+// TestWSUI_DeleteFileEndToEnd is the directive's /ws/ui completion criterion for
 // the trash-can model's server half: a DELETE_FILE from connection A produces a
 // DELETE_ACK to A, removes the file (gone from the working tree, and a delete
 // commit recorded once the WAL drains), pushes a file.delete NOTIFY to connection
 // B, and does NOT echo that NOTIFY back to A (sender exclusion — A drove its own
-// delete behind the client grace, so it self-refreshes). It goes through
-// storage.Delete.
+// delete behind the client grace, so it self-refreshes). It wires the EXISTING
+// storage.Delete; there is no storage or tool change.
 func TestWSUI_DeleteFileEndToEnd(t *testing.T) {
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("ns", "proj"); err != nil {

@@ -4,7 +4,7 @@
 # package-managed sibling of the manual-install template docs/operations/shoka.service
 # (which keeps /usr/local/bin/shoka). The ONLY difference is the ExecStart path:
 # the deb installs the binary to /usr/bin/shoka per Debian policy. Everything else
-# matches that template.
+# matches the B-67 template.
 #
 # Shoka runs in the FOREGROUND and handles SIGTERM/SIGINT with a graceful shutdown;
 # systemd owns backgrounding, restart, and log capture. After install:
@@ -32,7 +32,7 @@ RestartSec=5
 # SIGTERM (the KillSignal default), which is exactly the signal Shoka handles.
 # On stop Shoka drains IN ORDER:
 #   HTTP in-flight requests (up to 5s)
-#     -> leftover-relocation wait
+#     -> leftover-relocation wait (B-42)
 #     -> WAL worker pool drain (UP TO 30s — internal/storage/fs_git.go:329)
 #     -> store/index close
 #     -> webhook delivery drain.

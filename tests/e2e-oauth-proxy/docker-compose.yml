@@ -1,5 +1,7 @@
-# Docker multi-host OAuth e2e harness.
+# B-61 Docker multi-host OAuth e2e harness.
 #
+# Three separate containers on one private network — the real proxied topology
+# (Cloudflare -> reverse proxy -> Shoka), NOT a localhost collapse:
 #   - shoka  : the built server, OAuth MCP transport, external_url = https://shoka.test
 #   - proxy  : Apache httpd terminating TLS, forwarding plain HTTP to shoka:8082
 #   - client : the strict OAuth + PKCE + MCP test driver (its exit code is the assertion)
@@ -10,6 +12,9 @@
 # the client's metadata document. A non-private subnet lets the REAL, unmodified
 # SSRF policy pass exactly as it would for a genuinely public CIMD host. This is a
 # harness network choice, not a product change.
+# Project name: a DEDICATED scope so every up/down/teardown touches ONLY this
+# harness's own stack — never the operator's unrelated containers on the same host
+# (B-63 §3 hard constraint). run.sh always passes `-p shoka-b63-e2e` to match.
 name: shoka-b63-e2e
 
 networks:
@@ -24,7 +29,7 @@ services:
       context: ../..
       dockerfile: tests/e2e-oauth-proxy/shoka/Dockerfile
     environment:
-      # The entrypoint renders the config template with this posture
+      # B-63 §2.3: the entrypoint renders the config template with this posture
       # (cimd|dcr). run.sh sets it per run; default cimd preserves today's behaviour.
       REGISTRATION_MODE: "${REGISTRATION_MODE:-cimd}"
     networks:
@@ -61,7 +66,7 @@ services:
       REDIRECT_URI: "https://client.test/callback"
       CONSENT_CREDENTIAL: "b61-e2e-consent-credential-not-a-secret"
       CA_CERT: "/etc/tls/ca.crt"
-      # Drive the path matching shoka's mode and assert that mode's posture.
+      # B-63 §2.3: drive the path matching shoka's mode and assert that mode's posture.
       REGISTRATION_MODE: "${REGISTRATION_MODE:-cimd}"
     networks:
       - shokanet

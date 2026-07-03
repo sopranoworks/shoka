@@ -96,7 +96,7 @@
   border-color: rgba(220, 70, 70, 0.4);
 }
 
-/* A disabled account's state cell (enable/disable). */
+/* A disabled account's state cell (B-28 enable/disable). */
 .disabled {
   color: #ff9b9b;
   font-weight: 600;
@@ -131,7 +131,7 @@
   min-width: 12rem;
 }
 
-/* Pre-submit invalid state for an empty namespace input. */
+/* Pre-submit invalid state for an empty namespace input (Improvement 3). */
 .invalid {
   border-color: #dc4646;
   box-shadow: 0 0 0 1px rgba(220, 70, 70, 0.45);
@@ -195,7 +195,7 @@
   border-radius: 5px;
 }
 
-/* Lay the one-shot code beside its Copy button. */
+/* Lay the one-shot code beside its Copy button (Improvement 4). */
 .codeRow {
   display: flex;
   align-items: center;

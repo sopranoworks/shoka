@@ -55,8 +55,8 @@ func (s *FSGitStorage) StartSnapshotSweep(ctx context.Context, cfg SnapshotSweep
 // RunSnapshotCycle runs one backup cycle: snapshot every project in scope to the
 // output dir (resilient fan-out), then prune old snapshots. It returns the number
 // of archives written, the number pruned, and an aggregate of any per-project
-// snapshot errors (non-fatal; the others still succeed). It only sequences the
-// fan-out and prune functions; no new git/lock/read surface. It is
+// snapshot errors (non-fatal — phase-2 resilience; the others still succeed). It
+// sequences the phase-2 functions only; no new git/lock/read surface. It is
 // exported so the admin endpoint and tests can drive it directly (no ticker).
 func (s *FSGitStorage) RunSnapshotCycle(ctx context.Context, cfg SnapshotSweepConfig) (written, pruned int, err error) {
 	results, scopeErr := s.SnapshotScope(ctx, cfg.Scope, cfg.OutputDir)

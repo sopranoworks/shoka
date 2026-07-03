@@ -21,8 +21,8 @@ import (
 //
 // The walk reproduces the SAME net deleted set the live commit-land hook maintains
 // (see walkDeletedNetState), so the hook and the walk agree by construction. It
-// never exceeds deletedLogRepairDepth commits — an unbounded full walk costs too
-// much and is not used here.
+// never exceeds deletedLogRepairDepth commits — the unbounded full walk the cost
+// report killed is not used here.
 func (s *FSGitStorage) rebuildDeletedLog(namespace, projectName string) error {
 	recs, err := s.walkDeletedNetState(namespace, projectName)
 	if err != nil {

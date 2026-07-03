@@ -62,7 +62,7 @@ func TestBackupConfig_Validate_OutputDirRequiredWhenEnabled(t *testing.T) {
 }
 
 func TestBackupConfig_Validate_ScopeSyntax(t *testing.T) {
-	for _, ok := range []string{"", "all", "namespace:shoka", "project:shoka/notes-main"} {
+	for _, ok := range []string{"", "all", "namespace:shoka", "project:shoka/maintenance"} {
 		c := baseValidConfig()
 		c.Storage.Backup.Scope = ok
 		if err := c.Validate(); err != nil {

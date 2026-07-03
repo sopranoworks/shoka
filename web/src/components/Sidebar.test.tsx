@@ -44,7 +44,7 @@ function renderSidebar(view: 'explorer' | 'search') {
   render(<RouterProvider router={router as never} />)
 }
 
-describe('Sidebar Explorer pane with no project open', () => {
+describe('Sidebar Explorer pane with no project open (B-31 C)', () => {
   it('renders no EXPLORER heading and no "Choose a project" cushion', () => {
     renderSidebar('explorer')
     expect(screen.queryByText('Choose a project →')).toBeNull()

@@ -67,7 +67,7 @@ Specifically:
 
 This rule exists because directives change between sessions and your memory
 of "what was completed" is unreliable. The cost of re-reading is one MCP call;
-the cost of acting on a stale memory is a wasted developer session and corrupted
+the cost of acting on a stale memory is a wasted Coder session and corrupted
 project state.
 
 ## Workflow
@@ -119,7 +119,8 @@ project state.
 
 ## Forbidden behaviours
 
-The following behaviours are explicitly forbidden:
+The following behaviours have caused real problems in previous sessions and
+are explicitly forbidden:
 
 - **Skipping the directive-listing step** because you believe you remember
   what the latest directive is.
@@ -173,7 +174,7 @@ information that the next agent would need?" If yes, write the report.
 **Format:**
 
 - Path: `reports/progress/<UTC-date>-<short-slug>.md`. Example:
-  `reports/progress/2026-01-15-cache-layout-decisions.md`.
+  `reports/progress/2026-05-30-stress-test-design-decisions.md`.
 - Frontmatter:
   ```yaml
   ---

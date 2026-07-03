@@ -22,11 +22,11 @@ type projectRef struct {
 }
 
 // leftover is a repo-less <namespace>/<project> directory surfaced (not dropped)
-// by discoverProjects: a directory with no .git is not a project but a remnant — an
-// older guard-less write half-created one (dir + per-project .db, no repo), or an
+// by discoverProjects: a directory with no .git is not a project but a remnant — a
+// pre-B-37 guard-less write half-created one (dir + per-project .db, no repo), or an
 // externally-created stray. It is never registered; the non-blocking
-// post-StartupInit relocation step (relocateLeftovers) quarantines it to lost+found.
-// treePath is the leftover directory; dbPaths are its present sibling DBs
+// post-StartupInit relocation step (relocateLeftovers) quarantines it to lost+found
+// (D4 / B-38.1). treePath is the leftover directory; dbPaths are its present sibling DBs
 // (catalog <project>.db, index <project>.index.db, deleted-log <project>.deleted.db) so they
 // are relocated to lost+found WITH the dir rather than stranded as orphans.
 type leftover struct {
@@ -44,13 +44,14 @@ type leftover struct {
 // dot-prefixed entry is Shoka-internal, never a project.
 //
 // A <project> directory with no .git is not a project; rather than being silently
-// dropped (it must never be registered, or it re-adopts a phantom every boot and
-// loops the WAL worker) it is SURFACED on the leftovers list so the post-startup
-// relocation step (relocateLeftovers) can quarantine it to lost+found. The primary
-// project result is unchanged, and the other two callers (scanAllProjects,
-// sweepAllProjects) ignore the leftovers. Discovery does NOT log the leftover: it
-// runs in three callers (incl. the default-on lost+found sweep), so the
-// operator-facing record is emitted once at the relocation step, not on every scan.
+// dropped (the B-37 minimum: it must never be registered, or it re-adopts a phantom
+// every boot and loops the WAL worker) it is SURFACED on the leftovers list so the
+// post-startup relocation step (relocateLeftovers) can quarantine it to lost+found
+// (D4). The primary project result is unchanged, and the other two callers
+// (scanAllProjects, sweepAllProjects) ignore the leftovers. Discovery does NOT log
+// the leftover: it runs in three callers (incl. the default-on lost+found sweep), so
+// the operator-facing record is emitted once at the relocation step, not on every
+// scan.
 func (s *FSGitStorage) discoverProjects() ([]projectRef, []leftover) {
 	var out []projectRef
 	var leftovers []leftover
@@ -72,7 +73,7 @@ func (s *FSGitStorage) discoverProjects() ([]projectRef, []leftover) {
 		}
 		for _, pr := range projEntries {
 			// classifyProjectEntry is the shared predicate ListProjects also routes
-			// through: entrySkip = a "<project>.db" file or a Shoka-internal dot
+			// through (B-31): entrySkip = a "<project>.db" file or a Shoka-internal dot
 			// dir; entryLeftover = a repo-less remnant; entryProject = a real project.
 			switch classifyProjectEntry(nsPath, pr) {
 			case entryLeftover:
@@ -97,16 +98,15 @@ func (s *FSGitStorage) discoverProjects() ([]projectRef, []leftover) {
 
 // hasGitRepo reports whether projectPath is a real, git-backed project: it has a
 // .git entry. CreateProject git-inits every legitimate project, so a .git-less
-// directory is not a project but leftover (for example, half-created by a write
-// that skipped the project guard). Used by the write-path guard (checkWritable) and
-// discovery, so neither the mutation path nor catalog init ever treats a repo-less
-// directory as a project.
+// directory is not a project but leftover (a pre-B-37 guard-less write half-created
+// one). Used by the write-path guard (checkWritable) and discovery, so neither the
+// mutation path nor catalog init ever treats a repo-less directory as a project.
 func hasGitRepo(projectPath string) bool {
 	_, err := os.Stat(filepath.Join(projectPath, ".git"))
 	return err == nil
 }
 
-// StartupInit performs the blocking startup gate: it drains the
+// StartupInit performs the blocking startup gate (directive §6): it drains the
 // WAL into git, then for every project concurrently opens (or rebuilds) its
 // catalog and computes its drift state. It returns only once every project is
 // initialised, so callers can gate the MCP and Web UI listeners on it. A
@@ -115,20 +115,20 @@ func hasGitRepo(projectPath string) bool {
 func (s *FSGitStorage) StartupInit(ctx context.Context) {
 	// Drain first: any pending WAL entries (from a prior run) are committed to git
 	// before catalogs are rebuilt, so a rebuild-from-HEAD reflects every durable
-	// write. (This differs from a per-project "rebuild then drain" ordering because the
-	// WAL is global and the catalog is maintained synchronously on the live write path:
-	// draining first strictly avoids a rebuilt catalog missing a
-	// pending-but-uncommitted write.)
+	// write. (Deviation from §6's per-project "rebuild then drain" ordering, taken
+	// because the WAL is global and the catalog is maintained synchronously on the
+	// live write path — draining first strictly avoids a rebuilt catalog missing a
+	// pending-but-uncommitted write. See the completion report.)
 	s.WaitForWAL(2 * time.Minute)
 
-	// Auto-recover an interrupted SPECIAL op — move or ns/proj rename — BEFORE
+	// Auto-recover an interrupted SPECIAL op — move or ns/proj rename (B-28) — BEFORE
 	// discovery/rescue: resume forward or roll back the journaled op so the managed set +
 	// on-disk state are consistent before anything else reads them — no operator action.
 	s.recoverInterruptedOp()
 
 	projects, leftovers := s.discoverProjects()
 
-	// Managed-namespace registry: the one-time rescue-adopt (only when the
+	// Managed-namespace registry (B-28 stage A): the one-time rescue-adopt (only when the
 	// registry has no managed info yet) + the always-managed `default`. Done before the
 	// per-project init so the managed set is established for the rest of startup.
 	s.reconcileManagedRegistry(projects)
@@ -162,21 +162,21 @@ func (s *FSGitStorage) StartupInit(ctx context.Context) {
 		"projects_dangerous", dangerous,
 	)
 
-	// One-time cleanup of junk deleted-logs: remove only unmarked + empty
-	// <p>.deleted.db files. Runs here, inside the
+	// One-time cleanup of OLD JUNK deleted-logs (2026-06-18): remove only unmarked + empty
+	// <p>.deleted.db files left by the retired over-broad lazy-create. Runs here, inside the
 	// blocking gate before the listeners open, so the server owns every handle (no live race);
 	// guarded by a done-flag so it does NOT re-scan every boot, and it is O(1) per existing
 	// .deleted.db (a marker lookup + an emptiness probe) — never a git walk, never a full scan.
 	s.deletedLogCleanupOnce()
 
-	// Non-blocking: quarantine repo-less leftovers to lost+found AFTER
+	// Non-blocking (D4 / B-38.1): quarantine repo-less leftovers to lost+found AFTER
 	// the blocking gate has done its work. This runs in a goroutine so a whole-tree
 	// move never delays server readiness — the synchronous body above (the latency
 	// path callers gate listeners on) performs no relocation. It is idempotent-safe:
 	// an interrupted relocation is simply retried on the next boot.
 	if len(leftovers) > 0 {
 		// relocWG lets Close (and in-package tests) await this goroutine's
-		// completion. The wait happens off this synchronous body — never
+		// completion (B-42). The wait happens off this synchronous body — never
 		// here — so the readiness gate's latency stays free of the tree move.
 		s.relocWG.Add(1)
 		go func() {
@@ -187,15 +187,15 @@ func (s *FSGitStorage) StartupInit(ctx context.Context) {
 }
 
 // relocateLeftovers quarantines each repo-less leftover surfaced by discoverProjects
-// to lost+found. It is spawned as a goroutine by StartupInit so the blocking startup
-// gate's latency is unchanged. For each leftover it moves the whole
+// to lost+found (D4 / B-38.1). It is spawned as a goroutine by StartupInit so the
+// blocking startup gate's latency is unchanged. For each leftover it moves the whole
 // <namespace>/<project> tree and its sibling <project>.db (when present) into one
-// lost+found <ts> directory via depositTree, then emits a lostfound.quarantined
+// lost+found <ts> directory via D2's depositTree, then emits a lostfound.quarantined
 // NOTIFY (the single operator-facing record — discovery itself stays silent). It is
 // idempotent-safe: a leftover whose tree is already gone (relocated on a prior boot,
 // or a crash-interrupted move) is skipped, not errored; a missing .db is omitted. It
-// writes no git ref and touches only the namespace-root lost+found area, never
-// project history.
+// writes no git ref (Anchor 3 N/A) and touches only the namespace-root lost+found
+// area, never project history.
 func (s *FSGitStorage) relocateLeftovers(leftovers []leftover, now time.Time) {
 	for _, lf := range leftovers {
 		// Idempotency / interrupted-move guard: if the tree is already gone there is
@@ -233,11 +233,11 @@ func (s *FSGitStorage) relocateLeftovers(leftovers []leftover, now time.Time) {
 // upgrading into the managed model, where real namespaces/projects exist on disk under the
 // old "dir exists" model): every discovered .git project + its namespace is adopted as
 // managed, so nothing real is stranded. It is idempotent — once the registry is non-empty
-// it never re-runs (a later valid untracked dir is for the operator-driven manual adopt,
+// it never re-runs (a later valid untracked dir is stage B's operator-driven manual adopt,
 // not an automatic absorption). The adopt predicate is exactly discovery's: a dir is an
 // adoptable project iff it has a .git repo (projects here are already classified entryProject
 // by discoverProjects); repo-less leftovers and empty dirs are NOT adopted. The `default`
-// namespace is then always ensured present.
+// namespace is then always ensured present (decision 3).
 func (s *FSGitStorage) reconcileManagedRegistry(projects []projectRef) {
 	if s.nsReg == nil {
 		return
@@ -339,10 +339,10 @@ func (s *FSGitStorage) rebuildAndRegister(namespace, projectName string) error {
 	return nil
 }
 
-// rebuildCatalog rebuilds a project's catalog from git HEAD. It removes any
-// existing DB file, creates a fresh catalog, and inserts one entry per HEAD
-// path using the WORKING TREE file's content hash, size, and mtime. A HEAD
-// path that is missing from the working tree is logged and the project is
+// rebuildCatalog rebuilds a project's catalog from git HEAD (directive §7). It
+// removes any existing DB file, creates a fresh catalog, and inserts one entry
+// per HEAD path using the WORKING TREE file's content hash, size, and mtime. A
+// HEAD path that is missing from the working tree is logged and the project is
 // marked corrupted (the rare case needing operator attention). A repository
 // with no commits yields an empty catalog.
 func (s *FSGitStorage) rebuildCatalog(namespace, projectName string) (*catalog.Catalog, error) {

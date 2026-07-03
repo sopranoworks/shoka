@@ -64,7 +64,7 @@ func deleteDrain(t *testing.T, s *storage.FSGitStorage, path string) {
 }
 
 // commitHashes returns the commit hashes for path (newest first), via the
-// storage history API only — the tools package must not import go-git.
+// storage history API only — the tools package must not import go-git (Anchor 1).
 func commitHashes(t *testing.T, s *storage.FSGitStorage, path string) []string {
 	t.Helper()
 	hist, err := s.GetHistory("ns", "proj", path, 0)

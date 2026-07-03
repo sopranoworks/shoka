@@ -10,9 +10,9 @@ import (
 )
 
 // makeLeftover creates a repo-less <ns>/<name>/ directory (a nested file inside, no
-// .git) beside the storage's existing projects, optionally with a sibling <name>.db, and
-// returns the matching leftover descriptor. It models the remnant that relocation moves
-// into lost+found.
+// .git) beside the storage's existing projects, optionally with a sibling
+// <name>.db, and returns the matching leftover descriptor. It models the B-38.1
+// remnant D4 relocates.
 func makeLeftover(t *testing.T, s *FSGitStorage, ns, name string, withDB bool) leftover {
 	t.Helper()
 	treePath := filepath.Join(s.baseDir, ns, name)
@@ -46,7 +46,7 @@ func quarantineEventFor(center *notify.Center, ns, name string) *notify.Event {
 
 // TestDiscoverProjects_SurfacesRepolessLeftover: discovery returns a repo-less dir on
 // the leftover list (with its sibling .db) WITHOUT perturbing the primary project
-// result (surface, don't drop).
+// result (§3.1: surface, don't drop).
 func TestDiscoverProjects_SurfacesRepolessLeftover(t *testing.T) {
 	s := newStorageWithCenter(t, notify.NewCenter(16)) // creates real git project ns/proj
 	lf := makeLeftover(t, s, "ns", "stray", true)
@@ -89,7 +89,7 @@ func TestDiscoverProjects_LeftoverWithoutDB(t *testing.T) {
 
 // TestRelocateLeftovers_MovesTreeAndDBToLostFound: a repo-less leftover dir + its .db
 // are relocated into one lost+found <ts> dir via depositTree, the sources are gone,
-// content is intact, and a lostfound.quarantined NOTIFY is emitted.
+// content is intact, and a lostfound.quarantined NOTIFY is emitted (§3.2).
 func TestRelocateLeftovers_MovesTreeAndDBToLostFound(t *testing.T) {
 	center := notify.NewCenter(16)
 	s := newStorageWithCenter(t, center)
@@ -129,8 +129,8 @@ func TestRelocateLeftovers_MovesTreeAndDBToLostFound(t *testing.T) {
 }
 
 // TestRelocateLeftovers_DirOnlyGraceful: a leftover with NO sibling .db relocates the
-// directory alone, without error, and still emits the NOTIFY (a missing .db is
-// tolerated).
+// directory alone, without error, and still emits the NOTIFY (§3.2 graceful missing
+// .db).
 func TestRelocateLeftovers_DirOnlyGraceful(t *testing.T) {
 	center := notify.NewCenter(16)
 	s := newStorageWithCenter(t, center)
@@ -152,7 +152,7 @@ func TestRelocateLeftovers_DirOnlyGraceful(t *testing.T) {
 
 // TestRelocateLeftovers_IdempotentWhenTreeGone: a leftover whose tree is already gone
 // (relocated on a prior boot, or a crash-interrupted move) is skipped silently — no
-// error, no NOTIFY, nothing created (the relocation is idempotent).
+// error, no NOTIFY, nothing created (§6 idempotency).
 func TestRelocateLeftovers_IdempotentWhenTreeGone(t *testing.T) {
 	center := notify.NewCenter(16)
 	s := newStorageWithCenter(t, center)
@@ -181,7 +181,7 @@ func TestRelocateLeftovers_IdempotentWhenTreeGone(t *testing.T) {
 // at boot is quarantined by the non-blocking post-StartupInit step while the real
 // project is registered normally. The relocation runs in a goroutine, so the test
 // waits (bounded poll) for the quarantine NOTIFY rather than asserting a strict
-// gate-returns-before-move ordering.
+// gate-returns-before-move ordering (documented, not raced — §5.2 / baseline §5.2).
 func TestStartupInit_RelocatesLeftover(t *testing.T) {
 	center := notify.NewCenter(64)
 	s := newStorageWithCenter(t, center) // real git project ns/proj
@@ -198,7 +198,7 @@ func TestStartupInit_RelocatesLeftover(t *testing.T) {
 		t.Fatalf("leftover ns/stray was adopted and marked dangerous (state=%v); it must be relocated, not registered", st)
 	}
 
-	// Deterministically await the non-blocking relocation goroutine: once
+	// Deterministically await the non-blocking relocation goroutine (B-42): once
 	// relocWG drains, depositTree has fully returned and the quarantine NOTIFY has
 	// been emitted. Replaces the former bounded poll — no timing, no t.TempDir()
 	// teardown race.

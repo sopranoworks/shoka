@@ -90,8 +90,8 @@ beforeEach(() => {
   fileExists.mockReset()
 })
 
-// The dialog is prefilled with the current location.
-describe('NewFilePage path prefill', () => {
+// Fix #3: the dialog is prefilled with the current location.
+describe('NewFilePage path prefill (B-31 #3)', () => {
   it('prefills the directory of the file it was launched from (in=subdir → "subdir/")', async () => {
     renderNew('/p/ns/proj/new?in=subdir')
     const input = await openSaveDialog()
@@ -105,10 +105,10 @@ describe('NewFilePage path prefill', () => {
   })
 })
 
-// An edited nested path creates the file there — the create call carries the
-// full path (the server makes the intermediate dirs; that side is its own
+// Fix #4: an edited nested path creates the file there — the create call carries
+// the full path (the server makes the intermediate dirs; that side is its own
 // tested concern).
-describe('NewFilePage nested-path create', () => {
+describe('NewFilePage nested-path create (B-31 #4)', () => {
   it('SAVE_FILE carries the full nested path the user typed', async () => {
     fileExists.mockResolvedValue({ exists: false })
     saveFile.mockResolvedValue({ ok: true, path: 'a/b/c.md', etag: 'e1' })

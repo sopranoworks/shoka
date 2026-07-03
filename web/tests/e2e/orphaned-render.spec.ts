@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// The orphaned-data rendering in the Namespace/project management view, in a REAL
+// B-28 — the orphaned-data rendering in the Namespace/project management view, in a REAL
 // browser reached THROUGH THE NORMAL UI PATH (gear → "Namespace / project management" — NOT
 // page.goto to a deep route). Proves the .deleted.db sibling-blindness fix end-to-end on the
 // rendered DOM: a genuine stray `default/shoka.db` (no project dir) renders an orphaned row
-// (full filename + Clean) under the DEFAULT block; a LIVE `shoka/notes-main` with a
-// `notes-main.deleted.db` shows NO orphaned row (the classifier maps it to the live project);
+// (full filename + Clean) under the DEFAULT block; a LIVE `shoka/maintenance` with a
+// `maintenance.deleted.db` shows NO orphaned row (the classifier maps it to the live project);
 // "shoka" appears only under default (no front-end mis-attribution); a live sibling is never
 // offered Clean. RED on reverting the dbBaseName `.deleted.db` branch. Throwaway server +
 // throwaway data — never live data, never live Chrome.
@@ -38,7 +38,7 @@ async function waitForHttp(url: string, timeoutMs = 20000): Promise<void> {
 }
 
 // Seed over /ws/ui while the user store is EMPTY (super-user pass-through): create a live
-// shoka/notes-main project, then write+delete a file so a real maintenance.deleted.db is
+// shoka/maintenance project, then write+delete a file so a real maintenance.deleted.db is
 // produced (created by the op:"delete" commit-land hook).
 async function seed(): Promise<void> {
   const rpc = (ws: WebSocket, type: string, payload: unknown) =>
@@ -57,9 +57,9 @@ async function seed(): Promise<void> {
     ws.addEventListener('open', () => resolve())
     ws.addEventListener('error', () => reject(new Error('seed ws connect failed')))
   })
-  await rpc(ws, 'CREATE_PROJECT', { namespace: 'shoka', projectName: 'notes-main' })
-  await rpc(ws, 'SAVE_FILE', { namespace: 'shoka', projectName: 'notes-main', path: 'doomed.md', content: '# doomed\n' })
-  await rpc(ws, 'DELETE_FILE', { namespace: 'shoka', projectName: 'notes-main', path: 'doomed.md' })
+  await rpc(ws, 'CREATE_PROJECT', { namespace: 'shoka', projectName: 'maintenance' })
+  await rpc(ws, 'SAVE_FILE', { namespace: 'shoka', projectName: 'maintenance', path: 'doomed.md', content: '# doomed\n' })
+  await rpc(ws, 'DELETE_FILE', { namespace: 'shoka', projectName: 'maintenance', path: 'doomed.md' })
   ws.close()
 }
 
@@ -100,16 +100,16 @@ test.beforeAll(async () => {
 
   const base = join(dataDir, 'data')
   // (a) A genuine stray catalog with NO project dir, in the always-managed `default`
-  // namespace: default/shoka.db (named "shoka" like the shoka namespace).
+  // namespace: default/shoka.db (named "shoka" — the field collision that confused the operator).
   mkdirSync(join(base, 'default'), { recursive: true })
   writeFileSync(join(base, 'default', 'shoka.db'), '')
 
-  // (b) Wait for the op:"delete" commit-land hook to have produced the project's .deleted.db
+  // (b) Wait for the op:"delete" commit-land hook to have produced maintenance.deleted.db
   // (it lands after the async WAL commit, post DELETE_ACK).
-  const deletedDb = join(base, 'shoka', 'notes-main.deleted.db')
+  const deletedDb = join(base, 'shoka', 'maintenance.deleted.db')
   const deadline = Date.now() + 15000
   while (!existsSync(deletedDb)) {
-    if (Date.now() > deadline) throw new Error('notes-main.deleted.db was not created by the delete')
+    if (Date.now() > deadline) throw new Error('maintenance.deleted.db was not created by the delete')
     await new Promise((r) => setTimeout(r, 150))
   }
 })
@@ -142,7 +142,7 @@ async function loginAdmin(page: Page) {
 // Reach the management view the way a user does: open a project → gear/Settings → the
 // "Namespace / project management" item. NOT page.goto to a deep route.
 async function openManagementViaUI(page: Page) {
-  await page.goto(`${BASE}/p/shoka/notes-main`)
+  await page.goto(`${BASE}/p/shoka/maintenance`)
   await page.getByRole('button', { name: 'Settings' }).click()
   await page.getByRole('link', { name: 'Namespace / project management' }).click()
   await expect(page.getByRole('heading', { name: 'Namespace / project management' })).toBeVisible()
@@ -167,7 +167,7 @@ test('orphaned rendering: genuine stray shows under default with full filename; 
   // (the classifier maps it to base "maintenance", a live project) — so the shoka block has NO
   // orphaned section at all, and specifically no "maintenance.deleted" row.
   await expect(page.getByTestId('orphaned-shoka')).toHaveCount(0)
-  await expect(page.getByTestId('orphan-shoka-notes-main.deleted')).toHaveCount(0)
+  await expect(page.getByTestId('orphan-shoka-maintenance.deleted')).toHaveCount(0)
 
   // No cross-namespace front-end mis-attribution: "shoka" appears ONLY under the default block.
   await expect(page.getByTestId('orphan-shoka-shoka')).toHaveCount(0)

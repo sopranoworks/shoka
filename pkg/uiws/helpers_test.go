@@ -22,7 +22,7 @@ import (
 )
 
 // withScope wraps a handler so the upgrade request carries a session principal of the
-// given scope — the seam authapi.Middleware fills in production.
+// given scope — the seam authapi.Middleware fills in production (stage 1).
 func withScope(scope string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := auth.Principal{Name: "u", Email: "u@example.com", Scope: scope}

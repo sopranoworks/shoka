@@ -10,11 +10,11 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/wal"
 )
 
-// The storage-side accessors for the per-project deleted-file log. They mirror
-// index_store.go: a lazily-opened per-project handle registry, and a best-effort
-// commit-land hook that updates the live currently-deleted set and NEVER fails
-// the commit. A failed update just leaves the log stale; the bounded two-trigger
-// repair reconciles it.
+// The storage-side accessors for the per-project deleted-file log (the 2026-06-18
+// deleted-log directive). They mirror index_store.go: a lazily-opened per-project
+// handle registry, and a best-effort commit-land hook that updates the live
+// currently-deleted set and NEVER fails the commit. A failed update just leaves
+// the log stale; the bounded two-trigger repair reconciles it.
 //
 // The deleted-log differs from the index in WHERE it is updated: the index rides
 // the per-file lock (it needs only the etag), but the deleted-log needs the
@@ -147,12 +147,13 @@ func (s *FSGitStorage) removeDeletedLogFile(namespace, projectName string) {
 // agree on the same net state. A failure logs + counts (dlUpdateFailed) but NEVER
 // fails the commit — the bounded repair is the safety net.
 //
-// Lazy-create discipline: the store is created ONLY on a real deletion.
+// Lazy-create discipline (2026-06-18): the store is created ONLY on a real deletion.
 // op:"delete" is the sole record-ADDING op, so it alone uses the create-capable
 // deletedLogFor. For write/move, dropping a path from the currently-deleted set is
 // meaningful only if a log already exists (a path can be deleted only after a prior
 // delete created the log), so they use the no-create deletedLogForRead and SKIP when it
-// is absent — a project that never deletes anything never gets an empty <p>.deleted.db.
+// is absent — a project that never deletes anything never gets an empty <p>.deleted.db
+// (the over-broad create-on-write that produced needless empty logs is removed).
 func (s *FSGitStorage) deletedLogApply(e wal.Entry, commitHash string, ts time.Time) {
 	if !s.deletedLogEnabled {
 		return

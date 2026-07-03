@@ -23,7 +23,7 @@ func (h testAS) register(t *testing.T, body, contentType string) *httptest.Respo
 	return rec
 }
 
-// trustDomain seeds a trusted "domain" RegistrationEntry so a DCR client whose
+// trustDomain seeds a trusted "domain" RegistrationEntry (B-71 Stage 2c) so a DCR client whose
 // redirect_uris host matches can register — mirroring how production seeds the dynamic store
 // from trusted_client_metadata_domains at startup.
 func (h testAS) trustDomain(t *testing.T, domain string) {
@@ -35,7 +35,7 @@ func (h testAS) trustDomain(t *testing.T, domain string) {
 
 // trustDomainWithConsent makes domain a trusted "domain" entry that can actually grant
 // /authorize consent: it creates the entry (if absent) and sets its per-domain consent to
-// testCredential. The global consent_credential fallback is retired, so an
+// testCredential. B-71 Stage 2e retired the global consent_credential fallback, so an
 // approve-path test must give the connecting domain its OWN consent — mirroring the operator
 // setting it in the web UI. Idempotent (re-setting consent on an existing entry is fine).
 func (h testAS) trustDomainWithConsent(t *testing.T, domain string) {
@@ -55,7 +55,7 @@ func (h testAS) trustDomainWithConsent(t *testing.T, domain string) {
 }
 
 // registerClient performs a successful DCR registration and returns the issued client_id (an
-// opaque handle). It first trusts the redirect host so the trusted-domain DCR gate admits the
+// opaque handle). It first trusts the redirect host so the Stage 2c DCR gate admits the
 // registration (as production does via the startup seed).
 func (h testAS) registerClient(t *testing.T, redirectURIs []string) string {
 	t.Helper()
@@ -83,7 +83,7 @@ func (h testAS) registerClient(t *testing.T, redirectURIs []string) string {
 // /register issues an opaque, persistent, PUBLIC (no secret) client_id per RFC 7591.
 func TestRegister_IssuesPersistentPublicClient(t *testing.T) {
 	h := newTestAS(t)
-	h.trustDomain(t, "app.example") // the redirect host must be a trusted domain
+	h.trustDomain(t, "app.example") // Stage 2c: the redirect host must be a trusted domain
 	body := `{"redirect_uris":["https://app.example/cb"],` +
 		`"token_endpoint_auth_method":"none",` +
 		`"grant_types":["authorization_code","refresh_token"],` +
@@ -115,7 +115,7 @@ func TestRegister_IssuesPersistentPublicClient(t *testing.T) {
 	if resp.ClientIDIssuedAt == 0 {
 		t.Fatalf("client_id_issued_at must be set")
 	}
-	// Persisted + resolvable on a later request.
+	// Persisted + resolvable on a later request (the B-54 lesson / directive constraint).
 	got, err := h.store.GetClient(resp.ClientID)
 	if err != nil {
 		t.Fatalf("registered client not persisted/resolvable: %v", err)
@@ -260,7 +260,7 @@ func TestToken_UnknownDCRClientReturns401InvalidClient(t *testing.T) {
 	}
 }
 
-// TestRegister_RecordsDomainFromRedirectURIs: a DCR registration records the
+// TestRegister_RecordsDomainFromRedirectURIs (B-71 Stage 2a): a DCR registration records the
 // client's trusted domain (the redirect_uris host) on the RegisteredClient, so its series can
 // later be grouped under a domain like a CIMD one. Record-only — no gate is added.
 func TestRegister_RecordsDomainFromRedirectURIs(t *testing.T) {

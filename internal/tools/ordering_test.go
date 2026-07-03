@@ -16,7 +16,7 @@ type orderTestOut struct{}
 // deliberately non-core-first order, then verifies via a real in-memory
 // tools/list round-trip that the eight core tools come first in the fixed order,
 // no tool is dropped, the non-core tail keeps its (alphabetical) order, and both
-// a core and a non-core tool still dispatch through tools/call.
+// a core and a non-core tool still dispatch through tools/call. (B-49 fix-1.)
 func TestCoreFirstToolsMiddleware_listOrderAndDispatch(t *testing.T) {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-test", Version: "0"}, nil)
 	srv.AddReceivingMiddleware(CoreFirstToolsMiddleware())

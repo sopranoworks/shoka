@@ -73,7 +73,7 @@ func TestPhase4_ListFilesIncludeSummaries(t *testing.T) {
 	assert.Equal(t, "Alpha", out.Summaries["a.md"].Heading)
 }
 
-// TestPhase4_ListFilesModifiedAt covers modified_at on list_files:
+// TestPhase4_ListFilesModifiedAt covers the 2026-05-30 modified_at directive:
 // list_files always returns a modified_at map keyed by every entry, in RFC3339
 // nanosecond format, and (when summaries are requested) each summary's
 // modified_at mirrors the top-level value for the same path.
@@ -116,10 +116,10 @@ func TestPhase4_ListFilesModifiedAt(t *testing.T) {
 	assert.NotEmpty(t, out2.Summaries["a.md"].ModifiedAt)
 }
 
-// TestPhase4_ReadSummaryModifiedAtMatchesListFiles covers read_summary.modified_at:
-// it is the working-tree filesystem mtime (RFC3339 nanosecond UTC), available
-// immediately on write, and byte-identical to both places list_files reports the
-// same path's modified_at.
+// TestPhase4_ReadSummaryModifiedAtMatchesListFiles covers the 2026-05-30
+// read_summary.modified_at directive: read_summary.modified_at is the working-tree
+// filesystem mtime (RFC3339 nanosecond UTC), available immediately on write, and
+// byte-identical to both places list_files reports the same path's modified_at.
 func TestPhase4_ReadSummaryModifiedAtMatchesListFiles(t *testing.T) {
 	s := newToolStorage(t)
 	ctx := context.Background()

@@ -21,7 +21,7 @@ func (fakeSource) WALWriteDisabled() bool           { return false }
 func (fakeSource) CommitStats() (int64, int64)      { return 42, 1 }
 func (fakeSource) LockStats() (int, int64)          { return 2, 5 }
 func (fakeSource) ProjectStates() map[string]string {
-	return map[string]string{"shoka/notes-main": "healthy", "gantry/dev": "corrupted"}
+	return map[string]string{"shoka/maintenance": "healthy", "rohrpost/dev": "corrupted"}
 }
 func (fakeSource) CatalogCounters() (int64, int64, int64, int64, int64, int64, int64) {
 	// updateFailedWrite, updateFailedDelete, invariantViolations,
@@ -29,26 +29,26 @@ func (fakeSource) CatalogCounters() (int64, int64, int64, int64, int64, int64, i
 	return 7, 3, 9, 2, 1, 0, 4
 }
 func (fakeSource) CatalogFileCounts() map[string][2]int {
-	return map[string][2]int{"shoka/notes-main": {12, 4}}
+	return map[string][2]int{"shoka/maintenance": {12, 4}}
 }
 
-// Class-A sources.
+// Class-A sources (the 2026-06-05 M1 directive).
 func (fakeSource) QuarantineStats() (int64, int64)      { return 6, 2 }
 func (fakeSource) IndexCounters() (int64, int64, int64) { return 8, 5, 13 } // failW, failD, rebuilds total
 func (fakeSource) IndexRebuildCounters() (int64, int64) { return 10, 3 }    // stale, recreated
 func (fakeSource) LazyRescanCount() int64               { return 11 }
 
-// Index subsystem sources.
+// Class-B index-line sources (the 2026-06-05 M2 directive).
 func (fakeSource) IndexSweepRuns() int64 { return 14 }
 func (fakeSource) IndexHealthStates() map[string]bool {
-	return map[string]bool{"shoka/notes-main": true, "gantry/dev": false}
+	return map[string]bool{"shoka/maintenance": true, "rohrpost/dev": false}
 }
 func (fakeSource) SearchFastpathStats() (int64, int64)     { return 15, 4 } // fastpath, fallback
 func (fakeSource) FixLinksKickStats() (int64, int64)       { return 20, 1 } // enqueued, dropped
 func (fakeSource) FixLinksWriteStats() (int64, int64)      { return 18, 2 } // rewrites, conflicts
 func (fakeSource) FixLinksReferrerLookups() (int64, int64) { return 16, 3 } // index, truthscan
 
-// lost+found worker sources.
+// lost+found worker sources (the 2026-06-05 M3 directive).
 func (fakeSource) LostFoundSweeps() int64                   { return 21 }
 func (fakeSource) LostFoundActions() (int64, int64)         { return 19, 7 } // disposed, moved
 func (fakeSource) LostFoundProjectsSkipped() (int64, int64) { return 5, 2 }  // corrupted, dangerous
@@ -90,11 +90,11 @@ func TestMetrics_Exposition(t *testing.T) {
 	assert.Contains(t, out, "shoka_filelock_forced_release_total 5")
 
 	// Per-project state: exactly the current state is 1.
-	assert.Contains(t, out, `shoka_project_state{namespace="shoka",project="notes-main",state="healthy"} 1`)
-	assert.Contains(t, out, `shoka_project_state{namespace="shoka",project="notes-main",state="corrupted"} 0`)
-	assert.Contains(t, out, `shoka_project_state{namespace="gantry",project="dev",state="corrupted"} 1`)
+	assert.Contains(t, out, `shoka_project_state{namespace="shoka",project="maintenance",state="healthy"} 1`)
+	assert.Contains(t, out, `shoka_project_state{namespace="shoka",project="maintenance",state="corrupted"} 0`)
+	assert.Contains(t, out, `shoka_project_state{namespace="rohrpost",project="dev",state="corrupted"} 1`)
 
-	// Catalog counters.
+	// Catalog counters (§10).
 	assert.Contains(t, out, "shoka_catalog_invariant_violations_total 9")
 	assert.Contains(t, out, `shoka_catalog_update_failed_total{operation="write"} 7`)
 	assert.Contains(t, out, `shoka_catalog_update_failed_total{operation="delete"} 3`)
@@ -103,9 +103,9 @@ func TestMetrics_Exposition(t *testing.T) {
 	assert.Contains(t, out, `shoka_catalog_rebuild_total{reason="schema_mismatch"} 0`)
 	assert.Contains(t, out, `shoka_catalog_rebuild_total{reason="unreadable"} 4`)
 
-	// Catalog per-project gauges.
-	assert.Contains(t, out, `shoka_catalog_files{namespace="shoka",project="notes-main"} 12`)
-	assert.Contains(t, out, `shoka_catalog_dirs{namespace="shoka",project="notes-main"} 4`)
+	// Catalog per-project gauges (§10).
+	assert.Contains(t, out, `shoka_catalog_files{namespace="shoka",project="maintenance"} 12`)
+	assert.Contains(t, out, `shoka_catalog_dirs{namespace="shoka",project="maintenance"} 4`)
 
 	// Class-A families (M1).
 	assert.Contains(t, out, "shoka_wal_quarantined_total 6")
@@ -116,11 +116,11 @@ func TestMetrics_Exposition(t *testing.T) {
 	assert.Contains(t, out, `shoka_index_rebuilds_total{reason="recreated"} 3`)
 	assert.Contains(t, out, "shoka_lazy_rescans_total 11")
 
-	// Index subsystem families.
+	// Class-B index-line families (M2).
 	assert.Contains(t, out, "shoka_index_sweep_runs_total 14")
 	// Per-project index health: exactly the project's current health is emitted.
-	assert.Contains(t, out, `shoka_index_healthy{namespace="shoka",project="notes-main"} 1`)
-	assert.Contains(t, out, `shoka_index_healthy{namespace="gantry",project="dev"} 0`)
+	assert.Contains(t, out, `shoka_index_healthy{namespace="shoka",project="maintenance"} 1`)
+	assert.Contains(t, out, `shoka_index_healthy{namespace="rohrpost",project="dev"} 0`)
 	assert.Contains(t, out, `shoka_search_fastpath_total{outcome="fastpath"} 15`)
 	assert.Contains(t, out, `shoka_search_fastpath_total{outcome="fallback"} 4`)
 	assert.Contains(t, out, `shoka_fixlinks_kicks_total{outcome="enqueued"} 20`)
@@ -184,7 +184,7 @@ func TestMetrics_Bridge_NilExtraSafe(t *testing.T) {
 // TestMetrics_Bridge_OAuth asserts the OAuth half of the bridge: a supplied
 // OAuthSource extra surfaces the three OAuth families (counts + the active gauge),
 // alongside the notify-drop extra and the storage families — the both-extras-present
-// case. The collector resolves each extra independently by capability.
+// case (M3). The collector resolves each extra independently by capability.
 func TestMetrics_Bridge_OAuth(t *testing.T) {
 	srv := httptest.NewServer(Handler(fakeSource{},
 		fakeNotifyDrops{n: 17},

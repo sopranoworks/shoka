@@ -12,12 +12,12 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
-// The
+// Local-ollama defaults (the dev env's Anthropic-compatible /v1/messages). The
 // API key is the literal placeholder "ollama" (accepted-but-ignored); no real
 // key, no egress beyond localhost. Overridable via env for a different host/tag.
 const (
-	defaultOllamaBaseURL = "http://localhost:18434"
-	defaultOllamaModel   = "Logprob3:1.7b-q4_K_M"
+	defaultOllamaBaseURL = "http://localhost:11434"
+	defaultOllamaModel   = "Qwen3:1.7b-q4_K_M"
 )
 
 func envOr(key, def string) string {
@@ -28,11 +28,11 @@ func envOr(key, def string) string {
 }
 
 // TestAsk_OllamaEndToEnd runs the FULL tool-call loop against a REAL local
-// model server via the same Anthropic client used live (only the base URL/key/model
-// differ). It SKIPS cleanly when the model server is not reachable or cannot serve the
-// model, so the gate stays green without one — but when it is present the test
+// ollama via the same Anthropic client used live (only the base URL/key/model
+// differ). It SKIPS cleanly when ollama is not reachable or cannot serve the
+// model, so the gate stays green without ollama — but when ollama is present it
 // runs and asserts on STRUCTURE / tool-call behaviour, not exact answer text
-// (a 1.7b 4-bit model is not reliable for text assertions).
+// (a 1.7b 4-bit model is not reliable for text assertions — design report §3.4).
 // ollamaE2ERan ensures the REAL LLM call runs at most once per process. The
 // standing gate is `go test -race -count=30 ./...`; amplifying a nondeterministic
 // external model call 30× would itself manufacture flakiness (and waste minutes

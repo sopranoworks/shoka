@@ -104,10 +104,10 @@ func TestMoveToLostFound_CollisionDisambiguated(t *testing.T) {
 
 // --- write-bytes deposit (D3) ---
 
-// TestDepositBytes_RepoAbsent pins the load-bearing property: write-bytes must
+// TestDepositBytes_RepoAbsent is the load-bearing D2 property: write-bytes must
 // succeed when the project's repo — indeed its whole directory — does not exist,
 // because the lost+found area lives under the namespace root, outside any repo.
-// This is the case of a WAL entry for a repo-less project.
+// This is exactly D3's case: a WAL entry for a repo-less project.
 func TestDepositBytes_RepoAbsent(t *testing.T) {
 	s := newIdentityStorage(t) // creates ns/proj; "ghost" below is never created
 	ghostDir := filepath.Join(s.baseDir, "ns", "ghost")
@@ -167,7 +167,7 @@ func TestDepositBytes_CollisionDisambiguated(t *testing.T) {
 // --- move-tree deposit (D4) ---
 
 // TestDepositTree_MovesTreeAndSiblingAtomic moves a whole repo-less tree plus a
-// sibling file into one <ts> dir (a leftover <project>/ tree + its <project>.db).
+// sibling file into one <ts> dir (D4's leftover <project>/ tree + its <project>.db).
 func TestDepositTree_MovesTreeAndSiblingAtomic(t *testing.T) {
 	s := newIdentityStorage(t)
 	nsRoot := filepath.Join(s.baseDir, "ns")

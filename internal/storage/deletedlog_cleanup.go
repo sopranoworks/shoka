@@ -7,16 +7,17 @@ import (
 	"time"
 )
 
-// One-time cleanup of JUNK deleted-logs. A <p>.deleted.db is created only on a real
-// deletion, and every log created that way carries the origin marker. A file made
-// without a deletion (on a plain op:"write", e.g. a maintenance.deleted.db) has NO marker
-// and holds zero deletion records — that, and only that, is what this removes. A MARKED log is
+// One-time cleanup of OLD JUNK deleted-logs (2026-06-18). After the lazy-create fix a
+// <p>.deleted.db is created only on a real deletion, and after the origin-marker fix every
+// such log carries a marker. The files left over from the retired over-broad lazy-create
+// (created on a plain op:"write", e.g. an existing maintenance.deleted.db) have NO marker and
+// hold zero deletion records — that, and only that, is what this removes. A MARKED log is
 // never removed (even if revives emptied it — a legitimate live log); a log with ≥1 record is
 // never removed (no data loss). Both gates are mandatory and O(1) per file (a marker key
 // lookup + a first-key emptiness probe) — never a git walk, never a full record scan.
 //
 // It runs as a ONE-TIME startup pass guarded by a done-flag, NOT a per-boot full scan, and
-// NOT a remotely-invoked op: the startup pass is the safest
+// NOT a remotely-invoked op: per the safe-removal report the startup pass is the safest
 // shape — it runs before the listeners open, so the server owns every handle and there is no
 // live-handle race, and removeDeletedLogFile closes the cached handle before unlinking. The
 // done-flag stops it re-running every boot; a crash before the flag is written just re-runs

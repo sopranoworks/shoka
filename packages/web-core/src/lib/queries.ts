@@ -33,7 +33,7 @@ export function useConnectionsQuery(enabled = true) {
   })
 }
 
-// The dynamic "domain" entries (trusted domain + per-domain TTL + a
+// B-71 Stage 2d: the dynamic "domain" entries (trusted domain + per-domain TTL + a
 // consent-set indicator) for the domain-mode management screen. Admin-gated like the
 // connections query; invalidated after a create/update/delete.
 export const OAUTH_DOMAINS_KEY = ['oauth-domains'] as const
@@ -46,7 +46,7 @@ export function useDomainsQuery(enabled = true) {
   })
 }
 
-// The confidential pre-issued clients (Client ID + Secret) for the
+// B-71 Stage 3: the confidential pre-issued clients (Client ID + Secret) for the
 // confidential-mode management screen. Admin-gated like the domains query; invalidated after an
 // issue/revoke. The secret is never in this list (only on the issue response, once).
 export const OAUTH_CLIENTS_KEY = ['oauth-confidential-clients'] as const

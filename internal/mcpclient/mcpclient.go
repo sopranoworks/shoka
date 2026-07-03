@@ -1,10 +1,10 @@
-// Package mcpclient is the thin MCP client the Shoka CLI is built on. It
+// Package mcpclient is the thin MCP client the Shoka CLI is built on (B-46b). It
 // is deliberately minimal: connect to a Shoka MCP endpoint over Streamable HTTP
 // with a Bearer access token, and call tools. It carries NO Shoka-specific
 // judgement — no ingest rules, no format decisions, no catalog knowledge. All such
-// logic lives in the server-side tools; this package only invokes them:
-// notification filtering and catalog/guard logic stay server-side, and the client
-// never writes into base_dir directly.
+// logic lives in the server-side tools; this package only invokes them. That is
+// the standing Shoka principle (server-side notification filtering, no base_dir
+// direct-write, catalog/guard logic server-side) applied to the client.
 //
 // Authentication is a single Authorization: Bearer header, injected by a tiny
 // RoundTripper on the SDK's StreamableClientTransport.HTTPClient. The richer

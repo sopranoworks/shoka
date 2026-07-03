@@ -188,7 +188,7 @@ test('context menu → Rename… enters inline edit and commits a move', async (
   await row.click({ button: 'right' })
   await page.getByRole('menu').getByRole('button', { name: 'Rename…' }).click()
 
-  const input = sidebar.locator('input')
+  const input = sidebar.locator('input:not([type="search"])')
   await expect(input).toBeVisible()
   await input.fill('inline-renamed.md')
   await input.press('Enter')
@@ -246,6 +246,7 @@ test('REJECTION (drag): dropping onto a folder that already holds the name → c
   await expect(source).toBeVisible()
   await expect(target).toBeVisible()
 
+  // The real offending drop.
   await htmlDragAndDrop(page, source, target)
 
   // Refused: the three-action collision warning appears (no silent overwrite).

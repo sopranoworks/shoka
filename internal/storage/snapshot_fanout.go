@@ -103,7 +103,7 @@ func (s *FSGitStorage) resolveScope(scope Scope) ([]nsProj, error) {
 }
 
 // SnapshotProjectToDir snapshots one project to <outputDir>/<ns>/<proj>/<ts>.tar.gz
-// atomically: it streams SnapshotProject (the lock-free archive) into a
+// atomically: it streams SnapshotProject (the phase-1 lock-free archive) into a
 // temp file in the SAME directory, then os.Rename into place — so a half-written
 // archive is never presented. On any error the temp is removed and no final file
 // is left. Returns the written path. (Mirrors atomicWriteFile's temp+rename

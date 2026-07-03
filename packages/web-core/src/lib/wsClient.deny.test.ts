@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { WsRequestClient, type WsLike } from './wsClient'
 
-// A PERMISSION_DENIED frame surfaces a non-fatal deny toast AND rejects
+// B-28 stage-2: a PERMISSION_DENIED frame surfaces a non-fatal deny toast AND rejects
 // the originating request — the app does not crash and the caller is not left hanging.
 
 class FakeWs implements WsLike {

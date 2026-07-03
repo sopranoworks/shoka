@@ -3,7 +3,7 @@
 // markdown/json/yaml format allowlist. It is shared by every server-side write
 // front door — the MCP write_file tool (internal/tools) and the WebUI /ws/ui
 // SAVE_FILE handler (internal/ui) — so the base64 + allowlist rule has ONE
-// implementation, never a divergent copy.
+// implementation, never a divergent copy (B-28 external file drag-and-drop add).
 package ingest
 
 import (
@@ -13,14 +13,15 @@ import (
 	"strings"
 )
 
-// allowedExts is the CLOSED set of file extensions accepted on EVERY write that flows
-// through DecodeContent — both the default utf8 path and the base64 ingest path. It
-// admits only the formats a coding agent can actually consume — markdown / json / yaml
-// — and rejects everything else, including extensionless paths, so a file an agent
-// cannot use is refused at the boundary regardless of encoding. Extension-based and
-// case-insensitive; no content sniffing (predictable, no guessing). The restriction
-// binds every client using write_file (and the web SAVE_FILE), and the utf8 (default)
-// path is gated as well as the base64 one.
+// allowedExts is the CLOSED set of file extensions accepted on EVERY write that
+// flows through DecodeContent — both the default utf8 path and the base64 ingest
+// path. It admits only the formats a coding agent can actually consume — markdown
+// / json / yaml — and rejects everything else, including extensionless paths, so a
+// file an agent cannot use is refused at the boundary regardless of encoding.
+// Extension-based and case-insensitive; no content sniffing (predictable, no
+// guessing). The restriction binds every client using write_file (and the web
+// SAVE_FILE), as B-46c's directive instructed: the earlier base64-only scoping was
+// a defect, corrected 2026-06-22 so the utf8 (default) path is gated too.
 var allowedExts = map[string]bool{
 	".md":       true,
 	".markdown": true,

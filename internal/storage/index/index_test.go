@@ -185,9 +185,9 @@ func TestMarkerRoundTrip(t *testing.T) {
 	}
 }
 
-// TestRecordForwardCompatibleDecode proves a record holding only "etag" decodes
-// cleanly — the property that lets fields be added without a migration. Such a
-// record must decode with Bigrams nil.
+// TestRecordForwardCompatibleDecode proves an old record (only "etag") decodes
+// cleanly — the property that lets I2/I3 add fields without a migration. After I2
+// added Bigrams, an I1-era record must still decode with Bigrams nil.
 func TestRecordForwardCompatibleDecode(t *testing.T) {
 	idx, err := Create(tmpIndexPath(t), "ns", "proj")
 	if err != nil {
@@ -202,7 +202,7 @@ func TestRecordForwardCompatibleDecode(t *testing.T) {
 		t.Fatalf("decode: ok=%v err=%v etag=%q", ok, err, rec.Etag)
 	}
 	if rec.Bigrams != nil {
-		t.Errorf("an etag-only record must decode with Bigrams nil, got %v", rec.Bigrams)
+		t.Errorf("an I1-era record must decode with Bigrams nil, got %v", rec.Bigrams)
 	}
 }
 

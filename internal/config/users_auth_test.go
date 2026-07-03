@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// The WebUI multi-user login config: allow_first_run_admin defaults TRUE
-// (zero-config first-run wizard, usable right away), an explicit false is kept
+// B-28 stage 1: the WebUI multi-user login config — allow_first_run_admin defaults
+// TRUE (zero-config first-run wizard, usable right away), an explicit false is kept
 // (public deployments close the open-registration window), the session TTL defaults
 // to 30 days, and passkeys are gated on a non-empty rp_id.
 

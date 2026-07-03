@@ -18,20 +18,22 @@ import (
 	"github.com/sopranoworks/shoka/pkg/reqtrace"
 )
 
-// Live-path proof, which a unit test of the middleware alone
-// cannot give.
+// B-57 — the LIVE-PATH proof the B-56 unit test could not give.
 //
-// A unit test that constructs reqtrace.Middleware(logger, surface, true) DIRECTLY
-// proves the dump branch works in isolation, but not that the dump fires on the path
-// requests actually travel: with correct dump code, `server.debug.dump_http` can
-// still reach the live middleware as false, and then no `http request dump` /
-// `http response dump` line is emitted.
+// B-56's unit test constructed reqtrace.Middleware(logger, surface, true) DIRECTLY,
+// proving the dump branch works in isolation. But a live claude.ai connect after
+// B-56 landed emitted NO `http request dump` / `http response dump` line: the dump
+// never fired on the path requests actually travel. The cause was not the dump code
+// (correct) but that `server.debug.dump_http` reached the live middleware as false —
+// the flag was undocumented and its state invisible, so the running config never
+// effectively set it (the B-53 "tests green, live silent" pattern: the test bypassed
+// the config-load + wiring path where the silence lived).
 //
 // These tests close that gap by driving requests through the SAME two seams the live
 // server uses — config.Load (the real YAML→flag parse) and tracedHandler (the real
 // outermost wrap main.go applies to every listener) — instead of constructing the
 // middleware by hand. A regression that breaks the parse or the threading makes these
-// FAIL loud, where a unit test of the middleware alone stays green.
+// FAIL loud, where B-56's unit test stayed green.
 
 // loadDumpConfig writes a minimal real config (dump on/off) to a temp file and loads
 // it through config.Load — the exact parse path the running server uses.
@@ -84,7 +86,8 @@ func runThroughTracedHandler(t *testing.T, cfg *config.Config, surface string, i
 }
 
 // The config-parse path: server.debug.dump_http: true in real YAML must reach the
-// field the middleware reads — pinned by a test, not assumed.
+// field the middleware reads. This is the candidate the live silence pointed at —
+// pinned by a test, not assumed.
 func TestB57_ConfigParse_DumpFlagReachesField(t *testing.T) {
 	if got := loadDumpConfig(t, true).Server.Debug.DumpHTTP; got != true {
 		t.Fatalf("server.debug.dump_http: true did not parse to cfg.Server.Debug.DumpHTTP (got %v)", got)
@@ -98,7 +101,7 @@ func TestB57_ConfigParse_DumpFlagReachesField(t *testing.T) {
 // bearer, JSON body) driven through the real oauth chain (httplog + the OAuth
 // authenticator + oauthListenerHandler) wrapped by tracedHandler with the
 // config-loaded flag emits BOTH dump lines with completeness (method, all headers,
-// full body, status). The dump is RAW — secrets appear VERBATIM and the
+// full body, status). B-59: the dump is now RAW — secrets appear VERBATIM and the
 // «redacted» marker / Authorization fingerprint substitution never appear.
 func TestB59_LivePath_OAuth_DumpFiresVerbatimNoRedaction(t *testing.T) {
 	cfg := loadDumpConfig(t, true)
@@ -126,8 +129,8 @@ func TestB59_LivePath_OAuth_DumpFiresVerbatimNoRedaction(t *testing.T) {
 	oauthInner := httplog.Middleware(slog.Default())(oauthListenerHandler(oauth.DiscoveryConfig{}, nil, inner, oauthAuth))
 
 	// A representative OAuth MCP request: POST to the catch-all with a valid bearer and
-	// a body that carries a code_verifier plus non-secret content — the dump emits it
-	// verbatim.
+	// a body that carries a (formerly redacted) code_verifier plus non-secret content —
+	// B-59 dumps it verbatim.
 	body := `{"jsonrpc":"2.0","method":"initialize","code_verifier":"SECRET-VERIFIER","client_id":"live-client"}`
 	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+validToken)
@@ -161,7 +164,7 @@ func TestB59_LivePath_OAuth_DumpFiresVerbatimNoRedaction(t *testing.T) {
 		t.Errorf("response dump body missing non-secret content:\n%v", respDump["body"])
 	}
 
-	// NO redaction — every secret is dumped VERBATIM (the request bearer + the
+	// B-59: NO redaction — every secret is dumped VERBATIM (the request bearer + the
 	// request-body code_verifier + the response access_token), the Authorization header
 	// appears in clear, and neither the «redacted» marker nor a fingerprint substitution
 	// appears.
@@ -231,8 +234,10 @@ func TestB57_LivePath_AllThreeSurfaces_DumpFires(t *testing.T) {
 	}
 }
 
-// With the flag OFF, the dump lines are absent though reqtrace's `request received`
-// still fires. This test catches a flag that never reaches the middleware.
+// The live symptom reproduced: with the flag OFF (the running state that produced the
+// silence), the dump lines are absent though reqtrace's `request received` still fires
+// — exactly what the live log showed. This is the test that would have caught B-56's
+// silence had it existed.
 func TestB57_LivePath_DumpOff_SilentButTraceStillFires(t *testing.T) {
 	cfg := loadDumpConfig(t, false)
 	full, lines := runThroughTracedHandler(t, cfg, "mcp-oauth",

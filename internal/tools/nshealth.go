@@ -12,7 +12,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/authz"
 )
 
-// Namespace health + recovery ops. Narrow storage
+// Namespace health + recovery ops (B-28 ns/proj-management stage B). Narrow storage
 // capabilities (the recover_project/projectRecoverer pattern) keep StorageService
 // unwidened. *storage.FSGitStorage satisfies them.
 
@@ -90,7 +90,7 @@ type NamespaceRecoverOutput struct {
 // NamespaceRecoverHandler performs one explicit, non-destructive-by-default recovery
 // action. authz: project-level actions need admin on the target namespace (enforced by the
 // AuthzMiddleware via toolLevels + callTarget); namespace-level actions (empty project)
-// are tightened to super-user here (the middleware's namespace-targeted
+// are tightened to super-user here (the part-1 pattern: the middleware's namespace-targeted
 // admin would let a namespace-admin through for its own namespace).
 func NamespaceRecoverHandler(s namespaceRecoverer) func(context.Context, *mcp.CallToolRequest, NamespaceRecoverInput) (*mcp.CallToolResult, NamespaceRecoverOutput, error) {
 	return func(ctx context.Context, req *mcp.CallToolRequest, input NamespaceRecoverInput) (*mcp.CallToolResult, NamespaceRecoverOutput, error) {

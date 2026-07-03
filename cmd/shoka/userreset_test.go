@@ -13,7 +13,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
-// These cover the password-recovery startup-mode core (runUserReset): it
+// These cover the B-28 password-recovery case-2 startup-mode core (runUserReset): it
 // opens the userstore DIRECTLY, resets/clears the named account, and returns — it never
 // serves and binds no listener (structurally: the function contains no server code, like
 // runConfigCheck). The "exits without serving / no --password flag" main()-level
@@ -154,7 +154,7 @@ func TestRunUserReset_ClearTOTP(t *testing.T) {
 // TestRunUserReset_LockedStore_StopServerFirst: the userstore is single-writer, so when
 // it is already open (the server "running"), the reset fails with a clear "stop the
 // server first" message rather than corrupting state or hanging.
-// Without the bolt.ErrTimeout handling the raw "timeout" error would surface
+// RED proof: removing the bolt.ErrTimeout handling surfaces the raw "timeout" error
 // instead of this operator instruction.
 func TestRunUserReset_LockedStore_StopServerFirst(t *testing.T) {
 	dir := t.TempDir()

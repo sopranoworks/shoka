@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// The lost+found worker.
+// The lost+found worker (the 2026-06-02 lost+found worker directive).
 //
 // A periodic background sweep that enforces Shoka's invariant "a project's
 // working tree contains exactly the files git tracks". For every project it
@@ -23,14 +23,16 @@ import (
 // just written through Shoka is catalog-known immediately but not yet in git
 // HEAD; keying on git HEAD would move/delete a legitimate in-flight write. The
 // catalog-relative untracked set is exactly DriftSummary.Added, and the sweep
-// runs only after WaitForWAL so no pending write is mid-flight.
+// runs only after WaitForWAL so no pending write is mid-flight. (This corrects
+// the directive's "not in git index/HEAD" framing — see the 2026-06-02
+// lost-found-worker baseline note.)
 //
-// The worker writes no git commits and no git refs: it
+// The worker writes no git commits and no git refs (Anchors 1+2+3 preserved): it
 // moves and deletes working-tree files and emits NOTIFY events. Its NOTIFY sender
 // is the "shoka-worker" identity so a future worker-side subscriber would be
-// excluded from its own events; it is not a subscriber today, so no exclusion
-// fires. No identity.WithAgent is involved — that seam only attributes commits, and
-// the worker writes none.
+// excluded from its own events (the 2026-06-01 sender-exclusion seam); it is not
+// a subscriber today, so no exclusion fires. No identity.WithAgent is involved —
+// that seam only attributes commits, and the worker writes none.
 
 const (
 	// lostFoundSender is the NOTIFY sender identity stamped on worker events.
@@ -42,12 +44,13 @@ const (
 	// pattern is matching files they did not expect.
 	kindLostFoundDisposed = "lostfound.disposed"
 	// kindLostFoundQuarantined is emitted when something that could NOT be processed
-	// is set aside in lost+found — a WAL entry that can never commit or a
-	// catalog-init leftover tree that was never a project — as distinct from
+	// is set aside in lost+found — a WAL entry that can never commit (D3) or a
+	// catalog-init leftover tree that was never a project (D4) — as distinct from
 	// lostfound.moved, which is the sweep tidying away a stray untracked file.
 	// "quarantined" means "a fault's remains, preserved for an operator"; "moved"
 	// means "routine housekeeping". The deposit primitive (depositBytes/depositTree)
-	// + notifyQuarantined live in lostfound_area.go.
+	// + notifyQuarantined live in lostfound_area.go; D2 defines the kind and helper,
+	// the callers (D3/D4) emit it.
 	kindLostFoundQuarantined = "lostfound.quarantined"
 )
 
@@ -119,7 +122,7 @@ func (s *FSGitStorage) sweepProject(namespace, projectName string) {
 		return
 	}
 
-	// Empty-directory reclamation backstop: reap empty
+	// Empty-directory reclamation backstop (B-48, Direction Y): reap empty
 	// directories the operation-time reap did not catch (e.g. an empty dir present
 	// before reclamation shipped, or one an operation left behind). This rides the
 	// WalkDir DetectDrift already ran — sum.EmptyDirs are dirs with no file
