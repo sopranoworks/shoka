@@ -160,7 +160,7 @@ func newCollector(src Source, extras ...any) *collector {
 		walQuarantineFailed: prometheus.NewDesc("shoka_wal_quarantine_failed_total", "Quarantine attempts whose lost+found deposit failed (entry kept).", nil, nil),
 		indexUpdateFailed:   prometheus.NewDesc("shoka_index_update_failed_total", "Best-effort incremental index updates that failed, by operation.", []string{"operation"}, nil),
 		indexRebuilds:       prometheus.NewDesc("shoka_index_rebuilds_total", "Repair-sweep index rebuilds, by reason.", []string{"reason"}, nil),
-		lazyRescans:         prometheus.NewDesc("shoka_lazy_rescans_total", "D1 lazy-rescan-on-corrupted-hit invocations (self-extinguishing cost).", nil, nil),
+		lazyRescans:         prometheus.NewDesc("shoka_lazy_rescans_total", "Lazy rescans run on a corrupted hit (self-extinguishing cost).", nil, nil),
 		notifyDrops:         prometheus.NewDesc("shoka_notify_subscriber_drops_total", "Notify events dropped because a subscriber's buffer was full.", nil, nil),
 
 		indexSweepRuns: prometheus.NewDesc("shoka_index_sweep_runs_total", "Index repair-sweep reconcile passes (a pass that rebuilds nothing still counts).", nil, nil),

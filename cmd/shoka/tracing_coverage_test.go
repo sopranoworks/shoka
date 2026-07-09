@@ -82,7 +82,7 @@ func mustField(t *testing.T, line map[string]any, msg, key string, want any) {
 
 // --- A token-bearing MCP initialize that 401s on path=/ -----
 
-func TestB53_OAuthListener_TokenBearingInitialize401OnRoot_FullyTraced(t *testing.T) {
+func TestOAuthListener_TokenBearingInitialize401OnRoot_FullyTraced(t *testing.T) {
 	// The catch-all "/" is tagged mcp-dispatch INSIDE auth, so a pre-routing 401
 	// (OAuth succeeded earlier but this MCP request's token is not
 	// accepted here) must show route=unrouted. The validator rejects as invalid-token.
@@ -129,7 +129,7 @@ func plainWrap(enabled bool) func(*slog.Logger, http.Handler) http.Handler {
 	}
 }
 
-func TestB53_PlainListener_Success_FullyTraced(t *testing.T) {
+func TestPlainListener_Success_FullyTraced(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/mcp", nil) // initialize handshake
 	lines := buildAndRun(t, "mcp-plain", plainWrap(false), okHandler(), req)
 
@@ -140,7 +140,7 @@ func TestB53_PlainListener_Success_FullyTraced(t *testing.T) {
 	mustField(t, completed, "request completed", "status", float64(200))
 }
 
-func TestB53_PlainListener_Reject_FullyTraced(t *testing.T) {
+func TestPlainListener_Reject_FullyTraced(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/mcp", nil) // no bearer → missing-bearer
 	lines := buildAndRun(t, "mcp-plain", plainWrap(true), okHandler(), req)
 
@@ -161,7 +161,7 @@ func webWrap(enabled bool) func(*slog.Logger, http.Handler) http.Handler {
 	}
 }
 
-func TestB53_WebListener_Success_FullyTraced(t *testing.T) {
+func TestWebListener_Success_FullyTraced(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/project/status", nil)
 	lines := buildAndRun(t, "web", webWrap(false), okHandler(), req)
 
@@ -172,7 +172,7 @@ func TestB53_WebListener_Success_FullyTraced(t *testing.T) {
 	mustField(t, completed, "request completed", "status", float64(200))
 }
 
-func TestB53_WebListener_Reject_FullyTraced(t *testing.T) {
+func TestWebListener_Reject_FullyTraced(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/project/status", nil) // no bearer
 	lines := buildAndRun(t, "web", webWrap(true), okHandler(), req)
 

@@ -19,7 +19,7 @@ server:
     oauth:
       listen: ":8082"          # 0.0.0.0:8082 — reachable from the proxy container
       external_url: "https://shoka.test"
-      consent_credential: "b61-e2e-consent-credential-not-a-secret"
+      consent_credential: "proxy-e2e-consent-credential-not-a-secret"
       trusted_client_metadata_domains:
         - "client.test"
       access_token_ttl: "1h"
@@ -39,7 +39,7 @@ server:
 
 identity:
   user:
-    name: "B61 Operator"
+    name: "E2E Operator"
     email: "operator@shoka.test"
   agent_default:
     name: "shoka-agent"

@@ -370,7 +370,7 @@ func TestNoNonAtomicRefWritesInStorage(t *testing.T) {
 			"(internal/storage/refwrite.go: advanceHead/writeRefAtomic). go-git's storer "+
 			"(SetReference family) and porcelain (Worktree.Commit/Reset/Checkout, Push/Pull/"+
 			"Fetch/Clone) write refs non-atomically (O_TRUNC before write) and would re-open "+
-			"the 2026-06-02 ref-write race (atomic ref write enforcement).",
+			"the ref-write race that refwrite.go closes.",
 			strings.Join(violations, "\n  "))
 	}
 }

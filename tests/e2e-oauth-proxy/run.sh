@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 
 SHOW_LOGS="${1:-}"
 
-PROJECT="shoka-b63-e2e"
+PROJECT="shoka-oauth-proxy-e2e"
 COMPOSE=(docker compose -p "$PROJECT" -f docker-compose.yml)
 
 echo "==> generating local test certs (idempotent)"

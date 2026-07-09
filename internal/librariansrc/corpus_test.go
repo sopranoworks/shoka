@@ -52,9 +52,9 @@ func TestCorpus_GranularityFix(t *testing.T) {
 	var b strings.Builder
 	for i := 0; i < 8000; i++ {
 		if i == needleLine {
-			b.WriteString("NEEDLE-ITEM B-999: the widget retry budget is 7\n")
+			b.WriteString("NEEDLE-ITEM 999: the widget retry budget is 7\n")
 		} else {
-			fmt.Fprintf(&b, "- B-%04d: routine backlog line padding to grow the file\n", i)
+			fmt.Fprintf(&b, "- item %04d: routine backlog line padding to grow the file\n", i)
 		}
 	}
 	big := b.String()
@@ -70,7 +70,7 @@ func TestCorpus_GranularityFix(t *testing.T) {
 	ctx := context.Background()
 
 	// Search carries the passage offset (the match line).
-	hits, err := corpus.Search(ctx, "NEEDLE-ITEM B-999", 0)
+	hits, err := corpus.Search(ctx, "NEEDLE-ITEM 999", 0)
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}

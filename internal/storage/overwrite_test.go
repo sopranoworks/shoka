@@ -12,7 +12,7 @@ import (
 // backstop — every overwrite is a commit whose parent holds the prior bytes, so
 // a replacement is recoverable. This test pins all four cases, through the exact
 // Write(...,*string) signature the handler calls.
-func TestWriteFile_OverwritesExistingPath_B68(t *testing.T) {
+func TestWriteFile_OverwritesExistingPath(t *testing.T) {
 	s := newTestStorage(t) // git-inits ns/proj
 	ctx := context.Background()
 	const path = "doc.md"

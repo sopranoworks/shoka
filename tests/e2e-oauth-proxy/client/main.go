@@ -112,7 +112,7 @@ func main() {
 	}
 
 	step("DONE", "the complete proxied OAuth + MCP flow succeeded end-to-end on the %s path", strings.ToUpper(mode))
-	fmt.Printf("\nB-63 E2E: PASS (%s mode)\n", mode)
+	fmt.Printf("\nOAuth proxy E2E: PASS (%s mode)\n", mode)
 }
 
 // registrationMode returns the registration posture this run drives, from
@@ -181,7 +181,7 @@ type registrationResponse struct {
 // opaque PUBLIC client (no secret, token_endpoint_auth_method "none", not a URL).
 func registerDCRClient(ctx context.Context, c *http.Client, registrationEndpoint, redirectURI string) string {
 	meta := map[string]any{
-		"client_name":                "b63-e2e-dcr",
+		"client_name":                "oauth-proxy-e2e-dcr",
 		"redirect_uris":              []string{redirectURI},
 		"token_endpoint_auth_method": "none",
 		"grant_types":                []string{"authorization_code", "refresh_token"},
@@ -261,7 +261,7 @@ func waitForReady(ctx context.Context, c *http.Client, publicURL string) {
 func probeUnauthenticated(ctx context.Context, c *http.Client, publicURL string) string {
 	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{` +
 		`"protocolVersion":"2025-06-18","capabilities":{},` +
-		`"clientInfo":{"name":"b61-e2e","version":"0.0.1"}}}`
+		`"clientInfo":{"name":"proxy-e2e","version":"0.0.1"}}}`
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, publicURL+"/mcp", strings.NewReader(body))
 	must(err, "build initialize probe")
 	req.Header.Set("Content-Type", "application/json")
@@ -607,7 +607,7 @@ func strictJSONContentType(ct string) error {
 func authenticatedMCP(ctx context.Context, caPath, publicURL, accessToken string) {
 	httpClient := newCAClient(caPath, accessToken)
 	transport := &mcp.StreamableClientTransport{Endpoint: publicURL + "/mcp", HTTPClient: httpClient}
-	client := mcp.NewClient(&mcp.Implementation{Name: "b61-e2e", Version: "0.0.1"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "proxy-e2e", Version: "0.0.1"}, nil)
 
 	sess, err := client.Connect(ctx, transport, nil)
 	if err != nil {
@@ -780,6 +780,6 @@ func must(err error, what string) {
 
 func fatalf(format string, args ...any) {
 	fmt.Printf("\n[FAIL] %s\n", fmt.Sprintf(format, args...))
-	fmt.Println("\nB-61 E2E: FAIL")
+	fmt.Println("\nOAuth proxy E2E: FAIL")
 	os.Exit(1)
 }

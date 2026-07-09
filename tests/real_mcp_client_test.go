@@ -36,15 +36,15 @@ import (
 // (raw /authorize + /token), then the REAL client connects with the acquired bearer and calls a
 // tool. This keeps the product client thin while testing the end-to-end path through the real client.
 
-// b71Env is a throwaway server exposing both the auth-enforced MCP resource (with the live
+// realClientEnv is a throwaway server exposing both the auth-enforced MCP resource (with the live
 // tools/call scope gate) and the built-in OAuth authorization server, over one shared oauthstore.
-type b71Env struct {
+type realClientEnv struct {
 	store    *oauthstore.Store
 	mcpURL   string
 	oauthURL string
 }
 
-func newB71Env(t *testing.T) b71Env {
+func newRealClientEnv(t *testing.T) realClientEnv {
 	t.Helper()
 	dir := t.TempDir()
 
@@ -113,7 +113,7 @@ func newB71Env(t *testing.T) b71Env {
 	oauthTS = httptest.NewServer(mux)
 	t.Cleanup(oauthTS.Close)
 
-	return b71Env{store: store, mcpURL: mcpTS.URL, oauthURL: oauthTS.URL}
+	return realClientEnv{store: store, mcpURL: mcpTS.URL, oauthURL: oauthTS.URL}
 }
 
 func pkcePair(t *testing.T) (verifier, challenge string) {
@@ -216,8 +216,8 @@ func connectAndCall(t *testing.T, mcpURL, token, tool string, args map[string]an
 }
 
 // (a) self-issued parity: the operator self-issued bearer still connects + calls a tool.
-func TestB71RealClient_SelfIssued(t *testing.T) {
-	env := newB71Env(t)
+func TestRealClient_SelfIssued(t *testing.T) {
+	env := newRealClientEnv(t)
 	rec, err := env.store.NewSeries(oauthstore.SelfIssuedClientID,
 		oauthstore.Principal{Name: "Op Erator", Email: "op@example.test"},
 		"https://rs.example/mcp", "*", "", time.Now(), time.Hour, 24*time.Hour)
@@ -235,8 +235,8 @@ func TestB71RealClient_SelfIssued(t *testing.T) {
 
 // (b) confidential (Client ID + Secret + PKCE): the real client connects with a token acquired via
 // the confidential OAuth flow and calls a tool.
-func TestB71RealClient_Confidential(t *testing.T) {
-	env := newB71Env(t)
+func TestRealClient_Confidential(t *testing.T) {
+	env := newRealClientEnv(t)
 	entry, secret, err := env.store.IssueConfidentialClient("*", "", time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -258,8 +258,8 @@ func TestB71RealClient_Confidential(t *testing.T) {
 // (c) scoped token (allowed vs denied namespace), through the real client — the now-live gate.
 // RED proof: widen the issued scope to "*" → the bar call would be ALLOWED → the deny assertion
 // below fails. The all-access (a)/(b) tokens demonstrate exactly that contrast.
-func TestB71RealClient_ScopedAllowedVsDenied(t *testing.T) {
-	env := newB71Env(t)
+func TestRealClient_ScopedAllowedVsDenied(t *testing.T) {
+	env := newRealClientEnv(t)
 	entry, secret, err := env.store.IssueConfidentialClient("namespace:foo:rw", "", time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -286,8 +286,8 @@ func TestB71RealClient_ScopedAllowedVsDenied(t *testing.T) {
 // (d) finite expiry: a real client's short-lived token stops authorizing after it expires.
 // RED proof: if there were no finite floor / the token never expired, the post-expiry connect
 // would succeed → this fails.
-func TestB71RealClient_FiniteExpiry(t *testing.T) {
-	env := newB71Env(t)
+func TestRealClient_FiniteExpiry(t *testing.T) {
+	env := newRealClientEnv(t)
 	rec, err := env.store.NewSeries(oauthstore.SelfIssuedClientID,
 		oauthstore.Principal{Name: "Op Erator", Email: "op@example.test"},
 		"https://rs.example/mcp", "*", "", time.Now(), 600*time.Millisecond, 600*time.Millisecond)
@@ -308,8 +308,8 @@ func TestB71RealClient_FiniteExpiry(t *testing.T) {
 // (e) dynamic-domain trust: a DCR client under a TRUSTED dynamic "domain" entry completes the full
 // flow and the real client calls a tool; an UNTRUSTED domain is rejected at /register, so no token
 // is ever issued.
-func TestB71RealClient_DynamicDomainTrust(t *testing.T) {
-	env := newB71Env(t)
+func TestRealClient_DynamicDomainTrust(t *testing.T) {
+	env := newRealClientEnv(t)
 	now := time.Now()
 
 	// Trust "trusted.example" with a per-domain consent.

@@ -36,7 +36,7 @@ server:
   debug:
     dump_http: true
 storage:
-  base_dir: "/tmp/shoka-b58"
+  base_dir: "/tmp/shoka-config-check"
 `)
 	var out strings.Builder
 	if err := runConfigCheck(path, &out); err != nil {

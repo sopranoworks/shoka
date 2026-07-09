@@ -87,7 +87,7 @@ func TestRepairTrackedChanges_DoesNotAdoptUntracked(t *testing.T) {
 	}
 
 	// Commit attribution: shoka-recovery system agent as author, configured user
-	// as committer (per identity-config), and the accurate new subject line.
+	// as committer (from the identity configuration), and the accurate new subject line.
 	if c.Author.Name != "shoka-recovery" {
 		t.Errorf("recovery author = %q, want shoka-recovery", c.Author.Name)
 	}

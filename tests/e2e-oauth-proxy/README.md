@@ -72,7 +72,7 @@ dump of what crossed the proxy).
 
 ### Container scope (never touches other containers)
 
-Every compose command is scoped to a **dedicated project** (`-p shoka-b63-e2e`), so
+Every compose command is scoped to a **dedicated project** (`-p shoka-oauth-proxy-e2e`), so
 build / up / down / teardown only ever affect this harness's own stack. The harness
 never runs an unscoped `docker compose down`, `docker stop $(docker ps -q)`,
 `docker system prune`, or any broad name glob — unrelated containers on the same

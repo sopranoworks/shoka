@@ -66,15 +66,15 @@ func TestAppendToFile_BeforeAnchorInsertsUnderLock(t *testing.T) {
 	s := newTestStorage(t)
 	ctx := context.Background()
 	if _, err := s.Write(ctx, "sess", "ns", "proj", "backlog.md",
-		"## Items\n### B-01\n## Cross-cutting (non-items)\ntail\n", nil); err != nil {
+		"## Items\n### Item 01\n## Cross-cutting (non-items)\ntail\n", nil); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 	if _, err := s.AppendToFile(ctx, "sess", "ns", "proj", "backlog.md",
-		"### B-02\n", "before", "## Cross-cutting (non-items)", nil); err != nil {
+		"### Item 02\n", "before", "## Cross-cutting (non-items)", nil); err != nil {
 		t.Fatalf("append before: %v", err)
 	}
 	got, _, _ := s.ReadFileWithETag("ns", "proj", "backlog.md")
-	want := "## Items\n### B-01\n### B-02\n## Cross-cutting (non-items)\ntail\n"
+	want := "## Items\n### Item 01\n### Item 02\n## Cross-cutting (non-items)\ntail\n"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}

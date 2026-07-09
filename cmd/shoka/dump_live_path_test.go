@@ -85,7 +85,7 @@ func runThroughTracedHandler(t *testing.T, cfg *config.Config, surface string, i
 
 // The config-parse path: server.debug.dump_http: true in real YAML must reach the
 // field the middleware reads — pinned by a test, not assumed.
-func TestB57_ConfigParse_DumpFlagReachesField(t *testing.T) {
+func TestConfigParse_DumpFlagReachesField(t *testing.T) {
 	if got := loadDumpConfig(t, true).Server.Debug.DumpHTTP; got != true {
 		t.Fatalf("server.debug.dump_http: true did not parse to cfg.Server.Debug.DumpHTTP (got %v)", got)
 	}
@@ -100,7 +100,7 @@ func TestB57_ConfigParse_DumpFlagReachesField(t *testing.T) {
 // config-loaded flag emits BOTH dump lines with completeness (method, all headers,
 // full body, status). The dump is RAW — secrets appear VERBATIM and the
 // «redacted» marker / Authorization fingerprint substitution never appear.
-func TestB59_LivePath_OAuth_DumpFiresVerbatimNoRedaction(t *testing.T) {
+func TestLivePath_OAuth_DumpFiresVerbatimNoRedaction(t *testing.T) {
 	cfg := loadDumpConfig(t, true)
 
 	const validToken = "LIVE-SECRET-TOKEN"
@@ -182,7 +182,7 @@ func TestB59_LivePath_OAuth_DumpFiresVerbatimNoRedaction(t *testing.T) {
 }
 
 // All three surfaces fire the dump on the live wiring (web / mcp-plain / mcp-oauth).
-func TestB57_LivePath_AllThreeSurfaces_DumpFires(t *testing.T) {
+func TestLivePath_AllThreeSurfaces_DumpFires(t *testing.T) {
 	cfg := loadDumpConfig(t, true)
 
 	cases := []struct {
@@ -233,7 +233,7 @@ func TestB57_LivePath_AllThreeSurfaces_DumpFires(t *testing.T) {
 
 // With the flag OFF, the dump lines are absent though reqtrace's `request received`
 // still fires. This test catches a flag that never reaches the middleware.
-func TestB57_LivePath_DumpOff_SilentButTraceStillFires(t *testing.T) {
+func TestLivePath_DumpOff_SilentButTraceStillFires(t *testing.T) {
 	cfg := loadDumpConfig(t, false)
 	full, lines := runThroughTracedHandler(t, cfg, "mcp-oauth",
 		httplog.Middleware(slog.Default())(okHandler()),
