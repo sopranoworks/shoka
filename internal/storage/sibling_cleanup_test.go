@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Tests against orphaned misdetection: the .deleted.db-aware classifier,
+// Tests for the 2026-06-18 orphaned-misdetection bugfix: the .deleted.db-aware classifier,
 // the shared per-project sibling-path set routed through every lifecycle op, and the Clean
 // live-sibling data-loss guard.
 
@@ -38,7 +38,7 @@ func bfDeleteCommit(t *testing.T, s *FSGitStorage, ns, proj, path string) {
 	s.WaitForWAL(30 * time.Second)
 }
 
-// The classifier recognises .deleted.db: a LIVE project with all three sibling
+// #1 (core) — the classifier recognises .deleted.db: a LIVE project with all three sibling
 // DBs produces NO orphaned entry; a genuine stray catalog with no project dir still IS one.
 func TestBugfix_ClassifierRecognizesDeletedDB(t *testing.T) {
 	s := newEmptyStorage(t)
@@ -70,7 +70,7 @@ func TestBugfix_ClassifierRecognizesDeletedDB(t *testing.T) {
 	}
 }
 
-// DeleteProject removes the deleted-log sibling too (no stranded <p>.deleted.db).
+// #2 — DeleteProject removes the deleted-log sibling too (no stranded <p>.deleted.db).
 func TestBugfix_DeleteProjectRemovesDeletedLog(t *testing.T) {
 	s := newEmptyStorage(t)
 	if err := s.CreateProject("ns", "p"); err != nil {
@@ -97,7 +97,7 @@ func TestBugfix_DeleteProjectRemovesDeletedLog(t *testing.T) {
 	}
 }
 
-// MoveProject relocates the deleted-log sibling to the destination namespace.
+// #2 — MoveProject relocates the deleted-log sibling to the destination namespace.
 func TestBugfix_MoveRelocatesDeletedLog(t *testing.T) {
 	s := newEmptyStorage(t)
 	if err := s.CreateNamespace("dst"); err != nil {
@@ -119,7 +119,7 @@ func TestBugfix_MoveRelocatesDeletedLog(t *testing.T) {
 	}
 }
 
-// RenameProject relocates the deleted-log sibling to the new name.
+// #2 — RenameProject relocates the deleted-log sibling to the new name.
 func TestBugfix_RenameRelocatesDeletedLog(t *testing.T) {
 	s := newEmptyStorage(t)
 	if err := s.CreateProject("ns", "old"); err != nil {
@@ -138,7 +138,7 @@ func TestBugfix_RenameRelocatesDeletedLog(t *testing.T) {
 	}
 }
 
-// Leftover relocation bundles the index AND deleted-log siblings (not just the catalog),
+// #2 — leftover relocation bundles the index AND deleted-log siblings (not just the catalog),
 // so a repo-less leftover never strands one.
 func TestBugfix_LeftoverBundlesAllSiblings(t *testing.T) {
 	s := newEmptyStorage(t)
@@ -164,7 +164,7 @@ func TestBugfix_LeftoverBundlesAllSiblings(t *testing.T) {
 	}
 }
 
-// Data-loss guard: CleanOrphanedSibling REFUSES a live project's .deleted.db/.index.db
+// #3 (core, data-loss) — CleanOrphanedSibling REFUSES a live project's .deleted.db/.index.db
 // sibling (the live log survives), but still cleans a genuine stray's every sibling.
 func TestBugfix_CleanRefusesLiveSiblingButCleansStray(t *testing.T) {
 	s := newEmptyStorage(t)

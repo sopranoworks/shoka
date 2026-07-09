@@ -8,10 +8,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Index metric accessors. These pin the increment sites and the Source-method shapes
-// the metrics collector reads on scrape. They are read-only/additive — the underlying
-// sweep/search/fix_links behaviour is exercised by index_sweep_test.go /
-// index_fulltext_test.go / fixlinks_test.go and is unchanged.
+// Index-line class-B metric accessors (the 2026-06-05 M2 directive). These pin the
+// increment sites and the Source-method shapes the metrics collector reads on
+// scrape. They are read-only/additive — the underlying sweep/search/fix_links
+// behaviour is exercised by index_sweep_test.go / index_fulltext_test.go /
+// fixlinks_test.go and is unchanged.
 
 func TestIndexSweepRuns_CountsPassesNotRebuilds(t *testing.T) {
 	s, _ := newStore(t, Options{})

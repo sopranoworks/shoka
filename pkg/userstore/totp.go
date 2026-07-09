@@ -8,7 +8,7 @@ import (
 )
 
 // totpPeriod is the standard RFC 6238 step (30s). totpSkew=1 accepts the adjacent
-// step on each side (±1 step) to tolerate clock drift.
+// step on each side (±1 step) to tolerate clock drift, as the directive specifies.
 const (
 	totpPeriod = 30
 	totpSkew   = 1

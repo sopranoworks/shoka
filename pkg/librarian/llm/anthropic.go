@@ -40,7 +40,7 @@ func newAnthropicClient(cfg LLMConfig) Client {
 
 // CreateMessage performs one round-trip via client.Messages.New, converting
 // neutral params in and the SDK reply out. It does NOT set tool_choice —
-// some model servers do not support it; the loop lets the model
+// ollama does not support it (design report §3.2); the loop lets the model
 // choose to call a tool or answer.
 func (a *anthropicClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
 	body := anthropic.MessageNewParams{

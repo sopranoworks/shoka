@@ -14,15 +14,15 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/wal"
 )
 
-// Move is the move entry point (used by the MCP tool layer and /ws/ui).
+// Move is the redesign's move entry point (used by the §8 tool layer and /ws/ui).
 // It renames sourcePath to targetPath within one project as a PURE, atomic,
 // history-preserving git rename — a path change and nothing else. Inbound-link
-// auto-update is decoupled and disabled; the second
+// auto-update was decoupled and disabled on 2026-06-03 (backlog B-33); the second
 // return value (links rewritten) is therefore always 0. The dormant rewriter is
 // retained for re-enablement once a reverse-link index exists — see
 // rewriteInboundLinksForMove.
 //
-// ifMatch carries a dual optimistic-concurrency semantic: when the target
+// ifMatch carries a dual optimistic-concurrency semantic (§1.3): when the target
 // already exists it validates the TARGET's etag (explicit-overwrite intent); when
 // the target does not exist it validates the SOURCE's etag. A target that exists
 // with no ifMatch is refused (a move never silently overwrites). All conflicts
@@ -48,21 +48,22 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 		return "", 0, err
 	}
 
-	// Link auto-update on move is DECOUPLED and disabled. A move is
+	// Link auto-update on move is DECOUPLED and disabled (backlog B-33,
+	// directives/2026-06-03-shoka-move-file-disable-link-rewrite.md). A move is now
 	// a PURE path change: an atomic, history-preserving git rename and nothing else.
 	// The move performs NO referrer scan, the WAL entry carries NO Aux, and
 	// linksRewritten is ALWAYS 0. The inbound-link rewriter is retained dormant
 	// (rewriteInboundLinksForMove + discoverReferrers + linkrewrite.go) so a future
-	// reverse-link index can re-enable it by RE-WIRING, not re-implementing —
+	// reverse-link-index directive re-enables it by RE-WIRING, not re-implementing —
 	// see rewriteInboundLinksForMove for the re-enablement seam. The per-move
-	// full-corpus referrer scan the original implementation did is what made it not
-	// viable; it is gone, not parked behind a flag.
+	// full-corpus referrer scan the original implementation did is exactly what the
+	// operator judged not viable; it is gone, not parked behind a flag.
 
 	// Lock set: source + target only. WithLocks (not WithLock) is still required —
 	// the two paths usually hash to different stripes, and the stripe mutexes are
 	// non-reentrant + hash-shared, so a deadlock-free 2-path atomic acquisition
-	// needs WithLocks' canonical-order, de-duplicated locking. The primitive is kept;
-	// it locks ≤2 paths instead of source+target+referrers.
+	// needs WithLocks' canonical-order, de-duplicated locking. The primitive is kept
+	// (B-33 §"Lock scope"): it now locks ≤2 paths instead of source+target+referrers.
 	lockPaths := []string{srcFull, dstFull}
 
 	var newEtag string
@@ -76,7 +77,7 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 		}
 		srcEtag := sha256Hex(src)
 
-		// Dual if_match semantic + no-silent-overwrite policy. Unchanged by
+		// Dual if_match semantic + no-silent-overwrite policy (§1.3). Unchanged by
 		// the link-rewrite decoupling — it lives entirely here, independent of any
 		// referrer handling.
 		dstExisting, dstErr := os.ReadFile(dstFull)
@@ -102,9 +103,10 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 		// Working tree mutations (layer 1, ground truth). Order: write destination,
 		// then remove the source last — so a crash mid-operation never leaves the
 		// content unreachable from both paths. No referrer files are touched (a move
-		// is a pure rename). Destination parent-create + atomic write under the
-		// directory-scoped lock, exactly as writeTransformed: serialises against a
-		// concurrent empty-dir reaper on the destination parent, closing the
+		// is a pure rename).
+		// Destination parent-create + atomic write under the directory-scoped lock
+		// (B-48), exactly as writeTransformed: serialises against a concurrent
+		// empty-dir reaper on the destination parent, closing the
 		// MkdirAll→CreateTemp window. Dir-lock is INNER to the per-file locks
 		// (src+dst) already held here.
 		if werr := s.locks.WithDirLock(ctx, sessionID, filepath.Dir(dstFull), func() error {
@@ -121,7 +123,7 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 		if err := os.Remove(srcFull); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("move: remove source: %w", err)
 		}
-		// One-level empty-parent reap of the SOURCE's directory: the move
+		// One-level empty-parent reap of the SOURCE's directory (B-48): the move
 		// just emptied it, so reclaim it on the spot — one level, rm semantics,
 		// dir-locked. The destination parent is NOT reaped (it now holds dstFull).
 		// A src parent that equals the dst parent stays (non-empty: holds dst).
@@ -132,7 +134,7 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 		// Catalog (best-effort, mirrors write/delete): disown source, adopt dest.
 		s.catalogDelete(namespace, projectName, srcRel)
 		s.catalogPut(namespace, projectName, dstRel, newEtag, len(movedContent), dstFull)
-		// Index update: mirror the catalog move — disown source, adopt dest.
+		// Index update (I1): mirror the catalog move — disown source, adopt dest.
 		// Best-effort, under the locks, strictly after the catalog op.
 		s.indexDelete(namespace, projectName, srcRel)
 		s.indexPut(namespace, projectName, dstRel, movedContent, newEtag)
@@ -164,10 +166,10 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 	}
 
 	s.pool.Notify()
-	// file.move carries both source and target; the ctx-borne sender excludes
-	// the originating connection from its own event.
+	// file.move carries both source and target (§1.5); the ctx-borne sender excludes
+	// the originating connection from its own event (2026-06-01 sender-exclusion).
 	s.notify.NotifyMoveFrom(notify.SenderFrom(ctx), namespace+"/"+projectName, srcRel, dstRel)
-	// Post-move fix_links kick: a non-blocking enqueue, so the move stays a
+	// Post-move fix_links kick (I3): a non-blocking enqueue, so the move stays a
 	// pure rename and never blocks. The kick — not the move — carries the only
 	// write-to-truth link repair, performed asynchronously by the index sweep
 	// goroutine. linksRewritten is still 0: the move rewrites no referrer itself.
@@ -176,10 +178,11 @@ func (s *FSGitStorage) Move(ctx context.Context, sessionID, namespace, projectNa
 }
 
 // rewriteInboundLinksForMove is the DORMANT inbound-link-rewrite pipeline for a
-// move, and the re-enablement seam. storage.Move no longer calls it: link
-// auto-update on move was decoupled and disabled because finding
+// move, and the B-33 RE-ENABLEMENT SEAM. storage.Move no longer calls it: link
+// auto-update on move was decoupled and disabled on 2026-06-03
+// (directives/2026-06-03-shoka-move-file-disable-link-rewrite.md) because finding
 // referrers required rescanning the whole project's markdown on EVERY move (there
-// is no reverse-link index), which made it not viable. The discovery
+// is no reverse-link index), which the operator judged not viable. The discovery
 // (discoverReferrers), the goldmark rewriter (rewriteLinks, linkrewrite.go), and
 // the Aux assembly here are all retained intact and tested directly
 // (TestMove_DormantInboundLinkRewriteSeam, TestRewriteLinks) so re-enabling

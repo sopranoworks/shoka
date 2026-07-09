@@ -18,10 +18,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Storage-side tests: the repo-absent classification in commitEntry and the
-// end-to-end quarantine of a permanently-uncommittable WAL entry to lost+found. The
-// walworker-level mechanics (process() returns, pool-not-saturated, backstop) live
-// in internal/storage/walworker/quarantine_test.go.
+// D3 storage-side tests (B-38.2): the repo-absent classification in commitEntry and
+// the end-to-end quarantine of a permanently-uncommittable WAL entry to lost+found.
+// The walworker-level mechanics (process() returns, pool-not-saturated, backstop)
+// live in internal/storage/walworker/quarantine_test.go.
 
 // findLostFoundFile returns the deposited path under <base>/<ns>/.shoka-lostfound/
 // <project>/ whose tail matches relPath, or "" if none.
@@ -41,7 +41,7 @@ func findLostFoundFile(t *testing.T, baseDir, ns, project, relPath string) strin
 	return found
 }
 
-// TestCommitEntry_RepoAbsentReturnsPermanentSignal pins that commitEntry classifies
+// TestCommitEntry_RepoAbsentReturnsPermanentSignal pins §4.1: commitEntry classifies
 // a repo-absent project as PERMANENT (wrapping walworker.ErrCommitPermanent) so the
 // walworker quarantines instead of looping — while keeping the underlying go-git
 // cause in the chain for diagnostics and keeping the existing dangerous marking.
@@ -63,13 +63,13 @@ func TestCommitEntry_RepoAbsentReturnsPermanentSignal(t *testing.T) {
 		"the project is still marked dangerous (its state is genuinely bad)")
 }
 
-// TestWALWorker_RepoAbsentEntryQuarantinedToLostFound is the end-to-end path: a WAL
-// entry for a repo-absent project drains, its content is deposited to lost+found at
-// the original path (repo absent), the entry leaves the WAL, the project repo is NOT
-// created, and the lostfound.quarantined NOTIFY fires. The entry is injected
-// directly into the WAL because the write guard blocks a repo-less write at
+// TestWALWorker_RepoAbsentEntryQuarantinedToLostFound is the end-to-end §4.2 path: a
+// WAL entry for a repo-absent project drains, its content is deposited to lost+found
+// at the original path (repo absent), the entry leaves the WAL, the project repo is
+// NOT created, and the lostfound.quarantined NOTIFY fires. The entry is injected
+// directly into the WAL because the B-37 write guard blocks a repo-less write at
 // checkWritable — but a pre-existing / otherwise-permanent entry still reaches the
-// worker, which is exactly the class the quarantine handles.
+// worker, which is exactly the class D3 handles.
 func TestWALWorker_RepoAbsentEntryQuarantinedToLostFound(t *testing.T) {
 	center := notify.NewCenter(64)
 	s, dir := newStore(t, Options{NotifyCenter: center})
@@ -103,7 +103,7 @@ func TestWALWorker_RepoAbsentEntryQuarantinedToLostFound(t *testing.T) {
 	}, 2*time.Second, 10*time.Millisecond, "lostfound.quarantined must be emitted for the quarantined entry")
 }
 
-// TestWALWorker_RepoAbsentEntryQuarantinedOnBootReplay pins that a pre-existing
+// TestWALWorker_RepoAbsentEntryQuarantinedOnBootReplay pins §4.3: a pre-existing
 // permanent entry (left from a previous run) is quarantined on its FIRST process()
 // at boot — not looped — and does NOT replay on the next boot (it left the WAL).
 func TestWALWorker_RepoAbsentEntryQuarantinedOnBootReplay(t *testing.T) {

@@ -14,12 +14,12 @@ import (
 )
 
 // ScopeCleaner removes authorization grants that reference a deleted namespace or
-// project BY NAME (the namespace/project-management cascade cleanup). It is wired at
+// project BY NAME (the B-28 namespace/project-management cascade cleanup). It is wired at
 // composition time (cmd/shoka) over the userstore (accounts + pending invites) and the
 // optional oauthstore (issued token series); storage holds only this interface so the
 // go-git layer never imports the auth stores. The invariant it enforces: after a
 // namespace/project is deleted, no persisted scope still references it, so re-creating
-// the same name does NOT resurrect old access.
+// the same name does NOT resurrect old access (leave-graceful is rejected).
 type ScopeCleaner interface {
 	// PurgeNamespace removes every grant referencing namespace ns (the namespace-wide
 	// grant and any project under it) from every persisted scope.
@@ -39,8 +39,8 @@ type ScopeCleaner interface {
 }
 
 // registerManagedProject records proj under namespace in the managed registry, auto-
-// registering the parent namespace if absent (the CreateProject safety-net path). It
-// returns an error so CreateProject fails if the project cannot be brought under
+// registering the parent namespace if absent (the CreateProject safety-net path, decision
+// 5). It returns an error so CreateProject fails if the project cannot be brought under
 // management — a project on disk but absent from the managed set is exactly the
 // inconsistency the registry exists to prevent.
 func (s *FSGitStorage) registerManagedProject(namespace, projectName string) error {
@@ -75,7 +75,7 @@ func (s *FSGitStorage) CreateNamespace(namespace string) error {
 	if err := os.MkdirAll(filepath.Join(s.baseDir, namespace), 0o755); err != nil {
 		return fmt.Errorf("failed to create namespace directory: %w", err)
 	}
-	// Register it in the managed set — this, not the bare dir, is what makes
+	// Register it in the managed set (B-28 stage A) — this, not the bare dir, is what makes
 	// the namespace appear in ListNamespaces. Idempotent.
 	if s.nsReg != nil {
 		if err := s.nsReg.EnsureNamespace(namespace); err != nil {
@@ -95,13 +95,13 @@ const DefaultNamespace = "default"
 // both sibling derivative DBs (the catalog <proj>.db and the index <proj>.index.db) — and
 // evicts the in-memory handles, then cascade-cleans every authorization grant that
 // referenced it by name. It is the destructive admin op behind the management UI's
-// project delete, and the riskiest unit of the project lifecycle.
+// project delete (B-28 part 1), and the riskiest unit in this change.
 //
-// Atomicity / sibling-safety: the catalog and index live as SIBLING files beside the
-// project dir, not inside it, so removing only the dir would strand them and the
-// discovery sweep would flag a leftover. All three are removed together, and only this
-// project's in-memory handles (catalogs/indexes/states) are evicted — a sibling project
-// in the same namespace is never touched.
+// Atomicity / sibling-safety (the c9f6827 substrate): the catalog and index live as
+// SIBLING files beside the project dir, not inside it, so removing only the dir would
+// strand them and the discovery sweep would flag a leftover. All three are removed
+// together, and only this project's in-memory handles (catalogs/indexes/states) are
+// evicted — a sibling project in the same namespace is never touched.
 //
 // Ordering: cascade-clean grants FIRST (a reliable, idempotent bbolt mutation), so a
 // cleanup failure aborts before any on-disk removal, and a successful cleanup followed by
@@ -161,10 +161,10 @@ func (s *FSGitStorage) DeleteProject(ctx context.Context, namespace, projectName
 		Project:   projectName,
 		Timestamp: time.Now(),
 	})
-	// Deregister the project from the managed set. The namespace record
+	// Deregister the project from the managed set (B-28 stage A). The namespace record
 	// itself stays (a namespace survives the deletion of its last project). Best-effort
 	// after the on-disk removal: the project IS gone, so a registry hiccup must not fail
-	// the delete; the namespace health check reconciles any residual drift.
+	// the delete; stage B's health check reconciles any residual drift.
 	if s.nsReg != nil {
 		if err := s.nsReg.RemoveProject(namespace, projectName); err != nil {
 			s.log().Warn("deregister managed project failed",
@@ -174,9 +174,9 @@ func (s *FSGitStorage) DeleteProject(ctx context.Context, namespace, projectName
 	return nil
 }
 
-// DeleteNamespace removes a managed namespace, but ONLY WHEN IT IS EMPTY: it refuses a
-// namespace that still holds any project — the operator must delete the projects one at a
-// time first (each its own high-friction confirm). It then cascade-cleans any
+// DeleteNamespace removes a managed namespace, but ONLY WHEN IT IS EMPTY (B-28 part 2): it
+// refuses a namespace that still holds any project — the operator must delete the projects
+// one at a time first (each its own high-friction confirm). It then cascade-cleans any
 // namespace-wide grants, removes the empty namespace directory, and deregisters it.
 // super-user-only at the call sites; the `default` namespace is delete-protected. ctx is
 // retained for signature symmetry with the project ops (no fan-out runs under it now).
@@ -187,14 +187,14 @@ func (s *FSGitStorage) DeleteNamespace(ctx context.Context, namespace string) er
 	if !utils.IsValidName(namespace) {
 		return fmt.Errorf("invalid namespace: %s", namespace)
 	}
-	// The `default` namespace is the namespace-omitted entry point and is delete-protected:
-	// refuse to remove it so it can never vanish from the managed set.
+	// The `default` namespace is the namespace-omitted entry point and is delete-protected
+	// (decision 3): refuse to remove it so it can never vanish from the managed set.
 	if namespace == DefaultNamespace {
 		return fmt.Errorf("the %q namespace cannot be deleted (it is the default entry point)", DefaultNamespace)
 	}
-	// EMPTY-ONLY: an irreversible namespace delete must be deliberate, so it
+	// EMPTY-ONLY (B-28 part 2): an irreversible namespace delete must be deliberate, so it
 	// refuses a non-empty namespace — the operator deletes each project one at a time first
-	// (each its own high-friction confirm). The
+	// (each its own high-friction confirm). This replaces part 1's fan-out mass delete. The
 	// server refusal is the authoritative guard; the UI's disabled control is only UX.
 	projects, err := s.ListProjects(namespace)
 	if err != nil {
@@ -212,9 +212,8 @@ func (s *FSGitStorage) DeleteNamespace(ctx context.Context, namespace string) er
 	if rerr := os.RemoveAll(filepath.Join(s.baseDir, namespace)); rerr != nil {
 		return fmt.Errorf("remove namespace dir: %w", rerr)
 	}
-	// Deregister the namespace from the managed set. Best-effort after the
-	// on-disk removal (the data is gone; the namespace health check reconciles any
-	// residual drift).
+	// Deregister the namespace from the managed set (B-28 stage A). Best-effort after the
+	// on-disk removal (the data is gone; stage B reconciles any residual drift).
 	if s.nsReg != nil {
 		if err := s.nsReg.RemoveNamespace(namespace); err != nil {
 			s.log().Warn("deregister managed namespace failed", "namespace", namespace, "err", err)
@@ -249,7 +248,7 @@ func (s *FSGitStorage) evictProjectHandles(namespace, projectName string) {
 		delete(s.indexes, key)
 	}
 	s.idxMu.Unlock()
-	// The deleted-log is the third per-project sibling; close its handle too so
+	// The deleted-log is the third per-project sibling (2026-06-18); close its handle too so
 	// its <proj>.deleted.db can be unlinked/relocated with no open handle.
 	s.dlMu.Lock()
 	if dl, ok := s.deletedLogs[key]; ok {

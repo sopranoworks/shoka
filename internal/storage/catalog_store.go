@@ -11,7 +11,7 @@ import (
 
 // catalogPath returns the on-disk path of a project's catalog DB:
 // <base_dir>/<namespace>/<project>.db (alongside the project directory, not
-// inside it).
+// inside it — see the catalog design log §5).
 func (s *FSGitStorage) catalogPath(namespace, projectName string) string {
 	if namespace == "" {
 		namespace = "default"
@@ -79,7 +79,7 @@ func (s *FSGitStorage) catalogForRead(namespace, projectName string) *catalog.Ca
 // is logged and counted but never fails the write (the working tree and WAL
 // have already succeeded; the next rebuild reconciles). modified_at is the
 // working-tree file's mtime so it stays byte-identical with read_summary and
-// list_files.
+// list_files (the 2026-05-30 modified-at contract).
 func (s *FSGitStorage) catalogPut(namespace, projectName, rel, etag string, size int, fullPath string) {
 	c, err := s.catalogFor(namespace, projectName)
 	if err != nil {
@@ -99,9 +99,9 @@ func (s *FSGitStorage) catalogPut(namespace, projectName, rel, etag string, size
 	}
 }
 
-// catalogDelete removes a path from the catalog before the working-tree
-// removal. Best-effort: a failure is logged and counted but never fails the
-// delete.
+// catalogDelete removes a path from the catalog before the working-tree removal
+// (delete ordering, design log §6.2). Best-effort: a failure is logged and
+// counted but never fails the delete.
 func (s *FSGitStorage) catalogDelete(namespace, projectName, rel string) {
 	c, err := s.catalogFor(namespace, projectName)
 	if err != nil {
@@ -117,8 +117,8 @@ func (s *FSGitStorage) catalogDelete(namespace, projectName, rel string) {
 	}
 }
 
-// CatalogStats reports the per-project file/dir counts for the metrics gauges.
-// Projects whose catalog cannot be opened are omitted.
+// CatalogStats reports the per-project file/dir counts for the metrics gauges
+// (§10). Projects whose catalog cannot be opened are omitted.
 type CatalogStats struct {
 	Namespace string
 	Project   string
@@ -150,9 +150,10 @@ func (s *FSGitStorage) CatalogStatsAll() []CatalogStats {
 	return out
 }
 
-// CatalogFileCounts returns each registered project's catalog file and directory
-// counts keyed by "<namespace>/<project>" as [2]int{files, dirs}, for the metrics
-// gauges. Uses only primitives so the metrics package need not import storage.
+// CatalogFileCounts returns each registered project's catalog file and
+// directory counts keyed by "<namespace>/<project>" as [2]int{files, dirs}, for
+// the metrics gauges (§10). Uses only primitives so the metrics package need
+// not import storage.
 func (s *FSGitStorage) CatalogFileCounts() map[string][2]int {
 	stats := s.CatalogStatsAll()
 	out := make(map[string][2]int, len(stats))
@@ -162,8 +163,8 @@ func (s *FSGitStorage) CatalogFileCounts() map[string][2]int {
 	return out
 }
 
-// CatalogCounters returns the catalog observability counters, for the metrics
-// Source.
+// CatalogCounters returns the catalog observability counters (§10), for the
+// metrics Source.
 func (s *FSGitStorage) CatalogCounters() (updateFailedWrite, updateFailedDelete, invariantViolations, rebuildMissing, rebuildCorrupt, rebuildSchema, rebuildUnreadable int64) {
 	return s.catUpdateFailedWrite.Load(),
 		s.catUpdateFailedDelete.Load(),

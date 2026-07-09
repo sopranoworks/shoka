@@ -1,17 +1,17 @@
-// Package httplog provides transport-layer logging for Shoka's MCP endpoint, which is
-// served over the Streamable HTTP transport. At INFO it logs the server->client stream
-// lifecycle (GET), the initialize handshake and assigned session (POST), and session
-// termination (DELETE). At DEBUG it adds protocol-level observation: full JSON-RPC
-// request/response bodies, with write content and read content redacted (see
-// jsonrpc.go, stream.go). All DEBUG work is gated on logger.Enabled so INFO-level
-// overhead is unchanged.
+// Package httplog provides transport-layer logging for Shoka's MCP endpoint,
+// which is served over the Streamable HTTP transport. At INFO it logs the
+// server->client stream lifecycle (GET), the initialize handshake and assigned
+// session (POST), and session termination (DELETE). At DEBUG it adds protocol-level
+// observation: full JSON-RPC request/response bodies, with the directive's §4
+// redaction applied (see jsonrpc.go, stream.go). All DEBUG work is gated on
+// logger.Enabled so INFO-level overhead is unchanged.
 //
 // Every line carries the per-request correlation id (request_id) assigned by the
-// outermost reqtrace layer, read from the request context, so an MCP request's
-// transport lines correlate with its entry/auth/response lines. The status>=400
-// "request rejected" line that lived here is now reqtrace's response-stage line (it
-// carries the same id plus a reason category and the routing stage) — removed here
-// rather than duplicated.
+// outermost reqtrace layer (B-53), read from the request context, so an MCP
+// request's transport lines correlate with its entry/auth/response lines. The
+// status>=400 "request rejected" line that lived here is now reqtrace's
+// response-stage line (it carries the same id plus a reason category and the
+// routing stage) — removed here rather than duplicated.
 package httplog
 
 import (
@@ -38,10 +38,10 @@ const sessionIDHeader = "Mcp-Session-Id"
 
 // Middleware observes the Streamable HTTP transport: the server->client stream
 // open/close on GET (INFO), the initialize handshake + assigned session and session
-// termination on DELETE (INFO), and POST JSON-RPC request bodies (DEBUG, redacted) and
-// their responses (DEBUG, redacted, whether the SDK answers with application/json or a
-// text/event-stream frame). Every line carries the shared request_id from reqtrace. A
-// nil logger is replaced with a discard logger.
+// termination on DELETE (INFO), and POST JSON-RPC request bodies (DEBUG, redacted)
+// and their responses (DEBUG, redacted, whether the SDK answers with
+// application/json or a text/event-stream frame). Every line carries the shared
+// request_id from reqtrace (B-53). A nil logger is replaced with a discard logger.
 func Middleware(logger *slog.Logger) func(http.Handler) http.Handler {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
@@ -54,10 +54,11 @@ func Middleware(logger *slog.Logger) func(http.Handler) http.Handler {
 			// response, captured below).
 			sessionID := r.Header.Get(sessionIDHeader)
 			debug := logger.Enabled(r.Context(), slog.LevelDebug)
-			// The per-request correlation id is assigned once by reqtrace (the outermost
-			// layer) and read here from context, so httplog's lines share the id with the
-			// entry/auth/response lines. Fall back to a locally-minted id when reqtrace did
-			// not wrap this request (e.g. a unit test exercising httplog in isolation).
+			// B-53: the per-request correlation id is assigned once by reqtrace (the
+			// outermost layer) and read here from context, so httplog's lines share the
+			// id with the entry/auth/response lines. Fall back to a locally-minted id
+			// when reqtrace did not wrap this request (e.g. a unit test exercising
+			// httplog in isolation).
 			connID := reqtrace.ID(r.Context())
 			if connID == "" {
 				connID = newConnID()
@@ -89,7 +90,8 @@ func Middleware(logger *slog.Logger) func(http.Handler) http.Handler {
 			case http.MethodPost:
 				// A POST with no Mcp-Session-Id is the initialize handshake (every
 				// subsequent request echoes the assigned id). Log it at INFO so the
-				// START of a connect is visible in production: the id is read from the
+				// START of a connect is visible in production — this is half of the
+				// "session_id empty in every line" resolution: the id is read from the
 				// REQUEST header, which is empty until the server assigns one on the
 				// initialize RESPONSE (surfaced below).
 				if sessionID == "" {
@@ -104,9 +106,9 @@ func Middleware(logger *slog.Logger) func(http.Handler) http.Handler {
 					rec.finish()
 				}
 				// initialize assigns the session id on the response header; surface it
-				// at INFO so the assigned session is observable in production. At DEBUG
-				// only, every line at INFO would show session_id="" (the assigned id
-				// would never be logged).
+				// at INFO so the assigned session is observable in production (B-52).
+				// This was previously DEBUG-only — which is exactly why at INFO every
+				// live line showed session_id="" (the assigned id was never logged).
 				if assigned := sr.Header().Get(sessionIDHeader); assigned != "" && assigned != sessionID {
 					logger.LogAttrs(r.Context(), slog.LevelInfo, "mcp session established",
 						slog.String("request_id", connID), slog.String("session_id", assigned),
@@ -120,16 +122,16 @@ func Middleware(logger *slog.Logger) func(http.Handler) http.Handler {
 			default:
 				next.ServeHTTP(rw, r)
 			}
-			// The status>=400 "request rejected" line lived here once; it is now superseded by
-			// reqtrace's response-stage line ("request completed", WARN on non-2xx), which
-			// carries the shared request_id plus the reason category and routing stage this
-			// line lacked. Removed rather than duplicated.
+			// The status>=400 "request rejected" line lived here before B-53; it is now
+			// superseded by reqtrace's response-stage line ("request completed", WARN on
+			// non-2xx), which carries the shared request_id plus the reason category and
+			// routing stage this line lacked. Removed rather than duplicated.
 		})
 	}
 }
 
 // logRequest reads the full POST body, restores it byte-identically for the
-// downstream handler, and logs the JSON-RPC method/id/params at DEBUG with content
+// downstream handler, and logs the JSON-RPC method/id/params at DEBUG with §4
 // redaction. Best-effort: a panic here never reaches the handler, and the body is
 // always restored even on a read error. Only called when DEBUG is enabled, so the
 // full-body read never happens at production INFO level.
@@ -216,8 +218,7 @@ func (w *statusRecorder) Flush() {
 // (the WebSocket analog of the Flush above). It is PREVENTIVE, not load-bearing
 // today: this recorder wraps the MCP listeners only, which upgrade no WebSockets.
 // Forwarding Hijack here ensures a future reorder — or any WS served behind an
-// httplog-wrapped listener — cannot silently re-introduce the WebSocket upgrade
-// break.
+// httplog-wrapped listener — cannot silently re-introduce the B-31 upgrade break.
 func (w *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	hj, ok := w.ResponseWriter.(http.Hijacker)
 	if !ok {

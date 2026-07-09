@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// The lost+found area.
+// The lost+found area (the 2026-06-02 lost+found worker directive).
 //
 // Untracked files the worker does NOT dispose (they do not match any
 // shoka.disposable pattern) are MOVED here rather than deleted: their origin and
@@ -15,8 +15,9 @@ import (
 // recovery UI) to recover. After a move the working tree returns to its
 // tracked-only state.
 //
-// The area lives under the namespace root, OUTSIDE the project's git tree (Shoka
-// management artefacts never contaminate project history):
+// The area lives under the namespace root, OUTSIDE the project's git tree (the
+// operator's standing constraint that Shoka management artefacts never
+// contaminate project history):
 //
 //	<base>/<namespace>/.shoka-lostfound/<project>/<UTC-timestamp>/<original-rel-path>
 //
@@ -38,7 +39,7 @@ func (s *FSGitStorage) lostFoundRoot(namespace, projectName string) string {
 }
 
 // resolveLostFoundDest is the shared addressing core every deposit mode routes
-// through. It resolves the deposit destination
+// through (the D2 shared primitive). It resolves the deposit destination
 // <root>/<ts>/<relPath> for one timestamp, creates its parent directory, and
 // disambiguates on collision so an existing entry is never overwritten. Passing the
 // same now for several deposits groups them under one <ts> directory.
@@ -63,7 +64,8 @@ func (s *FSGitStorage) resolveLostFoundDest(namespace, projectName, relPath stri
 // of the same path within the same timestamp), the name is disambiguated with a
 // numeric suffix; an existing file is never overwritten. The move is a rename
 // within the same namespace directory (same filesystem), so it is atomic. This is
-// the move-file deposit mode; it routes through the shared addressing core.
+// the move-file deposit mode (the existing B-26 sweep path); its behaviour is
+// unchanged by the D2 factor-out — it now routes through the shared addressing core.
 func (s *FSGitStorage) moveToLostFound(namespace, projectName, relPath string, now time.Time) (string, error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
@@ -83,12 +85,12 @@ func (s *FSGitStorage) moveToLostFound(namespace, projectName, relPath string, n
 
 // depositBytes writes in-memory content into the project's lost+found area at
 // originalPath under a timestamp directory, and returns the deposited path. It is
-// the write-bytes deposit mode (for a WAL Entry.Content that can never commit).
+// the write-bytes deposit mode (for D3: a WAL Entry.Content that can never commit).
 // Unlike moveToLostFound it has no working-tree source and never calls
 // getProjectPath, so it succeeds even when the project repo (or its whole
 // directory) does not exist — the area is under the namespace root, outside the
 // repo. The write is atomic (temp file in the destination dir + rename), so a crash
-// never leaves a torn file. It writes no git ref.
+// never leaves a torn file. It writes no git ref (Anchor 3 N/A).
 func (s *FSGitStorage) depositBytes(namespace, projectName, originalPath string, content []byte, now time.Time) (string, error) {
 	dest, err := s.resolveLostFoundDest(namespace, projectName, originalPath, now)
 	if err != nil {
@@ -102,7 +104,7 @@ func (s *FSGitStorage) depositBytes(namespace, projectName, originalPath string,
 
 // depositTree relocates a whole directory (sourceDir) and any sibling files into the
 // project's lost+found area, grouping them under one timestamp directory, and
-// returns that directory. It is the move-tree deposit mode (for a catalog-init
+// returns that directory. It is the move-tree deposit mode (for D4: a catalog-init
 // leftover — a repo-less <project>/ tree plus its sibling <project>.db). Each move
 // is an os.Rename within the same namespace root (same filesystem), so it is atomic;
 // the source paths no longer exist afterwards. Each item lands at its basename under
@@ -131,10 +133,10 @@ func (s *FSGitStorage) depositTree(namespace, projectName, sourceDir string, now
 
 // notifyQuarantined emits a lostfound.quarantined event for ns/projectName at path
 // (the deposited or original path). It is the emit helper for the two non-sweep
-// deposit modes: it is called after depositBytes for a WAL entry that can never
-// commit, and after depositTree for a leftover that was never a project. It reuses
+// deposit modes: D3 calls it after depositBytes for a WAL entry that can never
+// commit, D4 after depositTree for a leftover that was never a project. It reuses
 // the fixed 5-field notify.Event via NotifyFrom (the "shoka-worker" sender) — no
-// wire-shape change.
+// wire-shape change. D2 only defines this helper; the callers (D3/D4) invoke it.
 func (s *FSGitStorage) notifyQuarantined(namespace, projectName, path string) {
 	s.notify.NotifyFrom(lostFoundSender, kindLostFoundQuarantined, namespace+"/"+projectName, path)
 }

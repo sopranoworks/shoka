@@ -158,7 +158,7 @@ func TestLogin_PasswordAndTOTP(t *testing.T) {
 
 // TestLogin_DisabledUserRefused: a disabled account is refused at handleLogin AFTER the
 // correct password (403, no session); re-enabling restores login. The gate is what gives
-// the Disabled flag teeth on the password path.
+// the Disabled flag teeth on the password path (B-28).
 func TestLogin_DisabledUserRefused(t *testing.T) {
 	h, us := newTestHandler(t, true)
 	rec := postJSON(t, h, "/auth/register", registerRequest{
@@ -273,7 +273,7 @@ func TestMiddleware_SlidesSession(t *testing.T) {
 // TestMiddleware_IgnoresOAuthBearer is the surface-separation proof: the WebUI login
 // path is driven ONLY by the session cookie. An OAuth-style bearer token (the MCP
 // credential) with NO session cookie yields NO principal — the Web path never
-// consults the MCP token surface.
+// consults the MCP token surface (B-50).
 func TestMiddleware_IgnoresOAuthBearer(t *testing.T) {
 	h, _ := newTestHandler(t, true)
 	attached := false

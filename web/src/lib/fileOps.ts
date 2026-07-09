@@ -24,13 +24,13 @@ export interface SaveArgs {
   path: string
   content: string
   // The optimistic-concurrency etag. null/undefined => unchecked write, which
-  // creates the file if the path does not exist (the storage precondition for
-  // a write without if_match) — used for "Save as" to a new path and "Save
-  // mine as new file" after an external delete.
+  // creates the file if the path does not exist (precursor §7 storage
+  // precondition) — used for "Save as" to a new path and "Save mine as new
+  // file" after an external delete.
   ifMatch?: string | null
   // When 'base64', `content` is base64-encoded raw bytes; the server decodes it
   // byte-faithfully through the shared ingest allowlist (markdown/json/yaml only).
-  // This is the external file drag-and-drop ADD path: on this path a name
+  // This is the external file drag-and-drop ADD path (B-28): on this path a name
   // collision sent with no ifMatch comes back as CONFLICT (no silent overwrite).
   // Omitted (default) => literal utf8 text, the editor/create behaviour.
   contentEncoding?: 'base64'
@@ -62,10 +62,10 @@ export async function saveFile(args: SaveArgs): Promise<SaveResult> {
 
 // The single imperative move op all move surfaces (dialog, inline rename,
 // drag-drop, context menu, palette) funnel through — no surface talks to wsClient
-// directly. A move is a PURE PATH CHANGE: the backend renames atomically
+// directly. A move is a PURE PATH CHANGE (B-33): the backend renames atomically
 // and rewrites NO links, so MOVE_ACK's links_rewritten is always 0. We read it
 // off the frame but deliberately do NOT surface or branch on it — there is no
-// link concern in this UI.
+// link concern in this UI (move-file directive §0).
 export type MoveResult =
   | { ok: true; sourcePath: string; targetPath: string; newEtag: string }
   | { ok: false; path: string; currentEtag: string; message: string }
@@ -78,7 +78,7 @@ export interface MoveArgs {
   // Optimistic-concurrency etag, with the backend's dual semantic: when the
   // target exists it guards the target (explicit overwrite); when the target is
   // free it guards the source. The default move sends none — so a move onto an
-  // occupied target is REFUSED (CONFLICT), never a silent overwrite.
+  // occupied target is REFUSED (CONFLICT), never a silent overwrite (§2.8).
   ifMatch?: string | null
 }
 
@@ -111,7 +111,7 @@ export async function moveFile(args: MoveArgs): Promise<MoveResult> {
   }
 }
 
-// The single imperative delete op the trash queue funnels through. A
+// The single imperative delete op the trash queue funnels through (B-31). A
 // delete is DEFERRED behind a client-side grace timer: the trash queue calls this
 // ONLY when the timer elapses, carrying the if_match etag captured at enqueue, so
 // a cancelled reservation never reaches the wire (nothing to undo) and a file

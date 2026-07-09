@@ -1,16 +1,17 @@
-// Package authapi is the WebUI multi-user login surface: the HTTP
+// Package authapi is the WebUI multi-user login surface (B-28 stage 1): the HTTP
 // /auth/* endpoints (status, first-run register, login, logout, and the WebAuthn
 // passkey ceremonies) plus the session middleware that resolves a session cookie
 // into an auth.Principal on the request context.
 //
-// It lives on the WEB surface, strictly separate from the MCP token surface: it
-// consults ONLY the user store and never the OAuth
+// It lives on the WEB surface, strictly separate from the MCP token surface (the
+// B-50 phase-3 decoupling): it consults ONLY the user store and never the OAuth
 // ValidateToken closure, and a session is a server-side opaque handle in an
 // HttpOnly cookie — NOT an OAuth token, and an OAuth token is never accepted here.
 //
 // The principal it attaches is the SAME auth.Principal shape the MCP path uses, so
 // a logged-in WebUI session and an MCP token both feed the one authorization model
-// (this package attaches the principal and gates access on a valid session).
+// (the role-aware enforcement sweep is a later stage; stage 1 attaches the principal
+// and gates access on a valid session).
 package authapi
 
 import (
@@ -128,7 +129,7 @@ type statusResponse struct {
 	FirstRunAllowed bool       `json:"first_run_allowed"`
 	PasskeyEnabled  bool       `json:"passkey_enabled"`
 	Principal       *principal `json:"principal,omitempty"`
-	// ManagesAnyNamespace is the server-derived predicate the "Namespace /
+	// ManagesAnyNamespace is the server-derived predicate the B-28 part-2 "Namespace /
 	// project management" Settings item is shown for (super-user OR a namespace-admin of ≥1
 	// namespace). It is authoritative for the authenticated case; the no-lockout empty-store
 	// operator is handled client-side (useIsSuperUser via !users_exist), so the item's full
@@ -204,7 +205,8 @@ func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if u := h.currentUser(r); u != nil {
 		resp.Authenticated = true
 		resp.Principal = &principal{Email: u.Email, DisplayName: u.DisplayName, IsAdmin: u.IsAdmin()}
-		// "Manages any namespace": super-user, or a namespace-admin of ≥1 namespace.
+		// "Manages any namespace": super-user, or a namespace-admin of ≥1 namespace (B-28
+		// part 2 — the ns/proj-management item's visibility, beyond the super-user-only items).
 		adminNs, superUser := authz.AdminNamespaces(u.Scope)
 		resp.ManagesAnyNamespace = superUser || len(adminNs) > 0
 	}
@@ -404,7 +406,7 @@ func isHTTPS(r *http.Request) bool {
 // context (the SAME shape the MCP path uses), for EVERY web request. It never
 // blocks — the gate is RequireSession, applied only where a session is mandatory.
 // It consults only the user store: an OAuth bearer token is irrelevant here, which
-// is what keeps the WebUI login surface separate from the MCP token surface.
+// is what keeps the WebUI login surface separate from the MCP token surface (B-50).
 func (h *Handler) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if u := h.currentUser(r); u != nil {

@@ -16,12 +16,12 @@ import (
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
-// runUserReset performs the operator-local account recovery: reset a user's password
-// and/or clear their TOTP by opening the userstore DB DIRECTLY — no serving, no
-// listener, NO authentication bypass. This is the MySQL `--init-file` model (act at
-// startup, then the caller exits WITHOUT serving), NOT `--skip-grant-tables` (which
-// would open an auth-disabled window — this opens none: nothing is served,
-// authenticated or otherwise).
+// runUserReset performs the operator-local account recovery (B-28 password recovery
+// case 2): reset a user's password and/or clear their TOTP by opening the userstore DB
+// DIRECTLY — no serving, no listener, NO authentication bypass. This is the MySQL
+// `--init-file` model (act at startup, then the caller exits WITHOUT serving), NOT
+// `--skip-grant-tables` (which would open an auth-disabled window — this opens none:
+// nothing is served, authenticated or otherwise).
 //
 // Authorization is structural: "can run the server binary against its data dir" = the
 // host service operator (the same trust boundary MySQL/GitLab/Grafana rely on). Because

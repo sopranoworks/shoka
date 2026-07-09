@@ -1,6 +1,6 @@
 //go:build ignore
 
-// Package badrefwrite is a deliberately-bad fixture for the ref-write
+// Package badrefwrite is a deliberately-bad fixture for the Anchor-3 ref-write
 // linter self-test (TestRefWriteScannerDetectsViolation). It performs go-git ref
 // writes outside the atomic funnel — both a tier-1 storer write and tier-2
 // porcelain writes. The //go:build ignore tag and the testdata/ location keep it

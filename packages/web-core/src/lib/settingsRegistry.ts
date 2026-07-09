@@ -1,4 +1,4 @@
-// The Settings view's item registry. Settings is an
+// The Settings view's item registry (B-28 stage 3, extended in part 2). Settings is an
 // EXTENSIBLE framework: future items (own profile, password change, TOTP/passkey
 // management) are added here. Items are permission-filtered by a visibility predicate over
 // the viewer's auth state. The Settings view (the gear) itself is always present for every
@@ -48,15 +48,15 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
     visible: (v) => v.isSuperUser,
     deniedBody: 'You do not have permission to manage users.',
   },
-  // The OAuth/MCP connection management screen. The OAUTH_* ops are
-  // admin-gated server-side, so this filter is the UI half.
+  // The OAuth/MCP connection management screen — its real home now. The OAUTH_* ops are
+  // admin-gated server-side (stages 2/4), so this filter is the UI half.
   {
     id: 'oauth',
     label: 'OAuth connections',
     visible: (v) => v.isSuperUser,
     deniedBody: 'You do not have permission to manage OAuth connections.',
   },
-  // Namespace / project management — visible to a super-user OR ANY
+  // Namespace / project management (B-28 part 2) — visible to a super-user OR ANY
   // namespace-admin (NOT super-user-only), the server-derived manages-any-namespace
   // predicate. The screen's per-op controls are further gated (namespace add/delete =
   // super-user; project add/delete = admin-on-ns), and the server is authoritative.
@@ -66,7 +66,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
     visible: (v) => v.isSuperUser || v.managesAnyNamespace,
     deniedBody: 'You do not have permission to manage namespaces or projects.',
   },
-  // ask_the_librarian health — SUPER-USER-ONLY: it reports server-wide LLM
+  // ask_the_librarian health (B-73) — SUPER-USER-ONLY: it reports server-wide LLM
   // config validity (provider/model/connectivity), never a secret. The LIBRARIAN_*
   // ws ops are admin-gated server-side, so this filter is the UI half.
   {

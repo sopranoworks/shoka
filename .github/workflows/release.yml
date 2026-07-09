@@ -3,7 +3,8 @@ name: release
 # Tag-triggered release: cross-build amd64+arm64, package a .deb per arch with
 # nfpm, and publish both to the GitHub Release for the tag.
 #
-# NOTE: this fires only when a `v*` tag is pushed.
+# NOTE: this fires only when the operator pushes a `v*` tag to a reachable origin.
+# `main` is local-only today, so committing this file does not start any CI.
 #
 # The frontend is built from source (go run ./build/frontend) — server/dist/
 # is gitignored and generated in CI.

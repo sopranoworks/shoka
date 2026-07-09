@@ -7,10 +7,11 @@ import (
 	"time"
 )
 
-// Confidential client storage: issue mints a client_id + secret, stores only the
+// B-71 Stage 3 — confidential client storage: issue mints a client_id + secret, stores only the
 // HASH (never the raw), returns the raw ONCE; lookup/expiry/scope; revoke cascade.
 
-// RED proof: store the raw secret (e.g. set entry.Secret.Hash = raw) → it appears at rest →
+// TestStage3_IssueConfidentialClient_HashedNotRaw: the raw secret is returned once and stored only
+// hashed. RED proof: store the raw secret (e.g. set entry.Secret.Hash = raw) → it appears at rest →
 // this test fails.
 func TestStage3_IssueConfidentialClient_HashedNotRaw(t *testing.T) {
 	s := openTemp(t)
@@ -60,6 +61,7 @@ func TestStage3_IssueConfidentialClient_HashedNotRaw(t *testing.T) {
 	}
 }
 
+// TestStage3_ConfidentialClientLookupAndExpiry: resolve by client_id; expiry is reported.
 func TestStage3_ConfidentialClientLookupAndExpiry(t *testing.T) {
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
@@ -84,6 +86,8 @@ func TestStage3_ConfidentialClientLookupAndExpiry(t *testing.T) {
 	}
 }
 
+// TestStage3_RevokeByClientID_Cascade: revoking a confidential credential cuts the tokens it
+// issued and leaves other clients' tokens alone.
 func TestStage3_RevokeByClientID_Cascade(t *testing.T) {
 	s := openTemp(t)
 	now := time.Now()

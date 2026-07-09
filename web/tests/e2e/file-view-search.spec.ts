@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { backendWrite } from './control'
 
 // File-view UX improvements: copy-path button, in-view text search, and
-// sidebar search results.
+// sidebar search results (directive 2026-07-01).
 
 const SCREENSHOT_DIR = '/work/web/tests/e2e/screenshots'
 

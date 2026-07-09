@@ -1,5 +1,5 @@
-// Package libstatus holds the cached health of the ask_the_librarian LLM config:
-// the result of a one-call check, shared between the startup check and
+// Package libstatus holds the cached health of the ask_the_librarian LLM config
+// (B-73): the result of a one-call check, shared between the startup check and
 // the WebUI status surface (with a manual refresh). It deliberately exposes only
 // validity + a kind/detail — NEVER the API key or any secret.
 package libstatus

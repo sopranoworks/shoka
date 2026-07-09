@@ -1,6 +1,6 @@
 // @shoka/web-core — the reusable core surface: screens, shell, and providers.
 //
-// A second product imports the shell layout, the content screens,
+// A second product (e.g. GitYard) imports the shell layout, the content screens,
 // the settings framework, the WebSocket client + ops, and the shared hooks/providers
 // from here, and extends them via ShellProvider + CoreScreensProvider — without
 // modifying this package. Design tokens: `@shoka/web-core/tokens.css`.

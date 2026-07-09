@@ -118,7 +118,14 @@ Shoka is a single Go binary running two HTTP listeners (Source:
 
 ## Topology
 
-The only network surfaces are the MCP (Streamable
+One supported deployment topology (Shoka itself is client-agnostic):
+
+```
+iOS Claude app → Remote Control → `claude code` (a per-project window) → Shoka MCP → Cloud Run workers
+```
+
+Clients do not connect to Shoka directly; a `claude code` instance acts as the
+window and is the MCP client. The only network surfaces are the MCP (Streamable
 HTTP) endpoint and the web UI's WebSocket endpoints — there is no separate mobile
 REST API.
 

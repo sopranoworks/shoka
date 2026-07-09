@@ -7,8 +7,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// coreToolOrder is the fixed core-first sequence for the tools/list
-// response. These eight read/write tools are the ones every Shoka
+// coreToolOrder is the operator-fixed core-first sequence for the tools/list
+// response (B-49 fix-1). These eight read/write tools are the ones every Shoka
 // session depends on; they must appear first, in exactly this order. All other
 // registered tools follow, keeping their existing (alphabetical) relative order.
 var coreToolOrder = []string{
@@ -32,7 +32,7 @@ var coreToolOrder = []string{
 // tools/list sorted alphabetically by name (features.go sortKeys), with no
 // server-side ordering hook. This middleware takes over only the listing order;
 // it does not touch tool registration or tools/call dispatch — it no-ops for
-// every method other than tools/list.
+// every method other than tools/list (B-49 fix-1, route §2.2).
 //
 // Single-page reliance: Shoka registers ~18 tools and leaves PageSize at the SDK
 // default (1000), so the entire catalog returns in one page (NextCursor empty)

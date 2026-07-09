@@ -20,24 +20,24 @@ import (
 	"github.com/sopranoworks/shoka/pkg/tokenfp"
 )
 
-// This file builds Shoka's built-in OAuth 2.1 authorization-server core: the
-// /authorize consent gate (+ PKCE S256) and the /token endpoint
-// (form-urlencoded; authorization_code -> access + rotating refresh; RFC 8707
-// audience). CIMD (cimd.go) is the only client registration path; the token
-// state lives in the go-git-free oauthstore.
+// This file builds Shoka's built-in OAuth 2.1 authorization-server core (the
+// 2026-06-03 MCP OAuth (b) directive): the /authorize consent gate (+ PKCE S256)
+// and the /token endpoint (form-urlencoded; authorization_code -> access +
+// rotating refresh; RFC 8707 audience). CIMD (cimd.go) is the only client
+// registration path; the token state lives in the go-git-free oauthstore.
 //
 // The principal stamped on a token is the CURRENT-MODE operator principal, carried as
 // BoundPrincipal — NOT a baked-in single-user constant. Today that is the one configured
-// operator; multi-user enablement replaces this with per-user
-// authentication, additively. Consent itself is per-domain: the
+// operator; multi-user enablement (a later B-28 leg) replaces this with per-user
+// authentication, additively. Consent itself is per-domain (B-71 Stage 2c/2e): the
 // /authorize gate verifies the submitted credential against the connecting domain's own
-// stored consent; there is no global consent credential.
+// stored consent; there is no global consent credential (B-71 Stage 2e retired it).
 
 // AuthServerConfig configures the AuthServer.
 type AuthServerConfig struct {
 	ExternalURL string // Server.MCP.OAuth.ExternalURL; empty falls back to forwarded headers
 	// BoundPrincipal is the operator principal stamped on an issued token once a domain's
-	// per-domain consent has verified the /authorize submission. It carries no
+	// per-domain consent has verified the /authorize submission (B-71 Stage 2e). It carries no
 	// credential — the consent secret lives only in the domain entry (hashed), never here.
 	BoundPrincipal oauthstore.Principal
 	AccessTTL      time.Duration
@@ -60,12 +60,12 @@ type AuthServer struct {
 }
 
 // NewAuthServer builds an AuthServer. TTLs default to sensible FINITE values when
-// zero/negative — the no-indefinite floor: 0/unset is never
+// zero/negative — the no-indefinite floor (B-71 Stage 5): 0/unset is never
 // "forever," it resolves to a finite default. Production wiring resolves these in
 // config.applyDefaults (so the self-issued path is covered too); this clamp is the
 // defense-in-depth fallback for any direct constructor (e.g. tests). The values
-// match config's defaults: access 1h, refresh 90d (within GitHub's ~6mo for a
-// rotating refresh — Shoka rotates too), code 1m.
+// match config's defaults: access 1h, refresh 90d (was an un-reviewed 30d; revisited
+// against GitHub's ~6mo rotating refresh — Shoka rotates too), code 1m.
 func NewAuthServer(store *oauthstore.Store, verifier *Verifier, cfg AuthServerConfig) *AuthServer {
 	accessTTL := cfg.AccessTTL
 	if accessTTL <= 0 {
@@ -99,18 +99,18 @@ func NewAuthServer(store *oauthstore.Store, verifier *Verifier, cfg AuthServerCo
 // RegisterEndpoints mounts /authorize and /token on mux. These are reachable
 // without a bearer token (they are how a token is obtained).
 func (s *AuthServer) RegisterEndpoints(mux *http.ServeMux) {
-	// reqtrace.Route tags the routing stage: the response line names
+	// reqtrace.Route tags the routing stage (B-53 §2.5): the response line names
 	// route="oauth-authorize"/"oauth-token" under the shared request_id, alongside
-	// the reason-rich lines (which now also carry the id from context).
+	// the B-51/B-52 reason-rich lines (which now also carry the id from context).
 	mux.Handle("/authorize", reqtrace.Route("oauth-authorize", http.HandlerFunc(s.handleAuthorize)))
 	mux.Handle("/token", reqtrace.Route("oauth-token", http.HandlerFunc(s.handleToken)))
-	// /register is the RFC 7591 Dynamic Client Registration endpoint,
+	// /register is the RFC 7591 Dynamic Client Registration endpoint (B-63),
 	// required by claude.ai's connector docs. Like /authorize and /token it is
 	// reachable without a bearer (registration is how a client becomes known).
 	mux.Handle("/register", reqtrace.Route("oauth-register", http.HandlerFunc(s.handleRegister)))
 }
 
-// reqLogger returns s.logger with the request's correlation id attached, so
+// reqLogger returns s.logger with the request's correlation id (B-53) attached, so
 // every authorize/token line for one request shares the id with its entry/auth/
 // response lines. The id is "" when the request did not pass through reqtrace (e.g.
 // a unit test exercising the handler directly).
@@ -134,17 +134,17 @@ type authRequest struct {
 	Scope               string
 }
 
-// authorizeConsent runs the /authorize approval gate. Consent is PER-DOMAIN
+// authorizeConsent runs the /authorize approval gate (B-71 Stage 2c/2e). Consent is PER-DOMAIN
 // only: the submitted consent_credential is verified against the connecting client's domain's
 // own stored consent (hashed, constant-time); on success the operator principal is returned.
 // A client whose host has no "domain" entry, or a domain entry with NO per-domain consent set
 // (Consent == nil), CANNOT be approved — it is denied. There is no global consent_credential
-// fallback: that static key is retired, so a domain inherits nothing; the operator
-// sets per-domain consent via the web UI (never silently allow). After the startup seed (which
+// fallback: B-71 Stage 2e retired that static key, so a domain inherits nothing; the operator
+// sets per-domain consent via the web UI (never silently allow). After the 2c seed (which
 // carried the former global consent into each seeded domain), the common path is a per-domain
 // match — unchanged for a seeded deployment.
 func (s *AuthServer) authorizeConsent(r *http.Request, clientID string) (oauthstore.Principal, bool) {
-	// A confidential pre-issued client is PRE-AUTHORIZED by issuance (the operator
+	// B-71 Stage 3 — a confidential pre-issued client is PRE-AUTHORIZED by issuance (the operator
 	// created the credential), so consent is granted on the bare approve, with NO consent
 	// credential: the real gate is the client SECRET verified at /token (a code minted here is
 	// useless without the secret + the PKCE verifier). A non-existent or expired credential is not
@@ -152,7 +152,7 @@ func (s *AuthServer) authorizeConsent(r *http.Request, clientID string) (oauthst
 	if conf, ok := s.store.ConfidentialClient(clientID); ok && !conf.CredentialExpired(s.now()) {
 		return s.boundPrincipal, true
 	}
-	// Domain mode — per-domain consent, no global fallback.
+	// Domain mode — per-domain consent (B-71 Stage 2c/2e), no global fallback.
 	entry, ok := s.store.DomainEntryForClient(clientID)
 	if !ok || entry.Consent == nil {
 		return oauthstore.Principal{}, false
@@ -163,9 +163,9 @@ func (s *AuthServer) authorizeConsent(r *http.Request, clientID string) (oauthst
 	return oauthstore.Principal{}, false
 }
 
-// issuanceTTL returns the access/refresh TTL for a token issued to clientID:
+// issuanceTTL returns the access/refresh TTL for a token issued to clientID (B-71 Stage 2c):
 // the connecting domain's EffectiveTTL when its "domain" entry exists, else the global finite
-// defaults. A self-issued/confidential client (no domain) uses the global defaults.
+// defaults (Stage 5). A self-issued/confidential client (no domain) uses the global defaults.
 // Never indefinite — EffectiveTTL floors to the finite default.
 func (s *AuthServer) issuanceTTL(clientID string) (access, refresh time.Duration) {
 	if entry, ok := s.store.DomainEntryForClient(clientID); ok {
@@ -195,7 +195,7 @@ func (s *AuthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		Scope:               r.FormValue("scope"),
 	}
 
-	// Make the whole authorize step legible: log the request as received,
+	// Make the whole authorize step legible (B-52): log the request as received,
 	// with non-secret identifiers and presence bools only — never the
 	// code_challenge value (PKCE challenge is logged as present/absent + method).
 	lg.Info("oauth authorize request",
@@ -212,15 +212,15 @@ func (s *AuthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	// Resolve the client and the redirect_uri it is allowed to use BEFORE we are
 	// willing to redirect anywhere — an unverified redirect_uri must never receive a
 	// redirect (open-redirect / error-leak protection). Two registration paths
-	// coexist: a DCR client_id (an opaque handle) resolves via the persisted
+	// coexist (B-63): a DCR client_id (an opaque handle) resolves via the persisted
 	// registration; a CIMD client_id (an https URL) is verified by fetching its
-	// metadata document. The discriminator is isDCRClientID; the CIMD branch does not
-	// depend on the DCR path.
+	// metadata document. The discriminator is isDCRClientID; the CIMD branch is
+	// byte-identical to its pre-B-63 form.
 	md, ok := s.resolveAuthorizeClient(w, r, lg, req.ClientID)
 	if !ok {
 		return
 	}
-	// A confidential client has no registered redirect_uris (a pre-issued credential
+	// A confidential client (B-71 Stage 3) has no registered redirect_uris (a pre-issued credential
 	// has no fixed redirect); it accepts any https redirect_uri, which is bound to the code and
 	// re-checked at /token — the client SECRET is the load-bearing gate. Every other client binds
 	// to its registered/verified redirect_uris.
@@ -319,15 +319,15 @@ func (s *AuthServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 
 // resolveAuthorizeClient resolves the authorize-request client_id to a
 // ClientMetadata (for the redirect_uri binding + consent rendering), handling both
-// registration paths. On failure it writes the on-page invalid_client error
+// registration paths (B-63). On failure it writes the on-page invalid_client error
 // itself and returns ok=false (no redirect — the redirect_uri is not yet trusted).
 //
 //   - DCR (the client_id is an opaque handle): resolve the persisted registration;
 //     an unknown id is invalid_client.
 //   - CIMD (the client_id is an https URL): fetch + verify the metadata document —
-//     unaffected by DCR, including the self-diagnosing logging.
+//     unchanged from the pre-B-63 behaviour, including the self-diagnosing logging.
 func (s *AuthServer) resolveAuthorizeClient(w http.ResponseWriter, r *http.Request, lg *slog.Logger, clientID string) (*ClientMetadata, bool) {
-	// A confidential client_id is opaque (like a DCR handle), so resolve it BEFORE
+	// B-71 Stage 3 — a confidential client_id is opaque (like a DCR handle), so resolve it BEFORE
 	// the DCR path. An unknown or expired confidential credential is invalid_client. A confidential
 	// client accepts any https redirect_uri (no fixed redirect; the secret at /token is the gate).
 	if conf, ok := s.store.ConfidentialClient(clientID); ok {
@@ -524,7 +524,7 @@ func (s *AuthServer) handleToken(w http.ResponseWriter, r *http.Request) {
 		s.tokenError(w, http.StatusBadRequest, "invalid_request", "could not parse form body")
 		return
 	}
-	// The otherwise-invisible step made legible: log the request as received
+	// The currently-invisible step made legible (B-52): log the request as received
 	// — grant_type + non-secret identifiers + presence bools, never the code,
 	// refresh token, or code_verifier VALUES.
 	lg.Info("oauth token request",
@@ -552,7 +552,7 @@ func (s *AuthServer) grantAuthorizationCode(w http.ResponseWriter, r *http.Reque
 	clientID := r.PostFormValue("client_id")
 	redirectURI := r.PostFormValue("redirect_uri")
 	verifier := r.PostFormValue("code_verifier")
-	// A confidential client may present its credentials via HTTP Basic
+	// B-71 Stage 3 — a confidential client may present its credentials via HTTP Basic
 	// (client_secret_basic): the username is the client_id, the password the secret. Accept the
 	// client_id from Basic when the body omits it, so a Basic-only confidential client resolves.
 	basicID, basicSecret, hasBasic := r.BasicAuth()
@@ -560,7 +560,7 @@ func (s *AuthServer) grantAuthorizationCode(w http.ResponseWriter, r *http.Reque
 		clientID = basicID
 	}
 	if code == "" || clientID == "" || verifier == "" {
-		// Distinguish a missing PKCE verifier (the "missing" outcome) from the
+		// Distinguish a missing PKCE verifier (the §2.2 "missing" outcome) from the
 		// other missing params, without logging any value.
 		reason := "code-or-client_id-missing"
 		if verifier == "" && code != "" && clientID != "" {
@@ -571,13 +571,13 @@ func (s *AuthServer) grantAuthorizationCode(w http.ResponseWriter, r *http.Reque
 		s.tokenError(w, http.StatusBadRequest, "invalid_request", "code, client_id and code_verifier are required")
 		return
 	}
-	// Deleted-client signal: if the presented client_id is a DCR handle whose
+	// Deleted-client signal (B-63): if the presented client_id is a DCR handle whose
 	// registration is gone (store reset, or the client was removed), reply 401
 	// invalid_client so claude.ai re-registers (per the help-center article +
 	// RFC 6749). The CIMD path (client_id is an https URL) is untouched — it is not
 	// store-backed, so it never hits this check. The code is NOT consumed here: an
 	// unknown client should re-register, not burn the code on an error.
-	// Resolve a confidential client up front (its client_id is opaque, like a DCR
+	// B-71 Stage 3 — resolve a confidential client up front (its client_id is opaque, like a DCR
 	// handle). The DCR-unknown check below is skipped for a confidential client (it is not in the
 	// DCR clients bucket); its secret + expiry are enforced after PKCE, below.
 	confEntry, isConfidential := s.store.ConfidentialClient(clientID)
@@ -626,7 +626,7 @@ func (s *AuthServer) grantAuthorizationCode(w http.ResponseWriter, r *http.Reque
 		s.tokenError(w, http.StatusBadRequest, "invalid_grant", "PKCE verification failed")
 		return
 	}
-	// Confidential client authentication, REQUIRED IN ADDITION to the PKCE check
+	// B-71 Stage 3 — confidential client authentication, REQUIRED IN ADDITION to the PKCE check
 	// above (defence in depth; the operator's higher-security choice). The presented secret comes
 	// from HTTP Basic (client_secret_basic) or the client_secret body param (client_secret_post);
 	// it is hash-compared constant-time to the stored hash. A missing/wrong secret, or an expired
@@ -676,7 +676,7 @@ func (s *AuthServer) grantAuthorizationCode(w http.ResponseWriter, r *http.Reque
 	lg.Info("oauth token issued",
 		"grant_type", "authorization_code", "client_id", rec.ClientID,
 		"pkce_result", "match",
-		// Discriminator: a one-way fingerprint of the issued access token (never
+		// B-54 discriminator: a one-way fingerprint of the issued access token (never
 		// the value). The same fingerprint on a later "auth rejected" line proves the
 		// SAME token reached Lookup (→ store reset/split); a different/absent one proves
 		// a different value arrived (→ proxy/stale token).
@@ -696,9 +696,9 @@ func (s *AuthServer) grantRefreshToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Per-domain TTL on rotation too: resolve the series' client (without rotating) to find
-	// its domain's EffectiveTTL, else the global finite defaults.
+	// its domain's EffectiveTTL, else the global finite defaults (B-71 Stage 2c).
 	rotateClientID, _ := s.store.RefreshClientID(refresh)
-	// A confidential client re-authenticates on EVERY /token request, refresh
+	// B-71 Stage 3 — a confidential client re-authenticates on EVERY /token request, refresh
 	// included: verify its secret (Basic or body) and that the credential has not expired before
 	// rotating. A missing/wrong secret, or an expired credential, is invalid_client (401).
 	if confEntry, ok := s.store.ConfidentialClient(rotateClientID); ok {
@@ -739,15 +739,15 @@ func (s *AuthServer) grantRefreshToken(w http.ResponseWriter, r *http.Request) {
 	// never logged).
 	lg.Info("oauth token issued",
 		"grant_type", "refresh_token", "client_id", series.ClientID,
-		"token_fingerprint", tokenfp.Fingerprint(series.AccessToken), // discriminator (one-way; never the value)
+		"token_fingerprint", tokenfp.Fingerprint(series.AccessToken), // B-54 discriminator (one-way; never the value)
 		"access_ttl_seconds", int(accessTTL/time.Second),
 		"refresh_ttl_seconds", int(refreshTTL/time.Second))
 	s.writeTokens(w, series)
 }
 
 func (s *AuthServer) writeTokens(w http.ResponseWriter, series oauthstore.SeriesRecord) {
-	// expires_in reflects the ACTUAL issued access lifetime (the per-domain EffectiveTTL),
-	// derived from the series' own AccessExpiry rather than the global default.
+	// expires_in reflects the ACTUAL issued access lifetime (the per-domain EffectiveTTL,
+	// B-71 Stage 2c), derived from the series' own AccessExpiry rather than the global default.
 	expiresIn := int(series.AccessExpiry.Sub(s.now()) / time.Second)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -781,7 +781,7 @@ func verifyPKCE(verifier, challenge string) bool {
 // clientIDDomain extracts the host of a client_id URL for operational logging,
 // returning "" when client_id is empty or not a parseable https URL (in which
 // case the reason category records the stage instead). The host is the external
-// client's domain being diagnosed, not Shoka's.
+// client's domain being diagnosed — in-scope per the directive — not Shoka's.
 func clientIDDomain(clientID string) string {
 	u, err := url.Parse(strings.TrimSpace(clientID))
 	if err != nil || u.Scheme != "https" {

@@ -7,8 +7,9 @@ import "encoding/json"
 // the message type. The caller runs the gate (Client.Gate) ONCE before calling Dispatch
 // and, when Dispatch returns false, falls through to its own (document / Git-PR) switch
 // — so a consumer composes the core ops with its own without duplicating the core cases.
-// This is exactly how Shoka's *Manager and a second program both mount the
-// core: gate, then Dispatch, then their own handlers.
+// This is exactly how Shoka's *Manager and a second program (GitYard) both mount the
+// core: gate, then Dispatch, then their own handlers. The handler bodies are unchanged
+// from the pre-extraction internal/ui dispatch.
 func (h *CoreHandlers) Dispatch(client *Client, msgType MessageType, payload json.RawMessage) bool {
 	switch msgType {
 	case MsgOAuthList:

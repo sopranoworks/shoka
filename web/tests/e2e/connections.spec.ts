@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test'
 
-// The OAuth connection management view against the real binary. The
+// The OAuth connection management view (B-39 (c)) against the real binary. The
 // e2e harness (global-setup.ts) enables OAuth and seeds ONE token series into
 // the store before the server starts, so the view has a real connection to list
 // and revoke. The connecting client is shown by its CIMD domain placeholder
-// (connector.example.com); no secret is ever shown or sent.
+// (connector.example.com — §0(b)); no secret is ever shown or sent.
 //
 // In single-user mode the operator is the administrator, so the admin-gated
 // surface is visible and usable. Tests run serially (workers: 1); the revoke
@@ -28,7 +28,7 @@ test('lists the seeded connection by client domain + principal, with no secret o
   await expect(page.getByText('Op Erator')).toBeVisible()
   await expect(page.getByText('op@example.test')).toBeVisible()
 
-  // No secret VALUE on screen. The management screen is the
+  // No secret VALUE on screen. Since B-71 Stage 2d the management screen is the
   // grouped domain view, whose headings legitimately contain the WORD "token"
   // ("Self-issued & other tokens", "No active tokens for this domain"), so a blunt
   // /token/i body scan no longer expresses "no secret". The only place a token
@@ -52,7 +52,7 @@ test('the admin palette entry opens the management view (the OAuth settings item
   await page.keyboard.press('Meta+k')
   await expect(page.getByPlaceholder('Type a command or search…')).toBeVisible()
   await page.getByText('Manage OAuth connections…').click()
-  // The OAuth screen lives in the Settings view, reached
+  // The OAuth screen now lives in the Settings view (B-28 OAuth-settings-item), reached
   // at /settings?item=oauth (the command palette points here; /admin/connections also
   // redirects here).
   await expect(page).toHaveURL(/\/settings\?item=oauth$/)
@@ -81,7 +81,7 @@ test('per-row revoke is inline-confirm gated, and the row drops on confirm', asy
 
   // Confirm cuts exactly that connection; the row drops. The seeded connection's
   // CIMD host (connector.example.com) is a subdomain of the config-seeded trusted
-  // "example.com" domain, so it grouped under that domain card;
+  // "example.com" domain, so it grouped under that domain card (B-71 Stage 2d);
   // revoking the only token leaves that domain's group empty.
   await confirm.click()
   await expect(row).toBeHidden()

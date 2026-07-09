@@ -8,13 +8,13 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/index"
 )
 
-// The storage-side accessors for the per-project derivative index. They mirror
-// catalog_store.go exactly: a lazily-opened per-project handle registry, and best-effort
-// indexPut/indexDelete hooks that ride the existing per-file lock at the catalog sites
-// and NEVER fail the write. A failed index update just leaves the index stale;
-// StartIndexSweep reconciles it from the working tree. The index update is strictly
-// additive AFTER the authoritative catalog op (the catalog stays first and
-// authoritative).
+// The storage-side accessors for the per-project derivative index (the
+// 2026-06-04 I1 directive). They mirror catalog_store.go exactly: a lazily-opened
+// per-project handle registry, and best-effort indexPut/indexDelete hooks that
+// ride the existing per-file lock at the catalog sites and NEVER fail the write.
+// A failed index update just leaves the index stale; StartIndexSweep reconciles
+// it from the working tree. The index update is strictly additive AFTER the
+// authoritative catalog op (the catalog stays first and authoritative).
 //
 // This file (package storage) may read git for the marker — the go-git-free
 // boundary is the internal/storage/index sub-package, not package storage.
@@ -86,8 +86,9 @@ func (s *FSGitStorage) indexForRead(namespace, projectName string) *index.Index 
 // indexPut records a write/move-destination in the index. Best-effort: a failure
 // is logged + counted but never fails the operation (the working tree, WAL, and
 // catalog have already succeeded; the repair sweep reconciles). content is the
-// new bytes already in scope at the call site — the file's full-text bigram set
-// is derived from it here (in addition to the etag).
+// new bytes already in scope at the call site — I2 derives the file's full-text
+// bigram set from it here (in addition to the etag), with no change to the three
+// call sites (the signature already carried content from I1, decision 5).
 func (s *FSGitStorage) indexPut(namespace, projectName, rel string, content []byte, etag string) {
 	ix, err := s.indexFor(namespace, projectName)
 	if err != nil {
@@ -125,17 +126,17 @@ func (s *FSGitStorage) indexDelete(namespace, projectName, rel string) {
 }
 
 // IndexHealthy reports whether a project's derivative index is openable AND
-// current with HEAD — the cheap, non-blocking gate for choosing the
+// current with HEAD — the cheap, non-blocking gate I2/I3 will use to choose the
 // index fast path over the truth-scan fallback. It is O(1)-ish: a single meta read
 // plus a HEAD ref read, never a full scan, and it never blocks on a repair (a
 // missing/corrupt/stale/mid-repair index simply returns false, so the caller takes
 // the slower-but-correct path).
 //
-// It errs safe: the only inaccuracy is a false NEGATIVE during the
+// It errs safe (decision 2): the only inaccuracy is a false NEGATIVE during the
 // window after a git commit advances HEAD until the next sweep re-advances the
 // marker — the incremental index is in fact current then, but reporting "not
 // healthy" only costs a fallback to the correct slow path. It is never
-// false-healthy.
+// false-healthy. NO caller uses this in I1; I2 wires the first use.
 func (s *FSGitStorage) IndexHealthy(namespace, projectName string) bool {
 	ix := s.indexForRead(namespace, projectName)
 	if ix == nil {

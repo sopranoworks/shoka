@@ -32,7 +32,7 @@ func versioningFixture(t *testing.T) (conn *websocket.Conn, s *storage.FSGitStor
 	s, err = storage.NewFSGitStorageWithOptions(dir, storage.Options{
 		Identity: identity.Defaults{
 			UserName:  "Osamu Takahashi",
-			UserEmail: "operator@example.invalid",
+			UserEmail: "forte.nit@gmail.com",
 			AgentName: "shoka-agent",
 		},
 	})
@@ -174,7 +174,10 @@ func TestWSUI_SaveWithoutIfMatchBackwardCompat(t *testing.T) {
 }
 
 // ctxCapturingStore wraps a StorageService and records the context handed to
-// Write. The other half of the
+// Write. It lets this ui-layer test assert WHAT identity handleSaveFile attaches
+// to the write context — the ui layer's actual responsibility — without reaching
+// into storage's git state from another package (a layering violation, and an
+// Anchor-1 go-git import outside the storage submodule). The other half of the
 // guarantee — "a WithUser context produces an operator-authored commit" — is
 // storage's own responsibility, pinned inside the submodule by
 // storage.TestCommitIdentity_WithUserMakesUserAuthor.
@@ -207,7 +210,7 @@ func TestWSUI_SaveAttachesOperatorIdentityToContext(t *testing.T) {
 	base, err := storage.NewFSGitStorageWithOptions(dir, storage.Options{
 		Identity: identity.Defaults{
 			UserName:  "Osamu Takahashi",
-			UserEmail: "operator@example.invalid",
+			UserEmail: "forte.nit@gmail.com",
 			AgentName: "shoka-agent",
 		},
 	})

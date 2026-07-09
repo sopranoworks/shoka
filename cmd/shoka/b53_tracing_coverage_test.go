@@ -14,12 +14,12 @@ import (
 	"github.com/sopranoworks/shoka/pkg/reqtrace"
 )
 
-// Prove no path is exempt: a single correlated entry-to-exit trace
+// B-53 §2.6 — prove no path is exempt: a single correlated entry-to-exit trace
 // (one request_id shared across the entry, auth, and response lines) exists for
 // representative requests on ALL THREE listeners (plain MCP, OAuth MCP, Web) and
-// for BOTH success and rejection — including a token-bearing MCP initialize that
-// 401s on path=/, which must trace to port (surface), raw path, auth result+reason,
-// routing, and status, all under one id.
+// for BOTH success and rejection — including the exact live failing case: a
+// token-bearing MCP initialize that 401s on path=/ must trace to port (surface),
+// raw path, auth result+reason, routing, and status, all under one id.
 
 // buildAndRun wires `surface` tracing + inner middleware around `inner`, runs `req`,
 // and returns the lines sharing the one request_id.
@@ -48,7 +48,7 @@ func buildAndRun(t *testing.T, surface string, wrap func(*slog.Logger, http.Hand
 	if len(ids) != 1 {
 		t.Fatalf("expected exactly one correlation id across the trace, got %d (%v)\nlines: %v", len(ids), ids, lines)
 	}
-	// Secret-leak guard on every trace: no credential value anywhere.
+	// Secret-leak guard on every trace (directive §5): no credential value anywhere.
 	full := buf.String()
 	for _, secret := range []string{"SECRET-TOKEN", "SECRET-STATIC"} {
 		if strings.Contains(full, secret) {
@@ -80,11 +80,11 @@ func mustField(t *testing.T, line map[string]any, msg, key string, want any) {
 
 // okHandler (a 200 handler) is shared with main_test.go in this package.
 
-// --- A token-bearing MCP initialize that 401s on path=/ -----
+// --- The live failing case: token-bearing MCP initialize that 401s on path=/ -----
 
 func TestB53_OAuthListener_TokenBearingInitialize401OnRoot_FullyTraced(t *testing.T) {
-	// The catch-all "/" is tagged mcp-dispatch INSIDE auth, so a pre-routing 401
-	// (OAuth succeeded earlier but this MCP request's token is not
+	// The catch-all "/" is tagged mcp-dispatch INSIDE auth, so a pre-routing 401 (the
+	// live symptom: OAuth succeeded earlier but this MCP request's token is not
 	// accepted here) must show route=unrouted. The validator rejects as invalid-token.
 	wrap := func(logger *slog.Logger, inner http.Handler) http.Handler {
 		a := auth.New(auth.Config{

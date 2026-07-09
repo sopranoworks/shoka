@@ -13,7 +13,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
-// These cover the main()-level properties of password recovery that the in-process unit tests
+// These cover the B-28 case-2 main()-level properties that the in-process unit tests
 // cannot: the `--reset-password` startup mode EXITS WITHOUT SERVING (no auth-disabled
 // window — if it served, the process would not exit and the test times out), and there
 // is NO `--password` flag (the new password is TTY/stdin-only, never argv).

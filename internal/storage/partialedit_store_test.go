@@ -42,7 +42,7 @@ func TestAppendToFile_EndAppendsAndReturnsNewETag(t *testing.T) {
 // TestAppendToFile_AbsentPathErrorsAndCreatesNothing locks the no-create rule:
 // append_to_file edits an EXISTING file only. An append to an absent path returns
 // ErrFileNotFound and writes nothing, for every position — so it cannot be a second
-// creation path bypassing write_file's allowlist.
+// creation path bypassing write_file's allowlist (2026-06-22 fix).
 func TestAppendToFile_AbsentPathErrorsAndCreatesNothing(t *testing.T) {
 	s := newTestStorage(t)
 	ctx := context.Background()

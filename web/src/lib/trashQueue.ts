@@ -1,6 +1,6 @@
 import { deleteFile, type DeleteResult } from './fileOps'
 
-// The deferred-execution trash queue: the engine behind the Gmail-style
+// The deferred-execution trash queue: the engine behind B-31's Gmail-style
 // "trash-can" delete. A delete does NOT execute on the trigger — it ENQUEUES the
 // file and starts an n-second client-side countdown. storage.Delete fires (via
 // fileOps.deleteFile) ONLY when the countdown elapses, so:
@@ -37,7 +37,7 @@ export interface EnqueueArgs {
 }
 
 export interface TrashQueueOptions {
-  // Grace before the deferred delete fires. Default 10s: generous
+  // Grace before the deferred delete fires. Default 10s (directive §0): generous
   // enough that a flustered user cancels calmly.
   graceMs?: number
   // Item-set changed — the React layer re-renders the trash pane + reserved rows.

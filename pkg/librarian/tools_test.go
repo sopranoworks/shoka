@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// fixtureCorpus builds the small on-disk corpus the tool tests share:
+// fixtureCorpus builds the small on-disk corpus the Stage-2 tests share:
 //   - doc.md, guide/setup.md         — readable
 //   - .git/config                    — ignored (default ".git/")
 //   - .shoka.disposable              — ignored (injected ".shoka*")
@@ -50,7 +50,7 @@ func readJSON(t *testing.T, args readArgs) json.RawMessage {
 }
 
 // TestReadTool_Security proves the guard refuses every out-of-bounds read and
-// never leaks the secret — the security guarantee, no LLM involved.
+// never leaks the secret — the Stage-2 security guarantee, no LLM involved.
 func TestReadTool_Security(t *testing.T) {
 	root, ignore, secret := fixtureCorpus(t)
 	g := NewGuard(root, ignore)
@@ -83,8 +83,8 @@ func TestReadTool_Security(t *testing.T) {
 	}
 }
 
-// TestReadTool_Ranged covers the offset/limit ranged read (the shape needed for
-// a very large single file).
+// TestReadTool_Ranged covers the offset/limit ranged read (shape for the future
+// 368k single-file backlog).
 func TestReadTool_Ranged(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "lines.txt"), "L0\nL1\nL2\nL3\nL4")

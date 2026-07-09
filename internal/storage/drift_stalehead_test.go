@@ -12,13 +12,14 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/catalog"
 )
 
-// These tests pin the stale-HEAD `corrupted` defect: an EXTERNAL git HEAD move (a host
-// `git reset`, the documented out-of-band "git add" landing) changes the working tree
-// without updating Shoka's per-project catalog, leaving stale etags that DetectDrift
-// reported as a false `corrupted` — permanently, because the catalog `.db` persists
-// across restart. The fix reconciles a divergent catalog against the LIVE on-disk git
-// HEAD: a tree that is clean vs HEAD is restored to healthy and the catalog rebuilt from
-// HEAD; only genuine tree-vs-HEAD drift stays corrupted.
+// These tests pin the stale-HEAD `corrupted` defect (2026-06-16 directive): an
+// EXTERNAL git HEAD move (a host `git reset`, the documented out-of-band "git add"
+// landing) changes the working tree without updating Shoka's per-project catalog,
+// leaving stale etags that DetectDrift reported as a false `corrupted` — permanently,
+// because the catalog `.db` persists across restart. The fix reconciles a divergent
+// catalog against the LIVE on-disk git HEAD: a tree that is clean vs HEAD is restored
+// to healthy and the catalog rebuilt from HEAD; only genuine tree-vs-HEAD drift stays
+// corrupted.
 //
 // The external actor is the host `git` CLI (os/exec) — not go-git. That is both the
 // faithful reproduction of the real trigger AND a hard requirement here: archlint
@@ -41,7 +42,7 @@ func runGitExternal(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// TestStaleHead_ExternalReset_WriteSucceeds: after a host
+// TestStaleHead_ExternalReset_WriteSucceeds is core RED→GREEN test #1: after a host
 // `git reset --hard HEAD~1` the working tree is clean against the new HEAD, but the
 // catalog still references the rewound file. A scan (DetectDrift) must NOT mark the
 // project corrupted, and a subsequent write must succeed.
@@ -95,10 +96,10 @@ func TestStaleHead_ExternalReset_WriteSucceeds(t *testing.T) {
 	}
 }
 
-// TestStaleHead_ExternalCommit_WriteSucceeds covers an
+// TestStaleHead_ExternalCommit_WriteSucceeds is core test #1's second case: an
 // out-of-band commit that EDITS an existing tracked file (the documented mobile
 // "git add" + commit landing). HEAD advances, the tree is clean against it, but the
-// catalog holds the pre-edit etag, which must not read as corrupted.
+// catalog holds the pre-edit etag → false corrupted before the fix.
 func TestStaleHead_ExternalCommit_WriteSucceeds(t *testing.T) {
 	s := newIdentityStorage(t)
 	ctx := context.Background()
@@ -134,8 +135,8 @@ func TestStaleHead_ExternalCommit_WriteSucceeds(t *testing.T) {
 	}
 }
 
-// TestStaleHead_ReadsStayCorrect is the guard that reads were always correct (they
-// cross-check disk), and must remain so after the external move.
+// TestStaleHead_ReadsStayCorrect is the guard from the directive: reads were always
+// correct (they cross-check disk), and must remain so after the external move.
 func TestStaleHead_ReadsStayCorrect(t *testing.T) {
 	s := newIdentityStorage(t)
 	ctx := context.Background()
@@ -173,9 +174,9 @@ func TestStaleHead_ReadsStayCorrect(t *testing.T) {
 	}
 }
 
-// TestStaleHead_ResyncToHead_ClearsStuck forces the stale-baseline
+// TestStaleHead_ResyncToHead_ClearsStuck is core test #3: force the stale-baseline
 // condition directly (poison a catalog etag so the file reads as drifted while the
-// working tree is clean vs HEAD), pins the project to corrupted, then the explicit
+// working tree is clean vs HEAD), pin the project to corrupted, then the explicit
 // recovery operation ResyncToHead — the one the MCP `recover_project` tool and the
 // Web UI recover action invoke — clears it and a write succeeds.
 func TestStaleHead_ResyncToHead_ClearsStuck(t *testing.T) {
@@ -217,10 +218,10 @@ func TestStaleHead_ResyncToHead_ClearsStuck(t *testing.T) {
 	}
 }
 
-// TestStaleHead_RestartCleanDisk_Healthy: a restart over a clean
+// TestStaleHead_RestartCleanDisk_Healthy is core test #4: a restart over a clean
 // working tree must derive a non-corrupted state. The catalog `.db` persists across
 // the restart with its stale entries; the new instance's startup must reconcile it
-// against the on-disk HEAD rather than stranding the project in corrupted.
+// against the on-disk HEAD rather than re-stranding the project in corrupted.
 func TestStaleHead_RestartCleanDisk_Healthy(t *testing.T) {
 	ctx := context.Background()
 	baseDir, err := os.MkdirTemp("", "shoka-stalehead-restart-*")
@@ -228,7 +229,7 @@ func TestStaleHead_RestartCleanDisk_Healthy(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(baseDir) })
-	opts := Options{Identity: identity.Defaults{UserName: "Osamu Takahashi", UserEmail: "operator@example.invalid", AgentName: "shoka-agent"}}
+	opts := Options{Identity: identity.Defaults{UserName: "Osamu Takahashi", UserEmail: "forte.nit@gmail.com", AgentName: "shoka-agent"}}
 
 	// Instance 1: create, write two commits, then close (releases the catalog .db).
 	s1, err := NewFSGitStorageWithOptions(baseDir, opts)
@@ -269,8 +270,8 @@ func TestStaleHead_RestartCleanDisk_Healthy(t *testing.T) {
 	}
 }
 
-// TestStaleHead_GenuineDrift_StillCorrupted: stale-catalog reconciliation must NOT
-// mask real corruption. An uncommitted hand-edit of a tracked file (the tree genuinely
+// TestStaleHead_GenuineDrift_StillCorrupted is core test #5: the fix must NOT mask
+// real corruption. An uncommitted hand-edit of a tracked file (the tree genuinely
 // diverges from HEAD) still reports corrupted, the write is still refused, and
 // ResyncToHead does NOT paper over it.
 func TestStaleHead_GenuineDrift_StillCorrupted(t *testing.T) {

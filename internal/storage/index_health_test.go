@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// IndexHealthy: false while stale/repairing/absent/corrupt; true only when the store is
-// open and its marker equals HEAD.
+// I1 §5.5 — IndexHealthy: false while stale/repairing/absent/corrupt; true only
+// when the store is open and its marker equals HEAD. No caller wires it in I1.
 
 func TestIndexHealthy_FalseWhenAbsent(t *testing.T) {
 	s, _ := newStore(t, Options{})
@@ -60,8 +60,8 @@ func TestIndexHealthy_FalseWhenCorrupt(t *testing.T) {
 	assert.False(t, s.IndexHealthy("ns", "proj"), "a corrupt store is not healthy")
 }
 
-// Inertness: the substring search fallback is untouched and works the same with the
-// index present.
+// Inertness (§6.6): the substring search fallback is untouched and works the same
+// with the index present — the index changes no query behaviour in I1.
 func TestI1_Inert_SearchFallbackUnchanged(t *testing.T) {
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))

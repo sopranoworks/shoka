@@ -10,8 +10,8 @@ import (
 
 // Hit is one search result. Offset is the 0-based line of the first match,
 // usable directly as the read tool's `offset` so the next read is ranged to the
-// passage instead of pulling the whole file — the granularity that keeps a
-// huge single file out of the librarian's context.
+// passage instead of pulling the whole file — the granularity fix that keeps a
+// huge single file (e.g. the ~368k backlog) out of the librarian's context.
 type Hit struct {
 	Path    string
 	Snippet string

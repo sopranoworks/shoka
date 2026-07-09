@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The StartIndexSweep repair worker. Detection is last_indexed_commit vs HEAD; rebuild
-// is wholesale from working-tree bytes; the worker never blocks a query (it runs off the
-// request path, in its own goroutine).
+// I1 §5.4 — the StartIndexSweep repair worker. Detection is last_indexed_commit
+// vs HEAD; rebuild is wholesale from working-tree bytes; the worker never blocks a
+// query (it runs off the request path, in its own goroutine).
 
 // evictIndexHandle drops the cached open handle for a project so the next
 // indexForRead re-opens from disk — used to simulate a fresh process seeing a
@@ -152,8 +152,8 @@ func mustMarker(t *testing.T, ix *index.Index) string {
 	return m
 }
 
-// TestIndexSweep_RebuildStoresBigrams — the wholesale rebuild derives bigrams from
-// working-tree bytes too, not just the etag.
+// TestIndexSweep_RebuildStoresBigrams (I2 §3.2) — the wholesale rebuild derives
+// bigrams from working-tree bytes too, not just the etag.
 func TestIndexSweep_RebuildStoresBigrams(t *testing.T) {
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))

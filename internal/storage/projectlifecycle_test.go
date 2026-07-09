@@ -22,7 +22,7 @@ func contains(ss []string, want string) bool {
 	return false
 }
 
-// A namespace is a first-class object: empty-creatable, enumerated at zero projects,
+// #1 — namespace is a first-class object: empty-creatable, enumerated at zero projects,
 // survives deleting its last project, removed only by DeleteNamespace.
 func TestNamespaceFirstClass_Lifecycle(t *testing.T) {
 	s := newEmptyStorage(t)
@@ -72,11 +72,11 @@ func TestNamespaceFirstClass_Lifecycle(t *testing.T) {
 	}
 }
 
-// DeleteProject is atomic and sibling-safe: it removes the dir + BOTH sibling DBs +
-// evicts the in-memory handles, and a sibling project in the same namespace stays
-// intact and healthy. If only the dir were removed, the .db siblings would be stranded:
-// the sibling check below would still pass, but the stranded-sibling assertions would
-// fail.
+// #2 — DeleteProject is atomic and sibling-safe (the c9f6827 substrate): it removes the
+// dir + BOTH sibling DBs + evicts the in-memory handles, and a sibling project in the
+// same namespace stays intact and healthy. RED if only the dir were removed (the .db
+// siblings would be stranded and the sibling check below would still pass, but the
+// stranded-sibling assertions would fail).
 func TestDeleteProject_SiblingSafe(t *testing.T) {
 	s := newEmptyStorage(t)
 	ctx := context.Background()
@@ -141,9 +141,9 @@ func TestDeleteProject_SiblingSafe(t *testing.T) {
 	}
 }
 
-// DeleteNamespace is EMPTY-ONLY: it REFUSES a non-empty namespace (no fan-out; projects
-// untouched), succeeds once the projects are deleted one at a time, and keeps `default`
-// delete-protected.
+// #1 (part 2, RED→GREEN core) — DeleteNamespace is EMPTY-ONLY: it REFUSES a non-empty
+// namespace (no fan-out; projects untouched), succeeds once the projects are deleted one at
+// a time, and keeps `default` delete-protected. RED on part 1's fan-out behaviour.
 func TestDeleteNamespace_EmptyOnly(t *testing.T) {
 	s := newEmptyStorage(t)
 	ctx := context.Background()
@@ -219,7 +219,7 @@ func userScope(t *testing.T, us *userstore.Store, email string) string {
 	return u.Scope
 }
 
-// Cascade cleanup on namespace delete: every grant referencing foo (or foo/*) is
+// #5a — cascade cleanup on namespace delete: every grant referencing foo (or foo/*) is
 // purged from users + invites + token series; a `*` super-user grant is untouched; and
 // re-creating foo gives a previously-foo:admin principal NO access.
 func TestCascadeCleanup_NamespaceDelete(t *testing.T) {
@@ -254,7 +254,7 @@ func TestCascadeCleanup_NamespaceDelete(t *testing.T) {
 	if err := s.CreateProject("foo", "p1"); err != nil {
 		t.Fatal(err)
 	}
-	// Empty-only delete: remove the project first, then the namespace. The
+	// Empty-only delete (B-28 part 2): remove the project first, then the namespace. The
 	// per-project DeleteProject cascade-cleans foo/p1 grants; DeleteNamespace cleans the
 	// namespace-wide foo grants.
 	if err := s.DeleteProject(ctx, "foo", "p1"); err != nil {
@@ -319,7 +319,7 @@ func TestCascadeCleanup_NamespaceDelete(t *testing.T) {
 	}
 }
 
-// Cascade cleanup on a single project delete: only namespace:foo/p1 grants are
+// #5b — cascade cleanup on a single project delete: only namespace:foo/p1 grants are
 // purged; the namespace-wide namespace:foo grant survives.
 func TestCascadeCleanup_ProjectDelete(t *testing.T) {
 	s, us, _ := storageWithStores(t)

@@ -113,8 +113,8 @@ describe('NamespaceManagementPage', () => {
     await waitFor(() => expect(createProject).toHaveBeenCalledWith('foo', 'newp'))
   })
 
-  // Project delete is high-friction: Confirm stays disabled until the EXACT project
-  // name is typed, then calls DeleteProject.
+  // #5 (core) — project delete is high-friction: Confirm stays disabled until the EXACT
+  // project name is typed, then calls DeleteProject.
   it('project delete requires typing the exact name before Confirm enables', async () => {
     const user = userEvent.setup()
     deleteProject.mockResolvedValue({ status: 'ok' })
@@ -138,8 +138,8 @@ describe('NamespaceManagementPage', () => {
     await waitFor(() => expect(deleteProject).toHaveBeenCalledWith('foo', 'alpha'))
   })
 
-  // Namespace delete is super-user + EMPTY-ONLY: disabled while it has projects
-  // (with a reason), enabled + type-confirm when empty.
+  // #5 (core) — namespace delete is super-user + EMPTY-ONLY: disabled while it has
+  // projects (with a reason), enabled + type-confirm when empty.
   it('namespace delete is disabled while non-empty and type-confirmed when empty', async () => {
     const user = userEvent.setup()
     deleteNamespace.mockResolvedValue({ status: 'ok' })
@@ -275,7 +275,7 @@ describe('NamespaceManagementPage', () => {
   })
 })
 
-// Extension seam: a consumer injects per-namespace and per-project sections via
+// Layer-C extension seam: a consumer injects per-namespace and per-project sections via
 // CoreScreensProvider. Default (no provider) renders nothing extra — covered implicitly by
 // every test above (none of them sees these nodes).
 describe('NamespaceManagementPage — injectable sections', () => {

@@ -13,11 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Lazy rescan on a corrupted hit. checkWritable's case StateCorrupted re-runs
-// DetectDrift before refusing and proceeds iff the project is genuinely healthy
-// now. These tests pin its five properties.
+// D1 (B-25) lazy-rescan-on-corrupted-hit. checkWritable's case StateCorrupted
+// re-runs DetectDrift before refusing and proceeds iff the project is genuinely
+// healthy now. These tests pin the five §5.2 properties.
 
-// state-stale-but-tree-clean → the write proceeds. The in-memory
+// state-stale-but-tree-clean → the write proceeds (the B-25 fix). The in-memory
 // state is corrupted but the working tree matches the catalog (the operator
 // reconciled drift out-of-band); the lazy rescan recomputes healthy and the write
 // goes through. The counter increments exactly once (self-extinguishing).
@@ -29,7 +29,7 @@ func TestLazyRescan_StaleCorruptedButClean_WriteProceeds(t *testing.T) {
 	drain(t, s)
 
 	// Force a STALE corrupted state: nothing on disk diverges from the catalog;
-	// only the in-memory mark is out of date.
+	// only the in-memory mark is out of date (the B-25 condition).
 	s.setState("ns", "proj", StateCorrupted)
 	require.Equal(t, StateCorrupted, s.State("ns", "proj"))
 

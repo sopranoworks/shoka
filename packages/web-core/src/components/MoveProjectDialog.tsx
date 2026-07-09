@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import styles from './ConfirmDialog.module.css'
 
-// MoveProjectDialog is the project-move flow, deliberately DISTINCT from delete: it
+// MoveProjectDialog is the project-move flow (B-28), deliberately DISTINCT from delete: it
 // PICKS a target namespace from a dropdown of the managed set and confirms — it is NOT a
 // type-the-name-to-destroy dialog (moving is not destroying; no danger styling). Confirm
 // enables once a target namespace is chosen. Reachable only for a super-user (the caller

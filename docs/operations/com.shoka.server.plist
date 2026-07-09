@@ -48,7 +48,7 @@
 
     <!-- Shoka logs to stderr; capture it here. (To have Shoka write a
          self-rotating log file itself instead, set server.log.output: file in
-         shoka.yaml — see docs/OPERATIONS.md "Logging".) -->
+         shoka.yaml — see docs/OPERATIONS.md "Logging" / B-66.) -->
     <key>StandardErrorPath</key>
     <string>/usr/local/var/log/shoka/shoka.log</string>
     <key>StandardOutPath</key>

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// User enable/disable + access revocation, in a real browser through the super-user
+// B-28 user enable/disable + access revocation, in a real browser through the super-user
 // UI path. Its own server (passkeys on via rp_id=localhost, first-run on, empty store),
 // seeded with demo/docs so the activity-rail gear / navigation works. Covers:
 //   - the disabled-state column + toggle (Active <-> Disabled) reached via the gear, not goto;

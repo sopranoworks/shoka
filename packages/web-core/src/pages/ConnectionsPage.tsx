@@ -38,8 +38,8 @@ import { ScopeInput, validateScopeExistence, ScopeConfirmDialog, type ScopeIssue
 import dialogStyles from '../components/ConfirmDialog.module.css'
 import styles from './ConnectionsPage.module.css'
 
-// The administrator-only OAuth management view. The screen is
-// structured BY management mode; this is DOMAIN mode: the operator manages
+// The administrator-only OAuth management view. Per the B-71 binding principle the screen is
+// structured BY management mode; this is DOMAIN mode (B-71 Stage 2d): the operator manages
 // trusted domains + their per-domain TTL + per-domain consent FROM THE SCREEN (the settings
 // that used to live in static config — moved to the UI, not removed), and each domain's
 // tokens group beneath its entry. The per-domain consent is WRITE-ONLY: it is set or cleared,
@@ -159,7 +159,7 @@ function DomainManagement({
   )
 }
 
-// ConfidentialManagement is the confidential-mode screen, composed alongside the
+// ConfidentialManagement is the confidential-mode screen (B-71 Stage 3), composed alongside the
 // domain-mode screen: the operator pre-issues a Client ID + Secret (with a scope + a finite
 // expiry) for Claude.ai's custom-connector advanced settings. The secret is shown ONCE at
 // issuance (never retrievable after); the list never carries it; revoke cascades to its tokens.
@@ -874,8 +874,8 @@ function fmtTime(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
 }
 
-// Expiry status drives the row's attention colour: surface problems, keep healthy rows quiet.
-// Derived CLIENT-side from
+// Expiry status drives the row's attention colour (the 2026-06-15 admin-UI
+// directive): surface problems, keep healthy rows quiet. Derived CLIENT-side from
 // access_expiry so it stays live without a refetch. An unparseable time yields
 // 'healthy' (never raise a false alarm on bad data).
 const NEAR_EXPIRY_MS = 15 * 60 * 1000
@@ -915,9 +915,9 @@ export function fmtScope(scope: string): string {
   return scope === '*' || scope === '' ? 'all access' : scope
 }
 
-// IssueTokenButton mints a "token to self" for the CLI. The minted token is the one
+// IssueTokenButton mints a "token to self" for the CLI (B-46b §2.2). The minted token is the one
 // secret that crosses /ws/ui; on success it is handed up to the page (onIssued) for a display-once
-// panel, never stored or toasted. The operator chooses a per-issuance FINITE expiry
+// panel, never stored or toasted. B-71 Stage 4: the operator chooses a per-issuance FINITE expiry
 // (GitHub-PAT-style, whole positive days — no indefinite option) via the SAME no-indefinite rule
 // as confidential issuance (parseValidityDays); the chosen lifetime bounds the token.
 function IssueTokenButton({

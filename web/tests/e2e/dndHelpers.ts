@@ -1,16 +1,16 @@
 import { expect, type Page } from '@playwright/test'
 
-// Shared native-file-drop helpers for the file-add DnD specs.
+// Shared native-file-drop helpers for the file-add DnD specs (B-28).
 //
 // The destination folder is COORDINATE-resolved by the product: FileDropzone.resolveDestDir
 // does elementFromPoint(dropOffset).closest('[data-dir-path]') (FileDropzone.tsx:26-31), so
 // a folder-targeted drop's clientX/Y must match the folder row's CURRENT screen position at
 // drop time. `dropFile` resolves the target AND dispatches the synthetic native drop
 // ATOMICALLY in one in-page evaluate, after rAF-waiting for the row to be present with a
-// STABLE non-zero rect — so the coordinates can never be stale relative to the dispatch (there
-// is no resolve-then-dispatch race).
+// STABLE non-zero rect — so the coordinates can never be stale relative to the dispatch (the
+// resolve-then-dispatch race the legacy helper had).
 
-// TEST-SCOPED, DEFAULT-OFF injectable race hook: DND_INJECT_SHIFT_PX > 0
+// TEST-SCOPED, DEFAULT-OFF injectable race hook (directive §2.5): DND_INJECT_SHIFT_PX > 0
 // shifts the sidebar at the race window so a captured firing can be made deterministic. It
 // lives ONLY in this test helper and is never read by product code / never shipped.
 export function injectShiftPx(): number {

@@ -19,7 +19,7 @@ import (
 // withWriteIdentity stamps the per-request commit identity on ctx for a mutating
 // MCP call: the self-declared agent is the git Author (WithAgent), and, when the
 // request is OAuth-authenticated, the bound principal is the git Committer
-// (WithCommitter).
+// (WithCommitter — the B-39 §2.5 decoupling, Author=agent / Committer=principal).
 // The principal rides the request context from the auth middleware, propagated to
 // the tool handler via the MCP session's connect context. Unauthenticated calls
 // carry no principal and fall back to the configured operator (today's behaviour).
@@ -32,11 +32,11 @@ func withWriteIdentity(ctx context.Context, req *mcp.CallToolRequest) context.Co
 }
 
 // workerMetaKey is the Shoka-namespaced key under the MCP initialize _meta where
-// a client may declare its worker id.
+// a client may declare its Rohrpost worker id.
 const workerMetaKey = "shoka/worker-id"
 
-// mcpSender derives the notify sender identity for an MCP write. It is the MCP session
-// id, prefixed "mcp:" so it
+// mcpSender derives the notify sender identity for an MCP write (the 2026-06-01
+// sender-exclusion directive). It is the MCP session id, prefixed "mcp:" so it
 // can never collide with a /ws/ui connection id ("ws-<seq>") — guaranteeing an
 // MCP write reaches every /ws/ui subscriber (none of them is its originator). It
 // is also session-stable, so a future MCP-side subscriber would correctly be
@@ -295,10 +295,10 @@ type MoveFileOutput struct {
 	// NewETag is the destination's etag (SHA-256 of the moved content) on success.
 	NewETag string `json:"new_etag,omitempty"`
 	// LinksRewritten is the number of internal markdown links updated to point at
-	// the new path. Link auto-update on move is currently DISABLED, so this is
-	// ALWAYS 0; the field is retained in the shape (no omitempty — always emitted
-	// as 0) so re-enabling it later is additive, not a contract change. See
-	// storage.rewriteInboundLinksForMove (re-enablement seam).
+	// the new path. Link auto-update on move is currently DISABLED (backlog B-33,
+	// 2026-06-03), so this is ALWAYS 0; the field is retained in the shape (no
+	// omitempty — always emitted as 0) so re-enabling it later is additive, not a
+	// contract change. See storage.rewriteInboundLinksForMove (re-enablement seam).
 	LinksRewritten int `json:"links_rewritten"`
 	// Conflict is true when if_match did not match (or the target exists and no
 	// if_match was given); CurrentETag then holds the relevant file's current etag.
@@ -498,7 +498,7 @@ type GetDiffOutput struct {
 // GetDiffHandler is a THIN wrapper over the lock-free storage.DiffVersions: it
 // validates args and returns the structured FileDiff for one file between two
 // explicit commit hashes. All diffing / caps / immutable-object / lock-free
-// behaviour is inherited from it unchanged (go-git stays in
+// behaviour is inherited from phase 1 unchanged (Anchor 1: go-git stays in
 // internal/storage). Version hashes come from get_history. The single-file model
 // (Shoka commits one file per commit) means this diffs ONE file's two versions.
 func GetDiffHandler(s storage.StorageService) func(context.Context, *mcp.CallToolRequest, GetDiffInput) (*mcp.CallToolResult, GetDiffOutput, error) {

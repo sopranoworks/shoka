@@ -21,7 +21,7 @@ import (
 // It is a thin client: git + filesystem only, via the library. It carries NO Shoka
 // data-path access and NO connection config — skills are not data. It never writes
 // the workspace JSON: install places skill FILES; the namespace/project assignment
-// is a separate concern, owned by workspace.go.
+// is a separate concern (B-15 steps c/d).
 func cmdSkill(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("skill: a subcommand is required (update, install, list, outdated, upgrade, make-current, prune)")

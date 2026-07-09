@@ -10,8 +10,8 @@ import (
 // Guard is the constraint kernel: every corpus access the tool-call loop
 // dispatches passes through it BEFORE touching the filesystem. It enforces the
 // three read-only librarian constraints — root-confinement, ignore-filtering,
-// and symlink-skip — in Go, not in the prompt, so out-of-bounds access is
-// not reachable. It is pure path/FS logic; no LLM, no go-git.
+// and symlink-skip — in Go, not in the prompt (B-49: out-of-bounds access is
+// not a reachable hand). It is pure path/FS logic; no LLM, no go-git.
 type Guard struct {
 	root   string // absolute OS path of the corpus root
 	ignore IgnoreMatcher
@@ -42,9 +42,11 @@ func (g *Guard) Ignored(rel string, isDir bool) bool {
 // false) or directory (isDir true) and returns the full OS path plus the
 // slash-relative path. It rejects, in order:
 //
+//   - lexical escape — absolute paths, "..", a leading "/" (relWithin);
+//   - ignored paths — ".git/" and injected patterns;
 //   - symlinks — any component along the path that is a symlink is refused
-//     (never followed or resolved: the librarian never needs a link's target, so
-//     skipping, not EvalSymlinks, is correct).
+//     (never followed/resolved: the operator's B-73 correction — the librarian
+//     never needs a link's target, so skipping, not EvalSymlinks, is correct).
 //
 // On rejection the loop turns the error into a tool_result error; no escape
 // ever reaches the corpus adapter.

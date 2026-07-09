@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { newFilePrefill } from './newFilePrefill'
 
-// The Save-path dialog seed for the new-file flow: a file view hands
+// The Save-path dialog seed for the new-file flow (B-31 #3/#4): a file view hands
 // in its directory (→ `subdir/`, sibling-ready), the project root hands in nothing
 // (→ empty). The result is always editable to any nested path downstream.
 describe('newFilePrefill', () => {

@@ -1,5 +1,5 @@
 // Client-side mirror of the server authz scope grammar (internal/authz) for the
-// user-management scope editor. A scope is a comma-separated grant
+// user-management scope editor (B-28 stage 3). A scope is a comma-separated grant
 // list; each grant is a target ("*" wildcard, or a namespace) at a level (r/rw/admin).
 // Bare "*" / empty parse to super-user (wildcard admin). The editor enforces ONE grant
 // per target.

@@ -1,5 +1,5 @@
 // Package reqtrace makes end-to-end request traceability a structural property of
-// every Shoka listener. One outermost middleware is applied to each of the
+// every Shoka listener (B-53). One outermost middleware is applied to each of the
 // three listeners (Web, MCP-plain, MCP-oauth); it assigns a per-request correlation
 // id, records the raw inbound request at entry, and records the response (status +
 // reason category + routing) at exit — all sharing the one id. Inner layers
@@ -28,7 +28,9 @@ import (
 )
 
 // sessionIDHeader is the Streamable HTTP session identifier header. Only its
-// PRESENCE is recorded at entry.
+// PRESENCE is recorded at entry (the value is logged elsewhere, where it is a
+// known-safe correlation value — here we keep the raw-inbound record to presence
+// bools per the directive §2.3).
 const sessionIDHeader = "Mcp-Session-Id"
 
 type ctxKey int
@@ -73,13 +75,13 @@ func Route(name string, next http.Handler) http.Handler {
 
 // Middleware returns the outermost tracing middleware for the listener identified
 // by surface ("web" / "mcp-plain" / "mcp-oauth"). It assigns a per-request id into
-// the request context, logs the raw-inbound entry record, and logs the
-// response record with status + reason category + route — all under the one
+// the request context, logs the raw-inbound entry record (§2.3), and logs the
+// response record with status + reason category + route (§2.5) — all under the one
 // id. A nil logger is replaced with a discard logger.
 //
 // When dumpHTTP is true (the server.debug.dump_http switch), it ALSO emits a verbatim
 // dump of the full request and full response (method, path, all headers, full body,
-// status) under the same id. The dump is RAW and UNREDACTED and is emitted as a
+// status) under the same id. B-59: the dump is RAW and UNREDACTED and is emitted as a
 // guaranteed PAIR per request_id with no exception — every request and every response,
 // every surface, every method/path, parseable or not, including SSE. dumpHTTP is false
 // in every existing call path, so the default behaviour and existing logs are unchanged.
@@ -91,8 +93,9 @@ func Middleware(logger *slog.Logger, surface string, dumpHTTP bool) func(http.Ha
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			id := newID()
-			// Captured for the response-stage line: the Mcp-Session-Id is a non-secret correlation value (the
-			// SDK exposes it on the wire), so on a rejected MCP request the response line can name the stale
+			// Captured for the response-stage line: the Mcp-Session-Id is a non-secret
+			// correlation value (the SDK exposes it on the wire; logged elsewhere per
+			// B-52), so on a rejected MCP request the response line can name the stale
 			// session — recovering what httplog's removed "request rejected" line carried.
 			sessionID := r.Header.Get(sessionIDHeader)
 			box := &routeBox{}
@@ -100,7 +103,7 @@ func Middleware(logger *slog.Logger, surface string, dumpHTTP bool) func(http.Ha
 			ctx = context.WithValue(ctx, routeKey, box)
 			r = r.WithContext(ctx)
 
-			// Raw inbound: surface/port (as a category), method, path AS RECEIVED
+			// §2.3 raw inbound: surface/port (as a category), method, path AS RECEIVED
 			// (exposes proxy rewrite such as /mcp→/), header-presence bools (never the
 			// values), content-type. r.URL.Path excludes the query, so a WS ?token= is
 			// never logged.
@@ -114,14 +117,14 @@ func Middleware(logger *slog.Logger, surface string, dumpHTTP bool) func(http.Ha
 				slog.String("content_type", r.Header.Get("Content-Type")),
 			)
 
-			// Verbatim request dump, then capture the response body via the recorder for
-			// the verbatim response dump. The request body is read fully and RESTORED here
-			// — BEFORE any downstream reader (the MCP message path, the OAuth form parser)
-			// — so the dump ALWAYS has the full request body AND the handler still sees it
-			// unmodified (behaviour preserving). This is why a request can never be missing
-			// its dump because its body was consumed downstream. The dump is raw and
-			// unredacted — every header (incl. Authorization), the full URL with query, and
-			// the full body verbatim. Default OFF; when ON it is complete.
+			// B-56/B-59: verbatim request dump, then capture the response body via the
+			// recorder for the verbatim response dump. The request body is read fully and
+			// RESTORED here — BEFORE any downstream reader (the MCP message path, the OAuth
+			// form parser) — so the dump ALWAYS has the full request body AND the handler
+			// still sees it unmodified (behaviour preserving). This is why a request can
+			// never be missing its dump because its body was consumed downstream. B-59:
+			// raw and unredacted — every header (incl. Authorization), the full URL with
+			// query, and the full body verbatim. Default OFF; when ON it is complete.
 			if dumpHTTP {
 				var reqBody []byte
 				if r.Body != nil {
@@ -143,7 +146,7 @@ func Middleware(logger *slog.Logger, surface string, dumpHTTP bool) func(http.Ha
 			next.ServeHTTP(sr, r)
 
 			if dumpHTTP {
-				// The response is ALWAYS dumped with its captured body — no exception,
+				// B-59: the response is ALWAYS dumped with its captured body — no exception,
 				// SSE included. statusRecorder tees every Write into sr.body while forwarding
 				// it to the client unchanged and preserving Flush, so the streamed bytes are
 				// captured as they flush without altering the stream the client receives.
@@ -156,10 +159,10 @@ func Middleware(logger *slog.Logger, surface string, dumpHTTP bool) func(http.Ha
 				)
 			}
 
-			// Response: status + (on non-2xx) a reason category + the routing
+			// §2.5 response: status + (on non-2xx) a reason category + the routing
 			// stage, under the same id. The route is "unrouted" when the request never
 			// reached a tagged terminal handler (e.g. a pre-routing auth 401) — which is
-			// exactly how a request blocked before routing shows up.
+			// exactly how the path=/ failing case shows it was blocked before routing.
 			route := box.name
 			if route == "" {
 				route = "unrouted"
@@ -231,8 +234,8 @@ type statusRecorder struct {
 	http.ResponseWriter
 	status      int
 	wroteHeader bool
-	// When dump is set, Write tees the response body into body for the
-	// verbatim dump. There is no SSE exception — the stream is teed like any other
+	// B-56/B-59: when dump is set, Write tees the response body into body for the
+	// verbatim dump. B-59 removed the SSE exception — the stream is teed like any other
 	// response (the bytes are still forwarded immediately and Flush still passes
 	// through, so the client's stream is unaffected), so no response is dumped bodyless.
 	dump bool
@@ -273,7 +276,7 @@ func (w *statusRecorder) Flush() {
 // writer offers, or it silently breaks them. gorilla/websocket's Upgrade asserts
 // http.Hijacker DIRECTLY on the writer it is handed (it does not walk Unwrap /
 // http.ResponseController), so without this method every upgrade through this
-// outermost middleware fails with "response does not implement http.Hijacker".
+// outermost middleware fails with "response does not implement http.Hijacker" (B-31).
 func (w *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	hj, ok := w.ResponseWriter.(http.Hijacker)
 	if !ok {

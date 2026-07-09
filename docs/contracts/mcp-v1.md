@@ -13,7 +13,7 @@ related:
 
 This is the single source of truth for Shoka's MCP interface. A client can build
 against Shoka using only this document. Every claim is sourced to code
-(`file:line`). Where code and an older revision of this document disagreed, **the code wins**;
+(`file:line`). Where code and an older directive disagreed, **the code wins**;
 such cases are flagged inline.
 
 ---
@@ -23,14 +23,15 @@ such cases are flagged inline.
 > **Contract status: pre-1.0, may change without notice.** Shoka is in
 > dogfooding; backward-compatibility constraints have **not** yet been adopted.
 > The file is labelled "v1" for continuity, but the protocol is not yet frozen
-> and breaking changes may land between releases, such as an argument or field
-> renamed
+> and breaking changes may land between directives. The 2026-05-30 storage
+> redesign, for example, renamed `version`→`etag` and `expected_version`→`if_match`
 > outright (no alias). Treat the "Stable" list below as the *intent* once 1.0 is
 > declared, not a current guarantee.
 
 - This document describes **Shoka MCP v1**, derived from the codebase reachable
-  from `master`, with the file system as ground truth and git as a background
-  audit log (`etag`/`if_match` replace `version`/`expected_version`).
+  from `master`, updated for the 2026-05-30 storage redesign (file system as
+  ground truth, git as a background audit log; `etag`/`if_match` replace
+  `version`/`expected_version`).
 - **Stable** (changing them is a breaking change requiring a v2 contract):
   - tool names,
   - argument field names and their required/optional status,
@@ -41,9 +42,10 @@ such cases are flagged inline.
 - **Breaking**: removing or renaming any of the stable items, or making an
   optional argument required.
 
-> Note (code vs. history): an earlier version required every "optional" tool
-> field at the wire schema. This is fixed — optional fields now carry `,omitempty`
-> and are genuinely optional. This contract describes the **fixed** behavior.
+> Note (code vs. history): the post-remediation verification found that all
+> "optional" tool fields were in fact *required* at the wire schema (finding F2).
+> This was fixed — optional fields now carry `,omitempty` and are genuinely
+> optional. This contract describes the **fixed** behavior.
 
 ---
 
@@ -135,7 +137,7 @@ non-mixable auth models (Source: `internal/config/config.go:84-127`;
     be present on **every** request of the session (each POST to `/mcp`, the
     optional GET stream, and the DELETE that ends it). (Source:
     `internal/auth/auth.go` header-only `Middleware` vs. query-allowing
-    `MiddlewareAllowQueryToken`.)
+    `MiddlewareAllowQueryToken`; this was finding **F1**, fixed.)
   - The plain port is **never** OAuth: no discovery/AS surface, no token-store
     enforcement.
 - **OAuth transport (`server.mcp.oauth`)** — the external port: **pure OAuth**
@@ -179,14 +181,14 @@ of being handed a static one.
 - **Client identity — three registration paths, selected by `registration_mode`:**
   **CIMD** (default) — the client's `client_id` **is an https URL to its own
   client-metadata document**, which the server fetches and trusts only when the
-  document's domain is trusted; **DCR** (RFC 7591) — the AS advertises a
+  document's domain is trusted; **DCR** (B-63, RFC 7591) — the AS advertises a
   `registration_endpoint` and the client POSTs its metadata to `/register` for an
   opaque public `client_id` (the two postures cannot coexist — `registration_mode`
-  picks which the metadata advertises); and **confidential** (below) —
+  picks which the metadata advertises); and **confidential** (B-71 Stage 3, below) —
   a UI-issued Client ID + Secret. For CIMD/DCR a domain is trusted only when it is a
   **"domain" entry in the dynamic domain store**, managed by the operator in the
   **web UI** (Settings → OAuth) — **default-deny** (no entries ⇒ no CIMD/DCR client
-  may connect). Trust is not a config field; the store is the
+  may connect). Trust is no longer a config field (B-71 Stage 2e); the store is the
   sole runtime source. (Source: `internal/oauth/cimd.go` `Verifier.SetTrustedSource`,
   `internal/oauth/discovery.go` `registration_mode`; `internal/storage/oauthstore`
   `TrustedDomain`; `internal/ui/manager.go` domain ops.)
@@ -194,11 +196,11 @@ of being handed a static one.
   verified (hashed, constant-time) against the connecting client's domain's own stored
   consent, set by the operator in the web UI. A domain with **no per-domain consent**,
   or a client with **no domain entry** (and not a confidential client, below),
-  **cannot be approved** — there is **no global consent fallback** (the
-  `consent_credential` config key is retired). The consent value is stored hashed and never
+  **cannot be approved** — there is **no global consent fallback** (B-71 Stage 2e retired
+  the `consent_credential` config key). The consent value is stored hashed and never
   returned. (Source: `internal/oauth/server.go` `authorizeConsent`;
   `internal/storage/oauthstore` `VerifyConsent`.)
-- **Confidential pre-issued clients (Client ID + Secret):** the operator
+- **Confidential pre-issued clients (Client ID + Secret) — B-71 Stage 3:** the operator
   may **pre-issue a Client ID + Secret** from the web UI (super-user only) for a Claude.ai
   custom connector. The secret is **shown once** and stored **hashed** (never retrievable);
   the credential carries a **scope** (enforced by the tools/call namespace gate) and a
@@ -252,7 +254,7 @@ search_files  recover_project  subscribe  unsubscribe
 ```
 
 `subscribe` / `unsubscribe` register scoped file-change notifications delivered as
-`notifications/message`.
+`notifications/message` (the B-45b subscription tools).
 
 ### 4.0 Common argument conventions
 
@@ -305,14 +307,15 @@ Apply to every tool unless noted:
 - **Output:** `projects` (array of strings; empty array if there are no matching
   projects). Each entry is a `"<namespace>/<name>"` string — the namespace prefix
   is present in **both** modes. Sorted ascending (namespace, then name).
-  - `list_projects()` → e.g. `["gantry/gantry-dev", "shoka/notes-main"]`
-  - `list_projects(namespace="shoka")` → e.g. `["shoka/notes-main"]`
+  - `list_projects()` → e.g. `["rohrpost/rohrpost-dev", "shoka/maintenance"]`
+  - `list_projects(namespace="shoka")` → e.g. `["shoka/maintenance"]`
 - **Side effects:** none. Read-only: no lock, no git access.
 
-  > **Shape note:** entries are the prefixed
+  > **Shape note (2026-05-30, B-22 / B-13):** entries are the prefixed
   > `"<namespace>/<name>"` form in both the unscoped and scoped cases — one shape,
-  > merely filtered when a namespace is given. An omitted `namespace` means **all
-  > namespaces**, not the `"default"` namespace. (Source: `internal/tools/project.go`;
+  > merely filtered when a namespace is given. This restores the shape B-13
+  > originally documented. An omitted `namespace` means **all namespaces**, not
+  > the `"default"` namespace. (Source: `internal/tools/project.go`;
   > `internal/storage/namespace.go`.)
 
 ### 4.3 `create_project`
@@ -475,11 +478,11 @@ Apply to every tool unless noted:
 - **Purpose:** rename or move a file **within one project** as a single atomic,
   history-preserving git commit — a **pure path change**. Same-namespace,
   same-project only; cross-project move is not supported.
-  > **Inbound-link rewriting is currently DISABLED**. A move no longer
+  > **Inbound-link rewriting is currently DISABLED** (2026-06-03). A move no longer
   > updates internal Markdown links that point at the moved file; `links_rewritten`
   > is **always `0`**. The field is retained in the response shape so re-enabling
   > link auto-update later (once a reverse-link index exists) is additive, not a
-  > breaking change.
+  > breaking change. See backlog B-33.
 - **Input:** `namespace` (opt), `project_name` (**required**), `source_path`
   (**required**), `target_path` (**required**), `if_match` (string, optional —
   dual semantic: validates the **target's** etag when the target already exists
@@ -509,7 +512,7 @@ Apply to every tool unless noted:
   partial-edit complement to `write_file` for large append-mostly source-of-truth
   (`backlog.md`, `journal.md`). The splice is computed **server-side on the file's
   current faithful bytes under the per-file lock**; only the inserted fragment (and
-  the anchor, if any) is LLM-mediated.
+  the anchor, if any) is LLM-mediated. (Backlog B-36.)
 - **Input:** `namespace` (opt), `project_name` (**required**), `path`
   (**required**), `content` (string, **required** — inserted **verbatim**; the
   server adds **no** newline, so the caller owns all newline placement),
@@ -548,6 +551,7 @@ Apply to every tool unless noted:
   a `status:` line or updating a single paragraph without resending the whole file.
   The replace is computed **server-side on the file's current faithful bytes under
   the per-file lock**; only `old_string` and `new_string` are LLM-mediated.
+  (Backlog B-36.)
 - **Input:** `namespace` (opt), `project_name` (**required**), `path`
   (**required**), `old_string` (string, **required** — must be non-empty and occur
   **exactly once**), `new_string` (string, **required** — **may be empty** to
@@ -571,17 +575,18 @@ Apply to every tool unless noted:
   NOTIFY). (Source: `internal/tools/partialedit.go`;
   `internal/storage/partialedit.go`, `fs_git.go` `writeTransformed`.)
 
-> **Byte-fidelity note for `append_to_file`/`patch_file`.** These tools
+> **Byte-fidelity (B-16) note for `append_to_file`/`patch_file`.** These tools
 > **reduce** but do not eliminate the LLM byte-fidelity risk. Homoglyph /
 > Unicode-normalization substitution happens *inside the model* before the tool
 > call, so no server-side check can detect a substitution the model already made
 > in the fragment it sends — and there is deliberately **no `sha256` argument** (a
-> whole-file hash would require the caller to have built the whole file, defeating the
-> purpose; a fragment hash would cover the same already-corrupted bytes and catch
-> nothing). What these tools *do* deliver is **range reduction**: the bytes the model
-> must re-utter shrink from the whole document to the changed span, cutting the exposed
-> surface by orders of magnitude. `if_match` and the exact `old_string`/`anchor` match
-> are the integrity guarantees; both are stronger than a fragment hash and free.
+> whole-file hash would require the caller to have built the whole file, defeating
+> the purpose; a fragment hash would cover the same already-corrupted bytes and
+> catch nothing — see backlog B-16/B-36). What these tools *do* deliver is **range
+> reduction**: the bytes the model must re-utter shrink from the whole document to
+> the changed span, cutting the exposed surface by orders of magnitude. `if_match`
+> and the exact `old_string`/`anchor` match are the integrity guarantees; both are
+> stronger than a fragment hash and free.
 
 ### 4.16 `recover_project`
 - **Purpose:** recover a project stuck in `corrupted` (uncommitted working-tree
@@ -604,11 +609,11 @@ Apply to every tool unless noted:
   `DetectDrift`.)
 
 ### 4.17 `translate_file` — RETIRED
-- **Status:** **removed** (2026-06-17). The tool registration and handler
+- **Status:** **removed** (2026-06-17, B-28). The tool registration and handler
   were deleted, along with the `services.google_cloud` config item.
 - **Why:** it was translate-to-WRITE only (it committed a `<base>.<lang><ext>`
-  sibling into the repo). Once external file drag-and-drop ADD landed,
-  on-Shoka editing became the emergency-only path, so authoring —
+  sibling into the repo). Once external file drag-and-drop ADD landed
+  (`8495ecc`), on-Shoka editing became the emergency-only path, so authoring —
   including any translation — happens externally and the dropped file is added
   directly. An on-server translate-to-write tool is therefore vestigial. No
   translate-to-read replacement was added (the browser's own translation
@@ -715,7 +720,8 @@ triggers them. (Source: `internal/storage/fs_git.go:27-51,110-116,194-201,325-33
 
 (Source: `internal/storage/`.)
 
-**The file system is the ground truth; git is a background audit log**.
+**The file system is the ground truth; git is a background audit log** (2026-05-30
+storage redesign).
 
 - Files live at **`<base_dir>/<namespace>/<project>/<path>`**. Each project is its
   own Git repository (`git.PlainInit`).

@@ -57,11 +57,11 @@ type Manager struct {
 
 	stripes [numStripes]sync.Mutex
 
-	// dirStripes is a SEPARATE stripe array for directory-scoped locks
-	// (empty-directory reclamation). It is deliberately disjoint from
-	// `stripes`: a file path and a directory path never share a mutex, even on
-	// a hash collision. That disjointness is what keeps the combined file+dir
-	// locking discipline deadlock-free — see WithDirLock.
+	// dirStripes is a SEPARATE stripe array for directory-scoped locks (B-48
+	// empty-directory reclamation). It is deliberately disjoint from `stripes`:
+	// a file path and a directory path never share a mutex, even on a hash
+	// collision. That disjointness is what keeps the combined file+dir locking
+	// discipline deadlock-free — see WithDirLock.
 	dirStripes [numStripes]sync.Mutex
 
 	leasesMu sync.Mutex
@@ -220,16 +220,17 @@ func (m *Manager) WithLocks(ctx context.Context, sessionID string, paths []strin
 // mutex, even on a hash collision. That disjointness is what makes the combined
 // discipline deadlock-free — see the lock-ordering note below.
 //
-// Empty-directory reclamation needs it: a file write creates its parent
+// B-48 (empty-directory reclamation) needs it: a file write creates its parent
 // directory (MkdirAll) and an empty-dir reaper removes it, and the two must
 // serialise on the PARENT DIRECTORY, which the per-file lock — keyed on the FILE
-// path — does not cover. Every file-writing path takes this lock around its
-// MkdirAll+create; every reaper takes it around its empty-check-and-remove. With
-// rm semantics (os.Remove succeeds iff the directory is empty) both
-// interleavings are correct: remove→write recreates via MkdirAll; write→remove
-// fails ENOTEMPTY and the directory correctly stays — and the writer never sees
-// a half-created directory vanish (the MkdirAll→CreateTemp window is closed
-// because the writer holds this lock across it).
+// path — does not cover (B-48 investigation §2.4 / framing correction 2). Every
+// file-writing path takes this lock around its MkdirAll+create; every reaper
+// takes it around its empty-check-and-remove. With rm semantics (os.Remove
+// succeeds iff the directory is empty) both interleavings are correct:
+// remove→write recreates via MkdirAll; write→remove fails ENOTEMPTY and the
+// directory correctly stays — and the writer never sees a half-created directory
+// vanish (the MkdirAll→CreateTemp window is closed because the writer holds this
+// lock across it).
 //
 // Lock ordering (deadlock-free): the per-file stripe lock (WithLock/WithLocks) is
 // the OUTER lock and this directory lock is the INNER lock. Callers acquire
@@ -287,7 +288,9 @@ func (m *Manager) ActiveLeases() []LeaseInfo {
 }
 
 // ForcedReleaseCount returns the cumulative number of leases the reaper has
-// expired. It backs the shoka_filelock_forced_release_total metric.
+// expired. It backs the shoka_filelock_forced_release_total metric. (This
+// accessor is not in the directive's §4.1 surface list but is required by the
+// §11 metric; it exposes no locking primitive.)
 func (m *Manager) ForcedReleaseCount() int64 {
 	return m.forcedReleases.Load()
 }

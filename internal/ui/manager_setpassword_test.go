@@ -12,7 +12,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
-// Password recovery, case 1: ADMIN_SET_USER_PASSWORD — an admin resets another
+// B-28 password recovery case 1: ADMIN_SET_USER_PASSWORD — an admin resets another
 // user's password. Admin-gated by the dispatch gate; argon2id re-hash; the target's
 // sessions are dropped and their OAuth revoked; a non-admin caller is refused.
 
@@ -70,8 +70,8 @@ func TestWSUI_AdminSetUserPassword_ResetsAndCascades(t *testing.T) {
 
 // TestWSUI_AdminSetUserPassword_NonAdminRefused is the admin-gate proof: a non-super-user
 // caller is refused by the dispatch gate (PERMISSION_DENIED), never reaching the handler.
-// Lowering uiws.MsgAdminSetUserPassword from LevelAdmin in wsLevels would let the
-// non-admin through and fail this test.
+// RED proof: lowering uiws.MsgAdminSetUserPassword from LevelAdmin in wsLevels lets the
+// non-admin through → this fails.
 func TestWSUI_AdminSetUserPassword_NonAdminRefused(t *testing.T) {
 	m, _, _ := newSharedCenterManager(t)
 	us := testUserStore(t)

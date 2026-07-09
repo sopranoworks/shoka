@@ -8,12 +8,12 @@ import (
 	"time"
 )
 
-// Regression tests for the live verifier/consent/TTL reading the dynamic "domain"
-// store, seeded from static config. The risk is regression — these prove parity and the
-// seed-skip RED. (The CIMD switch is covered here by Go regression with the in-package SSRF
+// B-71 Stage 2c regression tests: the live verifier/consent/TTL now read the dynamic "domain"
+// store, seeded from static config. The risk is regression — these prove parity + the
+// seed-skip RED. (The CIMD-switch is covered here by Go regression with the in-package SSRF
 // relaxation, never the shipped binary; DCR + self-issued are covered by the real-browser
 // Playwright spec — the CIMD metadata fetch is SSRF-hardened and cannot be hermetically
-// real-browser-tested.)
+// real-browser-tested, a standing finding.)
 
 // TestStage2c_CIMDTrustFromDynamicStore: after the switch, a CIMD host is trusted iff a
 // "domain" entry covers it. Seed-skip RED: with the dynamic source set but NO entry, the
@@ -35,7 +35,7 @@ func TestStage2c_CIMDTrustFromDynamicStore(t *testing.T) {
 	t.Run("seeded, trusted, connect authorizes + issues", func(t *testing.T) {
 		h := newTestAS(t)
 		h.useDynamicTrust()
-		h.trustDomainWithConsent(t, h.host) // the seed: trusted via the store + per-domain consent
+		h.trustDomainWithConsent(t, h.host) // the seed: trusted via the store + per-domain consent (Stage 2e)
 
 		verifier, challenge := pkcePair()
 		form := baseAuthForm(h.clientID, challenge)
@@ -58,7 +58,7 @@ func TestStage2c_CIMDTrustFromDynamicStore(t *testing.T) {
 	})
 }
 
-// TestStage2c_DCRUntrustedDomainRejected: the DCR trust gate rejects a
+// TestStage2c_DCRUntrustedDomainRejected: the deferred DCR trust gate now rejects a
 // registration whose redirect host is not a trusted "domain" entry (consistent with CIMD's
 // untrusted-domain rejection). A trusted host registers (covered by registerClient elsewhere).
 func TestStage2c_DCRUntrustedDomainRejected(t *testing.T) {

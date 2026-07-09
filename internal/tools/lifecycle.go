@@ -11,7 +11,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/authz"
 )
 
-// The destructive + identity project/namespace ops.
+// The destructive + identity project/namespace ops (B-28 ns/proj management part 1).
 // Each uses a NARROW storage capability interface (the recover_project/projectRecoverer
 // pattern) so the broad StorageService surface stays unwidened. *storage.FSGitStorage
 // satisfies them.
@@ -28,13 +28,13 @@ type namespaceManager interface {
 	DeleteNamespace(ctx context.Context, namespace string) error
 }
 
-// projectMover is the storage capability behind move_project.
+// projectMover is the storage capability behind move_project (B-28 project move).
 type projectMover interface {
 	MoveProject(ctx context.Context, oldNamespace, projectName, newNamespace string) error
 }
 
 // projectRenamer / namespaceRenamer are the storage capabilities behind rename_project /
-// rename_namespace.
+// rename_namespace (B-28 ns/proj rename).
 type projectRenamer interface {
 	RenameProject(ctx context.Context, namespace, oldName, newName string) error
 }
@@ -47,7 +47,8 @@ type namespaceRenamer interface {
 // is a super-user (wildcard admin). It is the authoritative super-user gate for the
 // namespace ops — the AuthzMiddleware only verifies admin on the named namespace, which a
 // namespace-admin would satisfy for its own namespace, so the namespace create/delete
-// handlers tighten it to super-user here.
+// handlers tighten it to super-user here (the directive's "via the helper, not the loose
+// empty-target form").
 func requireSuperUser(ctx context.Context) (*mcp.CallToolResult, bool) {
 	p, _ := auth.PrincipalFrom(ctx)
 	if !authz.IsSuperUser(p.Scope) {
@@ -157,8 +158,8 @@ type MoveProjectOutput struct {
 	Message string `json:"message"`
 }
 
-// MoveProjectHandler relocates a project from one namespace to another.
-// authz: SUPER-USER only (verified here). A relaxation would replace
+// MoveProjectHandler relocates a project from one namespace to another (B-28 project move).
+// authz: SUPER-USER only in this first cut (verified here). A future relaxation would replace
 // requireSuperUser with the handler dual-check Authorize(scope, oldNs, project, LevelAdmin)
 // AND Authorize(scope, newNs, "", LevelAdmin) — admin on both — with no authz model change.
 func MoveProjectHandler(s projectMover) func(context.Context, *mcp.CallToolRequest, MoveProjectInput) (*mcp.CallToolResult, MoveProjectOutput, error) {
@@ -193,7 +194,7 @@ type RenameProjectOutput struct {
 	Message string `json:"message"`
 }
 
-// RenameProjectHandler renames a project within its namespace. authz:
+// RenameProjectHandler renames a project within its namespace (B-28 ns/proj rename). authz:
 // admin on the namespace (enforced by the AuthzMiddleware via toolLevels) — NOT super-user, as
 // the project does not leave its namespace (looser than move).
 func RenameProjectHandler(s projectRenamer) func(context.Context, *mcp.CallToolRequest, RenameProjectInput) (*mcp.CallToolResult, RenameProjectOutput, error) {
@@ -224,7 +225,7 @@ type RenameNamespaceOutput struct {
 	Message string `json:"message"`
 }
 
-// RenameNamespaceHandler relabels a whole namespace. authz: SUPER-USER
+// RenameNamespaceHandler relabels a whole namespace (B-28 ns/proj rename). authz: SUPER-USER
 // only (verified here), like create/delete-namespace — it relabels the whole namespace and all
 // its grants. The `default` namespace is rename-protected (refused in storage).
 func RenameNamespaceHandler(s namespaceRenamer) func(context.Context, *mcp.CallToolRequest, RenameNamespaceInput) (*mcp.CallToolResult, RenameNamespaceOutput, error) {

@@ -15,12 +15,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The quarantine battery. Before the quarantine, process() looped forever on a
-// permanently-uncommittable entry: it never returned, so its deferred doneCh never
-// fired — the project's in-flight mark was held forever (head-of-line blocking
-// every later entry) and the worker slot was consumed; MaxWorkers such entries
-// saturated the pool and stalled ALL commit progress. The load-bearing fix is that
-// process() RETURNS on quarantine (fires doneCh), not merely that it stops
+// The D3 quarantine battery (B-38.2). Before this fix, process() looped forever on
+// a permanently-uncommittable entry: it never returned, so its deferred doneCh
+// never fired — the project's in-flight mark was held forever (head-of-line
+// blocking every later entry) and the worker slot was consumed; MaxWorkers such
+// entries saturated the pool and stalled ALL commit progress. The load-bearing fix
+// is that process() RETURNS on quarantine (fires doneCh), not merely that it stops
 // retrying. These tests pin that, plus the pool-not-saturated regression (the
 // teeth), the deposit-before-Remove ordering, the N-attempt backstop, and that a
 // transient failure within the backstop still commits.
@@ -57,11 +57,11 @@ func (q *quarantineRecorder) deposited() []wal.Entry {
 	return cp
 }
 
-// TestPool_PermanentFailureQuarantinesDepositsRemovesReturns is the core case: a
+// TestPool_PermanentFailureQuarantinesDepositsRemovesReturns is the core D3 case: a
 // classified-permanent entry is deposited to lost+found (via the QuarantineFunc),
 // removed from the WAL, counted, and — the load-bearing part — process() RETURNS so
 // the project's in-flight mark clears and a LATER entry for the SAME project
-// dispatches and commits. (Otherwise the later entry would be head-of-line
+// dispatches and commits. (Before the fix, the later entry would be head-of-line
 // blocked forever.)
 func TestPool_PermanentFailureQuarantinesDepositsRemovesReturns(t *testing.T) {
 	l := openWAL(t)

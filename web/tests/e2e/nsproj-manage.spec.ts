@@ -4,9 +4,9 @@ import { mkdtempSync, writeFileSync, rmSync, openSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-// Namespace/project MANAGEMENT actions + user-management mutations, in a REAL
-// browser against a REAL server over the REAL /ws/ui round-trip (a green
-// render/mock test does NOT prove these work; only driving the real DOM + the real
+// B-28 — Namespace/project MANAGEMENT actions + user-management mutations, in a REAL
+// browser against a REAL server over the REAL /ws/ui round-trip (the trash-D&D bar: a
+// green render/mock test does NOT prove these work; only driving the real DOM + the real
 // server mutation + the real NAMESPACE_HEALTH refetch does). Its own auth-enabled server
 // (first-run admin), seeded with throwaway namespaces/projects BEFORE the admin exists
 // (while /ws/ui is the no-lockout super-user pass-through). Covers ADD (namespace +
@@ -14,7 +14,7 @@ import { join } from 'node:path'
 // (project type-confirm; namespace empty-only), permission-gated visibility (a
 // namespace-admin via real /auth/status + admin-filtered NAMESPACE_HEALTH), and the
 // user-management scope-edit + remove mutations. NO live data, NO live Chrome — a throwaway
-// server + throwaway namespaces/projects/accounts run headless.
+// server + throwaway namespaces/projects/accounts the Coder ran headless.
 
 const PORT = 8094
 const MCP_PORT = 8093

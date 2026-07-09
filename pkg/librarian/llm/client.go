@@ -29,7 +29,7 @@ const (
 
 // Block kinds. These mirror the three content-block shapes the read-only
 // tool-call loop needs; thinking/citation/other blocks are intentionally not
-// modelled (the librarian does not use them).
+// modelled (the librarian does not use them — design report §3.2).
 const (
 	BlockText       = "text"
 	BlockToolUse    = "tool_use"

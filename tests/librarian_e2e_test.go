@@ -42,7 +42,7 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 	if v := os.Getenv("LIBRARIAN_LMSTUDIO_BASE_URL"); v != "" {
 		baseURL = v
 	}
-	model := "example-model"
+	model := "qwen3-1.7b"
 	if v := os.Getenv("LIBRARIAN_LMSTUDIO_MODEL"); v != "" {
 		model = v
 	}

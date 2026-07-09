@@ -95,7 +95,7 @@ function renderSidebar(
   return router
 }
 
-describe('Sidebar History panel — tree retained, no cushion', () => {
+describe('Sidebar History panel — tree retained, no cushion (B-31)', () => {
   it('renders the file tree (openMode="history") and NO "View history →" cushion', async () => {
     renderSidebar('history', '/p/ns/proj/history/doc.md')
     const tree = await screen.findByTestId('filetree')
@@ -120,14 +120,14 @@ describe('Sidebar History panel — tree retained, no cushion', () => {
   })
 })
 
-describe('Sidebar "+ New file" affordance — Explorer only', () => {
+describe('Sidebar "+ New file" affordance — Explorer only (B-31 E)', () => {
   it('is present in Explorer mode when renderNewFileButton is provided', async () => {
     renderSidebar('explorer', '/p/ns/proj/blob/doc.md', true)
     const btn = await screen.findByRole('button', { name: 'New file' })
     expect(btn.className).toMatch(/newFileBtn/)
   })
 
-  it('is NOT rendered in History mode', async () => {
+  it('is NOT rendered in History mode (RED→GREEN)', async () => {
     renderSidebar('history', '/p/ns/proj/history/doc.md', true)
     await screen.findByTestId('filetree')
     expect(screen.queryByRole('button', { name: 'New file' })).toBeNull()

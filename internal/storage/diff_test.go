@@ -201,12 +201,12 @@ func TestDiffVersions_BadHash(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestDiffVersions_ConcurrentWithWrites — THE CRUX: DiffVersions over an immutable
-// commit pair runs concurrently with active writes (and their background WAL commits)
-// to the SAME project, under -race. Every diff returns the identical, correct result
-// (immutable inputs ⇒ no torn read), and BOTH the writer and the differ run to
-// completion — proving neither blocks nor is blocked through any shared lock. Real
-// post-conditions, no sleeps.
+// TestDiffVersions_ConcurrentWithWrites — THE CRUX: DiffVersions over an
+// immutable commit pair runs concurrently with active writes (and their
+// background WAL commits) to the SAME project, under -race. Every diff returns
+// the identical, correct result (immutable inputs ⇒ no torn read), and BOTH the
+// writer and the differ run to completion — proving neither blocks nor is
+// blocked through any shared lock. Real post-conditions (B-29), no sleeps.
 func TestDiffVersions_ConcurrentWithWrites(t *testing.T) {
 	s := newTestStorage(t)
 	writeVer(t, s, "keep.md", "k\n")

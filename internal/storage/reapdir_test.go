@@ -23,7 +23,7 @@ func dirExists(t *testing.T, p string) bool {
 	return info.IsDir()
 }
 
-// Deleting the last file from a/b/c/foo.md reaps the DIRECT parent (c) only.
+// B-48: deleting the last file from a/b/c/foo.md reaps the DIRECT parent (c) only.
 // The grandparent (a/b) is left for a later operation or the sweep backstop — no
 // chain ascent in the same operation.
 func TestReap_DeleteRemovesEmptyParentOneLevel(t *testing.T) {
@@ -43,7 +43,7 @@ func TestReap_DeleteRemovesEmptyParentOneLevel(t *testing.T) {
 	assert.True(t, dirExists(t, root), "project root never reaped")
 }
 
-// Moving the last file out of a/b/c reaps the SOURCE's direct parent (c),
+// B-48: moving the last file out of a/b/c reaps the SOURCE's direct parent (c),
 // one level only; the destination's directory is created and kept.
 func TestReap_MoveRemovesSourceParentOneLevel(t *testing.T) {
 	s := makeProjectStore(t, "proj")
@@ -64,7 +64,7 @@ func TestReap_MoveRemovesSourceParentOneLevel(t *testing.T) {
 	assert.Equal(t, "hello", content)
 }
 
-// rm semantics: a move within the same directory leaves that directory in
+// B-48 rm semantics: a move within the same directory leaves that directory in
 // place — the source-parent reap finds it non-empty (it now holds the target)
 // and no-ops.
 func TestReap_MoveWithinSameDirKeepsDir(t *testing.T) {
@@ -83,7 +83,7 @@ func TestReap_MoveWithinSameDirKeepsDir(t *testing.T) {
 	assert.Equal(t, "hi", content)
 }
 
-// rm semantics: deleting one file from a directory that still holds a
+// B-48 rm semantics: deleting one file from a directory that still holds a
 // sibling is a reap no-op (ENOTEMPTY) — the directory survives.
 func TestReap_DeleteSiblingKeepsParent(t *testing.T) {
 	s := makeProjectStore(t, "proj")
@@ -103,7 +103,7 @@ func TestReap_DeleteSiblingKeepsParent(t *testing.T) {
 	assert.Equal(t, "b", content)
 }
 
-// Deleting a file at the project root never removes the project root.
+// B-48: deleting a file at the project root never removes the project root.
 func TestReap_NeverRemovesProjectRoot(t *testing.T) {
 	s := makeProjectStore(t, "proj")
 	ctx := context.Background()
@@ -116,7 +116,7 @@ func TestReap_NeverRemovesProjectRoot(t *testing.T) {
 	assert.True(t, dirExists(t, root), "project root survives even when it holds no files")
 }
 
-// reapableDir guards the root, escapes, and derivative/quarantine dirs.
+// B-48: reapableDir guards the root, escapes, and derivative/quarantine dirs.
 func TestReapableDir_Guards(t *testing.T) {
 	root := filepath.Join("base", "ns", "proj")
 	assert.False(t, reapableDir(root, root), "never the project root")
@@ -129,7 +129,7 @@ func TestReapableDir_Guards(t *testing.T) {
 	assert.True(t, reapableDir(root, filepath.Join(root, "a", "b", "c")), "nested data dir reapable")
 }
 
-// Backstop: the lost+found sweep reaps a pre-existing empty directory the
+// B-48 backstop: the lost+found sweep reaps a pre-existing empty directory the
 // operation-time reap never saw, riding the existing per-project walk. A chain
 // collapses one level per pass; the root always survives.
 func TestReap_SweepBackstopRemovesEmptyDirs(t *testing.T) {
@@ -154,7 +154,7 @@ func TestReap_SweepBackstopRemovesEmptyDirs(t *testing.T) {
 	assert.True(t, dirExists(t, root), "project root never reaped by the sweep")
 }
 
-// A directory holding a real file is never reaped by the sweep.
+// B-48: a directory holding a real file is never reaped by the sweep.
 func TestReap_SweepKeepsNonEmptyDir(t *testing.T) {
 	s := makeProjectStore(t, "proj")
 	root := projectWTRoot(s, "ns", "proj")
@@ -165,7 +165,7 @@ func TestReap_SweepKeepsNonEmptyDir(t *testing.T) {
 	assert.True(t, dirExists(t, filepath.Join(root, "keep")), "dir with a file survives the sweep")
 }
 
-// The load-bearing concurrency proof: an empty-dir reap and a write into the
+// B-48 the load-bearing concurrency proof: an empty-dir reap and a write into the
 // SAME parent are serialised by the directory-scoped lock with rm semantics, so
 // BOTH interleavings are correct and a concurrent writer NEVER gets a spurious
 // error (no ENOENT from the closed MkdirAll→CreateTemp window). Every goroutine

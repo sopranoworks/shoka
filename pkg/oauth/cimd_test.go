@@ -197,7 +197,7 @@ func TestRedirectURIAllowed(t *testing.T) {
 	}
 }
 
-// TestDomainTrusted_DynamicSource: when a dynamic trusted source is set,
+// TestDomainTrusted_DynamicSource (B-71 Stage 2c): when a dynamic trusted source is set,
 // DomainTrusted consults it (the dynamic "domain" store) instead of the static list, with the
 // same exact-or-subdomain semantics. RED-shape: a deny-all source (e.g. the seed was skipped)
 // trusts nothing — the regression the seed prevents.

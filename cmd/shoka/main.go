@@ -76,7 +76,7 @@ func main() {
 	configPath := flag.String("config", "shoka.yaml", "Path to configuration file")
 	configCheck := flag.Bool("config-check", false, "Load and validate the config (strict — unknown/misplaced keys are errors), print 'config OK' or the exact error, and EXIT without starting the server or binding any port (Apache configtest-style).")
 	profileAddr := flag.String("profile-addr", "", "If set, serve net/http/pprof on this loopback address (e.g. localhost:9060). Empty disables profiling.")
-	// Password recovery: operator-local account recovery as a SERVER
+	// B-28 password recovery (case 2): operator-local account recovery as a SERVER
 	// STARTUP MODE (the MySQL --init-file model — act, then EXIT without serving; NOT
 	// --skip-grant-tables, no auth-disabled window). The new password is prompted on the
 	// TTY/stdin, NEVER passed as a flag value. Runs only with the server stopped (the
@@ -91,7 +91,7 @@ func main() {
 		return
 	}
 
-	// Config dry-run: validate the config and exit, binding no port and starting
+	// B-58 config dry-run: validate the config and exit, binding no port and starting
 	// no server, so the operator can confirm a config (including a key's placement)
 	// BEFORE a restart instead of discovering a silent miss by trial-connect.
 	if *configCheck {
@@ -107,10 +107,10 @@ func main() {
 		log.Fatalf("failed to load config: %v", err)
 	}
 
-	// Resolve WHERE log output goes (the destination), defaulting to stderr.
+	// B-66: resolve WHERE log output goes (the destination), defaulting to stderr.
 	// slog.New already writes to any io.Writer; this selects which one from config
 	// (stderr unchanged, or a bounded file). Fail loud on an unopenable destination
-	// rather than silently falling back to stderr.
+	// rather than silently falling back to stderr (B-58 fail-loud stance).
 	logDest, err := openLogDestination(cfg.Server.Log)
 	if err != nil {
 		log.Fatalf("failed to open log destination: %v", err)
@@ -124,7 +124,7 @@ func main() {
 	// including "servers shut down gracefully" — still reaches the destination.
 	defer logDest.Close()
 
-	// Password recovery: the operator-local reset startup mode. It opens
+	// B-28 password recovery (case 2): the operator-local reset startup mode. It opens
 	// the userstore directly, resets/clears the named account (password prompted on the
 	// TTY/stdin — never argv), and EXITS WITHOUT SERVING — no listener is bound, and no
 	// auth-disabled window is opened (the --init-file model). It must run with the server
@@ -141,13 +141,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Drive at-least-daily rotation of a file destination (no-op for
+	// B-66: drive at-least-daily rotation of a file destination (no-op for
 	// stderr). Tied to ctx, so it stops on SIGINT/SIGTERM with the rest.
 	logDest.StartDailyRotation(ctx, logger)
 
 	// Optional pprof endpoint: default off, loopback-only. Block and mutex
 	// profiling rates are enabled only when the flag is set, so production runs
-	// pay nothing. (cmd/stress uses it on the storage write path.)
+	// pay nothing. (Used by cmd/stress for the storage write-path investigation.)
 	if *profileAddr != "" {
 		startProfileServer(ctx, *profileAddr, logger)
 	}
@@ -174,14 +174,15 @@ func main() {
 			BackoffMax:     cfg.WALWorker.BackoffMax.Std(),
 		},
 		NotifyCenter: notifyCenter,
-		// Single-user-mode commit identity. PROVISIONAL — see internal/identity.
+		// Single-user-mode commit identity (the 2026-06-01 identity-config
+		// directive). PROVISIONAL — see internal/identity (backlog B-28).
 		Identity: identity.Defaults{
 			UserName:    cfg.Identity.User.Name,
 			UserEmail:   cfg.Identity.User.Email,
 			AgentName:   cfg.Identity.AgentDefault.Name,
 			AgentWorker: cfg.Identity.AgentDefault.Worker,
 		},
-		// Deleted-file log. No interval — the
+		// Deleted-file log (the 2026-06-18 deleted-log directive). No interval — the
 		// repair is lazy (two triggers), never a sweep.
 		DeletedLog: storage.DeletedLogOptions{
 			Enabled:     boolPtr(cfg.Storage.DeletedLog.IsEnabled()),
@@ -196,7 +197,7 @@ func main() {
 	s.SetLogger(logger)
 	defer s.Close()
 
-	// Blocking startup gate: drain the WAL, then open or
+	// Blocking startup gate (catalog directive §6): drain the WAL, then open or
 	// rebuild every project's catalog and compute its drift state. This MUST
 	// complete before either listener accepts a connection, so callers never
 	// observe a project mid-initialisation.
@@ -208,7 +209,7 @@ func main() {
 		s.StartDriftScan(ctx, cfg.Storage.DriftScan.Interval.Std())
 	}
 
-	// Lost+found worker: a periodic sweep that deletes
+	// Lost+found worker (the 2026-06-02 directive): a periodic sweep that deletes
 	// untracked files matching shoka.disposable and moves the rest to a
 	// per-project lost+found area, restoring the tracked-only invariant. Runs
 	// after StartupInit so catalogs/states are ready; disabled via config.
@@ -216,15 +217,16 @@ func main() {
 		s.StartLostFoundSweep(ctx, cfg.Storage.LostFound.Interval.Std())
 	}
 
-	// Index repair worker: the fourth periodic sweep,
+	// Index repair worker (the 2026-06-04 I1 directive): the fourth periodic sweep,
 	// reconciling each project's derivative index.db with HEAD and rebuilding it
 	// from working-tree bytes when stale/missing/corrupt. Runs after StartupInit
-	// alongside the other sweeps; disabled via config.
+	// alongside the other sweeps; disabled via config. No query reads the index yet
+	// (the fast path is I2/I3) — this only keeps the substrate warm.
 	if cfg.Storage.Index.IsEnabled() {
 		s.StartIndexSweep(ctx, cfg.Storage.Index.Interval.Std())
 	}
 
-	// Backup snapshot scheduler: a periodic SnapshotScope→PruneSnapshots
+	// Backup snapshot scheduler (B-70 phase 3): a periodic SnapshotScope→PruneSnapshots
 	// cycle to the configured output dir. OFF by default; the scope string was
 	// validated in config.Validate. StartSnapshotSweep is a no-op when disabled and
 	// is tick-only (no immediate snapshot at boot). The same config also backs the
@@ -283,7 +285,7 @@ func main() {
 		}
 	}
 
-	// ask_the_librarian setup validation: a cached health checker shared by
+	// ask_the_librarian setup validation (B-73): a cached health checker shared by
 	// the startup check and the WebUI status (with manual refresh). When the LLM is
 	// configured, run ONE minimal health-check at startup — non-blocking (in a
 	// goroutine) so a slow/unreachable endpoint never delays serving — and log the
@@ -340,10 +342,11 @@ func main() {
 		return elements
 	})
 
-	// "Is OAuth active" ≡ the OAuth MCP transport is configured (its listen
-	// address is set). There is no separate server.auth.oauth.enabled flag.
+	// B-50: "is OAuth active" ≡ the OAuth MCP transport is configured (its listen
+	// address is set). The former server.auth.oauth.enabled flag is gone. The
+	// per-port listener wiring is phase 2; phase 1 only repoints the reads.
 	oauthEnabled := cfg.Server.MCP.OAuth.Listen != ""
-	// The advertised client-registration posture is a config switch. Both
+	// B-63 §0.1: the advertised client-registration posture is a config switch. Both
 	// resolution code paths stay in the binary; only the advertised AS metadata differs.
 	discoveryCfg := oauth.DiscoveryConfig{
 		ExternalURL:      cfg.Server.MCP.OAuth.ExternalURL,
@@ -354,8 +357,9 @@ func main() {
 	// challenge composer and the token-enforcement closure, both set below when the
 	// OAuth port is configured and consumed SOLELY by that port. server.auth's
 	// static-bearer/origin policy is deliberately NOT here: it is the Web/non-MCP
-	// routes' gate (webAuth, below) and the plain MCP port's bearer source. Keeping
-	// them apart is what stops the OAuth closure from reaching a Web route.
+	// routes' gate (webAuth, below) and the plain MCP port's bearer source (B-50
+	// phase 2). Keeping them apart is what stops the OAuth closure from reaching a
+	// Web route (B-50 phase 3 decoupling).
 	var authConfig auth.Config
 	var authServer *oauth.AuthServer
 	var oauthStore *oauthstore.Store
@@ -376,7 +380,7 @@ func main() {
 				"set external_url in production")
 		}
 
-		// The authorization-server core: a go-git-free token store, the
+		// The authorization-server core (B-39 (b)): a go-git-free token store, the
 		// CIMD verifier (trusted-domain allowlist from config), and the /authorize +
 		// /token endpoints. Enabling oauth now ENFORCES tokens on the MCP path (it
 		// supersedes the static-bearer switch); discovery alone is no longer the
@@ -388,7 +392,7 @@ func main() {
 		}
 		defer func() { _ = oauthStore.Close() }()
 
-		// OAuth dead-series cleaner: a periodic sweep
+		// OAuth dead-series cleaner (2026-06-15 authz foundation): a periodic sweep
 		// deleting fully-dead token series (refresh expired + grace) — the OAuth store
 		// has no other GC, so dead series otherwise accumulate forever. ON by default;
 		// runs one sweep at boot (so restarts more frequent than the interval still
@@ -402,22 +406,22 @@ func main() {
 
 		// Wire the OAuth connection store into the Web UI manager so the
 		// administrator-only OAUTH_LIST/OAUTH_REVOKE management requests can
-		// enumerate and revoke connections. Admin authorization is enforced
-		// by the dispatch authzGate (OAUTH_* are admin-level); the former
-		// config-admin seam was retired.
+		// enumerate and revoke connections (B-39 (c)). Admin authorization is enforced
+		// by the stage-2 dispatch authzGate (OAUTH_* are admin-level); the former
+		// config-admin seam was retired in stage 4.
 		uim.SetOAuthStore(oauthStore)
 
 		oc := cfg.Server.MCP.OAuth
 
-		// The static OAuth keys (trusted_client_metadata_domains, consent_credential)
-		// are RETIRED as the place of configuration — the dynamic "domain" store, managed via the web
+		// B-71 Stage 2e: the static OAuth keys (trusted_client_metadata_domains, consent_credential)
+		// are RETIRED as the place-of-configuration — the dynamic "domain" store, managed via the web
 		// UI (Settings → OAuth), is the sole source of trust/consent/TTL. The keys remain PARSEABLE
 		// for one purpose only: a one-time, marker-guarded migration that seeds the store on a
 		// deployment that upgraded but has not yet seeded, so such a deployment is never stranded.
 		// After the marker is set they are ignored. Warn the operator to remove them.
 		if len(oc.TrustedClientMetadataDomains) > 0 || oc.ConsentCredential != "" {
 			logger.Warn("server.auth.oauth.trusted_client_metadata_domains and consent_credential are " +
-				"DEPRECATED: trusted domains and per-domain consent are now managed in the " +
+				"DEPRECATED (B-71 Stage 2e): trusted domains and per-domain consent are now managed in the " +
 				"web UI (Settings → OAuth) and held in the dynamic domain store. These keys are consumed only " +
 				"once, to migrate a not-yet-seeded deployment; remove them from your config.")
 		}
@@ -446,14 +450,14 @@ func main() {
 					"until at least the legitimate connector domain is added via the web UI (Settings → OAuth)")
 			}
 		}
-		// The CIMD verifier / DCR gate read the dynamic store for trust; the static
+		// The CIMD verifier / DCR gate read the dynamic store for trust (B-71 Stage 2c); the static
 		// allowlist is retired, so construct with no static domains and switch trust onto the store.
 		verifier := oauth.NewVerifier(nil)
 		verifier.SetTrustedSource(oauthStore.TrustedDomain)
 		authServer = oauth.NewAuthServer(oauthStore, verifier, oauth.AuthServerConfig{
 			ExternalURL: cfg.Server.MCP.OAuth.ExternalURL,
 			// The operator principal stamped on a token once a domain's per-domain consent verifies
-			// the submission. No global consent secret is wired in.
+			// the submission (B-71 Stage 2e). No global consent secret is wired in.
 			BoundPrincipal: oauthstore.Principal{
 				Name:  cfg.Identity.User.Name,
 				Email: cfg.Identity.User.Email,
@@ -464,7 +468,7 @@ func main() {
 			Logger:     logger,
 		})
 
-		// Token-to-self: the admin-gated OAUTH_ISSUE_SELF action mints
+		// Token-to-self (B-46b §2.2): the admin-gated OAUTH_ISSUE_SELF action mints
 		// a fresh access token for the current-mode operator and shows it once in the
 		// Web UI so it can be pasted into the CLI client config. It wraps the same
 		// NewSeries primitive /token uses — with the operator principal, the
@@ -477,7 +481,7 @@ func main() {
 			if berr != nil {
 				return "", time.Time{}, berr
 			}
-			// The operator's per-issuance FINITE expiry sets the issued token's
+			// B-71 Stage 4 — the operator's per-issuance FINITE expiry sets the issued token's
 			// lifetime. A 0/non-positive choice falls back to the finite global default (never
 			// infinite); a chosen positive value bounds BOTH access and refresh so the whole
 			// series expires at the chosen time (the CLI uses the access token as a static bearer).
@@ -503,7 +507,7 @@ func main() {
 
 		// Token enforcement: a valid OAuth access token is required on the MCP path
 		// and its bound principal is attached to the request (→ commit Committer). The
-		// RejectReason is logging-only — it names WHY a token was rejected
+		// RejectReason (B-53 §2.4) is logging-only — it names WHY a token was rejected
 		// (the store already distinguishes not-found from expired); the allow/deny
 		// decision is the bool alone, so the wire behaviour is unchanged.
 		authConfig.ValidateToken = func(token string) (auth.Principal, auth.RejectReason, bool) {
@@ -522,8 +526,8 @@ func main() {
 				// Token validated but carries no resolvable principal (defensive).
 				return auth.Principal{}, auth.ReasonPrincipalUnresolved, false
 			}
-			// ClientID is carried for diagnostic logging only (which client got bound to the
-			// session); the commit identity uses Name/Email.
+			// ClientID is carried for diagnostic logging only (B-52 §2.4 — "which
+			// client got bound to the session"); the commit identity uses Name/Email.
 			// Scope is the token's authorization grant for the tools/call authz gate;
 			// an empty Scope on a pre-field token is read as "*" (all-access).
 			scope := rec.Scope
@@ -535,11 +539,13 @@ func main() {
 	}
 	// The Web/non-MCP routes (/drafts/, /ws/ui, /api/) get their OWN authenticator
 	// carrying ONLY server.auth's static-bearer tokens + WS origin policy — never
-	// the OAuth ValidateToken closure. An OAuth access token is an
-	// MCP-client credential and must never gate a browser route: an OAuth-wrapped /api/
-	// would lock the browser Web-UI recovery dialog out. This is the
-	// existing server.auth gate the Web routes were always built on; the Web UI's own
-	// login is separate (see below).
+	// the OAuth ValidateToken closure (B-50 phase 3). An OAuth access token is an
+	// MCP-client credential; at HEAD it gated /api/ (the OAuth-wrapped admin route)
+	// whenever the OAuth transport was configured, which locked the browser Web-UI
+	// recovery dialog out — the latent bug this decoupling fixes. This is the
+	// existing server.auth gate the Web routes were always built on, NOT a decision
+	// about the Web UI's own auth model (static-bearer vs B-28 user-auth vs open),
+	// which stays a separate, deferred question.
 	webAuth := auth.New(webAuthConfig(cfg.Server.Auth))
 	dm.SetOriginChecker(webAuth.OriginAllowed)
 	uim.SetOriginChecker(webAuth.OriginAllowed)
@@ -548,7 +554,7 @@ func main() {
 	// the pprof endpoint's defaults). Started here — after the UI manager (the
 	// notify-drop source) and the oauth store exist — so the collector bridge can
 	// see beyond storage. uim is the notify-drop extra; the oauth store joins as a
-	// second extra. oauthStore is nil when OAuth is disabled, and a typed-nil
+	// second extra (M3). oauthStore is nil when OAuth is disabled, and a typed-nil
 	// *oauthstore.Store boxed into an `any` would NOT be caught by the collector's
 	// untyped-nil guard (the interface carries a type, so it is non-nil) — it would
 	// wire a non-nil OAuthSource over a nil pointer and panic in Collect. So we drop
@@ -564,7 +570,7 @@ func main() {
 
 	mcpServer, librarianInst := setupMCPServer(ctx, cfg, s, logger, notifyCenter)
 
-	// Wire the librarian config-reload action: a super-user Web-UI
+	// Wire the librarian config-reload action (B-73 Option 2): a super-user Web-UI
 	// op re-reads the config FILE, connection-tests the new llm block, and on
 	// success swaps the live LLM client (a new model/provider) WITHOUT a restart.
 	// Persistence is the operator's edit to the authoritative YAML — Shoka never
@@ -633,10 +639,10 @@ func main() {
 		}
 	})
 
-	// WebUI multi-user login: a server-level user/session store
+	// WebUI multi-user login (B-28 stage 1): a server-level user/session store
 	// (go-git-free bbolt sibling of oauth.db) backing the /auth/* login surface. It
 	// is INDEPENDENT of the OAuth MCP transport — login works whether or not OAuth is
-	// enabled — and strictly separate from the MCP token surface: a session is
+	// enabled — and strictly separate from the MCP token surface (B-50): a session is
 	// an opaque cookie, never an OAuth token, and the OAuth ValidateToken closure is
 	// never consulted on the Web path.
 	totpKey, terr := userstore.ResolveTOTPKey(cfg.Server.Auth.Users.TOTPEncryptionKey, filepath.Join(cfg.Storage.BaseDir, "userstore.key"))
@@ -649,12 +655,12 @@ func main() {
 	}
 	defer func() { _ = userStore.Close() }()
 
-	// The super-user-only user-management ops ride /ws/ui, gated at
-	// admin level by the dispatch gate. Wiring the store enables them.
+	// The super-user-only user-management ops (B-28 stage 3) ride /ws/ui, gated at
+	// admin level by the stage-2 dispatch gate. Wiring the store enables them.
 	uim.SetUserStore(userStore)
 	uim.SetRPName(cfg.Server.Auth.WebAuthn.RPDisplayName)
 
-	// Cascade cleanup: when a namespace/project is
+	// Cascade cleanup (B-28 ns/proj management part 1): when a namespace/project is
 	// deleted, every grant referencing it by name is purged from user + invite + token
 	// scopes, so re-creating the same name never resurrects old access. Wired over the
 	// user store and the (optional, possibly-nil) OAuth store; storage drives it from
@@ -692,7 +698,7 @@ func main() {
 
 	g, ctx := errgroup.WithContext(ctx)
 
-	// Web Server. reqtrace is the outermost layer: the Web listener is NOT
+	// Web Server. reqtrace is the outermost layer (B-53): the Web listener is NOT
 	// wrapped by httplog, so without this its routes (/api, /ws/ui, /drafts, /) had
 	// no entry-to-exit trace at all. The surface label is a fixed category, never the
 	// listen address.
@@ -702,7 +708,7 @@ func main() {
 		return runServer(ctx, "Web", cfg.Server.HTTP, tracedWeb, logger)
 	})
 
-	// MCP transports: open up to two MCP listeners over ONE shared
+	// MCP transports (B-50 phase 2): open up to two MCP listeners over ONE shared
 	// mcpServer, selected by config PRESENCE (Validate guarantees at least one is
 	// set). Each opened port gets its OWN StreamableHTTPHandler instance, so a
 	// Mcp-Session-Id minted on one port is unknown on the other (per-port session
@@ -736,7 +742,7 @@ func main() {
 			Listen:      cfg.Server.MCP.Plain.Listen,
 			ExternalURL: cfg.Server.MCP.Plain.ExternalURL,
 		}
-		// reqtrace outermost: one correlation id per request, raw-inbound entry
+		// reqtrace outermost (B-53): one correlation id per request, raw-inbound entry
 		// record, and response record (status+reason+route) — shared by httplog/auth's
 		// lines via the context id.
 		plainHandler := tracedHandler(logger, "mcp-plain", dumpHTTP,
@@ -762,9 +768,9 @@ func main() {
 			Listen:      cfg.Server.MCP.OAuth.Listen,
 			ExternalURL: cfg.Server.MCP.OAuth.ExternalURL,
 		}
-		// reqtrace outermost: correlates the discovery / /authorize / /token /
+		// reqtrace outermost (B-53): correlates the discovery / /authorize / /token /
 		// MCP lines under one per-request id and adds the entry + response records — so
-		// a token-bearing initialize that 401s on path=/ is traceable end to end.
+		// the live token-bearing initialize that 401s on path=/ is traceable end to end.
 		oauthHandler := tracedHandler(logger, "mcp-oauth", dumpHTTP,
 			httplog.Middleware(logger)(oauthListenerHandler(discoveryCfg, authServer, newMCPHandler(), oauthAuth)))
 		g.Go(func() error {
@@ -772,7 +778,7 @@ func main() {
 		})
 	}
 
-	// Operator-facing startup posture: one line per opened surface
+	// Operator-facing startup posture (B-50 phase 4): one line per opened surface
 	// stating PRESENCE + AUTH POSTURE as categories, so the operator confirms the
 	// deployment topology at a glance — important now that auth is split across
 	// ports (an externally-reachable plain port left unauthenticated should be
@@ -788,12 +794,12 @@ func main() {
 		}
 	}
 
-	// Make the verbatim HTTP-dump switch state
+	// B-57: make the verbatim HTTP-dump switch (server.debug.dump_http, B-56) state
 	// VISIBLE at startup, so the operator confirms at a glance whether the dump is ON
-	// without a trial connect — otherwise the switch is undiscoverable and its state
-	// invisible. A bool only; never an address or secret. When enabled=true the live log
-	// emits `http request dump` / `http response dump` per request on all three surfaces,
-	// correlated by request_id.
+	// without a trial connect — the gap that left B-56 "tests green, live silent" was
+	// that the switch was undiscoverable and its state invisible. A bool only; never an
+	// address or secret. When enabled=true the live log emits `http request dump` /
+	// `http response dump` per request on all three surfaces, correlated by request_id.
 	logger.Info("startup http dump", "enabled", dumpHTTP)
 
 	if err := g.Wait(); err != nil && !errors.Is(err, context.Canceled) {
@@ -873,13 +879,13 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 		&mcp.ServerOptions{Logger: logger},
 	)
 
-	// Core-first tools/list ordering: the SDK emits tools/list sorted
+	// Core-first tools/list ordering (B-49 fix-1): the SDK emits tools/list sorted
 	// alphabetically by name with no ordering hook; this receiving middleware
 	// reorders the response so the core read/write tools appear first. It touches
 	// only the listing order — registration and tools/call dispatch are unaffected.
 	mcpServer.AddReceivingMiddleware(tools.CoreFirstToolsMiddleware())
 
-	// Authorization choke point: one receiving
+	// Authorization choke point (2026-06-15 authz foundation): one receiving
 	// middleware through which EVERY tools/call flows, so authz lives in a single
 	// place rather than scattering across handlers as tools grow. It reads the
 	// principal (already on ctx from the auth middleware) and the call's namespace/
@@ -888,7 +894,7 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 	// token automatically. It no-ops for non-tools/call methods.
 	mcpServer.AddReceivingMiddleware(tools.AuthzMiddleware())
 
-	// Scoped MCP change notifications: the subscribe/unsubscribe tools let
+	// Scoped MCP change notifications (B-45b): the subscribe/unsubscribe tools let
 	// an MCP client (e.g. an automation watcher) receive notifications/message for
 	// external file changes under a subscribed namespace/project/path pattern,
 	// reusing notifyCenter and its built-in sender-exclusion. Registered alongside
@@ -1045,7 +1051,7 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 		Description: "Remove a change-notification pattern previously registered with subscribe; omit the pattern to clear ALL of this session's subscriptions (Redis UNSUBSCRIBE semantics)",
 	}, tools.LoggedTool(logger, "unsubscribe", subMgr.UnsubscribeHandler()))
 
-	// ask_the_librarian: registered ONLY when the LLM is configured (the
+	// ask_the_librarian (B-73): registered ONLY when the LLM is configured (the
 	// translate_file/OAuth conditional-registration pattern). An internal,
 	// constraint-bearing LLM reads the project through read-only, root-confined,
 	// ignore-filtered tools and returns just the answer, so a consulting agent's
@@ -1104,7 +1110,9 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 // deliberately carries NEITHER the OAuth ValidateToken closure nor the RFC 9728
 // ResourceMetadataURL — an OAuth access token is an MCP-client credential and must
 // never gate a browser route. This returns the gate the Web routes were always
-// built on (server.auth); the Web UI's own login is separate.
+// built on (server.auth); it is NOT a decision about the Web UI's own auth model
+// (static-bearer vs B-28 user-auth vs open), which remains a separate, deferred
+// question (B-50 phase 3 only removes the OAuth coupling).
 func webAuthConfig(a config.AuthConfig) auth.Config {
 	return auth.Config{
 		Enabled:        a.Enabled,
@@ -1114,11 +1122,11 @@ func webAuthConfig(a config.AuthConfig) auth.Config {
 }
 
 // startupPosture describes one network surface for the operator-facing startup
-// log: which surface opened and its auth posture, expressed as
+// log (B-50 phase 4): which surface opened and its auth posture, expressed as
 // CATEGORIES only. Confidentiality is load-bearing — a startupPosture never carries
 // a listen address, port, host, domain, external_url, token, or secret; Surface and
 // Auth (and the optional web Policy) are fixed enumerated strings, not config values.
-// runConfigCheck implements the dry-run (`shoka --config-check`): it loads and
+// runConfigCheck implements the B-58 dry-run (`shoka --config-check`): it loads and
 // validates the config under STRICT decoding and reports the result WITHOUT starting
 // the server or binding any port (Apache `apachectl configtest`-style). config.Load
 // binds nothing, so this is pure config validation. It returns the exact load error
@@ -1145,7 +1153,7 @@ func runConfigCheck(configPath string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "  http dump: %s\n", dumpState)
 	// Report WHERE log output goes, without opening it (config-check stays
-	// side-effect-free: it binds no port and opens no destination).
+	// side-effect-free: it binds no port and opens no destination — B-58).
 	switch cfg.Server.Log.Output {
 	case "", "stderr":
 		fmt.Fprintln(out, "  log output: stderr")
@@ -1165,8 +1173,8 @@ type startupPosture struct {
 // surfaces, derived purely from the loaded config: an MCP port appears only when its
 // listen is set (matching the listener wiring above), and the Web UI always appears.
 // It maps config flags to fixed category strings — by construction it cannot emit an
-// address or secret, which every startup log line requires.
-// The neither-MCP-port case is a config-load fatal and is
+// address or secret, which is what the phase-4 confidentiality rule requires of every
+// startup log line. The neither-MCP-port case is a config-load fatal (phase 1) and is
 // not re-checked here.
 func describeStartupPostures(cfg *config.Config) []startupPosture {
 	var out []startupPosture
@@ -1178,7 +1186,7 @@ func describeStartupPostures(cfg *config.Config) []startupPosture {
 		out = append(out, startupPosture{Surface: "mcp-plain", Auth: authPosture})
 	}
 	if cfg.Server.MCP.OAuth.Listen != "" {
-		// Surface the advertised client-registration posture (cimd|dcr) as a
+		// B-63 §0.1: surface the advertised client-registration posture (cimd|dcr) as a
 		// category, so the operator confirms which signal the AS metadata advertises
 		// before a live claude.ai connect. A fixed category — never an address or secret.
 		out = append(out, startupPosture{Surface: "mcp-oauth", Auth: "oauth-protected", Policy: cfg.Server.MCP.OAuth.RegistrationModeOrDefault() + "-registration"})
@@ -1196,18 +1204,18 @@ func setupWebHandler(s *storage.FSGitStorage, dm *drafts.Manager, uim *ui.Manage
 	// WebSocket endpoints accept the ?token= query fallback (browsers cannot set
 	// an Authorization header on a WS handshake). The MCP/SSE endpoint uses the
 	// header-only Middleware (see runServer wiring) so tokens never ride in URLs.
-	// reqtrace.Route tags the routing stage INSIDE the auth layer, so a
+	// reqtrace.Route tags the routing stage (B-53 §2.5) INSIDE the auth layer, so a
 	// request 401'd before the handler shows route="unrouted" while a served request
 	// names its handler — both under the shared request_id.
 	mux.Handle("/drafts/", authenticator.MiddlewareAllowQueryToken(reqtrace.Route("web-drafts", dm)))
-	// /ws/ui additionally requires a valid WebUI login session ONCE a user exists:
-	// authHandler.RequireSession passes through while the user store
+	// /ws/ui additionally requires a valid WebUI login session ONCE a user exists
+	// (B-28 stage 1): authHandler.RequireSession passes through while the user store
 	// is empty (no-lockout) and 401s an un-authenticated connection afterward, so the
 	// WebUI is used under the logged-in user's principal (attached by the outer
 	// authHandler.Middleware that wraps this whole mux).
 	mux.Handle("/ws/ui", authenticator.MiddlewareAllowQueryToken(authHandler.RequireSession(reqtrace.Route("web-ws-ui", uim))))
 
-	// Multi-user login surface: /auth/status|register|login|logout and
+	// Multi-user login surface (B-28 stage 1): /auth/status|register|login|logout and
 	// the WebAuthn passkey ceremonies. No bearer — it mints/clears the session cookie
 	// itself, on the Web surface, never touching the MCP token path.
 	mux.Handle("/auth/", reqtrace.Route("web-auth", authHandler))
@@ -1239,12 +1247,12 @@ func setupWebHandler(s *storage.FSGitStorage, dm *drafts.Manager, uim *ui.Manage
 		fileServer.ServeHTTP(w, r)
 	})))
 
-	// Wrap the whole web mux so the WebUI session principal is
+	// Wrap the whole web mux so the WebUI session principal (B-28 stage 1) is
 	// resolved from the session cookie and attached to the request context for every
 	// route — /ws/ui then reads it (writes authored as the logged-in user; the
 	// RequireSession gate checks it). Attaching never blocks; only RequireSession
 	// gates. The principal is the SAME auth.Principal the MCP path uses, but it is
-	// sourced from the user store, never the OAuth token closure.
+	// sourced from the user store, never the OAuth token closure (B-50 separation).
 	return authHandler.Middleware(mux), nil
 }
 
@@ -1336,14 +1344,15 @@ func startMetricsServer(ctx context.Context, addr string, src metrics.Source, lo
 	}()
 }
 
-// tracedHandler applies the outermost reqtrace layer to a listener's
-// handler, threading the server.debug.dump_http switch. All three listeners
+// tracedHandler applies the outermost reqtrace layer (B-53) to a listener's
+// handler, threading the B-56 server.debug.dump_http switch. All three listeners
 // (web / mcp-plain / mcp-oauth) wrap through this ONE helper, so the HTTP-dump
-// enable is single-sourced — and the live-path test drives a request through
+// enable is single-sourced — and the B-57 live-path test drives a request through
 // THIS function with a config-loaded flag, proving the switch actually reaches the
-// dump. A unit test that constructs the middleware with dumpHTTP=true directly
-// bypasses the config-load + wiring path, where a dump that never fires would
-// originate. Pure observability wiring.
+// dump. That closes the "tests green, live silent" gap: the B-56 unit test
+// constructed the middleware with dumpHTTP=true directly, bypassing the
+// config-load + wiring path where the live silence actually originated. Pure
+// observability wiring — behaviour-identical to the prior inline reqtrace wraps.
 func tracedHandler(logger *slog.Logger, surface string, dumpHTTP bool, inner http.Handler) http.Handler {
 	return reqtrace.Middleware(logger, surface, dumpHTTP)(inner)
 }
@@ -1353,7 +1362,7 @@ func tracedHandler(logger *slog.Logger, surface string, dumpHTTP bool, inner htt
 // mounted WITHOUT auth (they must be reachable before a token exists); the
 // OAuth-enforcing MCP handler is the "/" catch-all. The MCP handler is
 // path-agnostic, so the catch-all serves it on /mcp and elsewhere. This handler
-// is built ONLY for the OAuth port — the plain port wraps the bare
+// is built ONLY for the OAuth port (B-50 phase 2) — the plain port wraps the bare
 // MCP handler with its own static-bearer-or-none authenticator and has no
 // discovery/AS surface.
 func oauthListenerHandler(discoveryCfg oauth.DiscoveryConfig, authServer *oauth.AuthServer, mcpHandler http.Handler, authenticator *auth.Authenticator) http.Handler {
@@ -1362,9 +1371,9 @@ func oauthListenerHandler(discoveryCfg oauth.DiscoveryConfig, authServer *oauth.
 	if authServer != nil {
 		authServer.RegisterEndpoints(mux) // /authorize + /token, no bearer (they mint one)
 	}
-	// Route tag INSIDE auth: a token-bearing initialize that 401s here
-	// shows route="unrouted" (blocked before routing) — the exact disambiguation a
-	// failure on path=/ needs; a valid request shows route="mcp-dispatch".
+	// Route tag INSIDE auth (B-53 §2.5): a token-bearing initialize that 401s here
+	// shows route="unrouted" (blocked before routing) — the exact disambiguation the
+	// live path=/ failure needs; a valid request shows route="mcp-dispatch".
 	mux.Handle("/", authenticator.Middleware(reqtrace.Route("mcp-dispatch", mcpHandler)))
 	return mux
 }

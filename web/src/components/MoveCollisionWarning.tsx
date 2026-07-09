@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import styles from './ConfirmDialog.module.css'
 
-// The target-collision warning: shown when a move's
+// The target-collision warning (move-file directive §2.8): shown when a move's
 // target path is already occupied. The backend refuses a move onto an existing
 // target that carries no if_match, returning CONFLICT — so this is NEVER a
 // silent overwrite. Exactly three actions, NO diff (a move collision is "two

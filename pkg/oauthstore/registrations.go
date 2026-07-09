@@ -10,36 +10,36 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-// registration_mode is a FIRST-CLASS, PER-ENTRY MANAGEMENT axis
+// B-71 Stage 1 (the spine): registration_mode is a FIRST-CLASS, PER-ENTRY MANAGEMENT axis
 // — DOMAIN-based vs CONFIDENTIAL — driving how the OAuth management screen composes. It is
 // the management AXIS, NOT the registration PROCEDURE: cimd vs dcr (HOW a client registers)
-// is only a discovery posture / procedure and is a per-series sub-detail
-// (derivable via isDCRClientID), never a value here. The two axis values:
+// is only a discovery posture / procedure and is a per-series sub-detail (Stage 2,
+// derivable via isDCRClientID), never a value here. The two axis values:
 const (
 	// RegistrationModeDomain — a trusted-DOMAIN entry: it configures the COMMON
 	// {domain, TTL, consent} for that domain, under which BOTH CIMD- and DCR-registered
-	// clients/tokens are managed (per-domain management, TTL and consent;
+	// clients/tokens are managed (per-domain management + TTL + consent land in Stage 2;
 	// tokens group under their domain).
 	RegistrationModeDomain = "domain"
 	// RegistrationModeConfidential — pre-issued / confidential client (Client ID + Secret;
-	// the secret authenticates the client at /token).
+	// the secret + /token auth land in Stage 3).
 	RegistrationModeConfidential = "confidential"
 )
 
 // migrationKeyRegistrationsSeeded marks that the one-time bridge seed (dcr entries from the
 // static trusted_client_metadata_domains) has run. Lives in metaBucket, making the seed
-// idempotent.
+// idempotent — exactly the Stage 0 marker pattern.
 const migrationKeyRegistrationsSeeded = "registrations_seeded_v1"
 
-// RegistrationEntry is one dynamic OAuth registration entry. Its
-// RegistrationMode is the per-entry management axis ("domain" | "confidential"). The
-// verification, consent and token-issuance paths read entries through the helpers in
-// domain.go.
+// RegistrationEntry is one dynamic OAuth registration entry (B-71 Stage 1). Its
+// RegistrationMode is the per-entry management axis ("domain" | "confidential"). Stage 1
+// only persists and CRUDs entries — it attaches NO runtime behaviour (verification/consent/
+// token issuance are unchanged; nothing reads this store yet).
 //
-// TTL / Consent / Secret are optional per-entry material: the per-entry TTL, the consent,
-// and the confidential-client material — a HASHED secret, never raw. They are
-// omitempty, so an entry written without them decodes
-// to nil with no breaking migration — the
+// TTL / Consent / Secret are RESERVED for later stages (Stage 2 attaches per-entry TTL +
+// consent; Stage 3 attaches confidential-client material — a HASHED secret, never raw, per
+// Stage 0). They are json.RawMessage + omitempty, so an entry written without them decodes
+// to nil and later stages can give them concrete shapes without a breaking migration — the
 // Scope-field precedent (absent JSON key ⇒ zero value; unknown keys are ignored by the
 // lenient decoder).
 type RegistrationEntry struct {
@@ -48,43 +48,43 @@ type RegistrationEntry struct {
 	Identifier       string        `json:"identifier"`        // domain mode: the trusted domain; confidential: the issued client_id
 	Name             string        `json:"name,omitempty"`    // optional human-readable label, set at issuance, immutable
 	CreatedAt        time.Time     `json:"created_at"`
-	TTL              *EntryTTL     `json:"ttl,omitempty"`     // per-domain access/refresh TTL
-	Consent          *EntryConsent `json:"consent,omitempty"` // per-domain consent (PLAINTEXT)
-	// Confidential-client material. Secret holds the HASHED client secret (never
-	// raw); Scope is the pre-issued authorization grant that drives the
+	TTL              *EntryTTL     `json:"ttl,omitempty"`     // B-71 Stage 2b: per-domain access/refresh TTL
+	Consent          *EntryConsent `json:"consent,omitempty"` // per-domain consent (PLAINTEXT since 2026-06-20)
+	// B-71 Stage 3 — confidential-client material. Secret holds the HASHED client secret (never
+	// raw, Stage 0 discipline); Scope is the pre-issued authorization grant that drives the
 	// tools/call namespace gate; ExpiresAt is the credential's FINITE validity (no indefinite —
 	// /authorize and /token reject the credential after it). All omitempty, so a domain entry (or
-	// a record written before these fields existed) decodes with them nil/zero — no breaking migration.
+	// a pre-Stage-3 record) decodes with them nil/zero — no breaking migration.
 	Secret    *EntrySecret `json:"secret,omitempty"`
 	Scope     string       `json:"scope,omitempty"`
 	ExpiresAt time.Time    `json:"expires_at,omitempty"`
 }
 
-// EntryTTL is a "domain" entry's per-domain token lifetime, in whole
+// EntryTTL is a "domain" entry's per-domain token lifetime (B-71 Stage 2b), in whole
 // seconds (JSON-friendly, decoupled from config's Duration). A zero/absent field means
-// "unset" — EffectiveTTL falls back to the global finite default, never to infinity (the
-// no-indefinite rule). The authorization-code TTL stays global.
+// "unset" — EffectiveTTL falls back to the global finite default, never to infinity (Stage
+// 5's no-indefinite rule). The code TTL stays global this stage.
 type EntryTTL struct {
 	AccessSeconds  int64 `json:"access_seconds,omitempty"`
 	RefreshSeconds int64 `json:"refresh_seconds,omitempty"`
 }
 
-// EntryConsent is a "domain" entry's per-domain consent. It
-// is stored PLAINTEXT and is operator-readable: under default-deny trusted domains
+// EntryConsent is a "domain" entry's per-domain consent. As of the 2026-06-20 consent-secrecy
+// threat model it is stored PLAINTEXT and is operator-readable: under default-deny trusted domains
 // + redirect binding a stolen consent is not directly usable (unlike a bearer token), so hashing it
-// would add recurring inconvenience for no real protection. The value is server-GENERATED (NewHandle)
+// added recurring inconvenience for no real protection. The value is server-GENERATED (NewHandle)
 // and REFRESHABLE; the operator never crafts it and reads it off the card to type at /authorize.
-// A record that stores only a hash (the `"hash"` key) decodes here with Value ""
+// A pre-2026-06-20 record stored only a hash (the old `"hash"` key); it decodes here with Value ""
 // (the hash cannot be un-hashed), so such a domain shows no value until the operator regenerates.
 type EntryConsent struct {
 	Value string `json:"value,omitempty"` // the plaintext consent value (operator-readable)
 }
 
 // EffectiveTTL resolves a domain entry's per-domain access/refresh TTL against the global
-// finite defaults: a positive per-domain
+// finite defaults (B-71 Stage 2b; reuses Stage 5's finite-floor): a positive per-domain
 // value wins; a 0/unset/negative per-domain value falls back to the global default; the
-// result is NEVER non-positive (no-indefinite). Pure — no I/O. The defaults passed in are
-// assumed finite (the config layer guarantees them).
+// result is NEVER non-positive (no-indefinite). Pure — no runtime caller this stage (2c
+// wires it). The defaults passed in are assumed finite (the config layer guarantees them).
 func (e RegistrationEntry) EffectiveTTL(defaultAccess, defaultRefresh time.Duration) (access, refresh time.Duration) {
 	access, refresh = defaultAccess, defaultRefresh
 	if e.TTL != nil {
@@ -101,8 +101,8 @@ func (e RegistrationEntry) EffectiveTTL(defaultAccess, defaultRefresh time.Durat
 	return access, refresh
 }
 
-// SetConsent sets a domain entry's per-domain consent value, stored PLAINTEXT (operator-readable).
-// An empty value CLEARS the per-domain consent.
+// SetConsent sets a domain entry's per-domain consent value, stored PLAINTEXT (operator-readable;
+// the 2026-06-20 threat model). An empty value CLEARS the per-domain consent.
 func (e *RegistrationEntry) SetConsent(value string) {
 	if value == "" {
 		e.Consent = nil
@@ -112,7 +112,7 @@ func (e *RegistrationEntry) SetConsent(value string) {
 }
 
 // ConsentValue returns the entry's plaintext per-domain consent, or "" if none is set (including a
-// hash-only record, which decodes with Value "").
+// pre-2026-06-20 hash-only record, which decodes with Value "").
 func (e RegistrationEntry) ConsentValue() string {
 	if e.Consent == nil {
 		return ""
@@ -132,8 +132,8 @@ func (e RegistrationEntry) VerifyConsent(presented string) bool {
 	return subtle.ConstantTimeCompare([]byte(presented), []byte(e.Consent.Value)) == 1
 }
 
-// EntrySecret is a confidential entry's client secret. Only the HASH is stored
-// (hashHandle/SHA-256); the raw secret is shown to the operator once at
+// EntrySecret is a confidential entry's client secret (B-71 Stage 3). Only the HASH is stored
+// (Stage 0 discipline — hashHandle/SHA-256); the raw secret is shown to the operator once at
 // issuance and never persisted or returned again.
 type EntrySecret struct {
 	Hash string `json:"hash,omitempty"` // hashHandle(secret); NEVER the raw secret
@@ -158,8 +158,8 @@ func (e RegistrationEntry) VerifySecret(presented string) bool {
 	return subtle.ConstantTimeCompare([]byte(hashHandle(presented)), []byte(e.Secret.Hash)) == 1
 }
 
-// CredentialExpired reports whether a confidential entry's finite credential validity has passed.
-// A zero ExpiresAt is treated as expired (a confidential entry must
+// CredentialExpired reports whether a confidential entry's finite credential validity has passed
+// (B-71 Stage 3, no-indefinite). A zero ExpiresAt is treated as expired (a confidential entry must
 // always carry a finite expiry — IssueConfidentialClient guarantees it), so a malformed entry
 // fails closed.
 func (e RegistrationEntry) CredentialExpired(now time.Time) bool {
@@ -198,12 +198,12 @@ func (s *Store) CreateRegistration(mode, identifier string, now time.Time) (Regi
 	return entry, nil
 }
 
-// IssueConfidentialClient mints a confidential ("confidential"-mode) registration entry: a fresh
-// opaque client_id (the Identifier) + a high-entropy client secret. Only the secret HASH is
-// stored; the RAW secret is returned ONCE for the operator to copy and is never persisted or
-// retrievable again. scope is the pre-issued authorization grant (drives the tools/call gate);
-// validity is the credential's FINITE lifetime (must be > 0 — no indefinite). Persisted in one
-// atomic transaction.
+// IssueConfidentialClient mints a confidential ("confidential"-mode) registration entry (B-71
+// Stage 3): a fresh opaque client_id (the Identifier) + a high-entropy client secret. Only the
+// secret HASH is stored (Stage 0); the RAW secret is returned ONCE for the operator to copy and
+// is never persisted or retrievable again. scope is the pre-issued authorization grant (drives
+// the tools/call gate); validity is the credential's FINITE lifetime (must be > 0 — no
+// indefinite). Persisted in one atomic transaction.
 func (s *Store) IssueConfidentialClient(scope, name string, validity time.Duration, now time.Time) (entry RegistrationEntry, rawSecret string, err error) {
 	if validity <= 0 {
 		return RegistrationEntry{}, "", fmt.Errorf("oauthstore: confidential client validity must be positive (no indefinite)")
@@ -242,10 +242,10 @@ func (s *Store) IssueConfidentialClient(scope, name string, validity time.Durati
 	return entry, rawSecret, nil
 }
 
-// ConfidentialClient resolves an issued client_id to its confidential registration entry — the
-// /authorize resolution + /token authentication seam. Returns false if no confidential entry
-// carries that Identifier. (A bucket scan; the confidential set is small — operator-issued
-// credentials, not per-connection.)
+// ConfidentialClient resolves an issued client_id to its confidential registration entry (B-71
+// Stage 3) — the /authorize resolution + /token authentication seam. Returns false if no
+// confidential entry carries that Identifier. (A bucket scan; the confidential set is small —
+// operator-issued credentials, not per-connection.)
 func (s *Store) ConfidentialClient(clientID string) (RegistrationEntry, bool) {
 	clientID = strings.TrimSpace(clientID)
 	if clientID == "" {
@@ -289,7 +289,7 @@ func (s *Store) ListRegistrations() ([]RegistrationEntry, error) {
 }
 
 // GetRegistration returns one entry by id, or ErrNotFound. Decode is lenient (unknown JSON
-// keys are ignored, absent ones are zero), so a record with extra
+// keys are ignored, absent ones are zero), so a record written by a later stage with extra
 // fields still reads back here.
 func (s *Store) GetRegistration(id string) (RegistrationEntry, error) {
 	var e RegistrationEntry
@@ -308,8 +308,8 @@ func (s *Store) GetRegistration(id string) (RegistrationEntry, error) {
 
 // UpdateRegistration overwrites an existing entry (matched by ID) in one atomic
 // transaction. ErrNotFound if the ID does not exist (and nothing is written); the mode must
-// be valid and the identifier non-empty. The TTL/Consent/Secret fields are persisted
-// verbatim.
+// be valid and the identifier non-empty. Reserved TTL/Consent/Secret fields are persisted
+// verbatim (later stages set them).
 func (s *Store) UpdateRegistration(entry RegistrationEntry) error {
 	if !validRegistrationMode(entry.RegistrationMode) {
 		return fmt.Errorf("oauthstore: invalid registration_mode %q", entry.RegistrationMode)
@@ -331,7 +331,7 @@ func (s *Store) UpdateRegistration(entry RegistrationEntry) error {
 }
 
 // GenerateDomainConsent mints a fresh high-entropy per-domain consent value for a "domain" entry,
-// stores it PLAINTEXT, and returns it. Calling it again REGENERATES (re-rolls)
+// stores it PLAINTEXT (the 2026-06-20 model), and returns it. Calling it again REGENERATES (re-rolls)
 // — the previous value stops verifying, so a connection using the old value must reconnect with the
 // new one (like rotating a credential). Errors on an unknown id (ErrNotFound) or a non-domain entry.
 func (s *Store) GenerateDomainConsent(id string) (string, error) {
@@ -362,7 +362,7 @@ func (s *Store) DeleteRegistration(id string) error {
 }
 
 // SeedDomainRegistrationsFromDomains is the one-time bridge from the static config to the
-// dynamic store: it creates a "domain"-mode entry per
+// dynamic store (B-71 Stage 2c wires it at startup): it creates a "domain"-mode entry per
 // trusted_client_metadata_domain so the CIMD verifier / DCR gate / consent / TTL paths can
 // read the dynamic store with the entries already present and behaviour is preserved:
 //   - CONSENT CARRY: each seeded domain inherits the single global consentSecret as its

@@ -21,7 +21,7 @@ vi.mock('../lib/oauthOps', async (importOriginal) => {
   return { ...actual, listConnections, revokeConnection, issueSelfToken }
 })
 
-// The page now also fetches the dynamic "domain" entries (the
+// B-71 Stage 2d: the page now also fetches the dynamic "domain" entries (the
 // Trusted-domains section). Mock the domain ops; tests default to "no domains" so
 // connections render in the self-issued section unless a test seeds a domain.
 const { listDomains } = vi.hoisted(() => ({ listDomains: vi.fn() }))
@@ -30,7 +30,7 @@ vi.mock('../lib/domainOps', async (importOriginal) => {
   return { ...actual, listDomains }
 })
 
-// The page also fetches confidential clients (the Confidential-clients section).
+// B-71 Stage 3: the page also fetches confidential clients (the Confidential-clients section).
 const { listConfidentialClients } = vi.hoisted(() => ({ listConfidentialClients: vi.fn() }))
 vi.mock('../lib/confidentialOps', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/confidentialOps')>()
@@ -103,7 +103,7 @@ describe('ConnectionsPage', () => {
   it('shows the empty states when there are no domains and no connections', async () => {
     listConnections.mockResolvedValue([])
     renderPage()
-    // The grouped view composes two sections: trusted domains and
+    // The grouped view (B-71 Stage 2d) composes two sections: trusted domains and
     // self-issued/other — each with its own empty state.
     expect(
       await screen.findByText(/No trusted domains configured/i),

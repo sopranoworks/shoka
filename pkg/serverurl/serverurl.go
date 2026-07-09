@@ -21,8 +21,8 @@ import (
 // MCPEndpointPath is the single source of truth for the path the MCP Streamable
 // HTTP endpoint is served at. The PRM `resource` identifier, the served MCP
 // endpoint, and the path-inserted Protected Resource Metadata location are ALL
-// derived from this one constant so they can never drift: with a fixed "/mcp"
-// they resolve to the same string, but they stay
+// derived from this one constant so they can never drift (operator refinement,
+// 2026-06-03): with a fixed "/mcp" they resolve to the same string, but they stay
 // same-sourced rather than independently constructed.
 const MCPEndpointPath = "/mcp"
 
@@ -110,12 +110,12 @@ func AuthorizationServerMetadataURL(base string) string {
 func IssuerURL(base string) string { return base }
 
 // AuthorizeURL / TokenURL are advertised by the AS metadata. The endpoints are
-// served by the oauth package; this package only composes and advertises the URLs.
+// built by directive (b); (a) only composes and advertises the URLs.
 func AuthorizeURL(base string) string { return base + "/authorize" }
 func TokenURL(base string) string     { return base + "/token" }
 
 // RegistrationURL is the RFC 7591 Dynamic Client Registration endpoint advertised
-// as registration_endpoint in the AS metadata. claude.ai's connector docs
+// as registration_endpoint in the AS metadata (B-63). claude.ai's connector docs
 // require DCR; the endpoint coexists with CIMD.
 func RegistrationURL(base string) string { return base + "/register" }
 

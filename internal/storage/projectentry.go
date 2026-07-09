@@ -17,7 +17,7 @@ const (
 	// it is never a project and never a relocatable leftover.
 	entrySkip projectEntryKind = iota
 	// entryLeftover: a non-dot directory with no .git — not a project but a remnant
-	// (half-created by a write that skipped the project guard, or an external stray).
+	// (a pre-B-37 guard-less write half-created one, or an external stray).
 	// discoverProjects surfaces it for relocation to lost+found; ListProjects excludes
 	// it from the project list.
 	entryLeftover
@@ -27,14 +27,14 @@ const (
 
 // classifyProjectEntry is the SINGLE project-eligibility predicate shared by
 // discoverProjects (startup) and ListProjects (the UI/MCP enumeration path), so the
-// two can never disagree about what counts as a project. namespacePath is the
+// two can never disagree about what counts as a project (B-31). namespacePath is the
 // absolute path of the namespace directory; entry is one of its os.ReadDir entries.
 //
 // The dot-prefix skip subsumes the derivative/quarantine dirs (.git/.shoka/.drafts)
 // AND the lost+found area (.shoka-lostfound), matching discoverProjects's long-
-// standing guard; the hasGitRepo check is what separates a real project from a
-// repo-less leftover. Without them, ListProjects would list
-// .shoka-lostfound (and a repo-less leftover) as a phantom project.
+// standing guard (B-26); the hasGitRepo check is what separates a real project from a
+// repo-less leftover (B-37). Before B-31, ListProjects applied NEITHER and so listed
+// .shoka-lostfound (and would have listed a repo-less leftover) as a phantom project.
 func classifyProjectEntry(namespacePath string, entry os.DirEntry) projectEntryKind {
 	if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 		return entrySkip

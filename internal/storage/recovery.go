@@ -23,16 +23,17 @@ import (
 // mapping (the Web UI dialog's radio button, the CLI's --accept-* flag) lives at
 // the user-input boundary (internal/adminapi, cmd/shoka), which translates a
 // user choice into the one intent it means. The submodule receives only the
-// resolved intent.
+// resolved intent. (2026-06-01 gitwrap directive: "take option choices away from
+// callers"; a mode flag is an option struct by another name.)
 //
 // Both methods build their git state through atomic primitives (advanceHead /
 // resetIndexToTree from refwrite.go, the shared tree helpers from commit.go)
 // rather than go-git's porcelain (w.Commit / w.Reset). go-git's porcelain bundles
 // a non-atomic ref write (setHEADCommit → SetReference → O_TRUNC) into the
-// operation, which would expose the ref-write race if recovery ever
+// operation, which would expose the 2026-06-02 ref-write race if recovery ever
 // ran concurrently with live reads. Recovery runs on a halted project today, so
-// the race does not fire — but an archlint rule closes the latent
-// violation structurally: it fails the build on any go-git ref-write API
+// the race does not fire — but Anchor 3 (2026-06-02 directive) closes the latent
+// violation structurally: archlint fails the build on any go-git ref-write API
 // call in internal/storage, so this code cannot regress to the porcelain.
 
 // ResyncToHead is the in-product recovery for a project that an EXTERNAL git HEAD
@@ -63,8 +64,11 @@ func (s *FSGitStorage) ResyncToHead(namespace, projectName string) (ProjectState
 // hash, or "" when there was nothing tracked to commit.
 //
 // Untracked files are deliberately NOT adopted: they are left in place on disk,
-// uncommitted. Adding with go-git's AddOptions{All:true} ("git add -A") would sweep
-// an untracked file such as .DS_Store into a commit.
+// uncommitted. This is the structural fix for the contamination the 2026-06-01
+// recovery investigation found — the old accept-working-tree path used go-git's
+// AddOptions{All:true} ("git add -A"), which swept an untracked .DS_Store into a
+// commit. Shoka's founding rule is that "git add ." is forbidden: content of
+// unknown provenance must never be adopted without intent.
 //
 // The set of changes adopted is exactly the working tree's tracked entries whose
 // worktree status is Modified or Deleted — the same set go-git's CommitOptions
@@ -78,13 +82,14 @@ func (s *FSGitStorage) ResyncToHead(namespace, projectName string) (ProjectState
 // after PlainInit there is no HEAD and every working-tree file is untracked, so
 // there are no tracked changes to adopt and this method commits nothing. Bringing
 // a bare working tree's content under git without adopting junk requires ignore
-// patterns to separate content from noise — that is the job of lost+found /
-// shoka.ignore handling, not of this method. The structural principle (never
+// patterns to separate content from noise — that is the later lost+found /
+// shoka.ignore directive's job, not this one. The structural principle (never
 // adopt untracked content) holds uniformly across both states.
 //
 // The commit is authored by the "shoka-recovery" system agent with the configured
-// owning user as committer; a user carried on ctx substitutes the committer (the
-// future-auth seam). PROVISIONAL — see internal/identity.
+// owning user as committer (per the 2026-06-01 identity-config directive); a user
+// carried on ctx substitutes the committer (the future-auth seam). PROVISIONAL —
+// see internal/identity (B-28).
 func (s *FSGitStorage) RepairTrackedChanges(ctx context.Context, namespace, projectName string) (string, error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
@@ -311,8 +316,8 @@ func restoreWorktreeToTree(r *git.Repository, projectPath string, tree *object.T
 
 // recoveryIdentity builds the commit identity for a recovery commit: the
 // "shoka-recovery" system agent as author, the configured owning user as
-// committer. A user carried on ctx substitutes the committer; the author stays
-// the system recovery agent.
+// committer. A user carried on ctx (future authenticated request, B-28)
+// substitutes the committer; the author stays the system recovery agent.
 func recoveryIdentity(ctx context.Context, d identity.Defaults) identity.CommitIdentity {
 	id := identity.CommitIdentity{AgentName: "shoka-recovery"}.WithDefaults(d)
 	if u, ok := identity.UserFrom(ctx); ok && u.Name != "" {

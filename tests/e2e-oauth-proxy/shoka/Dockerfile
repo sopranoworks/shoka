@@ -1,4 +1,4 @@
-# Shoka server image for the OAuth e2e harness.
+# Shoka server image for the B-61 OAuth e2e harness.
 #
 # Build context is the REPO ROOT (so the whole module is available); built from
 # source at HEAD, not a prebuilt binary. The runtime image installs the local test
@@ -28,7 +28,7 @@ COPY tests/e2e-oauth-proxy/certs/ca.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/shoka /usr/local/bin/shoka
 # The config is a TEMPLATE; the entrypoint substitutes the registration posture
 # (REGISTRATION_MODE, default cimd) before launch, so one image serves both the cimd
-# and dcr e2e runs.
+# and dcr e2e runs (B-63 §2.3).
 COPY tests/e2e-oauth-proxy/shoka/shoka.yaml /etc/shoka/shoka.yaml.tmpl
 COPY tests/e2e-oauth-proxy/shoka/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh && mkdir -p /data

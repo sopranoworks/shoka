@@ -58,7 +58,7 @@ type LogConfig struct {
 	File   LogFileConfig `yaml:"file"`   // used only when Output == "file"
 }
 
-// LogFileConfig configures the "file" log destination. The on-disk
+// LogFileConfig configures the "file" log destination (B-66). The on-disk
 // footprint is BOUNDED by lumberjack: the active file rotates on size, and old
 // backups are pruned by count and age. Zero values resolve to bounded defaults
 // (see internal/logging) so a file destination can never grow without limit —
@@ -83,7 +83,7 @@ type ServerSettings struct {
 	TLS         TLSConfig `yaml:"tls"`
 }
 
-// DebugConfig gates verbose, operator-only diagnostics. DumpHTTP enables a
+// DebugConfig gates verbose, operator-only diagnostics. DumpHTTP (B-56) enables a
 // verbatim dump of every HTTP request and response on the three listeners
 // (secrets redacted to a fixed marker). It is OFF by default: when off, behaviour
 // and the existing logs are unchanged; when on, the dump is complete (no field
@@ -93,9 +93,9 @@ type DebugConfig struct {
 }
 
 // AuthConfig configures static Bearer-token authentication and the WebSocket
-// origin policy. It is NOT a global MCP gate: MCP access is
+// origin policy. As of B-50 this is NO LONGER a global MCP gate: MCP access is
 // decided per transport by which port a request arrives on (see MCPConfig).
-// AuthConfig serves two roles: (1) the API-Token source the plain MCP
+// AuthConfig now serves two roles: (1) the API-Token source the plain MCP
 // transport validates against when server.mcp.plain.bearer_auth is on, and
 // (2) the token + origin policy for the Web UI / non-MCP endpoints
 // (/ws/ui, /drafts, /api). When Enabled is false (the default) those non-MCP
@@ -109,7 +109,7 @@ type AuthConfig struct {
 	WebAuthn       WebAuthnConfig  `yaml:"webauthn"`
 }
 
-// UsersAuthConfig configures the multi-user WebUI login store. The
+// UsersAuthConfig configures the multi-user WebUI login store (B-28 stage 1). The
 // user DB lives at <base_dir>/users.db (a go-git-free bbolt sibling of oauth.db).
 // AllowFirstRunAdmin (default TRUE) keeps the zero-config first-run wizard open so a
 // fresh `docker run` / `apt` install is "usable right away": with no users yet, the
@@ -131,7 +131,7 @@ func (u UsersAuthConfig) FirstRunAdminAllowed() bool {
 	return u.AllowFirstRunAdmin == nil || *u.AllowFirstRunAdmin
 }
 
-// WebAuthnConfig configures passkey/WebAuthn for the WebUI login.
+// WebAuthnConfig configures passkey/WebAuthn for the WebUI login (B-28 stage 1).
 // RPID is the canonical registrable domain (a public domain via reverse proxy, or
 // "localhost" for dev); an EMPTY RPID disables passkeys for this deployment (the
 // allowed "don't use it" per-deployment choice) while password+TOTP still works as
@@ -150,7 +150,7 @@ type WebAuthnConfig struct {
 // Enabled reports whether passkeys are configured (a non-empty RPID).
 func (w WebAuthnConfig) Enabled() bool { return w.RPID != "" }
 
-// MCPConfig configures the MCP transport surface. Shoka runs the MCP
+// MCPConfig configures the MCP transport surface (B-50). Shoka runs the MCP
 // transport as up to two instances over one shared worker layer, selected by
 // PRESENCE of a listen address:
 //
@@ -179,37 +179,37 @@ type PlainTransportConfig struct {
 	BearerAuth  bool   `yaml:"bearer_auth"`
 }
 
-// OAuthTransportConfig is the external MCP transport: PURELY OAuth
-// (authorize/token/PKCE/consent/CIMD). Static bearer auth is intentionally NOT
+// OAuthTransportConfig is the external MCP transport: PURELY OAuth (B-39 —
+// authorize/token/PKCE/consent/CIMD). Static bearer auth is intentionally NOT
 // mixed in (an accident risk on the external port, forbidden by design). It
 // carries the OAuth fields relocated from the former server.auth.oauth block; the
 // `enabled` flag is gone (presence of Listen is the switch). ExternalURL is the
-// public origin behind the TLS proxy, used to compose the discovery / AS URLs (or
-// the proxy's X-Forwarded-* headers when empty); see internal/serverurl.
+// public origin behind the TLS proxy, used to compose the discovery / AS URLs
+// (or the proxy's X-Forwarded-* headers when empty); see internal/serverurl.
 type OAuthTransportConfig struct {
 	Listen      string `yaml:"listen"`
 	ExternalURL string `yaml:"external_url"`
-	// ConsentCredential is DEPRECATED: per-domain consent is now managed in
+	// ConsentCredential is DEPRECATED (B-71 Stage 2e): per-domain consent is now managed in
 	// the web UI (Settings → OAuth) and held in the dynamic "domain" store, not in config. The
 	// key remains parseable for ONE purpose — a one-time, marker-guarded migration that seeds an
 	// as-yet-unseeded deployment's store on startup (so an upgrade is never stranded). After the
 	// seed marker is set it is ignored; the runtime never reads it. Remove it from config; a
 	// startup warning flags its presence.
 	ConsentCredential string `yaml:"consent_credential"`
-	// TrustedClientMetadataDomains is DEPRECATED: trusted client (CIMD) metadata
+	// TrustedClientMetadataDomains is DEPRECATED (B-71 Stage 2e): trusted client (CIMD) metadata
 	// domains are now managed in the web UI and held in the dynamic "domain" store, which is the
 	// sole runtime source of trust. Like consent_credential above, the key remains parseable only
 	// to feed the one-time, marker-guarded migration seed for a not-yet-seeded deployment; it is
 	// ignored once the marker is set. Remove it from config; a startup warning flags its presence.
 	TrustedClientMetadataDomains []string `yaml:"trusted_client_metadata_domains"`
 	// Token lifetimes. 0/unset/negative is NOT "forever" — applyDefaults resolves it
-	// to the finite default (access 1h, refresh 90d, code 1m; no token
-	// lifetime is indefinite). See defaultAccessTokenTTL/RefreshTokenTTL/CodeTTL.
+	// to the finite default (access 1h, refresh 90d, code 1m; B-71 Stage 5's
+	// no-indefinite floor). See defaultAccessTokenTTL/RefreshTokenTTL/CodeTTL.
 	AccessTokenTTL       Duration `yaml:"access_token_ttl"`
 	RefreshTokenTTL      Duration `yaml:"refresh_token_ttl"`
 	AuthorizationCodeTTL Duration `yaml:"authorization_code_ttl"`
 	// RegistrationMode selects which client-registration posture the OAuth AS
-	// metadata advertises. "cimd" (default, empty) advertises the CIMD
+	// metadata advertises (B-63 §0.1). "cimd" (default, empty) advertises the CIMD
 	// signal (client_id_metadata_document_supported:true) and NO registration_endpoint;
 	// "dcr" advertises registration_endpoint (RFC 7591) and WITHHOLDS the CIMD signal.
 	// The two cannot both be advertised if DCR is to be reachable: Claude's selection
@@ -217,8 +217,8 @@ type OAuthTransportConfig struct {
 	// claude.ai would keep choosing CIMD and never call /register. Both modes keep
 	// token_endpoint_auth_methods_supported:["none"] (public client). Both
 	// client-resolution code paths stay in the binary and /register stays mounted in
-	// either mode — only the advertised metadata differs, so the operator can flip this
-	// switch with no logic rebuild.
+	// either mode — only the advertised metadata differs, so the operator flips this
+	// switch and re-tests the live claude.ai connect each way with no logic rebuild.
 	RegistrationMode string `yaml:"registration_mode"`
 }
 
@@ -241,8 +241,8 @@ type WebhookConfig struct {
 	Secret string   `yaml:"secret"`
 }
 
-// DriftScanConfig controls the per-project working-tree-vs-git drift detection.
-// OnStartup runs a scan once at startup; a
+// DriftScanConfig controls the per-project working-tree-vs-git drift detection
+// added by the storage redesign. OnStartup runs a scan once at startup; a
 // non-zero Interval enables periodic re-scans (0 = disabled). OnStartup is a
 // pointer so an absent block defaults to true while an explicit false is kept.
 type DriftScanConfig struct {
@@ -255,7 +255,7 @@ func (d DriftScanConfig) OnStartupEnabled() bool {
 	return d.OnStartup == nil || *d.OnStartup
 }
 
-// LostFoundConfig controls the lost+found worker: a
+// LostFoundConfig controls the lost+found worker (the 2026-06-02 directive): a
 // periodic sweep that deletes untracked files matching shoka.disposable and
 // moves the rest to a per-project lost+found area, restoring the tracked-only
 // invariant. Enabled is a pointer so an absent block defaults to true while an
@@ -271,8 +271,8 @@ func (l LostFoundConfig) IsEnabled() bool {
 	return l.Enabled == nil || *l.Enabled
 }
 
-// IndexConfig controls the per-project derivative index repair worker: a periodic
-// sweep that reconciles each project's
+// IndexConfig controls the per-project derivative index repair worker (the
+// 2026-06-04 I1 directive): a periodic sweep that reconciles each project's
 // index.db with HEAD, rebuilding it wholesale from working-tree bytes when stale,
 // missing, or corrupt. Enabled is a pointer so an absent block defaults to true
 // while an explicit false is kept; Interval defaults to 5m (applied in
@@ -288,15 +288,16 @@ func (i IndexConfig) IsEnabled() bool {
 	return i.Enabled == nil || *i.Enabled
 }
 
-// OAuthCleanerConfig controls the OAuth dead-series cleaner sweep: a periodic
-// sweep that deletes fully-dead token series (both access and refresh expired),
-// since the OAuth store has no other GC and dead series otherwise accumulate
-// forever. Enabled is a pointer so an absent block defaults to TRUE (there is no
-// point keeping dead tokens) while an explicit false is
-// kept; Interval defaults to 1h (applied in applyDefaults). Set enabled:false to
-// disable. There is NO grace: a series is swept as soon as its refresh is past
-// expiry (there is no oauth_cleaner.grace key, and strict-KnownFields config
-// loading REJECTS a config that carries it).
+// OAuthCleanerConfig controls the OAuth dead-series cleaner sweep (the 2026-06-15
+// authz/lifecycle foundation): a periodic sweep that deletes fully-dead token
+// series (both access and refresh expired), since the OAuth store has no other GC
+// and dead series otherwise accumulate forever. Enabled is a pointer so an absent
+// block defaults to TRUE (the operator's intent — no point keeping dead tokens)
+// while an explicit false is kept; Interval defaults to 1h (applied in
+// applyDefaults). Set enabled:false to disable. There is NO grace: a series is
+// swept as soon as its refresh is past expiry (B-71 Stage 5 removed grace — the
+// former oauth_cleaner.grace key no longer exists, and strict-KnownFields config
+// loading now REJECTS a config that still carries it).
 type OAuthCleanerConfig struct {
 	Enabled  *bool    `yaml:"enabled"`
 	Interval Duration `yaml:"interval"`
@@ -307,7 +308,7 @@ func (o OAuthCleanerConfig) IsEnabled() bool {
 	return o.Enabled == nil || *o.Enabled
 }
 
-// BackupConfig controls the periodic snapshot backup scheduler. Unlike
+// BackupConfig controls the periodic snapshot backup scheduler (B-70). Unlike
 // lost_found/index it is OFF by default: a backup writes archive files to an
 // operator-chosen output_dir, so it runs only when explicitly enabled with a
 // destination. Interval is the snapshot cadence (default 24h; <=0 disables the
@@ -339,14 +340,14 @@ func (b BackupConfig) EffectiveRetentionCount() int {
 	return *b.RetentionCount
 }
 
-// DeletedLogConfig controls the per-project deleted-file log: the live
-// currently-deleted set written at the commit
+// DeletedLogConfig controls the per-project deleted-file log (the 2026-06-18
+// deleted-log directive): the live currently-deleted set written at the commit
 // funnel and rebuilt by a bounded recent-commit repair walk. Unlike index /
 // lost_found / oauth_cleaner it has NO interval, because there is deliberately NO
 // background sweep: repair is lazy on two triggers (the log is absent, or a
 // revival finds its recorded commit gone). Enabled is a pointer so an absent block
 // defaults to TRUE while an explicit false is kept. RepairDepth bounds the rebuild
-// walk (default 50); MaxEntries is
+// walk (default 50 — the cost report's stable since_last50 window); MaxEntries is
 // the FIFO cap (default 1000). Both are pointers so an absent value takes the
 // default while an explicit value (incl. 0 = unbounded) is honoured.
 type DeletedLogConfig struct {
@@ -429,10 +430,10 @@ type WALWorkerConfig struct {
 	BackoffMax     Duration `yaml:"backoff_max"`     // default 30s
 }
 
-// CatalogConfig configures the per-project catalog. It currently exposes no tunable
-// fields — bbolt defaults are used
+// CatalogConfig configures the per-project catalog (the 2026-05-30 catalog
+// directive). It currently exposes no tunable fields — bbolt defaults are used
 // and the DB path is implicit (<base_dir>/<namespace>/<project>.db). The struct
-// exists so knobs can be added later without changing the config schema.
+// exists so a future directive can add knobs without changing the config schema.
 type CatalogConfig struct{}
 
 // MetricsConfig configures the optional Prometheus metrics endpoint. An empty
@@ -443,12 +444,13 @@ type MetricsConfig struct {
 }
 
 // IdentityConfig configures who Shoka records as the author of the git commits
-// it produces. This is single-user mode. There is no authentication here; User
-// is the one configured operator, and a multi-user auth mechanism can
-// substitute a per-request authenticated user without changing this shape.
-// Agents (MCP clients) declare their own name/worker at connect time (clientInfo
-// + initialize _meta); AgentDefault is the fallback for clients that declare
-// nothing.
+// it produces. PROVISIONAL: this is single-user mode — the floor of a larger
+// authentication design (maintenance backlog B-28), NOT that design. There is no
+// authentication here; User is the one configured operator, and a future
+// multi-user auth mechanism substitutes a per-request authenticated user without
+// changing this shape. Agents (MCP clients) declare their own name/worker at
+// connect time (clientInfo + initialize _meta); AgentDefault is the fallback for
+// clients that declare nothing.
 type IdentityConfig struct {
 	User struct {
 		Name  string `yaml:"name"`
@@ -460,13 +462,13 @@ type IdentityConfig struct {
 	} `yaml:"agent_default"`
 }
 
-// LLMConfig configures the ask_the_librarian module. It is the Shoka
+// LLMConfig configures the ask_the_librarian module (B-73). It is the Shoka
 // config that maps to pkg/librarian/llm.LLMConfig and is keyed `librarian:` in
 // YAML — scoped to this module, NOT a generic `llm:` key, so a future module
 // that also calls an LLM gets its own config namespace without colliding.
 // provider selects the SDK (anthropic|openai|gemini); model is REQUIRED (the SDKs
 // have no model env var); base_url is OPTIONAL (omitted ⇒ the SDK's production
-// endpoint; set only for a local model server or a proxy).
+// endpoint; set only for ollama/proxy).
 //
 // There is DELIBERATELY no api_key field: the API key is read from the
 // environment by the SDK (ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY or
@@ -590,7 +592,7 @@ type Config struct {
 	Librarian LLMConfig       `yaml:"librarian"`
 }
 
-// OAuth token-lifetime defaults, finite and GitHub-informed. GitHub
+// OAuth token-lifetime defaults (B-71 Stage 5), finite and GitHub-informed. GitHub
 // App expiring user tokens default to ~8h access / ~6mo rotating refresh; Shoka
 // rotates refresh too, so it keeps a tighter 1h access (store-backed, instantly
 // revocable) and a conservative 90d rotating refresh suited to a single-operator
@@ -602,8 +604,8 @@ const (
 	defaultAuthorizationCodeTTL = Duration(time.Minute)
 )
 
-// applyDefaults fills zero-valued tunables with their
-// defaults. These defaults also live in the component packages
+// applyDefaults fills zero-valued storage-redesign tunables with the defaults
+// from the directive (§12). These defaults also live in the component packages
 // (so a zero value remains safe there); resolving them here keeps the wired
 // configuration explicit and inspectable. Fields where 0 is a meaningful value
 // (drift_scan.interval, metrics.addr) are left untouched.
@@ -638,7 +640,7 @@ func (c *Config) applyDefaults() {
 	if c.WALWorker.BackoffMax == 0 {
 		c.WALWorker.BackoffMax = Duration(30 * time.Second)
 	}
-	// WebUI login session lifetime: default 30 days.
+	// WebUI login session lifetime (B-28 stage 1): default 30 days.
 	if c.Server.Auth.Users.SessionTTL == 0 {
 		c.Server.Auth.Users.SessionTTL = Duration(720 * time.Hour)
 	}
@@ -653,24 +655,24 @@ func (c *Config) applyDefaults() {
 	if c.Identity.AgentDefault.Name == "" {
 		c.Identity.AgentDefault.Name = "shoka-agent"
 	}
-	// Lost+found worker: default to a 5-minute sweep interval. Enabled
-	// defaults to true via LostFoundConfig.IsEnabled.
+	// Lost+found worker: default to a 5-minute sweep interval (the directive's
+	// default). Enabled defaults to true via LostFoundConfig.IsEnabled.
 	if c.Storage.LostFound.Interval == 0 {
 		c.Storage.LostFound.Interval = Duration(5 * time.Minute)
 	}
-	// Index repair worker: default to a 5-minute sweep interval, mirroring
+	// Index repair worker (I1): default to a 5-minute sweep interval, mirroring
 	// lost+found. Enabled defaults to true via IndexConfig.IsEnabled.
 	if c.Storage.Index.Interval == 0 {
 		c.Storage.Index.Interval = Duration(5 * time.Minute)
 	}
-	// OAuth dead-series cleaner: default a 1h tick.
-	// Enabled defaults to TRUE via OAuthCleanerConfig.IsEnabled (dead tokens are not
-	// worth keeping); the sweep only runs when the OAuth store
-	// exists (OAuth configured). No grace: expiry ⇒ immediately swept.
+	// OAuth dead-series cleaner (2026-06-15 authz foundation): default a 1h tick.
+	// Enabled defaults to TRUE via OAuthCleanerConfig.IsEnabled (the operator's intent
+	// — dead tokens are not worth keeping); the sweep only runs when the OAuth store
+	// exists (OAuth configured). No grace (B-71 Stage 5): expiry ⇒ immediately swept.
 	if c.Storage.OAuthCleaner.Interval == 0 {
 		c.Storage.OAuthCleaner.Interval = Duration(time.Hour)
 	}
-	// OAuth token lifetimes: finite, GitHub-informed defaults, and a
+	// OAuth token lifetimes (B-71 Stage 5): finite, GitHub-informed defaults, and a
 	// NO-INDEFINITE floor — 0/unset/negative is NEVER "forever," it resolves to the
 	// finite default here, so every consumer (the AS /token path AND the self-issued
 	// OAUTH_ISSUE_SELF path) receives a finite TTL and no application path can mint an
@@ -686,7 +688,7 @@ func (c *Config) applyDefaults() {
 	if c.Server.MCP.OAuth.AuthorizationCodeTTL <= 0 {
 		c.Server.MCP.OAuth.AuthorizationCodeTTL = defaultAuthorizationCodeTTL
 	}
-	// Backup scheduler: default a 24h cadence and whole-store scope.
+	// Backup scheduler (B-70): default a 24h cadence and whole-store scope.
 	// Enabled defaults to FALSE (BackupConfig.IsEnabled); retention_count defaults
 	// to 7 unless explicitly set (EffectiveRetentionCount).
 	if c.Storage.Backup.Interval == 0 {
@@ -699,7 +701,7 @@ func (c *Config) applyDefaults() {
 		seven := 7
 		c.Storage.Backup.RetentionCount = &seven
 	}
-	// ask_the_librarian: a sensible tool-call loop budget when the
+	// ask_the_librarian (B-73): a sensible tool-call loop budget when the
 	// librarian is configured but max_steps is left unset.
 	if c.Librarian.IsConfigured() && c.Librarian.MaxSteps <= 0 {
 		c.Librarian.MaxSteps = 8
@@ -713,7 +715,7 @@ func (c *Config) Validate() error {
 	if c.Server.HTTP.Listen == "" {
 		return errors.New("server.http.listen is required")
 	}
-	// Presence semantics: at least one MCP transport must be configured.
+	// B-50 presence semantics: at least one MCP transport must be configured.
 	// Each opens iff its listen address is set; both is valid; neither is invalid
 	// (a Shoka with no MCP transport serves nothing). This replaces the former
 	// single `server.mcp.listen is required` check.
@@ -730,9 +732,9 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("server.log.format must be one of text|json, got %q", c.Server.Log.Format)
 	}
-	// Log destination: stderr (default) or file. A file destination needs a
+	// B-66 log destination: stderr (default) or file. A file destination needs a
 	// path, and its bound knobs must be non-negative. The writer is not opened
-	// here — validation is side-effect-free (--config-check binds nothing).
+	// here — validation is side-effect-free (B-58 --config-check binds nothing).
 	switch c.Server.Log.Output {
 	case "", "stderr":
 	case "file":
@@ -745,7 +747,7 @@ func (c *Config) Validate() error {
 	if c.Server.Log.File.MaxSizeMB < 0 || c.Server.Log.File.MaxBackups < 0 || c.Server.Log.File.MaxAgeDays < 0 {
 		return errors.New("server.log.file max_size_mb, max_backups and max_age_days must be >= 0 (0 = bounded default)")
 	}
-	// The registration posture is cimd (default) or dcr; any other value
+	// B-63 §2.3: the registration posture is cimd (default) or dcr; any other value
 	// is a config error so a typo cannot silently leave the AS advertising neither.
 	switch c.Server.MCP.OAuth.RegistrationMode {
 	case "", "cimd", "dcr":
@@ -761,7 +763,7 @@ func (c *Config) Validate() error {
 	if c.WAL.MaxEntries < 0 {
 		return errors.New("wal.max_entries must be non-negative")
 	}
-	// Backup: the scope syntax is always validated; a destination is
+	// Backup (B-70): the scope syntax is always validated; a destination is
 	// required only when the scheduler is enabled.
 	if err := validateBackupScope(c.Storage.Backup.Scope); err != nil {
 		return err
@@ -772,7 +774,7 @@ func (c *Config) Validate() error {
 	if c.Storage.Backup.RetentionDays < 0 {
 		return errors.New("storage.backup.retention_days must be non-negative (0 = off)")
 	}
-	// ask_the_librarian: if any librarian field is set, the block must be
+	// ask_the_librarian (B-73): if any librarian field is set, the block must be
 	// a valid, consistent config (known provider + a model). An entirely-empty
 	// block is "not configured" and skipped.
 	if c.Librarian != (LLMConfig{}) {
@@ -789,11 +791,11 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 	var cfg Config
-	// Strict decoding: an unknown or misplaced key is a HARD error naming the
-	// offending key + line, not silently dropped. Without it yaml.Unmarshal ignores
+	// Strict decoding (B-58): an unknown or misplaced key is a HARD error naming the
+	// offending key + line, not silently dropped. Before B-58 yaml.Unmarshal ignored
 	// unrecognised keys, so a typo'd / wrongly-nested setting (e.g. dump_http outside
-	// server.debug) takes effect nowhere with no error — discoverable only by restart
-	// and trial-connect. KnownFields(true) turns that into a
+	// server.debug) took effect nowhere with no error — discoverable only by restart
+	// and trial-connect (the B-57 debug cycle). KnownFields(true) turns that into a
 	// load failure that names the offending key. The full legitimate key set is the
 	// yaml tags on Config and its nested structs; shoka.example.yaml decodes cleanly.
 	dec := yaml.NewDecoder(bytes.NewReader(data))

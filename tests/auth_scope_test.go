@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The ?token= query fallback must be scoped to the WebSocket endpoints. On
+// F1: the ?token= query fallback must be scoped to the WebSocket endpoints. On
 // the MCP endpoint (wrapped by the header-only Middleware) a query token must NOT
 // authenticate; only Authorization: Bearer is accepted.
 func TestAuth_MCP_RejectsQueryToken(t *testing.T) {

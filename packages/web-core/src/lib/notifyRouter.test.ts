@@ -66,7 +66,7 @@ const EDIT: ViewContext = {
 
 describe('splitTarget / parseNotifyEvent', () => {
   it('splits a joined target on the first slash', () => {
-    expect(splitTarget('shoka/notes-main')).toEqual({
+    expect(splitTarget('shoka/maintenance')).toEqual({
       namespace: 'shoka',
       project: 'maintenance',
     })
@@ -115,7 +115,7 @@ describe('routeNotify file.write', () => {
     expect(r.banner?.text).toBe('This file was updated')
   })
 
-  // On the bare project root (no file open) a file update has no
+  // B-31 fix: on the bare project root (no file open) a file update has no
   // actionable meaning to notify about — the sidebar tree refreshes live (active
   // query, no refetchType:'none'), but NO banner is raised. (Was: a meaningless
   // "Files in this project changed" banner.)
@@ -154,7 +154,7 @@ describe('routeNotify file.write', () => {
   })
 })
 
-describe('routeNotify edit route (buffer-safe)', () => {
+describe('routeNotify edit route (buffer-safe, §3.6)', () => {
   it('write to the file being edited: file query stale WITHOUT refetch, no generic banner, editSignal emitted', () => {
     const { qc, invalidate } = makeQc()
     const r = routeNotify(
@@ -194,7 +194,7 @@ describe('routeNotify edit route (buffer-safe)', () => {
   })
 })
 
-describe('routeNotify file.move (follow + relocate)', () => {
+describe('routeNotify file.move (follow + relocate, §2.9)', () => {
   it('moved displayed blob: follow intent (blob), cache relocated old→new, tree invalidated', () => {
     const { qc, invalidate, removed, store } = makeQc({
       [JSON.stringify(['file', 'demo', 'docs', 'README.md'])]: {

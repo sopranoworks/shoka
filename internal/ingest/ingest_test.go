@@ -8,7 +8,8 @@ import (
 func TestDecodeContent_Utf8GatedByAllowlist(t *testing.T) {
 	// The utf8 (default) path enforces the SAME closed allowlist as base64: a
 	// non-allowlisted extension or an extensionless path is rejected with
-	// format_rejected, writing nothing.
+	// format_rejected, writing nothing (2026-06-22 utf8-ingest-gate fix). The
+	// earlier "utf8 accepts any extension" behaviour was the defect.
 	for _, enc := range []string{"", "utf8"} {
 		for _, path := range []string{"plain.txt", "blob.bin", "Makefile", "LICENSE", "image.png"} {
 			_, _, reason, ok := DecodeContent(path, "hello\n", enc)

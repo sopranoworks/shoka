@@ -1,6 +1,6 @@
 import { saveFile } from './fileOps'
 
-// External file drag-and-drop ADD. The browser-side half of the drop:
+// External file drag-and-drop ADD (B-28). The browser-side half of the drop:
 // validate the file format, read its bytes byte-faithfully (base64), and write it
 // over the existing /ws/ui SAVE_FILE path with content_encoding:"base64" — the
 // SAME funnel + allowlist + authz the MCP write_file tool uses. A name collision
@@ -33,7 +33,7 @@ export function joinAddPath(destDir: string, name: string): string {
 }
 
 // fileToBase64 reads a File's raw bytes as base64 (no data: prefix), so genuinely
-// non-UTF-8 content survives the JSON wire intact.
+// non-UTF-8 content survives the JSON wire intact (the B-46a lesson).
 export function fileToBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()

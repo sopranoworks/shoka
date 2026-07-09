@@ -9,7 +9,8 @@ import (
 	"github.com/sopranoworks/shoka/pkg/authz"
 )
 
-// AuthzMiddleware is the single authorization choke point for MCP tool calls. It is
+// AuthzMiddleware is the single authorization choke point for MCP tool calls (the
+// B-28 stage-2 enforcement flip; originally the dormant 2026-06-15 foundation). It is
 // installed once via Server.AddReceivingMiddleware — mirroring CoreFirstToolsMiddleware
 // — so EVERY current and future tool flows through it without per-handler wiring.
 //
@@ -20,8 +21,8 @@ import (
 // shared authz.Authorize — the SAME decision function the WebUI /ws/ui gate calls.
 //
 // Today every production principal is super-user (DCR + self-issued tokens carry "*",
-// the first admin "*:admin"), so all current tools still pass; a scoped token
-// is enforced by level. A denied call returns an IsError CallToolResult
+// the stage-1 first admin "*:admin"), so all current tools still pass; a scoped token
+// (a later stage) is enforced by level. A denied call returns an IsError CallToolResult
 // (Shoka's tool-error convention, matching LoggedTool's panic path), not a transport
 // error.
 func AuthzMiddleware() mcp.Middleware {
@@ -84,7 +85,7 @@ var toolLevels = map[string]authz.Level{
 	"search_files":         authz.LevelRead,
 	"subscribe":            authz.LevelRead,
 	"unsubscribe":          authz.LevelRead,
-	"ask_the_librarian":    authz.LevelRead, // read-only consultation
+	"ask_the_librarian":    authz.LevelRead, // read-only consultation (B-73)
 	// write (the former mutatingTools set)
 	"write_file":     authz.LevelWrite,
 	"patch_file":     authz.LevelWrite,
@@ -94,13 +95,13 @@ var toolLevels = map[string]authz.Level{
 	"delete_file":    authz.LevelWrite,
 	// admin
 	"recover_project": authz.LevelAdmin,
-	// Deleted-file log: listing/reviving deleted files
+	// B-28 deleted-file log (the 2026-06-18 directive): listing/reviving deleted files
 	// is admin on the target namespace (the recover_project template). Revival is a
 	// privileged, near-destructive-adjacent op; listing the deleted overlay is also
 	// admin-gated so the enumeration surface stays admin-only.
 	"list_deleted": authz.LevelAdmin,
 	"revive_file":  authz.LevelAdmin,
-	// admin on the target namespace: project
+	// admin on the target namespace (B-28 ns/proj management part 1): project
 	// create/delete are namespace:admin (create RAISED from write — a write-only
 	// principal can no longer create projects). The namespace ops carry admin here too,
 	// but are SUPER-USER only — their handlers additionally enforce authz.IsSuperUser,
@@ -110,7 +111,7 @@ var toolLevels = map[string]authz.Level{
 	"delete_project":   authz.LevelAdmin,
 	"create_namespace": authz.LevelAdmin,
 	"delete_namespace": authz.LevelAdmin,
-	// Namespace health (read, global target ⇒ admin-somewhere; the handler
+	// B-28 stage B: namespace health (read, global target ⇒ admin-somewhere; the handler
 	// filters to the principal's admin namespaces) + recovery (admin on the target
 	// namespace via callTarget; namespace-level actions tighten to super-user in the handler).
 	"namespace_health":  authz.LevelAdmin,
@@ -118,7 +119,7 @@ var toolLevels = map[string]authz.Level{
 	// project move = admin on the target (the gate floor); the handler tightens to
 	// super-user (admin-on-both is the designed-for future relaxation).
 	"move_project": authz.LevelAdmin,
-	// Rename: rename_project = admin on the namespace (the project stays in its
+	// B-28 ns/proj rename: rename_project = admin on the namespace (the project stays in its
 	// namespace — looser than move, no handler super-user tighten); rename_namespace = admin
 	// gate floor, the handler tightens to super-user (it relabels the whole namespace).
 	"rename_project":   authz.LevelAdmin,

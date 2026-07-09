@@ -6,12 +6,14 @@ import (
 	"testing"
 )
 
-// write_file overwriting an existing path. write_file does not fail on an existing path:
-// Write (the MCP tool's entry point, internal/tools/file.go -> s.Write) overwrites an
-// existing file, with if_match as the OPTIONAL optimistic-concurrency guard. git is the
+// B-68 — write_file overwriting an existing path. The premise that write_file
+// "fails on an existing path" was a mistaken assumption: Write (the MCP tool's
+// entry point, internal/tools/file.go -> s.Write) overwrites an existing file,
+// with if_match as the OPTIONAL optimistic-concurrency guard. git is the
 // backstop — every overwrite is a commit whose parent holds the prior bytes, so
-// a replacement is recoverable. This test pins all four cases, through the exact
-// Write(...,*string) signature the handler calls.
+// a replacement is recoverable. This test pins all four cases the directive's
+// verification names, through the exact Write(...,*string) signature the handler
+// calls.
 func TestWriteFile_OverwritesExistingPath_B68(t *testing.T) {
 	s := newTestStorage(t) // git-inits ns/proj
 	ctx := context.Background()
@@ -53,8 +55,8 @@ func TestWriteFile_OverwritesExistingPath_B68(t *testing.T) {
 		t.Fatalf("stale-if_match write must not change the file: content=%q etag=%q", got, etagNow)
 	}
 
-	// (4) A write to a project that was never created still fails — overwrite is
-	// enabled for real projects only.
+	// (4) A write to a project that was never created still fails (B-37 guard
+	// not regressed) — overwrite is enabled for real projects only.
 	if _, err := s.Write(ctx, "sess", "ns", "nope", path, "x\n", nil); !errors.Is(err, ErrProjectNotFound) {
 		t.Fatalf("write to non-existent project should be ErrProjectNotFound, got: %v", err)
 	}

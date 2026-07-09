@@ -101,8 +101,8 @@ func expectNotify(t *testing.T, conn *websocket.Conn, kind, path string, within 
 	}
 }
 
-// TestSenderExclusion_SaveFileNotEchoedToOriginator is the core guarantee of
-// sender exclusion: a SAVE_FILE from one /ws/ui connection does not dispatch
+// TestSenderExclusion_SaveFileNotEchoedToOriginator is the directive's core
+// completion criterion: a SAVE_FILE from one /ws/ui connection does not dispatch
 // the resulting file.write NOTIFY back to that connection, but does reach others.
 func TestSenderExclusion_SaveFileNotEchoedToOriginator(t *testing.T) {
 	m, s, _ := newSharedCenterManager(t)
@@ -131,9 +131,9 @@ func TestSenderExclusion_SaveFileNotEchoedToOriginator(t *testing.T) {
 	expectNoNotify(t, connA, "file.write", "self.md", 500*time.Millisecond)
 }
 
-// TestSenderExclusion_CreateProjectNotEchoedToOriginator covers project creation
-// as well: a CREATE_PROJECT from one connection does not echo project.create back to
-// it, but reaches others.
+// TestSenderExclusion_CreateProjectNotEchoedToOriginator covers the scope the
+// operator expanded the directive to include: a CREATE_PROJECT from one
+// connection does not echo project.create back to it, but reaches others.
 func TestSenderExclusion_CreateProjectNotEchoedToOriginator(t *testing.T) {
 	m, _, _ := newSharedCenterManager(t)
 	srv := httptest.NewServer(m)

@@ -6,9 +6,11 @@ import (
 	"time"
 )
 
-// CleanerConfig configures the OAuth dead-series cleaner sweep. It mirrors the storage sweep
-// workers' config shape (Enabled gate + Interval tick). There is NO grace: a series is swept as
-// soon as its refresh is past expiry (expiry ⇒ immediately sweepable, matching GitHub PATs).
+// CleanerConfig configures the OAuth dead-series cleaner sweep (the 2026-06-15
+// authz/lifecycle foundation). It mirrors the storage sweep workers' config shape
+// (Enabled gate + Interval tick). There is NO grace: a series is swept as soon as
+// its refresh is past expiry (B-71 Stage 5 removed the grace window — expiry ⇒
+// immediately sweepable, matching GitHub PATs).
 type CleanerConfig struct {
 	Enabled  bool          // gate; false starts no goroutine
 	Interval time.Duration // tick cadence; <=0 disables the sweep even if Enabled

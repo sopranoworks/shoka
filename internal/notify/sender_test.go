@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// TestNotifyFrom_ExcludesOriginator pins the core of sender-exclusion: a subscriber
-// that declared an identity does not receive an event whose sender is that same
-// identity, while every other subscriber does.
+// TestNotifyFrom_ExcludesOriginator pins the core of the 2026-06-01 directive: a
+// subscriber that declared an identity does not receive an event whose sender is
+// that same identity, while every other subscriber does.
 func TestNotifyFrom_ExcludesOriginator(t *testing.T) {
 	c := NewCenter(10)
 	cbA, getA := drainCollector()
@@ -91,9 +91,9 @@ func TestNotifyFrom_DistinctSendersDoNotCrossSuppress(t *testing.T) {
 	}
 }
 
-// TestNotifyFrom_EventCarriesNoSender confirms the sender is internal to dispatch
-// and never leaks into the Event the subscriber observes (the wire shape is
-// unchanged).
+// TestNotifyFrom_EventCarriesNoSender confirms the sender is internal to
+// dispatch and never leaks into the Event the subscriber observes (§2.3: the
+// wire shape is unchanged).
 func TestNotifyFrom_EventCarriesNoSender(t *testing.T) {
 	c := NewCenter(10)
 	cb, get := drainCollector()

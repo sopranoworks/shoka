@@ -9,11 +9,12 @@ import (
 	"github.com/sopranoworks/shoka/internal/utils"
 )
 
-// list_deleted and revive_file are the admin-only deleted-file ops. list_deleted is a
-// cheap O(cap) read of the per-project deleted-file log (no git walk); revive_file
-// re-creates a deleted file forward-only from the parent of its deletion commit. Both
-// are LevelAdmin, namespace-scoped (see internal/tools/authz.go toolLevels) — the
-// recover_project authz template.
+// list_deleted and revive_file are the admin-only deleted-file ops (the 2026-06-18
+// deleted-log directive). list_deleted is a cheap O(cap) read of the per-project
+// deleted-file log (no git walk); revive_file re-creates a deleted file
+// forward-only from the parent of its deletion commit. Both are LevelAdmin,
+// namespace-scoped (see internal/tools/authz.go toolLevels) — the recover_project
+// authz template.
 
 type ListDeletedInput struct {
 	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`

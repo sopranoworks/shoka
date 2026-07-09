@@ -12,7 +12,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
-// The DOMAIN_* ws ops + domain-grouped OAUTH_LIST, against a REAL oauthstore
+// B-71 Stage 2d: the DOMAIN_* ws ops + domain-grouped OAUTH_LIST, against a REAL oauthstore
 // (the fake has no registration store).
 
 func realOAuthStore(t *testing.T) *oauthstore.Store {
@@ -38,8 +38,8 @@ func decodeDomainList(t *testing.T, resp uiws.WSMessage) uiws.DomainListPayload 
 }
 
 // TestWSUI_DomainCRUD: create → generate consent → list → update (TTL) → delete, through the ws
-// ops. A domain is created with NO consent; the operator GENERATES a plaintext consent value
-// that is returned + listed (operator-readable, intentionally).
+// ops. The 2026-06-20 model: a domain is created with NO consent; the operator GENERATES a
+// plaintext consent value that is returned + listed (operator-readable, intentionally).
 func TestWSUI_DomainCRUD(t *testing.T) {
 	conn := newOAuthManager(t, "", realOAuthStore(t))
 
@@ -113,8 +113,8 @@ func TestWSUI_DomainCRUD(t *testing.T) {
 	}
 }
 
-// TestWSUI_DomainDeleteRevokesTokens: deleting a domain revokes its live tokens — the
-// CIMD/DCR series under it are cut; a self-issued series is untouched.
+// TestWSUI_DomainDeleteRevokesTokens: deleting a domain revokes its live tokens (the stated
+// Stage 2d policy) — the CIMD/DCR series under it are cut; a self-issued series is untouched.
 func TestWSUI_DomainDeleteRevokesTokens(t *testing.T) {
 	store := realOAuthStore(t)
 	now := time.Now()

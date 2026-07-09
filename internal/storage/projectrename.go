@@ -12,9 +12,9 @@ import (
 	"github.com/sopranoworks/shoka/internal/utils"
 )
 
-// Namespace/project RENAME. Two SPECIAL ops under the move's coarse lock, REUSING and
-// GENERALISING the move machinery: the op-mutex (moveMu) + the moving-set fence + the lease
-// fence, the relocate-as-is .db handling, the atomic registry re-key, the grant
+// Namespace/project RENAME (B-28). Two SPECIAL ops under the move coarse-lock licence,
+// REUSING and GENERALISING the move machinery: the op-mutex (moveMu) + the moving-set fence
+// + the lease fence, the relocate-as-is .db handling, the atomic registry re-key, the grant
 // cascade-REWRITE, and the on-disk-reality op-journal recovery (see projectmove.go).
 //
 //   - RenameProject(ns, old, new) — within ONE namespace: identical to a move with the
@@ -55,12 +55,12 @@ func namespaceDirExists(path string) bool {
 	return err == nil && fi.IsDir()
 }
 
-// RenameProject renames a project WITHIN its namespace. It mirrors MoveProject with the
-// namespace fixed: it validates (names, old≠new, source has a git repo, no target-name
-// collision, target dir absent), then under the op-mutex fences the source, journals, evicts
-// handles, renames the dir (the atomic pivot, git travels), and completes the idempotent
-// remainder (relocate the .db siblings, re-key the registry, rewrite the project-specific
-// grant, emit project_renamed). admin-on-ns-gated at the call sites.
+// RenameProject renames a project WITHIN its namespace (B-28 ns/proj rename). It mirrors
+// MoveProject with the namespace fixed: it validates (names, old≠new, source has a git repo,
+// no target-name collision, target dir absent), then under the op-mutex fences the source,
+// journals, evicts handles, renames the dir (the atomic pivot, git travels), and completes the
+// idempotent remainder (relocate the .db siblings, re-key the registry, rewrite the
+// project-specific grant, emit project_renamed). admin-on-ns-gated at the call sites.
 func (s *FSGitStorage) RenameProject(ctx context.Context, namespace, oldName, newName string) error {
 	if namespace == "" {
 		namespace = DefaultNamespace
@@ -161,14 +161,14 @@ func (s *FSGitStorage) completeRenameProject(ctx context.Context, namespace, old
 	return nil
 }
 
-// RenameNamespace relabels a whole managed namespace old→new — the WIDER op. It validates
-// (names, old≠new, old not the protected `default`, no target collision, target dir absent),
-// then under the op-mutex lease-fences EVERY project under the namespace, quiesces the
-// namespace (movingNs), journals, evicts every project's handles, renames the WHOLE namespace
-// dir in one atomic os.Rename (carrying every project + sibling .db), and completes the
-// idempotent remainder (re-key the registry, the DUAL grant rewrite, emit namespace_renamed).
-// Non-empty namespaces rename fine (a relabel, not the empty-only delete). super-user-gated at
-// the call sites.
+// RenameNamespace relabels a whole managed namespace old→new (B-28 ns/proj rename) — the WIDER
+// op. It validates (names, old≠new, old not the protected `default`, no target collision,
+// target dir absent), then under the op-mutex lease-fences EVERY project under the namespace,
+// quiesces the namespace (movingNs), journals, evicts every project's handles, renames the
+// WHOLE namespace dir in one atomic os.Rename (carrying every project + sibling .db), and
+// completes the idempotent remainder (re-key the registry, the DUAL grant rewrite, emit
+// namespace_renamed). Non-empty namespaces rename fine (a relabel, not the empty-only delete).
+// super-user-gated at the call sites.
 func (s *FSGitStorage) RenameNamespace(ctx context.Context, oldName, newName string) error {
 	if oldName == "" {
 		oldName = DefaultNamespace

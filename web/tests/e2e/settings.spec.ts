@@ -5,11 +5,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// The Settings rail mode + user management + redeem, in a real browser.
+// B-28 stage 3 — the Settings rail mode + user management + redeem, in a real browser.
 // Its own server (passkeys on via rp_id=localhost, first-run on, empty store), seeded
 // with a nested project BEFORE the first admin exists (while /ws/ui is the no-lockout
-// super-user pass-through). Covers: the gear is always
-// present;
+// super-user pass-through). Covers the directive's E2E cores: the gear is always
+// present; Settings shows the (super-user) user-management item; switching
+// Explorer→Settings→Explorer does NOT collapse the tree (74a7c8c intact); and the
+// invite → logout → redeem flow creates a scoped account.
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '..', '..', '..')
@@ -143,7 +145,7 @@ test('Settings rail mode: gear present, user-management visible, no tree collaps
   await page.getByRole('link', { name: 'OAuth connections' }).click()
   await expect(page.getByText('trusted domains')).toBeVisible()
 
-  // The third item — Namespace / project management — is visible to the
+  // The third item — Namespace / project management (B-28 part 2) — is visible to the
   // super-user admin and renders the managed namespace→projects listing (the real
   // NAMESPACE_HEALTH path) with the seeded demo/docs project.
   await page.getByRole('link', { name: 'Namespace / project management' }).click()
@@ -153,7 +155,7 @@ test('Settings rail mode: gear present, user-management visible, no tree collaps
   await expect(demoBlock.getByText('docs', { exact: true })).toBeVisible()
 
   // Back to Explorer: the tree did NOT collapse — "intro.md" is still visible
-  // (the ProjectTree stayed mounted while hidden in Settings).
+  // (the ProjectTree stayed mounted while hidden in Settings; 74a7c8c intact).
   await page.getByRole('button', { name: 'Explorer' }).click()
   await expect(page.getByText('intro.md')).toBeVisible()
 })
@@ -193,8 +195,8 @@ test('invite → logout → redeem creates a scoped account', async ({ page }) =
 })
 
 // ---------------------------------------------------------------------------
-// User-management UI (frontend).
-// Each test reaches the page the way a super-user does — log in, click the Settings
+// 2026-06-19 user-management UI: two bug fixes + two improvements (frontend).
+// Each reaches the page the way a super-user does — log in, click the Settings
 // gear, click the User management item — NOT a page.goto to a deep route.
 // ---------------------------------------------------------------------------
 
@@ -259,7 +261,7 @@ test('Bug 1: "All namespaces" replaces the per-namespace rows in the scope edito
   await editor.getByRole('button', { name: /Wildcard/ }).click()
   await expect(editor.getByLabel('namespace')).toHaveCount(0)
   await expect(editor.getByText('All namespaces (*)')).toBeVisible()
-  // Editor: with a wildcard present, "+ Add namespace" is hidden too — no
+  // Bug B (editor): with a wildcard present, "+ Add namespace" is hidden too — no
   // individual rows can be added back alongside the wildcard.
   await expect(editor.getByRole('button', { name: /Add namespace/ })).toHaveCount(0)
 })
@@ -335,7 +337,7 @@ test('Bug 2: revoking the backing pending invite clears the displayed code', asy
   await expect(page.locator('code')).toHaveCount(0)
 })
 
-test('an empty namespace is flagged invalid before submit', async ({ page }) => {
+test('Improvement 3: an empty namespace is flagged invalid before submit', async ({ page }) => {
   await loginOrRegister(page, { accept: false })
   await openUserManagement(page)
   const form = page.getByRole('form', { name: 'Create invite' })
@@ -344,7 +346,7 @@ test('an empty namespace is flagged invalid before submit', async ({ page }) => 
   await expect(ns).toHaveAttribute('aria-invalid', 'true')
   await expect(page.getByRole('button', { name: 'Generate invite code' })).toBeDisabled()
   // Filling it clears the invalid state; with an email too, submit enables (the email
-  // gate is exercised separately in the test that clears the email).
+  // gate is exercised separately in "Bug A").
   await ns.fill('demo')
   await expect(ns).not.toHaveAttribute('aria-invalid', 'true')
   await page.getByLabel('invitee email').fill('a@example.com')
@@ -378,7 +380,7 @@ test('Improvement 4: the copy button copies the invite code', async ({ page }) =
   expect(copied).toContain(code)
 })
 
-// Password recovery: an admin resets another user's password through the
+// B-28 password recovery case 1: an admin resets another user's password through the
 // User-management UI; the user then signs in with the NEW password (the old one fails).
 test('admin resets another user\'s password → user signs in with the new one', async ({ page }) => {
   const RESET_USER = 'resetme@example.com'

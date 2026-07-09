@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 )
 
-// fix_links — the asynchronous, worker-driven link repair after a move. It is the
-// ONLY write-to-truth edge in the indexing line, so it is built so a broken index
-// can only make it do LESS (truth-scan / skip), never something WRONG (miss or
-// over-rewrite referrers).
+// fix_links — the asynchronous, worker-driven link repair after a move (I3, the
+// 2026-06-04 directive). It is the ONLY write-to-truth edge in the indexing line,
+// so it is built so a broken index can only make it do LESS (truth-scan / skip),
+// never something WRONG (miss or over-rewrite referrers).
 //
 // move_file stays a pure synchronous rename; fix_links runs later, off the
 // request path, kicked once per move with (namespace, project, src, dst). For

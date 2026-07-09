@@ -51,7 +51,7 @@ type Entry struct {
 	// destination. Content carries the moved file's (unchanged) bytes so the
 	// destination git blob is rebuilt from the WAL — its hash equals the source's
 	// last-committed blob, which is what makes `git log --follow` detect the
-	// rename. Empty for write/delete.
+	// rename. Empty for write/delete. (move-file directive, backlog B-24.)
 	MoveFrom string
 
 	// Aux carries additional file writes committed atomically *with* this entry,
@@ -59,14 +59,14 @@ type Entry struct {
 	// markdown link rewrites alongside the rename. Each AuxFile is integrity-
 	// checked independently (its own Size+Version), exactly like the primary
 	// Content payload. Empty for write/delete and for a move with no incoming
-	// links.
+	// links. (move-file directive §1.4.)
 	Aux []AuxFile
 
-	// Commit-author identity. Carried
+	// Commit-author identity (the 2026-06-01 identity-config directive). Carried
 	// here because the commit is produced asynchronously by the WAL worker, so
 	// the identity must survive a restart mid-drain. Empty on entries written
 	// before identity existed; the worker fills those from the configured
-	// default. PROVISIONAL — see internal/identity.
+	// default. PROVISIONAL — see internal/identity (backlog B-28).
 	UserName  string
 	UserEmail string
 	AgentName string
@@ -258,7 +258,8 @@ func (l *Log) PendingCount() int {
 }
 
 // PendingBytes returns the summed Size of pending entries. Backs the
-// shoka_wal_pending_bytes metric. Cached, refreshed on add/remove.
+// shoka_wal_pending_bytes metric. (Not in the directive's §5.2 surface list but
+// required by the §11 metric; cached, refreshed on add/remove.)
 func (l *Log) PendingBytes() int64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()

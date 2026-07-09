@@ -6,9 +6,10 @@ import (
 	"time"
 )
 
-// Scope and lifecycle: the Scope field round-trips, an old-shaped record (no scope key)
-// decodes to an empty Scope (backward compatible), and the dead-series cleaner deletes
-// fully-dead series the moment refresh expires.
+// The 2026-06-15 authz/lifecycle foundation: the Scope field round-trips, an
+// old-shaped record (no scope key) decodes to an empty Scope (backward compatible),
+// and the dead-series cleaner deletes fully-dead series the moment refresh expires
+// (B-71 Stage 5 removed the grace window).
 
 func TestNewSeries_ScopeRoundTrips(t *testing.T) {
 	s := openTemp(t)
@@ -48,7 +49,7 @@ func TestNewSeries_ScopeRoundTrips(t *testing.T) {
 	}
 }
 
-// TestSeriesRecord_OldRecordDecodesEmptyScope proves the backward-compatible
+// TestSeriesRecord_OldRecordDecodesEmptyScope proves the (ii) backward-compatible
 // migration: a record serialized BEFORE the Scope field existed (its JSON has no
 // "scope" key) decodes into the current struct with Scope == "". The validation
 // path and the authz gate both interpret "" as "*", so such a token stays
@@ -78,11 +79,11 @@ func TestSeriesRecord_OldRecordDecodesEmptyScope(t *testing.T) {
 	}
 }
 
-// TestDeleteDeadSeries_DeletesRefreshExpiredImmediately proves the no-grace semantics:
-// a series is swept the moment its refresh is past expiry — there is no grace window. A
-// live (refresh-future) series and an access-expired-but-refresh-live series (a usable
-// connection) are kept; a series whose refresh expired a minute ago is deleted (under a
-// 24h grace it would have lingered a day).
+// TestDeleteDeadSeries_DeletesRefreshExpiredImmediately proves the no-grace semantics
+// (B-71 Stage 5): a series is swept the moment its refresh is past expiry — there is no
+// grace window. A live (refresh-future) series and an access-expired-but-refresh-live
+// series (a usable connection) are kept; a series whose refresh expired a minute ago is
+// deleted (under the old 24h grace it would have lingered a day).
 func TestDeleteDeadSeries_DeletesRefreshExpiredImmediately(t *testing.T) {
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
@@ -233,7 +234,7 @@ func TestStartCleaner_BootSweepRemovesDeadSeriesWithoutTick(t *testing.T) {
 
 // TestStartCleaner_DefaultConfigSweepsAtBoot ties the config defaults to a real
 // sweep: with storage.oauth_cleaner unset, config applies Enabled=true / Interval=1h
-// (no grace; proven in config.TestOAuthCleanerConfig_Defaults), and
+// (no grace — B-71 Stage 5; proven in config.TestOAuthCleanerConfig_Defaults), and
 // main.go wires exactly that into StartCleaner. Starting the cleaner with that config
 // purges an already-dead series at boot — so the default path starts a working
 // cleaner, not a dormant one.

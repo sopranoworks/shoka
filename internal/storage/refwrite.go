@@ -12,21 +12,21 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
-// This file is the atomic ref-write funnel.
+// This file is the atomic ref-write funnel (Anchor 3, 2026-06-02 directive).
 //
 // THE PROPERTY: every git-ref write in Shoka is atomic from any reader's
 // perspective — a concurrent lock-free reader observes the old hash or the new
 // one, never an empty or partial ref file. The mechanism is a temp file +
 // os.Rename within the ref's own directory (rename(2) is atomic on POSIX), which
-// is what real git uses and what storage's "serialized writer + lock-free reads"
-// design assumes of every write step.
+// is what real git uses and what the storage redesign's "serialized writer +
+// lock-free reads" design already assumed of every write step.
 //
 // THE ENFORCEMENT: nothing in internal/storage may write a ref through go-git's
 // porcelain (Worktree.Commit / Reset / Checkout) or its storer
 // (Storer.SetReference / CheckAndSetReference / RemoveReference) — those go
 // through filesystem setRefRwfs, which truncates the ref with O_TRUNC before the
 // flock and before writing the new hash, exposing a transient empty ref (the
-// ref-write race). internal/archlint fails the build on any such call.
+// 2026-06-02 ref-write race). internal/archlint fails the build on any such call.
 // writeRefAtomic below is NOT an exception to that ban: it writes the ref file
 // directly with os primitives and calls no go-git ref API, so the ban is total.
 //

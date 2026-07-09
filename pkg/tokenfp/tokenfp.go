@@ -1,7 +1,7 @@
 // Package tokenfp computes a non-secret, one-way fingerprint of an opaque token,
 // for correlating the SAME token value across two log lines WITHOUT ever logging the
-// value itself. When an issued token fails its own Lookup, it discriminates the
-// cause: the fingerprint logged at issuance and again at the auth
+// value itself (B-54). It is the discriminator for the "issued token fails its own
+// Lookup" investigation: the fingerprint logged at issuance and again at the auth
 // rejection answers whether the SAME value reached validation (store reset/split) or
 // a DIFFERENT value arrived (proxy/stale token) — with no token, code, or secret in
 // any log line.

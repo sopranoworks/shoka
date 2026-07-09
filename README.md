@@ -216,7 +216,7 @@ Since rc2:
 - **`max_steps` WebUI control** — Settings → Librarian exposes the
   tool-call loop budget; the value persists across restarts.
 - **Base URL WebUI field** — Settings → Librarian now exposes the
-  `librarian.base_url` field for proxy and local model-server setups.
+  `librarian.base_url` field for proxy/ollama setups.
 - **`copy_file` MCP tool** — copy a file from one namespace/project to another
   (or within the same project). Does not overwrite — fails if the destination
   exists. Closes a TOCTOU race in the destination existence check via

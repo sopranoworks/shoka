@@ -9,8 +9,8 @@ import (
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
 )
 
-// This file implements OAuth 2.0 Dynamic Client Registration (RFC 7591).
-// claude.ai's official connector docs
+// This file implements OAuth 2.0 Dynamic Client Registration (RFC 7591), the
+// 2026-06-12 B-63 directive. claude.ai's official connector docs
 // (support.claude.com/en/articles/11503834) REQUIRE DCR for OAuth-based remote
 // MCP servers and do NOT yet support a manually-supplied client_id/secret, so a
 // CIMD-only AS cannot complete the claude.ai connect. /register accepts the
@@ -139,7 +139,7 @@ func (s *AuthServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Trusted-domain gate: a DCR
+	// Trusted-domain gate (B-71 Stage 2c, the enforcement deferred from Stage 2a): a DCR
 	// client is registered only if its derived domain (the redirect_uris host) is a trusted
 	// "domain" entry — REJECT otherwise, consistent with how the CIMD verifier rejects an
 	// untrusted client_id host (ErrUntrustedDomain). A multi-host / unparseable client has no
@@ -168,7 +168,7 @@ func (s *AuthServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		GrantTypes:              grantTypes,
 		ResponseTypes:           responseTypes,
 		ClientIDIssuedAt:        issuedAt,
-		// The domain was recorded at registration and gated on above (so it is non-empty
+		// B-71 Stage 2a recorded the domain; Stage 2c gated on it above (so it is non-empty
 		// and trusted here). The series issued for this client groups under this domain.
 		Domain: domain,
 	}

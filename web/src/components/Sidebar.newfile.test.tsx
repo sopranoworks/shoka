@@ -89,7 +89,7 @@ function renderExplorer(url: string) {
   return router
 }
 
-describe('Explorer "+ New file" affordance', () => {
+describe('Explorer "+ New file" affordance (B-31 #3)', () => {
   it('from a file view, navigates to /new carrying the file’s directory (in=subdir)', async () => {
     const router = renderExplorer('/p/ns/proj/blob/subdir/note.md')
     fireEvent.click(await screen.findByRole('link', { name: '+ New file' }))

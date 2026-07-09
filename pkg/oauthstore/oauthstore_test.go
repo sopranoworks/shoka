@@ -42,7 +42,7 @@ func TestNewHandle_UniqueAndOpaque(t *testing.T) {
 
 // RevokeByPrincipalEmail revokes every series AND pending auth code for one principal
 // (case-insensitive), leaves other principals untouched, and is idempotent — the
-// cross-store access cut for user disable/delete.
+// cross-store access cut for user disable/delete (B-28).
 func TestRevokeByPrincipalEmail(t *testing.T) {
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
@@ -84,7 +84,7 @@ func TestRevokeByPrincipalEmail(t *testing.T) {
 	}
 }
 
-// A DCR-registered client round-trips: PutClient persists it, GetClient
+// A DCR-registered client (B-63) round-trips: PutClient persists it, GetClient
 // resolves it, and an unknown id is ErrNotFound (the /token re-register signal).
 func TestRegisteredClient_PutGetAndUnknown(t *testing.T) {
 	s := openTemp(t)
@@ -115,8 +115,9 @@ func TestRegisteredClient_PutGetAndUnknown(t *testing.T) {
 	}
 }
 
-// A registered client survives a store reopen — a hard constraint. /authorize and
-// /token on a later process must resolve it.
+// A registered client survives a store reopen — the directive's hard constraint
+// (B-54's lesson: an issued artefact its own later Lookup cannot find is the
+// failure class to avoid). /authorize and /token on a later process must resolve it.
 func TestRegisteredClient_DurableAcrossReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "oauth.db")
 	s, err := Open(path)
@@ -151,7 +152,7 @@ func TestRegisteredClient_DurableAcrossReopen(t *testing.T) {
 }
 
 // Multiple connections produce multiple independent series, each enumerable and
-// individually revocable; revoking one leaves the others intact.
+// individually revocable; revoking one leaves the others intact (premise 2).
 func TestMultipleSeries_EnumerateAndRevokeIndividually(t *testing.T) {
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
@@ -203,7 +204,7 @@ func TestMultipleSeries_EnumerateAndRevokeIndividually(t *testing.T) {
 }
 
 // A rotated refresh invalidates only its own predecessor and rolls the access
-// token; other series are untouched and rotation is per-series.
+// token; other series are untouched and rotation is per-series (premise 2).
 func TestRotate_InvalidatesPredecessorOnly(t *testing.T) {
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()

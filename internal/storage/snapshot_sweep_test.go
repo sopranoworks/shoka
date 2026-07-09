@@ -20,7 +20,7 @@ func TestParseScope(t *testing.T) {
 		{"", Scope{}, false},
 		{"all", Scope{}, false},
 		{"namespace:shoka", Scope{Namespace: "shoka"}, false},
-		{"project:shoka/notes-main", Scope{Namespace: "shoka", Project: "notes-main"}, false},
+		{"project:shoka/maintenance", Scope{Namespace: "shoka", Project: "maintenance"}, false},
 		{"namespace:", Scope{}, true},
 		{"project:shoka", Scope{}, true},
 		{"project:/maintenance", Scope{}, true},

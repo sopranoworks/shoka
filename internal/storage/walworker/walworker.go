@@ -313,7 +313,7 @@ func (p *Pool) worker() {
 // unclassified failure that persists past MaxCommitAttempts. The load-bearing
 // guarantee is that process() never loops forever: an entry that can never commit
 // is quarantined and the worker slot freed, so a handful of such entries can no
-// longer saturate the pool and stall all commit progress.
+// longer saturate the pool and stall all commit progress (the B-38.2 hole).
 func (p *Pool) process(head wal.EntryHead) {
 	key := head.Namespace + "/" + head.Project
 	defer func() {

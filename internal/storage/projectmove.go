@@ -11,12 +11,12 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/nsregistry"
 )
 
-// Project move between namespaces. A move is a SPECIAL op under a coarse
-// lock: it is serialized (moveMu), fences the source against in-flight writes (the
-// lease fence + the moving-set), and journals its intent so an interruption is
+// Project move between namespaces (B-28). A move is a SPECIAL op with a coarse-lock
+// licence: it is serialized (moveMu), fences the source against in-flight writes (the
+// part-1 lease fence + the moving-set), and journals its intent so an interruption is
 // AUTOMATICALLY resumed or rolled back at startup — a manual move never also needs manual
-// health recovery. The catalog/index .db's are namespace-informational only
-// (VerifyInvariant is path-relative), so the three artefacts RELOCATE AS-IS
+// health recovery. The catalog/index .db's are namespace-informational only (the
+// investigation: VerifyInvariant is path-relative), so the three artefacts RELOCATE AS-IS
 // via os.Rename — no rebuild; git history travels with the self-contained project dir; both
 // namespaces are under base_dir (same fs ⇒ atomic rename).
 
@@ -27,7 +27,7 @@ const (
 	movePhaseDirMoved = "dir_moved" // the dir rename completed; the registry/grant swap may not have
 )
 
-// Op-journal op kinds. One op-journal serves moves and renames alike.
+// Op-journal op kinds (B-28 ns/proj rename generalised the move-journal into one op-journal).
 // A legacy move-journal decodes with Op=="" — recovery treats that as opMove.
 const (
 	opMove            = "move"
@@ -53,7 +53,7 @@ func (s *FSGitStorage) isMoving(namespace, projectName string) bool {
 	return s.moving[projectKey(namespace, projectName)]
 }
 
-// MoveProject relocates an entire project from oldNs to newNs. It is a
+// MoveProject relocates an entire project from oldNs to newNs (B-28 project move). It is a
 // special, serialized, journaled op (see the package doc). GitHub-transfer rules: the target
 // namespace must pre-exist and be managed; it refuses if the target already has a project of
 // that name (no silent overwrite), and refuses a same-namespace / self move. The project
@@ -164,7 +164,7 @@ func (s *FSGitStorage) completeMoveAfterRename(ctx context.Context, oldNs, proje
 		}
 	}
 
-	// project_moved change event + a notify so /ws/ui clients refetch. The
+	// project_moved change event (decision 6) + a notify so /ws/ui clients refetch. The
 	// new in-memory handles open lazily at the new key on next access.
 	s.notify.NotifyFrom(notify.SenderFrom(ctx), "project.move", newNs+"/"+projectName, "")
 	s.emit(ChangeEvent{
@@ -225,7 +225,7 @@ func (s *FSGitStorage) clearOpJournal() {
 //     project path. New side has the repo → finish forward (idempotent); old side → roll back.
 //   - rename_namespace (the dir is the whole namespace dir, moved atomically): probe directory
 //     existence at <base>/<new> vs <base>/<old>. New exists → finish forward; old → roll back.
-//   - neither/both → inconsistent: log and clear, leaving project health as the last resort.
+//   - neither/both → inconsistent: log and clear, leaving stage-B health as the last resort.
 func (s *FSGitStorage) recoverInterruptedOp() {
 	if s.nsReg == nil {
 		return

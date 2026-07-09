@@ -8,9 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The write hook derives the markdown file's outbound internal links from the content
-// it already carries (the same content the bigrams are derived from), via
-// scanOutboundLinks, so the reverse-link index is incremental-by-construction.
+// I3 §3.1 — the write hook derives the markdown file's outbound internal links
+// from the content it already carries (the same content I2 derives bigrams from),
+// via scanOutboundLinks, so the reverse-link index is incremental-by-construction.
 func TestIndexUpdate_WriteStoresOutboundLinks(t *testing.T) {
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
@@ -42,8 +42,9 @@ func TestIndexUpdate_OutboundLinksMarkdownOnly(t *testing.T) {
 	assert.Nil(t, rec.OutboundLinks, "a non-markdown file must carry no outbound links")
 }
 
-// The wholesale rebuild derives outbound links from working-tree bytes (.md-only), so a
-// stale/missing/corrupt index recovers the reverse-link map, not just etags and bigrams.
+// I3 §3.1 — the wholesale rebuild derives outbound links from working-tree bytes
+// (.md-only), so a stale/missing/corrupt index recovers the reverse-link map, not
+// just etags and bigrams.
 func TestIndexSweep_RebuildDerivesOutboundLinks(t *testing.T) {
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))

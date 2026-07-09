@@ -10,7 +10,7 @@ export interface ClassifierStatus {
   error?: string
 }
 
-// LibrarianStatus is the ask_the_librarian health snapshot. It carries
+// LibrarianStatus is the ask_the_librarian health snapshot (B-73). It carries
 // only config validity — provider, model, a kind/detail — NEVER the API key.
 export interface LibrarianStatus {
   configured: boolean

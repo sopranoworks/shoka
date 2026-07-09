@@ -15,7 +15,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
-// TestManager_HistoryReads drives the three read messages
+// TestManager_HistoryReads drives the three B-31 phase-2 read messages
 // (GET_HISTORY / GET_FILE_AT / GET_DIFF) end-to-end over a real /ws/ui
 // connection against a seeded project with a known two-version file history. It
 // asserts: GET_HISTORY returns the commit list carrying subject + commit date +

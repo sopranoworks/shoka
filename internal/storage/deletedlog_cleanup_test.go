@@ -63,7 +63,7 @@ func makeUnmarkedDeletedLog(t *testing.T, path, ns, proj string, withRecord bool
 	}
 }
 
-// Cleanup removes ONLY unmarked + empty; marked (even empty) and any non-empty are kept.
+// B3: cleanup removes ONLY unmarked + empty; marked (even empty) and any non-empty are kept.
 func TestDeletedLogCleanup_RemovesOnlyUnmarkedEmpty(t *testing.T) {
 	s := newEmptyStorage(t)
 	dir := filepath.Join(s.baseDir, "t")
@@ -95,7 +95,7 @@ func TestDeletedLogCleanup_RemovesOnlyUnmarkedEmpty(t *testing.T) {
 	}
 }
 
-// The one-time pass does NOT re-run once the done-flag exists.
+// B3 #4: the one-time pass does NOT re-run once the done-flag exists.
 func TestDeletedLogCleanup_OnceDoesNotRepeat(t *testing.T) {
 	s := newEmptyStorage(t)
 	// First invocation writes the done-flag (nothing to clean yet).

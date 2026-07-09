@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 
-// The ask_the_librarian health surfaces as a
+// B-73 config-and-validation: the ask_the_librarian health surfaces as a
 // super-user Settings item with a manual Refresh. The e2e server is configured
 // with provider: "openai", model: "gpt-e2e-test", base_url: "http://localhost:1"
 // — configured but unreachable, which is enough to test the full UI surface.

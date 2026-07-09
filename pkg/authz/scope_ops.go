@@ -15,7 +15,7 @@ const NoAccessScope = "none"
 
 // IsSuperUser reports whether scope carries a wildcard admin grant — the strict
 // "super-user" predicate (admin over EVERY namespace), distinct from "admin on some
-// namespace". The namespace create/delete ops authorize through THIS, never the
+// namespace". The B-28 namespace create/delete ops authorize through THIS, never the
 // loose Authorize(scope, "", "", LevelAdmin) global form: a global op matches every
 // grant (matches() returns true when namespace==""), so a mere namespace:<ns>:admin
 // would wrongly satisfy it. The migration-free zero value ("" or "*") is super-user.
@@ -75,7 +75,7 @@ func PruneProjectGrants(scope, ns, proj string) (newScope string, removed int) {
 // RewriteProjectGrants re-homes every grant that references the project oldNs/oldProj BY NAME
 // — namespace:<oldNs>/<oldProj>[:perm] → namespace:<newNs>/<newProj>[:perm], the perm
 // preserved — and returns the rewritten scope plus the count rewritten. ONE helper serves
-// both project-level special ops: a MOVE passes oldProj==newProj (only the namespace
+// both project-level special ops (B-28): a MOVE passes oldProj==newProj (only the namespace
 // changes); a project RENAME passes oldNs==newNs (only the project changes). Every OTHER grant
 // (the namespace-wide namespace:<oldNs>, wildcards, other projects) is preserved VERBATIM,
 // because re-homing a single project never moves namespace-wide authority. Surviving tokens

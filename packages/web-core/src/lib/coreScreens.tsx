@@ -1,7 +1,7 @@
 // CoreScreensProvider — the extension seam for the reusable core screens.
 //
 // The auth/user/OAuth/settings/namespace screens are reusable by a second product
-// that imports this package. Such a consumer needs to (a) add its own
+// (e.g. GitYard) that imports this package. Such a consumer needs to (a) add its own
 // Settings items and (b) inject extra sections into the namespace/project management
 // screen — WITHOUT modifying the screens. This context carries those extension inputs.
 //

@@ -65,7 +65,7 @@ func TestLoop_HappyPath(t *testing.T) {
 		}
 	}
 	// The tool defs handed to the model are EXACTLY {read, list, search} — no
-	// write/delete/move.
+	// write/delete/move (B-49).
 	defs := client.seen[0].Tools
 	names := map[string]bool{}
 	for _, d := range defs {

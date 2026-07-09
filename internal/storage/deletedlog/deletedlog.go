@@ -1,5 +1,5 @@
 // Package deletedlog is the per-project derivative store of CURRENTLY-DELETED
-// files, backed by a single bbolt database
+// files (the 2026-06-18 deleted-log directive), backed by a single bbolt database
 // at the sibling path <base_dir>/<namespace>/<project>.deleted.db (one per
 // project, kept open for the server's lifetime, alongside the catalog's
 // <project>.db and the index's <project>.index.db).
@@ -10,13 +10,13 @@
 // invariant.
 //
 // It is a DERIVATIVE of the truth (git): disposable, rebuilt by a bounded
-// recent-commit repair walk when the file is absent (the caller in package storage
-// owns that walk). It records, per currently-deleted path, the commit that deleted it
-// — so revival is the O(1) deletion-commit->parent->blob path with no walk. It is a
-// LIVE set: the commit-land hook upserts on a delete and drops on a (re)create or
-// move-source, so a re-created path does not linger as deleted. The set is
-// FIFO-CAPPED at max_entries (oldest by DeletedAt evicted past the cap) — past that,
-// divergence from git is accepted.
+// recent-commit repair walk when the file is absent (the caller in package
+// storage owns that walk). It records, per currently-deleted path, the commit
+// that deleted it — so revival is the O(1) deletion-commit->parent->blob path with
+// no walk. It is a LIVE set: the commit-land hook upserts on a delete and drops on
+// a (re)create or move-source, so a re-created path does not linger as deleted.
+// The set is FIFO-CAPPED at max_entries (oldest by DeletedAt evicted past the cap)
+// — past that, divergence from git is accepted (the directive's policy 4).
 //
 // This package reads no git: it imports no go-git and is fed records by its caller
 // in internal/storage. (internal/storage/deletedlog sits under the archlint
@@ -56,14 +56,14 @@ const (
 	MetaCreatedAt     = "created_at"     // RFC3339Nano UTC
 	MetaNamespace     = "namespace"      //
 	MetaProjectName   = "project_name"   //
-	// MetaOrigin is the ORIGIN MARKER. Its PRESENCE (any value) means the log was
-	// created by a marker-aware build — i.e. legitimately, via the create path
-	// reached only by a real deletion — as opposed to a file with no origin key, made
-	// without any deletion. It lives in the _meta bucket (NEVER
+	// MetaOrigin is the ORIGIN MARKER (2026-06-18). Its PRESENCE (any value) means the log
+	// was created by this marker-aware build — i.e. legitimately, via the create path now
+	// reached only by a real deletion — as opposed to a pre-marker file made by the retired
+	// over-broad lazy-create (those have no origin key). It lives in the _meta bucket (NEVER
 	// the deleted bucket), so it can never collide with a stored deletion path and never
 	// affects List/Count; it is written ONCE at create and is never touched by record
-	// updates or revives. Files without the marker are NOT migrated — the absence of this
-	// key is exactly what marks them as cleanable junk.
+	// updates or revives. Existing pre-marker files are NOT migrated — their absence of this
+	// key is exactly what marks them as old, cleanable junk.
 	MetaOrigin = "origin"
 )
 

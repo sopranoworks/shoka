@@ -19,7 +19,7 @@ import (
 
 const (
 	defaultLMStudioBaseURL = "http://localhost:1234/v1"
-	defaultLMStudioModel   = "example-model"
+	defaultLMStudioModel   = "qwen3-1.7b"
 )
 
 var lmStudioE2ERan atomic.Bool

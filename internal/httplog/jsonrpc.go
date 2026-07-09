@@ -1,9 +1,9 @@
 // jsonrpc.go adds DEBUG protocol-level observation helpers to httplog: parsing
-// JSON-RPC request/response envelopes off the wire and applying the redaction rules
-// before anything is logged. These helpers are pure and never touch the bytes that
-// flow to the client or the handler — callers always log a redacted COPY. The
-// secret-non-logging invariant outranks completeness: on any parse failure we emit a
-// content-safe placeholder rather than raw bytes.
+// JSON-RPC request/response envelopes off the wire and applying the directive's
+// §4 redaction rules before anything is logged. These helpers are pure and never
+// touch the bytes that flow to the client or the handler — callers always log a
+// redacted COPY. The secret-non-logging invariant outranks completeness: on any
+// parse failure we emit a content-safe placeholder rather than raw bytes.
 package httplog
 
 import (
@@ -12,8 +12,8 @@ import (
 	"fmt"
 )
 
-// redactedPlaceholder is the replacement for a withheld string: the value is dropped,
-// but its byte length is preserved as a diagnostic signal.
+// redactedPlaceholder is the §4 replacement for a withheld string: the value is
+// dropped, but its byte length is preserved as a diagnostic signal.
 func redactedPlaceholder(byteLen int) string {
 	return fmt.Sprintf("<redacted %d bytes>", byteLen)
 }
@@ -36,8 +36,8 @@ type rpcResponse struct {
 
 // redactedRequest parses a JSON-RPC request body and returns its method, id (as
 // compact JSON; empty for notifications), and params re-serialized as JSON with
-// redaction applied. ok is false if the body is not a JSON-RPC request we can parse
-// (the caller then logs a content-safe "unparseable" line).
+// §4 redaction applied. ok is false if the body is not a JSON-RPC request we can
+// parse (the caller then logs a content-safe "unparseable" line).
 func redactedRequest(body []byte) (method, id, params string, ok bool) {
 	var req rpcRequest
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -51,7 +51,7 @@ func redactedRequest(body []byte) (method, id, params string, ok bool) {
 
 // redactedResponse parses a JSON-RPC response (the data payload of an SSE
 // "message" event) and returns its id and the whole envelope re-serialized with
-// read-content redaction applied. ok is false if data is not a parseable
+// §4 read-content redaction applied. ok is false if data is not a parseable
 // JSON-RPC response (result or error present).
 func redactedResponse(data []byte) (id, redacted string, ok bool) {
 	var resp rpcResponse
@@ -69,9 +69,9 @@ func redactedResponse(data []byte) (id, redacted string, ok bool) {
 	return compactID(resp.ID), string(out), true
 }
 
-// redactParams redacts the write_file content argument. Only tools/call params for
-// write_file carry a content argument, so this is exactly targeted; every other field
-// stays verbatim.
+// redactParams redacts the write_file content argument (§4). Only tools/call
+// params for write_file carry a content argument, so this is exactly targeted;
+// every other field stays verbatim.
 func redactParams(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -94,14 +94,14 @@ func redactParams(raw json.RawMessage) string {
 	return string(out)
 }
 
-// redactResult redacts read-tool file content from a tools/call result. The
+// redactResult redacts read-tool file content (§4) from a tools/call result. The
 // SDK mirrors structured output into BOTH result.structuredContent AND
 // result.content[].text (a JSON string), so we redact the TOP-LEVEL content/
 // excerpt keys in both places. Only read_file/read_file_at_version (content) and
 // read_summary (excerpt) expose those top-level keys, so this targets exactly the
 // read tools; error-message text (not JSON) and search/list nested fields stay
 // verbatim. Anything unparseable is replaced with a content-safe marker — never
-// returned raw — because the no-leak invariant outranks completeness.
+// returned raw — because the no-leak invariant (§4) outranks completeness.
 func redactResult(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
 		return raw

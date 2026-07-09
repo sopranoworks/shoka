@@ -102,7 +102,7 @@
   color: var(--c-text-dim);
 }
 
-/* Token authorization grant. Uniform "all
+/* Token authorization grant (the 2026-06-15 authz foundation). Uniform "all
    access" today; a scoped value (e.g. namespace:foo) shows verbatim. */
 .scopeCell {
   font-family: var(--font-mono);
@@ -163,7 +163,7 @@
   cursor: default;
 }
 
-/* The "generate CLI token" control + its display-once panel. */
+/* The "generate CLI token" control + its display-once panel (B-46b §2.2). */
 .issue {
   flex: none;
   background: var(--c-bg-inset);
@@ -236,9 +236,9 @@
   border-color: var(--c-accent);
 }
 
-/* Domain-mode management: the Trusted-domains section (Add form +
+/* B-71 Stage 2d — domain-mode management: the Trusted-domains section (Add form +
    per-domain cards with grouped tokens beneath) and the separate self-issued
-   section. Consent is plaintext + always visible. */
+   section. Consent is plaintext + always visible (the 2026-06-20 model). */
 .domainsSection,
 .selfSection {
   margin-bottom: var(--sp-6);
@@ -342,7 +342,7 @@
   padding: var(--sp-2) var(--sp-3);
 }
 
-/* Labeled form field (visible label for Add/Edit). */
+/* Labeled form field (the 2026-06-20 visible-label fix for Add/Edit). */
 .field {
   display: inline-flex;
   flex-direction: column;
@@ -353,7 +353,7 @@
   color: var(--c-text-faint);
 }
 
-/* Per-domain consent row: PLAINTEXT value + Copy + Generate/Regenerate. */
+/* Per-domain consent row: PLAINTEXT value + Copy + Generate/Regenerate (2026-06-20). */
 .consentRow {
   display: flex;
   flex-wrap: wrap;
@@ -378,7 +378,7 @@
   user-select: all;
 }
 
-/* The self-issue control pairs a finite days picker with the Generate button. */
+/* B-71 Stage 4: the self-issue control pairs a finite days picker with the Generate button. */
 .selfIssue {
   flex: none;
   display: inline-flex;

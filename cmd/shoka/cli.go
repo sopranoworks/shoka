@@ -30,7 +30,7 @@ func runCLI(args []string) error {
 
 // runSnapshotCmd triggers a backup snapshot cycle on the RUNNING server via the
 // admin API (adminCall). It deliberately does NOT open a second FSGitStorage on
-// the live data dir — that would contend the WAL/filelocks.
+// the live data dir — that would contend the WAL/filelocks (B-70 investigation).
 func runSnapshotCmd(args []string) error {
 	fs := flag.NewFlagSet("snapshot", flag.ContinueOnError)
 	configPath := fs.String("config", "shoka.yaml", "config file (for the server URL and auth token)")

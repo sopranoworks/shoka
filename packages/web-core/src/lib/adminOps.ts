@@ -1,7 +1,7 @@
 import { wsClient } from './wsClient'
 
-// Admin user-management ops over /ws/ui. All are super-user-only,
-// enforced server-side by the dispatch gate; a non-super-user request is
+// Admin user-management ops over /ws/ui (B-28 stage 3). All are super-user-only,
+// enforced server-side by the stage-2 dispatch gate; a non-super-user request is
 // rejected (the request promise rejects with "permission denied"). The destructive
 // ones are additionally self-guarded server-side.
 
@@ -41,7 +41,7 @@ export function setUserEnabled(email: string, enabled: boolean): Promise<{ statu
   return wsClient().request('ADMIN_SET_USER_ENABLED', { email, enabled })
 }
 
-// setUserPassword resets a user's password (admin-initiated recovery). Admin-gated
+// setUserPassword resets a user's password (B-28 password recovery case 1). Admin-gated
 // server-side; the server re-hashes (argon2id), drops the target's sessions, and revokes
 // their OAuth — they must re-login with the new password. Never sends/returns a hash.
 export function setUserPassword(email: string, password: string): Promise<{ status: string }> {

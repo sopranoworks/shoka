@@ -13,17 +13,18 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/index"
 )
 
-// The index repair worker: a periodic single-goroutine sweep like StartDriftScan and
-// StartLostFoundSweep. It keeps each project's derivative index reconciled with the
-// truth in the background, NEVER on a query's path.
+// The index repair worker (the 2026-06-04 I1 directive): the fourth periodic
+// single-goroutine sweep of the B-26 pattern, beside StartDriftScan and
+// StartLostFoundSweep. It keeps each project's derivative index reconciled with
+// the truth in the background, NEVER on a query's path.
 //
-// Detection is last_indexed_commit vs HEAD: the index leads git HEAD
+// Detection is last_indexed_commit vs HEAD (decision 2): the index leads git HEAD
 // on the write path (the incremental update fires before the async WAL→git
 // commit), so the marker is advanced only here — after WaitForWAL has let HEAD
 // catch up — to the HEAD the rebuilt index reflects. A missing, corrupt, or
 // schema-mismatched store is treated as stale and rebuilt wholesale from
-// working-tree bytes. The repair runs off the request path; a query
-// mid-repair just sees IndexHealthy=false and uses the fallback.
+// working-tree bytes (decision 4). The repair runs off the request path; a query
+// mid-repair (I2/I3) just sees IndexHealthy=false and uses the fallback.
 //
 // The HEAD read here uses go-git, which is fine in package storage. The
 // internal/storage/index sub-package stays working-tree-bytes-only (go-git-free).
@@ -48,7 +49,7 @@ func (s *FSGitStorage) StartIndexSweep(ctx context.Context, interval time.Durati
 			case <-t.C:
 				s.reconcileAllIndexes()
 			case k := <-s.fixLinksKicks:
-				// Post-move fix_links: drained immediately by this same
+				// Post-move fix_links (I3): drained immediately by this same
 				// goroutine (no new subsystem), delayed only while a reconcile pass
 				// above is mid-flight. fixLinks finds referrers via the index when
 				// healthy, else truth-scans; it never rewrites from a broken index.
@@ -151,7 +152,7 @@ func (s *FSGitStorage) rebuildIndexInto(namespace, projectName, projectPath, hea
 
 // workingTreeIndexRecords walks a project's working tree and derives the full
 // index record for every managed file: the content etag (sha256) and the
-// full-text bigram set. It reads one file at a time (memory is bounded by the
+// full-text bigram set (I2). It reads one file at a time (memory is bounded by the
 // accumulating record map, not the whole corpus held at once) and shares the
 // derivativeWalkSkip* predicates with SearchFiles and workingTreeContentHashes so
 // the index corpus is identical to the fallback's scan corpus by construction.

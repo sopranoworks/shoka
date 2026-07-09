@@ -48,14 +48,14 @@ type AskTheLibrarianSource struct {
 type AskTheLibrarianOutput struct {
 	// Answer is the librarian's synthesized answer. The corpus itself is never
 	// returned — the internal LLM reads it and only the answer comes back, so the
-	// calling agent's context is not filled.
+	// calling agent's context is not filled (B-73).
 	Answer  string                  `json:"answer"`
 	Sources []AskTheLibrarianSource `json:"sources,omitempty"`
 }
 
 // AskTheLibrarianHandler answers a natural-language question over a Shoka project
-// using an internal, constraint-bearing LLM. The internal librarian reads the
-// project through read-only, root-confined, ignore-filtered, symlink-skipping
+// using an internal, constraint-bearing LLM (B-73). The internal librarian reads
+// the project through read-only, root-confined, ignore-filtered, symlink-skipping
 // tools (enforced in Go, not the prompt); only the answer is returned. The outer
 // call rides AuthzMiddleware, so the caller still needs the namespace/project
 // scope; the inner tools are in-process Go, not separately MCP-exposed.

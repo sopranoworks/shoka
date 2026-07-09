@@ -21,9 +21,9 @@ describe('TrashQueue — deferred-execution grace', () => {
     vi.useRealTimers()
   })
 
-  // Core case: enqueue must NOT delete; the delete fires
+  // The directive's #2 RED→GREEN core: enqueue must NOT delete; the delete fires
   // only once the grace fully elapses.
-  it('enqueue does not delete; the delete fires only after the grace', async () => {
+  it('#2 CORE: enqueue does not delete; the delete fires only after the grace', async () => {
     const q = new TrashQueue({ graceMs: 10_000 })
     q.enqueue({ namespace: 'n', project: 'p', path: 'a.md', etag: 'e1' })
 
@@ -34,8 +34,8 @@ describe('TrashQueue — deferred-execution grace', () => {
     expect(deleteFileSpy).toHaveBeenCalledTimes(1) // grace elapsed → delete
   })
 
-  // Cancel before the grace elapses NEVER deletes — the file is never touched
-  // (the trash-can's whole safety property).
+  // The other half of #2: cancel before the grace elapses NEVER deletes — the
+  // file is never touched (the trash-can's whole safety property).
   it('#2 CORE: cancel before the grace elapses never deletes', async () => {
     const q = new TrashQueue({ graceMs: 10_000 })
     const id = q.enqueue({ namespace: 'n', project: 'p', path: 'a.md', etag: 'e1' })

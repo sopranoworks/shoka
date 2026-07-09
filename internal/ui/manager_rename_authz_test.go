@@ -7,7 +7,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
-// The /ws/ui side of project RENAME. RENAME_PROJECT is admin-on-the-namespace (wsLevels,
+// #7 (/ws/ui side, B-28 project RENAME). RENAME_PROJECT is admin-on-the-namespace (wsLevels,
 // NOT super-user — looser than MOVE_PROJECT because the project stays in its namespace): an
 // admin on the namespace renames; an admin on a DIFFERENT namespace is refused.
 func TestWSUI_RenameProject_Authz(t *testing.T) {
@@ -46,7 +46,7 @@ func TestWSUI_RenameProject_Authz(t *testing.T) {
 	}
 }
 
-// The /ws/ui side of namespace RENAME. RENAME_NAMESPACE is SUPER-USER only
+// #7 (/ws/ui side, B-28 namespace RENAME). RENAME_NAMESPACE is SUPER-USER only
 // (wsSuperUserOps): a namespace-admin is refused; a super-user passes and the namespace
 // (with its projects) relabels.
 func TestWSUI_RenameNamespace_Authz(t *testing.T) {

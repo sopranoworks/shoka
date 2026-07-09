@@ -9,8 +9,9 @@ import (
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
-// The /ws/ui deleted-file log handlers. They wire storage.ListDeleted (cheap O(cap) read)
-// and storage.ReviveFile (forward-only re-create). Both are admin-only, gated at the
+// The /ws/ui deleted-file log handlers (B-28, the 2026-06-18 deleted-log
+// directive). They wire storage.ListDeleted (cheap O(cap) read) and
+// storage.ReviveFile (forward-only re-create). Both are admin-only, gated at the
 // dispatch authzGate via wsLevels — this is the authoritative gate; hiding the UI
 // is not sufficient.
 

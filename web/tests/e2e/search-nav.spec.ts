@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { backendWrite } from './control'
 
 // Search screen navigation: Escape returns to prior view, back button works,
-// breadcrumb stays consistent.
+// breadcrumb stays consistent (directive 2026-07-08).
 
 test.beforeAll(async () => {
   await backendWrite(

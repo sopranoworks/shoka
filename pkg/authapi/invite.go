@@ -8,7 +8,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
-// Invite redemption: the unauthenticated flow off the login screen.
+// Invite redemption (B-28 stage 3): the unauthenticated flow off the login screen.
 // An invitee enters a code, sees the fixed email/scope it grants, and sets up their
 // own credentials (password floor + optional TOTP; a passkey is added after the
 // session exists, via the authenticated WebAuthn enrolment, exactly as first-run).

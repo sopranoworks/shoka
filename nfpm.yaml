@@ -1,4 +1,4 @@
-# nfpm v2 manifest for the Shoka .deb.
+# nfpm v2 manifest for the Shoka .deb (B-46 distribution line, step 2).
 # Built per-arch by .github/workflows/release.yml on a tag push. ARCH and VERSION
 # are supplied via the environment (nfpm expands ${VAR}); the binaries are
 # cross-built into ./dist first (CGO_ENABLED=0, no Vite — server/dist is embedded).

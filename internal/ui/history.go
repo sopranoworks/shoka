@@ -10,10 +10,10 @@ import (
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
-// History read messages. All three are READ-ONLY: they delegate
-// to the existing lock-free storage reads (GetHistory / ReadFileAtVersion /
-// DiffVersions), introduce no lock, no new git surface outside
-// internal/storage, and write no ref. The History view
+// History read messages (B-31 phase 2). All three are READ-ONLY: they delegate
+// to the existing lock-free storage reads (GetHistory / ReadFileAtVersion / the
+// phase-1 DiffVersions), introduce no lock, no new git surface outside
+// internal/storage (Anchor 1), and write no ref (Anchors 2/3). The History view
 // is per-file: a file's commit list → a chosen version's content → a diff of two
 // versions.
 const (
@@ -25,7 +25,7 @@ const (
 	// MsgGetFileAt returns a file's content at one explicit commit.
 	MsgGetFileAt MessageType = "GET_FILE_AT"
 	// MsgGetDiff returns the structured diff of one file between two explicit
-	// commits (the storage.FileDiff, serialised verbatim incl. Suppressed/
+	// commits (the phase-1 storage.FileDiff, serialised verbatim incl. Suppressed/
 	// Binary so the UI can show the suppression banner instead of an empty diff).
 	MsgGetDiff MessageType = "GET_DIFF"
 )
@@ -42,7 +42,7 @@ type GetHistoryPayload struct {
 	Limit       int    `json:"limit,omitempty"`
 }
 
-// HistoryCommit is one row of the GET_HISTORY response: the
+// HistoryCommit is one row of the GET_HISTORY response: the operator-settled
 // summary set (subject + commit date + committer) plus the hash. No file list.
 type HistoryCommit struct {
 	Hash       string    `json:"hash"`
@@ -132,9 +132,9 @@ func (m *Manager) handleGetFileAt(client *uiws.Client, payload json.RawMessage) 
 }
 
 // handleGetDiff returns the structured diff of one file between two explicit
-// commits via the lock-free storage.DiffVersions, serialised verbatim.
+// commits via the phase-1 lock-free storage.DiffVersions, serialised verbatim.
 // The read loop has no per-request context; DiffVersions applies its own
-// deadline internally (context.WithTimeout), so its time-cap holds.
+// deadline internally (context.WithTimeout), so the phase-1 time-cap still holds.
 func (m *Manager) handleGetDiff(client *uiws.Client, payload json.RawMessage) {
 	var p GetDiffPayload
 	if err := json.Unmarshal(payload, &p); err != nil {

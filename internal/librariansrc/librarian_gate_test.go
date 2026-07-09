@@ -28,7 +28,7 @@ var gateProductionRan atomic.Bool
 
 const (
 	gateBaseURL       = "http://localhost:1234/v1"
-	gateLLMModel      = "example-model"
+	gateLLMModel      = "qwen3-1.7b"
 	gateEmbedModel    = "text-embedding-nomic-embed-text-v1.5"
 	gateTargetPath    = "changelog/2026-07-03-fuigo-install.md"
 	gateTargetContent = "# Build Tool Installation\n\n" +

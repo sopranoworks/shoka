@@ -36,7 +36,7 @@ type reloadDeps struct {
 	onClassifierReload func(context.Context, *config.Config)
 }
 
-// newLibrarianReloader builds the reload action: an llm-block-only,
+// newLibrarianReloader builds the B-73 Option-2 reload action: an llm-block-only,
 // manual config reload. It re-reads the config FILE, takes only the llm block,
 // runs the one-call connection test, and on a ready outcome swaps the live LLM
 // client (the model is captured at construction, so this installs a NEW client)

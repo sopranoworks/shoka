@@ -76,7 +76,7 @@ function renderWithFlip(url: string) {
   return router
 }
 
-describe('Sidebar tree preserved across Explorer↔History', () => {
+describe('Sidebar tree preserved across Explorer↔History (B-31)', () => {
   it('does NOT remount the FileTree when switching Explorer→History→Explorer', async () => {
     renderWithFlip('/p/ns/proj/blob/doc.md')
     const initial = await screen.findByTestId('filetree')

@@ -86,7 +86,7 @@ func TestMiddleware_LogsDeleteAsTermination(t *testing.T) {
 	}
 }
 
-// The status>=400 "request rejected" line was removed from httplog — that
+// The status>=400 "request rejected" line was removed from httplog in B-53 — that
 // responsibility moved to reqtrace's response-stage line (which carries the shared
 // request_id plus a reason category and the routing stage, and preserves the stale
 // session_id). httplog must no longer emit it; see reqtrace's
@@ -134,8 +134,8 @@ func TestMiddleware_PreservesFlusher(t *testing.T) {
 }
 
 // At INFO level the protocol-logging work must not run: the body must reach the
-// handler intact and no DEBUG "mcp message received" line may be emitted. This locks
-// in the performance contract (DEBUG-gated full-body reads).
+// handler intact and no DEBUG "mcp message received" line may be emitted. This
+// locks in the directive's performance contract (DEBUG-gated full-body reads).
 func TestMiddleware_POST_InfoLevel_BodyNotReadAndNoDebugLine(t *testing.T) {
 	var buf bytes.Buffer
 	lg := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))

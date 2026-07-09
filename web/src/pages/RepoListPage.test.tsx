@@ -34,7 +34,7 @@ function renderPage() {
   return render(<RouterProvider router={router as never} />)
 }
 
-describe('RepoListPage terminology', () => {
+describe('RepoListPage terminology (B-31)', () => {
   it('uses "project" wording, not "repository"', async () => {
     const { container } = renderPage()
     expect(

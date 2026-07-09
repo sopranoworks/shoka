@@ -11,17 +11,19 @@ import (
 	"testing"
 )
 
-// TestRecoveryUnderConcurrentReads validates that the recovery paths
-// (RepairTrackedChanges / RestoreToLatest) are free of the ref-write race when
-// they run concurrently with live reads, which the commit worker's tests do not
-// exercise.
+// TestRecoveryUnderConcurrentReads validates that the migrated recovery paths
+// (RepairTrackedChanges / RestoreToLatest) close the latent ref-write race that
+// the 2026-06-02 ref-write-race fix did not cover — because recovery, unlike the
+// commit worker, was never exercised concurrently with live reads.
 //
+// Before the Anchor-3 migration, RepairTrackedChanges advanced the ref via
 // go-git's w.Commit -> setHEADCommit -> SetReference (O_TRUNC before flock), and
-// w.Reset(HardReset) through the same path, are non-atomic ref writes: recovery
-// using them while readers were live would surface "reference not found" /
-// spurious-empty manifestations. RepairTrackedChanges goes through the atomic
-// advanceHead funnel and RestoreToLatest writes no ref at all (HEAD is restored
-// to itself), so the race cannot occur.
+// RestoreToLatest via w.Reset(HardReset) -> the same path. If a future workflow
+// ever ran recovery while readers were live, those non-atomic ref writes would
+// surface the same "reference not found" / spurious-empty manifestations the
+// commit-worker race did. The migration routes RepairTrackedChanges through the
+// atomic advanceHead funnel and removes RestoreToLatest's ref write entirely
+// (HEAD is restored to itself), so the race cannot occur.
 //
 // This is the same NATURAL-PATH shape as TestRefRewriteRace: recovery is the sole
 // writer (recovery runs on a halted project — the walworker is idle here), readers
@@ -32,7 +34,7 @@ func TestRecoveryUnderConcurrentReads(t *testing.T) {
 	if os.Getenv("SHOKA_RACE_REPRO") == "" {
 		t.Skip("opt-in race reproduction: set SHOKA_RACE_REPRO=1 to run. " +
 			"Asserts ZERO ref-rewrite-race manifestations from recovery under concurrent " +
-			"live reads — GREEN with atomic ref writes, RED if recovery regresses " +
+			"live reads — GREEN on the Anchor-3-migrated tree, RED if recovery regresses " +
 			"to go-git's w.Commit / w.Reset ref writes.")
 	}
 
