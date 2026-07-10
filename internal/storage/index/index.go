@@ -1,7 +1,7 @@
 // Package index is the per-project derivative index store, backed by a single bbolt
-// database at the sibling path
-// <base_dir>/<namespace>/<project>.index.db (one per project, kept open for the
-// server's lifetime, alongside the catalog's <project>.project.db).
+// database at the sibling path <base_dir>/<namespace>/<project>.index.db (one per
+// project, kept open for the server's lifetime, alongside the catalog's
+// @<project>.project.db).
 //
 // The substrate is a forward map keyed by within-project path holding
 // the per-file derived record the other indexes build on, plus a per-project
