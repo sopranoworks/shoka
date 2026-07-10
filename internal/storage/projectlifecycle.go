@@ -92,10 +92,10 @@ func (s *FSGitStorage) CreateNamespace(namespace string) error {
 const DefaultNamespace = "default"
 
 // DeleteProject permanently removes an entire project — its working tree + git repo AND
-// both sibling derivative DBs (the catalog <proj>.db and the index <proj>.index.db) — and
+// all sibling derivative DBs (<proj>.<kind>.db for project/index/deleted/vector) — and
 // evicts the in-memory handles, then cascade-cleans every authorization grant that
 // referenced it by name. It is the destructive admin op behind the management UI's
-// project delete, and the riskiest unit of the project lifecycle.
+// project delete.
 //
 // Atomicity / sibling-safety: the catalog and index live as SIBLING files beside the
 // project dir, not inside it, so removing only the dir would strand them and the
