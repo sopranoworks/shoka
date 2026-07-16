@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPhase4_ReadSummary(t *testing.T) {
-	s := newToolStorage(t) // defined in phase3_test.go
+func TestReadSummary(t *testing.T) {
+	s := newToolStorage(t) // defined in optimistic_locking_test.go
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)
 
@@ -39,7 +39,7 @@ func TestPhase4_ReadSummary(t *testing.T) {
 	assert.NotContains(t, out.Excerpt, "More body")
 }
 
-func TestPhase4_ReadSummary_CapsHugeBody(t *testing.T) {
+func TestReadSummary_CapsHugeBody(t *testing.T) {
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)
@@ -54,7 +54,7 @@ func TestPhase4_ReadSummary_CapsHugeBody(t *testing.T) {
 	assert.LessOrEqual(t, len([]rune(out.Excerpt)), markdown.MaxExcerptRunes)
 }
 
-func TestPhase4_ListFilesIncludeSummaries(t *testing.T) {
+func TestListFilesIncludeSummaries(t *testing.T) {
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)
@@ -73,11 +73,11 @@ func TestPhase4_ListFilesIncludeSummaries(t *testing.T) {
 	assert.Equal(t, "Alpha", out.Summaries["a.md"].Heading)
 }
 
-// TestPhase4_ListFilesModifiedAt covers modified_at on list_files:
+// TestListFilesModifiedAt covers modified_at on list_files:
 // list_files always returns a modified_at map keyed by every entry, in RFC3339
 // nanosecond format, and (when summaries are requested) each summary's
 // modified_at mirrors the top-level value for the same path.
-func TestPhase4_ListFilesModifiedAt(t *testing.T) {
+func TestListFilesModifiedAt(t *testing.T) {
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)
@@ -116,11 +116,11 @@ func TestPhase4_ListFilesModifiedAt(t *testing.T) {
 	assert.NotEmpty(t, out2.Summaries["a.md"].ModifiedAt)
 }
 
-// TestPhase4_ReadSummaryModifiedAtMatchesListFiles covers read_summary.modified_at:
+// TestReadSummaryModifiedAtMatchesListFiles covers read_summary.modified_at:
 // it is the working-tree filesystem mtime (RFC3339 nanosecond UTC), available
 // immediately on write, and byte-identical to both places list_files reports the
 // same path's modified_at.
-func TestPhase4_ReadSummaryModifiedAtMatchesListFiles(t *testing.T) {
+func TestReadSummaryModifiedAtMatchesListFiles(t *testing.T) {
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)

@@ -107,7 +107,7 @@ func TestMetrics_Exposition(t *testing.T) {
 	assert.Contains(t, out, `shoka_catalog_files{namespace="shoka",project="notes-main"} 12`)
 	assert.Contains(t, out, `shoka_catalog_dirs{namespace="shoka",project="notes-main"} 4`)
 
-	// Class-A families (M1).
+	// Class-A families.
 	assert.Contains(t, out, "shoka_wal_quarantined_total 6")
 	assert.Contains(t, out, "shoka_wal_quarantine_failed_total 2")
 	assert.Contains(t, out, `shoka_index_update_failed_total{operation="write"} 8`)
@@ -130,7 +130,7 @@ func TestMetrics_Exposition(t *testing.T) {
 	assert.Contains(t, out, `shoka_fixlinks_referrer_lookups_total{source="index"} 16`)
 	assert.Contains(t, out, `shoka_fixlinks_referrer_lookups_total{source="truthscan"} 3`)
 
-	// lost+found worker families (M3). Storage-reachable, always emitted.
+	// lost+found worker families. Storage-reachable, always emitted.
 	assert.Contains(t, out, "shoka_lostfound_sweeps_total 21")
 	assert.Contains(t, out, `shoka_lostfound_actions_total{action="disposed"} 19`)
 	assert.Contains(t, out, `shoka_lostfound_actions_total{action="moved"} 7`)

@@ -115,7 +115,9 @@ func TestWSUI_MoveFileEndToEnd(t *testing.T) {
 	expectNoNotify(t, connA, "file.move", "new.md", 500*time.Millisecond)
 }
 
-// It delegates to the embedded storage.
+// moveCtxCapturingStore records the context handleMoveFile hands to storage.Move, so the ui
+// layer's identity and sender wiring can be asserted without reaching into git from another
+// package. It delegates to the embedded storage.
 type moveCtxCapturingStore struct {
 	storage.StorageService
 	mu      sync.Mutex

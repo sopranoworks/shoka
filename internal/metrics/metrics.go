@@ -31,18 +31,18 @@ type Source interface {
 	CatalogFileCounts() map[string][2]int // "namespace/project" -> {files, dirs}
 
 	// Counters the storage layer keeps, exported here.
-	QuarantineStats() (quarantined, failed int64) // WAL-entry quarantine (D3)
+	QuarantineStats() (quarantined, failed int64) // WAL-entry quarantine
 	IndexCounters() (updateFailedWrite, updateFailedDelete, rebuilds int64)
-	IndexRebuildCounters() (stale, recreated int64) // reason-split rebuilds (I1)
+	IndexRebuildCounters() (stale, recreated int64) // reason-split rebuilds
 	LazyRescanCount() int64                         // lazy rescans (a self-extinguishing cost)
 
 	// The index subsystems. All storage-reachable (no bridge).
 	IndexSweepRuns() int64                             // index repair-sweep passes
-	IndexHealthStates() map[string]bool                // "namespace/project" -> index healthy (I1)
-	SearchFastpathStats() (fastpath, fallback int64)   // I2 content-search engage/fallback
+	IndexHealthStates() map[string]bool                // "namespace/project" -> index healthy
+	SearchFastpathStats() (fastpath, fallback int64)   // content-search engage/fallback
 	FixLinksKickStats() (enqueued, dropped int64)      // post-move kick enqueue vs full-channel drop
-	FixLinksWriteStats() (rewrites, conflicts int64)   // I3 referrer rewrites vs if_match conflicts
-	FixLinksReferrerLookups() (index, truthscan int64) // I3 referrer source: index vs truth-scan
+	FixLinksWriteStats() (rewrites, conflicts int64)   // referrer rewrites vs if_match conflicts
+	FixLinksReferrerLookups() (index, truthscan int64) // referrer source: index vs truth-scan
 
 	// lost+found worker: storage-reachable (no bridge).
 	LostFoundSweeps() int64                                 // sweep passes (initial + each tick)

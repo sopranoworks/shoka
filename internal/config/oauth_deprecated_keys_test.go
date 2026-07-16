@@ -35,7 +35,7 @@ storage:
   base_dir: "/tmp/shoka"
 `
 	cfg, err := Load(writeConfig(t, withKeys))
-	require.NoError(t, err, "a config still carrying the deprecated migration keys must LOAD (Stage 2e option i: parseable-but-ignored)")
+	require.NoError(t, err, "a config still carrying the deprecated migration keys must LOAD (parseable-but-ignored)")
 
 	// The values remain readable so the one-time migration seed can consume them.
 	assert.Equal(t, "migrate-me", cfg.Server.MCP.OAuth.ConsentCredential)

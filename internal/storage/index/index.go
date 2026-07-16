@@ -336,8 +336,8 @@ func (idx *Index) ReplaceAll(records map[string]IndexRecord, commit string) erro
 }
 
 // Referrers returns the sorted within-project paths of every record whose
-// OutboundLinks contains target — the inversion of the forward outbound-link map
-// (I3). target is normalised the same way record paths are, so a queried target
+// OutboundLinks contains target — the inversion of the forward outbound-link map.
+// target is normalised the same way record paths are, so a queried target
 // with a leading "/" or "./" matches the stored (already path.Clean'd) outbound
 // entries. It is a single read-only scan of the files bucket: no maintained
 // inverted bucket, so the write path stays a single record field and ReplaceAll

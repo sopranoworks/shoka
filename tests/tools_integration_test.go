@@ -12,8 +12,8 @@ import (
 	"github.com/sopranoworks/shoka/internal/tools"
 )
 
-func TestPhase2Tools_Integration(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "shoka-phase2-test-*")
+func TestTools_Integration(t *testing.T) {
+	tmpDir, err := os.MkdirTemp("", "shoka-tools-test-*")
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)
 	}
@@ -26,8 +26,8 @@ func TestPhase2Tools_Integration(t *testing.T) {
 	defer s.Close()
 
 	ctx := context.Background()
-	namespace := "phase2-ns"
-	projectName := "phase2-project"
+	namespace := "tools-ns"
+	projectName := "tools-project"
 
 	// Setup: Create project
 	err = s.CreateProject(namespace, projectName)

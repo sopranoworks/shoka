@@ -14,7 +14,7 @@ import (
 )
 
 func TestDraftingIntegration(t *testing.T) {
-	tempDir, err := os.MkdirTemp("", "shoka-phase4-test-*")
+	tempDir, err := os.MkdirTemp("", "shoka-drafting-test-*")
 	assert.NoError(t, err)
 	defer os.RemoveAll(tempDir)
 

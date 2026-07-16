@@ -62,7 +62,7 @@ func TestIndexHealthy_FalseWhenCorrupt(t *testing.T) {
 
 // Inertness: the substring search fallback is untouched and works the same with the
 // index present.
-func TestI1_Inert_SearchFallbackUnchanged(t *testing.T) {
+func TestIndexInert_SearchFallbackUnchanged(t *testing.T) {
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "note.md", "the quick brown fox", nil)

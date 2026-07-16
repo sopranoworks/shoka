@@ -16,7 +16,7 @@ import (
 // API key is the literal placeholder "ollama" (accepted-but-ignored); no real
 // key, no egress beyond localhost. Overridable via env for a different host/tag.
 const (
-	defaultOllamaBaseURL = "http://localhost:18434"
+	defaultOllamaBaseURL = "http://localhost:11434"
 	defaultOllamaModel   = "Logprob3:1.7b-q4_K_M"
 )
 

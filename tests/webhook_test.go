@@ -18,7 +18,7 @@ import (
 
 func newConcreteStorage(t *testing.T) *storage.FSGitStorage {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "shoka-phase6-*")
+	dir, err := os.MkdirTemp("", "shoka-webhook-*")
 	require.NoError(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	s, err := storage.NewFSGitStorage(dir)
@@ -41,7 +41,7 @@ func wireWebhook(s *storage.FSGitStorage, n *webhooks.Notifier) {
 	})
 }
 
-func TestPhase6_WriteEmitsWebhook(t *testing.T) {
+func TestWriteEmitsWebhook(t *testing.T) {
 	s := newConcreteStorage(t)
 	ctx := context.Background()
 
@@ -77,7 +77,7 @@ func TestPhase6_WriteEmitsWebhook(t *testing.T) {
 	}
 }
 
-func TestPhase6_WebhookFailureDoesNotFailWrite(t *testing.T) {
+func TestWebhookFailureDoesNotFailWrite(t *testing.T) {
 	s := newConcreteStorage(t)
 	ctx := context.Background()
 

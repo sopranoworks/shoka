@@ -65,7 +65,7 @@ func TestAskTheLibrarian_ConditionalRegistration(t *testing.T) {
 	on := &config.Config{}
 	on.Librarian = config.LLMConfig{
 		Provider: "anthropic",
-		BaseURL:  "http://localhost:18434",
+		BaseURL:  "http://localhost:11434",
 		Model:    "Logprob3:1.7b-q4_K_M",
 		MaxSteps: 4,
 	}

@@ -102,7 +102,7 @@ func TestMoveToLostFound_CollisionDisambiguated(t *testing.T) {
 	}
 }
 
-// --- write-bytes deposit (D3) ---
+// --- write-bytes deposit ---
 
 // TestDepositBytes_RepoAbsent pins the load-bearing property: write-bytes must
 // succeed when the project's repo — indeed its whole directory — does not exist,
@@ -164,7 +164,7 @@ func TestDepositBytes_CollisionDisambiguated(t *testing.T) {
 	}
 }
 
-// --- move-tree deposit (D4) ---
+// --- move-tree deposit ---
 
 // TestDepositTree_MovesTreeAndSiblingAtomic moves a whole repo-less tree plus a
 // sibling file into one <ts> dir (a leftover <project>/ tree + its <project>.db).
@@ -249,7 +249,7 @@ func TestDepositTree_CollisionDisambiguated(t *testing.T) {
 	}
 }
 
-// --- lostfound.quarantined NOTIFY (D3/D4) ---
+// --- lostfound.quarantined NOTIFY ---
 
 // TestNotifyQuarantined_FixedShape asserts the new kind reuses the fixed 5-field
 // Event shape with no SourcePath — no wire-shape change.

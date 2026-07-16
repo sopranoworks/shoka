@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPhase5_ListFilesSince_FindsWrite(t *testing.T) {
+func TestListFilesSince_FindsWrite(t *testing.T) {
 	s := newToolStorage(t)
 	ctx := context.Background()
 	before := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
@@ -35,7 +35,7 @@ func TestPhase5_ListFilesSince_FindsWrite(t *testing.T) {
 	assert.True(t, found, "expected a.md in changes since %s: %+v", before, out.Changes)
 }
 
-func TestPhase5_ListFilesSince_EmptyProjectIsGraceful(t *testing.T) {
+func TestListFilesSince_EmptyProjectIsGraceful(t *testing.T) {
 	s := newToolStorage(t)
 	ctx := context.Background()
 	since := tools.ListFilesSinceHandler(s)
@@ -48,7 +48,7 @@ func TestPhase5_ListFilesSince_EmptyProjectIsGraceful(t *testing.T) {
 	assert.Empty(t, out.Changes)
 }
 
-func TestPhase5_SearchFiles_Content(t *testing.T) {
+func TestSearchFiles_Content(t *testing.T) {
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)
@@ -63,7 +63,7 @@ func TestPhase5_SearchFiles_Content(t *testing.T) {
 	assert.Contains(t, out.Matches[0].Snippet, "find me")
 }
 
-func TestPhase5_SearchFiles_NoMatchIsGraceful(t *testing.T) {
+func TestSearchFiles_NoMatchIsGraceful(t *testing.T) {
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)
@@ -77,7 +77,7 @@ func TestPhase5_SearchFiles_NoMatchIsGraceful(t *testing.T) {
 	assert.Empty(t, out.Matches)
 }
 
-func TestPhase5_GetHistorySince_HashExclusive(t *testing.T) {
+func TestGetHistorySince_HashExclusive(t *testing.T) {
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)

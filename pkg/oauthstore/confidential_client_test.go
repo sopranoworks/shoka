@@ -12,7 +12,7 @@ import (
 
 // RED proof: store the raw secret (e.g. set entry.Secret.Hash = raw) → it appears at rest →
 // this test fails.
-func TestStage3_IssueConfidentialClient_HashedNotRaw(t *testing.T) {
+func TestIssueConfidentialClient_HashedNotRaw(t *testing.T) {
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 
@@ -60,7 +60,7 @@ func TestStage3_IssueConfidentialClient_HashedNotRaw(t *testing.T) {
 	}
 }
 
-func TestStage3_ConfidentialClientLookupAndExpiry(t *testing.T) {
+func TestConfidentialClientLookupAndExpiry(t *testing.T) {
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 
@@ -84,7 +84,7 @@ func TestStage3_ConfidentialClientLookupAndExpiry(t *testing.T) {
 	}
 }
 
-func TestStage3_RevokeByClientID_Cascade(t *testing.T) {
+func TestRevokeByClientID_Cascade(t *testing.T) {
 	s := openTemp(t)
 	now := time.Now()
 	p := Principal{Name: "Op"}

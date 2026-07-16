@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// scanOutboundLinks is the reverse-link extractor (I3). It must resolve each
+// scanOutboundLinks is the reverse-link extractor. It must resolve each
 // inline link/image destination to the SAME project-relative target that
 // makeRewrite resolves to and compares against movedSrc, so the reverse-link
 // index's "R links to T" agrees with the rewriter's "R's link resolves to

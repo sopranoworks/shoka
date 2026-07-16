@@ -22,7 +22,7 @@ func TestNewClient_ProviderSwitch(t *testing.T) {
 		t.Errorf("gemini: got (%v, %v), want a client", c, err)
 	}
 	// Providers accept a base-URL override (ollama/proxy) without error.
-	if _, err := NewClient(LLMConfig{Provider: ProviderOpenAI, Model: "m", BaseURL: "http://localhost:18434/v1"}); err != nil {
+	if _, err := NewClient(LLMConfig{Provider: ProviderOpenAI, Model: "m", BaseURL: "http://localhost:11434/v1"}); err != nil {
 		t.Errorf("openai with base_url: unexpected error %v", err)
 	}
 	// Unknown provider is a clear error, not a silent fallback.

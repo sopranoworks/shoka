@@ -48,8 +48,7 @@ func TestRefRewriteRace_GetHistoryAndListFilesSince(t *testing.T) {
 	if os.Getenv("SHOKA_RACE_REPRO") == "" {
 		t.Skip("opt-in race reproduction: set SHOKA_RACE_REPRO=1 to run. " +
 			"Asserts ZERO ref-rewrite-race manifestations — RED when ref writes are not atomic " +
-			"(demonstrates the race), GREEN after the fix (its verification criterion). " +
-			"See reports/2026-06-02-sample-00019.md.")
+			"(demonstrates the race), GREEN after the fix (its verification criterion).")
 	}
 
 	s := newTestStorage(t) // creates ns/proj, starts the worker pool, Close+cleanup

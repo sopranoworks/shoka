@@ -77,7 +77,7 @@ func TestLogging_Protocol(t *testing.T) {
 	require.NotContains(t, logs, token, "bearer token must never appear in logs")
 
 	// Request visibility + write_file content redaction.
-	require.Contains(t, logs, "mcp message received", "§3.1 request line")
+	require.Contains(t, logs, "mcp message received", "request line")
 	require.Contains(t, logs, "rpc_method=tools/call")
 	require.Contains(t, logs, "rpc_id=")
 	require.Contains(t, logs, "<redacted ", "write_file content must be redacted with a byte-length placeholder")
@@ -87,8 +87,8 @@ func TestLogging_Protocol(t *testing.T) {
 	// SSE "endpoint" event; the session id is assigned on the initialize response's
 	// Mcp-Session-Id header, which the middleware surfaces as "mcp session
 	// established" with a session_id attribute.
-	require.Contains(t, logs, "mcp response sent", "§3.2 response line")
-	require.Contains(t, logs, "mcp session established", "§3.3 assigned session id must be logged")
+	require.Contains(t, logs, "mcp response sent", "response line")
+	require.Contains(t, logs, "mcp session established", "assigned session id must be logged")
 	require.Contains(t, logs, "session_id=", "session id correlation value must be visible")
 
 	// Session state (emitted by the SDK via the wired logger).

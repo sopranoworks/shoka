@@ -139,7 +139,7 @@ type EntrySecret struct {
 	Hash string `json:"hash,omitempty"` // hashHandle(secret); NEVER the raw secret
 }
 
-// SetSecret stores a confidential entry's client secret HASHED (hashHandle; Stage 0). An empty
+// SetSecret stores a confidential entry's client secret HASHED (hashHandle). An empty
 // secret clears it. The raw value is never persisted.
 func (e *RegistrationEntry) SetSecret(secret string) {
 	if secret == "" {

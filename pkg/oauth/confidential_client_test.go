@@ -60,7 +60,7 @@ func (h testAS) tokenBasic(t *testing.T, clientID, secret string, form url.Value
 	return rec
 }
 
-func TestStage3_ConfidentialTokenAuth(t *testing.T) {
+func TestConfidentialTokenAuth(t *testing.T) {
 	t.Run("client_secret_post + PKCE authenticates and issues with the pre-issued scope", func(t *testing.T) {
 		h := newTestAS(t)
 		clientID, secret := h.issueConfidential(t, "namespace:foo:r", time.Hour)
@@ -168,11 +168,11 @@ func TestStage3_ConfidentialTokenAuth(t *testing.T) {
 	})
 }
 
-// TestStage3_ConfidentialScopeEnforced: a confidential token's pre-issued scope is enforced by the
+// TestConfidentialScopeEnforced: a confidential token's pre-issued scope is enforced by the
 // authz gate — allowed on its namespace, denied on another. RED proof: if grantAuthorizationCode
 // ignored the entry scope (issued "*"), the token would be all-access and "bar" would be allowed —
 // this test would fail.
-func TestStage3_ConfidentialScopeEnforced(t *testing.T) {
+func TestConfidentialScopeEnforced(t *testing.T) {
 	h := newTestAS(t)
 	clientID, secret := h.issueConfidential(t, "namespace:foo:r", time.Hour)
 	code, verifier := h.confidentialCode(t, clientID)

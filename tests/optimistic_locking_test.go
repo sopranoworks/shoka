@@ -14,7 +14,7 @@ import (
 
 func newToolStorage(t *testing.T) *storage.FSGitStorage {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "shoka-phase3-*")
+	dir, err := os.MkdirTemp("", "shoka-locking-*")
 	require.NoError(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	s, err := storage.NewFSGitStorage(dir)
@@ -37,7 +37,7 @@ func drainTool(t *testing.T, s *storage.FSGitStorage) {
 // Two clients read the same etag, both attempt a write with that etag as
 // if_match; the first wins and the second receives a conflict carrying the
 // current etag.
-func TestPhase3_OptimisticLockingConflict(t *testing.T) {
+func TestOptimisticLockingConflict(t *testing.T) {
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)
@@ -74,7 +74,7 @@ func TestPhase3_OptimisticLockingConflict(t *testing.T) {
 	assert.Equal(t, "v2-A", content)
 }
 
-func TestPhase3_ListFilesSummariesIncludeETag(t *testing.T) {
+func TestListFilesSummariesIncludeETag(t *testing.T) {
 	s := newToolStorage(t)
 	ctx := context.Background()
 	write := tools.WriteFileHandler(s)

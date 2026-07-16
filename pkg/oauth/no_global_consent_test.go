@@ -13,7 +13,7 @@ import (
 //
 // These exercise the dynamic-trust path (the production wiring) so the only thing that can grant
 // consent is the store entry — there is no global credential anywhere in the AuthServer.
-func TestStage2e_ConsentRequiresPerDomain_NoGlobalFallback(t *testing.T) {
+func TestConsentRequiresPerDomain_NoGlobalFallback(t *testing.T) {
 	t.Run("trusted domain with NO per-domain consent is denied", func(t *testing.T) {
 		h := newTestAS(t)
 		h.useDynamicTrust()

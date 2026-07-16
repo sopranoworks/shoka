@@ -15,10 +15,10 @@ import (
 // Playwright spec — the CIMD metadata fetch is SSRF-hardened and cannot be hermetically
 // real-browser-tested.)
 
-// TestStage2c_CIMDTrustFromDynamicStore: after the switch, a CIMD host is trusted iff a
+// TestCIMDTrustFromDynamicStore: after the switch, a CIMD host is trusted iff a
 // "domain" entry covers it. Seed-skip RED: with the dynamic source set but NO entry, the
 // previously-trusted host no longer authorizes — proving the seed is what preserves behaviour.
-func TestStage2c_CIMDTrustFromDynamicStore(t *testing.T) {
+func TestCIMDTrustFromDynamicStore(t *testing.T) {
 	t.Run("seed skipped, untrusted, connect rejected", func(t *testing.T) {
 		h := newTestAS(t)
 		h.useDynamicTrust() // production trust source, but the store is unseeded
@@ -58,10 +58,10 @@ func TestStage2c_CIMDTrustFromDynamicStore(t *testing.T) {
 	})
 }
 
-// TestStage2c_DCRUntrustedDomainRejected: the DCR trust gate rejects a
+// TestDCRUntrustedDomainRejected: the DCR trust gate rejects a
 // registration whose redirect host is not a trusted "domain" entry (consistent with CIMD's
 // untrusted-domain rejection). A trusted host registers (covered by registerClient elsewhere).
-func TestStage2c_DCRUntrustedDomainRejected(t *testing.T) {
+func TestDCRUntrustedDomainRejected(t *testing.T) {
 	h := newTestAS(t)
 	// Do NOT trust untrusted.example. Register directly (registerClient would trust it).
 	body := `{"redirect_uris":["https://untrusted.example/cb"],"token_endpoint_auth_method":"none",` +
@@ -79,10 +79,10 @@ func TestStage2c_DCRUntrustedDomainRejected(t *testing.T) {
 	}
 }
 
-// TestStage2c_PerDomainConsent: the /authorize consent gate uses the domain's per-domain
+// TestPerDomainConsent: the /authorize consent gate uses the domain's per-domain
 // consent, distinct from the global. Presenting the per-domain secret authorizes; presenting
 // the (different) global one is rejected — proving the per-domain path is live, not the global.
-func TestStage2c_PerDomainConsent(t *testing.T) {
+func TestPerDomainConsent(t *testing.T) {
 	h := newTestAS(t)
 	h.useDynamicTrust()
 	const perDomain = "the-per-domain-consent-DISTINCT-from-global"
@@ -109,9 +109,9 @@ func TestStage2c_PerDomainConsent(t *testing.T) {
 	}
 }
 
-// TestStage2c_PerDomainTTL: token issuance uses the domain's EffectiveTTL (here distinct from
+// TestPerDomainTTL: token issuance uses the domain's EffectiveTTL (here distinct from
 // the global default), proving the issuance TTL is now per-domain.
-func TestStage2c_PerDomainTTL(t *testing.T) {
+func TestPerDomainTTL(t *testing.T) {
 	h := newTestAS(t)
 	h.useDynamicTrust()
 	const domainAccess = 2 * time.Hour // != the global 1h default

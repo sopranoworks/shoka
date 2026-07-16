@@ -160,7 +160,7 @@ func TestRegistrations_LenientDecodeReservedFields(t *testing.T) {
 	}
 
 	// A "future" record with an unknown key, written directly, still decodes (forward-compat).
-	futureJSON := []byte(`{"id":"future-id","registration_mode":"confidential","identifier":"fc","created_at":"2026-06-20T00:00:00Z","a_stage9_field":{"x":1}}`)
+	futureJSON := []byte(`{"id":"future-id","registration_mode":"confidential","identifier":"fc","created_at":"2026-06-20T00:00:00Z","a_future_field":{"x":1}}`)
 	if err := s.db.Update(func(tx *bolt.Tx) error {
 		return tx.Bucket([]byte(registrationsBucket)).Put([]byte("future-id"), futureJSON)
 	}); err != nil {

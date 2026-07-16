@@ -275,7 +275,7 @@ func isMDSpace(b byte) bool { return b == ' ' || b == '\t' || b == '\n' || b == 
 // resolveLinkTarget resolves the destination span [pStart,pStop) of an inline
 // link/image in referrerPath to its project-relative slash target — the SAME
 // normalisation makeRewrite compares against movedSrc and the reverse-link index
-// (I3) records as an outbound link. It returns ("", false) for a destination
+// records as an outbound link. It returns ("", false) for a destination
 // that is not an internal project-file reference: a pure same-page anchor, or an
 // external URL (one with a scheme like http: or mailto:). This is the single
 // shared resolver so "the index says R links to T" and "the rewriter rewrites R
@@ -319,7 +319,7 @@ func derivedOutboundLinks(rel string, content []byte) []string {
 // targets of every internal inline link/image in content, resolved relative to
 // referrerPath via resolveLinkTarget (the same resolver makeRewrite uses).
 // Protected (code/HTML) ranges, external URLs, and pure same-page anchors are
-// excluded. It is the reverse-link index's extractor (I3): the forward map
+// excluded. It is the reverse-link index's extractor: the forward map
 // file → [outbound targets] the store inverts to answer "who links to P". It
 // returns nil when there are no internal outbound links.
 func scanOutboundLinks(content []byte, referrerPath string) []string {

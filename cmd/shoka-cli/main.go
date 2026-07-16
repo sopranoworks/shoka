@@ -76,7 +76,7 @@ func run(args []string) error {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprint(w, `shoka-cli — shoka notes-main CLI (thin MCP client)
+	fmt.Fprint(w, `shoka-cli — Shoka maintenance CLI (thin MCP client)
 
 Usage:
   shoka-cli auth      [--env NAME] [--endpoint URL] [--token-file PATH] \
