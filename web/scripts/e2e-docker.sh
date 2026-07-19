@@ -13,7 +13,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WEB_DIR="$(dirname "$SCRIPT_DIR")"
 REPO_DIR="$(dirname "$WEB_DIR")"
 
-PW_VERSION=$(node -e "console.log(require('$WEB_DIR/node_modules/@playwright/test/package.json').version)")
+# Resolve @playwright/test via node's module resolution from the web dir so this
+# works whether the dep is hoisted to the repo-root node_modules (npm workspace)
+# or lives in web/node_modules (standalone).
+PW_VERSION=$(cd "$WEB_DIR" && node -p "require('@playwright/test/package.json').version")
 IMAGE="mcr.microsoft.com/playwright:v${PW_VERSION}-noble"
 
 GOROOT="$(go env GOROOT 2>/dev/null || true)"
