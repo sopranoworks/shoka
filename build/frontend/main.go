@@ -52,7 +52,7 @@ func main() {
 		Metafile: true,
 		Write:    true,
 		Plugins: []esbuild.Plugin{
-			webCorePlugin(),
+			compatPlugin(),
 			esbuildplugin.New(index),
 		},
 		Loader: map[string]esbuild.Loader{
@@ -90,34 +90,25 @@ func main() {
 	fmt.Println("build/frontend: done")
 }
 
-func webCorePlugin() esbuild.Plugin {
-	webCoreSrc, _ := filepath.Abs("packages/web-core/src")
-
-	exports := map[string]string{
-		".":                  "index.ts",
-		"./tokens.css":       "styles/tokens.css",
-		"./pages/SettingsPage": "pages/SettingsPage.tsx",
+// compatPlugin resolves react-markdown/vfile's Node.js subpath imports
+// (#-prefixed), identical to GitCote's build/frontend. @shoka/web-core itself
+// is resolved from the lockfile by esbuildplugin (npmgo) — no hand-written
+// alias — exactly the way GitCote's own embed build resolves it.
+func compatPlugin() esbuild.Plugin {
+	subpathImports := map[string]string{
+		"#minpath": "vfile/lib/minpath.browser.js",
+		"#minproc": "vfile/lib/minproc.browser.js",
+		"#minurl":  "vfile/lib/minurl.browser.js",
 	}
 
 	return esbuild.Plugin{
-		Name: "shoka-web-core",
+		Name: "compat",
 		Setup: func(build esbuild.PluginBuild) {
-			build.OnResolve(esbuild.OnResolveOptions{Filter: `^@shoka/web-core`}, func(args esbuild.OnResolveArgs) (esbuild.OnResolveResult, error) {
-				subpath := strings.TrimPrefix(args.Path, "@shoka/web-core")
-				if subpath == "" {
-					subpath = "."
-				} else {
-					subpath = "." + subpath
+			build.OnResolve(esbuild.OnResolveOptions{Filter: `^#`}, func(args esbuild.OnResolveArgs) (esbuild.OnResolveResult, error) {
+				if target, ok := subpathImports[args.Path]; ok {
+					return esbuild.OnResolveResult{Path: target, Namespace: "npmgo"}, nil
 				}
-
-				if target, ok := exports[subpath]; ok {
-					return esbuild.OnResolveResult{
-						Path: filepath.Join(webCoreSrc, target),
-					}, nil
-				}
-
-				resolved := filepath.Join(webCoreSrc, strings.TrimPrefix(subpath, "./"))
-				return esbuild.OnResolveResult{Path: resolved}, nil
+				return esbuild.OnResolveResult{}, nil
 			})
 		},
 	}

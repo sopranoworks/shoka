@@ -10,7 +10,7 @@ import {
   Link,
 } from '@tanstack/react-router'
 
-vi.mock('../../../packages/web-core/src/lib/queries', async (importOriginal) => {
+vi.mock('../../../node_modules/@shoka/web-core/src/lib/queries', async (importOriginal) => {
   const orig = await importOriginal<Record<string, unknown>>()
   return { ...orig, useTreeQuery: () => ({ data: [], isError: false }) }
 })

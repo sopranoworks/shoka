@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const request = vi.fn()
-vi.mock('../../../packages/web-core/src/lib/wsClient', async (importOriginal) => ({
+vi.mock('../../../node_modules/@shoka/web-core/src/lib/wsClient', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   wsClient: () => ({ request }),
 }))
