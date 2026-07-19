@@ -33,13 +33,12 @@ vi.mock('../../../node_modules/@shoka/web-core/src/components/FileTree', () => (
 }))
 
 import {
-  Sidebar,
   ShellProvider,
-  ContentProvider,
   ToastProvider,
   useSimpleRailControls,
   useNoopRailReset,
 } from '@shoka/web-core'
+import { Sidebar, ContentProvider } from '@shoka/web-core/repo-screens'
 
 const minShell = {
   railItems: [],

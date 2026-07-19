@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { lineDiff } from '@shoka/web-core'
+import { lineDiff } from '@shoka/web-core/repo-screens'
 
 describe('lineDiff', () => {
   it('all-same content yields only same rows', () => {

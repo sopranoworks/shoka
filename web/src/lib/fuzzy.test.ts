@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { fuzzyScore, fuzzyFilter } from '@shoka/web-core'
+import { fuzzyScore, fuzzyFilter } from '@shoka/web-core/repo-screens'
 
 describe('fuzzyScore', () => {
   it('returns 0 for an empty query', () => {

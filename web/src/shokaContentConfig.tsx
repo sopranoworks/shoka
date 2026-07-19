@@ -1,13 +1,12 @@
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useDragDropManager } from 'react-dnd'
+import { useToast, type TreeNode } from '@shoka/web-core'
 import {
-  useToast,
   sidebarStyles,
   fileTreeStyles,
   type ContentConfig,
-  type TreeNode,
-} from '@shoka/web-core'
+} from '@shoka/web-core/repo-screens'
 import { FileDropzone } from './components/FileDropzone'
 import {
   useMoveController,

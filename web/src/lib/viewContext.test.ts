@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { deriveViewContext } from '@shoka/web-core'
+import { deriveViewContext } from '@shoka/web-core/repo-screens'
 
 describe('deriveViewContext', () => {
   it('recognises home', () => {

@@ -21,7 +21,7 @@ vi.mock('../../../node_modules/@shoka/web-core/src/lib/queries', async (importOr
   useDiffQuery: (...a: unknown[]) => useDiffQuery(...a),
 }))
 
-import { HistoryPage } from '@shoka/web-core'
+import { HistoryPage } from '@shoka/web-core/repo-screens'
 
 const COMMITS = [
   {

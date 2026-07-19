@@ -11,7 +11,8 @@ import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { moveFile } from './fileOps'
 import { validateFilePath } from './pathValidation'
-import { deriveViewContext, PromptDialog, type FileContent } from '@shoka/web-core'
+import { PromptDialog, type FileContent } from '@shoka/web-core'
+import { deriveViewContext } from '@shoka/web-core/repo-screens'
 import { MoveCollisionWarning } from '../components/MoveCollisionWarning'
 
 // The single controller every move surface (dialog, palette, inline rename,

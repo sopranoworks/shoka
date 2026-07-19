@@ -18,7 +18,7 @@ vi.mock('../../../node_modules/@shoka/web-core/src/lib/queries', async (importOr
   }),
 }))
 
-import { RepoListPage } from '@shoka/web-core'
+import { RepoListPage } from '@shoka/web-core/repo-screens'
 
 function renderPage() {
   const rootRoute = createRootRoute()

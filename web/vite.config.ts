@@ -19,6 +19,7 @@ const webCoreAlias: Record<string, string> = localWebCore
   ? {
       '@shoka/web-core/tokens.css': path.join(localWebCore, 'styles/tokens.css'),
       '@shoka/web-core/pages/SettingsPage': path.join(localWebCore, 'pages/SettingsPage.tsx'),
+      '@shoka/web-core/repo-screens': path.join(localWebCore, 'repo-screens.ts'),
       '@shoka/web-core': path.join(localWebCore, 'index.ts'),
       // Force singletons so the aliased source shares the app's own copies
       // (duplicate React / context providers are runtime-breaking).

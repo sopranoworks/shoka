@@ -9,13 +9,15 @@ import {
   useEditSignal,
   useMediaQuery,
   useTheme,
-  languageForPath,
-  useDebouncedValue,
-  classifyFile,
   Markdown,
   DiffView,
   PromptDialog,
 } from '@shoka/web-core'
+import {
+  languageForPath,
+  useDebouncedValue,
+  classifyFile,
+} from '@shoka/web-core/repo-screens'
 import { useEditorBuffer } from '../lib/useEditorBuffer'
 import { saveFile, readFileFresh, fileExists } from '../lib/fileOps'
 import { ConflictBanner } from '../components/ConflictBanner'
