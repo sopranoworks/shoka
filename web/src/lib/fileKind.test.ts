@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { classifyFile } from '@shoka/web-core'
+import { classifyFile } from '@shoka/web-core/repo-screens'
 
 describe('classifyFile', () => {
   it('treats .md and .markdown as markdown', () => {

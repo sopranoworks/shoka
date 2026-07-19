@@ -4,7 +4,7 @@ import {
   flattenFilePaths,
   ancestorDirs,
   namespacesOf,
-} from '@shoka/web-core'
+} from '@shoka/web-core/repo-screens'
 import type { FileNode } from '@shoka/web-core'
 
 const tree: FileNode[] = [

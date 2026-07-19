@@ -6,14 +6,14 @@ import {
   Outlet,
   redirect,
 } from '@tanstack/react-router'
+import { Shell } from '@shoka/web-core'
 import {
-  Shell,
   RepoListPage,
   ProjectPage,
   BlobPage,
   HistoryPage,
   SearchPage,
-} from '@shoka/web-core'
+} from '@shoka/web-core/repo-screens'
 import { RouteFallback } from './components/RouteFallback'
 
 // The editor route pulls in CodeMirror and the @codemirror/lang-* packages —

@@ -8,12 +8,11 @@ import {
   createMemoryHistory,
 } from '@tanstack/react-router'
 import {
-  Sidebar,
   ShellProvider,
-  ContentProvider,
   useSimpleRailControls,
   useNoopRailReset,
 } from '@shoka/web-core'
+import { Sidebar, ContentProvider } from '@shoka/web-core/repo-screens'
 
 const minShell = {
   railItems: [],
