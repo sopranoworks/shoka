@@ -11,9 +11,11 @@ import {
   ShellProvider,
   ToastProvider,
   AdminProvider,
+  CoreScreensProvider,
 } from '@shoka/web-core'
 import { AuthGate } from '@shoka/web-core'
 import { shokaShellConfig } from './shokaShellConfig'
+import { shokaCoreScreensConfig } from './shokaCoreScreensConfig'
 import './styles/global.css'
 
 const queryClient = new QueryClient({
@@ -32,9 +34,11 @@ createRoot(document.getElementById('root')!).render(
               <AdminProvider>
                 <PaletteProvider>
                   <ShellProvider value={shokaShellConfig}>
-                    <AuthGate appName="Shoka">
-                      <RouterProvider router={router} />
-                    </AuthGate>
+                    <CoreScreensProvider value={shokaCoreScreensConfig}>
+                      <AuthGate appName="Shoka">
+                        <RouterProvider router={router} />
+                      </AuthGate>
+                    </CoreScreensProvider>
                   </ShellProvider>
                 </PaletteProvider>
               </AdminProvider>
