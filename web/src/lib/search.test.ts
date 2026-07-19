@@ -6,7 +6,7 @@ vi.mock('../../../node_modules/@shoka/web-core/src/lib/wsClient', async (importO
   wsClient: () => ({ request }),
 }))
 
-import { searchFiles } from '@shoka/web-core'
+import { searchFiles } from '@shoka/web-core/repo-screens'
 
 describe('searchFiles', () => {
   beforeEach(() => {

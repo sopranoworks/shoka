@@ -16,15 +16,17 @@ vi.mock('../../../node_modules/@shoka/web-core/src/lib/queries', async (importOr
 })
 
 import {
-  Sidebar,
   ShellProvider,
-  ContentProvider,
   ToastProvider,
   useSimpleRailControls,
   useNoopRailReset,
+} from '@shoka/web-core'
+import {
+  Sidebar,
+  ContentProvider,
   sidebarStyles,
   dirOf,
-} from '@shoka/web-core'
+} from '@shoka/web-core/repo-screens'
 
 const minShell = {
   railItems: [],
