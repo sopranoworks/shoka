@@ -42,7 +42,10 @@ Beyond basic file CRUD, Shoka provides — see the linked docs for the detail:
 
 ## Install
 
-Four ways to install Shoka, in order of preference for a server:
+The `shoka` server embeds a compiled web frontend, so installs come in two
+kinds: **prebuilt** (the `.deb` — no toolchain needed) and **from source**
+(which must run the frontend build before installing — plain `go install`
+cannot, which is what `fuigo` is for). In order of preference for a server:
 
 - **Debian/Ubuntu `.deb` — recommended for Linux servers.** Download the package
   for your architecture (`amd64` or `arm64`) from the
@@ -56,37 +59,41 @@ Four ways to install Shoka, in order of preference for a server:
   `/etc/shoka/shoka.yaml` config, a systemd unit, and a `/var/lib/shoka` data
   directory owned by a dedicated `shoka` user (it does **not** auto-start). Then
   edit the config and `sudo systemctl enable --now shoka`. Full walkthrough:
-  [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (*Installation*).
+  [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (*Installation*). The `.deb` is the
+  only prebuilt artifact; there are no standalone binary downloads.
 
-- **`go install` — any platform with a Go toolchain.** Install both binaries
-  directly from the repository:
-
-  ```sh
-  go install github.com/sopranoworks/shoka/cmd/shoka@latest
-  go install github.com/sopranoworks/shoka/cmd/shoka-cli@latest
-  ```
-
-  They land in `~/go/bin` (`$(go env GOBIN)` — put it on your `PATH`). `@latest`
-  takes the newest tagged release; pin an exact one with `@vX.Y.Z`. See
-  [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (*Installation*).
-
-- **`fuigo` — any platform with a Go toolchain.** `fuigo` is a
-  `go install` wrapper that runs Shoka's pre-build steps (frontend asset
-  compilation) automatically before installing the binary:
+- **`fuigo` — build from source, any platform with a Go toolchain.** The `shoka`
+  server embeds a compiled frontend, so it needs a pre-build step that plain
+  `go install` cannot run. `fuigo` is a `go install` wrapper that runs Shoka's
+  declared pre-build steps (the frontend bundle) first, then installs:
 
   ```sh
   go install github.com/sopranoworks/fuigo/cmd/fuigo@latest
   fuigo github.com/sopranoworks/shoka/cmd/shoka@latest
   ```
 
-  `fuigo` reads the project's `fuigo.yaml` to discover the required pre-build
-  steps, shows them for confirmation, then builds and installs in one shot.
-  Pass `--dry-run` to build without installing, or `--list` to inspect the
-  steps. See [`fuigo.yaml`](fuigo.yaml) for the current step definition.
+  `fuigo` reads the project's [`fuigo.yaml`](fuigo.yaml), shows the steps for
+  confirmation, then builds and installs in one shot; the binaries land in
+  `~/go/bin` (`$(go env GOBIN)` — put it on your `PATH`). Pass `--dry-run` to
+  build (frontend + `go build`) without installing, or `--list` to inspect the
+  steps. This is the supported from-source install for the server.
+
+- **`go install` — for `shoka-cli` only.** The CLI has no embedded frontend, so
+  it installs directly:
+
+  ```sh
+  go install github.com/sopranoworks/shoka/cmd/shoka-cli@latest
+  ```
+
+  Plain `go install` of the **server** (`cmd/shoka`) does **not** work: the
+  published module does not carry the compiled frontend the server embeds, so
+  the build fails — use the `.deb` or `fuigo` above instead. `@latest` takes the
+  newest tagged release; pin an exact one with `@vX.Y.Z`. See
+  [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (*Installation*).
 
 - **Homebrew (macOS) — planned.** A source formula for `brew install` /
-  `brew services` is planned; none is published yet. On macOS today, use
-  `go install` or build from source (*Quick start* below).
+  `brew services` is planned; none is published yet. On macOS today, use `fuigo`
+  (server) or `go install` (CLI), or build from source (*Quick start* below).
 
 **Supported platforms.** The `.deb` targets currently-supported Debian/Ubuntu
 releases (Ubuntu 22.04 + 24.04 LTS, Debian 12 + 13) and their derivatives, on
