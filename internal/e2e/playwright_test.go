@@ -174,7 +174,20 @@ func repoRoot(t *testing.T) string {
 
 func readPWVersion(t *testing.T, webDir string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(webDir, "node_modules", "@playwright", "test", "package.json"))
+	// @playwright/test may be hoisted to the repo-root node_modules (npm
+	// workspace layout) or live in web/node_modules (standalone layout);
+	// check both so the harness is agnostic to npm's hoisting decision.
+	candidates := []string{
+		filepath.Join(webDir, "node_modules", "@playwright", "test", "package.json"),
+		filepath.Join(filepath.Dir(webDir), "node_modules", "@playwright", "test", "package.json"),
+	}
+	var data []byte
+	var err error
+	for _, p := range candidates {
+		if data, err = os.ReadFile(p); err == nil {
+			break
+		}
+	}
 	if err != nil {
 		t.Fatalf("cannot read playwright version (run npm install first): %v", err)
 	}

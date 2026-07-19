@@ -14,7 +14,7 @@ import {
 const useHistoryQuery = vi.fn()
 const useFileAtQuery = vi.fn()
 const useDiffQuery = vi.fn()
-vi.mock('../../../packages/web-core/src/lib/queries', async (importOriginal) => ({
+vi.mock('../../../node_modules/@shoka/web-core/src/lib/queries', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useHistoryQuery: (...a: unknown[]) => useHistoryQuery(...a),
   useFileAtQuery: (...a: unknown[]) => useFileAtQuery(...a),

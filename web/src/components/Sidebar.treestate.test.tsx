@@ -10,7 +10,7 @@ import {
   createMemoryHistory,
 } from '@tanstack/react-router'
 
-vi.mock('../../../packages/web-core/src/lib/queries', async (importOriginal) => {
+vi.mock('../../../node_modules/@shoka/web-core/src/lib/queries', async (importOriginal) => {
   const orig = await importOriginal<Record<string, unknown>>()
   return {
     ...orig,
@@ -21,7 +21,7 @@ vi.mock('../../../packages/web-core/src/lib/queries', async (importOriginal) => 
   }
 })
 
-vi.mock('../../../packages/web-core/src/components/FileTree', () => ({
+vi.mock('../../../node_modules/@shoka/web-core/src/components/FileTree', () => ({
   FileTree: ({ openMode }: { openMode?: string }) => (
     <div data-testid="filetree" data-openmode={openMode} />
   ),

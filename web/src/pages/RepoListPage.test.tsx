@@ -8,7 +8,7 @@ import {
   createMemoryHistory,
 } from '@tanstack/react-router'
 
-vi.mock('../../../packages/web-core/src/lib/queries', async (importOriginal) => ({
+vi.mock('../../../node_modules/@shoka/web-core/src/lib/queries', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useProjectsQuery: () => ({
     data: [],
