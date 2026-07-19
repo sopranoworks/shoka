@@ -1,4 +1,4 @@
-import { wsClient } from './wsClient'
+import { wsClient } from '@shoka/web-core'
 
 // ClassifierStatus is the vector index / embedding classifier health.
 export interface ClassifierStatus {
