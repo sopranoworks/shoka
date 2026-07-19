@@ -4,7 +4,6 @@ import { MyAccountPage } from './MyAccountPage'
 import { UserManagementPage } from './UserManagementPage'
 import { ConnectionsPage } from './ConnectionsPage'
 import { NamespaceManagementPage } from './NamespaceManagementPage'
-import { LibrarianStatusPage } from './LibrarianStatusPage'
 import { ServerInfoPage } from './ServerInfoPage'
 import { useIsSuperUser, useManagesAnyNamespace } from '../lib/authStatus'
 import { SETTINGS_ITEMS, type SettingsItem } from '../lib/settingsRegistry'
@@ -21,7 +20,6 @@ const BUILTIN_COMPONENTS: Record<string, ComponentType> = {
   users: UserManagementPage,
   oauth: ConnectionsPage,
   namespaces: NamespaceManagementPage,
-  librarian: LibrarianStatusPage,
 }
 
 function Placeholder({ title, body }: { title: string; body: string }) {
