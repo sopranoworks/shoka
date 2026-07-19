@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   RouterProvider,
   createRootRoute,
@@ -18,6 +19,7 @@ import {
   Sidebar,
   ShellProvider,
   ContentProvider,
+  ToastProvider,
   useSimpleRailControls,
   useNoopRailReset,
   sidebarStyles,
@@ -85,7 +87,13 @@ function renderExplorer(url: string) {
     ]),
     history: createMemoryHistory({ initialEntries: [url] }),
   })
-  render(<RouterProvider router={router as never} />)
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ToastProvider>
+        <RouterProvider router={router as never} />
+      </ToastProvider>
+    </QueryClientProvider>,
+  )
   return router
 }
 
