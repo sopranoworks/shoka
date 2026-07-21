@@ -27,7 +27,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/internal/storage/wal"
 	"github.com/sopranoworks/shoka/internal/storage/walworker"
-	"github.com/sopranoworks/shoka/internal/utils"
+	"github.com/sopranoworks/shoka/pkg/reposcaffold"
 )
 
 // FSGitStorage implements StorageService with the file system as the ground
@@ -531,16 +531,10 @@ func (s *FSGitStorage) Close() error {
 func projectKey(namespace, projectName string) string { return namespace + "/" + projectName }
 
 func (s *FSGitStorage) getProjectPath(namespace, projectName string) (string, error) {
-	if namespace == "" {
-		namespace = "default"
-	}
-	if !utils.IsValidName(namespace) {
-		return "", fmt.Errorf("invalid namespace: %s", namespace)
-	}
-	if !utils.IsValidName(projectName) {
-		return "", fmt.Errorf("invalid project name: %s", projectName)
-	}
-	return filepath.Join(s.baseDir, namespace, projectName), nil
+	// Path resolution + name validation are the shared reposcaffold primitive:
+	// default the namespace, validate both segments the
+	// same GitHub-style way, and join under baseDir.
+	return reposcaffold.ProjectPath(s.baseDir, namespace, projectName)
 }
 
 // ProjectPath returns the absolute working-tree path of a project, validating
@@ -588,22 +582,21 @@ func (s *FSGitStorage) CreateProjectCtx(ctx context.Context, namespace, projectN
 	if namespace == "" {
 		namespace = DefaultNamespace
 	}
-	projectPath, err := s.getProjectPath(namespace, projectName)
+	// Directory creation + git init are the shared reposcaffold primitive.
+	// Options{} ⇒ non-bare, go-git's default HEAD, no
+	// extra config, 0o755 — the same as a plain MkdirAll+PlainInit.
+	// Shoka never receives git pushes (mutations flow through its
+	// WAL/commit path), so it needs no default-branch or
+	// receive.denyCurrentBranch option.
+	res, err := reposcaffold.Create(s.baseDir, namespace, projectName, reposcaffold.Options{})
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(projectPath, 0o755); err != nil {
-		return fmt.Errorf("failed to create project directory: %w", err)
-	}
-	_, err = git.PlainInit(projectPath, false)
-	if err != nil {
-		if err == git.ErrRepositoryAlreadyExists {
-			// Re-creating an existing project is not a user-visible mutation, but the
-			// managed record must still be consistent: ensure the project
-			// (and its parent namespace) are registered as managed even on this path.
-			return s.registerManagedProject(namespace, projectName)
-		}
-		return fmt.Errorf("failed to initialize git repository: %w", err)
+	if res.AlreadyExisted {
+		// Re-creating an existing project is not a user-visible mutation, but the
+		// managed record must still be consistent: ensure the project (and its
+		// parent namespace) are registered as managed even on this path.
+		return s.registerManagedProject(namespace, projectName)
 	}
 	s.setState(namespace, projectName, StateHealthy)
 	// Catalog: the new project gets a catalog DB. catalogFor opens it if a stale DB
@@ -835,31 +828,14 @@ func (s *FSGitStorage) StatModTime(namespace, projectName, path string) (time.Ti
 
 // ListProjects returns a list of project names within a namespace.
 func (s *FSGitStorage) ListProjects(namespace string) ([]string, error) {
-	if namespace == "" {
-		namespace = "default"
-	}
-	if !utils.IsValidName(namespace) {
-		return nil, fmt.Errorf("invalid namespace: %s", namespace)
-	}
-	namespacePath := filepath.Join(s.baseDir, namespace)
-	entries, err := os.ReadDir(namespacePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []string{}, nil
-		}
-		return nil, fmt.Errorf("failed to read namespace directory: %w", err)
-	}
-	var projects []string
-	for _, entry := range entries {
-		// Share the single project-eligibility predicate with discoverProjects
-		// so the listing the UI/MCP uses can never diverge from discovery: a
-		// dot-prefixed Shoka-internal dir (.shoka-lostfound, .shoka, .drafts, .git) or
-		// a repo-less leftover is not a project and must not be listed.
-		if classifyProjectEntry(namespacePath, entry) == entryProject {
-			projects = append(projects, entry.Name())
-		}
-	}
-	return projects, nil
+	// Per-namespace enumeration is the shared reposcaffold primitive:
+	// default+validate the namespace, os.ReadDir the namespace dir,
+	// and keep the dir && non-dot && has-.git entries in lexicographic order.
+	// This still agrees with discoverProjects's classifyProjectEntry (the
+	// single-predicate invariant): both decide "is this a project" through the
+	// same reposcaffold.HasGitRepo git check plus the identical dir/dot rule, so
+	// the UI/MCP listing can never diverge from discovery.
+	return reposcaffold.ListProjects(s.baseDir, namespace)
 }
 
 // DeleteFile deletes a file with no optimistic-concurrency check.

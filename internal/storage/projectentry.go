@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/sopranoworks/shoka/pkg/reposcaffold"
 )
 
 // projectEntryKind classifies a namespace-level directory entry for the two
@@ -39,7 +41,7 @@ func classifyProjectEntry(namespacePath string, entry os.DirEntry) projectEntryK
 	if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 		return entrySkip
 	}
-	if !hasGitRepo(filepath.Join(namespacePath, entry.Name())) {
+	if !reposcaffold.HasGitRepo(filepath.Join(namespacePath, entry.Name())) {
 		return entryLeftover
 	}
 	return entryProject
