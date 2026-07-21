@@ -16,14 +16,41 @@ const (
 	// goGitImportPrefix matches go-git and every sub-package.
 	goGitImportPrefix = "github.com/go-git/go-git"
 
-	// allowedDir is the ONE directory tree permitted to import go-git: the
-	// storage submodule owns all git access. The allowlist is an exact path
-	// prefix, NOT a pattern, and there is deliberately NO _test.go exemption —
-	// a production OR a test file outside this tree that imports go-git fails.
-	// (Cross-package test helpers that legitimately need git live inside this
-	// tree; tests elsewhere assert through the submodule's public API.)
+	// allowedDir is the primary directory tree permitted to import go-git: the
+	// storage submodule owns all of Shoka's git access. The allowlist is an
+	// exact path prefix, NOT a pattern, and there is deliberately NO _test.go
+	// exemption — a production OR a test file outside the allowed trees that
+	// imports go-git fails. (Cross-package test helpers that legitimately need
+	// git live inside these trees; tests elsewhere assert through the public API.)
 	allowedDir = "internal/storage"
 )
+
+// goGitAllowedDirs are the directory trees permitted to import go-git. Beyond
+// the storage submodule, the shared git-repo scaffolding seam pkg/reposcaffold
+// is allowed (2026-07-22 reposcaffold promotion): the namespace/project
+// directory-create + git-init logic was hand-copied across the service family
+// (Shoka, GitCote) and is now promoted to the pkg module so services share one
+// implementation across the internal/ visibility boundary. This does NOT
+// scatter git access into app code — only internal/storage calls reposcaffold's
+// git functions, so reposcaffold is storage's implementation-detail dependency,
+// not a new app-level git surface. reposcaffold's go-git use is confined to repo
+// CONSTRUCTION (PlainInit + at-init HEAD/config), exactly the category Anchor 3
+// deems safe (before any reader can observe the project), so it does not reopen
+// the 2026-06-02 ref-write race. Anchor 3 (below) is deliberately NOT widened to
+// reposcaffold: it must keep banning runtime ref writes in storage, and
+// reposcaffold does only safe constructor ops.
+var goGitAllowedDirs = []string{"internal/storage", "pkg/reposcaffold"}
+
+// underAllowedGoGitDir reports whether a module-relative path lies within one of
+// the go-git-permitted trees.
+func underAllowedGoGitDir(rel string) bool {
+	for _, d := range goGitAllowedDirs {
+		if rel == d || strings.HasPrefix(rel, d+"/") {
+			return true
+		}
+	}
+	return false
+}
 
 // skipDirs are directory names pruned from the module-wide scan: VCS, the JS web
 // app, build output, and runtime data. testdata is pruned too — the go tool
@@ -74,7 +101,7 @@ func scanGoGitImports(t *testing.T, walkRoot, modRoot string, pruneTestdata bool
 			return rerr
 		}
 		rel = filepath.ToSlash(rel)
-		if rel != allowedDir && !strings.HasPrefix(rel, allowedDir+"/") {
+		if !underAllowedGoGitDir(rel) {
 			violations = append(violations, rel)
 		}
 		return nil
@@ -110,10 +137,11 @@ func TestNoGoGitImportsOutsideStorage(t *testing.T) {
 	root := moduleRoot(t)
 	violations := scanGoGitImports(t, root, root, true)
 	if len(violations) > 0 {
-		t.Fatalf("go-git imported outside %s/ (Anchor 1 violation):\n  %s\n\n"+
-			"All git access must go through the storage submodule's business-intent API; "+
-			"no go-git import is permitted elsewhere (2026-06-01 gitwrap directive).",
-			allowedDir, strings.Join(violations, "\n  "))
+		t.Fatalf("go-git imported outside %v (Anchor 1 violation):\n  %s\n\n"+
+			"Git access must go through the storage submodule's business-intent API or the "+
+			"shared pkg/reposcaffold scaffolding seam; no go-git import is permitted elsewhere "+
+			"(2026-06-01 gitwrap directive; 2026-07-22 reposcaffold promotion).",
+			goGitAllowedDirs, strings.Join(violations, "\n  "))
 	}
 }
 
