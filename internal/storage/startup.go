@@ -13,6 +13,7 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/sopranoworks/shoka/internal/storage/catalog"
+	"github.com/sopranoworks/shoka/pkg/reposcaffold"
 )
 
 // projectRef identifies a project on disk.
@@ -103,8 +104,7 @@ func (s *FSGitStorage) discoverProjects() ([]projectRef, []leftover) {
 // one). Used by the write-path guard (checkWritable) and discovery, so neither the
 // mutation path nor catalog init ever treats a repo-less directory as a project.
 func hasGitRepo(projectPath string) bool {
-	_, err := os.Stat(filepath.Join(projectPath, ".git"))
-	return err == nil
+	return reposcaffold.HasGitRepo(projectPath)
 }
 
 // StartupInit performs the blocking startup gate (directive §6): it drains the
