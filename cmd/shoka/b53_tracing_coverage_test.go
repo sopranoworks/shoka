@@ -93,7 +93,7 @@ func TestB53_OAuthListener_TokenBearingInitialize401OnRoot_FullyTraced(t *testin
 				return auth.Principal{}, auth.ReasonInvalidToken, false
 			},
 		})
-		return httplog.Middleware(logger)(oauthListenerHandler(oauth.DiscoveryConfig{Logger: logger}, nil, inner, a))
+		return httplog.Middleware(logger)(oauth.ListenerHandler(oauth.DiscoveryConfig{Logger: logger}, nil, inner, a, "mcp-dispatch"))
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/", nil) // path=/ — the proxy-rewritten target

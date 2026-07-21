@@ -99,7 +99,7 @@ func TestB57_ConfigParse_DumpFlagReachesField(t *testing.T) {
 
 // LIVE-PATH PROOF on the OAuth surface: a representative OAuth MCP request (valid
 // bearer, JSON body) driven through the real oauth chain (httplog + the OAuth
-// authenticator + oauthListenerHandler) wrapped by tracedHandler with the
+// authenticator + oauth.ListenerHandler) wrapped by tracedHandler with the
 // config-loaded flag emits BOTH dump lines with completeness (method, all headers,
 // full body, status). B-59: the dump is now RAW — secrets appear VERBATIM and the
 // «redacted» marker / Authorization fingerprint substitution never appear.
@@ -126,7 +126,7 @@ func TestB59_LivePath_OAuth_DumpFiresVerbatimNoRedaction(t *testing.T) {
 		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":"ok","access_token":"SECRET-ACCESS"}`))
 	})
 
-	oauthInner := httplog.Middleware(slog.Default())(oauthListenerHandler(oauth.DiscoveryConfig{}, nil, inner, oauthAuth))
+	oauthInner := httplog.Middleware(slog.Default())(oauth.ListenerHandler(oauth.DiscoveryConfig{}, nil, inner, oauthAuth, "mcp-dispatch"))
 
 	// A representative OAuth MCP request: POST to the catch-all with a valid bearer and
 	// a body that carries a (formerly redacted) code_verifier plus non-secret content —
@@ -211,10 +211,10 @@ func TestB57_LivePath_AllThreeSurfaces_DumpFires(t *testing.T) {
 		},
 		{
 			surface: "mcp-oauth",
-			inner: httplog.Middleware(slog.Default())(oauthListenerHandler(
+			inner: httplog.Middleware(slog.Default())(oauth.ListenerHandler(
 				oauth.DiscoveryConfig{}, nil,
 				auth.New(auth.Config{}).Middleware(okHandler()),
-				auth.New(auth.Config{}))),
+				auth.New(auth.Config{}), "mcp-dispatch")),
 			req: httptest.NewRequest(http.MethodGet, "/.well-known/oauth-protected-resource", nil),
 		},
 	}

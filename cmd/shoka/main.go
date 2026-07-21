@@ -364,45 +364,54 @@ func main() {
 	var authServer *oauth.AuthServer
 	var oauthStore *oauthstore.Store
 	if oauthEnabled {
-		// The 401 challenge advertises where to find the Protected Resource
-		// Metadata (RFC 9728 §5.1), composed per-request so the proxy's
-		// X-Forwarded-* headers can drive it when no external_url is configured.
-		authConfig.ResourceMetadataURL = func(r *http.Request) string {
-			base, err := serverurl.Base(discoveryCfg.ExternalURL, r)
-			if err != nil {
-				return ""
-			}
-			return serverurl.ProtectedResourceMetadataURL(base)
-		}
 		if cfg.Server.MCP.OAuth.ExternalURL == "" {
 			logger.Warn("oauth transport configured without server.mcp.oauth.external_url; " +
 				"relying on per-request X-Forwarded-* headers to compose the public URL — " +
 				"set external_url in production")
 		}
 
-		// The authorization-server core (B-39 (b)): a go-git-free token store, the
-		// CIMD verifier (trusted-domain allowlist from config), and the /authorize +
-		// /token endpoints. Enabling oauth now ENFORCES tokens on the MCP path (it
-		// supersedes the static-bearer switch); discovery alone is no longer the
-		// only effect of the toggle.
-		var oerr error
-		oauthStore, oerr = oauthstore.Open(filepath.Join(cfg.Storage.BaseDir, "oauth.db"))
-		if oerr != nil {
-			log.Fatalf("failed to open oauth token store: %v", oerr)
-		}
-		defer func() { _ = oauthStore.Close() }()
+		oc := cfg.Server.MCP.OAuth
 
-		// OAuth dead-series cleaner (2026-06-15 authz foundation): a periodic sweep
-		// deleting fully-dead token series (refresh expired + grace) — the OAuth store
-		// has no other GC, so dead series otherwise accumulate forever. ON by default;
-		// runs one sweep at boot (so restarts more frequent than the interval still
-		// purge dead series), then on the ticker. Only started here, inside the
-		// OAuth-enabled block, so it never runs without a store.
-		oauthStore.StartCleaner(ctx, oauthstore.CleanerConfig{
-			Enabled:  cfg.Storage.OAuthCleaner.IsEnabled(),
-			Interval: cfg.Storage.OAuthCleaner.Interval.Std(),
-			Logger:   logger,
+		// The authorization-server trio (token store + AuthServer + enforcing
+		// auth.Config: the RFC 9728 challenge composer and the ValidateToken closure)
+		// is built by the promoted oauth.NewSetup — one shared copy of the store-open
+		// / dead-series-cleaner / CIMD-verifier / AuthServer / token-enforcement
+		// assembly that GitCote independently hand-copied (audit D3). Enabling oauth
+		// ENFORCES tokens on the MCP path (it supersedes the static-bearer switch).
+		// Service-specific steps (admin wiring, deprecated-key migration, self-issuer)
+		// run below on the returned store; no listener serves a request until much
+		// later in boot, so the relative order of these boot-time store mutations is
+		// immaterial (trust is read live via the store's TrustedDomain).
+		setup, serr := oauth.NewSetup(ctx, oauth.SetupConfig{
+			StorePath:   filepath.Join(cfg.Storage.BaseDir, "oauth.db"),
+			ExternalURL: cfg.Server.MCP.OAuth.ExternalURL,
+			// The operator principal stamped on a token once a domain's per-domain
+			// consent verifies the submission (B-71 Stage 2e). No global consent
+			// secret is wired in.
+			BoundPrincipal: oauthstore.Principal{
+				Name:  cfg.Identity.User.Name,
+				Email: cfg.Identity.User.Email,
+			},
+			AccessTTL:  oc.AccessTokenTTL.Std(),
+			RefreshTTL: oc.RefreshTokenTTL.Std(),
+			CodeTTL:    oc.AuthorizationCodeTTL.Std(),
+			// Dead-series cleaner (2026-06-15 authz foundation): ON by default; runs
+			// one sweep at boot (so restarts more frequent than the interval still
+			// purge dead series), then on the ticker.
+			Cleaner: oauthstore.CleanerConfig{
+				Enabled:  cfg.Storage.OAuthCleaner.IsEnabled(),
+				Interval: cfg.Storage.OAuthCleaner.Interval.Std(),
+				Logger:   logger,
+			},
+			Logger: logger,
 		})
+		if serr != nil {
+			log.Fatalf("failed to set up oauth authorization server: %v", serr)
+		}
+		oauthStore = setup.Store
+		authServer = setup.AuthServer
+		authConfig = setup.AuthConfig
+		defer func() { _ = oauthStore.Close() }()
 
 		// Wire the OAuth connection store into the Web UI manager so the
 		// administrator-only OAUTH_LIST/OAUTH_REVOKE management requests can
@@ -410,8 +419,6 @@ func main() {
 		// by the stage-2 dispatch authzGate (OAUTH_* are admin-level); the former
 		// config-admin seam was retired in stage 4.
 		uim.SetOAuthStore(oauthStore)
-
-		oc := cfg.Server.MCP.OAuth
 
 		// B-71 Stage 2e: the static OAuth keys (trusted_client_metadata_domains, consent_credential)
 		// are RETIRED as the place-of-configuration — the dynamic "domain" store, managed via the web
@@ -450,24 +457,6 @@ func main() {
 					"until at least the legitimate connector domain is added via the web UI (Settings → OAuth)")
 			}
 		}
-		// The CIMD verifier / DCR gate read the dynamic store for trust (B-71 Stage 2c); the static
-		// allowlist is retired, so construct with no static domains and switch trust onto the store.
-		verifier := oauth.NewVerifier(nil)
-		verifier.SetTrustedSource(oauthStore.TrustedDomain)
-		authServer = oauth.NewAuthServer(oauthStore, verifier, oauth.AuthServerConfig{
-			ExternalURL: cfg.Server.MCP.OAuth.ExternalURL,
-			// The operator principal stamped on a token once a domain's per-domain consent verifies
-			// the submission (B-71 Stage 2e). No global consent secret is wired in.
-			BoundPrincipal: oauthstore.Principal{
-				Name:  cfg.Identity.User.Name,
-				Email: cfg.Identity.User.Email,
-			},
-			AccessTTL:  oc.AccessTokenTTL.Std(),
-			RefreshTTL: oc.RefreshTokenTTL.Std(),
-			CodeTTL:    oc.AuthorizationCodeTTL.Std(),
-			Logger:     logger,
-		})
-
 		// Token-to-self (B-46b §2.2): the admin-gated OAUTH_ISSUE_SELF action mints
 		// a fresh access token for the current-mode operator and shows it once in the
 		// Web UI so it can be pasted into the CLI client config. It wraps the same
@@ -504,38 +493,6 @@ func main() {
 			}
 			return rec.AccessToken, rec.AccessExpiry, nil
 		}))
-
-		// Token enforcement: a valid OAuth access token is required on the MCP path
-		// and its bound principal is attached to the request (→ commit Committer). The
-		// RejectReason (B-53 §2.4) is logging-only — it names WHY a token was rejected
-		// (the store already distinguishes not-found from expired); the allow/deny
-		// decision is the bool alone, so the wire behaviour is unchanged.
-		authConfig.ValidateToken = func(token string) (auth.Principal, auth.RejectReason, bool) {
-			if token == "" {
-				return auth.Principal{}, auth.ReasonMissingBearer, false
-			}
-			rec, lerr := oauthStore.Lookup(token, time.Now())
-			if lerr != nil {
-				reason := auth.ReasonInvalidToken
-				if errors.Is(lerr, oauthstore.ErrExpired) {
-					reason = auth.ReasonExpired
-				}
-				return auth.Principal{}, reason, false
-			}
-			if rec.Principal.Name == "" {
-				// Token validated but carries no resolvable principal (defensive).
-				return auth.Principal{}, auth.ReasonPrincipalUnresolved, false
-			}
-			// ClientID is carried for diagnostic logging only (B-52 §2.4 — "which
-			// client got bound to the session"); the commit identity uses Name/Email.
-			// Scope is the token's authorization grant for the tools/call authz gate;
-			// an empty Scope on a pre-field token is read as "*" (all-access).
-			scope := rec.Scope
-			if scope == "" {
-				scope = "*"
-			}
-			return auth.Principal{Name: rec.Principal.Name, Email: rec.Principal.Email, ClientID: rec.ClientID, Scope: scope, ExtraPermissions: rec.ExtraPermissions}, "", true
-		}
 	}
 	// The Web/non-MCP routes (/drafts/, /ws/ui, /api/) get their OWN authenticator
 	// carrying ONLY server.auth's static-bearer tokens + WS origin policy — never
@@ -772,7 +729,7 @@ func main() {
 		// MCP lines under one per-request id and adds the entry + response records — so
 		// the live token-bearing initialize that 401s on path=/ is traceable end to end.
 		oauthHandler := tracedHandler(logger, "mcp-oauth", dumpHTTP,
-			httplog.Middleware(logger)(oauthListenerHandler(discoveryCfg, authServer, newMCPHandler(), oauthAuth)))
+			httplog.Middleware(logger)(oauth.ListenerHandler(discoveryCfg, authServer, newMCPHandler(), oauthAuth, "mcp-dispatch")))
 		g.Go(func() error {
 			return runServer(ctx, "MCP-oauth", oauthSettings, oauthHandler, logger)
 		})
@@ -1355,27 +1312,6 @@ func startMetricsServer(ctx context.Context, addr string, src metrics.Source, lo
 // observability wiring — behaviour-identical to the prior inline reqtrace wraps.
 func tracedHandler(logger *slog.Logger, surface string, dumpHTTP bool, inner http.Handler) http.Handler {
 	return reqtrace.Middleware(logger, surface, dumpHTTP)(inner)
-}
-
-// oauthListenerHandler assembles the OAuth MCP listener's HTTP handler. The RFC
-// 9728 / RFC 8414 discovery documents and the /authorize + /token endpoints are
-// mounted WITHOUT auth (they must be reachable before a token exists); the
-// OAuth-enforcing MCP handler is the "/" catch-all. The MCP handler is
-// path-agnostic, so the catch-all serves it on /mcp and elsewhere. This handler
-// is built ONLY for the OAuth port (B-50 phase 2) — the plain port wraps the bare
-// MCP handler with its own static-bearer-or-none authenticator and has no
-// discovery/AS surface.
-func oauthListenerHandler(discoveryCfg oauth.DiscoveryConfig, authServer *oauth.AuthServer, mcpHandler http.Handler, authenticator *auth.Authenticator) http.Handler {
-	mux := http.NewServeMux()
-	oauth.RegisterDiscovery(mux, discoveryCfg) // RFC 9728 / RFC 8414, no auth
-	if authServer != nil {
-		authServer.RegisterEndpoints(mux) // /authorize + /token, no bearer (they mint one)
-	}
-	// Route tag INSIDE auth (B-53 §2.5): a token-bearing initialize that 401s here
-	// shows route="unrouted" (blocked before routing) — the exact disambiguation the
-	// live path=/ failure needs; a valid request shows route="mcp-dispatch".
-	mux.Handle("/", authenticator.Middleware(reqtrace.Route("mcp-dispatch", mcpHandler)))
-	return mux
 }
 
 func runServer(ctx context.Context, name string, settings config.ServerSettings, handler http.Handler, logger *slog.Logger) error {
