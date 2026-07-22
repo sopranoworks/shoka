@@ -1,4 +1,4 @@
-package logging
+package applog
 
 import (
 	"context"
@@ -13,14 +13,16 @@ import (
 )
 
 // Bounded-footprint defaults applied when a file knob is left at zero.
-// lumberjack retains EVERY backup when MaxBackups and MaxAge are both zero
-// (its documented behaviour), which would grow without bound — so a zero here
+// lumberjack retains EVERY backup when MaxBackups and MaxAge are both zero (its
+// documented behaviour), which would grow without bound — so a zero here
 // resolves to a bounded value rather than "unlimited". The requirement is
 // "bounded": these defaults guarantee it even when the operator sets nothing.
+// They are exported so a caller can surface the effective default in its own
+// config docs/UI without re-declaring the constant.
 const (
-	defaultMaxSizeMB  = 100
-	defaultMaxBackups = 7
-	defaultMaxAgeDays = 30
+	DefaultMaxSizeMB  = 100
+	DefaultMaxBackups = 7
+	DefaultMaxAgeDays = 30
 )
 
 // dailyRotationInterval is how often the at-least-daily time-trigger fires.
@@ -29,8 +31,8 @@ const (
 const dailyRotationInterval = 24 * time.Hour
 
 // FileConfig describes a bounded file log destination. It is the dependency-free
-// shape internal/logging accepts; the caller (cmd/shoka) maps its config onto
-// it, so internal/logging stays decoupled from internal/config.
+// shape applog accepts; a caller maps its own config onto it, so applog stays
+// decoupled from any particular service's config package.
 type FileConfig struct {
 	Path        string
 	MaxSizeMB   int
@@ -47,8 +49,7 @@ type rotator interface{ Rotate() error }
 // Destination is a resolved log output destination: the io.Writer slog writes
 // to, plus the lifecycle the caller drives (Close to flush/release, and an
 // optional at-least-daily rotation trigger). The stderr destination has no
-// closer and no rotator, so its Close and StartDailyRotation are no-ops —
-// today's behaviour, unchanged.
+// closer and no rotator, so its Close and StartDailyRotation are no-ops.
 type Destination struct {
 	Writer  io.Writer
 	closer  io.Closer // nil for stderr
@@ -64,8 +65,8 @@ func Stderr() *Destination {
 
 // OpenFile resolves a bounded file destination backed by lumberjack. It FAILS
 // LOUD if the path's parent directory cannot be created or the file cannot be
-// opened for appending — it never silently falls back to stderr (B-58). The
-// returned writer is lumberjack, so the on-disk footprint is bounded by size +
+// opened for appending — it never silently falls back to stderr. The returned
+// writer is lumberjack, so the on-disk footprint is bounded by size +
 // retention; with RotateDaily the active file also cycles at least daily once
 // StartDailyRotation is called.
 func OpenFile(cfg FileConfig) (*Destination, error) {
@@ -86,15 +87,15 @@ func OpenFile(cfg FileConfig) (*Destination, error) {
 
 	maxSize := cfg.MaxSizeMB
 	if maxSize <= 0 {
-		maxSize = defaultMaxSizeMB
+		maxSize = DefaultMaxSizeMB
 	}
 	maxBackups := cfg.MaxBackups
 	if maxBackups <= 0 {
-		maxBackups = defaultMaxBackups
+		maxBackups = DefaultMaxBackups
 	}
 	maxAge := cfg.MaxAgeDays
 	if maxAge <= 0 {
-		maxAge = defaultMaxAgeDays
+		maxAge = DefaultMaxAgeDays
 	}
 
 	lj := &lumberjack.Logger{
