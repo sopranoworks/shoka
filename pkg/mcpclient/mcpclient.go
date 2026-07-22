@@ -1,10 +1,16 @@
-// Package mcpclient is the thin MCP client the Shoka CLI is built on. It
-// is deliberately minimal: connect to a Shoka MCP endpoint over Streamable HTTP
+// Package mcpclient is the thin, importable MCP client the Shoka CLI is built on.
+// It lives in the shared pkg module so the whole service family can speak one correct
+// implementation across the internal/ visibility boundary; Shoka's cmd/shoka-cli
+// dogfoods it. The key property
+// is the request-Clone hygiene in bearerTransport below — it never
+// mutates a caller's shared *http.Request in place.
+//
+// It is deliberately minimal: connect to a Shoka MCP endpoint over Streamable HTTP
 // with a Bearer access token, and call tools. It carries NO Shoka-specific
 // judgement — no ingest rules, no format decisions, no catalog knowledge. All such
-// logic lives in the server-side tools; this package only invokes them:
-// notification filtering and catalog/guard logic stay server-side, and the client
-// never writes into base_dir directly.
+// logic lives in the server-side tools; this package only invokes them. That is
+// Shoka's principle (server-side notification filtering, no base_dir
+// direct-write, catalog/guard logic server-side) applied to the client.
 //
 // Authentication is a single Authorization: Bearer header, injected by a tiny
 // RoundTripper on the SDK's StreamableClientTransport.HTTPClient. The richer
@@ -36,6 +42,23 @@ func (t *bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		base = http.DefaultTransport
 	}
 	return base.RoundTrip(r2)
+}
+
+// NewBearerTransport returns an http.RoundTripper that injects
+// "Authorization: Bearer <token>" onto a CLONE of every request, never mutating
+// the caller's shared *http.Request. base is the underlying RoundTripper; nil
+// means http.DefaultTransport.
+//
+// This is the minimal reusable unit for callers that build their own
+// mcp.StreamableClientTransport with options Connect does not expose
+// (DisableStandaloneSSE, a per-client Logger, a dial timeout, a distinct client
+// name). Connect is a thin convenience wrapper for the Shoka CLI's needs; other
+// members of the service family
+// can reuse the correct transport here while keeping full control of their
+// transport options. It is the request-Clone hygiene — not the wrapper — that a
+// hand-written copy of this transport is apt to get wrong.
+func NewBearerTransport(token string, base http.RoundTripper) http.RoundTripper {
+	return &bearerTransport{token: token, base: base}
 }
 
 // Session is a connected MCP client session. Close it when done.

@@ -16,7 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/sopranoworks/shoka/internal/identity"
-	"github.com/sopranoworks/shoka/internal/mcpclient"
+	"github.com/sopranoworks/shoka/pkg/mcpclient"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/auth"
@@ -24,13 +24,13 @@ import (
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
 )
 
-// End-to-end via the REAL test MCP client: internal/mcpclient, the thin Bearer-injecting
+// End-to-end through the REAL test MCP client: pkg/mcpclient, the thin Bearer-injecting
 // Streamable-HTTP client cmd/shoka-cli runs (the standalone full-OAuth-flow test client
 // lives at tests/e2e-oauth-proxy/client/main.go). This test drives that client over the
 // wire to a throwaway in-process server, exercising the whole OAuth surface (connect +
 // call a tool) under (a)–(e).
 //
-// NOTE: internal/mcpclient does NOT perform OAuth token ACQUISITION — by design
+// NOTE: pkg/mcpclient does NOT perform OAuth token ACQUISITION — by design
 // it is a thin Bearer client (it has no browser/PKCE OAuthHandler). So confidential
 // (and DCR-domain) token acquisition is driven here by a minimal TEST-SCOPED OAuth-flow helper
 // (raw /authorize + /token), then the REAL client connects with the acquired bearer and calls a

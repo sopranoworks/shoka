@@ -11,7 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/clientconfig"
-	"github.com/sopranoworks/shoka/internal/mcpclient"
+	"github.com/sopranoworks/shoka/pkg/mcpclient"
 )
 
 // cmdFile dispatches the `file` subcommand group. Today it has one member, `add`.
