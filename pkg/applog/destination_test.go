@@ -1,4 +1,4 @@
-package logging
+package applog
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 )
 
 // TestStderr_DefaultIsOsStderr asserts the unset/"stderr" destination is exactly
-// os.Stderr, with no closer and no rotator — today's behaviour, byte-for-byte.
+// os.Stderr, with no closer and no rotator — the historical behaviour.
 func TestStderr_DefaultIsOsStderr(t *testing.T) {
 	d := Stderr()
 	if d.Writer != os.Stderr {
@@ -69,7 +69,7 @@ func TestOpenFile_AppliesBoundedDefaults(t *testing.T) {
 	if !ok {
 		t.Fatalf("file destination writer is %T, want *lumberjack.Logger", d.Writer)
 	}
-	if lj.MaxSize != defaultMaxSizeMB || lj.MaxBackups != defaultMaxBackups || lj.MaxAge != defaultMaxAgeDays {
+	if lj.MaxSize != DefaultMaxSizeMB || lj.MaxBackups != DefaultMaxBackups || lj.MaxAge != DefaultMaxAgeDays {
 		t.Errorf("bounded defaults not applied: MaxSize=%d MaxBackups=%d MaxAge=%d",
 			lj.MaxSize, lj.MaxBackups, lj.MaxAge)
 	}
