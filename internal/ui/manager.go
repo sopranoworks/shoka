@@ -87,9 +87,12 @@ const (
 	// storage.ResyncToHead — NON-DESTRUCTIVE.
 	MsgRecoverProject MessageType = "RECOVER_PROJECT"
 	MsgRecoverAck     MessageType = "RECOVER_ACK"
-	// MsgNotify carries one notify.Event pushed from the server to the browser (the
-	// auto-refresh path). It rides the same {type,payload} envelope.
-	MsgNotify MessageType = "NOTIFY"
+	// MsgNotify carries one notify.Event pushed from the server to the browser. It rides
+	// the same {type,payload} envelope.
+	// The wire string is single-sourced in pkg/uiws; it is
+	// re-exported here as an alias so the document handlers/tests reference it
+	// unqualified while the literal "NOTIFY" is declared exactly once.
+	MsgNotify = uiws.MsgNotify
 	// MsgLibrarianStatus returns the cached ask_the_librarian health snapshot;
 	// MsgRefreshLibrarianStatus re-runs the one-call
 	// health-check and returns the fresh snapshot. Both carry a LibrarianStatus
