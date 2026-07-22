@@ -422,6 +422,23 @@ var wsSuperUserOps = map[MessageType]bool{
 	MsgReloadLibrarianConfig: true, // swaps the live librarian client (server-global runtime state)
 }
 
+// notifyEventNamespace returns the namespace a NOTIFY event's delivery must be
+// authorized against, and whether the event is namespace-scoped at all. Every
+// storage event targets "<namespace>/<project>" (file/project/catalog/lostfound
+// events) or a bare "<namespace>" (a namespace-level event such as
+// namespace.rename), so the namespace is the target up to the first "/". The lone
+// exception is the global "oauth.change" signal (target "oauth"): it carries no
+// namespace-private data and its WebUI consumers are global-admin-gated, so it is
+// delivered to every connection unfiltered rather than being scoped against a
+// pseudo-namespace no real grant matches.
+func notifyEventNamespace(e notify.Event) (namespace string, scoped bool) {
+	if e.Kind == "oauth.change" {
+		return "", false
+	}
+	ns, _, _ := strings.Cut(e.Target, "/")
+	return ns, true
+}
+
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	conn, err := m.upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -445,6 +462,19 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// back to it as if a second actor had made it.
 	events := make(chan notify.Event, 64)
 	unsubscribe := m.notify.SubscribeAs(client.ID, func(e notify.Event) {
+		// Delivery-time authorization filter: a connection must not receive a
+		// NOTIFY for a namespace its session scope cannot read — an unsolicited
+		// push must not reveal activity (target/path existence) that a matching
+		// read request would refuse. This is the same Client.CanRead check the
+		// request gate and pkg/uiws.Hub apply (the D6 promotion); it is applied
+		// HERE, in the subscribe callback before the bounded buffer, so a
+		// filtered-out event never occupies a slot meant for one the client can
+		// see. Sender-exclusion (upstream, in the Center's dispatch) and the
+		// select/default backpressure below are unchanged — this is purely an
+		// added read check on delivery.
+		if ns, scoped := notifyEventNamespace(e); scoped && !client.CanRead(ns) {
+			return
+		}
 		select {
 		case events <- e:
 		default:
