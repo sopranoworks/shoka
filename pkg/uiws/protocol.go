@@ -27,6 +27,20 @@ const (
 	// do not have permission" toast (a read-only user attempting a write).
 	MsgPermissionDenied MessageType = "PERMISSION_DENIED"
 
+	// MsgNotify is the wire discriminator for an unsolicited server push: a
+	// {type:"NOTIFY", payload:<event>} frame carrying a change-notification the
+	// browser reacts to (invalidate/refetch), NOT a reply to a request. It is the
+	// one frame type @shoka/web-core's WsRequestClient dispatches BEFORE its FIFO
+	// pending-request match (see wsClient.ts handleMessage) — so it must never be
+	// reused for a request reply, or an in-flight request's promise would resolve
+	// with the push. The payload is per-service (Shoka pushes notify.Event; a Git
+	// service pushes its own PR/order event), but the frame type string is shared:
+	// it lived, redeclared, in internal/ui, GitCote's and Rohrpost's ws managers
+	// before being promoted here so the one string "NOTIFY" is declared exactly
+	// once across every backend web-core speaks to. Fan it out with a Hub
+	// (BroadcastToAuthorized for anything namespace-bound).
+	MsgNotify MessageType = "NOTIFY"
+
 	// --- OAuth/MCP connection management (admin-only) ---
 	//
 	// MsgOAuthList enumerates the live OAuth/MCP connections (token series) the

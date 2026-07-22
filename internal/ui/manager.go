@@ -89,7 +89,10 @@ const (
 	MsgRecoverAck     MessageType = "RECOVER_ACK"
 	// MsgNotify carries one notify.Event pushed from the server to the browser (the
 	// 2026-05-31 auto-refresh directive). It rides the same {type,payload} envelope.
-	MsgNotify MessageType = "NOTIFY"
+	// The wire string is single-sourced in pkg/uiws (the D6 promotion); it is
+	// re-exported here as an alias so the document handlers/tests reference it
+	// unqualified while the literal "NOTIFY" is declared exactly once.
+	MsgNotify = uiws.MsgNotify
 	// MsgLibrarianStatus returns the cached ask_the_librarian health snapshot
 	// (B-73 config-and-validation); MsgRefreshLibrarianStatus re-runs the one-call
 	// health-check and returns the fresh snapshot. Both carry a LibrarianStatus
