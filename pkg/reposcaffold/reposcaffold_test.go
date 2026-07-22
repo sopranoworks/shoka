@@ -153,16 +153,21 @@ func TestCreateBare(t *testing.T) {
 	}
 }
 
-func TestCreateDefaultBranchAndConfig(t *testing.T) {
+// TestCreateBareWithDefaultBranch exercises GitCote's exact real call:
+// Options{Bare: true, DefaultBranch: "main"} — a bare repo (no .git/ subdir)
+// with HEAD repointed to refs/heads/main.
+func TestCreateBareWithDefaultBranch(t *testing.T) {
 	base := t.TempDir()
 	res, err := reposcaffold.Create(base, "ns", "served", reposcaffold.Options{
+		Bare:          true,
 		DefaultBranch: "main",
-		Config: []reposcaffold.ConfigOption{
-			{Section: "receive", Name: "denyCurrentBranch", Value: "updateInstead"},
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Bare layout: no .git subdir; HEAD sits directly in the project dir.
+	if _, err := os.Stat(filepath.Join(res.Path, ".git")); !os.IsNotExist(err) {
+		t.Fatalf("bare repo should have no .git subdir, stat err = %v", err)
 	}
 	repo, err := git.PlainOpen(res.Path)
 	if err != nil {
@@ -175,12 +180,72 @@ func TestCreateDefaultBranchAndConfig(t *testing.T) {
 	if head.Target() != plumbing.NewBranchReferenceName("main") {
 		t.Fatalf("HEAD = %s, want refs/heads/main", head.Target())
 	}
-	cfg, err := repo.Config()
+}
+
+// TestCreateNonBareWithDefaultBranch keeps DefaultBranch coverage on the
+// non-bare path too (the option is independent of Bare).
+func TestCreateNonBareWithDefaultBranch(t *testing.T) {
+	base := t.TempDir()
+	res, err := reposcaffold.Create(base, "ns", "wt", reposcaffold.Options{DefaultBranch: "trunk"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.Raw.Section("receive").Option("denyCurrentBranch"); got != "updateInstead" {
-		t.Fatalf("receive.denyCurrentBranch = %q, want updateInstead", got)
+	repo, err := git.PlainOpen(res.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := repo.Reference(plumbing.HEAD, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head.Target() != plumbing.NewBranchReferenceName("trunk") {
+		t.Fatalf("HEAD = %s, want refs/heads/trunk", head.Target())
+	}
+}
+
+// TestHasGitRepoBareAndNonBare is the §2 core: HasGitRepo must detect BOTH
+// layouts and reject a garbage dir and a half-initialized one.
+func TestHasGitRepoBareAndNonBare(t *testing.T) {
+	base := t.TempDir()
+
+	nonbare, err := reposcaffold.Create(base, "ns", "wt", reposcaffold.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reposcaffold.HasGitRepo(nonbare.Path) {
+		t.Fatal("HasGitRepo false for a non-bare repo")
+	}
+
+	bare, err := reposcaffold.Create(base, "ns", "bare", reposcaffold.Options{Bare: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reposcaffold.HasGitRepo(bare.Path) {
+		t.Fatal("HasGitRepo false for a bare repo (bare-blind regression)")
+	}
+
+	// Garbage: a plain dir with an unrelated file.
+	garbage := filepath.Join(base, "ns", "garbage")
+	if err := os.MkdirAll(garbage, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(garbage, "readme.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if reposcaffold.HasGitRepo(garbage) {
+		t.Fatal("HasGitRepo true for a garbage dir")
+	}
+
+	// Half-initialized: a lone HEAD file, no objects/refs.
+	half := filepath.Join(base, "ns", "half")
+	if err := os.MkdirAll(half, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(half, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if reposcaffold.HasGitRepo(half) {
+		t.Fatal("HasGitRepo true for a half-initialized dir (lone HEAD, no objects/refs)")
 	}
 }
 
@@ -197,11 +262,13 @@ func TestCreateInvalidName(t *testing.T) {
 
 func TestListProjects(t *testing.T) {
 	base := t.TempDir()
-	// Two real projects (create in non-lexicographic order to prove sorting).
+	// A non-bare and a BARE project (created in non-lexicographic order to prove
+	// sorting). ListProjects must include the bare one — the bug this fixes was
+	// that HasGitRepo was bare-blind, so ListProjects silently skipped it.
 	if _, err := reposcaffold.Create(base, "ns", "zeta", reposcaffold.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reposcaffold.Create(base, "ns", "alpha", reposcaffold.Options{}); err != nil {
+	if _, err := reposcaffold.Create(base, "ns", "alpha", reposcaffold.Options{Bare: true}); err != nil {
 		t.Fatal(err)
 	}
 	nsPath := filepath.Join(base, "ns")
@@ -222,13 +289,13 @@ func TestListProjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"alpha", "zeta"}
+	want := []string{"alpha", "zeta"} // alpha is bare, zeta is non-bare
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 	for i := range want {
 		if got[i] != want[i] {
-			t.Fatalf("got %v, want %v (lexicographic)", got, want)
+			t.Fatalf("got %v, want %v (lexicographic, bare + non-bare)", got, want)
 		}
 	}
 }

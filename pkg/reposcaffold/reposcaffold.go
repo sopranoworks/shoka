@@ -11,12 +11,12 @@
 // fix is to promote the genuinely-shared core here, into the importable pkg
 // module, and have each service depend on it.
 //
-// The narrow, real divergences between services are expressed as Options, not
-// as separate implementations: GitCote serves git and therefore inits with a
-// default branch of "main" plus receive.denyCurrentBranch=updateInstead and
-// treats a pre-existing repo as an error; Shoka never receives pushes (its
-// mutations flow through its own WAL/commit path) and leaves go-git's default
-// HEAD, treating a pre-existing repo as idempotent. Both are non-bare.
+// The narrow, real divergences between the two live callers are expressed as
+// Options, not as separate implementations: GitCote is a git host and inits a
+// BARE repo (Options.Bare) with HEAD defaulting to "main" (Options.DefaultBranch),
+// treating a pre-existing repo as an error; Shoka inits a non-bare working-tree
+// repo, leaves go-git's default HEAD (master), and treats a pre-existing repo as
+// idempotent. HasGitRepo/ListProjects detect both the bare and non-bare layouts.
 //
 // go-git version: this package uses go-git v5 to match Shoka's storage tree,
 // so Shoka's init-and-open path stays on a single go-git major.
@@ -92,35 +92,42 @@ func ProjectPath(baseDir, namespace, project string) (string, error) {
 	return filepath.Join(baseDir, namespace, project), nil
 }
 
-// HasGitRepo reports whether dir is a git-backed project: it has a ".git" entry
-// (directory or gitfile). A directory without one is not a project but a
-// leftover remnant.
+// HasGitRepo reports whether dir is a git-backed project, detecting BOTH real
+// on-disk layouts:
+//   - non-bare (Shoka): a ".git" entry directly under dir (dir/.git — directory
+//     or gitfile);
+//   - bare (GitCote): the git files sit directly in dir, so HEAD + objects +
+//     refs all exist under dir with no ".git" subdirectory.
+//
+// A directory with neither (a stray dir, or a half-initialized one carrying only
+// a lone HEAD file) is not a project. This manual stat check is deliberate over
+// git.PlainOpen: it is cheap (HasGitRepo runs per-entry in ListProjects) and
+// strictly more correct here — go-git's PlainOpen accepts a directory holding
+// only a stray HEAD (no objects/refs) as a repo, which this must reject.
 func HasGitRepo(dir string) bool {
-	_, err := os.Stat(filepath.Join(dir, ".git"))
-	return err == nil
-}
-
-// ConfigOption is a single git config entry to write after init, e.g.
-// {Section: "receive", Name: "denyCurrentBranch", Value: "updateInstead"}.
-type ConfigOption struct {
-	Section    string
-	Subsection string
-	Name       string
-	Value      string
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		return true // non-bare working tree
+	}
+	// Bare: HEAD + objects + refs directly under dir.
+	for _, name := range []string{"HEAD", "objects", "refs"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // Options configures Create.
 type Options struct {
-	// Bare selects a bare repository (git.PlainInit isBare=true). The zero
-	// value creates a non-bare, working-tree repository (a .git/ subdir).
+	// Bare selects a bare repository (git.PlainInit isBare=true) — the git files
+	// live directly in the project dir with no .git/ subdirectory (GitCote, which
+	// serves git and reads via the object API only). The zero value creates a
+	// non-bare, working-tree repository (a .git/ subdir) (Shoka).
 	Bare bool
 	// DefaultBranch, when non-empty, repoints HEAD to refs/heads/<DefaultBranch>
-	// after init (e.g. "main"). Empty leaves go-git's own default HEAD.
+	// after init (e.g. GitCote's "main"). Empty leaves go-git's own default HEAD
+	// (master) — Shoka's behaviour.
 	DefaultBranch string
-	// Config is extra git config written after init (e.g. GitCote's
-	// receive.denyCurrentBranch=updateInstead so pushes to the checked-out
-	// branch update the working tree).
-	Config []ConfigOption
 	// DirPerm is the permission for the created directories. Zero uses
 	// DefaultDirPerm (0o755).
 	DirPerm os.FileMode
@@ -165,19 +172,6 @@ func Create(baseDir, namespace, project string, opts Options) (Result, error) {
 		ref := plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.NewBranchReferenceName(opts.DefaultBranch))
 		if err := repo.Storer.SetReference(ref); err != nil {
 			return Result{}, fmt.Errorf("set HEAD to %s: %w", opts.DefaultBranch, err)
-		}
-	}
-
-	if len(opts.Config) > 0 {
-		cfg, err := repo.Config()
-		if err != nil {
-			return Result{}, fmt.Errorf("read git config: %w", err)
-		}
-		for _, c := range opts.Config {
-			cfg.Raw.SetOption(c.Section, c.Subsection, c.Name, c.Value)
-		}
-		if err := repo.SetConfig(cfg); err != nil {
-			return Result{}, fmt.Errorf("write git config: %w", err)
 		}
 	}
 
