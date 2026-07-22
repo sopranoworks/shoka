@@ -8,7 +8,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/clientconfig"
-	"github.com/sopranoworks/shoka/internal/mcpclient"
+	"github.com/sopranoworks/shoka/pkg/mcpclient"
 )
 
 // cmdProjects connects with the stored token and calls the read-only list_projects

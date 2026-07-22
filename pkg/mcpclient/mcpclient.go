@@ -1,5 +1,13 @@
-// Package mcpclient is the thin MCP client the Shoka CLI is built on (B-46b). It
-// is deliberately minimal: connect to a Shoka MCP endpoint over Streamable HTTP
+// Package mcpclient is the thin, importable MCP client the Shoka CLI is built on
+// (B-46b). It was promoted from internal/mcpclient to the shared pkg module
+// (2026-07-22) so the whole service family speaks one correct implementation
+// across the internal/ visibility boundary: Shoka's cmd/shoka-cli dogfoods it,
+// and Rohrpost's coder MCP bridge and GitCote's cmd/dovefeeder are meant to
+// adopt it in place of their hand-copied bearer transports. The key property
+// they share is the request-Clone hygiene in bearerTransport below — it never
+// mutates a caller's shared *http.Request in place.
+//
+// It is deliberately minimal: connect to a Shoka MCP endpoint over Streamable HTTP
 // with a Bearer access token, and call tools. It carries NO Shoka-specific
 // judgement — no ingest rules, no format decisions, no catalog knowledge. All such
 // logic lives in the server-side tools; this package only invokes them. That is
@@ -36,6 +44,23 @@ func (t *bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		base = http.DefaultTransport
 	}
 	return base.RoundTrip(r2)
+}
+
+// NewBearerTransport returns an http.RoundTripper that injects
+// "Authorization: Bearer <token>" onto a CLONE of every request, never mutating
+// the caller's shared *http.Request. base is the underlying RoundTripper; nil
+// means http.DefaultTransport.
+//
+// This is the minimal reusable unit for callers that build their own
+// mcp.StreamableClientTransport with options Connect does not expose
+// (DisableStandaloneSSE, a per-client Logger, a dial timeout, a distinct client
+// name). Connect is a thin convenience wrapper for the Shoka CLI's needs; other
+// members of the service family (Rohrpost's coder bridge, GitCote's dovefeeder)
+// reuse the correct transport here while keeping full control of their transport
+// options. It is the request-Clone hygiene — not the wrapper — that was
+// hand-copied across the family, and the one Rohrpost's copy got wrong.
+func NewBearerTransport(token string, base http.RoundTripper) http.RoundTripper {
+	return &bearerTransport{token: token, base: base}
 }
 
 // Session is a connected MCP client session. Close it when done.
