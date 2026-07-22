@@ -374,7 +374,9 @@ func TestLoad_Errors(t *testing.T) {
 	t.Run("missing file", func(t *testing.T) {
 		_, err := Load("non-existent-file.yaml")
 		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to read config file")
+		// The strict-load mechanism is shared via pkg/configload (D9); its
+		// read-failure wrapper reads "read config file".
+		assert.Contains(t, err.Error(), "read config file")
 	})
 
 	t.Run("invalid yaml", func(t *testing.T) {
@@ -388,7 +390,8 @@ func TestLoad_Errors(t *testing.T) {
 
 		_, err = Load(tmpFile.Name())
 		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to parse config YAML")
+		// Shared decode wrapper (pkg/configload, D9) reads "parse config YAML".
+		assert.Contains(t, err.Error(), "parse config YAML")
 	})
 
 	t.Run("validation failure - missing storage.base_dir", func(t *testing.T) {

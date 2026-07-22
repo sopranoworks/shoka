@@ -1,15 +1,13 @@
 package config
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
+	"github.com/sopranoworks/shoka/pkg/configload"
+	yaml "go.yaml.in/yaml/v4"
 )
 
 // Duration is a time.Duration that unmarshals from a YAML scalar written in
@@ -47,7 +45,7 @@ type TLSConfig struct {
 // goes (the destination), not just its level/format. An absent block means
 // level "info", format "text", and the stderr destination — byte-for-byte the
 // historical behaviour. Empty level/format are resolved to defaults by
-// internal/logging at startup; an empty/"stderr" Output keeps stderr.
+// pkg/applog at startup; an empty/"stderr" Output keeps stderr.
 type LogConfig struct {
 	Level  string `yaml:"level"`  // error | warn | info | debug ("" = info)
 	Format string `yaml:"format"` // text | json ("" = text)
@@ -61,7 +59,7 @@ type LogConfig struct {
 // LogFileConfig configures the "file" log destination (B-66). The on-disk
 // footprint is BOUNDED by lumberjack: the active file rotates on size, and old
 // backups are pruned by count and age. Zero values resolve to bounded defaults
-// (see internal/logging) so a file destination can never grow without limit —
+// (see pkg/applog) so a file destination can never grow without limit —
 // lumberjack itself keeps every backup when MaxBackups and MaxAge are both zero,
 // which we deliberately avoid. By default the file is also rotated at least once
 // per day even with no size pressure (lumberjack rotates on size alone).
@@ -786,24 +784,18 @@ func (c *Config) Validate() error {
 }
 
 func Load(path string) (*Config, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read config file: %w", err)
-	}
 	var cfg Config
 	// Strict decoding (B-58): an unknown or misplaced key is a HARD error naming the
 	// offending key + line, not silently dropped. Before B-58 yaml.Unmarshal ignored
 	// unrecognised keys, so a typo'd / wrongly-nested setting (e.g. dump_http outside
 	// server.debug) took effect nowhere with no error — discoverable only by restart
-	// and trial-connect (the B-57 debug cycle). KnownFields(true) turns that into a
-	// load failure that names the offending key. The full legitimate key set is the
-	// yaml tags on Config and its nested structs; shoka.example.yaml decodes cleanly.
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
-		// io.EOF means an empty document (no keys); that is an all-defaults config, so
-		// Validate below reports the missing required fields exactly as it did before.
-		return nil, fmt.Errorf("failed to parse config YAML: %w", err)
+	// and trial-connect (the B-57 debug cycle). The strict, io.EOF-tolerant (empty ⇒
+	// all-defaults) load MECHANISM is shared across the Shoka family via pkg/configload
+	// (D9 promotion); only the section structs + applyDefaults/Validate below are
+	// Shoka-specific. The full legitimate key set is the yaml tags on Config and its
+	// nested structs; shoka.example.yaml decodes cleanly.
+	if err := configload.Load(path, &cfg); err != nil {
+		return nil, err
 	}
 
 	cfg.applyDefaults()

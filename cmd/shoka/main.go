@@ -28,7 +28,6 @@ import (
 	"github.com/sopranoworks/shoka/internal/httplog"
 	"github.com/sopranoworks/shoka/internal/identity"
 	"github.com/sopranoworks/shoka/internal/libstatus"
-	"github.com/sopranoworks/shoka/internal/logging"
 	"github.com/sopranoworks/shoka/internal/metrics"
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/scopeclean"
@@ -40,6 +39,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/uisettings"
 	"github.com/sopranoworks/shoka/internal/version"
 	"github.com/sopranoworks/shoka/internal/webhooks"
+	"github.com/sopranoworks/shoka/pkg/applog"
 	"github.com/sopranoworks/shoka/pkg/auth"
 	"github.com/sopranoworks/shoka/pkg/authapi"
 	"github.com/sopranoworks/shoka/pkg/librarian"
@@ -115,7 +115,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to open log destination: %v", err)
 	}
-	logger, err := logging.New(cfg.Server.Log.Level, cfg.Server.Log.Format, logDest.Writer)
+	logger, err := applog.New(cfg.Server.Log.Level, cfg.Server.Log.Format, logDest.Writer)
 	if err != nil {
 		log.Fatalf("failed to initialize logger: %v", err)
 	}
@@ -770,22 +770,22 @@ func main() {
 	logger.Info("servers shut down gracefully")
 }
 
-// openLogDestination maps the log config onto a logging.Destination: stderr by
+// openLogDestination maps the log config onto an applog.Destination: stderr by
 // default (unchanged), or a bounded lumberjack-backed file. The mapping lives
-// here (cmd/shoka already depends on both config and logging) so internal/logging
+// here (cmd/shoka already depends on both config and applog) so pkg/applog
 // stays decoupled from internal/config. Validation has already rejected an
 // unknown output or a file output with no path (config.Validate), so this only
 // builds the writer; it does not re-validate.
-func openLogDestination(c config.LogConfig) (*logging.Destination, error) {
+func openLogDestination(c config.LogConfig) (*applog.Destination, error) {
 	switch c.Output {
 	case "", "stderr":
-		return logging.Stderr(), nil
+		return applog.Stderr(), nil
 	case "file":
 		rotateDaily := true // default: rotate at least daily even with no size pressure
 		if c.File.RotateDaily != nil {
 			rotateDaily = *c.File.RotateDaily
 		}
-		return logging.OpenFile(logging.FileConfig{
+		return applog.OpenFile(applog.FileConfig{
 			Path:        c.File.Path,
 			MaxSizeMB:   c.File.MaxSizeMB,
 			MaxBackups:  c.File.MaxBackups,

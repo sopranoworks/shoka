@@ -1,4 +1,4 @@
-package logging
+package applog
 
 import (
 	"bytes"
