@@ -16,7 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/sopranoworks/shoka/internal/identity"
-	"github.com/sopranoworks/shoka/internal/mcpclient"
+	"github.com/sopranoworks/shoka/pkg/mcpclient"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/auth"
@@ -28,13 +28,13 @@ import (
 // (identification, in the completion report): the "original test MCP client" used during the
 // 2026-06-03 OAuth-core work is the loopback, self-started-server, real-mcp-go-sdk-client
 // integration-test pattern (the "B-45b lineage", e.g. cmd/shoka-cli/e2e_test.go). It is not a
-// distinct binary today: it was productized into internal/mcpclient (B-46b) — the thin
+// distinct binary today: it was productized into pkg/mcpclient (B-46b) — the thin
 // Bearer-injecting Streamable-HTTP client cmd/shoka-cli runs — and the standalone full-OAuth-flow
 // test client lives at tests/e2e-oauth-proxy/client/main.go (B-61/B-63). This test drives that
-// REAL client (internal/mcpclient) over the wire to a throwaway in-process server, exercising the
+// REAL client (pkg/mcpclient) over the wire to a throwaway in-process server, exercising the
 // whole B-71 OAuth surface (connect + call a tool) under (a)–(e).
 //
-// FINDING (directive §2b): internal/mcpclient does NOT perform OAuth token ACQUISITION — by design
+// FINDING (directive §2b): pkg/mcpclient does NOT perform OAuth token ACQUISITION — by design
 // it is a thin Bearer client (the richer browser/PKCE OAuthHandler is deferred). So confidential
 // (and DCR-domain) token acquisition is driven here by a minimal TEST-SCOPED OAuth-flow helper
 // (raw /authorize + /token), then the REAL client connects with the acquired bearer and calls a
