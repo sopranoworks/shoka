@@ -16,7 +16,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"syscall"
 	"time"
 
@@ -51,6 +50,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/serverurl"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 	"github.com/sopranoworks/shoka/pkg/userstore"
+	"github.com/sopranoworks/shoka/pkg/webspa"
 	"github.com/sopranoworks/shoka/server"
 	"golang.org/x/sync/errgroup"
 )
@@ -1181,28 +1181,15 @@ func setupWebHandler(s *storage.FSGitStorage, dm *drafts.Manager, uim *ui.Manage
 	// CLI and the Web UI recovery dialog. Header-bearer auth (no ?token=).
 	mux.Handle("/api/", authenticator.Middleware(reqtrace.Route("web-api", adminapi.New(s, backupSweepCfg))))
 
-	// Serve static files from embedded FS
+	// Serve static files from embedded FS. The SPA static-serve+fallback logic
+	// is the shared pkg/webspa.Handler (promoted from the D7 three-way copy in
+	// Shoka/GitCote/Rohrpost); the reqtrace.Route("web-static", ...) wrap and the
+	// "/" mux placement stay Shoka-specific here.
 	distFS, err := fs.Sub(server.DistFS, "dist")
 	if err != nil {
 		return nil, err
 	}
-	fileServer := http.FileServer(http.FS(distFS))
-
-	mux.Handle("/", reqtrace.Route("web-static", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := strings.TrimPrefix(r.URL.Path, "/")
-		if path == "" {
-			fileServer.ServeHTTP(w, r)
-			return
-		}
-
-		// Check if file exists in embedded FS
-		_, err := distFS.Open(path)
-		if err != nil {
-			// If not found, serve index.html for SPA routing
-			r.URL.Path = "/"
-		}
-		fileServer.ServeHTTP(w, r)
-	})))
+	mux.Handle("/", reqtrace.Route("web-static", webspa.Handler(distFS)))
 
 	// Wrap the whole web mux so the WebUI session principal (B-28 stage 1) is
 	// resolved from the session cookie and attached to the request context for every
