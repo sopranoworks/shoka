@@ -76,8 +76,16 @@ func TestIndexSweep_DrainsFixLinksKickAndRepairs(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	s.StartIndexSweep(ctx, time.Hour) // long interval; the kick (not the tick) drives repair
+	// Join the sweep goroutine before the test returns: cancel its context, then
+	// wait for it to exit, so t.TempDir()'s automatic RemoveAll never races a
+	// still-running fixLinks writing into the project repo ("directory not
+	// empty"). Registered after newStore's cleanups, so it runs (LIFO) before
+	// both Close and the TempDir removal.
+	t.Cleanup(func() {
+		cancel()
+		s.idxSweepWG.Wait()
+	})
 
 	s.fixLinksKicks <- fixLinksKick{namespace: "ns", project: "proj", src: "old.md", dst: "new.md"}
 
