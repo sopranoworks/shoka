@@ -77,59 +77,62 @@ func setupVectorStore(t *testing.T) (*FSGitStorage, *fakeEmbedder) {
 	return s, embedder
 }
 
-// waitForSweep waits until the vector sweep has completed at least n runs.
-func waitForSweep(t *testing.T, s *FSGitStorage, n int64) {
+// waitVecProgress blocks until pred(VectorCounters) is true, waking on each
+// vector-worker progress signal (notifyVecProgress) rather than racing a fixed
+// wall-clock deadline against goroutine scheduling. The timeout is only a
+// hang-detection safety net, not the primary wait mechanism: under
+// -race -count=30 the worker goroutine can be scheduled late, so we wait on the
+// signal and fail only if the worker makes NO progress for a generous window.
+//
+// The current progress channel is captured BEFORE the counters are read, so a
+// change that races the predicate check still delivers a wakeup on the captured
+// channel — no update can be missed.
+func waitVecProgress(t *testing.T, s *FSGitStorage, pred func(enq, drop, emb, fail, faildel, reb int64) bool, msg string) {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for s.VectorSweepRuns() < n {
+	const safetyNet = 60 * time.Second
+	timeout := time.After(safetyNet)
+	for {
+		ch := s.vecProgressChan()
+		if pred(s.VectorCounters()) {
+			return
+		}
 		select {
-		case <-deadline:
-			t.Fatalf("timeout waiting for sweep runs >= %d (got %d)", n, s.VectorSweepRuns())
-		default:
-			time.Sleep(5 * time.Millisecond)
+		case <-ch:
+			// A counter changed — re-check the predicate.
+		case <-timeout:
+			enq, drop, emb, fail, faildel, reb := s.VectorCounters()
+			t.Fatalf("%s (safety-net timeout after %s; counters enq=%d drop=%d emb=%d fail=%d faildel=%d reb=%d sweepRuns=%d)",
+				msg, safetyNet, enq, drop, emb, fail, faildel, reb, s.VectorSweepRuns())
 		}
 	}
+}
+
+// waitForSweep waits until at least n vector reconcile passes have fully
+// COMPLETED (not merely started) — so the initial sweep's working-tree walk has
+// finished before the caller writes, preventing a file being processed twice
+// (once by the still-running sweep, once by the write queue).
+func waitForSweep(t *testing.T, s *FSGitStorage, n int64) {
+	t.Helper()
+	waitVecProgress(t, s, func(_, _, _, _, _, _ int64) bool {
+		return s.vecSweepsDone.Load() >= n
+	}, fmt.Sprintf("timeout waiting for completed sweeps >= %d", n))
 }
 
 // waitForVectorEmbedded waits until at least n successful embeddings are stored.
 func waitForVectorEmbedded(t *testing.T, s *FSGitStorage, n int) {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for {
-		_, _, embedded, _, _, _ := s.VectorCounters()
-		if int(embedded) >= n {
-			return
-		}
-		select {
-		case <-deadline:
-			_, _, emb, fail, _, _ := s.VectorCounters()
-			t.Fatalf("timeout waiting for vector embeds: embedded=%d failed=%d, want embedded>=%d",
-				emb, fail, n)
-		default:
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
+	waitVecProgress(t, s, func(_, _, emb, _, _, _ int64) bool {
+		return int(emb) >= n
+	}, fmt.Sprintf("timeout waiting for vector embeds >= %d", n))
 }
 
 // waitForVectorProcessed waits until at least n items have been processed
 // (embedded + failed).
 func waitForVectorProcessed(t *testing.T, s *FSGitStorage, n int) {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for {
-		_, _, embedded, failed, _, _ := s.VectorCounters()
-		if int(embedded+failed) >= n {
-			return
-		}
-		select {
-		case <-deadline:
-			_, _, emb, fail, _, _ := s.VectorCounters()
-			t.Fatalf("timeout waiting for vector processing: embedded=%d failed=%d, want total>=%d",
-				emb, fail, n)
-		default:
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
+	waitVecProgress(t, s, func(_, _, emb, fail, _, _ int64) bool {
+		return int(emb+fail) >= n
+	}, fmt.Sprintf("timeout waiting for vector processed (embedded+failed) >= %d", n))
 }
 
 func TestVector_WriteEnqueuesAndWorkerProcesses(t *testing.T) {
@@ -240,25 +243,23 @@ func TestVector_EmbedFailure_DoesNotCrash(t *testing.T) {
 	// Wait for initial sweep (empty project)
 	waitForSweep(t, s, 1)
 
+	// Baseline the failure counter BEFORE arming the failure and writing. Capturing
+	// it after the write races the worker: under load it may already have processed
+	// a.md and bumped vecFailedEmbed, so a post-write baseline would leave the wait
+	// watching for a second bump that never comes (the real root cause of the
+	// original -count=30 flake — a bigger timeout would not have fixed it).
+	_, _, _, baseFailed, _, _ := s.VectorCounters()
+
 	embedder.setFailNext()
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "hello", nil)
 	require.NoError(t, err)
 
-	// Wait for the worker to process (it will fail)
-	_, _, _, baseFailed, _, _ := s.VectorCounters()
-	deadline := time.After(5 * time.Second)
-	for {
-		_, _, _, failed, _, _ := s.VectorCounters()
-		if failed > baseFailed {
-			break
-		}
-		select {
-		case <-deadline:
-			t.Fatal("timeout waiting for embed failure")
-		default:
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
+	// Wait for the worker to process the write (embedding will fail). Wait on the
+	// worker's progress signal, not a fixed wall-clock deadline, so CPU
+	// starvation under -race -count=30 cannot produce a false timeout.
+	waitVecProgress(t, s, func(_, _, _, failed, _, _ int64) bool {
+		return failed > baseFailed
+	}, "timeout waiting for embed failure")
 
 	// The write succeeded even though embedding failed
 	content, err := s.ReadFile("ns", "proj", "a.md")

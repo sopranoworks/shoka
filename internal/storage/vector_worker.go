@@ -110,6 +110,12 @@ func (s *FSGitStorage) reconcileAllVectors(ctx context.Context) {
 		}
 		s.reconcileProjectVectors(ctx, p.namespace, p.name)
 	}
+	// Signal sweep COMPLETION (a full pass finished), distinct from vecSweepRuns
+	// (which ticks at the START of the pass). Waiters that need the initial
+	// reconcile to have finished — so its working-tree walk cannot race a
+	// subsequent write and double-process a file — block on vecSweepsDone.
+	s.vecSweepsDone.Add(1)
+	s.notifyVecProgress()
 }
 
 func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, projectName string) {
