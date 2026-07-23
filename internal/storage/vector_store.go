@@ -216,6 +216,27 @@ func (s *FSGitStorage) VectorSweepRuns() int64 { return s.vecSweepRuns.Load() }
 // consecutive embedding failures (circuit breaker).
 func (s *FSGitStorage) VectorSweepAborts() int64 { return s.vecSweepAborts.Load() }
 
+// notifyVecProgress broadcasts that a vector worker counter changed: it closes
+// the current progress channel (waking every waiter) and installs a fresh one.
+// See the vecProgress field doc on FSGitStorage. Lock-guarded and cheap; called
+// on the worker goroutine after each observable counter mutation.
+func (s *FSGitStorage) notifyVecProgress() {
+	s.vecProgressMu.Lock()
+	close(s.vecProgressCh)
+	s.vecProgressCh = make(chan struct{})
+	s.vecProgressMu.Unlock()
+}
+
+// vecProgressChan returns the current progress channel to block on. A waiter
+// MUST capture this before reading the counter it waits on, so a change that
+// races the check still delivers a wakeup on the captured channel.
+func (s *FSGitStorage) vecProgressChan() <-chan struct{} {
+	s.vecProgressMu.Lock()
+	ch := s.vecProgressCh
+	s.vecProgressMu.Unlock()
+	return ch
+}
+
 // VectorProjectCount returns the number of projects that currently have an open
 // or openable vector index (used by the UI status display).
 func (s *FSGitStorage) VectorProjectCount() int {
@@ -228,6 +249,11 @@ func (s *FSGitStorage) VectorProjectCount() int {
 // vectorEmbed calls the configured embedder and stores the result. Called by
 // the background worker. Returns the dimensions (for lazy resolution).
 func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, rel string, content []byte) (int, error) {
+	// Every return path below increments exactly one observable counter
+	// (vecEmbedded on success, vecFailedEmbed on each failure); broadcast progress
+	// afterwards so waiters wake deterministically. A spurious signal on the
+	// not-configured early return is harmless (waiters simply re-check).
+	defer s.notifyVecProgress()
 	cfg := s.currentVecConfig()
 	if cfg == nil {
 		return 0, fmt.Errorf("vectorindex: not configured")

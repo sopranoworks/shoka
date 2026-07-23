@@ -38,7 +38,9 @@ func (s *FSGitStorage) StartIndexSweep(ctx context.Context, interval time.Durati
 	if interval <= 0 {
 		return
 	}
+	s.idxSweepWG.Add(1)
 	go func() {
+		defer s.idxSweepWG.Done()
 		s.reconcileAllIndexes()
 		t := time.NewTicker(interval)
 		defer t.Stop()

@@ -187,14 +187,32 @@ type FSGitStorage struct {
 	vecWorkerStarted atomic.Bool
 
 	// Vector index observability counters.
-	vecEnqueued          atomic.Int64
-	vecDropped           atomic.Int64
-	vecEmbedded          atomic.Int64
-	vecFailedEmbed       atomic.Int64
+	vecEnqueued           atomic.Int64
+	vecDropped            atomic.Int64
+	vecEmbedded           atomic.Int64
+	vecFailedEmbed        atomic.Int64
 	vecUpdateFailedDelete atomic.Int64
-	vecRebuilds          atomic.Int64
-	vecSweepRuns         atomic.Int64
-	vecSweepAborts       atomic.Int64
+	vecRebuilds           atomic.Int64
+	vecSweepRuns          atomic.Int64
+	vecSweepAborts        atomic.Int64
+	// vecSweepsDone counts COMPLETED reconcile passes (incremented at the end of
+	// reconcileAllVectors), as opposed to vecSweepRuns which ticks at the start.
+	// Tests wait on this (via the vecProgress signal) to know the initial sweep's
+	// working-tree walk has finished before they write, avoiding a double-process
+	// race. Not a production metric.
+	vecSweepsDone atomic.Int64
+
+	// vecProgress is a broadcast signal fired whenever the vector worker makes an
+	// observable counter change (an embed succeeds or fails, or a reconcile sweep
+	// pass completes). vecProgressCh is closed-and-replaced on each change under
+	// vecProgressMu; a waiter captures the current channel, checks the counter it
+	// cares about, and blocks on the channel if not yet satisfied. This lets tests
+	// wait on a real signal for worker progress instead of racing a fixed
+	// wall-clock deadline against goroutine scheduling under -race -count=30. It
+	// carries no production behaviour: the worker's counters and abort semantics
+	// are unchanged; this only exposes a synchronisation point.
+	vecProgressMu sync.Mutex
+	vecProgressCh chan struct{}
 
 	// notify is the in-process notification center (internal/notify). It may be
 	// nil; every call site uses the nil-safe receiver method, so storage never
@@ -257,6 +275,18 @@ type FSGitStorage struct {
 	// finish before t.TempDir() cleanup runs (B-42 — closes the teardown race
 	// where RemoveAll caught a mid-deposit lost+found directory non-empty).
 	relocWG sync.WaitGroup
+
+	// idxSweepWG tracks the StartIndexSweep goroutine so it can be joined after its
+	// context is cancelled. Like relocWG (B-42), in-package tests await it before
+	// t.TempDir() cleanup runs, closing the teardown race where RemoveAll caught
+	// the sweep goroutine mid-fixLinks writing into the project repo ("directory
+	// not empty"). It is deliberately NOT awaited by Close: unlike the finite
+	// relocation goroutine, the sweep goroutine only exits when its context is
+	// cancelled, and production's periodic sweeps (drift/lost+found/index) are all
+	// fire-and-forget past ctx cancel — awaiting this in Close would require an
+	// ordering guarantee (cancel-before-Close) the current shutdown path does not
+	// make, and could deadlock. The test owns the cancel+join.
+	idxSweepWG sync.WaitGroup
 }
 
 // Options carries the storage-redesign tunables (§12). Zero values take the
@@ -439,6 +469,7 @@ func NewFSGitStorageWithOptions(baseDir string, opts Options) (*FSGitStorage, er
 		deletedLogs:      make(map[string]*deletedlog.Store),
 		vecStores:        make(map[string]*vectorindex.Store),
 		vecQueue:         make(chan vectorWorkItem, vectorQueueSize),
+		vecProgressCh:    make(chan struct{}),
 		fixLinksKicks:    make(chan fixLinksKick, fixLinksKickBuffer),
 		notify:           opts.NotifyCenter,
 		nsReg:            nsReg,
