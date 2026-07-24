@@ -303,15 +303,34 @@ func main() {
 		}()
 	}
 
+	// E2E port reporting (nil in production): when SHOKA_E2E_PORTS_FILE is set, each
+	// listener reports its actual OS-assigned port so a ":0" config can be read back
+	// (see e2eports.go). Created here so the Server Info provider below and the
+	// listeners further down share the one reporter.
+	portRep := newPortReporter(logger)
+
 	// Server Info: wire the network endpoint provider for the SERVER_NETWORK_INFO
-	// ws op. Reads listen addresses and external URLs from config; consumers extend.
+	// ws op. Prefers each listener's ACTUAL bound port (so a ":0" config shows the
+	// real port and a URL) over the configured value, composing a localhost URL
+	// when external_url is unset; falls back to config in production (portRep nil).
 	uim.SetNetworkInfoProvider(func() []ui.NetworkElement {
+		eff := func(name, cfgListen, cfgURL string) (string, string) {
+			listen, url := cfgListen, cfgURL
+			if p, ok := portRep.port(name); ok {
+				listen = fmt.Sprintf(":%d", p)
+				if url == "" {
+					url = fmt.Sprintf("http://localhost:%d", p)
+				}
+			}
+			return listen, url
+		}
 		var elements []ui.NetworkElement
+		httpListen, httpURL := eff("Web", cfg.Server.HTTP.Listen, cfg.Server.HTTP.ExternalURL)
 		elements = append(elements, ui.NetworkElement{
 			Label:         "HTTP",
 			Protocol:      "https",
-			ListenAddress: cfg.Server.HTTP.Listen,
-			ExternalURL:   cfg.Server.HTTP.ExternalURL,
+			ListenAddress: httpListen,
+			ExternalURL:   httpURL,
 			Status:        "active",
 			Description:   "Web UI and API",
 		})
@@ -320,21 +339,23 @@ func main() {
 			if !cfg.Server.MCP.Plain.BearerAuth {
 				desc = "No authentication (loopback only)"
 			}
+			plainListen, plainURL := eff("MCP-plain", cfg.Server.MCP.Plain.Listen, cfg.Server.MCP.Plain.ExternalURL)
 			elements = append(elements, ui.NetworkElement{
 				Label:         "MCP (plain)",
 				Protocol:      "mcp",
-				ListenAddress: cfg.Server.MCP.Plain.Listen,
-				ExternalURL:   cfg.Server.MCP.Plain.ExternalURL,
+				ListenAddress: plainListen,
+				ExternalURL:   plainURL,
 				Status:        "active",
 				Description:   desc,
 			})
 		}
 		if cfg.Server.MCP.OAuth.Listen != "" {
+			oauthListen, oauthURL := eff("MCP-oauth", cfg.Server.MCP.OAuth.Listen, cfg.Server.MCP.OAuth.ExternalURL)
 			elements = append(elements, ui.NetworkElement{
 				Label:         "MCP (OAuth)",
 				Protocol:      "mcp",
-				ListenAddress: cfg.Server.MCP.OAuth.Listen,
-				ExternalURL:   cfg.Server.MCP.OAuth.ExternalURL,
+				ListenAddress: oauthListen,
+				ExternalURL:   oauthURL,
 				Status:        "active",
 				Description:   "OAuth 2.0 (CIMD/DCR/confidential)",
 			})
@@ -662,7 +683,7 @@ func main() {
 	dumpHTTP := cfg.Server.Debug.DumpHTTP
 	tracedWeb := tracedHandler(logger, "web", dumpHTTP, webHandler)
 	g.Go(func() error {
-		return runServer(ctx, "Web", cfg.Server.HTTP, tracedWeb, logger)
+		return runServer(ctx, "Web", cfg.Server.HTTP, tracedWeb, logger, portRep.onBound)
 	})
 
 	// MCP transports (B-50 phase 2): open up to two MCP listeners over ONE shared
@@ -705,7 +726,7 @@ func main() {
 		plainHandler := tracedHandler(logger, "mcp-plain", dumpHTTP,
 			httplog.Middleware(logger)(plainAuth.Middleware(reqtrace.Route("mcp-dispatch", newMCPHandler()))))
 		g.Go(func() error {
-			return runServer(ctx, "MCP-plain", plainSettings, plainHandler, logger)
+			return runServer(ctx, "MCP-plain", plainSettings, plainHandler, logger, portRep.onBound)
 		})
 	}
 
@@ -731,7 +752,7 @@ func main() {
 		oauthHandler := tracedHandler(logger, "mcp-oauth", dumpHTTP,
 			httplog.Middleware(logger)(oauth.ListenerHandler(discoveryCfg, authServer, newMCPHandler(), oauthAuth, "mcp-dispatch")))
 		g.Go(func() error {
-			return runServer(ctx, "MCP-oauth", oauthSettings, oauthHandler, logger)
+			return runServer(ctx, "MCP-oauth", oauthSettings, oauthHandler, logger, portRep.onBound)
 		})
 	}
 
@@ -1301,21 +1322,30 @@ func tracedHandler(logger *slog.Logger, surface string, dumpHTTP bool, inner htt
 	return reqtrace.Middleware(logger, surface, dumpHTTP)(inner)
 }
 
-func runServer(ctx context.Context, name string, settings config.ServerSettings, handler http.Handler, logger *slog.Logger) error {
-	srv := &http.Server{
-		Addr:    settings.Listen,
-		Handler: handler,
+func runServer(ctx context.Context, name string, settings config.ServerSettings, handler http.Handler, logger *slog.Logger, onBound func(name string, addr net.Addr)) error {
+	// Bind explicitly (rather than http.Server.ListenAndServe) so the actual
+	// bound address is known before serving: a bind failure surfaces synchronously
+	// here, and onBound can report the OS-assigned port when the config uses ":0"
+	// (the E2E port-reporting path — see e2eports.go). Behaviour is otherwise
+	// identical to ListenAndServe.
+	ln, err := net.Listen("tcp", settings.Listen)
+	if err != nil {
+		return fmt.Errorf("listen %s on %q: %w", name, settings.Listen, err)
 	}
+	if onBound != nil {
+		onBound(name, ln.Addr())
+	}
+	srv := &http.Server{Handler: handler}
 
 	errChan := make(chan error, 1)
 	go func() {
-		logger.Info("starting server", "name", name, "addr", settings.Listen)
+		logger.Info("starting server", "name", name, "addr", ln.Addr().String())
 		var err error
 		if settings.TLS.Enabled {
-			logger.Info("tls enabled", "addr", settings.Listen)
-			err = srv.ListenAndServeTLS(settings.TLS.CertFile, settings.TLS.KeyFile)
+			logger.Info("tls enabled", "addr", ln.Addr().String())
+			err = srv.ServeTLS(ln, settings.TLS.CertFile, settings.TLS.KeyFile)
 		} else {
-			err = srv.ListenAndServe()
+			err = srv.Serve(ln)
 		}
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errChan <- err

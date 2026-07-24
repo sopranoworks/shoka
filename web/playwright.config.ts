@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test'
-import { allocateE2EPorts } from './tests/e2e/ports'
+import { ensureE2EServer } from './tests/e2e/harness'
 
 // E2E runs against a REAL Shoka binary serving the production bundle, exercising
 // the actual /ws/ui request/response path and the Go SPA-fallback static serve.
@@ -8,12 +8,14 @@ import { allocateE2EPorts } from './tests/e2e/ports'
 // the v3 §2 calibre properties (URL-as-state, deep-link boot, palette,
 // responsive). Run via `npm run test:e2e` (builds the bundle first).
 //
-// Ports are chosen here, at config load — the earliest point, before globalSetup
-// and before any spec module reads them — by binding to OS-assigned ephemeral
-// ports and publishing them to process.env. This eliminates the fixed/derived
-// port collision class (see tests/e2e/ports.ts). The main process fixes the
-// values; test workers inherit them via the environment and reuse them.
-const { http: PORT } = await allocateE2EPorts()
+// The E2E server is started HERE, at config load — the earliest point, before
+// globalSetup and before any spec module reads the ports. The Go server binds
+// each listener to ":0" and reports the ports it actually bound; harness.ts
+// reads them back and publishes them to process.env, so there is no Node-side
+// probe-and-release and thus no TOCTOU gap (see harness.ts / cmd/shoka/
+// e2eports.go). Started once in the main process; workers inherit the ports via
+// the environment and reuse them.
+const { http: PORT } = await ensureE2EServer()
 
 export default defineConfig({
   testDir: './tests/e2e',

@@ -40,6 +40,5 @@ exec docker run --rm \
   -e "GOPATH=/root/go" \
   -e "GOFLAGS=-buildvcs=false" \
   -e "HOME=/root" \
-  -e "SHOKA_E2E_PORT=${SHOKA_E2E_PORT:-8099}" \
   "$IMAGE" \
   npx playwright test "$@"
