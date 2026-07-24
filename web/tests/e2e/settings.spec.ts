@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { freePort } from './ports'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdtempSync, writeFileSync, rmSync, openSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -15,9 +16,9 @@ import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '..', '..', '..')
-const PORT = 8092
-const MCP_PORT = 8091
-const BASE = `http://localhost:${PORT}`
+let PORT: number
+let MCP_PORT: number
+let BASE: string
 
 let server: ChildProcess | null = null
 let dataDir = ''
@@ -60,6 +61,9 @@ async function seed(): Promise<void> {
 }
 
 test.beforeAll(async () => {
+    PORT = await freePort()
+    MCP_PORT = await freePort()
+    BASE = `http://localhost:${PORT}`
   const binPath = join(tmpdir(), 'shoka-e2e-bin')
   dataDir = mkdtempSync(join(tmpdir(), 'shoka-e2e-settings-'))
   const cfgPath = join(dataDir, 'shoka.yaml')

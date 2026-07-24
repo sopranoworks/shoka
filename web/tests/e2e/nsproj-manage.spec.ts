@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { freePort } from './ports'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdtempSync, writeFileSync, rmSync, openSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,9 +17,9 @@ import { join } from 'node:path'
 // user-management scope-edit + remove mutations. NO live data, NO live Chrome — a throwaway
 // server + throwaway namespaces/projects/accounts the Coder ran headless.
 
-const PORT = 8094
-const MCP_PORT = 8093
-const BASE = `http://localhost:${PORT}`
+let PORT: number
+let MCP_PORT: number
+let BASE: string
 
 let server: ChildProcess | null = null
 let dataDir = ''
@@ -70,6 +71,9 @@ async function seed(): Promise<void> {
 }
 
 test.beforeAll(async () => {
+    PORT = await freePort()
+    MCP_PORT = await freePort()
+    BASE = `http://localhost:${PORT}`
   const binPath = join(tmpdir(), 'shoka-e2e-bin')
   dataDir = mkdtempSync(join(tmpdir(), 'shoka-e2e-nsproj-'))
   const cfgPath = join(dataDir, 'shoka.yaml')

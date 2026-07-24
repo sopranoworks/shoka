@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import crypto from 'node:crypto'
+import { e2ePorts } from './ports'
 
 // B-71 Stage 2c — the real-browser proof of the live OAuth connect flow AFTER the switch onto
 // the dynamic "domain" store. The auth server (verifier/consent/TTL) now reads the dynamic
@@ -13,7 +14,7 @@ import crypto from 'node:crypto'
 // is covered by Go regression (verifier reads the store; in-package SSRF relaxation, never
 // shipped). DCR + operator self-issued (below) are covered here through the real browser.
 
-const OAUTH_PORT = Number(process.env.SHOKA_E2E_PORT ?? 8099) - 2
+const OAUTH_PORT = e2ePorts().oauth
 const OAUTH_BASE = `http://localhost:${OAUTH_PORT}`
 const CONSENT = 'e2e-consent-secret' // matches global-setup.ts
 
