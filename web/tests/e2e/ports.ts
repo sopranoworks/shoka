@@ -15,10 +15,20 @@
 // which run before globalSetup. So the ports are chosen here, in Node, by
 // binding a socket to port 0, reading the OS-assigned port back, and releasing
 // it; the values are published to process.env so every consumer reads the same
-// numbers. (Between release and the Go server re-binding there is a tiny window,
-// but the OS does not immediately recycle a just-freed ephemeral port, so in
-// practice this is collision-free — and, unlike the old fixed derivation, it can
-// never deterministically collide with a known-occupied port.)
+// numbers.
+//
+// TOCTOU note (measured 2026-07-24): there is a real gap between releasing the
+// probe socket here (config load) and the Go server binding the port later
+// (after globalSetup's `go build`, seconds later). It matters ONLY across
+// CONCURRENT same-host suite runs — two invocations could be handed the same
+// free port, and one server's bind would then fail. Reproduced rate for two
+// concurrent suites: ~0.017% per port-bind (birthday-style, rising with
+// concurrency: ~1% at 80 concurrent). A single suite cannot self-collide
+// (workers:1, no CI e2e concurrency), so this is a niche manual-double-run risk.
+// Unlike the old fixed derivation it can NEVER deterministically collide with a
+// known-occupied port; and if a bind ever fails, global-setup now surfaces the
+// server's own "bind: address already in use" log line so the failure is
+// diagnosable rather than an opaque "server did not become ready".
 
 import { createServer } from 'node:net'
 

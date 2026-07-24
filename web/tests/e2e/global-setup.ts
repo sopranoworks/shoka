@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, writeFileSync, rmSync, openSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync, openSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -199,7 +199,25 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     stdio: ['ignore', logFd, logFd],
   })
 
-  await waitForHttp(`http://localhost:${PORT}/`)
+  try {
+    await waitForHttp(`http://localhost:${PORT}/`)
+  } catch (e) {
+    // The readiness poll is opaque about WHY the server never answered. The most
+    // diagnosable cause is a failed listener bind — e.g. a lost-port TOCTOU race
+    // between ephemeral-port allocation and the server's later bind under
+    // concurrent same-host suite runs (rare), or a genuinely occupied port — which
+    // the server records in server.log as "bind: address already in use". Surface
+    // that tail so the failure is loud and self-explanatory instead of a bare
+    // "server did not become ready".
+    let detail = ''
+    try {
+      const log = readFileSync(join(dataDir, 'server.log'), 'utf8').trim()
+      if (log) detail = `\n--- server.log (tail) ---\n${log.split('\n').slice(-15).join('\n')}`
+    } catch {
+      // no log to add
+    }
+    throw new Error(`${(e as Error).message}${detail}`)
+  }
   await seed(`ws://localhost:${PORT}/ws/ui`)
 
   return async () => {
