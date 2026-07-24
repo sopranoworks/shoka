@@ -79,6 +79,15 @@ func toSDKMessages(msgs []Message) []anthropic.MessageParam {
 				blocks = append(blocks, anthropic.NewToolResultBlock(b.ToolUseID, b.Content, b.IsError))
 			}
 		}
+		// A turn with no usable blocks would serialize to an empty content array,
+		// which the Anthropic API (and ollama's Anthropic-compat endpoint) reject.
+		// This mirrors the empty-content guard in the OpenAI path: a block-less
+		// reply (e.g. a model that returned neither text nor tool_use) must still
+		// carry a non-empty content block. A single space is the minimal value
+		// that satisfies the "text content blocks must be non-empty" rule.
+		if len(blocks) == 0 {
+			blocks = append(blocks, anthropic.NewTextBlock(" "))
+		}
 		if m.Role == RoleAssistant {
 			out = append(out, anthropic.NewAssistantMessage(blocks...))
 		} else {
