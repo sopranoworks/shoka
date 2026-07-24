@@ -76,6 +76,33 @@ test('new-file workflow: empty editor → type → Save with path → blob view'
   await expect(page.getByRole('heading', { name: 'Brand New' })).toBeVisible()
 })
 
+test('new-file editor shows a Preview pane by default and toggles it', async ({
+  page,
+}) => {
+  await page.goto('/p/demo/docs/new')
+  await expect(page.locator('.cm-editor')).toBeVisible()
+
+  // Preview is shown by default, on the same terms as the existing-file editor:
+  // the toggle control is present and reads "Hide preview".
+  await expect(page.getByRole('button', { name: 'Hide preview' })).toBeVisible()
+
+  // Type markdown. Only the Preview pane renders headings — the CodeMirror editor
+  // shows raw text — so a visible "Preview Me" heading proves the pane is present
+  // and live-rendering the buffer.
+  await page.locator('.cm-content').click()
+  await page.keyboard.type('# Preview Me\n\nlive rendered\n')
+  await expect(page.getByRole('heading', { name: 'Preview Me' })).toBeVisible()
+
+  // Hide → the pane disappears and the toggle flips to "Show preview".
+  await page.getByRole('button', { name: 'Hide preview' }).click()
+  await expect(page.getByRole('heading', { name: 'Preview Me' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Show preview' })).toBeVisible()
+
+  // Show → the pane returns.
+  await page.getByRole('button', { name: 'Show preview' }).click()
+  await expect(page.getByRole('heading', { name: 'Preview Me' })).toBeVisible()
+})
+
 test('new file appears in sidebar without reload', async ({ page }) => {
   await page.goto('/p/demo/docs/new')
   await expect(page.locator('.cm-editor')).toBeVisible()
