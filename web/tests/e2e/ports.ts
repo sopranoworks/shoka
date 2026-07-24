@@ -1,46 +1,16 @@
 // Port helpers for the E2E harness.
 //
-// The SHARED server (started by harness.ts at config load) no longer picks ports
-// in Node at all: the Go server binds each listener to ":0" and reports the
-// ports it bound back via a file (see harness.ts / cmd/shoka/e2eports.go). That
-// is the structural cure for the port TOCTOU — the process that binds the port
-// is the one that uses it, so there is no probe-and-release gap in which a
-// concurrent run could steal a "reserved" port.
-//
-// freePort() below is retained ONLY for the six per-spec SELF-HOSTED servers
-// (passkey/settings/my-account/nsproj-manage/orphaned-render/user-disable). Those
-// bake the server's own origin into the WebAuthn `rp_origins` config value, which
-// is consumed when the auth handler is built — BEFORE any listener binds — so the
-// server cannot self-assign that port without reordering the whole startup
-// sequence. They therefore still need the port chosen before the server starts.
-// They retain the small probe-and-release TOCTOU (measured ~0.017% per bind at
-// two concurrent suites); eliminating it would require a server startup reorder
-// (bind the HTTP listener, then build the auth config with the bound origin) —
-// sketched as a follow-up. If a per-spec bind ever fails, its own waitForHttp
-// still times out loudly.
-
-import { createServer } from 'node:net'
-
-/**
- * Bind to port 0 on loopback, read the OS-assigned port, release it. Used only by
- * the per-spec self-hosted servers (see the module comment) — the shared server
- * self-reports its ports and does not use this.
- */
-export function freePort(): Promise<number> {
-  return new Promise<number>((resolve, reject) => {
-    const srv = createServer()
-    srv.once('error', reject)
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address()
-      if (typeof addr !== 'object' || addr === null) {
-        srv.close(() => reject(new Error('freePort: no address after listen')))
-        return
-      }
-      const { port } = addr
-      srv.close((err) => (err ? reject(err) : resolve(port)))
-    })
-  })
-}
+// NO Node-side port allocation exists anymore. Every Shoka server used by the
+// suite — the SHARED server (started by harness.ts at config load) and each of
+// the six per-spec SELF-HOSTED servers (started by startPerSpecServer in
+// harness.ts) — binds each listener to ":0" and reports the ports it bound back
+// via a file (see harness.ts / cmd/shoka/e2eports.go). That is the structural
+// cure for the port TOCTOU: the process that binds the port is the one that uses
+// it, so there is no probe-and-release gap in which a concurrent run could steal
+// a "reserved" port. The per-spec servers used to need the port before bind
+// (their WebAuthn rp_origins baked in the origin); the cmd/shoka startup reorder
+// (bind the Web listener first, then derive rp_origins from the bound port)
+// removed that constraint, so freePort() is gone entirely.
 
 export interface E2EPorts {
   /** Web UI + /ws/ui (Playwright baseURL, control.ts). */

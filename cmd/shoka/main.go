@@ -645,16 +645,45 @@ func main() {
 	// inside DeleteProject/DeleteNamespace via the ScopeCleaner interface.
 	s.SetScopeCleaner(scopeclean.New(userStore, oauthStore))
 
+	// Bind the Web listener BEFORE building the WebAuthn engine. This is the
+	// startup reorder: an E2E ":0" config cannot know its port until bind time, so
+	// the origin a passkey ceremony will present (http://localhost:<port>) is
+	// unknowable ahead of the bind. Binding first lets the WebAuthn engine be
+	// configured with the ACTUAL bound origin. In production this is a behavioural
+	// no-op: the port is fixed and known from config, rp_origins is set explicitly
+	// (see the derive gate below), and nothing here is derived — binding a few
+	// lines earlier holds the same socket, just sooner (and fails fast on a bind
+	// error, as before). onBound reports "Web" exactly once, here.
+	webLn, err := bindListener("Web", cfg.Server.HTTP.Listen, portRep.onBound)
+	if err != nil {
+		log.Fatalf("failed to bind Web listener: %v", err)
+	}
+
 	// WebAuthn engine: built only when a canonical rp_id is configured (the
 	// per-deployment "passkeys on" choice). Empty rp_id ⇒ nil ⇒ passkeys disabled
 	// while the password+TOTP floor still works (incl. a bare internal-IP deployment
 	// that cannot host a WebAuthn RP ID). rp_id/origins live ONLY in config.
+	//
+	// rp_origins derivation (E2E ONLY): when passkeys are on but rp_origins was
+	// left empty AND the server is in E2E port-reporting mode, derive the origins
+	// from the bound web port (deriveWebAuthnOrigins returns nil for a nil
+	// reporter, i.e. production). This is the only value in auth construction that
+	// depends on the bound port; it NEVER overrides a configured rp_origins (the
+	// len==0 guard), so a real deployment with concrete rp_origins is untouched.
+	rpOrigins := cfg.Server.Auth.WebAuthn.RPOrigins
 	var webAuthn *webauthn.WebAuthn
 	if cfg.Server.Auth.WebAuthn.Enabled() {
+		if len(rpOrigins) == 0 {
+			if derived := portRep.deriveWebAuthnOrigins(webLn.Addr()); derived != nil {
+				rpOrigins = derived
+				portRep.setWebAuthnOrigins(derived)
+				logger.Info("e2e: derived WebAuthn rp_origins from bound web port", "origins", derived)
+			}
+		}
 		webAuthn, err = webauthn.New(&webauthn.Config{
 			RPID:          cfg.Server.Auth.WebAuthn.RPID,
 			RPDisplayName: cfg.Server.Auth.WebAuthn.RPDisplayName,
-			RPOrigins:     cfg.Server.Auth.WebAuthn.RPOrigins,
+			RPOrigins:     rpOrigins,
 		})
 		if err != nil {
 			log.Fatalf("failed to configure WebAuthn: %v", err)
@@ -683,7 +712,10 @@ func main() {
 	dumpHTTP := cfg.Server.Debug.DumpHTTP
 	tracedWeb := tracedHandler(logger, "web", dumpHTTP, webHandler)
 	g.Go(func() error {
-		return runServer(ctx, "Web", cfg.Server.HTTP, tracedWeb, logger, portRep.onBound)
+		// Web already bound above (before the WebAuthn engine); serve on it. Its
+		// port was reported via portRep.onBound at bind time, so it is not
+		// re-reported here.
+		return serveListener(ctx, "Web", webLn, cfg.Server.HTTP.TLS, tracedWeb, logger)
 	})
 
 	// MCP transports (B-50 phase 2): open up to two MCP listeners over ONE shared
@@ -1322,28 +1354,37 @@ func tracedHandler(logger *slog.Logger, surface string, dumpHTTP bool, inner htt
 	return reqtrace.Middleware(logger, surface, dumpHTTP)(inner)
 }
 
-func runServer(ctx context.Context, name string, settings config.ServerSettings, handler http.Handler, logger *slog.Logger, onBound func(name string, addr net.Addr)) error {
-	// Bind explicitly (rather than http.Server.ListenAndServe) so the actual
-	// bound address is known before serving: a bind failure surfaces synchronously
-	// here, and onBound can report the OS-assigned port when the config uses ":0"
-	// (the E2E port-reporting path — see e2eports.go). Behaviour is otherwise
-	// identical to ListenAndServe.
-	ln, err := net.Listen("tcp", settings.Listen)
+// bindListener opens the listener explicitly (rather than letting
+// http.Server.ListenAndServe do it) so the actual bound address is known before
+// serving: a bind failure surfaces synchronously, and onBound reports the
+// OS-assigned port when the config uses ":0" (the E2E port-reporting path — see
+// e2eports.go). Splitting bind from serve lets the Web listener bind BEFORE the
+// WebAuthn engine is built, so an E2E ":0" config can derive rp_origins from the
+// real bound port (see the startup reorder in run()).
+func bindListener(name, listen string, onBound func(name string, addr net.Addr)) (net.Listener, error) {
+	ln, err := net.Listen("tcp", listen)
 	if err != nil {
-		return fmt.Errorf("listen %s on %q: %w", name, settings.Listen, err)
+		return nil, fmt.Errorf("listen %s on %q: %w", name, listen, err)
 	}
 	if onBound != nil {
 		onBound(name, ln.Addr())
 	}
+	return ln, nil
+}
+
+// serveListener serves handler on an already-bound listener until ctx is
+// cancelled (graceful shutdown) or Serve returns a non-close error. Behaviour is
+// identical to the pre-split runServer's serve half.
+func serveListener(ctx context.Context, name string, ln net.Listener, tls config.TLSConfig, handler http.Handler, logger *slog.Logger) error {
 	srv := &http.Server{Handler: handler}
 
 	errChan := make(chan error, 1)
 	go func() {
 		logger.Info("starting server", "name", name, "addr", ln.Addr().String())
 		var err error
-		if settings.TLS.Enabled {
+		if tls.Enabled {
 			logger.Info("tls enabled", "addr", ln.Addr().String())
-			err = srv.ServeTLS(ln, settings.TLS.CertFile, settings.TLS.KeyFile)
+			err = srv.ServeTLS(ln, tls.CertFile, tls.KeyFile)
 		} else {
 			err = srv.Serve(ln)
 		}
@@ -1361,4 +1402,16 @@ func runServer(ctx context.Context, name string, settings config.ServerSettings,
 	case err := <-errChan:
 		return err
 	}
+}
+
+// runServer binds and serves in one call — the path used by listeners that do
+// not need their bound port before construction of other components (the MCP
+// transports). The Web listener instead binds early via bindListener and serves
+// via serveListener, so its bound origin can feed the WebAuthn config.
+func runServer(ctx context.Context, name string, settings config.ServerSettings, handler http.Handler, logger *slog.Logger, onBound func(name string, addr net.Addr)) error {
+	ln, err := bindListener(name, settings.Listen, onBound)
+	if err != nil {
+		return err
+	}
+	return serveListener(ctx, name, ln, settings.TLS, handler, logger)
 }

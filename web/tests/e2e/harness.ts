@@ -46,17 +46,27 @@ async function waitForHttp(url: string, timeoutMs = 20000): Promise<void> {
   throw new Error(`server did not become ready at ${url}`)
 }
 
-// Poll the ports file the server writes after binding, until all three listeners
-// (keyed by their runServer names) have reported.
-async function readReportedPorts(file: string, timeoutMs = 30000): Promise<E2EPorts> {
+// The on-disk schema the server writes (cmd/shoka/e2eports.go portsFileContent):
+// the {runServer-name: bound-port} map plus any rp_origins the server derived
+// from the bound web port (present only for a per-spec server with passkeys on).
+interface PortsFile {
+  ports: Record<string, number>
+  webauthn_origins?: string[]
+}
+
+// Poll the ports file the server writes after binding, until every required
+// listener (keyed by its runServer name) has reported its port.
+async function readPortsFile(
+  file: string,
+  required: string[],
+  timeoutMs = 30000,
+): Promise<PortsFile> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     if (existsSync(file)) {
       try {
-        const m = JSON.parse(readFileSync(file, 'utf8')) as Record<string, number>
-        if (m['Web'] && m['MCP-plain'] && m['MCP-oauth']) {
-          return { http: m['Web'], mcp: m['MCP-plain'], oauth: m['MCP-oauth'] }
-        }
+        const d = JSON.parse(readFileSync(file, 'utf8')) as PortsFile
+        if (d.ports && required.every((k) => d.ports[k])) return d
       } catch {
         // partial/!yet-complete write; the server writes atomically, so retry
       }
@@ -66,12 +76,18 @@ async function readReportedPorts(file: string, timeoutMs = 30000): Promise<E2EPo
   throw new Error(`server did not report its ports at ${file}`)
 }
 
+// The shared server's three listeners.
+async function readReportedPorts(file: string, timeoutMs = 30000): Promise<E2EPorts> {
+  const d = await readPortsFile(file, ['Web', 'MCP-plain', 'MCP-oauth'], timeoutMs)
+  return { http: d.ports['Web'], mcp: d.ports['MCP-plain'], oauth: d.ports['MCP-oauth'] }
+}
+
 // Append the server's own log tail (incl. any "bind: address already in use") to
 // a bring-up failure, so it is diagnosable rather than opaque.
-function withServerLog(err: unknown): Error {
+function withServerLog(err: unknown, dir: string = dataDir): Error {
   let detail = ''
   try {
-    const log = readFileSync(join(dataDir, 'server.log'), 'utf8').trim()
+    const log = readFileSync(join(dir, 'server.log'), 'utf8').trim()
     if (log) detail = `\n--- server.log (tail) ---\n${log.split('\n').slice(-15).join('\n')}`
   } catch {
     // no log to add
@@ -213,4 +229,112 @@ export async function stopE2EServer(): Promise<void> {
   }
 
   if (dir) rmSync(dir, { recursive: true, force: true })
+}
+
+// --- Per-spec auth servers ---------------------------------------------------
+//
+// Some specs (passkey, user-disable, my-account, settings, nsproj-manage,
+// orphaned-render) need their OWN server with passkeys ON and a private, empty
+// user store — they cannot share the auth-off shared server. They used to pick
+// their ports with freePort() (a probe-bind-release-rebind gap: a TOCTOU race on
+// a busy/host-shared machine). Now they use the SAME :0/self-report mechanism as
+// the shared server: the config omits rp_origins, the server binds ":0", derives
+// the origins from the actual bound web port (the cmd/shoka startup reorder), and
+// reports both the ports and the derived origins back. No probe, no gap.
+
+const E2E_BIN = join(tmpdir(), 'shoka-e2e-bin')
+
+export interface PerSpecServer {
+  http: number
+  mcp: number
+  base: string // http://localhost:<http>
+  webauthnOrigins: string[] // the rp_origins the server derived from its bound port
+  dataDir: string // the server's config dir; storage base_dir is join(dataDir, 'data')
+  stop: () => Promise<void>
+}
+
+// Passkeys ON (rp_id=localhost), first-run wizard on, empty store. rp_origins is
+// DELIBERATELY omitted so the server derives it from the bound ":0" web port —
+// that is the whole point of the reorder, and what lets these servers drop
+// freePort().
+function perSpecConfig(baseDir: string): string {
+  return [
+    'server:',
+    '  http:',
+    '    listen: ":0"',
+    '  mcp:',
+    '    plain:',
+    '      listen: ":0"',
+    '  log:',
+    '    level: "warn"',
+    '  auth:',
+    '    enabled: false',
+    '    webauthn:',
+    '      rp_id: "localhost"',
+    '      rp_display_name: "Shoka Test"',
+    'storage:',
+    `  base_dir: "${join(baseDir, 'data')}"`,
+    '  drift_scan:',
+    '    on_startup: true',
+    '    interval: 0',
+    '',
+  ].join('\n')
+}
+
+/**
+ * Start a per-spec Shoka server with passkeys enabled, on OS-assigned ports it
+ * reports itself. Returns the bound ports, the base URL, the rp_origins the
+ * server derived from its bound port (so the ceremony's origin check is against a
+ * real, confirmed value — not a wildcard), and a stop() that awaits exit before
+ * removing the data dir. `label` only tags the temp dir for debugging.
+ */
+export async function startPerSpecServer(label: string): Promise<PerSpecServer> {
+  const dir = mkdtempSync(join(tmpdir(), `shoka-e2e-${label}-`))
+  const cfgPath = join(dir, 'shoka.yaml')
+  const portsFile = join(dir, 'ports.json')
+  writeFileSync(cfgPath, perSpecConfig(dir))
+
+  const logFd = openSync(join(dir, 'server.log'), 'w')
+  const proc = spawn(E2E_BIN, ['--config', cfgPath], {
+    stdio: ['ignore', logFd, logFd],
+    env: { ...process.env, [PORTS_FILE_ENV]: portsFile },
+  })
+
+  const stop = async (): Promise<void> => {
+    if (proc.exitCode === null && proc.signalCode === null) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          try {
+            proc.kill('SIGKILL')
+          } catch {
+            // already gone
+          }
+          resolve()
+        }, 5000)
+        proc.once('exit', () => {
+          clearTimeout(timer)
+          resolve()
+        })
+        proc.kill('SIGTERM')
+      })
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
+
+  try {
+    const d = await readPortsFile(portsFile, ['Web', 'MCP-plain'])
+    const origins = d.webauthn_origins ?? []
+    if (origins.length === 0) {
+      // The server derives origins only when passkeys are on; empty means the
+      // WebAuthn engine was not built, so the ceremony would falsely 400 later.
+      throw new Error('per-spec server reported no derived rp_origins (passkeys not enabled?)')
+    }
+    const base = `http://localhost:${d.ports['Web']}`
+    await waitForHttp(`${base}/`)
+    return { http: d.ports['Web'], mcp: d.ports['MCP-plain'], base, webauthnOrigins: origins, dataDir: dir, stop }
+  } catch (e) {
+    const wrapped = withServerLog(e, dir)
+    await stop() // don't leak the child on a failed start
+    throw wrapped
+  }
 }
