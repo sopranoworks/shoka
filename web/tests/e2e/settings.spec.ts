@@ -1,10 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { freePort } from './ports'
-import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, writeFileSync, rmSync, openSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { startPerSpecServer, type PerSpecServer } from './harness'
 
 // B-28 stage 3 — the Settings rail mode + user management + redeem, in a real browser.
 // Its own server (passkeys on via rp_id=localhost, first-run on, empty store), seeded
@@ -14,27 +9,9 @@ import { fileURLToPath } from 'node:url'
 // Explorer→Settings→Explorer does NOT collapse the tree (74a7c8c intact); and the
 // invite → logout → redeem flow creates a scoped account.
 
-const here = dirname(fileURLToPath(import.meta.url))
-const repoRoot = join(here, '..', '..', '..')
 let PORT: number
-let MCP_PORT: number
 let BASE: string
-
-let server: ChildProcess | null = null
-let dataDir = ''
-
-async function waitForHttp(url: string, timeoutMs = 20000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    try {
-      if ((await fetch(url)).ok) return
-    } catch {
-      /* not up yet */
-    }
-    await new Promise((r) => setTimeout(r, 200))
-  }
-  throw new Error(`settings server did not become ready at ${url}`)
-}
+let srv: PerSpecServer | null = null
 
 // Seed a nested project over /ws/ui while the user store is EMPTY (super-user
 // pass-through), so the tree has an expandable folder before the admin exists.
@@ -61,47 +38,14 @@ async function seed(): Promise<void> {
 }
 
 test.beforeAll(async () => {
-    PORT = await freePort()
-    MCP_PORT = await freePort()
-    BASE = `http://localhost:${PORT}`
-  const binPath = join(tmpdir(), 'shoka-e2e-bin')
-  dataDir = mkdtempSync(join(tmpdir(), 'shoka-e2e-settings-'))
-  const cfgPath = join(dataDir, 'shoka.yaml')
-  writeFileSync(
-    cfgPath,
-    [
-      'server:',
-      '  http:',
-      `    listen: ":${PORT}"`,
-      '  mcp:',
-      '    plain:',
-      `      listen: ":${MCP_PORT}"`,
-      '  log:',
-      '    level: "warn"',
-      '  auth:',
-      '    enabled: false',
-      '    webauthn:',
-      '      rp_id: "localhost"',
-      '      rp_display_name: "Shoka Test"',
-      '      rp_origins:',
-      `        - "${BASE}"`,
-      'storage:',
-      `  base_dir: "${join(dataDir, 'data')}"`,
-      '  drift_scan:',
-      '    on_startup: true',
-      '    interval: 0',
-      '',
-    ].join('\n'),
-  )
-  const logFd = openSync(join(dataDir, 'server.log'), 'w')
-  server = spawn(binPath, ['--config', cfgPath], { stdio: ['ignore', logFd, logFd] })
-  await waitForHttp(`${BASE}/`)
+  srv = await startPerSpecServer('settings')
+  PORT = srv.http
+  BASE = srv.base
   await seed()
 })
 
-test.afterAll(() => {
-  server?.kill('SIGTERM')
-  if (dataDir) rmSync(dataDir, { recursive: true, force: true })
+test.afterAll(async () => {
+  await srv?.stop()
 })
 
 // Ensure an admin session: each test gets a fresh browser context (no cookies), and

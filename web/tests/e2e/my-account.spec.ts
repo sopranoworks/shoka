@@ -1,10 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
-import { freePort } from './ports'
-import { spawn, type ChildProcess } from 'node:child_process'
 import { createHmac } from 'node:crypto'
-import { mkdtempSync, writeFileSync, rmSync, openSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { startPerSpecServer, type PerSpecServer } from './harness'
 
 // B-28 — the self-service "My Account" Settings page, in a real browser, reached the
 // way a user reaches it (the Settings gear → the My Account item), NOT page.goto. Its
@@ -16,7 +12,6 @@ import { join } from 'node:path'
 // the admin-only pages; an admin sees all).
 
 let PORT: number
-let MCP_PORT: number
 let BASE: string
 
 const ADMIN_EMAIL = 'admin@example.com'
@@ -25,21 +20,7 @@ const USER_EMAIL = 'user@example.com'
 const USER_PW = 'origpw12345'
 const USER_NEW_PW = 'newpw123456'
 
-let server: ChildProcess | null = null
-let dataDir = ''
-
-async function waitForHttp(url: string, timeoutMs = 20000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    try {
-      if ((await fetch(url)).ok) return
-    } catch {
-      /* not up yet */
-    }
-    await new Promise((r) => setTimeout(r, 200))
-  }
-  throw new Error(`my-account server did not become ready at ${url}`)
-}
+let srv: PerSpecServer | null = null
 
 // Seed a nested project over /ws/ui while the user store is EMPTY (super-user
 // pass-through), so an invite can grant the "demo" namespace and the app renders.
@@ -66,47 +47,14 @@ async function seed(): Promise<void> {
 }
 
 test.beforeAll(async () => {
-    PORT = await freePort()
-    MCP_PORT = await freePort()
-    BASE = `http://localhost:${PORT}`
-  const binPath = join(tmpdir(), 'shoka-e2e-bin') // built by global-setup, embeds the fresh bundle
-  dataDir = mkdtempSync(join(tmpdir(), 'shoka-e2e-account-'))
-  const cfgPath = join(dataDir, 'shoka.yaml')
-  writeFileSync(
-    cfgPath,
-    [
-      'server:',
-      '  http:',
-      `    listen: ":${PORT}"`,
-      '  mcp:',
-      '    plain:',
-      `      listen: ":${MCP_PORT}"`,
-      '  log:',
-      '    level: "warn"',
-      '  auth:',
-      '    enabled: false',
-      '    webauthn:',
-      '      rp_id: "localhost"',
-      '      rp_display_name: "Shoka Test"',
-      '      rp_origins:',
-      `        - "${BASE}"`,
-      'storage:',
-      `  base_dir: "${join(dataDir, 'data')}"`,
-      '  drift_scan:',
-      '    on_startup: true',
-      '    interval: 0',
-      '',
-    ].join('\n'),
-  )
-  const logFd = openSync(join(dataDir, 'server.log'), 'w')
-  server = spawn(binPath, ['--config', cfgPath], { stdio: ['ignore', logFd, logFd] })
-  await waitForHttp(`${BASE}/`)
+  srv = await startPerSpecServer('account')
+  PORT = srv.http
+  BASE = srv.base
   await seed()
 })
 
-test.afterAll(() => {
-  server?.kill('SIGTERM')
-  if (dataDir) rmSync(dataDir, { recursive: true, force: true })
+test.afterAll(async () => {
+  await srv?.stop()
 })
 
 // Register the first admin (only the very first call sees the wizard) OR sign in.

@@ -1,10 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
-import { freePort } from './ports'
-import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, openSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { mkdirSync, writeFileSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { startPerSpecServer, type PerSpecServer } from './harness'
 
 // B-28 — the orphaned-data rendering in the Namespace/project management view, in a REAL
 // browser reached THROUGH THE NORMAL UI PATH (gear → "Namespace / project management" — NOT
@@ -16,27 +13,9 @@ import { fileURLToPath } from 'node:url'
 // offered Clean. RED on reverting the dbBaseName `.deleted.db` branch. Throwaway server +
 // throwaway data — never live data, never live Chrome.
 
-const here = dirname(fileURLToPath(import.meta.url))
-const repoRoot = join(here, '..', '..', '..')
 let PORT: number
-let MCP_PORT: number
 let BASE: string
-
-let server: ChildProcess | null = null
-let dataDir = ''
-
-async function waitForHttp(url: string, timeoutMs = 20000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    try {
-      if ((await fetch(url)).ok) return
-    } catch {
-      /* not up yet */
-    }
-    await new Promise((r) => setTimeout(r, 200))
-  }
-  throw new Error(`orphaned-render server did not become ready at ${url}`)
-}
+let srv: PerSpecServer | null = null
 
 // Seed over /ws/ui while the user store is EMPTY (super-user pass-through): create a live
 // shoka/maintenance project, then write+delete a file so a real maintenance.deleted.db is
@@ -65,44 +44,12 @@ async function seed(): Promise<void> {
 }
 
 test.beforeAll(async () => {
-    PORT = await freePort()
-    MCP_PORT = await freePort()
-    BASE = `http://localhost:${PORT}`
-  const binPath = join(tmpdir(), 'shoka-e2e-bin')
-  dataDir = mkdtempSync(join(tmpdir(), 'shoka-e2e-orphaned-'))
-  const cfgPath = join(dataDir, 'shoka.yaml')
-  writeFileSync(
-    cfgPath,
-    [
-      'server:',
-      '  http:',
-      `    listen: ":${PORT}"`,
-      '  mcp:',
-      '    plain:',
-      `      listen: ":${MCP_PORT}"`,
-      '  log:',
-      '    level: "warn"',
-      '  auth:',
-      '    enabled: false',
-      '    webauthn:',
-      '      rp_id: "localhost"',
-      '      rp_display_name: "Shoka Test"',
-      '      rp_origins:',
-      `        - "${BASE}"`,
-      'storage:',
-      `  base_dir: "${join(dataDir, 'data')}"`,
-      '  drift_scan:',
-      '    on_startup: true',
-      '    interval: 0',
-      '',
-    ].join('\n'),
-  )
-  const logFd = openSync(join(dataDir, 'server.log'), 'w')
-  server = spawn(binPath, ['--config', cfgPath], { stdio: ['ignore', logFd, logFd] })
-  await waitForHttp(`${BASE}/`)
+  srv = await startPerSpecServer('orphaned')
+  PORT = srv.http
+  BASE = srv.base
   await seed()
 
-  const base = join(dataDir, 'data')
+  const base = join(srv.dataDir, 'data')
   // (a) A genuine stray catalog with NO project dir, in the always-managed `default`
   // namespace: default/@shoka.project.db (named "shoka" — the field collision that confused
   // the operator). Uses the @<project>.<kind>.db pattern (kind=project).
@@ -119,9 +66,8 @@ test.beforeAll(async () => {
   }
 })
 
-test.afterAll(() => {
-  server?.kill('SIGTERM')
-  if (dataDir) rmSync(dataDir, { recursive: true, force: true })
+test.afterAll(async () => {
+  await srv?.stop()
 })
 
 async function loginAdmin(page: Page) {

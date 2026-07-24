@@ -1,10 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { freePort } from './ports'
-import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, writeFileSync, rmSync, openSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { startPerSpecServer, type PerSpecServer } from './harness'
 
 // B-28 stage 1 — the real-browser passkey ceremony. WebAuthn needs a genuine secure
 // context, so this MUST run in a real browser with a virtual authenticator (a jsdom
@@ -14,72 +9,19 @@ import { fileURLToPath } from 'node:url'
 //   register: first-run wizard -> create admin -> enrol a passkey (attestation);
 //   assert:   drop the session -> login screen -> sign in with the passkey (assertion).
 
-const here = dirname(fileURLToPath(import.meta.url))
-const repoRoot = join(here, '..', '..', '..')
-let PORT: number
-let MCP_PORT: number
 let BASE: string
+let srv: PerSpecServer | null = null
 
-let server: ChildProcess | null = null
-let dataDir = ''
-
-async function waitForHttp(url: string, timeoutMs = 20000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    try {
-      if ((await fetch(url)).ok) return
-    } catch {
-      /* not up yet */
-    }
-    await new Promise((r) => setTimeout(r, 200))
-  }
-  throw new Error(`passkey server did not become ready at ${url}`)
-}
-
+// Passkeys ON (rp_id=localhost), first-run wizard on, empty store — on ports the
+// server binds and reports itself (rp_origins derived from the bound port). No
+// freePort() probe: see startPerSpecServer in ./harness.
 test.beforeAll(async () => {
-    PORT = await freePort()
-    MCP_PORT = await freePort()
-    BASE = `http://localhost:${PORT}`
-  // Reuse the binary built by global-setup (it embeds the freshly-built bundle).
-  const binPath = join(tmpdir(), 'shoka-e2e-bin')
-  dataDir = mkdtempSync(join(tmpdir(), 'shoka-e2e-passkey-'))
-  const cfgPath = join(dataDir, 'shoka.yaml')
-  writeFileSync(
-    cfgPath,
-    [
-      'server:',
-      '  http:',
-      `    listen: ":${PORT}"`,
-      '  mcp:',
-      '    plain:',
-      `      listen: ":${MCP_PORT}"`,
-      '  log:',
-      '    level: "warn"',
-      '  auth:',
-      '    enabled: false',
-      // Passkeys ON: rp_id=localhost is a valid secure-context RP ID (the dev case).
-      // First-run wizard enabled (default) so the empty store shows it.
-      '    webauthn:',
-      '      rp_id: "localhost"',
-      '      rp_display_name: "Shoka Test"',
-      '      rp_origins:',
-      `        - "${BASE}"`,
-      'storage:',
-      `  base_dir: "${join(dataDir, 'data')}"`,
-      '  drift_scan:',
-      '    on_startup: true',
-      '    interval: 0',
-      '',
-    ].join('\n'),
-  )
-  const logFd = openSync(join(dataDir, 'server.log'), 'w')
-  server = spawn(binPath, ['--config', cfgPath], { stdio: ['ignore', logFd, logFd] })
-  await waitForHttp(`${BASE}/`)
+  srv = await startPerSpecServer('passkey')
+  BASE = srv.base
 })
 
-test.afterAll(() => {
-  server?.kill('SIGTERM')
-  if (dataDir) rmSync(dataDir, { recursive: true, force: true })
+test.afterAll(async () => {
+  await srv?.stop()
 })
 
 test('first-run enrols a passkey, then a fresh session logs in by passkey assertion', async ({ page }) => {
