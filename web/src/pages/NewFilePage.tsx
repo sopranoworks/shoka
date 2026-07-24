@@ -1,15 +1,19 @@
 import { useCallback, useRef, useState } from 'react'
 import CodeMirror from '@uiw/react-codemirror'
+import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 import { useNavigate, useBlocker } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { newFileRoute } from '../router'
 import { useEditorBuffer } from '../lib/useEditorBuffer'
-import { useTheme, PromptDialog } from '@shoka/web-core'
+import { useTheme, useMediaQuery, Markdown, PromptDialog } from '@shoka/web-core'
+import { useDebouncedValue } from '@shoka/web-core/repo-screens'
 import { saveFile, fileExists } from '../lib/fileOps'
 import { validateFilePath } from '../lib/pathValidation'
 import { newFilePrefill } from '../lib/newFilePrefill'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import styles from './EditorPage.module.css'
+
+const PREVIEW_DEBOUNCE_MS = 200
 
 // Path-less new-file workflow (session 4 §3.7). The buffer (useEditorBuffer) is
 // path-less by design — confirmed against source, the session-3 "half-built"
@@ -32,6 +36,14 @@ export function NewFilePage() {
   const queryClient = useQueryClient()
 
   const { content, setContent, dirty, markSaved } = useEditorBuffer()
+  const isNarrow = useMediaQuery('(max-width: 640px)')
+  // Preview matches the existing-file editor's markdown experience: shown by
+  // default and toggleable. A new file has no path/extension until Save, so we
+  // cannot classify it as markdown the way EditorPage does; Shoka's content is
+  // markdown-first, so the preview is available unconditionally (the toggle lets
+  // the user hide it when authoring non-markdown).
+  const [previewOpen, setPreviewOpen] = useState(true)
+  const previewSource = useDebouncedValue(content, PREVIEW_DEBOUNCE_MS)
   const [busy, setBusy] = useState(false)
   const [promptOpen, setPromptOpen] = useState(false)
   const [overwrite, setOverwrite] = useState<{ path: string; etag: string } | null>(null)
@@ -106,11 +118,28 @@ export function NewFilePage() {
     void navigate({ to: '/p/$namespace/$project', params: { namespace, project } })
   }, [navigate, namespace, project])
 
+  const cm = (
+    <CodeMirror
+      value={content}
+      onChange={setContent}
+      theme={theme === 'dark' ? 'dark' : 'light'}
+      height="100%"
+      className={styles.editor}
+      autoFocus
+    />
+  )
+
   return (
     <div className={styles.page}>
       <div className={styles.toolbar}>
         <span className={styles.filePath}>New file in {namespace}/{project}</span>
         <div className={styles.toolbarActions}>
+          <button
+            className={styles.ghostBtn}
+            onClick={() => setPreviewOpen((v) => !v)}
+          >
+            {previewOpen ? 'Hide preview' : 'Show preview'}
+          </button>
           <button className={styles.ghostBtn} disabled={busy} onClick={goToProject}>
             Cancel
           </button>
@@ -125,16 +154,39 @@ export function NewFilePage() {
       </div>
 
       <div className={styles.body}>
-        <div className={styles.singlePane}>
-          <CodeMirror
-            value={content}
-            onChange={setContent}
-            theme={theme === 'dark' ? 'dark' : 'light'}
-            height="100%"
-            className={styles.editor}
-            autoFocus
-          />
-        </div>
+        {previewOpen ? (
+          <PanelGroup
+            key={isNarrow ? 'v' : 'h'}
+            direction={isNarrow ? 'vertical' : 'horizontal'}
+            autoSaveId={isNarrow ? undefined : 'shoka-editor-split'}
+            className={styles.split}
+          >
+            <Panel id="source" order={1} minSize={20} className={styles.sourcePanel}>
+              {cm}
+            </Panel>
+            <PanelResizeHandle
+              className={isNarrow ? styles.resizeHandleV : styles.resizeHandle}
+            />
+            <Panel id="preview" order={2} minSize={20} className={styles.previewPanel}>
+              <div className={styles.previewHead}>
+                <span>Preview</span>
+                <button
+                  className={styles.closePreview}
+                  title="Close preview"
+                  aria-label="Close preview"
+                  onClick={() => setPreviewOpen(false)}
+                >
+                  ×
+                </button>
+              </div>
+              <div className={styles.previewBody}>
+                <Markdown content={previewSource} />
+              </div>
+            </Panel>
+          </PanelGroup>
+        ) : (
+          <div className={styles.singlePane}>{cm}</div>
+        )}
       </div>
 
       <ConfirmDialog
