@@ -1,7 +1,8 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test'
 import crypto from 'node:crypto'
+import { e2ePorts } from './ports'
 
-const OAUTH_PORT = Number(process.env.SHOKA_E2E_PORT ?? 8099) - 2
+const OAUTH_PORT = e2ePorts().oauth
 const OAUTH_BASE = `http://localhost:${OAUTH_PORT}`
 const CONSENT = 'e2e-consent-secret' // matches global-setup.ts
 const SCREENSHOT_DIR = '/work/web/tests/e2e/screenshots'
