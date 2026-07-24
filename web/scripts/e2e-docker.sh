@@ -26,9 +26,18 @@ if [ -z "$GOROOT" ]; then
 fi
 GO_PKG_DIR="$(dirname "$(dirname "$GOROOT")")"
 
+# --ipc=host is required: Chromium's compositor uses shared memory and would
+# otherwise exhaust the container's small default /dev/shm and crash renderers.
+# We do NOT use --network=host: the E2E flow is fully self-contained inside the
+# container (the Shoka server is built and run here, the browser connects to it
+# over container-localhost — no host.docker.internal, no -p publish, no
+# external_url), so Docker's default isolated bridge network is sufficient and
+# strictly better: the container's ports live in their own namespace and cannot
+# collide with host processes (the original rohrpost :8097 failure class). The
+# dynamic :0/self-report port mechanism still handles the non-docker local run
+# and same-namespace concurrency.
 exec docker run --rm \
   --ipc=host \
-  --network=host \
   -v "$REPO_DIR:/work" \
   -v "$GOROOT:$GOROOT:ro" \
   -v "$GO_PKG_DIR:$GO_PKG_DIR:ro" \
