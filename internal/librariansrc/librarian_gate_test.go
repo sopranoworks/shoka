@@ -41,6 +41,17 @@ const (
 
 var gateControlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
 
+// NOTE: the TestLibrarianGate_* tests in this file are an OPT-IN model-evaluation
+// harness targeting LM Studio (localhost:1234) with a controlled model and an
+// 820-file MMLU/QuALITY/legalbench corpus downloaded from HuggingFace. They are
+// deliberately allowed to SKIP when LM Studio is absent — they are NOT the
+// live-tool health gate, and they must not be made mandatory-fatal: they depend
+// on HuggingFace downloads and minutes of inference, so they cannot run on every
+// `go test ./...` (nor 30× under -race -count=30). The authoritative "does
+// ask_the_librarian actually work against the live backend" gate is
+// TestLibrarianGate_LiveBackend (librarian_livegate_test.go), which targets the
+// SAME backend the live server uses and FAILS LOUDLY when it is unreachable.
+//
 // TestLibrarianGate_ProductionPath is the production-path gate test for the
 // librarian. Unlike the fsCorpus-based gate test in pkg/librarian/, this test
 // exercises the actual production code path:

@@ -88,8 +88,19 @@ func toOpenAIMessages(system string, msgs []Message) []openai.ChatCompletionMess
 				}
 			}
 			var asst openai.ChatCompletionAssistantMessageParam
-			if text != "" {
+			switch {
+			case text != "":
 				asst.Content.OfString = openai.String(text)
+			case len(toolCalls) == 0:
+				// An assistant turn with neither text nor tool_calls must still
+				// carry a content field. gpt-oss:20b sometimes replies with empty
+				// content (its text lands in the non-standard "reasoning" field)
+				// and no tool_calls; fromOpenAIMessage then yields a block-less
+				// assistant Message. Emitting that as bare {"role":"assistant"}
+				// makes OpenAI-compatible endpoints (ollama) reject the whole
+				// request with 400 "invalid message content type: <nil>". An empty
+				// string keeps the message well-formed.
+				asst.Content.OfString = openai.String("")
 			}
 			asst.ToolCalls = toolCalls
 			out = append(out, openai.ChatCompletionMessageParamUnion{OfAssistant: &asst})
