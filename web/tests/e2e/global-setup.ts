@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync, openSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { e2ePorts } from './ports'
 
 // E2E harness: build the Shoka binary (which embeds the freshly-built web2
 // bundle in server/dist), seed a fixture data dir over /ws/ui, start the
@@ -11,8 +12,10 @@ import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '..', '..', '..') // web2/tests/e2e -> repo root
-const PORT = Number(process.env.SHOKA_E2E_PORT ?? 8099)
-const MCP_PORT = PORT - 1
+// The three listener ports, chosen as free ephemeral ports at config load and
+// published to the environment (see ports.ts). Independent allocation — no
+// PORT-1/PORT-2 derivation — so none can collide with each other or a host port.
+const { http: PORT, mcp: MCP_PORT, oauth: OAUTH_PORT } = e2ePorts()
 
 interface Rpc {
   type: string
@@ -151,7 +154,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       '    plain:',
       `      listen: ":${MCP_PORT}"`,
       '    oauth:',
-      `      listen: ":${MCP_PORT - 1}"`,
+      `      listen: ":${OAUTH_PORT}"`,
       '      trusted_client_metadata_domains:',
       '        - "example.com"',
       // B-71 Stage 2c: a consent credential so the /authorize approval can succeed

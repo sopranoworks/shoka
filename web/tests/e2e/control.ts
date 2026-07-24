@@ -2,7 +2,9 @@
 // the page's, so it is unaffected by any client-side WebSocket interception) and
 // issue writes, which make the server broadcast NOTIFY to the browser.
 
-const PORT = Number(process.env.SHOKA_E2E_PORT ?? 8099)
+import { e2ePorts } from './ports'
+
+const PORT = e2ePorts().http
 
 function rpc(ws: WebSocket, type: string, payload: unknown): Promise<unknown> {
   return new Promise((resolve, reject) => {

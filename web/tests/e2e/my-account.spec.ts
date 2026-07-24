@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { freePort } from './ports'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHmac } from 'node:crypto'
 import { mkdtempSync, writeFileSync, rmSync, openSync } from 'node:fs'
@@ -14,9 +15,9 @@ import { join } from 'node:path'
 // succeeds; the OLD one fails) — plus visibility (a non-admin sees My Account but NOT
 // the admin-only pages; an admin sees all).
 
-const PORT = 8100
-const MCP_PORT = 8101
-const BASE = `http://localhost:${PORT}`
+let PORT: number
+let MCP_PORT: number
+let BASE: string
 
 const ADMIN_EMAIL = 'admin@example.com'
 const ADMIN_PW = 'hunter2hunter2'
@@ -65,6 +66,9 @@ async function seed(): Promise<void> {
 }
 
 test.beforeAll(async () => {
+    PORT = await freePort()
+    MCP_PORT = await freePort()
+    BASE = `http://localhost:${PORT}`
   const binPath = join(tmpdir(), 'shoka-e2e-bin') // built by global-setup, embeds the fresh bundle
   dataDir = mkdtempSync(join(tmpdir(), 'shoka-e2e-account-'))
   const cfgPath = join(dataDir, 'shoka.yaml')

@@ -1,5 +1,6 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test'
 import crypto from 'node:crypto'
+import { e2ePorts } from './ports'
 
 // B-71 Stage 2d — the real-browser, THROUGH-UI proof of DOMAIN-mode OAuth management. The
 // operator (single-user admin) drives the OAuth settings screen to:
@@ -14,7 +15,7 @@ import crypto from 'node:crypto'
 // (the Stage 2c-proven recipe), so this spec is self-contained — independent of the seeded
 // series that connections.spec revokes, and of any other spec's leftover state.
 
-const OAUTH_PORT = Number(process.env.SHOKA_E2E_PORT ?? 8099) - 2
+const OAUTH_PORT = e2ePorts().oauth
 const OAUTH_BASE = `http://localhost:${OAUTH_PORT}`
 const CONSENT = 'e2e-consent-secret' // matches global-setup.ts
 

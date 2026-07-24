@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import crypto from 'node:crypto'
+import { e2ePorts } from './ports'
 
 // B-71 Stage 3 — the real-browser, through-UI proof of the confidential-client (Client ID +
 // Secret) pre-issued access mode. The super-user (single-user admin) issues a confidential
@@ -7,7 +8,7 @@ import crypto from 'node:crypto'
 // authenticates at /token with client_id + secret + PKCE and the issued token authorizes a real
 // MCP call; revoking the client through the UI cuts that token. NOT page.goto for the issue UI.
 
-const OAUTH_PORT = Number(process.env.SHOKA_E2E_PORT ?? 8099) - 2
+const OAUTH_PORT = e2ePorts().oauth
 const OAUTH_BASE = `http://localhost:${OAUTH_PORT}`
 
 function b64url(b: Buffer): string {
