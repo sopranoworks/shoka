@@ -392,7 +392,7 @@ func TestAsk_StripControlTokens(t *testing.T) {
 	}
 
 	logOutput := logBuf.String()
-	if !strings.Contains(logOutput, "control tokens stripped from answer") {
+	if !strings.Contains(logOutput, "stripped model artifacts from answer") {
 		t.Errorf("WARNING log not emitted; log output:\n%s", logOutput)
 	}
 	if !strings.Contains(logOutput, "level=WARN") {
@@ -400,6 +400,11 @@ func TestAsk_StripControlTokens(t *testing.T) {
 	}
 	if !strings.Contains(logOutput, "removed_count=") {
 		t.Errorf("log missing removed_count; log output:\n%s", logOutput)
+	}
+	// The WARN must name WHICH pattern fired; this leak is an unterminated CJK
+	// bracket carrying to=functions/<| routing, i.e. the bracket-routing pattern.
+	if !strings.Contains(logOutput, "patterns=bracket-routing") {
+		t.Errorf("log missing/incorrect pattern attribution (want patterns=bracket-routing); log output:\n%s", logOutput)
 	}
 }
 
@@ -425,7 +430,7 @@ func TestAsk_NoStripWhenClean(t *testing.T) {
 	if res.RawAnswer != clean {
 		t.Errorf("RawAnswer changed: got %q, want %q", res.RawAnswer, clean)
 	}
-	if strings.Contains(logBuf.String(), "control tokens stripped") {
+	if strings.Contains(logBuf.String(), "stripped model artifacts") {
 		t.Errorf("WARNING emitted for clean answer; should not fire")
 	}
 }
