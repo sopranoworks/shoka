@@ -100,15 +100,6 @@ type Client interface {
 	CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error)
 }
 
-// librarianTemperature pins sampling to 0 (greedy / as deterministic as the
-// backend allows) for the librarian's tool-call loop. The librarian answers
-// factual questions from a document corpus, where consistency matters more than
-// creative variance. Shoka otherwise sends no temperature, so it inherits each
-// backend's default — e.g. ollama's gpt-oss:20b Modelfile pins temperature 1.0,
-// which makes an identical question yield a different (and occasionally degraded
-// or empty) answer each call. 0 is the minimum every supported backend accepts.
-const librarianTemperature = 0
-
 const rawResponseMaxLen = 500
 
 func rawSnapshot(v any) string {
@@ -149,6 +140,19 @@ type LLMConfig struct {
 	BaseURL  string // "" => SDK production default; "http://localhost:11434" => local ollama
 	Model    string // required; "claude-…" / "gpt-…" / an ollama tag
 	MaxSteps int    // tool-call loop budget (max model round-trips)
+
+	// Temperature is the sampling temperature sent on every request. The
+	// zero value (0) — the default for any caller that does not set it — pins
+	// sampling to greedy / as deterministic as the backend allows, which is what
+	// the librarian wants: it answers factual questions from a document corpus,
+	// where consistency matters more than creative variance. Shoka would otherwise
+	// send no temperature and inherit each backend's default — e.g. ollama's
+	// gpt-oss:20b Modelfile pins temperature 1.0, which makes an identical question
+	// yield a different (and occasionally degraded or empty) answer each call. 0 is
+	// the minimum every supported backend accepts. Configurability is additive: set
+	// a higher value deliberately (e.g. for a bench sweep); leave it unset for the
+	// deterministic default.
+	Temperature float64
 }
 
 // IsConfigured reports whether the librarian should be enabled: a provider and a

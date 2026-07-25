@@ -14,10 +14,10 @@ import (
 // CapturedExchange is one HTTP request/response pair captured by a
 // CapturingClient. Bodies are the raw bytes read from the wire.
 type CapturedExchange struct {
-	Method      string
-	URL         string
-	RequestBody []byte
-	StatusCode  int
+	Method       string
+	URL          string
+	RequestBody  []byte
+	StatusCode   int
 	ResponseBody []byte
 }
 
@@ -41,9 +41,10 @@ func NewCapturingClient(cfg LLMConfig) *CapturingClient {
 	}
 	opts = append(opts, option.WithMiddleware(cc.middleware))
 	cc.inner = &openaiClient{
-		client:    openai.NewClient(opts...),
-		model:     cfg.Model,
-		maxTokens: defaultMaxTokens,
+		client:      openai.NewClient(opts...),
+		model:       cfg.Model,
+		maxTokens:   defaultMaxTokens,
+		temperature: cfg.Temperature,
 	}
 	return cc
 }

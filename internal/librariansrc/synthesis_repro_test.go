@@ -62,12 +62,12 @@ func TestReproSynthesisFiller(t *testing.T) {
 	s := newStore(t)
 	project(t, s, "harbor", "development")
 	docs := map[string]string{
-		"design/sample-flow.md":                        bigDoc("PR Flow", "pr-flow"),
-		"design/appendix-sample-events.md":                bigDoc("PR Event Workflow", "pr-event"),
-		"design/appendix-sample-messaging.md":      bigDoc("Gantry Messaging Protocol", "gantry"),
-		"design/appendix-sample-protocol.md":                     bigDoc("Git Protocol", "git-protocol"),
-		"design/appendix-sample-auth.md":       bigDoc("Git Transport Auth", "git-transport-auth"),
-		"design/appendix-sample-merge.md":              bigDoc("Merge and Conflicts", "merge-conflicts"),
+		"design/sample-flow.md":               bigDoc("PR Flow", "pr-flow"),
+		"design/appendix-sample-events.md":    bigDoc("PR Event Workflow", "pr-event"),
+		"design/appendix-sample-messaging.md": bigDoc("Gantry Messaging Protocol", "gantry"),
+		"design/appendix-sample-protocol.md":  bigDoc("Git Protocol", "git-protocol"),
+		"design/appendix-sample-auth.md":      bigDoc("Git Transport Auth", "git-transport-auth"),
+		"design/appendix-sample-merge.md":     bigDoc("Merge and Conflicts", "merge-conflicts"),
 	}
 	for path, body := range docs {
 		write(t, s, "harbor", "development", path, body)
@@ -110,6 +110,10 @@ func TestReproSynthesisFiller(t *testing.T) {
 	}
 	t.Logf("=== FINAL Answer    (%d chars): %q", len(res.Answer), res.Answer)
 	t.Logf("=== FINAL RawAnswer (%d chars): %q", len(res.RawAnswer), res.RawAnswer)
+	// Cross-check: the structured Trace must agree with the debug log lines above
+	// ("step budget exhausted", "forcing final answer", "context size before round-trip").
+	t.Logf("=== Trace: Steps=%d BudgetExhausted=%v ForcedFinal=%v MaxContextChars=%d StripPatterns=%v",
+		res.Trace.Steps, res.Trace.BudgetExhausted, res.Trace.ForcedFinal, res.Trace.MaxContextChars, res.Trace.StripPatterns)
 	t.Logf("=== tool calls: %d", len(res.Calls))
 	for i, c := range res.Calls {
 		t.Logf("   call[%d] %s path=%q refused=%v", i, c.Tool, c.Path, c.Refused)
