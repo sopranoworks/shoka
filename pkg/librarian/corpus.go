@@ -43,6 +43,22 @@ func DateLabel(h Hit) string {
 	return ""
 }
 
+// HitLater reports whether a is temporally later than b: the filename-date DAY
+// (DateLabel) FIRST — the meaningful, stable signal — then the git commit time
+// (Hit.Modified) as the SAME-DAY tie-break. Strict: equal day AND equal/zero commit
+// time ⇒ false (no ordering). Commit time NEVER overrides the day, so a freshly
+// ingested old-dated document (old filename prefix, new commit time) still loses on
+// the day comparison before commit time is ever consulted — the design's reason for
+// filename-day primacy is preserved. Used by both selection call sites (the recency
+// slot and the truncation guarantee) so they order same-day documents identically.
+func HitLater(a, b Hit) bool {
+	da, db := DateLabel(a), DateLabel(b)
+	if da != db {
+		return da > db
+	}
+	return a.Modified.After(b.Modified)
+}
+
 // filenameDatePrefix extracts a leading YYYY-MM-DD from the basename of path (this
 // project's dated-document convention: directives/reports/design all use a
 // `YYYY-MM-DD-slug.md` name), or "" if the basename does not begin with one. Pure
