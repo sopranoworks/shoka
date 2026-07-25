@@ -157,7 +157,7 @@ func TestLiveMCP_PlainOnly_Presence(t *testing.T) {
 	// oauth listener (its authoritative startup log), not that some unowned
 	// ephemeral port stays free — the latter is the residual race (see
 	// serverStartedListener). The plain listener IS started, proving the signal.
-	assert.True(t, serverStartedListener(t, logPath, "MCP-plain"), "plain listener must be started")
+	assert.True(t, awaitServerStartedListener(t, logPath, "MCP-plain", 2*time.Second), "plain listener must be started")
 	assert.False(t, serverStartedListener(t, logPath, "MCP-oauth"), "unconfigured oauth listener must NOT be started")
 
 	// The plain port serves no OAuth discovery document.
@@ -187,7 +187,7 @@ func TestLiveMCP_OAuthOnly_Presence(t *testing.T) {
 	// The plain transport is unconfigured: assert via the server's startup log
 	// that no plain listener was started (race-free), not that an unowned port
 	// stays free (see serverStartedListener). The oauth listener IS started.
-	assert.True(t, serverStartedListener(t, logPath, "MCP-oauth"), "oauth listener must be started")
+	assert.True(t, awaitServerStartedListener(t, logPath, "MCP-oauth", 2*time.Second), "oauth listener must be started")
 	assert.False(t, serverStartedListener(t, logPath, "MCP-plain"), "unconfigured plain listener must NOT be started")
 
 	// Discovery (RFC 9728) and AS metadata (RFC 8414) are reachable without a token.

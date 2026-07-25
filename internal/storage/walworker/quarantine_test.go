@@ -142,9 +142,15 @@ func TestPool_NotSaturatedByPermanentFailures(t *testing.T) {
 	// ones. (Before the fix this never reaches zero: 8 workers loop forever.)
 	waitDrained(t, l)
 
-	st := p.Stats()
-	assert.Equal(t, int64(badProjects), st.QuarantinedTotal, "every permanent entry quarantined")
-	assert.Equal(t, int64(okProjects), st.CommitsTotal, "every healthy entry committed")
+	// The stats counters are bumped AFTER the WAL entry is removed (walworker.go:
+	// Remove(head.Seq) then commitsTotal/quarantinedTotal.Add), and waitDrained only
+	// gates on the WAL being empty — so it can return a beat before the last workers
+	// increment their counters. Await the settled totals rather than reading them the
+	// instant the WAL drains (same post-drain settle as InFlightProjects above).
+	assert.Eventually(t, func() bool {
+		st := p.Stats()
+		return st.QuarantinedTotal == int64(badProjects) && st.CommitsTotal == int64(okProjects)
+	}, 2*time.Second, 5*time.Millisecond, "every permanent entry quarantined and every healthy entry committed")
 	for i := 0; i < okProjects; i++ {
 		_, ok := okCommitted.Load(fmt.Sprintf("ok%d", i))
 		assert.Truef(t, ok, "healthy project ok%d must have committed", i)

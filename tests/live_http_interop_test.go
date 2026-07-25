@@ -323,6 +323,29 @@ func serverStartedListener(t *testing.T, logPath, name string) bool {
 	return strings.Contains(string(data), `msg="starting server" name=`+name+" ")
 }
 
+// awaitServerStartedListener polls the captured startup log until the named
+// listener's "starting server" line appears, or the timeout elapses. That line is
+// logged from a goroutine AFTER the listener's port is already bound (see
+// bindListener/serveListener in cmd/shoka/main.go: net.Listen binds, then a
+// goroutine logs and serves), so a POSITIVE check that runs right after an
+// awaitReady port-dial can read the log before the line is flushed — a one-shot
+// serverStartedListener then flakes "must be started". Polling closes that window
+// deterministically. The NEGATIVE direction keeps the one-shot read: an
+// unconfigured listener's line is never written, so its absence cannot race.
+func awaitServerStartedListener(t *testing.T, logPath, name string, timeout time.Duration) bool {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if serverStartedListener(t, logPath, name) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // waitMCPPort polls a loopback TCP port until it accepts a connection or the
 // timeout elapses. It is a bare port-presence probe used by the two-transport tests
 // to assert that a configured port DOES bind (portBound) — a POSITIVE check on a
