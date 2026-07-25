@@ -44,6 +44,24 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 	lastText := ""
 
 	for step := 0; step < maxSteps; step++ {
+		// Approximate the accumulated context size before each round-trip. A broad
+		// multi-document synthesis can pile up far more text than a backend's
+		// serving context window (e.g. ollama's default num_ctx), which silently
+		// truncates the oldest messages — including the original question — and
+		// makes the model answer as if it had no question. Logging the running size
+		// makes that failure mode observable instead of a mystery.
+		approxChars := len(system)
+		for _, m := range messages {
+			for _, b := range m.Content {
+				approxChars += len(b.Text) + len(b.Content) + len(b.Input)
+			}
+		}
+		log.Debug("librarian: context size before round-trip",
+			slog.Int("step", step),
+			slog.Int("messages", len(messages)),
+			slog.Int("approx_chars", approxChars),
+			slog.Int("approx_tokens", approxChars/4))
+
 		reply, err := client.CreateMessage(ctx, llm.CreateMessageParams{
 			System:   system,
 			Messages: messages,
@@ -196,12 +214,21 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 		slog.Int("total_calls", len(calls)),
 		slog.Bool("answer_empty", lastText == ""))
 
-	if lastText == "" {
-		lastText, err := forceFinalAnswer(ctx, client, system, messages, defs, log)
-		if err != nil {
-			return "", calls, fmt.Errorf("force-final-answer: %w", err)
-		}
-		return lastText, calls, nil
+	// The loop only reaches here after a step that issued tool calls (a toolless
+	// reply returns above), so the model never produced a final answer on its own.
+	// Any accumulated lastText is therefore intermediate chatter emitted ALONGSIDE a
+	// tool call — e.g. a gpt-oss preamble/greeting ("I'm ready to help! What would
+	// you like to know about the corpus?") — NOT a synthesis of what was gathered.
+	// Returning that stale text is the bug behind broad multi-document queries that
+	// answered with a content-free greeting. Force one final, toolless synthesis pass
+	// instead, and only fall back to the intermediate text if that yields nothing
+	// (still better than an empty answer).
+	forced, ferr := forceFinalAnswer(ctx, client, system, messages, defs, log)
+	if ferr != nil {
+		return "", calls, fmt.Errorf("force-final-answer: %w", ferr)
+	}
+	if strings.TrimSpace(forced) != "" {
+		return forced, calls, nil
 	}
 	return lastText, calls, nil
 }

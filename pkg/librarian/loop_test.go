@@ -254,6 +254,43 @@ func TestLoop_StepBudgetExhausted(t *testing.T) {
 	}
 }
 
+// TestLoop_ExhaustionForcesSynthesisOverStaleText pins the fix for the broad
+// multi-document "content-free greeting" failure: when the step budget is
+// exhausted while the model is still tool-calling, any text it emitted earlier
+// ALONGSIDE a tool call (a gpt-oss greeting/preamble) is intermediate chatter, not
+// a synthesis of what was gathered. The loop must force a final synthesis pass and
+// return THAT, not the stale greeting. Before the fix, a non-empty lastText was
+// returned verbatim at exhaustion — this is exactly the reported "I'm ready to
+// help! What would you like to know about the corpus?" non-answer.
+func TestLoop_ExhaustionForcesSynthesisOverStaleText(t *testing.T) {
+	root, ignore, _ := fixtureCorpus(t)
+	const greeting = "I'm ready to help! What would you like to know about the corpus?"
+	const synthesis = "GitCote's architecture connects PR flow to Rohrpost messaging and git transport (design/2027-07-18-PR-Flow.md)."
+	client := &scriptedClient{replies: []llm.Message{
+		// Step 0: greeting text emitted ALONGSIDE a tool call -> becomes lastText.
+		{Role: llm.RoleAssistant, Content: []llm.Block{
+			{Type: llm.BlockText, Text: greeting},
+			toolUse("t1", "list", listArgs{}),
+		}},
+		// Step 1 (last; maxSteps=2): another tool call, no text -> the budget
+		// exhausts with lastText still holding the stale greeting.
+		{Role: llm.RoleAssistant, Content: []llm.Block{toolUse("t2", "list", listArgs{})}},
+		// Forced synthesis pass (attempt 1, tools+nudge): a real answer, no tools.
+		{Role: llm.RoleAssistant, Content: []llm.Block{{Type: llm.BlockText, Text: synthesis}}},
+	}}
+	lib := New(client, 2)
+	res, err := lib.Ask(context.Background(), Request{Question: "overview of the architecture?", Root: root, IgnorePatterns: ignore})
+	if err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	if strings.Contains(res.Answer, "ready to help") {
+		t.Fatalf("returned stale greeting instead of forcing a synthesis: %q", res.Answer)
+	}
+	if !strings.Contains(res.Answer, "GitCote's architecture") {
+		t.Errorf("expected the forced synthesis answer, got %q", res.Answer)
+	}
+}
+
 // TestLoop_ForceFinalAnswer: when the model answers with empty text (no tool
 // calls, no text), the loop makes a no-tools synthesis call to force an answer.
 func TestLoop_ForceFinalAnswer(t *testing.T) {
