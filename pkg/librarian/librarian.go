@@ -179,7 +179,9 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 	stripped := stripModelArtifacts(answer)
 	if stripped != strings.TrimSpace(answer) {
 		removed := controlTokenRe.FindAllString(answer, -1)
-		removed = append(removed, harmonyLeakRe.FindAllString(answer, -1)...)
+		for _, re := range harmonyArtifactRes {
+			removed = append(removed, re.FindAllString(answer, -1)...)
+		}
 		preview := strings.Join(removed, " ")
 		if len(preview) > 200 {
 			preview = preview[:200] + "…"
