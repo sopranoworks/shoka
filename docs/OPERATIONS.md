@@ -420,7 +420,7 @@ a hard load error (the guardrail against committing a secret).
 | `librarian.provider` | string | yes (to enable) | — | `anthropic`, `openai`, or `gemini`. |
 | `librarian.model` | string | yes (to enable) | — | A current model id from the provider, e.g. a `claude-…` (Anthropic), `gpt-…` (OpenAI), or `gemini-…` (Gemini) string. The provider has no model environment variable, so this is required. |
 | `librarian.base_url` | string | no | `""` | Omit for production (the SDK's default endpoint). Set only for a proxy. |
-| `librarian.max_steps` | int | no | `8` | Tool-call loop budget (model round-trips). |
+| `librarian.max_steps` | int | no | `12` | Tool-call loop budget (model round-trips). Broad, multi-document synthesis needs enough steps to search, read every relevant source, and then synthesize; `12` leaves room for several reads plus a final answer. |
 
 A minimal production config:
 
@@ -470,6 +470,23 @@ started without one still needs a restart (the MCP tool is registered at startup
 > endpoints but not the native Gemini protocol, so the gemini provider has no
 > ollama debug path; its `base_url` is for a Gemini-protocol proxy/gateway only.)
 > ollama is a dev aid only and is not a supported deployment target.
+>
+> **ollama context window (`num_ctx`).** ollama serves models with a small
+> default context window (**4096 tokens**) regardless of the model's native
+> capacity (e.g. gpt-oss:20b natively supports 131072). A broad,
+> multi-document `ask_the_librarian` question accumulates far more than 4096
+> tokens once several sources are read; ollama then **silently truncates the
+> oldest messages — including the original question** — and the model, left with
+> only the system prompt, replies with a generic non-answer ("I'm ready to help!
+> What would you like to know about the corpus?"). ollama's OpenAI-/Anthropic-
+> compatible endpoints **ignore any `num_ctx` sent in the request**, so Shoka
+> cannot raise it from config; you must raise it on the ollama side — set
+> `OLLAMA_CONTEXT_LENGTH=32768` in the ollama server's environment, or bake it
+> into a model (`Modelfile`: `PARAMETER num_ctx 32768`, then `ollama create`).
+> Verified: at `num_ctx=4096` a six-document synthesis returns empty/greeting
+> filler; at `num_ctx=16384` the same query returns a complete synthesis citing
+> all six sources. Symptom to watch for in debug logs: `librarian: context size
+> before round-trip` approaching or exceeding the window.
 
 #### Classifier (semantic vector search)
 
