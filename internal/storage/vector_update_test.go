@@ -161,6 +161,12 @@ func TestVector_DeleteRemovesEntry(t *testing.T) {
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
 
+	// Wait for the initial sweep to finish before writing, so its working-tree
+	// walk cannot re-enqueue a.md and re-embed it AFTER the delete below (a
+	// double-process race that flaked this test under -race -count=30). Mirrors
+	// TestVector_MoveDeletesSourceEnqueuesDest.
+	waitForSweep(t, s, 1)
+
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "content", nil)
 	require.NoError(t, err)
 	waitForVectorEmbedded(t, s, 1)
@@ -192,22 +198,17 @@ func TestVector_MoveDeletesSourceEnqueuesDest(t *testing.T) {
 	_, _, err = s.Move(context.Background(), "sess", "ns", "proj", "src.md", "dst.md", nil)
 	require.NoError(t, err)
 
-	// Wait until dst.md appears in the store (the move enqueues it; poll the store).
-	deadline := time.After(5 * time.Second)
-	for {
+	// Wait (on the worker's progress signal, not a wall-clock deadline) until the
+	// moved dest file appears in the store — deterministic under -race -count=30,
+	// where the old fixed 5s disk-poll could flake.
+	waitVecProgress(t, s, func(_, _, _, _, _, _ int64) bool {
 		st := s.vectorForRead("ns", "proj")
-		if st != nil {
-			if _, found, _ := st.Get("dst.md"); found {
-				break
-			}
+		if st == nil {
+			return false
 		}
-		select {
-		case <-deadline:
-			t.Fatal("timeout waiting for dst.md to appear in vector index")
-		default:
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
+		_, found, _ := st.Get("dst.md")
+		return found
+	}, "timeout waiting for dst.md to appear in vector index")
 
 	st := s.vectorForRead("ns", "proj")
 	require.NotNil(t, st)
@@ -304,20 +305,15 @@ func TestVector_ModelChange_DiscardsStore(t *testing.T) {
 	_, err = s.Write(context.Background(), "sess", "ns", "proj", "b.md", "world", nil)
 	require.NoError(t, err)
 
-	// Wait until the model-mismatch discard happens (poll the disk)
-	deadline := time.After(5 * time.Second)
-	for {
-		_, openErr := vectorindex.Open(p)
-		if errors.Is(openErr, vectorindex.ErrNotFound) {
-			break
-		}
-		select {
-		case <-deadline:
-			t.Fatal("timeout waiting for model mismatch discard")
-		default:
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
+	// Wait on the worker's progress signal (not a wall-clock deadline) until the
+	// rebuilds counter ticks — the worker bumps it AFTER discarding the store, so
+	// once reb>=1 the on-disk file is already gone. This is deterministic under
+	// -race -count=30 load, where the old fixed 5s disk-poll flaked.
+	waitVecProgress(t, s, func(_, _, _, _, _, reb int64) bool { return reb >= 1 },
+		"timeout waiting for model mismatch discard")
+
+	_, openErr := vectorindex.Open(p)
+	require.ErrorIs(t, openErr, vectorindex.ErrNotFound)
 }
 
 func TestVector_SiblingRegistered(t *testing.T) {
@@ -340,6 +336,10 @@ func TestVector_SetVectorConfig_ModelChange_DiscardsHandles(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.StartVectorWorker(ctx, 0)
+
+	// Let the initial sweep finish first so it cannot re-embed a.md after the
+	// model swap below (double-process race under -race -count=30).
+	waitForSweep(t, s, 1)
 
 	// Write a file so the vector store is opened
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "hello", nil)
