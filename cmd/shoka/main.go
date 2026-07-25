@@ -868,10 +868,11 @@ func toWebhookConfigs(in []config.WebhookConfig) []webhooks.Config {
 // config (the API key is not carried — the SDK reads it from the environment).
 func llmConfig(cfg *config.Config) llm.LLMConfig {
 	return llm.LLMConfig{
-		Provider: cfg.Librarian.Provider,
-		BaseURL:  cfg.Librarian.BaseURL,
-		Model:    cfg.Librarian.Model,
-		MaxSteps: cfg.Librarian.MaxSteps,
+		Provider:    cfg.Librarian.Provider,
+		BaseURL:     cfg.Librarian.BaseURL,
+		Model:       cfg.Librarian.Model,
+		MaxSteps:    cfg.Librarian.MaxSteps,
+		Temperature: cfg.Librarian.Temperature,
 	}
 }
 

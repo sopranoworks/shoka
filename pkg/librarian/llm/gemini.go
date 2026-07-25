@@ -65,7 +65,7 @@ func (g *geminiClient) CreateMessage(ctx context.Context, params CreateMessagePa
 		return Message{}, err
 	}
 
-	temp := float32(librarianTemperature)
+	temp := float32(g.cfg.Temperature)
 	cfg := &genai.GenerateContentConfig{MaxOutputTokens: g.maxTokens, Temperature: &temp}
 	if params.System != "" {
 		cfg.SystemInstruction = &genai.Content{Parts: []*genai.Part{{Text: params.System}}}
@@ -242,8 +242,8 @@ func toolResponse(content string, isError bool) map[string]any {
 
 // geminiEmbedder adapts the genai SDK's Models.EmbedContent method.
 type geminiEmbedder struct {
-	cfg  LLMConfig
-	once sync.Once
+	cfg     LLMConfig
+	once    sync.Once
 	client  *genai.Client
 	initErr error
 }

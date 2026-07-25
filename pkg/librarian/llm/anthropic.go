@@ -16,9 +16,10 @@ const defaultMaxTokens = 2048
 // seam. The SAME type serves live Anthropic and local ollama — the difference
 // is entirely in the base URL / key / model passed to NewAnthropicClient.
 type anthropicClient struct {
-	client    anthropic.Client
-	model     anthropic.Model
-	maxTokens int64
+	client      anthropic.Client
+	model       anthropic.Model
+	maxTokens   int64
+	temperature float64
 }
 
 // newAnthropicClient builds a Client over the Anthropic SDK. A non-empty
@@ -32,9 +33,10 @@ func newAnthropicClient(cfg LLMConfig) Client {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
 	}
 	return &anthropicClient{
-		client:    anthropic.NewClient(opts...),
-		model:     anthropic.Model(cfg.Model),
-		maxTokens: defaultMaxTokens,
+		client:      anthropic.NewClient(opts...),
+		model:       anthropic.Model(cfg.Model),
+		maxTokens:   defaultMaxTokens,
+		temperature: cfg.Temperature,
 	}
 }
 
@@ -46,7 +48,7 @@ func (a *anthropicClient) CreateMessage(ctx context.Context, params CreateMessag
 	body := anthropic.MessageNewParams{
 		Model:       a.model,
 		MaxTokens:   a.maxTokens,
-		Temperature: anthropic.Float(librarianTemperature),
+		Temperature: anthropic.Float(a.temperature),
 		Messages:    toSDKMessages(params.Messages),
 	}
 	if params.System != "" {

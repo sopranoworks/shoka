@@ -16,9 +16,10 @@ import (
 // OpenAI-compatible /v1/chat/completions); the key comes from OPENAI_API_KEY in
 // the environment, never from config.
 type openaiClient struct {
-	client    openai.Client
-	model     string
-	maxTokens int64
+	client      openai.Client
+	model       string
+	maxTokens   int64
+	temperature float64
 }
 
 // newOpenAIClient builds a Client over the OpenAI SDK. A non-empty BaseURL
@@ -31,9 +32,10 @@ func newOpenAIClient(cfg LLMConfig) Client {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
 	}
 	return &openaiClient{
-		client:    openai.NewClient(opts...),
-		model:     cfg.Model,
-		maxTokens: defaultMaxTokens,
+		client:      openai.NewClient(opts...),
+		model:       cfg.Model,
+		maxTokens:   defaultMaxTokens,
+		temperature: cfg.Temperature,
 	}
 }
 
@@ -44,7 +46,7 @@ func (o *openaiClient) CreateMessage(ctx context.Context, params CreateMessagePa
 	body := openai.ChatCompletionNewParams{
 		Model:               o.model,
 		MaxCompletionTokens: openai.Int(o.maxTokens),
-		Temperature:         openai.Float(librarianTemperature),
+		Temperature:         openai.Float(o.temperature),
 		Messages:            toOpenAIMessages(params.System, params.Messages),
 	}
 	if len(params.Tools) > 0 {

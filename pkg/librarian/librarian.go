@@ -59,6 +59,19 @@ type Result struct {
 	Answer    string // post-strip (control tokens removed)
 	RawAnswer string // pre-strip (as the model produced it)
 	Calls     []ToolCall
+	Trace     Trace // structural facts about how the answer was produced
+}
+
+// Trace exposes structural facts about how Ask produced its answer — the same
+// facts the tool-call loop and the strip pass already emit as debug/WARN logs,
+// surfaced so callers (e.g. the config-bench) can read them without scraping slog.
+// The logging is unchanged; this is an additive structured surface.
+type Trace struct {
+	Steps           int      // main-loop model round-trips (excludes any force-final pass)
+	BudgetExhausted bool     // the step budget ran out before the model gave a final answer
+	ForcedFinal     bool     // a force-final-answer synthesis pass was invoked
+	MaxContextChars int      // peak approximate accumulated context size, in chars
+	StripPatterns   []string // names of the strip patterns that fired (nil if none)
 }
 
 // Librarian runs ask_the_librarian queries against an injected LLM client.
@@ -155,7 +168,7 @@ type discardHandler struct{}
 func (discardHandler) Enabled(context.Context, slog.Level) bool  { return false }
 func (discardHandler) Handle(context.Context, slog.Record) error { return nil }
 func (d discardHandler) WithAttrs([]slog.Attr) slog.Handler      { return d }
-func (d discardHandler) WithGroup(string) slog.Handler            { return d }
+func (d discardHandler) WithGroup(string) slog.Handler           { return d }
 
 // Ask answers a question over the request's corpus root. It builds a fresh
 // guard + tool set for the root, runs the tool-call loop, and returns the
@@ -175,15 +188,18 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 	if l.systemSuffix != "" {
 		sp += " " + l.systemSuffix
 	}
-	answer, calls, err := runLoop(ctx, l.currentClient(), sp, req.Question, tools, l.MaxSteps(), l.logger())
+	answer, calls, lt, err := runLoop(ctx, l.currentClient(), sp, req.Question, tools, l.MaxSteps(), l.logger())
 	stripped, removals := stripModelArtifactsReport(answer)
+	// Names of the strip patterns that fired, in order — reused by both the WARN
+	// below and the structured Result.Trace. Nil when nothing was stripped.
+	var patterns []string
 	// Stripping is invisible to the tool caller (only RawAnswer keeps the removed
 	// bytes), so whenever a pattern actually removes content, WARN — naming WHICH
 	// pattern(s) fired and previewing what they took — so this class of silent data
 	// loss stays debuggable from the logs (standing requirement from commit
 	// 767f614). A clean answer strips nothing and logs nothing.
 	if len(removals) > 0 {
-		patterns := make([]string, len(removals))
+		patterns = make([]string, len(removals))
 		var removed []string
 		total := 0
 		for i, r := range removals {
@@ -202,5 +218,16 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		l.logger().Debug("librarian: stripped model artifacts (full raw)",
 			slog.String("raw_answer", answer))
 	}
-	return Result{Answer: stripped, RawAnswer: answer, Calls: calls}, err
+	return Result{
+		Answer:    stripped,
+		RawAnswer: answer,
+		Calls:     calls,
+		Trace: Trace{
+			Steps:           lt.Steps,
+			BudgetExhausted: lt.BudgetExhausted,
+			ForcedFinal:     lt.ForcedFinal,
+			MaxContextChars: lt.MaxContextChars,
+			StripPatterns:   patterns,
+		},
+	}, err
 }

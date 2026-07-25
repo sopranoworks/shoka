@@ -475,11 +475,16 @@ type IdentityConfig struct {
 // error — the intended guardrail against putting a secret in the config file.
 // When unset (IsConfigured false), the ask_the_librarian tool is not registered.
 type LLMConfig struct {
-	Provider   string           `yaml:"provider"`
-	BaseURL    string           `yaml:"base_url"`
-	Model      string           `yaml:"model"`
-	MaxSteps   int              `yaml:"max_steps"`
-	Classifier ClassifierConfig `yaml:"classifier"`
+	Provider string `yaml:"provider"`
+	BaseURL  string `yaml:"base_url"`
+	Model    string `yaml:"model"`
+	MaxSteps int    `yaml:"max_steps"`
+	// Temperature is the sampling temperature for the librarian's LLM. The zero
+	// value (0, the default when the key is absent) keeps the deterministic,
+	// greedy behavior every existing deployment already has; set it deliberately
+	// only when variance is wanted.
+	Temperature float64          `yaml:"temperature"`
+	Classifier  ClassifierConfig `yaml:"classifier"`
 }
 
 // ClassifierConfig configures the optional classifier (vector embedding +
