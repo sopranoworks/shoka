@@ -44,9 +44,10 @@ func newAnthropicClient(cfg LLMConfig) Client {
 // choose to call a tool or answer.
 func (a *anthropicClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
 	body := anthropic.MessageNewParams{
-		Model:     a.model,
-		MaxTokens: a.maxTokens,
-		Messages:  toSDKMessages(params.Messages),
+		Model:       a.model,
+		MaxTokens:   a.maxTokens,
+		Temperature: anthropic.Float(librarianTemperature),
+		Messages:    toSDKMessages(params.Messages),
 	}
 	if params.System != "" {
 		body.System = []anthropic.TextBlockParam{{Text: params.System}}

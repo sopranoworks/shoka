@@ -176,10 +176,10 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		sp += " " + l.systemSuffix
 	}
 	answer, calls, err := runLoop(ctx, l.currentClient(), sp, req.Question, tools, l.MaxSteps(), l.logger())
-	stripped := controlTokenRe.ReplaceAllString(answer, "")
-	stripped = strings.TrimSpace(stripped)
+	stripped := stripModelArtifacts(answer)
 	if stripped != strings.TrimSpace(answer) {
 		removed := controlTokenRe.FindAllString(answer, -1)
+		removed = append(removed, harmonyLeakRe.FindAllString(answer, -1)...)
 		preview := strings.Join(removed, " ")
 		if len(preview) > 200 {
 			preview = preview[:200] + "…"
