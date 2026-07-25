@@ -321,18 +321,63 @@ var harmonyArtifactRes = []*regexp.Regexp{
 	regexp.MustCompile(`(?s)\s*(?:commentary|analysis)?\s*to=functions\.\w+.*$`),
 }
 
+// harmonyPatternNames labels each harmonyArtifactRes pattern (index-aligned) for
+// the strip-diagnostic WARN in Librarian.Ask, so a log records WHICH artifact form
+// leaked — not merely that something was removed. Keep in sync with the slice above.
+var harmonyPatternNames = []string{
+	"angle-channel",   // 1
+	"bracket-routing", // 2
+	"bracket-func",    // 3
+	"bare-routing",    // 4
+}
+
+// controlTokenPatternName labels the trailing controlTokenRe sweep in the same
+// diagnostic.
+const controlTokenPatternName = "control-token"
+
+// artifactRemoval records that one strip pattern matched, and the substrings it
+// removed, in the order the patterns are applied. It feeds the WARN diagnostic in
+// Librarian.Ask: because content stripping is invisible to the tool caller (only
+// RawAnswer keeps it), the log is the sole place a future debugger can see WHAT
+// leaked and WHICH pattern caught it (the standing requirement from commit 767f614).
+type artifactRemoval struct {
+	Pattern string   // the pattern's diagnostic name (harmonyPatternNames / control-token)
+	Removed []string // the substrings that pattern removed at its stage
+}
+
 // stripModelArtifacts removes gpt-oss harmony channel leaks and chat-template
-// control tokens from an answer, returning the trimmed caller-facing text. The
-// harmony passes run first so each takes a whole artifact (brackets/tokens and the
-// json inside it); the control-token pass then sweeps any standalone <|…|> that
-// remains (e.g. a trailing <|end|>).
+// control tokens from an answer, returning the trimmed caller-facing text.
 func stripModelArtifacts(answer string) string {
+	s, _ := stripModelArtifactsReport(answer)
+	return s
+}
+
+// stripModelArtifactsReport is stripModelArtifacts plus a per-pattern account of
+// what was removed, IN APPLICATION ORDER. The harmony passes run first so each
+// takes a whole artifact (brackets/tokens and the json inside it); the
+// control-token pass then sweeps any standalone <|…|> that remains (e.g. a
+// trailing <|end|>).
+//
+// Each pattern's matches are computed against the PROGRESSIVELY-STRIPPED text, not
+// the raw answer, so the account never double-counts a span a broader earlier
+// pattern already took (e.g. the angle-channel pass and the bare-routing pass both
+// reach the end of the same leaked tail — accounted once, against the pass that
+// actually removed it). That accuracy is what makes the WARN it feeds trustworthy
+// for diagnosis.
+func stripModelArtifactsReport(answer string) (string, []artifactRemoval) {
 	s := answer
-	for _, re := range harmonyArtifactRes {
-		s = re.ReplaceAllString(s, "")
+	var removals []artifactRemoval
+	for i, re := range harmonyArtifactRes {
+		if m := re.FindAllString(s, -1); len(m) > 0 {
+			removals = append(removals, artifactRemoval{Pattern: harmonyPatternNames[i], Removed: m})
+			s = re.ReplaceAllString(s, "")
+		}
 	}
-	s = controlTokenRe.ReplaceAllString(s, "")
-	return strings.TrimSpace(s)
+	if m := controlTokenRe.FindAllString(s, -1); len(m) > 0 {
+		removals = append(removals, artifactRemoval{Pattern: controlTokenPatternName, Removed: m})
+		s = controlTokenRe.ReplaceAllString(s, "")
+	}
+	return strings.TrimSpace(s), removals
 }
 
 func detailIf(cond bool, s string) string {
