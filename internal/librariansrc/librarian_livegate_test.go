@@ -20,11 +20,11 @@ var liveGateRan atomic.Bool
 
 var liveGateControlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
 
-// liveGateHarmonyRe mirrors pkg/librarian's harmonyLeakRe: it flags a leaked
-// gpt-oss harmony channel/tool artifact (commentary/analysis channel,
-// to=functions route, or functions.<tool> reference) that the strip should have
-// removed from the caller-facing answer.
-var liveGateHarmonyRe = regexp.MustCompile(`【\s*(?:commentary|analysis|to=functions|functions\.(?:search|read|list))[^】]*(?:】|$)`)
+// liveGateHarmonyRe flags any leaked gpt-oss harmony channel/tool artifact that
+// the strip should have removed from the caller-facing answer, in any wrapper
+// form: a <|channel|> token, a bracketed (【…】 or […]) harmony keyword, or the
+// to=functions routing syntax. It must not match legit 【path†Lx-Ly】 citations.
+var liveGateHarmonyRe = regexp.MustCompile(`<\|channel\|>|[【\[]\s*(?:commentary|analysis|to=functions|functions\.(?:search|read|list))|to=functions\.`)
 
 // TestLibrarianGate_LiveBackend is the AUTHORITATIVE live-tool health gate. It
 // exercises ask_the_librarian's real code path against the SAME backend the live
