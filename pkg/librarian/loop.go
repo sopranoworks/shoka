@@ -19,11 +19,22 @@ type ToolCall struct {
 	Detail  string // error detail when Refused
 }
 
+// loopTrace records structural facts about a runLoop execution so the caller can
+// surface them on Result.Trace. These are the SAME facts the loop already emits as
+// debug logs; the struct exposes them without callers scraping slog. It carries no
+// StripPatterns — that is computed in Ask, after the loop returns.
+type loopTrace struct {
+	Steps           int  // main-loop model round-trips taken (excludes force-final)
+	BudgetExhausted bool // the step budget ran out before the model gave a final answer
+	ForcedFinal     bool // forceFinalAnswer was invoked (empty mid-loop or exhaustion)
+	MaxContextChars int  // peak approximate accumulated context size, in chars
+}
+
 // runLoop drives the agentic tool-call loop: send the running conversation +
 // the tool defs; if the reply has tool_use blocks, dispatch each through its
 // guard-wrapped tool and feed the tool_result blocks back; stop at a final text
 // answer or when maxSteps round-trips are spent.
-func runLoop(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, log *slog.Logger) (string, []ToolCall, error) {
+func runLoop(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
 	byName := make(map[string]tool, len(tools))
 	defs := make([]llm.ToolDef, 0, len(tools))
 	for _, t := range tools {
@@ -41,6 +52,7 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 	}
 
 	var calls []ToolCall
+	var tr loopTrace
 	lastText := ""
 
 	for step := 0; step < maxSteps; step++ {
@@ -55,6 +67,9 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 			for _, b := range m.Content {
 				approxChars += len(b.Text) + len(b.Content) + len(b.Input)
 			}
+		}
+		if approxChars > tr.MaxContextChars {
+			tr.MaxContextChars = approxChars
 		}
 		log.Debug("librarian: context size before round-trip",
 			slog.Int("step", step),
@@ -71,7 +86,8 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 			log.Debug("librarian: llm call failed",
 				slog.Int("step", step),
 				slog.String("error", err.Error()))
-			return "", calls, fmt.Errorf("llm round-trip (step %d): %w", step, err)
+			tr.Steps = step + 1
+			return "", calls, tr, fmt.Errorf("llm round-trip (step %d): %w", step, err)
 		}
 
 		// Log raw SDK response (truncated) so dropped/misparsed blocks are visible.
@@ -137,20 +153,22 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 
 		// No tool calls => the model has answered (or tried to).
 		if len(toolUses) == 0 {
+			tr.Steps = step + 1
 			if lastText == "" {
 				log.Debug("librarian: model answered with empty text, forcing synthesis",
 					slog.Int("step", step))
+				tr.ForcedFinal = true
 				forced, ferr := forceFinalAnswer(ctx, client, system, messages, defs, log)
 				if ferr != nil {
-					return "", calls, fmt.Errorf("force-final-answer: %w", ferr)
+					return "", calls, tr, fmt.Errorf("force-final-answer: %w", ferr)
 				}
-				return forced, calls, nil
+				return forced, calls, tr, nil
 			}
 			log.Debug("librarian: loop complete (model answered)",
 				slog.Int("step", step),
 				slog.Int("total_calls", len(calls)),
 				slog.String("answer_preview", truncate(lastText, 200)))
-			return lastText, calls, nil
+			return lastText, calls, tr, nil
 		}
 
 		log.Debug("librarian: dispatching tool calls",
@@ -209,6 +227,9 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 	}
 
 	// Step budget exhausted.
+	tr.Steps = maxSteps
+	tr.BudgetExhausted = true
+	tr.ForcedFinal = true
 	log.Debug("librarian: step budget exhausted",
 		slog.Int("max_steps", maxSteps),
 		slog.Int("total_calls", len(calls)),
@@ -225,12 +246,12 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 	// (still better than an empty answer).
 	forced, ferr := forceFinalAnswer(ctx, client, system, messages, defs, log)
 	if ferr != nil {
-		return "", calls, fmt.Errorf("force-final-answer: %w", ferr)
+		return "", calls, tr, fmt.Errorf("force-final-answer: %w", ferr)
 	}
 	if strings.TrimSpace(forced) != "" {
-		return forced, calls, nil
+		return forced, calls, tr, nil
 	}
-	return lastText, calls, nil
+	return lastText, calls, tr, nil
 }
 
 // forceFinalAnswer tries two strategies to get a text answer:
