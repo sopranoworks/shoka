@@ -89,6 +89,13 @@ func (s *FSGitStorage) processVectorItem(ctx context.Context, item vectorWorkIte
 		if errors.Is(err, vectorindex.ErrModelMismatch) {
 			s.removeVectorFile(item.namespace, item.project)
 			s.vecRebuilds.Add(1)
+			// Broadcast AFTER the discard + counter bump so a waiter woken here
+			// observes the completed state. vectorEmbed's deferred notify already
+			// fired (on its error return) BEFORE this discard ran, so without this
+			// second signal a waitVecProgress waiter watching the rebuilds counter
+			// could never wake on the discard — the reason the discard test had to
+			// poll a wall-clock deadline (flaky under -race -count=30 load).
+			s.notifyVecProgress()
 		}
 		s.log().Warn("vector embed failed",
 			"namespace", item.namespace, "project", item.project,
