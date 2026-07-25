@@ -128,6 +128,21 @@ func (w *benchWriter) Write(path, content string) error {
 
 func (w *benchWriter) Count() int { return w.n }
 
+// Sync drains the WAL so pending writes are committed (their commit timestamps
+// become observable). Used by Cases that need to control commit-time ordering.
+func (w *benchWriter) Sync() bool { return w.s.WaitForWAL(120 * time.Second) }
+
+// CommitTime returns a path's last-commit time (after a Sync). Used by the
+// same-day tie-break Case to assert its stale/corrective docs got distinct commit
+// seconds despite git's second-resolution timestamps.
+func (w *benchWriter) CommitTime(path string) (time.Time, error) {
+	m, err := w.s.LastCommitTimes(w.ns, w.proj, []string{path})
+	if err != nil {
+		return time.Time{}, err
+	}
+	return m[path], nil
+}
+
 // embedAdapter adapts an llm.Embedder to the corpus chunk-filter's ChunkEmbedder.
 type embedAdapter struct{ e llm.Embedder }
 

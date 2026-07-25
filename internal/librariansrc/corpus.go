@@ -245,11 +245,17 @@ func recencyPreservingTruncate(all []librarian.Hit, limit int) []librarian.Hit {
 	if limit <= 0 || len(all) <= limit {
 		return all
 	}
-	// Index of the newest DATED match across the whole set.
-	newest, newestDate := -1, ""
-	for i, h := range all {
-		if d := librarian.DateLabel(h); d != "" && d > newestDate {
-			newest, newestDate = i, d
+	// Index of the newest DATED match across the whole set, by the temporal
+	// comparator (filename day, then commit time for same-day ties) — the same
+	// ordering the recency slot uses, so a same-day tie preserves the corrective
+	// (later-committed) match rather than the first walk-order one.
+	newest := -1
+	for i := range all {
+		if librarian.DateLabel(all[i]) == "" {
+			continue
+		}
+		if newest < 0 || librarian.HitLater(all[i], all[newest]) {
+			newest = i
 		}
 	}
 	kept := make([]librarian.Hit, 0, limit)
