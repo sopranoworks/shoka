@@ -20,6 +20,12 @@ var liveGateRan atomic.Bool
 
 var liveGateControlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
 
+// liveGateHarmonyRe mirrors pkg/librarian's harmonyLeakRe: it flags a leaked
+// gpt-oss harmony channel/tool artifact (commentary/analysis channel,
+// to=functions route, or functions.<tool> reference) that the strip should have
+// removed from the caller-facing answer.
+var liveGateHarmonyRe = regexp.MustCompile(`【\s*(?:commentary|analysis|to=functions|functions\.(?:search|read|list))[^】]*(?:】|$)`)
+
 // TestLibrarianGate_LiveBackend is the AUTHORITATIVE live-tool health gate. It
 // exercises ask_the_librarian's real code path against the SAME backend the live
 // server uses (openai provider at ollama's /v1, model gpt-oss:20b by default),
@@ -121,17 +127,26 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 		t.Fatalf("ask_the_librarian FAILED against %s (%s): %v", baseURL, model, askErr)
 	}
 
-	t.Logf("Answer (raw): %q", truncateLive(res.RawAnswer, 400))
+	t.Logf("Answer (stripped): %q", truncateLive(res.Answer, 400))
+	t.Logf("Answer (raw):      %q", truncateLive(res.RawAnswer, 400))
 	for i, c := range res.Calls {
 		t.Logf("  call[%d] %s path=%q refused=%v", i, c.Tool, c.Path, c.Refused)
 	}
 
-	if strings.TrimSpace(res.RawAnswer) == "" {
+	// Assert on the caller-facing answer (res.Answer, post-strip) — that is what
+	// the ask_the_librarian tool actually returns. The raw answer may carry
+	// gpt-oss harmony artifacts (control tokens, 【commentary to=functions…】
+	// trailers); the librarian's strip must remove them so the caller gets a
+	// clean, non-empty answer.
+	if strings.TrimSpace(res.Answer) == "" {
 		t.Logf("Debug log:\n%s", logBuf.String())
-		t.Fatalf("LIVE GATE FAIL: empty answer with %d tool calls", len(res.Calls))
+		t.Fatalf("LIVE GATE FAIL: empty answer with %d tool calls (raw=%q)", len(res.Calls), truncateLive(res.RawAnswer, 200))
 	}
-	if liveGateControlTokenRe.MatchString(res.RawAnswer) {
-		t.Errorf("LIVE GATE FAIL: control tokens leaked in raw answer: %q", truncateLive(res.RawAnswer, 200))
+	if liveGateControlTokenRe.MatchString(res.Answer) {
+		t.Errorf("LIVE GATE FAIL: control tokens leaked in answer: %q", truncateLive(res.Answer, 200))
+	}
+	if liveGateHarmonyRe.MatchString(res.Answer) {
+		t.Errorf("LIVE GATE FAIL: gpt-oss harmony markup leaked in answer: %q", truncateLive(res.Answer, 200))
 	}
 }
 

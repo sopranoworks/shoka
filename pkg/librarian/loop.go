@@ -272,6 +272,27 @@ func extractText(msg llm.Message) string {
 
 var controlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
 
+// harmonyLeakRe removes gpt-oss "harmony" channel markup that ollama sometimes
+// leaks into the answer text as a trailing artifact — e.g.
+// `【commentary to=functions.read <|constrain|>json<|message|>{...}】` or a bare
+// `【functions.search】`. It matches a 【…】 block (or an unterminated one running
+// to end-of-string) that begins with a harmony marker: a commentary/analysis
+// channel, a `to=functions` route, or a `functions.<tool>` reference. Legitimate
+// source citations, which the model also emits as 【path】 (e.g.
+// 【changelog/2026-07-03-fuigo-install.md】), carry none of these markers and are
+// preserved.
+var harmonyLeakRe = regexp.MustCompile(`【\s*(?:commentary|analysis|to=functions|functions\.(?:search|read|list))[^】]*(?:】|$)`)
+
+// stripModelArtifacts removes model chat-template control tokens and gpt-oss
+// harmony channel leaks from an answer, returning the trimmed caller-facing text.
+// The harmony pass runs first so it takes whole 【…】 blocks (including the
+// <|…|> tokens inside them) before the control-token pass sweeps any standalone
+// tokens that remain.
+func stripModelArtifacts(answer string) string {
+	s := harmonyLeakRe.ReplaceAllString(answer, "")
+	s = controlTokenRe.ReplaceAllString(s, "")
+	return strings.TrimSpace(s)
+}
 
 func detailIf(cond bool, s string) string {
 	if cond {

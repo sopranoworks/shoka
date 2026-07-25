@@ -44,6 +44,7 @@ func (o *openaiClient) CreateMessage(ctx context.Context, params CreateMessagePa
 	body := openai.ChatCompletionNewParams{
 		Model:               o.model,
 		MaxCompletionTokens: openai.Int(o.maxTokens),
+		Temperature:         openai.Float(librarianTemperature),
 		Messages:            toOpenAIMessages(params.System, params.Messages),
 	}
 	if len(params.Tools) > 0 {
