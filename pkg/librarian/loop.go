@@ -272,24 +272,44 @@ func extractText(msg llm.Message) string {
 
 var controlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
 
-// harmonyLeakRe removes gpt-oss "harmony" channel markup that ollama sometimes
-// leaks into the answer text as a trailing artifact — e.g.
-// `【commentary to=functions.read <|constrain|>json<|message|>{...}】` or a bare
-// `【functions.search】`. It matches a 【…】 block (or an unterminated one running
-// to end-of-string) that begins with a harmony marker: a commentary/analysis
-// channel, a `to=functions` route, or a `functions.<tool>` reference. Legitimate
-// source citations, which the model also emits as 【path】 (e.g.
-// 【changelog/2026-07-03-fuigo-install.md】), carry none of these markers and are
-// preserved.
-var harmonyLeakRe = regexp.MustCompile(`【\s*(?:commentary|analysis|to=functions|functions\.(?:search|read|list))[^】]*(?:】|$)`)
+// harmonyArtifactRes remove gpt-oss "harmony" commentary/analysis channel
+// tool-call leaks from answer text, in ANY wrapper form. The same leak (the model
+// emitting a commentary-channel tool call where a final answer was expected)
+// surfaces with different delimiters depending on the serving backend's harmony
+// parser: ollama's native parser renders it as a CJK 【…】 block, whereas
+// llama.cpp / LM Studio leak the raw angle-bracket harmony tokens
+// (<|channel|>commentary to=functions.…<|constrain|>json<|message|>{…}), and older
+// captures show a [ … ] square-bracket form. The first fix matched only the CJK
+// 【…】 delimiter and so left the other forms' residue behind after the <|…|> pass.
+//
+// Each pattern anchors on a signal that never appears in ordinary prose — the
+// <|channel|> token, a bracketed harmony keyword, or the `to=functions` routing
+// syntax — so legitimate 【path†Lx-Ly】 source citations and the plain English word
+// "commentary" are preserved.
+var harmonyArtifactRes = []*regexp.Regexp{
+	// Angle-bracket harmony message on the commentary/analysis channel (optionally
+	// with its <|start|>assistant header). Such a leak is trailing junk, so it is
+	// removed through to the end of the text.
+	regexp.MustCompile(`(?s)\s*(?:<\|start\|>\s*assistant)?\s*<\|channel\|>\s*(?:commentary|analysis)\b.*$`),
+	// CJK 【…】 or square […] block opening on a harmony keyword — a
+	// commentary/analysis channel, a to=functions route, or a bare
+	// functions.<tool> reference — including an unterminated trailing one.
+	regexp.MustCompile(`\s*[【\[]\s*(?:commentary|analysis|to=functions|functions\.(?:search|read|list))[^】\]]*(?:[】\]]|$)`),
+	// Bare harmony routing to a function tool. `to=functions.<name>` is harmony
+	// syntax, never prose; strip it through its trailing json arguments.
+	regexp.MustCompile(`(?s)\s*(?:commentary|analysis)?\s*to=functions\.\w+.*$`),
+}
 
-// stripModelArtifacts removes model chat-template control tokens and gpt-oss
-// harmony channel leaks from an answer, returning the trimmed caller-facing text.
-// The harmony pass runs first so it takes whole 【…】 blocks (including the
-// <|…|> tokens inside them) before the control-token pass sweeps any standalone
-// tokens that remain.
+// stripModelArtifacts removes gpt-oss harmony channel leaks and chat-template
+// control tokens from an answer, returning the trimmed caller-facing text. The
+// harmony passes run first so each takes a whole artifact (brackets/tokens and the
+// json inside it); the control-token pass then sweeps any standalone <|…|> that
+// remains (e.g. a trailing <|end|>).
 func stripModelArtifacts(answer string) string {
-	s := harmonyLeakRe.ReplaceAllString(answer, "")
+	s := answer
+	for _, re := range harmonyArtifactRes {
+		s = re.ReplaceAllString(s, "")
+	}
 	s = controlTokenRe.ReplaceAllString(s, "")
 	return strings.TrimSpace(s)
 }
