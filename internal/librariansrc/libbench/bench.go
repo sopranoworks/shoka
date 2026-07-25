@@ -1,0 +1,280 @@
+// Package libbench is the librarian configuration-matrix bench: it runs the same
+// corpus/question set through the real pkg/librarian.Ask path across a matrix of
+// backend configurations and reports comparable per-configuration outcomes, so
+// regressions and trade-offs are visible side by side (design report §2-§3).
+//
+// It is the ONE shared runner behind the librarian's harnesses: RunTrial is the
+// extracted trial body that the mandatory live gate, the synthesis repro, and the
+// MMLU gate tests all call, and that cmd/librarian-bench sweeps across a matrix.
+// The bench's own logic (config expansion, grading, reporting, diff) is covered by
+// hermetic tests with no backend; the real multi-config run is a standalone,
+// ack-gated command.
+package libbench
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/sopranoworks/shoka/internal/librariansrc"
+	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+)
+
+// Config is one matrix CELL and the baseline/diff key. Every field that can change
+// the outcome is here, so a config change can never masquerade as a regression
+// (the confound guard, design §1b). EffectiveCtx is measured (probed), not set.
+type Config struct {
+	Name         string  `yaml:"name" json:"name"`
+	Provider     string  `yaml:"provider" json:"provider"`
+	BaseURL      string  `yaml:"base_url" json:"base_url"`
+	Model        string  `yaml:"model" json:"model"`
+	EmbedModel   string  `yaml:"embed_model" json:"embed_model"`
+	MaxSteps     int     `yaml:"max_steps" json:"max_steps"`
+	Temperature  float64 `yaml:"temperature" json:"temperature"`
+	SystemSuffix string  `yaml:"system_suffix" json:"system_suffix"`
+	Vector       bool    `yaml:"vector" json:"vector"`
+	EffectiveCtx int     `yaml:"-" json:"effective_ctx"` // probed per config, not set in YAML
+}
+
+// Tier groups cases by cost so an operator can select a subset.
+type Tier string
+
+const (
+	TierSmoke     Tier = "smoke"     // tiny in-repo corpus, fast, no network
+	TierSynthesis Tier = "synthesis" // several substantial synthetic docs, no network
+	TierMMLU      Tier = "mmlu"      // HuggingFace-downloaded haystack, slow
+)
+
+// Grade is one trial's deterministic verdict: a rubric of boolean sub-checks
+// (Details), a headline Correct, and a Score in [0,1]. No LLM-judge (design §2.4).
+type Grade struct {
+	Score   float64         `json:"score"`
+	Correct bool            `json:"correct"`
+	Details map[string]bool `json:"details"`
+}
+
+// CorpusWriter is how a Case writes its corpus files into the trial's temp store.
+type CorpusWriter interface {
+	Write(path, content string) error
+	Count() int
+}
+
+// Case is one trial: it builds a corpus, poses a question, and grades the answer.
+// Vector search on/off is a Config axis (RunTrial wires it), not a Case property.
+type Case interface {
+	Name() string
+	Tier() Tier
+	Build(ctx context.Context, w CorpusWriter) error
+	Question() string
+	Grade(res librarian.Result) Grade
+}
+
+// TrialRecord is the full per-trial record — everything today's investigations
+// needed by hand (design §2.3).
+type TrialRecord struct {
+	Config Config `json:"config"`
+	Case   string `json:"case"`
+	Trial  int    `json:"trial"`
+
+	Answer    string `json:"answer"`
+	RawAnswer string `json:"raw_answer"`
+	Grade     Grade  `json:"grade"`
+
+	RawControlTokenLeak bool     `json:"raw_control_token_leak"`
+	RawHarmonyLeak      bool     `json:"raw_harmony_leak"`
+	StrippedClean       bool     `json:"stripped_clean"`
+	StripPatterns       []string `json:"strip_patterns"`
+
+	Steps           int  `json:"steps"`
+	BudgetExhausted bool `json:"budget_exhausted"`
+	ForcedFinal     bool `json:"forced_final"`
+	MaxContextChars int  `json:"max_context_chars"`
+
+	Tools     []string `json:"tools"`
+	ReadPaths []string `json:"read_paths"`
+
+	WallMS   int64  `json:"wall_ms"`
+	Empty    bool   `json:"empty"`
+	Excluded bool   `json:"excluded"` // environmental (setup/backend/timeout) — dropped from scoring
+	Error    string `json:"error"`
+}
+
+// discardLogger is a slog logger that drops everything (RunTrial reads structural
+// facts from Result.Trace, not from logs).
+func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(discardWriter{}, nil)) }
+
+type discardWriter struct{}
+
+func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+// benchWriter is the CorpusWriter backed by an FSGitStorage project.
+type benchWriter struct {
+	s        *storage.FSGitStorage
+	ns, proj string
+	n        int
+}
+
+func (w *benchWriter) Write(path, content string) error {
+	if _, err := w.s.WriteFileVersioned(w.ns, w.proj, path, content, ""); err != nil {
+		return err
+	}
+	w.n++
+	return nil
+}
+
+func (w *benchWriter) Count() int { return w.n }
+
+// embedAdapter adapts an llm.Embedder to the corpus chunk-filter's ChunkEmbedder.
+type embedAdapter struct{ e llm.Embedder }
+
+func (a embedAdapter) EmbedText(ctx context.Context, text string) ([]float64, error) {
+	vec, err := a.e.Embed(ctx, text)
+	if err != nil {
+		return nil, err
+	}
+	return vec.Values, nil
+}
+
+// RunTrial runs one Case at one Config through the REAL librarian path — a fresh
+// temp FSGitStorage, the case's corpus, an optional vector index (when
+// cfg.Vector and cfg.EmbedModel are set and the embedder probes OK), then
+// librarian.Ask — and returns a fully-populated TrialRecord (drawing the loop
+// internals from Result.Trace, per 4f52c91). A setup/backend failure marks the
+// record Excluded rather than scoring it as a quality miss (design §2.3).
+//
+// The caller must have the provider's API key in the environment (OPENAI_API_KEY
+// for the openai provider; local backends accept a placeholder). RunTrial never
+// mutates the process environment.
+func RunTrial(ctx context.Context, cfg Config, c Case) TrialRecord {
+	rec := TrialRecord{Config: cfg, Case: c.Name()}
+
+	dir, err := os.MkdirTemp("", "libbench-*")
+	if err != nil {
+		return excluded(rec, "mkdtemp: "+err.Error())
+	}
+	defer os.RemoveAll(dir)
+
+	s, err := storage.NewFSGitStorage(dir)
+	if err != nil {
+		return excluded(rec, "new storage: "+err.Error())
+	}
+	defer s.Close()
+
+	const ns, proj = "bench", "corpus"
+	if err := s.CreateProject(ns, proj); err != nil {
+		return excluded(rec, "create project: "+err.Error())
+	}
+
+	w := &benchWriter{s: s, ns: ns, proj: proj}
+	if err := c.Build(ctx, w); err != nil {
+		return excluded(rec, "build corpus: "+err.Error())
+	}
+	if !s.WaitForWAL(120 * time.Second) {
+		return excluded(rec, "WAL drain timeout")
+	}
+
+	// Optional vector index (best-effort; a probe failure falls back to fulltext).
+	var embedder llm.Embedder
+	if cfg.Vector && cfg.EmbedModel != "" {
+		e, eErr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
+		if eErr == nil {
+			if _, probeErr := e.Embed(ctx, "probe"); probeErr == nil {
+				s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: cfg.EmbedModel})
+				s.StartVectorWorker(ctx, 0)
+				waitEmbeddings(s, w.Count(), 180*time.Second)
+				embedder = e
+			}
+		}
+	}
+
+	corpus := librariansrc.NewCorpus(s, ns, proj).WithLogger(discardLogger())
+	if embedder != nil {
+		corpus.WithVectorSearch(s)
+		corpus.WithChunkFilter(embedAdapter{embedder}, c.Question())
+	}
+
+	client, err := llm.NewClient(llm.LLMConfig{
+		Provider:    cfg.Provider,
+		BaseURL:     cfg.BaseURL,
+		Model:       cfg.Model,
+		Temperature: cfg.Temperature,
+	})
+	if err != nil {
+		return excluded(rec, "new client: "+err.Error())
+	}
+
+	maxSteps := cfg.MaxSteps
+	lib := librarian.New(client, maxSteps).WithLogger(discardLogger())
+	if cfg.SystemSuffix != "" {
+		lib.WithSystemSuffix(cfg.SystemSuffix)
+	}
+
+	root, err := s.ProjectPath(ns, proj)
+	if err != nil {
+		return excluded(rec, "project path: "+err.Error())
+	}
+
+	start := time.Now()
+	res, askErr := lib.Ask(ctx, librarian.Request{
+		Question:       c.Question(),
+		Root:           root,
+		IgnorePatterns: []string{".shoka*"},
+		Corpus:         corpus,
+	})
+	rec.WallMS = time.Since(start).Milliseconds()
+	if askErr != nil {
+		// A backend that went away mid-run is environmental, not a quality miss.
+		return excluded(rec, "ask: "+askErr.Error())
+	}
+
+	populate(&rec, res)
+	rec.Grade = c.Grade(res)
+	return rec
+}
+
+func excluded(rec TrialRecord, why string) TrialRecord {
+	rec.Excluded = true
+	rec.Error = why
+	return rec
+}
+
+// populate fills the record's measurements from the librarian Result + its Trace.
+func populate(rec *TrialRecord, res librarian.Result) {
+	rec.Answer = res.Answer
+	rec.RawAnswer = res.RawAnswer
+	rec.Empty = strings.TrimSpace(res.Answer) == ""
+
+	rec.RawControlTokenLeak = controlTokenRe.MatchString(res.RawAnswer)
+	rec.RawHarmonyLeak = harmonyPresent(res.RawAnswer)
+	rec.StrippedClean = !controlTokenRe.MatchString(res.Answer) && !harmonyPresent(res.Answer)
+	rec.StripPatterns = res.Trace.StripPatterns
+
+	rec.Steps = res.Trace.Steps
+	rec.BudgetExhausted = res.Trace.BudgetExhausted
+	rec.ForcedFinal = res.Trace.ForcedFinal
+	rec.MaxContextChars = res.Trace.MaxContextChars
+
+	for _, c := range res.Calls {
+		rec.Tools = append(rec.Tools, c.Tool)
+		if c.Tool == "read" && !c.Refused && c.Path != "" {
+			rec.ReadPaths = append(rec.ReadPaths, c.Path)
+		}
+	}
+}
+
+// waitEmbeddings blocks until at least target embeddings finish or the timeout
+// elapses (best-effort — fulltext search still works without a complete index).
+func waitEmbeddings(s *storage.FSGitStorage, target int, timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		_, _, embedded, failed, _, _ := s.VectorCounters()
+		if int(embedded) >= target || int(embedded+failed) >= target {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}

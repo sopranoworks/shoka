@@ -1,30 +1,19 @@
-package librariansrc
+package librariansrc_test
 
 import (
-	"bytes"
 	"context"
-	"log/slog"
 	"net"
 	"os"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 var liveGateRan atomic.Bool
-
-var liveGateControlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
-
-// liveGateHarmonyRe flags any leaked gpt-oss harmony channel/tool artifact that
-// the strip should have removed from the caller-facing answer, in any wrapper
-// form: a <|channel|> token, a bracketed (【…】 or […]) harmony keyword, or the
-// to=functions routing syntax. It must not match legit 【path†Lx-Ly】 citations.
-var liveGateHarmonyRe = regexp.MustCompile(`<\|channel\|>|[【\[]\s*(?:commentary|analysis|to=functions|functions\.(?:search|read|list))|to=functions\.`)
 
 // TestLibrarianGate_LiveBackend is the AUTHORITATIVE live-tool health gate. It
 // exercises ask_the_librarian's real code path against the SAME backend the live
@@ -32,17 +21,14 @@ var liveGateHarmonyRe = regexp.MustCompile(`<\|channel\|>|[【\[]\s*(?:commentar
 // over a tiny in-repo corpus (no HuggingFace, no embeddings) so it stays fast and
 // deterministic enough to run once per `go test ./...`.
 //
-// Unlike the LM-Studio MMLU gates (TestLibrarianGate_ProductionPath/_Scale/
-// _SynthesisCases), an unreachable backend here is a LOUD FAILURE, not a silent
-// skip: in this environment the local LLM is a standard part of the setup, so
-// "the backend was down" must fail the gate rather than pass it silently. The one
-// deliberate escape hatch is SHOKA_GATE_ALLOW_SKIP=1 — set it on hosts with no
-// local LLM (CI) to opt into skipping.
-//
-// It asserts a non-empty, control-token-free, error-free answer — the exact
-// combination that today's live "400 invalid message content type: <nil>" and
-// the empty-answer recurrence both violated. Run once per process (atomic guard)
-// so `-race -count=30` triggers a single live call, not thirty.
+// It shares CODE with the config-bench — it runs the bench's `smoke` case through
+// libbench.RunTrial — but its PURPOSE and GATING are unchanged: an unreachable
+// backend is a LOUD FAILURE, not a silent skip (the local LLM is a standard part
+// of this environment), with SHOKA_GATE_ALLOW_SKIP=1 the one escape hatch for a
+// host with no local LLM. It asserts a non-empty, control-token-free,
+// harmony-free answer — the exact combination that today's live "400 invalid
+// message content type" and empty-answer recurrences violated. Run once per
+// process (atomic guard) so `-race -count=30` triggers a single live call.
 func TestLibrarianGate_LiveBackend(t *testing.T) {
 	if !liveGateRan.CompareAndSwap(false, true) {
 		t.Skip("live-backend gate already exercised once in this process")
@@ -54,7 +40,6 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 	provider := envOrLive("SHOKA_GATE_PROVIDER", llm.ProviderOpenAI)
 	baseURL := envOrLive("SHOKA_GATE_BASE_URL", "http://localhost:11434/v1")
 	model := envOrLive("SHOKA_GATE_MODEL", "gpt-oss:20b")
-
 	allowSkip := os.Getenv("SHOKA_GATE_ALLOW_SKIP") == "1"
 
 	// Reachability: dial the backend host. Unreachable => LOUD failure by default.
@@ -73,80 +58,41 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 
 	// The SDKs read the key from the environment; ollama accepts the placeholder.
 	switch provider {
-	case llm.ProviderOpenAI:
-		t.Setenv("OPENAI_API_KEY", "ollama")
 	case llm.ProviderAnthropic:
 		t.Setenv("ANTHROPIC_API_KEY", "ollama")
-	}
-
-	// --- Tiny in-repo corpus (no network) ---
-	s := newStore(t)
-	project(t, s, "gate", "live")
-	write(t, s, "gate", "live", "changelog/2026-07-03-fuigo-install.md",
-		"# Build Tool Installation\n\n"+
-			"fuigo installation was added to README.md on July 3, 2026.\n\n"+
-			"The setup procedure for the build tool is documented in the project's\n"+
-			"main README file, including prerequisites and configuration options.\n")
-	write(t, s, "gate", "live", "docs/backend-stack.md",
-		"# Backend Stack\n\nThe backend server is written in Go (version 1.26.2).\n")
-	write(t, s, "gate", "live", "docs/unrelated.md",
-		"# Meeting Notes\n\nThe team discussed scheduling for the next sprint.\n")
-
-	if !s.WaitForWAL(60 * time.Second) {
-		t.Fatal("WAL drain timeout")
+	default:
+		t.Setenv("OPENAI_API_KEY", "ollama")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 
-	client, clientErr := llm.NewClient(llm.LLMConfig{Provider: provider, BaseURL: baseURL, Model: model})
-	if clientErr != nil {
-		t.Fatalf("NewClient: %v", clientErr)
+	cfg := libbench.Config{
+		Name:     "live-gate",
+		Provider: provider,
+		BaseURL:  baseURL,
+		Model:    model,
+		MaxSteps: 6,
+	}
+	rec := libbench.RunTrial(ctx, cfg, libbench.Cases["smoke"])
+
+	t.Logf("Answer (stripped): %q", truncateLive(rec.Answer, 400))
+	t.Logf("Answer (raw):      %q", truncateLive(rec.RawAnswer, 400))
+	for i, tool := range rec.Tools {
+		t.Logf("  call[%d] %s", i, tool)
 	}
 
-	var logBuf bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	lib := librarian.New(client, 6).WithLogger(logger)
-
-	corpus := NewCorpus(s, "gate", "live").WithLogger(logger)
-
-	root, rootErr := s.ProjectPath("gate", "live")
-	if rootErr != nil {
-		t.Fatalf("ProjectPath: %v", rootErr)
+	// A trial that couldn't run (client build / Ask error / backend went away) is a
+	// LOUD failure here — we already confirmed the backend was reachable.
+	if rec.Excluded {
+		t.Fatalf("LIVE GATE FAIL: trial did not complete: %s", rec.Error)
 	}
-
-	const question = "When was the build tool's setup procedure added to the project documentation?"
-	res, askErr := lib.Ask(ctx, librarian.Request{
-		Question:       question,
-		Root:           root,
-		IgnorePatterns: []string{".shoka*"},
-		Corpus:         corpus,
-	})
-	if askErr != nil {
-		t.Logf("Debug log:\n%s", logBuf.String())
-		t.Fatalf("ask_the_librarian FAILED against %s (%s): %v", baseURL, model, askErr)
+	// The exact assertions this gate has always made, now read off the record.
+	if rec.Empty {
+		t.Fatalf("LIVE GATE FAIL: empty answer (raw=%q)", truncateLive(rec.RawAnswer, 200))
 	}
-
-	t.Logf("Answer (stripped): %q", truncateLive(res.Answer, 400))
-	t.Logf("Answer (raw):      %q", truncateLive(res.RawAnswer, 400))
-	for i, c := range res.Calls {
-		t.Logf("  call[%d] %s path=%q refused=%v", i, c.Tool, c.Path, c.Refused)
-	}
-
-	// Assert on the caller-facing answer (res.Answer, post-strip) — that is what
-	// the ask_the_librarian tool actually returns. The raw answer may carry
-	// gpt-oss harmony artifacts (control tokens, 【commentary to=functions…】
-	// trailers); the librarian's strip must remove them so the caller gets a
-	// clean, non-empty answer.
-	if strings.TrimSpace(res.Answer) == "" {
-		t.Logf("Debug log:\n%s", logBuf.String())
-		t.Fatalf("LIVE GATE FAIL: empty answer with %d tool calls (raw=%q)", len(res.Calls), truncateLive(res.RawAnswer, 200))
-	}
-	if liveGateControlTokenRe.MatchString(res.Answer) {
-		t.Errorf("LIVE GATE FAIL: control tokens leaked in answer: %q", truncateLive(res.Answer, 200))
-	}
-	if liveGateHarmonyRe.MatchString(res.Answer) {
-		t.Errorf("LIVE GATE FAIL: gpt-oss harmony markup leaked in answer: %q", truncateLive(res.Answer, 200))
+	if !rec.StrippedClean {
+		t.Errorf("LIVE GATE FAIL: control tokens / harmony markup leaked in caller-facing answer: %q", truncateLive(rec.Answer, 200))
 	}
 }
 
