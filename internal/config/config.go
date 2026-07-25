@@ -698,9 +698,14 @@ func (c *Config) applyDefaults() {
 		c.Storage.Backup.RetentionCount = &seven
 	}
 	// ask_the_librarian: a sensible tool-call loop budget when the
-	// librarian is configured but max_steps is left unset.
+	// librarian is configured but max_steps is left unset. Broad, multi-document
+	// synthesis questions spend several steps searching/listing before they begin
+	// reading, then need one step per document plus a final synthesis step; a
+	// six-document query can exhaust a budget of 8 after reading only two
+	// documents. 12 (matching the loop's own hardcoded fallback) leaves room to
+	// gather several sources and still synthesize.
 	if c.Librarian.IsConfigured() && c.Librarian.MaxSteps <= 0 {
-		c.Librarian.MaxSteps = 8
+		c.Librarian.MaxSteps = 12
 	}
 }
 

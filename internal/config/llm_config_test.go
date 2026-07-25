@@ -45,7 +45,7 @@ librarian:
 	require.NoError(t, err)
 	assert.True(t, cfg.Librarian.IsConfigured())
 	assert.Equal(t, "openai", cfg.Librarian.Provider)
-	assert.Equal(t, 8, cfg.Librarian.MaxSteps, "max_steps defaults to 8 when configured")
+	assert.Equal(t, 12, cfg.Librarian.MaxSteps, "max_steps defaults to 12 when configured")
 }
 
 // TestLLM_ModelRequired: provider set but model empty is a config error.
