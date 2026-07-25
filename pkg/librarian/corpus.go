@@ -6,16 +6,64 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Hit is one search result. Offset is the 0-based line of the first match,
 // usable directly as the read tool's `offset` so the next read is ranged to the
 // passage instead of pulling the whole file — the granularity fix that keeps a
 // huge single file (e.g. the ~368k backlog) out of the librarian's context.
+//
+// Modified is the document's git commit (recency) time when the product-side
+// Corpus adapter can supply it; the zero value means "unknown", in which case the
+// tool layer falls back to the filename date prefix. It is the signal behind the
+// temporal-awareness annotation (later documents may supersede earlier ones).
 type Hit struct {
-	Path    string
-	Snippet string
-	Offset  int
+	Path     string
+	Snippet  string
+	Offset   int
+	Modified time.Time
+}
+
+// DateLabel returns a hit's YYYY-MM-DD recency label, filename-prefix FIRST (this
+// project's dated-document convention is the meaningful, stable signal) and the git
+// commit time (Hit.Modified, set by the product adapter) as the fallback for
+// prefix-less files. "" when neither is known. This is the single date source used
+// by BOTH the search annotation (Phase A) and the recency-slot selection (Phase 2),
+// so they never disagree. Commit-time is the fallback, not the primary, because a
+// freshly-ingested dated document is committed "now" — its filename date, not its
+// commit time, is what a reader means by its date.
+func DateLabel(h Hit) string {
+	if d := filenameDatePrefix(h.Path); d != "" {
+		return d
+	}
+	if !h.Modified.IsZero() {
+		return h.Modified.Format("2006-01-02")
+	}
+	return ""
+}
+
+// filenameDatePrefix extracts a leading YYYY-MM-DD from the basename of path (this
+// project's dated-document convention: directives/reports/design all use a
+// `YYYY-MM-DD-slug.md` name), or "" if the basename does not begin with one. Pure
+// string work — no storage or git dependency, so it stays inside pkg/librarian.
+func filenameDatePrefix(path string) string {
+	base := path
+	if i := strings.LastIndexByte(base, '/'); i >= 0 {
+		base = base[i+1:]
+	}
+	if len(base) < 10 || base[4] != '-' || base[7] != '-' {
+		return ""
+	}
+	for i := 0; i < 10; i++ {
+		if i == 4 || i == 7 {
+			continue
+		}
+		if base[i] < '0' || base[i] > '9' {
+			return ""
+		}
+	}
+	return base[:10]
 }
 
 // Entry is one directory entry from a List.

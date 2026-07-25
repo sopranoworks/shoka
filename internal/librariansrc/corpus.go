@@ -27,6 +27,10 @@ type Store interface {
 	SearchFiles(namespace, projectName, query, searchIn string) ([]storage.SearchMatch, error)
 	ReadFile(namespace, projectName, path string) (string, error)
 	ListFiles(namespace, projectName, path string) ([]string, map[string]time.Time, error)
+	// LastCommitTimes returns each path's last-modifying commit time — the recency
+	// signal for the bounded recency-slot selection (redesign §2). Prefix-less docs
+	// rely on it; the librarian prefers a YYYY-MM-DD filename prefix when present.
+	LastCommitTimes(namespace, projectName string, paths []string) (map[string]time.Time, error)
 }
 
 // VectorSearcher performs vector similarity search for a project.
@@ -173,6 +177,12 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 			Offset:  0,
 		})
 	}
+	// Vector-only hits carry no date yet; give them the same commit-time signal so
+	// the recency slot can weigh them (fulltext hits are already populated). The
+	// recency-preserved fulltext hits come first, so the cap never drops them.
+	if len(merged) > len(ft.hits) {
+		c.populateModified(merged[len(ft.hits):])
+	}
 	if len(merged) > limit {
 		merged = merged[:limit]
 	}
@@ -192,14 +202,66 @@ func (c *Corpus) fulltextSearch(query string, limit int) ([]librarian.Hit, error
 	if err != nil {
 		return nil, err
 	}
-	hits := make([]librarian.Hit, 0, len(matches))
+	// Gather ALL matches first (the walk already visited every file) so the bounded
+	// recency guarantee can consider matches beyond the truncation cut.
+	all := make([]librarian.Hit, 0, len(matches))
 	for _, m := range matches {
-		if limit > 0 && len(hits) >= limit {
-			break
-		}
-		hits = append(hits, librarian.Hit{Path: m.Path, Snippet: m.Snippet, Offset: m.Offset})
+		all = append(all, librarian.Hit{Path: m.Path, Snippet: m.Snippet, Offset: m.Offset})
 	}
-	return hits, nil
+	c.populateModified(all)
+	return recencyPreservingTruncate(all, limit), nil
+}
+
+// populateModified fills each hit's Modified from the store's last-commit times
+// (best-effort; a lookup error leaves Modified zero, so DateLabel falls back to the
+// filename prefix). This is the commit-time recency signal for prefix-less docs.
+func (c *Corpus) populateModified(hits []librarian.Hit) {
+	if len(hits) == 0 {
+		return
+	}
+	paths := make([]string, len(hits))
+	for i, h := range hits {
+		paths[i] = h.Path
+	}
+	times, err := c.store.LastCommitTimes(c.namespace, c.project, paths)
+	if err != nil {
+		c.log().Debug("corpus search: last-commit-times failed", slog.String("error", err.Error()))
+		return
+	}
+	for i := range hits {
+		if t, ok := times[hits[i].Path]; ok {
+			hits[i].Modified = t
+		}
+	}
+}
+
+// recencyPreservingTruncate returns the first (limit-1) walk-order hits PLUS the
+// single most-recently-dated match across ALL hits (redesign §2, corpus half): a
+// bounded guarantee that the newest matching document survives truncation and
+// reaches the model, so a later doc that reverses an earlier one is never silently
+// dropped. It reorders nothing else and drops at most one walk-order hit. limit<=0 or
+// a set already within limit is returned unchanged.
+func recencyPreservingTruncate(all []librarian.Hit, limit int) []librarian.Hit {
+	if limit <= 0 || len(all) <= limit {
+		return all
+	}
+	// Index of the newest DATED match across the whole set.
+	newest, newestDate := -1, ""
+	for i, h := range all {
+		if d := librarian.DateLabel(h); d != "" && d > newestDate {
+			newest, newestDate = i, d
+		}
+	}
+	kept := make([]librarian.Hit, 0, limit)
+	kept = append(kept, all[:limit-1]...)
+	// Last slot: the newest match if truncation would otherwise drop it, else the
+	// normal next walk-order hit.
+	if newest >= limit-1 {
+		kept = append(kept, all[newest])
+	} else {
+		kept = append(kept, all[limit-1])
+	}
+	return kept
 }
 
 // Read returns only the [offset, offset+limit) line span of the file. The whole
