@@ -282,21 +282,42 @@ var controlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
 // captures show a [ … ] square-bracket form. The first fix matched only the CJK
 // 【…】 delimiter and so left the other forms' residue behind after the <|…|> pass.
 //
-// Each pattern anchors on a signal that never appears in ordinary prose — the
-// <|channel|> token, a bracketed harmony keyword, or the `to=functions` routing
-// syntax — so legitimate 【path†Lx-Ly】 source citations and the plain English word
-// "commentary" are preserved.
+// Every pattern anchors on a signal that is structurally IMPOSSIBLE in ordinary
+// prose from ANY model — the <|channel|> / <|…|> control token, the `to=functions`
+// routing syntax, or a bracketed reference to one of the librarian's own dotted
+// tool names — never on the bare English words "commentary" / "analysis". Those
+// two words are ordinary prose (e.g. a non-gpt-oss model answering over a docs
+// corpus can legitimately write "[analysis of the tradeoffs]" or a markdown
+// reference link "[commentary]"), so matching a bracket merely because it *starts*
+// with one of them would wrongly delete legitimate content. The stripping is
+// applied unconditionally to every provider/model's output (see
+// stripModelArtifacts, called from Librarian.Ask), so this precision is what makes
+// leaving it broadly applied safe: it can only ever match a genuine harmony
+// artifact, regardless of which model produced the text. Legitimate
+// 【path】 / 【N†Lx-Ly】 citations and the plain word "commentary" are preserved.
+//
+// Coverage is complete for every real leak form enumerated in
+// reports/2026-07-24-investigate-harmony-leak-origin-complete.md: each documented
+// bracketed leak that carries a channel keyword ALSO carries `to=functions` and/or
+// a <|…|> token, so anchoring on that syntax (not the keyword) loses no real leak.
 var harmonyArtifactRes = []*regexp.Regexp{
-	// Angle-bracket harmony message on the commentary/analysis channel (optionally
-	// with its <|start|>assistant header). Such a leak is trailing junk, so it is
-	// removed through to the end of the text.
+	// 1. Angle-bracket harmony message on the commentary/analysis channel
+	//    (optionally with its <|start|>assistant header). <|channel|> is a
+	//    chat-template control token; the leak is trailing junk, removed to end.
 	regexp.MustCompile(`(?s)\s*(?:<\|start\|>\s*assistant)?\s*<\|channel\|>\s*(?:commentary|analysis)\b.*$`),
-	// CJK 【…】 or square […] block opening on a harmony keyword — a
-	// commentary/analysis channel, a to=functions route, or a bare
-	// functions.<tool> reference — including an unterminated trailing one.
-	regexp.MustCompile(`\s*[【\[]\s*(?:commentary|analysis|to=functions|functions\.(?:search|read|list))[^】\]]*(?:[】\]]|$)`),
-	// Bare harmony routing to a function tool. `to=functions.<name>` is harmony
-	// syntax, never prose; strip it through its trailing json arguments.
+	// 2. A 【…】 or […] block that CARRIES harmony routing/control syntax — a
+	//    `to=functions` route or a <|…|> token — including an unterminated
+	//    trailing one. Anchored on that prose-impossible syntax, NOT on the
+	//    English keyword, so "[analysis of the tradeoffs]" (no routing) is kept.
+	regexp.MustCompile(`\s*[【\[][^】\]]*(?:to=functions|<\|)[^】\]]*(?:[】\]]|$)`),
+	// 3. A 【…】 or […] block that is a bare functions.<tool> reference to one of
+	//    the librarian's own tools (the `【functions.search】` leak form). These
+	//    exact dotted names are the harmony function namespace, not a file path —
+	//    a real citation like 【src/functions.go】 does not start with
+	//    `functions.` and is preserved.
+	regexp.MustCompile(`\s*[【\[]\s*functions\.(?:search|read|list)\b[^】\]]*(?:[】\]]|$)`),
+	// 4. Bare harmony routing to a function tool. `to=functions.<name>` is harmony
+	//    syntax, never prose; strip it through its trailing json arguments.
 	regexp.MustCompile(`(?s)\s*(?:commentary|analysis)?\s*to=functions\.\w+.*$`),
 }
 

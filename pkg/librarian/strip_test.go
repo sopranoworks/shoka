@@ -8,6 +8,14 @@ import "testing"
 // [ … ] square-bracket capture — plus the bare to=functions routing form. It also
 // pins that legitimate 【path】 / 【N†Lx-Ly】 citations and ordinary prose using the
 // word "commentary" are preserved (never over-stripped).
+//
+// The strip runs unconditionally against EVERY provider/model's output (Claude,
+// Gemini, and any ollama-hosted non-harmony model — not just gpt-oss), so the
+// preservation cases below deliberately include bracketed prose that a
+// non-gpt-oss model can legitimately produce over a docs corpus —
+// "[analysis of the tradeoffs]", a markdown reference link "[commentary]" — to
+// prove the patterns anchor on prose-impossible harmony syntax (to=functions /
+// <|…|>), not on the ordinary English words "commentary" / "analysis".
 func TestStripModelArtifacts(t *testing.T) {
 	cases := []struct {
 		name string
@@ -70,6 +78,29 @@ func TestStripModelArtifacts(t *testing.T) {
 			name: "prose word commentary preserved (no harmony markers)",
 			in:   "The commentary in the code explains the design decision.",
 			want: "The commentary in the code explains the design decision.",
+		},
+		{
+			// A non-gpt-oss model (e.g. Claude/Gemini/Llama) may legitimately
+			// bracket a phrase beginning with "analysis"; without harmony routing
+			// syntax it is prose, not a leak, and must survive.
+			name: "square-bracket analysis prose preserved (no routing syntax)",
+			in:   "The document offers two views: [analysis of the tradeoffs] and raw data.",
+			want: "The document offers two views: [analysis of the tradeoffs] and raw data.",
+		},
+		{
+			name: "square-bracket commentary prose preserved (no routing syntax)",
+			in:   "It includes [commentary from the author] on each section.",
+			want: "It includes [commentary from the author] on each section.",
+		},
+		{
+			name: "markdown reference-style link label preserved",
+			in:   "See the [analysis]: https://example.com/report for details.",
+			want: "See the [analysis]: https://example.com/report for details.",
+		},
+		{
+			name: "cjk bracket analysis prose preserved (no routing syntax)",
+			in:   "The report's 【analysis section】 covers the rollout.",
+			want: "The report's 【analysis section】 covers the rollout.",
 		},
 		{
 			name: "clean answer unchanged",
