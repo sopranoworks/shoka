@@ -470,23 +470,58 @@ started without one still needs a restart (the MCP tool is registered at startup
 > endpoints but not the native Gemini protocol, so the gemini provider has no
 > ollama debug path; its `base_url` is for a Gemini-protocol proxy/gateway only.)
 > ollama is a dev aid only and is not a supported deployment target.
->
-> **ollama context window (`num_ctx`).** ollama serves models with a small
-> default context window (**4096 tokens**) regardless of the model's native
-> capacity (e.g. gpt-oss:20b natively supports 131072). A broad,
-> multi-document `ask_the_librarian` question accumulates far more than 4096
-> tokens once several sources are read; ollama then **silently truncates the
-> oldest messages — including the original question** — and the model, left with
-> only the system prompt, replies with a generic non-answer ("I'm ready to help!
-> What would you like to know about the corpus?"). ollama's OpenAI-/Anthropic-
-> compatible endpoints **ignore any `num_ctx` sent in the request**, so Shoka
-> cannot raise it from config; you must raise it on the ollama side — set
-> `OLLAMA_CONTEXT_LENGTH=32768` in the ollama server's environment, or bake it
-> into a model (`Modelfile`: `PARAMETER num_ctx 32768`, then `ollama create`).
-> Verified: at `num_ctx=4096` a six-document synthesis returns empty/greeting
-> filler; at `num_ctx=16384` the same query returns a complete synthesis citing
-> all six sources. Symptom to watch for in debug logs: `librarian: context size
-> before round-trip` approaching or exceeding the window.
+
+##### ollama context window (`num_ctx`) — required for multi-document questions
+
+ollama serves models with a **default context window of 4096 tokens**
+(`OLLAMA_CONTEXT_LENGTH`'s default is 4k regardless of the model's native capacity —
+gpt-oss:20b natively supports 131072). A broad, multi-document `ask_the_librarian`
+question accumulates far more than 4096 tokens once several sources are read; ollama
+then **silently truncates the oldest messages — including the original question** —
+and the model, left with only the system prompt, replies with a generic non-answer
+("I'm ready to help! What would you like to know about the corpus?"). Verified: at
+`num_ctx=4096` a six-document synthesis returns empty/greeting filler; at
+`num_ctx=16384` the same query returns a complete synthesis citing all six sources.
+Symptom to watch in Shoka's debug logs: `librarian: context size before round-trip`
+approaching or exceeding the window.
+
+ollama's OpenAI-/Anthropic-compatible endpoints **ignore any `num_ctx` sent in the
+request**, so Shoka cannot raise it from its own config. Raise it on the ollama side
+by one of the two methods below.
+
+**Recommended — bake `num_ctx` into a dedicated model tag (no service change).**
+Works regardless of how ollama is started (systemd, container, foreground), is
+scoped to the librarian's model only, and needs no ollama restart. Then point
+`librarian.model` at the new tag and apply it via **Settings → Librarian → Reload
+from config file** (no Shoka restart):
+
+```shell
+printf 'FROM gpt-oss:20b\nPARAMETER num_ctx 32768\n' > Modelfile
+ollama create gpt-oss-32k -f Modelfile     # additive: new tag; existing tags untouched
+# then in the Shoka config's llm block:  model: gpt-oss-32k   (and Reload from config file)
+```
+
+**Alternative — global default via the ollama service environment.** If ollama runs
+under **systemd** (typical on Linux — check `systemctl status ollama`), a plain
+shell `export OLLAMA_CONTEXT_LENGTH=…` has **no effect**: systemd does not inherit
+the login/shell environment, so the variable must live in the unit. Add it as a
+drop-in override and restart the service:
+
+```shell
+sudo systemctl edit ollama       # opens/creates the drop-in override
+# add under [Service]:
+#   Environment="OLLAMA_CONTEXT_LENGTH=32768"
+sudo systemctl daemon-reload     # systemctl edit already does this; harmless to repeat
+sudo systemctl restart ollama    # required — the process reads its environment only at (re)start
+```
+
+Confirm it took effect: `systemctl show ollama -p Environment` must list
+`OLLAMA_CONTEXT_LENGTH`, and the model's `llama-server` subprocess must show the
+larger context (`ps aux | grep llama-server` → `-c 32768`). This sets the default
+for **all** models ollama serves (including the embedder) and raises KV-cache memory
+accordingly, so size it to available VRAM/RAM. Prefer the Modelfile tag above unless
+you specifically want a host-wide default: it needs no unit edit, no `daemon-reload`,
+and no service restart, and keeps the larger window scoped to the librarian.
 
 #### Classifier (semantic vector search)
 
