@@ -182,6 +182,88 @@ func listDispatch(g *Guard, c Corpus) toolFunc {
 	}
 }
 
+// recencySlotCount is the bounded number of auto-read slots reserved for the
+// most-recently-dated match. Exactly one, ever (redesign §2.3): the recency slot may
+// displace at most a single relevance slot, and only when strictly newer — which is
+// what prevents the bury-foundational-docs regression.
+const recencySlotCount = 1
+
+// docDateLabel returns a hit's YYYY-MM-DD recency label. It delegates to DateLabel
+// (filename-prefix primary, commit-time fallback) so the annotation and the
+// recency-slot selection share one date source.
+func docDateLabel(h Hit) string { return DateLabel(h) }
+
+// recencySlotSwap applies the bounded recency slot (redesign §2.3) to the
+// guard-approved hits, given the auto-read count readN. If a hit OUTSIDE the top
+// readN is strictly newer (by DateLabel) than EVERY hit within the top readN, it is
+// swapped into the LAST auto-read slot (index readN-1) so its content is auto-read —
+// exactly one slot moves (recencySlotCount = 1). It fires ONLY when a genuinely
+// newer doc exists outside the top slots; it does nothing when the newest is already
+// in the top slots, when the best outside date is not strictly greater (equal), or
+// when dates are unknown. This bound is what prevents burying foundational docs: a
+// stable-topic query whose top relevance hits are already the newest spends no slot.
+// It mutates approved in place and returns the promoted index (readN-1) or -1.
+func recencySlotSwap(approved []Hit, readN int) int {
+	if recencySlotCount == 0 || readN <= 0 || readN >= len(approved) {
+		return -1
+	}
+	// Newest date among the top readN relevance hits.
+	topMax := ""
+	for i := 0; i < readN; i++ {
+		if d := DateLabel(approved[i]); d > topMax {
+			topMax = d
+		}
+	}
+	// Newest DATED hit strictly outside the top readN.
+	best, bestDate := -1, ""
+	for i := readN; i < len(approved); i++ {
+		if d := DateLabel(approved[i]); d != "" && d > bestDate {
+			best, bestDate = i, d
+		}
+	}
+	if best < 0 || bestDate <= topMax {
+		return -1 // no dated outsider, or none strictly newer than the top slots
+	}
+	approved[readN-1], approved[best] = approved[best], approved[readN-1]
+	return readN - 1
+}
+
+// frontmatterStatus returns the value of a `status:` key inside a leading
+// ---…--- YAML frontmatter block, or "" if absent. Advisory context only — it is
+// surfaced as a label, never used to filter or rank (design §3/§4).
+func frontmatterStatus(content string) string {
+	s := strings.TrimLeft(content, " \t\r\n")
+	if !strings.HasPrefix(s, "---") {
+		return ""
+	}
+	rest := s[3:]
+	end := strings.Index(rest, "\n---")
+	if end < 0 {
+		return ""
+	}
+	for _, line := range strings.Split(rest[:end], "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "status:"); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// dateStatusMeta formats the bracketed header annotation, e.g.
+// " [dated 2026-07-20, status: active]". Empty parts are omitted; all-empty => "".
+func dateStatusMeta(date, status string) string {
+	switch {
+	case date != "" && status != "":
+		return fmt.Sprintf(" [dated %s, status: %s]", date, status)
+	case date != "":
+		return fmt.Sprintf(" [dated %s]", date)
+	case status != "":
+		return fmt.Sprintf(" [status: %s]", status)
+	default:
+		return ""
+	}
+}
+
 func searchDispatch(g *Guard, c Corpus) toolFunc {
 	return func(ctx context.Context, input json.RawMessage) toolResult {
 		var args searchArgs
@@ -222,12 +304,18 @@ func searchDispatch(g *Guard, c Corpus) toolFunc {
 			readN = len(approved)
 		}
 
+		// Bounded recency slot (redesign §2.3): if the single newest-dated match is
+		// beyond the auto-read cut AND strictly newer than the top slots, swap it in so
+		// a later document that reverses an earlier one is actually read (paired with
+		// the corpus's guarantee that the newest match survives search truncation).
+		recencySlotSwap(approved, readN)
+
 		var sections []string
 		for i := 0; i < readN; i++ {
 			h := approved[i]
 			data, rerr := c.Read(ctx, h.Path, 0, 0)
 			if rerr != nil {
-				sections = append(sections, fmt.Sprintf("=== %s ===\n(read error: %v)", h.Path, rerr))
+				sections = append(sections, fmt.Sprintf("=== %s%s ===\n(read error: %v)", h.Path, dateStatusMeta(docDateLabel(h), ""), rerr))
 				continue
 			}
 			content := string(data)
@@ -235,14 +323,24 @@ func searchDispatch(g *Guard, c Corpus) toolFunc {
 				content = content[:autoReadMaxChars] + "\n[truncated]"
 			}
 			res.autoReadPaths = append(res.autoReadPaths, h.Path)
-			sections = append(sections, fmt.Sprintf("=== %s ===\n%s", h.Path, content))
+			// Annotate with the document's date (and any frontmatter status) so the
+			// model can reason about recency/supersession — later docs may correct
+			// earlier ones (temporal-awareness fix).
+			meta := dateStatusMeta(docDateLabel(h), frontmatterStatus(content))
+			sections = append(sections, fmt.Sprintf("=== %s%s ===\n%s", h.Path, meta, content))
 		}
 
-		// Remaining hits as path-only references.
+		// Remaining hits as path-only references — annotated with the date so a
+		// more-recent doc that was NOT auto-read is legible as more recent (the
+		// prompt tells the model to read such a result before answering).
 		if len(approved) > readN {
 			var remaining []string
 			for _, h := range approved[readN:] {
-				remaining = append(remaining, fmt.Sprintf("%s (offset %d): %s", h.Path, h.Offset, h.Snippet))
+				if lbl := docDateLabel(h); lbl != "" {
+					remaining = append(remaining, fmt.Sprintf("%s (dated %s, offset %d): %s", h.Path, lbl, h.Offset, h.Snippet))
+				} else {
+					remaining = append(remaining, fmt.Sprintf("%s (offset %d): %s", h.Path, h.Offset, h.Snippet))
+				}
 			}
 			sections = append(sections, "Other results:\n"+strings.Join(remaining, "\n"))
 		}

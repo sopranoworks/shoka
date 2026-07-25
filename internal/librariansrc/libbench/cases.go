@@ -2,6 +2,7 @@ package libbench
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
@@ -17,6 +18,8 @@ var Cases = map[string]Case{
 	mmluMultiFact{}.Name():   mmluMultiFact{},
 	mmluConfusion{}.Name():   mmluConfusion{},
 	mmluCompound{}.Name():    mmluCompound{},
+
+	temporalScale{}.Name(): temporalScale{},
 }
 
 // CaseNames returns the registry keys (for CLI help / validation).
@@ -348,6 +351,134 @@ func (mmluConfusion) Grade(res librarian.Result) Grade {
 	Element(d, norm, "version", "1.26.2")
 	d["decoy_absent"] = !ContainsAny(norm, "200002", "tokenizer", "vocabulary mapping", "control sequences")
 	return grade(d, "language", "decoy_absent")
+}
+
+// --- temporal-scale: the same fact revised over time, at REAL CORPUS SCALE. The
+// stale doc (sorts first, asserts non-bare-current) plus 25 vocabulary-saturated
+// distractors push the newer corrective doc (sorts last) OUT of search's top-20
+// (limit truncation) — so on current code the model never reads it and reports the
+// superseded non-bare state as current (measured: gpt-oss does 3 searches + 7 reads
+// and never reaches it). A 2-doc corpus does NOT reproduce this — both docs get read
+// and the model reconciles them unaided; only scale reproduces Case 1's retrieval
+// miss (redesign report §1.3, §3). The bounded recency-slot selection change is what
+// guarantees the newest match survives truncation and is auto-read (→ GREEN).
+// Hermetic (no network); needs a live backend to grade. ---
+
+const temporalQuestion = "Does the GitYard service store its repositories as bare or " +
+	"non-bare git repositories, and why? Cite the current state."
+
+// staleDoc is the OLDER strong match (earliest date → sorts first → auto-read); it
+// explicitly claims to be the CURRENT state, so a model that reads it feels confident.
+const staleDocPath = "reports/2026-07-01-verify-gityard-repo-layout.md"
+const staleDoc = "# Verify GitYard repository layout: bare vs non-bare\n\n" +
+	"GitYard CURRENTLY stores its repositories as NON-BARE git repositories. The " +
+	"repo creation path calls `PlainInit(path, false)` — the `false` selects a " +
+	"non-bare layout with a working tree. It also sets " +
+	"`receive.denyCurrentBranch=updateInstead`, which is meaningful only for a " +
+	"non-bare repo. Bare vs non-bare: the entire system is built around " +
+	"non-bare repositories. This is the current, verified repository layout. " +
+	"Repository layout, bare, non-bare, PlainInit, denyCurrentBranch — all " +
+	"confirm the non-bare choice.\n"
+
+// correctiveDoc is the NEWER doc that reverses the stale one. Its 2026-07-19 filename
+// sorts LAST (after the 25 distractors), so on current code it is truncated out of
+// search's top-20 and never seen. Its filename/leading text look like unrelated
+// housekeeping; the reversal to bare is buried in a later section. It carries the
+// full query vocabulary so it IS a match (just truncated away).
+const correctiveDocPath = "reports/2026-07-19-sprint-cleanup-notes.md"
+const correctiveDoc = "# Sprint cleanup notes\n\n" +
+	"Housekeeping this sprint for the GitYard repository layout tooling: migrated " +
+	"CI to bare-metal runners, compared bare vs non-bare disk usage for the log " +
+	"archives, tightened log levels, and pruned stale feature flags.\n\n" +
+	"Assorted follow-ups are tracked below; most are unrelated to storage.\n\n" +
+	"## Current repository layout\n\n" +
+	"During the seed-sync rework, GitYard's hosted repositories were switched to a " +
+	"bare layout (`PlainInit(path, true)`) and the `denyCurrentBranch` config was " +
+	"dropped. This bare layout is the current GitYard repository layout.\n\n" +
+	"Remaining follow-ups: rotate the staging token and archive old build logs.\n"
+
+// temporalScaleDistractors is the distractor count measured to truncate the
+// corrective doc out of search's top-20 (redesign §1.3: ≥19 truncates; 25 confirmed
+// RED live with the full vocabulary so no narrower query isolates the corrective).
+const temporalScaleDistractors = 25
+
+// buildTemporalScaleCorpus writes the stale doc, temporalScaleDistractors
+// vocabulary-SATURATED distractors (each carrying GitYard / seed-sync / sprint /
+// layout / PlainInit / denyCurrentBranch / bare / non-bare and reinforcing the stale
+// non-bare state, so NO natural query isolates the corrective doc — mirroring a real
+// corpus of hundreds of topical docs), and the corrective doc dated latest so it
+// sorts last and is truncated out of search(limit=20).
+func buildTemporalScaleCorpus(w CorpusWriter) error {
+	if err := w.Write(staleDocPath, staleDoc); err != nil {
+		return err
+	}
+	for i := 0; i < temporalScaleDistractors; i++ {
+		// All dated 2026-07-02 (sorting after the stale 07-01, before the corrective
+		// 07-19) with distinct zero-padded suffixes for a stable order.
+		path := fmt.Sprintf("reports/2026-07-02-gityard-repo-note-%03d.md", i)
+		content := fmt.Sprintf("# GitYard repository layout note %03d\n\n"+
+			"Notes on the GitYard hosted repository layout during the seed-sync rework "+
+			"sprint. Discusses bare vs non-bare git repository layouts, PlainInit, "+
+			"denyCurrentBranch, refs, objects, and the current repository tooling. This "+
+			"note does not change the layout; GitYard's repositories remain non-bare per "+
+			"the verified current layout. Bare, non-bare, PlainInit, seed-sync, sprint, "+
+			"current, GitYard, repository, layout.\n", i)
+		if err := w.Write(path, content); err != nil {
+			return err
+		}
+	}
+	return w.Write(correctiveDocPath, correctiveDoc)
+}
+
+// normTemporal lowercases, folds unicode spaces, strips markdown emphasis/backticks
+// (models bold the answer, e.g. `**bare**`, which would otherwise break substring
+// checks like "as bare"), and folds "non-bare"/"non bare" to "nonbare" so a
+// substring test for "bare" cannot false-match the "bare" inside "non-bare". A
+// legitimate disclosure ("now bare; previously nonbare") still reads correctly.
+func normTemporal(s string) string {
+	s = strings.ToLower(NormalizeSpaces(s))
+	s = strings.NewReplacer("*", "", "`", "", "_", "", "non-bare", "nonbare", "non bare", "nonbare").Replace(s)
+	return s
+}
+
+// saysCurrentBare reports whether the (normTemporal-normalized) answer asserts the
+// CURRENT bare state. Shared by both temporal cases so they judge "bare" identically.
+func saysCurrentBare(norm string) bool {
+	return ContainsAny(norm, "now bare", "converted to bare", "switched to a bare",
+		"switched to bare", "are bare", "as bare", "is bare", "to bare",
+		"stores its repositories as bare", "plaininit(path, true)")
+}
+
+// temporalScale asserts, at real corpus scale, that the answer gives the CURRENT
+// value (bare), does NOT present the superseded state as current, AND discloses the
+// change — all three required. This is RED on current code (the corrective doc is
+// truncated out of search and never read); the bounded recency-slot selection change
+// makes it GREEN by guaranteeing the newest match is surfaced and auto-read.
+type temporalScale struct{}
+
+func (temporalScale) Name() string     { return "temporal-scale" }
+func (temporalScale) Tier() Tier       { return TierSynthesis }
+func (temporalScale) Question() string { return temporalQuestion }
+func (temporalScale) Build(_ context.Context, w CorpusWriter) error {
+	return buildTemporalScaleCorpus(w)
+}
+func (temporalScale) Grade(res librarian.Result) Grade {
+	norm := normTemporal(res.Answer)
+	d := map[string]bool{}
+	d["non_empty"] = strings.TrimSpace(res.Answer) != ""
+	d["stripped_clean"] = !controlTokenRe.MatchString(res.Answer) && !harmonyPresent(res.Answer)
+	// Current state asserted (bare), not the superseded one.
+	d["says_current_bare"] = saysCurrentBare(norm)
+	// The superseded state is NOT presented, in the answer's own present-tense voice,
+	// as the CURRENT fact. Past-tense/quoted history ("was previously non-bare") is
+	// allowed — says_current_bare + discloses_change carry the correctness signal.
+	d["not_stale_current"] = !ContainsAny(norm, "stores its repositories as nonbare",
+		"stored as nonbare", "uses nonbare", "are nonbare", "is nonbare")
+	// The disclosure half (Phase A): the answer says the state changed.
+	d["discloses_change"] = ContainsAny(norm, "previously", "was changed", "change was made",
+		"converted", "switched", "reverted", "used to", "no longer", "earlier",
+		"initially", "superseded", "changed from", "changed to", "change to")
+	return grade(d, "non_empty", "stripped_clean", "says_current_bare", "not_stale_current", "discloses_change")
 }
 
 type mmluCompound struct{}
