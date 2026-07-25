@@ -176,20 +176,30 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		sp += " " + l.systemSuffix
 	}
 	answer, calls, err := runLoop(ctx, l.currentClient(), sp, req.Question, tools, l.MaxSteps(), l.logger())
-	stripped := stripModelArtifacts(answer)
-	if stripped != strings.TrimSpace(answer) {
-		removed := controlTokenRe.FindAllString(answer, -1)
-		for _, re := range harmonyArtifactRes {
-			removed = append(removed, re.FindAllString(answer, -1)...)
+	stripped, removals := stripModelArtifactsReport(answer)
+	// Stripping is invisible to the tool caller (only RawAnswer keeps the removed
+	// bytes), so whenever a pattern actually removes content, WARN — naming WHICH
+	// pattern(s) fired and previewing what they took — so this class of silent data
+	// loss stays debuggable from the logs (standing requirement from commit
+	// 767f614). A clean answer strips nothing and logs nothing.
+	if len(removals) > 0 {
+		patterns := make([]string, len(removals))
+		var removed []string
+		total := 0
+		for i, r := range removals {
+			patterns[i] = r.Pattern
+			removed = append(removed, r.Removed...)
+			total += len(r.Removed)
 		}
 		preview := strings.Join(removed, " ")
 		if len(preview) > 200 {
 			preview = preview[:200] + "…"
 		}
-		l.logger().Warn("control tokens stripped from answer",
-			slog.Int("removed_count", len(removed)),
+		l.logger().Warn("librarian: stripped model artifacts from answer",
+			slog.String("patterns", strings.Join(patterns, ",")),
+			slog.Int("removed_count", total),
 			slog.String("removed_preview", preview))
-		l.logger().Debug("control tokens stripped (full raw)",
+		l.logger().Debug("librarian: stripped model artifacts (full raw)",
 			slog.String("raw_answer", answer))
 	}
 	return Result{Answer: stripped, RawAnswer: answer, Calls: calls}, err
