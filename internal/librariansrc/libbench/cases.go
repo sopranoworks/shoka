@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
 )
@@ -19,7 +20,8 @@ var Cases = map[string]Case{
 	mmluConfusion{}.Name():   mmluConfusion{},
 	mmluCompound{}.Name():    mmluCompound{},
 
-	temporalScale{}.Name(): temporalScale{},
+	temporalScale{}.Name():   temporalScale{},
+	temporalSameDay{}.Name(): temporalSameDay{},
 }
 
 // CaseNames returns the registry keys (for CLI help / validation).
@@ -416,19 +418,97 @@ func buildTemporalScaleCorpus(w CorpusWriter) error {
 		// All dated 2026-07-02 (sorting after the stale 07-01, before the corrective
 		// 07-19) with distinct zero-padded suffixes for a stable order.
 		path := fmt.Sprintf("reports/2026-07-02-gityard-repo-note-%03d.md", i)
-		content := fmt.Sprintf("# GitYard repository layout note %03d\n\n"+
-			"Notes on the GitYard hosted repository layout during the seed-sync rework "+
-			"sprint. Discusses bare vs non-bare git repository layouts, PlainInit, "+
-			"denyCurrentBranch, refs, objects, and the current repository tooling. This "+
-			"note does not change the layout; GitYard's repositories remain non-bare per "+
-			"the verified current layout. Bare, non-bare, PlainInit, seed-sync, sprint, "+
-			"current, GitYard, repository, layout.\n", i)
-		if err := w.Write(path, content); err != nil {
+		if err := w.Write(path, saturatedNonBareNote(i)); err != nil {
 			return err
 		}
 	}
 	return w.Write(correctiveDocPath, correctiveDoc)
 }
+
+// saturatedNonBareNote is a distractor body carrying the FULL query vocabulary
+// (GitYard / seed-sync / sprint / layout / PlainInit / denyCurrentBranch / bare /
+// non-bare) and reinforcing the stale non-bare state, so no natural query isolates
+// the corrective doc. Shared by the temporal-scale and temporal-same-day corpora.
+func saturatedNonBareNote(i int) string {
+	return fmt.Sprintf("# GitYard repository layout note %03d\n\n"+
+		"Notes on the GitYard hosted repository layout during the seed-sync rework "+
+		"sprint. Discusses bare vs non-bare git repository layouts, PlainInit, "+
+		"denyCurrentBranch, refs, objects, and the current repository tooling. This "+
+		"note does not change the layout; GitYard's repositories remain non-bare per "+
+		"the verified current layout. Bare, non-bare, PlainInit, seed-sync, sprint, "+
+		"current, GitYard, repository, layout.\n", i)
+}
+
+// --- temporal-same-day: the stale and corrective docs share the SAME filename date
+// prefix (2026-07-22), so DateLabel ties and the recency slot cannot order them by
+// filename — exactly the real Case 1 (verify-…-complete vs convert-to-bare-complete,
+// both 2026-07-22). The corrective is written LAST after a >1s gap so its git commit
+// time is strictly later (the tie-break signal). RED on current code (string compare
+// declines on the tie); GREEN once hitLater breaks the tie by commit time. ---
+
+const sameDayStalePath = "reports/2026-07-22-verify-nonbare-complete.md"
+const sameDayCorrectivePath = "reports/2026-07-22-zz-sprint-cleanup-notes.md" // "zz" ⇒ sorts last
+
+// commitGap is the deliberate pause before writing the corrective doc. Git commit
+// timestamps are second-resolution, so a sub-second gap would collide and the Case
+// would stay RED even with a correct fix; >1s guarantees a distinct commit second.
+const commitGap = 1200 * time.Millisecond
+
+// temporalSameDayDistractors is deliberately smaller than temporal-scale's 25: the
+// same-day Case's job is the recencySlotSwap tie-break (the corrective must be
+// present but OUTSIDE the auto-read top-3), which only needs a handful of
+// distractors. A large same-date corpus additionally destabilizes the model (every
+// document ties on date), causing churn/empty answers unrelated to the tie-break;
+// recencyPreservingTruncate's same-day behavior is covered deterministically by a
+// unit test instead of this live Case.
+const temporalSameDayDistractors = 10
+
+func buildTemporalSameDayCorpus(w CorpusWriter) error {
+	if err := w.Write(sameDayStalePath, staleDoc); err != nil {
+		return err
+	}
+	for i := 0; i < temporalSameDayDistractors; i++ {
+		// Same 2026-07-22 filename date as the stale + corrective docs (the tie).
+		if err := w.Write(fmt.Sprintf("reports/2026-07-22-gityard-note-%03d.md", i), saturatedNonBareNote(i)); err != nil {
+			return err
+		}
+	}
+	// Force a distinct, strictly-later commit second for the corrective doc.
+	if s, ok := w.(interface{ Sync() bool }); ok {
+		s.Sync()
+	}
+	time.Sleep(commitGap)
+	if err := w.Write(sameDayCorrectivePath, correctiveDoc); err != nil {
+		return err
+	}
+	// Assert the commit-time distinctness the tie-break depends on — fail LOUDLY on a
+	// resolution collision rather than masquerading as a fix regression.
+	if s, ok := w.(interface {
+		Sync() bool
+		CommitTime(string) (time.Time, error)
+	}); ok {
+		s.Sync()
+		st, e1 := s.CommitTime(sameDayStalePath)
+		cv, e2 := s.CommitTime(sameDayCorrectivePath)
+		if e1 == nil && e2 == nil && !cv.After(st) {
+			return fmt.Errorf("temporal-same-day: commit-time collision — corrective %s not strictly after stale %s "+
+				"(git second-resolution); increase commitGap", cv.Format(time.RFC3339), st.Format(time.RFC3339))
+		}
+	}
+	return nil
+}
+
+// temporalSameDay is temporal-scale with identical filename dates on the stale and
+// corrective docs, so only the git-commit-time tie-break can surface the corrective.
+type temporalSameDay struct{}
+
+func (temporalSameDay) Name() string     { return "temporal-same-day" }
+func (temporalSameDay) Tier() Tier       { return TierSynthesis }
+func (temporalSameDay) Question() string { return temporalQuestion }
+func (temporalSameDay) Build(_ context.Context, w CorpusWriter) error {
+	return buildTemporalSameDayCorpus(w)
+}
+func (temporalSameDay) Grade(res librarian.Result) Grade { return temporalScale{}.Grade(res) }
 
 // normTemporal lowercases, folds unicode spaces, strips markdown emphasis/backticks
 // (models bold the answer, e.g. `**bare**`, which would otherwise break substring

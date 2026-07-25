@@ -207,22 +207,28 @@ func recencySlotSwap(approved []Hit, readN int) int {
 	if recencySlotCount == 0 || readN <= 0 || readN >= len(approved) {
 		return -1
 	}
-	// Newest date among the top readN relevance hits.
-	topMax := ""
-	for i := 0; i < readN; i++ {
-		if d := DateLabel(approved[i]); d > topMax {
-			topMax = d
+	// Newest of the top readN relevance hits, by the temporal comparator (filename
+	// day, then commit time for same-day ties).
+	topBest := 0
+	for i := 1; i < readN; i++ {
+		if HitLater(approved[i], approved[topBest]) {
+			topBest = i
 		}
 	}
 	// Newest DATED hit strictly outside the top readN.
-	best, bestDate := -1, ""
+	best := -1
 	for i := readN; i < len(approved); i++ {
-		if d := DateLabel(approved[i]); d != "" && d > bestDate {
-			best, bestDate = i, d
+		if DateLabel(approved[i]) == "" {
+			continue // no date signal — can never win the slot
+		}
+		if best < 0 || HitLater(approved[i], approved[best]) {
+			best = i
 		}
 	}
-	if best < 0 || bestDate <= topMax {
-		return -1 // no dated outsider, or none strictly newer than the top slots
+	// Fire only when the best outsider is STRICTLY later than the newest top slot;
+	// a true tie (equal day AND equal/zero commit time) is not later ⇒ declines.
+	if best < 0 || !HitLater(approved[best], approved[topBest]) {
+		return -1
 	}
 	approved[readN-1], approved[best] = approved[best], approved[readN-1]
 	return readN - 1

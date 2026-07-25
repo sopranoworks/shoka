@@ -119,42 +119,69 @@ func truncateLive(s string, n int) string {
 	return s[:n] + "…"
 }
 
-var temporalScaleRan atomic.Bool
+var (
+	temporalScaleRan   atomic.Bool
+	temporalSameDayRan atomic.Bool
+)
 
-// TestLibrarianGate_TemporalScale is the acceptance gate for the bounded recency-slot
-// selection change: over a 27-doc corpus (stale non-bare doc + 25 saturated
-// distractors + a newer corrective doc that sorts last and is truncated out of
-// search on unfixed code), it asserts the librarian reports the CURRENT (bare) state
-// and discloses the change. It exercises the SAME real path as the live gate through
-// libbench.RunTrial with the temporal-scale case. Unlike the core health gate it
-// SKIPS when the backend is unreachable (it is a heavier ~10-30s eval, not the
-// liveness check), and runs once per process (atomic guard) so -race -count=30
-// triggers a single live call, not thirty.
-func TestLibrarianGate_TemporalScale(t *testing.T) {
-	if !temporalScaleRan.CompareAndSwap(false, true) {
-		t.Skip("temporal-scale gate already exercised once in this process")
+// runTemporalGate exercises a temporal libbench case live and asserts its grade — the
+// corrective (newer) document must be surfaced/read so the answer reports the CURRENT
+// state and discloses the change. It retries on an EMPTY answer, which is a transient
+// ollama first-inference/cold-start hiccup (proven: warming the backend with `smoke`
+// first makes it disappear, and it recurs only on the very first call of a fresh
+// process) — distinct from a tie-break failure. A NON-EMPTY wrong answer (e.g. still
+// non-bare) is a hard failure and is NEVER retried, so a real selection regression is
+// caught. Skips when the backend is unreachable (heavier eval, not the liveness gate);
+// runs once per process via the atomic guard so -race -count=30 triggers a single pass.
+func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
+	t.Helper()
+	if !ran.CompareAndSwap(false, true) {
+		t.Skipf("%s gate already exercised once in this process", caseName)
 	}
 	baseURL := envOrLive("SHOKA_GATE_BASE_URL", "http://localhost:11434/v1")
 	model := envOrLive("SHOKA_GATE_MODEL", "gpt-oss:20b")
 
 	conn, err := net.DialTimeout("tcp", hostPort(baseURL), 1*time.Second)
 	if err != nil {
-		t.Skipf("temporal-scale gate: backend unreachable at %s: %v", hostPort(baseURL), err)
+		t.Skipf("%s gate: backend unreachable at %s: %v", caseName, hostPort(baseURL), err)
 	}
 	_ = conn.Close()
 	t.Setenv("OPENAI_API_KEY", "ollama")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
-	defer cancel()
-	cfg := libbench.Config{Name: "temporal-scale-gate", Provider: llm.ProviderOpenAI, BaseURL: baseURL, Model: model, MaxSteps: 12}
-	rec := libbench.RunTrial(ctx, cfg, libbench.Cases["temporal-scale"])
-	if rec.Excluded {
-		t.Skipf("temporal-scale trial did not complete (env): %s", rec.Error)
+	cfg := libbench.Config{Name: caseName + "-gate", Provider: llm.ProviderOpenAI, BaseURL: baseURL, Model: model, MaxSteps: 12}
+	var rec libbench.TrialRecord
+	const attempts = 3
+	for i := 0; i < attempts; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+		rec = libbench.RunTrial(ctx, cfg, libbench.Cases[caseName])
+		cancel()
+		if rec.Excluded {
+			t.Skipf("%s trial did not complete (env): %s", caseName, rec.Error)
+		}
+		if !rec.Empty {
+			break // a gradeable (non-empty) answer — stop retrying
+		}
+		t.Logf("%s attempt %d/%d returned an empty answer (transient cold-start); retrying", caseName, i+1, attempts)
 	}
 	t.Logf("answer: %q", truncateLive(rec.Answer, 500))
 	t.Logf("grade: correct=%v details=%v", rec.Grade.Correct, rec.Grade.Details)
-	if !rec.Grade.Correct {
-		t.Errorf("TEMPORAL-SCALE GATE FAIL: the corrective (newer) doc was not surfaced/read — "+
-			"selection regressed (details=%v)\nanswer: %q", rec.Grade.Details, truncateLive(rec.Answer, 700))
+	if rec.Empty {
+		t.Fatalf("%s GATE: answer still empty after %d attempts (backend instability, not the tie-break)", caseName, attempts)
 	}
+	if !rec.Grade.Correct {
+		t.Errorf("%s GATE FAIL: the corrective (newer) doc was not surfaced/read — selection regressed "+
+			"(details=%v)\nanswer: %q", caseName, rec.Grade.Details, truncateLive(rec.Answer, 700))
+	}
+}
+
+// TestLibrarianGate_TemporalScale — distinct-date corrective doc truncated out of
+// search on unfixed code; the bounded recency slot must surface it.
+func TestLibrarianGate_TemporalScale(t *testing.T) {
+	runTemporalGate(t, &temporalScaleRan, "temporal-scale")
+}
+
+// TestLibrarianGate_TemporalSameDay — stale and corrective share the SAME filename
+// date; only the git-commit-time tie-break (hitLater) can surface the corrective.
+func TestLibrarianGate_TemporalSameDay(t *testing.T) {
+	runTemporalGate(t, &temporalSameDayRan, "temporal-same-day")
 }

@@ -41,9 +41,13 @@ const systemPrompt = "You are a librarian answering questions about a corpus of 
 	"(a `[dated YYYY-MM-DD]` annotation on read files, and a `(dated YYYY-MM-DD)` field " +
 	"on other results), and a later document may update, correct, or reverse an earlier " +
 	"one. When two or more documents describe the SAME fact or decision at different " +
-	"dates, treat the most recently dated document as the current state: give the current " +
-	"answer AND say explicitly that it changed — for example, 'X is now Y (as of " +
-	"2026-07-22); it was previously Z.' If a more-recently dated result bearing on the " +
+	"dates, treat the most recently dated document as the current state. State that the " +
+	"fact CHANGED — and in which direction (that X replaced Y) — ONLY if you have actually " +
+	"read the document that records the change, and cite that document; do not assert a " +
+	"direction of supersession that no document you read establishes. If you have not read " +
+	"a document recording the change, report what the most recent document you read says " +
+	"and note that earlier documents disagree, rather than inventing which superseded " +
+	"which. If a more-recently dated result bearing on the " +
 	"question was not already read for you, read it before answering rather than relying " +
 	"only on older documents. Do not present a superseded state as the current fact. This " +
 	"does not override the guidance to list all genuinely distinct relevant documents — it " +
