@@ -100,6 +100,15 @@ type Client interface {
 	CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error)
 }
 
+// librarianTemperature pins sampling to 0 (greedy / as deterministic as the
+// backend allows) for the librarian's tool-call loop. The librarian answers
+// factual questions from a document corpus, where consistency matters more than
+// creative variance. Shoka otherwise sends no temperature, so it inherits each
+// backend's default — e.g. ollama's gpt-oss:20b Modelfile pins temperature 1.0,
+// which makes an identical question yield a different (and occasionally degraded
+// or empty) answer each call. 0 is the minimum every supported backend accepts.
+const librarianTemperature = 0
+
 const rawResponseMaxLen = 500
 
 func rawSnapshot(v any) string {
