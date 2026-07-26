@@ -342,6 +342,34 @@ func (s *FSGitStorage) VectorSearch(ctx context.Context, namespace, projectName,
 	}
 	log.Debug("vector search: embed complete", slog.Int64("embed_ms", embedMs))
 
+	out, kerr := s.vectorSearchVec(st, queryVec.Values, limit)
+	if kerr != nil {
+		return nil, kerr
+	}
+
+	topSim := 0.0
+	if len(out) > 0 {
+		topSim = out[0].Similarity
+	}
+	log.Debug("vector search: results",
+		slog.Int("above_threshold", len(out)),
+		slog.Float64("min_similarity", VectorSearchMinSimilarity),
+		slog.Float64("top_similarity", topSim))
+
+	return out, nil
+}
+
+// vectorSearchVec is the pure scan behind VectorSearch: given an ALREADY-computed
+// query vector, it scores every stored vector by cosine, drops those below
+// VectorSearchMinSimilarity, sorts descending, and truncates to limit. It performs
+// NO embedding, so a caller that needs the query vector for more than one purpose
+// (e.g. hybrid search, which also scores exact-hit paths) embeds once and reuses
+// it here. Behavior for a given (store, queryVec, limit) is identical to what
+// VectorSearch returned before this extraction.
+func (s *FSGitStorage) vectorSearchVec(st *vectorindex.Store, queryVec []float64, limit int) ([]VectorSearchResult, error) {
+	if limit <= 0 {
+		limit = 10
+	}
 	keys, kerr := st.Keys()
 	if kerr != nil {
 		return nil, fmt.Errorf("vector search keys: %w", kerr)
@@ -352,15 +380,13 @@ func (s *FSGitStorage) VectorSearch(ctx context.Context, namespace, projectName,
 		sim  float64
 	}
 	var results []scored
-	belowThreshold := 0
 	for _, k := range keys {
 		vec, found, gerr := st.Get(k)
 		if gerr != nil || !found {
 			continue
 		}
-		sim := cosineSimilarity(queryVec.Values, vec)
+		sim := cosineSimilarity(queryVec, vec)
 		if sim < VectorSearchMinSimilarity {
-			belowThreshold++
 			continue
 		}
 		results = append(results, scored{path: k, sim: sim})
@@ -377,18 +403,6 @@ func (s *FSGitStorage) VectorSearch(ctx context.Context, namespace, projectName,
 	for i, r := range results {
 		out[i] = VectorSearchResult{Path: r.path, Similarity: r.sim}
 	}
-
-	topSim := 0.0
-	if len(out) > 0 {
-		topSim = out[0].Similarity
-	}
-	log.Debug("vector search: results",
-		slog.Int("index_entries", len(keys)),
-		slog.Int("above_threshold", len(out)),
-		slog.Int("below_threshold", belowThreshold),
-		slog.Float64("min_similarity", VectorSearchMinSimilarity),
-		slog.Float64("top_similarity", topSim))
-
 	return out, nil
 }
 
