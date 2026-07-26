@@ -1,0 +1,147 @@
+package chunking
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// goldenFixture exercises every branch of SplitHeadings: frontmatter, a preamble
+// before the first heading, multiple ATX heading levels, a lone heading with no
+// body, a tiny (short) section that must NOT be merged away, and an oversize
+// section that must sub-split without truncation.
+var goldenFixture = `---
+title: Fixture
+tags: [a, b]
+---
+Preamble paragraph before any heading.
+Second preamble line.
+
+# Top heading
+Body of the top section.
+
+## 7. Commit
+short
+
+### Deep
+A deeper section's body line one.
+Line two.
+
+## Big
+` + bigSectionBody
+
+// bigSectionBody is many short lines totalling > any small maxBytes, so the golden
+// test drives the sub-split (which breaks between lines).
+var bigSectionBody = strings.TrimRight(strings.Repeat("This is a filler line in the big section.\n", 60), "\n")
+
+// snapshot renders the split deterministically: one line per chunk with its
+// ordinal, span, frontmatter flag, and a short text hash.
+func snapshot(chunks []Chunk) string {
+	var b strings.Builder
+	for _, c := range chunks {
+		h := sha256.Sum256([]byte(c.Text))
+		fmt.Fprintf(&b, "#%d [%d,%d) fm=%v %s\n", c.Ordinal, c.StartLine, c.EndLine, c.IsFrontmatter, hex.EncodeToString(h[:])[:12])
+	}
+	return b.String()
+}
+
+// wantRuleVersion is the RuleVersion the golden snapshot below corresponds to.
+// If a change to SplitHeadings alters the snapshot, this test fails; the developer
+// MUST regenerate goldenSnapshot AND bump BOTH chunking.RuleVersion and this
+// constant. That coupling is what makes RuleVersion impossible to forget (the
+// vector store keys its rebuild on RuleVersion — see design-vector-invalidation).
+const wantRuleVersion = 1
+
+// goldenSnapshot is the expected output for goldenFixture at maxBytes=400.
+const goldenSnapshot = `#0 [0,4) fm=true aa3663b4529c
+#1 [4,7) fm=false 4f26ab9d7bae
+#2 [7,10) fm=false 11953e9c95e3
+#3 [10,13) fm=false ba2112b52a87
+#4 [13,17) fm=false ffbcba690c21
+#5 [17,27) fm=false 49e6d36746ce
+#6 [27,36) fm=false 49e6d36746ce
+#7 [36,45) fm=false 49e6d36746ce
+#8 [45,54) fm=false 49e6d36746ce
+#9 [54,63) fm=false 49e6d36746ce
+#10 [63,72) fm=false 49e6d36746ce
+#11 [72,78) fm=false 811454b5efc9
+`
+
+func TestSplitHeadingsGolden(t *testing.T) {
+	if RuleVersion != wantRuleVersion {
+		t.Fatalf("RuleVersion=%d but the golden snapshot corresponds to %d — update the "+
+			"snapshot and wantRuleVersion together, or revert the version", RuleVersion, wantRuleVersion)
+	}
+	got := snapshot(SplitHeadings(goldenFixture, 400))
+	if got != goldenSnapshot {
+		t.Errorf("SplitHeadings output changed — if this change is intended, regenerate "+
+			"goldenSnapshot AND bump chunking.RuleVersion + wantRuleVersion.\n--- got ---\n%s\n--- want ---\n%s", got, goldenSnapshot)
+	}
+}
+
+func TestSplitHeadingsBehavior(t *testing.T) {
+	chunks := SplitHeadings(goldenFixture, 400)
+
+	// Frontmatter is chunk 0.
+	if len(chunks) == 0 || !chunks[0].IsFrontmatter {
+		t.Fatalf("chunk 0 must be frontmatter")
+	}
+	// No chunk exceeds maxBytes (the no-truncation guarantee).
+	for _, c := range chunks {
+		if len(c.Text) > 400 {
+			t.Errorf("chunk #%d exceeds maxBytes (%d > 400)", c.Ordinal, len(c.Text))
+		}
+	}
+	// The tiny "short" section is kept, not merged away.
+	foundShort := false
+	for _, c := range chunks {
+		if strings.Contains(c.Text, "## 7. Commit") && strings.Contains(c.Text, "short") {
+			foundShort = true
+		}
+	}
+	if !foundShort {
+		t.Errorf("the small heading section must be kept as its own chunk (no min-merge)")
+	}
+	// Ordinals are sequential.
+	for i, c := range chunks {
+		if c.Ordinal != i {
+			t.Errorf("ordinal %d != index %d", c.Ordinal, i)
+		}
+	}
+	// Deterministic: same input → identical output.
+	if snapshot(chunks) != snapshot(SplitHeadings(goldenFixture, 400)) {
+		t.Errorf("SplitHeadings is not deterministic")
+	}
+	// maxBytes<=0 means no sub-split: the big section is exactly one chunk.
+	unbounded := SplitHeadings(goldenFixture, 0)
+	bigCount := 0
+	for _, c := range unbounded {
+		if strings.HasPrefix(c.Text, "## Big") {
+			bigCount++
+		}
+	}
+	if bigCount != 1 {
+		t.Errorf("with maxBytes=0 the big section must be one chunk, got %d", bigCount)
+	}
+	// With the bound, the big section sub-splits into more than one chunk.
+	bigBounded := 0
+	for _, c := range chunks {
+		if strings.HasPrefix(c.Text, "## Big") {
+			bigBounded++
+		}
+	}
+	if bigBounded < 2 {
+		t.Errorf("with maxBytes=400 the big section must sub-split, got %d chunks", bigBounded)
+	}
+}
+
+func TestSplitHeadingsEmpty(t *testing.T) {
+	if SplitHeadings("", 100) != nil {
+		t.Errorf("empty content must yield nil")
+	}
+	if got := SplitHeadings("   \n  \n", 100); len(got) != 0 {
+		t.Errorf("whitespace-only content must yield no chunks, got %d", len(got))
+	}
+}

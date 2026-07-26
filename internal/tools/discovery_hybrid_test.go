@@ -96,7 +96,9 @@ func TestSearchFilesHandler_HybridRoutes(t *testing.T) {
 	require.Len(t, out.Matches, 1)
 	assert.Equal(t, "exact", out.Matches[0].Match)
 	assert.Nil(t, out.Matches[0].Similarity, "no document vector stored yet → nil, not 0.0")
-	assert.False(t, out.Degraded, "backend is available; an empty index is not degradation")
+	// The project's chunk index has not been built (no worker ran), so hybrid is in
+	// the migration-degrade state: full exact matches, partial semantic, a notice.
+	assert.True(t, out.Degraded, "chunk index not yet built → degraded/partial")
 	assert.Equal(t, 1, emb.callCount(), "hybrid embeds the query exactly once")
 }
 

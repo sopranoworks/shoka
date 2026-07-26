@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -130,85 +131,91 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 	if cfg == nil {
 		return
 	}
-
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
 		return
 	}
 
-	// Check if existing store has matching model/dimensions
+	// 1. Decide whether the existing store must be rebuilt (a changed PROCESS:
+	//    schema, chunker rule, maxBytes, model identity, provider, …).
 	st := s.vectorForRead(namespace, projectName)
-	if st != nil {
-		dims := s.vecResolvedDims
-		if dims == 0 && cfg.Dimensions > 0 {
-			dims = cfg.Dimensions
+	if st == nil {
+		// vectorForRead returns nil for an absent store OR one the current code
+		// cannot read (old schema / corrupt). If a file exists on disk it is the
+		// latter — discard it so the loop below rebuilds a fresh v2 store (fixes the
+		// gap where an ErrSchemaMismatch store was never auto-rebuilt).
+		if _, statErr := os.Stat(s.vectorPath(namespace, projectName)); statErr == nil {
+			s.log().Info("vector index: discarding unreadable/old store to rebuild",
+				"namespace", namespace, "project", projectName)
+			s.removeVectorFile(namespace, projectName)
+			s.vecRebuilds.Add(1)
 		}
-		if dims > 0 {
-			if err := st.CheckModel(cfg.Model, dims); err != nil {
-				s.log().Info("vector index model mismatch, rebuilding",
-					"namespace", namespace, "project", projectName)
-				s.removeVectorFile(namespace, projectName)
-				st = nil
-				s.vecRebuilds.Add(1)
-			}
+		s.clearVectorProjectReady(namespace, projectName)
+	} else {
+		stored := storedBuildConditions(st)
+		cur := s.currentConditions()
+		if field, oldV, newV, differs := stored.firstDiff(cur); differs {
+			s.log().Warn("vector index rebuild: build condition changed",
+				"field", field, "old", oldV, "new", newV,
+				"namespace", namespace, "project", projectName)
+			s.removeVectorFile(namespace, projectName)
+			s.vecRebuilds.Add(1)
+			st = nil
+			s.clearVectorProjectReady(namespace, projectName)
 		}
 	}
 
-	// Walk project files and find those missing from the vector index
+	// 2. Reconcile files by content hash: (re-)embed only files whose content hash
+	//    differs from what is stored (a changed FILE). A rebuild in step 1 leaves
+	//    no store, so every file is (re-)embedded.
 	files := workingTreeFiles(projectPath)
-	if len(files) == 0 {
-		return
-	}
-
-	var existingKeys map[string]bool
-	if st != nil {
-		keys, _ := st.Keys()
-		existingKeys = make(map[string]bool, len(keys))
-		for _, k := range keys {
-			existingKeys[k] = true
-		}
-	}
-
+	st = s.vectorForRead(namespace, projectName)
 	consecFail := 0
 	for rel, content := range files {
 		if ctx.Err() != nil {
 			return
 		}
-		if existingKeys != nil && existingKeys[rel] {
-			continue
+		if st != nil {
+			if h, ok, _ := st.FileHash(rel); ok && bytes.Equal(h, contentHash(content)) {
+				continue
+			}
 		}
-		_, err := s.vectorEmbed(ctx, namespace, projectName, rel, content)
-		if err != nil {
-			if errors.Is(err, vectorindex.ErrModelMismatch) {
+		_, eerr := s.vectorEmbed(ctx, namespace, projectName, rel, content)
+		if eerr != nil {
+			if errors.Is(eerr, vectorindex.ErrModelMismatch) {
 				s.removeVectorFile(namespace, projectName)
 				s.vecRebuilds.Add(1)
 				return
 			}
 			consecFail++
 			s.log().Warn("vector sweep embed failed",
-				"namespace", namespace, "project", projectName,
-				"path", rel, "err", err)
+				"namespace", namespace, "project", projectName, "path", rel, "err", eerr)
 			if consecFail >= vectorSweepConsecFailLimit {
 				s.vecSweepAborts.Add(1)
 				s.log().Warn("vector sweep: aborting project after consecutive failures",
-					"namespace", namespace, "project", projectName,
-					"consecutive", consecFail)
+					"namespace", namespace, "project", projectName, "consecutive", consecFail)
 				return
 			}
 		} else {
 			consecFail = 0
-		}
-	}
-
-	// Remove entries for files that no longer exist
-	if st != nil {
-		keys, _ := st.Keys()
-		for _, k := range keys {
-			if _, exists := files[k]; !exists {
-				_ = st.Delete(k)
+			if st == nil {
+				st = s.vectorForRead(namespace, projectName) // now created
 			}
 		}
 	}
+
+	// 3. Prune files no longer present.
+	if st != nil {
+		paths, _ := st.FilePaths()
+		for p := range paths {
+			if _, exists := files[p]; !exists {
+				_ = st.DeleteFile(p)
+			}
+		}
+	}
+
+	// 4. This project's chunk index is complete — hybrid can serve full results.
+	s.setVectorProjectReady(namespace, projectName)
 }
 
 // workingTreeFiles walks a project's working tree and returns a map of

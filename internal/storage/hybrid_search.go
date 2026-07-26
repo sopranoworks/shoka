@@ -2,7 +2,10 @@ package storage
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // HybridSearchResult is the result of a hybrid (lexical + semantic) search_files
@@ -85,10 +88,11 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	for _, m := range exact {
 		m.Match = "exact"
 		if st != nil {
-			// Score the exact hit against the query — NO floor: a low-similarity
-			// exact match must remain visible. nil stays nil when unembedded.
-			if vec, found, gerr := st.Get(m.Path); gerr == nil && found {
-				sim := cosineSimilarity(queryVec.Values, vec)
+			// Score the exact hit by its file's BEST chunk — NO floor: a
+			// low-similarity exact match (contains the words but is off-topic) must
+			// remain visible. nil stays nil when the file has no chunks yet.
+			if best, found := s.bestChunkForPath(st, m.Path, queryVec.Values); found {
+				sim := best.Similarity
 				m.Similarity = &sim
 			}
 		}
@@ -97,7 +101,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	}
 
 	if st != nil {
-		sem, serr := s.vectorSearchVec(st, queryVec.Values, limit)
+		sem, serr := s.vectorSearchChunks(st, queryVec.Values, limit)
 		if serr != nil {
 			// A store read error is non-fatal here too: keep the exact matches.
 			return HybridSearchResult{
@@ -116,11 +120,54 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 				Path:       r.Path,
 				Match:      "semantic",
 				Similarity: &sim,
+				// Show WHICH section matched: the best chunk's span (offset) and an
+				// excerpt (snippet). Reuses the existing fields, empty until now for
+				// semantic hits.
+				Snippet: s.chunkSnippet(namespace, projectName, r.Path, r.StartLine, r.EndLine),
+				Offset:  r.StartLine,
 			})
 		}
 	}
 
-	return HybridSearchResult{Matches: orderHybrid(merged)}, nil
+	res := HybridSearchResult{Matches: orderHybrid(merged)}
+	// During migration a project's chunk index may be incomplete: results are
+	// partial (whatever is built so far). Flag it so the caller knows recall is
+	// reduced; mode:"exact" is unaffected and the exact matches are always full.
+	if !s.vectorProjectReady(namespace, projectName) {
+		res.Degraded = true
+		res.Notice = "Semantic index is still building; results are partial."
+	}
+	return res, nil
+}
+
+// chunkSnippet reads a file's [startLine,endLine) lines and returns a trimmed,
+// length-capped excerpt for display alongside a semantic hit. Best-effort: returns
+// "" on any read error.
+func (s *FSGitStorage) chunkSnippet(namespace, projectName, rel string, startLine, endLine int) string {
+	projectPath, err := s.getProjectPath(namespace, projectName)
+	if err != nil {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(projectPath, filepath.FromSlash(rel)))
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(string(data), "\n")
+	if startLine < 0 {
+		startLine = 0
+	}
+	if endLine > len(lines) {
+		endLine = len(lines)
+	}
+	if startLine >= endLine {
+		return ""
+	}
+	text := strings.TrimSpace(strings.Join(lines[startLine:endLine], "\n"))
+	const maxLen = 300
+	if len(text) > maxLen {
+		text = text[:maxLen] + "…"
+	}
+	return text
 }
 
 // orderHybrid orders a merged hybrid result set: entries with a similarity first,
