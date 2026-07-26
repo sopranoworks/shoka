@@ -198,4 +198,13 @@ type StorageService interface {
 
 	// SearchFiles returns files matching query by filename, content, or both.
 	SearchFiles(namespace, projectName, query, searchIn string) ([]SearchMatch, error)
+
+	// VectorConfigured reports whether semantic (vector) search is active, i.e.
+	// whether SearchFilesHybrid can run rather than degrade to exact-only.
+	VectorConfigured() bool
+
+	// SearchFilesHybrid augments SearchFiles with semantically similar files from
+	// the vector index (see the method doc). It degrades to exact-only (never
+	// errors) when the embedding backend / classifier is unavailable.
+	SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int) (HybridSearchResult, error)
 }

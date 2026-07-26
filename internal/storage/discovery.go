@@ -27,10 +27,23 @@ type FileChange struct {
 // Offset is the 0-based line of the first content match (0 for filename-only
 // matches); it lets a passage-oriented reader (e.g. the librarian's ranged read,
 // B-73) seek to the hit instead of reading the whole file.
+//
+// Match and Similarity are populated only by the hybrid (semantic) search path
+// (SearchFilesHybrid) and carry TWO orthogonal signals — see that method's doc:
+//   - Match: lexical provenance, "exact" | "semantic" | "both". Empty (omitted)
+//     for a plain exact SearchFiles result, so exact-mode JSON is unchanged.
+//   - Similarity: the file's REAL cosine to the query (raw, ~0..1), computed for
+//     EVERY hybrid result including exact matches — an exact match is NEVER given
+//     a fake 1.0; its true (possibly low) on-topic-ness lives here, separate from
+//     the lexical certainty carried by Match. A *float64 (not a bare float) so a
+//     file with no stored vector yet serializes as absent/null, never a genuine
+//     0.0 cosine.
 type SearchMatch struct {
-	Path    string `json:"path"`
-	Snippet string `json:"snippet,omitempty"`
-	Offset  int    `json:"offset,omitempty"`
+	Path       string   `json:"path"`
+	Snippet    string   `json:"snippet,omitempty"`
+	Offset     int      `json:"offset,omitempty"`
+	Match      string   `json:"match,omitempty"`
+	Similarity *float64 `json:"similarity,omitempty"`
 }
 
 const snippetRunes = 100

@@ -994,7 +994,7 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "search_files",
-		Description: "Search a project's files by filename, content, or both (case-insensitive substring), returning matches with context snippets",
+		Description: "Search a project's files by filename, content, or both (case-insensitive substring), returning matches with context snippets. Default mode 'exact' is substring-only. With mode:'hybrid' it also returns semantically similar files (reusing the vector index): each result is labeled match: 'exact'|'semantic'|'both' and carries a cosine 'similarity' score (computed for every result, including exact matches — never a fake 1.0), so a caller can tell 'contains my words' from 'is about my question'. Hybrid degrades to exact-only (degraded:true) when the embedding backend is unavailable.",
 	}, tools.LoggedTool(logger, "search_files", tools.SearchFilesHandler(s)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
