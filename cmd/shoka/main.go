@@ -579,8 +579,14 @@ func main() {
 					return
 				}
 				s.SetVectorConfig(&storage.VectorIndexConfig{
-					Embedder: vecEmbedder,
-					Model:    cc.EmbeddingModel,
+					Embedder:       vecEmbedder,
+					Model:          cc.EmbeddingModel,
+					Provider:       cc.ResolvedProvider(cfg.Librarian.Provider),
+					BaseURL:        cc.ResolvedBaseURL(cfg.Librarian.BaseURL),
+					MaxInputTokens: cc.MaxInputTokens,
+					MinSimilarity:  cc.MinSimilarity,
+					EndpointKind:   cc.EndpointKind,
+					ModelIdentity:  cc.ModelIdentity,
 				})
 				s.StartVectorWorker(reloadCtx, 5*time.Minute)
 				logger.Info("vector index: reloaded", "model", cc.EmbeddingModel)
@@ -1091,8 +1097,14 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 					logger.Error("classifier: cannot build embedder", "error", vecErr)
 				} else {
 					s.SetVectorConfig(&storage.VectorIndexConfig{
-						Embedder: vecEmbedder,
-						Model:    cc.EmbeddingModel,
+						Embedder:       vecEmbedder,
+						Model:          cc.EmbeddingModel,
+						Provider:       cc.ResolvedProvider(cfg.Librarian.Provider),
+						BaseURL:        cc.ResolvedBaseURL(cfg.Librarian.BaseURL),
+						MaxInputTokens: cc.MaxInputTokens,
+						MinSimilarity:  cc.MinSimilarity,
+						EndpointKind:   cc.EndpointKind,
+						ModelIdentity:  cc.ModelIdentity,
 					})
 					s.StartVectorWorker(ctx, 5*time.Minute)
 					logger.Info("classifier: vector index active",

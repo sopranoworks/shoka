@@ -496,6 +496,16 @@ type ClassifierConfig struct {
 	Provider         string `yaml:"provider"`
 	EmbeddingModel   string `yaml:"embedding_model"`
 	EmbeddingBaseURL string `yaml:"embedding_base_url"`
+
+	// Chunk-index tuning (all optional; each derives a sensible default when
+	// unset). MaxInputTokens overrides the embedder input limit used to derive the
+	// chunk-size bound; MinSimilarity overrides the query floor; EndpointKind and
+	// ModelIdentity let the operator assert model identity explicitly rather than
+	// relying on Shoka's auto-classification (see the invalidation design).
+	MaxInputTokens int     `yaml:"max_input_tokens"`
+	MinSimilarity  float64 `yaml:"min_similarity"`
+	EndpointKind   string  `yaml:"endpoint_kind"`
+	ModelIdentity  string  `yaml:"model_identity"`
 }
 
 // IsConfigured reports whether the librarian tool should be registered: a

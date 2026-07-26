@@ -1,20 +1,24 @@
 // Package vectorindex is the per-project vector embedding store, backed by a
-// single bbolt database at <base_dir>/<namespace>/<project>.vector.db (one per
+// single bbolt database at <base_dir>/<namespace>/@<project>.vector.db (one per
 // project, a sibling alongside the catalog, index, and deleted-log DBs).
 //
-// KV structure: K = project-relative file path, V = binary-encoded float64 vector.
-// Metadata bucket stores model name and dimensions so a config change (different
-// model or resulting dimensions) is detected and triggers a full rebuild.
+// Schema v2 is CHUNK-keyed (heading-level chunk indexing): a file is split into
+// chunks and each chunk's vector is stored under K = "<path>\x1f<ordinal:be32>",
+// V = span header (startLine,endLine as be32) ++ float64 vector. A `filemeta`
+// bucket maps K = "<path>" to V = content-hash ++ chunk-count(be32) for staleness
+// detection. The `_meta` bucket stores the schema version plus the caller's
+// BuildConditions (model identity, dimensions, chunker version, max_bytes, …) so
+// a change in what PRODUCED the vectors — not just the schema — is detected and
+// triggers a rebuild.
 //
-// The store is a DERIVATIVE of the truth (the working tree): it is disposable and
-// rebuilt when missing, corrupt, or when the model/dimensions change. Like the
-// fulltext index, crash-safety is by fallback-and-repair, not WAL-level durability.
-//
-// This package has no LLM/embedder dependency — it stores pre-computed vectors
-// passed in by the caller (the storage layer's vector worker).
+// The store is a DERIVATIVE of the truth (the working tree): disposable, rebuilt
+// when missing, corrupt, schema/condition-mismatched. Crash-safety is by
+// fallback-and-repair, not WAL durability. This package has no LLM/embedder
+// dependency — it stores pre-computed vectors passed in by the storage layer.
 package vectorindex
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -23,7 +27,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -31,8 +34,10 @@ import (
 )
 
 const (
-	metaBucket    = "_meta"
-	vectorsBucket = "vectors"
+	metaBucket     = "_meta"
+	chunksBucket   = "chunks"
+	filemetaBucket = "filemeta"
+	chunkKeySep    = 0x1f // unit separator between a path and its chunk ordinal
 )
 
 const (
@@ -44,7 +49,9 @@ const (
 	MetaDimensions    = "dimensions"
 )
 
-const CurrentSchemaVersion = "1"
+// CurrentSchemaVersion is "2": chunk-keyed storage. A store at an older version
+// (or newer than this code) is treated as a mismatch and rebuilt.
+const CurrentSchemaVersion = "2"
 
 var (
 	ErrNotFound       = errors.New("vectorindex: not found")
@@ -61,26 +68,35 @@ type Store struct {
 	path string
 }
 
+// ChunkVec is one chunk's stored data: its ordinal within the file, its 0-based
+// line span (EndLine exclusive), and its vector.
+type ChunkVec struct {
+	Ordinal   int
+	StartLine int
+	EndLine   int
+	Vector    []float64
+}
+
 // Open opens the vector index at path. Returns ErrNotFound if the file does not
-// exist, ErrCorrupt if it is not a valid bbolt database, and ErrSchemaMismatch
-// if its schema_version is not CurrentSchemaVersion.
-func Open(path string) (*Store, error) {
-	if _, err := os.Stat(path); err != nil {
+// exist, ErrCorrupt if it is not a valid bbolt database, and ErrSchemaMismatch if
+// its schema_version differs from CurrentSchemaVersion (older OR newer).
+func Open(p string) (*Store, error) {
+	if _, err := os.Stat(p); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
-	db, err := bolt.Open(path, 0o600, &bolt.Options{Timeout: 1 * time.Second})
+	db, err := bolt.Open(p, 0o600, &bolt.Options{Timeout: 1 * time.Second})
 	if err != nil {
 		if errors.Is(err, bolt.ErrInvalid) ||
 			errors.Is(err, bolt.ErrVersionMismatch) ||
 			errors.Is(err, bolt.ErrChecksum) {
 			return nil, fmt.Errorf("%w: %v", ErrCorrupt, err)
 		}
-		return nil, fmt.Errorf("vectorindex: open %s: %w", path, err)
+		return nil, fmt.Errorf("vectorindex: open %s: %w", p, err)
 	}
-	st := &Store{db: db, path: path}
+	st := &Store{db: db, path: p}
 	sv, err := st.meta(MetaSchemaVersion)
 	if err != nil {
 		_ = db.Close()
@@ -93,8 +109,9 @@ func Open(path string) (*Store, error) {
 	return st, nil
 }
 
-// CheckModel verifies the stored model and dimensions match the expected values.
-// Returns ErrModelMismatch if they differ.
+// CheckModel verifies the stored model and dimensions match. Returns
+// ErrModelMismatch if they differ. (A fast subset of the full BuildConditions
+// comparison the storage layer performs.)
 func (st *Store) CheckModel(model string, dimensions int) error {
 	m, _ := st.meta(MetaModel)
 	d, _ := st.meta(MetaDimensions)
@@ -104,31 +121,30 @@ func (st *Store) CheckModel(model string, dimensions int) error {
 	return nil
 }
 
-// Create creates a new empty vector index at path with the given model and
-// dimensions metadata.
-func Create(path, namespace, projectName, model string, dimensions int) (*Store, error) {
-	if _, err := os.Stat(path); err == nil {
-		return nil, fmt.Errorf("vectorindex: file already exists: %s", path)
+// Create creates a new empty vector index at path with the base metadata. The
+// storage layer writes the remaining BuildConditions via PutMeta.
+func Create(p, namespace, projectName, model string, dimensions int) (*Store, error) {
+	if _, err := os.Stat(p); err == nil {
+		return nil, fmt.Errorf("vectorindex: file already exists: %s", p)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return nil, fmt.Errorf("vectorindex: create parent dir: %w", err)
 	}
-	db, err := bolt.Open(path, 0o600, &bolt.Options{Timeout: 1 * time.Second})
+	db, err := bolt.Open(p, 0o600, &bolt.Options{Timeout: 1 * time.Second})
 	if err != nil {
-		return nil, fmt.Errorf("vectorindex: create %s: %w", path, err)
+		return nil, fmt.Errorf("vectorindex: create %s: %w", p, err)
 	}
-	st := &Store{db: db, path: path}
+	st := &Store{db: db, path: p}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	err = db.Update(func(tx *bolt.Tx) error {
-		if _, err := tx.CreateBucketIfNotExists([]byte(vectorsBucket)); err != nil {
-			return err
+		for _, b := range []string{chunksBucket, filemetaBucket, metaBucket} {
+			if _, err := tx.CreateBucketIfNotExists([]byte(b)); err != nil {
+				return err
+			}
 		}
-		meta, err := tx.CreateBucketIfNotExists([]byte(metaBucket))
-		if err != nil {
-			return err
-		}
+		meta := tx.Bucket([]byte(metaBucket))
 		rows := []struct{ k, v string }{
 			{MetaSchemaVersion, CurrentSchemaVersion},
 			{MetaCreatedAt, now},
@@ -146,8 +162,8 @@ func Create(path, namespace, projectName, model string, dimensions int) (*Store,
 	})
 	if err != nil {
 		_ = db.Close()
-		_ = os.Remove(path)
-		return nil, fmt.Errorf("vectorindex: initialise %s: %w", path, err)
+		_ = os.Remove(p)
+		return nil, fmt.Errorf("vectorindex: initialise %s: %w", p, err)
 	}
 	return st, nil
 }
@@ -163,118 +179,202 @@ func (st *Store) Close() error {
 // Path returns the store's filesystem path.
 func (st *Store) Path() string { return st.path }
 
-// Put inserts or updates the vector at a within-project path.
-func (st *Store) Put(p string, vector []float64) error {
+// chunkKey builds the storage key for a file's chunk: "<path>\x1f<ordinal:be32>".
+func chunkKey(np string, ordinal int) []byte {
+	k := make([]byte, 0, len(np)+1+4)
+	k = append(k, np...)
+	k = append(k, chunkKeySep)
+	var ob [4]byte
+	binary.BigEndian.PutUint32(ob[:], uint32(ordinal))
+	return append(k, ob[:]...)
+}
+
+func chunkKeyPrefix(np string) []byte {
+	return append([]byte(np), chunkKeySep)
+}
+
+// PutFileChunks atomically replaces a file's chunk set: deletes any existing
+// "<path>\x1f*" chunk keys, writes the new ones, and records the content hash +
+// chunk count in filemeta — all in one transaction.
+func (st *Store) PutFileChunks(p string, contentHash []byte, chunks []ChunkVec) error {
 	np := normalizePath(p)
 	if np == "" {
 		return fmt.Errorf("vectorindex: cannot put at an empty path")
 	}
 	return st.db.Update(func(tx *bolt.Tx) error {
-		b, err := tx.CreateBucketIfNotExists([]byte(vectorsBucket))
+		cb, err := tx.CreateBucketIfNotExists([]byte(chunksBucket))
 		if err != nil {
 			return err
 		}
-		return b.Put([]byte(np), encodeVector(vector))
+		fb, err := tx.CreateBucketIfNotExists([]byte(filemetaBucket))
+		if err != nil {
+			return err
+		}
+		// Delete existing chunks for this path.
+		if err := deleteChunkKeys(cb, np); err != nil {
+			return err
+		}
+		for _, c := range chunks {
+			if err := cb.Put(chunkKey(np, c.Ordinal), encodeChunk(c)); err != nil {
+				return err
+			}
+		}
+		fv := make([]byte, len(contentHash)+4)
+		copy(fv, contentHash)
+		binary.BigEndian.PutUint32(fv[len(contentHash):], uint32(len(chunks)))
+		return fb.Put([]byte(np), fv)
 	})
 }
 
-// Delete removes the vector at a path. Idempotent.
-func (st *Store) Delete(p string) error {
+func deleteChunkKeys(cb *bolt.Bucket, np string) error {
+	prefix := chunkKeyPrefix(np)
+	c := cb.Cursor()
+	var toDelete [][]byte
+	for k, _ := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, _ = c.Next() {
+		kk := make([]byte, len(k))
+		copy(kk, k)
+		toDelete = append(toDelete, kk)
+	}
+	for _, k := range toDelete {
+		if err := cb.Delete(k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteFile removes all of a file's chunks and its filemeta entry. Idempotent.
+func (st *Store) DeleteFile(p string) error {
 	np := normalizePath(p)
 	if np == "" {
 		return nil
 	}
 	return st.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(vectorsBucket))
-		if b == nil {
-			return nil
+		if cb := tx.Bucket([]byte(chunksBucket)); cb != nil {
+			if err := deleteChunkKeys(cb, np); err != nil {
+				return err
+			}
 		}
-		return b.Delete([]byte(np))
+		if fb := tx.Bucket([]byte(filemetaBucket)); fb != nil {
+			return fb.Delete([]byte(np))
+		}
+		return nil
 	})
 }
 
-// Get returns the vector at a path, or false if not present.
-func (st *Store) Get(p string) ([]float64, bool, error) {
+// FileHash returns the stored content hash for a file, or false if absent.
+func (st *Store) FileHash(p string) ([]byte, bool, error) {
 	np := normalizePath(p)
 	if np == "" {
 		return nil, false, nil
 	}
-	var vec []float64
+	var hash []byte
 	found := false
 	err := st.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(vectorsBucket))
-		if b == nil {
+		fb := tx.Bucket([]byte(filemetaBucket))
+		if fb == nil {
 			return nil
 		}
-		v := b.Get([]byte(np))
-		if v == nil {
+		v := fb.Get([]byte(np))
+		if v == nil || len(v) < 4 {
 			return nil
 		}
 		found = true
-		vec = decodeVector(v)
+		hash = append([]byte(nil), v[:len(v)-4]...)
 		return nil
 	})
-	return vec, found, err
+	return hash, found, err
 }
 
-// Keys returns all stored file paths in sorted order.
-func (st *Store) Keys() ([]string, error) {
-	var keys []string
+// FileChunks returns all chunks stored for a file, ordered by ordinal.
+func (st *Store) FileChunks(p string) ([]ChunkVec, error) {
+	np := normalizePath(p)
+	if np == "" {
+		return nil, nil
+	}
+	var out []ChunkVec
 	err := st.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(vectorsBucket))
-		if b == nil {
+		cb := tx.Bucket([]byte(chunksBucket))
+		if cb == nil {
 			return nil
 		}
-		return b.ForEach(func(k, _ []byte) error {
-			keys = append(keys, string(k))
+		prefix := chunkKeyPrefix(np)
+		c := cb.Cursor()
+		for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
+			out = append(out, decodeChunk(k[len(prefix):], v))
+		}
+		return nil
+	})
+	return out, err
+}
+
+// ForEachChunk calls fn for every stored chunk across all files. The scan order
+// is bbolt key order (grouped by path). fn must not retain the vector slice.
+func (st *Store) ForEachChunk(fn func(path string, c ChunkVec)) error {
+	return st.db.View(func(tx *bolt.Tx) error {
+		cb := tx.Bucket([]byte(chunksBucket))
+		if cb == nil {
+			return nil
+		}
+		return cb.ForEach(func(k, v []byte) error {
+			i := bytes.IndexByte(k, chunkKeySep)
+			if i < 0 || len(k) < i+1+4 {
+				return nil
+			}
+			p := string(k[:i])
+			fn(p, decodeChunk(k[i+1:], v))
 			return nil
 		})
 	})
-	sort.Strings(keys)
-	return keys, err
 }
 
-// Count returns the number of stored vectors.
-func (st *Store) Count() (int, error) {
-	n := 0
+// FilePaths returns the set of file paths that have any stored chunk/filemeta.
+func (st *Store) FilePaths() (map[string]bool, error) {
+	out := make(map[string]bool)
 	err := st.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(vectorsBucket))
-		if b == nil {
+		fb := tx.Bucket([]byte(filemetaBucket))
+		if fb == nil {
 			return nil
 		}
-		cur := b.Cursor()
-		for k, _ := cur.First(); k != nil; k, _ = cur.Next() {
-			n++
+		return fb.ForEach(func(k, _ []byte) error {
+			out[string(k)] = true
+			return nil
+		})
+	})
+	return out, err
+}
+
+// ChunkCount returns the total number of stored chunk vectors.
+func (st *Store) ChunkCount() (int, error) {
+	n := 0
+	err := st.db.View(func(tx *bolt.Tx) error {
+		cb := tx.Bucket([]byte(chunksBucket))
+		if cb == nil {
+			return nil
 		}
-		return nil
+		return cb.ForEach(func(_, _ []byte) error { n++; return nil })
 	})
 	return n, err
 }
 
-// ReplaceAll atomically replaces the entire vector store with the given records.
-func (st *Store) ReplaceAll(records map[string][]float64) error {
+// PutMeta writes arbitrary _meta key/values (the storage layer's BuildConditions).
+func (st *Store) PutMeta(kv map[string]string) error {
 	return st.db.Update(func(tx *bolt.Tx) error {
-		if b := tx.Bucket([]byte(vectorsBucket)); b != nil {
-			if err := tx.DeleteBucket([]byte(vectorsBucket)); err != nil {
-				return err
-			}
-		}
-		b, err := tx.CreateBucket([]byte(vectorsBucket))
+		b, err := tx.CreateBucketIfNotExists([]byte(metaBucket))
 		if err != nil {
 			return err
 		}
-		for p, vec := range records {
-			np := normalizePath(p)
-			if np == "" {
-				continue
-			}
-			if err := b.Put([]byte(np), encodeVector(vec)); err != nil {
+		for k, v := range kv {
+			if err := b.Put([]byte(k), []byte(v)); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
 }
+
+// GetMeta reads a single _meta value ("" if absent).
+func (st *Store) GetMeta(key string) (string, error) { return st.meta(key) }
 
 // Model returns the stored model name.
 func (st *Store) Model() (string, error) { return st.meta(MetaModel) }
@@ -297,21 +397,32 @@ func (st *Store) meta(key string) (string, error) {
 	return val, err
 }
 
-func encodeVector(v []float64) []byte {
-	buf := make([]byte, len(v)*8)
-	for i, f := range v {
-		binary.LittleEndian.PutUint64(buf[i*8:], math.Float64bits(f))
+func encodeChunk(c ChunkVec) []byte {
+	buf := make([]byte, 8+len(c.Vector)*8)
+	binary.BigEndian.PutUint32(buf[0:], uint32(c.StartLine))
+	binary.BigEndian.PutUint32(buf[4:], uint32(c.EndLine))
+	for i, f := range c.Vector {
+		binary.LittleEndian.PutUint64(buf[8+i*8:], math.Float64bits(f))
 	}
 	return buf
 }
 
-func decodeVector(b []byte) []float64 {
-	n := len(b) / 8
-	v := make([]float64, n)
-	for i := range v {
-		v[i] = math.Float64frombits(binary.LittleEndian.Uint64(b[i*8:]))
+func decodeChunk(ordBytes, v []byte) ChunkVec {
+	c := ChunkVec{}
+	if len(ordBytes) >= 4 {
+		c.Ordinal = int(binary.BigEndian.Uint32(ordBytes))
 	}
-	return v
+	if len(v) < 8 {
+		return c
+	}
+	c.StartLine = int(binary.BigEndian.Uint32(v[0:]))
+	c.EndLine = int(binary.BigEndian.Uint32(v[4:]))
+	n := (len(v) - 8) / 8
+	c.Vector = make([]float64, n)
+	for i := range c.Vector {
+		c.Vector[i] = math.Float64frombits(binary.LittleEndian.Uint64(v[8+i*8:]))
+	}
+	return c
 }
 
 func normalizePath(p string) string {

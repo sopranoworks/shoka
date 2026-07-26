@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,13 +62,19 @@ func TestSearchFilesHybrid(t *testing.T) {
 	s.SetVectorConfig(&VectorIndexConfig{Embedder: emb, Model: "test-model", Dimensions: 4})
 
 	// Populate document vectors directly (no worker), controlling cosine vs qv.
+	// One chunk per file so best-chunk == the file's single vector.
 	st, err := s.vectorFor("ns", "proj")
 	require.NoError(t, err)
-	require.NoError(t, st.Put("high.md", []float64{1, 0, 0, 0}))     // cos 1.0
-	require.NoError(t, st.Put("lowexact.md", []float64{0, 0, 0, 1})) // cos 0.0
-	require.NoError(t, st.Put("semantic.md", []float64{1, 0, 0, 0})) // cos 1.0
-	require.NoError(t, st.Put("offtopic.md", []float64{0, 0, 0, 1})) // cos 0.0
-	// notembedded.md: intentionally no Put.
+	putVec := func(path string, v []float64) {
+		require.NoError(t, st.PutFileChunks(path, []byte(path),
+			[]vectorindex.ChunkVec{{Ordinal: 0, StartLine: 0, EndLine: 1, Vector: v}}))
+	}
+	putVec("high.md", []float64{1, 0, 0, 0})     // cos 1.0
+	putVec("lowexact.md", []float64{0, 0, 0, 1}) // cos 0.0
+	putVec("semantic.md", []float64{1, 0, 0, 0}) // cos 1.0
+	putVec("offtopic.md", []float64{0, 0, 0, 1}) // cos 0.0
+	// notembedded.md: intentionally no chunks.
+	s.setVectorProjectReady("ns", "proj") // vectors populated directly; mark ready
 
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10)
 	require.NoError(t, err)

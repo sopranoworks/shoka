@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
@@ -18,10 +20,24 @@ import (
 // VectorIndexConfig holds the embedder configuration needed to operate the
 // per-project vector index. When nil/zero the vector index is disabled and the
 // write path is unaffected.
+//
+// The fields below Dimensions carry the portability + identity inputs
+// (revise-chunking-portability, refine-model-identity): Provider/BaseURL identify
+// the backend; MaxInputTokens overrides the derived chunk-size bound (0 = derive
+// per provider); MinSimilarity overrides the query floor (0 = default);
+// EndpointKind / ModelIdentity let the operator assert model identity explicitly
+// rather than relying on Shoka's auto-classification.
 type VectorIndexConfig struct {
 	Embedder   llm.Embedder
 	Model      string
 	Dimensions int // 0 = determine lazily from first embed response
+
+	Provider       string
+	BaseURL        string
+	MaxInputTokens int
+	MinSimilarity  float64
+	EndpointKind   string // "" | "official" | "local" | "unknown"
+	ModelIdentity  string // "" = derive
 }
 
 // vectorPath returns a project's vector index DB path:
@@ -40,20 +56,121 @@ func (s *FSGitStorage) vectorPath(namespace, projectName string) string {
 // When the model changes, all in-memory stores are discarded so the next write
 // or sweep detects the mismatch and rebuilds.
 func (s *FSGitStorage) SetVectorConfig(cfg *VectorIndexConfig) {
+	var unknownIdentity string
 	s.vecMu.Lock()
 	oldCfg := s.vecConfig
 	s.vecConfig = cfg
+	if cfg != nil {
+		s.vecMaxBytes = deriveMaxBytes(cfg)
+		s.vecMinSim = minSimilarity(cfg)
+		// Resolve identity ONCE here (may probe /api/tags for a local digest),
+		// caching the conditions so per-project reconciles do not re-probe.
+		identity, kind := deriveModelIdentity(cfg)
+		s.vecCond = BuildConditions{
+			SchemaVersion:     vectorindex.CurrentSchemaVersion,
+			Model:             cfg.Model,
+			Provider:          cfg.Provider,
+			BaseURL:           cfg.BaseURL,
+			ChunkerVersion:    chunking.RuleVersion,
+			MaxBytes:          s.vecMaxBytes,
+			EmbedInputVersion: embedInputVersion,
+			ModelIdentity:     identity,
+		}
+		s.vecExtraMeta = s.vecCond.extraMeta()
+		if kind == "unknown" {
+			unknownIdentity = identity
+		}
+	}
 	s.vecMu.Unlock()
 
+	// One-time WARN when identity cannot be guaranteed (unrecognized endpoint):
+	// a same-name weight change there is not auto-detected; the operator must force
+	// a rebuild after a known model update (refine-model-identity §2.3).
+	if unknownIdentity != "" && s.vecIdentityWarned.CompareAndSwap(false, true) {
+		s.log().Warn("vector index: embedder identity cannot be guaranteed for this endpoint; "+
+			"a same-name weight change will not be auto-detected — force a rebuild after a known model update",
+			"model_identity", unknownIdentity)
+	}
+
 	// Detect model change: if the old and new configs have different models,
-	// discard all in-memory vector stores. The on-disk .vector.db files are left;
-	// the sweep or next write will detect the model mismatch via CheckModel and
-	// rebuild from scratch.
+	// discard all in-memory vector stores and forget per-project readiness. The
+	// on-disk .vector.db files are left; the sweep or next write detects the
+	// BuildConditions mismatch and rebuilds from scratch.
 	if oldCfg != nil && cfg != nil && oldCfg.Model != cfg.Model {
 		s.discardAllVectorStores()
+		s.vecStoreMu.Lock()
+		s.vecReady = make(map[string]bool)
+		s.vecStoreMu.Unlock()
 		s.log().Info("vector index: model changed, discarded in-memory stores",
 			"old_model", oldCfg.Model, "new_model", cfg.Model)
 	}
+}
+
+// vectorMaxBytes returns the derived chunk-size bound under the lock.
+func (s *FSGitStorage) vectorMaxBytes() int {
+	s.vecMu.Lock()
+	defer s.vecMu.Unlock()
+	return s.vecMaxBytes
+}
+
+// vectorMinSim returns the per-embedder similarity floor under the lock.
+func (s *FSGitStorage) vectorMinSim() float64 {
+	s.vecMu.Lock()
+	defer s.vecMu.Unlock()
+	if s.vecMinSim > 0 {
+		return s.vecMinSim
+	}
+	return defaultMinSimilarity
+}
+
+// currentConditions returns the cached BuildConditions with Dimensions set to the
+// live resolved value (0 if not yet known).
+func (s *FSGitStorage) currentConditions() BuildConditions {
+	s.vecMu.Lock()
+	c := s.vecCond
+	dims := s.vecResolvedDims
+	s.vecMu.Unlock()
+	if dims == 0 {
+		if cfg := s.currentVecConfig(); cfg != nil {
+			dims = cfg.Dimensions
+		}
+	}
+	c.Dimensions = dims
+	return c
+}
+
+// currentExtraMeta returns the cached non-Create meta keys to write on store Create.
+func (s *FSGitStorage) currentExtraMeta() map[string]string {
+	s.vecMu.Lock()
+	defer s.vecMu.Unlock()
+	out := make(map[string]string, len(s.vecExtraMeta))
+	for k, v := range s.vecExtraMeta {
+		out[k] = v
+	}
+	return out
+}
+
+// vectorProjectReady reports whether a project's chunk index has completed its
+// initial (re)build. Until then hybrid search degrades to exact + partial.
+func (s *FSGitStorage) vectorProjectReady(namespace, projectName string) bool {
+	key := projectKey(namespace, projectName)
+	s.vecStoreMu.Lock()
+	defer s.vecStoreMu.Unlock()
+	return s.vecReady[key]
+}
+
+func (s *FSGitStorage) setVectorProjectReady(namespace, projectName string) {
+	key := projectKey(namespace, projectName)
+	s.vecStoreMu.Lock()
+	s.vecReady[key] = true
+	s.vecStoreMu.Unlock()
+}
+
+func (s *FSGitStorage) clearVectorProjectReady(namespace, projectName string) {
+	key := projectKey(namespace, projectName)
+	s.vecStoreMu.Lock()
+	s.vecReady[key] = false
+	s.vecStoreMu.Unlock()
 }
 
 // discardAllVectorStores closes and removes all in-memory vector store handles.
@@ -120,6 +237,14 @@ func (s *FSGitStorage) vectorFor(namespace, projectName string) (*vectorindex.St
 			return nil, fmt.Errorf("vectorindex: dimensions not yet resolved")
 		}
 		st, err = vectorindex.Create(p, namespace, projectName, cfg.Model, dims)
+		if err == nil {
+			// Record the non-Create BuildConditions (identity, chunker version,
+			// max_bytes, …) so the next open can detect a process change.
+			if merr := st.PutMeta(s.currentExtraMeta()); merr != nil {
+				_ = st.Close()
+				return nil, merr
+			}
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -165,7 +290,7 @@ func (s *FSGitStorage) vectorDelete(namespace, projectName, rel string) {
 	if st == nil {
 		return
 	}
-	if err := st.Delete(rel); err != nil {
+	if err := st.DeleteFile(rel); err != nil {
 		s.log().Warn("vector index delete failed",
 			"namespace", namespace, "project", projectName, "path", rel, "err", err)
 		s.vecUpdateFailedDelete.Add(1)
@@ -246,88 +371,108 @@ func (s *FSGitStorage) VectorProjectCount() int {
 	return n
 }
 
-// vectorEmbed calls the configured embedder and stores the result. Called by
-// the background worker. Returns the dimensions (for lazy resolution).
+// contentHash is the per-file content hash stored in filemeta for staleness
+// detection (a changed FILE). It is distinct from BuildConditions (a changed
+// PROCESS); see design-vector-invalidation §4.
+func contentHash(content []byte) []byte {
+	h := sha256.Sum256(content)
+	return h[:]
+}
+
+// vectorEmbed splits a file into heading-level chunks, embeds each chunk, and
+// atomically stores the file's chunk set (with its content hash) in the vector
+// index. Called by the background worker. Returns the resolved dimensions.
+//
+// Chunk size is bounded by the CONFIGURED embedder's derived maxBytes, so no chunk
+// is ever silently truncated; a chunk that still exceeds it (a mis-set bound) is
+// WARNed rather than silently stored partial — the no-truncation backstop.
 func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, rel string, content []byte) (int, error) {
-	// Every return path below increments exactly one observable counter
-	// (vecEmbedded on success, vecFailedEmbed on each failure); broadcast progress
-	// afterwards so waiters wake deterministically. A spurious signal on the
-	// not-configured early return is harmless (waiters simply re-check).
+	// Each return path increments exactly one observable counter (vecEmbedded on
+	// success, vecFailedEmbed on failure); broadcast progress afterwards so waiters
+	// wake deterministically.
 	defer s.notifyVecProgress()
 	cfg := s.currentVecConfig()
 	if cfg == nil {
 		return 0, fmt.Errorf("vectorindex: not configured")
 	}
-	vec, err := cfg.Embedder.Embed(ctx, string(content))
-	if err != nil {
-		s.vecFailedEmbed.Add(1)
-		return 0, err
-	}
+	maxBytes := s.vectorMaxBytes()
+	chunks := chunking.SplitHeadings(string(content), maxBytes)
 
-	// Lazy dimension resolution: the first successful embed determines dimensions.
-	s.vecDimOnce.Do(func() {
-		s.vecResolvedDims = vec.Dimensions
-	})
+	dims := 0
+	cvs := make([]vectorindex.ChunkVec, 0, len(chunks))
+	for _, ch := range chunks {
+		if maxBytes > 0 && len(ch.Text) > maxBytes {
+			s.log().Warn("vector: chunk exceeds embedder max_bytes; embedder may truncate it",
+				"namespace", namespace, "project", projectName, "path", rel,
+				"chunk_bytes", len(ch.Text), "max_bytes", maxBytes)
+		}
+		vec, err := cfg.Embedder.Embed(ctx, ch.Text)
+		if err != nil {
+			s.vecFailedEmbed.Add(1)
+			return dims, err
+		}
+		dims = vec.Dimensions
+		s.vecDimOnce.Do(func() { s.vecResolvedDims = vec.Dimensions })
+		cvs = append(cvs, vectorindex.ChunkVec{
+			Ordinal:   ch.Ordinal,
+			StartLine: ch.StartLine,
+			EndLine:   ch.EndLine,
+			Vector:    vec.Values,
+		})
+	}
 
 	st, stErr := s.vectorFor(namespace, projectName)
 	if stErr != nil {
 		s.vecFailedEmbed.Add(1)
-		return vec.Dimensions, stErr
+		return dims, stErr
 	}
-
-	// Check model/dimensions match
-	if err := st.CheckModel(cfg.Model, vec.Dimensions); err != nil {
-		s.vecFailedEmbed.Add(1)
-		return vec.Dimensions, err
+	if dims > 0 {
+		if err := st.CheckModel(cfg.Model, dims); err != nil {
+			s.vecFailedEmbed.Add(1)
+			return dims, err
+		}
 	}
-
-	if err := st.Put(rel, vec.Values); err != nil {
+	if err := st.PutFileChunks(rel, contentHash(content), cvs); err != nil {
 		s.vecFailedEmbed.Add(1)
-		return vec.Dimensions, err
+		return dims, err
 	}
 	s.vecEmbedded.Add(1)
-	return vec.Dimensions, nil
+	return dims, nil
 }
 
-// VectorSearchMinSimilarity is the floor below which results are discarded.
-// Without this, every file in the index is returned (top-N by score) even when
-// none are semantically related, causing the librarian LLM to loop fruitlessly.
-const VectorSearchMinSimilarity = 0.45
+// VectorSearchMinSimilarity is the DEFAULT floor below which a file's best-chunk
+// score is discarded. It is now per-embedder-configurable (VectorIndexConfig.
+// MinSimilarity); this constant is the fallback used when unset.
+const VectorSearchMinSimilarity = defaultMinSimilarity
 
-// VectorSearchResult is one result from a vector similarity search.
+// VectorSearchResult is one per-file result from a vector similarity search: the
+// file path, its best chunk's cosine score, and that chunk's line span (Snippet
+// is filled by the caller from the span, e.g. hybrid search; the librarian's
+// {Path, Similarity} contract is unaffected by the additive span fields).
 type VectorSearchResult struct {
 	Path       string
 	Similarity float64
+	StartLine  int
+	EndLine    int
+	Snippet    string
 }
 
-// VectorSearch embeds the query and searches the per-project vector index for
-// the top N most similar files by cosine similarity. Returns nil (not error)
-// when the vector index is not configured or the project has no vector store.
+// VectorSearch embeds the query once and returns the top N files by BEST-CHUNK
+// cosine similarity (per-file collapse over the chunk index). No file prefilter —
+// scanning chunks directly and collapsing per file is what surfaces a document
+// whose whole-file score is diluted. Returns nil (not error) when the vector index
+// is not configured or the project has no store.
 func (s *FSGitStorage) VectorSearch(ctx context.Context, namespace, projectName, query string, limit int) ([]VectorSearchResult, error) {
 	log := s.log()
 	cfg := s.currentVecConfig()
 	if cfg == nil {
-		log.Debug("vector search: not configured")
 		return nil, nil
 	}
 	if limit <= 0 {
 		limit = 10
 	}
-
-	truncQ := query
-	if len(truncQ) > 80 {
-		truncQ = truncQ[:80] + "…"
-	}
-	log.Debug("vector search: query received",
-		slog.String("query", truncQ),
-		slog.String("namespace", namespace),
-		slog.String("project", projectName))
-
 	st := s.vectorForRead(namespace, projectName)
 	if st == nil {
-		log.Debug("vector search: no index for project",
-			slog.String("namespace", namespace),
-			slog.String("project", projectName))
 		return nil, nil
 	}
 
@@ -335,75 +480,82 @@ func (s *FSGitStorage) VectorSearch(ctx context.Context, namespace, projectName,
 	queryVec, err := cfg.Embedder.Embed(ctx, query)
 	embedMs := time.Since(embedStart).Milliseconds()
 	if err != nil {
-		log.Debug("vector search: embed failed",
-			slog.Int64("embed_ms", embedMs),
-			slog.String("error", err.Error()))
+		log.Debug("vector search: embed failed", slog.Int64("embed_ms", embedMs), slog.String("error", err.Error()))
 		return nil, fmt.Errorf("vector search embed query: %w", err)
 	}
-	log.Debug("vector search: embed complete", slog.Int64("embed_ms", embedMs))
 
-	out, kerr := s.vectorSearchVec(st, queryVec.Values, limit)
-	if kerr != nil {
-		return nil, kerr
+	out, serr := s.vectorSearchChunks(st, queryVec.Values, limit)
+	if serr != nil {
+		return nil, serr
 	}
-
 	topSim := 0.0
 	if len(out) > 0 {
 		topSim = out[0].Similarity
 	}
 	log.Debug("vector search: results",
-		slog.Int("above_threshold", len(out)),
-		slog.Float64("min_similarity", VectorSearchMinSimilarity),
+		slog.Int("files", len(out)),
+		slog.Float64("min_similarity", s.vectorMinSim()),
 		slog.Float64("top_similarity", topSim))
-
 	return out, nil
 }
 
-// vectorSearchVec is the pure scan behind VectorSearch: given an ALREADY-computed
-// query vector, it scores every stored vector by cosine, drops those below
-// VectorSearchMinSimilarity, sorts descending, and truncates to limit. It performs
-// NO embedding, so a caller that needs the query vector for more than one purpose
-// (e.g. hybrid search, which also scores exact-hit paths) embeds once and reuses
-// it here. Behavior for a given (store, queryVec, limit) is identical to what
-// VectorSearch returned before this extraction.
-func (s *FSGitStorage) vectorSearchVec(st *vectorindex.Store, queryVec []float64, limit int) ([]VectorSearchResult, error) {
+// vectorSearchChunks scans every chunk in a store against an already-computed
+// query vector and collapses to one result per file (its best-scoring chunk),
+// keeping files whose best score is >= the configured floor, sorted descending
+// and truncated to limit. No embedding — the query vector is reused across the
+// per-exact-path scoring in hybrid search too.
+func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, queryVec []float64, limit int) ([]VectorSearchResult, error) {
 	if limit <= 0 {
 		limit = 10
 	}
-	keys, kerr := st.Keys()
-	if kerr != nil {
-		return nil, fmt.Errorf("vector search keys: %w", kerr)
-	}
-
-	type scored struct {
-		path string
-		sim  float64
-	}
-	var results []scored
-	for _, k := range keys {
-		vec, found, gerr := st.Get(k)
-		if gerr != nil || !found {
-			continue
+	best := make(map[string]VectorSearchResult)
+	err := st.ForEachChunk(func(path string, c vectorindex.ChunkVec) {
+		sim := cosineSimilarity(queryVec, c.Vector)
+		if b, ok := best[path]; !ok || sim > b.Similarity {
+			best[path] = VectorSearchResult{Path: path, Similarity: sim, StartLine: c.StartLine, EndLine: c.EndLine}
 		}
-		sim := cosineSimilarity(queryVec, vec)
-		if sim < VectorSearchMinSimilarity {
-			continue
-		}
-		results = append(results, scored{path: k, sim: sim})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("vector search scan: %w", err)
 	}
-
+	floor := s.vectorMinSim()
+	results := make([]VectorSearchResult, 0, len(best))
+	for _, r := range best {
+		if r.Similarity >= floor {
+			results = append(results, r)
+		}
+	}
 	sort.Slice(results, func(i, j int) bool {
-		return results[i].sim > results[j].sim
+		if results[i].Similarity != results[j].Similarity {
+			return results[i].Similarity > results[j].Similarity
+		}
+		return results[i].Path < results[j].Path // stable tiebreak
 	})
 	if len(results) > limit {
 		results = results[:limit]
 	}
+	return results, nil
+}
 
-	out := make([]VectorSearchResult, len(results))
-	for i, r := range results {
-		out[i] = VectorSearchResult{Path: r.path, Similarity: r.sim}
+// bestChunkForPath returns the best-scoring chunk of a single file against the
+// query vector, with NO floor — so a low-similarity exact hit (a file that
+// contains the query term but is off-topic) keeps its true low score, preserving
+// the two-axis principle. ok=false when the file has no stored chunks yet.
+func (s *FSGitStorage) bestChunkForPath(st *vectorindex.Store, path string, queryVec []float64) (VectorSearchResult, bool) {
+	chunks, err := st.FileChunks(path)
+	if err != nil || len(chunks) == 0 {
+		return VectorSearchResult{}, false
 	}
-	return out, nil
+	best := VectorSearchResult{Path: path}
+	found := false
+	for _, c := range chunks {
+		sim := cosineSimilarity(queryVec, c.Vector)
+		if !found || sim > best.Similarity {
+			best = VectorSearchResult{Path: path, Similarity: sim, StartLine: c.StartLine, EndLine: c.EndLine}
+			found = true
+		}
+	}
+	return best, found
 }
 
 func cosineSimilarity(a, b []float64) float64 {
