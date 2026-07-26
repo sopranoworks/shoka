@@ -40,31 +40,78 @@ func TestOpenNotFound(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
-func TestPutGetDelete(t *testing.T) {
+func TestPutFileChunksRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "test.vector.db")
 	st, err := Create(p, "ns", "proj", "model-a", 3)
 	require.NoError(t, err)
 	defer st.Close()
 
-	vec := []float64{0.1, 0.2, 0.3}
-	require.NoError(t, st.Put("docs/readme.md", vec))
+	hash := []byte("hash-a-32-bytes-padded-xxxxxxxxx")
+	chunks := []ChunkVec{
+		{Ordinal: 0, StartLine: 0, EndLine: 2, Vector: []float64{0.1, 0.2, 0.3}},
+		{Ordinal: 1, StartLine: 2, EndLine: 5, Vector: []float64{0.4, 0.5, 0.6}},
+	}
+	require.NoError(t, st.PutFileChunks("docs/readme.md", hash, chunks))
 
-	got, found, err := st.Get("docs/readme.md")
+	got, err := st.FileChunks("docs/readme.md")
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, 0, got[0].Ordinal)
+	assert.Equal(t, 2, got[0].EndLine)
+	assert.InDeltaSlice(t, []float64{0.1, 0.2, 0.3}, got[0].Vector, 1e-10)
+	assert.Equal(t, 1, got[1].Ordinal)
+	assert.InDeltaSlice(t, []float64{0.4, 0.5, 0.6}, got[1].Vector, 1e-10)
+
+	// FileHash round-trips.
+	h, found, err := st.FileHash("docs/readme.md")
 	require.NoError(t, err)
 	assert.True(t, found)
-	assert.InDeltaSlice(t, vec, got, 1e-10)
+	assert.Equal(t, hash, h)
 
-	// Not found
-	_, found, err = st.Get("nonexistent.md")
-	require.NoError(t, err)
-	assert.False(t, found)
+	// Replacing with a smaller chunk set drops the old chunks.
+	require.NoError(t, st.PutFileChunks("docs/readme.md", []byte("h2"), []ChunkVec{
+		{Ordinal: 0, StartLine: 0, EndLine: 1, Vector: []float64{1, 1, 1}},
+	}))
+	got, _ = st.FileChunks("docs/readme.md")
+	require.Len(t, got, 1)
 
-	// Delete
-	require.NoError(t, st.Delete("docs/readme.md"))
-	_, found, err = st.Get("docs/readme.md")
-	require.NoError(t, err)
+	// DeleteFile removes chunks and filemeta.
+	require.NoError(t, st.DeleteFile("docs/readme.md"))
+	got, _ = st.FileChunks("docs/readme.md")
+	assert.Empty(t, got)
+	_, found, _ = st.FileHash("docs/readme.md")
 	assert.False(t, found)
+}
+
+func TestForEachChunkAndCount(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "test.vector.db")
+	st, err := Create(p, "ns", "proj", "m", 2)
+	require.NoError(t, err)
+	defer st.Close()
+
+	require.NoError(t, st.PutFileChunks("a.md", []byte("ha"), []ChunkVec{
+		{Ordinal: 0, Vector: []float64{1, 2}}, {Ordinal: 1, Vector: []float64{3, 4}},
+	}))
+	require.NoError(t, st.PutFileChunks("b.md", []byte("hb"), []ChunkVec{
+		{Ordinal: 0, Vector: []float64{5, 6}},
+	}))
+
+	n, err := st.ChunkCount()
+	require.NoError(t, err)
+	assert.Equal(t, 3, n)
+
+	seen := map[string]int{}
+	require.NoError(t, st.ForEachChunk(func(path string, c ChunkVec) {
+		seen[path]++
+	}))
+	assert.Equal(t, 2, seen["a.md"])
+	assert.Equal(t, 1, seen["b.md"])
+
+	paths, err := st.FilePaths()
+	require.NoError(t, err)
+	assert.True(t, paths["a.md"] && paths["b.md"])
 }
 
 func TestCheckModel(t *testing.T) {
@@ -77,64 +124,6 @@ func TestCheckModel(t *testing.T) {
 	assert.NoError(t, st.CheckModel("model-a", 768))
 	assert.ErrorIs(t, st.CheckModel("model-b", 768), ErrModelMismatch)
 	assert.ErrorIs(t, st.CheckModel("model-a", 1536), ErrModelMismatch)
-}
-
-func TestKeys(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "test.vector.db")
-	st, err := Create(p, "ns", "proj", "m", 2)
-	require.NoError(t, err)
-	defer st.Close()
-
-	require.NoError(t, st.Put("b.md", []float64{1, 2}))
-	require.NoError(t, st.Put("a.md", []float64{3, 4}))
-
-	keys, err := st.Keys()
-	require.NoError(t, err)
-	assert.Equal(t, []string{"a.md", "b.md"}, keys)
-}
-
-func TestCount(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "test.vector.db")
-	st, err := Create(p, "ns", "proj", "m", 2)
-	require.NoError(t, err)
-	defer st.Close()
-
-	n, err := st.Count()
-	require.NoError(t, err)
-	assert.Equal(t, 0, n)
-
-	require.NoError(t, st.Put("x.md", []float64{1, 2}))
-	n, err = st.Count()
-	require.NoError(t, err)
-	assert.Equal(t, 1, n)
-}
-
-func TestReplaceAll(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "test.vector.db")
-	st, err := Create(p, "ns", "proj", "m", 2)
-	require.NoError(t, err)
-	defer st.Close()
-
-	require.NoError(t, st.Put("old.md", []float64{1, 2}))
-	require.NoError(t, st.ReplaceAll(map[string][]float64{
-		"new1.md": {3, 4},
-		"new2.md": {5, 6},
-	}))
-
-	// old.md should be gone
-	_, found, _ := st.Get("old.md")
-	assert.False(t, found)
-
-	// new entries present
-	v, found, _ := st.Get("new1.md")
-	assert.True(t, found)
-	assert.InDeltaSlice(t, []float64{3, 4}, v, 1e-10)
-
-	n, _ := st.Count()
-	assert.Equal(t, 2, n)
 }
 
 func TestCorruptDB(t *testing.T) {

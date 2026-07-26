@@ -149,10 +149,10 @@ func TestVector_WriteEnqueuesAndWorkerProcesses(t *testing.T) {
 	// Verify vector was stored
 	st := s.vectorForRead("ns", "proj")
 	require.NotNil(t, st)
-	vec, found, err := st.Get("a.md")
+	chunks, err := st.FileChunks("a.md")
 	require.NoError(t, err)
-	assert.True(t, found)
-	assert.Len(t, vec, 4)
+	require.NotEmpty(t, chunks)
+	assert.Len(t, chunks[0].Vector, 4)
 }
 
 func TestVector_DeleteRemovesEntry(t *testing.T) {
@@ -177,7 +177,7 @@ func TestVector_DeleteRemovesEntry(t *testing.T) {
 	// vectorDelete is synchronous — verify immediately
 	st := s.vectorForRead("ns", "proj")
 	require.NotNil(t, st)
-	_, found, err := st.Get("a.md")
+	_, found, err := st.FileHash("a.md")
 	require.NoError(t, err)
 	assert.False(t, found)
 }
@@ -206,7 +206,7 @@ func TestVector_MoveDeletesSourceEnqueuesDest(t *testing.T) {
 		if st == nil {
 			return false
 		}
-		_, found, _ := st.Get("dst.md")
+		_, found, _ := st.FileHash("dst.md")
 		return found
 	}, "timeout waiting for dst.md to appear in vector index")
 
@@ -214,11 +214,11 @@ func TestVector_MoveDeletesSourceEnqueuesDest(t *testing.T) {
 	require.NotNil(t, st)
 
 	// Source should be gone (vectorDelete is synchronous, ran before enqueue)
-	_, found, _ := st.Get("src.md")
+	_, found, _ := st.FileHash("src.md")
 	assert.False(t, found)
 
 	// Dest confirmed above
-	_, found, _ = st.Get("dst.md")
+	_, found, _ = st.FileHash("dst.md")
 	assert.True(t, found)
 }
 
@@ -270,7 +270,7 @@ func TestVector_EmbedFailure_DoesNotCrash(t *testing.T) {
 	// Vector entry should not exist (embed failed)
 	st := s.vectorForRead("ns", "proj")
 	if st != nil {
-		_, found, _ := st.Get("a.md")
+		_, found, _ := st.FileHash("a.md")
 		assert.False(t, found)
 	}
 }
@@ -298,7 +298,8 @@ func TestVector_ModelChange_DiscardsStore(t *testing.T) {
 	s.removeVectorFile("ns", "proj")
 	st2, err := vectorindex.Create(p, "ns", "proj", "old-model", 4)
 	require.NoError(t, err)
-	require.NoError(t, st2.Put("a.md", []float64{1, 2, 3, 4}))
+	require.NoError(t, st2.PutFileChunks("a.md", []byte("h"),
+		[]vectorindex.ChunkVec{{Ordinal: 0, Vector: []float64{1, 2, 3, 4}}}))
 	s.registerVectorStore("ns", "proj", st2)
 
 	// Write again — the worker detects model mismatch and discards the store
@@ -421,7 +422,7 @@ func TestVector_SetVectorConfig_Activate_OnReload(t *testing.T) {
 
 	st := s.vectorForRead("ns", "proj")
 	require.NotNil(t, st)
-	_, found, _ := st.Get("a.md")
+	_, found, _ := st.FileHash("a.md")
 	assert.True(t, found, "pre-existing file should be vectorized by initial sweep")
 }
 
@@ -450,8 +451,8 @@ func TestVector_InitialSweep_VectorizesPreExistingFiles(t *testing.T) {
 
 	st := s.vectorForRead("ns", "proj")
 	require.NotNil(t, st)
-	_, found1, _ := st.Get("doc1.md")
-	_, found2, _ := st.Get("doc2.md")
+	_, found1, _ := st.FileHash("doc1.md")
+	_, found2, _ := st.FileHash("doc2.md")
 	assert.True(t, found1, "doc1.md should be vectorized")
 	assert.True(t, found2, "doc2.md should be vectorized")
 }
@@ -523,7 +524,7 @@ func TestVector_FailedEmbed_RetriedOnNextSweep(t *testing.T) {
 
 	st := s.vectorForRead("ns", "proj")
 	if st != nil {
-		_, found, _ := st.Get("retry.md")
+		_, found, _ := st.FileHash("retry.md")
 		assert.False(t, found, "file should not be in vector store after failed sweep")
 	}
 
@@ -538,6 +539,6 @@ func TestVector_FailedEmbed_RetriedOnNextSweep(t *testing.T) {
 	assert.Equal(t, 1, calls, "retry.md should be re-attempted on second sweep")
 	st = s.vectorForRead("ns", "proj")
 	require.NotNil(t, st)
-	_, found, _ := st.Get("retry.md")
+	_, found, _ := st.FileHash("retry.md")
 	assert.True(t, found, "file should be in vector store after successful retry")
 }

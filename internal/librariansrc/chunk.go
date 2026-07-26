@@ -7,12 +7,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/pkg/librarian/classifier"
 )
 
 const (
-	chunkMinChars     = 50
-	chunkMaxChars     = 500
+	chunkMinChars      = 50
+	chunkMaxChars      = 500
 	chunkMinSimilarity = 0.3
 )
 
@@ -21,6 +22,9 @@ type ChunkEmbedder interface {
 	EmbedText(ctx context.Context, text string) ([]float64, error)
 }
 
+// chunk is the librarian's local view of a chunk. It mirrors chunking.Chunk; the
+// splitting itself is delegated to the shared internal/chunking package so there
+// is exactly one splitter implementation.
 type chunk struct {
 	content       string
 	startLine     int // 0-based inclusive
@@ -28,133 +32,15 @@ type chunk struct {
 	isFrontmatter bool
 }
 
-// splitChunks splits file content into chunks for similarity filtering.
-//
-// Frontmatter (YAML header delimited by "---") is a separate chunk, always
-// included. Remaining content is split on empty-line paragraph boundaries.
-// Small chunks (< minChars) are merged with the next; large chunks
-// (> maxChars) are split on single newlines.
+// splitChunks delegates to the shared paragraph splitter and adapts the result to
+// the local chunk type used by chunkFilter/formatFilteredChunks.
 func splitChunks(content string, minChars, maxChars int) []chunk {
-	if content == "" {
-		return nil
+	shared := chunking.SplitParagraphs(content, minChars, maxChars)
+	out := make([]chunk, len(shared))
+	for i, c := range shared {
+		out[i] = chunk{content: c.Text, startLine: c.StartLine, endLine: c.EndLine, isFrontmatter: c.IsFrontmatter}
 	}
-	lines := strings.Split(content, "\n")
-
-	var fm *chunk
-	bodyStart := 0
-	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "---" {
-		for i := 1; i < len(lines); i++ {
-			if strings.TrimSpace(lines[i]) == "---" {
-				fm = &chunk{
-					content:       strings.Join(lines[:i+1], "\n"),
-					startLine:     0,
-					endLine:       i + 1,
-					isFrontmatter: true,
-				}
-				bodyStart = i + 1
-				break
-			}
-		}
-	}
-
-	// Group remaining lines into paragraphs separated by blank lines.
-	var raw []chunk
-	var paraLines []string
-	paraStart := bodyStart
-	for i := bodyStart; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == "" {
-			if len(paraLines) > 0 {
-				raw = append(raw, chunk{
-					content:   strings.Join(paraLines, "\n"),
-					startLine: paraStart,
-					endLine:   paraStart + len(paraLines),
-				})
-				paraLines = nil
-			}
-			paraStart = i + 1
-		} else {
-			if len(paraLines) == 0 {
-				paraStart = i
-			}
-			paraLines = append(paraLines, lines[i])
-		}
-	}
-	if len(paraLines) > 0 {
-		raw = append(raw, chunk{
-			content:   strings.Join(paraLines, "\n"),
-			startLine: paraStart,
-			endLine:   paraStart + len(paraLines),
-		})
-	}
-
-	// Split oversized chunks on single newlines.
-	var sized []chunk
-	for _, c := range raw {
-		if len(c.content) > maxChars {
-			cLines := lines[c.startLine:c.endLine]
-			sized = append(sized, splitLargeChunk(cLines, c.startLine, maxChars)...)
-		} else {
-			sized = append(sized, c)
-		}
-	}
-
-	merged := mergeSmallChunks(sized, minChars)
-
-	if fm != nil {
-		merged = append([]chunk{*fm}, merged...)
-	}
-	return merged
-}
-
-func splitLargeChunk(cLines []string, absStart, maxChars int) []chunk {
-	var result []chunk
-	var cur []string
-	curStart := absStart
-	curLen := 0
-
-	for i, line := range cLines {
-		ll := len(line)
-		if curLen > 0 && curLen+1+ll > maxChars {
-			result = append(result, chunk{
-				content:   strings.Join(cur, "\n"),
-				startLine: curStart,
-				endLine:   absStart + i,
-			})
-			cur = nil
-			curLen = 0
-			curStart = absStart + i
-		}
-		cur = append(cur, line)
-		if curLen > 0 {
-			curLen++
-		}
-		curLen += ll
-	}
-	if len(cur) > 0 {
-		result = append(result, chunk{
-			content:   strings.Join(cur, "\n"),
-			startLine: curStart,
-			endLine:   absStart + len(cLines),
-		})
-	}
-	return result
-}
-
-func mergeSmallChunks(chunks []chunk, minChars int) []chunk {
-	if len(chunks) <= 1 {
-		return chunks
-	}
-	var result []chunk
-	for i := 0; i < len(chunks); i++ {
-		c := chunks[i]
-		for len(c.content) < minChars && i+1 < len(chunks) {
-			i++
-			c.content += "\n" + chunks[i].content
-			c.endLine = chunks[i].endLine
-		}
-		result = append(result, c)
-	}
-	return result
+	return out
 }
 
 // formatFilteredChunks concatenates kept chunks with position markers.
