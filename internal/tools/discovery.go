@@ -54,10 +54,20 @@ type SearchFilesInput struct {
 	ProjectName string `json:"project_name" jsonschema:"required, the name of the project"`
 	Query       string `json:"query" jsonschema:"required, the case-insensitive substring to search for"`
 	SearchIn    string `json:"search_in,omitempty" jsonschema:"optional, one of 'filename', 'content', or 'both' (default 'both')"`
+	Mode        string `json:"mode,omitempty" jsonschema:"optional, 'exact' (default; substring search only, no embedding call) or 'hybrid' (also returns semantically similar files, each result labeled match: exact/semantic/both with a cosine similarity score)"`
+	Limit       int    `json:"limit,omitempty" jsonschema:"optional, max number of semantic-only additions in hybrid mode (default 10); exact substring matches are always returned in full"`
 }
 
+// SearchFilesOutput carries the matches and, for hybrid mode, two optional
+// wrapper fields: Degraded is true when semantic search was requested but the
+// embedding backend was unavailable (matches are exact-only); Notice is a
+// human-facing hint (a degradation reason, or — on an empty exact result — a
+// suggestion to try hybrid). Both are omitempty, so a normal exact-mode response
+// serializes byte-identically to before this feature.
 type SearchFilesOutput struct {
-	Matches []storage.SearchMatch `json:"matches"`
+	Matches  []storage.SearchMatch `json:"matches"`
+	Degraded bool                  `json:"degraded,omitempty"`
+	Notice   string                `json:"notice,omitempty"`
 }
 
 func SearchFilesHandler(s storage.StorageService) func(context.Context, *mcp.CallToolRequest, SearchFilesInput) (*mcp.CallToolResult, SearchFilesOutput, error) {
@@ -78,14 +88,45 @@ func SearchFilesHandler(s storage.StorageService) func(context.Context, *mcp.Cal
 			}, SearchFilesOutput{}, nil
 		}
 
-		matches, err := s.SearchFiles(input.Namespace, input.ProjectName, input.Query, input.SearchIn)
-		if err != nil {
+		mode := input.Mode
+		if mode == "" {
+			mode = "exact"
+		}
+		switch mode {
+		case "exact":
+			// Byte-for-byte the original behavior: substring search, unbounded, walk
+			// order, NO embedding call, and none of the new output fields present.
+			matches, err := s.SearchFiles(input.Namespace, input.ProjectName, input.Query, input.SearchIn)
+			if err != nil {
+				return &mcp.CallToolResult{
+					Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("search failed: %v", err)}},
+					IsError: true,
+				}, SearchFilesOutput{}, nil
+			}
+			out := SearchFilesOutput{Matches: matches}
+			// Discoverability: only when exact found NOTHING and semantic search is
+			// configured, hint at hybrid — surfacing the capability exactly at the
+			// silent-empty failure it fixes. "Available" is read as "configured" so
+			// this path still makes no network/embedding call. Never auto-runs
+			// semantic search (the design explicitly recommends against that default).
+			if len(matches) == 0 && s.VectorConfigured() {
+				out.Notice = `No exact matches. Retry with mode:"hybrid" to include semantically related (non-substring) files.`
+			}
+			return nil, out, nil
+		case "hybrid":
+			res, err := s.SearchFilesHybrid(ctx, input.Namespace, input.ProjectName, input.Query, input.SearchIn, input.Limit)
+			if err != nil {
+				return &mcp.CallToolResult{
+					Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("search failed: %v", err)}},
+					IsError: true,
+				}, SearchFilesOutput{}, nil
+			}
+			return nil, SearchFilesOutput{Matches: res.Matches, Degraded: res.Degraded, Notice: res.Notice}, nil
+		default:
 			return &mcp.CallToolResult{
-				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("search failed: %v", err)}},
+				Content: []mcp.Content{&mcp.TextContent{Text: "invalid mode: must be 'exact' or 'hybrid'"}},
 				IsError: true,
 			}, SearchFilesOutput{}, nil
 		}
-
-		return nil, SearchFilesOutput{Matches: matches}, nil
 	}
 }
