@@ -12,10 +12,11 @@ import (
 )
 
 type RestoreFileAtVersionInput struct {
-	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string `json:"project_name" jsonschema:"required, the name of the project"`
-	Path        string `json:"path" jsonschema:"required, the path to the file to restore"`
-	CommitHash  string `json:"commit_hash" jsonschema:"required, the Git commit hash whose content to restore (as returned by get_history); the file is restored to its content at this commit"`
+	Namespace   string  `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
+	ProjectName string  `json:"project_name" jsonschema:"required, the name of the project"`
+	Path        string  `json:"path" jsonschema:"required, the path to the file to restore"`
+	CommitHash  string  `json:"commit_hash" jsonschema:"required, the Git commit hash whose content to restore (as returned by get_history); the file is restored to its content at this commit"`
+	IfMatch     *string `json:"if_match,omitempty" jsonschema:"optional, the etag the file is expected to be at now (from read_file); if set and the file has since changed, the restore is rejected with a conflict instead of overwriting. Omit for a blind restore (last-write-wins). Ignored on the no-op path (already at that version)."`
 }
 
 type RestoreFileAtVersionOutput struct {
@@ -26,9 +27,13 @@ type RestoreFileAtVersionOutput struct {
 	NoChange bool `json:"no_change"`
 	// ETag is the file's current etag: the newly written content's etag when
 	// Restored, or the unchanged current etag when NoChange.
-	ETag    string `json:"etag,omitempty"`
-	Path    string `json:"path,omitempty"`
-	Message string `json:"message,omitempty"`
+	ETag string `json:"etag,omitempty"`
+	Path string `json:"path,omitempty"`
+	// Conflict is true when a supplied if_match did not match; CurrentETag then holds
+	// the file's actual current etag (identical shape to write_file, contract § 5).
+	Conflict    bool   `json:"conflict,omitempty"`
+	CurrentETag string `json:"current_etag,omitempty"`
+	Message     string `json:"message,omitempty"`
 }
 
 // RestoreFileAtVersionHandler restores a file to a past commit's content as a NEW
@@ -49,7 +54,7 @@ func RestoreFileAtVersionHandler(s storage.StorageService) func(context.Context,
 
 		ctx = withWriteIdentity(ctx, req)
 		ctx = notify.WithSender(ctx, mcpSender(req))
-		etag, changed, err := s.RestoreFileToVersion(ctx, "", input.Namespace, input.ProjectName, input.Path, input.CommitHash)
+		etag, changed, err := s.RestoreFileToVersion(ctx, "", input.Namespace, input.ProjectName, input.Path, input.CommitHash, input.IfMatch)
 		if err != nil {
 			// Distinguishable, actionable messages for the two source-version errors.
 			switch {
@@ -58,12 +63,18 @@ func RestoreFileAtVersionHandler(s storage.StorageService) func(context.Context,
 			case errors.Is(err, storage.ErrRestorePathNotAtCommit):
 				return errResult(&RestoreFileAtVersionOutput{Path: input.Path}, fmt.Sprintf("%q did not exist at commit %s; nothing to restore", input.Path, input.CommitHash))
 			}
-			// A write refusal (corrupted/dangerous/write-disabled) or other error.
-			if text, _, reason, ok := classifyWriteErr(err); ok {
+			// An if_match conflict (current_etag) or a project-state refusal (reason) —
+			// same shape as write_file (contract § 5); classifyWriteErr distinguishes them.
+			if text, currentETag, reason, ok := classifyWriteErr(err); ok {
 				return &mcp.CallToolResult{
-					Content: []mcp.Content{&mcp.TextContent{Text: text}},
-					IsError: true,
-				}, RestoreFileAtVersionOutput{Path: input.Path, Message: reason}, nil
+						Content: []mcp.Content{&mcp.TextContent{Text: text}},
+						IsError: true,
+					}, RestoreFileAtVersionOutput{
+						Path:        input.Path,
+						Conflict:    currentETag != "",
+						CurrentETag: currentETag,
+						Message:     reason,
+					}, nil
 			}
 			return errResult(&RestoreFileAtVersionOutput{Path: input.Path}, fmt.Sprintf("failed to restore file: %v", err))
 		}

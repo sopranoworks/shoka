@@ -107,3 +107,68 @@ func TestRestoreFileAtVersionHandler_Validation(t *testing.T) {
 		t.Fatalf("expected an error result when commit_hash is missing")
 	}
 }
+
+// A stale if_match makes the restore handler report a conflict (isError + conflict:true
+// + current_etag) — the same shape as write_file.
+func TestRestoreFileAtVersionHandler_ConditionalConflict(t *testing.T) {
+	s := newRestoreStorage(t)
+	v1 := commitOf(t, s, "a.md", "first")
+	_ = commitOf(t, s, "a.md", "second") // current is "second"; v1's content differs
+	h := RestoreFileAtVersionHandler(s)
+
+	stale := "0000000000000000000000000000000000000000000000000000000000000000"
+	res, out, err := h(context.Background(), nil, RestoreFileAtVersionInput{
+		Namespace: "ns", ProjectName: "proj", Path: "a.md", CommitHash: v1, IfMatch: &stale,
+	})
+	if err != nil {
+		t.Fatalf("transport error: %v", err)
+	}
+	if res == nil || !res.IsError {
+		t.Fatalf("expected an error result for a stale if_match, got %+v", res)
+	}
+	if !out.Conflict || out.CurrentETag == "" {
+		t.Fatalf("expected conflict:true + current_etag, got %+v", out)
+	}
+	if out.Restored || out.NoChange {
+		t.Fatalf("a conflict must report neither restored nor no_change: %+v", out)
+	}
+}
+
+// The revive handler surfaces a stale if_match as a conflict; the empty-content etag
+// ('still deleted') lets it proceed.
+func TestReviveFileHandler_Conditional(t *testing.T) {
+	s := newRestoreStorage(t)
+	if _, err := s.Write(context.Background(), "", "ns", "proj", "d.md", "body", nil); err != nil {
+		t.Fatal(err)
+	}
+	s.WaitForWAL(10 * time.Second)
+	if err := s.DeleteFile("ns", "proj", "d.md"); err != nil {
+		t.Fatal(err)
+	}
+	s.WaitForWAL(10 * time.Second)
+	h := ReviveFileHandler(s)
+
+	// wrong if_match on a still-deleted file → conflict; current_etag is the absent etag.
+	wrong := "deadbeef"
+	res, out, err := h(context.Background(), nil, ReviveFileInput{
+		Namespace: "ns", ProjectName: "proj", Path: "d.md", IfMatch: &wrong,
+	})
+	if err != nil {
+		t.Fatalf("transport error: %v", err)
+	}
+	if res == nil || !res.IsError || !out.Conflict || out.CurrentETag != etagAbsent {
+		t.Fatalf("expected conflict with current_etag=etagAbsent, got res=%+v out=%+v", res, out)
+	}
+
+	// correct 'still deleted' etag → revives.
+	ea := etagAbsent
+	res2, out2, err := h(context.Background(), nil, ReviveFileInput{
+		Namespace: "ns", ProjectName: "proj", Path: "d.md", IfMatch: &ea,
+	})
+	if err != nil || (res2 != nil && res2.IsError) {
+		t.Fatalf("conditional revive with the absent etag should succeed: err=%v res=%+v", err, res2)
+	}
+	if !out2.Revived {
+		t.Fatalf("expected revived:true, got %+v", out2)
+	}
+}

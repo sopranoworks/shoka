@@ -1010,12 +1010,12 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "revive_file",
-		Description: "Restore a deleted file by re-creating its last content as a NEW commit (forward-only; history is preserved). Pass the path from list_deleted; from_commit optionally overrides the deletion commit. Admin-only. Errors clearly if git no longer has the deletion (cap eviction or external history rewrite).",
+		Description: "Restore a deleted file by re-creating its last content as a NEW commit (forward-only; history is preserved). Pass the path from list_deleted; from_commit optionally overrides the deletion commit. Optional if_match makes the revive conditional (rejected with a conflict if the target changed since); to require the file is still deleted, pass the empty-content etag — omit if_match for a blind revive. Admin-only. Errors clearly if git no longer has the deletion (cap eviction or external history rewrite).",
 	}, tools.LoggedTool(logger, "revive_file", tools.ReviveFileHandler(s)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "restore_file_at_version",
-		Description: "Restore a file's content to a past commit as a NEW forward commit (history is never rewritten; this is not git revert). Pass commit_hash from get_history. Idempotent: if the file's current content already matches that version, nothing is written and no_change:true is returned; otherwise a new commit is made and restored:true is returned. Works on a live OR currently-deleted file (restoring a deleted file un-deletes it forward-only). Requires write access.",
+		Description: "Restore a file's content to a past commit as a NEW forward commit (history is never rewritten; this is not git revert). Pass commit_hash from get_history. Idempotent: if the file's current content already matches that version, nothing is written and no_change:true is returned; otherwise a new commit is made and restored:true is returned. Optional if_match (an etag from read_file) makes it conditional — rejected with a conflict if the file changed since, instead of overwriting; omit it for a blind restore. if_match is ignored on the no-op path (already at that version). Works on a live OR currently-deleted file (restoring a deleted file un-deletes it forward-only). Requires write access.",
 	}, tools.LoggedTool(logger, "restore_file_at_version", tools.RestoreFileAtVersionHandler(s)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{

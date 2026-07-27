@@ -156,7 +156,7 @@ func TestReviveFile_DropsFromDeletedSetSynchronouslyAtAckTime(t *testing.T) {
 		t.Fatalf("pool shutdown: %v", err)
 	}
 
-	if err := s.ReviveFile(context.Background(), "ns", "proj", "a.md", ""); err != nil {
+	if err := s.ReviveFile(context.Background(), "ns", "proj", "a.md", "", nil); err != nil {
 		t.Fatalf("ReviveFile: %v", err)
 	}
 
@@ -365,7 +365,7 @@ func TestDeletedLog_Revive_ForwardOnly(t *testing.T) {
 		t.Fatal("doc.md not in deleted set")
 	}
 
-	if err := s.ReviveFile(context.Background(), "ns", "proj", "doc.md", ""); err != nil {
+	if err := s.ReviveFile(context.Background(), "ns", "proj", "doc.md", "", nil); err != nil {
 		t.Fatalf("revive: %v", err)
 	}
 	drainWAL(t, s)
@@ -396,7 +396,7 @@ func TestDeletedLog_Revive_DivergenceError(t *testing.T) {
 
 	// A bogus from_commit (a 40-hex hash git does not have) → typed divergence error.
 	bogus := "0123456789abcdef0123456789abcdef01234567"
-	err := s.ReviveFile(context.Background(), "ns", "proj", "doc.md", bogus)
+	err := s.ReviveFile(context.Background(), "ns", "proj", "doc.md", bogus, nil)
 	if !errors.Is(err, ErrDeletionDiverged) {
 		t.Fatalf("want ErrDeletionDiverged, got %v", err)
 	}
@@ -422,7 +422,7 @@ func TestDeletedLog_Revive_NameSpecifiedLastResort(t *testing.T) {
 		t.Fatal("precondition: gone.md should not be in the log")
 	}
 
-	if err := s.ReviveFile(context.Background(), "ns", "proj", "gone.md", ""); err != nil {
+	if err := s.ReviveFile(context.Background(), "ns", "proj", "gone.md", "", nil); err != nil {
 		t.Fatalf("name-specified revive: %v", err)
 	}
 	drainWAL(t, s)
@@ -432,7 +432,7 @@ func TestDeletedLog_Revive_NameSpecifiedLastResort(t *testing.T) {
 	}
 
 	// A path git never had → clear divergence error.
-	if err := s.ReviveFile(context.Background(), "ns", "proj", "never-existed.md", ""); !errors.Is(err, ErrDeletionDiverged) {
+	if err := s.ReviveFile(context.Background(), "ns", "proj", "never-existed.md", "", nil); !errors.Is(err, ErrDeletionDiverged) {
 		t.Fatalf("reviving a never-existed path should diverge, got %v", err)
 	}
 }
