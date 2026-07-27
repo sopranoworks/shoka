@@ -1035,7 +1035,7 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "delete_namespace",
-		Description: "Permanently delete an ENTIRE namespace and EVERY project under it. DESTRUCTIVE and irreversible. Requires a super-user.",
+		Description: "Permanently delete an EMPTY namespace. Refused if any project remains — you must delete each project first with delete_project; there is deliberately no cascade/force option, so this never bulk-destroys projects. Irreversible. Requires a super-user.",
 	}, tools.LoggedTool(logger, "delete_namespace", tools.DeleteNamespaceHandler(s)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
