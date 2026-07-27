@@ -77,6 +77,15 @@ type Entry struct {
 	// commit worker honours it after a restart. Defaults to false (agent-author),
 	// so entries written before this field decode to today's behaviour.
 	AuthorIsUser bool
+
+	// Subject is an optional commit-subject override. Empty (the default for every
+	// existing write path) yields commitEntry's per-op default ("Update <path>" etc.),
+	// so entries written before this field decode to today's behaviour. Set by
+	// restore_file_at_version so a restore commit identifies its source version and
+	// history is self-explanatory. It is metadata only — it does not affect the
+	// content-integrity invariant (Size/Version cover Content) nor the machine-readable
+	// Shoka-Op trailer that classifies delete-vs-move.
+	Subject string
 }
 
 // AuxFile is one secondary file write bundled into the same atomic commit as its
@@ -121,6 +130,9 @@ type wireEntry struct {
 	// Move fields, omitempty so write/delete entries are byte-identical to before.
 	MoveFrom string    `json:"move_from,omitempty"`
 	Aux      []wireAux `json:"aux,omitempty"`
+	// Subject is the optional commit-subject override, omitempty so entries that
+	// do not set it are byte-identical to before and older entries decode to "".
+	Subject string `json:"subject,omitempty"`
 }
 
 // wireAux is one AuxFile's on-disk JSON shape: base64 content plus its own
@@ -413,6 +425,7 @@ func readEntryFile(path string, wantSeq uint64) (Entry, error) {
 		AuthorIsUser: w.AuthorIsUser,
 		MoveFrom:     w.MoveFrom,
 		Aux:          aux,
+		Subject:      w.Subject,
 	}, nil
 }
 
@@ -446,6 +459,7 @@ func toWire(e Entry) wireEntry {
 		AuthorIsUser: e.AuthorIsUser,
 		MoveFrom:     e.MoveFrom,
 		Aux:          aux,
+		Subject:      e.Subject,
 	}
 }
 

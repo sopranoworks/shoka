@@ -156,6 +156,16 @@ type StorageService interface {
 	// refresh of the log.
 	ReviveFile(ctx context.Context, namespace, projectName, path, fromCommit string) error
 
+	// RestoreFileToVersion restores path's content to its state at commitHash as a
+	// NEW forward commit (never a history rewrite). It reads that version's content
+	// (reusing ReadFileAtVersion) and, if it already equals the current content,
+	// does nothing and returns changed=false (idempotent no-op); otherwise it writes
+	// it forward via Write (inheriting all index/vector maintenance) and returns the
+	// new etag with changed=true. Distinguishable errors for a missing commit
+	// (ErrRestoreCommitNotFound) and a path absent at that commit
+	// (ErrRestorePathNotAtCommit).
+	RestoreFileToVersion(ctx context.Context, sessionID, namespace, projectName, path, commitHash string) (etag string, changed bool, err error)
+
 	// DiffVersions computes the structured diff of path between two explicit,
 	// immutable commits (fromHash → toHash). It opens an independent PlainOpen
 	// handle and reads only immutable objects under a deadline, holding NO lock

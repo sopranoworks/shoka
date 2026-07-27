@@ -1014,6 +1014,11 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 	}, tools.LoggedTool(logger, "revive_file", tools.ReviveFileHandler(s)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
+		Name:        "restore_file_at_version",
+		Description: "Restore a file's content to a past commit as a NEW forward commit (history is never rewritten; this is not git revert). Pass commit_hash from get_history. Idempotent: if the file's current content already matches that version, nothing is written and no_change:true is returned; otherwise a new commit is made and restored:true is returned. Works on a live OR currently-deleted file (restoring a deleted file un-deletes it forward-only). Requires write access.",
+	}, tools.LoggedTool(logger, "restore_file_at_version", tools.RestoreFileAtVersionHandler(s)))
+
+	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "recover_project",
 		Description: "Recover a project stuck in a 'corrupted' (uncommitted working-tree drift) state by re-syncing its write-path baseline to the ACTUAL on-disk git HEAD and clearing a FALSE corrupted flag. Non-destructive: it neither commits nor discards working-tree content. Use it when a project went corrupted after an external git HEAD move (a host 'git reset', an out-of-band 'git add' landing/revert) even though the working tree is clean — writes are re-enabled. A project with GENUINE uncommitted drift stays corrupted (the response says so); resolve that from the Web UI recover action (accept-working-tree to adopt, accept-head to discard).",
 	}, tools.LoggedTool(logger, "recover_project", tools.RecoverProjectHandler(s)))

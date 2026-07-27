@@ -715,7 +715,7 @@ func ifMatchPtr(expected string) *string {
 func (s *FSGitStorage) write(ctx context.Context, sessionID, namespace, projectName, path, content string, ifMatch *string) (string, error) {
 	// A plain whole-file write is the identity transform: the new bytes are the
 	// caller's content, regardless of the file's current bytes.
-	return s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, false,
+	return s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, false, "",
 		func(_ []byte) ([]byte, error) { return []byte(content), nil })
 }
 
@@ -730,7 +730,7 @@ func (s *FSGitStorage) write(ctx context.Context, sessionID, namespace, projectN
 // for a partial edit the only LLM-mediated bytes are whatever it splices in. No
 // new lock, WAL op, commit branch, or NOTIFY kind: append/patch are, to every
 // observer, just file writes.
-func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespace, projectName, path string, ifMatch *string, requireExisting bool, transform func(current []byte) ([]byte, error)) (string, error) {
+func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespace, projectName, path string, ifMatch *string, requireExisting bool, subject string, transform func(current []byte) ([]byte, error)) (string, error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
 		return "", err
@@ -791,6 +791,7 @@ func (s *FSGitStorage) writeTransformed(ctx context.Context, sessionID, namespac
 			AgentName:    id.AgentName,
 			WorkerID:     id.WorkerID,
 			AuthorIsUser: id.AuthorIsUser,
+			Subject:      subject,
 		}); err != nil {
 			return fmt.Errorf("failed to append to WAL: %w", err)
 		}
