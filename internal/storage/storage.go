@@ -153,8 +153,10 @@ type StorageService interface {
 	// when empty, the deleted-log entry is used, falling back to a name-specified
 	// path-filtered history scan. Returns ErrDeletionDiverged if git no longer has
 	// the deletion (cap eviction / external rewrite), which also triggers a bounded
-	// refresh of the log.
-	ReviveFile(ctx context.Context, namespace, projectName, path, fromCommit string) error
+	// refresh of the log. ifMatch is an optional optimistic-concurrency guard on the
+	// re-create (nil = blind, today's behavior); pass the empty-content etag to assert
+	// the file is still deleted.
+	ReviveFile(ctx context.Context, namespace, projectName, path, fromCommit string, ifMatch *string) error
 
 	// RestoreFileToVersion restores path's content to its state at commitHash as a
 	// NEW forward commit (never a history rewrite). It reads that version's content
@@ -163,8 +165,11 @@ type StorageService interface {
 	// it forward via Write (inheriting all index/vector maintenance) and returns the
 	// new etag with changed=true. Distinguishable errors for a missing commit
 	// (ErrRestoreCommitNotFound) and a path absent at that commit
-	// (ErrRestorePathNotAtCommit).
-	RestoreFileToVersion(ctx context.Context, sessionID, namespace, projectName, path, commitHash string) (etag string, changed bool, err error)
+	// (ErrRestorePathNotAtCommit). ifMatch is an optional optimistic-concurrency guard
+	// on the overwrite (nil = blind, today's behavior); a stale ifMatch yields a
+	// *VersionConflictError when a write would occur, but the idempotent no-op succeeds
+	// regardless of ifMatch (no overwrite = nothing to guard).
+	RestoreFileToVersion(ctx context.Context, sessionID, namespace, projectName, path, commitHash string, ifMatch *string) (etag string, changed bool, err error)
 
 	// DiffVersions computes the structured diff of path between two explicit,
 	// immutable commits (fromHash → toHash). It opens an independent PlainOpen

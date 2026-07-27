@@ -665,14 +665,25 @@ Apply to every tool unless noted:
   where it last existed un-deletes it forward-only).
 - **Input:** `namespace` (opt), `project_name` (**required**), `path`
   (**required**), `commit_hash` (string, **required** — a **git commit hash** from
-  `get_history`, the same convention as `read_file_at_version`; *not* an `etag`).
+  `get_history`, the same convention as `read_file_at_version`; *not* an `etag`),
+  `if_match` (string, **optional** — an **etag** from `read_file` asserting the
+  file's current state; when set and stale the restore is rejected with a conflict
+  instead of overwriting; omit for a blind restore, last-write-wins; see § 5).
 - **Output (restored):** `restored: true`, `no_change: false`, `etag` (the new
   content etag), `path`, `message`.
 - **Output (idempotent no-op):** when the requested version's content **already
   equals the current content**, nothing is written and **no commit is created**;
   the call still succeeds with `no_change: true`, `restored: false`, `etag` (the
   unchanged current etag), `path`, `message`. Callers distinguish the two outcomes
-  by `restored` vs `no_change` (exactly one is true on success).
+  by `restored` vs `no_change` (exactly one is true on success). **`if_match` is
+  ignored on this no-op path:** if the content already equals the requested version
+  the call succeeds as a no-op even when `if_match` is stale — `if_match` guards the
+  *overwrite*, and no overwrite occurs (a deliberate decision — the file is already
+  at the requested state).
+- **Output (conflict):** when `if_match` is supplied, is stale, **and** a write
+  would occur (content differs), the restore is rejected: `isError: true`,
+  structured `conflict: true`, `current_etag: <etag>`, and **no commit is made** —
+  identical shape to `write_file` (§ 5).
 - **Errors:** `isError: true` with a human-readable message — **commit not found**
   (`commit not found: <hash>`) when `commit_hash` is not in the repository, and
   **path absent at that commit** (`"<path>" did not exist at commit <hash>; nothing
@@ -700,8 +711,15 @@ Apply to every tool unless noted:
   recorded deletion commit from the deleted-log is used, falling back to a
   name-specified history lookup). Note `from_commit` names the *deletion* commit,
   **not** the version to restore — this is the key contrast with
-  `restore_file_at_version` (§ 4.19).
+  `restore_file_at_version` (§ 4.19). `if_match` (string, **optional**) makes the
+  re-create conditional: since the target is a deleted file, its current etag is the
+  **empty-content etag** (the SHA-256 of no bytes), so pass **that** to assert the
+  file is *still deleted*; a concurrent re-creation then yields a conflict instead of
+  a silent overwrite. Omit for a blind revive (today's behavior).
 - **Output:** `revived: true`, `path`.
+- **Output (conflict):** when `if_match` is supplied and stale: `isError: true`,
+  `conflict: true`, `current_etag: <etag>`, no commit — same shape as `write_file`
+  (§ 5).
 - **Errors:** `isError: true` when the deletion can no longer be resolved — git no
   longer has the deletion commit (FIFO cap eviction of the deleted-log entry, or an
   external history rewrite). The message is explicit that the deletion record is out

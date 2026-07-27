@@ -41,7 +41,22 @@ var (
 // restores that commit's PARENT blob (the last content before deletion); here
 // commitHash is the commit whose content is restored directly. The two share only
 // the forward-write core (s.Write); revive_file is unchanged.
-func (s *FSGitStorage) RestoreFileToVersion(ctx context.Context, sessionID, namespace, projectName, path, commitHash string) (etag string, changed bool, err error) {
+//
+// ifMatch is an OPTIONAL optimistic-concurrency guard on the OVERWRITE. When non-nil
+// it is threaded into writeTransformed's existing guard, which checks it against the
+// current etag UNDER THE LOCK and returns *VersionConflictError on mismatch — closing
+// the restore-vs-concurrent-write race (the read above is outside the lock; the
+// authoritative check is inside it). When nil (omitted) the behavior is byte-identical
+// to before: a blind last-write-wins.
+//
+// No-op interaction (deliberate — see the add-if-match-to-restore directive §0): if the
+// current content ALREADY equals the requested version, the restore is a no-op and
+// succeeds (changed=false) REGARDLESS of ifMatch. ifMatch guards the overwrite; when no
+// overwrite occurs there is nothing to guard, and the caller's end state (content ==
+// version) is already satisfied. So a stale ifMatch conflicts only when a write would
+// actually happen (content differs). This keeps the guard in ONE place (writeTransformed)
+// with no second checking mechanism.
+func (s *FSGitStorage) RestoreFileToVersion(ctx context.Context, sessionID, namespace, projectName, path, commitHash string, ifMatch *string) (etag string, changed bool, err error) {
 	content, verr := s.ReadFileAtVersion(namespace, projectName, path, commitHash)
 	if verr != nil {
 		// ReadFileAtVersion wraps go-git's two failure modes with stable messages;
@@ -69,11 +84,12 @@ func (s *FSGitStorage) RestoreFileToVersion(ctx context.Context, sessionID, name
 	// critical section behind Write), with a descriptive commit subject so history is
 	// self-explanatory (§3.4). This still rides the shared path — full-text indexPut +
 	// async vectorEnqueue run exactly as for any write; nothing is bypassed. The
-	// identity transform ignores current bytes (a whole-file replace), and ifMatch is
-	// nil (the restore is unconditional; the idempotence check above already made it a
-	// no-op when nothing would change).
+	// identity transform ignores current bytes (a whole-file replace). ifMatch is
+	// threaded into the guard: the authoritative check happens UNDER THE LOCK here
+	// (the ReadFileWithETag above is outside it), so a concurrent write that lands
+	// between the two yields a clean conflict rather than a silent overwrite.
 	subject := fmt.Sprintf("Restore %s to content at %s", path, shortHash(commitHash))
-	newEtag, werr := s.writeTransformed(ctx, sessionID, namespace, projectName, path, nil, false, subject,
+	newEtag, werr := s.writeTransformed(ctx, sessionID, namespace, projectName, path, ifMatch, false, subject,
 		func(_ []byte) ([]byte, error) { return []byte(content), nil })
 	if werr != nil {
 		return "", false, werr

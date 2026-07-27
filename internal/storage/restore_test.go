@@ -38,7 +38,7 @@ func TestRestoreFileToVersion_LiveEarlierVersion(t *testing.T) {
 	histBefore, _ := s.GetHistory("ns", "proj", "a.md", 0)
 	require.Len(t, histBefore, 3)
 
-	etag, changed, err := s.RestoreFileToVersion(ctx, "", "ns", "proj", "a.md", v1)
+	etag, changed, err := s.RestoreFileToVersion(ctx, "", "ns", "proj", "a.md", v1, nil)
 	require.NoError(t, err)
 	assert.True(t, changed, "restoring to a different version must write")
 	assert.NotEmpty(t, etag)
@@ -72,7 +72,7 @@ func TestRestoreFileToVersion_NoOp(t *testing.T) {
 	histBefore, _ := s.GetHistory("ns", "proj", "a.md", 0)
 	nBefore := len(histBefore)
 
-	etag, changed, err := s.RestoreFileToVersion(ctx, "", "ns", "proj", "a.md", v2)
+	etag, changed, err := s.RestoreFileToVersion(ctx, "", "ns", "proj", "a.md", v2, nil)
 	require.NoError(t, err)
 	assert.False(t, changed, "restoring to the already-current version must be a no-op")
 	assert.NotEmpty(t, etag, "no-op still returns the current etag")
@@ -95,7 +95,7 @@ func TestRestoreFileToVersion_UndeletesDeletedFile(t *testing.T) {
 	_, _, rerr := s.ReadFileWithETag("ns", "proj", "gone.md")
 	require.Error(t, rerr, "precondition: file is deleted")
 
-	_, changed, err := s.RestoreFileToVersion(ctx, "", "ns", "proj", "gone.md", v1)
+	_, changed, err := s.RestoreFileToVersion(ctx, "", "ns", "proj", "gone.md", v1, nil)
 	require.NoError(t, err)
 	assert.True(t, changed, "restoring a deleted file must write (un-delete)")
 	require.True(t, s.WaitForWAL(10*time.Second))
@@ -115,12 +115,12 @@ func TestRestoreFileToVersion_EdgeErrors(t *testing.T) {
 
 	// (a) commit does not exist.
 	_, _, err := s.RestoreFileToVersion(ctx, "", "ns", "proj", "exists.md",
-		"0000000000000000000000000000000000000000")
+		"0000000000000000000000000000000000000000", nil)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, ErrRestoreCommitNotFound), "missing commit must be ErrRestoreCommitNotFound, got: %v", err)
 
 	// (b) path did not exist at that (valid) commit.
-	_, _, err = s.RestoreFileToVersion(ctx, "", "ns", "proj", "never-existed.md", good)
+	_, _, err = s.RestoreFileToVersion(ctx, "", "ns", "proj", "never-existed.md", good, nil)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, ErrRestorePathNotAtCommit), "absent-at-commit must be ErrRestorePathNotAtCommit, got: %v", err)
 
@@ -138,7 +138,7 @@ func TestRestoreFileToVersion_RoundTrip(t *testing.T) {
 	vB := writeCommitted(t, s, "rt.md", "state B") // current == B
 
 	// restore to A
-	_, changed, err := s.RestoreFileToVersion(ctx, "", "ns", "proj", "rt.md", vA)
+	_, changed, err := s.RestoreFileToVersion(ctx, "", "ns", "proj", "rt.md", vA, nil)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	require.True(t, s.WaitForWAL(10*time.Second))
@@ -146,7 +146,7 @@ func TestRestoreFileToVersion_RoundTrip(t *testing.T) {
 	assert.Equal(t, "state A", cur)
 
 	// restore to B
-	_, changed, err = s.RestoreFileToVersion(ctx, "", "ns", "proj", "rt.md", vB)
+	_, changed, err = s.RestoreFileToVersion(ctx, "", "ns", "proj", "rt.md", vB, nil)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	require.True(t, s.WaitForWAL(10*time.Second))
@@ -154,7 +154,7 @@ func TestRestoreFileToVersion_RoundTrip(t *testing.T) {
 	assert.Equal(t, "state B", cur)
 
 	// back to A
-	_, changed, err = s.RestoreFileToVersion(ctx, "", "ns", "proj", "rt.md", vA)
+	_, changed, err = s.RestoreFileToVersion(ctx, "", "ns", "proj", "rt.md", vA, nil)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	require.True(t, s.WaitForWAL(10*time.Second))

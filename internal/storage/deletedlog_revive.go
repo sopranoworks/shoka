@@ -33,7 +33,14 @@ var ErrDeletionDiverged = errors.New("deleted file can no longer be restored: th
 // If the resolved commit is gone from git, it returns ErrDeletionDiverged AND
 // triggers the bounded refresh (trigger b). The re-create rides the normal write
 // path, so the live hook drops the path from the deleted set when the commit lands.
-func (s *FSGitStorage) ReviveFile(ctx context.Context, namespace, projectName, path, fromCommit string) error {
+//
+// ifMatch is an OPTIONAL optimistic-concurrency guard threaded into the write, checked
+// under the lock (→ *VersionConflictError on mismatch). Since revive's target is a
+// DELETED file, its current etag is the empty-content etag (sha256 of no bytes) — so a
+// caller that wants "revive only if the file is STILL deleted" passes that empty-content
+// etag as ifMatch, and a concurrent re-creation makes the revive conflict cleanly instead
+// of silently overwriting it. nil (omitted) keeps today's byte-identical blind behavior.
+func (s *FSGitStorage) ReviveFile(ctx context.Context, namespace, projectName, path, fromCommit string, ifMatch *string) error {
 	if !s.deletedLogEnabled {
 		return errors.New("deleted-log is disabled")
 	}
@@ -81,7 +88,7 @@ func (s *FSGitStorage) ReviveFile(ctx context.Context, namespace, projectName, p
 	// Forward-only re-create as a new commit (the existing overwrite-as-new-commit
 	// write path). The commit-land hook also drops rel from the deleted set when the
 	// commit lands.
-	if _, werr := s.Write(ctx, "", namespace, projectName, rel, content, nil); werr != nil {
+	if _, werr := s.Write(ctx, "", namespace, projectName, rel, content, ifMatch); werr != nil {
 		return fmt.Errorf("revive write failed: %w", werr)
 	}
 	// Drop rel from the currently-deleted set NOW, synchronously, instead of waiting for

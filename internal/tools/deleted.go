@@ -61,15 +61,20 @@ func ListDeletedHandler(s storage.StorageService) func(context.Context, *mcp.Cal
 }
 
 type ReviveFileInput struct {
-	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
-	ProjectName string `json:"project_name" jsonschema:"required, the name of the project"`
-	Path        string `json:"path" jsonschema:"required, the within-project path of the deleted file to revive"`
-	FromCommit  string `json:"from_commit,omitempty" jsonschema:"optional, override the deletion commit hash; when omitted the recorded deletion commit (or a name-specified history lookup) is used"`
+	Namespace   string  `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
+	ProjectName string  `json:"project_name" jsonschema:"required, the name of the project"`
+	Path        string  `json:"path" jsonschema:"required, the within-project path of the deleted file to revive"`
+	FromCommit  string  `json:"from_commit,omitempty" jsonschema:"optional, override the deletion commit hash; when omitted the recorded deletion commit (or a name-specified history lookup) is used"`
+	IfMatch     *string `json:"if_match,omitempty" jsonschema:"optional, the etag the target is expected to be at now; if set and stale the revive is rejected with a conflict instead of overwriting. To assert the file is STILL deleted, pass the empty-content etag (sha256 of no bytes). Omit for a blind revive (today's behavior)."`
 }
 
 type ReviveFileOutput struct {
 	Revived bool   `json:"revived"`
 	Path    string `json:"path"`
+	// Conflict is true when a supplied if_match did not match; CurrentETag then holds
+	// the target's actual current etag (same shape as write_file, contract § 5).
+	Conflict    bool   `json:"conflict,omitempty"`
+	CurrentETag string `json:"current_etag,omitempty"`
 }
 
 // ReviveFileHandler re-creates a deleted file forward-only as a new commit.
@@ -86,7 +91,15 @@ func ReviveFileHandler(s storage.StorageService) func(context.Context, *mcp.Call
 		if !utils.IsValidName(input.Namespace) || !utils.IsValidName(input.ProjectName) {
 			return errResult(&ReviveFileOutput{}, "invalid namespace or project_name: only alphanumeric, hyphen, and underscore are allowed")
 		}
-		if err := s.ReviveFile(ctx, input.Namespace, input.ProjectName, input.Path, input.FromCommit); err != nil {
+		if err := s.ReviveFile(ctx, input.Namespace, input.ProjectName, input.Path, input.FromCommit, input.IfMatch); err != nil {
+			// A stale if_match surfaces as a conflict (current_etag), same shape as
+			// write_file (contract § 5); other failures stay generic.
+			if text, currentETag, _, ok := classifyWriteErr(err); ok && currentETag != "" {
+				return &mcp.CallToolResult{
+					Content: []mcp.Content{&mcp.TextContent{Text: text}},
+					IsError: true,
+				}, ReviveFileOutput{Path: input.Path, Conflict: true, CurrentETag: currentETag}, nil
+			}
 			return errResult(&ReviveFileOutput{}, fmt.Sprintf("failed to revive file: %v", err))
 		}
 		return nil, ReviveFileOutput{Revived: true, Path: input.Path}, nil

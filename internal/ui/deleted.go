@@ -88,7 +88,7 @@ func (m *Manager) handleReviveFile(client *uiws.Client, payload json.RawMessage)
 		client.SendError("path is required for REVIVE_FILE")
 		return
 	}
-	if err := m.storage.ReviveFile(context.Background(), p.Namespace, p.ProjectName, p.Path, p.FromCommit); err != nil {
+	if err := m.storage.ReviveFile(context.Background(), p.Namespace, p.ProjectName, p.Path, p.FromCommit, nil); err != nil {
 		// The typed divergence error (and any other failure) is surfaced clearly —
 		// never a silent failure. The client shows it as a non-fatal error toast.
 		client.SendError(fmt.Sprintf("Failed to revive file: %v", err))
