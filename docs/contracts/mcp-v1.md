@@ -243,29 +243,29 @@ of being handed a static one.
 
 ## 4. Tool catalog
 
-The server registers roughly two dozen tools (Source: `cmd/shoka/main.go`). The
-core content, history, and lifecycle surface — plus the deleted-file recovery pair
-— is cataloged below:
+v1 exposes **32 tools**: 31 always registered, plus `ask_the_librarian`, which is
+registered **only when the LLM is configured** (§ 4.33). (Source:
+`cmd/shoka/main.go`.)
 
 ```
 get_server_info  list_projects  create_project  list_files  read_file
 read_file_at_version  write_file  delete_file  append_to_file  patch_file
-move_file  copy_file  get_history  read_summary  list_files_since
-search_files  recover_project  subscribe  unsubscribe
-restore_file_at_version  revive_file  list_deleted
+move_file  copy_file  restore_file_at_version  get_history  get_diff
+read_summary  list_files_since  search_files  ask_the_librarian
+list_deleted  revive_file  subscribe  unsubscribe  recover_project
+delete_project  move_project  rename_project
+create_namespace  delete_namespace  rename_namespace
+namespace_health  namespace_recover
 ```
 
-The former conditional `translate_file` tool was **retired** (see §4.17).
+This catalog is **exhaustive**: a drift test (`cmd/shoka/tool_catalog_drift_test.go`)
+parses the registered tool names from `main.go` and the `### 4.N` headings below and
+fails if any registered tool lacks an entry — so the catalog cannot silently fall
+behind registration again. The former conditional `translate_file` tool was
+**retired** (see §4.17).
 
 `subscribe` / `unsubscribe` register scoped file-change notifications delivered as
-`notifications/message` (the B-45b subscription tools).
-
-> **Not yet cataloged (a known documentation gap).** The server also registers
-> `get_diff`, `ask_the_librarian`, and the namespace/project administration tools
-> (`delete_project`, `move_project`, `rename_project`, `create_namespace`,
-> `delete_namespace`, `rename_namespace`, `namespace_health`, `namespace_recover`).
-> They are omitted here pending a separate documentation pass; this section is
-> therefore not an exhaustive tool list.
+`notifications/message` (the B-45b subscription tools; § 4.23–4.24).
 
 ### 4.0 Common argument conventions
 
@@ -740,6 +740,186 @@ Apply to every tool unless noted:
 - **Permission:** **admin** (`LevelAdmin`) on the target namespace.
 - **Side effects:** none (read-only). (Source: `internal/tools/deleted.go`;
   `cmd/shoka/main.go`.)
+
+### 4.22 `get_diff`
+- **Purpose:** the structured diff of **one file** between two explicit commits.
+  Shoka commits **one file per commit** (§ 7), so this is deliberately a
+  single-file diff, not a commit-wide changeset.
+- **Input:** `namespace` (opt), `project_name` (**required**), `path`
+  (**required**), `from_hash` (**required**), `to_hash` (**required**) — both are
+  **git commit hashes** from `get_history` (not etags).
+- **Output:** `diff` — a `FileDiff`: `path`, `fromHash`, `toHash`, `status`
+  (`"modified" | "added" | "deleted"`), `binary` (bool), `suppressed`
+  (`"" | "binary" | "too_large" | "timeout"`), `hunks` (array of
+  `{oldStart, oldLines, newStart, newLines, lines:[{op:"equal"|"add"|"delete",
+  text}]}`; 1-based line numbers, unified-diff semantics).
+- **Behaviour / edge cases:** `status` is `"added"` when the file did not exist at
+  `from_hash`, `"deleted"` when it does not exist at `to_hash`, else `"modified"`.
+  Because commits are per-file, **comparing two commits in which the named file's
+  content is unchanged returns `status:"modified"` with an empty `hunks` and empty
+  `suppressed`** — the two commits differ (they changed other files) but this file
+  has nothing to show. That is distinct from a **cap hit**, where `hunks` is empty
+  **and** `suppressed` is set (`binary`/`too_large`/`timeout`) — content is never
+  silently truncated to look like "no change".
+- **Permission:** **read** (`LevelRead`).
+- **Side effects:** none (read-only; lock-free git read). (Source:
+  `internal/tools/file.go` `GetDiffHandler`; `internal/storage/diff.go`
+  `DiffVersions`.)
+
+### 4.23 `subscribe`
+- **Purpose:** register scoped file-change notifications for the current MCP
+  session. Matching **external** changes are then pushed to the session as
+  `notifications/message`.
+- **Input:** `pattern` (**required**) — `"<namespace>/<project>/<path>"`;
+  `namespace` and `project` are **literal** (no wildcards); the `path` part is a
+  **prefix** (e.g. `directives/`) or a **single-segment** `path.Match` glob (e.g.
+  `directives/2026-*`). Recursive `**` is not supported. Additive — call again to
+  add more patterns (Redis-`SUBSCRIBE` semantics).
+- **Output:** `subscribed` (bool), `pattern` (the one just added), `patterns` (the
+  session's full set after the call).
+- **Behaviour:** the session receives a `notifications/message` for each external
+  `file.write` / `file.move` / `file.delete` under a matching pattern — **never for
+  its own writes**. The client must issue `logging/setLevel` to receive the
+  messages.
+- **Permission:** **read** (`LevelRead`).
+- **Side effects:** none on storage; mutates only this session's subscription set.
+  (Source: `internal/tools/subscribe.go`.)
+
+### 4.24 `unsubscribe`
+- **Purpose:** remove a previously-registered notification pattern, or clear all of
+  the session's subscriptions.
+- **Input:** `pattern` (opt) — the pattern to remove; **omit to clear ALL** of this
+  session's subscriptions (Redis-`UNSUBSCRIBE` semantics).
+- **Output:** `unsubscribed` (bool), `cleared` (bool — true when all were cleared),
+  `patterns` (the remaining set).
+- **Permission:** **read** (`LevelRead`).
+- **Side effects:** none on storage; mutates only this session's subscription set.
+  (Source: `internal/tools/subscribe.go`.)
+
+### 4.25 `delete_project`
+- **Purpose:** permanently delete an **entire project** — its working tree, git
+  history, and every derivative sibling DB — distinct from `delete_file` (§ 4.8),
+  which removes one file. **Destructive and irreversible.**
+- **Input:** `namespace` (opt), `project_name` (**required**).
+- **Output:** `message`.
+- **Permission:** **admin** (`LevelAdmin`) on the target namespace.
+- **Side effects:** removes the project directory (working tree + `.git`) and its
+  sibling `@<proj>.*.db` files (catalog, index, deleted-log, vector), evicts the
+  in-memory handles, and cascade-cleans every authorization grant that referenced
+  the project. Not recoverable through Shoka. (Source: `internal/tools/lifecycle.go`;
+  `internal/storage/projectlifecycle.go` `DeleteProject`.)
+
+### 4.26 `create_namespace`
+- **Purpose:** create an explicit, empty namespace that is listed even with zero
+  projects and survives deleting its last project.
+- **Input:** `namespace` (**required**).
+- **Output:** `message`.
+- **Permission:** **super-user** — the handler enforces `authz.IsSuperUser` beyond
+  the middleware's namespace-targeted admin (see § 4.0 / `requireSuperUser`).
+- **Side effects:** registers the namespace in the managed set. (Source:
+  `internal/tools/lifecycle.go`; `internal/storage`.)
+
+### 4.27 `delete_namespace`
+- **Purpose:** permanently delete a namespace. **Destructive and irreversible.**
+- **Input:** `namespace` (**required**).
+- **Output:** `message`.
+- **Permission:** **super-user** (enforced in the handler).
+- **Behaviour:** the operation is **empty-only** — it **refuses a namespace that
+  still has projects** (delete each project first, one at a time). The `default`
+  namespace is delete-protected. *(Note: the input schema hint says "removes ALL its
+  projects", which overstates it — the implementation refuses a non-empty namespace.
+  Reported as a description-accuracy nit, § 5 of the completion report; behaviour
+  documented here is the code's.)*
+- **Side effects:** removes the (empty) namespace directory and cascade-cleans any
+  namespace-wide grants. (Source: `internal/tools/lifecycle.go`;
+  `internal/storage/projectlifecycle.go` `DeleteNamespace`.)
+
+### 4.28 `move_project`
+- **Purpose:** relocate an entire project from one namespace to another. The project
+  **name is preserved** (a move is not a rename).
+- **Input:** `namespace` (opt — the **source**), `project_name` (**required**),
+  `new_namespace` (**required** — the **target**, which must already exist).
+- **Output:** `message`.
+- **Permission:** **super-user** (enforced in the handler; a future relaxation is
+  admin-on-both-namespaces).
+- **Behaviour / side effects:** refuses if the target namespace does not exist or
+  already has a project of that name (**no overwrite**), and refuses a same-namespace
+  move. Relocates the project directory **and all sibling DBs as-is** (git history
+  travels; nothing is rebuilt); it is journaled so an interruption is auto-recovered
+  at startup. History is preserved. (Source: `internal/tools/lifecycle.go`;
+  `internal/storage/projectmove.go`.)
+
+### 4.29 `rename_project`
+- **Purpose:** rename a project **within its namespace**.
+- **Input:** `namespace` (opt), `project_name` (**required** — current name),
+  `new_project_name` (**required** — must be free in the namespace).
+- **Output:** `message`.
+- **Permission:** **admin** on the namespace (the project does not leave its
+  namespace, so — unlike `move_project` — it is **not** tightened to super-user).
+- **Behaviour / side effects:** refuses if the new name is taken; relocates the dir
+  and sibling DBs as-is; git history preserved; journaled/recoverable. (Source:
+  `internal/tools/lifecycle.go`; `internal/storage/projectrename.go`.)
+
+### 4.30 `rename_namespace`
+- **Purpose:** relabel an entire namespace (all its projects travel with it).
+- **Input:** `namespace` (**required** — current name), `new_namespace`
+  (**required** — must be free).
+- **Output:** `message`.
+- **Permission:** **super-user** (enforced in the handler). The `default` namespace
+  is rename-protected (refused in storage).
+- **Behaviour / side effects:** one atomic whole-directory rename carries every
+  project + sibling DB; the registry is re-keyed and **both** namespace-wide and
+  every project-specific grant are rewritten; journaled/recoverable. Unlike
+  `delete_namespace` this is **not** empty-only — a populated namespace renames
+  fine. (Source: `internal/tools/lifecycle.go`; `internal/storage/projectrename.go`.)
+
+### 4.31 `namespace_health`
+- **Purpose:** report the managed-namespace health picture (registry-vs-disk drift:
+  missing targets, orphaned sibling DBs, unmanaged/foreign namespaces).
+- **Input:** none.
+- **Output:** `report` — a `HealthReport`, **filtered to the caller's admin scope**:
+  a super-user sees every namespace plus base-level foreign namespaces; a
+  namespace-admin sees only the namespaces it administers (and no foreign listing).
+- **Permission:** **admin** somewhere (`LevelAdmin`, global target — the handler
+  filters the result to the principal's admin namespaces).
+- **Side effects:** none (read-only). (Source: `internal/tools/nshealth.go`.)
+
+### 4.32 `namespace_recover`
+- **Purpose:** apply **one explicit** recovery action to reconcile a drift that
+  `namespace_health` surfaced between the managed registry and on-disk reality.
+- **Input:** `action` (**required**) — one of `drop_missing` (drop a registry record
+  whose on-disk target is confirmed absent), `clean_orphaned` (remove a stray
+  catalog/index/… `.db` with no project dir — requires `project_name`), `adopt`
+  (bring a valid untracked namespace/project under management); `namespace` (opt);
+  `project_name` (opt — **empty targets the whole namespace**).
+- **Output:** `message`.
+- **Permission:** project-level actions need **admin** on the target namespace;
+  **namespace-level** actions (empty `project_name`) are tightened to **super-user**
+  in the handler.
+- **Side effects:** mutates only the managed-set registry / removes a confirmed-stray
+  sibling; it does **not** touch a live project's content. (Source:
+  `internal/tools/nshealth.go`.)
+
+### 4.33 `ask_the_librarian`
+- **Purpose:** ask a natural-language question about a project's documents and get
+  back just an answer, so the calling agent's context is not filled by the corpus.
+- **Registration condition:** **registered only when the LLM is configured**
+  (`services`/librarian config); absent otherwise (the retired-`translate_file`
+  conditional-registration pattern). If the tool is not in the session's tool list,
+  the server has no LLM configured.
+- **Input:** `namespace` (opt), `project_name` (**required**), `question`
+  (**required**), `scope_hint` (opt — a sub-path or topic to focus retrieval).
+- **Output:** `answer` (string), `sources` (array of `{path, snippet?}` — the
+  documents the answer drew on).
+- **What it is (and is not):** the answer is **synthesized from retrieved
+  documents**; retrieval is relevance-ordered with a bounded recency preference. It
+  is a fast **reader** of the corpus, **not** an authority on current state — treat
+  it as a starting point and verify specifics against the cited `sources`. Detail:
+  `design/2026-07-25-embedding-and-semantic-search-findings.md`.
+- **Permission:** **read** (`LevelRead`) on the target namespace/project; the inner
+  read/list/search tools it uses are in-process, not separately MCP-exposed.
+- **Side effects:** none on storage (read-only consultation). (Source:
+  `internal/tools/librarian.go`; `cmd/shoka/main.go`.)
 
 ---
 
