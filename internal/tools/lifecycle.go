@@ -120,7 +120,7 @@ func CreateNamespaceHandler(s namespaceManager) func(context.Context, *mcp.CallT
 }
 
 type DeleteNamespaceInput struct {
-	Namespace string `json:"namespace" jsonschema:"required, the name of the namespace to delete (removes ALL its projects)"`
+	Namespace string `json:"namespace" jsonschema:"required, the name of the EMPTY namespace to delete; refused if any project remains — delete each project first with delete_project (there is deliberately no cascade/force option)"`
 }
 
 type DeleteNamespaceOutput struct {
