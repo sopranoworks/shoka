@@ -93,6 +93,10 @@ var toolLevels = map[string]authz.Level{
 	"move_file":      authz.LevelWrite,
 	"copy_file":      authz.LevelWrite,
 	"delete_file":    authz.LevelWrite,
+	// restore_file_at_version rewrites a file's content forward (a plain new commit)
+	// to a past version — a write, not a history rewrite, so it is write-level like
+	// write_file (NOT admin like revive_file, which is deleted-file recovery).
+	"restore_file_at_version": authz.LevelWrite,
 	// admin
 	"recover_project": authz.LevelAdmin,
 	// B-28 deleted-file log (the 2026-06-18 directive): listing/reviving deleted files

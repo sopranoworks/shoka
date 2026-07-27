@@ -97,6 +97,12 @@ func (s *FSGitStorage) commitEntry(ctx context.Context, e wal.Entry) error {
 		}
 		subject, event = "Update "+e.Path, "file_written"
 	}
+	// Optional per-entry commit-subject override (restore_file_at_version): keep the
+	// per-op change-event kind, but let the entry name a more descriptive subject so
+	// history is self-explanatory. Empty for every other write path (today's default).
+	if e.Subject != "" {
+		subject = e.Subject
+	}
 	if newTree == baseTree {
 		// Identical rewrite or delete of an untracked path: nothing to record.
 		return nil
