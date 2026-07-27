@@ -173,6 +173,52 @@ func (s *FSGitStorage) clearVectorProjectReady(namespace, projectName string) {
 	s.vecStoreMu.Unlock()
 }
 
+// transferVectorReady moves a project's chunk-index readiness from an old key to a
+// new key on relocation (rename_project / move_project / rename_namespace), and
+// removes the stale old-key entry (fix-index-delete-race §2). evictProjectHandles
+// closes the store handles but intentionally does NOT touch vecReady; readiness is
+// resolved here, at the relocation site, because only here are both keys known.
+//
+// Transfer (not clear) is correct because the .vector.db is relocated INTACT and its
+// keys are project-relative paths that a project-level rename/move does not change —
+// a store that was complete for the old key is complete for the new key. So if the
+// project was ready before, hybrid at the new key is immediately full (no needless
+// "still building" degrade); if it was mid-build, the new key stays unready and the
+// next reconcile sets it. Either way the old-key entry is deleted, not left as
+// harmless garbage.
+func (s *FSGitStorage) transferVectorReady(oldNs, oldProj, newNs, newProj string) {
+	oldKey := projectKey(oldNs, oldProj)
+	newKey := projectKey(newNs, newProj)
+	s.vecStoreMu.Lock()
+	was := s.vecReady[oldKey]
+	delete(s.vecReady, oldKey)
+	if was {
+		s.vecReady[newKey] = true
+	}
+	s.vecStoreMu.Unlock()
+}
+
+// workingTreeHas reports whether rel currently exists as a regular file in the
+// project's working tree. The vector embed presence guard uses it so a queued embed
+// can never resurrect a path removed since it was enqueued (fix-index-delete-race).
+func (s *FSGitStorage) workingTreeHas(namespace, projectName, rel string) bool {
+	projectPath, err := s.getProjectPath(namespace, projectName)
+	if err != nil {
+		return false
+	}
+	full, _, err := relWithin(projectPath, rel)
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(full)
+	return err == nil && !info.IsDir()
+}
+
+// VectorEmbedSkippedGone returns how many async embeds were skipped by the presence
+// guard because the file had been removed before the embed ran (the delete/embed
+// ordering-race guard firing).
+func (s *FSGitStorage) VectorEmbedSkippedGone() int64 { return s.vecEmbedSkippedGone.Load() }
+
 // discardAllVectorStores closes and removes all in-memory vector store handles.
 // The on-disk files remain — they are rebuilt by the sweep when it detects the
 // model mismatch.
@@ -388,9 +434,22 @@ func contentHash(content []byte) []byte {
 // WARNed rather than silently stored partial — the no-truncation backstop.
 func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, rel string, content []byte) (int, error) {
 	// Each return path increments exactly one observable counter (vecEmbedded on
-	// success, vecFailedEmbed on failure); broadcast progress afterwards so waiters
-	// wake deterministically.
+	// success, vecFailedEmbed on failure, vecEmbedSkippedGone on the presence-guard
+	// skip); broadcast progress afterwards so waiters wake deterministically.
 	defer s.notifyVecProgress()
+	// Presence guard (delete/embed ordering race — fix-index-delete-race §1). The
+	// vector embed is asynchronous, so an embed enqueued by an earlier write can run
+	// AFTER a later delete_file (or move_file's source removal) whose synchronous
+	// vectorDelete removed nothing (the file was not yet embedded). Without this,
+	// that stale embed re-inserts the path and hybrid returns a phantom semantic hit
+	// for a file read_file 404s. If the path is gone from the working tree, drop any
+	// chunks for it and skip — the working tree is authoritative for existence. This
+	// covers BOTH the delete and move-source variants of the race (same code path).
+	if !s.workingTreeHas(namespace, projectName, rel) {
+		s.vectorDelete(namespace, projectName, rel)
+		s.vecEmbedSkippedGone.Add(1)
+		return 0, nil
+	}
 	cfg := s.currentVecConfig()
 	if cfg == nil {
 		return 0, fmt.Errorf("vectorindex: not configured")
@@ -431,6 +490,16 @@ func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, 
 			s.vecFailedEmbed.Add(1)
 			return dims, err
 		}
+	}
+	// Re-check existence just before the store write: the embed above may take many
+	// milliseconds (a network call per chunk), and a delete that COMPLETED during it
+	// has already os.Remove'd the file (delete_file removes the file under its lock).
+	// This shrinks the guard's TOCTOU window from the whole embed duration to the two
+	// adjacent statements below, so a concurrent delete cannot resurrect the path.
+	if !s.workingTreeHas(namespace, projectName, rel) {
+		s.vectorDelete(namespace, projectName, rel)
+		s.vecEmbedSkippedGone.Add(1)
+		return dims, nil
 	}
 	if err := st.PutFileChunks(rel, contentHash(content), cvs); err != nil {
 		s.vecFailedEmbed.Add(1)
