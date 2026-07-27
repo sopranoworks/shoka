@@ -26,8 +26,14 @@ Practical guidance. For exact schemas and semantics, see `docs/contracts/mcp-v1.
    Use `read_summary` for a single file when you want metadata + excerpt, not body.
 4. **Find prior work / failures:** `search_files(query=…, search_in="both")`.
    This reaches retired and `status: failed` documents.
-5. **Recover lost content:** `get_history(path=…)` to find a commit, then
-   `read_file_at_version(path=…, commit_hash=…)`, then `write_file` to restore.
+5. **Recover lost content / roll back to a past version:** `get_history(path=…)`
+   to find the commit you want, then `restore_file_at_version(path=…,
+   commit_hash=…)` — one call that reads that version and writes it forward as a
+   new commit (idempotent: `no_change:true` and no commit if it already matches).
+   The manual equivalent (`read_file_at_version` → `write_file`) still works if you
+   want to inspect the content first. To recover a file *someone deleted*, prefer
+   `list_deleted` + `revive_file` (see `deprecation-and-deletion.md` for which to
+   use).
 6. **Small edit without resending the file:** `patch_file(old_string=…,
    new_string=…)` replaces **one unique** occurrence — zero or multiple matches is
    an error, so include enough surrounding context to make `old_string` unique.
