@@ -243,18 +243,29 @@ of being handed a static one.
 
 ## 4. Tool catalog
 
-v1 exposes **19 tools**, all always registered. (Source: `cmd/shoka/main.go`.)
-The former conditional `translate_file` tool was **retired** (see §4.17).
+The server registers roughly two dozen tools (Source: `cmd/shoka/main.go`). The
+core content, history, and lifecycle surface — plus the deleted-file recovery pair
+— is cataloged below:
 
 ```
 get_server_info  list_projects  create_project  list_files  read_file
 read_file_at_version  write_file  delete_file  append_to_file  patch_file
 move_file  copy_file  get_history  read_summary  list_files_since
 search_files  recover_project  subscribe  unsubscribe
+restore_file_at_version  revive_file  list_deleted
 ```
+
+The former conditional `translate_file` tool was **retired** (see §4.17).
 
 `subscribe` / `unsubscribe` register scoped file-change notifications delivered as
 `notifications/message` (the B-45b subscription tools).
+
+> **Not yet cataloged (a known documentation gap).** The server also registers
+> `get_diff`, `ask_the_librarian`, and the namespace/project administration tools
+> (`delete_project`, `move_project`, `rename_project`, `create_namespace`,
+> `delete_namespace`, `rename_namespace`, `namespace_health`, `namespace_recover`).
+> They are omitted here pending a separate documentation pass; this section is
+> therefore not an exhaustive tool list.
 
 ### 4.0 Common argument conventions
 
@@ -643,6 +654,92 @@ Apply to every tool unless noted:
   the source.
 - **Side effects:** identical to `write_file` — WAL entry, git commit,
   webhook. (Source: `internal/tools/copy.go`; `cmd/shoka/main.go`.)
+
+### 4.19 `restore_file_at_version`
+- **Purpose:** restore a file's content to its state at a given commit, as an
+  **ordinary new commit** written forward. This is **not** `git revert` and not a
+  history rewrite — nothing in history is removed, reordered, or rewritten; the old
+  versions and every intervening change remain, and the restore is simply a new
+  commit whose content happens to equal an older version. Works on a **live** file
+  (rolling back a bad edit) or a **currently-deleted** one (restoring the commit
+  where it last existed un-deletes it forward-only).
+- **Input:** `namespace` (opt), `project_name` (**required**), `path`
+  (**required**), `commit_hash` (string, **required** — a **git commit hash** from
+  `get_history`, the same convention as `read_file_at_version`; *not* an `etag`).
+- **Output (restored):** `restored: true`, `no_change: false`, `etag` (the new
+  content etag), `path`, `message`.
+- **Output (idempotent no-op):** when the requested version's content **already
+  equals the current content**, nothing is written and **no commit is created**;
+  the call still succeeds with `no_change: true`, `restored: false`, `etag` (the
+  unchanged current etag), `path`, `message`. Callers distinguish the two outcomes
+  by `restored` vs `no_change` (exactly one is true on success).
+- **Errors:** `isError: true` with a human-readable message — **commit not found**
+  (`commit not found: <hash>`) when `commit_hash` is not in the repository, and
+  **path absent at that commit** (`"<path>" did not exist at commit <hash>; nothing
+  to restore`) when the path was not a file at that commit. A write refusal
+  (`reason: "corrupted" | "dangerous" | "write_disabled"`, § 7) surfaces as for
+  `write_file`.
+- **Permission:** **write** (`LevelWrite`) — a forward write, not deleted-file
+  recovery (contrast `revive_file`, § 4.20, which is admin).
+- **Side effects:** on a real restore, identical to `write_file` — WAL entry,
+  background git commit, `file_written` webhook — except the commit subject is
+  **`Restore <path> to content at <shortHash>`** (12-char hash) so the restore is
+  recognizable in history. The no-op writes nothing (no WAL entry, no commit, no
+  webhook). It rides the ordinary write path, so full-text and semantic indexes
+  update exactly as for any write. (Source: `internal/tools/restore.go`;
+  `internal/storage/restore.go`; `cmd/shoka/main.go`.)
+
+### 4.20 `revive_file`
+- **Purpose:** recover a file removed by `delete_file`, re-creating it **forward-only**
+  as a new commit (history preserved, never a rewrite). It restores the content that
+  existed **just before** the deletion — the blob at the **parent** of the deletion
+  commit.
+- **Input:** `namespace` (opt), `project_name` (**required**), `path`
+  (**required** — the within-project path of the deleted file, from `list_deleted`),
+  `from_commit` (string, opt — **the deletion commit** to use; when omitted, the
+  recorded deletion commit from the deleted-log is used, falling back to a
+  name-specified history lookup). Note `from_commit` names the *deletion* commit,
+  **not** the version to restore — this is the key contrast with
+  `restore_file_at_version` (§ 4.19).
+- **Output:** `revived: true`, `path`.
+- **Errors:** `isError: true` when the deletion can no longer be resolved — git no
+  longer has the deletion commit (FIFO cap eviction of the deleted-log entry, or an
+  external history rewrite). The message is explicit that the deletion record is out
+  of sync with git.
+- **Permission:** **admin** (`LevelAdmin`) on the target namespace — it is a
+  privileged recovery op and is structurally tied to the per-project deleted-file
+  log.
+- **Side effects:** the forward re-create is an ordinary `write_file`-equivalent
+  commit (WAL entry, background commit, `file_written` webhook); additionally the
+  path is dropped from the currently-deleted set so `list_deleted` is immediately
+  correct. (Source: `internal/tools/deleted.go`;
+  `internal/storage/deletedlog_revive.go`; `cmd/shoka/main.go`.)
+
+> **`restore_file_at_version` vs `revive_file` — do not confuse them.** They are
+> complementary, and neither supersedes the other.
+>
+> | | `restore_file_at_version` (§ 4.19) | `revive_file` (§ 4.20) |
+> |---|---|---|
+> | commit argument | `commit_hash` = **the commit whose content you want** | `from_commit` = **the deletion commit** |
+> | content restored | the blob **at** that commit | the blob at that commit's **parent** (last content before deletion) |
+> | applies to | live **or** deleted files | deleted files only (needs a deletion commit + the deleted-log) |
+> | permission | write | admin |
+> | idempotent no-op | yes (`no_change:true` when already matching) | n/a |
+>
+> **Reach for `revive_file`** to bring back a file someone deleted (you do not need
+> to know any commit — `list_deleted` gives you the path). **Reach for
+> `restore_file_at_version`** to roll a live file back to a known-good commit, or to
+> restore a specific older version when you know the exact commit.
+
+### 4.21 `list_deleted`
+- **Purpose:** list a project's **currently-deleted** files — a cheap read of the
+  per-project deleted-file log (no git walk). Pair it with `revive_file` (§ 4.20).
+- **Input:** `namespace` (opt), `project_name` (**required**).
+- **Output:** `deleted` — array of `{path, deletion_commit, deleted_at}`
+  (`deleted_at` is RFC3339, UTC).
+- **Permission:** **admin** (`LevelAdmin`) on the target namespace.
+- **Side effects:** none (read-only). (Source: `internal/tools/deleted.go`;
+  `cmd/shoka/main.go`.)
 
 ---
 
