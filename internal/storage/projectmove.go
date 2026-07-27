@@ -133,6 +133,10 @@ func (s *FSGitStorage) MoveProject(ctx context.Context, oldNs, projectName, newN
 	if cerr := s.completeMoveAfterRename(ctx, oldNs, projectName, newNs); cerr != nil {
 		return fmt.Errorf("move: complete %s/%s → %s/%s: %w", oldNs, projectName, newNs, projectName, cerr)
 	}
+	// The .vector.db traveled intact; transfer its readiness to the new key so hybrid
+	// is immediately full there (no needless "still building" degrade) and drop the
+	// stale old-key entry.
+	s.transferVectorReady(oldNs, projectName, newNs, projectName)
 	s.clearOpJournal()
 	return nil
 }
