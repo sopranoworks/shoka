@@ -121,6 +121,9 @@ func (s *FSGitStorage) RenameProject(ctx context.Context, namespace, oldName, ne
 	if cerr := s.completeRenameProject(ctx, namespace, oldName, newName); cerr != nil {
 		return fmt.Errorf("rename: complete %s/%s → %s/%s: %w", namespace, oldName, namespace, newName, cerr)
 	}
+	// The .vector.db traveled intact; transfer its readiness to the new key and drop
+	// the stale old-key entry (fix-index-delete-race §2).
+	s.transferVectorReady(namespace, oldName, namespace, newName)
 	s.clearOpJournal()
 	return nil
 }
@@ -246,6 +249,12 @@ func (s *FSGitStorage) RenameNamespace(ctx context.Context, oldName, newName str
 
 	if cerr := s.completeRenameNamespace(ctx, oldName, newName); cerr != nil {
 		return fmt.Errorf("rename: complete namespace %s → %s: %w", oldName, newName, cerr)
+	}
+	// Every project's .vector.db traveled with the namespace dir intact; transfer each
+	// one's readiness to the new namespace key and drop the stale old-key entries
+	// (fix-index-delete-race §2).
+	for _, p := range projects {
+		s.transferVectorReady(oldName, p, newName, p)
 	}
 	s.clearOpJournal()
 	return nil

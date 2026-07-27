@@ -209,6 +209,11 @@ type FSGitStorage struct {
 	vecRebuilds           atomic.Int64
 	vecSweepRuns          atomic.Int64
 	vecSweepAborts        atomic.Int64
+	// vecEmbedSkippedGone counts embeds skipped because the file vanished from the
+	// working tree before the (async) embed ran — the delete/embed ordering-race
+	// guard firing (fix-index-delete-race). A queued embed for a since-deleted or
+	// moved-away path is dropped instead of resurrecting it as a phantom hit.
+	vecEmbedSkippedGone atomic.Int64
 	// vecSweepsDone counts COMPLETED reconcile passes (incremented at the end of
 	// reconcileAllVectors), as opposed to vecSweepRuns which ticks at the start.
 	// Tests wait on this (via the vecProgress signal) to know the initial sweep's
