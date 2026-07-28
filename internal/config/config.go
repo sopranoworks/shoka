@@ -163,6 +163,21 @@ func (w WebAuthnConfig) Enabled() bool { return w.RPID != "" }
 type MCPConfig struct {
 	Plain PlainTransportConfig `yaml:"plain"`
 	OAuth OAuthTransportConfig `yaml:"oauth"`
+	// SessionTimeout reaps an MCP session that has received no client->server
+	// request (POST) for this idle duration, freeing its entry in the stateful
+	// StreamableHTTP handler's session map. It is the SDK's own idle timer
+	// (StreamableHTTPOptions.SessionTimeout): each request RESETS it, so it is a
+	// true inactivity timeout, never an absolute cap on a session's lifetime — a
+	// long-lived session that is merely idle survives as long as it stays active.
+	// It applies to BOTH transports (one shared handler factory). 0/unset resolves
+	// in applyDefaults to defaultMCPSessionTimeout (72h), chosen to outlast every
+	// realistic idle gap in normal use (an agent between turns, a coder session
+	// left open across a weekend) while still bounding an ABANDONED connection's
+	// lifetime so leaked sessions cannot accumulate across a long server uptime.
+	// The SDK client does not ping by default, so this must stay generous; an
+	// operator with a longer idle pattern can raise it. There is deliberately no
+	// max-session cap (see the 2026-07-26 reap-idle-mcp-sessions directive report).
+	SessionTimeout Duration `yaml:"session_timeout"`
 }
 
 // PlainTransportConfig is the normal/internal MCP transport. With BearerAuth off
@@ -617,6 +632,14 @@ const (
 	defaultAuthorizationCodeTTL = Duration(time.Minute)
 )
 
+// defaultMCPSessionTimeout is the idle-reap timeout for MCP sessions when
+// server.mcp.session_timeout is unset (see MCPConfig.SessionTimeout). 72h clears
+// the longest realistic idle gap in Shoka's single-operator workflow — a coder
+// session left open across a full weekend — while still bounding an abandoned
+// connection so leaked session-map entries cannot grow unbounded over a long
+// uptime. The reap is idle-reset by the SDK, so an active session is never cut.
+const defaultMCPSessionTimeout = Duration(72 * time.Hour)
+
 // applyDefaults fills zero-valued storage-redesign tunables with the defaults
 // from the directive (§12). These defaults also live in the component packages
 // (so a zero value remains safe there); resolving them here keeps the wired
@@ -700,6 +723,14 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Server.MCP.OAuth.AuthorizationCodeTTL <= 0 {
 		c.Server.MCP.OAuth.AuthorizationCodeTTL = defaultAuthorizationCodeTTL
+	}
+	// MCP idle-session reap (2026-07-26 reap-idle-mcp-sessions): 0/unset/negative
+	// resolves to the finite 72h default rather than the SDK's "never reap" — the
+	// hardening intent is that an abandoned session is ALWAYS eventually bounded.
+	// The reap is idle-reset (see MCPConfig.SessionTimeout), so this never cuts an
+	// active or legitimately-idle-but-alive session.
+	if c.Server.MCP.SessionTimeout <= 0 {
+		c.Server.MCP.SessionTimeout = defaultMCPSessionTimeout
 	}
 	// Backup scheduler (B-70): default a 24h cadence and whole-store scope.
 	// Enabled defaults to FALSE (BackupConfig.IsEnabled); retention_count defaults

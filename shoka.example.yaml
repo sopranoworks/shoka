@@ -29,6 +29,15 @@ server:
   # Put BOTH ports behind an external TLS-terminating reverse proxy (nginx, etc.);
   # there is no `tls` block here. See README / docs/OPERATIONS.md ("TLS").
   mcp:
+    # Idle-session reap. A stateful MCP session is closed and its handler-map
+    # entry freed after this long with NO client->server request. It is an IDLE
+    # timer (every request resets it), so an active or merely-idle-but-alive
+    # session is never cut — it only bounds ABANDONED connections so leaked
+    # sessions can't accumulate over a long uptime. Default (unset) is 72h, which
+    # clears the longest realistic idle gap (a coder session left open across a
+    # weekend). Clients don't ping by default, so keep this generous. Shared by
+    # both transports below.
+    # session_timeout: "72h"
     # Plain transport — normal/internal. Register with:
     #   claude mcp add --transport http shoka http://localhost:8081/mcp
     plain:

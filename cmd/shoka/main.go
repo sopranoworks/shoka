@@ -738,10 +738,17 @@ func main() {
 	// reaper — shared by both legs; duplicating any of them is the only way to
 	// introduce a cross-transport race. No MCP TLS: Shoka terminates none; both
 	// ports sit behind an external TLS-terminating reverse proxy.
+	// SessionTimeout reaps sessions that go idle (no client->server POST) for the
+	// configured duration, freeing their entry in each handler's session map. It is
+	// the SDK's idle timer — reset by every request, so an active or legitimately
+	// idle-but-alive session is never cut — and bounds only ABANDONED connections
+	// (see config.MCPConfig.SessionTimeout; applyDefaults resolves unset to 72h).
+	// Both handlers get the same value.
+	mcpSessionTimeout := cfg.Server.MCP.SessionTimeout.Std()
 	newMCPHandler := func() http.Handler {
 		return mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 			return mcpServer
-		}, &mcp.StreamableHTTPOptions{Logger: logger})
+		}, &mcp.StreamableHTTPOptions{Logger: logger, SessionTimeout: mcpSessionTimeout})
 	}
 
 	// Plain (internal) transport: static-bearer iff bearer_auth (validated against
