@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -83,6 +84,7 @@ server:
     tls:
       enabled: false
   mcp:
+    session_timeout: "48h"
     plain:
       listen: ":8081"
       external_url: "http://localhost:8081"
@@ -153,4 +155,6 @@ webhooks:
 	assert.True(t, cfg.Server.Debug.DumpHTTP)
 	assert.Equal(t, ":8082", cfg.Server.MCP.OAuth.Listen)
 	assert.True(t, cfg.Server.MCP.Plain.BearerAuth)
+	assert.Equal(t, 48*time.Hour, cfg.Server.MCP.SessionTimeout.Std(),
+		"server.mcp.session_timeout must decode as an idle-reap duration")
 }
