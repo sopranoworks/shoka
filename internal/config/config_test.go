@@ -264,6 +264,17 @@ func TestLoad_MCPTransportPresence(t *testing.T) {
 	})
 }
 
+// TestLoad_MCPSessionTimeout: an explicit server.mcp.session_timeout is honoured
+// (idle-reap tunable, shared by both transports); a zero/absent value falls to the
+// 72h default (covered by TestLoad_StorageRedesignDefaults).
+func TestLoad_MCPSessionTimeout(t *testing.T) {
+	body := "server:\n  http:\n    listen: \":8080\"\n  mcp:\n    session_timeout: \"6h\"\n    plain:\n      listen: \":8081\"\nstorage:\n  base_dir: \"/tmp/shoka\"\n"
+	cfg, err := Load(writeConfig(t, body))
+	require.NoError(t, err)
+	assert.Equal(t, 6*time.Hour, cfg.Server.MCP.SessionTimeout.Std(),
+		"an explicit session_timeout must not be overwritten by the 72h default")
+}
+
 func TestLoad_AuthDefaultsDisabled(t *testing.T) {
 	yamlContent := `
 server:
@@ -511,6 +522,10 @@ func TestLoad_StorageRedesignDefaults(t *testing.T) {
 
 	// notification center ring buffer defaults to 1000.
 	assert.Equal(t, 1000, cfg.Notify.MaxEntries)
+
+	// MCP idle-session reap: unset resolves to the finite 72h default (never the
+	// SDK's "never reap"), so an abandoned session is always eventually bounded.
+	assert.Equal(t, 72*time.Hour, cfg.Server.MCP.SessionTimeout.Std())
 }
 
 func TestLoad_StorageRedesignOverrides(t *testing.T) {
