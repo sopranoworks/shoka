@@ -240,6 +240,34 @@ func (s *FSGitStorage) VectorConfigured() bool {
 	return s.vecConfig != nil
 }
 
+// VectorStatusInfo is a read-only view of the LIVE vector-index configuration for
+// status surfaces (Settings → Classifier). It reflects the config the vector
+// worker is actually using — set at startup and swapped on config reload — so a
+// status panel sourced from it can never drift from the running embedder.
+type VectorStatusInfo struct {
+	Configured bool
+	Provider   string
+	Model      string
+	BaseURL    string
+}
+
+// VectorStatus returns the live vector-index configuration view under the lock.
+// When the index is inactive (nil config: classifier disabled or an embedder
+// build failed) it returns the zero value (Configured=false).
+func (s *FSGitStorage) VectorStatus() VectorStatusInfo {
+	s.vecMu.Lock()
+	defer s.vecMu.Unlock()
+	if s.vecConfig == nil {
+		return VectorStatusInfo{}
+	}
+	return VectorStatusInfo{
+		Configured: true,
+		Provider:   s.vecConfig.Provider,
+		Model:      s.vecConfig.Model,
+		BaseURL:    s.vecConfig.BaseURL,
+	}
+}
+
 // vectorForRead returns the open vector store for a project without ever creating
 // one. Returns nil if no store is registered and none can be opened, or if the
 // model/dimensions don't match the current config (triggering a rebuild).
