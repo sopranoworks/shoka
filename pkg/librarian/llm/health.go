@@ -61,6 +61,51 @@ func CheckHealth(ctx context.Context, cfg LLMConfig) HealthResult {
 	return HealthResult{Kind: HealthReady}
 }
 
+// CheckEmbedHealth is the classifier's equivalent of CheckHealth: it makes ONE
+// minimal EMBEDDING call to verify the embedder config end to end (provider +
+// embedding model + the env API key + endpoint reachability) and requires a
+// non-empty vector back. It is deliberately cheap — a single one-word input, far
+// less than a chat completion — so a declared classifier can be probed at startup
+// without meaningful cost. It reuses CheckHealth's error→kind classification, so
+// the same taxonomy (and the same abort table) applies to both capabilities. It
+// never returns the key or any secret.
+func CheckEmbedHealth(ctx context.Context, cfg LLMConfig) HealthResult {
+	if cfg.Provider == "" || cfg.Model == "" {
+		return HealthResult{Kind: HealthMisconfigured, Detail: "provider and embedding model are required"}
+	}
+	if envs := apiKeyEnvVars(cfg.Provider); len(envs) > 0 && allEnvEmpty(envs) {
+		return HealthResult{Kind: HealthAuthFailed, Detail: missingKeyDetail(envs)}
+	}
+	embedder, err := NewEmbedder(cfg)
+	if err != nil {
+		return HealthResult{Kind: HealthMisconfigured, Detail: clip(err.Error())}
+	}
+	vec, err := embedder.Embed(ctx, "ping")
+	if err != nil {
+		return classifyError(err)
+	}
+	if vec == nil || len(vec.Values) == 0 {
+		// A 200 that carries no vector is not usable — treat it as a bad response
+		// rather than reporting ready and failing on every real embed later.
+		return HealthResult{Kind: HealthMisconfigured, Detail: "the embedding endpoint returned an empty vector"}
+	}
+	return HealthResult{Kind: HealthReady}
+}
+
+// ClassifyError exposes the same error→HealthResult mapping the health-checks use,
+// for callers that already HAVE a failed call and must classify it WITHOUT making
+// another request. ask_the_librarian uses it to turn a call-time failure into the
+// curated kind/detail an agent can act on (the librarian's tool loop wraps the SDK
+// error with %w, so errors.As reaches it here). The returned Detail is
+// secret-free — the api key lives only in a request header, which none of the
+// fields read here expose.
+func ClassifyError(err error) HealthResult {
+	if err == nil {
+		return HealthResult{Kind: HealthReady}
+	}
+	return classifyError(err)
+}
+
 // apiKeyEnvVars names the environment variable(s) each provider's SDK reads its
 // key from, primary first, or nil for an unknown provider. Gemini's genai SDK
 // reads either GEMINI_API_KEY or GOOGLE_API_KEY (GOOGLE_API_KEY wins if both are

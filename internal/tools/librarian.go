@@ -10,6 +10,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/utils"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 // classifierEmbedAdapter adapts librarian.Classifier to librariansrc.ChunkEmbedder.
@@ -51,7 +52,30 @@ type AskTheLibrarianOutput struct {
 	// calling agent's context is not filled (B-73).
 	Answer  string                  `json:"answer"`
 	Sources []AskTheLibrarianSource `json:"sources,omitempty"`
+
+	// Curated failure classification (2026-07-30). When the backend fails at call
+	// time these carry the SAME taxonomy the startup health-check uses, so a
+	// calling agent can branch — retry, fall back to search_files, or abort —
+	// instead of parsing an opaque error string. Empty on success.
+	Kind      string `json:"kind,omitempty"`      // ready|model_not_found|auth_failed|unreachable|misconfigured
+	Detail    string `json:"detail,omitempty"`    // short, secret-free explanation (never the API key)
+	Retryable bool   `json:"retryable,omitempty"` // true only for a transient (unreachable) failure
 }
+
+// CallHealthReporter receives the classification of a REAL call's outcome so the
+// status snapshot can reflect reality without any polling — the evidence is a
+// side effect of traffic that was happening anyway. Implementations must be safe
+// for concurrent use and must debounce, so a burst of failing calls cannot thrash
+// the snapshot. May be nil (no reporting).
+type CallHealthReporter interface {
+	ReportCallHealth(res llm.HealthResult)
+}
+
+// retryableKind reports whether an agent should consider retrying. Only an
+// unreachable backend is transient; a wrong model, a bad key or a malformed
+// request will fail identically on every retry, so those are reported as
+// non-retryable and the agent should fall back or abort instead of spinning.
+func retryableKind(k llm.HealthKind) bool { return k == llm.HealthUnreachable }
 
 // AskTheLibrarianHandler answers a natural-language question over a Shoka project
 // using an internal, constraint-bearing LLM (B-73). The internal librarian reads
@@ -59,13 +83,40 @@ type AskTheLibrarianOutput struct {
 // tools (enforced in Go, not the prompt); only the answer is returned. The outer
 // call rides AuthzMiddleware, so the caller still needs the namespace/project
 // scope; the inner tools are in-process Go, not separately MCP-exposed.
-func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian) func(context.Context, *mcp.CallToolRequest, AskTheLibrarianInput) (*mcp.CallToolResult, AskTheLibrarianOutput, error) {
+func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, health CallHealthReporter) func(context.Context, *mcp.CallToolRequest, AskTheLibrarianInput) (*mcp.CallToolResult, AskTheLibrarianOutput, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, input AskTheLibrarianInput) (*mcp.CallToolResult, AskTheLibrarianOutput, error) {
 		errResult := func(msg string) (*mcp.CallToolResult, AskTheLibrarianOutput, error) {
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: msg}},
 				IsError: true,
 			}, AskTheLibrarianOutput{}, nil
+		}
+		// backendErrResult curates a BACKEND failure: the same HealthKind taxonomy
+		// the startup probe uses, derived from the error that already happened (the
+		// librarian's loop wraps the SDK error with %w, so errors.As reaches it) —
+		// no extra probe call is made to classify it. IsError stays true for
+		// compatibility; the structured fields let an agent decide what to do.
+		backendErrResult := func(err error) (*mcp.CallToolResult, AskTheLibrarianOutput, error) {
+			res := llm.ClassifyError(err)
+			if health != nil {
+				health.ReportCallHealth(res)
+			}
+			// A runtime backend failure was previously logged NOWHERE — only the
+			// calling agent ever saw it. Log it so an operator's existing pipeline
+			// can alert without opening the Web UI.
+			if lg := s.Logger(); lg != nil {
+				lg.Error("ask_the_librarian: backend call failed",
+					"kind", string(res.Kind), "detail", res.Detail,
+					"namespace", input.Namespace, "project", input.ProjectName)
+			}
+			return &mcp.CallToolResult{
+					Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("librarian failed: %s: %s", res.Kind, res.Detail)}},
+					IsError: true,
+				}, AskTheLibrarianOutput{
+					Kind:      string(res.Kind),
+					Detail:    res.Detail,
+					Retryable: retryableKind(res.Kind),
+				}, nil
 		}
 
 		if input.ProjectName == "" || strings.TrimSpace(input.Question) == "" {
@@ -103,7 +154,13 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian) f
 			Corpus:         corpus,
 		})
 		if err != nil {
-			return errResult(fmt.Sprintf("librarian failed: %v", err))
+			return backendErrResult(err)
+		}
+		// A successful call is equally good evidence that the backend is healthy —
+		// report it so the status card recovers on its own once calls work again,
+		// still without any polling.
+		if health != nil {
+			health.ReportCallHealth(llm.HealthResult{Kind: llm.HealthReady})
 		}
 
 		// Surface the files the librarian actually read as sources (read-only trace).

@@ -53,6 +53,21 @@ func (fakeSource) LostFoundSweeps() int64                   { return 21 }
 func (fakeSource) LostFoundActions() (int64, int64)         { return 19, 7 } // disposed, moved
 func (fakeSource) LostFoundProjectsSkipped() (int64, int64) { return 5, 2 }  // corrupted, dangerous
 
+// Vector worker sources (the 2026-07-30 general health/error surface).
+func (fakeSource) VectorCounters() (enqueued, dropped, embedded, failedEmbed, failedDelete, rebuilds int64) {
+	return 40, 1, 30, 4, 2, 3
+}
+func (fakeSource) VectorSweepRuns() int64        { return 7 }
+func (fakeSource) VectorSweepAborts() int64      { return 2 }
+func (fakeSource) VectorEmbedSkippedGone() int64 { return 6 }
+func (fakeSource) VectorConfigured() bool        { return true }
+
+// fakeSubsystemHealth satisfies the SubsystemHealthSource bridge capability
+// (names + enum kinds only — never an endpoint or a secret).
+type fakeSubsystemHealth struct{ kinds map[string]string }
+
+func (f fakeSubsystemHealth) SubsystemHealth() map[string]string { return f.kinds }
+
 // fakeNotifyDrops satisfies the NotifyDropSource bridge capability.
 type fakeNotifyDrops struct{ n int64 }
 

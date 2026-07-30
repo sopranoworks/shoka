@@ -490,10 +490,30 @@ type IdentityConfig struct {
 // error — the intended guardrail against putting a secret in the config file.
 // When unset (IsConfigured false), the ask_the_librarian tool is not registered.
 type LLMConfig struct {
+	// Enabled DECLARES whether the librarian chat tool is wanted. It is a pointer
+	// so "absent" is distinguishable from an explicit false, which is what the
+	// warn-then-require migration turns on:
+	//   - true    → DECLARED. ask_the_librarian is registered and the backend MUST
+	//               pass the startup probe or the server refuses to start.
+	//   - false   → declared off. Not wired, not probed, tool not registered. The
+	//               classifier may still run (they are independent).
+	//   - absent  → legacy inference: a configured block (provider+model) is active,
+	//               but a deprecation warning is emitted and fail-fast does NOT
+	//               apply (an existing deployment is never broken by this change).
+	// Use LibrarianActive/LibrarianDeclared/LibrarianInferred rather than reading
+	// this field directly.
+	Enabled  *bool  `yaml:"enabled"`
 	Provider string `yaml:"provider"`
 	BaseURL  string `yaml:"base_url"`
 	Model    string `yaml:"model"`
 	MaxSteps int    `yaml:"max_steps"`
+	// StartupProbeTimeout bounds the startup connectivity retry for a DECLARED
+	// capability whose backend is merely unreachable (see the per-HealthKind abort
+	// table): a backend still coming up after a host reboot is waited for, a
+	// permanently-down one aborts startup. Only "unreachable" is retried —
+	// model_not_found / auth_failed / misconfigured abort immediately, since they
+	// never self-heal. 0/unset resolves to defaultStartupProbeTimeout (90s).
+	StartupProbeTimeout Duration `yaml:"startup_probe_timeout"`
 	// Temperature is the sampling temperature for the librarian's LLM. The zero
 	// value (0, the default when the key is absent) keeps the deterministic,
 	// greedy behavior every existing deployment already has; set it deliberately
@@ -521,6 +541,36 @@ type ClassifierConfig struct {
 	MinSimilarity  float64 `yaml:"min_similarity"`
 	EndpointKind   string  `yaml:"endpoint_kind"`
 	ModelIdentity  string  `yaml:"model_identity"`
+}
+
+// LibrarianDeclared reports whether enablement was stated explicitly
+// (`librarian.enabled: true|false`). Only a DECLARED capability is subject to
+// startup fail-fast; an inferred one keeps the legacy non-blocking behaviour.
+func (c LLMConfig) LibrarianDeclared() bool { return c.Enabled != nil }
+
+// LibrarianActive reports whether the librarian chat tool should be wired at all:
+// the explicit declaration when present, else the legacy presence-implies-enabled
+// inference. This is the single gate for registering ask_the_librarian; the
+// classifier has its own independent gate (Classifier.Enabled), so all four
+// combinations of the two are expressible.
+func (c LLMConfig) LibrarianActive() bool {
+	if c.Enabled != nil {
+		return *c.Enabled
+	}
+	return c.IsConfigured()
+}
+
+// LibrarianInferred reports the migration case: no explicit declaration, but a
+// configured block, so the librarian runs by inference. The caller emits the
+// deprecation warning and must NOT apply fail-fast to it.
+func (c LLMConfig) LibrarianInferred() bool { return c.Enabled == nil && c.IsConfigured() }
+
+// librarianFieldsSet reports whether any librarian CONNECTION/behaviour field is
+// filled in, ignoring the enablement declaration, the probe budget and the
+// classifier sub-block. It distinguishes an untouched block from a
+// half-configured one so the latter can still be rejected.
+func (c LLMConfig) librarianFieldsSet() bool {
+	return c.Provider != "" || c.BaseURL != "" || c.Model != "" || c.MaxSteps != 0 || c.Temperature != 0
 }
 
 // IsConfigured reports whether the librarian tool should be registered: a
@@ -632,6 +682,14 @@ const (
 	defaultAuthorizationCodeTTL = Duration(time.Minute)
 )
 
+// defaultStartupProbeTimeout bounds the startup connectivity retry for a DECLARED
+// capability reporting "unreachable". It is a ONE-SHOT startup wait, never a
+// recurring health poll: long enough that a backend still coming up alongside
+// Shoka (an ollama restarting with the host) is waited for, short enough that a
+// genuinely absent backend fails the start promptly rather than hanging a
+// process supervisor.
+const defaultStartupProbeTimeout = Duration(90 * time.Second)
+
 // defaultMCPSessionTimeout is the idle-reap timeout for MCP sessions when
 // server.mcp.session_timeout is unset (see MCPConfig.SessionTimeout). 72h clears
 // the longest realistic idle gap in Shoka's single-operator workflow — a coder
@@ -732,6 +790,12 @@ func (c *Config) applyDefaults() {
 	if c.Server.MCP.SessionTimeout <= 0 {
 		c.Server.MCP.SessionTimeout = defaultMCPSessionTimeout
 	}
+	// Startup connectivity retry budget for declared capabilities (2026-07-30
+	// enablement + fail-fast): 0/unset/negative resolves to the finite default so
+	// an "unreachable" backend is always waited for a bounded, non-zero time.
+	if c.Librarian.StartupProbeTimeout <= 0 {
+		c.Librarian.StartupProbeTimeout = defaultStartupProbeTimeout
+	}
 	// Backup scheduler (B-70): default a 24h cadence and whole-store scope.
 	// Enabled defaults to FALSE (BackupConfig.IsEnabled); retention_count defaults
 	// to 7 unless explicitly set (EffectiveRetentionCount).
@@ -823,10 +887,34 @@ func (c *Config) Validate() error {
 	if c.Storage.Backup.RetentionDays < 0 {
 		return errors.New("storage.backup.retention_days must be non-negative (0 = off)")
 	}
-	// ask_the_librarian (B-73): if any librarian field is set, the block must be
-	// a valid, consistent config (known provider + a model). An entirely-empty
-	// block is "not configured" and skipped.
-	if c.Librarian != (LLMConfig{}) {
+	// ask_the_librarian + classifier: the two capabilities are INDEPENDENT, so
+	// validate whichever is active rather than assuming the classifier rides on a
+	// configured librarian.
+	//   - librarian active  → the full block must cohere (known provider + model),
+	//                         and LLMConfig.Validate also validates an enabled
+	//                         classifier underneath it.
+	//   - librarian off but classifier on → validate the classifier ALONE: it must
+	//                         still resolve a provider (its own or the block's) and
+	//                         name an embedding model, but no librarian `model` is
+	//                         required. This makes the semantic-search-only cell
+	//                         statically checkable by --config-check instead of
+	//                         failing later at startup.
+	// An entirely-empty block with no classifier is "not configured" and skipped.
+	switch {
+	case c.Librarian.LibrarianActive():
+		if err := c.Librarian.Validate(); err != nil {
+			return err
+		}
+	case c.Librarian.Classifier.Enabled:
+		if err := c.Librarian.Classifier.validate(c.Librarian.Provider); err != nil {
+			return err
+		}
+	case c.Librarian.Enabled == nil && c.Librarian.librarianFieldsSet():
+		// Neither capability is active, but the block is partially filled and was
+		// never explicitly disabled — the long-standing guardrail against a
+		// half-configured librarian (e.g. a provider with no model) still applies.
+		// An explicit `enabled: false` silences it: the operator has said they mean
+		// the block to be inert.
 		if err := c.Librarian.Validate(); err != nil {
 			return err
 		}

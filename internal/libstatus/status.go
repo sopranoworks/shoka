@@ -21,7 +21,7 @@ type Snapshot struct {
 	Kind       string `json:"kind"`                // "ready"/"model_not_found"/… or "unconfigured" / "unknown"
 	Detail     string `json:"detail,omitempty"`    // short, secret-free explanation
 	CheckedAt  string `json:"checkedAt,omitempty"` // RFC3339 UTC of the last check, "" if never run
-	MaxSteps   int    `json:"maxSteps,omitempty"` // tool-call loop budget (0 = not configured)
+	MaxSteps   int    `json:"maxSteps,omitempty"`  // tool-call loop budget (0 = not configured)
 
 	// Classifier fields — populated when the classifier is wired.
 	Classifier *ClassifierStatus `json:"classifier,omitempty"`
@@ -103,6 +103,19 @@ func (c *Checker) Apply(cfg llm.LLMConfig, res llm.HealthResult) Snapshot {
 	c.snap = snap
 	c.mu.Unlock()
 	return snap
+}
+
+// ApplyResult records health OBSERVED during real use — a live tool call that
+// succeeded or failed — against the checker's CURRENT config, without making a
+// probe of its own. It is how the status card stops showing a stale "Ready" after
+// calls have started failing, with no polling: the evidence is a side effect of
+// traffic that was happening anyway. Callers should debounce (a burst of failing
+// calls must not thrash the snapshot).
+func (c *Checker) ApplyResult(res llm.HealthResult) Snapshot {
+	c.mu.Lock()
+	cfg := c.cfg
+	c.mu.Unlock()
+	return c.Apply(cfg, res)
 }
 
 // SnapshotFor builds (without storing) the snapshot for a config + health result:
