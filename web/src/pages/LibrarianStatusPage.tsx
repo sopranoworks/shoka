@@ -89,6 +89,12 @@ export function LibrarianStatusPage() {
               <span>{s.model}</span>
             </div>
           )}
+          {s?.configured && (
+            <div className={styles.row}>
+              <span className={styles.label}>Base URL</span>
+              <span data-testid="librarian-base-url">{s.baseUrl || 'Provider default'}</span>
+            </div>
+          )}
           {s?.detail && (
             <div className={styles.row}>
               <span className={styles.label}>Detail</span>
@@ -147,6 +153,11 @@ export function LibrarianStatusPage() {
               </div>
             )}
           </div>
+          <p className={styles.intro} data-testid="classifier-config-note">
+            The classifier's embedding endpoint is set in the server config file
+            (<code>librarian.classifier.embedding_base_url</code>) and applied by
+            &ldquo;Reload from config file&rdquo; below — it is not editable here.
+          </p>
         </>
       )}
 
@@ -155,7 +166,7 @@ export function LibrarianStatusPage() {
           <h2 className={styles.title} style={{ marginTop: '1.5rem' }}>Settings</h2>
           <div className={styles.card} data-testid="librarian-settings">
             <div className={styles.row}>
-              <span className={styles.label}>Base URL</span>
+              <span className={styles.label}>Librarian Base URL</span>
               <span className={styles.settingsControl}>
                 <input
                   type="text"
@@ -238,8 +249,9 @@ export function LibrarianStatusPage() {
         </button>
       </div>
       <p className={styles.intro}>
-        To change the librarian's model or provider without restarting Shoka, edit the server's config
-        file (the <code>llm</code> block), then Reload. Shoka re-reads the file and runs a connection test;
+        To change the librarian's model or provider (or the classifier's embedding endpoint) without
+        restarting Shoka, edit the server's config file (the <code>librarian</code> block), then Reload.
+        Shoka re-reads the file and runs a connection test;
         on success the change takes effect immediately and persists because it lives in the file you edited
         (Shoka never writes the config). On failure the previous setting stays and the reason is shown above.
       </p>
