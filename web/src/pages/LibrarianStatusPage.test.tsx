@@ -161,6 +161,61 @@ describe('LibrarianStatusPage', () => {
     expect(screen.getByTestId('base-url-input')).toHaveAttribute('placeholder', 'Provider default')
   })
 
+  it('shows the librarian Base URL in the status panel (defect 1)', async () => {
+    librarianStatus.mockResolvedValue({
+      configured: true,
+      provider: 'openai',
+      model: 'gpt-4o',
+      kind: 'ready',
+      baseUrl: 'http://localhost:11434/v1',
+    })
+    render(wrap(<LibrarianStatusPage />))
+    await waitFor(() => expect(screen.getByTestId('librarian-base-url')).toHaveTextContent('http://localhost:11434/v1'))
+  })
+
+  it('shows "Provider default" for the librarian Base URL when unset (defect 1)', async () => {
+    librarianStatus.mockResolvedValue({ configured: true, provider: 'anthropic', model: 'claude-x', kind: 'ready' })
+    render(wrap(<LibrarianStatusPage />))
+    await waitFor(() => expect(screen.getByTestId('librarian-base-url')).toHaveTextContent('Provider default'))
+  })
+
+  it('labels the editable field as the Librarian Base URL and notes the classifier is config-only (defect 2)', async () => {
+    librarianStatus.mockResolvedValue({
+      configured: true,
+      provider: 'openai',
+      model: 'gpt-4o',
+      kind: 'ready',
+      baseUrl: 'http://localhost:11434/v1',
+      classifier: { enabled: true, provider: 'openai', model: 'text-embed', baseUrl: 'http://localhost:11434/v1', projectCount: 2 },
+    })
+    render(wrap(<LibrarianStatusPage />))
+    await waitFor(() => expect(screen.getByTestId('librarian-settings')).toBeInTheDocument())
+    // The editable field is unambiguously the LIBRARIAN's.
+    expect(screen.getByText('Librarian Base URL')).toBeInTheDocument()
+    // The classifier endpoint is documented as config-file only, applied on reload.
+    const note = screen.getByTestId('classifier-config-note')
+    expect(note).toHaveTextContent('embedding_base_url')
+    expect(note).toHaveTextContent('not editable here')
+  })
+
+  it('updates the Classifier panel Base URL after a reload (defect 3, frontend half)', async () => {
+    librarianStatus.mockResolvedValue({
+      configured: true, provider: 'openai', model: 'gpt-4o', kind: 'ready',
+      classifier: { enabled: true, provider: 'openai', model: 'text-embed', baseUrl: 'http://old:11434/v1', projectCount: 1 },
+    })
+    reloadLibrarianConfig.mockResolvedValue({
+      configured: true, provider: 'openai', model: 'gpt-4o', kind: 'ready',
+      classifier: { enabled: true, provider: 'openai', model: 'text-embed', baseUrl: 'http://new:11434/v1', projectCount: 1 },
+    })
+    render(wrap(<LibrarianStatusPage />))
+    await waitFor(() => expect(screen.getByTestId('classifier-section')).toHaveTextContent('http://old:11434/v1'))
+
+    await userEvent.click(screen.getByTestId('librarian-reload'))
+
+    await waitFor(() => expect(screen.getByTestId('classifier-section')).toHaveTextContent('http://new:11434/v1'))
+    expect(screen.getByTestId('classifier-section')).not.toHaveTextContent('http://old:11434/v1')
+  })
+
   it('never renders an API key', async () => {
     librarianStatus.mockResolvedValue({ configured: true, provider: 'anthropic', model: 'claude-x', kind: 'auth_failed', detail: 'the API key (environment variable) is missing or invalid' })
     render(wrap(<LibrarianStatusPage />))

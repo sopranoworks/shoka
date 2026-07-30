@@ -34,6 +34,34 @@ test('Settings section is visible when librarian is configured', async ({ page }
   await expect(page.getByTestId('librarian-settings')).toBeVisible()
 })
 
+test('Librarian panel shows its Base URL (defect 1)', async ({ page }) => {
+  await page.goto('/settings?item=librarian')
+  await expect(page.getByRole('heading', { name: 'Librarian' })).toBeVisible()
+  // The e2e config sets base_url: "http://localhost:1" — the Librarian panel must
+  // now display it (previously only the Settings input showed it).
+  await expect(page.getByTestId('librarian-base-url')).toHaveText('http://localhost:1')
+})
+
+test('editable field is labelled Librarian, and the classifier is noted as config-only (defect 2)', async ({ page }) => {
+  await page.goto('/settings?item=librarian')
+  await expect(page.getByTestId('librarian-settings')).toBeVisible()
+  // The single editable Base URL field is unambiguously the librarian's.
+  await expect(page.getByText('Librarian Base URL')).toBeVisible()
+  // The classifier's endpoint is documented as config-file only (not editable here).
+  const note = page.getByTestId('classifier-config-note')
+  await expect(note).toBeVisible()
+  await expect(note).toContainText('embedding_base_url')
+  await expect(note).toContainText('not editable here')
+})
+
+test('capture a screenshot of the fixed Librarian settings page', async ({ page }, testInfo) => {
+  await page.goto('/settings?item=librarian')
+  await expect(page.getByTestId('librarian-settings')).toBeVisible()
+  await expect(page.getByTestId('librarian-base-url')).toBeVisible()
+  const shot = await page.screenshot({ path: 'e2e-artifacts/librarian-settings-after.png', fullPage: true })
+  await testInfo.attach('librarian-settings-after', { body: shot, contentType: 'image/png' })
+})
+
 test('Classifier section shows "Not configured" when classifier is disabled', async ({ page }) => {
   await page.goto('/settings?item=librarian')
   await expect(page.getByRole('heading', { name: 'Librarian' })).toBeVisible()

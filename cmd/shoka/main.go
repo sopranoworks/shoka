@@ -557,40 +557,10 @@ func main() {
 	// never crosses into internal/ui; the manager only calls the callback.
 	if librarianInst != nil {
 		uim.SetLibrarianReloader(newLibrarianReloader(*configPath, librarianInst, libHealth, libSettings, reloadDeps{
-			loadConfig:  config.Load,
-			checkHealth: llm.CheckHealth,
-			newClient:   llm.NewClient,
-			onClassifierReload: func(reloadCtx context.Context, newCfg *config.Config) {
-				cc := newCfg.Librarian.Classifier
-				if !cc.Enabled {
-					s.SetVectorConfig(nil)
-					logger.Info("vector index: deactivated on reload (classifier disabled)")
-					return
-				}
-				embedCfg := llm.LLMConfig{
-					Provider: cc.ResolvedProvider(newCfg.Librarian.Provider),
-					BaseURL:  cc.ResolvedBaseURL(newCfg.Librarian.BaseURL),
-					Model:    cc.EmbeddingModel,
-				}
-				vecEmbedder, err := llm.NewEmbedder(embedCfg)
-				if err != nil {
-					logger.Error("vector index: reload embedder failed", "error", err)
-					s.SetVectorConfig(nil)
-					return
-				}
-				s.SetVectorConfig(&storage.VectorIndexConfig{
-					Embedder:       vecEmbedder,
-					Model:          cc.EmbeddingModel,
-					Provider:       cc.ResolvedProvider(cfg.Librarian.Provider),
-					BaseURL:        cc.ResolvedBaseURL(cfg.Librarian.BaseURL),
-					MaxInputTokens: cc.MaxInputTokens,
-					MinSimilarity:  cc.MinSimilarity,
-					EndpointKind:   cc.EndpointKind,
-					ModelIdentity:  cc.ModelIdentity,
-				})
-				s.StartVectorWorker(reloadCtx, 5*time.Minute)
-				logger.Info("vector index: reloaded", "model", cc.EmbeddingModel)
-			},
+			loadConfig:         config.Load,
+			checkHealth:        llm.CheckHealth,
+			newClient:          llm.NewClient,
+			onClassifierReload: classifierReloadHook(s, logger, llm.NewEmbedder),
 		}))
 	}
 
@@ -606,22 +576,11 @@ func main() {
 		))
 	}
 
-	// Classifier status for the Settings → Librarian UI. Reads config and counts
-	// projects with open vector stores. The closure captures cfg (read-only after
-	// startup) and s (thread-safe).
-	uim.SetClassifierStatus(func() *libstatus.ClassifierStatus {
-		cc := cfg.Librarian.Classifier
-		if !cc.Enabled {
-			return &libstatus.ClassifierStatus{Enabled: false}
-		}
-		return &libstatus.ClassifierStatus{
-			Enabled:      true,
-			Provider:     cc.ResolvedProvider(cfg.Librarian.Provider),
-			Model:        cc.EmbeddingModel,
-			BaseURL:      cc.ResolvedBaseURL(cfg.Librarian.BaseURL),
-			ProjectCount: s.VectorProjectCount(),
-		}
-	})
+	// Classifier status for the Settings → Librarian UI. Sourced from the LIVE
+	// vector-index config in storage (not the startup cfg), so a "Reload from config
+	// file" that changes the classifier endpoint is reflected here — see
+	// classifierStatusProvider.
+	uim.SetClassifierStatus(classifierStatusProvider(s))
 
 	// WebUI multi-user login (B-28 stage 1): a server-level user/session store
 	// (go-git-free bbolt sibling of oauth.db) backing the /auth/* login surface. It
