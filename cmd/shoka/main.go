@@ -292,7 +292,38 @@ func main() {
 	// outcome. The WebUI reads the cached snapshot; a refresh re-runs the check.
 	libHealth := libstatus.New(llmConfig(cfg))
 	uim.SetLibrarianStatus(libHealth)
-	if cfg.Librarian.IsConfigured() {
+
+	// Migration (warn-then-require): a configured librarian block with NO explicit
+	// `librarian.enabled` still runs, but says so loudly. Presence-implies-enabled
+	// is deprecated; fail-fast deliberately does NOT apply to it, so no existing
+	// deployment is broken or delayed by this change.
+	if cfg.Librarian.LibrarianInferred() {
+		logger.Warn("librarian: the `librarian` block is present but `librarian.enabled` is not set; " +
+			"presence-implies-enabled is DEPRECATED. Add `librarian.enabled: true` (or false) to your config. " +
+			"A future release will refuse to start without it. Startup connectivity fail-fast applies only to an " +
+			"explicitly declared capability, so this server will start even if the backend is unreachable.")
+	}
+
+	// DECLARED capabilities are verified SYNCHRONOUSLY, here — before any listener
+	// is bound (the Web/MCP/metrics binds all happen further down). A declared
+	// capability that cannot be used aborts the start with a non-zero exit and a
+	// message naming the cause, rather than serving in a broken state.
+	if err := verifyDeclaredCapabilities(ctx, declaredProbes(cfg),
+		cfg.Librarian.StartupProbeTimeout.Std(), logger, sleepCtx); err != nil {
+		// stderr as well as the log: the operator watching a start must see this
+		// even when logs go to a file. Nothing has been bound at this point.
+		fmt.Fprintln(os.Stderr, "fatal:", err)
+		logger.Error("startup aborted: a declared capability is not usable", "error", err.Error())
+		os.Exit(1)
+	}
+
+	// Seed the status card from the startup check. For a DECLARED librarian the
+	// probe above already passed, so this records "ready" without a second call;
+	// for the inferred (migration) case it keeps today's non-blocking probe so a
+	// slow/unreachable endpoint never delays serving.
+	if cfg.Librarian.LibrarianDeclared() && cfg.Librarian.LibrarianActive() {
+		libHealth.Apply(llmConfig(cfg), llm.HealthResult{Kind: llm.HealthReady})
+	} else if cfg.Librarian.LibrarianInferred() {
 		go func() {
 			snap := libHealth.Refresh(ctx)
 			if snap.Kind == string(llm.HealthReady) {
@@ -539,14 +570,16 @@ func main() {
 	// the nil BEFORE boxing: append the store only when non-nil, leaving the
 	// collector's extras loop unchanged. OAuth disabled → no OAuth families.
 	if cfg.Metrics.Addr != "" {
-		extras := []any{uim}
+		// The subsystem-health adapter joins as a third extra (2026-07-30): it reads
+		// only cached status, so a scrape originates no backend call.
+		extras := []any{uim, newSubsystemHealthAdapter(cfg, libHealth, s)}
 		if oauthStore != nil {
 			extras = append(extras, oauthStore)
 		}
 		startMetricsServer(ctx, cfg.Metrics.Addr, s, logger, extras...)
 	}
 
-	mcpServer, librarianInst := setupMCPServer(ctx, cfg, s, logger, notifyCenter)
+	mcpServer, librarianInst := setupMCPServer(ctx, cfg, s, logger, notifyCenter, newCallHealthReporter(libHealth))
 
 	// Wire the librarian config-reload action (B-73 Option 2): a super-user Web-UI
 	// op re-reads the config FILE, connection-tests the new llm block, and on
@@ -853,7 +886,7 @@ func llmConfig(cfg *config.Config) llm.LLMConfig {
 // The caller uses the Librarian to wire the live config-reload swap; the MCP tool
 // itself is registered here and cannot be added live, so a reload can only swap an
 // already-registered librarian's client, never enable a never-configured one.
-func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitStorage, logger *slog.Logger, notifyCenter *notify.Center) (*mcp.Server, *librarian.Librarian) {
+func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitStorage, logger *slog.Logger, notifyCenter *notify.Center, callHealth tools.CallHealthReporter) (*mcp.Server, *librarian.Librarian) {
 	mcpServer := mcp.NewServer(
 		&mcp.Implementation{
 			Name:    "shoka",
@@ -1046,8 +1079,17 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 	// context is never filled by the corpus. It rides AuthzMiddleware above
 	// (read-level), so the caller still needs the namespace/project scope; the
 	// inner read/list/search tools are in-process Go, not separately MCP-exposed.
+	// The librarian and the classifier are INDEPENDENT capabilities with their own
+	// gates (2026-07-30 enablement directive). The classifier is no longer nested
+	// inside the librarian's gate, so semantic search (search_files mode:"hybrid",
+	// the vector worker) can run with the chat tool switched off — the cell that was
+	// previously impossible. All four combinations are expressible:
+	//   librarian on  + classifier on  → ask_the_librarian with vector search
+	//   librarian on  + classifier off → ask_the_librarian over the full-text corpus
+	//   librarian off + classifier on  → semantic search only, no ask_the_librarian
+	//   librarian off + classifier off → neither; hybrid degrades to exact
 	var lib *librarian.Librarian
-	if cfg.Librarian.IsConfigured() {
+	if cfg.Librarian.LibrarianActive() {
 		llmClient, err := llm.NewClient(llmConfig(cfg))
 		if err != nil {
 			// Config was validated at load (known provider), so this should not
@@ -1055,39 +1097,37 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 			logger.Error("ask_the_librarian: cannot build LLM client; tool not registered", "error", err)
 		} else {
 			lib = librarian.New(llmClient, cfg.Librarian.MaxSteps).WithLogger(logger)
-
-			if cfg.Librarian.Classifier.Enabled {
-				cc := cfg.Librarian.Classifier
-				embedCfg := llm.LLMConfig{
-					Provider: cc.ResolvedProvider(cfg.Librarian.Provider),
-					BaseURL:  cc.ResolvedBaseURL(cfg.Librarian.BaseURL),
-					Model:    cc.EmbeddingModel,
-				}
-				vecEmbedder, vecErr := llm.NewEmbedder(embedCfg)
-				if vecErr != nil {
-					logger.Error("classifier: cannot build embedder", "error", vecErr)
-				} else {
-					s.SetVectorConfig(&storage.VectorIndexConfig{
-						Embedder:       vecEmbedder,
-						Model:          cc.EmbeddingModel,
-						Provider:       cc.ResolvedProvider(cfg.Librarian.Provider),
-						BaseURL:        cc.ResolvedBaseURL(cfg.Librarian.BaseURL),
-						MaxInputTokens: cc.MaxInputTokens,
-						MinSimilarity:  cc.MinSimilarity,
-						EndpointKind:   cc.EndpointKind,
-						ModelIdentity:  cc.ModelIdentity,
-					})
-					s.StartVectorWorker(ctx, 5*time.Minute)
-					logger.Info("classifier: vector index active",
-						"provider", cc.ResolvedProvider(cfg.Librarian.Provider),
-						"model", cc.EmbeddingModel)
-				}
-			}
-
 			mcp.AddTool(mcpServer, &mcp.Tool{
 				Name:        "ask_the_librarian",
 				Description: "Ask a natural-language question about a project's documents and get back just the answer. An internal LLM reads the project's files (read-only) and synthesizes the answer, so your own context is not filled by the corpus — ideal for consulting a large body of docs (specs, backlog, reports). Requires read access to the namespace/project.",
-			}, tools.LoggedTool(logger, "ask_the_librarian", tools.AskTheLibrarianHandler(s, lib)))
+			}, tools.LoggedTool(logger, "ask_the_librarian", tools.AskTheLibrarianHandler(s, lib, callHealth)))
+		}
+	}
+
+	if cfg.Librarian.Classifier.Enabled {
+		cc := cfg.Librarian.Classifier
+		provider := cc.ResolvedProvider(cfg.Librarian.Provider)
+		baseURL := cc.ResolvedBaseURL(cfg.Librarian.BaseURL)
+		vecEmbedder, vecErr := llm.NewEmbedder(llm.LLMConfig{
+			Provider: provider,
+			BaseURL:  baseURL,
+			Model:    cc.EmbeddingModel,
+		})
+		if vecErr != nil {
+			logger.Error("classifier: cannot build embedder", "error", vecErr)
+		} else {
+			s.SetVectorConfig(&storage.VectorIndexConfig{
+				Embedder:       vecEmbedder,
+				Model:          cc.EmbeddingModel,
+				Provider:       provider,
+				BaseURL:        baseURL,
+				MaxInputTokens: cc.MaxInputTokens,
+				MinSimilarity:  cc.MinSimilarity,
+				EndpointKind:   cc.EndpointKind,
+				ModelIdentity:  cc.ModelIdentity,
+			})
+			s.StartVectorWorker(ctx, 5*time.Minute)
+			logger.Info("classifier: vector index active", "provider", provider, "model", cc.EmbeddingModel)
 		}
 	}
 

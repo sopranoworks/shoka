@@ -417,25 +417,56 @@ a hard load error (the guardrail against committing a secret).
 
 | Key | Type | Required | Default | Meaning |
 |-----|------|----------|---------|---------|
+| `librarian.enabled` | bool | no (but **declare it**) | inferred | **Declares** the capability. `true` = registered AND verified at startup (the server refuses to start if the backend is unusable). `false` = off. Omitted = legacy inference from `provider`+`model`, with a deprecation warning and no fail-fast; a future release will require the key. |
 | `librarian.provider` | string | yes (to enable) | — | `anthropic`, `openai`, or `gemini`. |
-| `librarian.model` | string | yes (to enable) | — | A current model id from the provider, e.g. a `claude-…` (Anthropic), `gpt-…` (OpenAI), or `gemini-…` (Gemini) string. The provider has no model environment variable, so this is required. |
+| `librarian.model` | string | yes (to enable) | — | A current model id from the provider, e.g. a `claude-…` (Anthropic), `gpt-…` (OpenAI), or `gemini-…` (Gemini) string. The provider has no model environment variable, so this is required. Not needed when the librarian is off and only the classifier is on. |
 | `librarian.base_url` | string | no | `""` | Omit for production (the SDK's default endpoint). Set only for a proxy. |
 | `librarian.max_steps` | int | no | `12` | Tool-call loop budget (model round-trips). Broad, multi-document synthesis needs enough steps to search, read every relevant source, and then synthesize; `12` leaves room for several reads plus a final answer. |
+| `librarian.startup_probe_timeout` | duration | no | `90s` | How long a **declared** capability whose backend is merely *unreachable* is retried before startup aborts. A one-shot startup wait, never a recurring health poll. |
 
 A minimal production config:
 
 ```yaml
 librarian:
+  enabled: true              # declare it: verified at startup, refuses to start if unusable
   provider: anthropic        # or: openai, gemini
   model: claude-3-5-haiku-latest   # use a current model id; openai e.g. gpt-4o; gemini e.g. gemini-2.5-flash
 # the API key is an environment variable (ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY), NOT a config key
 ```
 
-The tool is registered **only** when `provider` and `model` are both set (the
-`IsConfigured` gate); otherwise it is silently absent. Whether the key is
-present/valid and the model name is correct is verified by a **startup
-health-check** — one minimal LLM call logged as `librarian: ready (…)` or
-`librarian: not ready (kind=…)`. The result is shown in the Web UI under
+#### Declared enablement and fail-fast
+
+`librarian.enabled` and `librarian.classifier.enabled` are **independent**, so all
+four combinations are valid — including **semantic search with no chat tool**
+(`librarian.enabled: false` + `classifier.enabled: true`), which needs only a
+resolvable provider and an `embedding_model`, no chat `model`.
+
+When a capability is **declared enabled**, Shoka verifies it at startup **before
+binding any port** and refuses to start if it is unusable — so the server never
+accepts a few calls and then aborts:
+
+| Health kind | Startup action |
+|-------------|----------------|
+| `ready` (incl. a `429` rate-limit, which proves key+model are valid) | start |
+| `model_not_found`, `auth_failed`, `misconfigured` | **abort immediately** — these never self-heal |
+| `unreachable` | retry for `startup_probe_timeout`, then abort — a backend still coming up (e.g. ollama restarting with the host) is waited for |
+
+The wait is not silent: startup logs `verifying declared capabilities before
+opening any port … ports_open=false`, then one line per retry with the capability,
+kind, attempt and remaining budget. An abort prints `fatal: <capability> declared
+enabled but not usable: <kind> (provider=… model=… endpoint=…): <detail>` to
+stderr and exits non-zero.
+
+**Migration.** An existing config with a `librarian` block but no `enabled` key
+still works exactly as before (inferred active, **no** fail-fast, no startup
+delay) and logs a deprecation warning naming what to add. Add
+`librarian.enabled: true` (or `false`) at your convenience; a future release will
+require it.
+
+Whether the key is present/valid and the model name is correct is verified by a
+**startup health-check** — one minimal LLM call logged as `librarian: ready (…)`
+or `librarian: not ready (kind=…)` for an inferred librarian, or as the
+declared-capability verification above. The result is shown in the Web UI under
 **Settings → Librarian** (super-user), with a **Refresh** button to re-check on
 demand (e.g. after fixing the key or when the endpoint was down). The health
 result reveals only validity (provider/model/kind), never the key. The inner
@@ -919,12 +950,29 @@ and binds **loopback-only**:
 
 - Enable it by setting **`metrics.addr`** (empty = off). A non-empty address is
   forced to a loopback host, mirroring the pprof endpoint.
-- It exposes **33 metric families** across five groups — storage/WAL, derivative
-  index, lost+found, OAuth, and notify. **No metric label carries a secret,
-  token, id, path, or domain**: labels are bounded enums and per-project
-  `namespace`/`project` dimensions only. For the family-by-family detail, see
+- It exposes metric families across six groups — storage/WAL, derivative index,
+  lost+found, OAuth, notify, and the general subsystem health/error surface.
+  **No metric label carries a secret, token, id, path, or domain**: labels are
+  bounded enums and per-project `namespace`/`project` dimensions only. For the
+  family-by-family detail, see
   [`docs/contracts/mcp-v1.md`](contracts/mcp-v1.md) § 7.1 — this guide does not
   re-enumerate it.
+- **Subsystem health and errors (general).** These are the route for *any*
+  subsystem's health and anomalies, not one capability's counter:
+  - `shoka_subsystem_health{subsystem,kind}` — 1 for a subsystem's current kind
+    (`ready`, `model_not_found`, `auth_failed`, `unreachable`, `misconfigured`,
+    `disabled`, `unknown`), 0 for the others. Read from the **cached** status, so
+    a scrape never originates an LLM or embedding call.
+  - `shoka_subsystem_errors_total{subsystem,kind}` — anomalies by subsystem and
+    kind (e.g. `subsystem="vector_worker"` with `embed_failed`, `sweep_abort`,
+    `delete_failed`, `enqueue_dropped`, `embed_skipped_gone`).
+  - `shoka_vector_worker_state{state}` (`running`|`disabled`),
+    `shoka_vector_embeds_total`, `shoka_vector_sweep_runs_total` — together these
+    distinguish *nothing to embed* (running, embeds flat, errors flat) from *every
+    embed failing* (running, embeds flat, errors climbing) from *not running
+    because the classifier is disabled*.
+  Note metrics only reach an operator who scrapes them; the startup fail-fast
+  above and the `WARN`/`ERROR` logs are the always-on signals.
 - Posture: opt-in, **loopback-only** — scrape locally, or via your own collector
   reaching the loopback bind. "Loopback-only" is a posture, not an address.
 

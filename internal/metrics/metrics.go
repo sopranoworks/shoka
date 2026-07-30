@@ -50,6 +50,30 @@ type Source interface {
 	LostFoundSweeps() int64                                 // sweep passes (initial + each tick)
 	LostFoundActions() (disposed, moved int64)              // per-file action: disposed vs moved
 	LostFoundProjectsSkipped() (corrupted, dangerous int64) // healthy-only-gate skips by state
+
+	// Vector worker (the 2026-07-30 enablement + health directive): counters that
+	// already existed as internal atomics, now exported so an operator can tell
+	// "nothing to embed" from "every embed is failing" from "not running because
+	// disabled" — see §4.3 of the design. Storage-reachable (no bridge).
+	VectorCounters() (enqueued, dropped, embedded, failedEmbed, failedDelete, rebuilds int64)
+	VectorSweepRuns() int64
+	VectorSweepAborts() int64
+	VectorEmbedSkippedGone() int64
+	VectorConfigured() bool // false ⇒ the worker is not running (classifier disabled)
+}
+
+// SubsystemHealthSource is the bridge capability for per-subsystem health kinds
+// (the 2026-07-30 directive). It is deliberately GENERAL: the map is
+// subsystem-name → health kind, so the librarian, the classifier and any future
+// subsystem travel the same metric family rather than each growing a bespoke
+// counter. cmd/shoka supplies an adapter over the cached status snapshot — reading
+// it originates NO probe, so scraping never triggers an LLM call.
+//
+// Like every other bridge capability this returns names and enum kinds ONLY —
+// never a base_url, token, or any secret — so no secret can reach a metric label
+// by construction.
+type SubsystemHealthSource interface {
+	SubsystemHealth() map[string]string // "librarian"|"classifier"|… -> "ready"|"unreachable"|"disabled"|…
 }
 
 // NotifyDropSource is the bridge capability for the UI manager's slow-subscriber
@@ -140,6 +164,18 @@ type collector struct {
 	oauthActiveConnections *prometheus.Desc
 	oauthTokensIssued      *prometheus.Desc
 	oauthRevocations       *prometheus.Desc
+
+	// General health/error families (the 2026-07-30 enablement + health directive).
+	// These are subsystem-LABELLED on purpose: they are the shared route for any
+	// subsystem's health and anomalies, not a librarian-specific counter.
+	subsystemHealth  *prometheus.Desc // emitted only when healthSrc != nil
+	subsystemErrors  *prometheus.Desc
+	vectorWorkerStat *prometheus.Desc
+	vectorEmbeds     *prometheus.Desc
+	vectorSweepRuns  *prometheus.Desc
+
+	// healthSrc is the optional bridge extra for per-subsystem health kinds.
+	healthSrc SubsystemHealthSource
 }
 
 func newCollector(src Source, extras ...any) *collector {
@@ -183,6 +219,20 @@ func newCollector(src Source, extras ...any) *collector {
 		oauthActiveConnections: prometheus.NewDesc("shoka_oauth_active_connections", "Live OAuth token series (active connections) in the authorization-server store.", nil, nil),
 		oauthTokensIssued:      prometheus.NewDesc("shoka_oauth_tokens_issued_total", "OAuth access+refresh pairs first-issued to new connections (rotations are not counted).", nil, nil),
 		oauthRevocations:       prometheus.NewDesc("shoka_oauth_revocations_total", "OAuth token series revoked.", nil, nil),
+
+		subsystemHealth: prometheus.NewDesc("shoka_subsystem_health",
+			"Current health of a subsystem (1 for the subsystem's current kind, 0 for the others). Kinds: ready, model_not_found, auth_failed, unreachable, misconfigured, disabled, unknown. Read from the cached status — scraping originates no backend call.",
+			[]string{"subsystem", "kind"}, nil),
+		subsystemErrors: prometheus.NewDesc("shoka_subsystem_errors_total",
+			"Anomalies by subsystem and kind — the general error route (not specific to any one subsystem).",
+			[]string{"subsystem", "kind"}, nil),
+		vectorWorkerStat: prometheus.NewDesc("shoka_vector_worker_state",
+			"1 for the vector worker's current state, 0 otherwise: running (classifier active) or disabled.",
+			[]string{"state"}, nil),
+		vectorEmbeds: prometheus.NewDesc("shoka_vector_embeds_total",
+			"Successful file embeds. Flat while errors climb ⇒ the embedding backend is failing; flat with no errors ⇒ simply nothing to embed.", nil, nil),
+		vectorSweepRuns: prometheus.NewDesc("shoka_vector_sweep_runs_total",
+			"Vector reconcile sweep passes (a pass that embeds nothing still counts), so a live-but-idle worker is distinguishable from a stopped one.", nil, nil),
 	}
 
 	// Resolve optional bridge extras by capability. An extra that satisfies a
@@ -198,8 +248,19 @@ func newCollector(src Source, extras ...any) *collector {
 		if os, ok := e.(OAuthSource); ok {
 			c.oauthSrc = os
 		}
+		if hs, ok := e.(SubsystemHealthSource); ok {
+			c.healthSrc = hs
+		}
 	}
 	return c
+}
+
+// subsystemHealthKinds is the closed label set for shoka_subsystem_health. Every
+// kind is emitted for every reported subsystem (1 for the current one, 0 for the
+// rest) so a query never sees a label vanish when health changes — the standard
+// Prometheus enum-gauge shape, matching projectStateLabels above.
+var subsystemHealthKinds = []string{
+	"ready", "model_not_found", "auth_failed", "unreachable", "misconfigured", "disabled", "unknown",
 }
 
 func (c *collector) Describe(ch chan<- *prometheus.Desc) {
@@ -236,6 +297,11 @@ func (c *collector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.oauthActiveConnections
 	ch <- c.oauthTokensIssued
 	ch <- c.oauthRevocations
+	ch <- c.subsystemHealth
+	ch <- c.subsystemErrors
+	ch <- c.vectorWorkerStat
+	ch <- c.vectorEmbeds
+	ch <- c.vectorSweepRuns
 }
 
 func (c *collector) Collect(ch chan<- prometheus.Metric) {
@@ -342,6 +408,39 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 		g(c.oauthActiveConnections, float64(c.oauthSrc.OAuthActiveConnections()))
 		cnt(c.oauthTokensIssued, c.oauthSrc.OAuthTokensIssued())
 		cnt(c.oauthRevocations, c.oauthSrc.OAuthRevocations())
+	}
+
+	// General health/error surface (the 2026-07-30 directive). The vector worker is
+	// the first producer on the shared error route; other subsystems add their own
+	// {subsystem,kind} pairs here without a new family.
+	_, vecDropped, vecEmbedded, vecFailedEmbed, vecFailedDelete, _ := c.src.VectorCounters()
+	running := c.src.VectorConfigured()
+	for _, st := range []struct {
+		label string
+		on    bool
+	}{{"running", running}, {"disabled", !running}} {
+		ch <- prometheus.MustNewConstMetric(c.vectorWorkerStat, prometheus.GaugeValue, boolToFloat(st.on), st.label)
+	}
+	cnt(c.vectorEmbeds, vecEmbedded)
+	cnt(c.vectorSweepRuns, c.src.VectorSweepRuns())
+	vecErr := func(kind string, v int64) {
+		ch <- prometheus.MustNewConstMetric(c.subsystemErrors, prometheus.CounterValue, float64(v), "vector_worker", kind)
+	}
+	vecErr("embed_failed", vecFailedEmbed)
+	vecErr("delete_failed", vecFailedDelete)
+	vecErr("sweep_abort", c.src.VectorSweepAborts())
+	vecErr("enqueue_dropped", vecDropped)
+	vecErr("embed_skipped_gone", c.src.VectorEmbedSkippedGone())
+
+	// Bridge extra: per-subsystem health, emitted only when a health source was
+	// supplied. Reads a CACHED snapshot — a scrape never originates a backend call.
+	if c.healthSrc != nil {
+		for subsystem, kind := range c.healthSrc.SubsystemHealth() {
+			for _, k := range subsystemHealthKinds {
+				ch <- prometheus.MustNewConstMetric(c.subsystemHealth, prometheus.GaugeValue,
+					boolToFloat(k == kind), subsystem, k)
+			}
+		}
 	}
 }
 

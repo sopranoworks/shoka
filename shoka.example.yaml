@@ -335,13 +335,39 @@ catalog: {}
 #   provider: gemini     ->  set GEMINI_API_KEY (or GOOGLE_API_KEY) in the env
 # There is no `api_key:` config key — including one is a hard load error.
 #
+# DECLARE enablement explicitly with `enabled`. It is independent of the
+# classifier's own `enabled` below, so all four combinations work:
+#   librarian on  + classifier on  -> ask_the_librarian with semantic search
+#   librarian on  + classifier off -> ask_the_librarian, full-text corpus only
+#   librarian off + classifier on  -> semantic search only (search_files
+#                                     mode:"hybrid"); ask_the_librarian is NOT
+#                                     registered. The classifier then needs its
+#                                     own provider (or one on this block) plus an
+#                                     embedding_model — no chat `model` required.
+#   librarian off + classifier off -> neither; hybrid degrades to exact matches
+#
+# `enabled: true` also means DECLARED: at startup Shoka verifies the backend
+# BEFORE opening any port, and REFUSES TO START if it is unusable (a wrong model,
+# a bad key or a malformed config aborts immediately; a merely unreachable backend
+# is retried for startup_probe_timeout, then aborts). Nothing serves until every
+# declared capability has passed, so the server never answers a few calls and then
+# dies. Progress is logged during the wait.
+#
+# Omitting `enabled` while the block is configured still works (presence implies
+# enabled) but is DEPRECATED: it logs a warning at startup, does NOT fail-fast,
+# and a future release will require the key. Add `enabled: true` (or false).
+#
 # Pick ONE provider. Use a CURRENT model id from that provider. The block is
 # keyed `librarian:` (scoped to ask_the_librarian — a future module that also
 # uses an LLM gets its own config key, no collision):
 # librarian:
+#   enabled: true                      # (bool) DECLARE it; see the note above
 #   provider: "anthropic"
 #   model: "claude-3-5-haiku-latest"   # a current Anthropic model id
 #   max_steps: 8                       # tool-call loop budget (model round-trips); defaults to 8
+#   startup_probe_timeout: "90s"       # how long an UNREACHABLE declared backend is
+#                                      # retried before startup aborts; default 90s.
+#                                      # A one-shot startup wait, never a health poll.
 #
 # OpenAI instead:
 # librarian:
@@ -374,14 +400,28 @@ catalog: {}
 # Per-project vector indices live at <base_dir>/<namespace>/<project>.vector.db
 # (a disposable derivative — deleted and rebuilt on model change).
 #
+# A declared classifier is probed at startup exactly like the librarian (one tiny
+# embedding call) and refuses to start if the embedder is unusable.
+#
 # Example with LM Studio (local embedding server):
 # librarian:
+#   enabled: true
 #   provider: "openai"
 #   model: "gpt-4o"
 #   classifier:
 #     enabled: true
 #     embedding_model: "text-embedding-nomic-embed-text-v1.5"
 #     embedding_base_url: "http://localhost:1234/v1"   # LM Studio / local server
+#
+# Semantic search WITHOUT the chat tool (librarian off, classifier on): no chat
+# `model` is needed, only a provider the classifier can resolve + an
+# embedding_model. search_files mode:"hybrid" works; ask_the_librarian is absent.
+# librarian:
+#   enabled: false
+#   provider: "openai"                                 # inherited by the classifier
+#   classifier:
+#     enabled: true
+#     embedding_model: "text-embedding-3-small"
 #
 # Example with OpenAI production embeddings:
 # librarian:
