@@ -104,7 +104,7 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 
 	// --- In-process MCP server with production handler ---
 	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-librarian-e2e", Version: "0.0.0"}, nil)
-	mcp.AddTool(srv, &mcp.Tool{Name: "ask_the_librarian"}, tools.AskTheLibrarianHandler(s, lib))
+	mcp.AddTool(srv, &mcp.Tool{Name: "ask_the_librarian"}, tools.AskTheLibrarianHandler(s, lib, nil))
 
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return srv }, nil)
 	httpSrv := httptest.NewServer(h)
