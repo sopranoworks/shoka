@@ -72,11 +72,89 @@ func WithPrincipal(ctx context.Context, p Principal) context.Context {
 	return context.WithValue(ctx, principalCtxKey{}, p)
 }
 
+// noPrincipal is the sentinel WithoutPrincipal stores. It is deliberately NOT a
+// Principal, so PrincipalFrom's type assertion fails and reports "absent" — which is
+// what callers already handle.
+type noPrincipal struct{}
+
+// WithoutPrincipal returns a ctx that carries NO principal, masking any principal an
+// outer context already carries.
+//
+// It exists for the MCP path. The go-sdk connects a stateful Streamable-HTTP session
+// with the FIRST request's context, so a principal injected by Middleware stays
+// visible to every later call on that session (see mcpserve.PrincipalMiddleware).
+// Re-deriving identity per request therefore has to be able to say "this request
+// carries none" — plain assignment cannot, because a stale value would survive.
+func WithoutPrincipal(ctx context.Context) context.Context {
+	return context.WithValue(ctx, principalCtxKey{}, noPrincipal{})
+}
+
 // PrincipalFrom returns the authenticated principal carried on ctx, if any. The
 // MCP tool handlers read it to set the commit Committer via identity.WithCommitter.
 func PrincipalFrom(ctx context.Context) (Principal, bool) {
 	p, ok := ctx.Value(principalCtxKey{}).(Principal)
 	return p, ok
+}
+
+// CredentialOutcome is one Authenticator's judgement of a credential presented on an
+// already-authenticated request. It is the vote ResolveHeader casts; the MCP
+// principal middleware combines the votes of every configured leg.
+type CredentialOutcome int
+
+const (
+	// CredentialUnknown: this authenticator does not recognise the credential, and
+	// so has nothing to say about the request.
+	CredentialUnknown CredentialOutcome = iota
+	// CredentialAccepted: this authenticator is satisfied, but binds no principal —
+	// the disabled (loopback) and static-bearer postures, which have never carried
+	// one. Consumers must treat this as "no principal", NOT as "keep the old one".
+	CredentialAccepted
+	// CredentialPrincipal: the credential resolved to a principal.
+	CredentialPrincipal
+)
+
+// ResolveHeader re-derives the principal for a request from its headers alone,
+// applying exactly the policy Middleware applies.
+//
+// It exists because the MCP transport keeps no per-request context: on a stateful
+// session only the credential itself survives into the tool-dispatch path (the SDK
+// exposes it as RequestExtra.Header). Deriving identity from the credential is
+// therefore the only way to make it per-request — and, since the credential IS the
+// authority, it cannot be forged by a caller who does not already hold it.
+//
+// The policy, matching Middleware exactly:
+//   - OAuth enforcement (ValidateToken set): a bearer that validates yields its
+//     principal; anything else is Unknown. Notably a MISSING bearer is Unknown, not
+//     Accepted — Middleware would have rejected it, so a request reaching here
+//     without one did not come through this leg.
+//   - static bearer (enabled, no validator): a token on the configured list is
+//     Accepted with no principal, exactly as Middleware leaves it.
+//   - disabled (loopback allow-all): Accepted when no credential is presented. A
+//     credential this authenticator cannot judge is Unknown rather than Accepted, so
+//     a permissive leg can never launder another leg's rejected token into the
+//     no-principal (super-user) posture.
+func (a *Authenticator) ResolveHeader(h http.Header) (Principal, CredentialOutcome) {
+	bearer := bearerFromHeader(h)
+	switch {
+	case a.validateToken != nil:
+		if bearer == "" {
+			return Principal{}, CredentialUnknown
+		}
+		if p, _, ok := a.validateToken(bearer); ok {
+			return p, CredentialPrincipal
+		}
+		return Principal{}, CredentialUnknown
+	case a.enabled:
+		if bearer != "" && a.validToken(bearer) {
+			return Principal{}, CredentialAccepted
+		}
+		return Principal{}, CredentialUnknown
+	default:
+		if bearer == "" {
+			return Principal{}, CredentialAccepted
+		}
+		return Principal{}, CredentialUnknown
+	}
 }
 
 // Config configures the Authenticator. The zero value is a disabled
@@ -307,9 +385,16 @@ func (a *Authenticator) validToken(provided string) bool {
 // bearerToken extracts the token from an "Authorization: Bearer <token>" header,
 // or returns "" if absent.
 func bearerToken(r *http.Request) string {
-	h := r.Header.Get("Authorization")
-	if len(h) >= 7 && strings.EqualFold(h[:7], "Bearer ") {
-		return h[7:]
+	return bearerFromHeader(r.Header)
+}
+
+// bearerFromHeader is bearerToken over a bare header map, for callers that hold the
+// headers but not the request (the MCP transport hands the tool-dispatch path
+// RequestExtra.Header, never the *http.Request).
+func bearerFromHeader(h http.Header) string {
+	v := h.Get("Authorization")
+	if len(v) >= 7 && strings.EqualFold(v[:7], "Bearer ") {
+		return v[7:]
 	}
 	return ""
 }
