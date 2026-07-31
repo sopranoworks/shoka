@@ -20,6 +20,23 @@
 // Tool registration deliberately stays with each service. D4 was right about that
 // part: which tools a server exposes is the service's own business, and mcp.AddTool
 // is a thin SDK idiom that carries no shared policy.
+//
+// # Why this is not part of pkg/auth
+//
+// This package holds the MCP-SDK-typed half of per-request identity ON PURPOSE.
+// NewHandler takes an *mcp.Server and PrincipalMiddleware returns an mcp.Middleware;
+// neither can be expressed without github.com/modelcontextprotocol/go-sdk. pkg/auth
+// is the family's most widely imported package and is deliberately free of external
+// dependencies — GitCote's SSH daemon and git Smart-HTTP handler depend on it, and
+// they have nothing to do with MCP — so the SDK stops here.
+//
+// The stdlib-typed half of the same work correctly lives in pkg/auth
+// (ResolveHeader, CredentialOutcome, WithoutPrincipal), which is why the layering
+// came out clean: SDK-free below, SDK-bound above. What stays on this side is what
+// genuinely needs the SDK, plus the stdlib-typed CredentialResolver and Fixed, whose
+// only caller is PrincipalMiddleware. Splitting those two out would scatter one
+// decision across two packages for no dependency gain. See
+// reports/2026-07-31-record-mcpserve-and-assess-boundary-complete.md §3.
 package mcpserve
 
 import (

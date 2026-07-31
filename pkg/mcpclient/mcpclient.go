@@ -18,6 +18,11 @@
 // RoundTripper on the SDK's StreamableClientTransport.HTTPClient. The richer
 // browser+PKCE OAuth flow (StreamableClientTransport.OAuthHandler) is deferred —
 // the foundation uses the token-to-self credential the operator pastes in.
+//
+// Its server-side sibling is pkg/mcpserve: this package CALLS an MCP server, that
+// one SERVES as an MCP server (handler construction plus the per-request principal
+// plumbing). A service that does both imports both; they share no code and no
+// types, only the SDK underneath.
 package mcpclient
 
 import (

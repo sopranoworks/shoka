@@ -14,6 +14,11 @@
 // Dynamic Client Registration whenever the CIMD signal is advertised, so a
 // CIMD-signalling AS is never asked to register. HTTP-layer only: no go-git, no refs,
 // no persistent state.
+//
+// The persistence this package's authorization server runs on is pkg/oauthstore —
+// authorization codes and issued token series, in bbolt. The two are a matched pair:
+// this is the protocol surface and the listener assembly, that is the durable state
+// behind it. The browser-login equivalent pairing is pkg/authapi with pkg/userstore.
 package oauth
 
 import (
