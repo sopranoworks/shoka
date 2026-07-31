@@ -5,6 +5,12 @@
 // choke point even though the surfaces obtain their principal separately (the MCP
 // token vs the WebUI session, kept apart by the B-50 decoupling).
 //
+// It decides ONLY what a principal may do. Obtaining that principal is someone
+// else's job: pkg/auth for a bearer token on the wire, pkg/authapi for a browser
+// session. This package never authenticates and never touches HTTP — which is why
+// an empty Scope reaching Authorize is a real hazard rather than a safe default (it
+// parses to super-user; see below).
+//
 // Scope is the principal's grant list — the existing comma-separated scope string
 // also carried on auth.Principal.Scope, the OAuth token (oauthstore.SeriesRecord.Scope),
 // and the WebUI user (userstore.UserRecord.Scope). Each grant is a target with a

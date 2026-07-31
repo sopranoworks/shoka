@@ -2,6 +2,28 @@
 // origin policy for Shoka's network endpoints. When disabled (the default), all
 // requests are allowed and all origins are accepted, preserving single-operator
 // local behaviour.
+//
+// # Which auth package is this
+//
+// This one is bearer tokens on the wire: it turns a credential into a Principal.
+// It does NOT decide what that principal may do — that is pkg/authz, the single
+// Authorize decision every access surface calls. It is also not the browser login
+// surface: session cookies, WebAuthn and the /auth/* endpoints are pkg/authapi,
+// which never accepts an OAuth token (the B-50 decoupling).
+//
+// # It is deliberately free of external dependencies
+//
+// Outside the standard library this package imports only pkg/reqtrace and
+// pkg/tokenfp. Keep it that way. It is the most widely imported package in the
+// Shoka family — the whole of Shoka, GitCote's SSH daemon and git Smart-HTTP
+// handler, and Rohrpost's MCP server all depend on it — so anything added here is
+// added to code that has nothing to do with the feature that wanted it.
+//
+// That is why the MCP-typed identity helpers live in pkg/mcpserve rather than here:
+// re-deriving the principal per request needs github.com/modelcontextprotocol/go-sdk
+// types, and folding those in would hand the MCP SDK to GitCote's SSH daemon. The
+// stdlib-typed half of that work IS here — ResolveHeader, CredentialOutcome,
+// WithoutPrincipal — precisely so pkg/mcpserve can hold the SDK-bound half alone.
 package auth
 
 import (
