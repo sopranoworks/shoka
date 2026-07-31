@@ -6,6 +6,11 @@
 // the per-project catalog, reusing the same embedded DB technology (bbolt) at a
 // single global database <base_dir>/oauth.db.
 //
+// Its surface is pkg/oauth — the discovery metadata, /authorize and /token
+// endpoints, and the listener assembly that read and write everything stored here.
+// Do not confuse it with pkg/userstore: that holds user accounts and BROWSER
+// sessions, this holds authorization codes and issued OAuth token series.
+//
 // The store models MULTIPLE simultaneous connections: several MCP clients
 // (Claude web/desktop/mobile, Claude Code, other devices) each run their own
 // OAuth flow, so multiple token series exist at once — all currently bound to

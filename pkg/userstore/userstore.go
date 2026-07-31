@@ -1,10 +1,12 @@
 // Package userstore is the durable, go-git-free store for Shoka's multi-user
-// authentication. It holds the user accounts and their live web sessions —
-// server-level identity state that is NOT versioned project content — so, like the
-// OAuth store (internal/storage/oauthstore), it must never go through the go-git
-// storage layer. It is a sibling of the per-project catalog and the OAuth
-// store, reusing the same embedded DB technology (bbolt) at a single global database
-// <base_dir>/users.db.
+// authentication: the user database, login and first-run setup. It is a
+// sibling of the per-project catalog and the OAuth store, reusing the same embedded
+// DB technology (bbolt) at a single global database <base_dir>/users.db.
+//
+// Its surface is pkg/authapi — the /auth/* endpoints and session middleware that
+// create and resolve everything stored here. Do not confuse it with pkg/oauthstore:
+// this holds accounts and BROWSER sessions, that holds authorization codes and
+// issued OAuth token series. Nothing here is an OAuth token.
 //
 // Bucket layout (bbolt buckets are flat/top-level):
 //

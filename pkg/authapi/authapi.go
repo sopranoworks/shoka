@@ -11,6 +11,12 @@
 // The principal it attaches is the SAME auth.Principal shape the MCP path uses, so
 // a logged-in WebUI session and an MCP token both feed the one authorization model
 // (this package attaches the principal and gates access on a valid session).
+//
+// Its persistence is pkg/userstore, which holds both the accounts and the live
+// sessions this package creates and resolves. The two are a matched pair: this is
+// the HTTP surface, userstore is the durable state behind it. The OAuth equivalent
+// pairing is pkg/oauth with pkg/oauthstore — a different surface entirely, and one
+// this package deliberately does not consult.
 package authapi
 
 import (
