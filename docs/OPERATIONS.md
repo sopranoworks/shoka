@@ -422,7 +422,7 @@ a hard load error (the guardrail against committing a secret).
 | `librarian.model` | string | yes (to enable) | — | A current model id from the provider, e.g. a `claude-…` (Anthropic), `gpt-…` (OpenAI), or `gemini-…` (Gemini) string. The provider has no model environment variable, so this is required. Not needed when the librarian is off and only the classifier is on. |
 | `librarian.base_url` | string | no | `""` | Omit for production (the SDK's default endpoint). Set only for a proxy. |
 | `librarian.max_steps` | int | no | `12` | Tool-call loop budget (model round-trips). Broad, multi-document synthesis needs enough steps to search, read every relevant source, and then synthesize; `12` leaves room for several reads plus a final answer. |
-| `librarian.startup_probe_timeout` | duration | no | `90s` | How long a **declared** capability whose backend is merely *unreachable* is retried before startup aborts. A one-shot startup wait, never a recurring health poll. |
+| `librarian.startup_probe_timeout` | duration | no | `90s` | How long a **declared** capability whose backend is merely *unreachable* is retried before startup aborts. A one-shot startup wait, never a recurring health poll. It covers a backend that is **present but slow to become ready** (a model server still loading); it is **not** the remedy for a backend that starts *after* Shoka — that is unit ordering, see *Starting Shoka after a local backend*. |
 
 A minimal production config:
 
@@ -449,13 +449,88 @@ accepts a few calls and then aborts:
 |-------------|----------------|
 | `ready` (incl. a `429` rate-limit, which proves key+model are valid) | start |
 | `model_not_found`, `auth_failed`, `misconfigured` | **abort immediately** — these never self-heal |
-| `unreachable` | retry for `startup_probe_timeout`, then abort — a backend still coming up (e.g. ollama restarting with the host) is waited for |
+| `unreachable` | retry for `startup_probe_timeout`, then abort — a backend that is present but not yet answering is waited for |
 
 The wait is not silent: startup logs `verifying declared capabilities before
 opening any port … ports_open=false`, then one line per retry with the capability,
 kind, attempt and remaining budget. An abort prints `fatal: <capability> declared
 enabled but not usable: <kind> (provider=… model=… endpoint=…): <detail>` to
 stderr and exits non-zero.
+
+##### Starting Shoka after a local backend (ordering)
+
+If Shoka runs on the same host as its backend (a local ollama or LM Studio), a
+declared capability makes Shoka's start depend on that backend being up. **This is
+a service-ordering concern — express it in the unit, not by lengthening the
+timeout.** Shoka is an ordinary application service and may legitimately start
+late; systemd can *guarantee* the order, whereas a longer timeout only *guesses*
+that the backend will win the race.
+
+Put the ordering in a drop-in (never edit the shipped unit — see below):
+
+```shell
+sudo systemctl edit shoka.service   # opens/creates the drop-in override
+# add:
+#   [Unit]
+#   After=ollama.service
+#   Wants=ollama.service
+sudo systemctl daemon-reload        # systemctl edit already does this; harmless to repeat
+```
+
+Choosing the right pair — the semantics are exact, so pick deliberately
+(systemd.unit(5)):
+
+- **`After=`** is *ordering only* and is orthogonal to whether the other unit runs
+  at all: "If unit foo.service contains the setting `Before=bar.service` **and both
+  units are being started**, bar.service's start-up is delayed until foo.service
+  has finished starting up. `After=` is the inverse." So `After=ollama.service`
+  delays Shoka only when ollama is also being started in the same transaction; on a
+  host that has no such unit it is **inert** — it neither starts anything nor fails.
+  It also does **not** pull ollama in on its own.
+- **`Wants=`** additionally pulls the unit in, weakly: "Units listed in this option
+  will be started if the configuring unit is. However, if the listed units fail to
+  start **or cannot be added to the transaction**, this has no impact on the
+  validity of the transaction as a whole, and this unit will still be started."
+  Use it if you want starting Shoka to also start ollama; Shoka still starts if
+  ollama is absent or fails. Because requirement dependencies "do not influence the
+  order in which services are started", `Wants=` must be paired with `After=` —
+  systemd's own docs call listing a unit in both "a common pattern".
+- **`Requires=`** is the strong form: if the required unit fails to activate *and*
+  an `After=` on it is set, Shoka will not start; and Shoka is stopped or restarted
+  whenever ollama is. The man page's own advice applies here: "Often, it is a better
+  choice to use `Wants=` instead of `Requires=` in order to achieve a system that is
+  more robust when dealing with failing services." Reach for it only if Shoka
+  genuinely must not run without that backend.
+
+**Ordering is not readiness.** For a service unit, systemd considers start-up
+complete "when all its configured start-up commands have been invoked and they
+either failed or reported start-up success" — for a `Type=simple`/`Type=exec`
+backend that is the moment the process was launched, not the moment it accepts
+requests. `After=` therefore closes the *ordering* gap; the short *readiness* lag
+that can remain (a model server still loading weights) is exactly what
+`startup_probe_timeout` is for. Use each for its own job: ordering in the unit, the
+timeout for a backend that is present but slow to answer.
+
+**Remote or hosted backends need none of this.** With OpenAI/Anthropic/Gemini, or a
+runtime on another host, there is no local unit to order against; the shipped unit
+already waits for `network-online.target`.
+
+**Why the shipped unit declares no backend dependency.** `docs/operations/shoka.service`
+deliberately contains no `After=ollama.service` (or any other backend). No
+particular backend is a required component of Shoka: a deployment may use a hosted
+provider, may reach a runtime elsewhere on the network, or may run no librarian at
+all — a hardcoded dependency would be wrong for every one of those, and on hosts
+without the unit it would be noise. Backend ordering is deployment-specific, so it
+belongs in the operator's own drop-in as shown above. Its absence is a decision, not
+an oversight.
+
+**macOS/launchd has no equivalent.** `docs/operations/com.shoka.server.plist` cannot
+express "start after another job" — launchd has no `After=`. There, the practical
+answer is the template's existing `KeepAlive`: if Shoka aborts because a declared
+backend was not yet up, launchd restarts it and the start succeeds once the backend
+is answering. If you prefer to avoid the abort/restart cycle entirely on macOS,
+either raise `startup_probe_timeout` (a legitimate use there, since no ordering
+primitive exists) or leave the capability undeclared.
 
 **Migration.** An existing config with a `librarian` block but no `enabled` key
 still works exactly as before (inferred active, **no** fail-fast, no startup

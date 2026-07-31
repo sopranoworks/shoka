@@ -20,6 +20,12 @@ Description=Shoka Markdown MCP Server
 Documentation=https://github.com/sopranoworks/shoka
 After=network-online.target
 Wants=network-online.target
+# No backend dependency is declared here on purpose: no particular LLM/embedding
+# backend is a required component of Shoka (hosted provider, remote runtime, or no
+# librarian at all are all valid). If YOUR deployment runs a local backend and
+# declares a capability enabled, order against it in a drop-in
+# (`systemctl edit shoka.service`) — see docs/OPERATIONS.md, "Starting Shoka after
+# a local backend (ordering)".
 
 [Service]
 Type=simple
