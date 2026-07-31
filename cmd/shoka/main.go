@@ -43,7 +43,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/authapi"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
-
+	"github.com/sopranoworks/shoka/pkg/mcpserve"
 	"github.com/sopranoworks/shoka/pkg/oauth"
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
 	"github.com/sopranoworks/shoka/pkg/reqtrace"
@@ -736,23 +736,51 @@ func main() {
 	// idle-but-alive session is never cut — and bounds only ABANDONED connections
 	// (see config.MCPConfig.SessionTimeout; applyDefaults resolves unset to 72h).
 	// Both handlers get the same value.
+	// Construction goes through pkg/mcpserve rather than the SDK directly: the
+	// handler and its per-request identity plumbing are shared with the other
+	// Shoka-family MCP servers, so the stale-principal fix lands once for all of
+	// them instead of being re-derived per service (which is how that defect spread
+	// in the first place).
 	mcpSessionTimeout := cfg.Server.MCP.SessionTimeout.Std()
 	newMCPHandler := func() http.Handler {
-		return mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-			return mcpServer
-		}, &mcp.StreamableHTTPOptions{Logger: logger, SessionTimeout: mcpSessionTimeout})
+		return mcpserve.NewHandler(mcpServer, mcpserve.Options{
+			Logger:         logger,
+			SessionTimeout: mcpSessionTimeout,
+		})
 	}
 
-	// Plain (internal) transport: static-bearer iff bearer_auth (validated against
-	// server.auth.tokens), else unauthenticated loopback use. Never OAuth — no
-	// discovery/AS surface, no token enforcement closure.
+	// Authenticators are built here, ahead of the listeners, because the MCP
+	// principal middleware needs every leg's credential policy: it re-derives the
+	// caller's identity per request from the credential the request carries, and can
+	// only do that for legs it knows about.
+	var mcpLegs []mcpserve.CredentialResolver
+	var plainAuth, oauthAuth *auth.Authenticator
 	if cfg.Server.MCP.Plain.Listen != "" {
-		var plainAuth *auth.Authenticator
 		if cfg.Server.MCP.Plain.BearerAuth {
 			plainAuth = auth.New(auth.Config{Enabled: true, Tokens: cfg.Server.Auth.Tokens})
 		} else {
 			plainAuth = auth.New(auth.Config{}) // disabled → allows all (loopback use)
 		}
+		mcpLegs = append(mcpLegs, plainAuth)
+	}
+	if cfg.Server.MCP.OAuth.Listen != "" {
+		oauthAuth = auth.New(auth.Config{
+			ResourceMetadataURL: authConfig.ResourceMetadataURL,
+			ValidateToken:       authConfig.ValidateToken,
+			Logger:              logger,
+		})
+		mcpLegs = append(mcpLegs, oauthAuth)
+	}
+	// Registered LAST so it runs FIRST: the SDK wraps each newly-added receiving
+	// middleware around the existing chain, so this executes ahead of the authz gate
+	// installed in setupMCPServer — which is required, since that gate reads the
+	// principal this middleware refreshes.
+	mcpServer.AddReceivingMiddleware(mcpserve.PrincipalMiddleware(mcpLegs...))
+
+	// Plain (internal) transport: static-bearer iff bearer_auth (validated against
+	// server.auth.tokens), else unauthenticated loopback use. Never OAuth — no
+	// discovery/AS surface, no token enforcement closure.
+	if cfg.Server.MCP.Plain.Listen != "" {
 		plainSettings := config.ServerSettings{
 			Listen:      cfg.Server.MCP.Plain.Listen,
 			ExternalURL: cfg.Server.MCP.Plain.ExternalURL,
@@ -774,11 +802,6 @@ func main() {
 	// accepts a static bearer. Opened iff oauth.listen is set — which is exactly
 	// oauthEnabled, so authServer and the authConfig closures below are non-nil.
 	if cfg.Server.MCP.OAuth.Listen != "" {
-		oauthAuth := auth.New(auth.Config{
-			ResourceMetadataURL: authConfig.ResourceMetadataURL,
-			ValidateToken:       authConfig.ValidateToken,
-			Logger:              logger,
-		})
 		oauthSettings := config.ServerSettings{
 			Listen:      cfg.Server.MCP.OAuth.Listen,
 			ExternalURL: cfg.Server.MCP.OAuth.ExternalURL,
