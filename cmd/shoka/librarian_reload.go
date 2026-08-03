@@ -15,6 +15,10 @@ import (
 type clientSwapper interface {
 	SetClient(llm.Client)
 	SetMaxSteps(int)
+	// SetContextWindow keeps the context budget aligned with the model a reload
+	// installed: a window describing the previous model would bound admission
+	// against the wrong limit.
+	SetContextWindow(tokens int, model string)
 }
 
 // statusApplier is the subset of *libstatus.Checker the reloader drives: it
@@ -84,6 +88,10 @@ func newLibrarianReloader(configPath string, lib clientSwapper, checker statusAp
 		}
 		lib.SetClient(newClient)
 		lib.SetMaxSteps(lc.MaxSteps)
+		// The window comes from the reloaded FILE config, not from lc: llm.LLMConfig
+		// carries what the client needs to make a call, and the context window is a
+		// budget input rather than a request parameter.
+		lib.SetContextWindow(cfg.Librarian.ContextTokens, lc.Model)
 		if deps.onClassifierReload != nil {
 			deps.onClassifierReload(ctx, cfg)
 		}
