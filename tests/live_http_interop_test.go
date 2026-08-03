@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -68,14 +69,40 @@ func TestMain(m *testing.M) {
 // detects the resulting bind-failure process exit and relaunches on a freshly
 // chosen port (see startLiveServer / awaitReady) — never by widening this window
 // or sleeping.
+// handedOutPorts records every port freePort has ever returned in this process, so
+// no number is issued twice.
+//
+// freePort binds :0, reads the number and CLOSES the listener, which means the port
+// returns to the ephemeral pool immediately. A later freePort call — or any other
+// ephemeral bind in the same binary — can then be handed the same number. Under
+// `-race -count=30` the whole package cycles through many servers, so that
+// collision is reachable, and it is not benign: TestStartup_DeclaredUnreachable
+// watches its two ports and fails if ANYTHING accepts on them, so another test's
+// server landing on a recycled number reads as "a half-started server opened a
+// port" — a false accusation of the exact defect that test exists to catch.
+//
+// Never reusing a number removes that class. The kernel will not hand the same port
+// to two SIMULTANEOUS listeners, so the only route to a collision was sequential
+// reuse after the close, and this closes it.
+var handedOutPorts sync.Map
+
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("freePort: %v", err)
+	for attempt := 0; attempt < 50; attempt++ {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("freePort: %v", err)
+		}
+		p := l.Addr().(*net.TCPAddr).Port
+		l.Close()
+		if _, seen := handedOutPorts.LoadOrStore(p, true); !seen {
+			return p
+		}
+		// Already issued to another test in this process; the kernel recycled it.
+		// Ask again rather than hand out a number someone else may be binding.
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatalf("freePort: could not obtain an unused port after 50 attempts")
+	return 0
 }
 
 // mcpEndpoint builds the canonical Streamable HTTP endpoint URL for a port.
