@@ -28,18 +28,35 @@ type loopTrace struct {
 	BudgetExhausted bool // the step budget ran out before the model gave a final answer
 	ForcedFinal     bool // forceFinalAnswer was invoked (empty mid-loop or exhaustion)
 	MaxContextChars int  // peak approximate accumulated context size, in chars
+
+	// Context-budget facts (2026-07-31). Strategy is `direct` on the overwhelming
+	// majority of queries, and that is also the metric proving the direct path
+	// still costs what it always did.
+	Budget          Budget   // the derived bound, including where the window came from
+	AdmittedChars   int      // retrieved material actually admitted
+	Strategy        Strategy // direct | tightened | reduced | refused
+	ReduceDepth     int      // summarisation passes performed (Layer 2/3)
+	DroppedDocs     []string // paths admitted as a marker only, because the budget was spent
+	DroppedChunks   int      // chunk-level drops reported by the corpus
+	TruncatedChunks int      // pieces cut by TruncateToChars
+	TruncatedChars  int      // characters lost to those cuts
 }
 
 // runLoop drives the agentic tool-call loop: send the running conversation +
 // the tool defs; if the reply has tool_use blocks, dispatch each through its
 // guard-wrapped tool and feed the tool_result blocks back; stop at a final text
 // answer or when maxSteps round-trips are spent.
-func runLoop(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
+func runLoop(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
 	byName := make(map[string]tool, len(tools))
 	defs := make([]llm.ToolDef, 0, len(tools))
+	fixed := len(system) + len(question)
 	for _, t := range tools {
 		byName[t.def.Name] = t
 		defs = append(defs, t.def)
+		// The schema's serialized size is approximated from its shape: the exact
+		// wire form is the provider's business, and the budget only needs the order
+		// of magnitude of the fixed cost.
+		fixed += len(t.def.Name) + len(t.def.Description) + 64*len(t.def.Properties)
 	}
 
 	messages := []llm.Message{{
@@ -53,6 +70,13 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 
 	var calls []ToolCall
 	var tr loopTrace
+	// Layer 0: the budget exists from the first step and every admission is checked
+	// against it. Nothing here changes what a fitting query does — admitted stays
+	// below AdmissibleChars, no branch fires, and the call sequence is identical to
+	// what it was before the budget existed.
+	tr.Budget = NewBudget(window.tokens, window.source, fixed)
+	tr.Strategy = StrategyDirect
+	admitted := 0
 	lastText := ""
 
 	for step := 0; step < maxSteps; step++ {
@@ -175,7 +199,15 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 			slog.Int("step", step),
 			slog.Int("tool_call_count", len(toolUses)))
 
+		// Layer 1, advisory half: tell the corpus this step's per-document share so
+		// the chunk filter selects within it, rather than returning everything above
+		// the similarity threshold and leaving admission to cut what does not fit.
+		if budgeted != nil {
+			budgeted.SetReadBudget(tr.Budget.PerDocChars(admitted, len(toolUses)))
+		}
+
 		// Dispatch every tool_use and feed the results back.
+		starved := false
 		resultBlocks := make([]llm.Block, 0, len(toolUses))
 		for _, tu := range toolUses {
 			log.Debug("librarian: tool call",
@@ -216,14 +248,73 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 			for _, p := range res.autoReadPaths {
 				calls = append(calls, ToolCall{Tool: "read", Path: p})
 			}
+			// ADMISSION (Layer 0 + Layer 1). This is the one point where retrieved
+			// material enters the transcript, so it is the only place the bound can
+			// actually be guaranteed — a cap anywhere upstream can be bypassed (a
+			// model-chosen line range skips the chunk filter; an embed error falls
+			// back to whole content).
+			//
+			// An error result is admitted unchecked: it is a short diagnostic, and
+			// suppressing it would hide why a read failed.
+			content := res.content
+			if !res.isError {
+				perDoc := tr.Budget.PerDocChars(admitted, len(toolUses))
+				if tr.Budget.Starved(perDoc) {
+					// Irreducible case (c): so many documents that each one's share is
+					// too narrow to say anything. Admitting fragments would produce an
+					// answer that looks whole and is not, so escalate instead.
+					starved = true
+				}
+				switch {
+				case perDoc <= 0:
+					// The budget is spent. Drop the body but name the path, so the
+					// omission is legible to the model and to the reader of the answer.
+					tr.DroppedDocs = append(tr.DroppedDocs, res.path)
+					content = DroppedMarker(res.path)
+					tr.Strategy = StrategyTightened
+				case len(content) > perDoc:
+					// Layer 1: cap this document at its fair share of what remains.
+					// Rank-and-truncate operates HERE, within one document — never
+					// deciding which documents exist.
+					var dropped int
+					content, dropped = TruncateToChars(content, perDoc)
+					tr.TruncatedChunks++
+					tr.TruncatedChars += dropped
+					tr.Strategy = StrategyTightened
+				}
+			}
+			admitted += len(content) + stepScaffoldChars
+
 			resultBlocks = append(resultBlocks, llm.Block{
 				Type:      llm.BlockToolResult,
 				ToolUseID: tu.ID,
-				Content:   res.content,
+				Content:   content,
 				IsError:   res.isError,
 			})
 		}
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: resultBlocks})
+		tr.AdmittedChars = admitted
+
+		// Layers 2 and 3. The transcript is re-sent in full on every round-trip, so
+		// once the admitted total has spent the budget, continuing would overflow the
+		// window no matter what the next step reads. Summarise what is held into a
+		// bounded digest and carry on from that.
+		if tr.Budget.Exceeded(admitted) || starved {
+			reduced, newAdmitted, rerr := reduceTranscript(ctx, client, system, question, messages, tr.Budget, &tr, log)
+			if rerr != nil {
+				return "", calls, tr, rerr
+			}
+			if reduced == nil {
+				// Layer 3 exhausted: even summaries do not fit. Refusing is the
+				// correct answer here, and it names what to narrow.
+				tr.Strategy = StrategyRefused
+				tr.Steps = step + 1
+				return RefusalMessage(len(calls), tr.Budget), calls, tr, nil
+			}
+			messages = reduced
+			admitted = newAdmitted
+			tr.AdmittedChars = admitted
+		}
 	}
 
 	// Step budget exhausted.
@@ -252,6 +343,111 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 		return forced, calls, tr, nil
 	}
 	return lastText, calls, tr, nil
+}
+
+// maxReduceDepth caps Layer 3's recursion. Each pass shrinks the material by a
+// fixed factor, so two passes handle any realistic corpus; beyond that the honest
+// answer is that the question is too broad.
+const maxReduceDepth = 2
+
+// reduceTranscript is Layer 2, and Layer 3 when it recurses.
+//
+// It summarises each admitted tool result within its own sub-budget and rebuilds
+// the transcript as the question plus those summaries. This is bounded BY
+// CONSTRUCTION — the output is at most (number of documents × sub-budget), and the
+// sub-budget is chosen so that product fits — which is why it, and not
+// rank-and-truncate, is the primary policy: it drops nothing. Ten equally-relevant
+// sections all survive, at reduced depth, instead of the lowest-scoring being
+// discarded for a reason that has nothing to do with whether it was decisive.
+//
+// It returns (nil, 0, nil) when even the summaries do not fit at maxReduceDepth —
+// the caller refuses.
+func reduceTranscript(ctx context.Context, client llm.Client, system, question string,
+	messages []llm.Message, b Budget, tr *loopTrace, log *slog.Logger) ([]llm.Message, int, error) {
+
+	if tr.ReduceDepth >= maxReduceDepth {
+		log.Debug("librarian: reduce depth exhausted",
+			slog.Int("depth", tr.ReduceDepth), slog.Int("admitted", tr.AdmittedChars))
+		return nil, 0, nil
+	}
+
+	// Collect the material currently held, in transcript order.
+	var bodies []string
+	for _, m := range messages {
+		for _, blk := range m.Content {
+			if blk.Type == llm.BlockToolResult && !blk.IsError && strings.TrimSpace(blk.Content) != "" {
+				bodies = append(bodies, blk.Content)
+			}
+		}
+	}
+	if len(bodies) == 0 {
+		return nil, 0, nil
+	}
+
+	// Half the admissible budget, shared across the documents: half, so a further
+	// pass has room to shrink again rather than converging on the limit.
+	sub := b.AdmissibleChars / (2 * len(bodies))
+	if sub < 200 {
+		// Too many documents for a useful summary of each — this is the
+		// count-alone overflow, where the number of relevant documents exhausts the
+		// budget before any content is admitted. Refuse rather than emit hundreds of
+		// useless fragments.
+		log.Debug("librarian: per-document summary budget too small to be useful",
+			slog.Int("documents", len(bodies)), slog.Int("sub_budget", sub))
+		return nil, 0, nil
+	}
+
+	tr.ReduceDepth++
+	tr.Strategy = StrategyReduced
+	log.Debug("librarian: reducing transcript",
+		slog.Int("depth", tr.ReduceDepth),
+		slog.Int("documents", len(bodies)),
+		slog.Int("sub_budget_chars", sub))
+
+	summaries := make([]string, 0, len(bodies))
+	for i, body := range bodies {
+		src, _ := TruncateToChars(body, b.AdmissibleChars)
+		reply, err := client.CreateMessage(ctx, llm.CreateMessageParams{
+			System: system,
+			Messages: []llm.Message{{Role: llm.RoleUser, Content: []llm.Block{{
+				Type: llm.BlockText,
+				Text: fmt.Sprintf(
+					"Summarise the material below, keeping only what bears on this question: %s\n\n"+
+						"Be specific and keep concrete details (names, dates, decisions). "+
+						"Answer in at most %d characters.\n\n---\n%s", question, sub, src),
+			}}}},
+		})
+		if err != nil {
+			return nil, 0, fmt.Errorf("reduce (document %d of %d): %w", i+1, len(bodies), err)
+		}
+		s := extractText(reply)
+		if s == "" {
+			// A document that summarises to nothing contributes nothing; say so
+			// rather than dropping it silently.
+			s = "(no relevant content)"
+		}
+		s, dropped := TruncateToChars(s, sub)
+		if dropped > 0 {
+			tr.TruncatedChunks++
+			tr.TruncatedChars += dropped
+		}
+		summaries = append(summaries, s)
+	}
+
+	digest := "Summarised material (the corpus exceeded the context budget, so each " +
+		"document was condensed; nothing was discarded):\n\n" + strings.Join(summaries, "\n\n---\n\n")
+
+	rebuilt := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Block{{Type: llm.BlockText, Text: question}}},
+		{Role: llm.RoleUser, Content: []llm.Block{{Type: llm.BlockText, Text: digest}}},
+	}
+	newAdmitted := len(digest)
+
+	// Still over? Recurse — that is Layer 3.
+	if b.Exceeded(newAdmitted) {
+		return reduceTranscript(ctx, client, system, question, rebuilt, b, tr, log)
+	}
+	return rebuilt, newAdmitted, nil
 }
 
 // forceFinalAnswer tries two strategies to get a text answer:
