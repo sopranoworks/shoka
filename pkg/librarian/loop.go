@@ -40,6 +40,31 @@ type loopTrace struct {
 	DroppedChunks   int      // chunk-level drops reported by the corpus
 	TruncatedChunks int      // pieces cut by TruncateToChars
 	TruncatedChars  int      // characters lost to those cuts
+
+	// Overflow is the backend's own verdict on the round-trips this loop made
+	// (2026-08-01). Nothing acts on it yet — the window-derivation policy that
+	// consumes it is a separate change — but it is recorded so a truncated reply is
+	// visible in the SAME log line as the budget that allowed it.
+	//
+	// The strongest verdict seen wins: one truncated round-trip in a loop of twelve
+	// is the fact worth surfacing, and it must not be erased by a later clean reply.
+	Overflow llm.Overflow
+}
+
+// observeOverflow folds one response's verdict into the loop's running one. Yes is
+// sticky; Unknown never overwrites a No or a Yes, because "I cannot tell" must not
+// erase something that was actually determined. Reported numbers are kept from
+// whichever response supplied them.
+func (tr *loopTrace) observeOverflow(o llm.Overflow) {
+	if o.Truncated > tr.Overflow.Truncated {
+		tr.Overflow.Truncated = o.Truncated
+	}
+	if o.PromptTokens > tr.Overflow.PromptTokens {
+		tr.Overflow.PromptTokens = o.PromptTokens
+	}
+	if o.WindowTokens > 0 {
+		tr.Overflow.WindowTokens = o.WindowTokens
+	}
 }
 
 // runLoop drives the agentic tool-call loop: send the running conversation +
@@ -153,6 +178,7 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 			log.LogAttrs(ctx, slog.LevelDebug, "librarian: llm response block", attrs...)
 		}
 
+		tr.observeOverflow(reply.Overflow)
 		messages = append(messages, reply)
 
 		var toolUses []llm.Block

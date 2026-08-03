@@ -118,6 +118,13 @@ type Trace struct {
 	DroppedChunks   int          // chunk-level drops reported by the corpus
 	TruncatedChunks int          // pieces cut to fit
 	TruncatedChars  int          // characters lost to those cuts
+
+	// Overflow is the BACKEND's verdict on whether a reply was cut short by a token
+	// limit, with whatever counts it supplied (2026-08-01). Distinct from the fields
+	// above, which describe what SHOKA did: this is what the model reported back.
+	// Its zero value means the backend said nothing, and must not be read as "the
+	// response was complete".
+	Overflow llm.Overflow
 }
 
 // Librarian runs ask_the_librarian queries against an injected LLM client.
@@ -328,7 +335,18 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 			DroppedChunks:   lt.DroppedChunks,
 			TruncatedChunks: lt.TruncatedChunks,
 			TruncatedChars:  lt.TruncatedChars,
+			Overflow:        lt.Overflow,
 		},
+	}
+	// A backend-reported truncation is worth a line on its own: it means the model
+	// did not see everything that was sent, which the budget fields alone would not
+	// reveal (they describe what Shoka admitted, not what survived the backend).
+	if lt.Overflow.Truncated == llm.Yes {
+		l.logger().Warn("librarian: the backend reported a truncated reply",
+			slog.String("overflow", lt.Overflow.String()),
+			slog.Int("budget_chars", lt.Budget.AdmissibleChars),
+			slog.Int("admitted_chars", lt.AdmittedChars),
+			slog.String("strategy", string(lt.Strategy)))
 	}
 	// Whenever the budget changed what the model saw, say so — an answer built from
 	// truncated or summarised material must not be indistinguishable from one built
@@ -344,7 +362,8 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 			slog.Int("dropped_docs", len(lt.DroppedDocs)),
 			slog.String("dropped_paths", strings.Join(lt.DroppedDocs, ",")),
 			slog.Int("truncated_chunks", lt.TruncatedChunks),
-			slog.Int("truncated_chars", lt.TruncatedChars))
+			slog.Int("truncated_chars", lt.TruncatedChars),
+			slog.String("overflow", lt.Overflow.String()))
 	}
 	// An empty answer is a FAILURE, not a successful empty result. Both loop paths
 	// that can produce one — an empty mid-loop reply whose forced synthesis is also

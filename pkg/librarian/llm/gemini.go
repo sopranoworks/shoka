@@ -182,6 +182,17 @@ func toGeminiTools(tools []ToolDef) []*genai.Tool {
 // parts are skipped — they are not the answer.
 func fromGeminiResponse(resp *genai.GenerateContentResponse) Message {
 	out := Message{Role: RoleAssistant, RawResponse: rawSnapshot(resp)}
+	// A third shape again: a TYPED FinishReason per CANDIDATE, whose "cut off"
+	// value is the shouted "MAX_TOKENS", and UsageMetadata as a nullable pointer.
+	// (genai@v1.61.0 types.go:339-356, :3364, :3449.)
+	if resp != nil {
+		if resp.UsageMetadata != nil {
+			out.Overflow.PromptTokens = int(resp.UsageMetadata.PromptTokenCount)
+		}
+		if len(resp.Candidates) > 0 {
+			out.Overflow.Truncated = truncatedFromStop(string(resp.Candidates[0].FinishReason))
+		}
+	}
 	if resp == nil || len(resp.Candidates) == 0 || resp.Candidates[0].Content == nil {
 		return out
 	}
