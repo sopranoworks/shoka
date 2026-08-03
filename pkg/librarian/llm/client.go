@@ -70,6 +70,19 @@ type Message struct {
 	// object, populated by the from* conversion functions for debug logging.
 	// It is never used in the conversation — only for diagnostics.
 	RawResponse string
+
+	// Overflow is the conclusion about this response: was it cut short by a token
+	// limit, and what counts did the backend supply. Its zero value is "nothing is
+	// known", so a provider that fills nothing degrades correctly.
+	//
+	// It rides on the Message — per CALL — rather than being fetched afterwards
+	// from the client. A LastOverflow() accessor would mean per-client mutable
+	// state, and the client is shared: Librarian snapshots one reference and runs
+	// concurrent Asks against it, so two in-flight calls would overwrite each
+	// other's verdict and each could read the other's. That is a data race, and it
+	// would be a race whose symptom is a WRONG budget rather than a crash. The
+	// value belongs to the response that produced it.
+	Overflow Overflow
 }
 
 // ToolDef is a tool definition handed to the model. Properties and Required
@@ -100,7 +113,24 @@ type Client interface {
 	CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error)
 }
 
-const rawResponseMaxLen = 500
+const (
+	// rawResponseMaxLen bounds the debug snapshot. It is deliberately still a
+	// bound: this is a log line, not a transcript.
+	rawResponseMaxLen = 500
+
+	// rawResponseTailLen is kept from the END of an over-long response, because
+	// the interesting part is there. In every provider's wire format the usage
+	// block is serialised AFTER the content — so a head-only snapshot loses
+	// exactly the diagnostic information, and loses it precisely when there is a
+	// real answer to explain (a short response fits and keeps everything; a long
+	// one does not, and those are the ones worth diagnosing).
+	//
+	// Head-and-tail was chosen over the alternatives: raising the cap would bloat
+	// every log line to keep a few fields, and extracting the fields of interest
+	// before truncating would make this a SECOND source of truth for the verdict —
+	// which Message.Overflow already is. This stays a human-readable snapshot.
+	rawResponseTailLen = 200
+)
 
 func rawSnapshot(v any) string {
 	b, err := json.Marshal(v)
@@ -108,10 +138,12 @@ func rawSnapshot(v any) string {
 		return fmt.Sprintf("(marshal error: %v)", err)
 	}
 	s := string(b)
-	if len(s) > rawResponseMaxLen {
-		return s[:rawResponseMaxLen] + "…"
+	if len(s) <= rawResponseMaxLen {
+		return s
 	}
-	return s
+	head := rawResponseMaxLen - rawResponseTailLen
+	return fmt.Sprintf("%s…[%d chars elided]…%s",
+		s[:head], len(s)-rawResponseMaxLen, s[len(s)-rawResponseTailLen:])
 }
 
 // Provider names accepted by NewClient.

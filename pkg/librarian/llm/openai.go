@@ -181,9 +181,14 @@ func (e *openaiEmbedder) Embed(ctx context.Context, text string) (*EmbeddingVect
 // keeping the text and the function tool_calls the loop acts on.
 func fromOpenAIMessage(resp *openai.ChatCompletion) Message {
 	out := Message{Role: RoleAssistant, RawResponse: rawSnapshot(resp)}
+	// The verdict, reached with THIS SDK's field names and types: a plain-string
+	// FinishReason nested per-choice, and CompletionUsage.PromptTokens.
+	// (openai-go/v3@v3.41.0 chatcompletion.go:258, completion.go:177.)
+	out.Overflow.PromptTokens = int(resp.Usage.PromptTokens)
 	if len(resp.Choices) == 0 {
 		return out
 	}
+	out.Overflow.Truncated = truncatedFromStop(resp.Choices[0].FinishReason)
 	msg := resp.Choices[0].Message
 	if msg.Content != "" {
 		out.Content = append(out.Content, Block{Type: BlockText, Text: msg.Content})

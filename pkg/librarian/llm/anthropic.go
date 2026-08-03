@@ -121,6 +121,11 @@ func toSDKTools(tools []ToolDef) []anthropic.ToolUnionParam {
 // only the text and tool_use blocks the loop acts on.
 func fromSDKMessage(resp *anthropic.Message) Message {
 	out := Message{Role: RoleAssistant, RawResponse: rawSnapshot(resp)}
+	// This SDK nests differently: StopReason is a TYPED value on the Message
+	// itself, not per-choice, and the count is Usage.InputTokens.
+	// (anthropic-sdk-go@v1.51.0 message.go:3528, :8313.)
+	out.Overflow.Truncated = truncatedFromStop(string(resp.StopReason))
+	out.Overflow.PromptTokens = int(resp.Usage.InputTokens)
 	for _, blk := range resp.Content {
 		switch blk.Type {
 		case "text":
