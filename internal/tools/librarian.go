@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -46,6 +47,11 @@ type AskTheLibrarianSource struct {
 	Snippet string `json:"snippet,omitempty"`
 }
 
+// kindEmptyAnswer marks the one AskTheLibrarianOutput.Kind value that is not a
+// backend-health classification: the backend answered, but with nothing usable.
+// Deliberately outside llm.HealthKind so it can never reach the health card.
+const kindEmptyAnswer = "empty_answer"
+
 type AskTheLibrarianOutput struct {
 	// Answer is the librarian's synthesized answer. The corpus itself is never
 	// returned — the internal LLM reads it and only the answer comes back, so the
@@ -57,7 +63,13 @@ type AskTheLibrarianOutput struct {
 	// time these carry the SAME taxonomy the startup health-check uses, so a
 	// calling agent can branch — retry, fall back to search_files, or abort —
 	// instead of parsing an opaque error string. Empty on success.
-	Kind      string `json:"kind,omitempty"`      // ready|model_not_found|auth_failed|unreachable|misconfigured
+	//
+	// One value is NOT from the health taxonomy: "empty_answer" (2026-07-31), for a
+	// backend that answered successfully but produced nothing to say. It is kept in
+	// this field because the field's purpose is to let an agent branch, and this is
+	// a distinct branch — but it must never be fed to the health card, since the
+	// backend is healthy in that case.
+	Kind      string `json:"kind,omitempty"`      // ready|model_not_found|auth_failed|unreachable|misconfigured|empty_answer
 	Detail    string `json:"detail,omitempty"`    // short, secret-free explanation (never the API key)
 	Retryable bool   `json:"retryable,omitempty"` // true only for a transient (unreachable) failure
 }
@@ -153,6 +165,51 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 			IgnorePatterns: librarianIgnore,
 			Corpus:         corpus,
 		})
+		// Surface the files the librarian actually read as sources (read-only trace).
+		// Built before the error branches because an empty synthesis still has them:
+		// retrieval succeeded and only the answer is missing, so the caller is told
+		// what WAS read rather than being handed a bare failure.
+		sourcesOf := func(res librarian.Result) []AskTheLibrarianSource {
+			var sources []AskTheLibrarianSource
+			seen := map[string]bool{}
+			for _, c := range res.Calls {
+				if c.Tool == "read" && !c.Refused && c.Path != "" && !seen[c.Path] {
+					seen[c.Path] = true
+					sources = append(sources, AskTheLibrarianSource{Path: c.Path})
+				}
+			}
+			return sources
+		}
+
+		// An empty synthesis is NOT a backend failure: the backend answered, it just
+		// answered with nothing. Classifying it through llm.ClassifyError would
+		// mislabel a healthy backend as broken and would poison the health card, so
+		// it gets its own branch ahead of that one.
+		if errors.Is(err, librarian.ErrEmptySynthesis) {
+			if health != nil {
+				health.ReportCallHealth(llm.HealthResult{Kind: llm.HealthReady})
+			}
+			if lg := s.Logger(); lg != nil {
+				lg.Error("ask_the_librarian: synthesis produced an empty answer",
+					"namespace", input.Namespace, "project", input.ProjectName,
+					"steps", res.Trace.Steps,
+					"budget_exhausted", res.Trace.BudgetExhausted,
+					"forced_final", res.Trace.ForcedFinal,
+					"max_context_chars", res.Trace.MaxContextChars,
+					"sources", len(sourcesOf(res)))
+			}
+			return &mcp.CallToolResult{
+					Content: []mcp.Content{&mcp.TextContent{Text: "librarian failed: empty_answer: " +
+						"the corpus was read but the model returned no answer; try a narrower question " +
+						"or fewer documents"}},
+					IsError: true,
+				}, AskTheLibrarianOutput{
+					Sources:   sourcesOf(res),
+					Kind:      kindEmptyAnswer,
+					Detail:    "the corpus was read but the model returned no answer",
+					Retryable: true,
+				}, nil
+		}
 		if err != nil {
 			return backendErrResult(err)
 		}
@@ -163,15 +220,6 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 			health.ReportCallHealth(llm.HealthResult{Kind: llm.HealthReady})
 		}
 
-		// Surface the files the librarian actually read as sources (read-only trace).
-		var sources []AskTheLibrarianSource
-		seen := map[string]bool{}
-		for _, c := range res.Calls {
-			if c.Tool == "read" && !c.Refused && c.Path != "" && !seen[c.Path] {
-				seen[c.Path] = true
-				sources = append(sources, AskTheLibrarianSource{Path: c.Path})
-			}
-		}
-		return nil, AskTheLibrarianOutput{Answer: res.Answer, Sources: sources}, nil
+		return nil, AskTheLibrarianOutput{Answer: res.Answer, Sources: sourcesOf(res)}, nil
 	}
 }

@@ -13,6 +13,7 @@ package libbench
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"strings"
@@ -241,10 +242,15 @@ func RunTrial(ctx context.Context, cfg Config, c Case) TrialRecord {
 		Corpus:         corpus,
 	})
 	rec.WallMS = time.Since(start).Milliseconds()
-	if askErr != nil {
+	if askErr != nil && !errors.Is(askErr, librarian.ErrEmptySynthesis) {
 		// A backend that went away mid-run is environmental, not a quality miss.
 		return excluded(rec, "ask: "+askErr.Error())
 	}
+	// An EMPTY answer is the opposite: it is exactly the quality miss this bench
+	// exists to measure, so it must be graded rather than excluded. Excluding it
+	// would delete the failures from the sample and report the remainder as the
+	// score (2026-07-31, when the empty answer became an error instead of a silent
+	// success).
 
 	populate(&rec, res)
 	rec.Grade = c.Grade(res)

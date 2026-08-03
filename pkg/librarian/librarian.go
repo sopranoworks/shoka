@@ -17,6 +17,7 @@ package librarian
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -68,6 +69,21 @@ type Request struct {
 	IgnorePatterns []string
 	Corpus         Corpus
 }
+
+// ErrEmptySynthesis reports that the loop finished without an error but produced
+// no answer — the model read the corpus and then said nothing usable, or said only
+// artifacts that the strip pass removed entirely.
+//
+// It exists because an empty answer returned as a SUCCESS is indistinguishable, to
+// a caller, from a corpus that genuinely has nothing to say. Observed on
+// 2026-07-31: ask_the_librarian returned {"answer":"","sources":[…]} with correct
+// sources, no error and no WARN, so nothing marked it as a failure. Retrieval had
+// worked; only synthesis came back empty.
+//
+// Ask returns it WITH a populated Result — Calls, RawAnswer and Trace are all
+// intact — so a caller can still report which sources were read and an operator can
+// see from the trace which loop path produced nothing.
+var ErrEmptySynthesis = errors.New("librarian: synthesis produced an empty answer")
 
 // Result is the librarian's answer plus the trace of tool calls it made (the
 // paths it read/listed and any refusals) — useful for callers and for the
@@ -235,7 +251,7 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		l.logger().Debug("librarian: stripped model artifacts (full raw)",
 			slog.String("raw_answer", answer))
 	}
-	return Result{
+	res := Result{
 		Answer:    stripped,
 		RawAnswer: answer,
 		Calls:     calls,
@@ -246,5 +262,28 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 			MaxContextChars: lt.MaxContextChars,
 			StripPatterns:   patterns,
 		},
-	}, err
+	}
+	// An empty answer is a FAILURE, not a successful empty result. Both loop paths
+	// that can produce one — an empty mid-loop reply whose forced synthesis is also
+	// empty, and budget exhaustion whose forced synthesis and intermediate-text
+	// fallback are both empty — return ("", nil) from runLoop, so without this the
+	// caller receives {"answer":""} and cannot tell anything went wrong. Report it,
+	// and carry the trace in the log so WHICH path produced nothing is visible
+	// without reproducing the query.
+	//
+	// The Result is returned fully populated alongside the error: Calls still names
+	// the sources that were read (retrieval typically succeeded — it is synthesis
+	// that failed), and RawAnswer keeps any pre-strip text.
+	if err == nil && strings.TrimSpace(stripped) == "" {
+		l.logger().Warn("librarian: synthesis produced an empty answer",
+			slog.Int("steps", lt.Steps),
+			slog.Bool("budget_exhausted", lt.BudgetExhausted),
+			slog.Bool("forced_final", lt.ForcedFinal),
+			slog.Int("max_context_chars", lt.MaxContextChars),
+			slog.Int("tool_calls", len(calls)),
+			slog.Int("raw_answer_len", len(answer)),
+			slog.String("strip_patterns", strings.Join(patterns, ",")))
+		return res, ErrEmptySynthesis
+	}
+	return res, err
 }
