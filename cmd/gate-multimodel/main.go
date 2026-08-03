@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -34,11 +35,11 @@ var controlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
 
 // lmsModel is a model entry from the LM Studio /api/v1/models response.
 type lmsModel struct {
-	Key              string `json:"key"`
-	Type             string `json:"type"`
-	DisplayName      string `json:"display_name"`
-	LoadedInstances  []any  `json:"loaded_instances"`
-	Capabilities     *lmsCaps `json:"capabilities"`
+	Key             string   `json:"key"`
+	Type            string   `json:"type"`
+	DisplayName     string   `json:"display_name"`
+	LoadedInstances []any    `json:"loaded_instances"`
+	Capabilities    *lmsCaps `json:"capabilities"`
 }
 
 type lmsCaps struct {
@@ -213,7 +214,11 @@ func runGate(root, modelKey, displayName string) gateResult {
 		Root:     root,
 	})
 	r.Duration = time.Since(start)
-	if err != nil {
+	// An empty answer is a MEASUREMENT, not an aborted run: r.NonEmpty below is one
+	// of the criteria this gate scores, so it must be allowed to record false rather
+	// than short-circuit into r.Error and vanish from the results (2026-07-31, when
+	// the empty answer became an error instead of a silent success).
+	if err != nil && !errors.Is(err, librarian.ErrEmptySynthesis) {
 		r.Error = fmt.Sprintf("Ask: %v", err)
 		return r
 	}
