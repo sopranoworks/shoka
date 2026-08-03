@@ -1119,7 +1119,9 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 			// happen; log and skip registration rather than crash serving.
 			logger.Error("ask_the_librarian: cannot build LLM client; tool not registered", "error", err)
 		} else {
-			lib = librarian.New(llmClient, cfg.Librarian.MaxSteps).WithLogger(logger)
+			lib = librarian.New(llmClient, cfg.Librarian.MaxSteps).
+				WithLogger(logger).
+				WithContextWindow(cfg.Librarian.ContextTokens, cfg.Librarian.Model)
 			mcp.AddTool(mcpServer, &mcp.Tool{
 				Name:        "ask_the_librarian",
 				Description: "Ask a natural-language question about a project's documents and get back just the answer. An internal LLM reads the project's files (read-only) and synthesizes the answer, so your own context is not filled by the corpus — ideal for consulting a large body of docs (specs, backlog, reports). Requires read access to the namespace/project.",

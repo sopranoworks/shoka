@@ -45,6 +45,7 @@ type Corpus struct {
 	vec       VectorSearcher // nil when classifier not configured
 	embedder  ChunkEmbedder  // nil when chunk filtering not available
 	query     string         // question for chunk similarity filtering
+	readCap   int            // Layer 1 per-document char cap; 0 = uncapped
 	namespace string
 	project   string
 	logger    *slog.Logger
@@ -54,6 +55,15 @@ type Corpus struct {
 func NewCorpus(store Store, namespace, project string) *Corpus {
 	return &Corpus{store: store, namespace: namespace, project: project}
 }
+
+// SetReadBudget implements librarian.BudgetedCorpus: it tells the corpus how many
+// characters one document may occupy, so the chunk filter selects within that cap
+// (Layer 1) rather than returning everything above the similarity threshold and
+// leaving the admission point to truncate arbitrarily.
+//
+// It is advisory. The guarantee is enforced at admission in pkg/librarian's loop;
+// this only improves WHICH material survives when the cap binds.
+func (c *Corpus) SetReadBudget(maxChars int) { c.readCap = maxChars }
 
 // WithVectorSearch attaches a vector searcher for hybrid search. When set,
 // Search runs fulltext and vector in parallel, merging results.
@@ -286,7 +296,7 @@ func (c *Corpus) Read(ctx context.Context, path string, offset, limit int) ([]by
 	}
 
 	if c.embedder != nil && c.query != "" && offset <= 0 && limit <= 0 {
-		filtered, ferr := chunkFilter(ctx, c.embedder, c.query, content, c.log())
+		filtered, ferr := chunkFilter(ctx, c.embedder, c.query, content, c.readCap, c.log())
 		if ferr != nil {
 			c.log().Debug("chunk filter failed, using full content",
 				slog.String("path", path),

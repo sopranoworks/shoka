@@ -507,6 +507,22 @@ type LLMConfig struct {
 	BaseURL  string `yaml:"base_url"`
 	Model    string `yaml:"model"`
 	MaxSteps int    `yaml:"max_steps"`
+	// ContextTokens is the model's context window, in tokens. It bounds what the
+	// librarian may admit into one query (the 2026-07-31 context budget): the
+	// window minus an output reserve minus the fixed prompt cost is the admissible
+	// material, and anything beyond it is tightened, summarised, or refused rather
+	// than silently overflowing the window.
+	//
+	// SET IT when the backend is ollama behind the OpenAI-compatible endpoint. That
+	// endpoint ignores a per-request num_ctx, so the effective window is whatever
+	// OLLAMA_CONTEXT_LENGTH or the Modelfile set server-side, and Shoka can neither
+	// set nor read it — this key is the only reliable source. It should match the
+	// operator's OLLAMA_CONTEXT_LENGTH.
+	//
+	// Unset falls back to a small table of known model windows, and then to 4096
+	// (ollama's own default). The fallback errs SMALL on purpose: erring small
+	// degrades an answer, erring large produces an empty one.
+	ContextTokens int `yaml:"context_tokens"`
 	// StartupProbeTimeout bounds the startup connectivity retry for a DECLARED
 	// capability whose backend is merely unreachable (see the per-HealthKind abort
 	// table): a backend still coming up after a host reboot is waited for, a

@@ -105,6 +105,19 @@ type Trace struct {
 	ForcedFinal     bool     // a force-final-answer synthesis pass was invoked
 	MaxContextChars int      // peak approximate accumulated context size, in chars
 	StripPatterns   []string // names of the strip patterns that fired (nil if none)
+
+	// Context-budget facts (2026-07-31), so an overflow is diagnosable from one log
+	// line instead of by reproduction.
+	BudgetChars     int          // the admissible bound for retrieved material
+	BudgetTokens    int          // the window the bound was derived from
+	BudgetSource    BudgetSource // configured | table | probed | fallback
+	AdmittedChars   int          // retrieved material actually admitted
+	Strategy        Strategy     // direct | tightened | reduced | refused
+	ReduceDepth     int          // summarisation passes performed
+	DroppedDocs     []string     // paths admitted as a marker only
+	DroppedChunks   int          // chunk-level drops reported by the corpus
+	TruncatedChunks int          // pieces cut to fit
+	TruncatedChars  int          // characters lost to those cuts
 }
 
 // Librarian runs ask_the_librarian queries against an injected LLM client.
@@ -123,6 +136,15 @@ type Librarian struct {
 	classifier   Classifier // nil when not configured
 	log          *slog.Logger
 	systemSuffix string
+
+	// contextTokens is the operator-configured context window, in tokens. Zero
+	// means unset, which falls through to the model table and then to
+	// DefaultWindowTokens. Swappable alongside the client so a config reload can
+	// change it without a restart.
+	contextTokens int
+	// model is the configured model name, used only to look the window up in the
+	// table when contextTokens is unset.
+	model string
 }
 
 // New builds a Librarian over an LLM client. maxSteps caps the tool-call loop's
@@ -142,6 +164,37 @@ func (l *Librarian) WithLogger(log *slog.Logger) *Librarian {
 func (l *Librarian) WithSystemSuffix(s string) *Librarian {
 	l.systemSuffix = s
 	return l
+}
+
+// WithContextWindow declares the model's context window in tokens and the model
+// name the table falls back to. tokens <= 0 leaves the window unconfigured, which
+// resolves through the model table and then to DefaultWindowTokens.
+//
+// Set it. On ollama's OpenAI-compatible endpoint this is the only reliable source
+// of the true window — see ResolveWindow.
+func (l *Librarian) WithContextWindow(tokens int, model string) *Librarian {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.contextTokens, l.model = tokens, model
+	return l
+}
+
+// SetContextWindow swaps the declared window live, for the same reason SetClient
+// exists: a config reload can change the model, and a window that still describes
+// the previous model is worse than no window at all.
+func (l *Librarian) SetContextWindow(tokens int, model string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.contextTokens, l.model = tokens, model
+}
+
+// currentWindow resolves the window under the read lock, mirroring currentClient.
+func (l *Librarian) currentWindow() windowSpec {
+	l.mu.RLock()
+	tokens, model := l.contextTokens, l.model
+	l.mu.RUnlock()
+	t, src := ResolveWindow(tokens, model)
+	return windowSpec{tokens: t, source: src}
 }
 
 // WithClassifier returns the Librarian with the given classifier attached.
@@ -215,13 +268,16 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		corpus = NewFSCorpus(req.Root)
 	}
 	tools := buildTools(guard, corpus)
+	// The corpus may accept a per-document cap (Layer 1). Optional: a corpus that
+	// does not implement it still works, and the bound still holds at admission.
+	budgeted, _ := corpus.(BudgetedCorpus)
 	// Snapshot the swappable references before the loop so a concurrent
 	// SetClient/SetMaxSteps never affects this in-flight call.
 	sp := systemPrompt
 	if l.systemSuffix != "" {
 		sp += " " + l.systemSuffix
 	}
-	answer, calls, lt, err := runLoop(ctx, l.currentClient(), sp, req.Question, tools, l.MaxSteps(), l.logger())
+	answer, calls, lt, err := runLoop(ctx, l.currentClient(), sp, req.Question, tools, l.MaxSteps(), l.currentWindow(), budgeted, l.logger())
 	stripped, removals := stripModelArtifactsReport(answer)
 	// Names of the strip patterns that fired, in order — reused by both the WARN
 	// below and the structured Result.Trace. Nil when nothing was stripped.
@@ -261,7 +317,34 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 			ForcedFinal:     lt.ForcedFinal,
 			MaxContextChars: lt.MaxContextChars,
 			StripPatterns:   patterns,
+
+			BudgetChars:     lt.Budget.AdmissibleChars,
+			BudgetTokens:    lt.Budget.WindowTokens,
+			BudgetSource:    lt.Budget.Source,
+			AdmittedChars:   lt.AdmittedChars,
+			Strategy:        lt.Strategy,
+			ReduceDepth:     lt.ReduceDepth,
+			DroppedDocs:     lt.DroppedDocs,
+			DroppedChunks:   lt.DroppedChunks,
+			TruncatedChunks: lt.TruncatedChunks,
+			TruncatedChars:  lt.TruncatedChars,
 		},
+	}
+	// Whenever the budget changed what the model saw, say so — an answer built from
+	// truncated or summarised material must not be indistinguishable from one built
+	// from the whole corpus.
+	if lt.Strategy != StrategyDirect {
+		l.logger().Warn("librarian: context budget engaged",
+			slog.String("strategy", string(lt.Strategy)),
+			slog.Int("budget_chars", lt.Budget.AdmissibleChars),
+			slog.Int("budget_tokens", lt.Budget.WindowTokens),
+			slog.String("budget_source", string(lt.Budget.Source)),
+			slog.Int("admitted_chars", lt.AdmittedChars),
+			slog.Int("reduce_depth", lt.ReduceDepth),
+			slog.Int("dropped_docs", len(lt.DroppedDocs)),
+			slog.String("dropped_paths", strings.Join(lt.DroppedDocs, ",")),
+			slog.Int("truncated_chunks", lt.TruncatedChunks),
+			slog.Int("truncated_chars", lt.TruncatedChars))
 	}
 	// An empty answer is a FAILURE, not a successful empty result. Both loop paths
 	// that can produce one — an empty mid-loop reply whose forced synthesis is also

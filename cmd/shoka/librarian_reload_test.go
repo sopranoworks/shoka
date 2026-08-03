@@ -14,13 +14,18 @@ import (
 // --- fakes (no real config file, no cloud call) ---
 
 type fakeSwapper struct {
-	set      int
-	client   llm.Client
-	maxSteps int
+	set           int
+	client        llm.Client
+	maxSteps      int
+	contextTokens int
+	model         string
 }
 
 func (f *fakeSwapper) SetClient(c llm.Client) { f.set++; f.client = c }
-func (f *fakeSwapper) SetMaxSteps(n int)       { f.maxSteps = n }
+func (f *fakeSwapper) SetMaxSteps(n int)      { f.maxSteps = n }
+func (f *fakeSwapper) SetContextWindow(tokens int, model string) {
+	f.contextTokens, f.model = tokens, model
+}
 
 type fakeApplier struct {
 	applied int
