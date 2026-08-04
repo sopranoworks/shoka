@@ -308,6 +308,51 @@ func (l *Librarian) DeriveWindow(ctx context.Context) {
 		slog.String("model", l.fp.Model), slog.String("base_url", l.fp.BaseURL))
 }
 
+// provisional reports whether a window source is a placeholder rather than a
+// statement about the RUNNING configuration. Only two are: the per-kind floor,
+// which means nothing answered, and the clamped ceiling, which means the backend
+// described the model but not the runner serving it.
+//
+// This distinction exists because a provisional value is not self-correcting. It
+// can only be replaced by asking again.
+func provisional(src BudgetSource) bool {
+	return src == SourceFloor || src == SourceCeiling || src == SourceFallback
+}
+
+// refreshProvisionalWindow re-derives the window when, and only when, the current
+// one is provisional, and installs the result if it is an improvement. It reports
+// whether it changed anything.
+//
+// It exists because a local runtime reports the loaded RUNNER's window, and a model
+// that is not resident has no runner: /api/ps has no entry for it, the derivation
+// falls through to /api/show's trained length, and that is clamped to the floor.
+// Deriving once at startup therefore pins a 16x under-estimate for the life of the
+// process whenever the model happens to be unloaded at that moment — which, for a
+// librarian used intermittently against a runtime that unloads on an idle timer, is
+// the normal case rather than the edge one (2026-08-04 investigation §3).
+//
+// Asking again is the whole fix, and it is safe by construction: the ordering in
+// currentWindow is unchanged, so an operator override and a backend correction both
+// still outrank whatever this finds, and a re-derivation that learns nothing (or
+// learns the same provisional answer) leaves the existing value alone. It never
+// widens on a guess — it only replaces a placeholder with something the backend
+// stated about the configuration it is actually running.
+func (l *Librarian) refreshProvisionalWindow(ctx context.Context) (windowSpec, bool) {
+	before := l.currentWindow()
+	if !provisional(before.source) {
+		return before, false
+	}
+	l.DeriveWindow(ctx)
+	after := l.currentWindow()
+	if after.source == before.source && after.tokens == before.tokens {
+		return after, false
+	}
+	l.logger().Debug("librarian: provisional context window replaced",
+		slog.Int("was_tokens", before.tokens), slog.String("was_source", string(before.source)),
+		slog.Int("now_tokens", after.tokens), slog.String("now_source", string(after.source)))
+	return after, true
+}
+
 // currentWindow resolves the window under the read lock, in priority order:
 //
 //  1. the OPERATOR OVERRIDE — an explicit statement always wins;
@@ -423,7 +468,12 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 	if l.systemSuffix != "" {
 		sp += " " + l.systemSuffix
 	}
-	answer, calls, lt, err := runLoop(ctx, l.currentClient(), sp, req.Question, tools, l.MaxSteps(), l.currentWindow(), budgeted, l.logger())
+	// A window derived at startup may have been taken while the model was not
+	// resident, in which case it is a placeholder. Retry it here — the model may
+	// have been loaded by anything since — and again inside the loop once this
+	// query's own first call has certainly loaded it.
+	window, _ := l.refreshProvisionalWindow(ctx)
+	answer, calls, lt, err := runLoop(ctx, l.currentClient(), sp, req.Question, tools, l.MaxSteps(), window, budgeted, l.refreshProvisionalWindow, l.logger())
 	stripped, removals := stripModelArtifactsReport(answer)
 	// Names of the strip patterns that fired, in order — reused by both the WARN
 	// below and the structured Result.Trace. Nil when nothing was stripped.

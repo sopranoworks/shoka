@@ -110,6 +110,20 @@ const localWindowHTTPTimeout = 3 * time.Second
 // So: /api/ps when the model is loaded (authoritative, source "api"); otherwise
 // /api/show clamped to the floor (source "ceiling"); otherwise nothing.
 //
+// THE CEILING PATH IS A PLACEHOLDER AND DOES NOT SELF-CORRECT. /api/ps lists only
+// RESIDENT models, so this path is taken whenever the model is simply not loaded —
+// after an idle unload, or when another model evicted it — and it then reports
+// 4,096 against a window that is really 65,536. An earlier version of this comment
+// claimed the clamp was safe because "the error oracle will raise it on evidence".
+// That is false and it cost days: the oracle only ever NARROWS, because it is fed
+// by backend overflow errors, and a 4,096-token budget refuses the query long
+// before anything overflows. Nothing raises a too-small window on its own.
+//
+// What makes the clamp acceptable is instead that the caller treats it as
+// provisional and ASKS AGAIN — see Librarian.refreshProvisionalWindow, which
+// re-derives after the first round-trip has loaded the runner. If you add another
+// caller of this function, it must do the same or accept a wrong budget.
+//
 // base is the configured base_url, which for ollama points at the /v1 compatible
 // path — the metadata endpoints live one level up, so it is trimmed.
 func localRuntimeWindow(ctx context.Context, base, model string) (int, string, error) {
@@ -125,8 +139,10 @@ func localRuntimeWindow(ctx context.Context, base, model string) (int, string, e
 	if n := showContextLength(ctx, hc, root, model); n > 0 {
 		if n > FloorLocal {
 			// The model can do more than the floor, but nothing here says the
-			// SERVER will serve more. Take the floor and let the error oracle raise
-			// it on evidence: too small is degraded, too large is broken.
+			// SERVER will serve more, so the floor is what we can honestly claim.
+			// This value is PROVISIONAL, not conservative-and-final: nothing raises
+			// it later on its own (see this function's doc), so the caller must
+			// re-derive once the runner is loaded.
 			return FloorLocal, WindowSourceCeiling, nil
 		}
 		return n, WindowSourceCeiling, nil
