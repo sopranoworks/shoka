@@ -71,7 +71,18 @@ func (tr *loopTrace) observeOverflow(o llm.Overflow) {
 // the tool defs; if the reply has tool_use blocks, dispatch each through its
 // guard-wrapped tool and feed the tool_result blocks back; stop at a final text
 // answer or when maxSteps round-trips are spent.
-func runLoop(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
+// refreshWindow is asked, once, after the first successful round-trip, whether a
+// PROVISIONAL window can be replaced by a real one. It returns the new spec and
+// whether anything changed; nil means "do not ask".
+//
+// The timing is the point. A local runtime only reports a window for a model it has
+// loaded, and the thing that loads it is the very call this loop just made. So the
+// first round-trip of an idle session is exactly the moment the answer becomes
+// obtainable, and asking a moment earlier — at startup, or even at the top of this
+// function — gets the placeholder.
+type refreshWindow func(context.Context) (windowSpec, bool)
+
+func runLoop(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, refresh refreshWindow, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
 	byName := make(map[string]tool, len(tools))
 	defs := make([]llm.ToolDef, 0, len(tools))
 	fixed := len(system) + len(question)
@@ -137,6 +148,20 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 				slog.String("error", err.Error()))
 			tr.Steps = step + 1
 			return "", calls, tr, fmt.Errorf("llm round-trip (step %d): %w", step, err)
+		}
+
+		// The runner is loaded now, whatever it was before this call. If the budget
+		// is running on a placeholder, this is the first moment a real number can be
+		// had — take it, and rebuild the budget for the rest of the run. Only step 0
+		// asks: one extra pair of local metadata GETs per query, and only when the
+		// window was provisional to begin with.
+		if step == 0 && refresh != nil && provisional(window.source) {
+			if w, changed := refresh(ctx); changed {
+				log.Debug("librarian: budget rebuilt on a re-derived window",
+					slog.Int("tokens", w.tokens), slog.String("source", string(w.source)))
+				window = w
+				tr.Budget = NewBudget(w.tokens, w.source, fixed)
+			}
 		}
 
 		// Log raw SDK response (truncated) so dropped/misparsed blocks are visible.
