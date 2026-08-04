@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
@@ -20,6 +21,11 @@ type openaiClient struct {
 	model       string
 	maxTokens   int64
 	temperature float64
+	// baseURL is retained because it decides HOW the context window is derived: an
+	// empty value means hosted OpenAI (published-name table), a set one means a
+	// local runtime whose name is not a stable identifier and which must be asked
+	// directly. The SDK bakes the URL into its own client, so it is kept here too.
+	baseURL string
 }
 
 // newOpenAIClient builds a Client over the OpenAI SDK. A non-empty BaseURL
@@ -36,6 +42,7 @@ func newOpenAIClient(cfg LLMConfig) Client {
 		model:       cfg.Model,
 		maxTokens:   defaultMaxTokens,
 		temperature: cfg.Temperature,
+		baseURL:     cfg.BaseURL,
 	}
 }
 
@@ -205,4 +212,25 @@ func fromOpenAIMessage(resp *openai.ChatCompletion) Message {
 		})
 	}
 	return out
+}
+
+// ContextWindow implements ContextWindower.
+//
+// Hosted OpenAI exposes NOTHING: /v1/models returns id, object, created and
+// owned_by, with no capability or window information (confirmed 2026-08-01), so the
+// published-name table is the mechanism — legitimate precisely because a managed
+// API's name is a stable identifier. An unrecognised name yields FloorManaged, not
+// 4096.
+//
+// With a base_url set the endpoint is a local runtime (ollama, LM Studio, other),
+// where the name is NOT an identifier and the table must not be used. See
+// localRuntimeWindow for why /api/ps is preferred over /api/show.
+func (c *openaiClient) ContextWindow(ctx context.Context) (int, string, error) {
+	if strings.TrimSpace(c.baseURL) != "" {
+		return localRuntimeWindow(ctx, c.baseURL, c.model)
+	}
+	if n, ok := ManagedWindow(c.model); ok {
+		return n, WindowSourceTable, nil
+	}
+	return FloorManaged, WindowSourceFallback, nil
 }

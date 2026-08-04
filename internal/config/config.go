@@ -507,21 +507,24 @@ type LLMConfig struct {
 	BaseURL  string `yaml:"base_url"`
 	Model    string `yaml:"model"`
 	MaxSteps int    `yaml:"max_steps"`
-	// ContextTokens is the model's context window, in tokens. It bounds what the
-	// librarian may admit into one query (the 2026-07-31 context budget): the
-	// window minus an output reserve minus the fixed prompt cost is the admissible
-	// material, and anything beyond it is tightened, summarised, or refused rather
-	// than silently overflowing the window.
+	// ContextTokens is an OPTIONAL OVERRIDE of the model's context window, in
+	// tokens. Leave it unset. Shoka DERIVES the window from the backend — Gemini's
+	// models.get and Anthropic's models endpoint both report it outright, hosted
+	// OpenAI resolves from a published-name table, and a local runtime is asked via
+	// /api/ps (the loaded runner's real window) — and corrects itself from the limit
+	// a backend states when a request overflows.
 	//
-	// SET IT when the backend is ollama behind the OpenAI-compatible endpoint. That
-	// endpoint ignores a per-request num_ctx, so the effective window is whatever
-	// OLLAMA_CONTEXT_LENGTH or the Modelfile set server-side, and Shoka can neither
-	// set nor read it — this key is the only reliable source. It should match the
-	// operator's OLLAMA_CONTEXT_LENGTH.
+	// Set it only when the derivation cannot work or is known to be wrong:
 	//
-	// Unset falls back to a small table of known model windows, and then to 4096
-	// (ollama's own default). The fallback errs SMALL on purpose: erring small
-	// degrades an answer, erring large produces an empty one.
+	//   - an OpenAI-compatible server that is neither ollama nor LM Studio, which
+	//     exposes no metadata endpoint Shoka can ask;
+	//   - an ollama too old to report context_length on /api/ps;
+	//   - a proxy or gateway in front of the backend that rewrites the effective
+	//     window or the usage counters;
+	//   - a num_ctx deliberately capped BELOW every value the backend would report,
+	//     where the operator's number is the truth.
+	//
+	// It is first in the priority order, so an explicit value always wins.
 	ContextTokens int `yaml:"context_tokens"`
 	// StartupProbeTimeout bounds the startup connectivity retry for a DECLARED
 	// capability whose backend is merely unreachable (see the per-HealthKind abort

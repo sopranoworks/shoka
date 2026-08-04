@@ -1121,7 +1121,15 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 		} else {
 			lib = librarian.New(llmClient, cfg.Librarian.MaxSteps).
 				WithLogger(logger).
-				WithContextWindow(cfg.Librarian.ContextTokens, cfg.Librarian.Model)
+				WithFingerprint(cfg.Librarian.ContextTokens, librarian.Fingerprint{
+					Provider: cfg.Librarian.Provider,
+					BaseURL:  cfg.Librarian.BaseURL,
+					Model:    cfg.Librarian.Model,
+				})
+			// Derive the real window once at startup. Until it completes the budget is
+			// this backend kind's floor, which is the safe direction: too small
+			// degrades an answer, too large overflows the window.
+			lib.DeriveWindow(ctx)
 			mcp.AddTool(mcpServer, &mcp.Tool{
 				Name:        "ask_the_librarian",
 				Description: "Ask a natural-language question about a project's documents and get back just the answer. An internal LLM reads the project's files (read-only) and synthesizes the answer, so your own context is not filled by the corpus — ideal for consulting a large body of docs (specs, backlog, reports). Requires read access to the namespace/project.",
