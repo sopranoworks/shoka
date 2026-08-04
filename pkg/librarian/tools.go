@@ -255,6 +255,25 @@ func frontmatterStatus(content string) string {
 	return ""
 }
 
+// frontmatterHeadLines is how much of a document is re-read to recover its
+// frontmatter status when the auto-read started past it. Frontmatter lives at the
+// very top; this is generous.
+const frontmatterHeadLines = 30
+
+// autoReadStatus returns the document's frontmatter status for the annotation.
+// When the auto-read began at character zero the content already holds it; when it
+// began at a match further down, the head is read separately.
+func autoReadStatus(ctx context.Context, c Corpus, h Hit, content string, seeked bool) string {
+	if !seeked {
+		return frontmatterStatus(content)
+	}
+	head, err := c.Read(ctx, h.Path, 0, frontmatterHeadLines)
+	if err != nil {
+		return ""
+	}
+	return frontmatterStatus(string(head))
+}
+
 // dateStatusMeta formats the bracketed header annotation, e.g.
 // " [dated 2026-07-20, status: active]". Empty parts are omitted; all-empty => "".
 func dateStatusMeta(date, status string) string {
@@ -343,12 +362,42 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker) toolFunc {
 		var sections []string
 		for i := 0; i < readN; i++ {
 			h := approved[i]
+			// Read AT THE MATCH, not from the top.
+			//
+			// A hit whose offset is known points at the passage that made it a hit,
+			// and the "Other results" line beside it already advertises that offset
+			// and quotes from there. Reading the document from character zero and
+			// cutting at autoReadMaxChars threw that away and handed the model a
+			// title page: on the measured corpus the answering passage of
+			// reports/2026-07-17-initial-vertical-slice-complete.md sits at line 79,
+			// about 5,500 characters in, so every auto-read of it delivered the
+			// frontmatter and a summary while the sentence containing the answer —
+			// a fixed `--model haiku` in the launch command — was never in the
+			// context at all. Retrieval had ranked the document correctly, R1 had
+			// computed the right line, the snippet showed the right section, and
+			// this read discarded all three (2026-08-04 determinism capture, msg[15]).
+			//
+			// The whole document is read FIRST, and the offset is used only when that
+			// does not fit. This ordering matters both ways round: seeking is what
+			// rescues a large document, and NOT seeking is what keeps a small one
+			// whole. A document that already fits loses nothing to truncation, so
+			// starting partway into it would only discard its opening — which for a
+			// short corrective note can be the very sentence that states the current
+			// state, and is what broke the temporal-same-day gate when this first
+			// read unconditionally at the offset.
 			data, rerr := c.Read(ctx, h.Path, 0, 0)
 			if rerr != nil {
 				sections = append(sections, fmt.Sprintf("=== %s%s ===\n(read error: %v)", h.Path, dateStatusMeta(docDateLabel(h), ""), rerr))
 				continue
 			}
 			content := string(data)
+			seeked := false
+			if len(content) > autoReadMaxChars && h.Offset > 0 {
+				// Too big to show whole, and we know where the match is. Show THERE.
+				if span, serr := c.Read(ctx, h.Path, h.Offset, 0); serr == nil && len(span) > 0 {
+					content, seeked = string(span), true
+				}
+			}
 			if len(content) > autoReadMaxChars {
 				content = content[:autoReadMaxChars] + "\n[truncated]"
 			}
@@ -356,7 +405,12 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker) toolFunc {
 			// Annotate with the document's date (and any frontmatter status) so the
 			// model can reason about recency/supersession — later docs may correct
 			// earlier ones (temporal-awareness fix).
-			meta := dateStatusMeta(docDateLabel(h), frontmatterStatus(content))
+			//
+			// A ranged read starts past the frontmatter, so the status has to be
+			// fetched from the head separately. Losing it would be a real loss: a
+			// document marked superseded must still say so when the passage quoted
+			// from it is halfway down.
+			meta := dateStatusMeta(docDateLabel(h), autoReadStatus(ctx, c, h, content, seeked))
 			sections = append(sections, fmt.Sprintf("=== %s%s ===\n%s", h.Path, meta, content))
 		}
 
