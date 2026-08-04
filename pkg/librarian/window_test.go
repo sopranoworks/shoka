@@ -99,60 +99,11 @@ func (c *windowerClient) ContextWindow(ctx context.Context) (int, string, error)
 	return c.tokens, c.source, c.err
 }
 
-// TestLocalRuntime_PsPreferredOverShow is §7.2 and the trap the design names: the
-// TRAINED length is a CEILING, not the served window. On the measured machine it
-// was exactly twice the truth, and adopting it would make the budget LARGER than
-// the window — the failure this whole line of work exists to prevent.
-func TestLocalRuntime_PsPreferredOverShow(t *testing.T) {
-	t.Run("ps answers: its number wins, not the trained length", func(t *testing.T) {
-		base := fakeOllama(t, 65536, 131072) // the measured pair
-		c := llm.NewOpenAICompatibleForTest(base, "gpt-oss:20b").(llm.ContextWindower)
-		tokens, source, err := c.ContextWindow(context.Background())
-		if err != nil {
-			t.Fatalf("ContextWindow: %v", err)
-		}
-		if tokens != 65536 {
-			t.Errorf("tokens = %d, want 65536 (the RUNNER's window) — 131072 is the "+
-				"trained CEILING and must never be adopted as the value", tokens)
-		}
-		if source != llm.WindowSourceAPI {
-			t.Errorf("source = %q, want %q", source, llm.WindowSourceAPI)
-		}
-	})
-
-	t.Run("only show answers: the ceiling is CLAMPED, never adopted", func(t *testing.T) {
-		base := fakeOllama(t, 0, 131072) // model not loaded
-		c := llm.NewOpenAICompatibleForTest(base, "gpt-oss:20b").(llm.ContextWindower)
-		tokens, source, err := c.ContextWindow(context.Background())
-		if err != nil {
-			t.Fatalf("ContextWindow: %v", err)
-		}
-		if tokens == 131072 {
-			t.Fatalf("the trained ceiling was adopted as the value — this is exactly the "+
-				"failure the design forbids (got %d)", tokens)
-		}
-		if tokens != llm.FloorLocal {
-			t.Errorf("tokens = %d, want the %d floor", tokens, llm.FloorLocal)
-		}
-		if source != llm.WindowSourceCeiling {
-			t.Errorf("source = %q, want %q so the clamp is visible", source, llm.WindowSourceCeiling)
-		}
-	})
-
-	t.Run("nothing answers: an error, and no number", func(t *testing.T) {
-		base := fakeOllama(t, 0, 0)
-		c := llm.NewOpenAICompatibleForTest(base, "gpt-oss:20b").(llm.ContextWindower)
-		tokens, _, err := c.ContextWindow(context.Background())
-		if err == nil {
-			t.Errorf("want an error when the runtime reports nothing")
-		}
-		if tokens != 0 {
-			t.Errorf("tokens = %d, want 0 — a failed derivation must not invent a number", tokens)
-		}
-	})
-}
-
-// --- §7.4 / §7.5 fingerprint and conservative-first --------------------------
+// The /api/ps-vs-/api/show test that stood here is deleted, not adapted: the
+// behaviour it asserted is gone. Those are one vendor's private endpoints, and a
+// derivation built on them cannot survive an operator swapping what listens on the
+// port — which is the requirement. The blind read that replaced it is covered in
+// llm/window_blind_test.go, where the acceptance test is the swap itself.
 
 // TestFingerprint_ChangeDropsToTheFloorThenRises is §7.5, and the asymmetry that
 // justifies not blocking the first query: too SMALL is degraded, too LARGE is

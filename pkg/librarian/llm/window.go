@@ -3,8 +3,11 @@ package llm
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"io"
+	"math"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -91,69 +94,78 @@ func ManagedWindow(model string) (tokens int, ok bool) {
 	return 0, false
 }
 
-// --- local runtimes (ollama and compatible) ---------------------------------
+// --- the blind read -----------------------------------------------------------
 
-// localWindowHTTPTimeout bounds the two metadata GETs. They are local calls; a
-// backend that cannot answer in this long is one we fall back from rather than
-// wait for, because the caller is deriving a budget, not serving a request.
-const localWindowHTTPTimeout = 3 * time.Second
+// windowHTTPTimeout bounds the one metadata GET made before a query. It is a
+// single request on a path the configured API style documents; a server that
+// cannot answer it in this long is one we fall back from rather than wait for,
+// because the caller is deriving a budget, not serving a request.
+const windowHTTPTimeout = 3 * time.Second
 
-// localRuntimeWindow asks a local OpenAI-compatible runtime for its window.
+// windowFields are the response fields, across the three API styles and the
+// compatible implementations of them, that state a model's input window.
 //
-// It prefers /api/ps, and that preference is the whole point. /api/show reports
-// <arch>.context_length, which is the model's TRAINED length — on the measured
-// machine 131072 against a served window of 65536, exactly twice the truth.
-// Adopting that as the value would make the budget LARGER than the window, which is
-// the failure this entire line of work exists to prevent. /api/ps reports the
-// LOADED RUNNER's actual context_length, which is the number that governs.
+// This is a list of FIELD NAMES, and that distinction is the whole design. Shoka
+// does not detect which server is present, does not infer it from the address, and
+// does not branch on the configured provider to decide who is listening: it reads
+// whichever of these fields the response happens to carry. An operator may put
+// ollama, LM Studio, vLLM, a vendor's own service or a proxy in front of any of
+// them behind one address, tell Shoka nothing, and the same read applies.
 //
-// So: /api/ps when the model is loaded (authoritative, source "api"); otherwise
-// /api/show clamped to the floor (source "ceiling"); otherwise nothing.
+// Documented, per style:
+//   - gemini: inputTokenLimit is part of the Model resource
+//     (pkg.go.dev/google.golang.org/genai, Model).
+//   - openai: /v1/models documents id, object, created, owned_by and NOTHING about
+//     the window. Verified against ollama 2026-08-04: exactly those four fields.
+//   - anthropic: /v1/models documents id, type, created_at, display_name and no
+//     window either (anthropic-sdk-go, ModelInfo).
 //
-// THE CEILING PATH IS A PLACEHOLDER AND DOES NOT SELF-CORRECT. /api/ps lists only
-// RESIDENT models, so this path is taken whenever the model is simply not loaded —
-// after an idle unload, or when another model evicted it — and it then reports
-// 4,096 against a window that is really 65,536. An earlier version of this comment
-// claimed the clamp was safe because "the error oracle will raise it on evidence".
-// That is false and it cost days: the oracle only ever NARROWS, because it is fed
-// by backend overflow errors, and a 4,096-token budget refuses the query long
-// before anything overflows. Nothing raises a too-small window on its own.
-//
-// What makes the clamp acceptable is instead that the caller treats it as
-// provisional and ASKS AGAIN — see Librarian.refreshProvisionalWindow, which
-// re-derives after the first round-trip has loaded the runner. If you add another
-// caller of this function, it must do the same or accept a wrong budget.
-//
-// base is the configured base_url, which for ollama points at the /v1 compatible
-// path — the metadata endpoints live one level up, so it is trimmed.
-func localRuntimeWindow(ctx context.Context, base, model string) (int, string, error) {
-	root := strings.TrimSuffix(strings.TrimSuffix(strings.TrimRight(base, "/"), "/v1"), "/v1/")
-	hc := &http.Client{Timeout: localWindowHTTPTimeout}
-
-	// /api/ps — the loaded runner's ACTUAL window.
-	if n := psContextLength(ctx, hc, root, model); n > 0 {
-		return n, WindowSourceAPI, nil
-	}
-
-	// /api/show — a CEILING only. Clamped, never adopted raw.
-	if n := showContextLength(ctx, hc, root, model); n > 0 {
-		if n > FloorLocal {
-			// The model can do more than the floor, but nothing here says the
-			// SERVER will serve more, so the floor is what we can honestly claim.
-			// This value is PROVISIONAL, not conservative-and-final: nothing raises
-			// it later on its own (see this function's doc), so the caller must
-			// re-derive once the runner is loaded.
-			return FloorLocal, WindowSourceCeiling, nil
-		}
-		return n, WindowSourceCeiling, nil
-	}
-	return 0, WindowSourceFallback, fmt.Errorf("local runtime at %s reported no context length", root)
+// The remaining names are extensions that compatible implementations add to the
+// openai style — vLLM's max_model_len, LM Studio's max_context_length and its
+// loaded_context_length. Reading them is not an assumption about who answered; a
+// server that does not serve them simply has none of these keys, and the caller
+// falls back rather than guessing.
+var windowFields = []string{
+	"inputTokenLimit",       // gemini style, documented
+	"max_input_tokens",      // anthropic style, where an implementation states it
+	"loaded_context_length", // LM Studio: the window actually being served
+	"max_context_length",    // LM Studio: the model's ceiling
+	"max_model_len",         // vLLM
+	"context_length",        // generic
+	"n_ctx",                 // llama.cpp lineage
 }
 
-// psContextLength reads the loaded runner's effective window from /api/ps. Returns
-// 0 when the model is not loaded or the endpoint does not exist.
-func psContextLength(ctx context.Context, hc *http.Client, root, model string) int {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, root+"/api/ps", nil)
+// modelsEndpointWindow performs the ONE blind read: a GET to the models path the
+// configured API style documents, scanning the response for any field that states
+// the window.
+//
+// It never issues a request outside that path. In particular it does not touch
+// /api/ps or /api/show — those are one vendor's private interface, and a
+// derivation built on them silently breaks the moment anything else is listening
+// (which is exactly what happened: a cloud-hosted model, absent from /api/ps
+// forever, was pinned at the 4,096 floor).
+//
+// Returns 0 with no error when the response carries no window: that is the normal
+// case for OpenAI's own service, for ollama's openai style, and for the anthropic
+// style, and the caller must then fall back rather than invent a number.
+func modelsEndpointWindow(ctx context.Context, base, model, modelsPath string) int {
+	root := strings.TrimRight(base, "/")
+	hc := &http.Client{Timeout: windowHTTPTimeout}
+	// The per-model resource first — it is the more specific statement — then the
+	// list, from which the matching entry is selected.
+	for _, u := range []string{
+		root + modelsPath + "/" + url.PathEscape(model),
+		root + modelsPath,
+	} {
+		if n := readWindowFrom(ctx, hc, u, model); n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
+func readWindowFrom(ctx context.Context, hc *http.Client, u, model string) int {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return 0
 	}
@@ -165,65 +177,71 @@ func psContextLength(ctx context.Context, hc *http.Client, root, model string) i
 	if resp.StatusCode != http.StatusOK {
 		return 0
 	}
-	var body struct {
-		Models []struct {
-			Name          string `json:"name"`
-			Model         string `json:"model"`
-			ContextLength int    `json:"context_length"`
-		} `json:"models"`
-	}
-	if json.NewDecoder(resp.Body).Decode(&body) != nil {
+	var body any
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body) != nil {
 		return 0
 	}
-	for _, m := range body.Models {
-		if sameModel(m.Name, model) || sameModel(m.Model, model) {
-			return m.ContextLength
+	return windowIn(body, model, false)
+}
+
+// windowIn walks a decoded JSON document for a window field.
+//
+// An object that names a model matches only when it names THIS model, so a list
+// response cannot contribute another model's window; an object with no name at all
+// (the single-resource case) is read as being about the model that was asked for.
+func windowIn(v any, model string, insideNamed bool) int {
+	switch t := v.(type) {
+	case map[string]any:
+		named, matches := modelIdentity(t, model)
+		if named && !matches {
+			return 0
+		}
+		for _, f := range windowFields {
+			if n := positiveInt(t[f]); n > 0 {
+				return n
+			}
+		}
+		for _, sub := range t {
+			if n := windowIn(sub, model, insideNamed || named); n > 0 {
+				return n
+			}
+		}
+	case []any:
+		for _, sub := range t {
+			if n := windowIn(sub, model, insideNamed); n > 0 {
+				return n
+			}
 		}
 	}
 	return 0
 }
 
-// showContextLength reads the model's TRAINED length from /api/show. The key is
-// architecture-prefixed (llama.context_length, gptoss.context_length, …), so any
-// key ending in ".context_length" is taken — except the rope-scaling original,
-// which is a different quantity entirely.
-func showContextLength(ctx context.Context, hc *http.Client, root, model string) int {
-	payload, err := json.Marshal(map[string]string{"model": model})
-	if err != nil {
-		return 0
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, root+"/api/show", strings.NewReader(string(payload)))
-	if err != nil {
-		return 0
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := hc.Do(req)
-	if err != nil {
-		return 0
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return 0
-	}
-	var body struct {
-		ModelInfo map[string]any `json:"model_info"`
-	}
-	if json.NewDecoder(resp.Body).Decode(&body) != nil {
-		return 0
-	}
-	for k, v := range body.ModelInfo {
-		if !strings.HasSuffix(k, ".context_length") || strings.Contains(k, "original_context_length") {
-			continue
+// modelIdentity reports whether an object identifies a model, and whether that is
+// the one asked for. The three styles name it differently — openai and anthropic
+// use "id", gemini uses "name" — so all are accepted.
+func modelIdentity(obj map[string]any, model string) (named, matches bool) {
+	for _, key := range []string{"id", "name", "model"} {
+		if s, ok := obj[key].(string); ok && s != "" {
+			return true, sameModel(s, model)
 		}
-		if f, ok := v.(float64); ok && f > 0 {
-			return int(f)
+	}
+	return false, false
+}
+
+func positiveInt(v any) int {
+	switch n := v.(type) {
+	case float64:
+		if n > 0 && n < math.MaxInt32 {
+			return int(n)
+		}
+	case string:
+		if i, err := strconv.Atoi(n); err == nil && i > 0 {
+			return i
 		}
 	}
 	return 0
 }
 
-// sameModel compares model identifiers tolerantly: ollama reports "gpt-oss:20b"
-// where a config may say the same, but a ":latest" suffix is implicit either side.
 func sameModel(a, b string) bool {
 	norm := func(s string) string {
 		s = strings.ToLower(strings.TrimSpace(s))

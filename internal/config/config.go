@@ -511,14 +511,15 @@ type LLMConfig struct {
 	// tokens. Leave it unset. Shoka DERIVES the window from the backend — Gemini's
 	// models.get and Anthropic's models endpoint both report it outright, hosted
 	// OpenAI resolves from a published-name table, and a local runtime is asked via
-	// /api/ps (the loaded runner's real window) — and corrects itself from the limit
+	// a blind read of the configured API style's models endpoint — and corrects itself from the limit
 	// a backend states when a request overflows.
 	//
 	// Set it only when the derivation cannot work or is known to be wrong:
 	//
 	//   - an OpenAI-compatible server that is neither ollama nor LM Studio, which
 	//     exposes no metadata endpoint Shoka can ask;
-	//   - an ollama too old to report context_length on /api/ps;
+	//   - a server that states no window on its models endpoint (OpenAI and ollama
+	//     both do exactly this);
 	//   - a proxy or gateway in front of the backend that rewrites the effective
 	//     window or the usage counters;
 	//   - a num_ctx deliberately capped BELOW every value the backend would report,

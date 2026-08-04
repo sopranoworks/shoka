@@ -1,0 +1,232 @@
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The requirement: an operator swaps what is listening on a port and does NOT tell
+// Shoka. The window must still be right.
+//
+// So these tests never vary the configuration between backends. One base URL, one
+// model name, one client construction — only the server behind the address
+// changes, exactly as it would when someone stops ollama and starts vLLM on the
+// same port. Anything that needed to know which was present would fail here.
+
+// swapServer records every path requested, so a test can assert that no
+// vendor-private endpoint is ever touched.
+type swapServer struct {
+	mu    sync.Mutex
+	paths []string
+	srv   *httptest.Server
+}
+
+func newSwapServer(t *testing.T, h func(w http.ResponseWriter, r *http.Request)) *swapServer {
+	t.Helper()
+	s := &swapServer{}
+	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		s.paths = append(s.paths, r.URL.Path)
+		s.mu.Unlock()
+		h(w, r)
+	}))
+	t.Cleanup(s.srv.Close)
+	return s
+}
+
+func (s *swapServer) requested() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.paths...)
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// The openai-style shapes, verbatim in the fields that matter.
+func openAIShaped(w http.ResponseWriter, _ *http.Request) {
+	// OpenAI's own service and ollama both return exactly this and no window.
+	writeJSON(w, map[string]any{"object": "list", "data": []any{
+		map[string]any{"id": "the-model", "object": "model", "created": 1, "owned_by": "library"},
+	}})
+}
+
+func vLLMShaped(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, map[string]any{"object": "list", "data": []any{
+		map[string]any{"id": "the-model", "object": "model", "max_model_len": 32768},
+	}})
+}
+
+func lmStudioShaped(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, map[string]any{"object": "list", "data": []any{
+		map[string]any{
+			"id": "the-model", "object": "model",
+			"max_context_length":    131072,
+			"loaded_context_length": 65536, // what is ACTUALLY being served
+		},
+	}})
+}
+
+// TestBlindSwap_OpenAIStyle is the acceptance criterion for this style: three
+// different servers behind one address, configuration untouched.
+func TestBlindSwap_OpenAIStyle(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		handler func(http.ResponseWriter, *http.Request)
+		tokens  int
+		source  string
+	}{
+		{"openai-or-ollama shaped (states nothing)", openAIShaped, FloorLocal, WindowSourceFallback},
+		{"vLLM shaped", vLLMShaped, 32768, WindowSourceAPI},
+		{"LM Studio shaped", lmStudioShaped, 65536, WindowSourceAPI},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSwapServer(t, tc.handler)
+			// IDENTICAL configuration in every case.
+			c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
+
+			tokens, source, err := c.ContextWindow(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, tc.tokens, tokens)
+			assert.Equal(t, tc.source, source)
+
+			// No vendor-private path, ever.
+			for _, p := range s.requested() {
+				assert.NotContains(t, p, "/api/", "a vendor-private endpoint was requested: %s", p)
+			}
+		})
+	}
+}
+
+// A server that answers the documented path with a window states it for the model
+// asked for, not for some other entry in a list.
+func TestBlindRead_DoesNotTakeAnotherModelsWindow(t *testing.T) {
+	s := newSwapServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"object": "list", "data": []any{
+			map[string]any{"id": "some-other-model", "object": "model", "max_model_len": 999999},
+			map[string]any{"id": "the-model", "object": "model", "max_model_len": 8000},
+		}})
+	})
+	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
+	tokens, source, err := c.ContextWindow(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 8000, tokens)
+	assert.Equal(t, WindowSourceAPI, source)
+}
+
+// A per-model resource is the more specific statement and is preferred.
+func TestBlindRead_PrefersThePerModelResource(t *testing.T) {
+	s := newSwapServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models/the-model" {
+			writeJSON(w, map[string]any{"id": "the-model", "max_model_len": 4321})
+			return
+		}
+		vLLMShaped(w, r)
+	})
+	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
+	tokens, _, err := c.ContextWindow(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 4321, tokens)
+}
+
+// A backend that is simply down, or that 404s the documented path, yields the
+// floor with an honest source — never a guess, never an error the caller has to
+// interpret as a number.
+func TestBlindRead_SilentBackendLandsOnTheFloorHonestly(t *testing.T) {
+	s := newSwapServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	})
+	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "unrecognised-model")
+	tokens, source, err := c.ContextWindow(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, FloorLocal, tokens)
+	assert.Equal(t, WindowSourceFallback, source, "the operator override is the documented remedy")
+}
+
+// Garbage must not become a window.
+func TestBlindRead_NeverWidensOnNonsense(t *testing.T) {
+	for _, body := range []string{
+		`not json at all`,
+		`{"data":[{"id":"the-model","max_model_len":"not a number"}]}`,
+		`{"data":[{"id":"the-model","max_model_len":-5}]}`,
+		`{"data":[{"id":"the-model","max_model_len":0}]}`,
+	} {
+		s := newSwapServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(body))
+		})
+		c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
+		tokens, source, err := c.ContextWindow(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, FloorLocal, tokens, "body %q", body)
+		assert.Equal(t, WindowSourceFallback, source)
+	}
+}
+
+// The published-name table is the LAST resort and must never override a number the
+// backend stated. A managed name behind a server that states 12345 gets 12345.
+func TestBlindRead_BackendStatementOutranksTheNameTable(t *testing.T) {
+	s := newSwapServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"data": []any{
+			map[string]any{"id": "gpt-4o", "max_model_len": 12345},
+		}})
+	})
+	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "gpt-4o")
+	tokens, source, err := c.ContextWindow(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 12345, tokens, "anything can answer to a name; a response is stronger evidence")
+	assert.Equal(t, WindowSourceAPI, source)
+}
+
+// …and when the backend states nothing, the table still supplies what faab784
+// established for a managed name, reported as "table" so it is diagnosable.
+func TestBlindRead_NameTableStillServesASilentManagedBackend(t *testing.T) {
+	s := newSwapServer(t, openAIShaped)
+	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "gpt-4o-2024-11-20")
+	tokens, source, err := c.ContextWindow(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 128000, tokens)
+	assert.Equal(t, WindowSourceTable, source)
+}
+
+// The gemini style's documented field, read blind through the same walker: a
+// compatible implementation serving inputTokenLimit is read, one that does not is
+// not guessed at.
+func TestBlindRead_GeminiStyleField(t *testing.T) {
+	s := newSwapServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"models": []any{
+			map[string]any{"name": "the-model", "inputTokenLimit": 1048576, "outputTokenLimit": 8192},
+		}})
+	})
+	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
+	tokens, source, err := c.ContextWindow(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1048576, tokens, "the field is read wherever it appears, whoever wrote it")
+	assert.Equal(t, WindowSourceAPI, source)
+}
+
+// The anthropic style's field, likewise.
+func TestBlindRead_AnthropicStyleField(t *testing.T) {
+	s := newSwapServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"data": []any{
+			map[string]any{"id": "the-model", "type": "model", "max_input_tokens": 200000},
+		}})
+	})
+	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
+	tokens, _, err := c.ContextWindow(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 200000, tokens)
+}
+
+func newOpenAIClientForWindowTest(baseURL, model string) *openaiClient {
+	return newOpenAIClient(LLMConfig{Provider: ProviderOpenAI, BaseURL: baseURL, Model: model}).(*openaiClient)
+}
