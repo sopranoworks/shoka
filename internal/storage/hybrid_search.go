@@ -105,7 +105,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		if serr != nil {
 			// A store read error is non-fatal here too: keep the exact matches.
 			return HybridSearchResult{
-				Matches:  orderHybrid(merged),
+				Matches:  OrderHybrid(merged),
 				Degraded: true,
 				Notice:   "Semantic search index could not be read; returning exact matches.",
 			}, nil
@@ -129,7 +129,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		}
 	}
 
-	res := HybridSearchResult{Matches: orderHybrid(merged)}
+	res := HybridSearchResult{Matches: OrderHybrid(merged)}
 	// During migration a project's chunk index may be incomplete: results are
 	// partial (whatever is built so far). Flag it so the caller knows recall is
 	// reduced; mode:"exact" is unaffected and the exact matches are always full.
@@ -163,18 +163,25 @@ func (s *FSGitStorage) chunkSnippet(namespace, projectName, rel string, startLin
 		return ""
 	}
 	text := strings.TrimSpace(strings.Join(lines[startLine:endLine], "\n"))
-	const maxLen = 300
-	if len(text) > maxLen {
-		text = text[:maxLen] + "…"
+	// Rune-aware: this corpus holds Japanese documents, and a byte slice at 300
+	// would cut one in half. makeSnippet is rune-aware for the same reason.
+	const maxRunes = 300
+	if r := []rune(text); len(r) > maxRunes {
+		text = string(r[:maxRunes]) + "…"
 	}
 	return text
 }
 
-// orderHybrid orders a merged hybrid result set: entries with a similarity first,
+// OrderHybrid orders a merged hybrid result set: entries with a similarity first,
 // descending by similarity (stable, so equal scores keep insertion order); then
 // entries without a similarity (exact hits whose file has no stored vector yet)
 // last, in their original walk order.
-func orderHybrid(merged []SearchMatch) []SearchMatch {
+//
+// It is exported because the librarian's corpus adapter ranks the same two halves
+// and must not order them differently: concatenating lexical-then-semantic and
+// truncating is what discarded a semantic hit the ranker had already placed 4th
+// (2026-08-04 recall diagnosis, C2/C4). One ranker, two callers.
+func OrderHybrid(merged []SearchMatch) []SearchMatch {
 	scored := make([]SearchMatch, 0, len(merged))
 	unscored := make([]SearchMatch, 0)
 	for _, m := range merged {
