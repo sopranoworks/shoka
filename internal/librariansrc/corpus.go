@@ -181,11 +181,7 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 			continue
 		}
 		seen[r.Path] = true
-		merged = append(merged, librarian.Hit{
-			Path:    r.Path,
-			Snippet: "(semantic match)",
-			Offset:  0,
-		})
+		merged = append(merged, c.vectorHit(r))
 	}
 	// Vector-only hits carry no date yet; give them the same commit-time signal so
 	// the recency slot can weigh them (fulltext hits are already populated). The
@@ -205,6 +201,67 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 		slog.Int("merged", len(merged)))
 
 	return merged, nil
+}
+
+// vectorSnippetMaxChars bounds the excerpt carried for a semantic hit. It matches
+// the bound hybrid search already applies to the same span, so the two callers that
+// fill VectorSearchResult.Snippet from a span agree on how much they show.
+const vectorSnippetMaxChars = 300
+
+// vectorHit builds the librarian hit for a vector-only search result, carrying the
+// matched chunk's POSITION through instead of discarding it.
+//
+// The vector index scores per chunk and reports the winning chunk's line span, but
+// this adapter used to build every semantic hit as {Offset: 0, Snippet: "(semantic
+// match)"}. That made three pieces of model-facing text false: the search tool's
+// description, the read tool's description, and the system prompt all tell the model
+// to pass a hit's offset to read in order to reach the matching passage of a large
+// file. With offset pinned to 0 the model was steered to the top of the document —
+// for an 82KB design log, its title page — and never received the material that
+// answered the question (2026-08-01 diagnosis §2.3/§3.2).
+//
+// Units line up with no conversion, and that is checked by test rather than assumed:
+// chunking.Chunk.StartLine is 0-based inclusive, storage.SearchMatch.Offset (the
+// fulltext path) is documented as the 0-based line of the match, and SliceLines —
+// which is what the read tool ultimately calls — skips exactly that many leading
+// lines. So both hit paths give Offset one meaning: the 0-based line to read from.
+//
+// A result with no usable span keeps the honest zero and the old label. Never
+// produce a number the source did not supply: an offset one line off the answer on
+// every hit would be worse than a zero the model can recognise as no information.
+func (c *Corpus) vectorHit(r storage.VectorSearchResult) librarian.Hit {
+	h := librarian.Hit{Path: r.Path, Snippet: "(semantic match)"}
+	if r.StartLine < 0 || r.EndLine <= r.StartLine {
+		return h
+	}
+	h.Offset = r.StartLine
+	if s := c.spanSnippet(r.Path, r.StartLine, r.EndLine); s != "" {
+		h.Snippet = s
+	}
+	return h
+}
+
+// spanSnippet returns a one-line excerpt of a document's [startLine, endLine) span,
+// or "" when the span cannot be read.
+//
+// It slices with SliceLines — the very function the read tool uses — so the snippet
+// is literally the head of what read(path, offset, limit) returns for the offset
+// alongside it. Whitespace is collapsed because the caller renders one hit per line
+// in the "Other results" list, where an embedded newline would split a single hit
+// across two lines and read as two.
+func (c *Corpus) spanSnippet(path string, startLine, endLine int) string {
+	content, err := c.store.ReadFile(c.namespace, c.project, path)
+	if err != nil {
+		return ""
+	}
+	text := strings.Join(strings.Fields(librarian.SliceLines(content, startLine, endLine-startLine)), " ")
+	if text == "" {
+		return ""
+	}
+	if trimmed, dropped := librarian.TruncateToChars(text, vectorSnippetMaxChars); dropped > 0 {
+		return trimmed + "…"
+	}
+	return text
 }
 
 func (c *Corpus) fulltextSearch(query string, limit int) ([]librarian.Hit, error) {
