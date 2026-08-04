@@ -56,7 +56,7 @@ type searchArgs struct {
 // write/delete/move (B-49 — an out-of-bounds operation is not a registered
 // hand). Every dispatch runs through the guard BEFORE the corpus is touched,
 // and every search hit is guard-filtered before the model sees it.
-func buildTools(g *Guard, c Corpus) []tool {
+func buildTools(g *Guard, c Corpus, rr *reranker) []tool {
 	return []tool{
 		{
 			def: llm.ToolDef{
@@ -104,7 +104,7 @@ func buildTools(g *Guard, c Corpus) []tool {
 				},
 				Required: []string{"query"},
 			},
-			dispatch: searchDispatch(g, c),
+			dispatch: searchDispatch(g, c, rr),
 		},
 	}
 }
@@ -270,7 +270,7 @@ func dateStatusMeta(date, status string) string {
 	}
 }
 
-func searchDispatch(g *Guard, c Corpus) toolFunc {
+func searchDispatch(g *Guard, c Corpus, rr *reranker) toolFunc {
 	return func(ctx context.Context, input json.RawMessage) toolResult {
 		var args searchArgs
 		if err := json.Unmarshal(input, &args); err != nil {
@@ -282,7 +282,16 @@ func searchDispatch(g *Guard, c Corpus) toolFunc {
 			return res
 		}
 
-		hits, err := c.Search(ctx, args.Query, args.Limit)
+		// Retrieve WIDELY when reranking, then trim after. Recall@30 on the measured
+		// corpus was 13 of 13 phrasings against 8 at 10: reranking a ten-result list
+		// can only reorder what retrieval already surfaced, and the whole point is to
+		// promote a document ranking did not put near the top. Without reranking the
+		// caller's limit is used directly, exactly as before.
+		fetch := args.Limit
+		if rr != nil && fetch < rerankCandidates {
+			fetch = rerankCandidates
+		}
+		hits, err := c.Search(ctx, args.Query, fetch)
 		if err != nil {
 			res.content, res.isError = fmt.Sprintf("search failed: %v", err), true
 			return res
@@ -297,6 +306,21 @@ func searchDispatch(g *Guard, c Corpus) toolFunc {
 			}
 			approved = append(approved, h)
 		}
+
+		// Rerank AFTER the guard, so a passage the model must never see is never
+		// put in a rerank prompt either. A nil reranker, or any failure inside it,
+		// leaves the ranked order exactly as it was.
+		approved = rr.order(ctx, args.Query, approved, c.Read)
+
+		// Trim back to what the caller asked for. The wide fetch above exists for the
+		// reranker's benefit, not the model's: the result the model sees is still the
+		// requested size, now drawn from a set the reranker has had a say in.
+		//
+		// The cut has to keep the recency guarantee. Cutting by position alone
+		// discards the reserved slot the corpus set aside for the newest matching
+		// document, and the symptom is a stale answer given confidently — which is
+		// what the temporal-same-day gate caught when this trim was first written.
+		approved = TruncatePreservingRecency(approved, args.Limit)
 
 		if len(approved) == 0 {
 			res.content = "(no matches)"
@@ -354,4 +378,41 @@ func searchDispatch(g *Guard, c Corpus) toolFunc {
 		res.content = strings.Join(sections, "\n\n")
 		return res
 	}
+}
+
+// TruncatePreservingRecency keeps the first (limit-1) hits in their given order
+// PLUS the single newest-dated hit across the WHOLE set — a bounded guarantee that
+// a later document which reverses an earlier one survives truncation and reaches
+// the model. It reorders nothing else and drops at most one hit. limit <= 0, or a
+// set already within limit, is returned unchanged.
+//
+// It lives here, exported, because the guarantee has to hold at EVERY point a
+// result set is cut, and those points are in two modules: the corpus adapter cuts
+// after ranking, and the search tool cuts again after reranking. Two copies of a
+// rule like this drift, and when this one drifts the symptom is a stale answer
+// delivered confidently — the temporal-same-day gate exists for exactly that.
+func TruncatePreservingRecency(all []Hit, limit int) []Hit {
+	if limit <= 0 || len(all) <= limit {
+		return all
+	}
+	// Newest DATED hit by the temporal comparator (filename day, then commit time
+	// for same-day ties) — the same ordering the recency slot uses, so a same-day
+	// tie preserves the corrective (later-committed) hit rather than the first.
+	newest := -1
+	for i := range all {
+		if DateLabel(all[i]) == "" {
+			continue
+		}
+		if newest < 0 || HitLater(all[i], all[newest]) {
+			newest = i
+		}
+	}
+	kept := make([]Hit, 0, limit)
+	kept = append(kept, all[:limit-1]...)
+	if newest >= limit-1 {
+		kept = append(kept, all[newest])
+	} else {
+		kept = append(kept, all[limit-1])
+	}
+	return kept
 }

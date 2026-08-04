@@ -1022,7 +1022,7 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "search_files",
-		Description: "Search a project's files by filename, content, or both (case-insensitive substring), returning matches with context snippets. Default mode 'exact' is substring-only. With mode:'hybrid' it also returns semantically similar files (reusing the vector index): each result is labeled match: 'exact'|'semantic'|'both' and carries a cosine 'similarity' score (computed for every result, including exact matches — never a fake 1.0), so a caller can tell 'contains my words' from 'is about my question'. Hybrid degrades to exact-only (degraded:true) when the embedding backend is unavailable.",
+		Description: "Search a project's files by filename, content, or both, returning matches with context snippets. Default mode 'exact' is case-insensitive SUBSTRING search: it asks whether a file contains your query as one literal phrase, so a multi-word query usually finds nothing. With mode:'hybrid' the query's TERMS are scored too (BM25) and semantically similar files are returned as well, which is what makes a multi-word or natural-language query work. Each hybrid result is labeled match: 'exact'|'semantic'|'lexical'|'both' and carries a cosine 'similarity' (computed for every result, including exact matches — never a fake 1.0) and a 'lexical' term score, so a caller can tell 'contains my words' from 'is about my question'. Results are ranked by fusing those two signals; substring matches are never dropped. Hybrid degrades to exact+term matches (degraded:true) when the embedding backend is unavailable.",
 	}, tools.LoggedTool(logger, "search_files", tools.SearchFilesHandler(s)))
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
@@ -1126,6 +1126,7 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 					BaseURL:  cfg.Librarian.BaseURL,
 					Model:    cfg.Librarian.Model,
 				})
+			lib.SetRerank(cfg.Librarian.Rerank)
 			// Derive the real window once at startup. Until it completes the budget is
 			// this backend kind's floor, which is the safe direction: too small
 			// degrades an answer, too large overflows the window.

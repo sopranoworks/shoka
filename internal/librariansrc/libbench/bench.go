@@ -38,7 +38,12 @@ type Config struct {
 	Temperature  float64 `yaml:"temperature" json:"temperature"`
 	SystemSuffix string  `yaml:"system_suffix" json:"system_suffix"`
 	Vector       bool    `yaml:"vector" json:"vector"`
-	EffectiveCtx int     `yaml:"-" json:"effective_ctx"` // probed per config, not set in YAML
+	// Rerank turns the search reranker ON for a trial (it is off by default, as in
+	// production). It exists so a case can be measured on both sides of that
+	// switch — the reranker changes both which documents are read and what the
+	// model then says, so "did this regress?" is only answerable by comparing.
+	Rerank       bool `yaml:"rerank" json:"rerank"`
+	EffectiveCtx int  `yaml:"-" json:"effective_ctx"` // probed per config, not set in YAML
 }
 
 // Tier groups cases by cost so an operator can select a subset.
@@ -225,6 +230,7 @@ func RunTrial(ctx context.Context, cfg Config, c Case) TrialRecord {
 
 	maxSteps := cfg.MaxSteps
 	lib := librarian.New(client, maxSteps).WithLogger(discardLogger())
+	lib.SetRerank(cfg.Rerank)
 	if cfg.SystemSuffix != "" {
 		lib.WithSystemSuffix(cfg.SystemSuffix)
 	}
