@@ -159,6 +159,28 @@ type Librarian struct {
 	// corrected is a window the BACKEND stated in an overflow error, scoped to fp.
 	// It outranks a derivation because it is the backend describing its own limit.
 	corrected int
+	// rerankOn enables the search reranker. The zero value is therefore OFF, and
+	// that is a measured decision, not caution.
+	//
+	// Reranking does what it was built to do: it moves the answering document into
+	// the three auto-read slots on 6 of 13 measured phrasings against 3 for ranking
+	// alone. But measured end to end it also REGRESSES SYNTHESIS. On the
+	// temporal-same-day gate case, with the corrective document read in every run
+	// either way, the answer was correct 3 of 3 with the reranker off and 0 of 3
+	// with it on — two of those three came back empty. Retrieval improved and the
+	// answer got worse. A librarian that finds the right document and then says
+	// nothing is worse than one that finds it and answers.
+	//
+	// It also costs 2.5-5.5x the wall time of a question (measured: 1m18s becomes
+	// 3m13s-7m27s), and it demotes: two of thirteen phrasings whose answer ranking
+	// had already placed in the top three came back outside it, on both models
+	// tested.
+	//
+	// So it ships, complete and tested, and OFF — available to an operator who
+	// wants the recall and can absorb the cost, and not imposed on one who does not.
+	// The mechanism behind the synthesis regression is not yet understood and is a
+	// follow-up; until it is, ON is not a defensible default.
+	rerankOn bool
 }
 
 // New builds a Librarian over an LLM client. maxSteps caps the tool-call loop's
@@ -384,7 +406,14 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 	if corpus == nil {
 		corpus = NewFSCorpus(req.Root)
 	}
-	tools := buildTools(guard, corpus)
+	// Reranking is one extra model round-trip per DISTINCT search. It is the only
+	// measured intervention that reaches the auto-read set, and it is also the
+	// dominant cost of a question — see rerank.go for both numbers.
+	var rr *reranker
+	if l.RerankEnabled() {
+		rr = newReranker(l.currentClient(), req.Question, l.logger())
+	}
+	tools := buildTools(guard, corpus, rr)
 	// The corpus may accept a per-document cap (Layer 1). Optional: a corpus that
 	// does not implement it still works, and the bound still holds at admission.
 	budgeted, _ := corpus.(BudgetedCorpus)
@@ -512,4 +541,20 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		return res, ErrEmptySynthesis
 	}
 	return res, err
+}
+
+// SetRerank turns the search reranker on or off. It is OFF by default — see the
+// rerankOn field for the measurements behind that, in particular the synthesis
+// regression that is the reason it is not on.
+func (l *Librarian) SetRerank(on bool) {
+	l.mu.Lock()
+	l.rerankOn = on
+	l.mu.Unlock()
+}
+
+// RerankEnabled reports whether the search reranker will run.
+func (l *Librarian) RerankEnabled() bool {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.rerankOn
 }

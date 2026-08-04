@@ -405,39 +405,11 @@ func (c *Corpus) populateModified(hits []librarian.Hit) {
 	}
 }
 
-// recencyPreservingTruncate returns the first (limit-1) walk-order hits PLUS the
-// single most-recently-dated match across ALL hits (redesign §2, corpus half): a
-// bounded guarantee that the newest matching document survives truncation and
-// reaches the model, so a later doc that reverses an earlier one is never silently
-// dropped. It reorders nothing else and drops at most one walk-order hit. limit<=0 or
-// a set already within limit is returned unchanged.
+// recencyPreservingTruncate is librarian.TruncatePreservingRecency under the name
+// this package has always used. The rule lives in pkg/librarian because the search
+// tool must apply the SAME cut after reranking; one implementation, two cut points.
 func recencyPreservingTruncate(all []librarian.Hit, limit int) []librarian.Hit {
-	if limit <= 0 || len(all) <= limit {
-		return all
-	}
-	// Index of the newest DATED match across the whole set, by the temporal
-	// comparator (filename day, then commit time for same-day ties) — the same
-	// ordering the recency slot uses, so a same-day tie preserves the corrective
-	// (later-committed) match rather than the first walk-order one.
-	newest := -1
-	for i := range all {
-		if librarian.DateLabel(all[i]) == "" {
-			continue
-		}
-		if newest < 0 || librarian.HitLater(all[i], all[newest]) {
-			newest = i
-		}
-	}
-	kept := make([]librarian.Hit, 0, limit)
-	kept = append(kept, all[:limit-1]...)
-	// Last slot: the newest match if truncation would otherwise drop it, else the
-	// normal next walk-order hit.
-	if newest >= limit-1 {
-		kept = append(kept, all[newest])
-	} else {
-		kept = append(kept, all[limit-1])
-	}
-	return kept
+	return librarian.TruncatePreservingRecency(all, limit)
 }
 
 // Read returns only the [offset, offset+limit) line span of the file. The whole

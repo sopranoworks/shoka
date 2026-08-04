@@ -103,12 +103,27 @@ func TestSearchFilesHybrid(t *testing.T) {
 	// Not-yet-embedded exact hit: similarity absent (nil), never a genuine 0.0.
 	assert.Nil(t, byPath["notembedded.md"].Similarity)
 
-	// Ordering: scored desc, then nil-similarity exact hits last.
+	// Term-level scoring is the THIRD signal: every file containing "beacon" now
+	// carries a BM25 score, and the one that does not carries none.
+	require.NotNil(t, byPath["high.md"].Lexical)
+	require.NotNil(t, byPath["lowexact.md"].Lexical)
+	require.NotNil(t, byPath["notembedded.md"].Lexical)
+	assert.Nil(t, byPath["semantic.md"].Lexical, "no query term occurs in it")
+
+	// Ordering is now RRF over the similarity ranking and the lexical ranking, and
+	// that CHANGES this case deliberately: lowexact.md — which contains the term but
+	// is semantically unrelated — moves ahead of semantic.md, which is on-topic but
+	// contains no query term. Two signals agreeing beats one signal alone. That is
+	// the trade term-level scoring exists to make, and it is what took the answering
+	// document in the 2026-08-04 measurement from 2 of 13 phrasings into the result
+	// list to 8. The two-axis principle is unaffected: every entry still carries its
+	// own provenance and its own true (possibly 0.0) similarity, so a caller can
+	// still tell "contains the word" from "is about the subject".
 	require.Len(t, res.Matches, 4)
-	assert.ElementsMatch(t, []string{"high.md", "semantic.md"},
-		[]string{res.Matches[0].Path, res.Matches[1].Path}, "the two 1.0 hits lead")
-	assert.Equal(t, "lowexact.md", res.Matches[2].Path, "0.0 exact hit after the 1.0s")
-	assert.Equal(t, "notembedded.md", res.Matches[3].Path, "nil-similarity exact hit last")
+	paths := []string{res.Matches[0].Path, res.Matches[1].Path, res.Matches[2].Path, res.Matches[3].Path}
+	assert.Equal(t, []string{"high.md", "lowexact.md", "semantic.md", "notembedded.md"}, paths,
+		"high.md leads on both signals; lowexact.md scores on both (a 0.0 cosine is "+
+			"still a rank) and so precedes the single-signal entries; nothing is dropped")
 }
 
 // TestSearchFilesHybrid_DegradesWhenNotConfigured: no classifier → exact-only,

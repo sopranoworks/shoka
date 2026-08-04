@@ -25,6 +25,17 @@ type HybridSearchResult struct {
 // full (unbounded), so hybrid recall is a strict superset of exact recall.
 const hybridSemanticDefaultLimit = 10
 
+// hybridCandidatePool is how many entries EACH half contributes to the ranking
+// before the result is trimmed to the caller's limit. It is not the result size.
+//
+// Fusing has to see a wide pool or it cannot do its job: the answering document in
+// the 2026-08-04 measurement sat at cosine rank 13-29 and BM25 rank 3-5 for the
+// same query, so a pool of 10 per half admitted it on one axis only and threw away
+// the other axis's evidence for it. Ranking over 30 per half and trimming
+// afterwards is what reproduces the measured effect, and 30 is the number the
+// design measured with.
+const hybridCandidatePool = 30
+
 // SearchFilesHybrid runs the exact substring search (unbounded, byte-identical to
 // SearchFiles) and augments it with semantically similar files from the existing
 // per-project vector index — no second embedding mechanism.
@@ -58,12 +69,30 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		limit = hybridSemanticDefaultLimit
 	}
 
-	// Degrade (never fail) when semantic search is not configured.
+	// Term-level lexical scoring. The substring half above answers "does this file
+	// contain the query as one literal phrase", which for a multi-word query is
+	// almost always no; BM25 answers "how well do this file's terms match", which is
+	// the signal the C5 design measured as missing.
+	//
+	// It runs BEFORE the semantic checks and independently of them, because it needs
+	// no backend at all. When the embedder is down, degrading to substring-only would
+	// mean multi-word queries find nothing; degrading to term scoring means they
+	// still find what they should. Best-effort: a walk error leaves the lexical half
+	// empty and the search proceeds on whatever other signals it has.
+	pool := limit
+	if pool < hybridCandidatePool {
+		pool = hybridCandidatePool
+	}
+	lex, lexOrder := s.lexicalHalf(namespace, projectName, query, pool)
+
+	// Degrade (never fail) when semantic search is not configured. Exact matches
+	// and term scores are still real signals, so they are still returned and still
+	// ranked against each other.
 	if !s.VectorConfigured() {
 		return HybridSearchResult{
-			Matches:  exact,
+			Matches:  trimAdditions(OrderHybrid(withLexical(exact, lex, lexOrder)), limit),
 			Degraded: true,
-			Notice:   "Semantic search is not configured; returning exact matches only.",
+			Notice:   "Semantic search is not configured; returning exact and term matches only.",
 		}, nil
 	}
 
@@ -72,9 +101,9 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	queryVec, embErr := cfg.Embedder.Embed(ctx, query)
 	if embErr != nil {
 		return HybridSearchResult{
-			Matches:  exact,
+			Matches:  trimAdditions(OrderHybrid(withLexical(exact, lex, lexOrder)), limit),
 			Degraded: true,
-			Notice:   "Semantic search backend is unavailable; returning exact matches only.",
+			Notice:   "Semantic search backend is unavailable; returning exact and term matches only.",
 		}, nil
 	}
 
@@ -84,7 +113,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	st := s.vectorForRead(namespace, projectName)
 
 	byPath := make(map[string]int, len(exact))
-	merged := make([]SearchMatch, 0, len(exact)+limit)
+	merged := make([]SearchMatch, 0, len(exact)+2*limit)
 	for _, m := range exact {
 		m.Match = "exact"
 		if st != nil {
@@ -96,12 +125,16 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 				m.Similarity = &sim
 			}
 		}
+		if l, ok := lex[m.Path]; ok {
+			score := l
+			m.Lexical = &score
+		}
 		byPath[m.Path] = len(merged)
 		merged = append(merged, m)
 	}
 
 	if st != nil {
-		sem, serr := s.vectorSearchChunks(st, queryVec.Values, limit)
+		sem, serr := s.vectorSearchChunks(st, queryVec.Values, pool)
 		if serr != nil {
 			// A store read error is non-fatal here too: keep the exact matches.
 			return HybridSearchResult{
@@ -116,7 +149,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 				continue
 			}
 			sim := r.Similarity
-			merged = append(merged, SearchMatch{
+			m := SearchMatch{
 				Path:       r.Path,
 				Match:      "semantic",
 				Similarity: &sim,
@@ -125,11 +158,34 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 				// semantic hits.
 				Snippet: s.chunkSnippet(namespace, projectName, r.Path, r.StartLine, r.EndLine),
 				Offset:  r.StartLine,
-			})
+			}
+			if l, ok := lex[r.Path]; ok {
+				score := l
+				m.Lexical = &score
+			}
+			byPath[r.Path] = len(merged)
+			merged = append(merged, m)
 		}
 	}
 
-	res := HybridSearchResult{Matches: OrderHybrid(merged)}
+	// Lexical-only additions: a file whose TERMS match well but which contains
+	// neither the literal phrase nor a top-scoring chunk. This is the recall the
+	// substring half could never produce.
+	for _, h := range lexOrder {
+		if _, ok := byPath[h.Path]; ok {
+			continue
+		}
+		score := h.Score
+		byPath[h.Path] = len(merged)
+		merged = append(merged, SearchMatch{
+			Path:    h.Path,
+			Match:   "lexical",
+			Lexical: &score,
+			Snippet: s.lexicalSnippet(namespace, projectName, h.Path),
+		})
+	}
+
+	res := HybridSearchResult{Matches: trimAdditions(OrderHybrid(merged), limit)}
 	// During migration a project's chunk index may be incomplete: results are
 	// partial (whatever is built so far). Flag it so the caller knows recall is
 	// reduced; mode:"exact" is unaffected and the exact matches are always full.
@@ -172,27 +228,144 @@ func (s *FSGitStorage) chunkSnippet(namespace, projectName, rel string, startLin
 	return text
 }
 
-// OrderHybrid orders a merged hybrid result set: entries with a similarity first,
-// descending by similarity (stable, so equal scores keep insertion order); then
-// entries without a similarity (exact hits whose file has no stored vector yet)
-// last, in their original walk order.
+// OrderHybrid orders a merged hybrid result set: entries carrying a score first,
+// best first; then entries with no score at all (exact hits whose file has no
+// stored vector and no matching term) last, in their original walk order.
 //
-// It is exported because the librarian's corpus adapter ranks the same two halves
-// and must not order them differently: concatenating lexical-then-semantic and
+// When any entry carries a Lexical score the ordering is RECIPROCAL-RANK FUSION
+// over the similarity ranking and the lexical ranking. The two are not on a
+// comparable scale — a cosine lives in [0,1] and BM25 is unbounded — so they are
+// combined by RANK, which is what RRF is for. When no entry carries a Lexical
+// score the ordering is similarity alone, byte-identical to before, which keeps
+// every caller that predates term scoring unchanged.
+//
+// It is exported because the librarian's corpus adapter ranks the same halves and
+// must not order them differently: concatenating lexical-then-semantic and
 // truncating is what discarded a semantic hit the ranker had already placed 4th
 // (2026-08-04 recall diagnosis, C2/C4). One ranker, two callers.
 func OrderHybrid(merged []SearchMatch) []SearchMatch {
 	scored := make([]SearchMatch, 0, len(merged))
 	unscored := make([]SearchMatch, 0)
+	anyLexical := false
 	for _, m := range merged {
-		if m.Similarity != nil {
+		if m.Similarity != nil || m.Lexical != nil {
 			scored = append(scored, m)
+			if m.Lexical != nil {
+				anyLexical = true
+			}
 		} else {
 			unscored = append(unscored, m)
 		}
 	}
+	if !anyLexical {
+		sort.SliceStable(scored, func(i, j int) bool {
+			return sim(scored[i]) > sim(scored[j])
+		})
+		return append(scored, unscored...)
+	}
+
+	simOrder := rankedPaths(scored, func(m SearchMatch) (float64, bool) {
+		if m.Similarity == nil {
+			return 0, false
+		}
+		return *m.Similarity, true
+	})
+	lexOrder := rankedPaths(scored, func(m SearchMatch) (float64, bool) {
+		if m.Lexical == nil {
+			return 0, false
+		}
+		return *m.Lexical, true
+	})
+	fused := fuseRRF(simOrder, lexOrder)
 	sort.SliceStable(scored, func(i, j int) bool {
-		return *scored[i].Similarity > *scored[j].Similarity
+		fi, fj := fused[scored[i].Path], fused[scored[j].Path]
+		if fi != fj {
+			return fi > fj
+		}
+		return scored[i].Path < scored[j].Path
 	})
 	return append(scored, unscored...)
+}
+
+// withLexical is the degraded-path merge: exact matches carrying their term score,
+// plus the lexical-only additions. It is what a search still returns when the
+// embedding backend is absent.
+func withLexical(exact []SearchMatch, lex map[string]float64, lexOrder []lexicalHit) []SearchMatch {
+	seen := make(map[string]bool, len(exact))
+	out := make([]SearchMatch, 0, len(exact)+len(lexOrder))
+	for _, m := range exact {
+		m.Match = "exact"
+		if l, ok := lex[m.Path]; ok {
+			score := l
+			m.Lexical = &score
+		}
+		seen[m.Path] = true
+		out = append(out, m)
+	}
+	for _, h := range lexOrder {
+		if seen[h.Path] {
+			continue
+		}
+		score := h.Score
+		out = append(out, SearchMatch{Path: h.Path, Match: "lexical", Lexical: &score})
+	}
+	return out
+}
+
+// trimAdditions keeps every exact match — the documented promise that hybrid
+// recall is a strict superset of exact recall — and at most `limit` of the
+// additions the semantic and lexical halves contributed, in ranked order.
+//
+// The ranking above deliberately runs over a wider pool than the caller asked for
+// (hybridCandidatePool), because fusing needs both halves' evidence for a document
+// before deciding where it goes. This is where the pool becomes the answer.
+func trimAdditions(ordered []SearchMatch, limit int) []SearchMatch {
+	if limit <= 0 {
+		limit = hybridSemanticDefaultLimit
+	}
+	out := make([]SearchMatch, 0, len(ordered))
+	added := 0
+	for _, m := range ordered {
+		if m.Match == "exact" || m.Match == "both" || m.Match == "" {
+			out = append(out, m)
+			continue
+		}
+		if added < limit {
+			out = append(out, m)
+			added++
+		}
+	}
+	return out
+}
+
+func sim(m SearchMatch) float64 {
+	if m.Similarity == nil {
+		return 0
+	}
+	return *m.Similarity
+}
+
+// rankedPaths returns the paths that have a score under sel, best first.
+func rankedPaths(ms []SearchMatch, sel func(SearchMatch) (float64, bool)) []string {
+	type row struct {
+		path string
+		s    float64
+	}
+	rows := make([]row, 0, len(ms))
+	for _, m := range ms {
+		if s, ok := sel(m); ok {
+			rows = append(rows, row{m.Path, s})
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].s != rows[j].s {
+			return rows[i].s > rows[j].s
+		}
+		return rows[i].path < rows[j].path
+	})
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.path
+	}
+	return out
 }

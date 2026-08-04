@@ -474,16 +474,48 @@ Apply to every tool unless noted:
 - **Side effects:** none.
 
 ### 4.12 `search_files`
-- **Purpose:** case-insensitive substring search over filenames and/or content.
-  Reaches retired/`failed` documents (no status filtering) — see
-  `docs/conventions/failure-records.md`.
+- **Purpose:** find files by filename and/or content. Two modes: `exact`
+  (default) is case-insensitive **substring** search; `hybrid` additionally ranks
+  by term overlap and by meaning. Reaches retired/`failed` documents (no status
+  filtering) — see `docs/conventions/failure-records.md`.
 - **Input:** `namespace` (opt), `project_name` (**required**), `query` (string,
   **required**), `search_in` (string, opt — `filename` | `content` | `both`;
-  default `both`).
-- **Output:** `matches` — array of `{path, snippet}` (`snippet` omitted for
-  filename-only matches; content snippets are bounded, ≤100 runes/side). (Source:
-  `internal/tools/discovery.go:52-91`; `internal/storage/discovery.go:26-31,146-205`.)
-- **Side effects:** none.
+  default `both`), `mode` (string, opt — `exact` (default) | `hybrid`), `limit`
+  (int, opt — hybrid only; default 10; bounds the non-substring **additions**,
+  never the substring matches).
+- **Output (`mode: "exact"`):** `matches` — array of `{path, snippet}` (`snippet`
+  omitted for filename-only matches; content snippets are bounded, ≤100
+  runes/side). **Unchanged, byte for byte, since v1**: the substring semantics,
+  the walk order, and the absence of every field below are all part of this
+  contract. No embedding call is made.
+- **Output (`mode: "hybrid"`):** the same `matches`, each additionally carrying up
+  to three orthogonal signals, plus `degraded` and `notice`:
+  - `match` — provenance: `"exact"` (contained the query as a substring),
+    `"semantic"` (surfaced by vector similarity), `"lexical"` (surfaced by term
+    overlap alone), or `"both"` (substring **and** a top semantic hit).
+  - `similarity` — the file's real cosine to the query, in ~0..1, computed for
+    **every** result including substring matches. Never a fake `1.0`. Absent
+    (null) when the file has no stored vector, which is not the same as `0.0`.
+  - `lexical` — the file's BM25 score for the query's **terms**. Unbounded, so
+    comparable only against other `lexical` values for the same query. Absent when
+    no query term occurs in the file. This is what makes a multi-word query work:
+    substring search asks whether the file contains the query as one literal
+    phrase, which for a multi-word query is almost always false.
+  - **Ordering** is reciprocal-rank fusion of the similarity ranking and the
+    lexical ranking (results with neither signal come last, in walk order). Two
+    signals agreeing outranks one signal alone, and a raw BM25 score never
+    dominates a cosine merely by being a larger number — they are combined by
+    rank, not by value.
+  - **Substring matches are never dropped**, so hybrid recall is a strict superset
+    of exact recall.
+  - `degraded: true` + `notice` when the embedding backend is unconfigured or
+    unreachable, or the index is still building. **Term scoring still runs** — a
+    degraded hybrid search returns substring and term matches, ranked, rather than
+    failing or falling back to substring alone.
+  (Source: `internal/tools/discovery.go`; `internal/storage/discovery.go`,
+  `hybrid_search.go`, `lexical.go`.)
+- **Side effects:** none. `hybrid` embeds the query **once**; `exact` never
+  embeds.
 
 ### 4.13 `move_file`
 - **Purpose:** rename or move a file **within one project** as a single atomic,
