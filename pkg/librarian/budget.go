@@ -82,6 +82,11 @@ const (
 	SourceFloor BudgetSource = "floor"
 	// SourceCeiling is a reported upper bound clamped to the floor — never adopted raw.
 	SourceCeiling BudgetSource = "ceiling"
+	// SourceAPI is the backend stating the RUNNING configuration's window — the
+	// loaded runner's own number. Authoritative, and the only derivation that is
+	// not provisional. It mirrors llm.WindowSourceAPI, which is what DeriveWindow
+	// converts into this type.
+	SourceAPI BudgetSource = "api"
 )
 
 // Strategy is which admission layer the query ended up needing. `direct` is the
