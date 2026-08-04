@@ -1,0 +1,132 @@
+package librariansrc_test
+
+// Determinism harness for the 2026-08-04 "answer every time" directive. It runs
+// ask_the_librarian once against a corpus copy with EVERY outgoing HTTP request
+// and response body captured verbatim, and writes them to a directory so two runs
+// can be diffed byte for byte.
+//
+// INERT unless SHOKA_DET_CORPUS and SHOKA_DET_OUT are set. Run:
+//
+//	SHOKA_DET_CORPUS=<copy>/data SHOKA_DET_OUT=/tmp/run1 OPENAI_API_KEY=ollama \
+//	  go test ./internal/librariansrc/ -run TestDeterminismCapture -v -count=1 -timeout 30m
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/internal/librariansrc"
+	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+)
+
+func denv(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func TestDeterminismCapture(t *testing.T) {
+	base := os.Getenv("SHOKA_DET_CORPUS")
+	outDir := os.Getenv("SHOKA_DET_OUT")
+	if base == "" || outDir == "" {
+		t.Skip("SHOKA_DET_CORPUS / SHOKA_DET_OUT unset — diagnostic harness, not part of the gate")
+	}
+	ns := denv("SHOKA_DET_NS", "rohrpost")
+	proj := denv("SHOKA_DET_PROJECT", "rohrpost-dev")
+	baseURL := denv("SHOKA_DET_BASE_URL", "http://localhost:11434/v1")
+	model := denv("SHOKA_DET_MODEL", "gpt-oss:20b")
+	embedModel := denv("SHOKA_DET_EMBED_MODEL", "nomic-embed-text")
+	question := denv("SHOKA_DET_QUESTION",
+		"Is the Handler agent selectable per Order, or is it a single fixed configuration?")
+	maxSteps := 8
+	if v := os.Getenv("SHOKA_DET_MAX_STEPS"); v != "" {
+		_, _ = fmt.Sscanf(v, "%d", &maxSteps)
+	}
+	require.NoError(t, os.MkdirAll(outDir, 0o755))
+	t.Setenv("OPENAI_API_KEY", "ollama")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+
+	s, err := storage.NewFSGitStorage(base)
+	require.NoError(t, err)
+	defer s.Close()
+
+	embedder, err := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: embedModel})
+	require.NoError(t, err)
+	_, err = embedder.Embed(ctx, "probe")
+	require.NoError(t, err)
+	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: embedModel, Provider: "openai", BaseURL: baseURL})
+
+	corpus := librariansrc.NewCorpus(s, ns, proj).WithVectorSearch(s)
+	corpus.WithChunkFilter(detEmbed{embedder}, question)
+
+	cc := llm.NewCapturingClient(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: model})
+	lib := librarian.New(cc, maxSteps).WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	lib.SetFingerprint(librarian.Fingerprint{Provider: "openai", BaseURL: baseURL, Model: model})
+	lib.SetRerank(os.Getenv("SHOKA_DET_RERANK") == "1")
+	lib.DeriveWindow(ctx)
+
+	root, err := s.ProjectPath(ns, proj)
+	require.NoError(t, err)
+
+	res, askErr := lib.Ask(ctx, librarian.Request{
+		Question: question, Root: root, IgnorePatterns: []string{".shoka*"}, Corpus: corpus,
+	})
+
+	// One file per exchange, request and response pretty-printed so a diff points
+	// at a field rather than at a 40 KB line.
+	n := 0
+	for _, ex := range cc.Exchanges {
+		if !strings.Contains(ex.URL, "chat/completions") {
+			continue
+		}
+		n++
+		write := func(suffix string, body []byte) {
+			var v any
+			out := body
+			if json.Unmarshal(body, &v) == nil {
+				if pretty, e := json.MarshalIndent(v, "", " "); e == nil {
+					out = pretty
+				}
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(outDir, fmt.Sprintf("%02d-%s.json", n, suffix)), out, 0o644))
+		}
+		write("req", ex.RequestBody)
+		write("resp", ex.ResponseBody)
+	}
+
+	summary := fmt.Sprintf("exchanges=%d steps=%d budget_tokens=%d budget_source=%s strategy=%s "+
+		"forced_final=%v tool_calls=%d answer_len=%d err=%v\n",
+		n, res.Trace.Steps, res.Trace.BudgetTokens, res.Trace.BudgetSource, res.Trace.Strategy,
+		res.Trace.ForcedFinal, len(res.Calls), len(res.RawAnswer), askErr)
+	require.NoError(t, os.WriteFile(filepath.Join(outDir, "summary.txt"), []byte(summary), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(outDir, "answer.txt"), []byte(res.Answer), 0o644))
+	var calls []string
+	for i, c := range res.Calls {
+		calls = append(calls, fmt.Sprintf("%02d %s %s", i, c.Tool, c.Path))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(outDir, "calls.txt"), []byte(strings.Join(calls, "\n")), 0o644))
+	t.Log(summary)
+}
+
+type detEmbed struct{ e llm.Embedder }
+
+func (a detEmbed) EmbedText(ctx context.Context, text string) ([]float64, error) {
+	v, err := a.e.Embed(ctx, text)
+	if err != nil {
+		return nil, err
+	}
+	return v.Values, nil
+}

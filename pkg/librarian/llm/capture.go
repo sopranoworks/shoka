@@ -45,6 +45,10 @@ func NewCapturingClient(cfg LLMConfig) *CapturingClient {
 		model:       cfg.Model,
 		maxTokens:   defaultMaxTokens,
 		temperature: cfg.Temperature,
+		// baseURL decides HOW the window is derived. Omitting it made a capturing
+		// run derive the hosted-OpenAI path and fall to a floor, so the diagnostic
+		// measured a budget the product never uses.
+		baseURL: cfg.BaseURL,
 	}
 	return cc
 }
@@ -90,4 +94,12 @@ func (cc *CapturingClient) middleware(req *http.Request, next option.MiddlewareN
 // CreateMessage delegates to the underlying openaiClient.
 func (cc *CapturingClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
 	return cc.inner.CreateMessage(ctx, params)
+}
+
+// ContextWindow forwards the optional capability. Without this the wrapper HIDES
+// it from the type assertion in DeriveWindow, the budget falls to the local floor,
+// and a diagnostic run measures the harness instead of the product — a mistake
+// already made once, in the 2026-08-01 step-budget investigation.
+func (cc *CapturingClient) ContextWindow(ctx context.Context) (int, string, error) {
+	return cc.inner.ContextWindow(ctx)
 }
