@@ -44,6 +44,15 @@ type SearchMatch struct {
 	Offset     int      `json:"offset,omitempty"`
 	Match      string   `json:"match,omitempty"`
 	Similarity *float64 `json:"similarity,omitempty"`
+	// Lexical is the file's BM25 score for the query's terms — a THIRD signal,
+	// orthogonal to both of the others. Match says whether the file contained the
+	// query as one literal phrase; Similarity says how close its best passage is in
+	// meaning; Lexical says how well its terms match, which is what neither of the
+	// others can express for a multi-word query. Unbounded (not a 0..1 score), so it
+	// is comparable only against other Lexical values for the same query. nil means
+	// no query term occurs in the file, which is different from a score of 0.
+	// Populated only by SearchFilesHybrid.
+	Lexical *float64 `json:"lexical,omitempty"`
 }
 
 const snippetRunes = 100

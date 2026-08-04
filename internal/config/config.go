@@ -534,8 +534,19 @@ type LLMConfig struct {
 	// value (0, the default when the key is absent) keeps the deterministic,
 	// greedy behavior every existing deployment already has; set it deliberately
 	// only when variance is wanted.
-	Temperature float64          `yaml:"temperature"`
-	Classifier  ClassifierConfig `yaml:"classifier"`
+	Temperature float64 `yaml:"temperature"`
+	// Rerank turns ON the search reranker, which is OFF by default.
+	//
+	// Reranking spends one extra model round-trip per distinct search to move the
+	// answering document into the three results the search tool reads
+	// automatically, which is real recall. It is off by default because END TO
+	// END it can make answers worse: an answer that is correct without it can be
+	// wrong with it even though the answering document is read either way. It also
+	// costs several times the wall time of a question. Turn
+	// it on if recall matters more to you than latency and you have measured your
+	// own corpus.
+	Rerank     bool             `yaml:"rerank"`
+	Classifier ClassifierConfig `yaml:"classifier"`
 }
 
 // ClassifierConfig configures the optional classifier (vector embedding +

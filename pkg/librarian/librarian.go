@@ -156,6 +156,23 @@ type Librarian struct {
 	// corrected is a window the BACKEND stated in an overflow error, scoped to fp.
 	// It outranks a derivation because it is the backend describing its own limit.
 	corrected int
+	// rerankOn enables the search reranker. The zero value is therefore OFF, and
+	// that is a measured decision, not caution.
+	//
+	// Reranking does what it is built to do: it moves the answering document into
+	// the three auto-read slots more often than ranking alone does. But end to end
+	// it can also REGRESS SYNTHESIS: with the corrective document read either way,
+	// a question answered correctly with the reranker off can come back wrong or
+	// empty with it on. A librarian
+	// that finds the right document and then says nothing is worse than one that
+	// finds it and answers.
+	//
+	// It also costs several times the wall time of a question, and it demotes: an
+	// answer that ranking places in the top three can come back outside it.
+	//
+	// So it is OFF by default — available to an operator who wants the recall and
+	// can absorb the cost, and not imposed on one who does not.
+	rerankOn bool
 }
 
 // New builds a Librarian over an LLM client. maxSteps caps the tool-call loop's
@@ -381,7 +398,12 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 	if corpus == nil {
 		corpus = NewFSCorpus(req.Root)
 	}
-	tools := buildTools(guard, corpus)
+	// Reranking is one extra model round-trip per DISTINCT search.
+	var rr *reranker
+	if l.RerankEnabled() {
+		rr = newReranker(l.currentClient(), req.Question, l.logger())
+	}
+	tools := buildTools(guard, corpus, rr)
 	// The corpus may accept a per-document cap (Layer 1). Optional: a corpus that
 	// does not implement it still works, and the bound still holds at admission.
 	budgeted, _ := corpus.(BudgetedCorpus)
@@ -509,4 +531,18 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		return res, ErrEmptySynthesis
 	}
 	return res, err
+}
+
+// SetRerank turns the search reranker on or off.
+func (l *Librarian) SetRerank(on bool) {
+	l.mu.Lock()
+	l.rerankOn = on
+	l.mu.Unlock()
+}
+
+// RerankEnabled reports whether the search reranker will run.
+func (l *Librarian) RerankEnabled() bool {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.rerankOn
 }

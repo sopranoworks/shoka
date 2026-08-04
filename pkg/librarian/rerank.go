@@ -1,0 +1,215 @@
+package librarian
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+)
+
+// Reranking: one extra model round-trip per distinct search, asking the model
+// which of the retrieved passages is most likely to CONTAIN the answer.
+//
+// It exists because ranking alone does not reach the auto-read set.
+//
+// It is not free and it is not uniformly good:
+//   - Cost: one call per distinct query, which makes it the dominant cost of a
+//     librarian question.
+//   - It demotes. Queries whose answer the fused ranking has already placed in the
+//     top three can come back outside it.
+//
+// What it does not do: it fails on exactly the phrasings the ranking fails on, because
+// the reranker makes the same mistake the embedder makes. That is a property of the
+// question, not of the model.
+
+const (
+	// rerankCandidates is how many retrieved passages are offered for reranking.
+	rerankCandidates = 30
+	// rerankPicks is how many the model is asked to choose. Five comfortably
+	// covers the three auto-read slots.
+	rerankPicks = 5
+	// rerankPassageChars bounds each candidate's excerpt in the prompt.
+	rerankPassageChars = 700
+	// rerankPassageLines is how much of a document is read at the hit's offset to
+	// build that excerpt. The offset points at the matching passage, so this
+	// reads the matching passage rather than the title page.
+	rerankPassageLines = 30
+)
+
+// reranker holds the per-request state: the client to call and a cache, because a
+// loop re-issues the same query several times in one run (9 searches with only 6
+// distinct queries, for instance) and a repeat must not be paid for twice.
+type reranker struct {
+	client   llm.Client
+	question string
+	log      *slog.Logger
+
+	mu    sync.Mutex
+	cache map[string][]string // query -> ordered paths the model picked
+}
+
+func newReranker(client llm.Client, question string, log *slog.Logger) *reranker {
+	return &reranker{client: client, question: question, log: log, cache: map[string][]string{}}
+}
+
+// order returns hits reordered so the model's picks come first, followed by the
+// remaining hits in their existing ranked order.
+//
+// EVERY failure path returns the input unchanged. A reranker that cannot rerank
+// must never fail a search, never empty a result set, and never propagate an
+// error: the fused ordering is a perfectly good answer and is what the caller had
+// before. This is deliberate — the reranker calls the same model that is already
+// capable of returning nothing, and it must not become a second source of empty
+// results.
+func (r *reranker) order(ctx context.Context, query string, hits []Hit, read func(context.Context, string, int, int) ([]byte, error)) []Hit {
+	if r == nil || len(hits) < 2 {
+		return hits
+	}
+	pool := hits
+	if len(pool) > rerankCandidates {
+		pool = pool[:rerankCandidates]
+	}
+
+	if picked, ok := r.cached(query); ok {
+		return applyPicks(hits, picked)
+	}
+
+	passages := make([]string, 0, len(pool))
+	for _, h := range pool {
+		passages = append(passages, r.passage(ctx, h, read))
+	}
+
+	msg, err := r.client.CreateMessage(ctx, llm.CreateMessageParams{
+		Messages: []llm.Message{{
+			Role:    llm.RoleUser,
+			Content: []llm.Block{{Type: llm.BlockText, Text: rerankPrompt(r.question, pool, passages)}},
+		}},
+	})
+	if err != nil {
+		r.log.Debug("rerank: call failed, keeping the ranked order", slog.String("error", err.Error()))
+		return hits
+	}
+	idx := parsePicks(extractText(msg), len(pool))
+	if len(idx) == 0 {
+		r.log.Debug("rerank: no usable ordering, keeping the ranked order")
+		return hits
+	}
+	picked := make([]string, 0, len(idx))
+	for _, i := range idx {
+		picked = append(picked, pool[i].Path)
+	}
+	r.store(query, picked)
+	r.log.Debug("rerank", slog.String("query", query), slog.Int("candidates", len(pool)), slog.Int("picked", len(picked)))
+	return applyPicks(hits, picked)
+}
+
+func (r *reranker) cached(query string) ([]string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	v, ok := r.cache[query]
+	return v, ok
+}
+
+func (r *reranker) store(query string, picked []string) {
+	r.mu.Lock()
+	r.cache[query] = picked
+	r.mu.Unlock()
+}
+
+// passage builds one candidate's excerpt: the document at the hit's offset, which
+// is the matched passage. A read failure falls back to the snippet the hit
+// already carries, so a candidate is never silently dropped from the prompt.
+func (r *reranker) passage(ctx context.Context, h Hit, read func(context.Context, string, int, int) ([]byte, error)) string {
+	text := h.Snippet
+	if read != nil {
+		if data, err := read(ctx, h.Path, h.Offset, rerankPassageLines); err == nil && len(data) > 0 {
+			text = string(data)
+		}
+	}
+	text = strings.Join(strings.Fields(text), " ")
+	if trimmed, dropped := TruncateToChars(text, rerankPassageChars); dropped > 0 {
+		return trimmed + "…"
+	}
+	return text
+}
+
+func rerankPrompt(question string, hits []Hit, passages []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "You are ranking passages for a documentation search.\n\nQuestion: %s\n\n", question)
+	fmt.Fprintf(&b, "Below are %d numbered passages. Choose the %d most likely to contain the\n"+
+		"answer to the question, best first. A passage that states a concrete fact\n"+
+		"answering the question beats one that merely discusses the topic.\n\n"+
+		"Reply with only %d numbers separated by commas, e.g. \"12,3,27,1,9\".\n\n",
+		len(passages), rerankPicks, rerankPicks)
+	for i, p := range passages {
+		fmt.Fprintf(&b, "[%d] %s\n%s\n", i+1, hits[i].Path, p)
+	}
+	return b.String()
+}
+
+var rerankNumRe = regexp.MustCompile(`\d+`)
+
+// parsePicks reads the model's reply as a list of 1-based candidate numbers,
+// preferring the LAST line: a reasoning model often narrates before answering, and
+// the answer is at the end. Out-of-range and duplicate numbers are dropped rather
+// than treated as an error — a partially usable ordering is still an ordering.
+func parsePicks(text string, n int) []int {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if idx := pickNumbers(lines[i], n); len(idx) > 0 {
+			return idx
+		}
+	}
+	return nil
+}
+
+func pickNumbers(s string, n int) []int {
+	seen := map[int]bool{}
+	out := make([]int, 0, rerankPicks)
+	for _, m := range rerankNumRe.FindAllString(s, -1) {
+		v, err := strconv.Atoi(m)
+		if err != nil || v < 1 || v > n || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v-1)
+		if len(out) == rerankPicks {
+			break
+		}
+	}
+	return out
+}
+
+// applyPicks puts the picked paths first, in the model's order, and keeps every
+// other hit behind them in its existing ranked order. Nothing is dropped.
+func applyPicks(hits []Hit, picked []string) []Hit {
+	if len(picked) == 0 {
+		return hits
+	}
+	byPath := make(map[string]Hit, len(hits))
+	for _, h := range hits {
+		byPath[h.Path] = h
+	}
+	out := make([]Hit, 0, len(hits))
+	taken := make(map[string]bool, len(picked))
+	for _, p := range picked {
+		if h, ok := byPath[p]; ok && !taken[p] {
+			taken[p] = true
+			out = append(out, h)
+		}
+	}
+	for _, h := range hits {
+		if !taken[h.Path] {
+			out = append(out, h)
+		}
+	}
+	return out
+}
