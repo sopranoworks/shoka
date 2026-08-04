@@ -299,3 +299,22 @@ func (g *geminiEmbedder) Embed(ctx context.Context, text string) (*EmbeddingVect
 		Values:     vals,
 	}, nil
 }
+
+// ContextWindow implements ContextWindower.
+//
+// Gemini exposes the window outright: models.get returns InputTokenLimit.
+// Authoritative and cheap — one GET, no inference.
+func (c *geminiClient) ContextWindow(ctx context.Context) (int, string, error) {
+	cl, err := c.ensure(ctx)
+	if err != nil {
+		return 0, WindowSourceFallback, err
+	}
+	m, err := cl.Models.Get(ctx, c.cfg.Model, nil)
+	if err != nil {
+		return 0, WindowSourceFallback, err
+	}
+	if m == nil || m.InputTokenLimit <= 0 {
+		return 0, WindowSourceFallback, fmt.Errorf("gemini model %q reported no inputTokenLimit", c.cfg.Model)
+	}
+	return int(m.InputTokenLimit), WindowSourceAPI, nil
+}

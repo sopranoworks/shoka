@@ -6,6 +6,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/config"
 	"github.com/sopranoworks/shoka/internal/libstatus"
 	"github.com/sopranoworks/shoka/internal/uisettings"
+	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -19,6 +20,12 @@ type clientSwapper interface {
 	// installed: a window describing the previous model would bound admission
 	// against the wrong limit.
 	SetContextWindow(tokens int, model string)
+	// SetFingerprint installs the full determining triple. A reload can change the
+	// endpoint as well as the model, and both change the window.
+	SetFingerprint(librarian.Fingerprint)
+	// DeriveWindow re-asks the backend after a change. Until it returns, the budget
+	// sits at the new floor.
+	DeriveWindow(context.Context)
 }
 
 // statusApplier is the subset of *libstatus.Checker the reloader drives: it
@@ -91,7 +98,14 @@ func newLibrarianReloader(configPath string, lib clientSwapper, checker statusAp
 		// The window comes from the reloaded FILE config, not from lc: llm.LLMConfig
 		// carries what the client needs to make a call, and the context window is a
 		// budget input rather than a request parameter.
+		// The full triple, not just the model: a reload can retarget base_url too,
+		// and the window belongs to the whole triple. Changing it drops the budget to
+		// the new floor immediately; DeriveWindow raises it again on evidence.
 		lib.SetContextWindow(cfg.Librarian.ContextTokens, lc.Model)
+		lib.SetFingerprint(librarian.Fingerprint{
+			Provider: lc.Provider, BaseURL: lc.BaseURL, Model: lc.Model,
+		})
+		lib.DeriveWindow(ctx)
 		if deps.onClassifierReload != nil {
 			deps.onClassifierReload(ctx, cfg)
 		}
