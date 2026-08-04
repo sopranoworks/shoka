@@ -75,6 +75,17 @@ func TestDeterminismCapture(t *testing.T) {
 	cc := llm.NewCapturingClient(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: model})
 	lib := librarian.New(cc, maxSteps).WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	lib.SetFingerprint(librarian.Fingerprint{Provider: "openai", BaseURL: baseURL, Model: model})
+	// A cloud-hosted model never appears in /api/ps, so the local derivation lands
+	// on the clamped ceiling and stays there. An explicit window is the documented
+	// override and is what keeps a cross-model comparison about the MODEL rather
+	// than about two different budgets.
+	if v := os.Getenv("SHOKA_DET_CONTEXT_TOKENS"); v != "" {
+		var tok int
+		_, _ = fmt.Sscanf(v, "%d", &tok)
+		if tok > 0 {
+			lib.SetContextWindow(tok, model)
+		}
+	}
 	lib.SetRerank(os.Getenv("SHOKA_DET_RERANK") == "1")
 	lib.DeriveWindow(ctx)
 
