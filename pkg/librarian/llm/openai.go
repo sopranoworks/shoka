@@ -214,23 +214,43 @@ func fromOpenAIMessage(resp *openai.ChatCompletion) Message {
 	return out
 }
 
-// ContextWindow implements ContextWindower.
+// ContextWindow implements ContextWindower, blind.
 //
-// Hosted OpenAI exposes NOTHING: /v1/models returns id, object, created and
-// owned_by, with no capability or window information (confirmed 2026-08-01), so the
-// published-name table is the mechanism — legitimate precisely because a managed
-// API's name is a stable identifier. An unrecognised name yields FloorManaged, not
-// 4096.
+// It reads the ONE thing the openai style documents about a model — GET /v1/models
+// and /v1/models/{id} — and takes a window from whatever field the response
+// carries. It does not ask who is on the other end, and it must not: an operator
+// may swap ollama, LM Studio, vLLM or OpenAI itself behind one address without
+// telling Shoka, and a proxy makes the address say nothing about the backend at
+// all.
 //
-// With a base_url set the endpoint is a local runtime (ollama, LM Studio, other),
-// where the name is NOT an identifier and the table must not be used. See
-// localRuntimeWindow for why /api/ps is preferred over /api/show.
+// What that yields in practice, measured and cited in window.go: OpenAI's own
+// service and ollama both return id/object/created/owned_by and no window, so the
+// read finds nothing; LM Studio and vLLM add fields that state it, so it does.
+//
+// When the read finds nothing the published-name table is tried, and it is
+// deliberately LAST. A name is weaker evidence than a response — anything can
+// answer to the name "gpt-4o" — so it never overrides a number the backend stated,
+// and it is reported as source "table" so a wrong budget is diagnosable. An
+// unrecognised name yields the floor, never a guess.
 func (c *openaiClient) ContextWindow(ctx context.Context) (int, string, error) {
-	if strings.TrimSpace(c.baseURL) != "" {
-		return localRuntimeWindow(ctx, c.baseURL, c.model)
+	base := strings.TrimSpace(c.baseURL)
+	if base == "" {
+		base = defaultOpenAIBase
+	}
+	if n := modelsEndpointWindow(ctx, base, c.model, "/models"); n > 0 {
+		return n, WindowSourceAPI, nil
 	}
 	if n, ok := ManagedWindow(c.model); ok {
 		return n, WindowSourceTable, nil
 	}
-	return FloorManaged, WindowSourceFallback, nil
+	// Nothing stated and no recognised name. The floor depends on what kind of
+	// backend stayed silent, and with no base_url the caller is on a managed API.
+	if strings.TrimSpace(c.baseURL) == "" {
+		return FloorManaged, WindowSourceFallback, nil
+	}
+	return FloorLocal, WindowSourceFallback, nil
 }
+
+// defaultOpenAIBase is where the SDK points when no base_url is configured. It is
+// used only to address the documented models path; nothing is inferred from it.
+const defaultOpenAIBase = "https://api.openai.com/v1"
