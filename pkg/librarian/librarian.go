@@ -144,14 +144,21 @@ type Librarian struct {
 	log          *slog.Logger
 	systemSuffix string
 
-	// contextTokens is the operator-configured context window, in tokens. Zero
-	// means unset, which falls through to the model table and then to
-	// DefaultWindowTokens. Swappable alongside the client so a config reload can
-	// change it without a restart.
+	// contextTokens is the OPERATOR OVERRIDE, in tokens. It is first in the priority
+	// order — an explicit statement always wins — and required by nothing. Zero
+	// means unset, which is the normal case: the window is DERIVED from the backend.
 	contextTokens int
-	// model is the configured model name, used only to look the window up in the
-	// table when contextTokens is unset.
-	model string
+	// fp identifies what the current window was determined FOR. A window belongs to
+	// a (provider, base_url, model) triple; when the triple changes the number is
+	// meaningless and must not survive.
+	fp Fingerprint
+	// derived is the window determined for fp, with its source. Zero means not yet
+	// derived, and the floor applies until it is.
+	derived       int
+	derivedSource BudgetSource
+	// corrected is a window the BACKEND stated in an overflow error, scoped to fp.
+	// It outranks a derivation because it is the backend describing its own limit.
+	corrected int
 }
 
 // New builds a Librarian over an LLM client. maxSteps caps the tool-call loop's
@@ -173,35 +180,138 @@ func (l *Librarian) WithSystemSuffix(s string) *Librarian {
 	return l
 }
 
-// WithContextWindow declares the model's context window in tokens and the model
-// name the table falls back to. tokens <= 0 leaves the window unconfigured, which
-// resolves through the model table and then to DefaultWindowTokens.
-//
-// Set it. On ollama's OpenAI-compatible endpoint this is the only reliable source
-// of the true window — see ResolveWindow.
+// WithContextWindow sets the operator OVERRIDE and the model. tokens <= 0 leaves
+// the override unset, which is the normal case — the window is then derived from
+// the backend rather than declared.
 func (l *Librarian) WithContextWindow(tokens int, model string) *Librarian {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.contextTokens, l.model = tokens, model
+	l.SetContextWindow(tokens, model)
 	return l
 }
 
-// SetContextWindow swaps the declared window live, for the same reason SetClient
-// exists: a config reload can change the model, and a window that still describes
-// the previous model is worse than no window at all.
+// WithFingerprint records the full determining triple. Prefer it over
+// WithContextWindow wherever the provider and endpoint are known: the floor AND the
+// derivation both depend on them, and a model name alone cannot distinguish a
+// hosted API from a local runtime.
+func (l *Librarian) WithFingerprint(tokens int, fp Fingerprint) *Librarian {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.contextTokens = tokens
+	l.setFingerprintLocked(fp)
+	return l
+}
+
+// SetContextWindow swaps the override and the model live, for the same reason
+// SetClient exists: a reload can change the model, and a window describing the
+// previous one is worse than none.
 func (l *Librarian) SetContextWindow(tokens int, model string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.contextTokens, l.model = tokens, model
+	l.contextTokens = tokens
+	fp := l.fp
+	fp.Model = model
+	l.setFingerprintLocked(fp)
 }
 
-// currentWindow resolves the window under the read lock, mirroring currentClient.
+// SetFingerprint installs the full triple, re-deriving if it changed.
+func (l *Librarian) SetFingerprint(fp Fingerprint) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.setFingerprintLocked(fp)
+}
+
+// Fingerprint returns the triple the current window belongs to.
+func (l *Librarian) Fingerprint() Fingerprint {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.fp
+}
+
+// setFingerprintLocked applies CONSERVATIVE-FIRST: when the triple changes, every
+// number determined for the old one is discarded at once and the budget falls to
+// the new floor. It rises again only when a fresh derivation or a backend
+// correction arrives.
+//
+// That ordering is what makes not blocking the first query safe. The two directions
+// are not equally bad: a budget that is too SMALL is degraded — it may summarise
+// material that would have fitted — while one that is too LARGE overflows the
+// window, which is the failure this work exists to prevent. So the transient after
+// a change is deliberately the small one.
+func (l *Librarian) setFingerprintLocked(fp Fingerprint) {
+	if fp == l.fp {
+		return
+	}
+	l.fp = fp
+	l.derived, l.derivedSource, l.corrected = 0, "", 0
+}
+
+// NoteOverflow records a window the BACKEND stated in an overflow error — the only
+// mechanism correct by construction, and what makes an over-estimate self-correcting
+// instead of repeatedly fatal.
+//
+// A zero window is ignored: a recognised-but-unparseable overflow narrows on the
+// FACT and must never set a number. A correction carrying a different fingerprint is
+// discarded, because a limit measured against one model says nothing about another.
+func (l *Librarian) NoteOverflow(fp Fingerprint, windowTokens int) {
+	if windowTokens <= 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if fp != l.fp {
+		return
+	}
+	l.corrected = windowTokens
+}
+
+// DeriveWindow asks the client for its window and installs it for the current
+// fingerprint. Called at startup and after a fingerprint change. A client that does
+// not implement llm.ContextWindower, or that fails, leaves the floor in place — it
+// NEVER widens on a guess.
+func (l *Librarian) DeriveWindow(ctx context.Context) {
+	w, ok := l.currentClient().(llm.ContextWindower)
+	if !ok {
+		return
+	}
+	tokens, source, err := w.ContextWindow(ctx)
+	if err != nil || tokens <= 0 {
+		l.logger().Debug("librarian: context window not determinable; keeping the floor",
+			slog.String("source", source), slog.Any("error", err))
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.derived, l.derivedSource = tokens, BudgetSource(source)
+	l.logger().Debug("librarian: context window derived",
+		slog.Int("tokens", tokens), slog.String("source", source),
+		slog.String("model", l.fp.Model), slog.String("base_url", l.fp.BaseURL))
+}
+
+// currentWindow resolves the window under the read lock, in priority order:
+//
+//  1. the OPERATOR OVERRIDE — an explicit statement always wins;
+//  2. a BACKEND CORRECTION from an overflow error — the backend's own limit;
+//  3. the DERIVED value — models.get, /api/ps, or the published-name table;
+//  4. the FLOOR for this kind of backend — never a guessed number.
+//
+// Nothing below the override may exceed what a backend actually stated. That is the
+// never-widen-on-a-guess rule expressed as an ordering.
 func (l *Librarian) currentWindow() windowSpec {
 	l.mu.RLock()
-	tokens, model := l.contextTokens, l.model
-	l.mu.RUnlock()
-	t, src := ResolveWindow(tokens, model)
-	return windowSpec{tokens: t, source: src}
+	defer l.mu.RUnlock()
+	switch {
+	case l.contextTokens > 0:
+		return windowSpec{tokens: l.contextTokens, source: SourceConfigured}
+	case l.corrected > 0:
+		return windowSpec{tokens: l.corrected, source: SourceCorrected}
+	case l.derived > 0:
+		src := l.derivedSource
+		if src == "" {
+			src = SourceFallback
+		}
+		return windowSpec{tokens: l.derived, source: src}
+	default:
+		return windowSpec{tokens: l.fp.Floor(), source: SourceFloor}
+	}
 }
 
 // WithClassifier returns the Librarian with the given classifier attached.
@@ -314,6 +424,20 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		l.logger().Debug("librarian: stripped model artifacts (full raw)",
 			slog.String("raw_answer", answer))
 	}
+	// The error oracle: when the backend refused the request and STATED its limit,
+	// that number is authoritative — it is the backend describing itself — so install
+	// it for the current fingerprint. A recognised-but-unparseable overflow carries
+	// no number and correctly installs none.
+	if o, isOverflow := llm.ClassifyOverflow(err); isOverflow {
+		l.NoteOverflow(l.Fingerprint(), o.WindowTokens)
+	}
+	// The silent path: ollama truncates with HTTP 200 rather than erroring, and
+	// reports the served window as the pinned prompt count. That is a number the
+	// BACKEND supplied, so it may be installed — unlike anything inferred.
+	if lt.Overflow.WindowTokens > 0 {
+		l.NoteOverflow(l.Fingerprint(), lt.Overflow.WindowTokens)
+	}
+
 	res := Result{
 		Answer:    stripped,
 		RawAnswer: answer,

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 // The context budget (2026-07-31 design). Before this, nothing in the librarian
@@ -71,6 +73,15 @@ const (
 	SourceProbed BudgetSource = "probed"
 	// SourceFallback is DefaultWindowTokens — the window is unknown.
 	SourceFallback BudgetSource = "fallback"
+	// SourceCorrected is a window the BACKEND stated in an overflow error. It
+	// outranks every derivation because it is the backend describing its own limit
+	// rather than anyone estimating it.
+	SourceCorrected BudgetSource = "corrected"
+	// SourceFloor is the conservative per-kind floor, used until something better
+	// arrives. Never a guessed number.
+	SourceFloor BudgetSource = "floor"
+	// SourceCeiling is a reported upper bound clamped to the floor — never adopted raw.
+	SourceCeiling BudgetSource = "ceiling"
 )
 
 // Strategy is which admission layer the query ended up needing. `direct` is the
@@ -181,46 +192,34 @@ type windowSpec struct {
 	source BudgetSource
 }
 
-// modelWindows is the per-provider/model table of known context windows, in
-// tokens — the second source in the priority order, used when context_tokens is
-// unset. Keys are matched as lowercase substrings of the configured model name, so
-// a tag or a quantisation suffix still resolves.
+// Fingerprint identifies the inputs that DETERMINE the window: the provider, the
+// endpoint and the model. Any of the three can change at runtime — the Settings
+// page edits base_url today — and each changes the answer, so a window derived for
+// one fingerprint is meaningless under another.
 //
-// It is deliberately short and conservative. A model absent from it falls back to
-// DefaultWindowTokens, which is the correct failure direction.
-var modelWindows = []struct {
-	match  string
-	tokens int
-}{
-	{"gpt-oss", 8192},
-	{"llama3", 8192},
-	{"qwen2", 32768},
-	{"qwen3", 32768},
-	{"mistral", 32768},
-	{"gemma2", 8192},
-	{"phi3", 4096},
+// It is comparison-only, in the BuildConditions style but without its persistence
+// machinery: that pattern guards an expensive rebuild, this guards a cheap
+// re-derivation.
+type Fingerprint struct {
+	Provider string
+	BaseURL  string
+	Model    string
 }
 
-// ResolveWindow applies the priority order: an explicitly configured value wins,
-// then the table, then the fallback. A probed value, when one exists, is supplied
-// by the caller as configured — it is a measurement, not a guess.
-//
-// On ollama's OpenAI-compatible endpoint the configured value is the ONLY reliable
-// source: that endpoint ignores a per-request num_ctx, so the effective window is
-// whatever OLLAMA_CONTEXT_LENGTH or the Modelfile set server-side, and Shoka can
-// neither set it nor read it back. The table is a best effort for the common models
-// and will be wrong for a server configured against its own default.
-func ResolveWindow(configuredTokens int, model string) (int, BudgetSource) {
-	if configuredTokens > 0 {
-		return configuredTokens, SourceConfigured
+// Floor is the conservative window to use when nothing has answered yet, or when
+// the derivation failed. It depends on the KIND of backend, which is why the
+// universal 4096 that preceded it was wrong: right for a bare local runtime, and
+// punitive for a hosted model that would then summarise constantly for no reason.
+func (f Fingerprint) Floor() int {
+	if strings.TrimSpace(f.BaseURL) != "" {
+		// A local runtime. 4096 survives here alone — it is ollama's own documented
+		// default, and a local server genuinely may be serving that little.
+		return llm.FloorLocal
 	}
-	m := strings.ToLower(model)
-	for _, e := range modelWindows {
-		if strings.Contains(m, e.match) {
-			return e.tokens, SourceTable
-		}
+	if n, ok := llm.ManagedWindow(f.Model); ok {
+		return n
 	}
-	return DefaultWindowTokens, SourceFallback
+	return llm.FloorManaged
 }
 
 // TruncationMarker is appended to material cut by TruncateToChars. It is inline

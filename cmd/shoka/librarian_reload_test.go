@@ -8,6 +8,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/config"
 	"github.com/sopranoworks/shoka/internal/libstatus"
+	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -19,10 +20,19 @@ type fakeSwapper struct {
 	maxSteps      int
 	contextTokens int
 	model         string
+	fp            librarian.Fingerprint
+	derives       int
 }
 
-func (f *fakeSwapper) SetClient(c llm.Client) { f.set++; f.client = c }
-func (f *fakeSwapper) SetMaxSteps(n int)      { f.maxSteps = n }
+func (f *fakeSwapper) SetClient(c llm.Client)                  { f.set++; f.client = c }
+func (f *fakeSwapper) SetMaxSteps(n int)                       { f.maxSteps = n }
+func (f *fakeSwapper) SetFingerprint(fp librarian.Fingerprint) { f.fp = fp }
+
+// DeriveWindow is a no-op here. The reloader's contract is that it CALLS it after a
+// fingerprint change — which the counter records — and actually asking a backend is
+// the Librarian's own business, covered by its own tests.
+func (f *fakeSwapper) DeriveWindow(context.Context) { f.derives++ }
+
 func (f *fakeSwapper) SetContextWindow(tokens int, model string) {
 	f.contextTokens, f.model = tokens, model
 }

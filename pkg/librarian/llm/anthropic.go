@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
@@ -140,4 +141,24 @@ func fromSDKMessage(resp *anthropic.Message) Message {
 		}
 	}
 	return out
+}
+
+// ContextWindow implements ContextWindower.
+//
+// Anthropic's models endpoint DOES carry the window: ModelInfo.MaxInputTokens,
+// documented as "Maximum input context window size in tokens for this model"
+// (confirmed 2026-08-01 — an earlier design assumed it did not and reached for a
+// table, which was wrong). Authoritative, one cheap GET, no inference.
+//
+// A zero is treated as "not reported" rather than as a window of zero, since the
+// field is required-but-may-be-unset for some entries.
+func (c *anthropicClient) ContextWindow(ctx context.Context) (int, string, error) {
+	info, err := c.client.Models.Get(ctx, string(c.model), anthropic.ModelGetParams{})
+	if err != nil {
+		return 0, WindowSourceFallback, err
+	}
+	if info == nil || info.MaxInputTokens <= 0 {
+		return 0, WindowSourceFallback, fmt.Errorf("anthropic model %q reported no max_input_tokens", c.model)
+	}
+	return int(info.MaxInputTokens), WindowSourceAPI, nil
 }

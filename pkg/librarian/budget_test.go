@@ -268,26 +268,19 @@ func TestBudget_OutputReserveHolds(t *testing.T) {
 
 // --- §5.5 an unknown window errs small --------------------------------------
 
-// TestResolveWindow pins the priority order and, above all, that the unknown case
-// errs SMALL. Erring large is what produces the failure this work exists to
-// prevent.
-func TestResolveWindow(t *testing.T) {
-	if got, src := ResolveWindow(16384, "gpt-oss:20b"); got != 16384 || src != SourceConfigured {
-		t.Errorf("configured: got (%d, %q), want (16384, configured) — an explicit value must win",
-			got, src)
+// TestBudget_UnknownStillErrsSmall replaces the old TestResolveWindow. The window
+// is no longer resolved from a name at all — it is DERIVED from the backend and
+// scoped to a fingerprint (see window_test.go). What survives from that test is the
+// property that mattered: an unknown window errs SMALL, because erring large
+// produces the failure this work exists to prevent.
+func TestBudget_UnknownStillErrsSmall(t *testing.T) {
+	// A local runtime that has told us nothing.
+	local := Fingerprint{Provider: "openai", BaseURL: "http://localhost:11434/v1", Model: "mystery"}
+	if got := local.Floor(); got != DefaultWindowTokens {
+		t.Errorf("local unknown floor = %d, want %d", got, DefaultWindowTokens)
 	}
-	if got, src := ResolveWindow(0, "gpt-oss:20b"); got != 8192 || src != SourceTable {
-		t.Errorf("table: got (%d, %q), want (8192, table)", got, src)
-	}
-	if got, src := ResolveWindow(0, "some-model-nobody-has-heard-of"); got != DefaultWindowTokens || src != SourceFallback {
-		t.Errorf("unknown: got (%d, %q), want (%d, fallback) — the unknown case must err SMALL",
-			got, src, DefaultWindowTokens)
-	}
-	if got, _ := ResolveWindow(0, ""); got != DefaultWindowTokens {
-		t.Errorf("no model: got %d, want the %d fallback", got, DefaultWindowTokens)
-	}
-	// A zero/negative window anywhere resolves to the fallback rather than to a
-	// vacuous budget.
+	// A zero/negative window anywhere still resolves to the fallback rather than to
+	// a vacuous budget.
 	if b := NewBudget(0, SourceConfigured, 0); b.WindowTokens != DefaultWindowTokens || b.Source != SourceFallback {
 		t.Errorf("NewBudget(0): got (%d, %q), want (%d, fallback)",
 			b.WindowTokens, b.Source, DefaultWindowTokens)
