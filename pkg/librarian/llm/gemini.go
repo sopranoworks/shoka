@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 
 	"google.golang.org/genai"
@@ -304,17 +305,36 @@ func (g *geminiEmbedder) Embed(ctx context.Context, text string) (*EmbeddingVect
 //
 // Gemini exposes the window outright: models.get returns InputTokenLimit.
 // Authoritative and cheap — one GET, no inference.
+//
+// # When the typed answer is empty (2026-08-05)
+//
+// Models.Get requests {base}/v1beta/models/{model} and reads exactly one field.
+// Until this change, anything else — a construction failure, a transport error, a
+// response without inputTokenLimit — ended the derivation at the floor, which is
+// what a Gemini-COMPATIBLE server produces, since inputTokenLimit belongs to
+// Google's own Model resource. It now falls through to the same blind ladder the
+// openai and anthropic clients use, gated on a configured base_url for the reason
+// given in anthropic.go: with none, this is Google's own service and Models.Get has
+// already asked the only URL a blind read would ask.
+//
+// UNVERIFIED against a real Gemini service and against any Gemini-compatible
+// server: neither exists in the environment this was written in, which serves no
+// /v1beta route at all. Only the hermetic tests exercise this path.
 func (c *geminiClient) ContextWindow(ctx context.Context) (int, string, error) {
-	cl, err := c.ensure(ctx)
-	if err != nil {
-		return 0, WindowSourceFallback, err
+	var err error
+	if cl, cerr := c.ensure(ctx); cerr != nil {
+		err = cerr
+	} else if m, gerr := cl.Models.Get(ctx, c.cfg.Model, nil); gerr != nil {
+		err = gerr
+	} else if m == nil || m.InputTokenLimit <= 0 {
+		err = fmt.Errorf("gemini model %q reported no inputTokenLimit", c.cfg.Model)
+	} else {
+		return int(m.InputTokenLimit), WindowSourceAPI, nil
 	}
-	m, err := cl.Models.Get(ctx, c.cfg.Model, nil)
-	if err != nil {
-		return 0, WindowSourceFallback, err
+	if base := strings.TrimSpace(c.cfg.BaseURL); base != "" {
+		if n := blindWindow(ctx, base, c.cfg.Model, "/v1beta/models"); n > 0 {
+			return n, WindowSourceAPI, nil
+		}
 	}
-	if m == nil || m.InputTokenLimit <= 0 {
-		return 0, WindowSourceFallback, fmt.Errorf("gemini model %q reported no inputTokenLimit", c.cfg.Model)
-	}
-	return int(m.InputTokenLimit), WindowSourceAPI, nil
+	return 0, WindowSourceFallback, err
 }

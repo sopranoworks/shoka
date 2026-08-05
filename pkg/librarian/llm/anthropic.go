@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
@@ -21,6 +22,13 @@ type anthropicClient struct {
 	model       anthropic.Model
 	maxTokens   int64
 	temperature float64
+
+	// baseURL decides whether the window derivation has anything to ask beyond the
+	// SDK's typed answer. Empty means Anthropic's own service, whose ModelInfo is
+	// definitive; a set value means something else may be listening, and only then
+	// is the blind ladder worth a request. The SDK bakes the URL into its own
+	// client, so it is kept here too — the same reason openaiClient keeps it.
+	baseURL string
 }
 
 // newAnthropicClient builds a Client over the Anthropic SDK. A non-empty
@@ -38,6 +46,7 @@ func newAnthropicClient(cfg LLMConfig) Client {
 		model:       anthropic.Model(cfg.Model),
 		maxTokens:   defaultMaxTokens,
 		temperature: cfg.Temperature,
+		baseURL:     cfg.BaseURL,
 	}
 }
 
@@ -152,13 +161,36 @@ func fromSDKMessage(resp *anthropic.Message) Message {
 //
 // A zero is treated as "not reported" rather than as a window of zero, since the
 // field is required-but-may-be-unset for some entries.
+//
+// # When the typed answer is empty (2026-08-05)
+//
+// Models.Get requests {base}/v1/models/{model} and reads exactly one field. Until
+// this change, a response without max_input_tokens ended the derivation at the
+// floor — which is what an Anthropic-COMPATIBLE server produces, because the field
+// belongs to Anthropic's own ModelInfo and nothing obliges anyone else to serve it.
+// Measured on the machine this was found on: ollama serves an Anthropic-style
+// /v1/messages, its models metadata is OpenAI-shaped, and so `provider: anthropic`
+// derived 4,096 while `provider: openai` against the SAME server and model derived
+// 131,072.
+//
+// So an empty typed answer now falls through to the shared blind ladder, and only
+// when a base_url is configured. That gate is not an inference about who is
+// listening: with no base_url this IS Anthropic's own service, its ModelInfo is the
+// definitive statement, and Models.Get has already requested the one URL a blind
+// read would request — there is nothing further to ask. With a base_url set there
+// may be, so it is asked.
 func (c *anthropicClient) ContextWindow(ctx context.Context) (int, string, error) {
 	info, err := c.client.Models.Get(ctx, string(c.model), anthropic.ModelGetParams{})
-	if err != nil {
-		return 0, WindowSourceFallback, err
+	switch {
+	case err == nil && info != nil && info.MaxInputTokens > 0:
+		return int(info.MaxInputTokens), WindowSourceAPI, nil
+	case err == nil && (info == nil || info.MaxInputTokens <= 0):
+		err = fmt.Errorf("anthropic model %q reported no max_input_tokens", c.model)
 	}
-	if info == nil || info.MaxInputTokens <= 0 {
-		return 0, WindowSourceFallback, fmt.Errorf("anthropic model %q reported no max_input_tokens", c.model)
+	if base := strings.TrimSpace(c.baseURL); base != "" {
+		if n := blindWindow(ctx, base, string(c.model), "/v1/models"); n > 0 {
+			return n, WindowSourceAPI, nil
+		}
 	}
-	return int(info.MaxInputTokens), WindowSourceAPI, nil
+	return 0, WindowSourceFallback, err
 }
