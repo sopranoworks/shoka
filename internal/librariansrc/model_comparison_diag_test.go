@@ -13,6 +13,20 @@ package librariansrc_test
 // The proxy NEVER writes a credential: it redacts every credential header and every
 // query value before anything reaches disk.
 //
+// # The fingerprint is taken at the provider-NEUTRAL seam (2026-08-05)
+//
+// The first version of this harness fingerprinted the model's tool calls by parsing
+// OpenAI-shaped `choices[].tool_calls` out of the recorded response bodies. A Gemini
+// response has no such shape, so that measure silently produced a constant hash for
+// one of the three models being compared — a stability measure that works for two
+// arms is not a comparison. It now reads llm.BlockToolUse blocks off the Message the
+// client returns, which EVERY provider's converter produces by contract. The
+// instrument is the seam, not one vendor's wire format.
+//
+// Whether the decisive passage reached synthesis is captured at the same seam, for
+// the same reason: what matters is what the LOOP put in front of the model, not
+// whether a marker happens to survive a particular provider's request encoding.
+//
 // INERT unless SHOKA_CMP_CORPUS and SHOKA_CMP_OUT are set. Run:
 //
 //	SHOKA_CMP_CORPUS=<copy>/data SHOKA_CMP_OUT=/tmp/run \
@@ -52,12 +66,25 @@ type cmpProxy struct {
 	outDir   string
 	upstream string
 	srv      *httptest.Server
+
+	// pace is the minimum interval between two upstream requests. Gemini's free
+	// tier allows 5 requests per minute and one run of this loop takes 8 steps, so
+	// a run necessarily exceeds the limit unless it is spaced. Pacing is NOT
+	// retrying around a wall: it is staying under a published limit deliberately,
+	// and it is applied here — at the single point every upstream request passes
+	// through — so it cannot differ between the models that need it and those that
+	// do not (they run with pace unset, i.e. zero).
+	pace    time.Duration
+	paceMu  sync.Mutex
+	lastReq time.Time
+	waited  time.Duration
 }
 
-func newCmpProxy(t *testing.T, upstream, outDir string) *cmpProxy {
+func newCmpProxy(t *testing.T, upstream, outDir string, pace time.Duration) *cmpProxy {
 	t.Helper()
-	p := &cmpProxy{upstream: upstream, outDir: outDir}
+	p := &cmpProxy{upstream: upstream, outDir: outDir, pace: pace}
 	p.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.throttle()
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 8<<20))
 		req, err := http.NewRequestWithContext(r.Context(), r.Method, p.upstream+r.URL.RequestURI(),
 			strings.NewReader(string(body)))
@@ -114,6 +141,96 @@ func newCmpProxy(t *testing.T, upstream, outDir string) *cmpProxy {
 	return p
 }
 
+// throttle blocks until at least p.pace has elapsed since the previous upstream
+// request. It accumulates the total time spent waiting so the pacing overhead can be
+// reported separately from the model's own latency — an operator weighing a hosted
+// free tier needs the two apart.
+func (p *cmpProxy) throttle() {
+	if p.pace <= 0 {
+		return
+	}
+	p.paceMu.Lock()
+	defer p.paceMu.Unlock()
+	if !p.lastReq.IsZero() {
+		if d := p.pace - time.Since(p.lastReq); d > 0 {
+			time.Sleep(d)
+			p.waited += d
+		}
+	}
+	p.lastReq = time.Now()
+}
+
+func (p *cmpProxy) paceOverhead() time.Duration {
+	p.paceMu.Lock()
+	defer p.paceMu.Unlock()
+	return p.waited
+}
+
+// cmpSeam wraps the provider client and records what crosses the PROVIDER-NEUTRAL
+// boundary: the tool calls the loop issues, and the material the loop hands back.
+// Both are contract-level facts every provider produces, so the same instrument
+// measures all three models. It delegates ContextWindower so the window derivation
+// under test is entirely unaffected by being observed.
+type cmpSeam struct {
+	inner llm.Client
+
+	mu       sync.Mutex
+	modelFP  []string // model tool calls, in order, with normalised arguments
+	passage  bool     // the decisive passage was in the material sent to the model
+	requests int
+}
+
+const cmpPassageMarker = "--model haiku"
+
+func (s *cmpSeam) CreateMessage(ctx context.Context, params llm.CreateMessageParams) (llm.Message, error) {
+	s.mu.Lock()
+	s.requests++
+	for _, m := range params.Messages {
+		for _, b := range m.Content {
+			if strings.Contains(b.Content, cmpPassageMarker) || strings.Contains(b.Text, cmpPassageMarker) {
+				s.passage = true
+			}
+		}
+	}
+	s.mu.Unlock()
+
+	msg, err := s.inner.CreateMessage(ctx, params)
+
+	s.mu.Lock()
+	for _, b := range msg.Content {
+		if b.Type == llm.BlockToolUse {
+			s.modelFP = append(s.modelFP, b.Name+"("+canonicalArgs(b.Input)+")")
+		}
+	}
+	s.mu.Unlock()
+	return msg, err
+}
+
+// ContextWindow delegates, so wrapping the client does not change which route the
+// window derives through. A client without the capability stays without it.
+func (s *cmpSeam) ContextWindow(ctx context.Context) (int, string, error) {
+	w, ok := s.inner.(llm.ContextWindower)
+	if !ok {
+		return 0, "", fmt.Errorf("inner client does not implement ContextWindower")
+	}
+	return w.ContextWindow(ctx)
+}
+
+// canonicalArgs renders tool arguments key-sorted, so two providers that serialise
+// the same arguments in a different key order fingerprint identically. Comparing
+// models is the point; comparing their JSON encoders is not.
+func canonicalArgs(raw json.RawMessage) string {
+	var v map[string]any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return string(raw)
+	}
+	b, err := json.Marshal(v) // encoding/json sorts map keys
+	if err != nil {
+		return string(raw)
+	}
+	return string(b)
+}
+
 func TestModelComparison(t *testing.T) {
 	base := os.Getenv("SHOKA_CMP_CORPUS")
 	outRoot := os.Getenv("SHOKA_CMP_OUT")
@@ -164,13 +281,23 @@ func TestModelComparison(t *testing.T) {
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)
 
+	var pace time.Duration
+	if v := os.Getenv("SHOKA_CMP_PACE"); v != "" {
+		d, perr := time.ParseDuration(v)
+		require.NoError(t, perr, "SHOKA_CMP_PACE must be a Go duration")
+		pace = d
+	}
+	t.Logf("pacing: %v between upstream requests", pace)
+
 	for i := 1; i <= runs; i++ {
 		runDir := filepath.Join(outRoot, fmt.Sprintf("r%02d", i))
 		require.NoError(t, os.MkdirAll(runDir, 0o755))
-		p := newCmpProxy(t, upstream, runDir)
+		p := newCmpProxy(t, upstream, runDir, pace)
 
-		c, cerr := llm.NewClient(llm.LLMConfig{Provider: provider, BaseURL: p.srv.URL + style, Model: model})
+		inner, cerr := llm.NewClient(llm.LLMConfig{Provider: provider, BaseURL: p.srv.URL + style, Model: model})
 		require.NoError(t, cerr)
+		seam := &cmpSeam{inner: inner}
+		var c llm.Client = seam
 		lib := librarian.New(c, maxSteps).
 			WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
 		lib.SetFingerprint(librarian.Fingerprint{Provider: provider, BaseURL: p.srv.URL + style, Model: model})
@@ -189,15 +316,28 @@ func TestModelComparison(t *testing.T) {
 		for _, c := range res.Calls {
 			calls = append(calls, c.Tool+" "+c.Path)
 		}
+		paced := p.paceOverhead()
 		summary := fmt.Sprintf(
 			"provider=%s model=%s run=%d\nbudget_tokens=%d budget_source=%s budget_attempts=%d\n"+
 				"steps=%d tool_calls=%d forced_final=%v strategy=%s\n"+
-				"answer_len=%d err=%v wall=%s\n",
+				"answer_len=%d err=%v wall=%s paced=%s net=%s\n"+
+				"seam_requests=%d seam_model_calls=%d passage=%v\n",
 			provider, model, i,
 			res.Trace.BudgetTokens, res.Trace.BudgetSource, res.Trace.BudgetAttempts,
 			res.Trace.Steps, len(res.Calls), res.Trace.ForcedFinal, res.Trace.Strategy,
-			len(res.Answer), askErr, took.Round(time.Millisecond))
+			len(res.Answer), askErr, took.Round(time.Millisecond),
+			paced.Round(time.Millisecond), (took - paced).Round(time.Millisecond),
+			seam.requests, len(seam.modelFP), seam.passage)
 		require.NoError(t, os.WriteFile(filepath.Join(runDir, "summary.txt"), []byte(summary), 0o644))
+		// The neutral fingerprint inputs, written as the seam saw them. grade.py hashes
+		// these files; it no longer parses any provider's wire format.
+		require.NoError(t, os.WriteFile(filepath.Join(runDir, "fp_model.txt"),
+			[]byte(strings.Join(seam.modelFP, "\n")), 0o644))
+		passage := "no"
+		if seam.passage {
+			passage = "YES"
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(runDir, "passage.txt"), []byte(passage), 0o644))
 		require.NoError(t, os.WriteFile(filepath.Join(runDir, "answer.txt"), []byte(res.Answer), 0o644))
 		require.NoError(t, os.WriteFile(filepath.Join(runDir, "calls.txt"), []byte(strings.Join(calls, "\n")), 0o644))
 		t.Logf("run %d: %s", i, strings.ReplaceAll(strings.TrimSpace(summary), "\n", " | "))
