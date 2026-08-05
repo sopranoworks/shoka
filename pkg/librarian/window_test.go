@@ -263,12 +263,20 @@ func TestDeriveWindow_FailureKeepsTheFloor(t *testing.T) {
 }
 
 // TestConvergence_OverflowThenRetrySucceeds is §7.6, end to end and the whole point
-// of the oracle: a query that overflows once must succeed the second time with the
-// corrected window, not fail identically.
+// of the oracle: a query that overflows must end up answered on the corrected
+// window, not fail.
 //
 // The client refuses any prompt above its real window with the backend's own typed
 // error, exactly as ollama does with truncate:false — so the correction has to come
 // from the error, not from anything Shoka guessed.
+//
+// UPDATED 2026-08-04. It previously asserted that the FIRST Ask fails and only the
+// second succeeds. That is no longer the contract: the first query must be answered
+// correctly, so Ask now reduces and asks again within the same call. Everything this
+// test was written to guard is unchanged and still asserted — the backend's stated
+// limit is installed for the fingerprint, the trace shows the corrected window, and
+// a subsequent query overflows zero times. What changed is that the caller no longer
+// pays for the discovery with a failed answer.
 func TestConvergence_OverflowThenRetrySucceeds(t *testing.T) {
 	const realWindowTokens = 2000 // the backend's truth, which Shoka does not know
 
@@ -283,10 +291,22 @@ func TestConvergence_OverflowThenRetrySucceeds(t *testing.T) {
 	l.mu.Unlock()
 
 	// First attempt: the budget is far too large, so the whole corpus is admitted
-	// and the request overflows.
-	_, err1 := l.Ask(context.Background(), Request{Question: "q", Root: root})
-	if err1 == nil {
-		t.Fatalf("first attempt: expected the over-large budget to overflow")
+	// and the request overflows — and Ask must recover from that WITHIN the call.
+	res1, err1 := l.Ask(context.Background(), Request{Question: "q", Root: root})
+	if err1 != nil {
+		t.Fatalf("first attempt failed: %v — the first query must be answered correctly, "+
+			"which means the overflow is corrected inside the call, not by the caller", err1)
+	}
+	if res1.Answer == "" {
+		t.Fatalf("first attempt produced no answer")
+	}
+	if res1.Trace.BudgetAttempts < 2 || res1.Trace.BudgetReduceReason != "overflow-error" {
+		t.Errorf("trace does not record the recovery: attempts=%d reason=%q reduced_from=%d",
+			res1.Trace.BudgetAttempts, res1.Trace.BudgetReduceReason, res1.Trace.BudgetReducedFrom)
+	}
+	if c.overflows != 1 {
+		t.Errorf("the backend was overflowed %d times in one query; want exactly 1 "+
+			"(discover the limit once, then fit)", c.overflows)
 	}
 	if got := l.currentWindow(); got.tokens != realWindowTokens || got.source != SourceCorrected {
 		t.Fatalf("the backend stated its limit and it was not installed: %+v — this is "+

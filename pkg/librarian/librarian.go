@@ -125,6 +125,17 @@ type Trace struct {
 	// Its zero value means the backend said nothing, and must not be read as "the
 	// response was complete".
 	Overflow llm.Overflow
+
+	// The blind correction (2026-08-04). When a query is not answered, Ask asks
+	// again with a smaller budget rather than diagnosing why — see askOnce and
+	// unansweredReason. These three record that, so the next failure is readable
+	// from one log line instead of by reproduction.
+	//
+	// BudgetAttempts is 1 on the overwhelming majority of queries: nothing retried,
+	// and the fields below are zero.
+	BudgetAttempts     int    // loop runs performed, including the first (>= 1)
+	BudgetReducedFrom  int    // the window the FIRST attempt used, when a retry happened
+	BudgetReduceReason string // what was observed: empty-answer | overflow-error
 }
 
 // Librarian runs ask_the_librarian queries against an injected LLM client.
@@ -159,6 +170,18 @@ type Librarian struct {
 	// corrected is a window the BACKEND stated in an overflow error, scoped to fp.
 	// It outranks a derivation because it is the backend describing its own limit.
 	corrected int
+	// capped is a CEILING learned from experience, scoped to fp: the budget at which
+	// this backend answered, after a larger one did not. It is set only when sending
+	// less demonstrably fixed a query that had produced nothing — never on a guess
+	// about why, and never from a number read out of a response.
+	//
+	// It exists because the only alternative on a backend that clamps silently is to
+	// read the pinned prompt count as the window, and that is a rule about ONE
+	// backend's failure mode: a server that refuses with 400 never reaches it, a
+	// server reporting no usage never reaches it, and a prompt that legitimately ends
+	// at the window reaches it wrongly. What Shoka can know blind is only that it
+	// asked and was not answered, and that asking with less worked.
+	capped int
 	// rerankOn enables the search reranker. The zero value is therefore OFF, and
 	// that is a measured decision, not caution.
 	//
@@ -263,7 +286,7 @@ func (l *Librarian) setFingerprintLocked(fp Fingerprint) {
 		return
 	}
 	l.fp = fp
-	l.derived, l.derivedSource, l.corrected = 0, "", 0
+	l.derived, l.derivedSource, l.corrected, l.capped = 0, "", 0, 0
 }
 
 // NoteOverflow records a window the BACKEND stated in an overflow error — the only
@@ -283,6 +306,29 @@ func (l *Librarian) NoteOverflow(fp Fingerprint, windowTokens int) {
 		return
 	}
 	l.corrected = windowTokens
+	// A stated number supersedes the experiential ceiling. This is the ONE path by
+	// which a budget may rise, and it is the never-widen rule's exact exception: the
+	// backend has described its own limit, which outranks Shoka's record of what it
+	// happened to get away with.
+	l.capped = 0
+}
+
+// noteCap records that this backend answered at windowTokens after failing to
+// answer at more. It only ever LOWERS: a second, larger observation is not evidence
+// that the first was wrong, and raising on one would undo the correction that just
+// worked.
+func (l *Librarian) noteCap(fp Fingerprint, windowTokens int) {
+	if windowTokens <= 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if fp != l.fp {
+		return
+	}
+	if l.capped == 0 || windowTokens < l.capped {
+		l.capped = windowTokens
+	}
 }
 
 // DeriveWindow asks the client for its window and installs it for the current
@@ -347,23 +393,35 @@ func (l *Librarian) warnFallback(source string, err error) {
 //
 // Nothing below the override may exceed what a backend actually stated. That is the
 // never-widen-on-a-guess rule expressed as an ordering.
+//
+// The experiential CEILING (capped) is then applied over the result. It is not part
+// of the ordering because it is not a rival source of the number — it is a bound on
+// whatever the ordering produced, and it can only bring that number down. It applies
+// over the override too: an operator who declared a window this backend does not
+// answer at is describing an intention, and the failed query is describing what
+// happened.
 func (l *Librarian) currentWindow() windowSpec {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
+	var spec windowSpec
 	switch {
 	case l.contextTokens > 0:
-		return windowSpec{tokens: l.contextTokens, source: SourceConfigured}
+		spec = windowSpec{tokens: l.contextTokens, source: SourceConfigured}
 	case l.corrected > 0:
-		return windowSpec{tokens: l.corrected, source: SourceCorrected}
+		spec = windowSpec{tokens: l.corrected, source: SourceCorrected}
 	case l.derived > 0:
 		src := l.derivedSource
 		if src == "" {
 			src = SourceFallback
 		}
-		return windowSpec{tokens: l.derived, source: src}
+		spec = windowSpec{tokens: l.derived, source: src}
 	default:
-		return windowSpec{tokens: l.fp.Floor(), source: SourceFloor}
+		spec = windowSpec{tokens: l.fp.Floor(), source: SourceFloor}
 	}
+	if l.capped > 0 && l.capped < spec.tokens {
+		return windowSpec{tokens: l.capped, source: SourceCapped}
+	}
+	return spec
 }
 
 // WithClassifier returns the Librarian with the given classifier attached.
@@ -430,6 +488,17 @@ func (d discardHandler) WithGroup(string) slog.Handler           { return d }
 // answer and the call trace. The corpus bytes live only in the loop's
 // conversation, which is discarded when Ask returns — that nesting is the
 // feature (the caller's context never sees the corpus).
+//
+// # Not answered means ask again with less
+//
+// A query that produces no answer is retried at a smaller budget, up to
+// maxBudgetRetries times, before Ask returns. That is deliberately a response to
+// what Shoka can observe — it asked and was not answered — and not to any theory
+// about why. It is therefore correct against a backend that refuses an oversized
+// request, one that clamps it silently, and one that clamps and reports nothing:
+// all three produce the same observable, and sending less is the right answer to
+// all three. A backend that fails for an unrelated reason is NOT retried
+// (unansweredReason), and a backend that answers normally never reaches this at all.
 func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 	guard := NewGuard(req.Root, req.IgnorePatterns)
 	corpus := req.Corpus
@@ -453,7 +522,112 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 	if l.systemSuffix != "" {
 		sp += " " + l.systemSuffix
 	}
-	answer, calls, lt, err := runLoop(ctx, l.currentClient(), sp, req.Question, tools, l.MaxSteps(), l.currentWindow(), budgeted, l.logger())
+
+	first := l.currentWindow()
+	window := first
+	reason := ""
+	for attempt := 0; ; attempt++ {
+		res, err := l.askOnce(ctx, sp, req.Question, tools, window, budgeted)
+		res.Trace.BudgetAttempts = attempt + 1
+		if attempt > 0 {
+			res.Trace.BudgetReducedFrom = first.tokens
+			res.Trace.BudgetReduceReason = reason
+		}
+		if err == nil {
+			// Installing the ceiling only on a retry that SUCCEEDED is what keeps an
+			// unrelated failure from shrinking the budget permanently: a backend that
+			// was merely slow or broken is not fixed by sending less, so it never gets
+			// here. A refusal is excluded for the same reason — Layer 3 declining to
+			// answer is not evidence that the smaller budget works.
+			// A window the backend STATED needs no experiential ceiling on top of it;
+			// it is already the authoritative number, and recording a cap equal to it
+			// would only blur what `capped` means.
+			if attempt > 0 && res.Trace.Strategy != StrategyRefused && window.source != SourceCorrected {
+				l.noteCap(l.Fingerprint(), window.tokens)
+				l.logger().Warn("librarian: answered after reducing the budget; capping it for this backend",
+					slog.String("reason", reason),
+					slog.Int("from_tokens", first.tokens),
+					slog.String("from_source", string(first.source)),
+					slog.Int("to_tokens", window.tokens),
+					slog.Int("attempts", attempt+1))
+			}
+			return res, nil
+		}
+		reason = unansweredReason(err)
+		if reason == "" || attempt >= maxBudgetRetries {
+			return res, err
+		}
+		next := l.reducedWindow(window)
+		if next.tokens <= 0 || next.tokens >= window.tokens {
+			// Already as small as this backend's floor allows. Report the failure
+			// rather than spending another round-trip on the same budget.
+			return res, err
+		}
+		l.logger().Warn("librarian: no answer at this budget; asking again with less",
+			slog.String("reason", reason),
+			slog.Int("budget_tokens", window.tokens),
+			slog.String("budget_source", string(window.source)),
+			slog.Int("next_tokens", next.tokens),
+			slog.String("next_source", string(next.source)),
+			slog.Int("attempt", attempt+1),
+			slog.Int("max_attempts", maxBudgetRetries+1))
+		window = next
+	}
+}
+
+// maxBudgetRetries bounds the reduction. Each attempt's window is strictly smaller
+// than the last (reducedWindow returns the floor at worst, and Ask stops when the
+// next value is not smaller), so the sequence is finite by construction; this fixed
+// count bounds it in round-trips as well, which is what a caller waiting on a slow
+// backend actually cares about. Two retries take a window down by a factor of four,
+// which covers every over-derivation observed — 131,072 against a served 65,536 is
+// corrected by the first.
+const maxBudgetRetries = 2
+
+// unansweredReason names what was observed, or "" when the failure is not one that
+// sending less could fix.
+//
+// The distinction is the whole of §3.5: a transport error, a timeout, a 500 or a
+// dead backend all return an error, and none of them is evidence that the budget is
+// too large. Only two observations qualify, and neither requires knowing anything
+// about the backend:
+//
+//   - Shoka asked for an answer and got nothing (ErrEmptySynthesis);
+//   - the backend refused the request for being too long (ClassifyOverflow).
+func unansweredReason(err error) string {
+	switch {
+	case errors.Is(err, ErrEmptySynthesis):
+		return "empty-answer"
+	case func() bool { _, ok := llm.ClassifyOverflow(err); return ok }():
+		return "overflow-error"
+	default:
+		return ""
+	}
+}
+
+// reducedWindow picks the next attempt's window.
+//
+// A number the backend STATED during the failed attempt wins: the error oracle has
+// already installed it, so currentWindow returns it, and it is the backend
+// describing its own limit rather than Shoka guessing. Otherwise halve — the one
+// reduction that needs no theory of why the last attempt failed. The floor is the
+// stopping point; below it the budget stops being a budget.
+func (l *Librarian) reducedWindow(prev windowSpec) windowSpec {
+	if s := l.currentWindow(); s.tokens > 0 && s.tokens < prev.tokens {
+		return s
+	}
+	next := windowSpec{tokens: prev.tokens / 2, source: SourceCapped}
+	if floor := l.Fingerprint().Floor(); next.tokens < floor {
+		next = windowSpec{tokens: floor, source: SourceFloor}
+	}
+	return next
+}
+
+// askOnce is one full run of the tool-call loop at a given window, plus everything
+// that reads its result: the strip pass, the error oracle, the trace, and the
+// empty-answer contract. Ask calls it once per attempt.
+func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []tool, window windowSpec, budgeted BudgetedCorpus) (Result, error) {
+	answer, calls, lt, err := runLoop(ctx, l.currentClient(), sp, question, tools, l.MaxSteps(), window, budgeted, l.logger())
 	stripped, removals := stripModelArtifactsReport(answer)
 	// Names of the strip patterns that fired, in order — reused by both the WARN
 	// below and the structured Result.Trace. Nil when nothing was stripped.
@@ -490,9 +664,19 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 	if o, isOverflow := llm.ClassifyOverflow(err); isOverflow {
 		l.NoteOverflow(l.Fingerprint(), o.WindowTokens)
 	}
-	// The silent path: ollama truncates with HTTP 200 rather than erroring, and
-	// reports the served window as the pinned prompt count. That is a number the
-	// BACKEND supplied, so it may be installed — unlike anything inferred.
+	// A window a backend STATES on a successful response is installed on the same
+	// terms as one stated in an error. No backend measured so far does this, which
+	// is why the field is usually zero.
+	//
+	// What is deliberately NOT done here: promoting Overflow.PromptTokens. On a
+	// backend that clamps silently the pinned prompt count LOOKS like the window,
+	// and reading it as one would encode that backend's failure mode — a backend
+	// that refuses never supplies it, a backend reporting no usage never supplies
+	// it, and a prompt that legitimately ends at the window supplies it while
+	// nothing is wrong. The count is a statement about the REQUEST ("I processed N
+	// tokens of what you sent"); "therefore the window is N" is an inference about
+	// the BACKEND, and it is sound only if the backend clamps. Ask corrects by
+	// asking again with less instead, which needs none of that.
 	if lt.Overflow.WindowTokens > 0 {
 		l.NoteOverflow(l.Fingerprint(), lt.Overflow.WindowTokens)
 	}
