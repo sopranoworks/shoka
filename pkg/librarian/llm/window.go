@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -162,6 +163,123 @@ func modelsEndpointWindow(ctx context.Context, base, model, modelsPath string) i
 		}
 	}
 	return 0
+}
+
+// compatibleProbe is one compatible implementation's documented way of stating a
+// window, for use only after the configured style's own endpoint has failed to
+// answer.
+type compatibleProbe struct {
+	name string
+	ask  func(ctx context.Context, hc *http.Client, root, model string) int
+}
+
+// compatibleProbes are asked IN ORDER, and the order is the point.
+//
+// Reaching them at all is an observation, not an inference: the style's own
+// endpoint was asked first and stated nothing, so whatever is listening is not the
+// vendor's own service. Nothing here is derived from the address — each probe is a
+// request that either answers or does not, which is why a proxy or a DNS entry
+// cannot defeat it.
+//
+// LM Studio and vLLM state their windows on the models endpoint itself, so they are
+// already answered by the first ask; within that response the field order in
+// windowFields puts loaded_context_length ahead of max_context_length, because a
+// server that reports both is telling us what it is SERVING and what the model
+// could do, and the former is the one that governs.
+//
+// That leaves ollama, whose documented way is /api/show. It is asked last because
+// it is the only one needing a request outside the style's own surface.
+var compatibleProbes = []compatibleProbe{
+	{"ollama /api/show", ollamaShowWindow},
+}
+
+// ollamaShowWindow asks ollama's documented model-metadata endpoint and returns the
+// architecture's context_length AS REPORTED.
+//
+// The number is deliberately NOT clamped to FloorLocal. That clamp is what made the
+// previous implementation useless: it turned every answer into 4,096 and then relied
+// on an "error oracle will raise it" that cannot fire, because a too-small budget
+// refuses before it can overflow. A model served by a hosted or cloud backend is not
+// shipped with a deliberately narrowed window, so the reported length is the served
+// window in the overwhelming majority of deployments. The one case where it
+// overstates — a local model whose operator set a smaller num_ctx — is exactly the
+// case the overflow error corrects, and it corrects DOWNWARD, which is the safe
+// direction.
+//
+// Unlike /api/ps, which is deleted, this answers regardless of whether the model is
+// resident, so a cloud-served model derives correctly instead of never at all.
+func ollamaShowWindow(ctx context.Context, hc *http.Client, root, model string) int {
+	body, err := json.Marshal(map[string]string{"model": model})
+	if err != nil {
+		return 0
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, root+"/api/show", bytes.NewReader(body))
+	if err != nil {
+		return 0
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := hc.Do(req)
+	if err != nil {
+		return 0
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0
+	}
+	var out struct {
+		ModelInfo map[string]any `json:"model_info"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out) != nil {
+		return 0
+	}
+	// The key is architecture-prefixed — llama.context_length, gptoss.context_length
+	// — so it is matched by suffix rather than by a table of architectures.
+	//
+	// Sibling keys can also end in "context_length" without being the window:
+	// gpt-oss reports gptoss.rope.scaling.original_context_length (4096, the
+	// pre-scaling length) alongside gptoss.context_length (131072). Requiring the
+	// dot immediately before the field excludes those, and the shortest remaining
+	// key wins so the result cannot depend on Go's map iteration order.
+	best, bestKey := 0, ""
+	for k, v := range out.ModelInfo {
+		if k != "context_length" && !strings.HasSuffix(k, ".context_length") {
+			continue
+		}
+		n := positiveInt(v)
+		if n <= 0 {
+			continue
+		}
+		if bestKey == "" || len(k) < len(bestKey) || (len(k) == len(bestKey) && k < bestKey) {
+			best, bestKey = n, k
+		}
+	}
+	return best
+}
+
+// askCompatible runs the compatible-implementation probes in order, returning the
+// first answer and which probe gave it.
+func askCompatible(ctx context.Context, base, model string) (int, string) {
+	root := trimAPIRoot(base)
+	hc := &http.Client{Timeout: windowHTTPTimeout}
+	for _, p := range compatibleProbes {
+		if n := p.ask(ctx, hc, root, model); n > 0 {
+			return n, p.name
+		}
+	}
+	return 0, ""
+}
+
+// trimAPIRoot strips a style's path suffix so a sibling endpoint can be addressed.
+// This is string handling, not an inference about who is listening: the request
+// still either answers or does not.
+func trimAPIRoot(base string) string {
+	b := strings.TrimRight(base, "/")
+	for _, suffix := range []string{"/v1beta", "/v1"} {
+		if strings.HasSuffix(b, suffix) {
+			return strings.TrimSuffix(b, suffix)
+		}
+	}
+	return b
 }
 
 func readWindowFrom(ctx context.Context, hc *http.Client, u, model string) int {
