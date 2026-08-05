@@ -87,6 +87,15 @@ const (
 	// not provisional. It mirrors llm.WindowSourceAPI, which is what DeriveWindow
 	// converts into this type.
 	SourceAPI BudgetSource = "api"
+	// SourceCapped is a window LOWERED BY EXPERIENCE: Shoka asked at a larger
+	// budget, got no answer, asked again with less, and was answered. It is not a
+	// claim about the backend's window — nothing here knows that number — only a
+	// record of the largest budget at which this backend has actually answered.
+	//
+	// It can only ever lower a budget. A number a backend explicitly states
+	// outranks it, because that is the backend describing itself rather than Shoka
+	// describing its own experience.
+	SourceCapped BudgetSource = "capped"
 )
 
 // Strategy is which admission layer the query ended up needing. `direct` is the
