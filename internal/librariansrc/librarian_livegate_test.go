@@ -165,6 +165,11 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 	}
 	t.Logf("answer: %q", truncateLive(rec.Answer, 500))
 	t.Logf("grade: correct=%v details=%v", rec.Grade.Correct, rec.Grade.Details)
+	// The failure message below claims the corrective doc "was not surfaced/read".
+	// Log the calls so that claim is evidence rather than an assumption: a run where
+	// the doc WAS read and the model still answered from a distractor is a synthesis
+	// failure, not a selection one, and the two need different fixes.
+	t.Logf("  read paths (%d): %v", len(rec.ReadPaths), rec.ReadPaths)
 	if rec.Empty {
 		t.Fatalf("%s GATE: answer still empty after %d attempts (backend instability, not the tie-break)", caseName, attempts)
 	}
