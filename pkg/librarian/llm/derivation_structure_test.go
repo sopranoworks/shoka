@@ -66,7 +66,8 @@ func TestContextWindow_WhatEachStyleRequests(t *testing.T) {
 		assert.Equal(t, []string{
 			"/v1/models/the-model", // step 1, per-model resource
 			"/v1/models",           // step 1, the list
-			"/api/show",            // step 2, the one compatible probe
+			"/api/show",            // step 2, ollama's probe
+			"/api/v0/models",       // step 2, LM Studio's probe (added 2026-08-05)
 		}, s.requested())
 	})
 
@@ -80,7 +81,8 @@ func TestContextWindow_WhatEachStyleRequests(t *testing.T) {
 			"/v1/models/the-model", // the SDK's typed ModelInfo read
 			"/v1/models/the-model", // ladder step 1, per-model resource
 			"/v1/models",           // ladder step 1, the list
-			"/api/show",            // ladder step 2
+			"/api/show",            // ladder step 2, ollama
+			"/api/v0/models",       // ladder step 2, LM Studio (added 2026-08-05)
 		}, s.requested())
 	})
 
@@ -94,7 +96,8 @@ func TestContextWindow_WhatEachStyleRequests(t *testing.T) {
 		assert.Equal(t, []string{
 			"/v1beta/models/the-model", // ladder step 1, per-model resource
 			"/v1beta/models",           // ladder step 1, the list
-			"/api/show",                // ladder step 2
+			"/api/show",                // ladder step 2, ollama
+			"/api/v0/models",           // ladder step 2, LM Studio (added 2026-08-05)
 		}, got[1:])
 	})
 }
