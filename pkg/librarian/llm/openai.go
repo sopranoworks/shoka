@@ -237,14 +237,12 @@ func (c *openaiClient) ContextWindow(ctx context.Context) (int, string, error) {
 	if base == "" {
 		base = defaultOpenAIBase
 	}
-	// 1. The style's own endpoint, as the vendor documents it. LM Studio and vLLM
-	//    state their windows here too, so this one ask covers them.
-	if n := modelsEndpointWindow(ctx, base, c.model, "/models"); n > 0 {
-		return n, WindowSourceAPI, nil
-	}
-	// 2. Nothing answered, which OBSERVES that this is not the vendor's own
-	//    service — so ask each compatible implementation its documented way.
-	if n, _ := askCompatible(ctx, base, c.model); n > 0 {
+	// 1 and 2. The style's own endpoint read by field name — which also carries LM
+	//    Studio's and vLLM's fields — then, if nothing answered (which OBSERVES that
+	//    this is not the vendor's own service), each compatible implementation asked
+	//    its documented way. Since 2026-08-05 that ladder is `blindWindow`, shared
+	//    with the anthropic and gemini clients; the behaviour here is unchanged.
+	if n := blindWindow(ctx, base, c.model, "/models"); n > 0 {
 		return n, WindowSourceAPI, nil
 	}
 	if n, ok := ManagedWindow(c.model); ok {
