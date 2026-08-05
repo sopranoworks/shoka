@@ -59,6 +59,48 @@ type Block struct {
 	ToolUseID string
 	Content   string
 	IsError   bool
+
+	// OpaqueRoundTrip is data the PRODUCING provider requires back, unchanged, in the
+	// request that continues the conversation. It is deliberately NOT named after any
+	// provider, and nothing outside the provider that set it may read, parse,
+	// validate, truncate, regenerate or log it. It is bytes that go out exactly as
+	// they came in.
+	//
+	// # Why this exists on the neutral type
+	//
+	// Gemini 3 enforces strict validation: a functionCall returned to it must carry
+	// the thoughtSignature it issued, or the request is rejected with 400 and the
+	// tool-calling loop cannot continue past its second round-trip. That was
+	// reproduced 3 of 3 in
+	// reports/2026-08-05-compare-four-synthesis-models-complete.md §4.4 — with the
+	// consequence that ask_the_librarian could not work on that provider at all.
+	//
+	// # Why not the 6e9fdfc treatment
+	//
+	// The overflow seam faced the same question and answered it by carrying the
+	// CONCLUSION across while each provider kept its evidence in its own file. That
+	// works when the provider-specific material reduces to something shared. This does
+	// not reduce: it is an opaque token whose only meaning is "hand this back". There
+	// is no conclusion to extract, so the precedent's ANSWER does not transfer — but
+	// its PRINCIPLE does, and is honoured here: no code outside the producing
+	// provider's own file interprets these bytes.
+	//
+	// # Why not provider-side state keyed by tool-call ID
+	//
+	// That was the obvious alternative and it is unsound for this provider on Shoka's
+	// own evidence: resolvePendingCall already documents that Gemini's Developer API
+	// MAY EMIT EMPTY function-call IDs and correlates by name and order instead. A map
+	// keyed by ID cannot address a call that has no ID. It would also put per-
+	// conversation state on a client that Librarian shares across concurrent Ask
+	// calls, and grow without bound.
+	//
+	// # Cross-provider safety
+	//
+	// A block produced by one provider and sent to another cannot leak: only the
+	// provider that understands these bytes ever reads the field, so every other
+	// converter simply omits it and the wire bytes are unchanged. That is asserted by
+	// test, not assumed.
+	OpaqueRoundTrip []byte
 }
 
 // Message is one turn in the conversation.

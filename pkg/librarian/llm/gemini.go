@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -109,14 +110,22 @@ func toGeminiContents(msgs []Message) []*genai.Content {
 		for _, b := range m.Content {
 			switch b.Type {
 			case BlockText:
-				parts = append(parts, &genai.Part{Text: b.Text})
+				parts = append(parts, &genai.Part{Text: b.Text, ThoughtSignature: b.OpaqueRoundTrip})
 			case BlockToolUse:
 				pending = append(pending, geminiPendingCall{id: b.ID, name: b.Name})
-				parts = append(parts, &genai.Part{FunctionCall: &genai.FunctionCall{
-					ID:   b.ID,
-					Name: b.Name,
-					Args: jsonToMap(b.Input),
-				}})
+				// Rebuilding this part from the neutral block is what stripped the
+				// signature and made Gemini reject every second round-trip with 400.
+				// The bytes go back exactly as they arrived — never parsed, never
+				// regenerated — and per-part, so a step that issued several tool calls
+				// returns the right one with each.
+				parts = append(parts, &genai.Part{
+					FunctionCall: &genai.FunctionCall{
+						ID:   b.ID,
+						Name: b.Name,
+						Args: jsonToMap(b.Input),
+					},
+					ThoughtSignature: b.OpaqueRoundTrip,
+				})
 			case BlockToolResult:
 				name, id := resolvePendingCall(&pending, b.ToolUseID)
 				parts = append(parts, &genai.Part{FunctionResponse: &genai.FunctionResponse{
@@ -178,11 +187,23 @@ func toGeminiTools(tools []ToolDef) []*genai.Tool {
 	return []*genai.Tool{{FunctionDeclarations: decls}}
 }
 
+// signatureInSnapshot matches the base64 value json.Marshal produces for the []byte
+// ThoughtSignature field, so the debug snapshot can name the field without carrying
+// its value. The token is opaque and must not be logged; the snapshot exists to make
+// a misparsed response debuggable, and "a signature was present" is all of it that is
+// diagnostic.
+var signatureInSnapshot = regexp.MustCompile(`"thoughtSignature":"[^"]*"`)
+
+func redactSignatures(s string) string {
+	return signatureInSnapshot.ReplaceAllString(s, `"thoughtSignature":"<redacted>"`)
+}
+
 // fromGeminiResponse converts a genai reply to a neutral assistant Message,
 // keeping the text and the function calls the loop acts on. Thought (reasoning)
-// parts are skipped — they are not the answer.
+// parts are skipped — they are not the answer, and Shoka never sends them back, so
+// any signature riding on one is not needed.
 func fromGeminiResponse(resp *genai.GenerateContentResponse) Message {
-	out := Message{Role: RoleAssistant, RawResponse: rawSnapshot(resp)}
+	out := Message{Role: RoleAssistant, RawResponse: redactSignatures(rawSnapshot(resp))}
 	// A third shape again: a TYPED FinishReason per CANDIDATE, whose "cut off"
 	// value is the shouted "MAX_TOKENS", and UsageMetadata as a nullable pointer.
 	// (genai@v1.61.0 types.go:339-356, :3364, :3449.)
@@ -207,9 +228,19 @@ func fromGeminiResponse(resp *genai.GenerateContentResponse) Message {
 				ID:    p.FunctionCall.ID,
 				Name:  p.FunctionCall.Name,
 				Input: mapToJSON(p.FunctionCall.Args),
+				// ThoughtSignature is a field of PART, not of FunctionCall
+				// (genai@v1.61.0 types.go:1490), so it is inherently per-part and each
+				// functionCall is its own part. Capturing it here — rather than from
+				// anything response-level — is what makes several tool calls in one
+				// response each carry their own.
+				OpaqueRoundTrip: p.ThoughtSignature,
 			})
 		case p.Text != "":
-			out.Content = append(out.Content, Block{Type: BlockText, Text: p.Text})
+			// A signature may ride on any part, text included, and this loop re-sends
+			// assistant text, so it is carried here too.
+			out.Content = append(out.Content, Block{
+				Type: BlockText, Text: p.Text, OpaqueRoundTrip: p.ThoughtSignature,
+			})
 		}
 	}
 	return out
