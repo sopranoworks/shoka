@@ -269,3 +269,54 @@ func TestGemini_Live(t *testing.T) {
 		}
 	}
 }
+
+// geminiRealEntry is the models/gemini-2.5-flash resource EXACTLY as the service
+// returned it on 2026-08-05, complete field set and all. It is real captured data,
+// not a reconstruction, and it is here so the blind ladder can be exercised against
+// what Gemini genuinely sends without spending a request.
+const geminiRealEntry = `{
+  "name": "models/gemini-2.5-flash",
+  "version": "001",
+  "displayName": "Gemini 2.5 Flash",
+  "description": "Stable version of Gemini 2.5 Flash, our mid-size multimodal model that supports up to 1 million tokens, released in June of 2025.",
+  "inputTokenLimit": 1048576,
+  "outputTokenLimit": 65536,
+  "supportedGenerationMethods": ["generateContent","countTokens","createCachedContent","batchGenerateContent"],
+  "temperature": 1, "topP": 0.95, "topK": 64, "maxTemperature": 2, "thinking": true
+}`
+
+// TestGemini_BlindLadderAgainstTheRealShape: the typed read is what serves the gemini
+// PROVIDER, and it wins before the ladder is reached (observed live). windowFields'
+// inputTokenLimit entry therefore exists for a different case — an openai-style
+// endpoint serving a gemini-shaped body — and this exercises exactly that, against
+// the real shape.
+//
+// The point of interest is the identity check: Gemini's canonical `name` carries a
+// "models/" prefix, and sameModel compares for equality after lowering and trimming
+// ":latest" only.
+func TestGemini_BlindLadderAgainstTheRealShape(t *testing.T) {
+	serve := func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			_, _ = io.WriteString(w, `{"models":[`+geminiRealEntry+`]}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}
+	for _, tc := range []struct {
+		configured string
+		want       int
+	}{
+		{"gemini-2.5-flash", 0},              // the natural configuration
+		{"models/gemini-2.5-flash", 1048576}, // the canonical resource name
+	} {
+		t.Run(tc.configured, func(t *testing.T) {
+			s := newSwapServer(t, serve)
+			got := readWindowFrom(context.Background(), &http.Client{Timeout: 5 * time.Second},
+				s.srv.URL+"/v1beta/models", tc.configured)
+			t.Logf("  configured %q -> window %d", tc.configured, got)
+			if got != tc.want {
+				t.Errorf("window = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
