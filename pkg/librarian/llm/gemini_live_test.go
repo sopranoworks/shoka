@@ -36,21 +36,28 @@ const geminiUpstream = "https://generativelanguage.googleapis.com"
 
 // redactKeys are the places a Google API key can ride. Their VALUES are never
 // recorded; only the fact that the field was present.
-var redactKeys = []string{"x-goog-api-key", "authorization", "key"}
+var redactKeys = []string{"x-goog-api-key", "x-api-key", "authorization", "key"}
 
 // recordingProxy is a reverse proxy that records the exact request line the SDK
 // produced and forwards it verbatim to the real service, returning the real
 // response. It is how the URL the SDK constructs becomes observable without
 // terminating TLS.
 type recordingProxy struct {
-	mu   sync.Mutex
-	seen []string
-	srv  *httptest.Server
+	mu       sync.Mutex
+	seen     []string
+	srv      *httptest.Server
+	upstream string
 }
 
 func newRecordingProxy(t *testing.T) *recordingProxy {
+	return newRecordingProxyTo(t, geminiUpstream)
+}
+
+// newRecordingProxyTo is the same instrument aimed at any upstream, so the anthropic
+// run can reuse it (2026-08-05).
+func newRecordingProxyTo(t *testing.T, upstream string) *recordingProxy {
 	t.Helper()
-	p := &recordingProxy{}
+	p := &recordingProxy{upstream: upstream}
 	p.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Record the path exactly, and the query with every value redacted so a key
 		// carried as ?key= can never reach the log.
@@ -77,7 +84,7 @@ func newRecordingProxy(t *testing.T) *recordingProxy {
 		p.mu.Unlock()
 
 		// Forward verbatim, including whatever credential header the SDK set.
-		outURL := geminiUpstream + r.URL.RequestURI()
+		outURL := p.upstream + r.URL.RequestURI()
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		req, err := http.NewRequestWithContext(r.Context(), r.Method, outURL, strings.NewReader(string(body)))
 		if err != nil {
