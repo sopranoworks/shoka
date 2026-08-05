@@ -296,9 +296,15 @@ func (l *Librarian) DeriveWindow(ctx context.Context) {
 	}
 	tokens, source, err := w.ContextWindow(ctx)
 	if err != nil || tokens <= 0 {
-		l.logger().Debug("librarian: context window not determinable; keeping the floor",
-			slog.String("source", source), slog.Any("error", err))
+		l.warnFallback(source, err)
 		return
+	}
+	if BudgetSource(source) == SourceFallback {
+		// The client answered, but with the floor and an honest admission that
+		// nothing stated a window. That is a gap in what this backend exposes, and
+		// an operator should learn it from a log line rather than from an answer
+		// that was quietly composed against a small budget.
+		l.warnFallback(source, nil)
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -306,6 +312,29 @@ func (l *Librarian) DeriveWindow(ctx context.Context) {
 	l.logger().Debug("librarian: context window derived",
 		slog.Int("tokens", tokens), slog.String("source", source),
 		slog.String("model", l.fp.Model), slog.String("base_url", l.fp.BaseURL))
+}
+
+// warnFallback reports, at WARN, that every source was asked and none stated a
+// window. It names what was asked about so the gap is actionable without being an
+// instruction: the model, the API style, and the floor now in use.
+//
+// This is deliberately not phrased as "set context_tokens". That override exists
+// for someone who wants one, but it is not the expected configuration — a caller
+// who chose a hosted or cloud model did so precisely to avoid having to know its
+// window, and asking them for the number would put the design's gap on them.
+func (l *Librarian) warnFallback(source string, err error) {
+	fp := l.Fingerprint()
+	attrs := []any{
+		slog.String("model", fp.Model),
+		slog.String("style", string(fp.Provider)),
+		slog.String("base_url", fp.BaseURL),
+		slog.String("source", source),
+		slog.Int("floor_tokens", fp.Floor()),
+	}
+	if err != nil {
+		attrs = append(attrs, slog.String("error", err.Error()))
+	}
+	l.logger().Warn("librarian: no source stated a context window; using the floor", attrs...)
 }
 
 // currentWindow resolves the window under the read lock, in priority order:

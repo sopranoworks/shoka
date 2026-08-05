@@ -99,9 +99,16 @@ func TestBlindSwap_OpenAIStyle(t *testing.T) {
 			assert.Equal(t, tc.tokens, tokens)
 			assert.Equal(t, tc.source, source)
 
-			// No vendor-private path, ever.
+			// /api/ps stays deleted — it reports only RESIDENT models, so it fails
+			// permanently for a cloud model and needs a re-derivation hook to
+			// compensate. /api/show is a legitimate step-2 ask (see TestOrderedSwap),
+			// but it must not be reached when the style's own endpoint answered.
 			for _, p := range s.requested() {
-				assert.NotContains(t, p, "/api/", "a vendor-private endpoint was requested: %s", p)
+				assert.NotEqual(t, "/api/ps", p, "/api/ps must never be requested")
+			}
+			if tc.source == WindowSourceAPI {
+				assert.NotContains(t, s.requested(), "/api/show",
+					"step 2 must not be asked when step 1 answered")
 			}
 		})
 	}
@@ -229,4 +236,116 @@ func TestBlindRead_AnthropicStyleField(t *testing.T) {
 
 func newOpenAIClientForWindowTest(baseURL, model string) *openaiClient {
 	return newOpenAIClient(LLMConfig{Provider: ProviderOpenAI, BaseURL: baseURL, Model: model}).(*openaiClient)
+}
+
+// --- the ORDERED derivation ---------------------------------------------------
+//
+// Vendor endpoint first; only when it states nothing are the compatible
+// implementations asked, each its own documented way. Reaching step 2 is an
+// observation — the style's own endpoint answered nothing, so this is not the
+// vendor's service — never an inference from the address.
+
+// ollamaShaped answers the openai models path with no window (as ollama does) and
+// serves its own /api/show.
+func ollamaShaped(contextLength int) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/show" {
+			writeJSON(w, map[string]any{"model_info": map[string]any{
+				"gptoss.context_length":                       contextLength,
+				"gptoss.rope.scaling.original_context_length": 4096, // NOT the window
+			}})
+			return
+		}
+		openAIShaped(w, r)
+	}
+}
+
+// TestOrderedSwap covers every backend shape behind ONE address with the
+// configuration untouched.
+func TestOrderedSwap(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		handler func(http.ResponseWriter, *http.Request)
+		tokens  int
+		source  string
+	}{
+		{"vendor-shaped, states a window", vLLMShaped, 32768, WindowSourceAPI},
+		{"LM Studio-shaped", lmStudioShaped, 65536, WindowSourceAPI},
+		{"ollama-shaped, answers only /api/show", ollamaShaped(131072), 131072, WindowSourceAPI},
+		{"answers nothing at all", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		}, FloorLocal, WindowSourceFallback},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSwapServer(t, tc.handler)
+			c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
+			tokens, source, err := c.ContextWindow(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, tc.tokens, tokens)
+			assert.Equal(t, tc.source, source)
+		})
+	}
+}
+
+// TestOrderedSwap_ShowIsUsedAsReported is the behaviour faab784 got wrong: the
+// reported length is the window, not an upper bound to be clamped to the floor.
+// A hosted or cloud-served model is not shipped with a narrowed window, and the one
+// case where this overstates — a local num_ctx — is what the overflow error
+// corrects, downward.
+func TestOrderedSwap_ShowIsUsedAsReported(t *testing.T) {
+	s := newSwapServer(t, ollamaShaped(131072))
+	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
+	tokens, source, err := c.ContextWindow(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 131072, tokens, "as reported")
+	assert.NotEqual(t, FloorLocal, tokens, "the clamp is gone")
+	assert.Equal(t, WindowSourceAPI, source)
+}
+
+// A model the runtime has not loaded still derives: /api/show answers regardless of
+// residency, which is the case /api/ps could never serve and which left a cloud
+// model permanently at the floor.
+func TestOrderedSwap_NonResidentOrCloudModelStillDerives(t *testing.T) {
+	s := newSwapServer(t, ollamaShaped(131072))
+	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "a-cloud-model-never-resident")
+	tokens, _, err := c.ContextWindow(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 131072, tokens)
+	for _, p := range s.requested() {
+		assert.NotEqual(t, "/api/ps", p, "/api/ps stays deleted")
+	}
+}
+
+// The order is respected: a server that answers at step 1 is never asked step 2's
+// endpoints.
+func TestOrderedSwap_StepTwoIsNotAskedWhenStepOneAnswers(t *testing.T) {
+	s := newSwapServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/show" {
+			t.Error("/api/show must not be asked when the models endpoint answered")
+		}
+		vLLMShaped(w, r)
+	})
+	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
+	tokens, _, err := c.ContextWindow(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 32768, tokens)
+	assert.NotContains(t, s.requested(), "/api/show")
+}
+
+// A sibling key ending in "context_length" is not the window.
+func TestOrderedSwap_IgnoresTheRopeOriginalLength(t *testing.T) {
+	s := newSwapServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/show" {
+			writeJSON(w, map[string]any{"model_info": map[string]any{
+				"gptoss.rope.scaling.original_context_length": 4096,
+				"gptoss.context_length":                       131072,
+			}})
+			return
+		}
+		openAIShaped(w, r)
+	})
+	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
+	tokens, _, err := c.ContextWindow(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 131072, tokens, "the architecture's own context_length, not the pre-scaling one")
 }
