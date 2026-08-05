@@ -142,6 +142,24 @@ var (
 	openAILimit     = regexp.MustCompile(`maximum context length is (\d+) tokens`)
 	openAIRequested = regexp.MustCompile(`you requested (\d+) tokens`)
 
+	// lmStudioNCtx and lmStudioNKeep match LM Studio's refusal, whose numbers are
+	// BARE PROSE inside a message string rather than JSON fields — MEASURED
+	// 2026-08-05 against LM Studio 0.4.19+2:
+	//
+	//	{"error":"The number of tokens to keep from the initial prompt is greater
+	//	 than the context length (n_keep: 9014>= n_ctx: 4096). Try to load the model
+	//	 with a larger context length, or provide a shorter input."}
+	//
+	// ollamaNCtx cannot fire on this: it requires a QUOTED "n_ctx" key, and this one
+	// is unquoted. These deliberately do not accept the quoted form either, so the
+	// two shapes stay separately attributable.
+	//
+	// n_keep is the backend's own count of prompt tokens it would have to keep — a
+	// statement about the request, which is what PromptTokens is for. It is not
+	// relabelled as anything else.
+	lmStudioNCtx  = regexp.MustCompile(`(?:^|[^"\w])n_ctx\s*:\s*(\d+)`)
+	lmStudioNKeep = regexp.MustCompile(`(?:^|[^"\w])n_keep\s*:\s*(\d+)`)
+
 	// anthropicLimit matches "prompt is too long: 250000 tokens > 200000 maximum".
 	// Anthropic has no dedicated error type or code for this — it arrives as a
 	// generic invalid_request_error — so the message is the only signal, and its
@@ -161,6 +179,17 @@ var overflowMarkers = []string{
 	"exceeds the available context size",
 	"prompt is too long",
 	"too many tokens",
+	// LM Studio, measured 2026-08-05: "The number of tokens to keep from the initial
+	// prompt IS GREATER THAN THE CONTEXT LENGTH (n_keep: 9014>= n_ctx: 4096)."
+	//
+	// This phrase was chosen over the more obvious "n_keep", which is a llama.cpp
+	// parameter name that could be renamed or appear in an unrelated diagnostic. The
+	// phrase states the overflow CONDITION in words — something exceeded the context
+	// length — and cannot describe anything else. It is also narrower than a bare
+	// "context length" would be, which would fire on LM Studio's own advice sentence
+	// ("Try to load the model with a larger context length") and on any error merely
+	// mentioning the setting.
+	"is greater than the context length",
 }
 
 // ClassifyOverflow reports whether err is a context-length failure, and extracts
@@ -203,6 +232,24 @@ func ClassifyOverflow(err error) (Overflow, bool) {
 	if m := ollamaNPrompt.FindStringSubmatch(msg); m != nil {
 		if n, cerr := strconv.Atoi(m[1]); cerr == nil {
 			out.PromptTokens = n
+		}
+	}
+	// LM Studio: bare prose, no JSON fields. Tried after the quoted ollama form so a
+	// structured statement always wins, and each extraction is independent — a
+	// variant that carries the wording but not the numbers records the CONDITION
+	// with no number, which is the governing rule.
+	if out.WindowTokens == 0 {
+		if m := lmStudioNCtx.FindStringSubmatch(msg); m != nil {
+			if n, cerr := strconv.Atoi(m[1]); cerr == nil {
+				out.WindowTokens = n
+			}
+		}
+	}
+	if out.PromptTokens == 0 {
+		if m := lmStudioNKeep.FindStringSubmatch(msg); m != nil {
+			if n, cerr := strconv.Atoi(m[1]); cerr == nil {
+				out.PromptTokens = n
+			}
 		}
 	}
 	// OpenAI: prose only.

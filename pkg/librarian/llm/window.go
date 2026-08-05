@@ -238,16 +238,45 @@ type compatibleProbe struct {
 // request that either answers or does not, which is why a proxy or a DNS entry
 // cannot defeat it.
 //
-// LM Studio and vLLM state their windows on the models endpoint itself, so they are
-// already answered by the first ask; within that response the field order in
-// windowFields puts loaded_context_length ahead of max_context_length, because a
-// server that reports both is telling us what it is SERVING and what the model
-// could do, and the former is the one that governs.
+// vLLM states its window on the models endpoint itself, so it is already answered by
+// the first ask — MEASURED 2026-08-05 against vLLM 0.26.0: max_model_len sits at the
+// top level of each /v1/models entry and tracked --max-model-len across restarts
+// (1024, then 777, against a model whose own maximum is 2048).
 //
-// That leaves ollama, whose documented way is /api/show. It is asked last because
-// it is the only one needing a request outside the style's own surface.
+// LM Studio does NOT, and that was the correction of 2026-08-05. Its /v1/models
+// returns id, object and owned_by and nothing else — with a model loaded and
+// without one — while loaded_context_length and max_context_length live on
+// /api/v0/models, its own REST route. So it needs a probe here for exactly the
+// reason ollama does: the vendor's own endpoint carries what the compatible surface
+// omits. Within that response the field order in windowFields puts
+// loaded_context_length ahead of max_context_length, and 2026-08-05 measured that
+// ordering rather than assuming it: reloading the same model at -c 4096 and then
+// -c 16384 moved loaded_context_length to match while max_context_length stayed at
+// the model's 262144 ceiling — a 64x overstatement if the ceiling were taken.
+//
+// Both are asked LAST, after the style's own endpoint has stated nothing, because
+// they are the only sources needing a request outside that surface. A server that is
+// neither costs one 404 per probe and falls through.
 var compatibleProbes = []compatibleProbe{
 	{"ollama /api/show", ollamaShowWindow},
+	{"lmstudio /api/v0/models", lmStudioModelsWindow},
+}
+
+// lmStudioModelsWindow asks LM Studio's own model-metadata route.
+//
+// The LIST form alone is sufficient and is all that is requested: /api/v0/models
+// returns every model with its own id, and windowIn already selects the entry whose
+// identity matches the configured model before reading any field — the same walk
+// that serves every other source. The per-model form (/api/v0/models/{model})
+// carries the identical object, so asking it too would be a second request for the
+// same answer.
+//
+// Nothing here parses LM Studio's schema: the response is handed to the same
+// field-name walk as any other, which is why loaded_context_length and
+// max_context_length needed no new code once the endpoint was reachable. A server
+// that is not LM Studio answers 404 and readWindowFrom returns 0.
+func lmStudioModelsWindow(ctx context.Context, hc *http.Client, root, model string) int {
+	return readWindowFrom(ctx, hc, root+"/api/v0/models", model)
 }
 
 // ollamaShowWindow asks ollama's documented model-metadata endpoint and returns the
