@@ -125,9 +125,30 @@ const windowHTTPTimeout = 3 * time.Second
 // loaded_context_length. Reading them is not an assumption about who answered; a
 // server that does not serve them simply has none of these keys, and the caller
 // falls back rather than guessing.
+//
+// # What inputTokenLimit and max_input_tokens are here
+//
+// They are NOT "how gemini and anthropic answer". Those two providers get their
+// window from their SDK's TYPED Models.Get — geminiClient reads
+// Model.InputTokenLimit, anthropicClient reads ModelInfo.MaxInputTokens — and never
+// pass through this list to do it.
+//
+// What they are is names a COMPATIBLE server may borrow — the same status as
+// max_model_len and loaded_context_length, neither more nor less. They earn their
+// place here because the ladder this list belongs to is now shared by all three
+// clients (blindWindow), so a server answering the anthropic wire format while
+// stating its window as max_input_tokens on its models path is read correctly
+// whichever style is configured against it. That is the whole point of scanning for
+// FIELD NAMES rather than branching on the configured provider.
+//
+// NOT VERIFIED against any real service: inputTokenLimit, max_input_tokens,
+// max_model_len, max_context_length and loaded_context_length each come from
+// documentation or an SDK type definition, encoded into an httptest stub. What a
+// real server does show is context_length (via ollama's /api/show) and the
+// ABSENCE of all of these names (ollama's /v1/models).
 var windowFields = []string{
-	"inputTokenLimit",       // gemini style, documented
-	"max_input_tokens",      // anthropic style, where an implementation states it
+	"inputTokenLimit",       // gemini style, as a compatible server may state it
+	"max_input_tokens",      // anthropic style, as a compatible server may state it
 	"loaded_context_length", // LM Studio: the window actually being served
 	"max_context_length",    // LM Studio: the model's ceiling
 	"max_model_len",         // vLLM
@@ -160,6 +181,37 @@ func modelsEndpointWindow(ctx context.Context, base, model, modelsPath string) i
 		if n := readWindowFrom(ctx, hc, u, model); n > 0 {
 			return n
 		}
+	}
+	return 0
+}
+
+// blindWindow is the ladder every style shares once its OWN typed answer has
+// yielded nothing: the style's models path read by field name, then each
+// compatible implementation's documented way. It returns 0 when nothing stated a
+// window, and the caller must then fall back rather than invent one.
+//
+// It exists so that every provider runs the same derivation. The gemini and
+// anthropic clients used to call their SDK's typed Models.Get and, when that
+// carried no window, go straight to the floor, which skipped the steps only the
+// openai client ran.
+//
+// The concrete cost of that asymmetry: ollama serves an Anthropic-style
+// /v1/messages alongside its openai style, and its models metadata carries no
+// max_input_tokens. So `provider: anthropic` against it would derive the 4,096
+// floor while `provider: openai` against the SAME server, model and served window
+// derives 131,072 from /api/show. Two budgets differing by 32x, decided by nothing
+// but which wire format the operator configured.
+//
+// modelsPath is the style's own documented models path: "/models" for the openai
+// style (whose base already ends in /v1), "/v1/models" for the anthropic style and
+// "/v1beta/models" for the gemini style, because those two SDKs take a bare host as
+// their base URL and append the version themselves.
+func blindWindow(ctx context.Context, base, model, modelsPath string) int {
+	if n := modelsEndpointWindow(ctx, base, model, modelsPath); n > 0 {
+		return n
+	}
+	if n, _ := askCompatible(ctx, base, model); n > 0 {
+		return n
 	}
 	return 0
 }
