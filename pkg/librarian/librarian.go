@@ -105,16 +105,22 @@ type Trace struct {
 
 	// Context-budget facts, so an overflow is diagnosable from one log
 	// line instead of by reproduction.
-	BudgetChars     int          // the admissible bound for retrieved material
-	BudgetTokens    int          // the window the bound was derived from
-	BudgetSource    BudgetSource // configured | table | probed | fallback
-	AdmittedChars   int          // retrieved material actually admitted
-	Strategy        Strategy     // direct | tightened | reduced | refused
-	ReduceDepth     int          // summarisation passes performed
-	DroppedDocs     []string     // paths admitted as a marker only
-	DroppedChunks   int          // chunk-level drops reported by the corpus
-	TruncatedChunks int          // pieces cut to fit
-	TruncatedChars  int          // characters lost to those cuts
+	BudgetChars   int          // the admissible bound for retrieved material
+	BudgetTokens  int          // the window the bound was derived from
+	BudgetSource  BudgetSource // configured | table | probed | fallback
+	AdmittedChars int          // retrieved material actually admitted
+	Strategy      Strategy     // direct | tightened | reduced | refused
+
+	// SearchExhausted reports that the loop stopped because its searches stopped
+	// converging on anything, and Answer is therefore the honest statement of what
+	// was searched and not found rather than a synthesis. It is a SUCCESSFUL outcome
+	// — err is nil — and callers that need to tell the two apart branch on this.
+	SearchExhausted bool
+	ReduceDepth     int      // summarisation passes performed
+	DroppedDocs     []string // paths admitted as a marker only
+	DroppedChunks   int      // chunk-level drops reported by the corpus
+	TruncatedChunks int      // pieces cut to fit
+	TruncatedChars  int      // characters lost to those cuts
 
 	// Overflow is the BACKEND's verdict on whether a reply was cut short by a token
 	// limit, with whatever counts it supplied. Distinct from the fields
@@ -196,6 +202,15 @@ type Librarian struct {
 	// So it is OFF by default — available to an operator who wants the recall and
 	// can absorb the cost, and not imposed on one who does not.
 	rerankOn bool
+
+	// notFoundOff disables the search-exhaustion detector. The zero value is
+	// therefore ON, which is the intended state — the detector is what stops an
+	// unanswerable question costing three attempts.
+	//
+	// Retrying
+	// needlessly is the old behaviour; suppressing a retry that would have worked
+	// would be a regression, so the failure direction is chosen deliberately.
+	notFoundOff bool
 }
 
 // New builds a Librarian over an LLM client. maxSteps caps the tool-call loop's
@@ -502,7 +517,6 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 	if l.RerankEnabled() {
 		rr = newReranker(l.currentClient(), req.Question, l.logger())
 	}
-	tools := buildTools(guard, corpus, rr)
 	// The corpus may accept a per-document cap (Layer 1). Optional: a corpus that
 	// does not implement it still works, and the bound still holds at admission.
 	budgeted, _ := corpus.(BudgetedCorpus)
@@ -517,7 +531,13 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 	window := first
 	reason := ""
 	for attempt := 0; ; attempt++ {
-		res, err := l.askOnce(ctx, sp, req.Question, tools, window, budgeted)
+		// The tracker and the tool set are built PER ATTEMPT. A retry re-runs the loop
+		// from an empty transcript, so its searches start from an empty seen-set too;
+		// carrying the previous attempt's paths over would make the second attempt
+		// look consolidated purely because the first had already returned everything.
+		sx := l.newSearchExhaustion()
+		tools := buildTools(guard, corpus, rr, sx)
+		res, err := l.askOnce(ctx, sp, req.Question, tools, window, budgeted, sx)
 		res.Trace.BudgetAttempts = attempt + 1
 		if attempt > 0 {
 			res.Trace.BudgetReducedFrom = first.tokens
@@ -545,6 +565,29 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		}
 		reason = unansweredReason(err)
 		if reason == "" || attempt >= maxBudgetRetries {
+			return res, err
+		}
+		// THE GATE. An empty answer is evidence that the budget was too
+		// large ONLY when retrieval was consolidating normally. When the searches had
+		// already stopped converging, the same empty answer is evidence that there was
+		// nothing to find, and the budget is not implicated at all — sending less
+		// cannot make an absent fact present, it only spends further attempts and
+		// minutes.
+		//
+		// The two are NOT distinguishable from the failure itself: a genuine
+		// over-large context also runs its steps out, also forces a final, and also
+		// returns ErrEmptySynthesis. They separate on the retrieval that preceded it:
+		// where this correction applies CORRECTLY the longest low run is 0, so the gate
+		// keeps every case the correction is built for.
+		//
+		// `overflow-error` is deliberately not gated: a classified overflow is the
+		// backend stating something about size, which is direct evidence and needs no
+		// corroboration from the retrieval trace.
+		if reason == "empty-answer" && res.Trace.SearchExhausted {
+			l.logger().Warn("librarian: empty answer after the searches stopped converging; not retrying with less",
+				slog.Int("budget_tokens", window.tokens),
+				slog.String("budget_source", string(window.source)),
+				slog.Int("attempt", attempt+1))
 			return res, err
 		}
 		next := l.reducedWindow(window)
@@ -616,8 +659,20 @@ func (l *Librarian) reducedWindow(prev windowSpec) windowSpec {
 // askOnce is one full run of the tool-call loop at a given window, plus everything
 // that reads its result: the strip pass, the error oracle, the trace, and the
 // empty-answer contract. Ask calls it once per attempt.
-func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []tool, window windowSpec, budgeted BudgetedCorpus) (Result, error) {
-	answer, calls, lt, err := runLoop(ctx, l.currentClient(), sp, question, tools, l.MaxSteps(), window, budgeted, l.logger())
+func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []tool, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion) (Result, error) {
+	answer, calls, lt, err := runLoop(ctx, l.currentClient(), sp, question, tools, l.MaxSteps(), window, budgeted, sx, l.logger())
+	// The statistic is logged on EVERY question, including — especially — when it does
+	// not fire. The threshold rests on a margin of one search in each direction, which
+	// need not hold for another model or corpus; the only way to know whether it holds
+	// is to be able to read the values off a real deployment rather than to assume they
+	// transfer.
+	if vals, longest, fired := sx.stat(); vals != nil || fired {
+		l.logger().Info("librarian: search consolidation",
+			slog.String("values", formatConsolidation(vals)),
+			slog.Int("longest_low_run", longest),
+			slog.Int("fires_at", exhaustionRun),
+			slog.Bool("fired", fired))
+	}
 	stripped, removals := stripModelArtifactsReport(answer)
 	// Names of the strip patterns that fired, in order — reused by both the WARN
 	// below and the structured Result.Trace. Nil when nothing was stripped.
@@ -680,6 +735,7 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 			BudgetExhausted: lt.BudgetExhausted,
 			ForcedFinal:     lt.ForcedFinal,
 			MaxContextChars: lt.MaxContextChars,
+			SearchExhausted: lt.SearchExhausted,
 			StripPatterns:   patterns,
 
 			BudgetChars:     lt.Budget.AdmissibleChars,
@@ -745,6 +801,33 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 		return res, ErrEmptySynthesis
 	}
 	return res, err
+}
+
+// SetNotFoundDetection turns the search-exhaustion detector on or off. It is ON by
+// default. With it off, an
+// unanswerable question runs its steps out and the budget correction retries at
+// successively smaller windows.
+func (l *Librarian) SetNotFoundDetection(on bool) {
+	l.mu.Lock()
+	l.notFoundOff = !on
+	l.mu.Unlock()
+}
+
+// NotFoundDetectionEnabled reports whether the detector will run.
+func (l *Librarian) NotFoundDetectionEnabled() bool {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return !l.notFoundOff
+}
+
+// newSearchExhaustion returns the per-attempt tracker, or nil when detection is off.
+// A nil tracker is inert at every call site, which is what makes the gate fail open by
+// construction rather than by a branch someone has to remember.
+func (l *Librarian) newSearchExhaustion() *searchExhaustion {
+	if !l.NotFoundDetectionEnabled() {
+		return nil
+	}
+	return newSearchExhaustion()
 }
 
 // SetRerank turns the search reranker on or off.
