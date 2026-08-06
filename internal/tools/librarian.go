@@ -72,6 +72,20 @@ type AskTheLibrarianOutput struct {
 	Kind      string `json:"kind,omitempty"`      // ready|model_not_found|auth_failed|unreachable|misconfigured|empty_answer
 	Detail    string `json:"detail,omitempty"`    // short, secret-free explanation (never the API key)
 	Retryable bool   `json:"retryable,omitempty"` // true only for a transient (unreachable) failure
+
+	// SearchedAndNotFound reports that the librarian searched and did not find
+	// material answering the question, and Answer is the statement of what it
+	// searched rather than a synthesis (2026-08-05).
+	//
+	// It is deliberately NOT a Kind and NOT an IsError result. `empty_answer` means
+	// the backend produced nothing to say and something went wrong; this means the
+	// loop worked, looked, and has an honest report — a successful outcome of a
+	// different kind. Surfacing it as a failure would tell a calling agent to retry
+	// or fall back, which is exactly the wasted work this exists to stop.
+	//
+	// It is a separate field rather than something to infer from the answer text so
+	// an agent can branch without parsing prose.
+	SearchedAndNotFound bool `json:"searched_and_not_found,omitempty"`
 }
 
 // CallHealthReporter receives the classification of a REAL call's outcome so the
@@ -220,6 +234,19 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 			health.ReportCallHealth(llm.HealthResult{Kind: llm.HealthReady})
 		}
 
-		return nil, AskTheLibrarianOutput{Answer: res.Answer, Sources: sourcesOf(res)}, nil
+		if res.Trace.SearchExhausted {
+			if lg := s.Logger(); lg != nil {
+				lg.Info("ask_the_librarian: searched and did not find",
+					"namespace", input.Namespace, "project", input.ProjectName,
+					"steps", res.Trace.Steps,
+					"tool_calls", len(res.Calls),
+					"sources", len(sourcesOf(res)))
+			}
+		}
+		return nil, AskTheLibrarianOutput{
+			Answer:              res.Answer,
+			Sources:             sourcesOf(res),
+			SearchedAndNotFound: res.Trace.SearchExhausted,
+		}, nil
 	}
 }

@@ -29,6 +29,13 @@ type loopTrace struct {
 	ForcedFinal     bool // forceFinalAnswer was invoked (empty mid-loop or exhaustion)
 	MaxContextChars int  // peak approximate accumulated context size, in chars
 
+	// SearchExhausted reports that the loop stopped because its searches stopped
+	// converging on anything (see notfound.go). It is NOT a failure: the answer is
+	// the honest statement of what was searched and not found. It rides here rather
+	// than being folded into Strategy because Strategy names which ADMISSION layer a
+	// query needed, and this is a statement about retrieval, not about admission.
+	SearchExhausted bool
+
 	// Context-budget facts (2026-07-31). Strategy is `direct` on the overwhelming
 	// majority of queries, and that is also the metric proving the direct path
 	// still costs what it always did.
@@ -71,7 +78,7 @@ func (tr *loopTrace) observeOverflow(o llm.Overflow) {
 // the tool defs; if the reply has tool_use blocks, dispatch each through its
 // guard-wrapped tool and feed the tool_result blocks back; stop at a final text
 // answer or when maxSteps round-trips are spent.
-func runLoop(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
+func runLoop(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
 	byName := make(map[string]tool, len(tools))
 	defs := make([]llm.ToolDef, 0, len(tools))
 	fixed := len(system) + len(question)
@@ -320,6 +327,24 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 		}
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: resultBlocks})
 		tr.AdmittedChars = admitted
+
+		// Stop as soon as the searches stop converging. Checked HERE — after this
+		// step's results are in and before another round-trip is spent — because the
+		// evidence is complete the moment the third consecutive low search returns,
+		// and every step after it is known in advance to produce the same nothing.
+		// The answer is the honest statement, and the caller gets a Result rather
+		// than an error: this is a successful outcome of a different kind.
+		if sx.exhausted() {
+			tr.SearchExhausted = true
+			tr.Steps = step + 1
+			vals, longest, _ := sx.stat()
+			log.Info("librarian: searches stopped converging; answering not-found",
+				slog.Int("steps", tr.Steps),
+				slog.Int("tool_calls", len(calls)),
+				slog.Int("longest_low_run", longest),
+				slog.String("consolidation", formatConsolidation(vals)))
+			return sx.notFoundAnswer(), calls, tr, nil
+		}
 
 		// Layers 2 and 3. The transcript is re-sent in full on every round-trip, so
 		// once the admitted total has spent the budget, continuing would overflow the

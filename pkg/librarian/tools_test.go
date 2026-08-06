@@ -144,7 +144,7 @@ func TestSearchTool_Security(t *testing.T) {
 	// Add an in-root hit that mentions a unique token, on a known line.
 	writeFile(t, filepath.Join(root, "guide", "topic.md"), "intro\nintro\nThe widget config lives here.\n")
 	g := NewGuard(root, ignore)
-	search := searchDispatch(g, NewFSCorpus(root), nil)
+	search := searchDispatch(g, NewFSCorpus(root), nil, nil)
 	ctx := context.Background()
 
 	// A content search finds the in-root file and auto-reads its content.
@@ -215,7 +215,7 @@ func TestSearchTool_AutoRead(t *testing.T) {
 	writeFile(t, filepath.Join(root, "delta.md"), "# Delta\nThis document describes delta features.\n")
 
 	g := NewGuard(root, nil)
-	search := searchDispatch(g, NewFSCorpus(root), nil)
+	search := searchDispatch(g, NewFSCorpus(root), nil, nil)
 	ctx := context.Background()
 
 	res := search(ctx, json.RawMessage(`{"query":"describes"}`))

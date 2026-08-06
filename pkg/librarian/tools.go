@@ -56,7 +56,7 @@ type searchArgs struct {
 // write/delete/move (B-49 — an out-of-bounds operation is not a registered
 // hand). Every dispatch runs through the guard BEFORE the corpus is touched,
 // and every search hit is guard-filtered before the model sees it.
-func buildTools(g *Guard, c Corpus, rr *reranker) []tool {
+func buildTools(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) []tool {
 	return []tool{
 		{
 			def: llm.ToolDef{
@@ -104,7 +104,7 @@ func buildTools(g *Guard, c Corpus, rr *reranker) []tool {
 				},
 				Required: []string{"query"},
 			},
-			dispatch: searchDispatch(g, c, rr),
+			dispatch: searchDispatch(g, c, rr, sx),
 		},
 	}
 }
@@ -289,7 +289,7 @@ func dateStatusMeta(date, status string) string {
 	}
 }
 
-func searchDispatch(g *Guard, c Corpus, rr *reranker) toolFunc {
+func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) toolFunc {
 	return func(ctx context.Context, input json.RawMessage) toolResult {
 		var args searchArgs
 		if err := json.Unmarshal(input, &args); err != nil {
@@ -340,6 +340,12 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker) toolFunc {
 		// document, and the symptom is a stale answer given confidently — which is
 		// what the temporal-same-day gate caught when this trim was first written.
 		approved = TruncatePreservingRecency(approved, args.Limit)
+
+		// Observe the ranked list HERE — after the guard, the reranker and the trim,
+		// because this is exactly the set the model is given, and consolidation is a
+		// statement about what the model got to converge on. Observing the wide
+		// pre-rerank fetch would measure something the model never saw.
+		sx.observe(args.Query, approved)
 
 		if len(approved) == 0 {
 			res.content = "(no matches)"
