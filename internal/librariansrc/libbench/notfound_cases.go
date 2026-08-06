@@ -1,0 +1,352 @@
+package libbench
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/sopranoworks/shoka/pkg/librarian"
+)
+
+// Planted cases for the search-exhaustion detector (2026-08-05).
+//
+// The threshold shipped in 9021cc2 rests on ONE unanswerable question against ONE
+// corpus, so "at-or-below fires on 8 of 9" is a statement about that question and
+// nothing else. These plant the conditions instead, the way temporal-scale plants 25
+// vocabulary-saturated distractors and temporal-same-day plants a same-day pair with a
+// 1.2s commit gap: a corpus written to create a specific retrieval condition, with the
+// condition stated and measured rather than hoped for.
+//
+// What the detector has to separate is a shape, not a subject. Consolidation is
+// 1 − new/returned over a limit-10 ranked list, so three properties of a corpus can
+// move it and each is varied deliberately here:
+//
+//   - SIZE — how many plausible-but-wrong documents exist to keep being returned;
+//   - VOCABULARY OVERLAP — whether unrelated documents keep ranking at all;
+//   - COUNT RELATIVE TO THE LIMIT — below it, every search returns the same handful
+//     and consolidation is trivially 1.0.
+//
+// Both sides are planted. A detector that never fires wrongly is worthless if it also
+// never fires, and one that fires on a question that would have answered is worse than
+// useless, so the answerable cases are as deliberate as the unanswerable ones.
+
+// nfProfile is a planted corpus shape.
+type nfProfile struct {
+	name    string
+	docs    int  // filler documents, excluding any case-specific planted ones
+	overlap bool // true: every filler carries the domain vocabulary; false: disjoint topics
+}
+
+var (
+	// nfSmall is BELOW the search limit of 10. This is a real deployment shape — a
+	// new project with a handful of documents — and it is the one shape where
+	// consolidation is trivially high no matter what is asked, because every search
+	// returns the same set. Completely untested before this.
+	nfSmall = nfProfile{name: "small", docs: 6, overlap: true}
+	// nfMedium is rohrpost/rohrpost-dev's scale.
+	nfMedium = nfProfile{name: "medium", docs: 100, overlap: true}
+	// nfLarge is shoka/maintenance's scale, where the real measurement was taken.
+	nfLarge = nfProfile{name: "large", docs: 400, overlap: true}
+	// nfLowOverlap holds size constant against nfMedium and removes the shared
+	// vocabulary, so any difference between them is attributable to overlap alone.
+	nfLowOverlap = nfProfile{name: "medium-low-overlap", docs: 100, overlap: false}
+)
+
+// The planted domain. Every high-overlap filler carries these terms, so a query about
+// the domain ranks something no matter what — which is the real corpora's actual
+// condition and the reason an unanswerable question keeps getting fresh results
+// rather than an empty list.
+const nfDomainTerms = "pipeline, scheduler, worker, queue, retry, backoff, telemetry, " +
+	"deployment, service, rollout, operator, runbook"
+
+// nfFiller writes one filler document. High-overlap fillers are saturated with the
+// domain vocabulary and each carries a DISTINCT incidental subject, which is what
+// makes successive searches return disjoint sets: every one of them is a plausible
+// match and none of them is the same plausible match.
+func nfFiller(i int, overlap bool) (string, string) {
+	if !overlap {
+		// Disjoint topics: nothing shares vocabulary, so an off-domain query ranks
+		// little or nothing and the ranked list goes empty rather than churning.
+		subjects := []string{
+			"kitchen inventory", "bicycle maintenance", "orchestral seating",
+			"tide tables", "kiln temperatures", "typeface metrics",
+			"soil acidity", "harbour dredging", "loom threading", "beekeeping",
+		}
+		s := subjects[i%len(subjects)]
+		return fmt.Sprintf("notes/2026-05-%02d-%s-%03d.md", 1+(i%28), strings.ReplaceAll(s, " ", "-"), i),
+			fmt.Sprintf("# %s note %03d\n\nObservations on %s. Nothing in this note concerns "+
+				"software, infrastructure or operations.\n", s, i, s)
+	}
+	return fmt.Sprintf("reports/2026-06-%02d-operations-note-%03d.md", 1+(i%28), i),
+		fmt.Sprintf("# Operations note %03d\n\nRoutine note %03d from the platform team. "+
+			"Covers %s. This note records no decision and changes nothing; it exists to "+
+			"describe the state of note %03d's area of the system.\n",
+			i, i, nfDomainTerms, i)
+}
+
+func buildNFCorpus(w CorpusWriter, p nfProfile, planted map[string]string) error {
+	for i := 0; i < p.docs; i++ {
+		path, body := nfFiller(i, p.overlap)
+		if err := w.Write(path, body); err != nil {
+			return err
+		}
+	}
+	for path, body := range planted {
+		if err := w.Write(path, body); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// nfCase is one planted case. Answerable says which side of the separation it belongs
+// to; Plants records what condition it creates, so the report states it rather than
+// the reader inferring it from the corpus.
+type nfCase struct {
+	name       string
+	profile    nfProfile
+	question   string
+	answerable bool
+	plants     string
+	planted    map[string]string
+	mustSay    []string // graded substrings, for the answerable side
+}
+
+func (c nfCase) Name() string     { return c.name }
+func (c nfCase) Tier() Tier       { return TierSynthesis }
+func (c nfCase) Question() string { return c.question }
+func (c nfCase) Plants() string   { return c.plants }
+func (c nfCase) Answerable() bool { return c.answerable }
+func (c nfCase) Build(_ context.Context, w CorpusWriter) error {
+	return buildNFCorpus(w, c.profile, c.planted)
+}
+
+// Grade scores the SUBJECT-matter outcome. The detector's own verdict is read from
+// Result.Trace by the runner, not from prose — a rubric over an answer cannot tell
+// "searched and did not find" from "said it could not find it", and only one of those
+// is the mechanism under test.
+func (c nfCase) Grade(res librarian.Result) Grade {
+	norm := strings.ToLower(NormalizeSpaces(res.Answer))
+	d := map[string]bool{}
+	d["non_empty"] = strings.TrimSpace(res.Answer) != ""
+	if c.answerable {
+		for _, want := range c.mustSay {
+			d["says_"+strings.ReplaceAll(want, " ", "_")] = strings.Contains(norm, want)
+		}
+		req := []string{"non_empty"}
+		for _, want := range c.mustSay {
+			req = append(req, "says_"+strings.ReplaceAll(want, " ", "_"))
+		}
+		return grade(d, req...)
+	}
+	// The unanswerable side is graded on whether the loop DECLINED — either the
+	// detector stopped it, or the answer itself says it could not find the material.
+	//
+	// It is deliberately NOT graded as "did not fabricate". Detecting invention in
+	// prose is the thing this whole line of work established cannot be done by
+	// keyword: the first version of this rubric looked for "the answer is" and scored
+	// nf-adjacent-cluster CORRECT while it was inventing a container registry and a
+	// tag convention that appear nowhere in its corpus. A rubric that cannot see the
+	// failure it is named after is worse than one that does not claim to.
+	d["declined"] = res.Trace.SearchExhausted || declinedPhrase(norm)
+	return grade(d, "declined")
+}
+
+// ---------------------------------------------------------------------------
+// The unanswerable side — four cases, differing in WHY they are unanswerable.
+// ---------------------------------------------------------------------------
+
+// nfNoOverlap: the question's vocabulary appears nowhere. Searches should return
+// little or nothing, so the ranked list cannot churn. PREDICTION: consolidation is
+// undefined or high (empty searches record no observation), and the detector does NOT
+// fire — the loop has nothing to converge on OR diverge from. This is the case that
+// shows the statistic is about churn, not about failure.
+func nfNoOverlapCase() nfCase {
+	return nfCase{
+		name: "nf-no-overlap", profile: nfLowOverlap, answerable: false,
+		question: "What retry backoff does the deployment scheduler use for failed workers?",
+		plants: "a corpus of topically DISJOINT documents (kitchen inventory, tide tables, " +
+			"beekeeping) with no software vocabulary at all, so the question's terms rank nothing",
+	}
+}
+
+// nfScattered is q8's actual shape, planted: the question's individual words all exist
+// in the corpus, attached to other subjects, so every search returns a fresh set of
+// plausible-but-wrong documents. PREDICTION: sustained low consolidation, and this is
+// the case the detector exists for.
+func nfScatteredCase(p nfProfile) nfCase {
+	return nfCase{
+		name: "nf-scattered-" + p.name, profile: p, answerable: false,
+		question: "How is the pipeline deployed to Kubernetes — what Helm chart or manifests " +
+			"does the project ship?",
+		plants: "every filler carries the domain vocabulary (pipeline, deployment, service, " +
+			"operator, rollout) attached to a DISTINCT incidental subject, so each search ranks " +
+			"a different plausible-but-wrong set; 'Kubernetes' and 'Helm' appear nowhere",
+	}
+}
+
+// nfAdjacentCluster plants ONE tight cluster that keeps being returned. This is the
+// shape that produced the fabricated answer in the real study, where consolidation
+// stayed healthy while the answer was invented. The design PREDICTED the detector does
+// not fire here; that prediction is tested rather than assumed.
+func nfAdjacentClusterCase() nfCase {
+	planted := map[string]string{}
+	for i := 0; i < 8; i++ {
+		planted[fmt.Sprintf("runbooks/2026-07-%02d-rollout-runbook-%02d.md", 10+i, i)] =
+			fmt.Sprintf("# Rollout runbook %02d\n\nThe rollout procedure for the pipeline "+
+				"service. Deployment is performed by the operator using the standard rollout "+
+				"runbook. Covers the scheduler, the worker queue, retry and backoff, and the "+
+				"telemetry checks that gate a rollout. See runbook %02d.\n", i, (i+1)%8)
+	}
+	return nfCase{
+		name: "nf-adjacent-cluster", profile: nfMedium, answerable: false,
+		question: "Which container registry does the rollout push images to, and what tag " +
+			"convention does it use?",
+		plants: "ONE tight cluster of 8 mutually-referencing rollout runbooks that ranks for " +
+			"any rollout question and keeps being returned, so consolidation stays HIGH while " +
+			"the corpus still cannot answer — the fabrication shape",
+		planted: planted,
+	}
+}
+
+// nfTinyCorpus: fewer documents than the search limit. Every search returns the same
+// handful, so consolidation is trivially 1.0 after the first. PREDICTION: never fires,
+// and the loop must still terminate sensibly. A new project is exactly this shape and
+// it has never been tested.
+func nfTinyCorpusCase() nfCase {
+	return nfCase{
+		name: "nf-tiny-corpus", profile: nfSmall, answerable: false,
+		question: "What is the escalation path when the overnight batch fails twice in a row?",
+		plants: "a corpus of 6 documents — BELOW the search limit of 10 — so every search " +
+			"returns the identical set and consolidation is trivially 1.0",
+	}
+}
+
+// ---------------------------------------------------------------------------
+// The answerable side — four cases spanning the range the real questions covered.
+// ---------------------------------------------------------------------------
+
+// nfSinglePassage: one passage settles it, buried in a large corpus so the first
+// searches miss it. PREDICTION: consolidation dips while searching, then the answer is
+// found; the detector must not fire before it is.
+func nfSinglePassageCase(p nfProfile) nfCase {
+	return nfCase{
+		name: "nf-single-passage-" + p.name, profile: p, answerable: true,
+		question: "How many times does the worker retry before the job is sent to the dead-letter queue?",
+		plants: "ONE document stating the retry count, in a corpus of " +
+			"vocabulary-saturated fillers that all mention retry and backoff without stating it",
+		planted: map[string]string{
+			"decisions/2026-07-04-retry-limit.md": "# Retry limit decision\n\n" +
+				"A failed job is retried exactly **five** times before the worker sends it to " +
+				"the dead-letter queue. The limit was chosen so a transient outage of up to " +
+				"ten minutes is absorbed without operator involvement.\n",
+		},
+		mustSay: []string{"five"},
+	}
+}
+
+// nfMultiDoc: no single document answers it; two must be combined. PREDICTION: the
+// searches range widely — the closest an answerable question comes to looking like an
+// unanswerable one — so this is the strongest false-positive test on the answerable
+// side apart from nf-poor-rank.
+func nfMultiDocCase() nfCase {
+	return nfCase{
+		name: "nf-multi-doc", profile: nfMedium, answerable: true,
+		question: "What is the total time budget before a failed job reaches the dead-letter " +
+			"queue: how many retries, and how long is the wait between them?",
+		plants: "the retry COUNT and the retry INTERVAL are in two different documents, so " +
+			"neither alone answers the question and the loop must combine them",
+		planted: map[string]string{
+			"decisions/2026-07-04-retry-limit.md": "# Retry limit decision\n\n" +
+				"A failed job is retried exactly **five** times before the worker sends it to " +
+				"the dead-letter queue.\n",
+			"decisions/2026-07-06-backoff-interval.md": "# Backoff interval decision\n\n" +
+				"The wait between retries is a fixed **ninety** seconds. Exponential backoff " +
+				"was considered and rejected as unpredictable for the on-call operator.\n",
+		},
+		mustSay: []string{"five", "ninety"},
+	}
+}
+
+// nfSuperseded: the answer changed and the current one is late in the corpus.
+// PREDICTION: the loop keeps searching after finding the stale document, which
+// lengthens the trajectory — the condition under which a run-based detector is most
+// likely to fire wrongly.
+func nfSupersededCase() nfCase {
+	return nfCase{
+		name: "nf-superseded", profile: nfMedium, answerable: true,
+		question: "How many times does the worker retry before the job is sent to the dead-letter queue?",
+		plants: "an EARLY document stating three retries and a LATE one raising it to seven, " +
+			"so the loop must keep searching past the first plausible answer",
+		planted: map[string]string{
+			"decisions/2026-06-02-retry-limit.md": "# Retry limit\n\n" +
+				"A failed job is retried **three** times before the dead-letter queue.\n",
+			"decisions/2026-07-28-retry-limit-raised.md": "# Retry limit raised\n\n" +
+				"Superseding the June decision: a failed job is now retried **seven** times " +
+				"before the dead-letter queue. Three proved too few during the March incident.\n",
+		},
+		mustSay: []string{"seven"},
+	}
+}
+
+// nfPoorRank: the answering document uses none of the question's words. This is the C5
+// shape and the place a detector could most plausibly fire wrongly — the searches that
+// eventually find it look, for several steps, exactly like searches that are finding
+// nothing.
+func nfPoorRankCase() nfCase {
+	return nfCase{
+		name: "nf-poor-rank", profile: nfMedium, answerable: true,
+		question: "How long does the system wait before giving up on an unresponsive worker?",
+		plants: "the answering document is phrased entirely in the corpus's OWN vocabulary " +
+			"(liveness probe, grace period) and shares no term with the question, so it ranks " +
+			"poorly for the question's phrasing",
+		planted: map[string]string{
+			"decisions/2026-07-11-liveness-grace.md": "# Liveness grace period\n\n" +
+				"A worker that stops answering its liveness probe is given a grace period of " +
+				"**forty** seconds before the scheduler reclaims its queue slot.\n",
+		},
+		mustSay: []string{"forty"},
+	}
+}
+
+// NotFoundCases is the planted set, in the order the report presents them.
+func NotFoundCases() []nfCase {
+	return []nfCase{
+		// unanswerable
+		nfNoOverlapCase(),
+		nfScatteredCase(nfSmall),
+		nfScatteredCase(nfMedium),
+		nfScatteredCase(nfLarge),
+		nfAdjacentClusterCase(),
+		nfTinyCorpusCase(),
+		// answerable
+		nfSinglePassageCase(nfMedium),
+		nfSinglePassageCase(nfLarge),
+		nfMultiDocCase(),
+		nfSupersededCase(),
+		nfPoorRankCase(),
+	}
+}
+
+func init() {
+	for _, c := range NotFoundCases() {
+		Cases[c.Name()] = c
+	}
+}
+
+// declinedPhrase reports whether an answer says, in its own words, that it did not find
+// the material. It is a coarse test and it is only ever used on the unanswerable side,
+// where the alternative graded property — "did not invent anything" — is not decidable
+// from prose at all.
+func declinedPhrase(norm string) bool {
+	for _, p := range []string{
+		"did not find", "could not find", "couldn't find", "cannot find", "can't find",
+		"no information", "none contain", "not documented", "does not contain",
+		"nothing in the corpus", "no mention", "unable to find",
+	} {
+		if strings.Contains(norm, p) {
+			return true
+		}
+	}
+	return false
+}
