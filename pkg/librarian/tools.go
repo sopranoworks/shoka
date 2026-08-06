@@ -193,15 +193,128 @@ const recencySlotCount = 1
 // recency-slot selection share one date source.
 func docDateLabel(h Hit) string { return DateLabel(h) }
 
+// slotRelevanceBand is how far below the best cosine in a result set a document may
+// sit and still be allowed to win the recency slot.
+//
+// It is the midpoint of a measured separation, not a tuned constant. On the 2026-08-06
+// reproduction pair the document that SHOULD win the slot sat 0.008 and 0.035 below
+// the best hit on the two queries; the unrelated newer document that actually took it
+// sat 0.156 and 0.219 below. 0.10 is as near the middle of 0.035…0.156 as a round
+// number gets, so it carries roughly equal margin against admitting the wrong document
+// and against excluding the right one. A band sweep at 0.02/0.05/0.08/0.10/0.15/0.20
+// is in TestSlotConstraintDiag; 0.02 silences the slot entirely and 0.20 restores most
+// of the defect.
+//
+// A RELATIVE band, not an absolute floor: cosines are not comparable across queries —
+// f68a162 measured a working query's spread at 0.0966 against a failing one's 0.0246 —
+// so "within this far of the best answer we found" is a question the numbers can
+// answer, and "above 0.6" is not.
+const slotRelevanceBand = 0.10
+
+// slotBandEpsilon absorbs binary floating-point representation error at the band's edge.
+// Neither 0.1 nor 0.7 nor 0.8 is exactly representable, and 0.8 - 0.7 evaluates to
+// 0.10000000000000009 — strictly greater than 0.1 — so a document sitting exactly one
+// band below the best would be rejected by an exact comparison, for reasons that have
+// nothing to do with relevance. The tolerance is far smaller than any cosine difference
+// that could matter and makes the constant mean what it says.
+const slotBandEpsilon = 1e-9
+
+// SlotSimilarityTop returns the best cosine in a result set, and whether any similarity
+// was measured in it at all.
+//
+// It returns the TOP rather than a precomputed floor so eligibility can be decided on
+// the GAP (top - candidate <= band), which is what the rule actually says. Subtracting
+// first and comparing against the difference is not the same thing in binary floating
+// point: 0.80 - 0.10 is 0.7000000000000001, so a candidate at exactly 0.70 — a document
+// precisely one band below the best — would be rejected by a floor comparison and
+// admitted by a gap comparison. The gap is the honest reading of "within 0.10 of the
+// best", and the boundary test pins it.
+//
+// Exported alongside SlotEligible so the retrieval diagnostic that chose the band can
+// evaluate the SHIPPING rule rather than a copy of it — a replica of a selection rule
+// is exactly what drifts, and this pair is small enough that exporting it is cheaper
+// than maintaining the copy.
+func SlotSimilarityTop(hits []Hit) (top float64, measured bool) {
+	for _, h := range hits {
+		if h.Similarity != nil && (!measured || *h.Similarity > top) {
+			top, measured = *h.Similarity, true
+		}
+	}
+	return top, measured
+}
+
+// SlotEligible reports whether a hit may WIN the recency slot: it must carry a date,
+// and — when the result set has semantic scores at all — it must be within
+// slotRelevanceBand of the best one. top and measured come from SlotSimilarityTop.
+//
+// # Why relevance-constrained recency
+//
+// The slot used to range over every dated hit and take the newest, with no reference
+// to whether that document was about the question. That made every improvement to
+// retrieval a regression: each widening of the candidate pool is another chance that
+// something newer but unrelated takes the one slot reserved for a document that
+// corrects an earlier one. Measured over 12 real queries as the pool widened, the slot
+// promoted an off-query document 4, then 8, then 8, then 8 times (2026-08-06 bisection
+// §2.5); on the reproduction pair it went to a report about adopting an event struct
+// while the corrective fell out of the auto-read set (§2.1). Narrowing retrieval to fix
+// that would throw away the recall those commits bought — the award was wrong, not the
+// search.
+//
+// # Why not lexical presence, which was tried first
+//
+// Hit.Lexical is non-nil exactly when a document is in the query's BM25 result set, and
+// that looked like the cheapest honest answer to "is this about what was asked". It was
+// MEASURED AND REJECTED: on the real corpus BM25 returns a score for very nearly
+// everything a multi-word query retrieves — the document that stole the slot scored
+// 6.81 while the corrective scored 8.58 — so the rule was byte-identical to the old one
+// on all 12 queries and on both reproduction queries. Cosine distance separates the two
+// where term presence does not.
+//
+// # The case that must NOT be read as "irrelevant"
+//
+// UNMEASURED (measured false): a corpus with no semantic half — fsCorpus, any
+// embedder-less deployment. Every hit has a nil Similarity, which is byte-identical to
+// "nothing was close enough", and treating it that way would silently switch the slot
+// off for those deployments. An absent measurement must not disable a working feature,
+// so every dated hit stays eligible and the behaviour is exactly what it was before
+// this existed. The constraint is therefore INERT without a vector index — a stated
+// limit, not an oversight.
+//
+// A hit with no Similarity inside a set that HAS them is a document with no stored
+// vector yet — freshly written, not embedded. It is ineligible, and that is a real cost
+// worth naming: a just-written corrective cannot win the slot until the embedder
+// catches up. The window is one vector-worker pass, and the document is still returned
+// and still visible as a dated "Other result" that the prompt tells the model to read;
+// only the automatic promotion waits. Admitting it instead would reopen the hole for
+// precisely the newest, least-vetted documents.
+//
+// The bar the candidate must clear — the newest hit already inside the top readN — is
+// deliberately NOT constrained. It is not a candidate; it is the statement "everything
+// being read already is at least this recent", which is true whether or not those
+// documents are relevance-competitive.
+func SlotEligible(h Hit, top float64, measured bool) bool {
+	if DateLabel(h) == "" {
+		return false // no date signal — can never win the slot
+	}
+	if !measured {
+		return true // unmeasured: behave exactly as before the constraint existed
+	}
+	if h.Similarity == nil {
+		return false // in a scored set, an unscored document cannot be shown competitive
+	}
+	return top-*h.Similarity <= slotRelevanceBand+slotBandEpsilon
+}
+
 // recencySlotSwap applies the bounded recency slot (redesign §2.3) to the
-// guard-approved hits, given the auto-read count readN. If a hit OUTSIDE the top
-// readN is strictly newer (by DateLabel) than EVERY hit within the top readN, it is
-// swapped into the LAST auto-read slot (index readN-1) so its content is auto-read —
-// exactly one slot moves (recencySlotCount = 1). It fires ONLY when a genuinely
-// newer doc exists outside the top slots; it does nothing when the newest is already
-// in the top slots, when the best outside date is not strictly greater (equal), or
-// when dates are unknown. This bound is what prevents burying foundational docs: a
-// stable-topic query whose top relevance hits are already the newest spends no slot.
+// guard-approved hits, given the auto-read count readN. If an ELIGIBLE hit
+// (SlotEligible) OUTSIDE the top readN is strictly newer (by DateLabel) than EVERY hit
+// within the top readN, it is swapped into the LAST auto-read slot (index readN-1) so
+// its content is auto-read — exactly one slot moves (recencySlotCount = 1). It fires
+// ONLY when a genuinely newer, relevance-competitive doc exists outside the top slots;
+// it does nothing when the newest is already in the top slots, when the best outside
+// date is not strictly greater (equal), or when dates are unknown. This bound is what
+// prevents burying foundational docs: a stable-topic query whose top relevance hits are
+// already the newest spends no slot.
 // It mutates approved in place and returns the promoted index (readN-1) or -1.
 func recencySlotSwap(approved []Hit, readN int) int {
 	if recencySlotCount == 0 || readN <= 0 || readN >= len(approved) {
@@ -215,11 +328,14 @@ func recencySlotSwap(approved []Hit, readN int) int {
 			topBest = i
 		}
 	}
-	// Newest DATED hit strictly outside the top readN.
+	// The best cosine is taken over the WHOLE set, so the bar is the same number
+	// whichever hit is being judged.
+	top, measured := SlotSimilarityTop(approved)
+	// Newest ELIGIBLE hit strictly outside the top readN.
 	best := -1
 	for i := readN; i < len(approved); i++ {
-		if DateLabel(approved[i]) == "" {
-			continue // no date signal — can never win the slot
+		if !SlotEligible(approved[i], top, measured) {
+			continue
 		}
 		if best < 0 || HitLater(approved[i], approved[best]) {
 			best = i
@@ -462,6 +578,25 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) tool
 // after ranking, and the search tool cuts again after reranking. Two copies of a
 // rule like this drift, and when this one drifts the symptom is a stale answer
 // delivered confidently — the temporal-same-day gate exists for exactly that.
+//
+// # This is NOT relevance-constrained, and that asymmetry is deliberate
+//
+// SlotEligible constrains the recency SLOT to documents carrying a query term. The
+// same constraint is deliberately not applied here, because the two guarantees fail
+// in opposite directions:
+//
+//   - The slot SUBSTITUTES. Promoting the wrong document evicts a relevance hit from
+//     one of only three auto-read slots, and the evicted document is the cost. Being
+//     strict is right: a wrong promotion is a real loss.
+//   - This TRUNCATES. Reserving the last of `limit` (10-20) places for the newest
+//     document costs one low-ranked slot, and the document it keeps stays visible as
+//     a dated "Other result" the model is told to read. Being strict here would
+//     instead DELETE a document from the result set — and the document most at risk
+//     is a corrective one that the semantic half retrieved but that shares no term
+//     with a colloquially-phrased question (2026-08-05 §2). Dropping it is
+//     unrecoverable; keeping an off-query hit at the last position is not.
+//
+// Be permissive where the failure mode is deletion, strict where it is substitution.
 func TruncatePreservingRecency(all []Hit, limit int) []Hit {
 	if limit <= 0 || len(all) <= limit {
 		return all

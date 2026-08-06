@@ -20,11 +20,21 @@ import (
 // Corpus adapter can supply it; the zero value means "unknown", in which case the
 // tool layer falls back to the filename date. It is the signal behind the
 // temporal-awareness annotation (later documents may supersede earlier ones).
+// Lexical and Similarity are the hit's two relevance signals, carried through so
+// the recency slot can ask whether a candidate is about the QUESTION before handing
+// it the one auto-read slot reserved for recency. Both are nil when the corpus could
+// not measure them, and nil means "not measured" — never "scored zero". A term that
+// occurs in every document legitimately scores 0.0 while still being present, and a
+// corpus with no lexical half measures nothing at all; collapsing those two into a
+// zero is the mistake this pointer exists to prevent (see coverage.go).
 type Hit struct {
 	Path     string
 	Snippet  string
 	Offset   int
 	Modified time.Time
+
+	Lexical    *float64 // BM25 term score; non-nil exactly when the document contains a query term
+	Similarity *float64 // cosine to the query; non-nil when the document has a stored vector
 }
 
 // DateLabel returns a hit's YYYY-MM-DD recency label, filename date FIRST (a date

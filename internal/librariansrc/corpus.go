@@ -346,7 +346,14 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 func hitsFromMatches(ms []storage.SearchMatch) []librarian.Hit {
 	hits := make([]librarian.Hit, 0, len(ms))
 	for _, m := range ms {
-		h := librarian.Hit{Path: m.Path, Snippet: m.Snippet, Offset: m.Offset}
+		// Carry BOTH relevance signals through. They are what lets the recency slot
+		// ask whether a candidate is about the question; without them the slot can
+		// only ask which document is newest, which is how it came to be awarded to a
+		// report about an event struct (2026-08-06 bisection §2.1).
+		h := librarian.Hit{
+			Path: m.Path, Snippet: m.Snippet, Offset: m.Offset,
+			Lexical: m.Lexical, Similarity: m.Similarity,
+		}
 		if m.Match == "semantic" {
 			h.Snippet = strings.Join(strings.Fields(m.Snippet), " ")
 			if h.Snippet == "" {
