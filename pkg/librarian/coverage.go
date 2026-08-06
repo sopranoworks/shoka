@@ -3,7 +3,6 @@ package librarian
 import (
 	"fmt"
 	"strings"
-	"sync"
 )
 
 // Lexical coverage, observing-only.
@@ -14,11 +13,10 @@ import (
 // it reaches the two classes consolidation is structurally blind to (no vocabulary
 // overlap; a corpus below the search limit).
 //
-// # Nothing refuses on it
+// # It now feeds the refusal
 //
-// This records and logs. No behaviour depends on it, by design and not by omission: a
-// detector whose threshold is calibrated against a proxy statistic can be inert on real
-// questions, so a rule needs the real-corpus distribution behind it.
+// searchExhaustion reads it. See notfound.go for the run length and why it is two rather
+// than one.
 //
 // # What it is NOT
 //
@@ -74,57 +72,6 @@ func (c SearchCoverage) Uncovered() bool { return c.Known && c.Total > 0 && c.Co
 type LexicalCoverage interface {
 	// CoverageOfLastSearch reports the coverage of the most recent Search call.
 	CoverageOfLastSearch() SearchCoverage
-}
-
-// coverageLog accumulates one attempt's coverage observations.
-//
-// Per attempt rather than per Ask, matching how the consolidation tracker is scoped, so
-// the two describe the same span and a reader comparing them is comparing like with like.
-//
-// A nil *coverageLog is valid and inert at every call site, which is what lets the tool
-// layer take one unconditionally.
-type coverageLog struct {
-	mu   sync.Mutex
-	obs  []SearchCoverage
-	run  int // current consecutive-uncovered run
-	best int // longest consecutive-uncovered run seen
-}
-
-func newCoverageLog() *coverageLog { return &coverageLog{} }
-
-// observe records one search. An unmeasurable search (Known false) does not extend an
-// uncovered run and does not break one: it says nothing, so it must not be read as
-// either. The searches on each side of it stay adjacent.
-func (l *coverageLog) observe(c SearchCoverage) {
-	if l == nil {
-		return
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.obs = append(l.obs, c)
-	if !c.Known {
-		return
-	}
-	if c.Uncovered() {
-		l.run++
-		if l.run > l.best {
-			l.best = l.run
-		}
-		return
-	}
-	l.run = 0
-}
-
-// stat returns the observations and the longest uncovered run. The run is RECORDED, not
-// acted on — recording it is what makes the real-corpus distribution collectable without
-// shipping a refusal.
-func (l *coverageLog) stat() ([]SearchCoverage, int) {
-	if l == nil {
-		return nil, 0
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return append([]SearchCoverage(nil), l.obs...), l.best
 }
 
 // formatCoverage renders the per-search counts for the log line, in order, as
