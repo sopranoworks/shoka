@@ -313,7 +313,13 @@ func TestModelComparison(t *testing.T) {
 				stable = 0
 			}
 			prev = embedded
-			if stable >= 3 && embedded > 0 {
+			// NOT "&& embedded > 0". The counter is per PROCESS, and each block is a
+			// fresh `go test`: once the index is complete there is nothing left to
+			// embed, so it sits at zero forever and the wait ran to its full deadline
+			// — an hour per block, for an index that was already built. Stability is
+			// the condition; a zero that has stopped moving is exactly as settled as a
+			// large one that has. The serve check below is what proves it is usable.
+			if stable >= 3 {
 				t.Logf("vector index settled: embedded=%d failed_embed=%d sweeps=%d",
 					embedded, failed, s.VectorSweepRuns())
 				break

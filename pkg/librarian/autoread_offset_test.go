@@ -54,7 +54,7 @@ func TestAutoRead_ReadsAtTheMatchNotFromTheTop(t *testing.T) {
 		"the needle must be beyond the truncation point, or this proves nothing")
 
 	c := &offsetCorpus{inner: NewFSCorpus(root), hits: []Hit{{Path: "big.md", Offset: needleLine, Snippet: needle}}}
-	search := searchDispatch(NewGuard(root, nil), c, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil, nil)
 	res := search(context.Background(), json.RawMessage(`{"query":"haiku"}`))
 
 	assert.False(t, res.isError)
@@ -78,7 +78,7 @@ func TestAutoRead_ZeroOffsetStillReadsTheWholeDocument(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "a.md"), []byte("---\nstatus: active\n---\nbody text here\n"), 0o644))
 
 	c := &offsetCorpus{inner: NewFSCorpus(root), hits: []Hit{{Path: "a.md", Offset: 0, Snippet: "body"}}}
-	search := searchDispatch(NewGuard(root, nil), c, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil, nil)
 	res := search(context.Background(), json.RawMessage(`{"query":"body"}`))
 
 	require.NotEmpty(t, c.reads)
@@ -99,7 +99,7 @@ func TestAutoRead_DocumentThatFitsIsKeptWholeEvenWithAnOffset(t *testing.T) {
 	require.Less(t, len(body), autoReadMaxChars)
 
 	c := &offsetCorpus{inner: NewFSCorpus(root), hits: []Hit{{Path: "small.md", Offset: 5, Snippet: "more lines"}}}
-	search := searchDispatch(NewGuard(root, nil), c, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil, nil)
 	res := search(context.Background(), json.RawMessage(`{"query":"layout"}`))
 
 	assert.Contains(t, res.content, "The current layout is bare.", "the opening survives")
