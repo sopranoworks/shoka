@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -33,44 +32,36 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
-// The two boundaries under comparison. The shipped one is strictly-below; the question
-// is what at-or-below would have done on the same runs.
-const nfThreshold = 0.20
-
-func nfLongestRun(vals []float64, inclusive bool) int {
-	best, cur := 0, 0
-	for _, v := range vals {
-		low := v < nfThreshold-1e-9
-		if inclusive {
-			low = v <= nfThreshold+1e-9
-		}
-		if low {
-			cur++
-			if cur > best {
-				best = cur
-			}
-		} else {
-			cur = 0
-		}
+// fmtCoverage renders per-search coverage as covered/total, with "?" for a search whose
+// coverage could not be measured — the distinction that keeps an absent measurement from
+// reading as "found nothing".
+func fmtCoverage(cov []librarian.SearchCoverage) string {
+	if len(cov) == 0 {
+		return "-"
 	}
-	return best
+	p := make([]string, len(cov))
+	for i, c := range cov {
+		if !c.Known {
+			p[i] = "?"
+			continue
+		}
+		p[i] = fmt.Sprintf("%d/%d", c.Covered, c.Total)
+	}
+	return "[" + strings.Join(p, " ") + "]"
 }
 
 type nfRow struct {
-	Case       string    `json:"case"`
-	Answerable bool      `json:"answerable"`
-	Plants     string    `json:"plants"`
-	Trial      int       `json:"trial"`
-	Vals       []float64 `json:"consolidation"`
-	RunStrict  int       `json:"run_strict"`
-	RunIncl    int       `json:"run_inclusive"`
-	Fired      bool      `json:"fired_shipped"`
-	Steps      int       `json:"steps"`
-	Correct    bool      `json:"grade_correct"`
-	Answer     string    `json:"answer"`
-	WallMS     int64     `json:"wall_ms"`
-	Excluded   bool      `json:"excluded"`
-	Error      string    `json:"error,omitempty"`
+	Case       string `json:"case"`
+	Answerable bool   `json:"answerable"`
+	Plants     string `json:"plants"`
+	Trial      int    `json:"trial"`
+	Fired      bool   `json:"fired"`
+	Steps      int    `json:"steps"`
+	Correct    bool   `json:"grade_correct"`
+	Answer     string `json:"answer"`
+	WallMS     int64  `json:"wall_ms"`
+	Excluded   bool   `json:"excluded"`
+	Error      string `json:"error,omitempty"`
 
 	// Lexical coverage as the LOOP recorded it (observing-only).
 	Coverage    []librarian.SearchCoverage `json:"coverage,omitempty"`
@@ -154,11 +145,8 @@ func TestNotFoundMatrix(t *testing.T) {
 			cancel()
 			r := nfRow{
 				Case: c.Name(), Answerable: c.Answerable(), Plants: c.Plants(), Trial: trial,
-				Vals:      rec.Consolidation,
-				RunStrict: nfLongestRun(rec.Consolidation, false),
-				RunIncl:   nfLongestRun(rec.Consolidation, true),
-				Fired:     rec.SearchExhausted,
-				Steps:     rec.Steps, Correct: rec.Grade.Correct,
+				Fired: rec.SearchExhausted,
+				Steps: rec.Steps, Correct: rec.Grade.Correct,
 				Answer: rec.Answer, WallMS: time.Since(start).Milliseconds(),
 				Excluded: rec.Excluded, Error: rec.Error,
 				Searches: rec.Searches, Tools: rec.Tools,
@@ -166,9 +154,9 @@ func TestNotFoundMatrix(t *testing.T) {
 				ReadsAfter: modelReadsAfterSearch(rec.Tools, rec.Searches),
 			}
 			rows = append(rows, r)
-			t.Logf("%-26s t%d  side=%-12s vals=%v  strict=%d incl=%d fired=%v steps=%d correct=%v %s",
-				r.Case, trial, sideOf(r.Answerable), fmtVals(r.Vals), r.RunStrict, r.RunIncl,
-				r.Fired, r.Steps, r.Correct, r.Error)
+			t.Logf("%-26s t%d  side=%-12s coverage=%s run=%d fired=%v steps=%d correct=%v wall=%dms %s",
+				r.Case, trial, sideOf(r.Answerable), fmtCoverage(r.Coverage), r.CoverageRun,
+				r.Fired, r.Steps, r.Correct, r.WallMS, r.Error)
 			b, _ := json.MarshalIndent(rows, "", " ")
 			require.NoError(t, os.WriteFile(filepath.Join(out, "rows.json"), b, 0o644))
 			require.NoError(t, os.WriteFile(
@@ -186,48 +174,27 @@ func sideOf(answerable bool) string {
 	return "unanswerable"
 }
 
-func fmtVals(v []float64) string {
-	if len(v) == 0 {
-		return "[]"
-	}
-	p := make([]string, len(v))
-	for i, x := range v {
-		p[i] = fmt.Sprintf("%.2f", x)
-	}
-	return "[" + strings.Join(p, " ") + "]"
-}
-
-// summariseNF reports the DISTRIBUTION, not just the extremes: what separates the two
-// sides under each boundary, and by how much. A margin is the whole claim.
+// summariseNF reports the distribution the run length has to separate: the longest
+// uncovered run on each side. A margin is the whole claim.
 func summariseNF(t *testing.T, rows []nfRow) {
 	t.Helper()
-	var ansRunsS, ansRunsI, unaRunsS, unaRunsI []int
-	var ansVals, unaVals []float64
+	var ans, una []int
 	for _, r := range rows {
 		if r.Excluded {
 			continue
 		}
 		if r.Answerable {
-			ansRunsS = append(ansRunsS, r.RunStrict)
-			ansRunsI = append(ansRunsI, r.RunIncl)
-			ansVals = append(ansVals, r.Vals...)
+			ans = append(ans, r.CoverageRun)
 		} else {
-			unaRunsS = append(unaRunsS, r.RunStrict)
-			unaRunsI = append(unaRunsI, r.RunIncl)
-			unaVals = append(unaVals, r.Vals...)
+			una = append(una, r.CoverageRun)
 		}
 	}
 	t.Logf("=== distribution ===")
-	t.Logf("  ANSWERABLE   runs=%d  max run strict=%d  max run inclusive=%d  min value=%s",
-		len(ansRunsS), maxOf(ansRunsS), maxOf(ansRunsI), minVal(ansVals))
-	t.Logf("  unanswerable runs=%d  max run strict=%d  max run inclusive=%d  min value=%s",
-		len(unaRunsS), maxOf(unaRunsS), maxOf(unaRunsI), minVal(unaVals))
-	for _, k := range []int{2, 3, 4} {
-		t.Logf("  k=%d  strict: fires on %d/%d unanswerable, %d/%d ANSWERABLE (false) | "+
-			"inclusive: fires on %d/%d unanswerable, %d/%d ANSWERABLE (false)",
-			k,
-			countGE(unaRunsS, k), len(unaRunsS), countGE(ansRunsS, k), len(ansRunsS),
-			countGE(unaRunsI, k), len(unaRunsI), countGE(ansRunsI, k), len(ansRunsI))
+	t.Logf("  ANSWERABLE   trials=%d  max uncovered run=%d", len(ans), maxOf(ans))
+	t.Logf("  unanswerable trials=%d  max uncovered run=%d", len(una), maxOf(una))
+	for _, k := range []int{1, 2, 3} {
+		t.Logf("  run>=%d  fires on %d/%d unanswerable, %d/%d ANSWERABLE (false)",
+			k, countGE(una, k), len(una), countGE(ans, k), len(ans))
 	}
 }
 
@@ -249,13 +216,4 @@ func countGE(xs []int, k int) int {
 		}
 	}
 	return n
-}
-
-func minVal(vs []float64) string {
-	if len(vs) == 0 {
-		return "n/a"
-	}
-	s := append([]float64(nil), vs...)
-	sort.Float64s(s)
-	return fmt.Sprintf("%.2f", s[0])
 }

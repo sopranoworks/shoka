@@ -56,7 +56,7 @@ type searchArgs struct {
 // write/delete/move (B-49 — an out-of-bounds operation is not a registered
 // hand). Every dispatch runs through the guard BEFORE the corpus is touched,
 // and every search hit is guard-filtered before the model sees it.
-func buildTools(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, cl *coverageLog) []tool {
+func buildTools(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) []tool {
 	return []tool{
 		{
 			def: llm.ToolDef{
@@ -104,7 +104,7 @@ func buildTools(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, cl *cove
 				},
 				Required: []string{"query"},
 			},
-			dispatch: searchDispatch(g, c, rr, sx, cl),
+			dispatch: searchDispatch(g, c, rr, sx),
 		},
 	}
 }
@@ -289,7 +289,7 @@ func dateStatusMeta(date, status string) string {
 	}
 }
 
-func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, cl *coverageLog) toolFunc {
+func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) toolFunc {
 	return func(ctx context.Context, input json.RawMessage) toolResult {
 		var args searchArgs
 		if err := json.Unmarshal(input, &args); err != nil {
@@ -312,16 +312,15 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, cl *
 		}
 		hits, err := c.Search(ctx, args.Query, fetch)
 		// Read coverage IMMEDIATELY after the search, before anything else can call
-		// Search again — the corpus holds it for its most recent call only. Observed
-		// here rather than after the trim because it describes what RETRIEVAL found;
-		// the guard drops paths for access reasons that have nothing to do with
-		// whether the query's terms appear in the corpus.
+		// Search again — the corpus holds it for its most recent call only.
+		//
+		// A corpus without the capability yields the ZERO SearchCoverage, i.e. Known
+		// false, which never extends a run. That is the whole safety property now that
+		// a refusal is wired: an absent measurement must not be readable as "found
+		// nothing".
+		var cov SearchCoverage
 		if lc, ok := c.(LexicalCoverage); ok {
-			cl.observe(lc.CoverageOfLastSearch())
-		} else {
-			// No capability ⇒ no observation at all. Recording a zero here would make
-			// every fsCorpus search look maximally uncovered.
-			cl.observe(SearchCoverage{})
+			cov = lc.CoverageOfLastSearch()
 		}
 		if err != nil {
 			res.content, res.isError = fmt.Sprintf("search failed: %v", err), true
@@ -353,11 +352,11 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, cl *
 		// what the temporal-same-day gate caught when this trim was first written.
 		approved = TruncatePreservingRecency(approved, args.Limit)
 
-		// Observe the ranked list HERE — after the guard, the reranker and the trim,
-		// because this is exactly the set the model is given, and consolidation is a
-		// statement about what the model got to converge on. Observing the wide
-		// pre-rerank fetch would measure something the model never saw.
-		sx.observe(args.Query, approved)
+		// Record the search: the query, what the model was given, and the coverage read
+		// above. The coverage describes what RETRIEVAL found, which is why it is taken
+		// at the corpus call rather than here — the guard drops paths for access reasons
+		// that have nothing to do with whether the query's terms appear in the corpus.
+		sx.observe(args.Query, approved, cov)
 
 		if len(approved) == 0 {
 			res.content = "(no matches)"

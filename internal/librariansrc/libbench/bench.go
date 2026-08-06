@@ -104,11 +104,11 @@ type TrialRecord struct {
 	// per-search VALUES rather than a verdict, because a boundary can only be judged
 	// against the distribution it has to separate — a record holding only "did it
 	// fire" cannot answer what a different boundary would have done.
-	SearchExhausted bool      `json:"search_exhausted"`
-	Consolidation   []float64 `json:"consolidation,omitempty"`
+	SearchExhausted bool `json:"search_exhausted"`
 
-	// Lexical coverage, observing-only (2026-08-05). Recorded so the planted cases can
-	// pin the counts and so the real-corpus distribution can be collected later.
+	// Lexical coverage (2026-08-05) — now the statistic SearchExhausted is decided by.
+	// Recorded so the planted cases can pin the counts and the run length can be
+	// re-judged against a real distribution.
 	Coverage    []librarian.SearchCoverage `json:"coverage,omitempty"`
 	CoverageRun int                        `json:"coverage_run"`
 
@@ -308,7 +308,6 @@ func populate(rec *TrialRecord, res librarian.Result) {
 	rec.ForcedFinal = res.Trace.ForcedFinal
 	rec.MaxContextChars = res.Trace.MaxContextChars
 	rec.SearchExhausted = res.Trace.SearchExhausted
-	rec.Consolidation = res.Trace.Consolidation
 	rec.Coverage = res.Trace.Coverage
 	rec.CoverageRun = res.Trace.CoverageRun
 

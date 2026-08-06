@@ -328,21 +328,22 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: resultBlocks})
 		tr.AdmittedChars = admitted
 
-		// Stop as soon as the searches stop converging. Checked HERE — after this
+		// Stop as soon as the searches stop finding anything. Checked HERE — after this
 		// step's results are in and before another round-trip is spent — because the
-		// evidence is complete the moment the third consecutive low search returns,
+		// evidence is complete the moment the second consecutive uncovered search
+		// returns,
 		// and every step after it is known in advance to produce the same nothing.
 		// The answer is the honest statement, and the caller gets a Result rather
 		// than an error: this is a successful outcome of a different kind.
 		if sx.exhausted() {
 			tr.SearchExhausted = true
 			tr.Steps = step + 1
-			vals, longest, _ := sx.stat()
-			log.Info("librarian: searches stopped converging; answering not-found",
+			cov, longest, _ := sx.stat()
+			log.Info("librarian: searches found nothing lexically; answering not-found",
 				slog.Int("steps", tr.Steps),
 				slog.Int("tool_calls", len(calls)),
-				slog.Int("longest_low_run", longest),
-				slog.String("consolidation", formatConsolidation(vals)))
+				slog.Int("longest_uncovered_run", longest),
+				slog.String("coverage", formatCoverage(cov)))
 			return sx.notFoundAnswer(), calls, tr, nil
 		}
 

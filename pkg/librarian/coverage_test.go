@@ -16,12 +16,13 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
-// Lexical coverage is OBSERVING-ONLY (2026-08-05).
+// Lexical coverage decides the not-found outcome (2026-08-05).
 //
-// The consolidation detector shipped active on planted evidence and was inert until a
-// real question exposed it. This ships the opposite way round, and the most important
-// property to pin is the negative one: recording the signal changes nothing. A test that
-// only checked the counts would pass just as well on a build that had started refusing.
+// It shipped observing-only first and was measured across the planted matrix before
+// anything read it — longest uncovered run 0 for all ten answerable trials, up to 3 on the
+// unanswerable side — and only then was the refusal wired. These pin both directions: that
+// two consecutive uncovered searches DO stop the loop, and that the conditions which must
+// never stop it still do not.
 
 // coveringCorpus is a corpus that implements LexicalCoverage and reports whatever it is
 // told to, so a test can drive the exact condition a refusal would key on.
@@ -98,51 +99,45 @@ func askWithCoverage(t *testing.T, c Corpus, root string, searches int) (Result,
 	return res, err, client
 }
 
-// TestCoverage_NothingRefuses is the property this directive exists to guarantee. Six
-// consecutive fully-uncovered searches — beyond any candidate rule discussed — and the
-// loop must run to its natural end with the model's own answer.
-func TestCoverage_NothingRefuses(t *testing.T) {
+// TestCoverage_RefusesAfterTwoUncovered is the change this directive makes. A model that
+// would have searched six times stops after two, and the caller gets the honest statement
+// instead of whatever the model would have invented.
+func TestCoverage_RefusesAfterTwoUncovered(t *testing.T) {
 	root := coverageCorpusRoot(t, 10)
 	c := &coveringCorpus{root: root, cov: SearchCoverage{Covered: 0, Total: 10, Known: true}}
 
 	res, err, client := askWithCoverage(t, c, root, 6)
 
-	require.NoError(t, err)
-	assert.Equal(t, "the answer is forty", res.Answer,
-		"the model's own answer, not a not-found outcome")
-	assert.False(t, res.Trace.SearchExhausted, "no refusal of any kind")
-	assert.Equal(t, 7, client.calls, "the loop ran to its natural end — six searches then an answer")
-	assert.Equal(t, 6, c.searches)
-
-	// And the signal WAS recorded while changing nothing.
-	require.Len(t, res.Trace.Coverage, 6)
-	assert.Equal(t, 6, res.Trace.CoverageRun, "the run is recorded")
-	assert.Equal(t, 6, countUncovered(res.Trace.Coverage))
+	require.NoError(t, err, "searched-and-did-not-find is a successful outcome, not an error")
+	assert.True(t, res.Trace.SearchExhausted)
+	assert.Contains(t, res.Answer, "did not find material answering this question")
+	assert.Equal(t, 2, c.searches, "it stopped at the second uncovered search, not the sixth")
+	assert.Equal(t, 2, client.calls, "and spent two model round-trips, not seven")
+	require.Len(t, res.Trace.Coverage, 2)
+	assert.Equal(t, 2, res.Trace.CoverageRun)
 }
 
-// TestCoverage_SameTrajectoryCoveredOrNot compares the two conditions directly: an
-// all-uncovered run and a fully-covered one must produce the identical trajectory. This
-// is the assertion that would fail on a build that had started acting on the signal, and
-// it is stronger than "no error was returned".
-func TestCoverage_SameTrajectoryCoveredOrNot(t *testing.T) {
+// TestCoverage_CoveredSearchesRunToCompletion is the other direction, and the one that
+// matters more: when the query's terms DO appear, the loop is untouched.
+func TestCoverage_CoveredSearchesRunToCompletion(t *testing.T) {
 	root := coverageCorpusRoot(t, 10)
-
-	un := &coveringCorpus{root: root, cov: SearchCoverage{Covered: 0, Total: 10, Known: true}}
-	unRes, unErr, unClient := askWithCoverage(t, un, root, 4)
 
 	cov := &coveringCorpus{root: root, cov: SearchCoverage{Covered: 10, Total: 10, Known: true}}
 	covRes, covErr, covClient := askWithCoverage(t, cov, root, 4)
 
-	require.NoError(t, unErr)
 	require.NoError(t, covErr)
-	assert.Equal(t, covRes.Answer, unRes.Answer, "same answer")
-	assert.Equal(t, covClient.calls, unClient.calls, "same number of model round-trips")
-	assert.Equal(t, covRes.Trace.Steps, unRes.Trace.Steps, "same step count")
-	assert.Equal(t, len(covRes.Calls), len(unRes.Calls), "same tool-call sequence length")
+	assert.False(t, covRes.Trace.SearchExhausted, "a covered question is never refused")
+	assert.Equal(t, "the answer is forty", covRes.Answer, "the model's own answer")
+	assert.Equal(t, 4, cov.searches, "all four searches ran")
+	assert.Equal(t, 5, covClient.calls)
+	assert.Zero(t, covRes.Trace.CoverageRun)
 
-	// Only the RECORD differs.
-	assert.Equal(t, 4, unRes.Trace.CoverageRun)
-	assert.Equal(t, 0, covRes.Trace.CoverageRun)
+	// A PARTIALLY covered search is not uncovered either: one lexical hit is enough.
+	part := &coveringCorpus{root: root, cov: SearchCoverage{Covered: 1, Total: 10, Known: true}}
+	partRes, partErr, _ := askWithCoverage(t, part, root, 4)
+	require.NoError(t, partErr)
+	assert.False(t, partRes.Trace.SearchExhausted)
+	assert.Equal(t, 4, part.searches)
 }
 
 // TestCoverage_CountsAreRight pins the arithmetic, including the mixed case.
@@ -154,17 +149,19 @@ func TestCoverage_CountsAreRight(t *testing.T) {
 		wantUncov    int
 		wantRun      int
 		wantRendered string
+		wantSearches int
 	}{
-		{"fully covered", SearchCoverage{Covered: 10, Total: 10, Known: true}, 0, 0, "10/10 10/10 10/10"},
-		{"fully uncovered", SearchCoverage{Covered: 0, Total: 10, Known: true}, 3, 3, "0/10 0/10 0/10"},
-		{"partly covered is NOT uncovered", SearchCoverage{Covered: 1, Total: 10, Known: true}, 0, 0, "1/10 1/10 1/10"},
-		{"unmeasurable", SearchCoverage{}, 0, 0, "? ? ?"},
+		{"fully covered", SearchCoverage{Covered: 10, Total: 10, Known: true}, 0, 0, "10/10 10/10 10/10", 3},
+		// Stops at the second, so only two observations exist to count.
+		{"fully uncovered", SearchCoverage{Covered: 0, Total: 10, Known: true}, 2, 2, "0/10 0/10", 2},
+		{"partly covered is NOT uncovered", SearchCoverage{Covered: 1, Total: 10, Known: true}, 0, 0, "1/10 1/10 1/10", 3},
+		{"unmeasurable", SearchCoverage{}, 0, 0, "? ? ?", 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &coveringCorpus{root: root, cov: tc.cov}
 			res, err, _ := askWithCoverage(t, c, root, 3)
 			require.NoError(t, err)
-			require.Len(t, res.Trace.Coverage, 3)
+			require.Len(t, res.Trace.Coverage, tc.wantSearches)
 			assert.Equal(t, tc.wantUncov, countUncovered(res.Trace.Coverage))
 			assert.Equal(t, tc.wantRun, res.Trace.CoverageRun)
 			assert.Equal(t, tc.wantRendered, formatCoverage(res.Trace.Coverage))
@@ -176,19 +173,19 @@ func TestCoverage_CountsAreRight(t *testing.T) {
 // nothing, so it must not be read as either evidence. The searches on each side stay
 // adjacent.
 func TestCoverage_UnmeasurableNeitherExtendsNorBreaksARun(t *testing.T) {
-	l := newCoverageLog()
-	l.observe(SearchCoverage{Covered: 0, Total: 10, Known: true})
-	l.observe(SearchCoverage{}) // unmeasurable
-	l.observe(SearchCoverage{Covered: 0, Total: 10, Known: true})
-	obs, run := l.stat()
+	l := newSearchExhaustion()
+	l.observe("q", nil, SearchCoverage{Covered: 0, Total: 10, Known: true})
+	l.observe("q", nil, SearchCoverage{}) // unmeasurable
+	l.observe("q", nil, SearchCoverage{Covered: 0, Total: 10, Known: true})
+	obs, run, _ := l.stat()
 	assert.Len(t, obs, 3)
 	assert.Equal(t, 2, run, "the two uncovered searches stay adjacent across the unmeasurable one")
 
 	// And it does not itself start a run.
-	l2 := newCoverageLog()
-	l2.observe(SearchCoverage{})
-	l2.observe(SearchCoverage{})
-	_, run2 := l2.stat()
+	l2 := newSearchExhaustion()
+	l2.observe("q", nil, SearchCoverage{})
+	l2.observe("q", nil, SearchCoverage{})
+	_, run2, _ := l2.stat()
 	assert.Zero(t, run2)
 }
 
@@ -207,6 +204,7 @@ func TestCoverage_NoCapabilityYieldsNoSignal(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, res.Trace.Coverage, 3, "an observation per search, so the shape is stable")
+	assert.False(t, res.Trace.SearchExhausted, "and — the point — it never refuses")
 	for i, cv := range res.Trace.Coverage {
 		assert.False(t, cv.Known, "search %d must be UNMEASURABLE, not uncovered", i)
 		assert.False(t, cv.Uncovered(), "search %d must never count as uncovered", i)
