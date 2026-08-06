@@ -70,6 +70,51 @@ type nfRow struct {
 	WallMS     int64     `json:"wall_ms"`
 	Excluded   bool      `json:"excluded"`
 	Error      string    `json:"error,omitempty"`
+
+	// Per-search capture (2026-08-05): what each search returned and how early.
+	Searches []libbench.SearchEvent `json:"searches,omitempty"`
+	// ReadsAfter[i] is how many read calls followed search i+1 BEYOND the auto-reads
+	// the search tool performs itself — i.e. reads the model chose to issue. A loop
+	// that discards a whole result set and re-queries is expressing a judgement about
+	// that set, and that judgement is available at search one.
+	ReadsAfter []int    `json:"reads_after_search,omitempty"`
+	Tools      []string `json:"tools,omitempty"`
+}
+
+// modelReadsAfterSearch reconstructs, per search, how many reads the MODEL issued as
+// opposed to the auto-reads the search tool appends. The tool auto-reads min(3, n) of
+// each search's results and those land in the call list immediately after the search, so
+// anything beyond that count before the next search was the model's own choice.
+func modelReadsAfterSearch(tools []string, ev []libbench.SearchEvent) []int {
+	out := make([]int, 0, len(ev))
+	si := -1
+	run := 0
+	flush := func() {
+		if si >= 0 && si < len(ev) {
+			auto := ev[si].Returned
+			if auto > 3 {
+				auto = 3
+			}
+			extra := run - auto
+			if extra < 0 {
+				extra = 0
+			}
+			out = append(out, extra)
+		}
+	}
+	for _, t := range tools {
+		if t == "search" {
+			flush()
+			si++
+			run = 0
+			continue
+		}
+		if t == "read" {
+			run++
+		}
+	}
+	flush()
+	return out
 }
 
 func TestNotFoundMatrix(t *testing.T) {
@@ -111,6 +156,8 @@ func TestNotFoundMatrix(t *testing.T) {
 				Steps:     rec.Steps, Correct: rec.Grade.Correct,
 				Answer: rec.Answer, WallMS: time.Since(start).Milliseconds(),
 				Excluded: rec.Excluded, Error: rec.Error,
+				Searches: rec.Searches, Tools: rec.Tools,
+				ReadsAfter: modelReadsAfterSearch(rec.Tools, rec.Searches),
 			}
 			rows = append(rows, r)
 			t.Logf("%-26s t%d  side=%-12s vals=%v  strict=%d incl=%d fired=%v steps=%d correct=%v %s",
