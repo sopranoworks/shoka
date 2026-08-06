@@ -56,7 +56,7 @@ type searchArgs struct {
 // write/delete/move (B-49 — an out-of-bounds operation is not a registered
 // hand). Every dispatch runs through the guard BEFORE the corpus is touched,
 // and every search hit is guard-filtered before the model sees it.
-func buildTools(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) []tool {
+func buildTools(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, cl *coverageLog) []tool {
 	return []tool{
 		{
 			def: llm.ToolDef{
@@ -104,7 +104,7 @@ func buildTools(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) []tool {
 				},
 				Required: []string{"query"},
 			},
-			dispatch: searchDispatch(g, c, rr, sx),
+			dispatch: searchDispatch(g, c, rr, sx, cl),
 		},
 	}
 }
@@ -289,7 +289,7 @@ func dateStatusMeta(date, status string) string {
 	}
 }
 
-func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) toolFunc {
+func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, cl *coverageLog) toolFunc {
 	return func(ctx context.Context, input json.RawMessage) toolResult {
 		var args searchArgs
 		if err := json.Unmarshal(input, &args); err != nil {
@@ -311,6 +311,18 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) tool
 			fetch = rerankCandidates
 		}
 		hits, err := c.Search(ctx, args.Query, fetch)
+		// Read coverage IMMEDIATELY after the search, before anything else can call
+		// Search again — the corpus holds it for its most recent call only. Observed
+		// here rather than after the trim because it describes what RETRIEVAL found;
+		// the guard drops paths for access reasons that have nothing to do with
+		// whether the query's terms appear in the corpus.
+		if lc, ok := c.(LexicalCoverage); ok {
+			cl.observe(lc.CoverageOfLastSearch())
+		} else {
+			// No capability ⇒ no observation at all. Recording a zero here would make
+			// every fsCorpus search look maximally uncovered.
+			cl.observe(SearchCoverage{})
+		}
 		if err != nil {
 			res.content, res.isError = fmt.Sprintf("search failed: %v", err), true
 			return res

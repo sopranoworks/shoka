@@ -137,6 +137,21 @@ func (o *searchObserver) SetReadBudget(maxChars int) {
 	}
 }
 
+// CoverageOfLastSearch forwards librarian.LexicalCoverage.
+//
+// Forgetting this was a real defect, not a hypothetical one: without it every search in
+// the planted matrix recorded "unmeasurable", because a wrapper that does not forward an
+// optional capability is indistinguishable from a corpus that never had it. That is the
+// same hazard the capability exists to avoid — absent input must not be mistaken for a
+// measurement — arriving from the other direction. Anything that wraps a Corpus must
+// forward every optional capability the wrapped one implements.
+func (o *searchObserver) CoverageOfLastSearch() librarian.SearchCoverage {
+	if c, ok := o.inner.(librarian.LexicalCoverage); ok {
+		return c.CoverageOfLastSearch()
+	}
+	return librarian.SearchCoverage{}
+}
+
 func (o *searchObserver) Events() []SearchEvent {
 	o.mu.Lock()
 	defer o.mu.Unlock()

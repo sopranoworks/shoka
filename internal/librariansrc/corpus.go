@@ -61,6 +61,54 @@ type Corpus struct {
 	namespace string
 	project   string
 	logger    *slog.Logger
+
+	// lastCoverage is the lexical coverage of the most recent Search, for
+	// librarian.LexicalCoverage. Guarded because Search may be called from the tool
+	// layer while a caller reads it; see the interface's doc comment for why holding
+	// this on the corpus at all is acceptable only while one corpus serves one Ask.
+	covMu        sync.Mutex
+	lastCoverage librarian.SearchCoverage
+}
+
+// CoverageOfLastSearch implements librarian.LexicalCoverage — observing-only. Nothing in
+// the loop acts on it; it is recorded so the real-corpus distribution can be collected
+// before any rule is written against it.
+func (c *Corpus) CoverageOfLastSearch() librarian.SearchCoverage {
+	c.covMu.Lock()
+	defer c.covMu.Unlock()
+	return c.lastCoverage
+}
+
+// noteCoverage records one search's coverage. UNKNOWN is the default and the important
+// case: it is what a path with no BM25 half reports, and what a degraded lexical half
+// reports, so neither can masquerade as "found nothing lexically".
+func (c *Corpus) noteCoverage(cov librarian.SearchCoverage) {
+	c.covMu.Lock()
+	c.lastCoverage = cov
+	c.covMu.Unlock()
+}
+
+// coverageOf counts how many matches carry a BM25 score at all. storage.SearchMatch's
+// Lexical is set ONLY when the path is in the BM25 result map, so nil means "this
+// document contains none of the query's terms" — which is different from a score of
+// zero, and a term occurring in every document legitimately scores zero while still
+// being present. Counting entries rather than reading the maximum is what keeps those
+// apart; reading the maximum is the mistake 00f1c10 §1.2 had to re-measure.
+func coverageOf(ms []storage.SearchMatch, degraded bool) librarian.SearchCoverage {
+	if degraded {
+		// A degraded lexical half returns fewer BM25 entries than it should, so a low
+		// count would read as an uncovered query when it is really an unavailable
+		// index. Reporting UNKNOWN is the same choice as not implementing the
+		// capability at all: absent input must not look like a positive signal.
+		return librarian.SearchCoverage{}
+	}
+	cov := librarian.SearchCoverage{Total: len(ms), Known: true}
+	for _, m := range ms {
+		if m.Lexical != nil {
+			cov.Covered++
+		}
+	}
+	return cov
 }
 
 // NewCorpus binds the adapter to a single namespace/project on the given store.
@@ -135,6 +183,11 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 	if limit <= 0 {
 		limit = 20
 	}
+	// Reset coverage to UNKNOWN before every search. Only the hybrid path can measure
+	// it, and without this reset a fulltext-only or degraded search would report the
+	// PREVIOUS search's coverage — a stale positive is worse than no signal, and this
+	// is the one place it could happen.
+	c.noteCoverage(librarian.SearchCoverage{})
 
 	if c.vec == nil {
 		log.Debug("corpus search", slog.String("methods", "fulltext"))
@@ -272,6 +325,7 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 	if err != nil {
 		return nil, err
 	}
+	c.noteCoverage(coverageOf(res.Matches, res.Degraded))
 	hits := hitsFromMatches(res.Matches)
 	c.populateModified(hits)
 	hits = recencyPreservingTruncate(hits, limit)
