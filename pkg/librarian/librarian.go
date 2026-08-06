@@ -128,7 +128,15 @@ type Trace struct {
 	// It carries the VALUES rather than the verdict because a threshold can only be
 	// judged against the distribution it has to separate, and a caller measuring one
 	// boundary against another needs the numbers, not the answer.
-	Consolidation   []float64
+	Consolidation []float64
+
+	// Coverage is the per-search lexical coverage (2026-08-05) and CoverageRun the
+	// longest run of consecutive uncovered searches. Both are OBSERVING-ONLY: nothing in
+	// the loop reads them, and the run in particular is recorded precisely so that a
+	// rule can later be written against a REAL distribution rather than a planted one.
+	Coverage    []SearchCoverage
+	CoverageRun int
+
 	ReduceDepth     int      // summarisation passes performed
 	DroppedDocs     []string // paths admitted as a marker only
 	DroppedChunks   int      // chunk-level drops reported by the corpus
@@ -558,8 +566,9 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		// carrying the previous attempt's paths over would make the second attempt
 		// look consolidated purely because the first had already returned everything.
 		sx := l.newSearchExhaustion()
-		tools := buildTools(guard, corpus, rr, sx)
-		res, err := l.askOnce(ctx, sp, req.Question, tools, window, budgeted, sx)
+		cl := newCoverageLog()
+		tools := buildTools(guard, corpus, rr, sx, cl)
+		res, err := l.askOnce(ctx, sp, req.Question, tools, window, budgeted, sx, cl)
 		res.Trace.BudgetAttempts = attempt + 1
 		if attempt > 0 {
 			res.Trace.BudgetReducedFrom = first.tokens
@@ -684,13 +693,27 @@ func (l *Librarian) reducedWindow(prev windowSpec) windowSpec {
 // askOnce is one full run of the tool-call loop at a given window, plus everything
 // that reads its result: the strip pass, the error oracle, the trace, and the
 // empty-answer contract. Ask calls it once per attempt.
-func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []tool, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion) (Result, error) {
+func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []tool, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion, cl *coverageLog) (Result, error) {
 	answer, calls, lt, err := runLoop(ctx, l.currentClient(), sp, question, tools, l.MaxSteps(), window, budgeted, sx, l.logger())
 	// The statistic is logged on EVERY question, including — especially — when it does
 	// not fire. The threshold was set from one model family on two corpora, and the
 	// separation it rests on is a margin of one search in each direction; the only way
 	// to know whether that margin holds elsewhere is to be able to read the values off
 	// a real deployment rather than to assume they transfer.
+	cov, covRun := cl.stat()
+	// Logged on EVERY question, including when coverage is full. The distribution is
+	// the deliverable: a signal logged only when it looks interesting cannot be watched,
+	// and the run length is RECORDED rather than acted on, which is what makes the
+	// real-corpus measurement possible without shipping a refusal.
+	if len(cov) > 0 {
+		l.logger().Info("librarian: lexical coverage",
+			slog.String("question", truncate(question, 160)),
+			slog.String("per_search", formatCoverage(cov)),
+			slog.Int("searches", len(cov)),
+			slog.Int("uncovered_searches", countUncovered(cov)),
+			slog.Int("longest_uncovered_run", covRun),
+			slog.Bool("acts_on_this", false))
+	}
 	vals, longest, fired := sx.stat()
 	if vals != nil || fired {
 		l.logger().Info("librarian: search consolidation",
@@ -763,6 +786,8 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 			MaxContextChars: lt.MaxContextChars,
 			SearchExhausted: lt.SearchExhausted,
 			Consolidation:   vals,
+			Coverage:        cov,
+			CoverageRun:     covRun,
 			StripPatterns:   patterns,
 
 			BudgetChars:     lt.Budget.AdmissibleChars,

@@ -157,6 +157,9 @@ func TestCoverageProbe(t *testing.T) {
 		for _, p := range set.probes {
 			res, serr := s.SearchFilesHybrid(context.Background(), ns, proj, p.query, "content", 10)
 			require.NoError(t, serr)
+			if res.Degraded {
+				t.Logf("    DEGRADED: %s", res.Notice)
+			}
 			hits, top := 0, 0.0
 			for _, m := range res.Matches {
 				if m.Lexical == nil {
