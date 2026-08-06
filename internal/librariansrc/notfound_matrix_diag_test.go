@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
 // The two boundaries under comparison. The shipped one is strictly-below; the question
@@ -68,6 +69,10 @@ type nfRow struct {
 	WallMS     int64     `json:"wall_ms"`
 	Excluded   bool      `json:"excluded"`
 	Error      string    `json:"error,omitempty"`
+
+	// Lexical coverage as the LOOP recorded it (observing-only).
+	Coverage    []librarian.SearchCoverage `json:"coverage,omitempty"`
+	CoverageRun int                        `json:"coverage_run"`
 
 	// Per-search capture: what each search returned and how early.
 	Searches []libbench.SearchEvent `json:"searches,omitempty"`
@@ -155,6 +160,7 @@ func TestNotFoundMatrix(t *testing.T) {
 				Answer: rec.Answer, WallMS: time.Since(start).Milliseconds(),
 				Excluded: rec.Excluded, Error: rec.Error,
 				Searches: rec.Searches, Tools: rec.Tools,
+				Coverage: rec.Coverage, CoverageRun: rec.CoverageRun,
 				ReadsAfter: modelReadsAfterSearch(rec.Tools, rec.Searches),
 			}
 			rows = append(rows, r)

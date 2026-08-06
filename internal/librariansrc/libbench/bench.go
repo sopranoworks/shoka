@@ -107,6 +107,11 @@ type TrialRecord struct {
 	SearchExhausted bool      `json:"search_exhausted"`
 	Consolidation   []float64 `json:"consolidation,omitempty"`
 
+	// Lexical coverage, observing-only. Recorded so the planted cases can
+	// pin the counts and so the real-corpus distribution can be collected.
+	Coverage    []librarian.SearchCoverage `json:"coverage,omitempty"`
+	CoverageRun int                        `json:"coverage_run"`
+
 	// Searches is the per-search record: what each search returned and
 	// what its score shape was. The per-trial summary cannot answer "how early is this
 	// knowable", which is the whole question about a detector.
@@ -215,6 +220,7 @@ func RunTrial(ctx context.Context, cfg Config, c Case) TrialRecord {
 				s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: cfg.EmbedModel})
 				s.StartVectorWorker(ctx, 0)
 				waitEmbeddings(s, w.Count(), 180*time.Second)
+				waitVectorReady(s, ns, proj, 120*time.Second)
 				embedder = e
 			}
 		}
@@ -298,6 +304,8 @@ func populate(rec *TrialRecord, res librarian.Result) {
 	rec.MaxContextChars = res.Trace.MaxContextChars
 	rec.SearchExhausted = res.Trace.SearchExhausted
 	rec.Consolidation = res.Trace.Consolidation
+	rec.Coverage = res.Trace.Coverage
+	rec.CoverageRun = res.Trace.CoverageRun
 
 	for _, c := range res.Calls {
 		rec.Tools = append(rec.Tools, c.Tool)
@@ -309,6 +317,23 @@ func populate(rec *TrialRecord, res librarian.Result) {
 
 // waitEmbeddings blocks until at least target embeddings finish or the timeout
 // elapses (best-effort — fulltext search still works without a complete index).
+// waitVectorReady waits until a hybrid search stops reporting Degraded.
+//
+// waitEmbeddings alone is not enough: it returns as soon as the embedded COUNT reaches
+// the target, while the project is marked ready only at the END of the reconcile sweep.
+// Searching in that window returns Degraded=true, which the lexical-coverage capability
+// correctly reports as UNMEASURABLE.
+func waitVectorReady(s *storage.FSGitStorage, ns, proj string, timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		res, err := s.SearchFilesHybrid(context.Background(), ns, proj, "readiness probe", "content", 1)
+		if err == nil && !res.Degraded {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
 func waitEmbeddings(s *storage.FSGitStorage, target int, timeout time.Duration) {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
