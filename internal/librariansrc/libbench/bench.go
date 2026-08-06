@@ -107,6 +107,11 @@ type TrialRecord struct {
 	SearchExhausted bool      `json:"search_exhausted"`
 	Consolidation   []float64 `json:"consolidation,omitempty"`
 
+	// Searches is the per-search record (2026-08-05): what each search returned and
+	// what its score shape was. The per-trial summary cannot answer "how early is this
+	// knowable", which is the whole question about a detector that costs 11 minutes.
+	Searches []SearchEvent `json:"searches,omitempty"`
+
 	Tools     []string `json:"tools"`
 	ReadPaths []string `json:"read_paths"`
 
@@ -224,6 +229,10 @@ func RunTrial(ctx context.Context, cfg Config, c Case) TrialRecord {
 		corpus.WithVectorSearch(s)
 		corpus.WithChunkFilter(embedAdapter{embedder}, c.Question())
 	}
+	// Observe every search. The wrapper forwards BudgetedCorpus, so the loop admits
+	// exactly what it would have admitted unobserved.
+	obs := newSearchObserver(corpus, s, ns, proj)
+	var askCorpus librarian.Corpus = obs
 
 	client, err := llm.NewClient(llm.LLMConfig{
 		Provider:    cfg.Provider,
@@ -252,7 +261,7 @@ func RunTrial(ctx context.Context, cfg Config, c Case) TrialRecord {
 		Question:       c.Question(),
 		Root:           root,
 		IgnorePatterns: []string{".shoka*"},
-		Corpus:         corpus,
+		Corpus:         askCorpus,
 	})
 	rec.WallMS = time.Since(start).Milliseconds()
 	if askErr != nil && !errors.Is(askErr, librarian.ErrEmptySynthesis) {
@@ -266,6 +275,7 @@ func RunTrial(ctx context.Context, cfg Config, c Case) TrialRecord {
 	// success).
 
 	populate(&rec, res)
+	rec.Searches = obs.Events()
 	rec.Grade = c.Grade(res)
 	return rec
 }

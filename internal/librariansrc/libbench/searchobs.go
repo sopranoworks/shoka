@@ -1,0 +1,144 @@
+package libbench
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/librarian"
+)
+
+// Per-search observation (2026-08-05).
+//
+// The consolidation detector cannot say anything until several searches have happened —
+// it is 1 − new/returned ACROSS successive searches — and the measured cost of that is
+// 11m26s and ~30 round-trips to reach an error. Whether an unanswerable question is
+// visible earlier is a question about what ONE search already carries, and answering it
+// needs the searches themselves recorded rather than the per-trial summary.
+//
+// This observes; it changes nothing. The corpus it wraps is the same corpus, the results
+// it returns are the results the loop gets, and the scores it records come from a replay
+// of the same deterministic query rather than from a widened seam.
+
+// SearchEvent is one search as the harness saw it.
+type SearchEvent struct {
+	N       int    `json:"n"`     // 1-based search index within the trial
+	Query   string `json:"query"` // the query the model issued
+	StepsMS int64  `json:"since_ask_ms"`
+
+	// What the loop got.
+	Returned int  `json:"returned"` // hits after guard + trim, i.e. what the model saw
+	Zero     bool `json:"zero"`     // the search returned nothing at all
+
+	// The score shape of the returned set, from a REPLAY of the same query through
+	// SearchFilesHybrid. Scores are computed in internal/storage and dropped at the
+	// librarian seam, so this is the only way to see them without widening that seam —
+	// which 497c8dc §0 declined to do for want of exactly this evidence.
+	HasScores  bool    `json:"has_scores"`
+	TopSim     float64 `json:"top_similarity"`
+	MinSim     float64 `json:"min_similarity"`
+	SpreadSim  float64 `json:"spread_similarity"` // top − min across the returned set
+	TopLexical float64 `json:"top_lexical"`
+	// LexicalHits is how many returned documents were in the BM25 result set at all.
+	// It is recorded SEPARATELY from TopLexical because a top score of 0 has three
+	// different causes and they are not the same fact: nothing came back; no returned
+	// document contains a query term (Lexical nil); or a term occurs in EVERY document
+	// so its idf is 0 and its score is legitimately zero. Only the max would conflate
+	// them, and a signal built on the wrong one of the three would not transfer.
+	LexicalHits  int `json:"lexical_hits"`
+	ScoredHits   int `json:"scored_hits"`   // hits carrying a similarity at all
+	ReplayReturn int `json:"replay_return"` // hits the replay saw, before the librarian's trim
+}
+
+// searchObserver wraps a Corpus and records every search that passes through it.
+//
+// It forwards BudgetedCorpus, which is not optional: the librarian type-asserts the
+// corpus for SetReadBudget and silently loses Layer 1's per-document cap if the
+// assertion fails. A wrapper that dropped it would change what the loop admits and the
+// measurement would be of a different system.
+type searchObserver struct {
+	inner    librarian.Corpus
+	store    *storage.FSGitStorage
+	ns, proj string
+	start    time.Time
+
+	mu     sync.Mutex
+	events []SearchEvent
+}
+
+func newSearchObserver(inner librarian.Corpus, s *storage.FSGitStorage, ns, proj string) *searchObserver {
+	return &searchObserver{inner: inner, store: s, ns: ns, proj: proj, start: time.Now()}
+}
+
+func (o *searchObserver) Search(ctx context.Context, query string, limit int) ([]librarian.Hit, error) {
+	hits, err := o.inner.Search(ctx, query, limit)
+
+	ev := SearchEvent{Query: query, StepsMS: time.Since(o.start).Milliseconds()}
+	ev.Returned = len(hits)
+	ev.Zero = len(hits) == 0 && err == nil
+
+	// Replay for the score shape. Deterministic for a fixed index and query (the
+	// reranker is off by default), so this reports the ranking the loop just used.
+	if o.store != nil {
+		if res, rerr := o.store.SearchFilesHybrid(ctx, o.ns, o.proj, query, "content", limit); rerr == nil {
+			ev.ReplayReturn = len(res.Matches)
+			first := true
+			for _, m := range res.Matches {
+				if m.Similarity == nil {
+					continue
+				}
+				ev.ScoredHits++
+				v := *m.Similarity
+				if first {
+					ev.TopSim, ev.MinSim, first = v, v, false
+				}
+				if v > ev.TopSim {
+					ev.TopSim = v
+				}
+				if v < ev.MinSim {
+					ev.MinSim = v
+				}
+			}
+			for _, m := range res.Matches {
+				if m.Lexical == nil {
+					continue
+				}
+				ev.LexicalHits++
+				if *m.Lexical > ev.TopLexical {
+					ev.TopLexical = *m.Lexical
+				}
+			}
+			ev.HasScores = ev.ScoredHits > 0
+			ev.SpreadSim = ev.TopSim - ev.MinSim
+		}
+	}
+
+	o.mu.Lock()
+	ev.N = len(o.events) + 1
+	o.events = append(o.events, ev)
+	o.mu.Unlock()
+	return hits, err
+}
+
+func (o *searchObserver) Read(ctx context.Context, path string, offset, limit int) ([]byte, error) {
+	return o.inner.Read(ctx, path, offset, limit)
+}
+
+func (o *searchObserver) List(ctx context.Context, dir string) ([]librarian.Entry, error) {
+	return o.inner.List(ctx, dir)
+}
+
+// SetReadBudget forwards Layer 1's per-document cap. See the type comment: dropping it
+// would change what the loop admits.
+func (o *searchObserver) SetReadBudget(maxChars int) {
+	if b, ok := o.inner.(librarian.BudgetedCorpus); ok {
+		b.SetReadBudget(maxChars)
+	}
+}
+
+func (o *searchObserver) Events() []SearchEvent {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]SearchEvent(nil), o.events...)
+}
