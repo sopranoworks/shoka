@@ -174,21 +174,26 @@ func (p *cmpProxy) paceOverhead() time.Duration {
 type cmpSeam struct {
 	inner llm.Client
 
+	// marker is the establishing passage for THIS question. It is a parameter rather
+	// than a constant because a harness that can only recognise one question's
+	// evidence can only ever measure that question.
+	marker string
+
 	mu       sync.Mutex
 	modelFP  []string // model tool calls, in order, with normalised arguments
-	passage  bool     // the decisive passage was in the material sent to the model
+	passage  bool     // the establishing passage was in the material sent to the model
 	requests int
 }
-
-const cmpPassageMarker = "--model haiku"
 
 func (s *cmpSeam) CreateMessage(ctx context.Context, params llm.CreateMessageParams) (llm.Message, error) {
 	s.mu.Lock()
 	s.requests++
-	for _, m := range params.Messages {
-		for _, b := range m.Content {
-			if strings.Contains(b.Content, cmpPassageMarker) || strings.Contains(b.Text, cmpPassageMarker) {
-				s.passage = true
+	if s.marker != "" {
+		for _, m := range params.Messages {
+			for _, b := range m.Content {
+				if strings.Contains(b.Content, s.marker) || strings.Contains(b.Text, s.marker) {
+					s.passage = true
+				}
 			}
 		}
 	}
@@ -268,8 +273,12 @@ func TestModelComparison(t *testing.T) {
 	const embedBase = "http://localhost:11434/v1"
 	t.Setenv("OPENAI_API_KEY", denv("SHOKA_CMP_OPENAI_KEY", os.Getenv("OPENAI_API_KEY")))
 
-	ctx, cancel := context.WithTimeout(context.Background(), 85*time.Minute)
-	defer cancel()
+	// The warm-up gets its OWN deadline. It used to share the run context, so a long
+	// index build silently ate the budget the QUESTIONS were meant to spend — the q8
+	// block lost two of four runs to "context deadline exceeded" that belonged to the
+	// harness, not to the librarian. Preparation must never spend the subject's time.
+	warmCtx, warmCancel := context.WithTimeout(context.Background(), 70*time.Minute)
+	defer warmCancel()
 
 	s, err := storage.NewFSGitStorage(base)
 	require.NoError(t, err)
@@ -280,6 +289,45 @@ func TestModelComparison(t *testing.T) {
 		Provider: "openai", BaseURL: embedBase})
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)
+
+	// A corpus other than the tuned one may have no vector index in the fixture, and
+	// running against a project whose semantic half silently falls back to fulltext
+	// would compare a degraded retrieval path with a healthy one — a confound, not a
+	// result. Build it first and prove it SERVES before any question is asked.
+	if os.Getenv("SHOKA_CMP_VECTOR_WARM") != "" {
+		s.StartVectorWorker(warmCtx, 30*time.Second)
+		warmStart := time.Now()
+		deadline := time.Now().Add(60 * time.Minute)
+		// "It answered" is NOT the condition — the first sweep can serve while still
+		// embedding, and measuring against a half-built index is the confound this
+		// step exists to prevent. Wait for the embedded count to stop moving across
+		// two consecutive sweeps, then require that it serves.
+		var prev int64 = -1
+		var stable int
+		for time.Now().Before(deadline) {
+			time.Sleep(10 * time.Second)
+			_, _, embedded, failed, _, _ := s.VectorCounters()
+			if embedded == prev {
+				stable++
+			} else {
+				stable = 0
+			}
+			prev = embedded
+			if stable >= 3 && embedded > 0 {
+				t.Logf("vector index settled: embedded=%d failed_embed=%d sweeps=%d",
+					embedded, failed, s.VectorSweepRuns())
+				break
+			}
+		}
+		res, verr := s.VectorSearch(warmCtx, ns, proj, "verify the semantic index answers", 5)
+		require.NoError(t, verr, "vector index must serve — refusing to measure a degraded retrieval path")
+		require.NotEmpty(t, res, "vector index served nothing — refusing to measure a degraded retrieval path")
+		t.Logf("vector index warm: %d results, took %s", len(res), time.Since(warmStart).Round(time.Second))
+	}
+
+	// Only now does the questions' clock start.
+	ctx, cancel := context.WithTimeout(context.Background(), 85*time.Minute)
+	defer cancel()
 
 	var pace time.Duration
 	if v := os.Getenv("SHOKA_CMP_PACE"); v != "" {
@@ -296,14 +344,30 @@ func TestModelComparison(t *testing.T) {
 
 		inner, cerr := llm.NewClient(llm.LLMConfig{Provider: provider, BaseURL: p.srv.URL + style, Model: model})
 		require.NoError(t, cerr)
-		seam := &cmpSeam{inner: inner}
+		seam := &cmpSeam{inner: inner, marker: os.Getenv("SHOKA_CMP_MARKER")}
 		var c llm.Client = seam
+
+		// Debug logging goes to a file per run rather than to io.Discard. The librarian
+		// already reports which retrieval path ran ("corpus search" methods=hybrid, its
+		// match counts and degraded flag, the chunk filter's kept/dropped counts) — so
+		// asking which mechanisms actually FIRE on a question is a matter of keeping
+		// what it already says, not of adding instrumentation to production code.
+		logSink := io.Writer(io.Discard)
+		if lf, lerr := os.Create(filepath.Join(runDir, "debug.log")); lerr == nil {
+			defer lf.Close()
+			logSink = lf
+		}
 		lib := librarian.New(c, maxSteps).
-			WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
+			WithLogger(slog.New(slog.NewTextHandler(logSink, &slog.HandlerOptions{Level: slog.LevelDebug})))
 		lib.SetFingerprint(librarian.Fingerprint{Provider: provider, BaseURL: p.srv.URL + style, Model: model})
 		lib.DeriveWindow(ctx)
 
-		corpus := librariansrc.NewCorpus(s, ns, proj).WithVectorSearch(s)
+		// The corpus carries its OWN logger, so attaching one only to the librarian
+		// left every retrieval-path line ("corpus search" methods/degraded/counts,
+		// "chunk filter" kept/dropped) out of the capture — which is exactly the
+		// evidence needed to say which mechanisms fire.
+		corpus := librariansrc.NewCorpus(s, ns, proj).WithVectorSearch(s).
+			WithLogger(slog.New(slog.NewTextHandler(logSink, &slog.HandlerOptions{Level: slog.LevelDebug})))
 		corpus.WithChunkFilter(detEmbed{embedder}, question)
 
 		start := time.Now()
