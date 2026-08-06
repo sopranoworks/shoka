@@ -101,6 +101,53 @@ func (c *wanderingCorpus) Read(_ context.Context, path string, _, _ int) ([]byte
 
 func (c *wanderingCorpus) List(context.Context, string) ([]Entry, error) { return nil, nil }
 
+// CoverageOfLastSearch reports that nothing returned was lexically matched — the
+// condition the refusal keys on. Implemented HERE and deliberately not on
+// uncoverableCorpus below, so the two differ in exactly one property.
+func (c *wanderingCorpus) CoverageOfLastSearch() SearchCoverage {
+	return SearchCoverage{Covered: 0, Total: 10, Known: true}
+}
+
+// forgetfulWrapper wraps a Corpus and does NOT forward LexicalCoverage. It is the defect
+// that lost all 78 searches of the planted matrix when the bench's own observer forgot,
+// and with a refusal wired it is more dangerous than it was then: a wrapped corpus looks
+// uncoverable rather than merely unmeasured. Nothing in the type system catches it, so it
+// is caught here.
+type forgetfulWrapper struct{ inner Corpus }
+
+func (w forgetfulWrapper) Search(ctx context.Context, q string, n int) ([]Hit, error) {
+	return w.inner.Search(ctx, q, n)
+}
+func (w forgetfulWrapper) Read(ctx context.Context, p string, o, l int) ([]byte, error) {
+	return w.inner.Read(ctx, p, o, l)
+}
+func (w forgetfulWrapper) List(ctx context.Context, d string) ([]Entry, error) {
+	return w.inner.List(ctx, d)
+}
+
+// TestGate_WrapperThatForgetsToForwardDoesNotRefuse: the wrapped corpus reports fully
+// uncovered searches, and the wrapper hides that. The loop must therefore NOT refuse —
+// an absent measurement is not a measurement of nothing. A refusal here would mean any
+// future wrapper silently turns every question into a not-found.
+func TestGate_WrapperThatForgetsToForwardDoesNotRefuse(t *testing.T) {
+	client := &searchForever{}
+	l := New(client, 8).WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	c := newWanderingCorpus(t, 40)
+
+	var wrapped Corpus = forgetfulWrapper{inner: c}
+	_, ok := wrapped.(LexicalCoverage)
+	require.False(t, ok, "precondition: the wrapper must NOT expose the capability")
+
+	res, err := l.Ask(context.Background(), Request{
+		Question: "how is this deployed on kubernetes?", Root: c.root, Corpus: wrapped,
+	})
+
+	assert.False(t, res.Trace.SearchExhausted, "an unmeasurable corpus must never be refused")
+	assert.Zero(t, res.Trace.CoverageRun)
+	assert.ErrorIs(t, err, ErrEmptySynthesis, "it runs to exhaustion, exactly as before")
+	assert.Greater(t, client.calls, 8)
+}
+
 // searchForever is a client that only ever asks for another search — the recorded
 // failure's behaviour exactly, including that it emits no text of its own at any point.
 type searchForever struct{ calls int }
@@ -134,14 +181,14 @@ func TestGate_SuppressesTheFutileRetry(t *testing.T) {
 	assert.True(t, res.Trace.SearchExhausted)
 	assert.Equal(t, 1, res.Trace.BudgetAttempts,
 		"the futile retries at smaller windows must not be spent")
-	assert.Less(t, res.Trace.Steps, 8,
-		"it must stop mid-budget rather than running the steps out")
+	assert.LessOrEqual(t, res.Trace.Steps, 2,
+		"it must stop at the second uncovered search, not run the budget out")
 	assert.Contains(t, res.Answer, "did not find material answering this question")
 	assert.Contains(t, res.Answer, "NOT a claim that the corpus does not contain the answer")
 
 	// The saving, stated in the unit that cost 11m26s: model round-trips.
-	assert.LessOrEqual(t, client.calls, 5,
-		"the recorded failure spent 30 round-trips reaching the same conclusion")
+	assert.LessOrEqual(t, client.calls, 3,
+		"two uncovered searches is the whole cost; the recorded failure spent 30 round-trips")
 }
 
 // TestGate_WithDetectorOffTheSameQuestionRunsItOut is the same question with the
@@ -208,10 +255,9 @@ func TestGate_FailsOpen(t *testing.T) {
 // because re-using that error rebuilds the exact conflation the gate removes.
 func TestGate_NotFoundIsNotAnError(t *testing.T) {
 	s := newSearchExhaustion()
-	s.observe("a", []Hit{{Path: "1.md"}})
-	s.observe("b", []Hit{{Path: "2.md"}, {Path: "3.md"}})
-	s.observe("c", []Hit{{Path: "4.md"}, {Path: "5.md"}})
-	s.observe("d", []Hit{{Path: "6.md"}, {Path: "7.md"}})
+	uncov := SearchCoverage{Covered: 0, Total: 2, Known: true}
+	s.observe("a", []Hit{{Path: "1.md"}}, uncov)
+	s.observe("b", []Hit{{Path: "2.md"}, {Path: "3.md"}}, uncov)
 	require.True(t, s.exhausted())
 
 	answer := s.notFoundAnswer()
