@@ -121,6 +121,10 @@ func TestDateLabel(t *testing.T) {
 
 // TestRecencySlotSwap pins the §2.3 bound rule: fire only when a hit outside the top
 // readN is STRICTLY newer than every hit within it; otherwise do nothing.
+//
+// No hit here carries a Similarity, which is exactly the condition under which the
+// relevance constraint stands aside — so these keep testing what they were written to
+// test, unchanged, and the constraint gets its own tests in slot_relevance_test.go.
 func TestRecencySlotSwap(t *testing.T) {
 	newestPath := "reports/2026-12-31-doc.md"
 
