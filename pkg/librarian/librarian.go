@@ -119,6 +119,16 @@ type Trace struct {
 	// was searched and not found rather than a synthesis. It is a SUCCESSFUL outcome
 	// — err is nil — and callers that need to tell the two apart branch on this.
 	SearchExhausted bool
+
+	// Consolidation is the per-search statistic behind SearchExhausted: one value
+	// per scored search, in order. It is surfaced for the same reason as every other
+	// field here — these are facts the loop already logs, exposed so a caller reads
+	// them structurally instead of scraping slog.
+	//
+	// It carries the VALUES rather than the verdict because a threshold can only be
+	// judged against the distribution it has to separate, and a caller measuring one
+	// boundary against another needs the numbers, not the answer.
+	Consolidation   []float64
 	ReduceDepth     int      // summarisation passes performed
 	DroppedDocs     []string // paths admitted as a marker only
 	DroppedChunks   int      // chunk-level drops reported by the corpus
@@ -681,7 +691,8 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 	// separation it rests on is a margin of one search in each direction; the only way
 	// to know whether that margin holds elsewhere is to be able to read the values off
 	// a real deployment rather than to assume they transfer.
-	if vals, longest, fired := sx.stat(); vals != nil || fired {
+	vals, longest, fired := sx.stat()
+	if vals != nil || fired {
 		l.logger().Info("librarian: search consolidation",
 			slog.String("values", formatConsolidation(vals)),
 			slog.Int("longest_low_run", longest),
@@ -751,6 +762,7 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 			ForcedFinal:     lt.ForcedFinal,
 			MaxContextChars: lt.MaxContextChars,
 			SearchExhausted: lt.SearchExhausted,
+			Consolidation:   vals,
 			StripPatterns:   patterns,
 
 			BudgetChars:     lt.Budget.AdmissibleChars,

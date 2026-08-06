@@ -100,6 +100,13 @@ type TrialRecord struct {
 	ForcedFinal     bool `json:"forced_final"`
 	MaxContextChars int  `json:"max_context_chars"`
 
+	// The search-exhaustion statistic (2026-08-05). Consolidation carries the
+	// per-search VALUES rather than a verdict, because a boundary can only be judged
+	// against the distribution it has to separate — a record holding only "did it
+	// fire" cannot answer what a different boundary would have done.
+	SearchExhausted bool      `json:"search_exhausted"`
+	Consolidation   []float64 `json:"consolidation,omitempty"`
+
 	Tools     []string `json:"tools"`
 	ReadPaths []string `json:"read_paths"`
 
@@ -284,6 +291,8 @@ func populate(rec *TrialRecord, res librarian.Result) {
 	rec.BudgetExhausted = res.Trace.BudgetExhausted
 	rec.ForcedFinal = res.Trace.ForcedFinal
 	rec.MaxContextChars = res.Trace.MaxContextChars
+	rec.SearchExhausted = res.Trace.SearchExhausted
+	rec.Consolidation = res.Trace.Consolidation
 
 	for _, c := range res.Calls {
 		rec.Tools = append(rec.Tools, c.Tool)
