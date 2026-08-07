@@ -32,11 +32,20 @@ type coveringCorpus struct {
 	searches int
 }
 
+// Search returns a DIFFERENT result set per search, which is what a corpus does when
+// asked different questions — searchThenAnswer below issues "term 1", "term 2" and so on.
+//
+// The constancy this replaced was incidental to what these tests measure (coverage) but
+// not incidental to the loop: a corpus that answers every query with the same ten paths
+// has, by any reading, stopped surfacing new material, and since 2026-08-07 the loop
+// stops when it observes that (served.go). Keeping the fixture constant would have made
+// these coverage tests fail for a retrieval reason, and — worse — would have hidden the
+// convergence rule behind a stub no real corpus resembles. Convergence has its own tests.
 func (c *coveringCorpus) Search(_ context.Context, _ string, _ int) ([]Hit, error) {
 	c.searches++
 	var hits []Hit
 	for i := 0; i < c.cov.Total; i++ {
-		hits = append(hits, Hit{Path: fmt.Sprintf("docs/d%d.md", i)})
+		hits = append(hits, Hit{Path: fmt.Sprintf("docs/s%d-d%d.md", c.searches, i)})
 	}
 	return hits, nil
 }
@@ -47,23 +56,35 @@ func (c *coveringCorpus) List(context.Context, string) ([]Entry, error) { return
 func (c *coveringCorpus) CoverageOfLastSearch() SearchCoverage          { return c.cov }
 
 // plainCorpus implements Corpus and NOT LexicalCoverage — fsCorpus's shape.
-type plainCorpus struct{ root string }
+type plainCorpus struct {
+	root     string
+	searches int
+}
 
+// Fresh paths per search, for the reason given on coveringCorpus.Search.
 func (c *plainCorpus) Search(_ context.Context, _ string, _ int) ([]Hit, error) {
-	return []Hit{{Path: "docs/d0.md"}, {Path: "docs/d1.md"}}, nil
+	c.searches++
+	return []Hit{
+		{Path: fmt.Sprintf("docs/s%d-d0.md", c.searches)},
+		{Path: fmt.Sprintf("docs/s%d-d1.md", c.searches)},
+	}, nil
 }
 func (c *plainCorpus) Read(_ context.Context, path string, _, _ int) ([]byte, error) {
 	return os.ReadFile(filepath.Join(c.root, path))
 }
 func (c *plainCorpus) List(context.Context, string) ([]Entry, error) { return nil, nil }
 
+// coverageCorpusRoot writes n documents for each of the searches the fixtures above can
+// make, since those name their hits by (search, index).
 func coverageCorpusRoot(t *testing.T, n int) string {
 	t.Helper()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "docs"), 0o755))
-	for i := 0; i < n; i++ {
-		require.NoError(t, os.WriteFile(filepath.Join(root, fmt.Sprintf("docs/d%d.md", i)),
-			[]byte("# doc\nnothing here bears on the question.\n"), 0o644))
+	for s := 1; s <= 8; s++ {
+		for i := 0; i < n; i++ {
+			require.NoError(t, os.WriteFile(filepath.Join(root, fmt.Sprintf("docs/s%d-d%d.md", s, i)),
+				[]byte("# doc\nnothing here bears on the question.\n"), 0o644))
+		}
 	}
 	return root
 }

@@ -23,8 +23,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,6 +50,7 @@ func sha(b []byte) string {
 type trialRecord struct {
 	n         int
 	reqHash   []string // per request, in order
+	reqHdr    []string // canonicalised request headers, per request
 	reqURL    []string
 	reqBody   [][]byte
 	respBody  [][]byte
@@ -88,6 +91,26 @@ func modelToolCalls(respBodies [][]byte) string {
 		}
 	}
 	return sha([]byte(strings.Join(parts, "|")))
+}
+
+// renderHeader canonicalises a header map to sorted "Key: value" lines so two captures can
+// be compared as text. Values are already redacted where they carry a credential.
+func renderHeader(h http.Header) string {
+	if h == nil {
+		return "(none)\n"
+	}
+	keys := make([]string, 0, len(h))
+	for k := range h {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		vs := append([]string(nil), h[k]...)
+		sort.Strings(vs)
+		fmt.Fprintf(&b, "%s: %s\n", k, strings.Join(vs, ", "))
+	}
+	return b.String()
 }
 
 func TestDivergenceDiag(t *testing.T) {
@@ -172,6 +195,17 @@ func TestDivergenceDiag(t *testing.T) {
 				filepath.Join(dir, fmt.Sprintf("req-%02d.json", i)), ex.RequestBody, 0o644))
 			require.NoError(t, os.WriteFile(
 				filepath.Join(dir, fmt.Sprintf("resp-%02d.json", i)), ex.ResponseBody, 0o644))
+			// Headers too (2026-08-07). "The requests are identical" is a claim about the
+			// whole request, and a body-only capture cannot make it — a header that varied
+			// per run would be invisible to it. Credential-bearing keys are already
+			// redacted by the capturing client, so nothing secret is written here.
+			require.NoError(t, os.WriteFile(
+				filepath.Join(dir, fmt.Sprintf("req-%02d.headers", i)),
+				[]byte(renderHeader(ex.RequestHeader)), 0o644))
+			require.NoError(t, os.WriteFile(
+				filepath.Join(dir, fmt.Sprintf("resp-%02d.headers", i)),
+				[]byte(renderHeader(ex.ResponseHeader)), 0o644))
+			rec.reqHdr = append(rec.reqHdr, renderHeader(ex.RequestHeader))
 		}
 		rec.fpModel = modelToolCalls(rec.respBody)
 		// The corrected state: one shared minter with a suffixed form. The stale state
@@ -214,6 +248,40 @@ func TestDivergenceDiag(t *testing.T) {
 	}
 	if missing == 0 {
 		t.Logf("  every /chat/completions request in every trial carries \"temperature\":0")
+	}
+
+	// --- headers, request by request ---
+	//
+	// Reported as a COUNT OF DISTINCT header blocks per index. The directive asks
+	// whether anything differs; if every index has one distinct block, nothing does, and
+	// saying so is the whole answer.
+	t.Logf("\n=== distinct request-header blocks per index ===")
+	maxH := 0
+	for _, r := range recs {
+		if len(r.reqHdr) > maxH {
+			maxH = len(r.reqHdr)
+		}
+	}
+	hdrDiffer := false
+	for i := 0; i < maxH; i++ {
+		set := map[string]bool{}
+		for _, r := range recs {
+			if i < len(r.reqHdr) {
+				set[r.reqHdr[i]] = true
+			}
+		}
+		mark := ""
+		if len(set) > 1 {
+			mark = "   <-- DIFFERS"
+			hdrDiffer = true
+		}
+		t.Logf("  req %02d: %d distinct header block(s)%s", i, len(set), mark)
+	}
+	if !hdrDiffer {
+		t.Logf("  every request index carries ONE header block across all %d trials", len(recs))
+		if len(recs) > 0 && len(recs[0].reqHdr) > 0 {
+			t.Logf("  the block (identical everywhere):\n%s", recs[0].reqHdr[0])
+		}
 	}
 
 	// --- request-by-request divergence ---

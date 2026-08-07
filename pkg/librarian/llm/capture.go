@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/openai/openai-go/v3"
@@ -13,12 +14,49 @@ import (
 
 // CapturedExchange is one HTTP request/response pair captured by a
 // CapturingClient. Bodies are the raw bytes read from the wire.
+//
+// Headers are captured too, because "the requests are identical" is a claim about
+// the whole request and a body-only capture cannot make it: a header that varied
+// per run — a nonce, a session id, an ordering — would be invisible to it. They are
+// REDACTED (see redactHeader): the one header that carries a secret is the one this
+// diagnostic would otherwise write to disk.
 type CapturedExchange struct {
-	Method       string
-	URL          string
-	RequestBody  []byte
-	StatusCode   int
-	ResponseBody []byte
+	Method         string
+	URL            string
+	RequestHeader  http.Header
+	RequestBody    []byte
+	StatusCode     int
+	ResponseHeader http.Header
+	ResponseBody   []byte
+}
+
+// sensitiveHeaders are replaced by a fixed marker before a header map is recorded.
+// The value never enters the capture, so it cannot reach a log, a file or a report.
+// The KEY is kept, so its presence and count stay diffable.
+var sensitiveHeaders = map[string]bool{
+	"authorization":       true,
+	"proxy-authorization": true,
+	"x-api-key":           true,
+	"api-key":             true,
+	"cookie":              true,
+	"set-cookie":          true,
+}
+
+// redactHeader copies h, replacing every sensitive value with "(redacted)". A nil
+// header copies to nil.
+func redactHeader(h http.Header) http.Header {
+	if h == nil {
+		return nil
+	}
+	out := make(http.Header, len(h))
+	for k, vs := range h {
+		if sensitiveHeaders[strings.ToLower(k)] {
+			out[k] = []string{"(redacted)"}
+			continue
+		}
+		out[k] = append([]string(nil), vs...)
+	}
+	return out
 }
 
 // CapturingClient wraps an OpenAI-compatible llm.Client and records the raw
@@ -60,13 +98,19 @@ func (cc *CapturingClient) middleware(req *http.Request, next option.MiddlewareN
 		req.Body = io.NopCloser(bytes.NewReader(reqBody))
 	}
 
+	// Snapshot the request header BEFORE next() runs: the transport adds its own
+	// (Content-Length, Accept-Encoding) and a middleware chain may add more, and a
+	// capture taken afterwards would attribute those to the client.
+	reqHdr := redactHeader(req.Header)
+
 	resp, err := next(req)
 	if err != nil {
 		cc.mu.Lock()
 		cc.Exchanges = append(cc.Exchanges, CapturedExchange{
-			Method:      req.Method,
-			URL:         req.URL.String(),
-			RequestBody: reqBody,
+			Method:        req.Method,
+			URL:           req.URL.String(),
+			RequestHeader: reqHdr,
+			RequestBody:   reqBody,
 		})
 		cc.mu.Unlock()
 		return resp, err
@@ -80,11 +124,13 @@ func (cc *CapturingClient) middleware(req *http.Request, next option.MiddlewareN
 
 	cc.mu.Lock()
 	cc.Exchanges = append(cc.Exchanges, CapturedExchange{
-		Method:       req.Method,
-		URL:          req.URL.String(),
-		RequestBody:  reqBody,
-		StatusCode:   resp.StatusCode,
-		ResponseBody: respBody,
+		Method:         req.Method,
+		URL:            req.URL.String(),
+		RequestHeader:  reqHdr,
+		RequestBody:    reqBody,
+		StatusCode:     resp.StatusCode,
+		ResponseHeader: redactHeader(resp.Header),
+		ResponseBody:   respBody,
 	})
 	cc.mu.Unlock()
 
