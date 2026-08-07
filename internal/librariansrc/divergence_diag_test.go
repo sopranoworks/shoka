@@ -183,8 +183,9 @@ func TestDivergenceDiag(t *testing.T) {
 			(strings.Contains(low, "seq") && !strings.Contains(low, "independent"))
 		recs = append(recs, rec)
 
-		t.Logf("trial %2d: %2d requests  steps=%d  %.1fs  fp_model=%s  fp_calls=%s  corrected=%v",
-			n, len(cc.Exchanges), rec.steps, rec.elapsed.Seconds(), rec.fpModel, rec.fpCalls, rec.corrected)
+		t.Logf("trial %2d: %2d requests  steps=%d  %.1fs  fp_model=%s  fp_calls=%s  answer=%s  corrected=%v",
+			n, len(cc.Exchanges), rec.steps, rec.elapsed.Seconds(), rec.fpModel, rec.fpCalls,
+			sha([]byte(rec.answer)), rec.corrected)
 	}
 
 	// --- temperature on EVERY captured request ---
@@ -323,6 +324,78 @@ func TestDivergenceDiag(t *testing.T) {
 		}
 		t.Logf("  %s  trials=%v  corrected=%v stale=%v", key, ns, corrected, stale)
 	}
+	// --- the protocol's warm-up rule, applied and reported ---
+	//
+	// principles/librarian-behavioural-measurement.md: discard at least the first two runs,
+	// then keep discarding until two CONSECUTIVE runs share a fingerprint; counting starts
+	// after that pair. 8565b3a §3.3 identified failure to apply this as the flaw in the study
+	// this whole line of work came from, so it is applied mechanically here rather than by eye.
+	fp := func(r trialRecord) string { return r.fpModel + "/" + r.fpCalls }
+	counted := []trialRecord{}
+	discarded := 0
+	// The rule, exactly as written: discard AT LEAST the first two, then keep discarding
+	// until two CONSECUTIVE runs share a fingerprint, and counting starts AFTER that pair.
+	// The pair itself is spent establishing that the backend has settled, so it is not
+	// counted — a looser reading would let the very runs that prove settling also be
+	// evidence about behaviour.
+	for i := 2; i < len(recs); i++ {
+		if fp(recs[i]) == fp(recs[i-1]) {
+			counted = recs[i+1:]
+			discarded = i + 1
+			break
+		}
+	}
+	if len(counted) == 0 {
+		discarded = len(recs)
+		t.Logf("\n=== WARM-UP: no two consecutive trials shared a fingerprint in %d runs; "+
+			"NOTHING is countable under the protocol ===", len(recs))
+	} else {
+		t.Logf("\n=== WARM-UP: discarded %d run(s); counting %d trial(s) from trial %d ===",
+			discarded, len(counted), counted[0].n)
+	}
+
+	// --- per-index RAW distinct-body counts, and per-trial answers ---
+	t.Logf("\n=== raw distinct bodies per request index (counted trials, NO normalisation) ===")
+	maxC := 0
+	for _, r := range counted {
+		if len(r.reqHash) > maxC {
+			maxC = len(r.reqHash)
+		}
+	}
+	for i := 0; i < maxC; i++ {
+		set := map[string]bool{}
+		for _, r := range counted {
+			if i < len(r.reqHash) {
+				set[r.reqHash[i]] = true
+			} else {
+				set["absent"] = true
+			}
+		}
+		mark := ""
+		if len(set) > 1 {
+			mark = "   <-- DIFFERS"
+		}
+		t.Logf("  req %02d: %d distinct body/bodies across %d trials%s", i, len(set), len(counted), mark)
+	}
+
+	t.Logf("\n=== answers (counted trials) ===")
+	ans := map[string][]int{}
+	traj := map[string][]int{}
+	for _, r := range counted {
+		h := sha([]byte(r.answer))
+		ans[h] = append(ans[h], r.n)
+		traj[fp(r)] = append(traj[fp(r)], r.n)
+		t.Logf("  trial %2d: answer=%s len=%d corrected=%v", r.n, h, len(r.answer), r.corrected)
+	}
+	t.Logf("\nDISTINCT ANSWERS over %d counted trials: %d", len(counted), len(ans))
+	for h, ns := range ans {
+		t.Logf("   %s x%d  trials=%v", h, len(ns), ns)
+	}
+	t.Logf("DISTINCT TRAJECTORIES over %d counted trials: %d", len(counted), len(traj))
+	for k, ns := range traj {
+		t.Logf("   %s x%d  trials=%v", k, len(ns), ns)
+	}
+
 	t.Logf("\ncaptured bodies written to %s", outDir)
 }
 
