@@ -162,11 +162,18 @@ func unconstrainedPromotes(hits []librarian.Hit, readN int) int {
 	return best
 }
 
+// autoReadSet reproduces what the search tool puts in front of the model. The seat a
+// promotion takes comes from the SHIPPED chooser (librarian.SlotEvictee) rather than from
+// a hard-coded readN-1, so this case follows the production rule instead of a copy of it.
 func autoReadSet(hits []librarian.Hit, readN, promoted int) []string {
+	evict := -1
+	if promoted >= 0 {
+		evict = librarian.SlotEvictee(hits, readN)
+	}
 	out := make([]string, 0, readN)
 	for i := 0; i < readN; i++ {
 		p := hits[i].Path
-		if promoted >= 0 && i == readN-1 {
+		if i == evict {
 			p = hits[promoted].Path
 		}
 		out = append(out, p)
@@ -214,16 +221,13 @@ func TestSlotAcceptance_LaterUnrelatedDocumentsDoNotStealTheSlot(t *testing.T) {
 	assert.Contains(t, newSet, corrective,
 		"the corrective must be auto-read; got %v", newSet)
 
-	// Logged, NOT asserted: promoting into slot readN-1 evicts whoever held it, and here
-	// that is the stale document the correction reverses — so the model reads the
-	// correction without reading what it corrects. That is a real limit — one slot cannot
-	// express a supersession — and a SEPARATE one from what this case checks.
-	// Asserting it here would make this case fail for a reason unrelated to what it checks.
-	if !contains(newSet, stale) {
-		t.Logf("NOTE (not asserted here): the promotion evicted the stale document "+
-			"%q, so the model sees the correction but not what it corrects. auto-read = %v",
-			stale, newSet)
-	}
+	// Now ASSERTED, where it used to be a recorded limit. Promoting into readN-1 evicted
+	// whoever held that seat, and here that was the stale document the correction reverses,
+	// so the model read the correction without reading what it corrects. The slot now spends
+	// the temporally OLDEST seat instead, and the stale document is no longer the one given up.
+	assert.Contains(t, newSet, stale,
+		"the document the corrective corrects must still be read, or the correction is not "+
+			"legible as one; auto-read = %v", newSet)
 }
 
 func contains(xs []string, s string) bool {

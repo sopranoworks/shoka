@@ -132,15 +132,23 @@ func TestRecencySlotSwap(t *testing.T) {
 	// last auto-read slot (index readN-1 = 2); exactly one slot moves.
 	t.Run("fires when strictly newer outside top", func(t *testing.T) {
 		a := []Hit{hitAt("2026-01-01"), hitAt("2026-01-02"), hitAt("2026-01-03"), {Path: newestPath}}
-		if got := recencySlotSwap(a, 3); got != 2 {
-			t.Fatalf("promoted index = %d, want 2", got)
+		// The slot lands on the OLDEST auto-read place it may take (index 0 is never
+		// taken), not on the lowest-ranked one — see SlotEvictee. Here that is index 1,
+		// dated 2026-01-02.
+		got := recencySlotSwap(a, 3)
+		if got != 1 {
+			t.Fatalf("promoted index = %d, want 1 (the oldest evictable slot)", got)
 		}
-		if a[2].Path != newestPath {
-			t.Errorf("last auto-read slot = %q, want the newest %q", a[2].Path, newestPath)
+		if a[got].Path != newestPath {
+			t.Errorf("promoted slot = %q, want the newest %q", a[got].Path, newestPath)
 		}
 		// The displaced doc moved to the newest's old position (a genuine swap, one slot).
-		if a[3].Path != "reports/2026-01-03-doc.md" {
-			t.Errorf("displaced doc = %q, want the old slot-2 doc", a[3].Path)
+		if a[3].Path != "reports/2026-01-02-doc.md" {
+			t.Errorf("displaced doc = %q, want the oldest evictable doc", a[3].Path)
+		}
+		// And the point of the change: the newest hit INSIDE the top N survives.
+		if a[2].Path != "reports/2026-01-03-doc.md" {
+			t.Errorf("slot 2 = %q, want the newest inside the top N to be untouched", a[2].Path)
 		}
 	})
 
@@ -191,11 +199,15 @@ func TestRecencySlotSwap(t *testing.T) {
 			hitDM("2026-07-22", time.Time{}),
 			hitDM("2026-07-22", clock(2, 58)), // corrective, outside — later commit
 		}
-		if got := recencySlotSwap(a, 3); got != 2 {
+		// All three top hits share a day; the two evictable ones share a zero commit
+		// time, so they are temporally tied and SlotEvictee keeps the lowest-ranked of
+		// the tied set — index 2, which is what this always did.
+		got := recencySlotSwap(a, 3)
+		if got != 2 {
 			t.Fatalf("promoted index = %d, want 2 (same-day commit tie-break)", got)
 		}
-		if a[2].Modified != clock(2, 58) {
-			t.Errorf("last auto-read slot did not get the later-committed corrective")
+		if a[got].Modified != clock(2, 58) {
+			t.Errorf("the promoted slot did not get the later-committed corrective")
 		}
 	})
 

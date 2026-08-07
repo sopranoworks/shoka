@@ -298,17 +298,81 @@ func SlotEligible(h Hit, top float64, measured bool) bool {
 	return top-*h.Similarity <= slotRelevanceBand+slotBandEpsilon
 }
 
+// SlotEvictee picks WHICH auto-read slot a promotion spends: the temporally OLDEST hit
+// among the top readN, never the single best relevance hit.
+//
+// # The measured failure
+//
+// Spending index readN-1 — the lowest-ranked auto-read slot, whoever happens to be
+// standing there — does not work. Relevance rank says nothing about recency, and on the
+// query the Order-ID question actually issues, `gantry Order ID`, the document standing
+//
+// A report about event plumbing that mentions minting once displaces the document that
+// settles the question, and the answer then comes from the superseded
+// investigation. The document thrown out is the NEWEST hit inside the
+// top N — the very hit the promotion's own comparison uses as its bar. Such a slot
+// asks "is anything outside newer than the newest inside?", is told yes, and pays for
+// the answer by deleting the newest inside.
+//
+// # The rule, and why this one
+//
+// The slot spends one auto-read place on recency. The place it should give up is the one
+// carrying the LEAST recency — not the one carrying the least relevance, and above all not
+// the one carrying the most recency. Evicting the oldest makes "never evict the newest
+// inside the top N" a theorem rather than a special case: the oldest and the newest are the
+// same hit only when the top N is temporally uniform, and then no ordering information is
+// being destroyed because there is none.
+//
+// Index 0 is excluded. Something has to be inviolable or a recency award could delete the
+// single best relevance hit, and the best hit is the one the whole ranking exists to find.
+// With readN = 3 that leaves two candidates, which is enough for the rule to have an effect
+// while keeping the "at most one displacement" bound intact.
+//
+// # Two rules NOT adopted
+//
+//   - "Never promote something less relevant than what it evicts." It breaks the acceptance
+//     case this slot exists for: a corrective is normally slightly LESS relevant than the
+//     hits it corrects, which is precisely why it sits outside the top N and needs a slot.
+//   - "Decline whenever the evictee would be the newest inside the top N", a narrower
+//     rule. Evicting the oldest reaches the same outcome
+//     on the failing query without giving up the case the slot is for — and on the
+//     acceptance corpus it additionally keeps the stale document the corrective corrects.
+//
+// This rule does not touch the PROMOTION — the relevance band, the strictly-newer bar
+// and the single displacement. It chooses only the seat taken.
+// Exported for the same reason SlotEligible and SlotSimilarityTop are: the retrieval
+// diagnostics and the acceptance case must evaluate the SHIPPING rule, not a copy of it
+// that can drift away from it silently.
+func SlotEvictee(approved []Hit, readN int) int {
+	oldest := -1
+	for i := 1; i < readN; i++ {
+		// "Not strictly later than the incumbent" — so a temporal TIE advances the
+		// choice and the LOWEST-RANKED of the tied hits wins. On a set carrying no
+		// ordering information at all (equal days, equal or absent commit times) that
+		// is index readN-1, which is exactly what this function used to be: with no
+		// recency to compare, the rule degrades to the old behaviour rather than to an
+		// arbitrary one.
+		if oldest < 0 || !HitLater(approved[i], approved[oldest]) {
+			oldest = i
+		}
+	}
+	if oldest < 0 {
+		return readN - 1
+	}
+	return oldest
+}
+
 // recencySlotSwap applies the bounded recency slot to the
 // guard-approved hits, given the auto-read count readN. If an ELIGIBLE hit
 // (SlotEligible) OUTSIDE the top readN is strictly newer (by DateLabel) than EVERY hit
-// within the top readN, it is swapped into the LAST auto-read slot (index readN-1) so
-// its content is auto-read — exactly one slot moves (recencySlotCount = 1). It fires
-// ONLY when a genuinely newer, relevance-competitive doc exists outside the top slots;
-// it does nothing when the newest is already in the top slots, when the best outside
-// date is not strictly greater (equal), or when dates are unknown. This bound is what
-// prevents burying foundational docs: a stable-topic query whose top relevance hits are
-// already the newest spends no slot.
-// It mutates approved in place and returns the promoted index (readN-1) or -1.
+// within the top readN, it is swapped into the auto-read slot SlotEvictee chooses — the
+// temporally oldest, never index 0 — so its content is auto-read; exactly one slot moves
+// (recencySlotCount = 1). It fires ONLY when a genuinely newer, relevance-competitive doc
+// exists outside the top slots; it does nothing when the newest is already in the top
+// slots, when the best outside date is not strictly greater (equal), or when dates are
+// unknown. This bound is what prevents burying foundational docs: a stable-topic query
+// whose top relevance hits are already the newest spends no slot.
+// It mutates approved in place and returns the promoted index, or -1.
 func recencySlotSwap(approved []Hit, readN int) int {
 	if recencySlotCount == 0 || readN <= 0 || readN >= len(approved) {
 		return -1
@@ -339,8 +403,9 @@ func recencySlotSwap(approved []Hit, readN int) int {
 	if best < 0 || !HitLater(approved[best], approved[topBest]) {
 		return -1
 	}
-	approved[readN-1], approved[best] = approved[best], approved[readN-1]
-	return readN - 1
+	evict := SlotEvictee(approved, readN)
+	approved[evict], approved[best] = approved[best], approved[evict]
+	return evict
 }
 
 // frontmatterStatus returns the value of a `status:` key inside a leading
