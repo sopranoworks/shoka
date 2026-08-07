@@ -42,8 +42,13 @@ type Config struct {
 	// production). It exists so a case can be measured on both sides of that
 	// switch — the reranker changes both which documents are read and what the
 	// model then says, so "did this regress?" is only answerable by comparing.
-	Rerank       bool `yaml:"rerank" json:"rerank"`
-	EffectiveCtx int  `yaml:"-" json:"effective_ctx"` // probed per config, not set in YAML
+	Rerank bool `yaml:"rerank" json:"rerank"`
+	// RerankURL addresses a dedicated cross-encoder rerank endpoint. Empty — the
+	// default — means no cross-encoder, and the trial is exactly the trial that ran
+	// before this field existed.
+	RerankURL    string `yaml:"rerank_url" json:"rerank_url"`
+	RerankModel  string `yaml:"rerank_model" json:"rerank_model"`
+	EffectiveCtx int    `yaml:"-" json:"effective_ctx"` // probed per config, not set in YAML
 }
 
 // Tier groups cases by cost so an operator can select a subset.
@@ -259,6 +264,7 @@ func RunTrial(ctx context.Context, cfg Config, c Case) TrialRecord {
 	maxSteps := cfg.MaxSteps
 	lib := librarian.New(client, maxSteps).WithLogger(discardLogger())
 	lib.SetRerank(cfg.Rerank)
+	lib.SetCrossEncoder(librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel))
 	if cfg.SystemSuffix != "" {
 		lib.WithSystemSuffix(cfg.SystemSuffix)
 	}

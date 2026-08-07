@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,12 +69,50 @@ type reranker struct {
 	question string
 	log      *slog.Logger
 
-	mu    sync.Mutex
-	cache map[string][]string // query -> ordered paths the model picked
+	// ce, when non-nil, replaces the batch-prompt judgement with a cross-encoder call.
+	// It is a different KIND of judge, not a faster one — see crossencoder.go.
+	ce CrossEncoder
+
+	mu       sync.Mutex
+	cache    map[string][]string // query -> ordered paths the model picked
+	calls    int                 // rerank attempts made (cache hits excluded)
+	degraded int                 // attempts that fell back to the retrieval order
 }
 
 func newReranker(client llm.Client, question string, log *slog.Logger) *reranker {
 	return &reranker{client: client, question: question, log: log, cache: map[string][]string{}}
+}
+
+// newCrossEncoderReranker returns a reranker that judges with a cross-encoder. The llm
+// client is still carried because nothing else about the reranker changes: the candidate
+// set, the passage construction and the cache are the same, so the two judges are
+// comparable by construction rather than by care.
+func newCrossEncoderReranker(ce CrossEncoder, question string, log *slog.Logger) *reranker {
+	return &reranker{ce: ce, question: question, log: log, cache: map[string][]string{}}
+}
+
+// stat reports how many rerank attempts were made and how many of those degraded to the
+// unreranked order. A degrade is not an error the caller sees — the query still succeeds —
+// so it has to be visible in the trace or it is invisible entirely.
+func (r *reranker) stat() (calls, degraded int) {
+	if r == nil {
+		return 0, 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.calls, r.degraded
+}
+
+func (r *reranker) noteDegraded() {
+	r.mu.Lock()
+	r.degraded++
+	r.mu.Unlock()
+}
+
+func (r *reranker) noteCall() {
+	r.mu.Lock()
+	r.calls++
+	r.mu.Unlock()
 }
 
 // order returns hits reordered so the model's picks come first, followed by the
@@ -102,6 +141,11 @@ func (r *reranker) order(ctx context.Context, query string, hits []Hit, read fun
 	for _, h := range pool {
 		passages = append(passages, r.passage(ctx, h, read))
 	}
+	r.noteCall()
+
+	if r.ce != nil {
+		return r.orderByCrossEncoder(ctx, query, hits, pool, passages)
+	}
 
 	msg, err := r.client.CreateMessage(ctx, llm.CreateMessageParams{
 		Messages: []llm.Message{{
@@ -110,11 +154,13 @@ func (r *reranker) order(ctx context.Context, query string, hits []Hit, read fun
 		}},
 	})
 	if err != nil {
+		r.noteDegraded()
 		r.log.Debug("rerank: call failed, keeping the ranked order", slog.String("error", err.Error()))
 		return hits
 	}
 	idx := parsePicks(extractText(msg), len(pool))
 	if len(idx) == 0 {
+		r.noteDegraded()
 		r.log.Debug("rerank: no usable ordering, keeping the ranked order")
 		return hits
 	}
@@ -124,6 +170,50 @@ func (r *reranker) order(ctx context.Context, query string, hits []Hit, read fun
 	}
 	r.store(query, picked)
 	r.log.Debug("rerank", slog.String("query", query), slog.Int("candidates", len(pool)), slog.Int("picked", len(picked)))
+	return applyPicks(hits, picked)
+}
+
+// orderByCrossEncoder scores every candidate with the cross-encoder and puts the best
+// rerankPicks first, which is the same shape applyPicks already implements — so the two
+// judges differ only in HOW the picks are chosen, never in what is done with them.
+//
+// A failed call is not an error the query sees. The retrieval order is a perfectly good
+// answer and is what the caller had a moment ago; a reranker that cannot rerank must
+// never empty a result set or fail a search. The degrade is counted instead, so it
+// reaches the trace: a configured endpoint that silently stopped answering would
+// otherwise look identical to one that was never configured.
+func (r *reranker) orderByCrossEncoder(ctx context.Context, query string, hits, pool []Hit, passages []string) []Hit {
+	scores, err := r.ce.Rerank(ctx, r.question, passages)
+	if err != nil {
+		r.noteDegraded()
+		r.log.Debug("rerank: cross-encoder unavailable, keeping the ranked order",
+			slog.String("query", query), slog.String("error", err.Error()))
+		return hits
+	}
+	if len(scores) != len(pool) {
+		r.noteDegraded()
+		r.log.Debug("rerank: cross-encoder returned the wrong number of scores, keeping the ranked order",
+			slog.Int("scores", len(scores)), slog.Int("candidates", len(pool)))
+		return hits
+	}
+	idx := make([]int, len(pool))
+	for i := range idx {
+		idx[i] = i
+	}
+	// A stable sort so equal scores keep the retrieval order rather than an arbitrary
+	// one: a backend that scores everything alike must reproduce the input ranking.
+	sort.SliceStable(idx, func(a, b int) bool { return scores[idx[a]] > scores[idx[b]] })
+	n := rerankPicks
+	if n > len(idx) {
+		n = len(idx)
+	}
+	picked := make([]string, 0, n)
+	for _, i := range idx[:n] {
+		picked = append(picked, pool[i].Path)
+	}
+	r.store(query, picked)
+	r.log.Debug("rerank: cross-encoder", slog.String("query", query),
+		slog.Int("candidates", len(pool)), slog.Int("picked", len(picked)))
 	return applyPicks(hits, picked)
 }
 
