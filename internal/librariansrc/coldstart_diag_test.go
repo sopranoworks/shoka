@@ -91,5 +91,6 @@ func TestColdStartDiag(t *testing.T) {
 	}
 	t.Logf("  calls: %s", strings.Join(calls, " | "))
 
+	t.Logf("  citations: %s", librarian.CitationSummary(res.Citations))
 	t.Logf("\n=== ANSWER (%d chars, sha %s) ===\n%s", len(res.Answer), sha([]byte(res.Answer)), res.Answer)
 }
