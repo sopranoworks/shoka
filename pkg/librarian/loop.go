@@ -146,6 +146,11 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 			return "", calls, tr, fmt.Errorf("llm round-trip (step %d): %w", step, err)
 		}
 
+		// Replace the backend's tool-call IDs with deterministic ones BEFORE the reply is
+		// appended to the transcript, so every later request is a function of the
+		// conversation rather than of what the backend happened to mint.
+		normalizeToolCallIDs(&reply, step)
+
 		// Log raw SDK response (truncated) so dropped/misparsed blocks are visible.
 		log.Debug("librarian: llm raw response",
 			slog.Int("step", step),
@@ -712,4 +717,65 @@ func truncate(s string, maxLen int) string {
 		return s
 	}
 	return s[:maxLen] + "…"
+}
+
+// deterministicToolCallID is the identifier Shoka substitutes for the one the backend
+// minted, derived from the call's POSITION in the conversation: which round-trip it came
+// from, and which tool call it was within that reply.
+//
+// The character set is deliberately dull — "call_", digits and underscores — because it has
+// to survive every server Shoka speaks to. OpenAI's schema types the field as a bare string
+// with no stated format (openai-openapi: ChatCompletionMessageToolCall.id, "The ID of the
+// tool call"), and the constraint both OpenAI and Anthropic actually impose is INTERNAL
+// consistency: the tool result's id must match the tool call's id in the messages the
+// client SENDS. Both APIs are stateless — the whole conversation is resent each turn — so
+// there is no server-side record of an issued id to contradict.
+func deterministicToolCallID(step, idx int) string {
+	return fmt.Sprintf("call_%d_%d", step, idx)
+}
+
+// normalizeToolCallIDs rewrites the tool-call IDs in one reply, in place.
+//
+// # Why this exists
+//
+// ollama mints a random `call_<8 chars>` for every tool call. Shoka echoed that value back
+// TWICE per subsequent request — once as the assistant message's tool_calls[].id and once as
+// the matching tool message's tool_call_id — so from the second request onward two runs of
+// the SAME question were never byte-identical. Measured across six captured trials
+// (8565b3a): normalising the ids collapsed every request index to a single distinct body,
+// which is to say the ids were the ONLY thing that differed. That made requests
+// impossible to byte-compare, to cache, or to replay, and it is why a study could not tell
+// "the inputs differed" from "the backend differed".
+//
+// # Why position, and why it must stay unique
+//
+// The id binds a tool result to the call that requested it, so it cannot be dropped and two
+// calls must never share one. Deriving it from (step, index within the reply) gives both
+// properties: stable across runs of the same conversation, and distinct for every call —
+// including a reply carrying several tool calls, which is exactly where a naive scheme
+// collides. Collapsing two calls onto one id produces an invalid transcript, not a
+// controlled change; 8565b3a §2.1 measured four different answers from doing so by accident.
+//
+// # Why here, and not in the provider adapters
+//
+// This is the one seam where a reply enters a transcript that will be resent, so rewriting
+// here covers every provider at once — openai, anthropic and gemini all carry the value
+// through the same neutral Block.ID. The other request-building paths do not need it:
+// forceFinalAnswer only extracts text from its replies and never appends them to a resent
+// transcript, and the reduce ladder sends a single user message with no tools at all.
+// Doing it per adapter would need a conversation-scoped counter inside a per-message
+// conversion, and two adapters would then have to agree on it.
+//
+// Gemini is the one provider whose ids were sometimes empty (it correlates by name and
+// order); giving it a stable non-empty id is consistent with what resolvePendingCall
+// already does, since both sides of the pairing are rewritten together.
+func normalizeToolCallIDs(reply *llm.Message, step int) {
+	idx := 0
+	for i := range reply.Content {
+		if reply.Content[i].Type != llm.BlockToolUse {
+			continue
+		}
+		reply.Content[i].ID = deterministicToolCallID(step, idx)
+		idx++
+	}
 }
