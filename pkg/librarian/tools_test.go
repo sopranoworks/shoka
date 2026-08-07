@@ -54,7 +54,7 @@ func readJSON(t *testing.T, args readArgs) json.RawMessage {
 func TestReadTool_Security(t *testing.T) {
 	root, ignore, secret := fixtureCorpus(t)
 	g := NewGuard(root, ignore)
-	read := readDispatch(g, NewFSCorpus(root))
+	read := readDispatch(g, NewFSCorpus(root), nil)
 	ctx := context.Background()
 
 	// In-root read works.
@@ -89,7 +89,7 @@ func TestReadTool_Ranged(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "lines.txt"), "L0\nL1\nL2\nL3\nL4")
 	g := NewGuard(root, nil)
-	read := readDispatch(g, NewFSCorpus(root))
+	read := readDispatch(g, NewFSCorpus(root), nil)
 	ctx := context.Background()
 
 	got := read(ctx, readJSON(t, readArgs{Path: "lines.txt", Offset: 1, Limit: 2}))
@@ -144,7 +144,7 @@ func TestSearchTool_Security(t *testing.T) {
 	// Add an in-root hit that mentions a unique token, on a known line.
 	writeFile(t, filepath.Join(root, "guide", "topic.md"), "intro\nintro\nThe widget config lives here.\n")
 	g := NewGuard(root, ignore)
-	search := searchDispatch(g, NewFSCorpus(root), nil, nil)
+	search := searchDispatch(g, NewFSCorpus(root), nil, nil, nil)
 	ctx := context.Background()
 
 	// A content search finds the in-root file and auto-reads its content.
@@ -197,7 +197,7 @@ func TestSearchTool_RangedReadFlow(t *testing.T) {
 		t.Errorf("hit offset = %d, want 321", hits[0].Offset)
 	}
 	// A read seeded at the hit offset returns a BOUNDED span, not the whole file.
-	read := readDispatch(g, corpus)
+	read := readDispatch(g, corpus, nil)
 	args, _ := json.Marshal(readArgs{Path: "big.md", Offset: hits[0].Offset, Limit: 1})
 	r := read(ctx, args)
 	if r.isError || strings.TrimSpace(r.content) != "THE-NEEDLE is on this line" {
@@ -215,7 +215,7 @@ func TestSearchTool_AutoRead(t *testing.T) {
 	writeFile(t, filepath.Join(root, "delta.md"), "# Delta\nThis document describes delta features.\n")
 
 	g := NewGuard(root, nil)
-	search := searchDispatch(g, NewFSCorpus(root), nil, nil)
+	search := searchDispatch(g, NewFSCorpus(root), nil, nil, nil)
 	ctx := context.Background()
 
 	res := search(ctx, json.RawMessage(`{"query":"describes"}`))
