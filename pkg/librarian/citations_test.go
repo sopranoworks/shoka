@@ -1,0 +1,203 @@
+package librarian
+
+// Fabricated paths that must be caught, and text that must not be touched.
+//
+// These are hermetic: no model, no network, no environment. The answers below are in the
+// shape a real model produces, citing paths that are mostly real and some that are not, so
+// a change that stops catching the false ones fails here rather than in a live run someone
+// has to notice.
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// citationCorpus builds a corpus holding the REAL documents the sample answers cite,
+// and deliberately not the fabricated ones.
+func citationCorpus(t *testing.T) (Corpus, *Guard, string) {
+	t.Helper()
+	root := t.TempDir()
+	for _, p := range []string{
+		"reports/2026-06-12-sample-00033.md",
+		"reports/2026-07-22-sample-00094.md",
+		"reports/2026-07-22-sample-00093.md",
+		"backlog.md",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(p)), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, p),
+			[]byte("# doc\n\nbody of "+p+"\n"), 0o644))
+	}
+	return NewFSCorpus(root), NewGuard(root, nil), root
+}
+
+func verify(t *testing.T, answer string, admitted []string) (string, []Citation) {
+	t.Helper()
+	c, g, _ := citationCorpus(t)
+	return verifyCitations(context.Background(), c, g,
+		answer, admitted, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func statusOf(cites []Citation, path string) CitationStatus {
+	for _, c := range cites {
+		if c.Path == path {
+			return c.Status
+		}
+	}
+	return ""
+}
+
+// TestCitations_TheRecordedFabrications covers two fabricated paths.
+func TestCitations_TheRecordedFabrications(t *testing.T) {
+	// A real file of another repository, cited as if it were in the corpus.
+	answer := "The verbatim HTTP debug output is described in docs/OPERATIONS.md, " +
+		"which covers the logging configuration."
+	marked, cites := verify(t, answer, []string{"backlog.md"})
+
+	assert.Equal(t, CitationAbsent, statusOf(cites, "docs/OPERATIONS.md"),
+		"a real file in Shoka's SOURCE repo is not a document in the corpus being consulted")
+	assert.Contains(t, marked, "docs/OPERATIONS.md"+citationMarker,
+		"the claim that it names a document here must not survive")
+
+	// One wrong directory: reports/ and reports/progress/ are not interchangeable.
+	answer2 := "See reports/2026-06-12-sample-00033.md " +
+		"for the removal."
+	marked2, cites2 := verify(t, answer2,
+		[]string{"reports/2026-06-12-sample-00033.md"})
+	assert.Equal(t, CitationAbsent,
+		statusOf(cites2, "reports/2026-06-12-sample-00033.md"),
+		"one wrong directory is still a path that resolves to nothing")
+	assert.Contains(t, marked2, citationMarker)
+}
+
+// TestCitations_NothingCorrectIsSuppressed is the other direction and the one that keeps
+// this from being a wholesale strip: every real citation survives untouched.
+func TestCitations_NothingCorrectIsSuppressed(t *testing.T) {
+	answer := "Both paths call the shared minter. See " +
+		"`reports/2026-07-22-sample-00094.md` and " +
+		"[the report](reports/2026-07-22-sample-00093.md), plus backlog.md."
+	admitted := []string{
+		"reports/2026-07-22-sample-00094.md",
+		"reports/2026-07-22-sample-00093.md",
+		"backlog.md",
+	}
+	marked, cites := verify(t, answer, admitted)
+
+	assert.Equal(t, answer, marked, "an answer whose citations are all real is returned unchanged")
+	require.Len(t, cites, 3)
+	for _, c := range cites {
+		assert.Equal(t, CitationAdmitted, c.Status, "%s", c.Path)
+	}
+}
+
+// TestCitations_ExistsButNeverRead is the middle outcome, which is not the same fault and
+// must not be collapsed into either neighbour. The path is real, so the prose is left
+// alone; the record says the loop never opened it.
+func TestCitations_ExistsButNeverRead(t *testing.T) {
+	answer := "The change is recorded in reports/2026-06-12-sample-00033.md."
+	marked, cites := verify(t, answer, []string{"backlog.md"})
+
+	assert.Equal(t, CitationPresent,
+		statusOf(cites, "reports/2026-06-12-sample-00033.md"))
+	assert.Equal(t, answer, marked,
+		"a real document is not marked false; what is unverified is the implied reading, and that is in the record")
+}
+
+// TestCitations_CodeIdentifiersAreNotCitations is the false-positive guard, and the reason
+// the extension set is LEARNED from the corpus rather than listed. Every token here is
+// path-shaped; none is a citation; a corpus of .md documents teaches nothing that would
+// make them one.
+func TestCitations_CodeIdentifiersAreNotCitations(t *testing.T) {
+	answer := "Both call sites now use internal/orderid.New, seeded via " +
+		"t.UnixNano()/time.Microsecond, and store.Create remains the sole arbiter. " +
+		"The ratio is 3/4 and the flag is and/or. Node.js is not involved. " +
+		"See https://example.com/docs/guide.html for background."
+	marked, cites := verify(t, answer, []string{"backlog.md"})
+
+	assert.Equal(t, answer, marked, "no token here may be marked")
+	for _, c := range cites {
+		assert.NotEqual(t, CitationAbsent, c.Status, "%s was wrongly treated as a citation", c.Path)
+	}
+}
+
+// TestCitations_NoCorpusEvidenceMeansNoClaim: with nothing read, the corpus has taught no
+// extension, so nothing is checked — and nothing is REPORTED as checked either. Absence of
+// evidence must not read as verification, which is the same discipline coverage follows.
+func TestCitations_NoCorpusEvidenceMeansNoClaim(t *testing.T) {
+	answer := "See docs/OPERATIONS.md."
+	marked, cites := verify(t, answer, nil)
+	assert.Equal(t, answer, marked)
+	assert.Empty(t, cites)
+}
+
+// TestCitations_ExtractionIsIndependentOfMarkup: bare, backticked, bracketed, parenthesised
+// and markdown-linked forms all extract the same path. Anchoring on one model's formatting
+// is the failure this avoids — it would stop working silently when the model changes.
+func TestCitations_ExtractionIsIndependentOfMarkup(t *testing.T) {
+	exts := map[string]bool{"md": true}
+	for _, form := range []string{
+		"see docs/OPERATIONS.md now",
+		"see `docs/OPERATIONS.md` now",
+		"see (docs/OPERATIONS.md) now",
+		"see [docs/OPERATIONS.md] now",
+		"see <docs/OPERATIONS.md> now",
+		"see [the ops doc](docs/OPERATIONS.md) now",
+		"see \"docs/OPERATIONS.md\" now",
+		"see docs/OPERATIONS.md.",
+		"* docs/OPERATIONS.md\n",
+	} {
+		assert.Equal(t, []string{"docs/OPERATIONS.md"}, extractCitedPaths(form, exts), "form: %s", form)
+	}
+}
+
+func TestCitations_ExtensionSetComesFromTheCorpus(t *testing.T) {
+	assert.Equal(t, map[string]bool{"md": true},
+		citationExtensions([]string{"a/b.md", "c.md"}))
+	assert.Equal(t, map[string]bool{"txt": true, "json": true},
+		citationExtensions([]string{"notes/a.txt", "data/b.json"}),
+		"a corpus of .txt and .json teaches those, and nothing about .md")
+	assert.Empty(t, citationExtensions(nil))
+
+	// A .txt corpus does not make a .md token a citation.
+	assert.Empty(t, extractCitedPaths("see docs/OPERATIONS.md", map[string]bool{"txt": true}))
+}
+
+// TestCitations_MarkingIsBoundedAndIdempotent: a path that is a suffix of a longer one is
+// not marked through it, every occurrence is marked, and marking an already-marked answer
+// changes nothing.
+func TestCitations_MarkingIsBoundedAndIdempotent(t *testing.T) {
+	s := markCitation("x/a/b.md and a/b.md and a/b.md", "a/b.md")
+	assert.Equal(t, 2, strings.Count(s, citationMarker),
+		"the two standalone occurrences are marked; the one inside x/a/b.md is not")
+	assert.True(t, strings.HasPrefix(s, "x/a/b.md and"), "got %q", s)
+	assert.Equal(t, s, markCitation(s, "a/b.md"), "marking twice is marking once")
+}
+
+// TestCitations_ParentTraversalIsNotACitation: a path that cannot resolve in a corpus is
+// not a candidate at all, so it is neither checked nor marked.
+func TestCitations_ParentTraversalIsNotACitation(t *testing.T) {
+	assert.Empty(t, extractCitedPaths("see ../other/x.md", map[string]bool{"md": true}))
+}
+
+// TestCitations_ReadPathsMatchesWhatTheToolReports keeps the citation check and the
+// caller-facing `sources` list derived from ONE definition of "read", so the two can never
+// disagree about what the run admitted.
+func TestCitations_ReadPathsMatchesWhatTheToolReports(t *testing.T) {
+	calls := []ToolCall{
+		{Tool: "search", Path: "a query"},
+		{Tool: "read", Path: "a.md"},
+		{Tool: "read", Path: "a.md"},
+		{Tool: "read", Path: "denied.md", Refused: true},
+		{Tool: "list", Path: "."},
+		{Tool: "read", Path: "b.md"},
+	}
+	assert.Equal(t, []string{"a.md", "b.md"}, readPaths(calls),
+		"distinct, in first-read order, refusals excluded, non-reads excluded")
+}
