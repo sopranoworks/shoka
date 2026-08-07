@@ -335,6 +335,22 @@ func TestModelComparison(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 85*time.Minute)
 	defer cancel()
 
+	// The reranker is a THIRD API shape and its own process. Prove it answers BEFORE any
+	// run, and fail naming what was configured: a two-arm comparison whose "on" arm was
+	// silently degraded to "off" would report that reranking changes nothing, which is a
+	// conclusion this directive could otherwise reach by accident.
+	var rerankCE librarian.CrossEncoder
+	if u := os.Getenv("SHOKA_CMP_RERANK_URL"); u != "" {
+		rerankCE = librarian.NewHTTPCrossEncoder(u, os.Getenv("SHOKA_CMP_RERANK_MODEL"))
+		probe, perr := rerankCE.Rerank(ctx, "probe", []string{"alpha", "beta"})
+		require.NoError(t, perr, "rerank endpoint %q (model %q) did not answer — refusing to run "+
+			"a reranked arm that is silently unreranked", u, os.Getenv("SHOKA_CMP_RERANK_MODEL"))
+		require.Len(t, probe, 2, "rerank endpoint %q scored the wrong number of passages", u)
+		t.Logf("rerank ARM ON: %s -> probe scores %v", u, probe)
+	} else {
+		t.Logf("rerank ARM OFF: no SHOKA_CMP_RERANK_URL configured")
+	}
+
 	var pace time.Duration
 	if v := os.Getenv("SHOKA_CMP_PACE"); v != "" {
 		d, perr := time.ParseDuration(v)
@@ -365,6 +381,10 @@ func TestModelComparison(t *testing.T) {
 		}
 		lib := librarian.New(c, maxSteps).
 			WithLogger(slog.New(slog.NewTextHandler(logSink, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		// The rerank ARM. Absent, this is byte-for-byte the harness that produced every
+		// previous measurement; present, the only thing that differs between the two arms
+		// is which documents the search tool puts in front of the model.
+		lib.SetCrossEncoder(rerankCE)
 		lib.SetFingerprint(librarian.Fingerprint{Provider: provider, BaseURL: p.srv.URL + style, Model: model})
 		lib.DeriveWindow(ctx)
 
@@ -391,13 +411,15 @@ func TestModelComparison(t *testing.T) {
 			"provider=%s model=%s run=%d\nbudget_tokens=%d budget_source=%s budget_attempts=%d\n"+
 				"steps=%d tool_calls=%d forced_final=%v strategy=%s\n"+
 				"answer_len=%d err=%v wall=%s paced=%s net=%s\n"+
-				"seam_requests=%d seam_model_calls=%d passage=%v\n",
+				"seam_requests=%d seam_model_calls=%d passage=%v\n"+
+				"rerank_on=%v rerank_calls=%d rerank_degraded=%d\n",
 			provider, model, i,
 			res.Trace.BudgetTokens, res.Trace.BudgetSource, res.Trace.BudgetAttempts,
 			res.Trace.Steps, len(res.Calls), res.Trace.ForcedFinal, res.Trace.Strategy,
 			len(res.Answer), askErr, took.Round(time.Millisecond),
 			paced.Round(time.Millisecond), (took - paced).Round(time.Millisecond),
-			seam.requests, len(seam.modelFP), seam.passage)
+			seam.requests, len(seam.modelFP), seam.passage,
+			res.Trace.RerankCrossEnc, res.Trace.RerankCalls, res.Trace.RerankDegraded)
 		require.NoError(t, os.WriteFile(filepath.Join(runDir, "summary.txt"), []byte(summary), 0o644))
 		// The neutral fingerprint inputs, written as the seam saw them. grade.py hashes
 		// these files; it no longer parses any provider's wire format.

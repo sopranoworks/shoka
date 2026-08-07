@@ -550,8 +550,25 @@ type LLMConfig struct {
 	// and 0 of 3 with it. It also costs 2.5-5.5x the wall time of a question. Turn
 	// it on if recall matters more to you than latency and you have measured your
 	// own corpus.
-	Rerank     bool             `yaml:"rerank"`
-	Classifier ClassifierConfig `yaml:"classifier"`
+	Rerank bool `yaml:"rerank"`
+	// RerankURL addresses a dedicated cross-encoder rerank endpoint (the
+	// /v1/rerank shape that llama.cpp, TEI and the hosted rerank APIs share).
+	//
+	// It is a THIRD API shape — neither chat nor embeddings — so Shoka's configured
+	// LLM style cannot reach it and it needs its own address. Absent, which is the
+	// default, nothing changes: the librarian behaves exactly as it does today.
+	// Present, it turns reranking on and the cross-encoder becomes the judge instead
+	// of the chat model, which is a different kind of judge and not merely a
+	// cheaper one — measured over the recorded 13 phrasings it reached the auto-read
+	// slots on 11 against the chat model's 6.
+	//
+	// A configured endpoint that does not answer degrades to unreranked results
+	// rather than failing the query, and the trace records that it degraded.
+	RerankURL string `yaml:"rerank_url"`
+	// RerankModel is sent as the model field when set. A single-model rerank server
+	// needs no model and may reject one, so it is omitted when empty.
+	RerankModel string           `yaml:"rerank_model"`
+	Classifier  ClassifierConfig `yaml:"classifier"`
 }
 
 // ClassifierConfig configures the optional classifier (vector embedding +

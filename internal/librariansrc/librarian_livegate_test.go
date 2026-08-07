@@ -149,6 +149,14 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 	t.Setenv("OPENAI_API_KEY", "ollama")
 
 	cfg := libbench.Config{Name: caseName + "-gate", Provider: llm.ProviderOpenAI, BaseURL: baseURL, Model: model, MaxSteps: 12}
+	// The gate runs UNRERANKED unless an operator points it at a rerank endpoint. That
+	// keeps the shipped gate exactly as it was while making the reranked arm runnable
+	// against the same case, which is what a two-arm comparison of this case needs.
+	cfg.RerankURL = os.Getenv("SHOKA_GATE_RERANK_URL")
+	cfg.RerankModel = os.Getenv("SHOKA_GATE_RERANK_MODEL")
+	if cfg.RerankURL != "" {
+		t.Logf("%s gate: rerank ARM ON via %s", caseName, cfg.RerankURL)
+	}
 	var rec libbench.TrialRecord
 	const attempts = 3
 	for i := 0; i < attempts; i++ {

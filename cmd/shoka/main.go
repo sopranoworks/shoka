@@ -1127,6 +1127,10 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 					Model:    cfg.Librarian.Model,
 				})
 			lib.SetRerank(cfg.Librarian.Rerank)
+			// Absent means absent: with no rerank_url configured this returns nil and
+			// the librarian is byte-for-byte the one that shipped before it existed.
+			lib.SetCrossEncoder(librarian.NewHTTPCrossEncoder(
+				cfg.Librarian.RerankURL, cfg.Librarian.RerankModel))
 			// Derive the real window once at startup. Until it completes the budget is
 			// this backend kind's floor, which is the safe direction: too small
 			// degrades an answer, too large overflows the window.

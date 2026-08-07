@@ -1,0 +1,622 @@
+package librariansrc_test
+
+// A dedicated cross-encoder against the 13 recorded phrasings (2026-08-07).
+//
+// 2026-08-04-design-c5-ranking measured reranking as the only intervention that moved
+// the auto-read set, and recorded that no dedicated cross-encoder was present on the
+// host. Two are now available, so the comparison it could not make can be made: same
+// corpus copy, same 13 phrasings, same target, same top-30 candidate set from
+// RRF(cosine, BM25) whose recall@30 was 13/13.
+//
+// The candidate set and the passages are built the way the SHIPPED reranker builds
+// them (pkg/librarian/rerank.go: 30 candidates, read at the hit's offset, 30 lines,
+// 700 chars) so the numbers compare against gpt-oss:20b's rather than merely being new.
+//
+// NOTHING here is keyed to a particular backend. The endpoint, the model name and the
+// label all come from the environment with the defaults stated below, and a backend
+// that does not answer fails the test naming exactly what was configured — a reranker
+// column must never be filled by a silent fallback.
+//
+// The call shape is the /v1/rerank contract (query + documents -> index + score), which
+// is what a cross-encoder exposes; it is NOT Shoka's chat API, and that difference is
+// itself part of the finding.
+//
+// INERT unless SHOKA_XRERANK is set.
+//
+//	SHOKA_XRERANK=1 SHOKA_DIAG_DATA=<copy>/data \
+//	SHOKA_XRERANK_URL=http://127.0.0.1:18123/v1/rerank SHOKA_XRERANK_LABEL=bge-reranker-v2-m3 \
+//	  go test ./internal/librariansrc/ -run TestRerankerCompareDiag -v -count=1 -timeout 60m
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/pkg/librarian"
+)
+
+const (
+	// These mirror pkg/librarian/rerank.go's rerankCandidates / rerankPassageLines /
+	// rerankPassageChars. They are repeated rather than exported because this measures
+	// the shipped shape; it must not change it.
+	xrerankCandidates   = 30
+	xrerankPassageLines = 30
+	xrerankPassageChars = 700
+)
+
+// xrerankPhrasings are the thirteen recorded in 2026-08-04-design-c5-ranking §1.2, in
+// that order. Twelve are phrasings the model itself issued; the last is the user's
+// question verbatim. Five contain the word "selectable" and eight do not, and the
+// directive requires those two groups to be reported apart.
+var xrerankPhrasings = []string{
+	"Handler",
+	"handler_agent",
+	"Handler agent",
+	"handler agent per",
+	"handler agent per order",
+	"handler agent per Order",
+	"Handler agent per Order",
+	"Handler agent selectable",
+	"Handler agent selectable per Order",
+	"per Order handler",
+	"selectable Handler",
+	"selectable per Order",
+	"Is the Handler agent selectable per Order, or is it a single fixed configuration?",
+}
+
+// xrerankQuestion is what the reranker is told the user asked. The shipped reranker is
+// given the QUESTION, not the search query, so this is held constant across phrasings
+// exactly as production does it.
+const xrerankQuestion = "Is the Handler agent selectable per Order, or is it a single fixed configuration?"
+
+// xrerankAnswerLiteral is the literal that makes the target answer the question. §3.2
+// of the directive asks whether a reranker ever surfaces the passage containing it
+// rather than the document.
+const xrerankAnswerLiteral = "--model haiku"
+
+func xrerankSelectable(q string) bool {
+	return strings.Contains(strings.ToLower(q), "selectable")
+}
+
+// xrerankDecoys are the documents the recorded measurements named as the wall. Two of
+// them are the ONLY documents in that corpus containing the word "selectable", and both
+// are about a UI tile for switching agents rather than about the Handler; the other two
+// are what gpt-oss:20b scored a full 10/10 when asked pointwise. Tracking where a
+// reranker puts them is what separates "it crossed the barrier" from "it got lucky on
+// the target": a judge that still ranks these top has hit the same wall.
+//
+// They are a default, not a constant — a different corpus has different decoys, and
+// SHOKA_XRERANK_DECOYS (comma-separated) replaces the list.
+var xrerankDefaultDecoys = []string{
+	// The only two documents in the corpus containing "selectable" (design §1.1).
+	"directives/2026-07-22-verify-switch-agent-tile-ux.md",
+	"directives/2026-07-19-recheck-button-tile-against-design-text.md",
+	// Scored 10/10 by gpt-oss:20b asked pointwise (design §3.3), and the top of the
+	// cosine ranking for the hardest phrasing (design §2.4).
+	"design/2026-07-20-outstanding-unimplemented-items.md",
+	"directives/2026-07-22-wire-switch-agent-timeline.md",
+	"reports/2026-07-22-wire-switch-agent-timeline-complete.md",
+	"reports/2026-07-22-expose-switch-agent-retry-complete.md",
+}
+
+func xrerankDecoys() []string {
+	if v := os.Getenv("SHOKA_XRERANK_DECOYS"); v != "" {
+		var out []string
+		for _, p := range strings.Split(v, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	return xrerankDefaultDecoys
+}
+
+type xrerankHit struct {
+	Index int     `json:"index"`
+	Score float64 `json:"relevance_score"`
+}
+
+type xrerankReply struct {
+	Results []xrerankHit `json:"results"`
+	Error   any          `json:"error"`
+}
+
+// xrerankConfig is the whole of what this harness knows about the backend. Everything
+// is an environment variable with a stated default so the measurement is not keyed to
+// the host it first ran on.
+type xrerankConfig struct {
+	url   string
+	model string
+	label string
+	style string // "rerank" (a /v1/rerank cross-encoder) or "qwen3" (yes/no logprobs)
+}
+
+// xrerankStyleQwen3 drives a Qwen3-Reranker the way its model card documents: the pair is
+// put in a fixed prompt, ONE token is generated, and the judgement is read from the
+// logprobs of "yes" against "no". It needs no rerank endpoint — only an ordinary
+// completion call that returns logprobs and does not impose a chat template.
+const xrerankStyleQwen3 = "qwen3"
+
+func xrerankConf() xrerankConfig {
+	style := slotEnv("SHOKA_XRERANK_STYLE", "rerank")
+	url := "http://127.0.0.1:18123/v1/rerank"
+	model := ""
+	if style == xrerankStyleQwen3 {
+		url = "http://localhost:11434/api/generate"
+		model = "dengcao/Qwen3-Reranker-4B:Q4_K_M"
+	}
+	return xrerankConfig{
+		url:   slotEnv("SHOKA_XRERANK_URL", url),
+		model: slotEnv("SHOKA_XRERANK_MODEL", model), // omitted from a rerank request when empty
+		label: slotEnv("SHOKA_XRERANK_LABEL", "cross-encoder"),
+		style: style,
+	}
+}
+
+// The prompt is the Qwen3-Reranker model card's, verbatim, including the pre-closed
+// thinking block that puts the judgement at the very first generated token.
+const (
+	xqwenPrefix = "<|im_start|>system\nJudge whether the Document meets the requirements based " +
+		"on the Query and the Instruct provided. Note that the answer can only be \"yes\" or " +
+		"\"no\".<|im_end|>\n<|im_start|>user\n"
+	xqwenSuffix   = "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+	xqwenInstruct = "Given a web search query, retrieve relevant passages that answer the query"
+	// xqwenTopLogprobs is ollama's documented maximum; asking for more is a 400.
+	xqwenTopLogprobs = 20
+)
+
+type xqwenToken struct {
+	Token   string  `json:"token"`
+	Logprob float64 `json:"logprob"`
+}
+
+type xqwenReply struct {
+	Response string `json:"response"`
+	Error    string `json:"error"`
+	Logprobs []struct {
+		xqwenToken
+		Top []xqwenToken `json:"top_logprobs"`
+	} `json:"logprobs"`
+}
+
+// scoreQwen3One returns logprob(yes) - logprob(no) for one pair, and whether a floor had
+// to stand in for a token the top-20 did not contain.
+//
+// ollama caps top_logprobs at 20, so a clearly irrelevant passage returns no case-variant
+// of "yes" at all. Treating that as probability zero would tie every such passage at
+// exactly the same score and destroy the ordering this exists to produce; the smallest
+// logprob actually returned is a true upper bound on the missing one and is used instead.
+// How often that happens is counted and reported — an approximation nobody counts is an
+// assumption.
+func (c xrerankConfig) scoreQwen3One(ctx context.Context, query, doc string) (float64, bool, error) {
+	body := map[string]any{
+		"model":  c.model,
+		"prompt": xqwenPrefix + "<Instruct>: " + xqwenInstruct + "\n<Query>: " + query + "\n<Document>: " + doc + xqwenSuffix,
+		"raw":    true, "stream": false,
+		"options":      map[string]any{"temperature": 0, "num_predict": 1},
+		"logprobs":     true,
+		"top_logprobs": xqwenTopLogprobs,
+	}
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return 0, false, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(buf))
+	if err != nil {
+		return 0, false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 20 * time.Minute}).Do(req)
+	if err != nil {
+		return 0, false, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if resp.StatusCode != http.StatusOK {
+		return 0, false, fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var reply xqwenReply
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		return 0, false, fmt.Errorf("unparseable reply: %v: %s", err, strings.TrimSpace(string(raw)))
+	}
+	if reply.Error != "" {
+		return 0, false, fmt.Errorf("backend error: %s", reply.Error)
+	}
+	if len(reply.Logprobs) == 0 || len(reply.Logprobs[0].Top) == 0 {
+		return 0, false, fmt.Errorf("no logprobs returned (response %q)", reply.Response)
+	}
+	var yes, no *float64
+	floor := reply.Logprobs[0].Top[0].Logprob
+	for _, t := range reply.Logprobs[0].Top {
+		if t.Logprob < floor {
+			floor = t.Logprob
+		}
+		switch strings.ToLower(strings.TrimSpace(t.Token)) {
+		case "yes":
+			if yes == nil {
+				v := t.Logprob
+				yes = &v
+			}
+		case "no":
+			if no == nil {
+				v := t.Logprob
+				no = &v
+			}
+		}
+	}
+	if yes == nil && no == nil {
+		// Neither token anywhere in the top 20 means this is not judging the question it
+		// was asked. Refusing here is what stops a uniform-noise model from producing a
+		// plausible-looking ranking table, which is exactly how the 0.6B GGUF failed.
+		return 0, false, fmt.Errorf("neither \"yes\" nor \"no\" in the top %d tokens (first token %q)",
+			xqwenTopLogprobs, reply.Logprobs[0].Token)
+	}
+	floored := yes == nil || no == nil
+	if yes == nil {
+		yes = &floor
+	}
+	if no == nil {
+		no = &floor
+	}
+	return *yes - *no, floored, nil
+}
+
+// score sends one (query, passages) batch and returns the scores in candidate order.
+// It returns an error rather than a partial result: a reranker that half-answered would
+// produce a ranking that looks measured and is not.
+// score returns one relevance score per candidate, in candidate order, plus how long the
+// whole batch took and how many pairs needed the logprob floor (always 0 for a rerank
+// endpoint, which returns a real score for every pair).
+func (c xrerankConfig) score(ctx context.Context, query string, docs []string) ([]float64, time.Duration, int, error) {
+	if c.style == xrerankStyleQwen3 {
+		start := time.Now()
+		out := make([]float64, len(docs))
+		floored := 0
+		for i, d := range docs {
+			v, fl, err := c.scoreQwen3One(ctx, query, d)
+			if err != nil {
+				return nil, time.Since(start), floored, err
+			}
+			if fl {
+				floored++
+			}
+			out[i] = v
+		}
+		return out, time.Since(start), floored, nil
+	}
+	s, took, err := c.scoreRerank(ctx, query, docs)
+	return s, took, 0, err
+}
+
+func (c xrerankConfig) scoreRerank(ctx context.Context, query string, docs []string) ([]float64, time.Duration, error) {
+	body := map[string]any{"query": query, "documents": docs, "top_n": len(docs)}
+	if c.model != "" {
+		body["model"] = c.model
+	}
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(buf))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	start := time.Now()
+	resp, err := (&http.Client{Timeout: 20 * time.Minute}).Do(req)
+	if err != nil {
+		return nil, time.Since(start), err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	took := time.Since(start)
+	if resp.StatusCode != http.StatusOK {
+		return nil, took, fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var reply xrerankReply
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		return nil, took, fmt.Errorf("unparseable reply: %v: %s", err, strings.TrimSpace(string(raw)))
+	}
+	if reply.Error != nil {
+		return nil, took, fmt.Errorf("backend error: %v", reply.Error)
+	}
+	if len(reply.Results) != len(docs) {
+		return nil, took, fmt.Errorf("scored %d of %d passages", len(reply.Results), len(docs))
+	}
+	out := make([]float64, len(docs))
+	for _, r := range reply.Results {
+		if r.Index < 0 || r.Index >= len(docs) {
+			return nil, took, fmt.Errorf("index %d out of range for %d passages", r.Index, len(docs))
+		}
+		out[r.Index] = r.Score
+	}
+	return out, took, nil
+}
+
+// xrerankOrder returns the candidate indices sorted by descending score, ties broken by
+// the retrieval order so a backend that scores everything equally reproduces the input
+// ranking rather than an arbitrary one.
+func xrerankOrder(scores []float64) []int {
+	idx := make([]int, len(scores))
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(a, b int) bool { return scores[idx[a]] > scores[idx[b]] })
+	return idx
+}
+
+// xrerankPassage builds one candidate's excerpt exactly as the shipped reranker does.
+func xrerankPassage(ctx context.Context, c librarian.Corpus, h librarian.Hit) string {
+	text := h.Snippet
+	if data, err := c.Read(ctx, h.Path, h.Offset, xrerankPassageLines); err == nil && len(data) > 0 {
+		text = string(data)
+	}
+	text = strings.Join(strings.Fields(text), " ")
+	if trimmed, dropped := librarian.TruncateToChars(text, xrerankPassageChars); dropped > 0 {
+		return trimmed + "…"
+	}
+	return text
+}
+
+type xrerankRow struct {
+	query      string
+	selectable bool
+	before     int // 1-based rank of the target in the fused candidate set, -1 if absent
+	after      int // 1-based rank after reranking, -1 if absent
+	took       time.Duration
+	above      []string // what the reranker put above the target
+	decoyBest  int      // best rank any named decoy reached after reranking, -1 if none present
+	decoyPath  string
+	floored    int // pairs whose yes/no probability needed the logprob floor (qwen3 style only)
+}
+
+func xrerankAgg(rows []xrerankRow, get func(xrerankRow) int) string {
+	var le3, le5, le10 int
+	var ranks []int
+	for _, r := range rows {
+		v := get(r)
+		if v < 0 {
+			continue
+		}
+		ranks = append(ranks, v)
+		if v <= 3 {
+			le3++
+		}
+		if v <= 5 {
+			le5++
+		}
+		if v <= 10 {
+			le10++
+		}
+	}
+	med := "—"
+	if len(ranks) > 0 {
+		sort.Ints(ranks)
+		med = fmt.Sprintf("%d", ranks[len(ranks)/2])
+	}
+	return fmt.Sprintf("<=3 %d/%d | <=5 %d/%d | <=10 %d/%d | median %s",
+		le3, len(rows), le5, len(rows), le10, len(rows), med)
+}
+
+func TestRerankerCompareDiag(t *testing.T) {
+	if os.Getenv("SHOKA_XRERANK") == "" {
+		t.Skip("SHOKA_XRERANK unset — reranker measurement, not part of the gate")
+	}
+	conf := xrerankConf()
+	target := slotEnv("SHOKA_XRERANK_TARGET", "reports/2026-07-17-initial-vertical-slice-complete.md")
+	s, corpus, ns, proj := slotDiagCorpus(t)
+	defer s.Close()
+	t.Logf("reranker=%q url=%s model=%q | corpus=%s/%s target=%s",
+		conf.label, conf.url, conf.model, ns, proj, target)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Minute)
+	defer cancel()
+
+	// Prove the backend answers BEFORE any measurement, and fail naming what was
+	// configured. A column filled by a backend that was never reached is worse than an
+	// empty one.
+	probe, _, _, err := conf.score(ctx, "probe", []string{"alpha", "beta"})
+	require.NoError(t, err, "reranker %q at %s did not answer — nothing is substituted for it",
+		conf.label, conf.url)
+	require.Len(t, probe, 2, "reranker %q at %s scored the wrong number of passages", conf.label, conf.url)
+	t.Logf("backend answers: probe scores %v", probe)
+
+	decoys := map[string]bool{}
+	for _, p := range xrerankDecoys() {
+		decoys[p] = true
+	}
+	t.Logf("decoys tracked (%d): %s", len(decoys), strings.Join(xrerankDecoys(), ", "))
+
+	var rows []xrerankRow
+	var total time.Duration
+	for _, q := range xrerankPhrasings {
+		hits, herr := corpus.Search(ctx, q, xrerankCandidates)
+		require.NoError(t, herr)
+
+		row := xrerankRow{query: q, selectable: xrerankSelectable(q), before: -1, after: -1}
+		for i, h := range hits {
+			if h.Path == target {
+				row.before = i + 1
+			}
+		}
+		docs := make([]string, 0, len(hits))
+		for _, h := range hits {
+			docs = append(docs, xrerankPassage(ctx, corpus, h))
+		}
+		scores, took, floored, serr := conf.score(ctx, xrerankQuestion, docs)
+		require.NoError(t, serr, "reranker %q at %s failed on %q", conf.label, conf.url, q)
+		row.took = took
+		row.floored = floored
+		total += took
+
+		order := xrerankOrder(scores)
+		for pos, ci := range order {
+			if hits[ci].Path == target {
+				row.after = pos + 1
+				break
+			}
+		}
+		if row.after > 1 {
+			n := row.after - 1
+			if n > 3 {
+				n = 3
+			}
+			for _, ci := range order[:n] {
+				row.above = append(row.above, fmt.Sprintf("%s (%.2f)", hits[ci].Path, scores[ci]))
+			}
+		}
+		row.decoyBest = -1
+		for pos, ci := range order {
+			if decoys[hits[ci].Path] {
+				row.decoyBest, row.decoyPath = pos+1, hits[ci].Path
+				break
+			}
+		}
+		rows = append(rows, row)
+		t.Logf("  %-82q candidates=%2d  fused=%3d -> reranked=%3d  best decoy=%3d  floored=%2d/%2d  %.1fs",
+			q, len(hits), row.before, row.after, row.decoyBest, floored, len(docs), took.Seconds())
+	}
+
+	t.Logf("\n=== target rank, %s ===", conf.label)
+	t.Logf("  %-82s %8s %10s", "phrasing", "fused", "reranked")
+	for _, r := range rows {
+		mark := " "
+		if r.selectable {
+			mark = "S"
+		}
+		t.Logf("%s %-82q %8d %10d", mark, r.query, r.before, r.after)
+	}
+
+	var with, without []xrerankRow
+	for _, r := range rows {
+		if r.selectable {
+			with = append(with, r)
+		} else {
+			without = append(without, r)
+		}
+	}
+	t.Logf("\n=== aggregates, NEVER a single number over both groups ===")
+	t.Logf("  ALL 13         fused    : %s", xrerankAgg(rows, func(r xrerankRow) int { return r.before }))
+	t.Logf("  ALL 13         reranked : %s", xrerankAgg(rows, func(r xrerankRow) int { return r.after }))
+	t.Logf("  WITHOUT selectable (%d) fused    : %s", len(without), xrerankAgg(without, func(r xrerankRow) int { return r.before }))
+	t.Logf("  WITHOUT selectable (%d) reranked : %s", len(without), xrerankAgg(without, func(r xrerankRow) int { return r.after }))
+	t.Logf("  WITH    selectable (%d) fused    : %s", len(with), xrerankAgg(with, func(r xrerankRow) int { return r.before }))
+	t.Logf("  WITH    selectable (%d) reranked : %s", len(with), xrerankAgg(with, func(r xrerankRow) int { return r.after }))
+	totalFloored, totalPairs := 0, 0
+	for _, r := range rows {
+		totalFloored += r.floored
+		totalPairs += xrerankCandidates
+	}
+	t.Logf("  cost: %.2fs per search mean over %d searches (total %.1fs)",
+		total.Seconds()/float64(len(rows)), len(rows), total.Seconds())
+	t.Logf("  logprob floor used on %d of %d pairs (rerank style never needs it)", totalFloored, totalPairs)
+
+	// The wall, stated directly: gpt-oss:20b answered "is the Handler selectable per
+	// Order" with the Switch-Agent documents. Whether this reranker does the same is
+	// the difference between crossing the barrier and getting lucky on the target.
+	t.Logf("\n=== the decoys: does it hit the SAME wall? ===")
+	beat := 0
+	for _, r := range rows {
+		if !r.selectable {
+			continue
+		}
+		verdict := "target ABOVE every decoy"
+		if r.decoyBest >= 0 && (r.after < 0 || r.decoyBest < r.after) {
+			verdict = "decoy above the target"
+		} else {
+			beat++
+		}
+		t.Logf("  S %-82q target=%3d bestDecoy=%3d (%s) -> %s",
+			r.query, r.after, r.decoyBest, r.decoyPath, verdict)
+	}
+	t.Logf("  target beats every decoy on %d of %d `selectable` phrasings", beat, len(with))
+
+	t.Logf("\n=== what it put above the target, where it still fails rank<=3 ===")
+	for _, r := range rows {
+		if r.after >= 1 && r.after <= 3 {
+			continue
+		}
+		t.Logf("  %q (rank %d):", r.query, r.after)
+		for _, a := range r.above {
+			t.Logf("      %s", a)
+		}
+	}
+}
+
+// TestRerankerChunkLevelDiag is §3.2: the candidate set above is DOCUMENTS. Whether a
+// cross-encoder can surface the answering CHUNK — the passage carrying "--model haiku"
+// — is a distinct question, and a cross-encoder makes it cheap to ask because it scores
+// (query, passage) pairs and does not care what a passage is a passage OF.
+func TestRerankerChunkLevelDiag(t *testing.T) {
+	if os.Getenv("SHOKA_XRERANK") == "" {
+		t.Skip("SHOKA_XRERANK unset — reranker measurement, not part of the gate")
+	}
+	conf := xrerankConf()
+	target := slotEnv("SHOKA_XRERANK_TARGET", "reports/2026-07-17-initial-vertical-slice-complete.md")
+	s, corpus, ns, proj := slotDiagCorpus(t)
+	defer s.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Minute)
+	defer cancel()
+
+	for _, q := range xrerankPhrasings {
+		res, err := s.VectorSearch(ctx, ns, proj, q, xrerankCandidates)
+		require.NoError(t, err)
+		if len(res) == 0 {
+			t.Logf("  %-82q no chunk candidates", q)
+			continue
+		}
+		docs := make([]string, 0, len(res))
+		carries := -1
+		for i, r := range res {
+			lines := r.EndLine - r.StartLine + 1
+			if lines < 1 {
+				lines = xrerankPassageLines
+			}
+			text := ""
+			if data, rerr := corpus.Read(ctx, r.Path, r.StartLine, lines); rerr == nil {
+				text = string(data)
+			}
+			if carries < 0 && r.Path == target && strings.Contains(text, xrerankAnswerLiteral) {
+				carries = i
+			}
+			text = strings.Join(strings.Fields(text), " ")
+			if trimmed, dropped := librarian.TruncateToChars(text, xrerankPassageChars); dropped > 0 {
+				text = trimmed + "…"
+			}
+			docs = append(docs, text)
+		}
+		scores, took, floored, serr := conf.score(ctx, xrerankQuestion, docs)
+		require.NoError(t, serr, "reranker %q at %s failed on %q", conf.label, conf.url, q)
+		order := xrerankOrder(scores)
+		_ = floored
+
+		answerRank, targetRank := -1, -1
+		for pos, ci := range order {
+			if ci == carries && answerRank < 0 {
+				answerRank = pos + 1
+			}
+			if res[ci].Path == target && targetRank < 0 {
+				targetRank = pos + 1
+			}
+		}
+		inPool := "no"
+		if carries >= 0 {
+			inPool = fmt.Sprintf("yes (retrieval rank %d)", carries+1)
+		}
+		t.Logf("  %-82q chunks=%2d  answering chunk in pool: %-24s reranked: answering=%3d anyTargetChunk=%3d  %.1fs",
+			q, len(res), inPool, answerRank, targetRank, took.Seconds())
+	}
+}
