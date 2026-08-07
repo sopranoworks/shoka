@@ -152,6 +152,21 @@ func (o *searchObserver) CoverageOfLastSearch() librarian.SearchCoverage {
 	return librarian.SearchCoverage{}
 }
 
+// CoverageOfLastSearchTop forwards librarian.LexicalCoverageWindow.
+//
+// Forwarded for the same reason CoverageOfLastSearch is, and it is the same defect if it
+// is not: a wrapper that forwards one capability and forgets the other compiles, passes,
+// and silently narrows the observation window back to whatever the caller asked for.
+func (o *searchObserver) CoverageOfLastSearchTop(n int) librarian.SearchCoverage {
+	if c, ok := o.inner.(librarian.LexicalCoverageWindow); ok {
+		return c.CoverageOfLastSearchTop(n)
+	}
+	if c, ok := o.inner.(librarian.LexicalCoverage); ok {
+		return c.CoverageOfLastSearch()
+	}
+	return librarian.SearchCoverage{}
+}
+
 func (o *searchObserver) Events() []SearchEvent {
 	o.mu.Lock()
 	defer o.mu.Unlock()

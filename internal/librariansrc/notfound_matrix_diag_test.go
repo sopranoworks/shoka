@@ -131,6 +131,13 @@ func TestNotFoundMatrix(t *testing.T) {
 		Name: "nf", Provider: "openai", BaseURL: base, Model: model,
 		EmbedModel: "nomic-embed-text", MaxSteps: 8, Vector: true,
 	}
+	// The planted matrix must behave the same with a reranker configured as without one.
+	// Absent, this is the harness that recorded the reference numbers.
+	cfg.RerankURL = os.Getenv("SHOKA_NF_RERANK_URL")
+	cfg.RerankModel = os.Getenv("SHOKA_NF_RERANK_MODEL")
+	if cfg.RerankURL != "" {
+		t.Logf("planted matrix: rerank ARM ON via %s", cfg.RerankURL)
+	}
 
 	only := os.Getenv("SHOKA_NF_ONLY")
 	var rows []nfRow

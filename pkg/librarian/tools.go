@@ -524,10 +524,12 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem 
 		// false, which never extends a run. That is the whole safety property now that
 		// a refusal is wired: an absent measurement must not be readable as "found
 		// nothing".
-		var cov SearchCoverage
-		if lc, ok := c.(LexicalCoverage); ok {
-			cov = lc.CoverageOfLastSearch()
-		}
+		// The window is the CALLER'S limit, never the widened fetch. Reranking asks
+		// retrieval for a wider set purely so the reranker has candidates to promote;
+		// counting coverage over that wider set would make the not-found detector's
+		// verdict depend on whether a reranker happens to be configured, which is a
+		// property of the deployment and not of the corpus.
+		cov := coverageOfLastSearch(c, args.Limit)
 		if err != nil {
 			res.content, res.isError = fmt.Sprintf("search failed: %v", err), true
 			return res

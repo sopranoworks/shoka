@@ -83,6 +83,45 @@ type LexicalCoverage interface {
 	CoverageOfLastSearch() SearchCoverage
 }
 
+// LexicalCoverageWindow reports the coverage of the first n results of the last search,
+// in RETRIEVAL's own order. It exists because coverage must not depend on how many
+// results the caller happened to ask for, and since a10282e the caller asks for two
+// different numbers depending on whether a reranker is configured.
+//
+// The search tool fetches a wide candidate set when reranking (max(limit, 30)) so the
+// reranker has something to promote, then trims. Coverage is read from the corpus before
+// the rerank, so REORDERING cannot reach it — but the width can: a query whose BM25
+// matches all sit below the tenth fused result reads uncovered at 10 and covered at 30.
+// Nothing about the corpus or the query changed; only the size of the window the count
+// was taken over. A detector whose verdict depends on whether a reranker is configured is
+// not observing retrieval, and that is what this window fixes.
+//
+// The window is RETRIEVAL's ordering, not the reranker's, so the answer is the same
+// whether or not one is installed. n <= 0 means the whole result.
+//
+// Like LexicalCoverage it is optional-by-absence, and for the same reason: a corpus that
+// cannot answer must yield no signal rather than a false one. A wrapper that forwards
+// LexicalCoverage and forgets this one silently narrows the window back to whatever the
+// caller asked for — which compiles, passes, and is exactly the defect the wart note
+// above describes arriving from the other direction.
+type LexicalCoverageWindow interface {
+	CoverageOfLastSearchTop(n int) SearchCoverage
+}
+
+// coverageOfLastSearch reads a corpus's coverage over the fixed window n, preferring the
+// windowed capability and falling back to the whole result when the corpus cannot narrow
+// it. A corpus with neither capability yields the zero value — Known false — which never
+// extends an uncovered run.
+func coverageOfLastSearch(c Corpus, n int) SearchCoverage {
+	if w, ok := c.(LexicalCoverageWindow); ok {
+		return w.CoverageOfLastSearchTop(n)
+	}
+	if lc, ok := c.(LexicalCoverage); ok {
+		return lc.CoverageOfLastSearch()
+	}
+	return SearchCoverage{}
+}
+
 // formatCoverage renders the per-search counts for the log line, in order, as
 // covered/total. An unmeasurable search renders as "?" rather than "0/0", so a reader
 // collecting the distribution can tell "nothing lexically matched" from "no measurement
