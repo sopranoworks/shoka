@@ -61,9 +61,12 @@ librarian:
 }
 
 // watchPorts polls the given ports until stop is closed, recording whether any of
-// them EVER accepted a connection. This is the actual proof for requirement 1: a
-// single post-hoc check could miss a port that was briefly open.
-func watchPorts(ports []int, stop <-chan struct{}, everAccepted *atomic.Bool) {
+// them EVER accepted a connection and WHICH one did. This is the actual proof for
+// requirement 1: a single post-hoc check could miss a port that was briefly open.
+//
+// acceptedPort carries the offender so the caller can tell OUR half-started server from a
+// stranger — see foreignListener.
+func watchPorts(ports []int, stop <-chan struct{}, everAccepted *atomic.Bool, acceptedPort *atomic.Int64) {
 	for {
 		select {
 		case <-stop:
@@ -74,12 +77,40 @@ func watchPorts(ports []int, stop <-chan struct{}, everAccepted *atomic.Bool) {
 			c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", p), 100*time.Millisecond)
 			if err == nil {
 				c.Close()
+				acceptedPort.Store(int64(p))
 				everAccepted.Store(true)
 				return
 			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// foreignListener reports whether something is STILL listening on port after the server
+// under test has exited — i.e. whether the accept watchPorts saw belonged to somebody else.
+//
+// It exists because freePort's reservation is only honoured inside THIS process. It binds
+// 127.0.0.1:0, reads the number and closes the listener, recording it in handedOutPorts so
+// no other test in this process is handed the same one. Nothing stops a different process —
+// another package's test server in the same `go test ./...` run — from binding that
+// ephemeral port in the gap before our server starts. When that happens watchPorts records
+// an accept our server never made, and the test fails claiming a half-started server that
+// never existed. Seen once in a full-gate run, where this same test passed 30 of 30 in
+// isolation immediately afterwards.
+//
+// The discriminator is ownership, not timing: our server has already exited when this runs,
+// so a port that is still accepting cannot be ours. It is probed several times because a
+// foreign listener may itself be shutting down.
+func foreignListener(port int) bool {
+	for i := 0; i < 5; i++ {
+		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 200*time.Millisecond)
+		if err == nil {
+			c.Close()
+			return true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return false
 }
 
 // TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero is the core proof.
@@ -103,8 +134,9 @@ func TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero(t *testing.T) {
 
 	// Watch both service ports for the entire probe/retry window.
 	var everAccepted atomic.Bool
+	var acceptedPort atomic.Int64
 	stop := make(chan struct{})
-	go watchPorts([]int{httpPort, mcpPort}, stop, &everAccepted)
+	go watchPorts([]int{httpPort, mcpPort}, stop, &everAccepted, &acceptedPort)
 
 	waitErr := cmd.Wait()
 	close(stop)
@@ -121,6 +153,11 @@ func TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero(t *testing.T) {
 
 	// (2) THE PROOF: no service port ever accepted a connection.
 	if everAccepted.Load() {
+		if p := int(acceptedPort.Load()); foreignListener(p) {
+			t.Skipf("port %d was taken by another process before this server started; it is "+
+				"still accepting after our server exited, so the no-bind proof cannot be made "+
+				"on this run (freePort's reservation is process-local)", p)
+		}
 		t.Fatalf("a service port accepted a connection during the probe window — "+
 			"a half-started server that later aborts is exactly what must not happen.\noutput:\n%s", out.String())
 	}
@@ -173,8 +210,9 @@ func TestStartup_DeclaredAuthFailed_AbortsImmediately(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	var everAccepted atomic.Bool
+	var acceptedPort atomic.Int64
 	stop := make(chan struct{})
-	go watchPorts([]int{httpPort, mcpPort}, stop, &everAccepted)
+	go watchPorts([]int{httpPort, mcpPort}, stop, &everAccepted, &acceptedPort)
 	waitErr := cmd.Wait()
 	close(stop)
 	elapsed := time.Since(start)
@@ -183,6 +221,10 @@ func TestStartup_DeclaredAuthFailed_AbortsImmediately(t *testing.T) {
 		t.Fatalf("auth_failed must abort startup.\noutput:\n%s", out.String())
 	}
 	if everAccepted.Load() {
+		if p := int(acceptedPort.Load()); foreignListener(p) {
+			t.Skipf("port %d was taken by another process before this server started; "+
+				"the no-bind proof cannot be made on this run", p)
+		}
 		t.Fatalf("no port may bind before the probe passes.\noutput:\n%s", out.String())
 	}
 	if elapsed > 20*time.Second {
