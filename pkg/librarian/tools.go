@@ -56,7 +56,7 @@ type searchArgs struct {
 // write/delete/move (B-49 — an out-of-bounds operation is not a registered
 // hand). Every dispatch runs through the guard BEFORE the corpus is touched,
 // and every search hit is guard-filtered before the model sees it.
-func buildTools(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) []tool {
+func buildTools(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem *servedMemo) []tool {
 	return []tool{
 		{
 			def: llm.ToolDef{
@@ -74,7 +74,7 @@ func buildTools(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) []tool {
 				},
 				Required: []string{"path"},
 			},
-			dispatch: readDispatch(g, c),
+			dispatch: readDispatch(g, c, mem),
 		},
 		{
 			def: llm.ToolDef{
@@ -104,12 +104,12 @@ func buildTools(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) []tool {
 				},
 				Required: []string{"query"},
 			},
-			dispatch: searchDispatch(g, c, rr, sx),
+			dispatch: searchDispatch(g, c, rr, sx, mem),
 		},
 	}
 }
 
-func readDispatch(g *Guard, c Corpus) toolFunc {
+func readDispatch(g *Guard, c Corpus, mem *servedMemo) toolFunc {
 	return func(ctx context.Context, input json.RawMessage) toolResult {
 		var args readArgs
 		if err := json.Unmarshal(input, &args); err != nil {
@@ -126,6 +126,21 @@ func readDispatch(g *Guard, c Corpus) toolFunc {
 			res.content, res.isError = fmt.Sprintf("cannot read %q: %v", args.Path, err), true
 			return res
 		}
+		// A read the MODEL asked for is always served in full, even when the transcript
+		// already holds those bytes. Only the record is kept, so a later auto-read knows
+		// the document is held.
+		//
+		// Suppressing it was tried and measured, and it broke the temporal-same-day live
+		// gate deterministically: the model auto-read three small notes, asked to read two
+		// of them again, received "(already provided in full earlier)" for both, and then
+		// emitted no text and no further tool call. Three attempts, identical trajectory,
+		// empty answer — where the same case answered correctly when the content came
+		// back. An auto-read is SHOKA's choice and re-sending it is pure waste; an
+		// explicit read is the model's deliberate act, and refusing it changes the
+		// conversation in ways Shoka cannot predict. The waste this whole mechanism exists
+		// to stop — eight documents arriving as twenty-one bodies — was auto-reads, so
+		// nothing measured is given up by leaving this path alone.
+		mem.admit(args.Path, data)
 		res.content = string(data)
 		return res
 	}
@@ -405,7 +420,7 @@ func dateStatusMeta(date, status string) string {
 	}
 }
 
-func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) toolFunc {
+func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem *servedMemo) toolFunc {
 	return func(ctx context.Context, input json.RawMessage) toolResult {
 		var args searchArgs
 		if err := json.Unmarshal(input, &args); err != nil {
@@ -474,6 +489,16 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) tool
 		// that have nothing to do with whether the query's terms appear in the corpus.
 		sx.observe(args.Query, approved, cov)
 
+		// Record the RANKED set — not the auto-read subset — against everything
+		// retrieval has surfaced in this attempt. A search that returns ten documents
+		// all of which were already surfaced has told the loop nothing new, whatever
+		// words produced it.
+		var approvedPaths []string
+		for _, h := range approved {
+			approvedPaths = append(approvedPaths, h.Path)
+		}
+		mem.noteSearch(approvedPaths)
+
 		if len(approved) == 0 {
 			res.content = "(no matches)"
 			return res
@@ -518,6 +543,23 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) tool
 			// short corrective note can be the very sentence that states the current
 			// state, and is what broke the temporal-same-day gate when this first
 			// read unconditionally at the offset.
+			// A document this attempt has already put in front of the model in full is
+			// not read again. This is the single largest source of the wasted budget
+			// that produced the Layer-3 refusal: four near-paraphrase searches
+			// auto-reading the same top three documents turned eight distinct
+			// documents into twenty-one bodies. See served.go.
+			//
+			// Checked BEFORE the read, unlike readDispatch's check: there the model
+			// named the path and a silent skip would hide a document that had since
+			// become unreadable, whereas here the path came from a search this same
+			// dispatch just ran, so its existence is not in question and the read would
+			// be pure cost.
+			if mem.held(h.Path) {
+				mem.suppress()
+				sections = append(sections,
+					alreadyServedMarker(h.Path, dateStatusMeta(docDateLabel(h), "")))
+				continue
+			}
 			data, rerr := c.Read(ctx, h.Path, 0, 0)
 			if rerr != nil {
 				sections = append(sections, fmt.Sprintf("=== %s%s ===\n(read error: %v)", h.Path, dateStatusMeta(docDateLabel(h), ""), rerr))
@@ -535,6 +577,11 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion) tool
 				content = content[:autoReadMaxChars] + "\n[truncated]"
 			}
 			res.autoReadPaths = append(res.autoReadPaths, h.Path)
+			// Record what was served, keyed by the bytes: a later read of a DIFFERENT
+			// part of the same document is new material and is still admitted, and a
+			// later read that happens to return the same text is not, whatever
+			// arguments asked for it.
+			mem.admit(h.Path, []byte(content))
 			// Annotate with the document's date (and any frontmatter status) so the
 			// model can reason about recency/supersession — later docs may correct
 			// earlier ones (temporal-awareness fix).

@@ -2,6 +2,7 @@ package librarian
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -35,6 +36,22 @@ type loopTrace struct {
 	// than being folded into Strategy because Strategy names which ADMISSION layer a
 	// query needed, and this is a statement about retrieval, not about admission.
 	SearchExhausted bool
+
+	// RetrievalConverged reports that the loop stopped because further searching had
+	// stopped surfacing new documents (see served.go). Unlike SearchExhausted this is
+	// not a not-found outcome: the material IS held, and the loop synthesises from it
+	// instead of spending its remaining steps re-retrieving it.
+	RetrievalConverged bool
+
+	// What the transcript actually holds, and what it was spared. DistinctDocs is the
+	// number of documents admitted at least once; RedundantAdmissions is how many
+	// admissions were suppressed as already-held. The pair is what makes the refusal's
+	// document count auditable — a count far above DistinctDocs means the budget went
+	// on duplicates.
+	DistinctDocs        int
+	Searches            int
+	RedundantAdmissions int
+	SuppressedChars     int
 
 	// Context-budget facts (2026-07-31). Strategy is `direct` on the overwhelming
 	// majority of queries, and that is also the metric proving the direct path
@@ -78,7 +95,16 @@ func (tr *loopTrace) observeOverflow(o llm.Overflow) {
 // the tool defs; if the reply has tool_use blocks, dispatch each through its
 // guard-wrapped tool and feed the tool_result blocks back; stop at a final text
 // answer or when maxSteps round-trips are spent.
-func runLoop(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
+func runLoop(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion, mem *servedMemo, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
+	answer, calls, tr, err := runLoopInner(ctx, client, system, question, tools, maxSteps, window, budgeted, sx, mem, log)
+	// Filled here rather than at each of runLoopInner's eight return sites: the memo's
+	// counters are final whichever way the loop ended, and a per-return copy is the
+	// kind of bookkeeping that goes stale the next time a return is added.
+	tr.DistinctDocs, tr.Searches, tr.RedundantAdmissions, tr.SuppressedChars = mem.stat()
+	return answer, calls, tr, err
+}
+
+func runLoopInner(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion, mem *servedMemo, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
 	byName := make(map[string]tool, len(tools))
 	defs := make([]llm.ToolDef, 0, len(tools))
 	fixed := len(system) + len(question)
@@ -110,6 +136,10 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 	tr.Strategy = StrategyDirect
 	admitted := 0
 	lastText := ""
+	// The transcript as it stood immediately before the most recent reduction — the
+	// documents themselves rather than summaries of them. See where it is captured, and
+	// convergedTranscript for when it is used instead of `messages`.
+	var verbatim []llm.Message
 
 	for step := 0; step < maxSteps; step++ {
 		// Approximate the accumulated context size before each round-trip. A broad
@@ -144,6 +174,17 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 				slog.String("error", err.Error()))
 			tr.Steps = step + 1
 			return "", calls, tr, fmt.Errorf("llm round-trip (step %d): %w", step, err)
+		}
+
+		// Recover a tool call the backend emitted as plain text BEFORE anything else
+		// reads the reply, so the rest of the loop sees the call the model actually
+		// made. Ordered before normalizeToolCallIDs so the recovered call gets its
+		// deterministic id like any other.
+		if name := recoverLeakedToolCall(&reply, defs); name != "" {
+			log.Warn("librarian: recovered a tool call the backend emitted as text",
+				slog.Int("step", step),
+				slog.String("tool", name),
+				slog.String("input", truncate(string(reply.Content[0].Input), 200)))
 		}
 
 		// Replace the backend's tool-call IDs with deterministic ones BEFORE the reply is
@@ -216,9 +257,22 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 		// No tool calls => the model has answered (or tried to).
 		if len(toolUses) == 0 {
 			tr.Steps = step + 1
-			if lastText == "" {
-				log.Debug("librarian: model answered with empty text, forcing synthesis",
-					slog.Int("step", step))
+			// A leaked tool-call argument blob is not an answer, and is treated exactly
+			// like the empty one it stands beside: force a synthesis. See
+			// answerIsToolArguments for what it is and why the strip patterns miss it.
+			leaked := answerIsToolArguments(lastText, defs)
+			if lastText == "" || leaked {
+				if leaked {
+					log.Warn("librarian: the model's final text is a leaked tool-call "+
+						"argument blob, not an answer; forcing synthesis",
+						slog.Int("step", step),
+						slog.String("text", truncate(lastText, 200)))
+					// It must not survive as the fallback either.
+					lastText = ""
+				} else {
+					log.Debug("librarian: model answered with empty text, forcing synthesis",
+						slog.Int("step", step))
+				}
 				tr.ForcedFinal = true
 				forced, ferr := forceFinalAnswer(ctx, client, system, messages, defs, log)
 				if ferr != nil {
@@ -352,26 +406,139 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 			return sx.notFoundAnswer(), calls, tr, nil
 		}
 
+		// RETRIEVAL HAS CONVERGED (2026-08-07). The last search returned a result set
+		// every path of which had already been surfaced, so another round-trip spent
+		// searching will return the same documents again — which is precisely what the
+		// captured runs did, three and four times over, until the step budget ran out
+		// and a forced final produced nothing.
+		//
+		// Answer from what is held instead. This is the difference between a librarian
+		// that stops when it has the material and one that stops when it runs out of
+		// steps, and it is what makes the answer a function of the documents rather
+		// than of which paraphrase the model happened to try.
+		//
+		// Checked BEFORE the reduce ladder, and that ordering is the whole point.
+		//
+		// Reduction exists so the loop can CONTINUE retrieving: it trades the documents
+		// for paraphrases of them, which is a good trade only if more material is still
+		// coming. When retrieval has converged, none is, and the trade is pure loss.
+		//
+		// Measured over ten cold starts, 2026-08-07, on "what format does a rohrpost
+		// Order ID have": every run that synthesised from the VERBATIM transcript gave
+		// the document's own answer — `ORD-<YYYYMMDD-HHMMSS>-<seq>`, the microsecond
+		// seed, `store.Create` as the sole collision arbiter — and every run that
+		// synthesised from a DIGEST invented a format, a different one each time: a
+		// UUID, a hex string, `rohrpost-YYYYMMDDHHMMSS`. Four for four against six for
+		// six, separating exactly on whether the material had been summarised. A summary
+		// keeps what a document is ABOUT and loses the strings it contains, and a
+		// question about a format is a question about a string.
+		//
+		// Only when something has actually been admitted — converging on an empty set is
+		// searchExhaustion's outcome, not this one.
+		if mem.converged() && admitted > 0 {
+			tr.RetrievalConverged = true
+			tr.Steps = step + 1
+			distinct, searches, redundant, _ := mem.stat()
+			log.Info("librarian: retrieval converged; answering from what was retrieved",
+				slog.Int("steps", tr.Steps),
+				slog.Int("searches", searches),
+				slog.Int("distinct_documents", distinct),
+				slog.Int("suppressed_readmissions", redundant))
+			tr.ForcedFinal = true
+			forced, ferr := forceFinalAnswer(ctx, client, system,
+				convergedTranscript(messages, verbatim, log), defs, log)
+			if ferr != nil {
+				return "", calls, tr, fmt.Errorf("force-final-answer: %w", ferr)
+			}
+			if strings.TrimSpace(forced) != "" {
+				return forced, calls, tr, nil
+			}
+			// The forced synthesis produced nothing. Converging is a statement about
+			// retrieval, not a licence to return an empty answer, so the loop carries
+			// on with its remaining steps exactly as it would have.
+			log.Debug("librarian: converged synthesis was empty; continuing the loop",
+				slog.Int("step", step))
+			tr.RetrievalConverged = false
+			tr.ForcedFinal = false
+		}
+
 		// Layers 2 and 3. The transcript is re-sent in full on every round-trip, so
 		// once the admitted total has spent the budget, continuing would overflow the
 		// window no matter what the next step reads. Summarise what is held into a
 		// bounded digest and carry on from that.
 		if tr.Budget.Exceeded(admitted) || starved {
-			reduced, newAdmitted, rerr := reduceTranscript(ctx, client, system, question, messages, tr.Budget, &tr, log)
+			reduced, newAdmitted, why, rerr := reduceTranscript(ctx, client, system, question, messages, tr.Budget, &tr, log)
 			if rerr != nil {
 				return "", calls, tr, rerr
 			}
 			if reduced == nil {
-				// Layer 3 exhausted: even summaries do not fit. Refusing is the
-				// correct answer here, and it names what to narrow.
+				// Layer 3 could not shrink the transcript further. WHY decides what
+				// happens next, and conflating the two reasons is what made this
+				// refuse questions it had already gathered the answer to.
+				//
+				// reduceTooManyDocuments is the genuine refusal: the material cannot be
+				// represented at all, because summarising each document to a useful
+				// length would still not fit. Naming what to narrow is the best
+				// available outcome and this is unchanged.
+				//
+				// The other reasons are NOT that. Depth exhaustion says only that the
+				// ladder has already run twice — and after a reduce the transcript
+				// holds a digest built to fit, so the material IS in hand and within
+				// budget. Refusing there threw away a transcript that fitted, and it is
+				// what produced "12 documents were relevant … narrow the question" on a
+				// query whose answering document had been auto-read by the FIRST
+				// search. Synthesise from what is held instead; refuse only if that
+				// comes back with nothing.
+				if why != reduceTooManyDocuments {
+					tr.Steps = step + 1
+					tr.ForcedFinal = true
+					if tr.ReduceDepth > 0 {
+						// The answer is being synthesised from a digest, so `reduced` is
+						// what happened. Strategy is otherwise last-writer-wins, and a
+						// truncation on a step AFTER the reduction would leave it saying
+						// `tightened` — understating what the transcript went through.
+						tr.Strategy = StrategyReduced
+					}
+					log.Info("librarian: reduction is exhausted; answering from the condensed transcript",
+						slog.Int("steps", tr.Steps),
+						slog.String("reason", why.String()),
+						slog.Int("reduce_depth", tr.ReduceDepth),
+						slog.Int("admitted_chars", admitted))
+					forced, ferr := forceFinalAnswer(ctx, client, system, messages, defs, log)
+					if ferr != nil {
+						return "", calls, tr, fmt.Errorf("force-final-answer: %w", ferr)
+					}
+					if strings.TrimSpace(forced) != "" {
+						return forced, calls, tr, nil
+					}
+					log.Debug("librarian: condensed synthesis was empty; refusing",
+						slog.Int("step", step))
+				}
 				tr.Strategy = StrategyRefused
 				tr.Steps = step + 1
 				return RefusalMessage(len(calls), tr.Budget), calls, tr, nil
 			}
+			// Keep the transcript AS IT WAS, for the final synthesis (2026-08-07).
+			//
+			// Reduction is about to replace these documents with paraphrases so the loop
+			// can carry on cheaply. That is the right trade for CONTINUING and the wrong
+			// one for ANSWERING: measured over ten cold starts, every run that
+			// synthesised from the verbatim material stated the corpus's own Order-ID
+			// format and every run that synthesised from a digest invented one.
+			//
+			// Overwritten at each reduction rather than kept from the first, which makes
+			// it bounded: reduction fires as soon as the admitted total crosses the
+			// budget, so this snapshot is never more than one step's material above it —
+			// 8,789 characters against a bound of 8,737 in the measured runs. That is
+			// the whole reason it is safe to send: it is the transcript the loop was
+			// about to send anyway.
+			verbatim = append(verbatim[:0], messages...)
+
 			messages = reduced
 			admitted = newAdmitted
 			tr.AdmittedChars = admitted
 		}
+
 	}
 
 	// Step budget exhausted.
@@ -382,6 +549,11 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 		slog.Int("max_steps", maxSteps),
 		slog.Int("total_calls", len(calls)),
 		slog.Bool("answer_empty", lastText == ""))
+	// The intermediate chatter kept as the last-resort fallback must not be a leaked
+	// argument blob; an empty answer is a diagnosable outcome, a JSON blob is not.
+	if answerIsToolArguments(lastText, defs) {
+		lastText = ""
+	}
 
 	// The loop only reaches here after a step that issued tool calls (a toolless
 	// reply returns above), so the model never produced a final answer on its own.
@@ -417,15 +589,48 @@ const maxReduceDepth = 2
 // sections all survive, at reduced depth, instead of the lowest-scoring being
 // discarded for a reason that has nothing to do with whether it was decisive.
 //
-// It returns (nil, 0, nil) when even the summaries do not fit at maxReduceDepth —
-// the caller refuses.
+// reduceOutcome says WHY reduceTranscript could not shrink the transcript. The caller
+// treats one of them as a refusal and the others as "answer from what is held", so the
+// distinction is load-bearing rather than diagnostic.
+type reduceOutcome int
+
+const (
+	// reduceOK: a smaller transcript was produced.
+	reduceOK reduceOutcome = iota
+	// reduceDepthExhausted: the ladder has already run maxReduceDepth times. The
+	// transcript still holds the digest the last pass built, which fits by construction.
+	reduceDepthExhausted
+	// reduceNothingToSummarise: no tool-result body is left to condense — everything
+	// held is already a digest.
+	reduceNothingToSummarise
+	// reduceTooManyDocuments: so many documents that each one's summary would be too
+	// short to say anything. This is the genuine refusal.
+	reduceTooManyDocuments
+)
+
+func (r reduceOutcome) String() string {
+	switch r {
+	case reduceOK:
+		return "ok"
+	case reduceDepthExhausted:
+		return "depth-exhausted"
+	case reduceNothingToSummarise:
+		return "nothing-to-summarise"
+	case reduceTooManyDocuments:
+		return "too-many-documents"
+	}
+	return "unknown"
+}
+
+// It returns (nil, 0, why, nil) when it cannot shrink the transcript; `why` decides
+// whether the caller refuses or answers from what it holds.
 func reduceTranscript(ctx context.Context, client llm.Client, system, question string,
-	messages []llm.Message, b Budget, tr *loopTrace, log *slog.Logger) ([]llm.Message, int, error) {
+	messages []llm.Message, b Budget, tr *loopTrace, log *slog.Logger) ([]llm.Message, int, reduceOutcome, error) {
 
 	if tr.ReduceDepth >= maxReduceDepth {
 		log.Debug("librarian: reduce depth exhausted",
 			slog.Int("depth", tr.ReduceDepth), slog.Int("admitted", tr.AdmittedChars))
-		return nil, 0, nil
+		return nil, 0, reduceDepthExhausted, nil
 	}
 
 	// Collect the material currently held, in transcript order.
@@ -438,7 +643,7 @@ func reduceTranscript(ctx context.Context, client llm.Client, system, question s
 		}
 	}
 	if len(bodies) == 0 {
-		return nil, 0, nil
+		return nil, 0, reduceNothingToSummarise, nil
 	}
 
 	// Half the admissible budget, shared across the documents: half, so a further
@@ -451,7 +656,7 @@ func reduceTranscript(ctx context.Context, client llm.Client, system, question s
 		// useless fragments.
 		log.Debug("librarian: per-document summary budget too small to be useful",
 			slog.Int("documents", len(bodies)), slog.Int("sub_budget", sub))
-		return nil, 0, nil
+		return nil, 0, reduceTooManyDocuments, nil
 	}
 
 	tr.ReduceDepth++
@@ -468,14 +673,28 @@ func reduceTranscript(ctx context.Context, client llm.Client, system, question s
 			System: system,
 			Messages: []llm.Message{{Role: llm.RoleUser, Content: []llm.Block{{
 				Type: llm.BlockText,
+				// "Reproduce verbatim" is not a style preference. Measured 2026-08-07:
+				// asked what format a rohrpost Order ID has, the runs that answered from
+				// the VERBATIM transcript gave `ORD-<YYYYMMDD-HHMMSS>-<sequence>` with the
+				// document's own example, and the runs that answered from a DIGEST of the
+				// same document invented one — a UUID, a hex string, a timestamp form —
+				// each run a different invention. The summariser had paraphrased away the
+				// one string the question was about. A summary is the last time that text
+				// exists in the conversation, so anything the question could be asking for
+				// literally has to survive it intact.
 				Text: fmt.Sprintf(
 					"Summarise the material below, keeping only what bears on this question: %s\n\n"+
 						"Be specific and keep concrete details (names, dates, decisions). "+
+						"Reproduce VERBATIM any literal the question could be asking for — an "+
+						"identifier, a format or pattern, an example value, a path, a command, "+
+						"a version, a number. Quote it exactly rather than describing it: this "+
+						"summary replaces the original text, which will not be available again, "+
+						"and a paraphrase of a literal is not an answer. "+
 						"Answer in at most %d characters.\n\n---\n%s", question, sub, src),
 			}}}},
 		})
 		if err != nil {
-			return nil, 0, fmt.Errorf("reduce (document %d of %d): %w", i+1, len(bodies), err)
+			return nil, 0, reduceOK, fmt.Errorf("reduce (document %d of %d): %w", i+1, len(bodies), err)
 		}
 		s := extractText(reply)
 		if s == "" {
@@ -504,7 +723,30 @@ func reduceTranscript(ctx context.Context, client llm.Client, system, question s
 	if b.Exceeded(newAdmitted) {
 		return reduceTranscript(ctx, client, system, question, rebuilt, b, tr, log)
 	}
-	return rebuilt, newAdmitted, nil
+	return rebuilt, newAdmitted, reduceOK, nil
+}
+
+// convergedTranscript chooses what the converged synthesis is made from: the documents,
+// or the summaries that replaced them.
+//
+// It returns the pre-reduction transcript whenever one was kept. That is sound ONLY at
+// convergence, and convergence is exactly what makes it sound: a converged loop is one
+// whose last search returned a result set every path of which had already been surfaced,
+// so nothing admitted after the snapshot is material the snapshot lacks. Anywhere else in
+// the loop this substitution would silently drop real findings, which is why it is not
+// used at the step-budget final.
+//
+// Measured 2026-08-07 over ten cold starts: four runs reached their answer from the
+// verbatim transcript and all four stated the corpus's own `ORD-<YYYYMMDD-HHMMSS>-<seq>`;
+// six reached it from a digest and all six invented a format. Nothing else separated them.
+func convergedTranscript(messages, verbatim []llm.Message, log *slog.Logger) []llm.Message {
+	if len(verbatim) == 0 {
+		return messages
+	}
+	log.Debug("librarian: synthesising from the pre-reduction transcript",
+		slog.Int("verbatim_messages", len(verbatim)),
+		slog.Int("reduced_messages", len(messages)))
+	return verbatim
 }
 
 // forceFinalAnswer tries two strategies to get a text answer:
@@ -534,6 +776,13 @@ func forceFinalAnswer(ctx context.Context, client llm.Client, system string, mes
 		return "", err
 	}
 	answer := extractText(reply)
+	// A leaked argument blob is not an answer here either, and clearing it is what makes
+	// attempt 2 — the one WITHOUT tools, which cannot produce a call to leak — actually run.
+	if answerIsToolArguments(answer, tools) {
+		log.Warn("librarian: force-final attempt 1 returned a tool-call argument blob, not an answer",
+			slog.String("text", truncate(answer, 200)))
+		answer = ""
+	}
 	log.Debug("librarian: force-final-answer attempt 1 (tools+nudge)",
 		slog.Bool("answer_empty", answer == ""),
 		slog.String("raw", reply.RawResponse))
@@ -549,6 +798,11 @@ func forceFinalAnswer(ctx context.Context, client llm.Client, system string, mes
 			return "", err2
 		}
 		answer = extractText(reply2)
+		if answerIsToolArguments(answer, tools) {
+			log.Warn("librarian: force-final attempt 2 also returned a tool-call argument blob",
+				slog.String("text", truncate(answer, 200)))
+			answer = ""
+		}
 		log.Debug("librarian: force-final-answer attempt 2 result",
 			slog.Bool("answer_empty", answer == ""),
 			slog.String("raw", reply2.RawResponse))
@@ -559,6 +813,127 @@ func forceFinalAnswer(ctx context.Context, client llm.Client, system string, mes
 		slog.String("answer_preview", truncate(answer, 200)))
 
 	return answer, nil
+}
+
+// answerIsToolArguments reports that a "final answer" is nothing but the JSON arguments
+// of a tool call the backend failed to emit as one.
+//
+// Measured 2026-08-07: five of eight cold starts returned the literal string
+// `{"limit":10,"query":"internal/orderid"}` as the answer to a question about Order-ID
+// format. gpt-oss emits its tool calls on a separate harmony channel, and when the
+// serving backend's parser does not recognise one it surfaces the arguments as ordinary
+// assistant content instead. The loop then saw a reply with text and no tool_use blocks,
+// which is its definition of "the model has answered", and returned the blob.
+//
+// stripModelArtifacts does not catch it: every pattern there anchors on syntax that is
+// impossible in prose — a <|channel|> control token, `to=functions`, a bracketed
+// `functions.search` — and this leak carries none of them. It is bare, valid JSON.
+//
+// The test is deliberately narrow. A bare JSON object is not enough on its own; EVERY key
+// must be a property name of a tool actually registered for this loop. That is what
+// separates a leaked call from a legitimate answer that happens to be JSON — an answer
+// quoting a config fragment carries keys the tool schemas never declare — and it needs no
+// list to maintain, because the schemas are the list.
+func answerIsToolArguments(s string, tools []llm.ToolDef) bool {
+	t := strings.TrimSpace(s)
+	if !strings.HasPrefix(t, "{") || !strings.HasSuffix(t, "}") {
+		return false
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal([]byte(t), &obj) != nil || len(obj) == 0 {
+		return false
+	}
+	known := map[string]bool{}
+	for _, d := range tools {
+		for name := range d.Properties {
+			known[name] = true
+		}
+	}
+	for k := range obj {
+		if !known[k] {
+			return false
+		}
+	}
+	return true
+}
+
+// toolForArguments identifies WHICH tool a leaked argument blob was calling.
+//
+// It matches on the schema, not on a hard-coded list: a tool is a candidate when every
+// key present is one of its declared properties AND every property it declares as
+// required is present. With the librarian's {read, list, search} that is unambiguous —
+// `query` belongs only to search, `path` only to read, `dir` only to list — and if a
+// future tool set made it ambiguous, the function reports no match rather than guessing,
+// and the caller falls back to forcing a synthesis.
+func toolForArguments(obj map[string]json.RawMessage, tools []llm.ToolDef) (string, bool) {
+	name, found := "", 0
+	for _, d := range tools {
+		ok := true
+		for k := range obj {
+			if _, declared := d.Properties[k]; !declared {
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		for _, req := range d.Required {
+			if _, present := obj[req]; !present {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			name, found = d.Name, found+1
+		}
+	}
+	return name, found == 1
+}
+
+// recoverLeakedToolCall turns a reply whose only text is a tool-call argument blob back
+// into the tool_use block the backend failed to emit, in place. It returns the recovered
+// tool's name, or "" if nothing was recovered.
+//
+// This is the repair, and dropping the text was only the guard. The model DID make a
+// call; ollama's harmony parser did not recognise it and surfaced the arguments as
+// assistant content. Executing the call the model actually made costs no extra
+// round-trip, degrades nothing, and needs no caveat — whereas discarding it leaves the
+// loop asking a model that has already shown it wants to search to please answer instead,
+// which in three of eight cold starts produced no answer at all.
+//
+// It only ever fires on a reply carrying NO tool_use block: a well-formed call is never
+// second-guessed.
+func recoverLeakedToolCall(reply *llm.Message, tools []llm.ToolDef) string {
+	var text []string
+	for _, b := range reply.Content {
+		switch b.Type {
+		case llm.BlockToolUse:
+			return "" // a real call is present; nothing was lost
+		case llm.BlockText:
+			if strings.TrimSpace(b.Text) != "" {
+				text = append(text, b.Text)
+			}
+		}
+	}
+	raw := strings.TrimSpace(strings.Join(text, "\n"))
+	if !answerIsToolArguments(raw, tools) {
+		return ""
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &obj) != nil {
+		return ""
+	}
+	name, ok := toolForArguments(obj, tools)
+	if !ok {
+		return ""
+	}
+	reply.Content = []llm.Block{{
+		Type:  llm.BlockToolUse,
+		Name:  name,
+		Input: json.RawMessage(raw),
+	}}
+	return name
 }
 
 func extractText(msg llm.Message) string {

@@ -120,6 +120,21 @@ type Trace struct {
 	// — err is nil — and callers that need to tell the two apart branch on this.
 	SearchExhausted bool
 
+	// RetrievalConverged reports that the loop stopped because searching had stopped
+	// surfacing new documents and it synthesised from what it held (served.go). It is
+	// a successful outcome and is NOT SearchExhausted's opposite-signed twin: that one
+	// says nothing was found, this one says everything findable already had been.
+	RetrievalConverged bool
+
+	// What the transcript held, and what it was spared. A Strategy of `refused`
+	// reporting far more documents than DistinctDocs means the budget went on
+	// duplicates rather than on material — the failure served.go exists to prevent,
+	// left visible so a recurrence is readable instead of requiring a capture.
+	DistinctDocs        int // documents admitted at least once
+	Searches            int // searches issued
+	RedundantAdmissions int // admissions suppressed as already held
+	SuppressedChars     int // characters not re-sent (counted where the size was known)
+
 	// Coverage is the per-search lexical coverage and CoverageRun the longest run of
 	// consecutive uncovered searches — the statistic SearchExhausted is decided by.
 	// They are surfaced for the same reason as every other field here: facts the loop
@@ -557,8 +572,11 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		// carrying the previous attempt's paths over would make the second attempt
 		// look consolidated purely because the first had already returned everything.
 		sx := l.newSearchExhaustion()
-		tools := buildTools(guard, corpus, rr, sx)
-		res, err := l.askOnce(ctx, sp, req.Question, tools, window, budgeted, sx)
+		// The served-passage memo is per attempt for the same reason the tracker is:
+		// a retry starts from an empty transcript, so nothing has been served yet.
+		mem := newServedMemo()
+		tools := buildTools(guard, corpus, rr, sx, mem)
+		res, err := l.askOnce(ctx, sp, req.Question, tools, window, budgeted, sx, mem)
 		res.Trace.BudgetAttempts = attempt + 1
 		if attempt > 0 {
 			res.Trace.BudgetReducedFrom = first.tokens
@@ -683,8 +701,8 @@ func (l *Librarian) reducedWindow(prev windowSpec) windowSpec {
 // askOnce is one full run of the tool-call loop at a given window, plus everything
 // that reads its result: the strip pass, the error oracle, the trace, and the
 // empty-answer contract. Ask calls it once per attempt.
-func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []tool, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion) (Result, error) {
-	answer, calls, lt, err := runLoop(ctx, l.currentClient(), sp, question, tools, l.MaxSteps(), window, budgeted, sx, l.logger())
+func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []tool, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion, mem *servedMemo) (Result, error) {
+	answer, calls, lt, err := runLoop(ctx, l.currentClient(), sp, question, tools, l.MaxSteps(), window, budgeted, sx, mem, l.logger())
 	// The statistic is logged on EVERY question, including — especially — when it does
 	// not fire. The threshold was set from one model family on two corpora, and the
 	// separation it rests on is a margin of one search in each direction; the only way
@@ -770,6 +788,12 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 			Coverage:        cov,
 			CoverageRun:     covRun,
 			StripPatterns:   patterns,
+
+			RetrievalConverged:  lt.RetrievalConverged,
+			DistinctDocs:        lt.DistinctDocs,
+			Searches:            lt.Searches,
+			RedundantAdmissions: lt.RedundantAdmissions,
+			SuppressedChars:     lt.SuppressedChars,
 
 			BudgetChars:     lt.Budget.AdmissibleChars,
 			BudgetTokens:    lt.Budget.WindowTokens,
