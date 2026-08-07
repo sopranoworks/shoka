@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -40,6 +41,7 @@ func TestSameDayTraceDiag(t *testing.T) {
 			rec.Steps, rec.ForcedFinal, rec.BudgetExhausted, rec.SearchExhausted)
 		t.Logf("  tools=%v", rec.Tools)
 		t.Logf("  read_paths=%v", rec.ReadPaths)
+		t.Logf("  citations=%s", librarian.CitationSummary(rec.Citations))
 		t.Logf("  raw_answer=%q", rec.RawAnswer)
 		t.Logf("  answer=%q", rec.Answer)
 	}

@@ -120,6 +120,12 @@ type TrialRecord struct {
 	Tools     []string `json:"tools"`
 	ReadPaths []string `json:"read_paths"`
 
+	// Citations is every path the ANSWER cited, with the verdict the librarian's
+	// citation check reached (2026-08-07). Recorded because "did it fabricate a
+	// source" is a measurable property of a trial and was previously only visible by
+	// reading the prose.
+	Citations []librarian.Citation `json:"citations,omitempty"`
+
 	WallMS   int64  `json:"wall_ms"`
 	Empty    bool   `json:"empty"`
 	Excluded bool   `json:"excluded"` // environmental (setup/backend/timeout) — dropped from scoring
@@ -297,6 +303,7 @@ func populate(rec *TrialRecord, res librarian.Result) {
 	rec.Answer = res.Answer
 	rec.RawAnswer = res.RawAnswer
 	rec.Empty = strings.TrimSpace(res.Answer) == ""
+	rec.Citations = res.Citations
 
 	rec.RawControlTokenLeak = controlTokenRe.MatchString(res.RawAnswer)
 	rec.RawHarmonyLeak = harmonyPresent(res.RawAnswer)

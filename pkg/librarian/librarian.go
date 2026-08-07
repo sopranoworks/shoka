@@ -89,10 +89,21 @@ var ErrEmptySynthesis = errors.New("librarian: synthesis produced an empty answe
 // paths it read/listed and any refusals) — useful for callers and for the
 // structural assertions in tests.
 type Result struct {
-	Answer    string // post-strip (control tokens removed)
+	Answer    string // post-strip, post-citation-check
 	RawAnswer string // pre-strip (as the model produced it)
 	Calls     []ToolCall
 	Trace     Trace // structural facts about how the answer was produced
+
+	// Citations is every path written INTO the answer text, with what checking it
+	// against the corpus established (see citations.go). It is a different thing from
+	// the documents the run read: those are in Calls and are true by construction,
+	// whereas these are the model's claims about what it is quoting, and 4 of 49 of
+	// them were measured to name documents that do not exist.
+	//
+	// Nil when the answer cites nothing, or when nothing was read and so no extension
+	// the corpus uses is known — in which case nothing is claimed about anything,
+	// rather than everything being reported as verified.
+	Citations []Citation
 }
 
 // Trace exposes structural facts about how Ask produced its answer — the same
@@ -576,7 +587,7 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		// a retry starts from an empty transcript, so nothing has been served yet.
 		mem := newServedMemo()
 		tools := buildTools(guard, corpus, rr, sx, mem)
-		res, err := l.askOnce(ctx, sp, req.Question, tools, window, budgeted, sx, mem)
+		res, err := l.askOnce(ctx, sp, req.Question, tools, window, budgeted, sx, mem, corpus, guard)
 		res.Trace.BudgetAttempts = attempt + 1
 		if attempt > 0 {
 			res.Trace.BudgetReducedFrom = first.tokens
@@ -701,7 +712,7 @@ func (l *Librarian) reducedWindow(prev windowSpec) windowSpec {
 // askOnce is one full run of the tool-call loop at a given window, plus everything
 // that reads its result: the strip pass, the error oracle, the trace, and the
 // empty-answer contract. Ask calls it once per attempt.
-func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []tool, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion, mem *servedMemo) (Result, error) {
+func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []tool, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion, mem *servedMemo, corpus Corpus, guard *Guard) (Result, error) {
 	answer, calls, lt, err := runLoop(ctx, l.currentClient(), sp, question, tools, l.MaxSteps(), window, budgeted, sx, mem, l.logger())
 	// The statistic is logged on EVERY question, including — especially — when it does
 	// not fire. The threshold was set from one model family on two corpora, and the
@@ -775,10 +786,17 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 		l.NoteOverflow(l.Fingerprint(), lt.Overflow.WindowTokens)
 	}
 
+	// Check the paths the ANSWER cites against the corpus, after stripping (so a path
+	// inside a harmony artifact is never checked or marked) and before the Result is
+	// built. A fabricated citation is decidable in one lookup and must not leave here
+	// looking like a real one.
+	stripped, cites := verifyCitations(ctx, corpus, guard, stripped, readPaths(calls), l.logger())
+
 	res := Result{
 		Answer:    stripped,
 		RawAnswer: answer,
 		Calls:     calls,
+		Citations: cites,
 		Trace: Trace{
 			Steps:           lt.Steps,
 			BudgetExhausted: lt.BudgetExhausted,

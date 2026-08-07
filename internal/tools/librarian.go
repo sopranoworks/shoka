@@ -47,6 +47,13 @@ type AskTheLibrarianSource struct {
 	Snippet string `json:"snippet,omitempty"`
 }
 
+// AskTheLibrarianCitation is one path the answer text cites, plus what checking it
+// against the project established. See AskTheLibrarianOutput.Citations.
+type AskTheLibrarianCitation struct {
+	Path   string `json:"path"`
+	Status string `json:"status"` // admitted | present_not_read | absent
+}
+
 // kindEmptyAnswer marks the one AskTheLibrarianOutput.Kind value that is not a
 // backend-health classification: the backend answered, but with nothing usable.
 // Deliberately outside llm.HealthKind so it can never reach the health card.
@@ -56,8 +63,28 @@ type AskTheLibrarianOutput struct {
 	// Answer is the librarian's synthesized answer. The corpus itself is never
 	// returned — the internal LLM reads it and only the answer comes back, so the
 	// calling agent's context is not filled (B-73).
-	Answer  string                  `json:"answer"`
+	Answer string `json:"answer"`
+
+	// Sources are the documents the librarian ACTUALLY READ, taken from its call
+	// trace. Every entry is true by construction — the loop opened the file — so this
+	// list never needs checking and never carries an unverified path.
 	Sources []AskTheLibrarianSource `json:"sources,omitempty"`
+
+	// Citations are the paths written into the ANSWER TEXT, each with the result of
+	// checking it against this project (2026-08-07). It is a different claim from
+	// Sources and is kept in a separate field for that reason: a measured 4 of 49
+	// cited paths named documents that do not exist, and a list that silently mixed
+	// those with the read trace would make an unverifiable path look verified.
+	//
+	// Status is one of:
+	//   admitted         — the document was read into this answer's transcript
+	//   present_not_read — the document is in the project, but was not read here
+	//   absent           — no such document in the project; the answer text marks it
+	//
+	// Empty when the answer cites nothing, or when nothing was read and so the corpus
+	// has taught no extension to recognise a citation by. Empty therefore means "no
+	// claim", never "all clear".
+	Citations []AskTheLibrarianCitation `json:"citations,omitempty"`
 
 	// Curated failure classification (2026-07-30). When the backend fails at call
 	// time these carry the SAME taxonomy the startup health-check uses, so a
@@ -194,6 +221,16 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 			}
 			return sources
 		}
+		// The citation verdicts travel verbatim from the librarian, which is the only
+		// layer that knows what was admitted and can ask the corpus. Nothing is
+		// re-derived here — a second derivation is a second thing to drift.
+		citationsOf := func(res librarian.Result) []AskTheLibrarianCitation {
+			var out []AskTheLibrarianCitation
+			for _, c := range res.Citations {
+				out = append(out, AskTheLibrarianCitation{Path: c.Path, Status: string(c.Status)})
+			}
+			return out
+		}
 
 		// An empty synthesis is NOT a backend failure: the backend answered, it just
 		// answered with nothing. Classifying it through llm.ClassifyError would
@@ -246,6 +283,7 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 		return nil, AskTheLibrarianOutput{
 			Answer:              res.Answer,
 			Sources:             sourcesOf(res),
+			Citations:           citationsOf(res),
 			SearchedAndNotFound: res.Trace.SearchExhausted,
 		}, nil
 	}
