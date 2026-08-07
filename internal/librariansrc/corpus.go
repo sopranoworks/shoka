@@ -68,6 +68,11 @@ type Corpus struct {
 	// this on the corpus at all is acceptable only while one corpus serves one Ask.
 	covMu        sync.Mutex
 	lastCoverage librarian.SearchCoverage
+	// lastLexical records, per returned match and in retrieval's own order, whether
+	// that document was in the BM25 result set. Keeping the per-match flags rather
+	// than only the totals is what lets coverage be re-counted over a narrower window
+	// without searching again.
+	lastLexical []bool
 }
 
 // CoverageOfLastSearch implements librarian.LexicalCoverage — observing-only. Nothing in
@@ -85,7 +90,45 @@ func (c *Corpus) CoverageOfLastSearch() librarian.SearchCoverage {
 func (c *Corpus) noteCoverage(cov librarian.SearchCoverage) {
 	c.covMu.Lock()
 	c.lastCoverage = cov
+	c.lastLexical = nil
 	c.covMu.Unlock()
+}
+
+// noteCoverageDetail records the coverage together with the per-match lexical flags, so
+// CoverageOfLastSearchTop can narrow the window afterwards.
+func (c *Corpus) noteCoverageDetail(cov librarian.SearchCoverage, lexical []bool) {
+	c.covMu.Lock()
+	c.lastCoverage = cov
+	c.lastLexical = lexical
+	c.covMu.Unlock()
+}
+
+// CoverageOfLastSearchTop implements librarian.LexicalCoverageWindow: the coverage of the
+// first n matches of the last search, in retrieval's order.
+//
+// An UNKNOWN coverage stays unknown at every window — a degraded or absent lexical half
+// says nothing about any prefix of its results, and narrowing must never turn "no
+// measurement was possible" into "found nothing".
+func (c *Corpus) CoverageOfLastSearchTop(n int) librarian.SearchCoverage {
+	c.covMu.Lock()
+	defer c.covMu.Unlock()
+	// n <= 0 means "the window a caller who named no limit would have got", which is
+	// this corpus's own default rather than everything the search happened to return.
+	// Without that, a limit-less search is observed over 20 results unreranked and over
+	// the widened 30 reranked, which is the same defect in a different place.
+	if n <= 0 {
+		n = defaultSearchLimit
+	}
+	if !c.lastCoverage.Known || c.lastLexical == nil || n >= len(c.lastLexical) {
+		return c.lastCoverage
+	}
+	covered := 0
+	for _, ok := range c.lastLexical[:n] {
+		if ok {
+			covered++
+		}
+	}
+	return librarian.SearchCoverage{Covered: covered, Total: n, Known: true}
 }
 
 // coverageOf counts how many matches carry a BM25 score at all. storage.SearchMatch's
@@ -109,6 +152,21 @@ func coverageOf(ms []storage.SearchMatch, degraded bool) librarian.SearchCoverag
 		}
 	}
 	return cov
+}
+
+// lexicalFlags records, per match and in order, whether that document was in the BM25
+// result set. It is the same test coverageOf applies, kept per-match so a narrower window
+// can be counted later without searching again. A degraded half yields nil, so no window
+// can manufacture a measurement the full result did not have.
+func lexicalFlags(ms []storage.SearchMatch, degraded bool) []bool {
+	if degraded {
+		return nil
+	}
+	out := make([]bool, len(ms))
+	for i, m := range ms {
+		out[i] = m.Lexical != nil
+	}
+	return out
 }
 
 // NewCorpus binds the adapter to a single namespace/project on the given store.
@@ -178,10 +236,18 @@ var _ librarian.Corpus = (*Corpus)(nil)
 // measured question), and no ordering change reaches that — see the diagnosis's C5.
 //
 // Vector/semantic failure is non-fatal: the lexical half is returned alone.
+// defaultSearchLimit is how many results a search returns when the caller names no
+// limit. It is a named constant because the not-found detector's observation window has
+// to be the same number — a limit-less search must be observed over the same window
+// whether or not a reranker widened the underlying fetch — and two copies of it would
+// drift into exactly the deployment-dependent verdict CoverageOfLastSearchTop exists to
+// prevent.
+const defaultSearchLimit = 20
+
 func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librarian.Hit, error) {
 	log := c.log()
 	if limit <= 0 {
-		limit = 20
+		limit = defaultSearchLimit
 	}
 	// Reset coverage to UNKNOWN before every search. Only the hybrid path can measure
 	// it, and without this reset a fulltext-only or degraded search would report the
@@ -325,7 +391,7 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 	if err != nil {
 		return nil, err
 	}
-	c.noteCoverage(coverageOf(res.Matches, res.Degraded))
+	c.noteCoverageDetail(coverageOf(res.Matches, res.Degraded), lexicalFlags(res.Matches, res.Degraded))
 	hits := hitsFromMatches(res.Matches)
 	c.populateModified(hits)
 	hits = recencyPreservingTruncate(hits, limit)
