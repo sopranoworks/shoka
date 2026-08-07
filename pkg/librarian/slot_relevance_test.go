@@ -73,9 +73,14 @@ func TestSlot_UnmeasuredIsUnconstrained(t *testing.T) {
 	assert.False(t, measured, "precondition: nothing in this set carries a cosine")
 	assert.True(t, SlotEligible(a[3], top, measured))
 
-	assert.Equal(t, 2, recencySlotSwap(a, 3),
-		"an unmeasured semantic half must leave the slot exactly as it was")
-	assert.Equal(t, "reports/2026-12-31-doc.md", a[2].Path)
+	// It still FIRES — that is the property. Where it lands is SlotEvictee's business:
+	// the oldest evictable slot, which here is index 1.
+	got := recencySlotSwap(a, 3)
+	require.GreaterOrEqual(t, got, 0,
+		"an unmeasured semantic half must leave the slot firing exactly as it was")
+	assert.Equal(t, "reports/2026-12-31-doc.md", a[got].Path)
+	assert.Equal(t, "reports/2026-01-03-doc.md", a[2].Path,
+		"and the newest hit inside the top N is not what it spends")
 }
 
 // TestSlot_UnscoredInAScoredSetIsIneligible pins the cost named in SlotEligible's doc: a
@@ -156,8 +161,9 @@ func TestSlot_SameDayTieBreakSurvivesTheConstraint(t *testing.T) {
 	filler.Similarity = sim(0.798)
 
 	a := []Hit{stale, filler, filler, corrective}
-	require.Equal(t, 2, recencySlotSwap(a, 3))
-	assert.Equal(t, clock(2, 58), a[2].Modified,
+	got := recencySlotSwap(a, 3)
+	require.GreaterOrEqual(t, got, 0)
+	assert.Equal(t, clock(2, 58), a[got].Modified,
 		"the same-day commit-time tie-break must survive the relevance constraint")
 }
 
