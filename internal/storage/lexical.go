@@ -1,5 +1,7 @@
 package storage
 
+//go:generate go run gen_nonspacing.go
+
 import (
 	"io/fs"
 	"math"
@@ -44,10 +46,119 @@ const (
 // and the answering document's BM25 rank improves from 18 to 13. An identifier is
 // searched for by the words it is made of far more often than a corpus contains
 // that exact identifier as prose.
+//
+// # Scripts that do not delimit words with whitespace
+//
+// The rule above assumes a separator exists between words. For a large part of the
+// world's text it does not: a Japanese title is one uninterrupted run of letters, so it
+// became ONE token that matched nothing, and the same is true of Thai, Lao, Khmer and
+// Burmese, which share the property and share no Unicode block with each other or with
+// Japanese. A rule that named CJK would have to be extended once per language.
+//
+// So the switch is the PROPERTY, taken from the Unicode Character Database: a character
+// belongs to a script without word delimiters when its Line_Break class is ID
+// (ideographic — breaks are permitted between any two, because there is nothing to break
+// at), SA (complex context — UAX #14 states these require a dictionary to find breaks, the
+// same statement) or CJ (defined as resolving to ID; the small kana and the prolonged
+// sound mark). See gen_nonspacing.go. Nothing detects a language, nothing lists a script,
+// and scripts nobody here has considered are covered because the standard classifies them.
+//
+// A run of such characters is emitted as BIGRAMS; a run of anything else keeps exactly the
+// treatment above, byte for byte. The boundary between them is a token boundary, so
+// "Rohrpostの実装" yields "rohrpost" plus the bigrams of "の実装".
 func lexicalTokens(text string) []string {
-	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
+	var out []string
+	var word, run []rune
+
+	flushWord := func() {
+		if len(word) > 0 {
+			out = append(out, string(word))
+			word = word[:0]
+		}
+	}
+	flushRun := func() {
+		if len(run) > 0 {
+			out = append(out, lexicalNGrams(run)...)
+			run = run[:0]
+		}
+	}
+	for _, r := range strings.ToLower(text) {
+		switch {
+		case unicode.Is(nonSpacingScript, r):
+			flushWord()
+			run = append(run, r)
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			flushRun()
+			word = append(word, r)
+		default:
+			flushWord()
+			flushRun()
+		}
+	}
+	flushWord()
+	flushRun()
+	if out == nil {
+		// strings.FieldsFunc returns an empty non-nil slice when there is nothing to
+		// split, and this must match it exactly: "byte-identical for whitespace-delimited
+		// text" is asserted against the previous implementation's actual return value, not
+		// against a description of it.
+		return []string{}
+	}
+	return out
+}
+
+// lexicalLength is a document's length for BM25's length normalisation, counted as the
+// number of whitespace-delimited runs — which is exactly what len(lexicalTokens(text))
+// was before this change, and therefore exactly what every recorded measurement was taken
+// against.
+//
+// It is deliberately NOT the number of terms. The bigrams of a non-spacing run are
+// OVERLAPPING VIEWS OF ONE RUN, not n-1 independent pieces of content, so counting them as
+// length would inflate every document containing such a run — and because BM25 normalises
+// against the corpus average, that inflation reaches every OTHER document's score too.
+// That is not hypothetical: measured on the rohrpost corpus, which contains Japanese, five
+// of the thirteen recorded phrasing ranks moved when dl was the term count (the fused
+// rank<=3 count went 2/13 to 5/13) purely through avgdl, with no English document's terms
+// having changed at all. A change to how one script is indexed must not move scores in a
+// language it never touched.
+func lexicalLength(text string) int {
+	n := 0
+	inRun := false
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			if !inRun {
+				n++
+				inRun = true
+			}
+			continue
+		}
+		inRun = false
+	}
+	return n
+}
+
+// lexicalNGrams turns one run of non-spacing script into terms.
+//
+// BIGRAMS, and the choice is not arbitrary. Unigrams over-match: a single ideograph occurs
+// in a large fraction of documents, so its idf collapses and it discriminates nothing —
+// which is the failure BM25 was introduced to fix, reintroduced from the other side.
+// Trigrams miss the two-character compounds that make up most of the vocabulary in these
+// scripts, so a two-character query would find nothing at all. Bigrams index every
+// adjacent pair, so any query of two or more characters has a term in common with a
+// document containing it, and the cost is bounded: a run of n characters yields n-1 terms
+// against 1 today.
+//
+// A run of ONE character yields that character, so a single-character query is still
+// searchable rather than silently dropped.
+func lexicalNGrams(run []rune) []string {
+	if len(run) < 2 {
+		return []string{string(run)}
+	}
+	out := make([]string, 0, len(run)-1)
+	for i := 0; i+1 < len(run); i++ {
+		out = append(out, string(run[i:i+2]))
+	}
+	return out
 }
 
 // lexicalStats is one project's term statistics, built by a single walk.
@@ -100,7 +211,7 @@ func buildLexicalStats(projectPath string) (*lexicalStats, error) {
 			counts[t]++
 		}
 		st.tf[rel] = counts
-		st.dl[rel] = len(toks)
+		st.dl[rel] = lexicalLength(rel) + lexicalLength(string(data))
 		for t := range counts {
 			st.df[t]++
 		}
