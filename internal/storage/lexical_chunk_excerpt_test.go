@@ -1,0 +1,249 @@
+package storage
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+)
+
+// A lexical hit is excerpted from its nearest chunk (2026-08-08).
+//
+// BM25 ranks whole documents and determines no span, so a lexical hit carried offset 0 and
+// the head of the file — the YAML frontmatter in this corpus. 1820fec measured the
+// consequence: a judgement asked about Q2's answering document was shown its title and tags,
+// while `MaxDepth = 3` sat at line 36 and never reached the model.
+//
+// The position is not found by looking for the query's terms — a term's position is where
+// the word is, not where the answer is. The document's own chunk vectors already answer the
+// right question and are already stored.
+
+// chunkEmbedder is a deterministic stand-in for the embedding backend: it embeds by counting
+// a few marker words, so "nearest chunk" is exactly computable in a test without a model.
+type chunkEmbedder struct {
+	markers []string
+	fail    bool
+	calls   int
+}
+
+func (e *chunkEmbedder) Embed(ctx context.Context, text string) (*llm.EmbeddingVector, error) {
+	v, err := e.raw(ctx, text)
+	if err != nil {
+		return nil, err
+	}
+	return &llm.EmbeddingVector{Values: v}, nil
+}
+
+func (e *chunkEmbedder) raw(_ context.Context, text string) ([]float64, error) {
+	e.calls++
+	if e.fail {
+		return nil, fmt.Errorf("embedding backend is down")
+	}
+	v := make([]float64, len(e.markers))
+	low := strings.ToLower(text)
+	for i, m := range e.markers {
+		v[i] = float64(strings.Count(low, m))
+	}
+	return v, nil
+}
+
+func chunkProject(t *testing.T, e *chunkEmbedder, docs map[string]string) *FSGitStorage {
+	t.Helper()
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	for p, body := range docs {
+		nsWrite(t, s, "ns", "proj", p, body)
+	}
+	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	if e != nil {
+		s.SetVectorConfig(&VectorIndexConfig{Embedder: e, Model: "test-embed", Provider: "test",
+			Dimensions: len(e.markers)})
+	}
+	return s
+}
+
+// chunkIndex writes chunk vectors for a file directly, so the test controls the spans
+// without waiting on the worker.
+func chunkIndex(t *testing.T, s *FSGitStorage, e *chunkEmbedder, path string, spans [][2]int, texts []string) {
+	t.Helper()
+	st, err := s.vectorFor("ns", "proj")
+	require.NoError(t, err)
+	require.NotNil(t, st, "vector store must be available")
+	chunks := make([]vectorindex.ChunkVec, 0, len(spans))
+	for i, sp := range spans {
+		v, verr := e.raw(context.Background(), texts[i])
+		require.NoError(t, verr)
+		chunks = append(chunks, vectorindex.ChunkVec{StartLine: sp[0], EndLine: sp[1], Vector: v})
+	}
+	require.NoError(t, st.PutFileChunks(path, []byte("hash"), chunks))
+}
+
+// theQ2Shape is the measured case: frontmatter at the head, the answer deep in the body.
+const theQ2Shape = `---
+title: "Sub-order hierarchy — design decisions before implementation"
+summary: >-
+  Records the two open design questions' resolutions and the create_order approach.
+status: active
+tags: [progress, sub-order, hierarchy, mcp, create_order, timeline]
+---
+
+# Sub-order hierarchy
+
+Some background about orders and the store that does not settle anything.
+
+## Decision 1 — depth limit
+
+MaxDepth = 3. Root Order = depth 0; a child = parent.Depth + 1; creation is
+rejected when the new child would exceed depth 3.
+`
+
+func TestLexicalExcerpt_ComesFromTheNearestChunk(t *testing.T) {
+	e := &chunkEmbedder{markers: []string{"maxdepth", "depth"}}
+	s := chunkProject(t, e, map[string]string{
+		"design-decisions.md": theQ2Shape,
+		// A second document so the query has a lexical ranking to produce.
+		"other.md": "Orders and the store, mentioned without any decision.",
+	})
+	lines := strings.Split(theQ2Shape, "\n")
+	head := strings.Join(lines[:8], " ")  // frontmatter
+	body := strings.Join(lines[12:], " ") // the decision
+	chunkIndex(t, s, e, "design-decisions.md", [][2]int{{1, 8}, {13, 17}}, []string{head, body})
+
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "how deep can orders nest maxdepth", "both", 10)
+	require.NoError(t, err)
+
+	var got SearchMatch
+	for _, m := range res.Matches {
+		if m.Path == "design-decisions.md" {
+			got = m
+		}
+	}
+	require.NotEmpty(t, got.Path, "the document must be returned")
+	require.NotNil(t, got.Lexical, "and it must be a lexical hit")
+
+	// BEFORE this change the offset was 0 and the snippet was the frontmatter.
+	assert.Equal(t, 13, got.Offset, "the offset is the nearest chunk's start line, not 0")
+	assert.Contains(t, got.Snippet, "MaxDepth = 3",
+		"the excerpt contains the answer, not the title")
+	assert.NotContains(t, got.Snippet, "tags:", "and is no longer the frontmatter")
+
+	// And a read at the returned offset lands on it — the promise the read tool's
+	// description makes to the model.
+	at := strings.Split(theQ2Shape, "\n")[got.Offset-1:]
+	assert.Contains(t, strings.Join(at, "\n"), "MaxDepth = 3",
+		"reading at the returned offset must land on the answer")
+}
+
+// TestLexicalExcerpt_DegradesToOffsetZero covers §0's three cases. Each must return the
+// document with offset 0 — today's behaviour — and the search must still succeed. A position
+// is never invented.
+func TestLexicalExcerpt_DegradesToOffsetZero(t *testing.T) {
+	docs := map[string]string{
+		"design-decisions.md": theQ2Shape,
+		"other.md":            "Orders and the store, mentioned without any decision.",
+	}
+	const query = "how deep can orders nest maxdepth"
+
+	t.Run("no vector half configured", func(t *testing.T) {
+		s := chunkProject(t, nil, docs)
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10)
+		require.NoError(t, err, "the search must still succeed")
+		require.NotEmpty(t, res.Matches)
+		for _, m := range res.Matches {
+			if m.Lexical != nil && m.Similarity == nil {
+				assert.Zero(t, m.Offset, "no vector half ⇒ no position is claimed")
+			}
+		}
+	})
+
+	t.Run("embedding backend down", func(t *testing.T) {
+		e := &chunkEmbedder{markers: []string{"maxdepth"}}
+		s := chunkProject(t, e, docs)
+		e.fail = true
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10)
+		require.NoError(t, err, "a down backend degrades, it does not fail the search")
+		assert.True(t, res.Degraded)
+		for _, m := range res.Matches {
+			assert.Zero(t, m.Offset, "a down backend ⇒ no position is claimed")
+		}
+	})
+
+	t.Run("document not yet embedded", func(t *testing.T) {
+		e := &chunkEmbedder{markers: []string{"maxdepth", "depth"}}
+		s := chunkProject(t, e, docs)
+		// A vector store exists but this document has no chunks in it.
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10)
+		require.NoError(t, err)
+		require.NotEmpty(t, res.Matches)
+		for _, m := range res.Matches {
+			assert.Zero(t, m.Offset, "an unchunked document ⇒ no position is claimed")
+		}
+	})
+}
+
+// TestLexicalExcerpt_WhoWinsWhenAHitIsMoreThanOneKind is §2.2, and there are two answers
+// because there are three kinds of hit.
+//
+//   - EXACT keeps the substring's own position. That is a real matched span and a more
+//     precise one than a chunk's start; nothing here touches it.
+//   - LEXICAL AND SEMANTIC: the semantic branch runs first and the lexical loop skips a
+//     path already merged, so the matched chunk wins. The two cannot disagree — both are
+//     the best chunk of the same document against the same query vector — and it is
+//     computed once.
+func TestLexicalExcerpt_WhoWinsWhenAHitIsMoreThanOneKind(t *testing.T) {
+	newProject := func(t *testing.T) (*FSGitStorage, *chunkEmbedder) {
+		e := &chunkEmbedder{markers: []string{"maxdepth", "depth"}}
+		s := chunkProject(t, e, map[string]string{
+			"design-decisions.md": theQ2Shape,
+			"other.md":            "Orders and the store, mentioned without any decision.",
+		})
+		lines := strings.Split(theQ2Shape, "\n")
+		chunkIndex(t, s, e, "design-decisions.md", [][2]int{{1, 8}, {13, 17}},
+			[]string{strings.Join(lines[:8], " "), strings.Join(lines[12:], " ")})
+		return s, e
+	}
+
+	t.Run("an exact hit keeps its substring position", func(t *testing.T) {
+		s, _ := newProject(t)
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "MaxDepth", "both", 10)
+		require.NoError(t, err)
+		var m SearchMatch
+		for _, x := range res.Matches {
+			if x.Path == "design-decisions.md" {
+				m = x
+			}
+		}
+		require.NotEmpty(t, m.Path)
+		assert.Contains(t, []string{"exact", "both"}, m.Match)
+		assert.Equal(t, 14, m.Offset,
+			"the literal is on line 14; a real matched span is more precise than a chunk start")
+	})
+
+	t.Run("lexical and semantic: the matched chunk wins, computed once", func(t *testing.T) {
+		s, e := newProject(t)
+		before := e.calls
+		// No literal substring in the document, so this is not an exact hit.
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj",
+			"orders nesting maxdepth limit", "both", 10)
+		require.NoError(t, err)
+		var m SearchMatch
+		for _, x := range res.Matches {
+			if x.Path == "design-decisions.md" {
+				m = x
+			}
+		}
+		require.NotEmpty(t, m.Path)
+		assert.NotEqual(t, "exact", m.Match)
+		assert.Equal(t, 13, m.Offset, "the matched chunk's start line")
+		assert.Contains(t, m.Snippet, "MaxDepth = 3")
+		assert.Equal(t, 1, e.calls-before,
+			"the QUERY is embedded once; the document is not re-embedded")
+	})
+}
