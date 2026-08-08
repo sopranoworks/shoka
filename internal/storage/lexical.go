@@ -248,6 +248,61 @@ type TermCoverage struct {
 	Known   bool     // false ⇒ no measurement was possible; the slices mean nothing
 }
 
+// TermStat is one query term with what the corpus knows about it.
+//
+// IDF is the same function BM25 scores with, so "more informative" here means exactly what
+// it means to the ranker — no second notion of importance is introduced.
+type TermStat struct {
+	Term    string
+	DF      int // documents containing it; 0 means it occurs nowhere
+	IDF     float64
+	Present bool
+}
+
+// QueryTermStats reports a query's terms with their df and idf, most informative first.
+//
+// It exists so the coverage rule can compare a query's own terms against each other rather
+// than against a constant: a cut on idf would be a number fitted to one corpus's df
+// distribution, while "which of these words carries more information" is scale-free.
+//
+// It builds the same tables BM25 builds and splits with the same tokenizer; nothing extra
+// is scanned and there is no second splitter.
+func (s *FSGitStorage) QueryTermStats(namespace, projectName, query string) ([]TermStat, error) {
+	projectPath, err := s.getProjectPath(namespace, projectName)
+	if err != nil {
+		return nil, err
+	}
+	st, err := buildLexicalStats(projectPath)
+	if err != nil {
+		return nil, err
+	}
+	return st.rankedTerms(query), nil
+}
+
+// rankedTerms orders a query's distinct terms by idf, most informative first.
+//
+// Ties break on the term text so the order is deterministic: a refusal that depended on map
+// iteration order would be unreproducible from its own trace.
+func (st *lexicalStats) rankedTerms(query string) []TermStat {
+	seen := map[string]bool{}
+	var out []TermStat
+	for _, t := range lexicalTokens(query) {
+		if seen[t] {
+			continue
+		}
+		seen[t] = true
+		df := st.df[t]
+		out = append(out, TermStat{Term: t, DF: df, IDF: st.idf(t), Present: df > 0})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].IDF != out[j].IDF {
+			return out[i].IDF > out[j].IDF
+		}
+		return out[i].Term < out[j].Term
+	})
+	return out
+}
+
 // termCoverage splits a query's terms by whether the corpus contains them.
 //
 // The df table BM25 already builds is the source: df[t] > 0 means at least one document
