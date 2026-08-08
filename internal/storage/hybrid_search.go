@@ -177,18 +177,38 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	// Lexical-only additions: a file whose TERMS match well but which contains
 	// neither the literal phrase nor a top-scoring chunk. This is the recall the
 	// substring half could never produce.
+	//
+	// # Where the excerpt comes from
+	//
+	// The position is NOT found by looking for where the query's terms occur. A term's
+	// position is where the WORD is, not where the answer is, and a document that
+	// mentions Order-ID ten times has one place that settles it. The document's own
+	// chunk vectors already answer the right question — which part of this file is
+	// closest to what was asked — and they are already built and stored.
 	for _, h := range lexOrder {
 		if _, ok := byPath[h.Path]; ok {
 			continue
 		}
 		score := h.Score
-		byPath[h.Path] = len(merged)
-		merged = append(merged, SearchMatch{
+		m := SearchMatch{
 			Path:    h.Path,
 			Match:   "lexical",
 			Lexical: &score,
 			Snippet: s.lexicalSnippet(namespace, projectName, h.Path),
-		})
+		}
+		// Every degrade path leaves st nil or the document unchunked, and each falls
+		// back to offset 0 and the head excerpt — today's behaviour. A position is
+		// never invented: no vector half, no index yet, a document the worker has not
+		// reached, or an unreadable store all mean "no position was determined", which
+		// is what offset 0 has always meant here.
+		if st != nil {
+			if best, found := s.bestChunkForPath(st, h.Path, queryVec.Values); found {
+				m.Offset = best.StartLine
+				m.Snippet = s.chunkSnippet(namespace, projectName, h.Path, best.StartLine, best.EndLine)
+			}
+		}
+		byPath[h.Path] = len(merged)
+		merged = append(merged, m)
 	}
 
 	res := HybridSearchResult{Matches: trimAdditions(OrderHybrid(merged), limit), Terms: termCov}
