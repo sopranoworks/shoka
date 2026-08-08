@@ -34,14 +34,41 @@ import (
 // must not report zero coverage — zero is byte-identical to the firing condition, so an
 // absent input would look like the strongest possible positive signal.
 type SearchCoverage struct {
-	Covered int  // returned documents that were in the BM25 result set
-	Total   int  // returned documents
+	Covered int  // query TERMS that occur somewhere in the corpus
+	Total   int  // query terms
 	Known   bool // false ⇒ no measurement was possible; Covered/Total mean nothing
+
+	// Present and Absent name the terms, so a refusal can be reconstructed from the
+	// trace rather than re-derived. Bounded on the way in — a pathological query must
+	// not put an unbounded list in a log line.
+	Present []string
+	Absent  []string
 }
 
-// Uncovered reports whether this search found nothing lexically. It is false when the
-// coverage is not Known, so an unmeasurable search never counts as uncovered.
+// Uncovered reports that NONE of the query's terms occur anywhere in the corpus.
+//
+// # Why "none", and not "a majority" or "any"
+//
+// Why "none present" is the rule. On the ANSWERABLE side
+// every search has at least one term present, so "none present" never fires there — which
+// is the zero-false-refusal property, and it holds by construction rather than by a
+// margin that a new corpus could eat. "Any absent" fires on almost every real query,
+// answerable or not, because one unusual word is normal. "A majority absent" separates no
+// better than "none" and introduces a threshold with no measured support.
+//
+// It is false when the coverage is not Known, so an unmeasurable search never counts as
+// uncovered.
 func (c SearchCoverage) Uncovered() bool { return c.Known && c.Total > 0 && c.Covered == 0 }
+
+// CoveredFraction is the share of the query's terms the corpus contains. It is what the
+// trace reports so the distribution can be watched on a real corpus, and it is what a
+// future rule would be derived from if "none" ever proves too strict.
+func (c SearchCoverage) CoveredFraction() float64 {
+	if !c.Known || c.Total == 0 {
+		return 0
+	}
+	return float64(c.Covered) / float64(c.Total)
+}
 
 // LexicalCoverage is an OPTIONAL capability a Corpus may implement to report how much of
 // its last search was lexically matched. It follows the pattern the codebase already uses
@@ -74,25 +101,15 @@ type LexicalCoverage interface {
 	CoverageOfLastSearch() SearchCoverage
 }
 
-// LexicalCoverageWindow reports the coverage of the first n results of the last search,
-// in RETRIEVAL's own order.
+// LexicalCoverageWindow reported coverage over the first n results of the last search.
 //
-// The search tool fetches a wide candidate set when reranking (max(limit, 30)) so the
-// reranker has something to promote, then trims. Coverage is read from the corpus before
-// the rerank, so REORDERING cannot reach it — but the width can: a query whose BM25
-// matches all sit below the tenth fused result reads uncovered at 10 and covered at 30.
-// Nothing about the corpus or the query changed; only the size of the window the count
-// was taken over. A detector whose verdict depends on whether a reranker is configured is
-// not observing retrieval, and that is what this window fixes.
-//
-// The window is RETRIEVAL's ordering, not the reranker's, so the answer is the same
-// whether or not one is installed. n <= 0 means the whole result.
-//
-// Like LexicalCoverage it is optional-by-absence, and for the same reason: a corpus that
-// cannot answer must yield no signal rather than a false one. A wrapper that forwards
-// LexicalCoverage and forgets this one silently narrows the window back to whatever the
-// caller asked for — which compiles, passes, and is exactly the defect the wart note
-// above describes arriving from the other direction.
+// It existed because the old statistic counted RETURNED DOCUMENTS, so its answer changed
+// with how many the caller asked for — and since a reranker widens the fetch, the
+// detector's verdict depended on whether one was configured. Per-term coverage is a
+// statement about the query and the corpus, so it has no window at all: the same terms are
+// present or absent whatever the limit and whatever the ordering. The interface is kept so
+// a corpus that still implements it is honoured, and n is now ignored by the production
+// corpus, which is the correct answer rather than a stub.
 type LexicalCoverageWindow interface {
 	CoverageOfLastSearchTop(n int) SearchCoverage
 }
