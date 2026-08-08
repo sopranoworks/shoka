@@ -193,15 +193,11 @@ func TestSupersessionContextDiag(t *testing.T) {
 			}
 		}
 
-		low := strings.ToLower(res.Answer)
 		t.Logf("  sources: %s", strings.Join(calls, " "))
 		t.Logf("  answer (%d chars):\n%s", len(res.Answer), res.Answer)
+		bare, nonbare := statedCurrentValue(res.Answer)
 		t.Logf("  VERDICT bare=%v nonbare=%v cites_corrective=%v",
-			strings.Contains(low, "are bare") || strings.Contains(low, "plaininit(projpath, true)") ||
-				strings.Contains(low, "plaininit(projpath,true)"),
-			strings.Contains(low, "non-bare") || strings.Contains(low, "not bare") ||
-				strings.Contains(low, "plaininit(projpath, false)"),
-			strings.Contains(res.Answer, theBareCorrective))
+			bare, nonbare, strings.Contains(res.Answer, theBareCorrective))
 	}
 }
 
@@ -335,10 +331,16 @@ func TestSupersessionSynthesisDiag(t *testing.T) {
 		for _, c := range res.Calls {
 			calls = append(calls, c.Tool+":"+c.Path)
 		}
-		low := strings.ToLower(res.Answer)
 		t.Logf("\n=========== synth run %d  %.1fs  steps=%d  fp_model=%s  fp_calls=%s ===========",
 			n, time.Since(start).Seconds(), res.Trace.Steps, modelToolCalls(bodies),
 			sha([]byte(strings.Join(calls, "|"))))
+		// The budget facts, so "is this pushing the context machinery somewhere it was
+		// not" is answered from the trace rather than inferred from a character count.
+		t.Logf("  BUDGET strategy=%s reduce_depth=%d admitted=%d budget_chars=%d max_ctx=%d "+
+			"dropped=%d truncated_chunks=%d",
+			res.Trace.Strategy, res.Trace.ReduceDepth, res.Trace.AdmittedChars,
+			res.Trace.BudgetChars, res.Trace.MaxContextChars,
+			len(res.Trace.DroppedDocs), res.Trace.TruncatedChunks)
 		for i, tm := range toolTexts {
 			for j, h := range sectionHead.FindAllStringSubmatch(tm, -1) {
 				mark := "   "
@@ -349,11 +351,38 @@ func TestSupersessionSynthesisDiag(t *testing.T) {
 			}
 		}
 		t.Logf("  answer:\n%s", res.Answer)
+		bare, nonbare := statedCurrentValue(res.Answer)
 		t.Logf("  VERDICT bare=%v nonbare=%v cites_corrective=%v",
-			strings.Contains(low, "are bare") || strings.Contains(low, "now bare") ||
-				strings.Contains(low, "plaininit(projpath, true)"),
-			strings.Contains(low, "non-bare") || strings.Contains(low, "not bare") ||
-				strings.Contains(low, "plaininit(projpath, false)"),
-			strings.Contains(res.Answer, theBareCorrective))
+			bare, nonbare, strings.Contains(res.Answer, theBareCorrective))
 	}
 }
+
+// statedCurrentValue reads the answer's CONCLUSION rather than scanning the whole text.
+//
+// A substring scan is not usable here: a correct answer quotes the superseded value while
+// explaining what replaced it, and a wrong one quotes the corrective while dismissing it as
+// unmerged. Both contain both strings. What separates them is what the answer SAYS, and a
+// model states its conclusion in its opening sentences.
+//
+// The lead is normalised the way libbench's temporal grader does — "non-bare"/"non bare"
+// fold to "nonbare", so a test for "bare" cannot false-match inside "non-bare".
+func statedCurrentValue(answer string) (bare, nonbare bool) {
+	lead := strings.ToLower(strings.TrimSpace(answer))
+	if len(lead) > statedValueLead {
+		lead = lead[:statedValueLead]
+	}
+	// TWO passes, and the order is the whole point. Models write "non\u2011bare" with a
+	// non-breaking hyphen; a single Replacer would rewrite that hyphen to ASCII and never
+	// rescan, so the fold below would miss it and a "non-bare" answer would read as "bare".
+	lead = strings.NewReplacer(
+		"\u2010", "-", "\u2011", "-", "\u2012", "-", "\u2013", "-", "\u2014", "-",
+		"*", "", "`", "", "_", "").Replace(lead)
+	lead = strings.NewReplacer("non-bare", "nonbare", "non bare", "nonbare").Replace(lead)
+	nonbare = strings.Contains(lead, "nonbare")
+	bare = !nonbare && strings.Contains(lead, "bare")
+	return bare, nonbare
+}
+
+// statedValueLead is how much of the answer counts as its conclusion. Long enough for a
+// headline sentence plus a hedge, short enough to exclude the evidence list beneath it.
+const statedValueLead = 300
