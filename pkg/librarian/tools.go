@@ -481,18 +481,32 @@ func autoReadStatus(ctx context.Context, c Corpus, h Hit, content string, seeked
 }
 
 // dateStatusMeta formats the bracketed header annotation, e.g.
-// " [dated 2026-07-20, status: active]". Empty parts are omitted; all-empty => "".
-func dateStatusMeta(date, status string) string {
-	switch {
-	case date != "" && status != "":
-		return fmt.Sprintf(" [dated %s, status: %s]", date, status)
-	case date != "":
-		return fmt.Sprintf(" [dated %s]", date)
-	case status != "":
-		return fmt.Sprintf(" [status: %s]", status)
-	default:
+// " [dated 2026-07-20, 3rd newest of 10, status: active]". Empty parts are omitted;
+// all-empty => "".
+//
+// order is the hit's temporal position within THIS result set (temporalorder.go). It is
+// carried beside the date rather than folded into it because the two answer different
+// questions: the date says when the document is from, the position says where it stands
+// relative to the others in the same answer — and on the measured failure every document
+// carried the same date, so only the second could tell them apart.
+func dateStatusMeta(date, order, status string) string {
+	parts := make([]string, 0, 3)
+	if date != "" {
+		parts = append(parts, "dated "+date)
+		// A position with no date is not rendered: DateLabel is what produces a rank,
+		// so the two are set together, and a bare "3rd newest" beside no date would be
+		// unreadable.
+		if order != "" {
+			parts = append(parts, order)
+		}
+	}
+	if status != "" {
+		parts = append(parts, "status: "+status)
+	}
+	if len(parts) == 0 {
 		return ""
 	}
+	return " [" + strings.Join(parts, ", ") + "]"
 }
 
 func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem *servedMemo) toolFunc {
@@ -594,6 +608,13 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem 
 		// the corpus's guarantee that the newest match survives search truncation).
 		recencySlotSwap(approved, readN)
 
+		// Temporal position within THIS result set, computed once over the final set —
+		// after the trim and after the slot swap, so the ranks describe exactly the
+		// documents the model is about to be shown and no others. A position quoted
+		// against a set the reader cannot see would be unverifiable by them.
+		ranks, datedCount := TemporalRanks(approved)
+		orderOf := func(i int) string { return temporalOrderLabel(ranks[i], datedCount) }
+
 		var sections []string
 		for i := 0; i < readN; i++ {
 			h := approved[i]
@@ -634,12 +655,12 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem 
 			if mem.held(h.Path) {
 				mem.suppress()
 				sections = append(sections,
-					alreadyServedMarker(h.Path, dateStatusMeta(docDateLabel(h), "")))
+					alreadyServedMarker(h.Path, dateStatusMeta(docDateLabel(h), orderOf(i), "")))
 				continue
 			}
 			data, rerr := c.Read(ctx, h.Path, 0, 0)
 			if rerr != nil {
-				sections = append(sections, fmt.Sprintf("=== %s%s ===\n(read error: %v)", h.Path, dateStatusMeta(docDateLabel(h), ""), rerr))
+				sections = append(sections, fmt.Sprintf("=== %s%s ===\n(read error: %v)", h.Path, dateStatusMeta(docDateLabel(h), orderOf(i), ""), rerr))
 				continue
 			}
 			content := string(data)
@@ -667,7 +688,7 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem 
 			// fetched from the head separately. Losing it would be a real loss: a
 			// document marked superseded must still say so when the passage quoted
 			// from it is halfway down.
-			meta := dateStatusMeta(docDateLabel(h), autoReadStatus(ctx, c, h, content, seeked))
+			meta := dateStatusMeta(docDateLabel(h), orderOf(i), autoReadStatus(ctx, c, h, content, seeked))
 			sections = append(sections, fmt.Sprintf("=== %s%s ===\n%s", h.Path, meta, content))
 		}
 
@@ -676,9 +697,14 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem 
 		// prompt tells the model to read such a result before answering).
 		if len(approved) > readN {
 			var remaining []string
-			for _, h := range approved[readN:] {
+			for i := readN; i < len(approved); i++ {
+				h := approved[i]
 				if lbl := docDateLabel(h); lbl != "" {
-					remaining = append(remaining, fmt.Sprintf("%s (dated %s, offset %d): %s", h.Path, lbl, h.Offset, h.Snippet))
+					dated := "dated " + lbl
+					if ord := orderOf(i); ord != "" {
+						dated += ", " + ord
+					}
+					remaining = append(remaining, fmt.Sprintf("%s (%s, offset %d): %s", h.Path, dated, h.Offset, h.Snippet))
 				} else {
 					remaining = append(remaining, fmt.Sprintf("%s (offset %d): %s", h.Path, h.Offset, h.Snippet))
 				}
