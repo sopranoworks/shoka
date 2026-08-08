@@ -1,0 +1,149 @@
+package storage
+
+// Where does a document land at each retrieval stage? (2026-08-08)
+//
+// Three consecutive directives named the same residue — on `CreateRepo bare` the
+// corrective is not in the auto-read set — and each fixed a different mechanism that
+// turned out not to own it. This reports the ranked list at every stage inside storage,
+// deterministically and with no model in the loop, so "it falls out at fusion" and "it
+// falls out at the reranker" can be told apart with numbers.
+//
+// It reimplements nothing: the lexical and semantic halves are the shipped functions, and
+// the fused order is read from SearchFilesHybrid itself at the widths the librarian
+// actually asks for.
+//
+// INERT unless SHOKA_STAGES is set. It reads a COPY of a data directory.
+//
+//	SHOKA_STAGES=1 SHOKA_DIAG_DATA=/copy/data SHOKA_STAGES_NS=gitcote \
+//	  SHOKA_STAGES_PROJ=development SHOKA_STAGES_QUERIES="CreateRepo bare|GitCote bare" \
+//	  SHOKA_STAGES_TARGET=reports/2026-07-22-convert-to-bare-repos-complete.md \
+//	  go test ./internal/storage/ -run TestRankStagesDiag -v -count=1 -timeout 20m
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+)
+
+// stagesFetchWidth is the candidate pool the librarian asks retrieval for when a reranker
+// is configured, and stagesResultWidth is what it trims back to. Mirrored from
+// pkg/librarian (rerankCandidates, the search tool's default limit) because this package
+// cannot import it; both are reported in the output so a drift is visible.
+const (
+	stagesFetchWidth  = 30
+	stagesResultWidth = 10
+)
+
+func TestRankStagesDiag(t *testing.T) {
+	if os.Getenv("SHOKA_STAGES") == "" {
+		t.Skip("SHOKA_STAGES unset — retrieval diagnostic, not part of the gate")
+	}
+	dataDir := os.Getenv("SHOKA_DIAG_DATA")
+	require.NotEmpty(t, dataDir, "SHOKA_DIAG_DATA must point at a COPY of a data directory")
+	ns := chunkEnv("SHOKA_STAGES_NS", "gitcote")
+	proj := chunkEnv("SHOKA_STAGES_PROJ", "development")
+	baseURL := chunkEnv("SHOKA_STAGES_BASE", "http://localhost:11434/v1")
+	embedModel := chunkEnv("SHOKA_STAGES_EMBED", "nomic-embed-text")
+	queries := strings.Split(chunkEnv("SHOKA_STAGES_QUERIES", "CreateRepo bare|GitCote bare"), "|")
+	target := chunkEnv("SHOKA_STAGES_TARGET", "reports/2026-07-22-convert-to-bare-repos-complete.md")
+	t.Setenv("OPENAI_API_KEY", "ollama")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+
+	s, err := NewFSGitStorage(dataDir)
+	require.NoError(t, err)
+	defer s.Close()
+	emb, eerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: embedModel})
+	require.NoError(t, eerr)
+	s.SetVectorConfig(&VectorIndexConfig{Embedder: emb, Model: embedModel,
+		Provider: "openai", BaseURL: baseURL})
+	st := s.vectorForRead(ns, proj)
+	require.NotNil(t, st, "the copy must carry a vector index, or this measures nothing")
+
+	t.Logf("target: %s   (fetch width %d, result width %d)", target, stagesFetchWidth, stagesResultWidth)
+
+	rankOf := func(paths []string) string {
+		for i, p := range paths {
+			if p == target {
+				return fmt.Sprintf("%d", i+1)
+			}
+		}
+		return "ABSENT"
+	}
+
+	for _, q := range queries {
+		t.Logf("\n================================ query %q ================================", q)
+		qv, qerr := emb.Embed(ctx, q)
+		require.NoError(t, qerr)
+
+		// --- stage 1: the lexical half, exactly as SearchFilesHybrid calls it ---
+		lex, lexOrder, termCov := s.lexicalHalf(ns, proj, q, stagesFetchWidth)
+		var lexPaths []string
+		t.Logf("\n  [1] LEXICAL half (BM25) — %d hits, terms present=%v absent=%v known=%v",
+			len(lexOrder), termCov.Present, termCov.Absent, termCov.Known)
+		for i, h := range lexOrder {
+			lexPaths = append(lexPaths, h.Path)
+			mark := "  "
+			if h.Path == target {
+				mark = "->"
+			}
+			if i < 12 || h.Path == target {
+				t.Logf("      %s %2d  bm25=%-7.2f %s", mark, i+1, lex[h.Path], h.Path)
+			}
+		}
+		t.Logf("      target lexical rank: %s", rankOf(lexPaths))
+
+		// --- stage 2: the semantic half, exactly as SearchFilesHybrid calls it ---
+		sem, serr := s.vectorSearchChunks(st, qv.Values, stagesFetchWidth)
+		require.NoError(t, serr)
+		var semPaths []string
+		t.Logf("\n  [2] SEMANTIC half (best chunk per file) — %d hits", len(sem))
+		for i, r := range sem {
+			semPaths = append(semPaths, r.Path)
+			mark := "  "
+			if r.Path == target {
+				mark = "->"
+			}
+			if i < 12 || r.Path == target {
+				t.Logf("      %s %2d  sim=%-7.4f lines %d-%d  %s", mark, i+1, r.Similarity, r.StartLine, r.EndLine, r.Path)
+			}
+		}
+		t.Logf("      target semantic rank: %s", rankOf(semPaths))
+
+		// --- stage 3/4: RRF fusion, at both widths the librarian uses ---
+		for _, width := range []int{stagesFetchWidth, stagesResultWidth} {
+			res, herr := s.SearchFilesHybrid(ctx, ns, proj, q, "both", width)
+			require.NoError(t, herr)
+			var paths []string
+			t.Logf("\n  [3] FUSED (RRF) at width %d — %d matches%s", width, len(res.Matches),
+				map[bool]string{true: " DEGRADED", false: ""}[res.Degraded])
+			for i, m := range res.Matches {
+				paths = append(paths, m.Path)
+				mark := "  "
+				if m.Path == target {
+					mark = "->"
+				}
+				lexs, sims := "-", "-"
+				if m.Lexical != nil {
+					lexs = fmt.Sprintf("%.2f", *m.Lexical)
+				}
+				if m.Similarity != nil {
+					sims = fmt.Sprintf("%.4f", *m.Similarity)
+				}
+				if i < 12 || m.Path == target {
+					t.Logf("      %s %2d  %-8s bm25=%-7s sim=%-8s off=%-4d %s",
+						mark, i+1, m.Match, lexs, sims, m.Offset, m.Path)
+				}
+			}
+			t.Logf("      target fused rank at width %d: %s", width, rankOf(paths))
+		}
+	}
+}
