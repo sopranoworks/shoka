@@ -231,6 +231,47 @@ func buildLexicalStats(projectPath string) (*lexicalStats, error) {
 	return st, nil
 }
 
+// TermCoverage is which of a query's terms exist in the corpus at all.
+//
+// It replaces a per-DOCUMENT count that could not answer the question it was being asked.
+// The old statistic counted how many RETURNED DOCUMENTS carried a BM25 score, and BM25
+// admits a document when ANY single query term matches — so "helm shoka" read 10 of 10
+// covered in a corpus where "helm" appears nowhere, because every one of those documents
+// contained "shoka". The informative half of the query was invisible.
+//
+// Asking which TERMS exist is a different question with a different answer: "helm shoka"
+// is 1 of 2. It is also independent of how many results were requested and of how they
+// were ordered, which the document-level statistic was not.
+type TermCoverage struct {
+	Present []string // query terms that occur somewhere in the corpus
+	Absent  []string // query terms that occur nowhere in it
+	Known   bool     // false ⇒ no measurement was possible; the slices mean nothing
+}
+
+// termCoverage splits a query's terms by whether the corpus contains them.
+//
+// The df table BM25 already builds is the source: df[t] > 0 means at least one document
+// contains t. Nothing extra is scanned. Terms are produced by lexicalTokens — the ONE
+// tokenizer, shared with indexing and with scoring — so a query cannot be split one way
+// here and another way there. Duplicates are collapsed, because "shoka shoka" asks about
+// one term.
+func (st *lexicalStats) termCoverage(query string) TermCoverage {
+	cov := TermCoverage{Known: true}
+	seen := map[string]bool{}
+	for _, t := range lexicalTokens(query) {
+		if seen[t] {
+			continue
+		}
+		seen[t] = true
+		if st.df[t] > 0 {
+			cov.Present = append(cov.Present, t)
+		} else {
+			cov.Absent = append(cov.Absent, t)
+		}
+	}
+	return cov
+}
+
 func (st *lexicalStats) idf(term string) float64 {
 	n := float64(st.df[term])
 	return math.Log(1 + (float64(st.n)-n+0.5)/(n+0.5))
@@ -289,15 +330,19 @@ func lexicalRank(st *lexicalStats, query string) []lexicalHit {
 // Best-effort by design: a project path that cannot be resolved or a walk that
 // fails leaves both results empty, and hybrid search proceeds on its other
 // signals. A missing lexical half degrades recall; it must never fail a search.
-func (s *FSGitStorage) lexicalHalf(namespace, projectName, query string, limit int) (map[string]float64, []lexicalHit) {
+func (s *FSGitStorage) lexicalHalf(namespace, projectName, query string, limit int) (map[string]float64, []lexicalHit, TermCoverage) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
-		return nil, nil
+		return nil, nil, TermCoverage{}
 	}
 	stats, err := buildLexicalStats(projectPath)
 	if err != nil || stats.n == 0 {
-		return nil, nil
+		// No term table means no measurement — NOT "every term is absent". Reporting
+		// the latter would make an unavailable index indistinguishable from a query
+		// whose words the corpus does not use, which is the firing condition.
+		return nil, nil, TermCoverage{}
 	}
+	cov := stats.termCoverage(query)
 	ranked := lexicalRank(stats, query)
 	byPath := make(map[string]float64, len(ranked))
 	for _, h := range ranked {
@@ -306,7 +351,7 @@ func (s *FSGitStorage) lexicalHalf(namespace, projectName, query string, limit i
 	if limit > 0 && len(ranked) > limit {
 		ranked = ranked[:limit]
 	}
-	return byPath, ranked
+	return byPath, ranked, cov
 }
 
 // lexicalSnippet gives a lexical-only hit something to show. It has no matched

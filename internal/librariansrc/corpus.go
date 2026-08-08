@@ -68,11 +68,6 @@ type Corpus struct {
 	// this on the corpus at all is acceptable only while one corpus serves one Ask.
 	covMu        sync.Mutex
 	lastCoverage librarian.SearchCoverage
-	// lastLexical records, per returned match and in retrieval's own order, whether
-	// that document was in the BM25 result set. Keeping the per-match flags rather
-	// than only the totals is what lets coverage be re-counted over a narrower window
-	// without searching again.
-	lastLexical []bool
 }
 
 // CoverageOfLastSearch implements librarian.LexicalCoverage — observing-only. Nothing in
@@ -90,83 +85,50 @@ func (c *Corpus) CoverageOfLastSearch() librarian.SearchCoverage {
 func (c *Corpus) noteCoverage(cov librarian.SearchCoverage) {
 	c.covMu.Lock()
 	c.lastCoverage = cov
-	c.lastLexical = nil
 	c.covMu.Unlock()
 }
 
-// noteCoverageDetail records the coverage together with the per-match lexical flags, so
-// CoverageOfLastSearchTop can narrow the window afterwards.
-func (c *Corpus) noteCoverageDetail(cov librarian.SearchCoverage, lexical []bool) {
-	c.covMu.Lock()
-	c.lastCoverage = cov
-	c.lastLexical = lexical
-	c.covMu.Unlock()
-}
-
-// CoverageOfLastSearchTop implements librarian.LexicalCoverageWindow: the coverage of the
-// first n matches of the last search, in retrieval's order.
+// CoverageOfLastSearchTop implements librarian.LexicalCoverageWindow.
 //
-// An UNKNOWN coverage stays unknown at every window — a degraded or absent lexical half
-// says nothing about any prefix of its results, and narrowing must never turn "no
-// measurement was possible" into "found nothing".
-func (c *Corpus) CoverageOfLastSearchTop(n int) librarian.SearchCoverage {
-	c.covMu.Lock()
-	defer c.covMu.Unlock()
-	// n <= 0 means "the window a caller who named no limit would have got", which is
-	// this corpus's own default rather than everything the search happened to return.
-	// Without that, a limit-less search is observed over 20 results unreranked and over
-	// the widened 30 reranked, which is the same defect in a different place.
-	if n <= 0 {
-		n = defaultSearchLimit
-	}
-	if !c.lastCoverage.Known || c.lastLexical == nil || n >= len(c.lastLexical) {
-		return c.lastCoverage
-	}
-	covered := 0
-	for _, ok := range c.lastLexical[:n] {
-		if ok {
-			covered++
-		}
-	}
-	return librarian.SearchCoverage{Covered: covered, Total: n, Known: true}
+// n is IGNORED, and that is the answer rather than a stub. The window existed because the
+// previous statistic counted returned documents, so it changed with how many the caller
+// asked for; per-term coverage is a statement about the query and the corpus, identical at
+// every limit and under every ordering. Keeping the method means a caller that asks for a
+// window still gets a correct answer instead of falling back to a different one.
+func (c *Corpus) CoverageOfLastSearchTop(int) librarian.SearchCoverage {
+	return c.CoverageOfLastSearch()
 }
 
-// coverageOf counts how many matches carry a BM25 score at all. storage.SearchMatch's
-// Lexical is set ONLY when the path is in the BM25 result map, so nil means "this
-// document contains none of the query's terms" — which is different from a score of
-// zero, and a term occurring in every document legitimately scores zero while still
-// being present. Counting entries rather than reading the maximum is what keeps those
-// apart; reading the maximum is the mistake 00f1c10 §1.2 had to re-measure.
-func coverageOf(ms []storage.SearchMatch, degraded bool) librarian.SearchCoverage {
-	if degraded {
-		// A degraded lexical half returns fewer BM25 entries than it should, so a low
-		// count would read as an uncovered query when it is really an unavailable
-		// index. Reporting UNKNOWN is the same choice as not implementing the
-		// capability at all: absent input must not look like a positive signal.
+// coverageOf turns storage's term coverage into the librarian's.
+//
+// UNKNOWN is the default and the important case: it is what a path with no BM25 half
+// reports, and what a degraded lexical half reports, so neither can masquerade as "none of
+// the query's words are in this corpus" — which is the firing condition.
+//
+// The term lists are bounded before they reach a trace: naming which words were absent is
+// what makes a refusal reconstructable, but a pathological query must not put an unbounded
+// list in a log line.
+func coverageOf(tc storage.TermCoverage, degraded bool) librarian.SearchCoverage {
+	if degraded || !tc.Known {
 		return librarian.SearchCoverage{}
 	}
-	cov := librarian.SearchCoverage{Total: len(ms), Known: true}
-	for _, m := range ms {
-		if m.Lexical != nil {
-			cov.Covered++
-		}
+	return librarian.SearchCoverage{
+		Covered: len(tc.Present),
+		Total:   len(tc.Present) + len(tc.Absent),
+		Known:   true,
+		Present: boundTerms(tc.Present),
+		Absent:  boundTerms(tc.Absent),
 	}
-	return cov
 }
 
-// lexicalFlags records, per match and in order, whether that document was in the BM25
-// result set. It is the same test coverageOf applies, kept per-match so a narrower window
-// can be counted later without searching again. A degraded half yields nil, so no window
-// can manufacture a measurement the full result did not have.
-func lexicalFlags(ms []storage.SearchMatch, degraded bool) []bool {
-	if degraded {
-		return nil
+// coverageTermsInTrace bounds how many terms of each kind the trace names.
+const coverageTermsInTrace = 12
+
+func boundTerms(in []string) []string {
+	if len(in) <= coverageTermsInTrace {
+		return append([]string(nil), in...)
 	}
-	out := make([]bool, len(ms))
-	for i, m := range ms {
-		out[i] = m.Lexical != nil
-	}
-	return out
+	return append([]string(nil), in[:coverageTermsInTrace]...)
 }
 
 // NewCorpus binds the adapter to a single namespace/project on the given store.
@@ -391,7 +353,7 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 	if err != nil {
 		return nil, err
 	}
-	c.noteCoverageDetail(coverageOf(res.Matches, res.Degraded), lexicalFlags(res.Matches, res.Degraded))
+	c.noteCoverage(coverageOf(res.Terms, res.Degraded))
 	hits := hitsFromMatches(res.Matches)
 	c.populateModified(hits)
 	hits = recencyPreservingTruncate(hits, limit)

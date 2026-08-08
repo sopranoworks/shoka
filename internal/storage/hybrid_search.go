@@ -17,7 +17,11 @@ import (
 type HybridSearchResult struct {
 	Matches  []SearchMatch
 	Degraded bool
-	Notice   string
+	// Terms is which of the query's terms exist in the corpus at all. It is a property
+	// of the QUERY and the corpus, so it does not vary with the limit or the ordering —
+	// unlike the per-document count it replaced, which varied with both.
+	Terms  TermCoverage
+	Notice string
 }
 
 // hybridSemanticDefaultLimit bounds the number of semantic-ONLY additions when the
@@ -83,7 +87,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	if pool < hybridCandidatePool {
 		pool = hybridCandidatePool
 	}
-	lex, lexOrder := s.lexicalHalf(namespace, projectName, query, pool)
+	lex, lexOrder, termCov := s.lexicalHalf(namespace, projectName, query, pool)
 
 	// Degrade (never fail) when semantic search is not configured. Exact matches
 	// and term scores are still real signals, so they are still returned and still
@@ -92,6 +96,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		return HybridSearchResult{
 			Matches:  trimAdditions(OrderHybrid(withLexical(exact, lex, lexOrder)), limit),
 			Degraded: true,
+			Terms:    termCov,
 			Notice:   "Semantic search is not configured; returning exact and term matches only.",
 		}, nil
 	}
@@ -103,6 +108,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		return HybridSearchResult{
 			Matches:  trimAdditions(OrderHybrid(withLexical(exact, lex, lexOrder)), limit),
 			Degraded: true,
+			Terms:    termCov,
 			Notice:   "Semantic search backend is unavailable; returning exact and term matches only.",
 		}, nil
 	}
@@ -140,6 +146,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 			return HybridSearchResult{
 				Matches:  OrderHybrid(merged),
 				Degraded: true,
+				Terms:    termCov,
 				Notice:   "Semantic search index could not be read; returning exact matches.",
 			}, nil
 		}
@@ -185,7 +192,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		})
 	}
 
-	res := HybridSearchResult{Matches: trimAdditions(OrderHybrid(merged), limit)}
+	res := HybridSearchResult{Matches: trimAdditions(OrderHybrid(merged), limit), Terms: termCov}
 	// During migration a project's chunk index may be incomplete: results are
 	// partial (whatever is built so far). Flag it so the caller knows recall is
 	// reduced; mode:"exact" is unaffected and the exact matches are always full.

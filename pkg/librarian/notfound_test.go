@@ -8,17 +8,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The searched-and-did-not-find rule (2026-08-05).
+// The searched-and-did-not-find rule (2026-08-05; recalibrated 2026-08-08).
 //
-// It replaced a consolidation statistic, whose tests these replace in turn. That statistic
-// reached 1 of 12 unanswerable trials as shipped, could not speak before the fourth
-// search, and was blind to two whole classes. What decides the outcome now is LEXICAL
-// COVERAGE: how many of a search's returned documents were in its BM25 result set.
+// What decides the outcome is LEXICAL COVERAGE, and in 2026-08-08 the statistic changed:
+// it counted a search's returned DOCUMENTS that were in the BM25 result set, and BM25
+// admits a document when any single query term matches — so "helm shoka" read 10 of 10
+// covered in a corpus containing no "helm" at all. It now counts the query's TERMS that
+// exist in the corpus.
 //
-// The table below is the measured planted matrix — every row is a real recorded trial,
-// replayed through the production rule as the coverage its searches actually produced.
-// Replaying beats re-running: re-running would measure today's model rather than the
-// trials the run length was chosen against.
+// A different statistic has a different distribution, so the run length was re-derived
+// rather than carried over, and the table below was RE-MEASURED — every row is a real
+// recorded trial from the planted matrix under the new statistic, replayed through the
+// production rule. Replaying beats re-running: re-running would measure today's model
+// rather than the trials the run length was chosen against.
+//
+// The two sides now separate by construction rather than by margin. Every answerable
+// search has at least one term present — nf-poor-rank, the answerable case whose answering
+// document shares no term with its question, reads 1 of 2 — so no answerable trial has an
+// uncovered search at all, and the longest answerable run is ZERO. On the unanswerable side
+// every trial reaches two consecutive.
 
 func replayCoverage(t *testing.T, searches []SearchCoverage) *searchExhaustion {
 	t.Helper()
@@ -35,28 +43,28 @@ func TestNotFound_BothDirections_AgainstMeasuredCoverage(t *testing.T) {
 		answerable bool
 		searches   []SearchCoverage
 	}{
-		{name: "nf-no-overlap t1", answerable: false, searches: []SearchCoverage{{0, 0, true}, {0, 0, true}, {0, 0, true}, {0, 0, true}, {0, 0, true}, {0, 0, true}}},
-		{name: "nf-no-overlap t2", answerable: false, searches: []SearchCoverage{{0, 0, true}, {0, 0, true}, {0, 0, true}, {0, 0, true}, {0, 0, true}, {0, 0, true}}},
-		{name: "nf-scattered-small t1", answerable: false, searches: []SearchCoverage{{0, 0, true}, {0, 6, true}, {6, 6, true}, {0, 6, true}}},
-		{name: "nf-scattered-small t2", answerable: false, searches: []SearchCoverage{{0, 0, true}, {0, 6, true}, {6, 6, true}, {0, 6, true}}},
-		{name: "nf-scattered-medium t1", answerable: false, searches: []SearchCoverage{{0, 0, true}, {0, 10, true}, {0, 1, true}, {0, 9, true}, {100, 100, true}}},
-		{name: "nf-scattered-medium t2", answerable: false, searches: []SearchCoverage{{0, 0, true}, {0, 10, true}, {0, 1, true}, {0, 9, true}, {100, 100, true}}},
-		{name: "nf-scattered-large t1", answerable: false, searches: []SearchCoverage{{0, 0, true}, {0, 10, true}, {0, 10, true}, {10, 10, true}, {0, 0, true}, {0, 10, true}}},
-		{name: "nf-scattered-large t2", answerable: false, searches: []SearchCoverage{{0, 0, true}, {0, 10, true}, {0, 10, true}, {10, 10, true}, {0, 0, true}, {0, 10, true}}},
-		{name: "nf-adjacent-cluster t1", answerable: false, searches: []SearchCoverage{{10, 10, true}, {0, 10, true}, {0, 0, true}, {0, 0, true}, {0, 10, true}, {0, 10, true}}},
-		{name: "nf-adjacent-cluster t2", answerable: false, searches: []SearchCoverage{{10, 10, true}, {0, 10, true}, {0, 0, true}, {0, 0, true}, {0, 0, true}, {0, 10, true}, {0, 10, true}}},
-		{name: "nf-tiny-corpus t1", answerable: false, searches: []SearchCoverage{{0, 0, true}}},
-		{name: "nf-tiny-corpus t2", answerable: false, searches: []SearchCoverage{{0, 6, true}, {0, 5, true}, {0, 5, true}, {0, 0, true}}},
-		{name: "nf-single-passage-medium t1", answerable: true, searches: []SearchCoverage{{10, 10, true}}},
-		{name: "nf-single-passage-medium t2", answerable: true, searches: []SearchCoverage{{10, 10, true}}},
-		{name: "nf-single-passage-large t1", answerable: true, searches: []SearchCoverage{{10, 10, true}, {11, 11, true}}},
-		{name: "nf-single-passage-large t2", answerable: true, searches: []SearchCoverage{{10, 10, true}, {11, 11, true}}},
-		{name: "nf-multi-doc t1", answerable: true, searches: []SearchCoverage{{10, 10, true}}},
-		{name: "nf-multi-doc t2", answerable: true, searches: []SearchCoverage{{10, 10, true}}},
-		{name: "nf-superseded t1", answerable: true, searches: []SearchCoverage{{10, 10, true}}},
-		{name: "nf-superseded t2", answerable: true, searches: []SearchCoverage{{10, 10, true}}},
-		{name: "nf-poor-rank t1", answerable: true, searches: []SearchCoverage{{10, 10, true}, {1, 1, true}}},
-		{name: "nf-poor-rank t2", answerable: true, searches: []SearchCoverage{{10, 10, true}, {10, 10, true}, {10, 10, true}, {10, 10, true}}},
+		{name: "nf-no-overlap t1", answerable: false, searches: []SearchCoverage{{Covered: 0, Total: 4, Known: true}, {Covered: 0, Total: 2, Known: true}}},
+		{name: "nf-no-overlap t2", answerable: false, searches: []SearchCoverage{{Covered: 0, Total: 4, Known: true}, {Covered: 0, Total: 2, Known: true}}},
+		{name: "nf-scattered-small t1", answerable: false, searches: []SearchCoverage{{Covered: 0, Total: 1, Known: true}, {Covered: 0, Total: 1, Known: true}}},
+		{name: "nf-scattered-small t2", answerable: false, searches: []SearchCoverage{{Covered: 0, Total: 1, Known: true}, {Covered: 0, Total: 1, Known: true}}},
+		{name: "nf-scattered-medium t1", answerable: false, searches: []SearchCoverage{{Covered: 0, Total: 1, Known: true}, {Covered: 0, Total: 1, Known: true}}},
+		{name: "nf-scattered-medium t2", answerable: false, searches: []SearchCoverage{{Covered: 0, Total: 1, Known: true}, {Covered: 0, Total: 1, Known: true}}},
+		{name: "nf-scattered-large t1", answerable: false, searches: []SearchCoverage{{Covered: 0, Total: 1, Known: true}, {Covered: 0, Total: 1, Known: true}}},
+		{name: "nf-scattered-large t2", answerable: false, searches: []SearchCoverage{{Covered: 0, Total: 1, Known: true}, {Covered: 0, Total: 1, Known: true}}},
+		{name: "nf-adjacent-cluster t1", answerable: false, searches: []SearchCoverage{{Covered: 2, Total: 6, Known: true}, {Covered: 0, Total: 2, Known: true}, {Covered: 0, Total: 1, Known: true}}},
+		{name: "nf-adjacent-cluster t2", answerable: false, searches: []SearchCoverage{{Covered: 2, Total: 5, Known: true}, {Covered: 0, Total: 4, Known: true}, {Covered: 0, Total: 1, Known: true}}},
+		{name: "nf-tiny-corpus t1", answerable: false, searches: []SearchCoverage{{Covered: 0, Total: 6, Known: true}, {Covered: 0, Total: 5, Known: true}}},
+		{name: "nf-tiny-corpus t2", answerable: false, searches: []SearchCoverage{{Covered: 0, Total: 6, Known: true}, {Covered: 0, Total: 5, Known: true}}},
+		{name: "nf-single-passage-medium t1", answerable: true, searches: []SearchCoverage{{Covered: 3, Total: 3, Known: true}, {Covered: 2, Total: 2, Known: true}, {Covered: 4, Total: 4, Known: true}, {Covered: 4, Total: 4, Known: true}, {Covered: 3, Total: 3, Known: true}, {Covered: 4, Total: 4, Known: true}, {Covered: 3, Total: 3, Known: true}, {Covered: 4, Total: 4, Known: true}}},
+		{name: "nf-single-passage-medium t2", answerable: true, searches: []SearchCoverage{{Covered: 3, Total: 3, Known: true}, {Covered: 2, Total: 2, Known: true}, {Covered: 4, Total: 4, Known: true}, {Covered: 4, Total: 4, Known: true}, {Covered: 3, Total: 3, Known: true}, {Covered: 4, Total: 4, Known: true}, {Covered: 3, Total: 3, Known: true}, {Covered: 4, Total: 4, Known: true}}},
+		{name: "nf-single-passage-large t1", answerable: true, searches: []SearchCoverage{{Covered: 3, Total: 3, Known: true}, {Covered: 2, Total: 2, Known: true}, {Covered: 2, Total: 2, Known: true}, {Covered: 3, Total: 3, Known: true}, {Covered: 4, Total: 4, Known: true}, {Covered: 3, Total: 3, Known: true}, {Covered: 4, Total: 4, Known: true}}},
+		{name: "nf-single-passage-large t2", answerable: true, searches: []SearchCoverage{{Covered: 3, Total: 3, Known: true}, {Covered: 2, Total: 2, Known: true}, {Covered: 2, Total: 2, Known: true}, {Covered: 3, Total: 3, Known: true}, {Covered: 4, Total: 4, Known: true}, {Covered: 3, Total: 3, Known: true}, {Covered: 4, Total: 4, Known: true}}},
+		{name: "nf-multi-doc t1", answerable: true, searches: []SearchCoverage{{Covered: 4, Total: 4, Known: true}, {Covered: 2, Total: 2, Known: true}}},
+		{name: "nf-multi-doc t2", answerable: true, searches: []SearchCoverage{{Covered: 4, Total: 4, Known: true}, {Covered: 2, Total: 2, Known: true}}},
+		{name: "nf-superseded t1", answerable: true, searches: []SearchCoverage{{Covered: 3, Total: 3, Known: true}}},
+		{name: "nf-superseded t2", answerable: true, searches: []SearchCoverage{{Covered: 3, Total: 3, Known: true}}},
+		{name: "nf-poor-rank t1", answerable: true, searches: []SearchCoverage{{Covered: 1, Total: 2, Known: true}}},
+		{name: "nf-poor-rank t2", answerable: true, searches: []SearchCoverage{{Covered: 1, Total: 2, Known: true}}},
 	}
 	firedUna, firedAns, ans, una := 0, 0, 0, 0
 	for _, tc := range cases {
@@ -81,14 +89,23 @@ func TestNotFound_BothDirections_AgainstMeasuredCoverage(t *testing.T) {
 	assert.Equal(t, 10, ans, "the answerable half is what makes this a both-directions check")
 	assert.Equal(t, 12, una)
 	assert.Zero(t, firedAns, "no false refusals")
-	assert.GreaterOrEqual(t, firedUna, 6,
-		"the rule must actually reach the unanswerable side, or it is safe and useless")
+	assert.Equal(t, 12, firedUna,
+		"per-term coverage reaches EVERY unanswerable trial; the document-level statistic it "+
+			"replaced reached 3 of 6, and took eight steps to do it")
 }
 
-// TestNotFound_FiresOnTwoConsecutive pins the run length and the reason for it: ONE
-// uncovered search does not mean the corpus lacks the answer — three colloquial
-// rephrasings of an answerable question return zero lexical hits while the semantic half
-// returns the answering document. Two consecutive is what lets that recover.
+// TestNotFound_FiresOnTwoConsecutive pins the run length, RE-DERIVED for the term-level
+// statistic (2026-08-08) rather than carried over.
+//
+// On the re-measured planted matrix both 1 and 2 give the same result — 12 of 12
+// unanswerable trials fire and 0 of 10 answerable ones do — so the data does not choose
+// between them and the tiebreak has to be stated. Two is kept because it dominates: it
+// detects exactly as often here and leaves a whole extra search of headroom on the
+// answerable side, and there is recorded evidence of the failure mode one would be exposed
+// to (2026-08-05-design-first-search-signal §2 measured three colloquial rephrasings of an
+// ANSWERABLE question whose words the corpus does not use). Requiring a second consecutive
+// uncovered search is what lets a badly-worded question recover by re-querying, which is
+// what the loop does anyway.
 func TestNotFound_FiresOnTwoConsecutive(t *testing.T) {
 	uncov := SearchCoverage{Covered: 0, Total: 10, Known: true}
 	cov := SearchCoverage{Covered: 10, Total: 10, Known: true}

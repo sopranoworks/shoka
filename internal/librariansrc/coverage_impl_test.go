@@ -9,57 +9,77 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
-// The lexical-coverage capability's arithmetic (2026-08-05).
+// The lexical-coverage capability's arithmetic (2026-08-05, rewritten 2026-08-08 when the
+// statistic changed).
 //
-// storage.SearchMatch.Lexical is set ONLY when the path is in the BM25 result map, so nil
-// means the document contains none of the query's terms. That is different from a score of
-// zero — a term occurring in every document has idf 0 and legitimately scores zero while
-// still being present — and counting entries rather than reading the maximum is what keeps
-// the two apart. Reading the maximum is the mistake 00f1c10 §1.2 had to re-measure.
+// It used to count RETURNED DOCUMENTS carrying a BM25 score. BM25 admits a document when
+// ANY single query term matches, so "helm shoka" read 10 of 10 covered in a corpus where
+// "helm" appears nowhere — every one of those documents contained "shoka", and the
+// informative half of the query was invisible. It now counts query TERMS that exist in the
+// corpus at all, which answers the question the detector was always asking.
 
-func lex(v float64) *float64 { return &v }
-
-func TestCoverageOf_CountsEntriesNotScores(t *testing.T) {
-	ms := []storage.SearchMatch{
-		{Path: "a.md", Lexical: lex(12.5)},
-		{Path: "b.md", Lexical: lex(0)}, // present, idf 0 — COVERED
-		{Path: "c.md"},                  // absent from the BM25 map — not covered
-	}
-	got := coverageOf(ms, false)
+func TestCoverageOf_CountsTermsNotDocuments(t *testing.T) {
+	got := coverageOf(storage.TermCoverage{
+		Present: []string{"shoka"},
+		Absent:  []string{"helm"},
+		Known:   true,
+	}, false)
 	assert.True(t, got.Known)
-	assert.Equal(t, 3, got.Total)
-	assert.Equal(t, 2, got.Covered, "a zero score is a MATCH; only nil is an absence")
-	assert.False(t, got.Uncovered())
+	assert.Equal(t, 2, got.Total)
+	assert.Equal(t, 1, got.Covered, "one of the two terms exists in the corpus")
+	assert.InDelta(t, 0.5, got.CoveredFraction(), 1e-9)
+	assert.False(t, got.Uncovered(), "a query with a term present is not uncovered")
+	assert.Equal(t, []string{"helm"}, got.Absent, "and the trace names which term was missing")
 }
 
-func TestCoverageOf_UncoveredIsAllNil(t *testing.T) {
-	got := coverageOf([]storage.SearchMatch{{Path: "a.md"}, {Path: "b.md"}}, false)
+// TestCoverageOf_UncoveredIsEveryTermAbsent pins the rule derived from the planted matrix:
+// NONE present, not "a majority" and not "any".
+func TestCoverageOf_UncoveredIsEveryTermAbsent(t *testing.T) {
+	got := coverageOf(storage.TermCoverage{Absent: []string{"kubernetes", "helm"}, Known: true}, false)
 	assert.True(t, got.Known)
-	assert.Equal(t, 0, got.Covered)
+	assert.Zero(t, got.Covered)
 	assert.True(t, got.Uncovered())
+
+	// One term present is enough to not fire.
+	got = coverageOf(storage.TermCoverage{
+		Present: []string{"shoka"}, Absent: []string{"kubernetes", "helm"}, Known: true,
+	}, false)
+	assert.False(t, got.Uncovered(), "one surviving term means the query is not foreign to the corpus")
 }
 
-// TestCoverageOf_DegradedIsUnknownNotUncovered is §1.4's decision, and the reason for it:
-// a degraded lexical half returns fewer BM25 entries than it should, so a low count would
-// read as an uncovered query when it is really an unavailable index. Reporting UNKNOWN is
-// the same choice as not implementing the capability at all — absent input must not look
-// like a positive signal.
+// TestCoverageOf_DegradedIsUnknownNotUncovered is unchanged in intent: a degraded lexical
+// half measures nothing, and absent input must never look like the firing condition.
 func TestCoverageOf_DegradedIsUnknownNotUncovered(t *testing.T) {
-	// Even with matches present and NONE lexically covered — the shape most likely to be
-	// mistaken for a real uncovered query — degraded must report nothing.
-	got := coverageOf([]storage.SearchMatch{{Path: "a.md"}, {Path: "b.md"}}, true)
+	// The shape most likely to be mistaken for a real uncovered query: every term absent.
+	got := coverageOf(storage.TermCoverage{Absent: []string{"a", "b"}, Known: true}, true)
 	assert.False(t, got.Known, "a degraded index measures nothing")
 	assert.False(t, got.Uncovered(), "and must never count as uncovered")
 	assert.Equal(t, librarian.SearchCoverage{}, got, "the zero value, i.e. no observation")
+
+	// And a coverage that was never measured stays unmeasured whatever the flag says.
+	assert.Equal(t, librarian.SearchCoverage{}, coverageOf(storage.TermCoverage{}, false))
 }
 
-// TestCoverageOf_EmptyResultIsNotUncovered: a search that returned nothing had nothing to
-// cover. Zero results is its own condition; conflating them would double-count it.
-func TestCoverageOf_EmptyResultIsNotUncovered(t *testing.T) {
-	got := coverageOf(nil, false)
+// TestCoverageOf_QueryWithNoTermsIsNotUncovered: a query that tokenizes to nothing had no
+// terms to look for. Zero terms is its own condition.
+func TestCoverageOf_QueryWithNoTermsIsNotUncovered(t *testing.T) {
+	got := coverageOf(storage.TermCoverage{Known: true}, false)
 	assert.True(t, got.Known)
 	assert.Zero(t, got.Total)
 	assert.False(t, got.Uncovered())
+	assert.Zero(t, got.CoveredFraction())
+}
+
+// TestCoverageOf_TraceTermsAreBounded: naming the absent terms is what makes a refusal
+// reconstructable, but a pathological query must not put an unbounded list in a log line.
+func TestCoverageOf_TraceTermsAreBounded(t *testing.T) {
+	many := make([]string, 100)
+	for i := range many {
+		many[i] = "t"
+	}
+	got := coverageOf(storage.TermCoverage{Absent: many, Known: true}, false)
+	assert.Equal(t, 100, got.Total, "the COUNT is exact")
+	assert.Len(t, got.Absent, coverageTermsInTrace, "only the naming is bounded")
 }
 
 // TestCorpus_ImplementsTheCapability pins that the Shoka corpus satisfies the optional

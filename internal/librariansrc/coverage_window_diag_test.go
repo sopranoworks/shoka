@@ -83,7 +83,7 @@ func TestCoverageWindowDiag(t *testing.T) {
 		queries = strings.Split(v, "|")
 	}
 	t.Logf("corpus=%s/%s", ns, proj)
-	t.Logf("  %-24s %-18s %-18s", "query", "limit=10", "limit=30")
+	t.Logf("  %-24s %-34s %-34s", "query", "limit=10", "limit=30")
 	for _, q := range queries {
 		var got [2]librarian.SearchCoverage
 		for i, lim := range []int{10, 30} {
@@ -99,10 +99,13 @@ func TestCoverageWindowDiag(t *testing.T) {
 			if c.Uncovered() {
 				s = "UNCOVERED"
 			}
-			return strings.TrimSpace(strings.Join([]string{
-				itoa(c.Covered) + "/" + itoa(c.Total), s}, " "))
+			out := itoa(c.Covered) + "/" + itoa(c.Total) + " " + s
+			if len(c.Absent) > 0 {
+				out += " absent=" + strings.Join(c.Absent, ",")
+			}
+			return strings.TrimSpace(out)
 		}
-		t.Logf("  %-24q %-18s %-18s", q, render(got[0]), render(got[1]))
+		t.Logf("  %-24q %-34s %-34s", q, render(got[0]), render(got[1]))
 	}
 }
 
