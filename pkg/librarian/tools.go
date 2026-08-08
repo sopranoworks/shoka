@@ -623,6 +623,21 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem 
 				// Too big to show whole, and we know where the match is. Show THERE.
 				if span, serr := c.Read(ctx, h.Path, h.Offset, 0); serr == nil && len(span) > 0 {
 					content, seeked = string(span), true
+					// Spend the remainder on the opening, where a report states its
+					// outcome, and say what was skipped. See autoreadwindow.go.
+					//
+					// The lead is a RANGED read, so it is never chunk-filtered and its
+					// line numbering is the file's own — the count in the marker has to
+					// be true.
+					if autoReadMaxChars-len(content) > autoReadMinLead {
+						if lead, lerr := c.Read(ctx, h.Path, 0, h.Offset); lerr == nil {
+							merged, fromHead := composeAutoRead(
+								string(lead), content, h.Offset, autoReadMaxChars)
+							// fromHead means the frontmatter is in the text already, so
+							// the separate status re-read below is not needed.
+							content, seeked = merged, !fromHead
+						}
+					}
 				}
 			}
 			if len(content) > autoReadMaxChars {
