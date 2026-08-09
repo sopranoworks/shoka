@@ -289,18 +289,14 @@ func (r *reranker) passageAt(ctx context.Context, h Hit, offset int, read func(c
 // extraWindowLines returns the lines, besides the hit's own, that a candidate is judged
 // at: the document's BEST CHUNK against the query, when that is a different place.
 //
-// # Why this window
+// It is the right window for the case where two positions exist at all — an EXACT hit,
+// whose Offset is the literal substring's line and whose best chunk was never consulted.
 //
-// It is the right window for an EXACT hit, which is the case where the two positions
-// differ: there Offset is the literal substring's line and the best chunk was never
-// consulted.
+// Three window rules can be compared: this one, a single hit-only window, and a third
+// that also judges every candidate at its OPENING.
 //
-// # Why NOT the document's opening as well
-//
-// The reason is structural rather than incidental.
-//
-// So the second window is targeted, not blanket: it fires only where the corpus determined
-// two different positions for the same document.
+//	SHOKA_XRERANK=1 SHOKA_XRERANK_RULES=all <corpus settings> … \
+//	  go test ./internal/librariansrc/ -run TestRerankerCompareDiag -v -count=1
 func (r *reranker) extraWindowLines(h Hit) []int {
 	if h.ChunkOffset == nil || *h.ChunkOffset == h.Offset {
 		return nil // one position, or none determined: nothing to add
