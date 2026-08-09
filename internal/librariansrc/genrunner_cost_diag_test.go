@@ -174,8 +174,12 @@ func TestGenMatrixCostLive(t *testing.T) {
 		AskTimeout: 15 * time.Minute,
 		Progress: func(row libbench.GenRow) {
 			done++
-			t.Logf("  [%3d] trial %d %s answerable=%v correct=%v %dms",
-				done, row.Trial, row.QuestionID, row.Answerable, row.Correct, row.WallMS)
+			// The error is logged because an EXCLUDED row is neither right nor wrong, and a
+			// run that reports "excluded 1" without naming the failure leaves the one row
+			// that behaved differently from the other 119 unexplained.
+			t.Logf("  [%3d] trial %d %s answerable=%v correct=%v %dms%s",
+				done, row.Trial, row.QuestionID, row.Answerable, row.Correct, row.WallMS,
+				excludedNote(row))
 		},
 	})
 	require.NoError(t, err)
@@ -200,8 +204,27 @@ func TestGenMatrixCostLive(t *testing.T) {
 	ac, at, dec, nf, exc := rep.Summary()
 	t.Logf("GRADES  answerable %d/%d, not-found declined %d/%d, excluded %d", ac, at, dec, nf, exc)
 
+	// §2.1 and §2.3: the census of the ONE corpus, and the same rows read by every
+	// condition it carries. No second corpus and no second index pass exists for any of
+	// these; the assertions below are that there was exactly one of each.
+	for axis, vals := range rep.Conditions {
+		t.Logf("COND    %-16s %v", axis, vals)
+	}
+	for _, line := range rep.SliceAll() {
+		t.Logf("SLICE   %s", line)
+	}
+
 	require.Equal(t, 1, rep.Builds)
 	require.Equal(t, 1, rep.IndexPasses)
 	require.Equal(t, rep.Documents, rep.DocumentsWritten)
 	require.Equal(t, rep.Questions*trials, len(rep.Rows))
+}
+
+// excludedNote names the failure on a row that was excluded, and says nothing at all on the
+// rows that were not.
+func excludedNote(row libbench.GenRow) string {
+	if !row.Excluded {
+		return ""
+	}
+	return " EXCLUDED: " + row.Error
 }

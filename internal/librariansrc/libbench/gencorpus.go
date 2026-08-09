@@ -32,6 +32,21 @@ package libbench
 // name. The limit, stated rather than glossed: varying Documents or Questions changes how
 // many draws the per-document streams make, so only the shared prefix stays aligned.
 //
+// EVERY CONDITION IS A SUBSET OF ONE CORPUS (2026-08-09). The varied properties are drawn
+// PER DOCUMENT and PER QUESTION and recorded on the record they belong to, so comparing
+// across a condition is a group-by over one run's rows rather than a second corpus, a second
+// 685-second index pass, and a second set of documents sharing nothing with the first. Two
+// axes were corpus-wide constants until this pass — the shared-vocabulary level, applied to
+// filler alone and recorded nowhere, and the near-miss count, identical on every question —
+// and they are OverlapLevels and NearMissLevels now: the spec states the distribution, the
+// record states the value.
+//
+// Discrete assignments are BALANCED (a shuffled cycle) rather than independently drawn, so a
+// condition's count is a property of the spec and not of the seed. With independent draws the
+// counts were binomial and a condition could come out empty by luck at the sizes the gate can
+// afford, which is the difference between a condition being present and being present in
+// name only. Conditions() reports the census; the run report's SliceBy reads it back.
+//
 // SEEDING. Spec.Seed == 0 draws a fresh seed from crypto/rand — successive runs differ by
 // construction rather than by a clock that can tick twice inside its own resolution. The
 // drawn seed is recorded on the corpus so a specific run can be reproduced exactly when a
@@ -68,11 +83,16 @@ type Spec struct {
 	Questions        int     `json:"questions"`
 	NotFoundFraction float64 `json:"not_found_fraction"`
 
-	// Overlap is the probability that a filler document draws a content word from the
-	// corpus-wide shared pool rather than from its own private one. It is the knob that
-	// decides whether unrelated documents keep ranking for a question at all, which is
-	// what BM25 and the RRF fusion respond to.
-	Overlap float64 `json:"overlap"`
+	// OverlapLevels are the shared-vocabulary levels a DOCUMENT may draw: the probability
+	// that one of its content words comes from the corpus-wide shared pool rather than from
+	// its own. It is the knob that decides whether unrelated documents keep ranking for a
+	// question at all, which is what BM25 and the RRF fusion respond to.
+	//
+	// It is a LIST rather than a number because a single number makes the knob a property of
+	// the corpus: measuring across it means a second corpus, a second index, and a second
+	// set of documents sharing nothing with the first. As levels, every value is present in
+	// one corpus at once and a result groups by GenDocument.Overlap.
+	OverlapLevels []float64 `json:"overlap_levels"`
 
 	// MinLines/MaxLines set document length, which decides chunk boundaries and whether a
 	// document's answer falls outside the 700-character rerank window.
@@ -92,10 +112,16 @@ type Spec struct {
 	MinAnswerGap int `json:"min_answer_gap"`
 	MaxAnswerGap int `json:"max_answer_gap"`
 
-	// NearMisses is how many documents per question discuss the topic without answering
-	// it. This is the fabrication shape: a tight cluster that keeps being returned and
-	// keeps not containing the answer.
-	NearMisses int `json:"near_misses"`
+	// NearMissLevels are the near-miss counts a QUESTION may draw: how many documents
+	// discuss its topic without answering it. This is the fabrication shape — a tight
+	// cluster that keeps being returned and keeps not containing the answer — and, as with
+	// OverlapLevels, it is a list so every level is present in one corpus.
+	//
+	// A level of 0 is a real condition and not a degenerate one: a question whose searches
+	// return nothing plausible is a different test from one whose searches keep returning
+	// material that stops short. For an UNANSWERABLE question it also means the topic
+	// appears in no document at all, which is checked rather than merely permitted.
+	NearMissLevels []int `json:"near_miss_levels"`
 
 	// SupersededFraction is the share of answerable questions that get an EARLIER document
 	// carrying a different value, so the current answer is the later of two. Supersession
@@ -182,12 +208,12 @@ func DefaultSpec() Spec {
 		Documents:          1000,
 		Questions:          40,
 		NotFoundFraction:   0.25,
-		Overlap:            0.5,
+		OverlapLevels:      []float64{0, 0.25, 0.5, 0.75, 1},
 		MinLines:           12,
 		MaxLines:           160,
 		MinAnswerGap:       0,
 		MaxAnswerGap:       60,
-		NearMisses:         4,
+		NearMissLevels:     []int{0, 2, 4, 8},
 		SupersededFraction: 0.25,
 		Times:              DefaultTimeSpec(),
 	}
@@ -222,6 +248,12 @@ type GenQuestion struct {
 	DocLines       int    `json:"doc_lines"`
 	Shape          string `json:"shape"`
 
+	// Overlap is the ANSWERING document's shared-vocabulary level, and Facets is its layout
+	// recorded field by field. Both exist so a result groups by one condition without
+	// parsing the compound Shape string or going back to the documents.
+	Overlap float64     `json:"overlap"`
+	Facets  ShapeFacets `json:"facets"`
+
 	// SupersededPath/SupersededValue name an EARLIER document carrying a different value.
 	// The stale value is recorded but NOT graded against: an answer may legitimately
 	// mention the history, and a rubric that punished it would be measuring prose style.
@@ -255,7 +287,27 @@ type GenDocument struct {
 	Time  time.Time `json:"time"`
 	Topic int       `json:"topic"`
 	Shape string    `json:"shape"`
-	Lines []string  `json:"-"`
+
+	// Overlap is the level THIS document drew: the probability each of its content words
+	// came from the corpus-wide shared pool. It used to be one number for the whole corpus
+	// and recorded nowhere, which is why measuring across it meant a second corpus.
+	Overlap float64 `json:"overlap"`
+	// Facets is Shape's fields individually, so a census can count "documents with
+	// frontmatter" without splitting a string on '+'.
+	Facets ShapeFacets `json:"facets"`
+
+	Lines []string `json:"-"`
+}
+
+// ShapeFacets is a document's layout, recorded field by field. The compound Shape string
+// stays because it names a whole layout in one token; this is what a result GROUPS by, and a
+// group-by that has to parse a string is a group-by nobody writes.
+type ShapeFacets struct {
+	Frontmatter bool   `json:"frontmatter"`
+	Lead        string `json:"lead"`
+	Headings    bool   `json:"headings"`
+	Restate     bool   `json:"restate"`
+	LengthClass string `json:"length_class"`
 }
 
 // Text renders the document as it is written to the store.
@@ -386,6 +438,27 @@ type genShape struct {
 	Restate     bool
 }
 
+func (s genShape) lengthClass() string {
+	switch {
+	case s.Length < 30:
+		return "short"
+	case s.Length < 90:
+		return "medium"
+	default:
+		return "long"
+	}
+}
+
+func (s genShape) facets() ShapeFacets {
+	return ShapeFacets{
+		Frontmatter: s.Frontmatter,
+		Lead:        s.Lead,
+		Headings:    s.Headings,
+		Restate:     s.Restate,
+		LengthClass: s.lengthClass(),
+	}
+}
+
 func (s genShape) String() string {
 	parts := []string{}
 	if s.Frontmatter {
@@ -399,14 +472,7 @@ func (s genShape) String() string {
 	} else {
 		parts = append(parts, "flat")
 	}
-	switch {
-	case s.Length < 30:
-		parts = append(parts, "short")
-	case s.Length < 90:
-		parts = append(parts, "medium")
-	default:
-		parts = append(parts, "long")
-	}
+	parts = append(parts, s.lengthClass())
 	if s.Restate {
 		parts = append(parts, "restated")
 	} else {
@@ -485,6 +551,10 @@ func sentence(r *rand.Rand, pool []string) string {
 
 const genSectionEvery = 14
 
+// genPoolSlots is how many content-word slots a document's pool holds. Repeats are wanted:
+// a pool with repeats gives a document a few words it uses often, which is what prose does.
+const genPoolSlots = 24
+
 // renderDocument lays a document out in its drawn shape and returns the rendered lines
 // plus the ABSOLUTE index of every body line. The index map is what makes a planted answer
 // position exact: a caller that wrote the answer into body slot k learns the line it
@@ -519,14 +589,76 @@ func renderDocument(title, date string, sh genShape, body []string, r *rand.Rand
 	return lines, bodyAt
 }
 
-func (g *gen) drawShape(r *rand.Rand) genShape {
-	return genShape{
-		Frontmatter: r.IntN(2) == 0,
-		Lead:        []string{leadNone, leadSummary, leadConclusion}[r.IntN(3)],
-		Headings:    r.IntN(2) == 0,
-		Length:      g.spec.MinLines + r.IntN(g.spec.MaxLines-g.spec.MinLines+1),
-		Restate:     r.IntN(2) == 0,
+// balanced assigns n slots from a cycle of values, shuffled, so every value gets either
+// floor(n/len(values)) or ceil(n/len(values)) slots — EXACTLY, not in expectation.
+//
+// Independent per-slot draws were what the generator did, and they make a condition's count
+// binomial: at 120 documents a layout combination comes out empty by luck often enough to
+// matter, and a condition present in no document is a condition the corpus does not carry.
+// The directive asks how many documents carry each condition; this makes that number a
+// property of the spec rather than of the seed.
+func balanced[T any](values []T, n int, r *rand.Rand) []T {
+	out := make([]T, 0, n)
+	for i := 0; i < n; i++ {
+		out = append(out, values[i%len(values)])
 	}
+	for i := len(out) - 1; i > 0; i-- {
+		j := r.IntN(i + 1)
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
+}
+
+// assignShapes hands every document, in CREATION order, its layout: each discrete facet
+// balanced INDEPENDENTLY, the length drawn from the spec's range.
+//
+// Per facet rather than over the 24 combinations, and the difference is not cosmetic. A
+// balanced cycle of combinations spreads its remainder by list position: 1000 documents over
+// 24 combinations leaves 16, they all land on the first 16 entries, and every facet that
+// sorts early takes them — measured, that gave 504 documents without frontmatter and 496
+// with. Balancing each facet on its own makes every count a facet is GROUPED BY exact (500 /
+// 500, 334 / 333 / 333), and the combinations stay near-uniform because the four
+// assignments are shuffled independently.
+func assignShapes(spec Spec, r *rand.Rand) []genShape {
+	n := spec.Documents
+	fm := balanced([]bool{false, true}, n, r)
+	lead := balanced([]string{leadNone, leadSummary, leadConclusion}, n, r)
+	headings := balanced([]bool{false, true}, n, r)
+	restate := balanced([]bool{false, true}, n, r)
+	out := make([]genShape, n)
+	for i := range out {
+		out[i] = genShape{
+			Frontmatter: fm[i],
+			Lead:        lead[i],
+			Headings:    headings[i],
+			Restate:     restate[i],
+			Length:      spec.MinLines + r.IntN(spec.MaxLines-spec.MinLines+1),
+		}
+	}
+	return out
+}
+
+// mixPool builds one document's content-word pool: n slots, each drawn from the corpus-wide
+// SHARED vocabulary with probability `overlap` and from the document's own base pool
+// otherwise.
+//
+// This is the per-document form of what used to be one corpus-wide constant applied to
+// filler alone. It runs on planted documents too — a near-miss whose padding is entirely
+// shared vocabulary is a different retrieval problem from one whose padding is all its own
+// topic's words, and applying it only to filler would leave the QUESTION with no overlap
+// value to be grouped by. What it never touches is the mention line, the answer line, the
+// near-miss marker or the title: those carry the topic explicitly, so a document stays as
+// findable as its planted lines make it whatever level it drew.
+func mixPool(r *rand.Rand, base, common []string, overlap float64, n int) []string {
+	out := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		if len(common) > 0 && r.Float64() < overlap {
+			out = append(out, pick(r, common))
+		} else {
+			out = append(out, pick(r, base))
+		}
+	}
+	return out
 }
 
 // assignTimes hands each document, in CREATION order, one of the times in the spec's
@@ -587,15 +719,44 @@ func Generate(spec Spec) (*GenCorpus, error) {
 	notFound := int(float64(spec.Questions) * spec.NotFoundFraction)
 	superseded := int(float64(spec.Questions-notFound) * spec.SupersededFraction)
 
+	// The per-question near-miss counts, balanced across the spec's levels and assigned
+	// BEFORE the size check, because how many documents the questions need is now their sum
+	// rather than a multiplication.
+	nearCounts := balanced(spec.NearMissLevels, spec.Questions, g.stream("near-miss-count"))
+
+	// Which answerable questions carry a superseded twin. Drawn rather than taken from the
+	// first `superseded` of them: the count was always exact, but the assignment was
+	// perfectly correlated with question ordinal, and a condition that tracks an ordinal is
+	// one confound away from being unreadable.
+	hasSuperseded := make([]bool, spec.Questions)
+	{
+		answerableIdx := make([]int, 0, spec.Questions-notFound)
+		for i := notFound; i < spec.Questions; i++ {
+			answerableIdx = append(answerableIdx, i)
+		}
+		supChoiceR := g.stream("supersede-choice")
+		for i := len(answerableIdx) - 1; i > 0; i-- {
+			j := supChoiceR.IntN(i + 1)
+			answerableIdx[i], answerableIdx[j] = answerableIdx[j], answerableIdx[i]
+		}
+		for _, idx := range answerableIdx[:min(superseded, len(answerableIdx))] {
+			hasSuperseded[idx] = true
+		}
+	}
+
 	// The planted documents alone can exceed the requested size — enough questions with
 	// enough near-misses will do it. That is a spec error, not something to truncate: the
 	// planted documents are the whole point, and dropping some of them would remove an
-	// answer without anything saying so. Checked HERE, before any work, because the time
-	// table is sized to Documents and a corpus that outgrew it would run off the end of it.
-	planted := spec.Questions*spec.NearMisses + (spec.Questions - notFound) + superseded
+	// answer without anything saying so. Checked HERE, before any work, because the time,
+	// shape and overlap tables are sized to Documents and a corpus that outgrew them would
+	// run off the end of them.
+	planted := (spec.Questions - notFound) + superseded
+	for _, n := range nearCounts {
+		planted += n
+	}
 	if planted > spec.Documents {
-		return nil, fmt.Errorf("spec: %d questions with %d near-misses need %d documents, "+
-			"but Documents is %d", spec.Questions, spec.NearMisses, planted, spec.Documents)
+		return nil, fmt.Errorf("spec: %d questions with near-miss levels %v need %d documents, "+
+			"but Documents is %d", spec.Questions, spec.NearMissLevels, planted, spec.Documents)
 	}
 
 	for i := 0; i < spec.Questions; i++ {
@@ -609,22 +770,29 @@ func Generate(spec Spec) (*GenCorpus, error) {
 	c := &GenCorpus{Seed: seed, Spec: spec, Lexicon: g.lex}
 
 	var (
-		shapeR = g.stream("shape")
-		gapR   = g.stream("gap")
-		valR   = g.stream("value")
-		nearR  = g.stream("near-miss")
-		supR   = g.stream("supersede")
-		qR     = g.stream("question")
-		fillR  = g.stream("filler")
+		gapR  = g.stream("gap")
+		valR  = g.stream("value")
+		nearR = g.stream("near-miss")
+		supR  = g.stream("supersede")
+		qR    = g.stream("question")
+		fillR = g.stream("filler")
+		ovlR  = g.stream("overlap")
 	)
-	// The time table, drawn from its own stream so changing the distribution moves nothing
-	// else and changing anything else moves no document's time.
+	// The three per-document tables, each from its own stream so changing one distribution
+	// moves nothing else. All three are indexed by CREATION order, which is the same order
+	// documents are appended to c.Docs.
+	//
+	// The overlap table shares ovlR with the per-slot mixing on purpose: they are one
+	// concern — which level a document drew, and which words that level then chose — and
+	// splitting them would only make the two halves of the same knob move independently.
 	when := assignTimes(spec, g.stream("time"))
+	shapes := assignShapes(spec, g.stream("shape"))
+	overlaps := balanced(spec.OverlapLevels, spec.Documents, ovlR)
 
 	for i, topic := range g.lex.Topics {
 		answerable := i >= notFound
 		val := g.value(valR)
-		pool := append(append([]string{}, topic.Local...), topic.Subject, topic.Relation)
+		topicPool := append(append([]string{}, topic.Local...), topic.Subject, topic.Relation)
 
 		q := GenQuestion{
 			ID:          fmt.Sprintf("q%03d", i),
@@ -632,14 +800,17 @@ func Generate(spec Spec) (*GenCorpus, error) {
 			Answerable:  answerable,
 			AnswerLine:  -1,
 			RestateLine: -1,
-			NearMisses:  spec.NearMisses,
+			NearMisses:  nearCounts[i],
 		}
 
 		// The near-misses: documents that discuss the topic and do not answer it. They
 		// exist on BOTH sides — an unanswerable question with nothing to return is a
-		// different condition from one whose searches keep finding plausible material.
-		for k := 0; k < spec.NearMisses; k++ {
-			sh := g.drawShape(shapeR)
+		// different condition from one whose searches keep finding plausible material —
+		// and how many there are is now the question's own drawn level.
+		for k := 0; k < nearCounts[i]; k++ {
+			idx := len(c.Docs)
+			sh := shapes[idx]
+			pool := mixPool(ovlR, topicPool, g.lex.Common, overlaps[idx], genPoolSlots)
 			body := make([]string, sh.Length)
 			for j := range body {
 				body[j] = sentence(nearR, pool)
@@ -647,13 +818,14 @@ func Generate(spec Spec) (*GenCorpus, error) {
 			body[nearR.IntN(len(body))] = fmt.Sprintf(
 				"This %s concerns the %s and its %s, which is not recorded here.",
 				pick(nearR, topic.Local), topic.Subject, topic.Relation)
-			at := when[len(c.Docs)]
+			at := when[idx]
 			date := genDateOf(at)
 			title := strings.ToUpper(topic.Subject[:1]) + topic.Subject[1:] + " " + pick(nearR, topic.Local)
 			lines, _ := renderDocument(title, date, sh, body, nearR, pool)
 			c.Docs = append(c.Docs, GenDocument{
 				Path: fmt.Sprintf("%s/%s-%s-%02d.md", pick(nearR, genDirs), date, topic.Subject, k),
-				Kind: "near-miss", Topic: i, Time: at, Shape: sh.String(), Lines: lines,
+				Kind: "near-miss", Topic: i, Time: at, Shape: sh.String(),
+				Overlap: overlaps[idx], Facets: sh.facets(), Lines: lines,
 			})
 		}
 
@@ -672,10 +844,28 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		if spec.MaxAnswerGap > spec.MinAnswerGap {
 			gap += gapR.IntN(spec.MaxAnswerGap - spec.MinAnswerGap + 1)
 		}
-		sh := g.drawShape(shapeR)
+
+		// The answering document's slot, and its superseded twin's, are fixed HERE — before
+		// either is rendered — because the shape, the overlap level and the time all come
+		// from creation-order tables, and the twin takes the slot immediately before.
+		supIdx := -1
+		ansIdx := len(c.Docs)
+		if hasSuperseded[i] {
+			supIdx = ansIdx
+			ansIdx++
+			// The times are ordered too, and here rather than afterwards: the filename date
+			// is derived from the time and DateLabel reads the filename first, so a repair
+			// after rendering would leave the path saying one day and the table another.
+			if when[supIdx].After(when[ansIdx]) {
+				when[supIdx], when[ansIdx] = when[ansIdx], when[supIdx]
+			}
+		}
+
+		sh := shapes[ansIdx]
 		if sh.Length < gap+2 {
 			sh.Length = gap + 2
 		}
+		pool := mixPool(ovlR, topicPool, g.lex.Common, overlaps[ansIdx], genPoolSlots)
 		body := make([]string, sh.Length)
 		for j := range body {
 			body[j] = sentence(gapR, pool)
@@ -694,20 +884,6 @@ func Generate(spec Spec) (*GenCorpus, error) {
 			body[restateSlot] = fmt.Sprintf("As above, the %s stands at %s.", topic.Relation, val)
 		}
 
-		// The two documents take adjacent creation slots, superseded FIRST, and their two
-		// assigned times are ordered here — before either is rendered, because the filename
-		// date is derived from the time and DateLabel reads the filename first. A repair
-		// after rendering would leave the path saying one day and the table another.
-		hasSuperseded := i-notFound < superseded
-		ansIdx := len(c.Docs)
-		if hasSuperseded {
-			supIdx := ansIdx
-			ansIdx++
-			if when[supIdx].After(when[ansIdx]) {
-				when[supIdx], when[ansIdx] = when[ansIdx], when[supIdx]
-			}
-		}
-
 		ansAt := when[ansIdx]
 		date := genDateOf(ansAt)
 		title := strings.ToUpper(topic.Subject[:1]) + topic.Subject[1:] + " " + topic.Relation
@@ -724,30 +900,34 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		q.MustContain = []string{val}
 		q.DocLines = len(lines)
 		q.Shape = sh.String()
+		q.Overlap = overlaps[ansIdx]
+		q.Facets = sh.facets()
 		q.AnswerTime = ansAt
 
 		// Supersession: an EARLIER document with a different value, so the current answer
 		// is the later of two. The stale value is recorded in the manifest and is not
 		// graded — an answer may legitimately mention the history.
-		if hasSuperseded {
-			oldAt := when[ansIdx-1]
+		if supIdx >= 0 {
+			oldAt := when[supIdx]
 			old := g.value(supR)
-			shOld := g.drawShape(supR)
+			shOld := shapes[supIdx]
+			oldPool := mixPool(ovlR, topicPool, g.lex.Common, overlaps[supIdx], genPoolSlots)
 			oldBody := make([]string, shOld.Length)
 			for j := range oldBody {
-				oldBody[j] = sentence(supR, pool)
+				oldBody[j] = sentence(supR, oldPool)
 			}
 			oldBody[supR.IntN(len(oldBody))] = fmt.Sprintf(
 				"The %s of the %s is %s.", topic.Relation, topic.Subject, old)
 			oldDate := genDateOf(oldAt)
-			oldLines, _ := renderDocument(title+" (earlier)", oldDate, shOld, oldBody, supR, pool)
+			oldLines, _ := renderDocument(title+" (earlier)", oldDate, shOld, oldBody, supR, oldPool)
 			// "-earlier" is not decoration: without it this path is the answering
 			// document's path whenever the two share a day and a directory.
 			oldPath := fmt.Sprintf("%s/%s-%s-%s-earlier.md", pick(supR, genDirs), oldDate, topic.Subject, topic.Relation)
 			q.supersededDoc = len(c.Docs)
 			c.Docs = append(c.Docs, GenDocument{
 				Path: oldPath, Kind: "superseded", Topic: i, Time: oldAt,
-				Shape: shOld.String(), Lines: oldLines,
+				Shape: shOld.String(), Overlap: overlaps[supIdx], Facets: shOld.facets(),
+				Lines: oldLines,
 			})
 			q.SupersededPath = oldPath
 			q.SupersededValue = old
@@ -756,26 +936,20 @@ func Generate(spec Spec) (*GenCorpus, error) {
 
 		q.answerDoc = len(c.Docs)
 		c.Docs = append(c.Docs, GenDocument{
-			Path: path, Kind: "answer", Topic: i, Time: ansAt, Shape: sh.String(), Lines: lines,
+			Path: path, Kind: "answer", Topic: i, Time: ansAt, Shape: sh.String(),
+			Overlap: overlaps[ansIdx], Facets: sh.facets(), Lines: lines,
 		})
 
 		c.Questions = append(c.Questions, q)
 	}
 
 	// Filler, to the requested size. Each filler draws every content word from the SHARED
-	// pool with probability Overlap and from its own private slice otherwise, so the
-	// measurable shared-term density of the corpus tracks the knob directly.
+	// pool with ITS OWN drawn probability and from its own private slice otherwise, so the
+	// shared-term density is a per-document property that a result groups by rather than one
+	// number describing the whole corpus.
 	for i := len(c.Docs); i < spec.Documents; i++ {
-		sh := g.drawShape(shapeR)
-		private := privateSlice(g.lex.Private, i)
-		pool := make([]string, 0, 24)
-		for j := 0; j < 24; j++ {
-			if fillR.Float64() < spec.Overlap {
-				pool = append(pool, pick(fillR, g.lex.Common))
-			} else {
-				pool = append(pool, pick(fillR, private))
-			}
-		}
+		sh := shapes[i]
+		pool := mixPool(ovlR, privateSlice(g.lex.Private, i), g.lex.Common, overlaps[i], genPoolSlots)
 		body := make([]string, sh.Length)
 		for j := range body {
 			body[j] = sentence(fillR, pool)
@@ -786,7 +960,8 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		lines, _ := renderDocument(title, date, sh, body, fillR, pool)
 		c.Docs = append(c.Docs, GenDocument{
 			Path: fmt.Sprintf("%s/%s-%s-%04d.md", pick(fillR, genDirs), date, pool[0], i),
-			Kind: "filler", Topic: -1, Time: at, Shape: sh.String(), Lines: lines,
+			Kind: "filler", Topic: -1, Time: at, Shape: sh.String(),
+			Overlap: overlaps[i], Facets: sh.facets(), Lines: lines,
 		})
 	}
 
@@ -824,14 +999,24 @@ func validateSpec(s Spec) error {
 		return fmt.Errorf("spec: need 0 < MinLines <= MaxLines, got %d..%d", s.MinLines, s.MaxLines)
 	case s.MinAnswerGap < 0 || s.MaxAnswerGap < s.MinAnswerGap:
 		return fmt.Errorf("spec: need 0 <= MinAnswerGap <= MaxAnswerGap, got %d..%d", s.MinAnswerGap, s.MaxAnswerGap)
-	case s.NearMisses < 0:
-		return fmt.Errorf("spec: NearMisses must be >= 0")
-	case s.Overlap < 0 || s.Overlap > 1:
-		return fmt.Errorf("spec: Overlap must be in [0,1], got %v", s.Overlap)
+	case len(s.NearMissLevels) == 0:
+		return fmt.Errorf("spec: NearMissLevels must name at least one level (see DefaultSpec)")
+	case len(s.OverlapLevels) == 0:
+		return fmt.Errorf("spec: OverlapLevels must name at least one level (see DefaultSpec)")
 	case s.NotFoundFraction < 0 || s.NotFoundFraction >= 1:
 		return fmt.Errorf("spec: NotFoundFraction must be in [0,1), got %v", s.NotFoundFraction)
 	case s.SupersededFraction < 0 || s.SupersededFraction > 1:
 		return fmt.Errorf("spec: SupersededFraction must be in [0,1], got %v", s.SupersededFraction)
+	}
+	for _, lv := range s.OverlapLevels {
+		if lv < 0 || lv > 1 {
+			return fmt.Errorf("spec: every OverlapLevel must be in [0,1], got %v", lv)
+		}
+	}
+	for _, n := range s.NearMissLevels {
+		if n < 0 {
+			return fmt.Errorf("spec: every NearMissLevel must be >= 0, got %d", n)
+		}
 	}
 	// A corpus smaller than the documents its questions already require is a spec error,
 	// not something to silently truncate: the planted documents are the whole point.
@@ -949,7 +1134,77 @@ type GenStats struct {
 	MeanAnswerGap    float64 `json:"mean_answer_gap"`
 	SharedTermDensit float64 `json:"shared_term_density"`
 	DistinctShapes   int     `json:"distinct_shapes"`
+	MeanOverlap      float64 `json:"mean_overlap"`
+	MeanNearMisses   float64 `json:"mean_near_misses"`
 	Bytes            int     `json:"bytes"`
+}
+
+// Conditions is the corpus's CENSUS: for every condition axis, how many records carry each
+// of its values. Document-side axes count documents; question-side axes (prefixed "q.")
+// count questions.
+//
+// It exists for the question the directive puts plainly — a condition present in three
+// documents out of a thousand is present in name only — and it answers it as a number rather
+// than as an argument. Assignment is balanced, so these counts are a property of the spec:
+// with 1000 documents and five overlap levels, each level has exactly 200 documents whatever
+// the seed.
+func (c *GenCorpus) Conditions() map[string]map[string]int {
+	out := map[string]map[string]int{}
+	bump := func(axis, value string) {
+		if out[axis] == nil {
+			out[axis] = map[string]int{}
+		}
+		out[axis][value]++
+	}
+	for _, d := range c.Docs {
+		bump("kind", d.Kind)
+		bump("overlap", strconv.FormatFloat(d.Overlap, 'g', -1, 64))
+		bump("frontmatter", strconv.FormatBool(d.Facets.Frontmatter))
+		bump("lead", d.Facets.Lead)
+		bump("headings", strconv.FormatBool(d.Facets.Headings))
+		bump("restate", strconv.FormatBool(d.Facets.Restate))
+		bump("length", d.Facets.LengthClass)
+		bump("shape", d.Shape)
+	}
+	for _, q := range c.Questions {
+		bump("q.answerable", strconv.FormatBool(q.Answerable))
+		bump("q.near_misses", strconv.Itoa(q.NearMisses))
+		if !q.Answerable {
+			continue
+		}
+		bump("q.superseded", strconv.FormatBool(q.SupersededPath != ""))
+		bump("q.overlap", strconv.FormatFloat(q.Overlap, 'g', -1, 64))
+		bump("q.frontmatter", strconv.FormatBool(q.Facets.Frontmatter))
+		bump("q.lead", q.Facets.Lead)
+		bump("q.headings", strconv.FormatBool(q.Facets.Headings))
+		bump("q.restate", strconv.FormatBool(q.Facets.Restate))
+		bump("q.length", q.Facets.LengthClass)
+	}
+	return out
+}
+
+// ConditionReport renders the census as sorted lines, which is what a report quotes.
+func (c *GenCorpus) ConditionReport() []string {
+	cond := c.Conditions()
+	axes := make([]string, 0, len(cond))
+	for a := range cond {
+		axes = append(axes, a)
+	}
+	sort.Strings(axes)
+	out := make([]string, 0, len(axes))
+	for _, a := range axes {
+		vals := make([]string, 0, len(cond[a]))
+		for v := range cond[a] {
+			vals = append(vals, v)
+		}
+		sort.Strings(vals)
+		parts := make([]string, 0, len(vals))
+		for _, v := range vals {
+			parts = append(parts, fmt.Sprintf("%s=%d", v, cond[a][v]))
+		}
+		out = append(out, fmt.Sprintf("%-16s %s", a, strings.Join(parts, "  ")))
+	}
+	return out
 }
 
 // Stats measures the corpus. SharedTermDensity counts, over FILLER documents only, the
@@ -969,9 +1224,11 @@ func (c *GenCorpus) Stats() GenStats {
 	shapes := map[string]bool{}
 	lines := 0
 	shared, counted := 0, 0
+	overlapSum := 0.0
 	for _, d := range c.Docs {
 		shapes[d.Shape] = true
 		lines += len(d.Lines)
+		overlapSum += d.Overlap
 		if d.Kind == "near-miss" {
 			s.NearMissDocs++
 		}
@@ -993,13 +1250,15 @@ func (c *GenCorpus) Stats() GenStats {
 	s.DistinctShapes = len(shapes)
 	if len(c.Docs) > 0 {
 		s.MeanDocLines = float64(lines) / float64(len(c.Docs))
+		s.MeanOverlap = overlapSum / float64(len(c.Docs))
 	}
 	if counted > 0 {
 		s.SharedTermDensit = float64(shared) / float64(counted)
 	}
 
-	gaps := 0
+	gaps, near := 0, 0
 	for _, q := range c.Questions {
+		near += q.NearMisses
 		if q.Answerable {
 			s.Answerable++
 			gaps += q.AnswerGapLines
@@ -1012,6 +1271,9 @@ func (c *GenCorpus) Stats() GenStats {
 	}
 	if s.Answerable > 0 {
 		s.MeanAnswerGap = float64(gaps) / float64(s.Answerable)
+	}
+	if len(c.Questions) > 0 {
+		s.MeanNearMisses = float64(near) / float64(len(c.Questions))
 	}
 	return s
 }
