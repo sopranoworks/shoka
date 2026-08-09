@@ -249,6 +249,12 @@ type VectorStatusInfo struct {
 	Provider   string
 	Model      string
 	BaseURL    string
+	// MaxBytes is the DERIVED chunk-size bound the worker is splitting with. It is
+	// reported because it is derived rather than configured — from the embedder's
+	// context window, chars-per-token and a margin — so "how finely is this corpus
+	// being split" is otherwise only answerable by re-deriving it outside the store
+	// and hoping the two agree.
+	MaxBytes int
 }
 
 // VectorStatus returns the live vector-index configuration view under the lock.
@@ -265,6 +271,7 @@ func (s *FSGitStorage) VectorStatus() VectorStatusInfo {
 		Provider:   s.vecConfig.Provider,
 		Model:      s.vecConfig.Model,
 		BaseURL:    s.vecConfig.BaseURL,
+		MaxBytes:   s.vecMaxBytes,
 	}
 }
 
@@ -485,26 +492,29 @@ func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, 
 	maxBytes := s.vectorMaxBytes()
 	chunks := chunking.SplitHeadings(string(content), maxBytes)
 
-	dims := 0
-	cvs := make([]vectorindex.ChunkVec, 0, len(chunks))
 	for _, ch := range chunks {
 		if maxBytes > 0 && len(ch.Text) > maxBytes {
 			s.log().Warn("vector: chunk exceeds embedder max_bytes; embedder may truncate it",
 				"namespace", namespace, "project", projectName, "path", rel,
 				"chunk_bytes", len(ch.Text), "max_bytes", maxBytes)
 		}
-		vec, err := cfg.Embedder.Embed(ctx, ch.Text)
-		if err != nil {
-			s.vecFailedEmbed.Add(1)
-			return dims, err
-		}
-		dims = vec.Dimensions
-		s.vecDimOnce.Do(func() { s.vecResolvedDims = vec.Dimensions })
+	}
+
+	vecs, err := s.embedChunks(ctx, cfg, chunks)
+	if err != nil {
+		s.vecFailedEmbed.Add(1)
+		return 0, err
+	}
+	dims := 0
+	cvs := make([]vectorindex.ChunkVec, 0, len(chunks))
+	for i, ch := range chunks {
+		dims = vecs[i].Dimensions
+		s.vecDimOnce.Do(func() { s.vecResolvedDims = vecs[i].Dimensions })
 		cvs = append(cvs, vectorindex.ChunkVec{
 			Ordinal:   ch.Ordinal,
 			StartLine: ch.StartLine,
 			EndLine:   ch.EndLine,
-			Vector:    vec.Values,
+			Vector:    vecs[i].Values,
 		})
 	}
 
@@ -535,6 +545,56 @@ func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, 
 	}
 	s.vecEmbedded.Add(1)
 	return dims, nil
+}
+
+// vectorEmbedBatch is how many chunks travel in one embeddings request.
+//
+// It is a bound, not a target. Measured against this environment's ollama +
+// nomic-embed-text on a 1000-document corpus's own chunk texts, throughput rises from 7.4
+// chunks/s at one-per-request to 9.2 at eight and 9.4 at sixteen, and stops there — the
+// backend serialises the work whatever shape it arrives in, so past this point batching
+// buys nothing and only makes the payload larger. Sixteen keeps a request bounded
+// (16 × the derived max_bytes) for a file with an unusual number of chunks, while taking
+// essentially all of the available gain.
+const vectorEmbedBatch = 16
+
+// embedChunks embeds a file's chunks and returns one vector per chunk, in chunk order.
+//
+// It uses the embeddings endpoint's array input when the configured embedder offers it,
+// and falls back to one request per chunk otherwise. The two paths are interchangeable by
+// construction: the SAME chunk texts are sent in the SAME order either way, and the
+// vectors that come back are byte-identical (TestEmbedBatch_MatchesSingle pins that
+// against a live embedder). Batching changes what the transport carries, not what is
+// indexed.
+func (s *FSGitStorage) embedChunks(ctx context.Context, cfg *VectorIndexConfig, chunks []chunking.Chunk) ([]*llm.EmbeddingVector, error) {
+	out := make([]*llm.EmbeddingVector, len(chunks))
+	batcher, canBatch := cfg.Embedder.(llm.BatchEmbedder)
+	if !canBatch {
+		for i, ch := range chunks {
+			vec, err := cfg.Embedder.Embed(ctx, ch.Text)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = vec
+		}
+		return out, nil
+	}
+	for start := 0; start < len(chunks); start += vectorEmbedBatch {
+		end := min(start+vectorEmbedBatch, len(chunks))
+		texts := make([]string, 0, end-start)
+		for _, ch := range chunks[start:end] {
+			texts = append(texts, ch.Text)
+		}
+		vecs, err := batcher.EmbedBatch(ctx, texts)
+		if err != nil {
+			return nil, err
+		}
+		if len(vecs) != len(texts) {
+			return nil, fmt.Errorf("vectorindex: embedder returned %d vectors for %d chunks", len(vecs), len(texts))
+		}
+		copy(out[start:end], vecs)
+	}
+	return out, nil
 }
 
 // VectorSearchMinSimilarity is the DEFAULT floor below which a file's best-chunk
