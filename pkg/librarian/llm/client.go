@@ -264,6 +264,23 @@ type Embedder interface {
 	Embed(ctx context.Context, text string) (*EmbeddingVector, error)
 }
 
+// BatchEmbedder is an Embedder that can embed several texts in ONE request. The
+// embeddings endpoint takes an array; sending one text per request pays a per-request
+// cost for every chunk of every document, which is measurable and avoidable.
+//
+// The contract is exact, because an indexer relies on it: the result has one entry per
+// input, IN THE ORDER THE INPUTS WERE GIVEN, and entry i is the embedding of texts[i]. A
+// provider whose wire format returns an index instead of an order must reorder before
+// returning. An implementation that cannot honour that must not implement this interface —
+// callers type-assert for it and fall back to Embed, which is always correct.
+//
+// It is an OPTIONAL extension rather than a widening of Embedder so that a provider
+// without batch support needs no stub and no caller needs to care which it has.
+type BatchEmbedder interface {
+	Embedder
+	EmbedBatch(ctx context.Context, texts []string) ([]*EmbeddingVector, error)
+}
+
 // NewEmbedder builds an Embedder for the configured provider.
 func NewEmbedder(cfg LLMConfig) (Embedder, error) {
 	switch cfg.Provider {

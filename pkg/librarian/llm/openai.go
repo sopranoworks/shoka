@@ -184,6 +184,52 @@ func (e *openaiEmbedder) Embed(ctx context.Context, text string) (*EmbeddingVect
 	}, nil
 }
 
+// EmbedBatch sends every text in ONE request, which is what the endpoint's array input is
+// for. Measured against this environment's ollama + nomic-embed-text, the vectors are
+// BYTE-IDENTICAL to the ones the same texts produce one at a time — batching changes what
+// the transport carries, not what the model computes.
+//
+// The response is placed by each datum's Index rather than by arrival order. The API
+// documents Index as "the index of the embedding in the list of embeddings", so it is the
+// authority on which input a vector belongs to; relying on array order instead would be
+// relying on something the contract does not promise, and a silent mis-association would
+// put one document's vector under another document's chunk.
+func (e *openaiEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*EmbeddingVector, error) {
+	if len(texts) == 0 {
+		return nil, nil
+	}
+	resp, err := e.client.Embeddings.New(ctx, openai.EmbeddingNewParams{
+		Model: openai.EmbeddingModel(e.model),
+		Input: openai.EmbeddingNewParamsInputUnion{OfArrayOfStrings: texts},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(resp.Data) != len(texts) {
+		return nil, fmt.Errorf("embedding response carried %d vectors for %d inputs", len(resp.Data), len(texts))
+	}
+	out := make([]*EmbeddingVector, len(texts))
+	for _, d := range resp.Data {
+		if d.Index < 0 || int(d.Index) >= len(out) {
+			return nil, fmt.Errorf("embedding response index %d is outside the %d inputs sent", d.Index, len(texts))
+		}
+		if out[d.Index] != nil {
+			return nil, fmt.Errorf("embedding response repeated index %d", d.Index)
+		}
+		out[d.Index] = &EmbeddingVector{
+			Model:      resp.Model,
+			Dimensions: len(d.Embedding),
+			Values:     d.Embedding,
+		}
+	}
+	for i, v := range out {
+		if v == nil {
+			return nil, fmt.Errorf("embedding response carried no vector for input %d", i)
+		}
+	}
+	return out, nil
+}
+
 // fromOpenAIMessage converts an OpenAI reply to a neutral assistant Message,
 // keeping the text and the function tool_calls the loop acts on.
 func fromOpenAIMessage(resp *openai.ChatCompletion) Message {
