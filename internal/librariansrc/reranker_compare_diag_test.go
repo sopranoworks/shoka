@@ -434,6 +434,102 @@ func xrerankAgg(rows []xrerankRow, get func(xrerankRow) int) string {
 		le3, len(rows), le5, len(rows), le10, len(rows), med)
 }
 
+// --- The candidate-window rules, shipped and rejected, in one harness ---------------
+//
+// A reranker judges each candidate on an excerpt, and WHICH excerpt is a design decision
+// that has been made three ways. This table exists so all three are runnable side by side
+// against the acceptance case, rather than two of them surviving as prose in a doc comment
+// (2026-08-08 "clean the mainline"). It follows temporal_slot_diag_test.go's `rules` table,
+// which does the same for the recency slot's rejected eligibility rules.
+//
+// Run every rule with SHOKA_XRERANK_RULES=all; the default measures the shipped one only,
+// so the acceptance case costs what it always did.
+type xrerankWindowRule struct {
+	name string
+	// extra returns the lines, besides the hit's own, that a candidate is judged at.
+	extra func(h librarian.Hit) []int
+	// verdict is what this rule scored and why it lost, carried WITH the code so a reader
+	// of the artifact learns it without finding the report.
+	verdict string
+}
+
+var xrerankWindowRules = []xrerankWindowRule{
+	{
+		name:  "hit-only",
+		extra: func(librarian.Hit) []int { return nil },
+		verdict: "SUPERSEDED (until 2026-08-08, fe4c0a4). One 30-line window at the hit's " +
+			"offset. Judges a document on the wrong page when its match and its answer are " +
+			"in different places: 125681f measured the same corrective at cross-encoder " +
+			"rank 3 on one query and 4 on another, identical fused rank 8, purely because " +
+			"offset 179 reads \"convert hosted repositories from non-bare to bare\" and " +
+			"offset 23 reads \"pull-from-seed WORKS today\". Scored <=3 11/13 | WITHOUT " +
+			"selectable 7/8 | WITH selectable 4/5, at 1.00 windows per candidate and 4.15s " +
+			"per search. See reports/2026-08-08-where-does-the-corrective-land-complete.md.",
+	},
+	{
+		name: "hit + best chunk",
+		extra: func(h librarian.Hit) []int {
+			if h.ChunkOffset == nil || *h.ChunkOffset == h.Offset {
+				return nil
+			}
+			return []int{*h.ChunkOffset}
+		},
+		verdict: "SHIPPED (fe4c0a4) — mirrors (*reranker).extraWindowLines. Adds the " +
+			"document's best chunk when the corpus determined a different place, which is " +
+			"only an exact hit. Scored <=3 11/13 | WITHOUT 7/8 | WITH 4/5 — every row " +
+			"identical to hit-only on this corpus — at 1.08 windows per candidate and 4.50s " +
+			"per search. Kept because it is a correctness fix for a specific shape that is " +
+			"rare here, and because it regresses nothing. See " +
+			"reports/2026-08-08-judge-on-more-than-one-window-complete.md.",
+	},
+	{
+		name: "hit + best chunk + opening",
+		extra: func(h librarian.Hit) []int {
+			var out []int
+			if h.ChunkOffset != nil && *h.ChunkOffset != h.Offset {
+				out = append(out, *h.ChunkOffset)
+			}
+			if h.Offset != 0 {
+				dup := false
+				for _, n := range out {
+					if n == 0 {
+						dup = true
+					}
+				}
+				if !dup {
+					out = append(out, 0)
+				}
+			}
+			return out
+		},
+		verdict: "REJECTED (2026-08-08). Also judges every candidate at its opening. " +
+			"IMPROVES this acceptance case — <=3 12/13 | <=5 13/13 | WITHOUT 8/8 | WITH " +
+			"<=5 5/5, with \"selectable per Order\" moving 23 -> 5, which no method but bge " +
+			"had ever moved — and REGRESSES the case the work existed for: on the pinned " +
+			"`GitCote bare` set the corrective falls from rerank rank 3 to 5, out of the " +
+			"auto-read seats, and the answer from 5 of 5 correct to 1 of 5. Cost 1.97 " +
+			"windows per candidate and 8.13s per search. A blanket window does not add " +
+			"evidence about one document; it changes what all of them are compared on, and " +
+			"the documents with the most on-topic OPENINGS are the ones that discuss the " +
+			"question rather than resolve it. See " +
+			"reports/2026-08-08-judge-on-more-than-one-window-complete.md §3.",
+	},
+}
+
+// xrerankSelectedRules is the shipped rule by default, or every rule under
+// SHOKA_XRERANK_RULES=all, so a re-test of a rejected construction is one variable away.
+func xrerankSelectedRules() []xrerankWindowRule {
+	if os.Getenv("SHOKA_XRERANK_RULES") == "all" {
+		return xrerankWindowRules
+	}
+	for _, r := range xrerankWindowRules {
+		if r.name == "hit + best chunk" {
+			return []xrerankWindowRule{r}
+		}
+	}
+	return xrerankWindowRules
+}
+
 func TestRerankerCompareDiag(t *testing.T) {
 	if os.Getenv("SHOKA_XRERANK") == "" {
 		t.Skip("SHOKA_XRERANK unset — reranker measurement, not part of the gate")
@@ -463,6 +559,18 @@ func TestRerankerCompareDiag(t *testing.T) {
 	}
 	t.Logf("decoys tracked (%d): %s", len(decoys), strings.Join(xrerankDecoys(), ", "))
 
+	for _, rule := range xrerankSelectedRules() {
+		t.Logf("\n############ window rule %q ############\n  %s", rule.name, rule.verdict)
+		xrerankMeasure(ctx, t, corpus, conf, target, decoys, rule)
+	}
+}
+
+// xrerankMeasure is one full pass of the 13 phrasings under one window rule. It is the
+// body TestRerankerCompareDiag used to inline; extracting it is what lets the rejected
+// window constructions run beside the shipped one instead of being described in a comment.
+func xrerankMeasure(ctx context.Context, t *testing.T, corpus librarian.Corpus,
+	conf xrerankConfig, target string, decoys map[string]bool, rule xrerankWindowRule) {
+	t.Helper()
 	var rows []xrerankRow
 	var total time.Duration
 	for _, q := range xrerankPhrasings {
@@ -475,27 +583,24 @@ func TestRerankerCompareDiag(t *testing.T) {
 				row.before = i + 1
 			}
 		}
-		// Two windows per candidate where the corpus determined two positions, exactly
-		// as the shipped reranker does (2026-08-08). A document's score is the best of
-		// its windows; a candidate with one position contributes one window and is
-		// scored as it always was.
-		docs := make([]string, 0, len(hits)*2)
-		owner := make([]int, 0, len(hits)*2)
+		// The candidate windows under THIS rule. A document's score is the best of its
+		// windows; identical text is collapsed so nothing is paid for twice.
+		docs := make([]string, 0, len(hits)*3)
+		owner := make([]int, 0, len(hits)*3)
 		for i, h := range hits {
 			primary := xrerankPassage(ctx, corpus, h)
 			docs = append(docs, primary)
 			owner = append(owner, i)
-			// The extra window, mirroring (*reranker).extraWindowLines: the document's
-			// best chunk, when the corpus determined a different place from the hit's.
-			if h.ChunkOffset == nil || *h.ChunkOffset == h.Offset {
-				continue
+			seenW := map[string]bool{primary: true}
+			for _, at := range rule.extra(h) {
+				extra := xrerankPassageAt(ctx, corpus, h, at)
+				if extra == "" || seenW[extra] {
+					continue
+				}
+				seenW[extra] = true
+				docs = append(docs, extra)
+				owner = append(owner, i)
 			}
-			extra := xrerankPassageAt(ctx, corpus, h, *h.ChunkOffset)
-			if extra == "" || extra == primary {
-				continue
-			}
-			docs = append(docs, extra)
-			owner = append(owner, i)
 		}
 		windows := len(docs)
 		scores, took, floored, serr := conf.score(ctx, xrerankQuestion, docs)

@@ -325,33 +325,26 @@ func (r *reranker) passageAt(ctx context.Context, h Hit, offset int, read func(c
 // extraWindowLines returns the lines, besides the hit's own, that a candidate is judged
 // at: the document's BEST CHUNK against the query, when that is a different place.
 //
-// # Why this window
+// It is the right window for the case where two positions exist at all — an EXACT hit,
+// whose Offset is the literal substring's line and whose best chunk was never consulted.
+// On `GitCote bare` the best chunk is chunk 0, the chunk holding the statement of the
+// current value, and the judge had never seen it (125681f §1.4).
 //
-// It is the right window for an EXACT hit, which is the case where the two positions
-// differ: there Offset is the literal substring's line and the best chunk was never
-// consulted. On `GitCote bare` the best chunk is chunk 0, the chunk holding the statement
-// of the current value, and the judge had never seen it (125681f §1.4).
+// # The constructions measured against this one
 //
-// # Why NOT the document's opening as well, which was measured
+// Three window rules have been measured: this one, the single hit-only window it replaced,
+// and a third that also judges every candidate at its OPENING. All three are RUNNABLE, side
+// by side against the reranker's acceptance case, in
+// internal/librariansrc/reranker_compare_diag_test.go's xrerankWindowRules — which carries
+// each rule's score and the reason it won or lost:
 //
-// The opening is what 56c7ae7 chose for a different consumer — what the auto-read
-// delivers to the model — and adding it here as a second extra window was implemented and
-// measured. It IMPROVES the reranker's own acceptance case (the 13 phrasings went
-// <=3 11/13 -> 12/13, <=5 12/13 -> 13/13, and the `selectable` split's <=5 4/5 -> 5/5,
-// with "selectable per Order" moving 23 -> 5 for the first time under any method) and it
-// REGRESSES the case this work exists for: on the pinned `GitCote bare` set the corrective
-// fell from rerank rank 3 to 5, out of the auto-read seats, and the answer went from 5 of 5
-// correct to 1 of 5.
+//	SHOKA_XRERANK=1 SHOKA_XRERANK_RULES=all SHOKA_DIAG_DATA=<copy>/data … \
+//	  go test ./internal/librariansrc/ -run TestRerankerCompareDiag -v -count=1
 //
-// The reason is structural rather than incidental. Giving every candidate its opening does
-// not add evidence about one document; it changes what all of them are compared on, and
-// the documents whose OPENING is most on-topic are precisely the ones that discuss the
-// question rather than resolve it — the investigation and the verification, not the report
-// that records the change. It also costs what a blanket rule costs: 1.97 windows per
-// candidate and 8.13s per search against 4.15s, where this rule costs 1.08 and 4.43s.
-//
-// So the second window is targeted, not blanket: it fires only where the corpus determined
-// two different positions for the same document.
+// The short version: the opening rule improves the reranker's own acceptance case and
+// regresses the case this work existed for, so it is not shipped. The numbers are in the
+// artifact, not here — a rejected mechanism preserved as prose cannot be re-tested, which
+// is what design/2026-08-08-rejected-mechanisms.md exists to stop.
 func (r *reranker) extraWindowLines(h Hit) []int {
 	if h.ChunkOffset == nil || *h.ChunkOffset == h.Offset {
 		return nil // one position, or none determined: nothing to add
