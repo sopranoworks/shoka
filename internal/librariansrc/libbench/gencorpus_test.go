@@ -411,6 +411,54 @@ func TestGen_RejectsAnImpossibleSpec(t *testing.T) {
 	}
 }
 
+// A planted document can be RENAMED by the path deduplication, and the manifest has to
+// follow it.
+//
+// An answering document and its superseded twin draw the same
+// `dir/day-subject-relation.md` whenever they land on the same day in the same
+// directory, and dedupe renames the second. A manifest that kept the path recorded at
+// creation would then name the OTHER document, and the generator's own self-check
+// would refuse the corpus. Seeds 38 and 69 draw this collision.
+//
+// The sweep is over FIXED seeds so it is deterministic, and supersession is forced to 1.0
+// so every question carries the pair that collides. Seeds 38 and 69 are in range on
+// purpose: they are the two that failed.
+func TestGen_PlantedPathsSurviveDeduplication(t *testing.T) {
+	for seed := uint64(1); seed <= 96; seed++ {
+		s := DefaultSpec()
+		s.Seed = seed
+		s.Documents = 120
+		s.Questions = 8
+		s.SupersededFraction = 1.0
+
+		c, err := Generate(s)
+		require.NoError(t, err, "seed %d", seed)
+
+		have := map[string]int{}
+		for i, d := range c.Docs {
+			have[d.Path] = i
+		}
+		for _, q := range c.Questions {
+			if !q.Answerable {
+				continue
+			}
+			ai, ok := have[q.AnswerPath]
+			require.True(t, ok, "seed %d %s: answer path is not in the corpus", seed, q.ID)
+			assert.Equal(t, "answer", c.Docs[ai].Kind,
+				"seed %d %s: the manifest's answer path names a %s document",
+				seed, q.ID, c.Docs[ai].Kind)
+
+			si, ok := have[q.SupersededPath]
+			require.True(t, ok, "seed %d %s: superseded path is not in the corpus", seed, q.ID)
+			assert.Equal(t, "superseded", c.Docs[si].Kind,
+				"seed %d %s: the manifest's superseded path names a %s document",
+				seed, q.ID, c.Docs[si].Kind)
+			assert.NotEqual(t, q.AnswerPath, q.SupersededPath,
+				"seed %d %s: a question cannot answer itself", seed, q.ID)
+		}
+	}
+}
+
 // Every document path is unique. A collision would silently DROP a document when written
 // to the store, and for a planted answering document that turns an answerable question
 // unanswerable with nothing saying so.
