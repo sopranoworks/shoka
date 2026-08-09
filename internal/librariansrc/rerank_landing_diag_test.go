@@ -51,17 +51,17 @@ const (
 
 // landPassage is pkg/librarian's (*reranker).passage, mirrored.
 func landPassage(ctx context.Context, c *librariansrc.Corpus, h librarian.Hit) string {
-	return landPassageAt(ctx, c, h, h.Offset)
+	return landPassageAt(ctx, c, h, h.Offset, landPassageChars)
 }
 
 // landPassageAt is landPassage at an arbitrary line — the second window.
-func landPassageAt(ctx context.Context, c *librariansrc.Corpus, h librarian.Hit, offset int) string {
+func landPassageAt(ctx context.Context, c *librariansrc.Corpus, h librarian.Hit, offset, limit int) string {
 	text := h.Snippet
 	if data, err := c.Read(ctx, h.Path, offset, landPassageLines); err == nil && len(data) > 0 {
 		text = string(data)
 	}
 	text = strings.Join(strings.Fields(text), " ")
-	if trimmed, dropped := librarian.TruncateToChars(text, landPassageChars); dropped > 0 {
+	if trimmed, dropped := librarian.TruncateToChars(text, limit); dropped > 0 {
 		return trimmed + "…"
 	}
 	return text
@@ -131,38 +131,32 @@ func TestRerankLandingDiag(t *testing.T) {
 		if len(pool) > landCandidates {
 			pool = pool[:landCandidates]
 		}
-		// Two windows where the corpus determined two positions, reduced by max —
-		// mirroring the shipped reranker (2026-08-08).
-		passages := make([]string, 0, len(pool)*2)
-		owner := make([]int, 0, len(pool)*2)
+		// ONE passage per candidate, built from every position the corpus determined and
+		// sharing one budget — mirroring (*reranker).passage (2026-08-08).
+		passages := make([]string, 0, len(pool))
+		owner := make([]int, 0, len(pool))
 		for i, h := range pool {
-			primary := landPassage(ctx, corpus, h)
-			passages = append(passages, primary)
-			owner = append(owner, i)
-			// The extra window, mirroring (*reranker).extraWindowLines: the document's
-			// best chunk, when the corpus determined a different place from the hit's.
-			if h.ChunkOffset == nil || *h.ChunkOffset == h.Offset {
-				continue
+			at := []int{h.Offset}
+			if h.ChunkOffset != nil && *h.ChunkOffset != h.Offset {
+				at = append(at, *h.ChunkOffset)
 			}
-			extra := landPassageAt(ctx, corpus, h, *h.ChunkOffset)
-			if extra == "" || extra == primary {
-				continue
+			sort.Ints(at)
+			per := landPassageChars / len(at)
+			parts := make([]string, 0, len(at))
+			for _, off := range at {
+				w := landPassageAt(ctx, corpus, h, off, per)
+				if w != "" {
+					parts = append(parts, w)
+				}
 			}
-			passages = append(passages, extra)
+			passages = append(passages, strings.Join(parts, " … "))
 			owner = append(owner, i)
 		}
-		raw, serr := ce.Rerank(ctx, question, passages)
+		scores, serr := ce.Rerank(ctx, question, passages)
 		require.NoError(t, serr)
-		require.Len(t, raw, len(passages))
-		t.Logf("      windows scored: %d for %d candidates", len(passages), len(pool))
-		scores := make([]float64, len(pool))
-		seenScore := make([]bool, len(pool))
-		for i, s := range raw {
-			o := owner[i]
-			if !seenScore[o] || s > scores[o] {
-				scores[o], seenScore[o] = s, true
-			}
-		}
+		require.Len(t, scores, len(pool), "one score per candidate")
+		t.Logf("      passages scored: %d for %d candidates", len(passages), len(pool))
+		_ = owner
 
 		idx := make([]int, len(pool))
 		for i := range idx {
@@ -251,12 +245,20 @@ func TestRerankLandingDiag(t *testing.T) {
 		}
 
 		// --- and the text the target was actually judged on ---
-		for i, h := range pool {
+		for _, h := range pool {
 			if h.Path != target {
 				continue
 			}
-			t.Logf("\n  THE PASSAGE THE TARGET WAS JUDGED ON (offset %d, %d lines, score %.4f):\n      %s",
-				h.Offset, landPassageLines, scores[i], passages[i])
+			t.Logf("\n  EVERY WINDOW BUILT FOR THE TARGET (offset %d, chunk %v, %d lines, %d chars each):",
+				h.Offset, h.ChunkOffset, landPassageLines, landPassageChars)
+			at := []int{h.Offset}
+			if h.ChunkOffset != nil && *h.ChunkOffset != h.Offset {
+				at = append(at, *h.ChunkOffset)
+			}
+			for _, off := range at {
+				w := landPassageAt(ctx, corpus, h, off, landPassageChars)
+				t.Logf("    --- window at line %d (%d chars) ---\n      %s", off, len(w), w)
+			}
 		}
 	}
 }

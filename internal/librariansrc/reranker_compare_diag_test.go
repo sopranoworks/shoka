@@ -379,18 +379,42 @@ func xrerankBest(scores []float64, owner []int, n int) []float64 {
 
 // xrerankPassage builds one candidate's excerpt exactly as the shipped reranker does.
 func xrerankPassage(ctx context.Context, c librarian.Corpus, h librarian.Hit) string {
-	return xrerankPassageAt(ctx, c, h, h.Offset)
+	return xrerankPassageAt(ctx, c, h, h.Offset, xrerankPassageChars)
+}
+
+// xrerankDistinctSorted returns the distinct positions in ascending order, so a passage
+// reads the way its document does.
+func xrerankDistinctSorted(in []int) []int {
+	seen := map[int]bool{}
+	out := in[:0:0]
+	for _, n := range in {
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	sort.Ints(out)
+	return out
+}
+
+func xrerankHas(ss []string, s string) bool {
+	for _, x := range ss {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 // xrerankPassageAt is xrerankPassage at an arbitrary line, so the two windows differ in
 // nothing but where they start.
-func xrerankPassageAt(ctx context.Context, c librarian.Corpus, h librarian.Hit, offset int) string {
+func xrerankPassageAt(ctx context.Context, c librarian.Corpus, h librarian.Hit, offset, limit int) string {
 	text := h.Snippet
 	if data, err := c.Read(ctx, h.Path, offset, xrerankPassageLines); err == nil && len(data) > 0 {
 		text = string(data)
 	}
 	text = strings.Join(strings.Fields(text), " ")
-	if trimmed, dropped := librarian.TruncateToChars(text, xrerankPassageChars); dropped > 0 {
+	if trimmed, dropped := librarian.TruncateToChars(text, limit); dropped > 0 {
 		return trimmed + "…"
 	}
 	return text
@@ -586,26 +610,28 @@ func xrerankMeasure(ctx context.Context, t *testing.T, corpus librarian.Corpus,
 				row.before = i + 1
 			}
 		}
-		// The candidate windows under THIS rule. A document's score is the best of its
-		// windows; identical text is collapsed so nothing is paid for twice.
-		docs := make([]string, 0, len(hits)*3)
-		owner := make([]int, 0, len(hits)*3)
+		// ONE passage per candidate, built from the positions THIS rule names, sharing
+		// the candidate's single budget — mirroring (*reranker).passage. A document
+		// appears exactly once in the set the endpoint is asked to order.
+		docs := make([]string, 0, len(hits))
+		owner := make([]int, 0, len(hits))
+		windowsBuilt := 0
 		for i, h := range hits {
-			primary := xrerankPassage(ctx, corpus, h)
-			docs = append(docs, primary)
-			owner = append(owner, i)
-			seenW := map[string]bool{primary: true}
-			for _, at := range rule.extra(h) {
-				extra := xrerankPassageAt(ctx, corpus, h, at)
-				if extra == "" || seenW[extra] {
-					continue
+			at := append([]int{h.Offset}, rule.extra(h)...)
+			at = xrerankDistinctSorted(at)
+			per := xrerankPassageChars / len(at)
+			parts := make([]string, 0, len(at))
+			for _, off := range at {
+				w := xrerankPassageAt(ctx, corpus, h, off, per)
+				if w != "" && !xrerankHas(parts, w) {
+					parts = append(parts, w)
 				}
-				seenW[extra] = true
-				docs = append(docs, extra)
-				owner = append(owner, i)
 			}
+			windowsBuilt += len(parts)
+			docs = append(docs, strings.Join(parts, " … "))
+			owner = append(owner, i)
 		}
-		windows := len(docs)
+		windows := windowsBuilt
 		scores, took, floored, serr := conf.score(ctx, xrerankQuestion, docs)
 		require.NoError(t, serr, "reranker %q at %s failed on %q", conf.label, conf.url, q)
 		row.took = took
@@ -676,9 +702,10 @@ func xrerankMeasure(ctx context.Context, t *testing.T, corpus librarian.Corpus,
 		totalWindows += r.windows
 	}
 	t.Logf("  cost: %.2fs per search mean over %d searches (total %.1fs); "+
-		"%d passages scored for %d candidates (%.2f windows per candidate)",
+		"%d passages for %d candidates (one each), built from %d windows "+
+		"(%.2f per candidate, sharing one budget)",
 		total.Seconds()/float64(len(rows)), len(rows), total.Seconds(),
-		totalWindows, len(rows)*xrerankCandidates,
+		len(rows)*xrerankCandidates, len(rows)*xrerankCandidates, totalWindows,
 		float64(totalWindows)/float64(len(rows)*xrerankCandidates))
 	t.Logf("  logprob floor used on %d of %d pairs (rerank style never needs it)", totalFloored, totalPairs)
 

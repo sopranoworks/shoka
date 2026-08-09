@@ -144,14 +144,7 @@ func (r *reranker) order(ctx context.Context, query string, hits []Hit, read fun
 	r.noteCall()
 
 	if r.ce != nil {
-		// The cross-encoder judges a document on more than one window; see windows().
-		// The batch-prompt judge below does NOT, and cannot: it numbers candidates
-		// 1..N and asks for picks by number, so two windows for one document would
-		// either be two candidates the model can pick separately or a numbering the
-		// reply cannot address. A judge that returns scores can take a maximum; a
-		// judge that returns an ordering has nothing to take it over.
-		flat, owner := r.windowsOf(ctx, pool, passages, read)
-		return r.orderByCrossEncoder(ctx, query, hits, pool, flat, owner)
+		return r.orderByCrossEncoder(ctx, query, hits, pool, passages)
 	}
 
 	msg, err := r.client.CreateMessage(ctx, llm.CreateMessageParams{
@@ -189,7 +182,7 @@ func (r *reranker) order(ctx context.Context, query string, hits []Hit, read fun
 // never empty a result set or fail a search. The degrade is counted instead, so it
 // reaches the trace: a configured endpoint that silently stopped answering would
 // otherwise look identical to one that was never configured.
-func (r *reranker) orderByCrossEncoder(ctx context.Context, query string, hits, pool []Hit, passages []string, owner []int) []Hit {
+func (r *reranker) orderByCrossEncoder(ctx context.Context, query string, hits, pool []Hit, passages []string) []Hit {
 	scores, err := r.ce.Rerank(ctx, r.question, passages)
 	if err != nil {
 		r.noteDegraded()
@@ -197,25 +190,11 @@ func (r *reranker) orderByCrossEncoder(ctx context.Context, query string, hits, 
 			slog.String("query", query), slog.String("error", err.Error()))
 		return hits
 	}
-	if len(scores) != len(passages) {
+	if len(scores) != len(pool) {
 		r.noteDegraded()
 		r.log.Debug("rerank: cross-encoder returned the wrong number of scores, keeping the ranked order",
-			slog.Int("scores", len(scores)), slog.Int("passages", len(passages)),
-			slog.Int("candidates", len(pool)))
+			slog.Int("scores", len(scores)), slog.Int("candidates", len(pool)))
 		return hits
-	}
-	// A document's score is the BEST of its windows. Max, not mean: the windows are
-	// alternative places the answer might be, not parts of one argument, and averaging
-	// would penalise a document precisely for being long enough to need a second look —
-	// which is the property correctives have (56c7ae7 §1.4). The maximum is also what
-	// the trace and the picks then read, so one number means one thing throughout.
-	best := make([]float64, len(pool))
-	seen := make([]bool, len(pool))
-	for i, s := range scores {
-		o := owner[i]
-		if !seen[o] || s > best[o] {
-			best[o], seen[o] = s, true
-		}
 	}
 	idx := make([]int, len(pool))
 	for i := range idx {
@@ -223,7 +202,7 @@ func (r *reranker) orderByCrossEncoder(ctx context.Context, query string, hits, 
 	}
 	// A stable sort so equal scores keep the retrieval order rather than an arbitrary
 	// one: a backend that scores everything alike must reproduce the input ranking.
-	sort.SliceStable(idx, func(a, b int) bool { return best[idx[a]] > best[idx[b]] })
+	sort.SliceStable(idx, func(a, b int) bool { return scores[idx[a]] > scores[idx[b]] })
 	n := rerankPicks
 	if n > len(idx) {
 		n = len(idx)
@@ -234,8 +213,7 @@ func (r *reranker) orderByCrossEncoder(ctx context.Context, query string, hits, 
 	}
 	r.store(query, picked)
 	r.log.Debug("rerank: cross-encoder", slog.String("query", query),
-		slog.Int("candidates", len(pool)), slog.Int("windows", len(passages)),
-		slog.Int("picked", len(picked)))
+		slog.Int("candidates", len(pool)), slog.Int("picked", len(picked)))
 	return applyPicks(hits, picked)
 }
 
@@ -252,16 +230,92 @@ func (r *reranker) store(query string, picked []string) {
 	r.mu.Unlock()
 }
 
-// passage builds one candidate's excerpt: the document at the hit's offset, which
-// after R1 is the matched passage. A read failure falls back to the snippet the
-// hit already carries, so a candidate is never silently dropped from the prompt.
+// passage builds ONE excerpt per candidate — one document, one passage.
+//
+// # Why one, and what went wrong when it was two
+//
+// /v1/rerank takes a query and a SET of documents and returns them ordered; llama.cpp's
+// server requires `--pooling rank` and documents its contract as "rerank documents
+// according to a given query". A document appears once. Its score is the ordering's
+// byproduct, defined within one call over a set — not a quantity to compare with another
+// score for the same document, and not one to maximise over.
+//
+// fe4c0a4 sent the same document twice — the hit's window and its best chunk — and took the
+// MAX of the two scores. That asks the endpoint how a passage compares to itself, which is
+// not a question it answers, and the consequences were measured all week: two byte-identical
+// pairs in one request score differently by position (-2.910993576 at index 0,
+// -2.924151897 at index 1), sixty copies alternate between two values, and the acceptance
+// table read 11/13 on some runs and 12/13 on others from an unchanged tree. Taking a max
+// over two positions is taking the better of two draws from that artefact.
+//
+// # What replaces it
+//
+// The candidate's positions are joined into ONE passage, within the SAME per-document
+// budget. rerankPassageChars is the document's whole allowance either way, so a request
+// carries no more text than before and every document appears exactly once.
+//
+// The alternatives were weighed rather than assumed. A single window SPANNING both
+// positions is not available: on the measured document they are line 0 and line 179, so the
+// span is the whole file. Choosing between them by a signal that does not need the endpoint
+// throws away whichever is not chosen, and 125681f measured that either choice alone loses
+// a case — the hit alone loses `GitCote bare`, the opening for everyone cost 5-of-5 down to
+// 1-of-5. The union keeps both and asks one question.
+//
+// # What it costs
+//
+// Only a document with two determined positions is affected — 8.5% of candidates on the
+// measured corpus — and its two windows get half the allowance each. Measured on the
+// document this exists for: the hit's window is 497 characters (under half already, so
+// untouched) and the opening window is truncated from 700 to 350, which still carries the
+// title that made it useful. That the opening's value here is the TITLE and not the
+// `PlainInit(projPath, true)` line — which sits at character 840, beyond even the 700-char
+// window — is worth saying plainly, because earlier reports implied otherwise.
 func (r *reranker) passage(ctx context.Context, h Hit, read func(context.Context, string, int, int) ([]byte, error)) string {
-	return r.passageAt(ctx, h, h.Offset, read)
+	lines := passageLines(h)
+	per := rerankPassageChars / len(lines)
+	parts := make([]string, 0, len(lines))
+	for _, at := range lines {
+		if p := r.passageAt(ctx, h, at, read, per); p != "" && !containsString(parts, p) {
+			parts = append(parts, p)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, passageJoin)
 }
 
-// passageAt is passage at an arbitrary line, so the same construction serves both
-// windows and the two can never differ in anything but where they start.
-func (r *reranker) passageAt(ctx context.Context, h Hit, offset int, read func(context.Context, string, int, int) ([]byte, error)) string {
+// passageJoin separates the windows of one passage. It marks an elision rather than
+// pretending the two are contiguous.
+const passageJoin = " … "
+
+// passageLines returns the distinct positions a candidate is read at, in document order:
+// the hit's own line, and the document's best chunk when the corpus determined a different
+// one. Ascending so the passage reads in the order the document does.
+func passageLines(h Hit) []int {
+	if h.ChunkOffset == nil || *h.ChunkOffset == h.Offset {
+		return []int{h.Offset}
+	}
+	if *h.ChunkOffset < h.Offset {
+		return []int{*h.ChunkOffset, h.Offset}
+	}
+	return []int{h.Offset, *h.ChunkOffset}
+}
+
+func containsString(ss []string, s string) bool {
+	for _, x := range ss {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// passageAt reads one window: rerankPassageLines at `offset`, whitespace folded, cut to
+// `limit` characters. A read failure falls back to the snippet the hit already carries, so
+// a candidate is never silently dropped from the request.
+func (r *reranker) passageAt(ctx context.Context, h Hit, offset int,
+	read func(context.Context, string, int, int) ([]byte, error), limit int) string {
 	text := h.Snippet
 	if read != nil {
 		if data, err := read(ctx, h.Path, offset, rerankPassageLines); err == nil && len(data) > 0 {
@@ -269,111 +323,10 @@ func (r *reranker) passageAt(ctx context.Context, h Hit, offset int, read func(c
 		}
 	}
 	text = strings.Join(strings.Fields(text), " ")
-	if trimmed, dropped := TruncateToChars(text, rerankPassageChars); dropped > 0 {
+	if trimmed, dropped := TruncateToChars(text, limit); dropped > 0 {
 		return trimmed + "…"
 	}
 	return text
-}
-
-// Judging a document on more than one window (2026-08-08).
-//
-// # The measured failure
-//
-// The cross-encoder was shown one window per document: rerankPassageLines read at the
-// hit's offset. For a document whose MATCH and whose ANSWER are in different places that
-// is the wrong page, and 125681f measured the consequence precisely. Asked "Are GitCote's
-// repositories bare?", the corrective is fused rank 8 on two different queries — identical
-// — and the cross-encoder puts it at 3 on one and 4 on the other, against three auto-read
-// slots. The only thing that differs is the window:
-//
-//	offset 179  "…convert hosted repositories from non-bare to bare"   score 3.7935  rank 3
-//	offset  23  "…HEADLINE — pull-from-seed WORKS today"               score 2.8188  rank 4
-//
-// Same document, same question, 0.97 of score between them, which is exactly the gap
-// between seat 3 and rank 4. The passage that states the current value is at line 11 —
-// inside chunk 0, the document's HIGHEST-cosine chunk on the query that works and second
-// on the one that fails — and the judge had seen it on neither.
-//
-// # The second window, and why this one
-//
-// The document's BEST CHUNK against the query, which Hit.ChunkOffset carries. It is the
-// measured answer for this document, and it is the right KIND of answer: the second window
-// should be the passage the corpus itself thinks is most about the question, not a fixed
-// position that happens to work here. 56c7ae7 chose the document's OPENING for a different
-// problem — what the auto-read delivers to the model — and the opening is the right answer
-// there, because a report states its outcome at the top and the reader needs to know what
-// the document IS. A judge is not a reader: it is asked whether this document answers the
-// question, and the best evidence for that is the passage most about it. The two choices
-// are not in competition; they serve different consumers.
-//
-// # The first window is NOT replaced
-//
-// 2026-08-01 found an answering sentence 5,500 characters into a document and measured that
-// reading from the top delivered a title page. Reading AT the match is what rescues a large
-// document, and it stays. This adds; it does not move.
-//
-// # What it costs, and when it costs nothing
-//
-// A second window is built only when the two positions actually differ. For a semantic or
-// lexical hit ChunkOffset EQUALS Offset — the corpus derived the offset from the best chunk
-// — so those candidates are scored once, exactly as before. Only an exact hit, where Offset
-// is the literal substring's line, produces two. A document with no chunk position (no
-// vector half, nothing embedded, an unreadable store) has ChunkOffset 0 and is scored once.
-// Identical text from two positions is also collapsed, so a short document cannot be paid
-// for twice.
-
-// extraWindowLines returns the lines, besides the hit's own, that a candidate is judged
-// at: the document's BEST CHUNK against the query, when that is a different place.
-//
-// It is the right window for the case where two positions exist at all — an EXACT hit,
-// whose Offset is the literal substring's line and whose best chunk was never consulted.
-// On `GitCote bare` the best chunk is chunk 0, the chunk holding the statement of the
-// current value, and the judge had never seen it (125681f §1.4).
-//
-// # The constructions measured against this one
-//
-// Three window rules have been measured: this one, the single hit-only window it replaced,
-// and a third that also judges every candidate at its OPENING. All three are RUNNABLE, side
-// by side against the reranker's acceptance case, in
-// internal/librariansrc/reranker_compare_diag_test.go's xrerankWindowRules — which carries
-// each rule's score and the reason it won or lost:
-//
-//	SHOKA_XRERANK=1 SHOKA_XRERANK_RULES=all SHOKA_DIAG_DATA=<copy>/data … \
-//	  go test ./internal/librariansrc/ -run TestRerankerCompareDiag -v -count=1
-//
-// The short version: the opening rule improves the reranker's own acceptance case and
-// regresses the case this work existed for, so it is not shipped. The numbers are in the
-// artifact, not here — a rejected mechanism preserved as prose cannot be re-tested, which
-// is what design/2026-08-08-rejected-mechanisms.md exists to stop.
-func (r *reranker) extraWindowLines(h Hit) []int {
-	if h.ChunkOffset == nil || *h.ChunkOffset == h.Offset {
-		return nil // one position, or none determined: nothing to add
-	}
-	return []int{*h.ChunkOffset}
-}
-
-// windowsOf flattens each candidate's windows into one list for a single scoring call,
-// with owner[i] naming the candidate window i belongs to. primary is the already-built
-// first window, so it is never read twice.
-func (r *reranker) windowsOf(ctx context.Context, pool []Hit, primary []string,
-	read func(context.Context, string, int, int) ([]byte, error)) (flat []string, owner []int) {
-	flat = make([]string, 0, len(pool)*2)
-	owner = make([]int, 0, len(pool)*2)
-	for i, h := range pool {
-		flat = append(flat, primary[i])
-		owner = append(owner, i)
-		seen := map[string]bool{primary[i]: true}
-		for _, at := range r.extraWindowLines(h) {
-			extra := r.passageAt(ctx, h, at, read)
-			if extra == "" || seen[extra] {
-				continue // a read failure fell back to the snippet, or the text repeats
-			}
-			seen[extra] = true
-			flat = append(flat, extra)
-			owner = append(owner, i)
-		}
-	}
-	return flat, owner
 }
 
 func rerankPrompt(question string, hits []Hit, passages []string) string {
