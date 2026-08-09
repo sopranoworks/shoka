@@ -51,8 +51,13 @@ const (
 
 // landPassage is pkg/librarian's (*reranker).passage, mirrored.
 func landPassage(ctx context.Context, c *librariansrc.Corpus, h librarian.Hit) string {
+	return landPassageAt(ctx, c, h, h.Offset)
+}
+
+// landPassageAt is landPassage at an arbitrary line — the second window.
+func landPassageAt(ctx context.Context, c *librariansrc.Corpus, h librarian.Hit, offset int) string {
 	text := h.Snippet
-	if data, err := c.Read(ctx, h.Path, h.Offset, landPassageLines); err == nil && len(data) > 0 {
+	if data, err := c.Read(ctx, h.Path, offset, landPassageLines); err == nil && len(data) > 0 {
 		text = string(data)
 	}
 	text = strings.Join(strings.Fields(text), " ")
@@ -126,13 +131,38 @@ func TestRerankLandingDiag(t *testing.T) {
 		if len(pool) > landCandidates {
 			pool = pool[:landCandidates]
 		}
-		passages := make([]string, 0, len(pool))
-		for _, h := range pool {
-			passages = append(passages, landPassage(ctx, corpus, h))
+		// Two windows where the corpus determined two positions, reduced by max —
+		// mirroring the shipped reranker (2026-08-08).
+		passages := make([]string, 0, len(pool)*2)
+		owner := make([]int, 0, len(pool)*2)
+		for i, h := range pool {
+			primary := landPassage(ctx, corpus, h)
+			passages = append(passages, primary)
+			owner = append(owner, i)
+			// The extra window, mirroring (*reranker).extraWindowLines: the document's
+			// best chunk, when the corpus determined a different place from the hit's.
+			if h.ChunkOffset == nil || *h.ChunkOffset == h.Offset {
+				continue
+			}
+			extra := landPassageAt(ctx, corpus, h, *h.ChunkOffset)
+			if extra == "" || extra == primary {
+				continue
+			}
+			passages = append(passages, extra)
+			owner = append(owner, i)
 		}
-		scores, serr := ce.Rerank(ctx, question, passages)
+		raw, serr := ce.Rerank(ctx, question, passages)
 		require.NoError(t, serr)
-		require.Len(t, scores, len(pool))
+		require.Len(t, raw, len(passages))
+		t.Logf("      windows scored: %d for %d candidates", len(passages), len(pool))
+		scores := make([]float64, len(pool))
+		seenScore := make([]bool, len(pool))
+		for i, s := range raw {
+			o := owner[i]
+			if !seenScore[o] || s > scores[o] {
+				scores[o], seenScore[o] = s, true
+			}
+		}
 
 		idx := make([]int, len(pool))
 		for i := range idx {

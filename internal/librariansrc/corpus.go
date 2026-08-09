@@ -381,6 +381,10 @@ func hitsFromMatches(ms []storage.SearchMatch) []librarian.Hit {
 		h := librarian.Hit{
 			Path: m.Path, Snippet: m.Snippet, Offset: m.Offset,
 			Lexical: m.Lexical, Similarity: m.Similarity,
+			// The best chunk's line, which for an exact hit is a different place from
+			// the substring's line. Carried for the reranker's second window; nothing
+			// reads it for display.
+			ChunkOffset: m.ChunkOffset,
 		}
 		if m.Match == "semantic" {
 			h.Snippet = strings.Join(strings.Fields(m.Snippet), " ")
