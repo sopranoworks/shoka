@@ -35,6 +35,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -313,6 +314,7 @@ func (c xrerankConfig) scoreRerank(ctx context.Context, query string, docs []str
 		return nil, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	xrerankCapture("req", buf, req.Header)
 
 	start := time.Now()
 	resp, err := (&http.Client{Timeout: 20 * time.Minute}).Do(req)
@@ -322,6 +324,7 @@ func (c xrerankConfig) scoreRerank(ctx context.Context, query string, docs []str
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	took := time.Since(start)
+	xrerankCapture("resp", raw, resp.Header)
 	if resp.StatusCode != http.StatusOK {
 		return nil, took, fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
@@ -775,4 +778,41 @@ func TestRerankerChunkLevelDiag(t *testing.T) {
 		t.Logf("  %-82q chunks=%2d  answering chunk in pool: %-24s reranked: answering=%3d anyTargetChunk=%3d  %.1fs",
 			q, len(res), inPool, answerRank, targetRank, took.Seconds())
 	}
+}
+
+// --- wire capture, for locating a cross-process difference (2026-08-08) ----------------
+//
+// e714626 recorded the same window rule scoring 12/13 in one process and 11/13 in another
+// on an unchanged tree, and filed it as a backend property without a mechanism. A hash
+// cannot tell "Shoka sent different bytes" from "the server answered differently"; only the
+// bodies can. Set SHOKA_XRERANK_CAPTURE to a directory and every rerank request and
+// response is written there in call order, so two processes can be diffed byte for byte.
+//
+// INERT unless the variable is set. Headers are captured too: a claim that two requests are
+// identical is a claim about the whole request.
+var xrerankCaptureN int
+
+func xrerankCapture(kind string, body []byte, hdr http.Header) {
+	dir := os.Getenv("SHOKA_XRERANK_CAPTURE")
+	if dir == "" {
+		return
+	}
+	if kind == "req" {
+		xrerankCaptureN++
+	}
+	_ = os.MkdirAll(dir, 0o755)
+	base := filepath.Join(dir, fmt.Sprintf("%03d-%s", xrerankCaptureN, kind))
+	_ = os.WriteFile(base+".json", body, 0o644)
+	keys := make([]string, 0, len(hdr))
+	for k := range hdr {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		vs := append([]string(nil), hdr[k]...)
+		sort.Strings(vs)
+		fmt.Fprintf(&b, "%s: %s\n", k, strings.Join(vs, ", "))
+	}
+	_ = os.WriteFile(base+".headers", []byte(b.String()), 0o644)
 }
