@@ -357,10 +357,33 @@ func xrerankOrder(scores []float64) []int {
 	return idx
 }
 
+// xrerankBest reduces per-window scores to per-candidate scores by taking the best
+// window, exactly as the shipped reranker does.
+func xrerankBest(scores []float64, owner []int, n int) []float64 {
+	best := make([]float64, n)
+	seen := make([]bool, n)
+	for i, s := range scores {
+		if i >= len(owner) {
+			break
+		}
+		o := owner[i]
+		if !seen[o] || s > best[o] {
+			best[o], seen[o] = s, true
+		}
+	}
+	return best
+}
+
 // xrerankPassage builds one candidate's excerpt exactly as the shipped reranker does.
 func xrerankPassage(ctx context.Context, c librarian.Corpus, h librarian.Hit) string {
+	return xrerankPassageAt(ctx, c, h, h.Offset)
+}
+
+// xrerankPassageAt is xrerankPassage at an arbitrary line, so the two windows differ in
+// nothing but where they start.
+func xrerankPassageAt(ctx context.Context, c librarian.Corpus, h librarian.Hit, offset int) string {
 	text := h.Snippet
-	if data, err := c.Read(ctx, h.Path, h.Offset, xrerankPassageLines); err == nil && len(data) > 0 {
+	if data, err := c.Read(ctx, h.Path, offset, xrerankPassageLines); err == nil && len(data) > 0 {
 		text = string(data)
 	}
 	text = strings.Join(strings.Fields(text), " ")
@@ -376,6 +399,7 @@ type xrerankRow struct {
 	before     int // 1-based rank of the target in the fused candidate set, -1 if absent
 	after      int // 1-based rank after reranking, -1 if absent
 	took       time.Duration
+	windows    int      // passages actually scored for this query (candidates + second windows)
 	above      []string // what the reranker put above the target
 	decoyBest  int      // best rank any named decoy reached after reranking, -1 if none present
 	decoyPath  string
@@ -451,17 +475,37 @@ func TestRerankerCompareDiag(t *testing.T) {
 				row.before = i + 1
 			}
 		}
-		docs := make([]string, 0, len(hits))
-		for _, h := range hits {
-			docs = append(docs, xrerankPassage(ctx, corpus, h))
+		// Two windows per candidate where the corpus determined two positions, exactly
+		// as the shipped reranker does (2026-08-08). A document's score is the best of
+		// its windows; a candidate with one position contributes one window and is
+		// scored as it always was.
+		docs := make([]string, 0, len(hits)*2)
+		owner := make([]int, 0, len(hits)*2)
+		for i, h := range hits {
+			primary := xrerankPassage(ctx, corpus, h)
+			docs = append(docs, primary)
+			owner = append(owner, i)
+			// The extra window, mirroring (*reranker).extraWindowLines: the document's
+			// best chunk, when the corpus determined a different place from the hit's.
+			if h.ChunkOffset == nil || *h.ChunkOffset == h.Offset {
+				continue
+			}
+			extra := xrerankPassageAt(ctx, corpus, h, *h.ChunkOffset)
+			if extra == "" || extra == primary {
+				continue
+			}
+			docs = append(docs, extra)
+			owner = append(owner, i)
 		}
+		windows := len(docs)
 		scores, took, floored, serr := conf.score(ctx, xrerankQuestion, docs)
 		require.NoError(t, serr, "reranker %q at %s failed on %q", conf.label, conf.url, q)
 		row.took = took
 		row.floored = floored
+		row.windows = windows
 		total += took
 
-		order := xrerankOrder(scores)
+		order := xrerankOrder(xrerankBest(scores, owner, len(hits)))
 		for pos, ci := range order {
 			if hits[ci].Path == target {
 				row.after = pos + 1
@@ -485,8 +529,8 @@ func TestRerankerCompareDiag(t *testing.T) {
 			}
 		}
 		rows = append(rows, row)
-		t.Logf("  %-82q candidates=%2d  fused=%3d -> reranked=%3d  best decoy=%3d  floored=%2d/%2d  %.1fs",
-			q, len(hits), row.before, row.after, row.decoyBest, floored, len(docs), took.Seconds())
+		t.Logf("  %-82q candidates=%2d windows=%2d  fused=%3d -> reranked=%3d  best decoy=%3d  floored=%2d/%2d  %.1fs",
+			q, len(hits), row.windows, row.before, row.after, row.decoyBest, floored, len(docs), took.Seconds())
 	}
 
 	t.Logf("\n=== target rank, %s ===", conf.label)
@@ -519,8 +563,15 @@ func TestRerankerCompareDiag(t *testing.T) {
 		totalFloored += r.floored
 		totalPairs += xrerankCandidates
 	}
-	t.Logf("  cost: %.2fs per search mean over %d searches (total %.1fs)",
-		total.Seconds()/float64(len(rows)), len(rows), total.Seconds())
+	totalWindows := 0
+	for _, r := range rows {
+		totalWindows += r.windows
+	}
+	t.Logf("  cost: %.2fs per search mean over %d searches (total %.1fs); "+
+		"%d passages scored for %d candidates (%.2f windows per candidate)",
+		total.Seconds()/float64(len(rows)), len(rows), total.Seconds(),
+		totalWindows, len(rows)*xrerankCandidates,
+		float64(totalWindows)/float64(len(rows)*xrerankCandidates))
 	t.Logf("  logprob floor used on %d of %d pairs (rerank style never needs it)", totalFloored, totalPairs)
 
 	// The wall, stated directly: gpt-oss:20b answered "is the Handler selectable per

@@ -80,7 +80,11 @@ func chunkIndex(t *testing.T, s *FSGitStorage, e *chunkEmbedder, path string, sp
 	for i, sp := range spans {
 		v, verr := e.raw(context.Background(), texts[i])
 		require.NoError(t, verr)
-		chunks = append(chunks, vectorindex.ChunkVec{StartLine: sp[0], EndLine: sp[1], Vector: v})
+		// Ordinal is the chunk's KEY in the store (chunkKey(path, ordinal)). Leaving it
+		// zero made every chunk overwrite the last, so a fixture that meant to store two
+		// stored one — which is a fixture silently weaker than it reads.
+		chunks = append(chunks, vectorindex.ChunkVec{
+			Ordinal: i, StartLine: sp[0], EndLine: sp[1], Vector: v})
 	}
 	require.NoError(t, st.PutFileChunks(path, []byte("hash"), chunks))
 }

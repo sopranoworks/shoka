@@ -129,6 +129,12 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 			if best, found := s.bestChunkForPath(st, m.Path, queryVec.Values); found {
 				sim := best.Similarity
 				m.Similarity = &sim
+				// Offset stays the literal substring's line — that is a real matched
+				// span and nothing here moves it. The best chunk's line is kept
+				// BESIDE it, because for an exact hit the two are different places
+				// and a judge needs the second one (125681f §1.3).
+				start := best.StartLine
+				m.ChunkOffset = &start
 			}
 		}
 		if l, ok := lex[m.Path]; ok {
@@ -163,8 +169,9 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 				// Show WHICH section matched: the best chunk's span (offset) and an
 				// excerpt (snippet). Reuses the existing fields, empty until now for
 				// semantic hits.
-				Snippet: s.chunkSnippet(namespace, projectName, r.Path, r.StartLine, r.EndLine),
-				Offset:  r.StartLine,
+				Snippet:     s.chunkSnippet(namespace, projectName, r.Path, r.StartLine, r.EndLine),
+				Offset:      r.StartLine,
+				ChunkOffset: chunkStart(r.StartLine),
 			}
 			if l, ok := lex[r.Path]; ok {
 				score := l
@@ -214,6 +221,8 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		if st != nil {
 			if best, found := s.bestChunkForPath(st, h.Path, queryVec.Values); found {
 				m.Offset = best.StartLine
+				start := best.StartLine
+				m.ChunkOffset = &start
 				m.Snippet = s.chunkSnippet(namespace, projectName, h.Path, best.StartLine, best.EndLine)
 			}
 		}
@@ -405,3 +414,7 @@ func rankedPaths(ms []SearchMatch, sel func(SearchMatch) (float64, bool)) []stri
 	}
 	return out
 }
+
+// chunkStart boxes a chunk's start line. A helper rather than an inline address-of so a
+// literal can be passed at a call site without a throwaway variable.
+func chunkStart(n int) *int { return &n }
