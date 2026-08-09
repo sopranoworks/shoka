@@ -101,6 +101,77 @@ type Spec struct {
 	// carrying a different value, so the current answer is the later of two. Supersession
 	// is the subject of the temporal work and it cannot be studied on a corpus without it.
 	SupersededFraction float64 `json:"superseded_fraction"`
+
+	// Times says how the corpus is spread through time. It is an INPUT, not a byproduct:
+	// see TimeSpec.
+	Times TimeSpec `json:"times"`
+}
+
+// TimeSpec is the corpus's distribution in time, and the reason it is a spec field rather
+// than whatever the clock said during a write loop.
+//
+// A document's time reaches the librarian through exactly one method — the corpus adapter's
+// LastCommitTimes — and is read at exactly two places: DateLabel, where it is the fallback
+// for a filename carrying no date, and HitLater, where it is the SAME-DAY TIE-BREAK. That
+// tie-break is the only consumer that needs sub-day resolution, and it is precisely the one
+// a git write loop cannot serve: a thousand commits in 2.7 seconds land inside the same few
+// seconds, so nearly every pair is simultaneous and the tie-break has nothing to break.
+//
+// So the generator hands out the times. Gaps is a repeating cycle of intervals between
+// consecutive documents in time order, which makes every distribution the temporal
+// mechanisms are measured against expressible: days apart, minutes apart, and several
+// inside one second.
+type TimeSpec struct {
+	// Start is the earliest document's time. Zero means genTimeEpoch.
+	Start time.Time `json:"start"`
+	// Gaps cycles through the intervals between consecutive documents. Empty means
+	// DefaultTimeSpec's cycle.
+	Gaps []time.Duration `json:"gaps"`
+}
+
+// genTimeEpoch is the default Start: a fixed instant rather than time.Now(), so a seed
+// reproduces a corpus completely — a run-dependent base time would make two runs of the
+// same seed differ in the one field the temporal mechanisms read.
+var genTimeEpoch = time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+
+// DefaultTimeSpec spreads a corpus mostly across days, with one minutes-apart pair and one
+// group of three inside a single second in every six documents. Each of those exists for a
+// mechanism: the day gap for DateLabel and HitLater's primary comparison, the minutes gap
+// for a same-day pair that is still comfortably ordered, and the sub-second group for the
+// tie-break itself — three documents sharing a filename day AND a second, orderable only by
+// commit time.
+func DefaultTimeSpec() TimeSpec {
+	return TimeSpec{
+		Start: genTimeEpoch,
+		Gaps: []time.Duration{
+			24 * time.Hour,
+			24 * time.Hour,
+			7 * time.Minute,
+			200 * time.Millisecond,
+			200 * time.Millisecond,
+			24 * time.Hour,
+		},
+	}
+}
+
+// timeSequence returns n times in ASCENDING order, starting at Start and stepping through
+// the Gaps cycle.
+func timeSequence(spec TimeSpec, n int) []time.Time {
+	start := spec.Start
+	if start.IsZero() {
+		start = genTimeEpoch
+	}
+	gaps := spec.Gaps
+	if len(gaps) == 0 {
+		gaps = DefaultTimeSpec().Gaps
+	}
+	out := make([]time.Time, n)
+	cur := start
+	for i := 0; i < n; i++ {
+		out[i] = cur
+		cur = cur.Add(gaps[i%len(gaps)])
+	}
+	return out
 }
 
 // DefaultSpec is the shape the directive asks for: 1000 documents, every property varying.
@@ -118,6 +189,7 @@ func DefaultSpec() Spec {
 		MaxAnswerGap:       60,
 		NearMisses:         4,
 		SupersededFraction: 0.25,
+		Times:              DefaultTimeSpec(),
 	}
 }
 
@@ -155,16 +227,35 @@ type GenQuestion struct {
 	// mention the history, and a rubric that punished it would be measuring prose style.
 	SupersededPath  string `json:"superseded_path,omitempty"`
 	SupersededValue string `json:"superseded_value,omitempty"`
+
+	// AnswerTime and SupersededTime are the times the two documents carry, so a temporal
+	// result can be read against what the generator chose without going near the corpus.
+	AnswerTime     time.Time `json:"answer_time"`
+	SupersededTime time.Time `json:"superseded_time,omitempty"`
+
+	// answerDoc and supersededDoc are the documents' INDICES in GenCorpus.Docs. Paths are
+	// deduplicated after every document exists, so a planted path recorded at creation
+	// time can be renamed under the manifest's feet — which is exactly what happened: an
+	// answering document and its superseded twin can draw the same directory and the same
+	// day, and the rename left AnswerPath naming the OTHER document. The index survives a
+	// rename; the path does not, so the path is re-read from the index afterwards.
+	answerDoc     int
+	supersededDoc int
 }
 
 // GenDocument is one generated document. Lines are kept rather than a single string
 // because a line index is how the manifest states where the answer sits.
 type GenDocument struct {
-	Path  string   `json:"path"`
-	Kind  string   `json:"kind"` // answer | superseded | near-miss | filler
-	Topic int      `json:"topic"`
-	Shape string   `json:"shape"`
-	Lines []string `json:"-"`
+	Path string `json:"path"`
+	Kind string `json:"kind"` // answer | superseded | near-miss | filler
+	// Time is the document's commit time, ASSIGNED by the generator rather than taken
+	// from a clock. It is what the corpus reports through LastCommitTimes, and the
+	// document's filename date is derived from it, so the manifest and DateLabel cannot
+	// disagree about when a document is from.
+	Time  time.Time `json:"time"`
+	Topic int       `json:"topic"`
+	Shape string    `json:"shape"`
+	Lines []string  `json:"-"`
 }
 
 // Text renders the document as it is written to the store.
@@ -196,6 +287,41 @@ type GenTopic struct {
 	Subject  string   `json:"subject"`
 	Relation string   `json:"relation"`
 	Local    []string `json:"local"`
+}
+
+// Times is the corpus's time table: path -> the time the generator assigned it. This is
+// what a corpus adapter answers LastCommitTimes from, and it is the ONLY route by which a
+// document's time reaches the librarian.
+func (c *GenCorpus) Times() map[string]time.Time {
+	out := make(map[string]time.Time, len(c.Docs))
+	for _, d := range c.Docs {
+		out[d.Path] = d.Time
+	}
+	return out
+}
+
+// SameSecondGroups returns the sets of paths whose assigned times fall inside one second
+// and are more than one — the condition HitLater's tie-break exists for, and the one a git
+// write loop can only produce by accident and never on purpose.
+func (c *GenCorpus) SameSecondGroups() [][]string {
+	bySecond := map[int64][]string{}
+	for _, d := range c.Docs {
+		bySecond[d.Time.Unix()] = append(bySecond[d.Time.Unix()], d.Path)
+	}
+	keys := make([]int64, 0, len(bySecond))
+	for k, v := range bySecond {
+		if len(v) > 1 {
+			keys = append(keys, k)
+		}
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	out := make([][]string, 0, len(keys))
+	for _, k := range keys {
+		g := bySecond[k]
+		sort.Strings(g)
+		out = append(out, g)
+	}
+	return out
 }
 
 // ManifestJSON is the ground truth on its own, with no document text in it. It exists to
@@ -403,13 +529,32 @@ func (g *gen) drawShape(r *rand.Rand) genShape {
 	}
 }
 
-// genDate produces a filename/frontmatter date. Order matters to Shoka — HitLater reads
-// the filename's day before it reads the commit time — so a superseding document must be
-// datable as later, and these dates are drawn to make that expressible.
-func genDate(year, dayOfYear int) string {
-	t := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, dayOfYear)
-	return t.Format("2006-01-02")
+// assignTimes hands each document, in CREATION order, one of the times in the spec's
+// sequence. The sequence is ascending; the assignment is a deterministic shuffle of it, so
+// the documents created last (the filler) are not automatically the newest — a corpus whose
+// every filler post-dates every planted document would make "the newest document" and "a
+// filler" the same question.
+//
+// The supersession invariant is not repaired afterwards. It is imposed at the point of use:
+// a superseded document and its answer take two adjacent creation slots, and the caller
+// orders those two times before rendering either. Ordering them here would mean walking the
+// creation structure twice and keeping the two walks in step.
+func assignTimes(spec Spec, r *rand.Rand) []time.Time {
+	seq := timeSequence(spec.Times, spec.Documents)
+	out := make([]time.Time, len(seq))
+	copy(out, seq)
+	for i := len(out) - 1; i > 0; i-- {
+		j := r.IntN(i + 1)
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
 }
+
+// genDateOf is the filename/frontmatter date of a document, DERIVED from its assigned time.
+// Deriving it is what keeps the manifest and DateLabel from disagreeing: DateLabel reads the
+// filename first, so a filename date drawn independently of the time the corpus reports
+// would silently win over it.
+func genDateOf(t time.Time) string { return t.Format("2006-01-02") }
 
 // Generate builds a corpus and its manifest, and REFUSES to return one it cannot vouch
 // for: every answerable question is checked to be answerable by the document named, at the
@@ -441,6 +586,18 @@ func Generate(spec Spec) (*GenCorpus, error) {
 	g.lex.Private = g.words(lr, 400)
 	notFound := int(float64(spec.Questions) * spec.NotFoundFraction)
 	superseded := int(float64(spec.Questions-notFound) * spec.SupersededFraction)
+
+	// The planted documents alone can exceed the requested size — enough questions with
+	// enough near-misses will do it. That is a spec error, not something to truncate: the
+	// planted documents are the whole point, and dropping some of them would remove an
+	// answer without anything saying so. Checked HERE, before any work, because the time
+	// table is sized to Documents and a corpus that outgrew it would run off the end of it.
+	planted := spec.Questions*spec.NearMisses + (spec.Questions - notFound) + superseded
+	if planted > spec.Documents {
+		return nil, fmt.Errorf("spec: %d questions with %d near-misses need %d documents, "+
+			"but Documents is %d", spec.Questions, spec.NearMisses, planted, spec.Documents)
+	}
+
 	for i := 0; i < spec.Questions; i++ {
 		g.lex.Topics = append(g.lex.Topics, GenTopic{
 			Subject:  g.word(lr),
@@ -460,6 +617,9 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		qR     = g.stream("question")
 		fillR  = g.stream("filler")
 	)
+	// The time table, drawn from its own stream so changing the distribution moves nothing
+	// else and changing anything else moves no document's time.
+	when := assignTimes(spec, g.stream("time"))
 
 	for i, topic := range g.lex.Topics {
 		answerable := i >= notFound
@@ -487,12 +647,13 @@ func Generate(spec Spec) (*GenCorpus, error) {
 			body[nearR.IntN(len(body))] = fmt.Sprintf(
 				"This %s concerns the %s and its %s, which is not recorded here.",
 				pick(nearR, topic.Local), topic.Subject, topic.Relation)
-			date := genDate(2026, nearR.IntN(300))
+			at := when[len(c.Docs)]
+			date := genDateOf(at)
 			title := strings.ToUpper(topic.Subject[:1]) + topic.Subject[1:] + " " + pick(nearR, topic.Local)
 			lines, _ := renderDocument(title, date, sh, body, nearR, pool)
 			c.Docs = append(c.Docs, GenDocument{
 				Path: fmt.Sprintf("%s/%s-%s-%02d.md", pick(nearR, genDirs), date, topic.Subject, k),
-				Kind: "near-miss", Topic: i, Shape: sh.String(), Lines: lines,
+				Kind: "near-miss", Topic: i, Time: at, Shape: sh.String(), Lines: lines,
 			})
 		}
 
@@ -533,7 +694,22 @@ func Generate(spec Spec) (*GenCorpus, error) {
 			body[restateSlot] = fmt.Sprintf("As above, the %s stands at %s.", topic.Relation, val)
 		}
 
-		date := genDate(2026, 300+valR.IntN(60))
+		// The two documents take adjacent creation slots, superseded FIRST, and their two
+		// assigned times are ordered here — before either is rendered, because the filename
+		// date is derived from the time and DateLabel reads the filename first. A repair
+		// after rendering would leave the path saying one day and the table another.
+		hasSuperseded := i-notFound < superseded
+		ansIdx := len(c.Docs)
+		if hasSuperseded {
+			supIdx := ansIdx
+			ansIdx++
+			if when[supIdx].After(when[ansIdx]) {
+				when[supIdx], when[ansIdx] = when[ansIdx], when[supIdx]
+			}
+		}
+
+		ansAt := when[ansIdx]
+		date := genDateOf(ansAt)
 		title := strings.ToUpper(topic.Subject[:1]) + topic.Subject[1:] + " " + topic.Relation
 		lines, bodyAt := renderDocument(title, date, sh, body, gapR, pool)
 		path := fmt.Sprintf("%s/%s-%s-%s.md", pick(valR, genDirs), date, topic.Subject, topic.Relation)
@@ -548,14 +724,13 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		q.MustContain = []string{val}
 		q.DocLines = len(lines)
 		q.Shape = sh.String()
-		c.Docs = append(c.Docs, GenDocument{
-			Path: path, Kind: "answer", Topic: i, Shape: sh.String(), Lines: lines,
-		})
+		q.AnswerTime = ansAt
 
 		// Supersession: an EARLIER document with a different value, so the current answer
 		// is the later of two. The stale value is recorded in the manifest and is not
 		// graded — an answer may legitimately mention the history.
-		if i-notFound < superseded {
+		if hasSuperseded {
+			oldAt := when[ansIdx-1]
 			old := g.value(supR)
 			shOld := g.drawShape(supR)
 			oldBody := make([]string, shOld.Length)
@@ -564,26 +739,27 @@ func Generate(spec Spec) (*GenCorpus, error) {
 			}
 			oldBody[supR.IntN(len(oldBody))] = fmt.Sprintf(
 				"The %s of the %s is %s.", topic.Relation, topic.Subject, old)
-			oldDate := genDate(2026, supR.IntN(200))
+			oldDate := genDateOf(oldAt)
 			oldLines, _ := renderDocument(title+" (earlier)", oldDate, shOld, oldBody, supR, pool)
-			oldPath := fmt.Sprintf("%s/%s-%s-%s.md", pick(supR, genDirs), oldDate, topic.Subject, topic.Relation)
+			// "-earlier" is not decoration: without it this path is the answering
+			// document's path whenever the two share a day and a directory.
+			oldPath := fmt.Sprintf("%s/%s-%s-%s-earlier.md", pick(supR, genDirs), oldDate, topic.Subject, topic.Relation)
+			q.supersededDoc = len(c.Docs)
 			c.Docs = append(c.Docs, GenDocument{
-				Path: oldPath, Kind: "superseded", Topic: i, Shape: shOld.String(), Lines: oldLines,
+				Path: oldPath, Kind: "superseded", Topic: i, Time: oldAt,
+				Shape: shOld.String(), Lines: oldLines,
 			})
 			q.SupersededPath = oldPath
 			q.SupersededValue = old
+			q.SupersededTime = oldAt
 		}
 
-		c.Questions = append(c.Questions, q)
-	}
+		q.answerDoc = len(c.Docs)
+		c.Docs = append(c.Docs, GenDocument{
+			Path: path, Kind: "answer", Topic: i, Time: ansAt, Shape: sh.String(), Lines: lines,
+		})
 
-	// The planted documents alone can exceed the requested size — enough questions with
-	// enough near-misses will do it. That is a spec error, not something to truncate: the
-	// planted documents are the whole point, and dropping some of them would remove an
-	// answer without anything saying so.
-	if len(c.Docs) > spec.Documents {
-		return nil, fmt.Errorf("spec: %d questions with %d near-misses need %d documents, "+
-			"but Documents is %d", spec.Questions, spec.NearMisses, len(c.Docs), spec.Documents)
+		c.Questions = append(c.Questions, q)
 	}
 
 	// Filler, to the requested size. Each filler draws every content word from the SHARED
@@ -604,16 +780,30 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		for j := range body {
 			body[j] = sentence(fillR, pool)
 		}
-		date := genDate(2026, fillR.IntN(330))
+		at := when[i]
+		date := genDateOf(at)
 		title := strings.ToUpper(pool[0][:1]) + pool[0][1:] + " " + pool[1]
 		lines, _ := renderDocument(title, date, sh, body, fillR, pool)
 		c.Docs = append(c.Docs, GenDocument{
 			Path: fmt.Sprintf("%s/%s-%s-%04d.md", pick(fillR, genDirs), date, pool[0], i),
-			Kind: "filler", Topic: -1, Shape: sh.String(), Lines: lines,
+			Kind: "filler", Topic: -1, Time: at, Shape: sh.String(), Lines: lines,
 		})
 	}
 
 	dedupePaths(c.Docs)
+	// Dedupe may have renamed a PLANTED document, so the manifest re-reads its paths from
+	// the documents themselves. Recording a path before every document exists and never
+	// looking again is how a question came to name its own superseded twin.
+	for i := range c.Questions {
+		q := &c.Questions[i]
+		if !q.Answerable {
+			continue
+		}
+		q.AnswerPath = c.Docs[q.answerDoc].Path
+		if q.SupersededPath != "" {
+			q.SupersededPath = c.Docs[q.supersededDoc].Path
+		}
+	}
 	for _, d := range c.Docs {
 		c.Bytes += len(d.Text())
 	}
@@ -726,6 +916,17 @@ func (c *GenCorpus) selfCheck() error {
 			if !ok || !strings.Contains(od.Text(), q.SupersededValue) {
 				return fmt.Errorf("selfcheck: %s names a superseded document that does not carry %q",
 					q.ID, q.SupersededValue)
+			}
+			// The superseded document must be EARLIER, or the corpus states the opposite of
+			// what the question is for. Both the time and the day are checked, because
+			// DateLabel reads the filename day and only falls through to the time.
+			if !od.Time.Before(d.Time) {
+				return fmt.Errorf("selfcheck: %s's superseded document %s is not earlier (%s vs %s)",
+					q.ID, q.SupersededPath, od.Time, d.Time)
+			}
+			if genDateOf(od.Time) > genDateOf(d.Time) {
+				return fmt.Errorf("selfcheck: %s's superseded document %s carries a LATER filename day (%s vs %s)",
+					q.ID, q.SupersededPath, genDateOf(od.Time), genDateOf(d.Time))
 			}
 		}
 	}

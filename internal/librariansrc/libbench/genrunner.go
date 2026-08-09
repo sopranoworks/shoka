@@ -1,0 +1,380 @@
+package libbench
+
+// Build once, ask many (2026-08-09).
+//
+// RunTrial builds a corpus per TRIAL. That is right for the Cases registry, where each case
+// owns a small corpus and the build is part of what is being compared — and it is left
+// exactly as it is. It is wrong for a generated corpus, where one unchanging 1000-document
+// corpus would be written and re-embedded once per question per trial: 40 x 3 is 120 builds
+// of the same thing, at 675 seconds each.
+//
+// So this is a second runner beside it. It generates once, writes once, indexes once, and
+// then asks every question the requested number of trials against that one corpus. The
+// property it exists for is asserted rather than assumed: the report carries the build and
+// index counts, and a test checks they are one.
+//
+// Three things it does NOT do:
+//   - it does not touch Cases or RunTrial;
+//   - it does not read a document to grade — the manifest carries the ground truth, and
+//     GradeAgainst takes only that and the answer;
+//   - it does not let git decide the times. The generator's table does, through TimedStore.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/sopranoworks/shoka/internal/librariansrc"
+	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+)
+
+// GenRow is one question at one trial: the grade, and the question's varied properties
+// carried alongside so results slice without re-deriving anything from the corpus.
+type GenRow struct {
+	Seed   uint64 `json:"seed"`
+	Config string `json:"config"`
+	Trial  int    `json:"trial"`
+
+	QuestionID string `json:"question_id"`
+	Question   string `json:"question"`
+	Answerable bool   `json:"answerable"`
+
+	Correct bool            `json:"correct"`
+	Score   float64         `json:"score"`
+	Details map[string]bool `json:"details"`
+	Answer  string          `json:"answer"`
+
+	// The varied properties, copied from the manifest.
+	AnswerPath     string    `json:"answer_path"`
+	AnswerLine     int       `json:"answer_line"`
+	AnswerGapLines int       `json:"answer_gap_lines"`
+	NearMisses     int       `json:"near_misses"`
+	DocLines       int       `json:"doc_lines"`
+	Shape          string    `json:"shape"`
+	Superseded     bool      `json:"superseded"`
+	AnswerTime     time.Time `json:"answer_time"`
+
+	Steps           int      `json:"steps"`
+	Tools           []string `json:"tools"`
+	ReadPaths       []string `json:"read_paths"`
+	SearchExhausted bool     `json:"search_exhausted"`
+	WallMS          int64    `json:"wall_ms"`
+	Excluded        bool     `json:"excluded"`
+	Error           string   `json:"error"`
+}
+
+// GenRunReport is one configuration's run over one generated corpus.
+type GenRunReport struct {
+	Seed      uint64   `json:"seed"`
+	Spec      Spec     `json:"spec"`
+	Config    Config   `json:"config"`
+	Trials    int      `json:"trials"`
+	Rows      []GenRow `json:"rows"`
+	Documents int      `json:"documents"`
+	Questions int      `json:"questions"`
+
+	// Builds and IndexPasses are the property this runner exists for, recorded rather
+	// than described. Both must be 1 however many questions and trials were asked.
+	Builds      int `json:"builds"`
+	IndexPasses int `json:"index_passes"`
+
+	GenerateWall time.Duration `json:"generate_wall"`
+	WriteWall    time.Duration `json:"write_wall"`
+	IndexWall    time.Duration `json:"index_wall"`
+	InferWall    time.Duration `json:"infer_wall"`
+	TotalWall    time.Duration `json:"total_wall"`
+
+	// DocumentsWritten, EmbedTexts and EmbedComputed are how "one build, one indexing
+	// pass" is checked rather than claimed. If the corpus were rebuilt per trial these
+	// would be N x T times the corpus, so asserting they equal the corpus once is the
+	// property itself and not a proxy for it.
+	DocumentsWritten int `json:"documents_written"`
+	EmbedTexts       int `json:"embed_texts"`
+	EmbedComputed    int `json:"embed_computed"`
+
+	CacheHits     int     `json:"cache_hits"`
+	CacheMisses   int     `json:"cache_misses"`
+	CacheHitRate  float64 `json:"cache_hit_rate"`
+	ModelIdentity string  `json:"model_identity"`
+}
+
+// GenRunOptions are the knobs a caller may want that are not part of Config.
+type GenRunOptions struct {
+	// Cache, when non-nil, is shared across runs so a second configuration over the same
+	// corpus text reuses its vectors instead of recomputing them.
+	Cache *VectorCache
+	// IndexTimeout bounds the wait for the corpus to become searchable.
+	IndexTimeout time.Duration
+	// AskTimeout bounds one question.
+	AskTimeout time.Duration
+	// Progress, when non-nil, is called after each question with the row just produced.
+	Progress func(GenRow)
+	// Client and Embedder override the backends the config would otherwise build. They
+	// exist so the runner's own structure — one build, one indexing pass, one row per
+	// question per trial — is testable without a live model; a runner whose only proof
+	// is a live run is a runner nobody checks.
+	Client   llm.Client
+	Embedder llm.Embedder
+}
+
+// RunGenerated generates a corpus, indexes it ONCE, and asks every question `trials` times
+// against it. The returned report carries the per-question rows and the costs, split.
+func RunGenerated(ctx context.Context, cfg Config, spec Spec, trials int, opts GenRunOptions) (*GenRunReport, error) {
+	if trials <= 0 {
+		trials = 1
+	}
+	if opts.IndexTimeout <= 0 {
+		opts.IndexTimeout = 90 * time.Minute
+	}
+	if opts.AskTimeout <= 0 {
+		opts.AskTimeout = 10 * time.Minute
+	}
+	overall := time.Now()
+
+	// --- generate (once) ---
+	genStart := time.Now()
+	corpus, err := Generate(spec)
+	if err != nil {
+		return nil, fmt.Errorf("generate: %w", err)
+	}
+	rep := &GenRunReport{
+		Seed: corpus.Seed, Spec: corpus.Spec, Config: cfg, Trials: trials,
+		Documents: len(corpus.Docs), Questions: len(corpus.Questions),
+		Builds: 1, GenerateWall: time.Since(genStart),
+	}
+
+	dir, err := os.MkdirTemp("", "genrun-*")
+	if err != nil {
+		return nil, fmt.Errorf("mkdtemp: %w", err)
+	}
+	defer os.RemoveAll(dir)
+
+	s, err := storage.NewFSGitStorage(dir)
+	if err != nil {
+		return nil, fmt.Errorf("new storage: %w", err)
+	}
+	defer s.Close()
+
+	const ns, proj = "genrun", "corpus"
+	if err := s.CreateProject(ns, proj); err != nil {
+		return nil, fmt.Errorf("create project: %w", err)
+	}
+
+	// --- write (once) ---
+	writeStart := time.Now()
+	for _, d := range corpus.Docs {
+		if _, werr := s.WriteFileVersioned(ns, proj, d.Path, d.Text(), ""); werr != nil {
+			return nil, fmt.Errorf("write %s: %w", d.Path, werr)
+		}
+		rep.DocumentsWritten++
+	}
+	if !s.WaitForWAL(20 * time.Minute) {
+		return nil, errors.New("WAL drain timed out")
+	}
+	rep.WriteWall = time.Since(writeStart)
+
+	// --- index (once) ---
+	var embedder llm.Embedder
+	if cfg.Vector && cfg.EmbedModel != "" {
+		e := opts.Embedder
+		if e == nil {
+			built, eErr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
+			if eErr != nil {
+				return nil, fmt.Errorf("new embedder: %w", eErr)
+			}
+			if _, probeErr := built.Embed(ctx, "probe"); probeErr != nil {
+				return nil, fmt.Errorf("embedder probe: %w", probeErr)
+			}
+			e = built
+		}
+		// The cache is ALWAYS installed, private when the caller supplied none. Its
+		// counters are how EmbedTexts and EmbedComputed are known, and a text embedded
+		// twice inside one run is the same waste as one embedded twice across runs.
+		cache := opts.Cache
+		if cache == nil {
+			cache = NewVectorCache()
+		}
+		caching := NewCachingEmbedder(e, cache)
+		use := llm.Embedder(caching)
+		// The cache may be SHARED across runs, so its counters are cumulative. Every
+		// figure this report carries is THIS run's, taken as a difference — a report that
+		// quietly included a previous run's hits would overstate exactly the thing the
+		// cache is being judged on.
+		baseHits, baseMisses, _ := cache.Stat()
+		indexStart := time.Now()
+		s.SetVectorConfig(&storage.VectorIndexConfig{
+			Embedder: use, Model: cfg.EmbedModel,
+			Provider: cfg.Provider, BaseURL: cfg.BaseURL,
+		})
+		// The identity is only derived once the store has the config, and the store needs
+		// the embedder to be configured — so it is supplied here, before any indexing
+		// starts. Until it is set the cache is inert, which is the safe direction.
+		rep.ModelIdentity = s.VectorStatus().ModelIdentity
+		caching.SetIdentity(rep.ModelIdentity)
+		s.StartVectorWorker(ctx, 0)
+		rep.IndexPasses = 1
+		if err := waitIndexed(ctx, s, ns, proj, len(corpus.Docs), opts.IndexTimeout); err != nil {
+			return nil, err
+		}
+		rep.IndexWall = time.Since(indexStart)
+		embedder = use
+		hits, misses, _ := cache.Stat()
+		rep.CacheHits, rep.CacheMisses = hits-baseHits, misses-baseMisses
+		rep.EmbedTexts = rep.CacheHits + rep.CacheMisses
+		rep.EmbedComputed = rep.CacheMisses
+		if rep.EmbedTexts > 0 {
+			rep.CacheHitRate = float64(rep.CacheHits) / float64(rep.EmbedTexts)
+		}
+	}
+
+	client := opts.Client
+	if client == nil {
+		built, cErr := llm.NewClient(llm.LLMConfig{
+			Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.Model, Temperature: cfg.Temperature,
+		})
+		if cErr != nil {
+			return nil, fmt.Errorf("new client: %w", cErr)
+		}
+		client = built
+	}
+	root, err := s.ProjectPath(ns, proj)
+	if err != nil {
+		return nil, fmt.Errorf("project path: %w", err)
+	}
+
+	// The times the generator chose, presented through the one method that carries them.
+	timed := NewTimedStore(s, corpus.Times())
+
+	// --- ask (trials x questions, against the ONE corpus) ---
+	inferStart := time.Now()
+	for trial := 0; trial < trials; trial++ {
+		for _, q := range corpus.Questions {
+			row := askOne(ctx, cfg, client, s, timed, ns, proj, root, embedder, corpus, q, trial, opts.AskTimeout)
+			rep.Rows = append(rep.Rows, row)
+			if opts.Progress != nil {
+				opts.Progress(row)
+			}
+		}
+	}
+	rep.InferWall = time.Since(inferStart)
+	rep.TotalWall = time.Since(overall)
+	return rep, nil
+}
+
+// askOne runs one question once. A fresh Corpus adapter per question is deliberate and is
+// NOT a rebuild: the adapter is a few pointers over the already-built store, and it holds
+// the per-question chunk filter and the last-coverage record, both of which are per-Ask
+// state that must not leak between questions.
+func askOne(
+	ctx context.Context, cfg Config, client llm.Client, s *storage.FSGitStorage,
+	store librariansrc.Store, ns, proj, root string, embedder llm.Embedder,
+	corpus *GenCorpus, q GenQuestion, trial int, timeout time.Duration,
+) GenRow {
+	row := GenRow{
+		Seed: corpus.Seed, Config: cfg.Name, Trial: trial,
+		QuestionID: q.ID, Question: q.Text, Answerable: q.Answerable,
+		AnswerPath: q.AnswerPath, AnswerLine: q.AnswerLine,
+		AnswerGapLines: q.AnswerGapLines, NearMisses: q.NearMisses,
+		DocLines: q.DocLines, Shape: q.Shape,
+		Superseded: q.SupersededPath != "", AnswerTime: q.AnswerTime,
+	}
+
+	c := librariansrc.NewCorpus(store, ns, proj).WithLogger(discardLogger())
+	if embedder != nil {
+		c.WithVectorSearch(s)
+		c.WithChunkFilter(embedAdapter{embedder}, q.Text)
+	}
+
+	lib := librarian.New(client, cfg.MaxSteps).WithLogger(discardLogger())
+	lib.SetRerank(cfg.Rerank)
+	lib.SetCrossEncoder(librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel))
+	if cfg.SystemSuffix != "" {
+		lib.WithSystemSuffix(cfg.SystemSuffix)
+	}
+
+	askCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	start := time.Now()
+	res, askErr := lib.Ask(askCtx, librarian.Request{
+		Question: q.Text, Root: root, IgnorePatterns: []string{".shoka*"}, Corpus: c,
+	})
+	row.WallMS = time.Since(start).Milliseconds()
+	if askErr != nil && !errors.Is(askErr, librarian.ErrEmptySynthesis) {
+		row.Excluded = true
+		row.Error = askErr.Error()
+		return row
+	}
+
+	// Graded from the MANIFEST. No document is opened; 9cfbdc7's demonstration discards
+	// the corpus entirely and grades anyway, and this is the same call.
+	g := GradeAgainst(q, res.Answer)
+	row.Correct = g.Correct
+	row.Score = g.Score
+	row.Details = g.Details
+	row.Answer = res.Answer
+	row.Steps = res.Trace.Steps
+	row.SearchExhausted = res.Trace.SearchExhausted
+	for _, call := range res.Calls {
+		row.Tools = append(row.Tools, call.Tool)
+		if call.Tool == "read" && !call.Refused && call.Path != "" {
+			row.ReadPaths = append(row.ReadPaths, call.Path)
+		}
+	}
+	return row
+}
+
+// waitIndexed blocks until every document has been processed AND a hybrid search stops
+// reporting Degraded. Both are needed: the counter reaching the target only says the
+// embeddings finished, while the project is marked ready at the end of the reconcile sweep,
+// and searching in that window returns Degraded.
+func waitIndexed(ctx context.Context, s *storage.FSGitStorage, ns, proj string, docs int, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		_, _, embedded, failed, _, _ := s.VectorCounters()
+		if int(embedded+failed) >= docs {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		res, err := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1)
+		if err == nil && !res.Degraded {
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return fmt.Errorf("index did not become searchable within %s", timeout)
+}
+
+// Summary counts the rows by side, which is what a report leads with.
+func (r *GenRunReport) Summary() (answerableCorrect, answerableTotal, declined, notFoundTotal, excluded int) {
+	for _, row := range r.Rows {
+		if row.Excluded {
+			excluded++
+			continue
+		}
+		if row.Answerable {
+			answerableTotal++
+			if row.Correct {
+				answerableCorrect++
+			}
+			continue
+		}
+		notFoundTotal++
+		if row.Correct {
+			declined++
+		}
+	}
+	return
+}
