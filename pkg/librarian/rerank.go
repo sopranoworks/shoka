@@ -125,7 +125,14 @@ func (r *reranker) order(ctx context.Context, query string, hits []Hit, read fun
 	r.noteCall()
 
 	if r.ce != nil {
-		return r.orderByCrossEncoder(ctx, query, hits, pool, passages)
+		// The cross-encoder judges a document on more than one window; see windows().
+		// The batch-prompt judge below does NOT, and cannot: it numbers candidates
+		// 1..N and asks for picks by number, so two windows for one document would
+		// either be two candidates the model can pick separately or a numbering the
+		// reply cannot address. A judge that returns scores can take a maximum; a
+		// judge that returns an ordering has nothing to take it over.
+		flat, owner := r.windowsOf(ctx, pool, passages, read)
+		return r.orderByCrossEncoder(ctx, query, hits, pool, flat, owner)
 	}
 
 	msg, err := r.client.CreateMessage(ctx, llm.CreateMessageParams{
@@ -163,7 +170,7 @@ func (r *reranker) order(ctx context.Context, query string, hits []Hit, read fun
 // never empty a result set or fail a search. The degrade is counted instead, so it
 // reaches the trace: a configured endpoint that silently stopped answering would
 // otherwise look identical to one that was never configured.
-func (r *reranker) orderByCrossEncoder(ctx context.Context, query string, hits, pool []Hit, passages []string) []Hit {
+func (r *reranker) orderByCrossEncoder(ctx context.Context, query string, hits, pool []Hit, passages []string, owner []int) []Hit {
 	scores, err := r.ce.Rerank(ctx, r.question, passages)
 	if err != nil {
 		r.noteDegraded()
@@ -171,11 +178,22 @@ func (r *reranker) orderByCrossEncoder(ctx context.Context, query string, hits, 
 			slog.String("query", query), slog.String("error", err.Error()))
 		return hits
 	}
-	if len(scores) != len(pool) {
+	if len(scores) != len(passages) {
 		r.noteDegraded()
 		r.log.Debug("rerank: cross-encoder returned the wrong number of scores, keeping the ranked order",
-			slog.Int("scores", len(scores)), slog.Int("candidates", len(pool)))
+			slog.Int("scores", len(scores)), slog.Int("passages", len(passages)),
+			slog.Int("candidates", len(pool)))
 		return hits
+	}
+	// A document's score is the BEST of its windows. The maximum is also what
+	// the trace and the picks then read, so one number means one thing throughout.
+	best := make([]float64, len(pool))
+	seen := make([]bool, len(pool))
+	for i, s := range scores {
+		o := owner[i]
+		if !seen[o] || s > best[o] {
+			best[o], seen[o] = s, true
+		}
 	}
 	idx := make([]int, len(pool))
 	for i := range idx {
@@ -183,7 +201,7 @@ func (r *reranker) orderByCrossEncoder(ctx context.Context, query string, hits, 
 	}
 	// A stable sort so equal scores keep the retrieval order rather than an arbitrary
 	// one: a backend that scores everything alike must reproduce the input ranking.
-	sort.SliceStable(idx, func(a, b int) bool { return scores[idx[a]] > scores[idx[b]] })
+	sort.SliceStable(idx, func(a, b int) bool { return best[idx[a]] > best[idx[b]] })
 	n := rerankPicks
 	if n > len(idx) {
 		n = len(idx)
@@ -194,7 +212,8 @@ func (r *reranker) orderByCrossEncoder(ctx context.Context, query string, hits, 
 	}
 	r.store(query, picked)
 	r.log.Debug("rerank: cross-encoder", slog.String("query", query),
-		slog.Int("candidates", len(pool)), slog.Int("picked", len(picked)))
+		slog.Int("candidates", len(pool)), slog.Int("windows", len(passages)),
+		slog.Int("picked", len(picked)))
 	return applyPicks(hits, picked)
 }
 
@@ -215,9 +234,15 @@ func (r *reranker) store(query string, picked []string) {
 // is the matched passage. A read failure falls back to the snippet the hit
 // already carries, so a candidate is never silently dropped from the prompt.
 func (r *reranker) passage(ctx context.Context, h Hit, read func(context.Context, string, int, int) ([]byte, error)) string {
+	return r.passageAt(ctx, h, h.Offset, read)
+}
+
+// passageAt is passage at an arbitrary line, so the same construction serves both
+// windows and the two can never differ in anything but where they start.
+func (r *reranker) passageAt(ctx context.Context, h Hit, offset int, read func(context.Context, string, int, int) ([]byte, error)) string {
 	text := h.Snippet
 	if read != nil {
-		if data, err := read(ctx, h.Path, h.Offset, rerankPassageLines); err == nil && len(data) > 0 {
+		if data, err := read(ctx, h.Path, offset, rerankPassageLines); err == nil && len(data) > 0 {
 			text = string(data)
 		}
 	}
@@ -226,6 +251,85 @@ func (r *reranker) passage(ctx context.Context, h Hit, read func(context.Context
 		return trimmed + "…"
 	}
 	return text
+}
+
+// Judging a document on more than one window.
+//
+// # The measured failure
+//
+// The cross-encoder was shown one window per document: rerankPassageLines read at the
+// hit's offset.
+//
+// # The second window, and why this one
+//
+// The document's BEST CHUNK against the query, which Hit.ChunkOffset carries. The second
+// window should be the passage the corpus itself thinks is most about the question, not a
+// fixed position that happens to work here. What the auto-read delivers to the model is the
+// document's OPENING, because a report states its outcome at the top and the reader needs
+// to know what the document IS. A judge is not a reader: it is asked whether this document
+// answers the question, and the best evidence for that is the passage most about it. The two
+// choices are not in competition; they serve different consumers.
+//
+// # The first window is NOT replaced
+//
+// An answering sentence can sit 5,500 characters into a document, where reading from the
+// top delivers a title page. Reading AT the match is what rescues a large document, and it
+// stays. This adds; it does not move.
+//
+// # What it costs, and when it costs nothing
+//
+// A second window is built only when the two positions actually differ. For a semantic or
+// lexical hit ChunkOffset EQUALS Offset — the corpus derived the offset from the best chunk
+// — so those candidates are scored once, exactly as before. Only an exact hit, where Offset
+// is the literal substring's line, produces two. A document with no chunk position (no
+// vector half, nothing embedded, an unreadable store) has ChunkOffset 0 and is scored once.
+// Identical text from two positions is also collapsed, so a short document cannot be paid
+// for twice.
+
+// extraWindowLines returns the lines, besides the hit's own, that a candidate is judged
+// at: the document's BEST CHUNK against the query, when that is a different place.
+//
+// # Why this window
+//
+// It is the right window for an EXACT hit, which is the case where the two positions
+// differ: there Offset is the literal substring's line and the best chunk was never
+// consulted.
+//
+// # Why NOT the document's opening as well
+//
+// The reason is structural rather than incidental.
+//
+// So the second window is targeted, not blanket: it fires only where the corpus determined
+// two different positions for the same document.
+func (r *reranker) extraWindowLines(h Hit) []int {
+	if h.ChunkOffset == nil || *h.ChunkOffset == h.Offset {
+		return nil // one position, or none determined: nothing to add
+	}
+	return []int{*h.ChunkOffset}
+}
+
+// windowsOf flattens each candidate's windows into one list for a single scoring call,
+// with owner[i] naming the candidate window i belongs to. primary is the already-built
+// first window, so it is never read twice.
+func (r *reranker) windowsOf(ctx context.Context, pool []Hit, primary []string,
+	read func(context.Context, string, int, int) ([]byte, error)) (flat []string, owner []int) {
+	flat = make([]string, 0, len(pool)*2)
+	owner = make([]int, 0, len(pool)*2)
+	for i, h := range pool {
+		flat = append(flat, primary[i])
+		owner = append(owner, i)
+		seen := map[string]bool{primary[i]: true}
+		for _, at := range r.extraWindowLines(h) {
+			extra := r.passageAt(ctx, h, at, read)
+			if extra == "" || seen[extra] {
+				continue // a read failure fell back to the snippet, or the text repeats
+			}
+			seen[extra] = true
+			flat = append(flat, extra)
+			owner = append(owner, i)
+		}
+	}
+	return flat, owner
 }
 
 func rerankPrompt(question string, hits []Hit, passages []string) string {

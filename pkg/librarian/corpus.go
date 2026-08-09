@@ -35,6 +35,24 @@ type Hit struct {
 
 	Lexical    *float64 // BM25 term score; non-nil exactly when the document contains a query term
 	Similarity *float64 // cosine to the query; non-nil when the document has a stored vector
+
+	// ChunkOffset is the start line of the document's BEST passage against the query —
+	// the passage whose cosine Similarity reports. It is NOT a second position for the
+	// reader and nothing displays it: for a semantic or lexical hit it equals Offset,
+	// and only an EXACT hit makes the two differ, because there Offset is the literal
+	// substring's own line and the best passage was never consulted.
+	//
+	// It exists for the reranker, which judges a document on one window read at Offset. For an
+	// exact hit that can be the wrong page: the literal match may be far from the document's
+	// statement of the current value, which sits in its highest-cosine chunk.
+	//
+	// A POINTER, and for the same reason Lexical and Similarity are: nil means no chunk
+	// position was determined — no vector half, nothing embedded yet, an unreadable
+	// store — and that is NOT the same as line 0. Line 0 is the opening chunk, which can
+	// be the one holding the answer, so a zero sentinel would discard exactly the case
+	// this field exists for. A consumer that sees nil falls back to the single window
+	// rather than inventing a second one.
+	ChunkOffset *int
 }
 
 // DateLabel returns a hit's YYYY-MM-DD recency label, filename date FIRST (a date

@@ -53,6 +53,25 @@ type SearchMatch struct {
 	// no query term occurs in the file, which is different from a score of 0.
 	// Populated only by SearchFilesHybrid.
 	Lexical *float64 `json:"lexical,omitempty"`
+	// ChunkOffset is the start line of the file's BEST chunk against the query — the
+	// same chunk whose cosine is reported in Similarity. It is not a second position
+	// for the reader: for a semantic or lexical hit it equals Offset, and only an
+	// EXACT hit makes the two differ, because there Offset is the literal substring's
+	// own line and the best chunk was never consulted.
+	//
+	// A judge shown only
+	// the substring's window is judging the wrong page.
+	//
+	// A POINTER, and for the same reason Similarity and Lexical are: nil means "no
+	// chunk position was determined" (no vector half, nothing embedded yet, an
+	// unreadable store), and that is not the same as line 0. Line 0 is a perfectly
+	// ordinary chunk start — it is the OPENING chunk, the one a document often states
+	// its outcome in, and so often the chunk that holds the answer. A zero sentinel
+	// would discard precisely the case this field exists for.
+	//
+	// Costs nothing to populate: bestChunkForPath is already called on every path that
+	// sets Similarity, and this keeps the StartLine that call computed and discarded.
+	ChunkOffset *int `json:"chunk_offset,omitempty"`
 }
 
 const snippetRunes = 100
