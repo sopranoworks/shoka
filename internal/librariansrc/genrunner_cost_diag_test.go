@@ -1,0 +1,207 @@
+package librariansrc_test
+
+// The build-once runner against a live backend (2026-08-09).
+//
+// Two harnesses, both INERT unless their env var is set, both building their own corpus in
+// a temp directory and touching nothing that exists. Neither loads, unloads or pulls a
+// model.
+//
+//  1. TestGenVectorCacheLive — §2.2 and §2.3. The same corpus indexed twice against the
+//     REAL embedder, once cold and once with the cache warm, comparing what a search
+//     returns: same paths, same scores, same spans, same order. Byte-identical, not within
+//     a tolerance. Reports the hit rate and the time saved.
+//
+//     SHOKA_GENCACHE=1 go test ./internal/librariansrc/ -run TestGenVectorCacheLive \
+//       -v -count=1 -timeout 60m
+//
+//  2. TestGenMatrixCostLive — §4.4. A 40-question × 3-trial run over 1000 documents through
+//     the build-once runner, with the wall clock split into generate, write, index and
+//     inference, against the arithmetic it replaces.
+//
+//     SHOKA_GENMATRIX=1 go test ./internal/librariansrc/ -run TestGenMatrixCostLive \
+//       -v -count=1 -timeout 600m
+
+import (
+	"context"
+	"os"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// genIndexOnce writes a corpus into a fresh store and indexes it with the given embedder,
+// returning the store and the index wall time.
+func genIndexOnce(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, model, identity string) (*storage.FSGitStorage, time.Duration) {
+	t.Helper()
+	s, err := storage.NewFSGitStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { s.Close() })
+	const ns, proj = "gencache", "corpus"
+	require.NoError(t, s.CreateProject(ns, proj))
+	for _, d := range corpus.Docs {
+		_, werr := s.WriteFileVersioned(ns, proj, d.Path, d.Text(), "")
+		require.NoError(t, werr)
+	}
+	require.True(t, s.WaitForWAL(20*time.Minute), "WAL drain timed out")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Minute)
+	t.Cleanup(cancel)
+	start := time.Now()
+	s.SetVectorConfig(&storage.VectorIndexConfig{
+		Embedder: e, Model: model, Provider: "openai",
+		BaseURL: embreakEnv("SHOKA_GENCACHE_BASE", "http://localhost:11434/v1"),
+	})
+	if setter, ok := e.(*libbench.CachingEmbedder); ok && identity == "" {
+		setter.SetIdentity(s.VectorStatus().ModelIdentity)
+	}
+	s.StartVectorWorker(ctx, 0)
+
+	deadline := time.Now().Add(45 * time.Minute)
+	for time.Now().Before(deadline) {
+		_, _, embedded, failed, _, _ := s.VectorCounters()
+		if int(embedded+failed) >= len(corpus.Docs) {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	for time.Now().Before(deadline) {
+		res, serr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1)
+		if serr == nil && !res.Degraded {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return s, time.Since(start)
+}
+
+func TestGenVectorCacheLive(t *testing.T) {
+	if os.Getenv("SHOKA_GENCACHE") == "" {
+		t.Skip("SHOKA_GENCACHE unset — live vector-cache check, not part of the gate")
+	}
+	spec := libbench.DefaultSpec()
+	spec.Documents = 120
+	spec.Questions = 4
+	if v := os.Getenv("SHOKA_GENCACHE_DOCS"); v != "" {
+		n, err := strconv.Atoi(v)
+		require.NoError(t, err)
+		spec.Documents = n
+		spec.Questions = max(2, n/25)
+	}
+	corpus, err := libbench.Generate(spec)
+	require.NoError(t, err)
+	t.Logf("corpus seed %016x — %d documents", corpus.Seed, len(corpus.Docs))
+
+	base := embreakEnv("SHOKA_GENCACHE_BASE", "http://localhost:11434/v1")
+	model := embreakEnv("SHOKA_GENCACHE_EMBED", "nomic-embed-text")
+	real, rerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: base, Model: model})
+	require.NoError(t, rerr)
+
+	cache := libbench.NewVectorCache()
+
+	cold := libbench.NewCachingEmbedder(real, cache)
+	coldStore, coldWall := genIndexOnce(t, corpus, cold, model, "")
+	coldHits, coldMisses, entries := cache.Stat()
+	t.Logf("COLD    %.1fs — %d computed, %d served, %d vectors held",
+		coldWall.Seconds(), coldMisses, coldHits, entries)
+
+	warm := libbench.NewCachingEmbedder(real, cache)
+	warmStore, warmWall := genIndexOnce(t, corpus, warm, model, "")
+	hits2, misses2, _ := cache.Stat()
+	t.Logf("WARM    %.1fs — %d computed, %d served (hit rate %.1f%% on this pass)",
+		warmWall.Seconds(), misses2-coldMisses, hits2-coldHits,
+		100*float64(hits2-coldHits)/float64((hits2-coldHits)+(misses2-coldMisses)))
+	t.Logf("SAVED   %.1fs (%.1f%%)", (coldWall - warmWall).Seconds(),
+		100*(coldWall-warmWall).Seconds()/coldWall.Seconds())
+
+	// The index the cache built must be the index the backend built: same paths, same
+	// scores, same spans, same order.
+	ctx := context.Background()
+	queries := []string{"readiness probe", corpus.Lexicon.Topics[0].Subject}
+	for _, q := range corpus.Questions {
+		queries = append(queries, q.Text)
+	}
+	for _, q := range queries {
+		want, werr := coldStore.VectorSearch(ctx, "gencache", "corpus", q, 10)
+		require.NoError(t, werr)
+		got, gerr := warmStore.VectorSearch(ctx, "gencache", "corpus", q, 10)
+		require.NoError(t, gerr)
+		require.Equal(t, want, got,
+			"query %q: the cached index must return the same results, scores, spans and order", q)
+	}
+	t.Logf("SEARCH  %d queries identical between the computed and the cached index", len(queries))
+
+	// And the times the generator chose are what the librarian reads, live.
+	assert.NotEmpty(t, corpus.SameSecondGroups(), "the corpus must contain a same-second group")
+}
+
+func TestGenMatrixCostLive(t *testing.T) {
+	if os.Getenv("SHOKA_GENMATRIX") == "" {
+		t.Skip("SHOKA_GENMATRIX unset — live matrix cost measurement, not part of the gate")
+	}
+	spec := libbench.DefaultSpec()
+	if v := os.Getenv("SHOKA_GENMATRIX_DOCS"); v != "" {
+		n, err := strconv.Atoi(v)
+		require.NoError(t, err)
+		spec.Documents = n
+		spec.Questions = max(2, n/25)
+	}
+	trials := 3
+	if v := os.Getenv("SHOKA_GENMATRIX_TRIALS"); v != "" {
+		n, err := strconv.Atoi(v)
+		require.NoError(t, err)
+		trials = n
+	}
+
+	cfg := libbench.DefaultConfig
+	cfg.Vector = true
+	cfg.EmbedModel = embreakEnv("SHOKA_GENMATRIX_EMBED", "nomic-embed-text")
+	if os.Getenv("OPENAI_API_KEY") == "" {
+		t.Setenv("OPENAI_API_KEY", "genmatrix")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Hour)
+	defer cancel()
+
+	done := 0
+	rep, err := libbench.RunGenerated(ctx, cfg, spec, trials, libbench.GenRunOptions{
+		Cache:      libbench.NewVectorCache(),
+		AskTimeout: 15 * time.Minute,
+		Progress: func(row libbench.GenRow) {
+			done++
+			t.Logf("  [%3d] trial %d %s answerable=%v correct=%v %dms",
+				done, row.Trial, row.QuestionID, row.Answerable, row.Correct, row.WallMS)
+		},
+	})
+	require.NoError(t, err)
+
+	t.Logf("SEED    %016x", rep.Seed)
+	t.Logf("CORPUS  %d documents, %d questions, %d trials -> %d rows",
+		rep.Documents, rep.Questions, rep.Trials, len(rep.Rows))
+	t.Logf("BUILDS  %d, INDEX PASSES %d, documents written %d, embeddings computed %d",
+		rep.Builds, rep.IndexPasses, rep.DocumentsWritten, rep.EmbedComputed)
+	t.Logf("WALL    generate %.2fs, write %.1fs, index %.1fs, inference %.1fs, total %.1fs",
+		rep.GenerateWall.Seconds(), rep.WriteWall.Seconds(), rep.IndexWall.Seconds(),
+		rep.InferWall.Seconds(), rep.TotalWall.Seconds())
+
+	// What the same matrix would have cost with a per-trial rebuild: the build and index
+	// once per row instead of once per run.
+	perBuild := rep.WriteWall + rep.IndexWall + rep.GenerateWall
+	wouldHave := perBuild*time.Duration(len(rep.Rows)) + rep.InferWall
+	t.Logf("REPLACES %.1fs (%.1fh) — one build+index per row (%d rows x %.1fs) plus the same inference",
+		wouldHave.Seconds(), wouldHave.Hours(), len(rep.Rows), perBuild.Seconds())
+	t.Logf("SAVED   %.1fh", (wouldHave - rep.TotalWall).Hours())
+
+	ac, at, dec, nf, exc := rep.Summary()
+	t.Logf("GRADES  answerable %d/%d, not-found declined %d/%d, excluded %d", ac, at, dec, nf, exc)
+
+	require.Equal(t, 1, rep.Builds)
+	require.Equal(t, 1, rep.IndexPasses)
+	require.Equal(t, rep.Documents, rep.DocumentsWritten)
+	require.Equal(t, rep.Questions*trials, len(rep.Rows))
+}

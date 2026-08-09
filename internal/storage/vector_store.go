@@ -255,6 +255,13 @@ type VectorStatusInfo struct {
 	// being split" is otherwise only answerable by re-deriving it outside the store
 	// and hoping the two agree.
 	MaxBytes int
+	// ModelIdentity is the derived identity a stored vector belongs to — the same value
+	// the BuildConditions comparison rebuilds an index on, including a local endpoint's
+	// weights digest. It is reported for the same reason as MaxBytes: anything outside
+	// the store that must decide "is this the same model" would otherwise re-derive it
+	// and hope the two agree. Caching a vector against anything weaker than this is how
+	// a stale vector survives a model change.
+	ModelIdentity string
 }
 
 // VectorStatus returns the live vector-index configuration view under the lock.
@@ -272,6 +279,8 @@ func (s *FSGitStorage) VectorStatus() VectorStatusInfo {
 		Model:      s.vecConfig.Model,
 		BaseURL:    s.vecConfig.BaseURL,
 		MaxBytes:   s.vecMaxBytes,
+
+		ModelIdentity: s.vecCond.ModelIdentity,
 	}
 }
 
