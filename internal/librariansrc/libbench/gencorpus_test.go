@@ -194,9 +194,19 @@ func TestGen_NotFoundQuestionsHaveNoAnswer(t *testing.T) {
 			assert.NotContains(t, corpus, f,
 				"the value that would have answered must appear NOWHERE")
 		}
-		// And it must still be a question the corpus talks around, or it tests nothing.
-		assert.Contains(t, corpus, c.Lexicon.Topics[qIndex(q)].Subject,
-			"the topic is discussed even though the answer is absent")
+		// The two not-found conditions, told apart by the question's own near-miss level.
+		// Both are wanted and they are different tests: declining when the searches keep
+		// returning plausible material is not the same problem as declining when they
+		// return nothing at all. Before the levels moved onto the question there was only
+		// the first, because every question got the same count.
+		subject := c.Lexicon.Topics[qIndex(q)].Subject
+		if q.NearMisses > 0 {
+			assert.Contains(t, corpus, subject,
+				"with near-misses, the topic is discussed even though the answer is absent")
+		} else {
+			assert.NotContains(t, corpus, subject,
+				"with no near-misses, the topic appears in no document at all")
+		}
 	}
 	assert.Greater(t, n, 0, "the not-found side must be populated")
 }
@@ -344,11 +354,12 @@ func TestGen_SizeVaries(t *testing.T) {
 }
 
 func TestGen_OverlapVaries(t *testing.T) {
-	a, b := pair(t, func(s *Spec) { s.Overlap = 0.05 })
+	a, b := pair(t, func(s *Spec) { s.OverlapLevels = []float64{0.05} })
 	t.Logf("shared-term density: %.3f -> %.3f", a.SharedTermDensit, b.SharedTermDensit)
-	assert.InDelta(t, 0.5, a.SharedTermDensit, 0.1, "the default draws about half its words shared")
+	assert.InDelta(t, 0.5, a.SharedTermDensit, 0.1,
+		"the default levels average 0.5, so about half the words are shared")
 	assert.Less(t, b.SharedTermDensit, a.SharedTermDensit/2,
-		"lowering Overlap must measurably reduce how much vocabulary documents share")
+		"lowering every level must measurably reduce how much vocabulary documents share")
 }
 
 func TestGen_LengthVaries(t *testing.T) {
@@ -366,10 +377,11 @@ func TestGen_AnswerGapVaries(t *testing.T) {
 }
 
 func TestGen_NearMissesVary(t *testing.T) {
-	a, b := pair(t, func(s *Spec) { s.NearMisses = 0 })
-	t.Logf("near-miss documents: %d -> %d", a.NearMissDocs, b.NearMissDocs)
-	assert.Equal(t, small().NearMisses*a.Questions, a.NearMissDocs)
-	assert.Zero(t, b.NearMissDocs)
+	a, b := pair(t, func(s *Spec) { s.NearMissLevels = []int{0} })
+	t.Logf("near-miss documents: %d -> %d (mean per question %.2f -> %.2f)",
+		a.NearMissDocs, b.NearMissDocs, a.MeanNearMisses, b.MeanNearMisses)
+	assert.Greater(t, a.NearMissDocs, 0)
+	assert.Zero(t, b.NearMissDocs, "a single level of zero leaves no near-miss anywhere")
 }
 
 func TestGen_SupersessionVaries(t *testing.T) {
@@ -384,7 +396,7 @@ func TestGen_SupersessionVaries(t *testing.T) {
 // This is the property that makes the six tests above attributions rather than
 // coincidences.
 func TestGen_StreamsAreIndependent(t *testing.T) {
-	a, b := pair(t, func(s *Spec) { s.NearMisses = 0 })
+	a, b := pair(t, func(s *Spec) { s.NearMissLevels = []int{0} })
 	assert.InDelta(t, a.MeanDocLines, b.MeanDocLines, 12.0,
 		"changing the near-miss count must not move document lengths much")
 	assert.InDelta(t, a.SharedTermDensit, b.SharedTermDensit, 0.05,
@@ -394,11 +406,16 @@ func TestGen_StreamsAreIndependent(t *testing.T) {
 // A spec the generator cannot honour is an error, not a silently truncated corpus.
 func TestGen_RejectsAnImpossibleSpec(t *testing.T) {
 	for name, mutate := range map[string]func(*Spec){
-		"no documents":  func(s *Spec) { s.Documents = 0 },
-		"no questions":  func(s *Spec) { s.Questions = 0 },
-		"inverted size": func(s *Spec) { s.MinLines, s.MaxLines = 40, 10 },
-		"bad overlap":   func(s *Spec) { s.Overlap = 1.5 },
-		"inverted gap":  func(s *Spec) { s.MinAnswerGap, s.MaxAnswerGap = 30, 5 },
+		"no documents":     func(s *Spec) { s.Documents = 0 },
+		"no questions":     func(s *Spec) { s.Questions = 0 },
+		"inverted size":    func(s *Spec) { s.MinLines, s.MaxLines = 40, 10 },
+		"bad overlap":      func(s *Spec) { s.OverlapLevels = []float64{0.5, 1.5} },
+		"no overlap level": func(s *Spec) { s.OverlapLevels = nil },
+		"negative near-miss level": func(s *Spec) {
+			s.NearMissLevels = []int{0, -1}
+		},
+		"no near-miss level": func(s *Spec) { s.NearMissLevels = nil },
+		"inverted gap":       func(s *Spec) { s.MinAnswerGap, s.MaxAnswerGap = 30, 5 },
 		// The planted documents alone exceed the requested size. Truncating would drop an
 		// answering document and turn an answerable question unanswerable in silence.
 		"too small for its own questions": func(s *Spec) { s.Documents, s.Questions = 5, 8 },

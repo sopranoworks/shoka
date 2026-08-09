@@ -202,6 +202,9 @@ func TestGenRunner_RowsCarryTheVariedProperties(t *testing.T) {
 		assert.Equal(t, q.AnswerLine, row.AnswerLine)
 		assert.Equal(t, q.AnswerGapLines, row.AnswerGapLines)
 		assert.Equal(t, q.Shape, row.Shape)
+		assert.Equal(t, q.NearMisses, row.NearMisses)
+		assert.Equal(t, q.Overlap, row.Overlap)
+		assert.Equal(t, q.Facets, row.Facets)
 		assert.Equal(t, q.SupersededPath != "", row.Superseded)
 		assert.Equal(t, q.AnswerTime, row.AnswerTime)
 		if row.Answerable {
@@ -219,6 +222,82 @@ func TestGenRunner_RowsCarryTheVariedProperties(t *testing.T) {
 	assert.Zero(t, exc)
 	assert.Equal(t, at, ac)
 	assert.Equal(t, nf, dec, "and a client that declines must grade correct on every not-found row")
+}
+
+// §2.3 — A RESULT SLICES BY CONDITION WITHOUT A SECOND CORPUS.
+//
+// This is the whole directive in one test. One corpus, one write, one indexing pass, one set
+// of trials — and the rows group by two different conditions, each of which used to be a
+// property of the corpus and so used to cost a second 1000-document build and a second index
+// pass to compare across.
+//
+// What is asserted is the INSTRUMENT, not a mechanism: that both groupings partition the same
+// rows, that each carries more than one condition value, and that the two groupings are
+// genuinely different cuts of the same trials. What the grades mean is not asked here and
+// could not be answered by a scripted client anyway.
+func TestGenRunner_ResultSlicesByTwoConditionsFromOneCorpus(t *testing.T) {
+	spec := runnerSpec(0x511CE2)
+	spec.Documents = 90
+	spec.Questions = 8
+	corpus, err := Generate(spec)
+	require.NoError(t, err)
+
+	const trials = 2
+	rep, err := RunGenerated(t.Context(), runnerConfig(), spec, trials, GenRunOptions{
+		Client: clientFor(t, corpus), Embedder: &runnerEmbedder{dims: 8},
+		IndexTimeout: 2 * time.Minute, AskTimeout: time.Minute,
+	})
+	require.NoError(t, err)
+
+	// One corpus. Everything below is read off it.
+	require.Equal(t, 1, rep.Builds)
+	require.Equal(t, 1, rep.IndexPasses)
+	require.Equal(t, len(corpus.Questions)*trials, len(rep.Rows))
+
+	axes := map[string]GenAxis{}
+	for _, a := range GenAxes() {
+		axes[a.Name] = a
+	}
+
+	// The two conditions: one that was a corpus-wide constant (near-misses per question) and
+	// one that was a corpus-wide constant recorded nowhere at all (shared-vocabulary level).
+	for _, name := range []string{"near_misses", "overlap"} {
+		axis, ok := axes[name]
+		require.True(t, ok)
+
+		slices := rep.SliceBy(axis)
+		total := 0
+		for _, s := range slices {
+			total += s.Rows
+			assert.Equal(t, s.Rows, s.Answerable+s.NotFound+s.Excluded,
+				"%s=%s: every row is answerable, not-found or excluded", name, s.Value)
+		}
+		assert.Equal(t, len(rep.Rows), total,
+			"grouping by %s must partition the rows, losing none", name)
+		assert.Greater(t, len(slices), 1,
+			"one corpus must carry more than one %s condition, or there is nothing to slice by", name)
+
+		for _, line := range rep.SliceReport(axis) {
+			t.Log(line)
+		}
+	}
+
+	// And the two cuts are different ones: a row's near-miss level does not determine its
+	// overlap level. If it did, "two conditions" would be one condition twice.
+	seen := map[string]map[string]bool{}
+	for _, row := range rep.Rows {
+		nm, ov := axes["near_misses"].Of(row), axes["overlap"].Of(row)
+		if seen[nm] == nil {
+			seen[nm] = map[string]bool{}
+		}
+		seen[nm][ov] = true
+	}
+	crossed := 0
+	for _, ovs := range seen {
+		crossed += len(ovs)
+	}
+	assert.Greater(t, crossed, len(seen),
+		"the two conditions must cross: %v", seen)
 }
 
 func runnerConfig() Config {
@@ -241,8 +320,24 @@ func TestGenTime_LibrarianReadsBackTheChosenTimes(t *testing.T) {
 	s, ns, proj := writeCorpusForTest(t, corpus)
 	c := librariansrc.NewCorpus(NewTimedStore(s, corpus.Times()), ns, proj).WithLogger(discardLogger())
 
-	// A term every document carries, so the search returns a wide field.
-	hits, err := c.Search(t.Context(), corpus.Lexicon.Topics[0].Subject, 30)
+	// A subject that is certainly planted: an ANSWERABLE question's, whose answering document
+	// carries it whatever near-miss level the question drew, and the one with the most
+	// near-misses so the search returns a wide field.
+	//
+	// It used to be Topics[0].Subject, which stopped being safe when the near-miss count
+	// became a per-question condition: a question can now draw zero, and for a NOT-FOUND
+	// question that means its subject appears in no document at all. That is the condition
+	// working rather than a corpus defect — see TestGen_NotFoundQuestionsHaveNoAnswer — but
+	// it makes topic 0 a poor choice of query, since topic 0 is on the not-found side.
+	subject, most := "", -1
+	for _, q := range corpus.Questions {
+		if q.Answerable && q.NearMisses > most {
+			subject, most = corpus.Lexicon.Topics[qIndex(q)].Subject, q.NearMisses
+		}
+	}
+	require.NotEmpty(t, subject, "the corpus must plant at least one answerable question")
+
+	hits, err := c.Search(t.Context(), subject, 30)
 	require.NoError(t, err)
 	require.NotEmpty(t, hits, "need hits to read times off")
 

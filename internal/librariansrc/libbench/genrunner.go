@@ -48,15 +48,19 @@ type GenRow struct {
 	Details map[string]bool `json:"details"`
 	Answer  string          `json:"answer"`
 
-	// The varied properties, copied from the manifest.
-	AnswerPath     string    `json:"answer_path"`
-	AnswerLine     int       `json:"answer_line"`
-	AnswerGapLines int       `json:"answer_gap_lines"`
-	NearMisses     int       `json:"near_misses"`
-	DocLines       int       `json:"doc_lines"`
-	Shape          string    `json:"shape"`
-	Superseded     bool      `json:"superseded"`
-	AnswerTime     time.Time `json:"answer_time"`
+	// The varied properties, copied from the manifest. Every one of them is now a
+	// PER-QUESTION value drawn inside one corpus, so grouping the rows by any of them is a
+	// comparison across conditions rather than across corpora.
+	AnswerPath     string      `json:"answer_path"`
+	AnswerLine     int         `json:"answer_line"`
+	AnswerGapLines int         `json:"answer_gap_lines"`
+	NearMisses     int         `json:"near_misses"`
+	DocLines       int         `json:"doc_lines"`
+	Shape          string      `json:"shape"`
+	Overlap        float64     `json:"overlap"`
+	Facets         ShapeFacets `json:"facets"`
+	Superseded     bool        `json:"superseded"`
+	AnswerTime     time.Time   `json:"answer_time"`
 
 	Steps           int      `json:"steps"`
 	Tools           []string `json:"tools"`
@@ -76,6 +80,11 @@ type GenRunReport struct {
 	Rows      []GenRow `json:"rows"`
 	Documents int      `json:"documents"`
 	Questions int      `json:"questions"`
+
+	// Conditions is the corpus's census — axis to value to count — carried on the report so
+	// a slice can be read against how many records carried the condition. A group of three
+	// and a group of three hundred read identically in a table otherwise.
+	Conditions map[string]map[string]int `json:"conditions"`
 
 	// Builds and IndexPasses are the property this runner exists for, recorded rather
 	// than described. Both must be 1 however many questions and trials were asked.
@@ -144,7 +153,8 @@ func RunGenerated(ctx context.Context, cfg Config, spec Spec, trials int, opts G
 	rep := &GenRunReport{
 		Seed: corpus.Seed, Spec: corpus.Spec, Config: cfg, Trials: trials,
 		Documents: len(corpus.Docs), Questions: len(corpus.Questions),
-		Builds: 1, GenerateWall: time.Since(genStart),
+		Conditions: corpus.Conditions(),
+		Builds:     1, GenerateWall: time.Since(genStart),
 	}
 
 	dir, err := os.MkdirTemp("", "genrun-*")
@@ -280,6 +290,7 @@ func askOne(
 		AnswerPath: q.AnswerPath, AnswerLine: q.AnswerLine,
 		AnswerGapLines: q.AnswerGapLines, NearMisses: q.NearMisses,
 		DocLines: q.DocLines, Shape: q.Shape,
+		Overlap: q.Overlap, Facets: q.Facets,
 		Superseded: q.SupersededPath != "", AnswerTime: q.AnswerTime,
 	}
 
