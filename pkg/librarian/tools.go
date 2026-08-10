@@ -373,9 +373,27 @@ func SlotEvictee(approved []Hit, readN int) int {
 // unknown. This bound is what prevents burying foundational docs: a stable-topic query
 // whose top relevance hits are already the newest spends no slot.
 // It mutates approved in place and returns the promoted index, or -1.
-func recencySlotSwap(approved []Hit, readN int) int {
+// The two refinements, stated where they act:
+//
+//   - protected: paths the cross-encoder PICKED for this query. The slot exists to
+//     correct a fused ranking's blindness to recency — a ranking assembled without
+//     reading anything. A seat won by the judge
+//     is not the slot's to spend.
+//
+//   - served: paths whose content this attempt has already put in front of the model.
+//     The slot's purpose is that a newer document is actually READ; promoting an
+//     already-served document renders as an already-served marker, so the swap would
+//     spend a seat to display a marker — strictly worse than either document's content
+//     whichever arm is running.
+func recencySlotSwap(approved []Hit, readN int, protected, served func(string) bool) int {
 	if recencySlotCount == 0 || readN <= 0 || readN >= len(approved) {
 		return -1
+	}
+	if protected == nil {
+		protected = func(string) bool { return false }
+	}
+	if served == nil {
+		served = func(string) bool { return false }
 	}
 	// Newest of the top readN relevance hits, by the temporal comparator (filename
 	// day, then commit time for same-day ties).
@@ -388,10 +406,11 @@ func recencySlotSwap(approved []Hit, readN int) int {
 	// The best cosine is taken over the WHOLE set, so the bar is the same number
 	// whichever hit is being judged.
 	top, measured := SlotSimilarityTop(approved)
-	// Newest ELIGIBLE hit strictly outside the top readN.
+	// Newest ELIGIBLE hit strictly outside the top readN. An already-served outsider
+	// is not eligible: its promotion would render as a marker, not content.
 	best := -1
 	for i := readN; i < len(approved); i++ {
-		if !SlotEligible(approved[i], top, measured) {
+		if !SlotEligible(approved[i], top, measured) || served(approved[i].Path) {
 			continue
 		}
 		if best < 0 || HitLater(approved[i], approved[best]) {
@@ -404,6 +423,13 @@ func recencySlotSwap(approved []Hit, readN int) int {
 		return -1
 	}
 	evict := SlotEvictee(approved, readN)
+	// The seat the judge seated is not the slot's to spend: decline rather than pick a
+	// different victim, because SlotEvictee's choice IS the principled one (the oldest
+	// non-first seat) and evicting anyone else would bring back the eviction of a newer
+	// document under a new name.
+	if protected(approved[evict].Path) {
+		return -1
+	}
 	approved[evict], approved[best] = approved[best], approved[evict]
 	return evict
 }
@@ -570,7 +596,9 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem 
 		// beyond the auto-read cut AND strictly newer than the top slots, swap it in so
 		// a later document that reverses an earlier one is actually read (paired with
 		// the corpus's guarantee that the newest match survives search truncation).
-		recencySlotSwap(approved, readN)
+		// The judge's picks are protected and served outsiders are ineligible — see
+		// recencySlotSwap.
+		recencySlotSwap(approved, readN, rr.pickedFor(args.Query), mem.held)
 
 		// Temporal position within THIS result set, computed once over the final set —
 		// after the trim and after the slot swap, so the ranks describe exactly the
