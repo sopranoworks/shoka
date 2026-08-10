@@ -428,6 +428,18 @@ func (c *Corpus) questionVector(ctx context.Context) []float64 {
 	return vec
 }
 
+// QuestionAnchorState reports whether the question embedding behind the judged window's
+// question anchor was attempted and whether it succeeded. It exists for the measuring
+// instrument: the anchor's failure is deliberately silent in the product (an enrichment
+// must not fail a search), which means a run whose judge saw anchor-less passages is
+// otherwise indistinguishable from one whose judge saw anchored ones — and 2026-08-10's
+// investigation needed exactly that distinction to rule a mechanism in or out.
+func (c *Corpus) QuestionAnchorState() (tried, ok bool) {
+	c.questionMu.Lock()
+	defer c.questionMu.Unlock()
+	return c.questionVecTried, len(c.questionVec) > 0
+}
+
 // hitsFromMatches maps ranked storage matches to librarian hits, preserving R1's
 // contract for a semantic hit: Offset is the matched chunk's 0-based line, and the
 // snippet is a ONE-LINE excerpt of that span. The collapse matters — the search
