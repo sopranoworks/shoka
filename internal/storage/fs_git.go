@@ -306,6 +306,18 @@ type FSGitStorage struct {
 	// ordering guarantee (cancel-before-Close) the current shutdown path does not
 	// make, and could deadlock. The test owns the cancel+join.
 	idxSweepWG sync.WaitGroup
+
+	// vecWorkerWG tracks the StartVectorWorker goroutine, for exactly the reason
+	// idxSweepWG tracks the sweep and on exactly the same terms (2026-08-09). The vector
+	// worker writes into the project repo — it embeds and stores chunks — so a test whose
+	// t.TempDir() cleanup runs while it is mid-write sees RemoveAll fail with "directory
+	// not empty". That is what TestVector_WriteEnqueuesAndWorkerProcesses hit under
+	// -race -count=30: cancel() only SIGNALS the loop, and nothing joined it.
+	//
+	// Like idxSweepWG it is deliberately NOT awaited by Close: the loop exits only when its
+	// context is cancelled, and Close makes no cancel-before-Close ordering guarantee, so
+	// awaiting it there could deadlock. The test owns the cancel+join.
+	vecWorkerWG sync.WaitGroup
 }
 
 // Options carries the storage-redesign tunables (§12). Zero values take the
