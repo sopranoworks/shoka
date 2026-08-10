@@ -55,6 +55,16 @@ type Config struct {
 	RerankURL    string `yaml:"rerank_url" json:"rerank_url"`
 	RerankModel  string `yaml:"rerank_model" json:"rerank_model"`
 	EffectiveCtx int    `yaml:"-" json:"effective_ctx"` // probed per config, not set in YAML
+
+	// CanonicalizeState displaces the chat backend's KV-prefix cache before every ask,
+	// so each ask is evaluated from the same canonical state instead of whatever state
+	// the preceding requests left. Measured 2026-08-10: a byte-identical request returns
+	// DIFFERENT completions at temperature 0 depending on the cached-prefix length its
+	// prompt was evaluated under (each variant stable while the state is unchanged), so
+	// two runs are comparable only if their evaluation states match. Costs four short
+	// generations (~10s) per ask; off by default because a single-arm run does not need
+	// it — it exists for comparisons.
+	CanonicalizeState bool `yaml:"canonicalize_state" json:"canonicalize_state"`
 }
 
 // Tier groups cases by cost so an operator can select a subset.

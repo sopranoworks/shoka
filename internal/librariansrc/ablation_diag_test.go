@@ -35,6 +35,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -129,6 +130,11 @@ func TestAblationLive(t *testing.T) {
 		cfg.EmbedModel = ablStr("SHOKA_ABLATE_EMBED", "nomic-embed-text")
 		arm.mutate(&cfg)
 		cfg.Name = arm.name
+		// Every arm asks from the same canonical backend state. Without this, a
+		// byte-identical request can return different completions depending on the
+		// KV-prefix state the preceding asks left (measured 2026-08-10, full capture),
+		// and a one-question difference between arms cannot be attributed to the arm.
+		cfg.CanonicalizeState = true
 
 		// Prove the arm's backend answers BEFORE measuring, and fail naming what was
 		// configured — the same rule the xrerank harness has always enforced. An arm
@@ -146,21 +152,48 @@ func TestAblationLive(t *testing.T) {
 				arm.name, cfg.RerankURL)
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		// trials > 1 REPLICATES every cell under the canonicalized state. Two runs of a
+		// deterministic computation from the same state agree; a cell whose replicates
+		// disagree is bistable at the instrument's resolution and must be reported as
+		// undecidable, not averaged — measured 2026-08-10, one question stayed bistable
+		// even from a canonicalized state.
+		trials := ablInt("SHOKA_ABLATE_TRIALS", 1)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(trials)*30*time.Minute)
 		done := 0
 		start := time.Now()
-		rep, err := libbench.RunGenerated(ctx, cfg, spec, 1, libbench.GenRunOptions{
+		rep, err := libbench.RunGenerated(ctx, cfg, spec, trials, libbench.GenRunOptions{
 			Cache:      cache,
 			AskTimeout: 8 * time.Minute,
 			Progress: func(row libbench.GenRow) {
 				done++
-				t.Logf("  [%s %2d/%d] %s answerable=%v correct=%v %dms",
-					arm.name, done, spec.Questions, row.QuestionID,
-					row.Answerable, row.Correct, row.WallMS)
+				t.Logf("  [%s %2d/%d] %s trial=%d answerable=%v correct=%v %dms",
+					arm.name, done, spec.Questions*trials, row.QuestionID,
+					row.Trial, row.Answerable, row.Correct, row.WallMS)
 			},
 		})
 		cancel()
 		require.NoError(t, err, "arm %s", arm.name)
+
+		// Per-cell stability: the verdict may use a cell only if its replicates agree.
+		if trials > 1 {
+			grades := map[string][]bool{}
+			for _, row := range rep.Rows {
+				if !row.Excluded {
+					grades[row.QuestionID] = append(grades[row.QuestionID], row.Correct)
+				}
+			}
+			var unstable []string
+			for qid, gs := range grades {
+				for _, g := range gs[1:] {
+					if g != gs[0] {
+						unstable = append(unstable, qid)
+						break
+					}
+				}
+			}
+			sort.Strings(unstable)
+			t.Logf("STABILITY %-10s unstable cells: %d %v", arm.name, len(unstable), unstable)
+		}
 
 		if outDir != "" {
 			blob, mErr := json.MarshalIndent(rep, "", " ")

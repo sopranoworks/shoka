@@ -70,11 +70,17 @@ type GenRow struct {
 	// because an arm whose judge failed on EVERY call is otherwise indistinguishable in
 	// a recording from an arm that reranked — which is how every ablation before
 	// 2026-08-10 reported a never-consulted cross-encoder's arm as the cross-encoder's.
-	RerankCalls    int    `json:"rerank_calls"`
-	RerankDegraded int    `json:"rerank_degraded"`
-	WallMS         int64  `json:"wall_ms"`
-	Excluded       bool   `json:"excluded"`
-	Error          string `json:"error"`
+	RerankCalls    int `json:"rerank_calls"`
+	RerankDegraded int `json:"rerank_degraded"`
+	// QuestionAnchorTried / QuestionAnchorOK persist whether the judged window's question
+	// anchor had a question vector to work from. The product keeps that failure silent by
+	// design, so without this record a run whose judge saw anchor-less passages reads
+	// exactly like one whose judge saw anchored ones (2026-08-10).
+	QuestionAnchorTried bool   `json:"question_anchor_tried"`
+	QuestionAnchorOK    bool   `json:"question_anchor_ok"`
+	WallMS              int64  `json:"wall_ms"`
+	Excluded            bool   `json:"excluded"`
+	Error               string `json:"error"`
 }
 
 // GenRunReport is one configuration's run over one generated corpus.
@@ -312,6 +318,21 @@ func askOne(
 		Superseded: q.SupersededPath != "", AnswerTime: q.AnswerTime,
 	}
 
+	if cfg.CanonicalizeState {
+		if err := CanonicalizeBackendState(ctx, client); err != nil {
+			row.Excluded = true
+			row.Error = "canonicalize state: " + err.Error()
+			return row
+		}
+		if cfg.Rerank && cfg.RerankURL != "" {
+			if err := CanonicalizeJudgeState(ctx, librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel)); err != nil {
+				row.Excluded = true
+				row.Error = "canonicalize judge state: " + err.Error()
+				return row
+			}
+		}
+	}
+
 	c := librariansrc.NewCorpus(store, ns, proj).WithLogger(discardLogger())
 	if embedder != nil {
 		c.WithVectorSearch(s)
@@ -353,6 +374,7 @@ func askOne(
 	row.SearchExhausted = res.Trace.SearchExhausted
 	row.RerankCalls = res.Trace.RerankCalls
 	row.RerankDegraded = res.Trace.RerankDegraded
+	row.QuestionAnchorTried, row.QuestionAnchorOK = c.QuestionAnchorState()
 	for _, call := range res.Calls {
 		row.Tools = append(row.Tools, call.Tool)
 		if call.Tool == "read" && !call.Refused && call.Path != "" {
