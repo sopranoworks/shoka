@@ -51,6 +51,16 @@ type HybridSearcher interface {
 	SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int) (storage.HybridSearchResult, error)
 }
 
+// QuestionAnchorer is the optional capability behind the reranker's question-anchored
+// judged window (2026-08-10): given an embedding of the QUESTION, name the start line of
+// a file's most question-relevant stored chunk. *storage.FSGitStorage satisfies it via
+// BestChunkFor over the chunk vectors the index already holds, so the lookup costs no
+// embedding call. Absence of the capability, of the index, or of the file's chunks all
+// mean "no anchor", and the hit keeps only the anchors it already had.
+type QuestionAnchorer interface {
+	BestChunkFor(namespace, projectName, path string, vec []float64) (int, bool)
+}
+
 // Corpus adapts one Shoka project to librarian.Corpus.
 type Corpus struct {
 	store     Store
@@ -61,6 +71,14 @@ type Corpus struct {
 	namespace string
 	project   string
 	logger    *slog.Logger
+
+	// questionVec caches the question's embedding for QuestionAnchorer lookups: one
+	// Corpus serves one Ask, so the question is embedded at most once per Ask however
+	// many searches the loop issues. questionVecTried distinguishes "not yet embedded"
+	// from "embedding failed" so a broken embedder is not retried on every search.
+	questionMu       sync.Mutex
+	questionVec      []float64
+	questionVecTried bool
 
 	// lastCoverage is the lexical coverage of the most recent Search, for
 	// librarian.LexicalCoverage. Guarded because Search may be called from the tool
@@ -356,6 +374,7 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 	c.noteCoverage(coverageOf(res.Terms, res.Degraded))
 	hits := hitsFromMatches(res.Matches)
 	c.populateModified(hits)
+	c.populateQuestionAnchors(ctx, hits)
 	hits = recencyPreservingTruncate(hits, limit)
 	log.Debug("corpus search",
 		slog.Int("hybrid_matches", len(res.Matches)),
@@ -363,6 +382,50 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 		slog.Bool("degraded", res.Degraded),
 		slog.Int64("hybrid_ms", time.Since(start).Milliseconds()))
 	return hits, nil
+}
+
+// populateQuestionAnchors sets each hit's QuestionOffset to the start line of its most
+// question-relevant stored chunk, when that is a place no existing anchor names. It
+// needs three things at once — the chunk-filter question, an embedder for it, and a
+// vector searcher that can look chunks up — and quietly does nothing when any is
+// absent, which is the honest fallback §1.3 of the 2026-08-10 directive requires: a
+// hit with no question anchor keeps the anchors it already had, never a fabricated one.
+func (c *Corpus) populateQuestionAnchors(ctx context.Context, hits []librarian.Hit) {
+	anchorer, ok := c.vec.(QuestionAnchorer)
+	if !ok || c.embedder == nil || c.query == "" {
+		return
+	}
+	vec := c.questionVector(ctx)
+	if len(vec) == 0 {
+		return
+	}
+	for i := range hits {
+		if start, found := anchorer.BestChunkFor(c.namespace, c.project, hits[i].Path, vec); found {
+			s := start
+			hits[i].QuestionOffset = &s
+		}
+	}
+}
+
+// questionVector embeds the Ask's question once and caches it for every later search
+// of the same Corpus. A failure is cached too — the loop issues several searches, and
+// re-embedding against a backend that just failed would add latency to every one of
+// them for the same nil.
+func (c *Corpus) questionVector(ctx context.Context) []float64 {
+	c.questionMu.Lock()
+	defer c.questionMu.Unlock()
+	if c.questionVecTried {
+		return c.questionVec
+	}
+	c.questionVecTried = true
+	vec, err := c.embedder.EmbedText(ctx, c.query)
+	if err != nil {
+		c.log().Debug("question anchor: embedding failed; hits keep their existing anchors",
+			slog.String("error", err.Error()))
+		return nil
+	}
+	c.questionVec = vec
+	return vec
 }
 
 // hitsFromMatches maps ranked storage matches to librarian hits, preserving R1's
