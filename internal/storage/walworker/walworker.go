@@ -403,7 +403,20 @@ func (p *Pool) runQuarantine(head wal.EntryHead, entry wal.Entry) bool {
 		p.quarantineFailed.Add(1)
 		return false
 	}
-	_ = p.log.Remove(uint64(head.Seq))
+	// Counted BEFORE the removal, and that order is load-bearing too (2026-08-09).
+	//
+	// The deposit above is what makes the entry quarantined: its content is preserved and
+	// nothing further can lose it. The WAL removal is the bookkeeping that follows, and its
+	// error is deliberately discarded — a failure there leaves a replayable entry, not a lost
+	// one. So the counter is accurate the moment the deposit returns.
+	//
+	// Counting AFTER the removal opened a window in which the WAL is already drained and the
+	// counter still reads zero, so anything that waits for the drain and then reads Stats()
+	// can observe a quarantine that has not been counted. That is what it is: an entry left
+	// the WAL and the number that explains why had not caught up. It showed as a 1-in-30
+	// failure of TestPool_BackstopQuarantinesUnclassifiedStuckEntry under a loaded gate and
+	// never in isolation, because contention is what widens the gap between the two lines.
 	p.quarantinedTotal.Add(1)
+	_ = p.log.Remove(uint64(head.Seq))
 	return true
 }
