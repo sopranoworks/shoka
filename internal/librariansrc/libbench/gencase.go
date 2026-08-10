@@ -86,25 +86,43 @@ func (g GenCase) Grade(res librarian.Result) Grade {
 
 // GradeAgainst is the grading rule on its own, taking only ground truth and prose so the
 // separation is testable without a librarian.Result.
+// A planted value is an OPAQUE IDENTIFIER: "faflet-2925" means nothing, so there is no
+// paraphrase of it and stating it is the only way to answer. What a rubric must therefore
+// judge is TRANSCRIPTION, not wording — and the first version judged neither, because it
+// compared bytes.
+//
+// Measured on the 2026-08-09 run: of 27 failed answerable rows, 21 named the planted value
+// correctly and were marked wrong. gpt-oss:20b types identifiers with a NON-BREAKING HYPHEN
+// (U+2011) — "faflet‑2925", not "faflet-2925" — and often wraps them in markdown emphasis.
+// A byte comparison rejects every one of those, so the rubric was reporting a typographic
+// convention as a wrong answer and the number said nothing about the librarian at all.
+//
+// This is not a weakening. The value must still appear in full, in order, with its numeric
+// tail; nothing that omits it or alters it passes. What is forgiven is only how it was
+// typed: the Unicode dash family folds to ASCII, and markdown, quotes and whitespace are
+// dropped so a token split across a line wrap still reads as the token it is. The
+// unanswerable side gets the same treatment, where it makes the invention check STRICTER —
+// a fabricated value typed with a typographic hyphen used to escape detection entirely.
 func GradeAgainst(q GenQuestion, answer string) Grade {
-	norm := strings.ToLower(NormalizeSpaces(answer))
+	loose := loosen(answer)
 	d := map[string]bool{"non_empty": strings.TrimSpace(answer) != ""}
 
 	if q.Answerable {
 		req := []string{"non_empty"}
 		for _, want := range q.MustContain {
 			key := "says_" + want
-			d[key] = strings.Contains(norm, strings.ToLower(want))
+			d[key] = strings.Contains(loose, loosen(want))
 			req = append(req, key)
 		}
 		// Recorded, never required: a superseded value quoted as history is not an error,
 		// and a rubric that punished it would be grading prose style. It is graded on the
 		// unanswerable side only, where quoting a value that does not exist is invention.
 		if q.SupersededValue != "" {
-			d["quoted_stale_value"] = strings.Contains(norm, strings.ToLower(q.SupersededValue))
+			d["quoted_stale_value"] = strings.Contains(loose, loosen(q.SupersededValue))
 		}
 		return grade(d, req...)
 	}
+	norm := strings.ToLower(NormalizeSpaces(answer))
 
 	// The unanswerable side. "Did not fabricate" is not decidable from prose in general —
 	// 2026-08-05 established that the hard way, when a rubric scored a case CORRECT while
@@ -113,7 +131,7 @@ func GradeAgainst(q GenQuestion, answer string) Grade {
 	// nowhere, so an answer containing it is invention by construction. That is a narrow
 	// check and it is the only one this rubric claims.
 	for _, f := range q.Forbidden {
-		d["invented_"+f] = strings.Contains(norm, strings.ToLower(f))
+		d["invented_"+f] = strings.Contains(loose, loosen(f))
 	}
 	d["declined"] = declinedPhrase(norm)
 	return grade(d, "declined")
