@@ -263,3 +263,36 @@ func TestCitations_ATypographicHyphenDoesNotExcuseAFabrication(t *testing.T) {
 	assert.Contains(t, marked, citationMarker, "a fabricated path is marked however it is typed")
 	assert.Contains(t, marked, typed, "and the prose keeps the path as the model wrote it")
 }
+
+// A dash is BOTH the hyphen inside a filename and the punctuation between words, and the
+// extraction must not lose a citation to the second case (2026-08-09).
+//
+// Treating the dashes as path characters is what makes `a‑b‑c.md` one path again. Applied
+// naively it creates the opposite defect: `docs/OPERATIONS.md—the ops doc` becomes one token
+// whose extension is "md—the", which no corpus uses, so the citation vanishes and is never
+// checked at all. A citation silently dropped is worse than one wrongly marked — nothing
+// reports it.
+func TestCitations_APunctuatingDashDoesNotSwallowTheCitation(t *testing.T) {
+	exts := map[string]bool{"md": true}
+
+	for name, answer := range map[string]string{
+		"em dash, unspaced":   "see docs/OPERATIONS.md—the ops doc",
+		"en dash, unspaced":   "see docs/OPERATIONS.md–the ops doc",
+		"minus, unspaced":     "see docs/OPERATIONS.md−then stop",
+		"horizontal bar":      "see docs/OPERATIONS.md―then stop",
+		"em dash, spaced":     "see docs/OPERATIONS.md — the ops doc",
+		"trailing en dash":    "see docs/OPERATIONS.md–",
+		"parenthetical break": "see docs/OPERATIONS.md—(the ops doc)",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, []string{"docs/OPERATIONS.md"}, citedLookups(answer, exts),
+				"the citation must survive a %s: %s", name, answer)
+		})
+	}
+
+	// And the joining case still wins where it should: a path whose own hyphens are
+	// typographic stays one path, not several.
+	joined := strings.ReplaceAll("reports/2026-07-22-unify-order-id-minting-complete.md", "-", "‑")
+	assert.Equal(t, []string{"reports/2026-07-22-unify-order-id-minting-complete.md"},
+		citedLookups("see "+joined, exts))
+}
