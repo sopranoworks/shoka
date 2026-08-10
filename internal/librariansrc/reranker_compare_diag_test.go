@@ -300,18 +300,36 @@ func (c xrerankConfig) score(ctx context.Context, query string, docs []string) (
 	return s, took, 0, err
 }
 
+// scoreRerank mirrors the SHIPPED client's shape (pkg/librarian/crossencoder.go): one
+// (query, passage) pair per request, sequentially. It changed 2026-08-10 when the
+// shipped client did, because this harness measures the shipped shape and a harness
+// still batching would measure the position artefact the fix removed.
 func (c xrerankConfig) scoreRerank(ctx context.Context, query string, docs []string) ([]float64, time.Duration, error) {
-	body := map[string]any{"query": query, "documents": docs, "top_n": len(docs)}
+	out := make([]float64, len(docs))
+	var total time.Duration
+	for i, d := range docs {
+		score, took, err := c.scoreRerankOne(ctx, query, d)
+		total += took
+		if err != nil {
+			return nil, total, fmt.Errorf("passage %d of %d: %w", i+1, len(docs), err)
+		}
+		out[i] = score
+	}
+	return out, total, nil
+}
+
+func (c xrerankConfig) scoreRerankOne(ctx context.Context, query, doc string) (float64, time.Duration, error) {
+	body := map[string]any{"query": query, "documents": []string{doc}, "top_n": 1}
 	if c.model != "" {
 		body["model"] = c.model
 	}
 	buf, err := json.Marshal(body)
 	if err != nil {
-		return nil, 0, err
+		return 0, 0, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(buf))
 	if err != nil {
-		return nil, 0, err
+		return 0, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	xrerankCapture("req", buf, req.Header)
@@ -319,33 +337,29 @@ func (c xrerankConfig) scoreRerank(ctx context.Context, query string, docs []str
 	start := time.Now()
 	resp, err := (&http.Client{Timeout: 20 * time.Minute}).Do(req)
 	if err != nil {
-		return nil, time.Since(start), err
+		return 0, time.Since(start), err
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	took := time.Since(start)
 	xrerankCapture("resp", raw, resp.Header)
 	if resp.StatusCode != http.StatusOK {
-		return nil, took, fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return 0, took, fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	var reply xrerankReply
 	if err := json.Unmarshal(raw, &reply); err != nil {
-		return nil, took, fmt.Errorf("unparseable reply: %v: %s", err, strings.TrimSpace(string(raw)))
+		return 0, took, fmt.Errorf("unparseable reply: %v: %s", err, strings.TrimSpace(string(raw)))
 	}
 	if reply.Error != nil {
-		return nil, took, fmt.Errorf("backend error: %v", reply.Error)
+		return 0, took, fmt.Errorf("backend error: %v", reply.Error)
 	}
-	if len(reply.Results) != len(docs) {
-		return nil, took, fmt.Errorf("scored %d of %d passages", len(reply.Results), len(docs))
+	if len(reply.Results) != 1 {
+		return 0, took, fmt.Errorf("scored %d results for 1 passage", len(reply.Results))
 	}
-	out := make([]float64, len(docs))
-	for _, r := range reply.Results {
-		if r.Index < 0 || r.Index >= len(docs) {
-			return nil, took, fmt.Errorf("index %d out of range for %d passages", r.Index, len(docs))
-		}
-		out[r.Index] = r.Score
+	if reply.Results[0].Index != 0 {
+		return 0, took, fmt.Errorf("index %d out of range for 1 passage", reply.Results[0].Index)
 	}
-	return out, took, nil
+	return reply.Results[0].Score, took, nil
 }
 
 // xrerankOrder returns the candidate indices sorted by descending score, ties broken by
