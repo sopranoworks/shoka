@@ -16,11 +16,13 @@ package tests
 import (
 	"context"
 	"fmt"
+	mrand "math/rand/v2"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -60,49 +62,69 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// freePort returns a currently-free TCP port on the loopback interface by binding
-// :0, reading the assigned port, and releasing the listener. There is an
-// unavoidable window between releasing the listener here and the server re-binding
-// the port, during which a concurrent binder (another package's harness under the
-// whole-module `go test -race -count=30 ./...` gate) can steal it. That
-// close-before-rebind TOCTOU is closed STRUCTURALLY by startLiveServer, which
-// detects the resulting bind-failure process exit and relaunches on a freshly
-// chosen port (see startLiveServer / awaitReady) — never by widening this window
-// or sleeping.
-// handedOutPorts records every port freePort has ever returned in this process, so
-// no number is issued twice.
-//
-// freePort binds :0, reads the number and CLOSES the listener, which means the port
-// returns to the ephemeral pool immediately. A later freePort call — or any other
-// ephemeral bind in the same binary — can then be handed the same number. Under
-// `-race -count=30` the whole package cycles through many servers, so that
-// collision is reachable, and it is not benign: TestStartup_DeclaredUnreachable
-// watches its two ports and fails if ANYTHING accepts on them, so another test's
-// server landing on a recycled number reads as "a half-started server opened a
-// port" — a false accusation of the exact defect that test exists to catch.
-//
-// Never reusing a number removes that class. The kernel will not hand the same port
-// to two SIMULTANEOUS listeners, so the only route to a collision was sequential
-// reuse after the close, and this closes it.
+// handedOutPorts records every port freePort has ever returned in this process, so no
+// number is issued twice. It is one of two guards; the other is the range itself — see
+// reservablePortRange, which explains why a number drawn from the kernel's ephemeral pool
+// could be stolen by a concurrent binder in the same binary and why this one cannot.
 var handedOutPorts sync.Map
 
 func freePort(t *testing.T) int {
 	t.Helper()
-	for attempt := 0; attempt < 50; attempt++ {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
+	lo, hi := reservablePortRange()
+	for attempt := 0; attempt < 200; attempt++ {
+		p := lo + mrand.IntN(hi-lo+1)
+		if _, seen := handedOutPorts.LoadOrStore(p, true); seen {
+			continue
+		}
+		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p))
 		if err != nil {
-			t.Fatalf("freePort: %v", err)
+			continue // something outside this process holds it
 		}
-		p := l.Addr().(*net.TCPAddr).Port
 		l.Close()
-		if _, seen := handedOutPorts.LoadOrStore(p, true); !seen {
-			return p
-		}
-		// Already issued to another test in this process; the kernel recycled it.
-		// Ask again rather than hand out a number someone else may be binding.
+		return p
 	}
-	t.Fatalf("freePort: could not obtain an unused port after 50 attempts")
+	t.Fatalf("freePort: could not obtain an unused port after 200 attempts in %d-%d", lo, hi)
 	return 0
+}
+
+// reservablePortRange returns a port range the kernel will NEVER hand out on its own.
+//
+// A port is reserved here by binding it, learning the number, and closing the listener —
+// there is no way to hold it, because the whole point of the fail-fast test is that OUR
+// server must be free to bind it and provably does not. That leaves a window, and the
+// window used to be fatal: freePort asked for 127.0.0.1:0, so it drew from the kernel's
+// EPHEMERAL range, which is exactly where every httptest server in this package also draws
+// from. A concurrent test could therefore be handed the number this one had just reserved,
+// bind it, accept a connection inside the probe window, and shut down again before the
+// foreignListener guard looked — so the run failed claiming a half-started server, when
+// nothing of the sort had happened. It showed as a 1-in-30 failure of
+// TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero under a loaded gate.
+//
+// Choosing BELOW ip_local_port_range closes the window rather than narrowing it: an
+// automatic assignment cannot land outside that range, so no `:0` listen anywhere in the
+// process can collide with a number handed out here. handedOutPorts still prevents this
+// helper from issuing the same number twice, and the bind check still rejects a port some
+// other process on the machine holds.
+func reservablePortRange() (int, int) {
+	lo, hi := 20000, 30000
+	b, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range")
+	if err != nil {
+		return lo, hi // not Linux, or unreadable: the defaults sit below the usual range
+	}
+	f := strings.Fields(string(b))
+	if len(f) != 2 {
+		return lo, hi
+	}
+	low, err := strconv.Atoi(f[0])
+	if err != nil || low <= 1024 {
+		return lo, hi
+	}
+	// A thousand ports immediately below the ephemeral range, kept clear of the
+	// well-known range at the bottom.
+	if top := low - 1; top > 11024 {
+		return max(1024, top-9999), top
+	}
+	return lo, hi
 }
 
 // mcpEndpoint builds the canonical Streamable HTTP endpoint URL for a port.
