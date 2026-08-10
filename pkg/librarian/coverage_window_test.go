@@ -151,8 +151,7 @@ func TestCoverageWindow_SameRetrievalSameVerdictWithAndWithoutAReranker(t *testi
 	off := runSearch(t, plain, nil)
 
 	reranked := &covCorpus{lexical: theBiteCase(), known: true}
-	s := newRerankServer(t)
-	s.scores = make([]float64, 30)
+	s := newRerankServer(t) // every passage scores the server's default 0
 	on := runSearch(t, reranked, ceReranker(s.encoder()))
 
 	assert.Equal(t, []int{10}, plain.gotLimits, "without a reranker the caller's limit is used")
@@ -179,8 +178,7 @@ func TestCoverageWindow_ALimitlessSearchIsObservedTheSameWay(t *testing.T) {
 	off := runSearchNoLimit(t, plain, nil)
 
 	reranked := &covCorpus{lexical: append([]bool(nil), lex...), known: true}
-	s := newRerankServer(t)
-	s.scores = make([]float64, 30)
+	s := newRerankServer(t) // every passage scores the server's default 0
 	on := runSearchNoLimit(t, reranked, ceReranker(s.encoder()))
 
 	assert.Equal(t, off, on, "a limit-less search must be observed identically in both arms")

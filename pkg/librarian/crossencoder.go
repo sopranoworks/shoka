@@ -42,17 +42,20 @@ type CrossEncoder interface {
 var ErrNoCrossEncoder = errors.New("librarian: no cross-encoder endpoint configured")
 
 const (
-	// crossEncoderTimeout bounds one rerank call. A cross-encoder scores a 30-passage
-	// batch in about 5s on a GPU and about 32s on a CPU (measured), so this is generous
-	// by design: the failure it guards against is a hung endpoint, not a slow one, and
-	// timing out a working reranker would degrade a query for no reason.
+	// crossEncoderTimeout bounds one HTTP request, which since 2026-08-10 carries ONE
+	// (query, passage) pair. A pair scores in well under a second on a GPU and a few
+	// seconds on a CPU, so this is generous by design: the failure it guards against is
+	// a hung endpoint, not a slow one, and timing out a working reranker would degrade
+	// a query for no reason. The whole scoring loop is additionally bounded by the
+	// caller's context.
 	crossEncoderTimeout = 5 * time.Minute
 )
 
 // HTTPCrossEncoder speaks the /v1/rerank request shape that llama.cpp, TEI and the
 // hosted rerank APIs share: {query, documents, top_n} in, {results:[{index, relevance_score}]}
-// out. The model field is sent only when configured, because a single-model server
-// rejects or ignores it.
+// out — with a ONE-ELEMENT document list per request; see Rerank for why the batch
+// dimension is deliberately unused. The model field is sent only when configured,
+// because a single-model server rejects or ignores it.
 type HTTPCrossEncoder struct {
 	url    string
 	model  string
@@ -97,11 +100,27 @@ type crossEncoderReply struct {
 
 // Rerank scores every passage and returns the scores in passage order.
 //
+// ONE (query, passage) PAIR PER REQUEST. A cross-encoder is a function of one pair; the
+// batch dimension exists to amortise a forward pass, and the endpoint this client serves
+// was measured breaking exactly there (d09e40b): two byte-identical pairs in one request
+// score differently by position — sixty copies of one passage alternate between two
+// values — so an ordering built over a shared batch compares numbers that are functions
+// of WHERE a passage sat, not only of what it says. Sending each pair alone removes the
+// position for the artefact to depend on: there is no index but 0, and the request bytes
+// for a passage are identical whatever else is being scored.
+//
+// The requests are issued SEQUENTIALLY, which is a decision rather than an accident: the
+// measured backend serialises scoring regardless of request shape (9194dd1), so
+// concurrent requests would buy queueing rather than speed, and a burst of parallel
+// calls is the one client behaviour that could pressure a single-model server into
+// evicting what it has resident. Sequential requests cost the same total compute and
+// keep the client incapable of that.
+//
 // It returns an error rather than a partial or invented result on every unhappy path —
-// unreachable endpoint, non-200, unparseable body, wrong number of results, an index out
-// of range. The caller's contract is that an error means "keep the ranking you had", so a
-// half-answer must never reach it: a ranking assembled from some real scores and some
-// zeros looks measured and is not.
+// unreachable endpoint, non-200, unparseable body, no score, more than one score, an
+// index other than 0, a failure on any pair mid-loop. The caller's contract is that an
+// error means "keep the ranking you had", so a half-answer must never reach it: a
+// ranking assembled from some real scores and some zeros looks measured and is not.
 func (c *HTTPCrossEncoder) Rerank(ctx context.Context, query string, passages []string) ([]float64, error) {
 	if c == nil {
 		return nil, ErrNoCrossEncoder
@@ -109,52 +128,58 @@ func (c *HTTPCrossEncoder) Rerank(ctx context.Context, query string, passages []
 	if len(passages) == 0 {
 		return nil, nil
 	}
-	body := map[string]any{"query": query, "documents": passages, "top_n": len(passages)}
+	out := make([]float64, len(passages))
+	for i, p := range passages {
+		score, err := c.scorePair(ctx, query, p)
+		if err != nil {
+			return nil, fmt.Errorf("rerank %s: passage %d of %d: %w", c.url, i+1, len(passages), err)
+		}
+		out[i] = score
+	}
+	return out, nil
+}
+
+// scorePair scores one (query, passage) pair in its own request. The payload is the same
+// /v1/rerank shape as before with a one-element document list, so the endpoint contract
+// is unchanged — only the batching is gone.
+func (c *HTTPCrossEncoder) scorePair(ctx context.Context, query, passage string) (float64, error) {
+	body := map[string]any{"query": query, "documents": []string{passage}, "top_n": 1}
 	if c.model != "" {
 		body["model"] = c.model
 	}
 	buf, err := json.Marshal(body)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(buf))
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("rerank %s: %w", c.url, err)
+		return 0, err
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("rerank %s: status %d: %s", c.url, resp.StatusCode, snippet(raw))
+		return 0, fmt.Errorf("status %d: %s", resp.StatusCode, snippet(raw))
 	}
 	var reply crossEncoderReply
 	if err := json.Unmarshal(raw, &reply); err != nil {
-		return nil, fmt.Errorf("rerank %s: unparseable reply: %v: %s", c.url, err, snippet(raw))
+		return 0, fmt.Errorf("unparseable reply: %v: %s", err, snippet(raw))
 	}
 	if len(reply.Error) > 0 && string(reply.Error) != "null" {
-		return nil, fmt.Errorf("rerank %s: backend error: %s", c.url, snippet(reply.Error))
+		return 0, fmt.Errorf("backend error: %s", snippet(reply.Error))
 	}
-	if len(reply.Results) != len(passages) {
-		return nil, fmt.Errorf("rerank %s: scored %d of %d passages", c.url, len(reply.Results), len(passages))
+	if len(reply.Results) != 1 {
+		return 0, fmt.Errorf("scored %d results for 1 passage", len(reply.Results))
 	}
-	out := make([]float64, len(passages))
-	seen := make([]bool, len(passages))
-	for _, r := range reply.Results {
-		if r.Index < 0 || r.Index >= len(passages) {
-			return nil, fmt.Errorf("rerank %s: index %d out of range for %d passages", c.url, r.Index, len(passages))
-		}
-		if seen[r.Index] {
-			return nil, fmt.Errorf("rerank %s: index %d scored twice", c.url, r.Index)
-		}
-		seen[r.Index] = true
-		out[r.Index] = r.Score
+	if reply.Results[0].Index != 0 {
+		return 0, fmt.Errorf("index %d out of range for 1 passage", reply.Results[0].Index)
 	}
-	return out, nil
+	return reply.Results[0].Score, nil
 }
 
 // snippet bounds an error message so a backend that returns a page of HTML cannot fill
