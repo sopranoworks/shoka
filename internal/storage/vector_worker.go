@@ -37,7 +37,11 @@ func (s *FSGitStorage) StartVectorWorker(ctx context.Context, interval time.Dura
 	if !s.vecWorkerStarted.CompareAndSwap(false, true) {
 		return
 	}
-	go s.vectorWorkerLoop(ctx, interval)
+	s.vecWorkerWG.Add(1)
+	go func() {
+		defer s.vecWorkerWG.Done()
+		s.vectorWorkerLoop(ctx, interval)
+	}()
 }
 
 func (s *FSGitStorage) vectorWorkerLoop(ctx context.Context, interval time.Duration) {
