@@ -74,6 +74,28 @@ func setupVectorStore(t *testing.T) (*FSGitStorage, *fakeEmbedder) {
 		Model:      "test-model",
 		Dimensions: 4,
 	})
+
+	// Join the vector worker before t.TempDir() removes the directory it writes into.
+	//
+	// Registered AFTER newStore's own cleanups, so LIFO gives the order this needs:
+	// the test's `defer cancel()` runs first, then this join, then s.Close(), then the
+	// TempDir removal. Without it, cancel() only signals the loop and RemoveAll can catch
+	// it mid-write — "directory not empty", which is what
+	// TestVector_WriteEnqueuesAndWorkerProcesses hit once in a 30-run gate.
+	//
+	// Bounded rather than a bare Wait(): a test that starts the worker on a context it
+	// never cancels would otherwise hang here, and a hang is a worse failure than a
+	// message naming the goroutine that would not leave.
+	t.Cleanup(func() {
+		done := make(chan struct{})
+		go func() { s.vecWorkerWG.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			t.Error("vector worker did not exit after its context was cancelled; " +
+				"TempDir cleanup would race its writes")
+		}
+	})
 	return s, embedder
 }
 
