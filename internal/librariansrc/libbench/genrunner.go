@@ -86,6 +86,16 @@ type GenRunReport struct {
 	// and a group of three hundred read identically in a table otherwise.
 	Conditions map[string]map[string]int `json:"conditions"`
 
+	// Manifest is the ground truth for every question, carried so a recorded report can be
+	// RE-GRADED offline: manifest plus the answers in Rows is everything a grading rule
+	// needs, and neither the corpus nor a backend is required.
+	//
+	// It is here because a log of pass/fail alone cannot say what the model actually said —
+	// or whether the rubric was right to reject it — without repeating a run that takes
+	// hours. A measurement that cannot be re-examined without being repeated is not a
+	// measurement, it is a rumour.
+	Manifest []GenQuestion `json:"manifest"`
+
 	// Builds and IndexPasses are the property this runner exists for, recorded rather
 	// than described. Both must be 1 however many questions and trials were asked.
 	Builds      int `json:"builds"`
@@ -154,6 +164,7 @@ func RunGenerated(ctx context.Context, cfg Config, spec Spec, trials int, opts G
 		Seed: corpus.Seed, Spec: corpus.Spec, Config: cfg, Trials: trials,
 		Documents: len(corpus.Docs), Questions: len(corpus.Questions),
 		Conditions: corpus.Conditions(),
+		Manifest:   append([]GenQuestion(nil), corpus.Questions...),
 		Builds:     1, GenerateWall: time.Since(genStart),
 	}
 
