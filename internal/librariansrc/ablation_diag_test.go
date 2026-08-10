@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,10 +57,16 @@ func ablationArms() map[string]ablationArm {
 			c.Rerank = false
 			c.RerankURL = ""
 		}},
+		// The default names the ENDPOINT PATH, not the server root. The 2026-08-10 replay
+		// found the previous default ("http://localhost:11444") 404-ing on every call:
+		// the shipped client degrades silently by design, so the arm ran with a judge
+		// that was never consulted and reported the widened-fetch trajectory as the
+		// cross-encoder's doing. The probe in the loop below is what makes that
+		// impossible to repeat.
 		"rerank": {"rerank", func(c *libbench.Config) {
 			c.Rerank = true
 			if c.RerankURL == "" {
-				c.RerankURL = "http://localhost:11444"
+				c.RerankURL = "http://localhost:11444/v1/rerank"
 			}
 		}},
 		"nonotfound": {"nonotfound", func(c *libbench.Config) {
@@ -123,6 +130,22 @@ func TestAblationLive(t *testing.T) {
 		arm.mutate(&cfg)
 		cfg.Name = arm.name
 
+		// Prove the arm's backend answers BEFORE measuring, and fail naming what was
+		// configured — the same rule the xrerank harness has always enforced. An arm
+		// whose judge silently degrades on every call is not a rerank arm; it is the
+		// baseline trajectory shape reported under the wrong name, which is exactly
+		// what happened to every ablation before 2026-08-10.
+		if cfg.RerankURL != "" {
+			probeCtx, probeCancel := context.WithTimeout(context.Background(), time.Minute)
+			probe, perr := librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel).
+				Rerank(probeCtx, "probe", []string{"alpha", "beta"})
+			probeCancel()
+			require.NoError(t, perr, "arm %s: reranker at %s did not answer — nothing is substituted for it",
+				arm.name, cfg.RerankURL)
+			require.Len(t, probe, 2, "arm %s: reranker at %s scored the wrong number of passages",
+				arm.name, cfg.RerankURL)
+		}
+
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		done := 0
 		start := time.Now()
@@ -144,6 +167,22 @@ func TestAblationLive(t *testing.T) {
 			require.NoError(t, mErr)
 			require.NoError(t, os.WriteFile(
 				fmt.Sprintf("%s/%016x-%s.json", outDir, rep.Seed, arm.name), blob, 0o600))
+		}
+
+		// The measurement-side complement of the probe: the judge must have been
+		// CONSULTED, and never have degraded. In production a degrade costs one query
+		// its reranking and is rightly silent; in a measurement it silently swaps the
+		// arm for baseline, so here it is a failure.
+		calls, degraded := 0, 0
+		for _, row := range rep.Rows {
+			calls += row.RerankCalls
+			degraded += row.RerankDegraded
+		}
+		if cfg.RerankURL != "" {
+			require.Positive(t, calls, "arm %s: the reranker was never consulted", arm.name)
+			require.Zero(t, degraded,
+				"arm %s: %d of %d rerank attempts degraded — this arm did not measure the reranker",
+				arm.name, degraded, calls)
 		}
 
 		c := rep.Classify()

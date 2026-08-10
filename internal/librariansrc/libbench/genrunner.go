@@ -66,9 +66,15 @@ type GenRow struct {
 	Tools           []string `json:"tools"`
 	ReadPaths       []string `json:"read_paths"`
 	SearchExhausted bool     `json:"search_exhausted"`
-	WallMS          int64    `json:"wall_ms"`
-	Excluded        bool     `json:"excluded"`
-	Error           string   `json:"error"`
+	// RerankCalls / RerankDegraded persist the trace's reranker counters. They exist
+	// because an arm whose judge failed on EVERY call is otherwise indistinguishable in
+	// a recording from an arm that reranked — which is how every ablation before
+	// 2026-08-10 reported a never-consulted cross-encoder's arm as the cross-encoder's.
+	RerankCalls    int    `json:"rerank_calls"`
+	RerankDegraded int    `json:"rerank_degraded"`
+	WallMS         int64  `json:"wall_ms"`
+	Excluded       bool   `json:"excluded"`
+	Error          string `json:"error"`
 }
 
 // GenRunReport is one configuration's run over one generated corpus.
@@ -345,6 +351,8 @@ func askOne(
 	row.Answer = res.Answer
 	row.Steps = res.Trace.Steps
 	row.SearchExhausted = res.Trace.SearchExhausted
+	row.RerankCalls = res.Trace.RerankCalls
+	row.RerankDegraded = res.Trace.RerankDegraded
 	for _, call := range res.Calls {
 		row.Tools = append(row.Tools, call.Tool)
 		if call.Tool == "read" && !call.Refused && call.Path != "" {
