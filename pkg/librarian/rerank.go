@@ -224,6 +224,26 @@ func (r *reranker) cached(query string) ([]string, bool) {
 	return v, ok
 }
 
+// pickedFor reports whether a path is among the picks this reranker produced for query,
+// as a predicate for the recency slot: a seat the judge chose by reading the passages is
+// not the slot's to spend on a date. A nil reranker, a judge that degraded, or a query
+// never reranked all yield a predicate that is false everywhere — the slot then behaves
+// exactly as it did before the judge existed.
+func (r *reranker) pickedFor(query string) func(string) bool {
+	if r == nil {
+		return nil
+	}
+	picked, ok := r.cached(query)
+	if !ok || len(picked) == 0 {
+		return nil
+	}
+	set := make(map[string]bool, len(picked))
+	for _, p := range picked {
+		set[p] = true
+	}
+	return func(path string) bool { return set[path] }
+}
+
 func (r *reranker) store(query string, picked []string) {
 	r.mu.Lock()
 	r.cache[query] = picked
@@ -289,17 +309,33 @@ func (r *reranker) passage(ctx context.Context, h Hit, read func(context.Context
 // pretending the two are contiguous.
 const passageJoin = " … "
 
-// passageLines returns the distinct positions a candidate is read at, in document order:
-// the hit's own line, and the document's best chunk when the corpus determined a different
-// one. Ascending so the passage reads in the order the document does.
+// passageLines returns the distinct positions a candidate is judged at, in document
+// order: the hit's own line, the document's best chunk against the QUERY when the corpus
+// determined a different one, and the best chunk against the QUESTION (2026-08-10) —
+// which is what the judge is actually asked about, and which the first two anchors can
+// both miss when the query's match is a title and the answer sits deep. Duplicates
+// collapse, so a document whose anchors agree is judged on one window exactly as before,
+// and a hit carrying no question anchor keeps the anchors it already had (§1.3: the
+// honest fallback, never a fabricated one). Ascending so the passage reads in the order
+// the document does.
 func passageLines(h Hit) []int {
-	if h.ChunkOffset == nil || *h.ChunkOffset == h.Offset {
-		return []int{h.Offset}
+	lines := []int{h.Offset}
+	if h.ChunkOffset != nil {
+		lines = append(lines, *h.ChunkOffset)
 	}
-	if *h.ChunkOffset < h.Offset {
-		return []int{*h.ChunkOffset, h.Offset}
+	if h.QuestionOffset != nil {
+		lines = append(lines, *h.QuestionOffset)
 	}
-	return []int{h.Offset, *h.ChunkOffset}
+	seen := map[int]bool{}
+	out := lines[:0]
+	for _, n := range lines {
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	sort.Ints(out)
+	return out
 }
 
 func containsString(ss []string, s string) bool {

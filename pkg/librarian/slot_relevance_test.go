@@ -41,7 +41,7 @@ func TestSlot_RelevanceDistantNewerDocumentNoLongerWins(t *testing.T) {
 	a := []Hit{hitSim("2026-07-20", 0.727), hitSim("2026-07-21", 0.710), hitSim("2026-07-19", 0.725),
 		corrective, thief}
 
-	require.Equal(t, 2, recencySlotSwap(a, 3), "the slot must still fire — a competitive newer document exists")
+	require.Equal(t, 2, recencySlotSwap(a, 3, nil, nil), "the slot must still fire — a competitive newer document exists")
 	assert.Equal(t, corrective.Path, a[2].Path,
 		"the slot must go to the newest RELEVANCE-COMPETITIVE document, not the newest document")
 }
@@ -75,7 +75,7 @@ func TestSlot_UnmeasuredIsUnconstrained(t *testing.T) {
 
 	// It still FIRES — that is the property. Where it lands is SlotEvictee's business:
 	// the oldest evictable slot, which here is index 1.
-	got := recencySlotSwap(a, 3)
+	got := recencySlotSwap(a, 3, nil, nil)
 	require.GreaterOrEqual(t, got, 0,
 		"an unmeasured semantic half must leave the slot firing exactly as it was")
 	assert.Equal(t, "reports/2026-12-31-doc.md", a[got].Path)
@@ -90,7 +90,7 @@ func TestSlot_UnscoredInAScoredSetIsIneligible(t *testing.T) {
 	fresh := hitAt("2026-12-31") // newest, but no vector yet
 	a := []Hit{hitSim("2026-01-01", 0.80), hitSim("2026-01-02", 0.79), hitSim("2026-01-03", 0.78), fresh}
 
-	assert.Equal(t, -1, recencySlotSwap(a, 3),
+	assert.Equal(t, -1, recencySlotSwap(a, 3, nil, nil),
 		"an unscored document in a scored set cannot be shown competitive, so it declines")
 }
 
@@ -133,7 +133,7 @@ func TestSlot_BarIsNotConstrained(t *testing.T) {
 	// outside the top slots.
 	a := []Hit{hitSim("2026-01-01", 0.90), hitSim("2026-01-02", 0.89), hitSim("2026-12-31", 0.20),
 		hitSim("2026-06-01", 0.88)}
-	assert.Equal(t, -1, recencySlotSwap(a, 3),
+	assert.Equal(t, -1, recencySlotSwap(a, 3, nil, nil),
 		"an already-read document that is newer still bars promotion, competitive or not")
 }
 
@@ -161,7 +161,7 @@ func TestSlot_SameDayTieBreakSurvivesTheConstraint(t *testing.T) {
 	filler.Similarity = sim(0.798)
 
 	a := []Hit{stale, filler, filler, corrective}
-	got := recencySlotSwap(a, 3)
+	got := recencySlotSwap(a, 3, nil, nil)
 	require.GreaterOrEqual(t, got, 0)
 	assert.Equal(t, clock(2, 58), a[got].Modified,
 		"the same-day commit-time tie-break must survive the relevance constraint")
@@ -185,7 +185,7 @@ func TestTruncatePreservingRecency_IsNotConstrained(t *testing.T) {
 	// design and that disagreement is the decision. (The slot still fires, for the in-band
 	// 2026-01-04 document; what it must never do is spend the slot on the distant one.)
 	a := append([]Hit(nil), all...)
-	promoted := recencySlotSwap(a, 3)
+	promoted := recencySlotSwap(a, 3, nil, nil)
 	require.GreaterOrEqual(t, promoted, 0)
 	assert.NotEqual(t, distant.Path, a[promoted].Path,
 		"the relevance-distant newest must not win the slot, even though truncation keeps it")

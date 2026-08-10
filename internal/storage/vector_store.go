@@ -703,6 +703,28 @@ func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, queryVec []floa
 	return results, nil
 }
 
+// BestChunkFor returns the start line of path's best stored chunk against vec, or
+// ok=false when the project has no vector index, the file has no chunks yet, or the
+// vector is empty. It exists for the reranker's QUESTION-anchored judged window
+// (2026-08-10): the chunk vectors are already built and stored, so anchoring a
+// passage by the question costs one embedding for the question and a map lookup per
+// candidate — never a per-candidate embedding call. Absence is reported, not papered
+// over: a caller with no anchor falls back to the anchors it already had.
+func (s *FSGitStorage) BestChunkFor(namespace, projectName, path string, vec []float64) (int, bool) {
+	if len(vec) == 0 {
+		return 0, false
+	}
+	st := s.vectorForRead(namespace, projectName)
+	if st == nil {
+		return 0, false
+	}
+	best, ok := s.bestChunkForPath(st, path, vec)
+	if !ok {
+		return 0, false
+	}
+	return best.StartLine, true
+}
+
 // bestChunkForPath returns the best-scoring chunk of a single file against the
 // query vector, with NO floor — so a low-similarity exact hit (a file that
 // contains the query term but is off-topic) keeps its true low score, preserving
