@@ -23,6 +23,7 @@ package librariansrc_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"strconv"
 	"testing"
@@ -157,6 +158,15 @@ func TestGenMatrixCostLive(t *testing.T) {
 		require.NoError(t, err)
 		trials = n
 	}
+	// A pinned seed, so the SAME corpus can be run before and after a change. Without it a
+	// before/after comparison is two different corpora and the difference is unattributable.
+	// It is not a fixed seed in the sense the generator warns about: nothing is tuned to it,
+	// and a fix is required to hold across several of them.
+	if v := os.Getenv("SHOKA_GENMATRIX_SEED"); v != "" {
+		n, err := strconv.ParseUint(v, 0, 64)
+		require.NoError(t, err)
+		spec.Seed = n
+	}
 
 	cfg := libbench.DefaultConfig
 	cfg.Vector = true
@@ -200,6 +210,17 @@ func TestGenMatrixCostLive(t *testing.T) {
 	t.Logf("REPLACES %.1fs (%.1fh) — one build+index per row (%d rows x %.1fs) plus the same inference",
 		wouldHave.Seconds(), wouldHave.Hours(), len(rep.Rows), perBuild.Seconds())
 	t.Logf("SAVED   %.1fh", (wouldHave - rep.TotalWall).Hours())
+
+	// The RECORDING, written before anything is summarised. Manifest plus answers is
+	// everything a grading rule needs, so a run can be re-graded offline instead of repeated
+	// — which is the only honest way to compare two rubrics on the same answers.
+	if out := os.Getenv("SHOKA_GENMATRIX_OUT"); out != "" {
+		blob, mErr := json.MarshalIndent(rep, "", "  ")
+		require.NoError(t, mErr)
+		require.NoError(t, os.WriteFile(out, blob, 0o600))
+		t.Logf("RECORDED %s (%d bytes, %d rows, %d manifest entries)",
+			out, len(blob), len(rep.Rows), len(rep.Manifest))
+	}
 
 	ac, at, dec, nf, exc := rep.Summary()
 	t.Logf("GRADES  answerable %d/%d, not-found declined %d/%d, excluded %d", ac, at, dec, nf, exc)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -110,6 +111,14 @@ func citationExtensions(admitted []string) map[string]bool {
 // delimiters every markup style uses — backticks, quotes, parentheses, brackets, angle
 // brackets — so the extraction works the same whether a model writes a bare path, a
 // markdown link, or a code span. Nothing here keys on one model's formatting.
+//
+// The Unicode dashes are path runes for the same reason (2026-08-09). A model asked for
+// prose types filenames the way prose is typeset, and U+2011 NON-BREAKING HYPHEN in
+// particular is what several models emit inside identifiers so they do not break across a
+// line. Treating those as DELIMITERS split a cited path into fragments, and a fragment that
+// happens to end in a corpus extension resolves nowhere — so the check reported a correct
+// citation of a real document as a fabrication. Measured on one run's answers: of 25 paths
+// marked "no such document in this project", 25 were documents that run had itself read.
 func pathRune(r rune) bool {
 	switch {
 	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
@@ -117,7 +126,58 @@ func pathRune(r rune) bool {
 	case r == '/', r == '.', r == '-', r == '_':
 		return true
 	}
+	return unicodeDash(r)
+}
+
+// unicodeDash reports whether r is one of the dash characters a model may type where a
+// filename has an ASCII hyphen.
+func unicodeDash(r rune) bool {
+	switch r {
+	case '‐', // HYPHEN
+		'‑', // NON-BREAKING HYPHEN
+		'‒', // FIGURE DASH
+		'–', // EN DASH
+		'—', // EM DASH
+		'―', // HORIZONTAL BAR
+		'−': // MINUS SIGN
+		return true
+	}
 	return false
+}
+
+// asciiDashes folds the Unicode dashes to the ASCII hyphen a corpus path actually contains.
+// It is applied only when deciding WHICH path to look up; the prose keeps what the model
+// wrote, so a marked citation is still marked where the reader sees it.
+func asciiDashes(s string) string {
+	if !strings.ContainsFunc(s, unicodeDash) {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if unicodeDash(r) {
+			return '-'
+		}
+		return r
+	}, s)
+}
+
+// trailingPathPunct reports the characters trimmed from the end of a candidate token —
+// sentence punctuation, not part of the name.
+func trailingPathPunct(r rune) bool {
+	switch r {
+	case '.', '-', '_', '/':
+		return true
+	}
+	return unicodeDash(r)
+}
+
+// citedPath is one distinct document an answer claims to cite: the path to LOOK UP, folded
+// to ASCII dashes, and every raw spelling the answer used for it. The two are kept apart
+// because the lookup must reach the corpus and the marking must reach the reader — marking
+// the folded form would insert a path the answer never contained, and looking up the raw
+// form is what produced the defect this exists to fix.
+type citedPath struct {
+	lookup string
+	raws   []string
 }
 
 // extractCitedPaths finds the distinct path-like tokens in an answer whose extension the
@@ -127,12 +187,12 @@ func pathRune(r rune) bool {
 // or parent-relative form, and an extension the corpus has shown. Trailing sentence
 // punctuation is trimmed, because "see docs/OPERATIONS.md." is a citation followed by a
 // full stop and not a path ending in a dot.
-func extractCitedPaths(answer string, exts map[string]bool) []string {
+func extractCitedPaths(answer string, exts map[string]bool) []citedPath {
 	if len(exts) == 0 {
 		return nil
 	}
-	var out []string
-	seen := map[string]bool{}
+	var out []citedPath
+	at := map[string]int{}
 	for _, tok := range strings.FieldsFunc(answer, func(r rune) bool { return !pathRune(r) }) {
 		// Judged on the RAW token, before any trimming: a traversal or an absolute path
 		// cannot resolve in a corpus, and trimming first would quietly turn `../other/x.md`
@@ -143,10 +203,11 @@ func extractCitedPaths(answer string, exts map[string]bool) []string {
 		// Only TRAILING punctuation is trimmed. A leading dot is part of the name —
 		// `.github/workflows/ci.yml` is a real path, and trimming it would check
 		// `github/workflows/ci.yml`, which is not the path that was cited.
-		p := strings.TrimRight(tok, ".-_/")
-		if p == "" {
+		raw := strings.TrimRightFunc(tok, trailingPathPunct)
+		if raw == "" {
 			continue
 		}
+		p := asciiDashes(raw)
 		ext := strings.ToLower(strings.TrimPrefix(path.Ext(p), "."))
 		if ext == "" || !exts[ext] {
 			continue
@@ -155,11 +216,16 @@ func extractCitedPaths(answer string, exts map[string]bool) []string {
 		if len(p) <= len(ext)+1 {
 			continue
 		}
-		if seen[p] {
+		// Distinct DOCUMENTS, not distinct spellings: a path written once plainly and once
+		// with typographic dashes is one citation, and both spellings must be markable.
+		if i, ok := at[p]; ok {
+			if !slices.Contains(out[i].raws, raw) {
+				out[i].raws = append(out[i].raws, raw)
+			}
 			continue
 		}
-		seen[p] = true
-		out = append(out, p)
+		at[p] = len(out)
+		out = append(out, citedPath{lookup: p, raws: []string{raw}})
 	}
 	return out
 }
@@ -194,7 +260,8 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, adm
 
 	cites := make([]Citation, 0, len(cited))
 	marked := answer
-	for _, p := range cited {
+	for _, cp := range cited {
+		p := cp.lookup
 		st := CitationAbsent
 		switch {
 		case adm[p]:
@@ -208,7 +275,11 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, adm
 		}
 		cites = append(cites, Citation{Path: p, Status: st})
 		if st == CitationAbsent {
-			marked = markCitation(marked, p)
+			// Marked at every spelling the answer used, because the reader has to see the
+			// marker beside the path they are reading.
+			for _, raw := range cp.raws {
+				marked = markCitation(marked, raw)
+			}
 		}
 	}
 

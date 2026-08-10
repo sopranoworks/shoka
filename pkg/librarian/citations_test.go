@@ -142,6 +142,16 @@ func TestCitations_NoCorpusEvidenceMeansNoClaim(t *testing.T) {
 // TestCitations_ExtractionIsIndependentOfMarkup: bare, backticked, bracketed, parenthesised
 // and markdown-linked forms all extract the same path. Anchoring on one model's formatting
 // is the failure this avoids — it would stop working silently when the model changes.
+// citedLookups is the paths extractCitedPaths would LOOK UP, which is what these tests are
+// about; the raw spellings it also carries are exercised by the typographic-hyphen tests.
+func citedLookups(answer string, exts map[string]bool) []string {
+	var out []string
+	for _, cp := range extractCitedPaths(answer, exts) {
+		out = append(out, cp.lookup)
+	}
+	return out
+}
+
 func TestCitations_ExtractionIsIndependentOfMarkup(t *testing.T) {
 	exts := map[string]bool{"md": true}
 	for _, form := range []string{
@@ -155,7 +165,7 @@ func TestCitations_ExtractionIsIndependentOfMarkup(t *testing.T) {
 		"see docs/OPERATIONS.md.",
 		"* docs/OPERATIONS.md\n",
 	} {
-		assert.Equal(t, []string{"docs/OPERATIONS.md"}, extractCitedPaths(form, exts), "form: %s", form)
+		assert.Equal(t, []string{"docs/OPERATIONS.md"}, citedLookups(form, exts), "form: %s", form)
 	}
 }
 
@@ -202,4 +212,54 @@ func TestCitations_ReadPathsMatchesWhatTheToolReports(t *testing.T) {
 	}
 	assert.Equal(t, []string{"a.md", "b.md"}, readPaths(calls),
 		"distinct, in first-read order, refusals excluded, non-reads excluded")
+}
+
+// A typographic hyphen inside a cited path (2026-08-09).
+//
+// Language models routinely render identifiers and filenames with U+2011 NON-BREAKING
+// HYPHEN and the other Unicode dashes in place of ASCII '-'. The extractor treated those
+// characters as token delimiters, so `reports/2026-07-22-unify-order-id-minting-complete.md`
+// typed with one split into fragments, and a fragment that happens to end in `.md` is not a
+// document in any corpus — so a CORRECT citation of a REAL document came back marked
+// "no such document in this project".
+//
+// Measured before the fix: of 25 paths marked absent across one run's answers, 25 were
+// documents that run had itself read.
+func TestCitations_ATypographicHyphenIsStillTheSamePath(t *testing.T) {
+	const real = "reports/2026-07-22-unify-order-id-minting-complete.md"
+
+	for name, dash := range map[string]string{
+		"non-breaking hyphen": "‑",
+		"hyphen U+2010":       "‐",
+		"figure dash":         "‒",
+		"en dash":             "–",
+		"minus sign":          "−",
+	} {
+		t.Run(name, func(t *testing.T) {
+			typed := strings.ReplaceAll(real, "-", dash)
+			answer := "The change is described in " + typed + "."
+
+			marked, cites := verify(t, answer, []string{real})
+
+			assert.NotContains(t, marked, citationMarker,
+				"a real document cited with a %s must not be marked absent", name)
+			require.Len(t, cites, 1, "the whole path is one citation, not fragments")
+			assert.Equal(t, real, cites[0].Path, "it resolves to the ASCII path it names")
+			assert.Equal(t, CitationAdmitted, cites[0].Status)
+		})
+	}
+}
+
+// And the leniency must not invent a document: a path that does not exist is still absent
+// however it is typed, and is still marked in the prose exactly as the model wrote it.
+func TestCitations_ATypographicHyphenDoesNotExcuseAFabrication(t *testing.T) {
+	typed := strings.ReplaceAll("reports/2026-01-01-no-such-report.md", "-", "‑")
+	answer := "See " + typed + " for details."
+
+	marked, cites := verify(t, answer, []string{"backlog.md"})
+
+	require.Len(t, cites, 1)
+	assert.Equal(t, CitationAbsent, cites[0].Status)
+	assert.Contains(t, marked, citationMarker, "a fabricated path is marked however it is typed")
+	assert.Contains(t, marked, typed, "and the prose keeps the path as the model wrote it")
 }
