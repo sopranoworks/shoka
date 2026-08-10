@@ -46,6 +46,12 @@ type Config struct {
 	// RerankURL addresses a dedicated cross-encoder rerank endpoint. Empty — the
 	// default — means no cross-encoder, and the trial is exactly the trial that ran
 	// before this field existed.
+	// NotFoundOff turns the search-exhaustion detector OFF for a trial, restoring the
+	// pre-2026-08-05 behaviour in which an unanswerable question runs its steps out. It
+	// exists so the detector can be measured BY REMOVAL: it is on by default in production,
+	// and a mechanism nobody can switch off is a mechanism nobody can price.
+	NotFoundOff bool `yaml:"not_found_off" json:"not_found_off"`
+
 	RerankURL    string `yaml:"rerank_url" json:"rerank_url"`
 	RerankModel  string `yaml:"rerank_model" json:"rerank_model"`
 	EffectiveCtx int    `yaml:"-" json:"effective_ctx"` // probed per config, not set in YAML
