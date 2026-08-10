@@ -62,6 +62,11 @@ func ablationArms() map[string]ablationArm {
 				c.RerankURL = "http://localhost:11444"
 			}
 		}},
+		"nonotfound": {"nonotfound", func(c *libbench.Config) {
+			c.Rerank = false
+			c.RerankURL = ""
+			c.NotFoundOff = true // §1.5: the search-exhaustion refusal, removed
+		}},
 		"novector": {"novector", func(c *libbench.Config) {
 			c.Rerank = false
 			c.RerankURL = ""

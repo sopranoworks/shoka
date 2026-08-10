@@ -314,6 +314,9 @@ func askOne(
 
 	lib := librarian.New(client, cfg.MaxSteps).WithLogger(discardLogger())
 	lib.SetRerank(cfg.Rerank)
+	if cfg.NotFoundOff {
+		lib.SetNotFoundDetection(false)
+	}
 	lib.SetCrossEncoder(librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel))
 	if cfg.SystemSuffix != "" {
 		lib.WithSystemSuffix(cfg.SystemSuffix)
