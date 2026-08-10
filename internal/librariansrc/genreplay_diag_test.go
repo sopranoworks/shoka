@@ -180,6 +180,10 @@ func TestGenReplay(t *testing.T) {
 				if h.ChunkOffset != nil && *h.ChunkOffset != h.Offset {
 					at = append(at, *h.ChunkOffset)
 				}
+				// The question anchor, mirroring passageLines since 2026-08-10.
+				if h.QuestionOffset != nil && *h.QuestionOffset != h.Offset {
+					at = append(at, *h.QuestionOffset)
+				}
 				at = xrerankDistinctSorted(at)
 				per := 700 / len(at)
 				var parts []string
