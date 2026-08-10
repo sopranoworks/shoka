@@ -170,6 +170,37 @@ func trailingPathPunct(r rune) bool {
 	return unicodeDash(r)
 }
 
+// dashCandidates resolves the one genuine ambiguity in treating Unicode dashes as path
+// characters: the same character is BOTH the hyphen a model types inside a filename and the
+// punctuation English sets between words.
+//
+// Joining is tried first, because that is the case that was broken — "a‑b‑c.md" is one path.
+// A token that does NOT then end in an extension the corpus uses was a dash acting as
+// punctuation, so it is split back apart and the pieces are offered instead. That recovers
+// the citation from "docs/OPERATIONS.md—the ops doc", which joining alone would swallow
+// whole and drop: its extension would be "md—the", which no corpus has.
+//
+// Tried in this order rather than the reverse because splitting first would break every
+// path that legitimately contains one, which is the entire defect being fixed.
+func dashCandidates(tokens []string, exts map[string]bool) []string {
+	out := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		if hasCorpusExt(tok, exts) || !strings.ContainsFunc(tok, unicodeDash) {
+			out = append(out, tok)
+			continue
+		}
+		out = append(out, strings.FieldsFunc(tok, unicodeDash)...)
+	}
+	return out
+}
+
+// hasCorpusExt reports whether a token, read as a path, ends in an extension the corpus uses.
+func hasCorpusExt(tok string, exts map[string]bool) bool {
+	p := strings.TrimRightFunc(tok, trailingPathPunct)
+	ext := strings.ToLower(strings.TrimPrefix(path.Ext(asciiDashes(p)), "."))
+	return ext != "" && exts[ext]
+}
+
 // citedPath is one distinct document an answer claims to cite: the path to LOOK UP, folded
 // to ASCII dashes, and every raw spelling the answer used for it. The two are kept apart
 // because the lookup must reach the corpus and the marking must reach the reader — marking
@@ -193,7 +224,8 @@ func extractCitedPaths(answer string, exts map[string]bool) []citedPath {
 	}
 	var out []citedPath
 	at := map[string]int{}
-	for _, tok := range strings.FieldsFunc(answer, func(r rune) bool { return !pathRune(r) }) {
+	for _, tok := range dashCandidates(strings.FieldsFunc(answer,
+		func(r rune) bool { return !pathRune(r) }), exts) {
 		// Judged on the RAW token, before any trimming: a traversal or an absolute path
 		// cannot resolve in a corpus, and trimming first would quietly turn `../other/x.md`
 		// into a DIFFERENT path and then check that one instead.
