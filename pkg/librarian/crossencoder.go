@@ -109,6 +109,30 @@ type crossEncoderReply struct {
 // position for the artefact to depend on: there is no index but 0, and the request bytes
 // for a passage are identical whatever else is being scored.
 //
+// # What one pair per request does NOT buy, and why this call verifies itself
+//
+// The score is a function of the UBATCH the pair was evaluated in, not of the request it
+// arrived in. llama-server fills one batch from every slot that is processing, so a
+// SECOND CALLER's pair shares the decode exactly as a second document of this client's
+// own request would. Measured on a server started for the measurement: with one slot the
+// same pair scores identically however many documents a request carries and whoever else
+// is calling; with four or sixteen slots the same pair, sent alone, still scores
+// identically while this client is the only caller — and moves once another client is
+// issuing requests to the same server (2026-08-11, up to 0.08 in logit space).
+//
+// No request-level parameter closes that gap. The endpoint's documented options are
+// `query` and `documents` (llama.cpp tools/server/README.md, POST /reranking); the
+// handler reads nothing else that affects scheduling; slot assignment and batch filling
+// are server-internal; and a pair padded to fill the batch is rejected outright once it
+// exceeds the physical batch size. The batching a score depends on is therefore the
+// operator's to configure and no client's to control, which is why this method verifies
+// rather than assumes: after scoring, it re-reads ONE pair and reports an error if the
+// judge does not reproduce its own reading. The caller's contract for an error is "keep
+// the ranking you had", so a reading taken while the judge was packing candidates with
+// someone else's traffic is not silently turned into an ordering. The check is a detector
+// and not a guarantee: sustained co-tenancy is what it sees, and a burst that touches one
+// other pair can pass under it.
+//
 // The requests are issued SEQUENTIALLY, which is a decision rather than an accident: the
 // measured backend serialises scoring regardless of request shape (9194dd1), so
 // concurrent requests would buy queueing rather than speed, and a burst of parallel
@@ -136,7 +160,38 @@ func (c *HTTPCrossEncoder) Rerank(ctx context.Context, query string, passages []
 		}
 		out[i] = score
 	}
+	if err := c.verify(ctx, query, passages[0], out[0]); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// ErrJudgeNotReproducible reports that the endpoint gave two different scores for one
+// byte-identical pair within a single ranking. It is a distinct error rather than a
+// generic failure because it means something specific: the judge is evaluating pairs in
+// company — with another caller's requests, since this client sends one pair at a time —
+// and the scores of this ranking were therefore not all measured under the same
+// conditions. The remedy is not this client's: it is the server's slot configuration.
+var ErrJudgeNotReproducible = errors.New("librarian: cross-encoder did not reproduce its own score")
+
+// verify re-scores one pair and compares it with the reading taken a moment ago.
+//
+// ONE extra request per ranking, not one per pair: the condition being detected is a
+// property of the server's traffic during the call, not of a particular passage, so a
+// second reading of any pair samples it. Thirty pairs plus one check is a 3% cost for a
+// ranking that can otherwise be reordered by whoever else is using the judge, with no
+// trace that anything happened. A comparison on exact bits is the right test — the same
+// pair evaluated alone is bit-stable on every backend measured, so any difference at all
+// is company, not noise.
+func (c *HTTPCrossEncoder) verify(ctx context.Context, query, passage string, first float64) error {
+	again, err := c.scorePair(ctx, query, passage)
+	if err != nil {
+		return fmt.Errorf("rerank %s: verifying passage 1: %w", c.url, err)
+	}
+	if again != first {
+		return fmt.Errorf("%w: pair 1 scored %v then %v (%s)", ErrJudgeNotReproducible, first, again, c.url)
+	}
+	return nil
 }
 
 // scorePair scores one (query, passage) pair in its own request. The payload is the same
