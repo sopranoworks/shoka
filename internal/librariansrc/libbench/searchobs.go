@@ -65,10 +65,50 @@ type searchObserver struct {
 
 	mu     sync.Mutex
 	events []SearchEvent
+
+	// watch maps a path to a label, and best records the LOWEST 1-based position that
+	// path reached in any search's returned hits — 0 meaning it was never returned at
+	// all. This answers "was the document in the candidate set, and where", which is a
+	// question about the set the loop actually saw and so cannot be reconstructed from a
+	// query replayed afterwards: the model chooses its own queries.
+	//
+	// Opt-in. With watch nil the observer behaves exactly as it did, so no existing
+	// caller's measurement moves.
+	watch map[string]string
+	best  map[string]int
 }
 
 func newSearchObserver(inner librarian.Corpus, s *storage.FSGitStorage, ns, proj string) *searchObserver {
 	return &searchObserver{inner: inner, store: s, ns: ns, proj: proj, start: time.Now()}
+}
+
+// watchPaths turns on rank recording for the given path→label map.
+//
+// Constructed with a nil store, this observer does NO replay, so watching costs one map
+// lookup per returned hit and nothing else. That matters: the replay is a second hybrid
+// search per search, and paying it here would change how long a question takes without
+// changing what it measures.
+func (o *searchObserver) watchPaths(watch map[string]string) *searchObserver {
+	o.watch = watch
+	o.best = map[string]int{}
+	return o
+}
+
+// bestRank reports the lowest position a watched label reached, or 0 if it was never
+// returned. Zero is "absent", NOT "rank zero" — the ranks reported are 1-based precisely so
+// those two cannot be confused in a table.
+func (o *searchObserver) bestRank(label string) int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.best[label]
+}
+
+// searchCount is how many searches the loop issued, so a rank of 0 can be told apart from
+// a question where no search happened at all.
+func (o *searchObserver) searchCount() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.events)
 }
 
 func (o *searchObserver) Search(ctx context.Context, query string, limit int) ([]librarian.Hit, error) {
@@ -117,6 +157,17 @@ func (o *searchObserver) Search(ctx context.Context, query string, limit int) ([
 	o.mu.Lock()
 	ev.N = len(o.events) + 1
 	o.events = append(o.events, ev)
+	if o.watch != nil {
+		for i, h := range hits {
+			label, ok := o.watch[h.Path]
+			if !ok {
+				continue
+			}
+			if prev, seen := o.best[label]; !seen || i+1 < prev {
+				o.best[label] = i + 1
+			}
+		}
+	}
 	o.mu.Unlock()
 	return hits, err
 }

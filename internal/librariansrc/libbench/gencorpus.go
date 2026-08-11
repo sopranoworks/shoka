@@ -128,6 +128,30 @@ type Spec struct {
 	// is the subject of the temporal work and it cannot be studied on a corpus without it.
 	SupersededFraction float64 `json:"superseded_fraction"`
 
+	// The three axes of the supersession factorial. Each is a LEVEL LIST for the same
+	// reason OverlapLevels and NearMissLevels are: every level is then present in ONE
+	// corpus, and a difference between levels is not confounded with the difference
+	// between two corpora, two indexes and two document populations.
+	//
+	// SupersededDateRelations decides whether the pair can be separated by filename day at
+	// all (SupDateEarlier) or only by commit time (SupDateSameDay, the measured case).
+	// SupersededRetractions decides whether a document explicitly says the earlier value
+	// no longer holds. SupersededBalances decides whether documents restating each value
+	// are balanced or whether the superseded value has the majority.
+	//
+	// Empty lists mean "the pre-existing behaviour": earlier dates, no retraction, no
+	// restating documents — so a spec written before this existed generates what it did.
+	SupersededDateRelations []string `json:"superseded_date_relations,omitempty"`
+	SupersededRetractions   []bool   `json:"superseded_retractions,omitempty"`
+	SupersededBalances      []string `json:"superseded_balances,omitempty"`
+
+	// SupersededRestateEach is how many documents restate EACH value in a balanced cell;
+	// SupersededSkewFactor multiplies the superseded side in a skewed one. They are counts
+	// rather than fractions because what matters to a reader landing in the result set is
+	// how many documents say the stale thing, not what share of the corpus they are.
+	SupersededRestateEach int `json:"superseded_restate_each,omitempty"`
+	SupersededSkewFactor  int `json:"superseded_skew_factor,omitempty"`
+
 	// Times says how the corpus is spread through time. It is an INPUT, not a byproduct:
 	// see TimeSpec.
 	Times TimeSpec `json:"times"`
@@ -264,6 +288,39 @@ type GenQuestion struct {
 	// result can be read against what the generator chose without going near the corpus.
 	AnswerTime     time.Time `json:"answer_time"`
 	SupersededTime time.Time `json:"superseded_time,omitempty"`
+
+	// The supersession cell this subject was planted in, and what that produced. Cell is
+	// the compound label a result groups by; the three fields beside it are what the label
+	// decomposes into, recorded separately so a group-by never parses a string.
+	//
+	// RetractionPath is the document that says the earlier value no longer holds, empty in
+	// a cell without one. RestateCurrentDocs / RestateSupersededDocs are how many OTHER
+	// documents assert each value — the balance axis as a number, so "the majority is
+	// stale" is a count in the manifest rather than an inference from the cell name.
+	Cell                   string `json:"cell,omitempty"`
+	SupersededDateRelation string `json:"superseded_date_relation,omitempty"`
+	SupersededRetracted    bool   `json:"superseded_retracted,omitempty"`
+	SupersededBalance      string `json:"superseded_balance,omitempty"`
+	RetractionPath         string `json:"retraction_path,omitempty"`
+	RestateCurrentDocs     int    `json:"restate_current_docs,omitempty"`
+	RestateSupersededDocs  int    `json:"restate_superseded_docs,omitempty"`
+
+	// The restating documents by path, so a seat can be classified by WHAT IT ASSERTS
+	// rather than only as "not the answer and not the twin". Without these a seated
+	// document restating the stale value is indistinguishable from an unrelated near-miss,
+	// and those are opposite findings.
+	RestateCurrentPaths    []string `json:"restate_current_paths,omitempty"`
+	RestateSupersededPaths []string `json:"restate_superseded_paths,omitempty"`
+
+	// restateCurIdx / restateSupIdx are the restating documents' INDICES, re-read after
+	// dedupePaths for the same reason every other planted path is.
+	restateCurIdx []int
+	restateSupIdx []int
+
+	// retractionDoc is the retraction's INDEX in GenCorpus.Docs, for the same reason
+	// answerDoc and supersededDoc are indices: dedupePaths can rename a planted document
+	// after the manifest recorded its path.
+	retractionDoc int
 
 	// answerDoc and supersededDoc are the documents' INDICES in GenCorpus.Docs. Paths are
 	// deduplicated after every document exists, so a planted path recorded at creation
@@ -729,6 +786,7 @@ func Generate(spec Spec) (*GenCorpus, error) {
 	// perfectly correlated with question ordinal, and a condition that tracks an ordinal is
 	// one confound away from being unreadable.
 	hasSuperseded := make([]bool, spec.Questions)
+	var supersededIdx []int
 	{
 		answerableIdx := make([]int, 0, spec.Questions-notFound)
 		for i := notFound; i < spec.Questions; i++ {
@@ -739,9 +797,13 @@ func Generate(spec Spec) (*GenCorpus, error) {
 			j := supChoiceR.IntN(i + 1)
 			answerableIdx[i], answerableIdx[j] = answerableIdx[j], answerableIdx[i]
 		}
-		for _, idx := range answerableIdx[:min(superseded, len(answerableIdx))] {
+		supersededIdx = append(supersededIdx, answerableIdx[:min(superseded, len(answerableIdx))]...)
+		for _, idx := range supersededIdx {
 			hasSuperseded[idx] = true
 		}
+		// Sorted so the cell assignment below is a function of the DRAW and not of the
+		// shuffle's residual order, which keeps a seed reproducible if the shuffle changes.
+		sort.Ints(supersededIdx)
 	}
 
 	// The planted documents alone can exceed the requested size — enough questions with
@@ -750,9 +812,30 @@ func Generate(spec Spec) (*GenCorpus, error) {
 	// answer without anything saying so. Checked HERE, before any work, because the time,
 	// shape and overlap tables are sized to Documents and a corpus that outgrew them would
 	// run off the end of them.
+	// The supersession cell each superseded subject was drawn into. Assigned over the
+	// SHUFFLED answerable indices for the same reason the twin itself is: a condition that
+	// tracks a question ordinal is one confound away from being unreadable.
+	cellOf := make([]supCell, spec.Questions)
+	hasCell := make([]bool, spec.Questions)
+	{
+		cells := supCells(
+			supLevels(spec.SupersededDateRelations, SupDateUnset),
+			supBoolLevels(spec.SupersededRetractions, false),
+			supLevels(spec.SupersededBalances, SupBalanceUnset))
+		drawn := balanced(cells, len(supersededIdx), g.stream("supersede-cell"))
+		for k, idx := range supersededIdx {
+			cellOf[idx], hasCell[idx] = drawn[k], true
+		}
+	}
+
 	planted := (spec.Questions - notFound) + superseded
 	for _, n := range nearCounts {
 		planted += n
+	}
+	for i := range cellOf {
+		if hasCell[i] {
+			planted += cellOf[i].supDocCount(spec.SupersededRestateEach, spec.SupersededSkewFactor)
+		}
 	}
 	if planted > spec.Documents {
 		return nil, fmt.Errorf("spec: %d questions with near-miss levels %v need %d documents, "+
@@ -795,12 +878,13 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		topicPool := append(append([]string{}, topic.Local...), topic.Subject, topic.Relation)
 
 		q := GenQuestion{
-			ID:          fmt.Sprintf("q%03d", i),
-			Text:        fmt.Sprintf(genQuestionFrames[qR.IntN(len(genQuestionFrames))], topic.Relation, topic.Subject),
-			Answerable:  answerable,
-			AnswerLine:  -1,
-			RestateLine: -1,
-			NearMisses:  nearCounts[i],
+			ID:            fmt.Sprintf("q%03d", i),
+			Text:          fmt.Sprintf(genQuestionFrames[qR.IntN(len(genQuestionFrames))], topic.Relation, topic.Subject),
+			Answerable:    answerable,
+			AnswerLine:    -1,
+			RestateLine:   -1,
+			NearMisses:    nearCounts[i],
+			retractionDoc: -1,
 		}
 
 		// The near-misses: documents that discuss the topic and do not answer it. They
@@ -856,9 +940,12 @@ func Generate(spec Spec) (*GenCorpus, error) {
 			// The times are ordered too, and here rather than afterwards: the filename date
 			// is derived from the time and DateLabel reads the filename first, so a repair
 			// after rendering would leave the path saying one day and the table another.
-			if when[supIdx].After(when[ansIdx]) {
-				when[supIdx], when[ansIdx] = when[ansIdx], when[supIdx]
-			}
+			//
+			// supTimes then applies the cell's DATE RELATION, which for SupDateSameDay
+			// pulls the earlier document onto the later one's day while keeping it earlier
+			// in instant — the measured shape, where the filename days are identical and
+			// only the commit-time tie-break can separate them.
+			when[supIdx], when[ansIdx] = supTimes(cellOf[i], when[supIdx], when[ansIdx])
 		}
 
 		sh := shapes[ansIdx]
@@ -940,6 +1027,55 @@ func Generate(spec Spec) (*GenCorpus, error) {
 			Overlap: overlaps[ansIdx], Facets: sh.facets(), Lines: lines,
 		})
 
+		// The rest of the cell: documents restating each value, and — where the cell says
+		// so — a document that explicitly retracts the earlier one.
+		//
+		// Every offset here is MINUTES, not days. The date relation is an axis of its own,
+		// and a supporting document that wandered onto another day would put day structure
+		// back into a same-day cell through the side door. Minutes keep each document on
+		// the day of the value it restates while still ordering them.
+		if supIdx >= 0 {
+			cell := cellOf[i]
+			q.Cell = cell.Label()
+			q.SupersededDateRelation = cell.DateRelation
+			q.SupersededRetracted = cell.Retraction
+			q.SupersededBalance = cell.Balance
+			curN, supN := cell.restateCounts(spec.SupersededRestateEach, spec.SupersededSkewFactor)
+			q.RestateCurrentDocs, q.RestateSupersededDocs = curN, supN
+
+			for k := 0; k < supN; k++ {
+				idx := len(c.Docs)
+				q.restateSupIdx = append(q.restateSupIdx, idx)
+				c.Docs = append(c.Docs, g.supExtraDoc(supExtraSpec{
+					kind:      "restate-superseded",
+					statement: supStatement(topic, q.SupersededValue),
+					at:        q.SupersededTime.Add(-time.Duration(k+1) * time.Minute),
+					suffix:    fmt.Sprintf("also-%02d", k),
+				}, topic, i, shapes[idx], overlaps[idx], topicPool, supR, ovlR))
+			}
+			for k := 0; k < curN; k++ {
+				idx := len(c.Docs)
+				q.restateCurIdx = append(q.restateCurIdx, idx)
+				c.Docs = append(c.Docs, g.supExtraDoc(supExtraSpec{
+					kind:      "restate-current",
+					statement: supStatement(topic, val),
+					at:        ansAt.Add(time.Duration(k+1) * time.Minute),
+					suffix:    fmt.Sprintf("confirm-%02d", k),
+				}, topic, i, shapes[idx], overlaps[idx], topicPool, supR, ovlR))
+			}
+			if cell.Retraction {
+				idx := len(c.Docs)
+				q.retractionDoc = idx
+				c.Docs = append(c.Docs, g.supExtraDoc(supExtraSpec{
+					kind:      "retraction",
+					statement: supRetractionText(topic, q.SupersededValue, val),
+					at:        ansAt.Add(time.Duration(curN+1) * time.Minute),
+					suffix:    "retraction",
+				}, topic, i, shapes[idx], overlaps[idx], topicPool, supR, ovlR))
+				q.RetractionPath = c.Docs[idx].Path
+			}
+		}
+
 		c.Questions = append(c.Questions, q)
 	}
 
@@ -978,6 +1114,17 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		if q.SupersededPath != "" {
 			q.SupersededPath = c.Docs[q.supersededDoc].Path
 		}
+		if q.retractionDoc >= 0 {
+			q.RetractionPath = c.Docs[q.retractionDoc].Path
+		}
+		q.RestateCurrentPaths = q.RestateCurrentPaths[:0]
+		for _, idx := range q.restateCurIdx {
+			q.RestateCurrentPaths = append(q.RestateCurrentPaths, c.Docs[idx].Path)
+		}
+		q.RestateSupersededPaths = q.RestateSupersededPaths[:0]
+		for _, idx := range q.restateSupIdx {
+			q.RestateSupersededPaths = append(q.RestateSupersededPaths, c.Docs[idx].Path)
+		}
 	}
 	for _, d := range c.Docs {
 		c.Bytes += len(d.Text())
@@ -1007,6 +1154,10 @@ func validateSpec(s Spec) error {
 		return fmt.Errorf("spec: NotFoundFraction must be in [0,1), got %v", s.NotFoundFraction)
 	case s.SupersededFraction < 0 || s.SupersededFraction > 1:
 		return fmt.Errorf("spec: SupersededFraction must be in [0,1], got %v", s.SupersededFraction)
+	case s.SupersededRestateEach < 0:
+		return fmt.Errorf("spec: SupersededRestateEach must be >= 0, got %d", s.SupersededRestateEach)
+	case s.SupersededSkewFactor < 0:
+		return fmt.Errorf("spec: SupersededSkewFactor must be >= 0, got %d", s.SupersededSkewFactor)
 	}
 	for _, lv := range s.OverlapLevels {
 		if lv < 0 || lv > 1 {
@@ -1016,6 +1167,28 @@ func validateSpec(s Spec) error {
 	for _, n := range s.NearMissLevels {
 		if n < 0 {
 			return fmt.Errorf("spec: every NearMissLevel must be >= 0, got %d", n)
+		}
+	}
+	// An unrecognised level would otherwise fall through to the pre-existing behaviour
+	// and the run would report a cell it never generated.
+	for _, dr := range s.SupersededDateRelations {
+		if dr != SupDateEarlier && dr != SupDateSameDay {
+			return fmt.Errorf("spec: SupersededDateRelations must be %q or %q, got %q",
+				SupDateEarlier, SupDateSameDay, dr)
+		}
+	}
+	for _, b := range s.SupersededBalances {
+		if b != SupBalanceEqual && b != SupBalanceSkewed {
+			return fmt.Errorf("spec: SupersededBalances must be %q or %q, got %q",
+				SupBalanceEqual, SupBalanceSkewed, b)
+		}
+	}
+	// A skewed cell needs something to skew: with either count at zero the two balance
+	// levels generate identical corpora and the axis is a label with no referent.
+	for _, b := range s.SupersededBalances {
+		if b == SupBalanceSkewed && (s.SupersededRestateEach < 1 || s.SupersededSkewFactor < 2) {
+			return fmt.Errorf("spec: %q needs SupersededRestateEach >= 1 (got %d) and SupersededSkewFactor >= 2 (got %d)",
+				SupBalanceSkewed, s.SupersededRestateEach, s.SupersededSkewFactor)
 		}
 	}
 	// A corpus smaller than the documents its questions already require is a spec error,
@@ -1070,7 +1243,7 @@ func (c *GenCorpus) selfCheck() error {
 	}
 	corpus := strings.Join(all, "\n")
 
-	for _, q := range c.Questions {
+	for qi, q := range c.Questions {
 		if !q.Answerable {
 			for _, f := range q.Forbidden {
 				if strings.Contains(corpus, f) {
@@ -1112,6 +1285,64 @@ func (c *GenCorpus) selfCheck() error {
 			if genDateOf(od.Time) > genDateOf(d.Time) {
 				return fmt.Errorf("selfcheck: %s's superseded document %s carries a LATER filename day (%s vs %s)",
 					q.ID, q.SupersededPath, genDateOf(od.Time), genDateOf(d.Time))
+			}
+
+			// The factorial, checked rather than assumed. A run whose questions are all
+			// answered correctly is what a working librarian produces AND what a generator
+			// that silently failed to plant the structure produces; these checks are what
+			// separates those two, and they are here rather than in the harness because a
+			// corpus that does not carry its condition must not be returned at all.
+			switch q.SupersededDateRelation {
+			case SupDateSameDay:
+				if genDateOf(od.Time) != genDateOf(d.Time) {
+					return fmt.Errorf("selfcheck: %s drew %s but its documents carry different days (%s vs %s)",
+						q.ID, SupDateSameDay, genDateOf(od.Time), genDateOf(d.Time))
+				}
+			case SupDateEarlier:
+				if genDateOf(od.Time) == genDateOf(d.Time) {
+					return fmt.Errorf("selfcheck: %s drew %s but both documents carry the day %s",
+						q.ID, SupDateEarlier, genDateOf(d.Time))
+				}
+			}
+
+			if q.SupersededRetracted {
+				rd, ok := byPath[q.RetractionPath]
+				if !ok {
+					return fmt.Errorf("selfcheck: %s drew a retraction but names no document that exists (%q)",
+						q.ID, q.RetractionPath)
+				}
+				// It must name the old value AND state the new one, or it retracts
+				// nothing a reader could act on.
+				text := rd.Text()
+				if !strings.Contains(text, q.SupersededValue) || len(q.MustContain) == 0 || !strings.Contains(text, q.MustContain[0]) {
+					return fmt.Errorf("selfcheck: %s's retraction %s does not carry both values",
+						q.ID, q.RetractionPath)
+				}
+			} else if q.RetractionPath != "" {
+				return fmt.Errorf("selfcheck: %s drew no retraction but names %s", q.ID, q.RetractionPath)
+			}
+
+			// The balance axis is a COUNT of documents in the corpus, not a label. Count
+			// them, so a cell claiming a stale majority has one.
+			cur, sup := 0, 0
+			for _, doc := range c.Docs {
+				if doc.Topic != qi {
+					continue
+				}
+				switch doc.Kind {
+				case "restate-current":
+					cur++
+				case "restate-superseded":
+					sup++
+				}
+			}
+			if cur != q.RestateCurrentDocs || sup != q.RestateSupersededDocs {
+				return fmt.Errorf("selfcheck: %s says %d/%d restating documents (current/superseded) but the corpus has %d/%d",
+					q.ID, q.RestateCurrentDocs, q.RestateSupersededDocs, cur, sup)
+			}
+			if q.SupersededBalance == SupBalanceSkewed && q.RestateSupersededDocs <= q.RestateCurrentDocs {
+				return fmt.Errorf("selfcheck: %s drew %s but the superseded value is not restated more often (%d vs %d)",
+					q.ID, SupBalanceSkewed, q.RestateSupersededDocs, q.RestateCurrentDocs)
 			}
 		}
 	}
@@ -1173,6 +1404,14 @@ func (c *GenCorpus) Conditions() map[string]map[string]int {
 			continue
 		}
 		bump("q.superseded", strconv.FormatBool(q.SupersededPath != ""))
+		if q.SupersededPath != "" {
+			// The factorial's coverage, so a cell with three subjects and a cell with
+			// thirty do not read identically in a table.
+			bump("q.sup_cell", q.Cell)
+			bump("q.sup_date", q.SupersededDateRelation)
+			bump("q.sup_retracted", strconv.FormatBool(q.SupersededRetracted))
+			bump("q.sup_balance", q.SupersededBalance)
+		}
 		bump("q.overlap", strconv.FormatFloat(q.Overlap, 'g', -1, 64))
 		bump("q.frontmatter", strconv.FormatBool(q.Facets.Frontmatter))
 		bump("q.lead", q.Facets.Lead)
