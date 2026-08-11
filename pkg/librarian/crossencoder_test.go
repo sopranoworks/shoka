@@ -142,7 +142,7 @@ func TestCrossEncoder_OnePairPerRequest(t *testing.T) {
 	s := newRerankServer(t)
 	_, err := s.encoder().Rerank(context.Background(), "q", []string{"a", "b", "c"})
 	require.NoError(t, err)
-	require.Equal(t, 3, s.calls, "three passages are three requests")
+	require.Equal(t, 4, s.calls, "three passages are three requests, plus one that verifies the first")
 	for i, body := range s.bodies {
 		docs, ok := body["documents"].([]any)
 		require.True(t, ok, "request %d carries a document list", i+1)
@@ -160,7 +160,7 @@ func TestCrossEncoder_RequestForAPassageIsIndependentOfItsCompany(t *testing.T) 
 		s := newRerankServer(t)
 		_, err := s.encoder().Rerank(context.Background(), "q", passages)
 		require.NoError(t, err)
-		require.Len(t, s.bodies, len(passages))
+		require.Len(t, s.bodies, len(passages)+1, "one request per passage plus the verification")
 		return s.bodies[at]
 	}
 	alone := requestFor([]string{"p"}, 0)
@@ -191,7 +191,7 @@ func TestCrossEncoder_PutsTheBestFirst(t *testing.T) {
 	calls, degraded := rr.stat()
 	assert.Equal(t, 1, calls)
 	assert.Equal(t, 0, degraded)
-	assert.Equal(t, 5, s.calls, "one rerank attempt is five requests — one per candidate")
+	assert.Equal(t, 6, s.calls, "one rerank attempt is one request per candidate plus the verification")
 }
 
 // TestCrossEncoder_EqualScoresKeepTheRetrievalOrder: a backend that cannot discriminate
@@ -293,7 +293,87 @@ func TestCrossEncoder_CachedQueryIsNotPaidForTwice(t *testing.T) {
 	first := paths(rr.order(context.Background(), "same", rrHits(3), nil))
 	second := paths(rr.order(context.Background(), "same", rrHits(3), nil))
 	assert.Equal(t, first, second)
-	assert.Equal(t, 3, s.calls, "one request per candidate for the first query, none for its repeat")
+	assert.Equal(t, 4, s.calls,
+		"one request per candidate plus the verification for the first query, none for its repeat")
 	calls, _ := rr.stat()
 	assert.Equal(t, 1, calls)
+}
+
+// drifting is a /v1/rerank endpoint that answers the SAME pair with a different score the
+// second time it is asked — which is what a judge does when someone else's traffic joins
+// the batch its evaluation is packed into (2026-08-11: measured up to 0.08 in logit space
+// on a four-slot server with a competing client).
+type driftingRerankServer struct {
+	*httptest.Server
+	calls int
+	seen  map[string]int
+}
+
+func newDriftingRerankServer(t *testing.T) *driftingRerankServer {
+	t.Helper()
+	s := &driftingRerankServer{seen: map[string]int{}}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.calls++
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		doc := ""
+		if docs, ok := body["documents"].([]any); ok && len(docs) == 1 {
+			doc, _ = docs[0].(string)
+		}
+		s.seen[doc]++
+		// First reading of a pair: 1.0. Every later reading of the SAME pair: 1.08.
+		score := 1.0
+		if s.seen[doc] > 1 {
+			score = 1.08
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(fmt.Sprintf(`{"results":[{"index":0,"relevance_score":%g}]}`, score)))
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+// TestCrossEncoder_VerifiesItsOwnReading pins the 2026-08-11 fix at the client level: the
+// ranking is handed back only if the judge reproduces one of its own scores. It is the
+// only property a client CAN hold — the batching a score depends on belongs to the server
+// — so it is stated as an error the caller can branch on rather than as a silent number.
+func TestCrossEncoder_VerifiesItsOwnReading(t *testing.T) {
+	s := newDriftingRerankServer(t)
+	ce := NewHTTPCrossEncoder(s.URL+"/v1/rerank", "")
+	_, err := ce.Rerank(context.Background(), "q", []string{"a", "b", "c"})
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, ErrJudgeNotReproducible),
+		"a judge that scores one pair two ways is named, not averaged: %v", err)
+	assert.Equal(t, 4, s.calls, "three pairs and the verification")
+}
+
+// TestCrossEncoder_UnreproducibleJudgeKeepsTheRetrievalOrder is the same fix at the
+// reranker level, and it is §2.3 of the directive: a reading the judge would not repeat
+// is not turned into an ordering. The caller keeps what it had and the degrade is
+// counted, exactly as for an endpoint that stopped answering.
+func TestCrossEncoder_UnreproducibleJudgeKeepsTheRetrievalOrder(t *testing.T) {
+	s := newDriftingRerankServer(t)
+	rr := ceReranker(NewHTTPCrossEncoder(s.URL+"/v1/rerank", ""))
+	in := rrHits(3)
+	out := rr.order(context.Background(), "q", in, nil)
+	assert.Equal(t, paths(in), paths(out), "the query keeps the ranking it already had")
+	assert.Len(t, out, 3, "and never loses a candidate")
+	calls, degraded := rr.stat()
+	assert.Equal(t, 1, calls)
+	assert.Equal(t, 1, degraded, "the trace shows the judge was asked and not used")
+}
+
+// TestCrossEncoder_ReproducibleJudgeIsUsed is the other side: when the judge repeats its
+// reading, nothing about the ordering changes — the verification costs one request and
+// no behaviour.
+func TestCrossEncoder_ReproducibleJudgeIsUsed(t *testing.T) {
+	s := newRerankServer(t)
+	s.score(1, 5, 2)
+	rr := ceReranker(s.encoder())
+	in := rrHits(3)
+	out := rr.order(context.Background(), "q", in, nil)
+	assert.Equal(t, []string{"doc-01.md", "doc-02.md", "doc-00.md"}, paths(out),
+		"the best-scored candidate is first")
+	_, degraded := rr.stat()
+	assert.Equal(t, 0, degraded)
 }

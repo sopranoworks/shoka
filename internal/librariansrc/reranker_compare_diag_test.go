@@ -316,6 +316,21 @@ func (c xrerankConfig) scoreRerank(ctx context.Context, query string, docs []str
 		}
 		out[i] = score
 	}
+	// The shipped client verifies that the judge reproduces one of its own readings
+	// before a ranking is used (2026-08-11). Mirrored here for the same reason the
+	// one-pair shape is: this harness measures the SHIPPED shape, and a table taken
+	// while the judge was packing candidates with another caller's traffic would be a
+	// table of numbers the product would have refused.
+	if len(docs) > 0 {
+		again, took, err := c.scoreRerankOne(ctx, query, docs[0])
+		total += took
+		if err != nil {
+			return nil, total, fmt.Errorf("verifying passage 1: %w", err)
+		}
+		if again != out[0] {
+			return nil, total, fmt.Errorf("judge did not reproduce its own score for passage 1: %v then %v", out[0], again)
+		}
+	}
 	return out, total, nil
 }
 
