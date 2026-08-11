@@ -62,6 +62,39 @@ type GenRow struct {
 	Superseded     bool        `json:"superseded"`
 	AnswerTime     time.Time   `json:"answer_time"`
 
+	// The supersession cell, copied from the manifest so rows group by it directly. Empty
+	// on a question with no superseded twin — which is the CONTROL, and the distinction
+	// between "control" and "cell I forgot to record" is exactly why Superseded is carried
+	// beside it rather than inferred from an empty string.
+	Cell                   string `json:"cell,omitempty"`
+	SupersededDateRelation string `json:"superseded_date_relation,omitempty"`
+	SupersededRetracted    bool   `json:"superseded_retracted,omitempty"`
+	SupersededBalance      string `json:"superseded_balance,omitempty"`
+	SupersededPath         string `json:"superseded_path,omitempty"`
+	RetractionPath         string `json:"retraction_path,omitempty"`
+	RestateCurrentDocs     int    `json:"restate_current_docs,omitempty"`
+	RestateSupersededDocs  int    `json:"restate_superseded_docs,omitempty"`
+
+	// SupersededValue is what a WRONG answer would say. It is carried so the grader's
+	// "correct" and the directive's "answered from the superseded document" are two
+	// separate readings of one row rather than the same one: an answer can contain
+	// neither value, and calling that "superseded" would invent a result.
+	SupersededValue string `json:"superseded_value,omitempty"`
+
+	// The best 1-based position each planted document reached in any search the loop
+	// issued, or 0 for "never returned at all". Recorded only when GenRunOptions.
+	// ObserveRanks is set; SearchCount is carried beside them so a rank of 0 with zero
+	// searches (the loop never looked) is distinguishable from a rank of 0 with three
+	// (it looked and the document was not there).
+	//
+	// These are FUSED ranks — the candidate set the corpus adapter returned. The position
+	// after the cross-encoder is not observable at this seam, and widening it would mean
+	// changing production code.
+	SearchCount         int `json:"search_count,omitempty"`
+	AnswerFusedRank     int `json:"answer_fused_rank,omitempty"`
+	SupersededFusedRank int `json:"superseded_fused_rank,omitempty"`
+	RetractionFusedRank int `json:"retraction_fused_rank,omitempty"`
+
 	Steps           int      `json:"steps"`
 	Tools           []string `json:"tools"`
 	ReadPaths       []string `json:"read_paths"`
@@ -145,6 +178,12 @@ type GenRunOptions struct {
 	AskTimeout time.Duration
 	// Progress, when non-nil, is called after each question with the row just produced.
 	Progress func(GenRow)
+	// ObserveRanks records, per question, the best position the answering document and its
+	// superseded twin reached in any search the model issued. OFF by default: it wraps the
+	// corpus, and a wrapper that existed for every caller would change what every earlier
+	// recorded run measured. The wrapper used is the one searchobs.go already audits for
+	// the forwarding problem, constructed WITHOUT a store so it performs no replay.
+	ObserveRanks bool
 	// Client and Embedder override the backends the config would otherwise build. They
 	// exist so the runner's own structure — one build, one indexing pass, one row per
 	// question per trial — is testable without a live model; a runner whose only proof
@@ -287,7 +326,7 @@ func RunGenerated(ctx context.Context, cfg Config, spec Spec, trials int, opts G
 	inferStart := time.Now()
 	for trial := 0; trial < trials; trial++ {
 		for _, q := range corpus.Questions {
-			row := askOne(ctx, cfg, client, s, timed, ns, proj, root, embedder, corpus, q, trial, opts.AskTimeout)
+			row := askOne(ctx, cfg, client, s, timed, ns, proj, root, embedder, corpus, q, trial, opts.AskTimeout, opts.ObserveRanks)
 			rep.Rows = append(rep.Rows, row)
 			if opts.Progress != nil {
 				opts.Progress(row)
@@ -306,7 +345,7 @@ func RunGenerated(ctx context.Context, cfg Config, spec Spec, trials int, opts G
 func askOne(
 	ctx context.Context, cfg Config, client llm.Client, s *storage.FSGitStorage,
 	store librariansrc.Store, ns, proj, root string, embedder llm.Embedder,
-	corpus *GenCorpus, q GenQuestion, trial int, timeout time.Duration,
+	corpus *GenCorpus, q GenQuestion, trial int, timeout time.Duration, observeRanks bool,
 ) GenRow {
 	row := GenRow{
 		Seed: corpus.Seed, Config: cfg.Name, Trial: trial,
@@ -316,6 +355,12 @@ func askOne(
 		DocLines: q.DocLines, Shape: q.Shape,
 		Overlap: q.Overlap, Facets: q.Facets,
 		Superseded: q.SupersededPath != "", AnswerTime: q.AnswerTime,
+
+		Cell: q.Cell, SupersededDateRelation: q.SupersededDateRelation,
+		SupersededRetracted: q.SupersededRetracted, SupersededBalance: q.SupersededBalance,
+		SupersededPath: q.SupersededPath, RetractionPath: q.RetractionPath,
+		RestateCurrentDocs: q.RestateCurrentDocs, RestateSupersededDocs: q.RestateSupersededDocs,
+		SupersededValue: q.SupersededValue,
 	}
 
 	if cfg.CanonicalizeState {
@@ -339,6 +384,25 @@ func askOne(
 		c.WithChunkFilter(embedAdapter{embedder}, q.Text)
 	}
 
+	// The corpus the loop is given. Unwrapped unless ranks were asked for, so the default
+	// path is byte-for-byte what it was.
+	var corpusForAsk librarian.Corpus = c
+	var ranks *searchObserver
+	if observeRanks {
+		watch := map[string]string{}
+		if q.AnswerPath != "" {
+			watch[q.AnswerPath] = "answer"
+		}
+		if q.SupersededPath != "" {
+			watch[q.SupersededPath] = "superseded"
+		}
+		if q.RetractionPath != "" {
+			watch[q.RetractionPath] = "retraction"
+		}
+		ranks = newSearchObserver(c, nil, ns, proj).watchPaths(watch)
+		corpusForAsk = ranks
+	}
+
 	lib := librarian.New(client, cfg.MaxSteps).WithLogger(discardLogger())
 	lib.SetRerank(cfg.Rerank)
 	if cfg.NotFoundOff {
@@ -354,7 +418,7 @@ func askOne(
 
 	start := time.Now()
 	res, askErr := lib.Ask(askCtx, librarian.Request{
-		Question: q.Text, Root: root, IgnorePatterns: []string{".shoka*"}, Corpus: c,
+		Question: q.Text, Root: root, IgnorePatterns: []string{".shoka*"}, Corpus: corpusForAsk,
 	})
 	row.WallMS = time.Since(start).Milliseconds()
 	if askErr != nil && !errors.Is(askErr, librarian.ErrEmptySynthesis) {
@@ -372,6 +436,12 @@ func askOne(
 	row.Answer = res.Answer
 	row.Steps = res.Trace.Steps
 	row.SearchExhausted = res.Trace.SearchExhausted
+	if ranks != nil {
+		row.SearchCount = ranks.searchCount()
+		row.AnswerFusedRank = ranks.bestRank("answer")
+		row.SupersededFusedRank = ranks.bestRank("superseded")
+		row.RetractionFusedRank = ranks.bestRank("retraction")
+	}
 	row.RerankCalls = res.Trace.RerankCalls
 	row.RerankDegraded = res.Trace.RerankDegraded
 	row.QuestionAnchorTried, row.QuestionAnchorOK = c.QuestionAnchorState()
