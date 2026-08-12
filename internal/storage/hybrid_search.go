@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 )
 
 // HybridSearchResult is the result of a hybrid (lexical + semantic) search_files
@@ -27,10 +25,8 @@ type HybridSearchResult struct {
 }
 
 // hybridSemanticDefaultLimit bounds the number of semantic-ONLY additions when the
-// caller does not specify a limit. Exact substring matches are returned in full
-// (unbounded), so hybrid recall is a strict superset of exact recall OVER THE INDEXED
-// FILES — which is the whole corpus a hybrid search evaluates. An unindexed file is
-// not a candidate on any axis, so mode:"exact" can name a file this mode does not.
+// caller does not specify a limit. Exact substring matches are always returned in
+// full (unbounded), so hybrid recall is a strict superset of exact recall.
 const hybridSemanticDefaultLimit = 10
 
 // hybridCandidatePool is how many entries EACH half contributes to the ranking
@@ -55,21 +51,15 @@ const hybridCandidatePool = 30
 //   - Match provenance: "exact" (contained the substring), "semantic" (surfaced
 //     only by vector similarity), or "both".
 //   - Similarity: the file's REAL cosine to the query, attached to EVERY result
-//     including exact matches — never a fake 1.0. Exact matches are scored with NO
+//     including exact matches — never a fake 1.0. It is nil when the file has no
+//     stored vector yet (e.g. just written, not yet embedded), so "no vector"
+//     is never confused with a genuine 0.0. Exact matches are scored with NO
 //     similarity floor, so a low-similarity exact hit (contains the words but is
-//     off-topic) stays visible — the whole point of the two-axis design. The pointer
-//     remains nilable because the type is shared with mode:"exact"; on this path a
-//     result always carries a cosine, because an unindexed file is not a result.
+//     off-topic) stays visible — the whole point of the two-axis design.
 //
-// limit bounds the semantic-only additions (0 → hybridSemanticDefaultLimit); no exact
-// match that is a candidate is ever dropped.
-//
-// # A file with no vector index is not evaluated
-//
-// It is not in the lexical half, the semantic half, the merged set, the fusion or the
-// output — not as a BM25 hit, not as an exact substring match, not while the index is
-// still building. That is not a filter applied late; it is decided once, before any
-// candidate list is built, by `keep` below. Nothing downstream has to ask.
+// limit bounds the semantic-only additions (0 → hybridSemanticDefaultLimit); exact
+// matches are never dropped. Ordering: results with a similarity, descending; then
+// any exact hits without a stored vector, in their original walk order.
 //
 // It DEGRADES, never fails: when the vector index is not configured or the query
 // embed errors, it returns the exact matches with Degraded=true and a Notice,
@@ -108,31 +98,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	if pool < hybridCandidatePool {
 		pool = hybridCandidatePool
 	}
-
-	// WHICH FILES MAY BE CANDIDATES AT ALL. Decided here, once, before any candidate
-	// list is built, so that nothing downstream has to ask: a file the vector index
-	// does not hold is not evaluated — not as an exact substring match, not as a BM25
-	// hit, not while the index is still building. It is not a filter applied late to
-	// remove things; it is the definition of what a candidate is.
-	//
-	// When vector search is NOT CONFIGURED there is no index to consult and no hybrid
-	// evaluation to speak of. That route is already flagged Degraded and is the
-	// documented fallback to exact + term matching, which is a different thing from a
-	// search whose semantic half returned nothing — so it keeps every file, as it
-	// always has.
-	keep := allFiles
-	var st *vectorindex.Store
-	if s.VectorConfigured() {
-		st = s.vectorForRead(namespace, projectName)
-		keep = s.indexedFilter(st)
-	}
-
-	// The substring search walks the working tree, so it names files whatever the index
-	// holds. Applying `keep` here is what stops an unindexed file from being a candidate
-	// as an exact match — every later use of `exact` reads the filtered slice.
-	exact = keepIndexed(exact, keep)
-
-	lex, lexOrder, termCov := s.lexicalHalf(namespace, projectName, query, pool, keep)
+	lex, lexOrder, termCov := s.lexicalHalf(namespace, projectName, query, pool)
 
 	// Degrade (never fail) when semantic search is not configured. Exact matches
 	// and term scores are still real signals, so they are still returned and still
@@ -175,10 +141,11 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		}, nil
 	}
 
-	// st == nil means the project has no vector index yet (nothing embedded). `keep`
-	// was built from it above, so in that case NOTHING is indexed and there are no
-	// candidates at all — the correct answer to "what has been evaluated" when nothing
-	// has. vectorProjectReady flags it below.
+	// st == nil means the project simply has no vector index yet (nothing embedded).
+	// The backend IS available, so this is NOT a degradation — semantic additions
+	// are empty and exact matches carry a nil Similarity (the not-yet-embedded case).
+	st := s.vectorForRead(namespace, projectName)
+
 	byPath := make(map[string]int, len(exact))
 	merged := make([]SearchMatch, 0, len(exact)+2*limit)
 	for _, m := range exact {
@@ -320,50 +287,6 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		res.Notice = "Semantic index is still building; results are partial."
 	}
 	return res, nil
-}
-
-// candidateFilter decides which files may be candidates at all. It is consulted only
-// where candidate lists are BUILT — never where a score is computed, never where a
-// ranking is produced. The ranking code cannot observe the state it encodes.
-type candidateFilter func(path string) bool
-
-// allFiles is the filter for a search with no vector index to consult: vector search
-// not configured, so there is nothing that could say a file is unindexed. That route
-// returns Degraded and is the documented exact + term fallback, not a hybrid
-// evaluation.
-func allFiles(string) bool { return true }
-
-// indexedFilter admits exactly the files the vector index holds a chunk vector for.
-//
-// A nil store is a project with no index yet: nothing is indexed, so nothing is a
-// candidate. That is not an error and not a degradation of this function — it is the
-// honest answer to "which files have been evaluated" when none have, and
-// vectorProjectReady tells the caller so.
-//
-// An index that cannot be READ is a different thing from an index that holds nothing,
-// and it is not this function's to report: the semantic scan reads the same store a
-// few lines later and returns the store-read-error degrade. Rather than guess here,
-// an unreadable index admits everything and that route reports the failure.
-func (s *FSGitStorage) indexedFilter(st *vectorindex.Store) candidateFilter {
-	if st == nil {
-		return func(string) bool { return false }
-	}
-	paths, err := st.IndexedPaths()
-	if err != nil {
-		return allFiles
-	}
-	return func(p string) bool { return paths[p] }
-}
-
-// keepIndexed drops every match naming a file that is not a candidate.
-func keepIndexed(ms []SearchMatch, keep candidateFilter) []SearchMatch {
-	out := make([]SearchMatch, 0, len(ms))
-	for _, m := range ms {
-		if keep(m.Path) {
-			out = append(out, m)
-		}
-	}
-	return out
 }
 
 // chunkSnippet reads a file's [startLine,endLine) lines and returns a trimmed,
@@ -557,10 +480,9 @@ func withLexical(exact []SearchMatch, lex map[string]float64, lexOrder []lexical
 	return out
 }
 
-// trimAdditions keeps every exact match that reached it — the documented promise that
-// hybrid recall is a strict superset of exact recall over the indexed files — and at
-// most `limit` of the additions the semantic and lexical halves contributed, in ranked
-// order. An unindexed file never reaches here: it was not a candidate.
+// trimAdditions keeps every exact match — the documented promise that hybrid
+// recall is a strict superset of exact recall — and at most `limit` of the
+// additions the semantic and lexical halves contributed, in ranked order.
 //
 // The ranking above deliberately runs over a wider pool than the caller asked for
 // (hybridCandidatePool), because fusing needs both halves' evidence for a document

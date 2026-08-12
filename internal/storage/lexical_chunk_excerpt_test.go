@@ -179,15 +179,16 @@ func TestLexicalExcerpt_DegradesToOffsetZero(t *testing.T) {
 		}
 	})
 
-	// An unchunked document is not a candidate, so no position is claimed for it because
-	// it is never in the result at all. That replaces the weaker assertion this subtest
-	// used to make (returned, with offset 0).
 	t.Run("document not yet embedded", func(t *testing.T) {
 		e := &chunkEmbedder{markers: []string{"maxdepth", "depth"}}
-		s := chunkProject(t, e, docs) // writes the documents; indexes none of them
+		s := chunkProject(t, e, docs)
+		// A vector store exists but this document has no chunks in it.
 		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10)
 		require.NoError(t, err)
-		assert.Empty(t, res.Matches, "nothing is indexed, so nothing is a candidate")
+		require.NotEmpty(t, res.Matches)
+		for _, m := range res.Matches {
+			assert.Zero(t, m.Offset, "an unchunked document ⇒ no position is claimed")
+		}
 	})
 }
 
