@@ -2,6 +2,7 @@ package storage
 
 import (
 	"math"
+	"sort"
 	"testing"
 )
 
@@ -165,31 +166,9 @@ func TestMMR_LambdaZeroIgnoresRelevanceAfterTheFirstPick(t *testing.T) {
 	eqStrings(t, "picks", keys(picks), []string{"a", "far", "near"})
 }
 
-// --- the behaviour-preserving assertion -------------------------------------------
+// --- the half boundaries, and the identity at lambda = 1 ---------------------------
 
 func fp(v float64) *float64 { return &v }
-
-// mmrFixture is one fixed merged result set with a vector per path, built so that
-// the two halves disagree (so RRF has something to do) and so that two documents are
-// near-duplicates of each other (so MMR has something to do).
-func mmrFixture() ([]SearchMatch, map[string][]float64) {
-	merged := []SearchMatch{
-		{Path: "design/a.md", Match: "exact", Similarity: fp(0.81), Lexical: fp(4.0)},
-		{Path: "design/a-copy.md", Match: "semantic", Similarity: fp(0.80), Lexical: fp(3.9)},
-		{Path: "reports/b.md", Match: "semantic", Similarity: fp(0.62), Lexical: fp(0.5)},
-		{Path: "reports/c.md", Match: "lexical", Lexical: fp(3.5)},
-		{Path: "notes/d.md", Match: "exact", Similarity: fp(0.55)},
-		{Path: "notes/e.md", Match: "exact"}, // no score on either axis
-	}
-	vecs := map[string][]float64{
-		"design/a.md":      vec(1, 0, 0),
-		"design/a-copy.md": vec(1, 0, 0), // an exact duplicate on the redundancy axis
-		"reports/b.md":     vec(0, 1, 0),
-		"reports/c.md":     vec(0, 0, 1),
-		"notes/d.md":       vec(0, 1, 0),
-	}
-	return merged, vecs
-}
 
 func pathsOf(ms []SearchMatch) []string {
 	out := make([]string, 0, len(ms))
@@ -199,38 +178,83 @@ func pathsOf(ms []SearchMatch) []string {
 	return out
 }
 
-// TestMMR_LambdaOneReproducesTodaysOrdering is the behaviour-preserving assertion the
-// directive requires: at the shipped defaults the ordering out of each half — and so
-// the fused ordering — is identical to the ordering that predates MMR, on a fixed
-// input. Asserted, not argued.
-func TestMMR_LambdaOneReproducesTodaysOrdering(t *testing.T) {
-	merged, vecs := mmrFixture()
-	before := pathsOf(OrderHybrid(merged))
-	after := pathsOf(orderHybridMMR(merged, vecs, defaultMMRParams()))
-	eqStrings(t, "default MMR vs pre-MMR ordering", after, before)
-
-	// The same assertion on the no-lexical-signal branch, which is a separate path.
-	simOnly := []SearchMatch{
-		{Path: "a.md", Similarity: fp(0.9)},
-		{Path: "b.md", Similarity: fp(0.7)},
-		{Path: "c.md", Similarity: fp(0.7)}, // a tie, to pin the tie-break too
-		{Path: "d.md"},                      // no score on either axis: not a candidate
+// halfFixture is one fixed search, in the shape the flow actually produces it: each
+// half's OWN retrieval output, plus the merged result set assembled from both.
+//
+// It is built so that all three things under test have something to bite on:
+//   - the semantic half holds a near-duplicate pair, so MMR reorders it below lambda 1;
+//   - the halves disagree, so RRF has work to do;
+//   - notes/d.md is an exact match carrying a cosine BELOW the semantic floor. It was
+//     scored on the cosine axis when the exact hits were scored, but the semantic
+//     retrieval never returned it, so it is in NEITHER half's candidate list. It is the
+//     entry the old merged-set boundary used to inject into the cosine ranking.
+func halfFixture() (merged []SearchMatch, sem []VectorSearchResult, semVecs map[string][]float64, lexOrder []lexicalHit, chunkVecs map[string][]float64) {
+	sem = []VectorSearchResult{
+		{Path: "design/a.md", Similarity: 0.81},
+		{Path: "design/a-copy.md", Similarity: 0.80},
+		{Path: "reports/b.md", Similarity: 0.62},
 	}
-	simOnlyVecs := map[string][]float64{
-		"a.md": vec(1, 0, 0),
-		"b.md": vec(0, 1, 0),
-		"c.md": vec(0, 0, 1),
+	semVecs = map[string][]float64{
+		"design/a.md":      vec(1, 0, 0),
+		"design/a-copy.md": vec(1, 0, 0), // an exact duplicate on the redundancy axis
+		"reports/b.md":     vec(0, 1, 0),
 	}
-	eqStrings(t, "similarity-only branch",
-		pathsOf(orderHybridMMR(simOnly, simOnlyVecs, defaultMMRParams())),
-		pathsOf(OrderHybrid(simOnly)))
+	lexOrder = []lexicalHit{
+		{Path: "design/a.md", Score: 4.0},
+		{Path: "reports/c.md", Score: 3.5},
+		{Path: "reports/b.md", Score: 0.5},
+	}
+	chunkVecs = map[string][]float64{
+		"design/a.md":      vec(1, 0, 0),
+		"design/a-copy.md": vec(1, 0, 0),
+		"reports/b.md":     vec(0, 1, 0),
+		"reports/c.md":     vec(0, 0, 1),
+		"notes/d.md":       vec(0, 1, 0),
+	}
+	merged = []SearchMatch{
+		{Path: "design/a.md", Match: "both", Similarity: fp(0.81), Lexical: fp(4.0)},
+		{Path: "design/a-copy.md", Match: "semantic", Similarity: fp(0.80)},
+		{Path: "reports/b.md", Match: "semantic", Similarity: fp(0.62), Lexical: fp(0.5)},
+		{Path: "reports/c.md", Match: "lexical", Lexical: fp(3.5)},
+		{Path: "notes/d.md", Match: "exact", Similarity: fp(0.30)}, // below the floor
+		{Path: "notes/e.md", Match: "exact"},                       // no score on either axis
+	}
+	return merged, sem, semVecs, lexOrder, chunkVecs
+}
 
-	// And the assertion is not vacuous: a lambda that engages the redundancy term
-	// moves the near-duplicate, on this same input.
-	moved := pathsOf(orderHybridMMR(merged, vecs, MMRParams{Lambda: 0.5}))
+// fuseFixture runs the production seam over the fixture at the given parameters.
+func fuseFixture(p MMRParams) []string {
+	merged, sem, semVecs, lexOrder, chunkVecs := halfFixture()
+	semPicks, _ := mmrSelect(semanticHalfCandidates(sem, semVecs), p)
+	lexPicks, _ := mmrSelect(lexicalHalfCandidates(lexOrder, chunkVecs), p)
+	return pathsOf(fuseHalfRankings(merged, mmrKeys(semPicks), mmrKeys(lexPicks)))
+}
+
+// TestMMR_LambdaOneIsTheIdentityOnTheFusedOrdering: at the shipped defaults the fused
+// ordering is the one the halves' raw retrieval orders produce — MMR permutes nothing.
+// Asserted on a fixed input, not argued.
+func TestMMR_LambdaOneIsTheIdentityOnTheFusedOrdering(t *testing.T) {
+	merged, sem, _, lexOrder, _ := halfFixture()
+
+	// The halves' own retrieval orders, with no MMR between them and the fusion.
+	rawSem := make([]string, 0, len(sem))
+	for _, r := range sem {
+		rawSem = append(rawSem, r.Path)
+	}
+	rawLex := make([]string, 0, len(lexOrder))
+	for _, h := range lexOrder {
+		rawLex = append(rawLex, h.Path)
+	}
+	want := pathsOf(fuseHalfRankings(merged, rawSem, rawLex))
+
+	eqStrings(t, "default MMR vs no MMR at all", fuseFixture(defaultMMRParams()), want)
+
+	// Not vacuous: a lambda that engages the redundancy term moves the near-duplicate
+	// out of the semantic half's second seat, and the fused ordering follows.
+	moved := fuseFixture(MMRParams{Lambda: 0.5})
 	same := true
 	for i := range moved {
-		if moved[i] != before[i] {
+		if moved[i] != want[i] {
 			same = false
 			break
 		}
@@ -238,31 +262,142 @@ func TestMMR_LambdaOneReproducesTodaysOrdering(t *testing.T) {
 	if same {
 		t.Fatalf("lambda 0.5 produced the same order as lambda 1 (%v); the fixture does not exercise MMR", moved)
 	}
+
+	// And the no-lexical-signal branch is still byte-identical to OrderHybrid's.
+	simOnly := []SearchMatch{
+		{Path: "a.md", Similarity: fp(0.9)},
+		{Path: "b.md", Similarity: fp(0.7)},
+		{Path: "c.md", Similarity: fp(0.7)}, // a tie, to pin the tie-break too
+		{Path: "d.md"},                      // no score on either axis
+	}
+	eqStrings(t, "similarity-only branch",
+		pathsOf(fuseHalfRankings(simOnly, []string{"a.md", "b.md", "c.md"}, nil)),
+		pathsOf(OrderHybrid(simOnly)))
+}
+
+// TestHalfBoundary_ExactMatchOutsideBothHalvesSurvives: notes/d.md is in neither half's
+// candidate list, so nothing ranks it and it fuses to 0. It must still be in the fused
+// result, and it must still survive the trim — the concern recorded in the
+// 2026-08-12 half-boundary progress note.
+func TestHalfBoundary_ExactMatchOutsideBothHalvesSurvives(t *testing.T) {
+	merged, sem, semVecs, lexOrder, chunkVecs := halfFixture()
+	semPicks, _ := mmrSelect(semanticHalfCandidates(sem, semVecs), defaultMMRParams())
+	lexPicks, _ := mmrSelect(lexicalHalfCandidates(lexOrder, chunkVecs), defaultMMRParams())
+	fused := fuseHalfRankings(merged, mmrKeys(semPicks), mmrKeys(lexPicks))
+
+	if len(fused) != len(merged) {
+		t.Fatalf("fusion returned %d of %d entries: %v", len(fused), len(merged), pathsOf(fused))
+	}
+	found := false
+	for _, m := range fused {
+		if m.Path == "notes/d.md" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the below-floor exact match vanished from the fused result: %v", pathsOf(fused))
+	}
+	// And through the trim, at a limit tight enough that the addition cap binds.
+	trimmed := pathsOf(trimAdditions(fused, 1))
+	found = false
+	for _, p := range trimmed {
+		if p == "notes/d.md" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the below-floor exact match was trimmed away: %v", trimmed)
+	}
+}
+
+// TestHalfBoundary_OnlyExactMatchesMove pins what changed when the halves stopped being
+// built from the merged set.
+//
+// The merged set carries cosines the semantic retrieval never returned — an exact match
+// below the floor, here y.md at 0.44 — and the old boundary gave those a rank on the
+// cosine axis. The new boundary does not, so such an entry fuses to 0 and sorts after
+// everything ranked. Nothing else moves: every entry a half DID retrieve keeps its rank,
+// because the entries that lost their rank all sat below it.
+//
+// That is an ordering change and it is reported as one. It is not a result-set change:
+// only exact matches can lose a rank this way, and the trim keeps every exact match.
+func TestHalfBoundary_OnlyExactMatchesMove(t *testing.T) {
+	sem := []VectorSearchResult{{Path: "x.md", Similarity: 0.50}}
+	semVecs := map[string][]float64{"x.md": vec(1, 0)}
+	lexOrder := []lexicalHit{{Path: "p.md", Score: 3.0}, {Path: "q.md", Score: 2.0}, {Path: "z.md", Score: 1.0}}
+	chunkVecs := map[string][]float64{
+		"x.md": vec(1, 0), "p.md": vec(0, 1), "q.md": vec(1, 1), "z.md": vec(0, 1), "y.md": vec(1, 0),
+	}
+	merged := []SearchMatch{
+		{Path: "p.md", Match: "lexical", Lexical: fp(3.0)},
+		{Path: "x.md", Match: "semantic", Similarity: fp(0.50)},
+		{Path: "q.md", Match: "lexical", Lexical: fp(2.0)},
+		{Path: "z.md", Match: "lexical", Lexical: fp(1.0)},
+		{Path: "y.md", Match: "exact", Similarity: fp(0.44)}, // below the floor, in neither half
+	}
+	semPicks, _ := mmrSelect(semanticHalfCandidates(sem, semVecs), defaultMMRParams())
+	lexPicks, _ := mmrSelect(lexicalHalfCandidates(lexOrder, chunkVecs), defaultMMRParams())
+
+	byHalves := pathsOf(fuseHalfRankings(merged, mmrKeys(semPicks), mmrKeys(lexPicks)))
+	byMergedSet := pathsOf(OrderHybrid(merged))
+
+	eqStrings(t, "merged-set boundary", byMergedSet, []string{"p.md", "x.md", "q.md", "y.md", "z.md"})
+	eqStrings(t, "retrieval-output boundary", byHalves, []string{"p.md", "x.md", "q.md", "z.md", "y.md"})
+
+	// Only y.md moved, and only downward.
+	for _, p := range []string{"p.md", "x.md", "q.md"} {
+		if indexOf(byHalves, p) != indexOf(byMergedSet, p) {
+			t.Fatalf("%s moved; only exact matches outside both halves should move", p)
+		}
+	}
+	if indexOf(byHalves, "y.md") <= indexOf(byMergedSet, "y.md") {
+		t.Fatalf("y.md did not move down: %v vs %v", byHalves, byMergedSet)
+	}
+
+	// The result SET is the same through the trim, at a limit where the cap binds.
+	eqStrings(t, "trimmed set",
+		sorted(pathsOf(trimAdditions(fuseHalfRankings(merged, mmrKeys(semPicks), mmrKeys(lexPicks)), 2))),
+		sorted(pathsOf(trimAdditions(OrderHybrid(merged), 2))))
+}
+
+func indexOf(xs []string, want string) int {
+	for i, x := range xs {
+		if x == want {
+			return i
+		}
+	}
+	return -1
+}
+
+func sorted(xs []string) []string {
+	out := append([]string(nil), xs...)
+	sort.Strings(out)
+	return out
 }
 
 // TestMMR_HalvesAreScoredSeparately: the lexical half's relevance is BM25 and the
-// semantic half's is cosine, and neither is ever compared with the other. A BM25
-// score of 4.0 and a cosine of 0.81 belong to the same document here; if the halves
-// were pooled, the unbounded scale would swamp the bounded one. Selecting one pick
-// per half must therefore give each half's own top document.
+// semantic half's is cosine, and neither is ever compared with the other. If the halves
+// were pooled, the unbounded scale would swamp the bounded one. Each half's top pick
+// must come from its own retrieval output.
 func TestMMR_HalvesAreScoredSeparately(t *testing.T) {
-	merged := []SearchMatch{
-		{Path: "lex-top.md", Lexical: fp(9.0), Similarity: fp(0.10)},
-		{Path: "cos-top.md", Lexical: fp(0.1), Similarity: fp(0.90)},
-	}
-	vecs := map[string][]float64{"lex-top.md": vec(1, 0), "cos-top.md": vec(0, 1)}
-	sem, _ := mmrSelect(halfCandidates(merged, similarityOf, vecs), MMRParams{N: 1, Lambda: 0.5})
-	lex, _ := mmrSelect(halfCandidates(merged, lexicalOf, vecs), MMRParams{N: 1, Lambda: 0.5})
-	eqStrings(t, "semantic half", keys(sem), []string{"cos-top.md"})
-	eqStrings(t, "lexical half", keys(lex), []string{"lex-top.md"})
+	sem := []VectorSearchResult{{Path: "cos-top.md", Similarity: 0.90}, {Path: "lex-top.md", Similarity: 0.10}}
+	semVecs := map[string][]float64{"cos-top.md": vec(0, 1), "lex-top.md": vec(1, 0)}
+	lexOrder := []lexicalHit{{Path: "lex-top.md", Score: 9.0}, {Path: "cos-top.md", Score: 0.1}}
+
+	semPick, _ := mmrSelect(semanticHalfCandidates(sem, semVecs), MMRParams{N: 1, Lambda: 0.5})
+	lexPick, _ := mmrSelect(lexicalHalfCandidates(lexOrder, semVecs), MMRParams{N: 1, Lambda: 0.5})
+	eqStrings(t, "semantic half", keys(semPick), []string{"cos-top.md"})
+	eqStrings(t, "lexical half", keys(lexPick), []string{"lex-top.md"})
 }
 
 // TestMMR_UnselectedAreNotDroppedFromASearchResult: N < M removes a candidate from a
 // HALF's ranking, which is the mechanism. It must not remove the document from the
-// result set — a document ranked by neither half still appears, after the ranked ones.
+// result set.
 func TestMMR_UnselectedAreNotDroppedFromASearchResult(t *testing.T) {
-	merged, vecs := mmrFixture()
-	out := orderHybridMMR(merged, vecs, MMRParams{N: 1, Lambda: 0.5})
+	merged, sem, semVecs, lexOrder, chunkVecs := halfFixture()
+	semPicks, _ := mmrSelect(semanticHalfCandidates(sem, semVecs), MMRParams{N: 1, Lambda: 0.5})
+	lexPicks, _ := mmrSelect(lexicalHalfCandidates(lexOrder, chunkVecs), MMRParams{N: 1, Lambda: 0.5})
+	out := fuseHalfRankings(merged, mmrKeys(semPicks), mmrKeys(lexPicks))
 	if len(out) != len(merged) {
 		t.Fatalf("got %d results, want all %d: %v", len(out), len(merged), pathsOf(out))
 	}
