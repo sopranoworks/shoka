@@ -68,10 +68,23 @@ type RankCandidate struct {
 	LexRank int `json:"lex_rank"`
 }
 
-// RankRow is one question's retrieval outcome.
+// RankVariant is one query to search with. It exists because a corpus that survives the
+// question verbatim can collapse under a single term — measured, not supposed: the 2026-08-12
+// sweep recorded 113 model searches, none of them the question, and the corpus that scored
+// 81 % verbatim scored 41 % under what the model actually asked.
+type RankVariant struct {
+	Name  string
+	Query func(GenQuestion) string
+}
+
+// RankRow is one question's retrieval outcome under ONE query variant.
 type RankRow struct {
 	QuestionID string `json:"question_id"`
 	Question   string `json:"question"`
+	// Variant names the query kind, and Query is the text actually searched with. Both are
+	// recorded so a table of ranks says which question was asked to produce them.
+	Variant string `json:"variant,omitempty"`
+	Query   string `json:"query,omitempty"`
 
 	RedCell         string `json:"red_cell,omitempty"`
 	RedDuplication  string `json:"red_duplication,omitempty"`
@@ -127,6 +140,12 @@ type RankOptions struct {
 	Embedder     llm.Embedder
 	IndexTimeout time.Duration
 	Progress     func(RankRow)
+	// Variants are the queries to search with, each producing one row per question. Empty
+	// means the single default variant "verbatim", which is the question itself — so a
+	// caller written before variants existed measures exactly what it measured.
+	Variants []RankVariant
+	// Questions, when non-empty, restricts the probe to those question IDs.
+	Questions []string
 }
 
 // RankProbe writes a corpus, indexes it once, and searches it once per question, recording
@@ -169,15 +188,23 @@ func RankProbe(ctx context.Context, cfg Config, corpus *GenCorpus, opts RankOpti
 		kindOf[d.Path] = d.Kind
 	}
 
+	variants := opts.Variants
+	if len(variants) == 0 {
+		variants = []RankVariant{{Name: "verbatim", Query: func(q GenQuestion) string { return q.Text }}}
+	}
+	only := questionFilter(opts.Questions)
+
 	searchStart := time.Now()
-	for _, q := range corpus.Questions {
-		if !q.Answerable || q.RedCell == "" {
-			continue
-		}
-		row := rankOne(ctx, ic, corpus, q, kindOf)
-		rep.Rows = append(rep.Rows, row)
-		if opts.Progress != nil {
-			opts.Progress(row)
+	for _, v := range variants {
+		for _, q := range corpus.Questions {
+			if !q.Answerable || q.RedCell == "" || !only(q.ID) {
+				continue
+			}
+			row := rankOne(ctx, ic, corpus, q, v, kindOf)
+			rep.Rows = append(rep.Rows, row)
+			if opts.Progress != nil {
+				opts.Progress(row)
+			}
 		}
 	}
 	rep.SearchWall = time.Since(searchStart)
@@ -190,9 +217,13 @@ func RankProbe(ctx context.Context, cfg Config, corpus *GenCorpus, opts RankOpti
 // The adapter is built exactly as askOne builds it — same store, same vector searcher, same
 // per-question chunk filter — because a rank measured through a differently-configured corpus
 // is a rank in a different pipeline.
-func rankOne(ctx context.Context, ic *indexedCorpus, corpus *GenCorpus, q GenQuestion, kindOf map[string]string) RankRow {
+func rankOne(ctx context.Context, ic *indexedCorpus, corpus *GenCorpus, q GenQuestion, v RankVariant, kindOf map[string]string) RankRow {
+	query := q.Text
+	if v.Query != nil {
+		query = v.Query(q)
+	}
 	row := RankRow{
-		QuestionID: q.ID, Question: q.Text,
+		QuestionID: q.ID, Question: q.Text, Variant: v.Name, Query: query,
 		RedCell: q.RedCell, RedDuplication: q.RedDuplication,
 		RedCompleteness: q.RedCompleteness, RedProximity: q.RedProximity,
 		RedHost:        q.RedHost,
@@ -203,10 +234,12 @@ func rankOne(ctx context.Context, ic *indexedCorpus, corpus *GenCorpus, q GenQue
 	c := librariansrc.NewCorpus(NewTimedStore(ic.store, corpus.Times()), genRunNS, genRunProject).
 		WithLogger(discardLogger())
 	c.WithVectorSearch(ic.store)
+	// The chunk filter is anchored on the QUESTION, as it is in a real Ask: the librarian's
+	// filter question is the Ask's question, not whatever the model typed into a search.
 	c.WithChunkFilter(embedAdapter{ic.embedder}, q.Text)
 
 	start := time.Now()
-	hits, err := c.Search(ctx, q.Text, rankCandidates)
+	hits, err := c.Search(ctx, query, rankCandidates)
 	row.SearchMS = time.Since(start).Milliseconds()
 	if err != nil {
 		row.Error = err.Error()
@@ -422,4 +455,17 @@ func buildIndexedCorpus(
 	hits, misses, _ := cache.Stat()
 	ic.cacheHits, ic.cacheMisses = hits-baseHits, misses-baseMisses
 	return ic, nil
+}
+
+// questionFilter turns a list of question IDs into a predicate. An empty list means "every
+// question", so a caller that does not restrict the run is unaffected.
+func questionFilter(ids []string) func(string) bool {
+	if len(ids) == 0 {
+		return func(string) bool { return true }
+	}
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		want[id] = true
+	}
+	return func(id string) bool { return want[id] }
 }
