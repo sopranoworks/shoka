@@ -221,6 +221,11 @@ type GenRunOptions struct {
 	// default because it wraps four interfaces, and a wrapper that existed for every caller
 	// would change what every earlier recorded run measured.
 	PhaseTiming bool
+	// Questions, when non-empty, restricts the run to those question IDs. It exists because
+	// a corpus's questions are not all the ones a measurement needs: the 2026-08-12 sweep
+	// spent 45m50s asking 64 questions when 32 were relevant, and a gate that costs twice
+	// what it should is a gate people skip.
+	Questions []string
 	// Client and Embedder override the backends the config would otherwise build. They
 	// exist so the runner's own structure — one build, one indexing pass, one row per
 	// question per trial — is testable without a live model; a runner whose only proof
@@ -313,9 +318,13 @@ func runCorpus(ctx context.Context, cfg Config, corpus *GenCorpus, trials int, o
 	timed := NewTimedStore(s, corpus.Times())
 
 	// --- ask (trials x questions, against the ONE corpus) ---
+	only := questionFilter(opts.Questions)
 	inferStart := time.Now()
 	for trial := 0; trial < trials; trial++ {
 		for _, q := range corpus.Questions {
+			if !only(q.ID) {
+				continue
+			}
 			row := askOne(ctx, cfg, client, s, timed, genRunNS, genRunProject, root, embedder, corpus, q, trial, opts.AskTimeout, opts.ObserveRanks, rec)
 			rep.Rows = append(rep.Rows, row)
 			if opts.Progress != nil {
