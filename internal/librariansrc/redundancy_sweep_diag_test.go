@@ -254,8 +254,8 @@ func TestRedundancySweep(t *testing.T) {
 	var results []redSeedResult
 	for _, seed := range seeds {
 		spec := redSweepSpec(seed)
-		corpus, gerr := libbench.Generate(spec)
-		require.NoErrorf(t, gerr, "seed %#x", seed)
+		land := slotEnv("SHOKA_REDSWEEP_LAND", "")
+		corpus := landOrGenerate(t, land, spec)
 		t.Logf("\n================ seed %#x: %d documents, %d questions ================",
 			seed, len(corpus.Docs), len(corpus.Questions))
 		for _, line := range corpus.ConditionReport() {
@@ -267,7 +267,7 @@ func TestRedundancySweep(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Minute)
 		start := time.Now()
 		done := 0
-		rep, rerr := libbench.RunGenerated(ctx, cfg, spec, 1, libbench.GenRunOptions{
+		rep, rerr := libbench.RunGeneratedCorpus(ctx, cfg, corpus, 1, libbench.GenRunOptions{
 			AskTimeout:   8 * time.Minute,
 			ObserveRanks: true,
 			Progress: func(row libbench.GenRow) {

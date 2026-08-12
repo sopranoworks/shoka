@@ -211,6 +211,30 @@ type GenRunOptions struct {
 // RunGenerated generates a corpus, indexes it ONCE, and asks every question `trials` times
 // against it. The returned report carries the per-question rows and the costs, split.
 func RunGenerated(ctx context.Context, cfg Config, spec Spec, trials int, opts GenRunOptions) (*GenRunReport, error) {
+	genStart := time.Now()
+	corpus, err := Generate(spec)
+	if err != nil {
+		return nil, fmt.Errorf("generate: %w", err)
+	}
+	return runCorpus(ctx, cfg, corpus, trials, opts, time.Since(genStart))
+}
+
+// RunGeneratedCorpus runs a sweep against a corpus the caller already has — a land loaded
+// from disk, in practice. It is the same measurement as RunGenerated with the generation step
+// removed, and it exists so a sweep can measure bytes whose identity was verified rather than
+// bytes it produced itself a moment ago.
+//
+// It does NOT generate, and there is no fallback that would: a loader or a runner that
+// quietly regenerated on a bad land would reproduce every recorded number and establish
+// nothing.
+func RunGeneratedCorpus(ctx context.Context, cfg Config, corpus *GenCorpus, trials int, opts GenRunOptions) (*GenRunReport, error) {
+	if corpus == nil {
+		return nil, errors.New("run: nil corpus")
+	}
+	return runCorpus(ctx, cfg, corpus, trials, opts, 0)
+}
+
+func runCorpus(ctx context.Context, cfg Config, corpus *GenCorpus, trials int, opts GenRunOptions, genWall time.Duration) (*GenRunReport, error) {
 	if trials <= 0 {
 		trials = 1
 	}
@@ -221,19 +245,12 @@ func RunGenerated(ctx context.Context, cfg Config, spec Spec, trials int, opts G
 		opts.AskTimeout = 10 * time.Minute
 	}
 	overall := time.Now()
-
-	// --- generate (once) ---
-	genStart := time.Now()
-	corpus, err := Generate(spec)
-	if err != nil {
-		return nil, fmt.Errorf("generate: %w", err)
-	}
 	rep := &GenRunReport{
 		Seed: corpus.Seed, Spec: corpus.Spec, Config: cfg, Trials: trials,
 		Documents: len(corpus.Docs), Questions: len(corpus.Questions),
 		Conditions: corpus.Conditions(),
 		Manifest:   append([]GenQuestion(nil), corpus.Questions...),
-		Builds:     1, GenerateWall: time.Since(genStart),
+		Builds:     1, GenerateWall: genWall,
 	}
 
 	dir, err := os.MkdirTemp("", "genrun-*")

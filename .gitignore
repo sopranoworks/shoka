@@ -18,3 +18,9 @@ server/dist/
 /shoka
 /dist/
 
+# Generated benchmark corpora ("lands"). Build artefacts, not sources: each is fully
+# reproducible from the (generator commit, spec, seed) triple its land.json records, and its
+# content hash is what makes a report citing it verifiable. Committing hundreds of generated
+# markdown files per experiment would grow the repository without adding anything that the
+# manifest does not already pin.
+lands/
