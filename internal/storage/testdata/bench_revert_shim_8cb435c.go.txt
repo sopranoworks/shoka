@@ -1,0 +1,40 @@
+package storage
+
+import (
+	"testing"
+
+	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
+)
+
+// The BEFORE shim: this file is the only part of the benchmark that differs between
+// 8cb435c and the reverted tip. It binds lexicalHalf's candidate-filter argument, which
+// does not exist after the revert, and it holds the IndexedPaths benchmark, whose
+// subject does not exist after the revert either.
+
+// benchLexicalHalfFunc binds the arguments that differ between the two commits. The
+// filter is built ONCE, outside the returned closure, because SearchFilesHybrid builds
+// it once per search and its own cost is measured separately by
+// BenchmarkIndexedPathsScan_Revert. What this benchmark then measures is lexicalHalf
+// itself, including the per-document `keep` call the revert removes.
+func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, int) (map[string]float64, []lexicalHit, TermCoverage) {
+	keep := s.indexedFilter(st)
+	return func(q string, limit int) (map[string]float64, []lexicalHit, TermCoverage) {
+		return s.lexicalHalf("ns", "proj", q, limit, keep)
+	}
+}
+
+// BenchmarkIndexedPathsScan_Revert measures the filemeta scan the revert removes, on
+// its own, so its per-search cost is on the record. It exists only at 8cb435c.
+func BenchmarkIndexedPathsScan_Revert(b *testing.B) {
+	_, st := benchFixture(b)
+	b.ReportAllocs()
+	for b.Loop() {
+		paths, err := st.IndexedPaths()
+		if err != nil {
+			b.Fatalf("IndexedPaths: %v", err)
+		}
+		if len(paths) != benchFiles {
+			b.Fatalf("IndexedPaths returned %d, want %d", len(paths), benchFiles)
+		}
+	}
+}
