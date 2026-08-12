@@ -49,6 +49,17 @@ type SearchEvent struct {
 	LexicalHits  int `json:"lexical_hits"`
 	ScoredHits   int `json:"scored_hits"`   // hits carrying a similarity at all
 	ReplayReturn int `json:"replay_return"` // hits the replay saw, before the librarian's trim
+
+	// Ranks is the 1-based position each WATCHED label reached in THIS search's returned
+	// hits; a label absent from the map was not returned by this search. Nil unless
+	// watchPaths was called.
+	//
+	// It exists beside `best` because the two answer different questions and the second
+	// cannot be derived from the first: `best` is one number per question, and a question
+	// issues several searches with several queries. Asking "did the model's query change
+	// where the document landed" needs the per-search values, and the query is already
+	// recorded on the same event.
+	Ranks map[string]int `json:"ranks,omitempty"`
 }
 
 // searchObserver wraps a Corpus and records every search that passes through it.
@@ -158,6 +169,7 @@ func (o *searchObserver) Search(ctx context.Context, query string, limit int) ([
 	ev.N = len(o.events) + 1
 	o.events = append(o.events, ev)
 	if o.watch != nil {
+		per := map[string]int{}
 		for i, h := range hits {
 			label, ok := o.watch[h.Path]
 			if !ok {
@@ -166,6 +178,12 @@ func (o *searchObserver) Search(ctx context.Context, query string, limit int) ([
 			if prev, seen := o.best[label]; !seen || i+1 < prev {
 				o.best[label] = i + 1
 			}
+			if prev, seen := per[label]; !seen || i+1 < prev {
+				per[label] = i + 1
+			}
+		}
+		if len(per) > 0 {
+			o.events[len(o.events)-1].Ranks = per
 		}
 	}
 	o.mu.Unlock()

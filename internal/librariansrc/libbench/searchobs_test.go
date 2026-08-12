@@ -1,6 +1,7 @@
 package libbench
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -25,4 +26,64 @@ func TestSearchObserver_ForwardsEveryOptionalCapability(t *testing.T) {
 	require.True(t, isCoverage,
 		"LexicalCoverage: dropping it makes every wrapped search unmeasurable, which with a "+
 			"refusal wired is worse than merely unmeasured")
+}
+
+// stubCorpus returns a fixed hit list, so the observer's bookkeeping is the only thing under
+// test.
+type stubCorpus struct{ paths [][]string }
+
+func (s *stubCorpus) Search(_ context.Context, _ string, _ int) ([]librarian.Hit, error) {
+	if len(s.paths) == 0 {
+		return nil, nil
+	}
+	next := s.paths[0]
+	s.paths = s.paths[1:]
+	hits := make([]librarian.Hit, 0, len(next))
+	for _, p := range next {
+		hits = append(hits, librarian.Hit{Path: p})
+	}
+	return hits, nil
+}
+
+func (s *stubCorpus) Read(context.Context, string, int, int) ([]byte, error) { return nil, nil }
+func (s *stubCorpus) List(context.Context, string) ([]librarian.Entry, error) {
+	return nil, nil
+}
+
+// TestSearchObserver_RecordsEachSearchsQueryAndRanks — the per-search record is what makes
+// "the model wrote its own query" checkable (2026-08-12 directive "rank check under sweep").
+//
+// Two properties, and the second is the one a summary cannot give: the QUERY TEXT is the
+// model's, per search; and a document's position is recorded PER SEARCH, so a question whose
+// searches disagree is visible rather than collapsed into its best value.
+func TestSearchObserver_RecordsEachSearchsQueryAndRanks(t *testing.T) {
+	stub := &stubCorpus{paths: [][]string{
+		{"a.md", "comp.md", "b.md"}, // complement 2nd
+		{"comp.md", "a.md"},         // complement 1st
+		{"a.md", "b.md"},            // complement absent
+	}}
+	o := newSearchObserver(stub, nil, "ns", "proj").
+		watchPaths(map[string]string{"comp.md": "complement", "a.md": "group"})
+
+	for _, q := range []string{"first query", "second query", "third query"} {
+		_, err := o.Search(context.Background(), q, 30)
+		require.NoError(t, err)
+	}
+
+	events := o.Events()
+	require.Len(t, events, 3)
+	require.Equal(t, "first query", events[0].Query)
+	require.Equal(t, "second query", events[1].Query)
+	require.Equal(t, "third query", events[2].Query)
+
+	require.Equal(t, 2, events[0].Ranks["complement"])
+	require.Equal(t, 1, events[1].Ranks["complement"])
+	_, present := events[2].Ranks["complement"]
+	require.False(t, present, "a document the search did not return has no rank in it")
+	require.Equal(t, 1, events[2].Ranks["group"])
+
+	// The reduction the report uses is the BEST across searches, and it must be the best of
+	// exactly these values.
+	require.Equal(t, 1, o.bestRank("complement"))
+	require.Equal(t, 3, o.searchCount())
 }
