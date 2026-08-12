@@ -85,7 +85,7 @@ func TestRankStagesDiag(t *testing.T) {
 		require.NoError(t, qerr)
 
 		// --- stage 1: the lexical half, exactly as SearchFilesHybrid calls it ---
-		lex, lexOrder, termCov := s.lexicalHalf(ns, proj, q, stagesFetchWidth)
+		lex, lexOrder, termCov := s.lexicalHalf(ns, proj, q, stagesFetchWidth, s.indexedFilter(st))
 		var lexPaths []string
 		t.Logf("\n  [1] LEXICAL half (BM25) — %d hits, terms present=%v absent=%v known=%v",
 			len(lexOrder), termCov.Present, termCov.Absent, termCov.Known)

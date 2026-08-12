@@ -107,15 +107,15 @@ func TestChunkOffset_DegradesToZero(t *testing.T) {
 		}
 	})
 
+	// A document with no chunks in the index is not evaluated at all, so the question
+	// of what offset to claim for it never arises — which is a stronger answer than the
+	// one this subtest used to assert (returned, with a nil ChunkOffset).
 	t.Run("document not yet embedded", func(t *testing.T) {
 		e := &chunkEmbedder{markers: []string{"maxdepth", "depth"}}
-		s := chunkProject(t, e, docs)
+		s := chunkProject(t, e, docs) // writes the documents; indexes none of them
 		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10)
 		require.NoError(t, err)
-		require.NotEmpty(t, res.Matches)
-		for _, m := range res.Matches {
-			assert.Nil(t, m.ChunkOffset, "nil, not zero: line 0 is a real chunk start")
-		}
+		assert.Empty(t, res.Matches, "nothing is indexed, so nothing is a candidate")
 	})
 }
 

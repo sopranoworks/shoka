@@ -89,9 +89,14 @@ func TestSearchFilesHybrid(t *testing.T) {
 	// Provenance labels.
 	assert.Equal(t, "both", byPath["high.md"].Match, "exact AND a top semantic hit")
 	assert.Equal(t, "exact", byPath["lowexact.md"].Match)
-	assert.Equal(t, "exact", byPath["notembedded.md"].Match)
 	assert.Equal(t, "semantic", byPath["semantic.md"].Match)
 	assert.NotContains(t, byPath, "offtopic.md", "below the semantic floor and not an exact match")
+
+	// A file the vector index does not hold is NOT EVALUATED. notembedded.md contains
+	// the query as a literal substring and would score on BM25, and it is still absent:
+	// it is not a candidate at all, so it is neither ranked nor returned. It used to be
+	// returned here with a nil Similarity.
+	assert.NotContains(t, byPath, "notembedded.md", "unindexed: not a candidate on any axis")
 
 	// Two-axis: a low-similarity exact match is visible and distinguishable from an
 	// on-topic hit — an exact match is NEVER given a fake 1.0.
@@ -100,14 +105,10 @@ func TestSearchFilesHybrid(t *testing.T) {
 	require.NotNil(t, byPath["high.md"].Similarity)
 	assert.InDelta(t, 1.0, *byPath["high.md"].Similarity, 1e-9)
 
-	// Not-yet-embedded exact hit: similarity absent (nil), never a genuine 0.0.
-	assert.Nil(t, byPath["notembedded.md"].Similarity)
-
-	// Term-level scoring is the THIRD signal: every file containing "beacon" now
+	// Term-level scoring is the THIRD signal: every CANDIDATE containing "beacon"
 	// carries a BM25 score, and the one that does not carries none.
 	require.NotNil(t, byPath["high.md"].Lexical)
 	require.NotNil(t, byPath["lowexact.md"].Lexical)
-	require.NotNil(t, byPath["notembedded.md"].Lexical)
 	assert.Nil(t, byPath["semantic.md"].Lexical, "no query term occurs in it")
 
 	// Ordering is now RRF over the similarity ranking and the lexical ranking, and
@@ -119,11 +120,11 @@ func TestSearchFilesHybrid(t *testing.T) {
 	// list to 8. The two-axis principle is unaffected: every entry still carries its
 	// own provenance and its own true (possibly 0.0) similarity, so a caller can
 	// still tell "contains the word" from "is about the subject".
-	require.Len(t, res.Matches, 4)
-	paths := []string{res.Matches[0].Path, res.Matches[1].Path, res.Matches[2].Path, res.Matches[3].Path}
-	assert.Equal(t, []string{"high.md", "lowexact.md", "semantic.md", "notembedded.md"}, paths,
+	require.Len(t, res.Matches, 3)
+	paths := []string{res.Matches[0].Path, res.Matches[1].Path, res.Matches[2].Path}
+	assert.Equal(t, []string{"high.md", "lowexact.md", "semantic.md"}, paths,
 		"high.md leads on both signals; lowexact.md scores on both (a 0.0 cosine is "+
-			"still a rank) and so precedes the single-signal entries; nothing is dropped")
+			"still a rank) and so precedes the single-signal entries; no CANDIDATE is dropped")
 }
 
 // TestSearchFilesHybrid_DegradesWhenNotConfigured: no classifier → exact-only,
@@ -144,23 +145,36 @@ func TestSearchFilesHybrid_DegradesWhenNotConfigured(t *testing.T) {
 }
 
 // TestSearchFilesHybrid_DegradesWhenEmbedFails: backend down (embed errors) →
-// exact matches with Degraded=true, not an error and not empty.
+// the INDEXED exact matches with Degraded=true, not an error and not empty.
+//
+// The embedder being down does not make an unindexed file evaluable: the index still
+// exists and still says which files it holds. So b.md, which is written but not
+// indexed, is absent from this route too.
 func TestSearchFilesHybrid_DegradesWhenEmbedFails(t *testing.T) {
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "beacon here", nil)
+	require.NoError(t, err)
+	_, err = s.Write(context.Background(), "sess", "ns", "proj", "b.md", "beacon there", nil)
 	require.NoError(t, err)
 
 	emb := newFakeEmbedder(4)
 	emb.failAll = true
 	s.SetVectorConfig(&VectorIndexConfig{Embedder: emb, Model: "test-model", Dimensions: 4})
 
+	// a.md is indexed; b.md is not.
+	st, err := s.vectorFor("ns", "proj")
+	require.NoError(t, err)
+	require.NoError(t, st.PutFileChunks("a.md", []byte("a.md"),
+		[]vectorindex.ChunkVec{{Ordinal: 0, StartLine: 0, EndLine: 1, Vector: []float64{1, 0, 0, 0}}}))
+
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10)
 	require.NoError(t, err)
 	assert.True(t, res.Degraded)
 	assert.NotEmpty(t, res.Notice)
 	require.Len(t, res.Matches, 1)
-	assert.Nil(t, res.Matches[0].Similarity)
+	assert.Equal(t, "a.md", res.Matches[0].Path)
+	assert.Nil(t, res.Matches[0].Similarity, "the embed failed, so no cosine was computed")
 }
 
 // TestSearchMatch_JSON pins the additive, backward-compatible serialization: the
