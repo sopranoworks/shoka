@@ -23,7 +23,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc"
@@ -263,36 +262,6 @@ func runCorpus(ctx context.Context, cfg Config, corpus *GenCorpus, trials int, o
 		Builds:     1, GenerateWall: genWall,
 	}
 
-	dir, err := os.MkdirTemp("", "genrun-*")
-	if err != nil {
-		return nil, fmt.Errorf("mkdtemp: %w", err)
-	}
-	defer os.RemoveAll(dir)
-
-	s, err := storage.NewFSGitStorage(dir)
-	if err != nil {
-		return nil, fmt.Errorf("new storage: %w", err)
-	}
-	defer s.Close()
-
-	const ns, proj = "genrun", "corpus"
-	if err := s.CreateProject(ns, proj); err != nil {
-		return nil, fmt.Errorf("create project: %w", err)
-	}
-
-	// --- write (once) ---
-	writeStart := time.Now()
-	for _, d := range corpus.Docs {
-		if _, werr := s.WriteFileVersioned(ns, proj, d.Path, d.Text(), ""); werr != nil {
-			return nil, fmt.Errorf("write %s: %w", d.Path, werr)
-		}
-		rep.DocumentsWritten++
-	}
-	if !s.WaitForWAL(20 * time.Minute) {
-		return nil, errors.New("WAL drain timed out")
-	}
-	rep.WriteWall = time.Since(writeStart)
-
 	// The recorder is created once and reset per question; a sweep asks questions
 	// sequentially, so one recorder is enough and the per-question snapshot is exact.
 	var rec *phaseRecorder
@@ -300,64 +269,20 @@ func runCorpus(ctx context.Context, cfg Config, corpus *GenCorpus, trials int, o
 		rec = newPhaseRecorder()
 	}
 
-	// --- index (once) ---
-	var embedder llm.Embedder
-	if cfg.Vector && cfg.EmbedModel != "" {
-		e := opts.Embedder
-		if e == nil {
-			built, eErr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
-			if eErr != nil {
-				return nil, fmt.Errorf("new embedder: %w", eErr)
-			}
-			if _, probeErr := built.Embed(ctx, "probe"); probeErr != nil {
-				return nil, fmt.Errorf("embedder probe: %w", probeErr)
-			}
-			e = built
-		}
-		// The cache is ALWAYS installed, private when the caller supplied none. Its
-		// counters are how EmbedTexts and EmbedComputed are known, and a text embedded
-		// twice inside one run is the same waste as one embedded twice across runs.
-		cache := opts.Cache
-		if cache == nil {
-			cache = NewVectorCache()
-		}
-		caching := NewCachingEmbedder(e, cache)
-		use := llm.Embedder(caching)
-		// Timed OUTSIDE the cache, so what is recorded is the time the pipeline actually
-		// spends asking for a vector — a cache hit is fast and should read as fast. The
-		// recorder is reset per question, so the indexing pass below is not counted.
-		if rec != nil {
-			use = &timedEmbedder{inner: use, rec: rec}
-		}
-		// The cache may be SHARED across runs, so its counters are cumulative. Every
-		// figure this report carries is THIS run's, taken as a difference — a report that
-		// quietly included a previous run's hits would overstate exactly the thing the
-		// cache is being judged on.
-		baseHits, baseMisses, _ := cache.Stat()
-		indexStart := time.Now()
-		s.SetVectorConfig(&storage.VectorIndexConfig{
-			Embedder: use, Model: cfg.EmbedModel,
-			Provider: cfg.Provider, BaseURL: cfg.BaseURL,
-		})
-		// The identity is only derived once the store has the config, and the store needs
-		// the embedder to be configured — so it is supplied here, before any indexing
-		// starts. Until it is set the cache is inert, which is the safe direction.
-		rep.ModelIdentity = s.VectorStatus().ModelIdentity
-		caching.SetIdentity(rep.ModelIdentity)
-		s.StartVectorWorker(ctx, 0)
-		rep.IndexPasses = 1
-		if err := waitIndexed(ctx, s, ns, proj, len(corpus.Docs), opts.IndexTimeout); err != nil {
-			return nil, err
-		}
-		rep.IndexWall = time.Since(indexStart)
-		embedder = use
-		hits, misses, _ := cache.Stat()
-		rep.CacheHits, rep.CacheMisses = hits-baseHits, misses-baseMisses
-		rep.EmbedTexts = rep.CacheHits + rep.CacheMisses
-		rep.EmbedComputed = rep.CacheMisses
-		if rep.EmbedTexts > 0 {
-			rep.CacheHitRate = float64(rep.CacheHits) / float64(rep.EmbedTexts)
-		}
+	ic, err := buildIndexedCorpus(ctx, cfg, corpus, opts.Cache, opts.Embedder, opts.IndexTimeout, rec)
+	if err != nil {
+		return nil, err
+	}
+	defer ic.Close()
+	s, embedder := ic.store, ic.embedder
+	rep.DocumentsWritten = ic.written
+	rep.WriteWall, rep.IndexWall = ic.writeWall, ic.indexWall
+	rep.IndexPasses, rep.ModelIdentity = ic.indexPasses, ic.modelIdentity
+	rep.CacheHits, rep.CacheMisses = ic.cacheHits, ic.cacheMisses
+	rep.EmbedTexts = rep.CacheHits + rep.CacheMisses
+	rep.EmbedComputed = rep.CacheMisses
+	if rep.EmbedTexts > 0 {
+		rep.CacheHitRate = float64(rep.CacheHits) / float64(rep.EmbedTexts)
 	}
 
 	client := opts.Client
@@ -370,10 +295,7 @@ func runCorpus(ctx context.Context, cfg Config, corpus *GenCorpus, trials int, o
 		}
 		client = built
 	}
-	root, err := s.ProjectPath(ns, proj)
-	if err != nil {
-		return nil, fmt.Errorf("project path: %w", err)
-	}
+	root := ic.root
 
 	// The times the generator chose, presented through the one method that carries them.
 	timed := NewTimedStore(s, corpus.Times())
@@ -382,7 +304,7 @@ func runCorpus(ctx context.Context, cfg Config, corpus *GenCorpus, trials int, o
 	inferStart := time.Now()
 	for trial := 0; trial < trials; trial++ {
 		for _, q := range corpus.Questions {
-			row := askOne(ctx, cfg, client, s, timed, ns, proj, root, embedder, corpus, q, trial, opts.AskTimeout, opts.ObserveRanks, rec)
+			row := askOne(ctx, cfg, client, s, timed, genRunNS, genRunProject, root, embedder, corpus, q, trial, opts.AskTimeout, opts.ObserveRanks, rec)
 			rep.Rows = append(rep.Rows, row)
 			if opts.Progress != nil {
 				opts.Progress(row)
