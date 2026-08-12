@@ -74,6 +74,8 @@ func landSpecFor(t *testing.T, kind string, seed uint64) libbench.Spec {
 		return supSweepSpec(seed)
 	case "redundancy":
 		return redSweepSpec(seed)
+	case "extreme":
+		return extSweepSpec(seed)
 	default:
 		t.Fatalf("unknown land kind %q (want supersession|redundancy)", kind)
 		return libbench.Spec{}

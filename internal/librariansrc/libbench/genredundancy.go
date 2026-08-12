@@ -39,7 +39,23 @@ const (
 	RedDupSingle = "single"
 	// RedDupDuplicated: several correct documents each state it, in different wordings.
 	RedDupDuplicated = "duplicated"
+	// RedDupIdentical: MANY BYTE-IDENTICAL copies of one correct document — the extreme
+	// case (2026-08-12). It is the simplest input on which seat selection must behave
+	// correctly: every copy scores the same as every other by construction, so if anything
+	// is going to fill a seat budget from one document, this is where it does it.
+	//
+	// Distinct from RedDupDuplicated, which is paraphrases. Paraphrases test whether
+	// similarity is noticed; identical copies test the arithmetic of filling N seats from a
+	// pool where N of the candidates are the same document.
+	RedDupIdentical = "identical"
 )
+
+// redSeatCount mirrors the librarian's auto-read set size (pkg/librarian: landAutoReadN in
+// the harnesses, three seats). It is repeated rather than imported because libbench must not
+// depend on an unexported production constant, and it is used only to REFUSE a corpus whose
+// "extreme" duplication is not actually larger than the seat budget — never to change what is
+// generated.
+const redSeatCount = 3
 
 // Completeness levels.
 const (
@@ -90,8 +106,14 @@ func redCells(dups, completes, proxes []string) []redCell {
 }
 
 // redDupCount is how many documents state the group's fact in this cell.
-func (c redCell) redDupCount(duplicates int) int {
-	if c.Duplication == RedDupDuplicated {
+func (c redCell) redDupCount(duplicates, identicalCopies int) int {
+	switch c.Duplication {
+	case RedDupIdentical:
+		if identicalCopies < 2 {
+			return 2
+		}
+		return identicalCopies
+	case RedDupDuplicated:
 		if duplicates < 2 {
 			return 2
 		}
@@ -102,8 +124,8 @@ func (c redCell) redDupCount(duplicates int) int {
 
 // redDocCount is how many documents the cell plants: the group, plus the complement when
 // the answer is split.
-func (c redCell) redDocCount(duplicates int) int {
-	n := c.redDupCount(duplicates)
+func (c redCell) redDocCount(duplicates, identicalCopies int) int {
+	n := c.redDupCount(duplicates, identicalCopies)
 	if c.Completeness == RedSplit {
 		n++
 	}
@@ -265,34 +287,67 @@ func (g *gen) plantRedundancy(
 
 	// The group. In a `whole` cell each of its documents carries BOTH facts, so any one
 	// seat answers completely; in a `split` cell each carries only the group's fact.
-	n := cell.redDupCount(spec.RedundancyDuplicates)
+	n := cell.redDupCount(spec.RedundancyDuplicates, spec.RedundancyIdenticalCopies)
 	frames := redR.Perm(len(redFrames))
-	for k := 0; k < n; k++ {
+
+	// The IDENTICAL case renders ONE document and emits n byte-identical copies of it. They
+	// share a body, a title and a time; only the path differs, because two documents cannot
+	// occupy one path. Rendering each separately would give them different filler sentences
+	// and different dates, which is the paraphrase condition under another name.
+	if cell.Duplication == RedDupIdentical {
 		idx := len(c.Docs)
-		second := ""
-		if cell.Completeness == RedWhole {
-			// A different frame from the group's, and offset by the group size so no two
-			// documents of the group draw the same PAIR of frames.
-			second = redStatement(frames[(k+n)%len(frames)], topic.Subject, qualifier, compVal)
-		}
-		doc, line := g.redDoc(redExtraSpec{
-			kind:       "red-duplicate",
-			statement:  redStatement(frames[k%len(frames)], topic.Subject, topic.Relation, groupVal),
-			statement2: second,
-			mention:    mention,
-			suffix:     fmt.Sprintf("%s-%02d", topic.Relation, k),
+		proto, line := g.redDoc(redExtraSpec{
+			kind:      "red-identical",
+			statement: redStatement(frames[0], topic.Subject, topic.Relation, groupVal),
+			mention:   mention,
+			suffix:    fmt.Sprintf("%s-copy", topic.Relation),
 		}, topic, topicIdx, shapes[idx], overlaps[idx], topicPool, when[idx], redR, ovlR)
-		q.duplicateIdx = append(q.duplicateIdx, idx)
-		c.Docs = append(c.Docs, doc)
-		if k == 0 {
-			q.answerDoc = idx
-			q.AnswerPath = doc.Path
-			q.AnswerLine = line
-			q.DocLines = len(doc.Lines)
-			q.Shape = doc.Shape
-			q.Overlap = doc.Overlap
-			q.Facets = doc.Facets
-			q.AnswerTime = doc.Time
+		for k := 0; k < n; k++ {
+			copyDoc := proto
+			copyDoc.Lines = append([]string(nil), proto.Lines...)
+			copyDoc.Path = fmt.Sprintf("%s/%s-%s-%s-copy%02d.md",
+				pick(redR, genDirs), genDateOf(proto.Time), topic.Subject, topic.Relation, k)
+			q.duplicateIdx = append(q.duplicateIdx, len(c.Docs))
+			c.Docs = append(c.Docs, copyDoc)
+			if k == 0 {
+				q.answerDoc = len(c.Docs) - 1
+				q.AnswerPath = copyDoc.Path
+				q.AnswerLine = line
+				q.DocLines = len(copyDoc.Lines)
+				q.Shape = copyDoc.Shape
+				q.Overlap = copyDoc.Overlap
+				q.Facets = copyDoc.Facets
+				q.AnswerTime = copyDoc.Time
+			}
+		}
+	} else {
+		for k := 0; k < n; k++ {
+			idx := len(c.Docs)
+			second := ""
+			if cell.Completeness == RedWhole {
+				// A different frame from the group's, and offset by the group size so no two
+				// documents of the group draw the same PAIR of frames.
+				second = redStatement(frames[(k+n)%len(frames)], topic.Subject, qualifier, compVal)
+			}
+			doc, line := g.redDoc(redExtraSpec{
+				kind:       "red-duplicate",
+				statement:  redStatement(frames[k%len(frames)], topic.Subject, topic.Relation, groupVal),
+				statement2: second,
+				mention:    mention,
+				suffix:     fmt.Sprintf("%s-%02d", topic.Relation, k),
+			}, topic, topicIdx, shapes[idx], overlaps[idx], topicPool, when[idx], redR, ovlR)
+			q.duplicateIdx = append(q.duplicateIdx, idx)
+			c.Docs = append(c.Docs, doc)
+			if k == 0 {
+				q.answerDoc = idx
+				q.AnswerPath = doc.Path
+				q.AnswerLine = line
+				q.DocLines = len(doc.Lines)
+				q.Shape = doc.Shape
+				q.Overlap = doc.Overlap
+				q.Facets = doc.Facets
+				q.AnswerTime = doc.Time
+			}
 		}
 	}
 
@@ -365,6 +420,27 @@ func (c *GenCorpus) redundancySelfCheck(q GenQuestion, byPath map[string]GenDocu
 				}
 			}
 		}
+	case RedDupIdentical:
+		// EXTREME means extreme: more copies than there are seats, or the cell's whole
+		// premise — that filling every seat from the group is the only outcome ordinary
+		// scoring can produce — is not in the corpus at all.
+		if len(q.DuplicatePaths) <= redSeatCount {
+			return fmt.Errorf("selfcheck: %s drew %s with %d copies, which is not more than the %d seats",
+				q.ID, RedDupIdentical, len(q.DuplicatePaths), redSeatCount)
+		}
+		// And IDENTICAL means byte-identical: one document's text, at many paths.
+		first := byPath[q.DuplicatePaths[0]].Text()
+		seen := map[string]bool{}
+		for _, p := range q.DuplicatePaths {
+			if seen[p] {
+				return fmt.Errorf("selfcheck: %s lists the copy %s twice", q.ID, p)
+			}
+			seen[p] = true
+			if byPath[p].Text() != first {
+				return fmt.Errorf("selfcheck: %s drew %s but %s differs from %s",
+					q.ID, RedDupIdentical, p, q.DuplicatePaths[0])
+			}
+		}
 	case RedDupSingle:
 		if len(q.DuplicatePaths) != 1 {
 			return fmt.Errorf("selfcheck: %s drew %s but has %d group documents",
@@ -420,7 +496,9 @@ func (c *GenCorpus) redundancySelfCheck(q GenQuestion, byPath map[string]GenDocu
 			continue
 		}
 		switch d.Kind {
-		case "red-duplicate":
+		case "red-duplicate", "red-identical":
+			// Both kinds are "a document of the group"; they differ in how the group was
+			// built (paraphrases against byte-identical copies), not in what it is.
 			dups++
 		case "red-complement":
 			comps++

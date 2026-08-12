@@ -125,6 +125,11 @@ type GenRow struct {
 	// anchor had a question vector to work from. The product keeps that failure silent by
 	// design, so without this record a run whose judge saw anchor-less passages reads
 	// exactly like one whose judge saw anchored ones (2026-08-10).
+	// Phases is where this question's time went. Zero unless GenRunOptions.PhaseTiming was
+	// set. Its Remainder is what none of the timed seams accounts for and is reported, never
+	// distributed into a named phase.
+	Phases PhaseTimes `json:"phases,omitzero"`
+
 	QuestionAnchorTried bool   `json:"question_anchor_tried"`
 	QuestionAnchorOK    bool   `json:"question_anchor_ok"`
 	WallMS              int64  `json:"wall_ms"`
@@ -200,6 +205,11 @@ type GenRunOptions struct {
 	// recorded run measured. The wrapper used is the one searchobs.go already audits for
 	// the forwarding problem, constructed WITHOUT a store so it performs no replay.
 	ObserveRanks bool
+	// PhaseTiming records, per question, where the time went: every LLM round-trip with its
+	// prompt and completion size, every search, read, rerank and embedding call. OFF by
+	// default because it wraps four interfaces, and a wrapper that existed for every caller
+	// would change what every earlier recorded run measured.
+	PhaseTiming bool
 	// Client and Embedder override the backends the config would otherwise build. They
 	// exist so the runner's own structure — one build, one indexing pass, one row per
 	// question per trial — is testable without a live model; a runner whose only proof
@@ -283,6 +293,13 @@ func runCorpus(ctx context.Context, cfg Config, corpus *GenCorpus, trials int, o
 	}
 	rep.WriteWall = time.Since(writeStart)
 
+	// The recorder is created once and reset per question; a sweep asks questions
+	// sequentially, so one recorder is enough and the per-question snapshot is exact.
+	var rec *phaseRecorder
+	if opts.PhaseTiming {
+		rec = newPhaseRecorder()
+	}
+
 	// --- index (once) ---
 	var embedder llm.Embedder
 	if cfg.Vector && cfg.EmbedModel != "" {
@@ -306,6 +323,12 @@ func runCorpus(ctx context.Context, cfg Config, corpus *GenCorpus, trials int, o
 		}
 		caching := NewCachingEmbedder(e, cache)
 		use := llm.Embedder(caching)
+		// Timed OUTSIDE the cache, so what is recorded is the time the pipeline actually
+		// spends asking for a vector — a cache hit is fast and should read as fast. The
+		// recorder is reset per question, so the indexing pass below is not counted.
+		if rec != nil {
+			use = &timedEmbedder{inner: use, rec: rec}
+		}
 		// The cache may be SHARED across runs, so its counters are cumulative. Every
 		// figure this report carries is THIS run's, taken as a difference — a report that
 		// quietly included a previous run's hits would overstate exactly the thing the
@@ -359,7 +382,7 @@ func runCorpus(ctx context.Context, cfg Config, corpus *GenCorpus, trials int, o
 	inferStart := time.Now()
 	for trial := 0; trial < trials; trial++ {
 		for _, q := range corpus.Questions {
-			row := askOne(ctx, cfg, client, s, timed, ns, proj, root, embedder, corpus, q, trial, opts.AskTimeout, opts.ObserveRanks)
+			row := askOne(ctx, cfg, client, s, timed, ns, proj, root, embedder, corpus, q, trial, opts.AskTimeout, opts.ObserveRanks, rec)
 			rep.Rows = append(rep.Rows, row)
 			if opts.Progress != nil {
 				opts.Progress(row)
@@ -379,6 +402,7 @@ func askOne(
 	ctx context.Context, cfg Config, client llm.Client, s *storage.FSGitStorage,
 	store librariansrc.Store, ns, proj, root string, embedder llm.Embedder,
 	corpus *GenCorpus, q GenQuestion, trial int, timeout time.Duration, observeRanks bool,
+	rec *phaseRecorder,
 ) GenRow {
 	row := GenRow{
 		Seed: corpus.Seed, Config: cfg.Name, Trial: trial,
@@ -421,6 +445,9 @@ func askOne(
 		c.WithVectorSearch(s)
 		c.WithChunkFilter(embedAdapter{embedder}, q.Text)
 	}
+	if rec != nil {
+		rec.Reset()
+	}
 
 	// The corpus the loop is given. Unwrapped unless ranks were asked for, so the default
 	// path is byte-for-byte what it was.
@@ -449,13 +476,27 @@ func askOne(
 		ranks = newSearchObserver(c, nil, ns, proj).watchPaths(watch)
 		corpusForAsk = ranks
 	}
+	// Timed OUTERMOST, so a search's recorded wall includes everything the loop waited for
+	// on that call — including the rank observer, which does no replay here and costs a map
+	// lookup per hit.
+	if rec != nil {
+		corpusForAsk = &timedCorpus{inner: corpusForAsk, rec: rec}
+	}
 
-	lib := librarian.New(client, cfg.MaxSteps).WithLogger(discardLogger())
+	askClient := client
+	if rec != nil {
+		askClient = &timedClient{inner: client, rec: rec}
+	}
+	lib := librarian.New(askClient, cfg.MaxSteps).WithLogger(discardLogger())
 	lib.SetRerank(cfg.Rerank)
 	if cfg.NotFoundOff {
 		lib.SetNotFoundDetection(false)
 	}
-	lib.SetCrossEncoder(librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel))
+	ce := librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel)
+	if rec != nil && ce != nil {
+		ce = &timedCrossEncoder{inner: ce, rec: rec}
+	}
+	lib.SetCrossEncoder(ce)
 	if cfg.SystemSuffix != "" {
 		lib.WithSystemSuffix(cfg.SystemSuffix)
 	}
@@ -467,7 +508,12 @@ func askOne(
 	res, askErr := lib.Ask(askCtx, librarian.Request{
 		Question: q.Text, Root: root, IgnorePatterns: []string{".shoka*"}, Corpus: corpusForAsk,
 	})
-	row.WallMS = time.Since(start).Milliseconds()
+	elapsed := time.Since(start)
+	row.WallMS = elapsed.Milliseconds()
+	if rec != nil {
+		row.Phases = rec.Snapshot()
+		row.Phases.Attribute(elapsed)
+	}
 	if askErr != nil && !errors.Is(askErr, librarian.ErrEmptySynthesis) {
 		row.Excluded = true
 		row.Error = askErr.Error()

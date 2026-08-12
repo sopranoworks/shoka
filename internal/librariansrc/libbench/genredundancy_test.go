@@ -305,3 +305,74 @@ func TestGenRed_TheSameSeedRebuildsTheSameCorpus(t *testing.T) {
 		assert.Equal(t, a.Questions[i].ComplementPath, b.Questions[i].ComplementPath)
 	}
 }
+
+// redExtremeSpec is the 2026-08-12 extreme condition: one correct document copied far more
+// times than there are seats, against the same shape with no duplication.
+func redExtremeSpec() Spec {
+	s := DefaultSpec()
+	s.Seed = 0x0E7E12
+	s.Documents = 400
+	s.Questions = 32
+	s.NotFoundFraction = 0
+	s.SupersededFraction = 0
+	s.RedundancyFraction = 0.5
+	s.RedundancyDuplication = []string{RedDupSingle, RedDupIdentical}
+	s.RedundancyCompleteness = []string{RedSplit}
+	s.RedundancyProximity = []string{RedNear}
+	s.RedundancyDuplicates = 4
+	s.RedundancyIdenticalCopies = 12
+	return s
+}
+
+// TestGenRed_IdenticalCopiesAreByteIdentical — the extreme condition is only extreme if the
+// copies really are copies. Different filler sentences or different dates would make this the
+// paraphrase condition under another name, and the run would answer a question nobody asked.
+func TestGenRed_IdenticalCopiesAreByteIdentical(t *testing.T) {
+	spec := redExtremeSpec()
+	c, err := Generate(spec)
+	require.NoError(t, err)
+	byPath := map[string]GenDocument{}
+	for _, d := range c.Docs {
+		byPath[d.Path] = d
+	}
+
+	extreme := 0
+	for _, q := range c.Questions {
+		if q.RedDuplication != RedDupIdentical {
+			continue
+		}
+		extreme++
+		require.Lenf(t, q.DuplicatePaths, spec.RedundancyIdenticalCopies, "%s copy count", q.ID)
+		assert.Greaterf(t, len(q.DuplicatePaths), redSeatCount,
+			"%s: the group must be larger than the seat budget", q.ID)
+
+		first := byPath[q.DuplicatePaths[0]]
+		paths := map[string]bool{}
+		for _, p := range q.DuplicatePaths {
+			assert.Falsef(t, paths[p], "%s: %s listed twice", q.ID, p)
+			paths[p] = true
+			assert.Equalf(t, first.Text(), byPath[p].Text(),
+				"%s: copy %s is not byte-identical to %s", q.ID, p, first.Path)
+			assert.Truef(t, first.Time.Equal(byPath[p].Time), "%s: copy %s has a different time", q.ID, p)
+		}
+		assert.Lenf(t, paths, spec.RedundancyIdenticalCopies, "%s: the copies must have distinct paths", q.ID)
+
+		// And the split must still hold across ALL of them: no copy may carry the second
+		// fact, or a single seat answers and the budget never binds.
+		for _, p := range q.DuplicatePaths {
+			assert.NotContainsf(t, byPath[p].Text(), q.ComplementValue,
+				"%s: copy %s carries the complement's fact", q.ID, p)
+		}
+	}
+	assert.Positive(t, extreme, "the extreme cell must be drawn")
+}
+
+// TestGenRed_ExtremeSpecIsRejectedWhenNotExtreme — a copy count at or below the seat budget
+// would generate a corpus and report a cell whose premise the corpus does not carry.
+func TestGenRed_ExtremeSpecIsRejectedWhenNotExtreme(t *testing.T) {
+	spec := redExtremeSpec()
+	spec.RedundancyIdenticalCopies = redSeatCount
+	_, err := Generate(spec)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "RedundancyIdenticalCopies")
+}

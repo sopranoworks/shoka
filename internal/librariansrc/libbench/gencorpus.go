@@ -162,6 +162,12 @@ type Spec struct {
 	// `duplicated` cell. Four or five is what the directive asks for; below two the level
 	// is indistinguishable from `single` and the spec is rejected.
 	RedundancyDuplicates int `json:"redundancy_duplicates,omitempty"`
+	// RedundancyIdenticalCopies is how many BYTE-IDENTICAL copies a RedDupIdentical cell
+	// plants. It is separate from RedundancyDuplicates because the two levels answer
+	// different questions and are expected to run at different sizes: paraphrases test
+	// whether similarity is noticed, identical copies test what happens when the candidate
+	// pool is mostly one document.
+	RedundancyIdenticalCopies int `json:"redundancy_identical_copies,omitempty"`
 
 	// SupersededRestateEach is how many documents restate EACH value in a balanced cell;
 	// SupersededSkewFactor multiplies the superseded side in a skewed one. They are counts
@@ -915,7 +921,7 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		if hasRed[i] {
 			// The factorial replaces the ordinary answering document with its own group,
 			// so the one already counted above comes back off.
-			planted += redCellOf[i].redDocCount(spec.RedundancyDuplicates) - 1
+			planted += redCellOf[i].redDocCount(spec.RedundancyDuplicates, spec.RedundancyIdenticalCopies) - 1
 		}
 	}
 	if planted > spec.Documents {
@@ -1271,9 +1277,15 @@ func validateSpec(s Spec) error {
 		}
 	}
 	for _, d := range s.RedundancyDuplication {
-		if d != RedDupSingle && d != RedDupDuplicated {
-			return fmt.Errorf("spec: RedundancyDuplication must be %q or %q, got %q",
-				RedDupSingle, RedDupDuplicated, d)
+		if d != RedDupSingle && d != RedDupDuplicated && d != RedDupIdentical {
+			return fmt.Errorf("spec: RedundancyDuplication must be %q, %q or %q, got %q",
+				RedDupSingle, RedDupDuplicated, RedDupIdentical, d)
+		}
+		// A copy count at or below the seat budget is not the extreme condition; it would
+		// generate a corpus and report a cell whose premise the corpus does not carry.
+		if d == RedDupIdentical && s.RedundancyIdenticalCopies <= redSeatCount {
+			return fmt.Errorf("spec: %q needs RedundancyIdenticalCopies > %d (the seat count), got %d",
+				RedDupIdentical, redSeatCount, s.RedundancyIdenticalCopies)
 		}
 		// A `duplicated` level with fewer than two documents is `single` under another
 		// name, and would be reported as a measured difference of zero rather than as a
