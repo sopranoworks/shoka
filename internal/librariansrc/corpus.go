@@ -44,9 +44,11 @@ type VectorSearcher interface {
 //
 // A searcher that offers only VectorSearch (the test fakes, which inject synthetic
 // semantic results) still works: Search falls back to running the two halves
-// itself. Both paths finish through storage.OrderHybrid, so they cannot disagree
-// about ordering — only about how many lexical hits carry a score, which is a
-// limit of what an injected fake can supply.
+// itself. Both paths finish through the same fusion, so they cannot disagree about
+// ordering — only about how many lexical hits carry a score, which is a limit of
+// what an injected fake can supply. The production path fuses each half's MMR
+// selection and the fallback fuses the score-derived rankings; at the shipped MMR
+// defaults those are the same ranking (storage.OrderHybrid, orderHybridMMR).
 type HybridSearcher interface {
 	SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int) (storage.HybridSearchResult, error)
 }
@@ -356,8 +358,9 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 
 // hybridSearch is the production path: one call that runs both halves, scores
 // EVERY lexical hit with a real cosine (no floor, so a low-similarity exact match
-// stays visible and distinguishable rather than being assumed relevant), and
-// returns them already ordered by storage.OrderHybrid.
+// stays visible and distinguishable rather than being assumed relevant), runs MMR
+// inside each half, and returns them already fused — the same ordering search_files
+// gets, from the same function, so the two tools cannot rank a corpus differently.
 //
 // The librarian differs from the search_files tool surface in one way, and it is
 // deliberate: the tool never drops a lexical hit, whereas the librarian must fit a
