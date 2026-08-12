@@ -103,8 +103,17 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	// Degrade (never fail) when semantic search is not configured. Exact matches
 	// and term scores are still real signals, so they are still returned and still
 	// ranked against each other.
-	// The vector of the chunk the search selected for a path, filled in as each half
-	// identifies it and consumed by the per-half MMR at the end of this function.
+
+	// semHalf is the SEMANTIC half's own retrieval output, filled below. It is not the
+	// merged set and must not be: a half's candidates are what that half retrieved, and
+	// the semantic half retrieved by cosine, so every candidate it produced holds the
+	// vector that scored it. lexOrder above is the LEXICAL half's own retrieval output,
+	// already ranked by BM25.
+	//
+	// chunkVecs holds the vector of the chunk the search selected for a path. BM25
+	// determines no vector, so the lexical half's redundancy is measured with the one
+	// the flow already looked up while placing that hit's offset and snippet.
+	var semHalf []mmrCandidate
 	chunkVecs := make(map[string][]float64)
 	mmr := defaultMMRParams()
 
@@ -178,6 +187,10 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 				Notice:   "Semantic search index could not be read; returning exact matches.",
 			}, nil
 		}
+		// The semantic half's candidate list IS its retrieval output, in the order it
+		// produced: floored, best-chunk-per-file, truncated to the pool, each entry
+		// carrying the vector that scored it.
+		semHalf = semanticHalfCandidates(sem, semVecs)
 		for _, r := range sem {
 			if v, ok := semVecs[r.Path]; ok {
 				if _, have := chunkVecs[r.Path]; !have {
@@ -258,7 +271,14 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		merged = append(merged, m)
 	}
 
-	res := HybridSearchResult{Matches: trimAdditions(orderHybridMMR(merged, chunkVecs, mmr), limit), Terms: termCov}
+	// MMR inside each half, over that half's own retrieval output and on that half's
+	// own scale; RRF then fuses the two selections. Neither half was handed the merged
+	// set, so neither is ranking an entry it did not retrieve.
+	semPicks, _ := mmrSelect(semHalf, mmr)
+	lexPicks, _ := mmrSelect(lexicalHalfCandidates(lexOrder, chunkVecs), mmr)
+	fused := fuseHalfRankings(merged, mmrKeys(semPicks), mmrKeys(lexPicks))
+
+	res := HybridSearchResult{Matches: trimAdditions(fused, limit), Terms: termCov}
 	// During migration a project's chunk index may be incomplete: results are
 	// partial (whatever is built so far). Flag it so the caller knows recall is
 	// reduced; mode:"exact" is unaffected and the exact matches are always full.
@@ -317,9 +337,12 @@ func (s *FSGitStorage) chunkSnippet(namespace, projectName, rel string, startLin
 // truncating is what discarded a semantic hit the ranker had already placed 4th
 // (2026-08-04 recall diagnosis, C2/C4). One ranker, two callers.
 //
-// The rankings it fuses are derived from the scores of the merged set. The hybrid
-// search path instead fuses the rankings each half PRODUCES, which is where MMR now
-// sits — see orderHybridMMR. At the shipped MMR defaults the two agree.
+// The rankings it fuses are derived from the SCORES OF THE MERGED SET, which is not
+// the same thing as what each half retrieved: a merged entry can carry a cosine the
+// semantic scan never returned it for (an exact match scored below the floor). The
+// hybrid search path therefore does not use this function's rankings — it fuses each
+// half's own retrieval output through fuseHalfRankings. This one remains for the
+// callers that have no halves to hand, and its behaviour is unchanged.
 func OrderHybrid(merged []SearchMatch) []SearchMatch {
 	scored, unscored, anyLexical := splitScored(merged)
 	if !anyLexical {
@@ -329,38 +352,51 @@ func OrderHybrid(merged []SearchMatch) []SearchMatch {
 		rankedPaths(scored, similarityOf), rankedPaths(scored, lexicalOf))
 }
 
-// orderHybridMMR is OrderHybrid with MMR run INSIDE each half before the halves are
-// fused: the semantic half's ranking and the lexical half's ranking are each produced
-// by a greedy MMR selection over that half's own candidates and that half's own
-// scale, and RRF then combines the two selections (mmr.go).
+// semanticHalfCandidates is the semantic half's own retrieval output as MMR
+// candidates: one entry per file the cosine scan returned, in the order it returned
+// them, each carrying the vector of the chunk that scored it.
 //
-// vecs supplies the vector of the chunk the search selected for a path, which is what
-// redundancy is measured between. It is only called on the route where the semantic
-// half ran; the routes that return before it does order by score alone.
+// Every candidate here holds a vector because holding one is what made it a
+// candidate — a cosine search has nothing to rank a file without one by. That is a
+// property of where the list comes from, not something checked for.
+func semanticHalfCandidates(sem []VectorSearchResult, vecs map[string][]float64) []mmrCandidate {
+	out := make([]mmrCandidate, 0, len(sem))
+	for _, r := range sem {
+		out = append(out, mmrCandidate{Key: r.Path, Relevance: r.Similarity, Vector: vecs[r.Path]})
+	}
+	return out
+}
+
+// lexicalHalfCandidates is the lexical half's own retrieval output as MMR candidates:
+// the BM25 ranking, in its own order, bounded where lexicalHalf bounded it.
 //
-// At the shipped defaults (λ = 1, no cap, select everything) each half's MMR order is
-// its relevance order, which is exactly what rankedPaths produces, so this is the
-// same ordering OrderHybrid returns. That identity is asserted, not argued: see
-// TestMMR_LambdaOneReproducesTodaysOrdering.
-func orderHybridMMR(merged []SearchMatch, vecs map[string][]float64, p MMRParams) []SearchMatch {
+// Redundancy is measured between chunk vectors and BM25 determines none, so vecs
+// supplies the vector the flow already looked up for the path while placing that
+// hit's offset and snippet.
+func lexicalHalfCandidates(lexOrder []lexicalHit, vecs map[string][]float64) []mmrCandidate {
+	out := make([]mmrCandidate, 0, len(lexOrder))
+	for _, h := range lexOrder {
+		out = append(out, mmrCandidate{Key: h.Path, Relevance: h.Score, Vector: vecs[h.Path]})
+	}
+	return out
+}
+
+// fuseHalfRankings fuses two rankings the CALLER produced — each half's own MMR
+// selection over its own retrieval output — against the merged result set.
+//
+// A merged entry named by neither ranking fuses to 0 and sorts after the ranked ones,
+// still present: an exact match whose cosine fell below the semantic floor and whose
+// terms did not reach the BM25 bound is ranked by nothing, but it is never dropped.
+//
+// The no-lexical-signal branch is left exactly as OrderHybrid has always had it. There
+// are no two rankings to fuse there, so there is no fusion for a half's redundancy to
+// be carried into.
+func fuseHalfRankings(merged []SearchMatch, simOrder, lexOrder []string) []SearchMatch {
 	scored, unscored, anyLexical := splitScored(merged)
 	if !anyLexical {
-		// No lexical signal at all: there is no fusion here, so the semantic half's
-		// ranking IS the result order. MMR still runs on the half, over the same
-		// ordering this branch has always used (similarity, stable on merge order for
-		// ties). Candidates it does not select follow the picks rather than vanishing:
-		// this branch's output is a result set, and MMR ranks, it does not exclude.
-		cands := make([]mmrCandidate, 0, len(scored))
-		for _, m := range scored {
-			cands = append(cands, mmrCandidate{Key: m.Path, Relevance: sim(m), Vector: vecs[m.Path]})
-		}
-		sort.SliceStable(cands, func(i, j int) bool { return cands[i].Relevance > cands[j].Relevance })
-		picks, rest := mmrSelect(cands, p)
-		return append(byKeyOrder(scored, append(mmrKeys(picks), mmrKeys(rest)...)), unscored...)
+		return orderBySimilarityOnly(scored, unscored)
 	}
-	semPicks, _ := mmrSelect(halfCandidates(scored, similarityOf, vecs), p)
-	lexPicks, _ := mmrSelect(halfCandidates(scored, lexicalOf, vecs), p)
-	return fuseHalves(scored, unscored, mmrKeys(semPicks), mmrKeys(lexPicks))
+	return fuseHalves(scored, unscored, simOrder, lexOrder)
 }
 
 // splitScored separates entries carrying either score from entries carrying neither,
@@ -417,49 +453,6 @@ func lexicalOf(m SearchMatch) (float64, bool) {
 		return 0, false
 	}
 	return *m.Lexical, true
-}
-
-// halfCandidates builds one half's candidate list: every entry carrying that half's
-// score, in that half's own ranking, each with the vector of the chunk the search
-// selected for it (nil when there is none).
-//
-// The ordering is score descending, path ascending — deliberately the same order
-// rankedPaths produces, because that is the ranking this half handed the fusion
-// before MMR existed, and λ = 1 has to reproduce it exactly.
-func halfCandidates(ms []SearchMatch, sel func(SearchMatch) (float64, bool), vecs map[string][]float64) []mmrCandidate {
-	out := make([]mmrCandidate, 0, len(ms))
-	for _, m := range ms {
-		if s, ok := sel(m); ok {
-			out = append(out, mmrCandidate{Key: m.Path, Relevance: s, Vector: vecs[m.Path]})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Relevance != out[j].Relevance {
-			return out[i].Relevance > out[j].Relevance
-		}
-		return out[i].Key < out[j].Key
-	})
-	return out
-}
-
-// byKeyOrder reorders matches to follow a ranking of paths. A match whose path is not
-// in the ranking keeps its relative position at the end rather than being dropped.
-func byKeyOrder(ms []SearchMatch, keys []string) []SearchMatch {
-	rank := make(map[string]int, len(keys))
-	for i, k := range keys {
-		if _, dup := rank[k]; !dup {
-			rank[k] = i
-		}
-	}
-	at := func(m SearchMatch) int {
-		if r, ok := rank[m.Path]; ok {
-			return r
-		}
-		return len(keys)
-	}
-	out := append([]SearchMatch(nil), ms...)
-	sort.SliceStable(out, func(i, j int) bool { return at(out[i]) < at(out[j]) })
-	return out
 }
 
 // withLexical is the degraded-path merge: exact matches carrying their term score,
