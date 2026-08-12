@@ -89,11 +89,7 @@ func defaultMMRParams() MMRParams {
 //
 // Vector is the vector of the chunk the search selected for this candidate, which is
 // what redundancy is measured between: not a whole-document vector, and never a
-// re-embedding. It is nil when no chunk was selected for the path — the lexical half
-// will have such candidates whenever the vector index is absent, still building, or
-// simply has not reached the file. A candidate whose redundancy cannot be computed
-// carries a ZERO penalty and is scored on relevance alone; it is never dropped for
-// lacking a vector.
+// re-embedding.
 type mmrCandidate struct {
 	Key       string
 	Relevance float64
@@ -166,23 +162,29 @@ func mmrSelect(ranked []mmrCandidate, p MMRParams) (selected, unselected []mmrCa
 }
 
 // maxSelectedSimilarity is the redundancy term: the LARGEST similarity between this
-// candidate and anything already selected. A candidate with no vector, or one facing
-// a selected set none of whose members has a vector, has no measurable redundancy and
-// scores 0 — the honest value for "not determined", and the one that leaves such a
-// candidate ranked on relevance rather than quietly demoted.
+// candidate and anything already selected.
+//
+// It does not ask whether a vector is present, and it must not be made to. A cosine is
+// between two vectors; V · null is not zero, it is not an operation, and a branch that
+// returns a number for it invents a result for a computation that never happened —
+// while making a missing operand indistinguishable from a real measurement, since 0 is
+// a cosine and means orthogonal.
+//
+// Nor is there anything to ask about. Every candidate holds a chunk vector, because
+// holding one is what made it a candidate: a zero vector has no norm, so cosine is
+// undefined for it and it cannot be scored, ranked or thresholded, and a file with no
+// vector is not a candidate at all. An index in which that is untrue is corrupt, and a
+// corrupt index is detected elsewhere and never reaches the ranking path.
+//
+// The selected set is never empty here — mmrSelect takes the first pick without
+// consulting this function — so the loop always runs at least once and `best` is
+// always a computed cosine.
 func maxSelectedSimilarity(c mmrCandidate, selected []mmrCandidate) float64 {
-	if len(c.Vector) == 0 {
-		return 0
-	}
 	best := 0.0
-	found := false
-	for _, s := range selected {
-		if len(s.Vector) == 0 {
-			continue
-		}
+	for i, s := range selected {
 		sim := cosineSimilarity(c.Vector, s.Vector)
-		if !found || sim > best {
-			best, found = sim, true
+		if i == 0 || sim > best {
+			best = sim
 		}
 	}
 	return best

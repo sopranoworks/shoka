@@ -104,16 +104,16 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	// and term scores are still real signals, so they are still returned and still
 	// ranked against each other.
 	// The vector of the chunk the search selected for a path, filled in as each half
-	// identifies it and consumed by the per-half MMR below. A path missing from this
-	// map has no selected chunk — which is every path on the degraded routes, where
-	// MMR consequently has no redundancy to measure and reduces to the half's own
-	// relevance ranking.
+	// identifies it and consumed by the per-half MMR at the end of this function.
 	chunkVecs := make(map[string][]float64)
 	mmr := defaultMMRParams()
 
+	// The routes that return BEFORE the query is embedded have no vectors, so there is
+	// no redundancy to resolve and nothing for MMR to compute over. They order by score
+	// alone, which is what OrderHybrid has always done.
 	if !s.VectorConfigured() {
 		return HybridSearchResult{
-			Matches:  trimAdditions(orderHybridMMR(withLexical(exact, lex, lexOrder), chunkVecs, mmr), limit),
+			Matches:  trimAdditions(OrderHybrid(withLexical(exact, lex, lexOrder)), limit),
 			Degraded: true,
 			Terms:    termCov,
 			Notice:   "Semantic search is not configured; returning exact and term matches only.",
@@ -125,7 +125,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	queryVec, embErr := cfg.Embedder.Embed(ctx, query)
 	if embErr != nil {
 		return HybridSearchResult{
-			Matches:  trimAdditions(orderHybridMMR(withLexical(exact, lex, lexOrder), chunkVecs, mmr), limit),
+			Matches:  trimAdditions(OrderHybrid(withLexical(exact, lex, lexOrder)), limit),
 			Degraded: true,
 			Terms:    termCov,
 			Notice:   "Semantic search backend is unavailable; returning exact and term matches only.",
@@ -168,9 +168,11 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	if st != nil {
 		sem, semVecs, serr := s.vectorSearchChunksVecs(st, queryVec.Values, pool)
 		if serr != nil {
-			// A store read error is non-fatal here too: keep the exact matches.
+			// A store read error is non-fatal here too: keep the exact matches. The
+			// semantic half never ran, so there is no second ranking to fuse and no
+			// half that could carry redundancy into one; order by score alone.
 			return HybridSearchResult{
-				Matches:  orderHybridMMR(merged, chunkVecs, mmr),
+				Matches:  OrderHybrid(merged),
 				Degraded: true,
 				Terms:    termCov,
 				Notice:   "Semantic search index could not be read; returning exact matches.",
@@ -333,9 +335,8 @@ func OrderHybrid(merged []SearchMatch) []SearchMatch {
 // scale, and RRF then combines the two selections (mmr.go).
 //
 // vecs supplies the vector of the chunk the search selected for a path, which is what
-// redundancy is measured between. A path absent from the map has no selected chunk —
-// the vector index may be unconfigured, still building, or simply not have reached the
-// file — and such a candidate is scored on relevance alone rather than dropped.
+// redundancy is measured between. It is only called on the route where the semantic
+// half ran; the routes that return before it does order by score alone.
 //
 // At the shipped defaults (λ = 1, no cap, select everything) each half's MMR order is
 // its relevance order, which is exactly what rankedPaths produces, so this is the
