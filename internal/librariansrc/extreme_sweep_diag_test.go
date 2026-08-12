@@ -177,6 +177,7 @@ func TestExtremeSweep(t *testing.T) {
 	var rows []extPhaseRow
 	cells := map[string]map[string]int{}
 	seatShare := map[string][]int64{}
+	totalReads := map[string][]int64{}
 	compSeatedBy := map[string][2]int{}
 	for _, row := range rep.Rows {
 		if row.Excluded {
@@ -207,6 +208,7 @@ func TestExtremeSweep(t *testing.T) {
 		cells[cell][v]++
 		if row.RedCell != "" {
 			seatShare[cell] = append(seatShare[cell], int64(seatsToGroup))
+			totalReads[cell] = append(totalReads[cell], int64(len(row.ReadPaths)))
 			c := compSeatedBy[cell]
 			if compSeated {
 				c[0]++
@@ -242,8 +244,21 @@ func TestExtremeSweep(t *testing.T) {
 		line := fmt.Sprintf("%-26s correct=%d partial=%d absent=%d", n, c["correct"], c["partial"], c["absent"])
 		if s, ok := seatShare[n]; ok {
 			cs := compSeatedBy[n]
-			line += fmt.Sprintf("   seats-to-group mean=%.2f of %d   complement seated %d/%d",
-				float64(extMean(s)*1000)/1000.0, extSweepSeats, cs[0], cs[1])
+			// The GROUP'S SHARE OF ALL READS, not "of 3": a question makes several
+			// searches, each with its own auto-read set, so the reads per question are
+			// not one three-seat set and reporting them against 3 would invent a
+			// denominator.
+			var g, tot int64
+			for i := range s {
+				g += s[i]
+				tot += totalReads[n][i]
+			}
+			share := 0.0
+			if tot > 0 {
+				share = 100 * float64(g) / float64(tot)
+			}
+			line += fmt.Sprintf("   group took %d of %d auto-reads (%.0f%%)   complement read %d/%d",
+				g, tot, share, cs[0], cs[1])
 		}
 		t.Logf("%s", line)
 	}
@@ -301,8 +316,12 @@ func TestExtremeSweep(t *testing.T) {
 
 	t.Logf("\n=================== STEPS AND ROUND-TRIP SIZES ===================")
 	st := get(func(r extPhaseRow) int64 { return int64(r.steps) })
+	// min/max from a SORTED copy. The first version read st[0] and st[len-1] of the
+	// unsorted slice and printed "min 7, max 3", which is not a range.
+	sorted := append([]int64(nil), st...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
 	t.Logf("steps per question: mean %d, median %d, min %d, max %d",
-		extMean(st), extMedian(st), st[0], st[len(st)-1])
+		extMean(st), extMedian(st), sorted[0], sorted[len(sorted)-1])
 	t.Logf("%-6s %5s %9s %11s %13s", "q", "steps", "total ms", "prompt ch", "completion ch")
 	for _, r := range rows {
 		t.Logf("  %-6s %5d %9d %11d %13d", r.id, r.steps, r.total, r.promptChars, r.completionChars)
