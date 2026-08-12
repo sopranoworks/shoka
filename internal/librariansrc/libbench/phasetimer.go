@@ -17,10 +17,11 @@ package libbench
 // It CANNOT separate what happens INSIDE one call. `Corpus.Search` reaches
 // `SearchFilesHybrid`, which does the vector half, the lexical half and the RRF fusion behind
 // one function call in internal/storage; timing those three apart would mean editing
-// production code, which a measurement must not do. So they are reported together as SEARCH, with the
-// embedding time that happens inside them broken out separately — the embedder is its own
-// interface and is wrapped — and the report says so rather than implying a decomposition it
-// does not have.
+// production code, which this timer must not do. So they are reported together as SEARCH, and
+// the report says so rather than implying a decomposition it does not have.
+//
+// Embedding IS separable, because the embedder is its own interface — and measuring it is
+// what showed that it lives on the READ path rather than the search path (see EmbedWall).
 //
 // Likewise the auto-read SELECTION logic (which candidates get seats) runs inside the
 // librarian between a Search and the Reads that follow; only the Reads are visible here. The
@@ -66,10 +67,13 @@ type PhaseTimes struct {
 	RerankWall int64 `json:"rerank_wall_ms"`
 	RerankN    int   `json:"rerank_calls_timed"`
 
-	// EmbedWall is time inside the embedder. It is NOT a sibling of the others: the query
-	// embedding happens inside a Search, so this time is already counted in SearchWall.
-	// It is reported as a COMPONENT so the search number can be read as "of which N ms was
-	// embedding", never added alongside.
+	// EmbedWall is time inside the embedder. It is NOT a sibling of the others — it is
+	// already counted inside another phase — so it is reported as a component and never
+	// added alongside.
+	//
+	// The embedding is almost entirely inside READ, not inside Search: the chunk filter
+	// anchors each candidate's excerpt against the question vector, and that runs on the
+	// Read path, not on the search path.
 	EmbedWall int64 `json:"embed_wall_ms"`
 	EmbedN    int   `json:"embed_calls"`
 
