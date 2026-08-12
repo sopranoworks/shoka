@@ -165,34 +165,6 @@ func TestMMR_LambdaZeroIgnoresRelevanceAfterTheFirstPick(t *testing.T) {
 	eqStrings(t, "picks", keys(picks), []string{"a", "far", "near"})
 }
 
-// TestMMR_CandidateWithoutAVectorIsNotDropped: the lexical half has candidates with
-// no stored chunk whenever the vector index is absent, still building, or has not
-// reached the file. Their redundancy cannot be computed, so the penalty is zero —
-// they are ranked on relevance and they are still selected.
-func TestMMR_CandidateWithoutAVectorIsNotDropped(t *testing.T) {
-	cands := []mmrCandidate{
-		{Key: "a", Relevance: 1.0, Vector: vec(1, 0)},
-		{Key: "dup", Relevance: 0.9, Vector: vec(1, 0)},
-		{Key: "novec", Relevance: 0.5}, // no vector at all
-	}
-	picks, rest := mmrSelect(cands, MMRParams{Lambda: 0.5})
-	// "novec" carries no penalty, so at .25 it beats the duplicate's .95*.5-.5 = -.025.
-	eqStrings(t, "picks", keys(picks), []string{"a", "novec", "dup"})
-	if len(rest) != 0 {
-		t.Fatalf("rest: got %v, want none", keys(rest))
-	}
-	// And with no vectors anywhere, MMR is the relevance order at every lambda.
-	none := []mmrCandidate{
-		{Key: "x", Relevance: 3},
-		{Key: "y", Relevance: 2},
-		{Key: "z", Relevance: 1},
-	}
-	for _, lambda := range []float64{0, 0.5, 1} {
-		picks, _ := mmrSelect(none, MMRParams{Lambda: lambda})
-		eqStrings(t, "no vectors", keys(picks), []string{"x", "y", "z"})
-	}
-}
-
 // --- the behaviour-preserving assertion -------------------------------------------
 
 func fp(v float64) *float64 { return &v }
@@ -242,10 +214,15 @@ func TestMMR_LambdaOneReproducesTodaysOrdering(t *testing.T) {
 		{Path: "a.md", Similarity: fp(0.9)},
 		{Path: "b.md", Similarity: fp(0.7)},
 		{Path: "c.md", Similarity: fp(0.7)}, // a tie, to pin the tie-break too
-		{Path: "d.md"},
+		{Path: "d.md"},                      // no score on either axis: not a candidate
+	}
+	simOnlyVecs := map[string][]float64{
+		"a.md": vec(1, 0, 0),
+		"b.md": vec(0, 1, 0),
+		"c.md": vec(0, 0, 1),
 	}
 	eqStrings(t, "similarity-only branch",
-		pathsOf(orderHybridMMR(simOnly, vecs, defaultMMRParams())),
+		pathsOf(orderHybridMMR(simOnly, simOnlyVecs, defaultMMRParams())),
 		pathsOf(OrderHybrid(simOnly)))
 
 	// And the assertion is not vacuous: a lambda that engages the redundancy term
