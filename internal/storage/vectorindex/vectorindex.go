@@ -344,30 +344,6 @@ func (st *Store) FilePaths() (map[string]bool, error) {
 	return out, err
 }
 
-// IndexedPaths returns the set of files that HOLD at least one chunk vector.
-//
-// It is deliberately not FilePaths. A filemeta entry records a chunk COUNT, and a
-// file that produced no chunks — an empty one, or one the chunker had nothing to say
-// about — has an entry with a count of zero. "Indexed" has to mean a vector exists,
-// because a vector is what the thing consuming this set is going to compare against.
-func (st *Store) IndexedPaths() (map[string]bool, error) {
-	out := make(map[string]bool)
-	err := st.db.View(func(tx *bolt.Tx) error {
-		fb := tx.Bucket([]byte(filemetaBucket))
-		if fb == nil {
-			return nil
-		}
-		return fb.ForEach(func(k, v []byte) error {
-			// filemeta value is <contentHash><uint32 chunk count>; see PutFileChunks.
-			if len(v) >= 4 && binary.BigEndian.Uint32(v[len(v)-4:]) > 0 {
-				out[string(k)] = true
-			}
-			return nil
-		})
-	})
-	return out, err
-}
-
 // ChunkCount returns the total number of stored chunk vectors.
 func (st *Store) ChunkCount() (int, error) {
 	n := 0
