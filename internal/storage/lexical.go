@@ -356,15 +356,27 @@ type lexicalHit struct {
 	Score float64
 }
 
-// lexicalRank returns every document with a non-zero BM25 score, best first.
-// Ties break on path so the order is deterministic.
-func lexicalRank(st *lexicalStats, query string) []lexicalHit {
+// lexicalRank returns every CANDIDATE document with a non-zero BM25 score, best
+// first. Ties break on path so the order is deterministic.
+//
+// keep is what makes a document a candidate at all — a file the vector index does not
+// hold is not evaluated, so it is not in this ranking. It is applied here, where the
+// list is built, rather than downstream where a score is already attached to it.
+//
+// The term statistics are NOT filtered. df, avgdl and the document count are
+// properties of the corpus, and a file being unevaluable does not remove it from the
+// corpus; filtering them would move every surviving document's score for a reason that
+// has nothing to do with that document. What is bounded here is the candidate set.
+func lexicalRank(st *lexicalStats, query string, keep candidateFilter) []lexicalHit {
 	qterms := lexicalTokens(query)
 	if len(qterms) == 0 {
 		return nil
 	}
 	out := make([]lexicalHit, 0, st.n)
 	for path := range st.tf {
+		if !keep(path) {
+			continue
+		}
 		if s := st.score(qterms, path); s > 0 {
 			out = append(out, lexicalHit{Path: path, Score: s})
 		}
@@ -385,7 +397,7 @@ func lexicalRank(st *lexicalStats, query string) []lexicalHit {
 // Best-effort by design: a project path that cannot be resolved or a walk that
 // fails leaves both results empty, and hybrid search proceeds on its other
 // signals. A missing lexical half degrades recall; it must never fail a search.
-func (s *FSGitStorage) lexicalHalf(namespace, projectName, query string, limit int) (map[string]float64, []lexicalHit, TermCoverage) {
+func (s *FSGitStorage) lexicalHalf(namespace, projectName, query string, limit int, keep candidateFilter) (map[string]float64, []lexicalHit, TermCoverage) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
 		return nil, nil, TermCoverage{}
@@ -398,7 +410,7 @@ func (s *FSGitStorage) lexicalHalf(namespace, projectName, query string, limit i
 		return nil, nil, TermCoverage{}
 	}
 	cov := stats.termCoverage(query)
-	ranked := lexicalRank(stats, query)
+	ranked := lexicalRank(stats, query, keep)
 	byPath := make(map[string]float64, len(ranked))
 	for _, h := range ranked {
 		byPath[h.Path] = h.Score

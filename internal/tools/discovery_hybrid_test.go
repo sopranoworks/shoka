@@ -80,9 +80,10 @@ func TestSearchFilesHandler_EmptyExactNotice(t *testing.T) {
 	assert.Equal(t, 0, emb.callCount(), "the empty-exact notice path must not embed")
 }
 
-// TestSearchFilesHandler_HybridRoutes: mode:"hybrid" routes to SearchFilesHybrid —
-// it embeds the query exactly once, labels the exact match, and (with no document
-// vector stored yet) reports similarity as nil, not degraded. The full
+// TestSearchFilesHandler_HybridRoutes: mode:"hybrid" routes to SearchFilesHybrid — it
+// embeds the query exactly once, and with nothing indexed it returns nothing and says
+// so, because a file the vector index does not hold is not evaluated. It used to
+// return the exact match here with a nil similarity. The full
 // similarity/provenance/ordering behavior over real vectors is covered
 // deterministically in internal/storage (TestSearchFilesHybrid).
 func TestSearchFilesHandler_HybridRoutes(t *testing.T) {
@@ -93,12 +94,11 @@ func TestSearchFilesHandler_HybridRoutes(t *testing.T) {
 	_, out, err := SearchFilesHandler(s)(context.Background(), nil,
 		SearchFilesInput{Namespace: "ns", ProjectName: "proj", Query: "beacon", SearchIn: "content", Mode: "hybrid"})
 	require.NoError(t, err)
-	require.Len(t, out.Matches, 1)
-	assert.Equal(t, "exact", out.Matches[0].Match)
-	assert.Nil(t, out.Matches[0].Similarity, "no document vector stored yet → nil, not 0.0")
-	// The project's chunk index has not been built (no worker ran), so hybrid is in
-	// the migration-degrade state: full exact matches, partial semantic, a notice.
+	assert.Empty(t, out.Matches, "the chunk index has not been built, so nothing is a candidate")
+	// The project's chunk index has not been built (no worker ran), and the notice is
+	// what distinguishes that from a project with nothing on the topic.
 	assert.True(t, out.Degraded, "chunk index not yet built → degraded/partial")
+	assert.NotEmpty(t, out.Notice)
 	assert.Equal(t, 1, emb.callCount(), "hybrid embeds the query exactly once")
 }
 
