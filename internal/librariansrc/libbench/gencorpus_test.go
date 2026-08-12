@@ -14,6 +14,7 @@ package libbench
 import (
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -201,14 +202,34 @@ func TestGen_NotFoundQuestionsHaveNoAnswer(t *testing.T) {
 		// the first, because every question got the same count.
 		subject := c.Lexicon.Topics[qIndex(q)].Subject
 		if q.NearMisses > 0 {
-			assert.Contains(t, corpus, subject,
+			assert.True(t, corpusHasWord(corpus, subject),
 				"with near-misses, the topic is discussed even though the answer is absent")
 		} else {
-			assert.NotContains(t, corpus, subject,
+			assert.False(t, corpusHasWord(corpus, subject),
 				"with no near-misses, the topic appears in no document at all")
 		}
 	}
 	assert.Greater(t, n, 0, "the not-found side must be populated")
+}
+
+// corpusHasWord reports whether a minted word occurs in the corpus AS A WORD.
+//
+// It is not strings.Contains, and the difference is a real defect this assertion had: minted
+// tokens are syllable concatenations, so one can be a substring of another. On seed 724 the
+// subject "zontra" appeared nowhere as a word, yet strings.Contains found it inside the
+// unrelated minted value "zontraer-1398" and the test failed at roughly one run in four
+// thousand — a randomised spec (Seed 0) turns that into an occasional red on a whole-package
+// -count=30. The property the test means is "the topic is discussed", and a topic is
+// discussed by its word, not by a longer token that happens to start with it.
+func corpusHasWord(corpus, word string) bool {
+	for _, tok := range strings.FieldsFunc(corpus, func(r rune) bool {
+		return !unicode.IsLetter(r)
+	}) {
+		if tok == word {
+			return true
+		}
+	}
+	return false
 }
 
 // qIndex recovers a question's ordinal from its ID, which is how the manifest indexes back
