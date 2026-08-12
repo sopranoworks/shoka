@@ -1,0 +1,441 @@
+package libbench
+
+// The condition diversification is for, planted deliberately (2026-08-11 directive
+// "plant correct redundancy").
+//
+// No corpus this project has measured on contains it. The generated kinds are `answer`,
+// `superseded`, `retraction`, `restate-current`, `restate-superseded`, `near-miss` and
+// `filler`: the near-misses are WRONG lookalikes, which is a reranker's condition, and
+// nothing has ever been several CORRECT documents saying the same thing in different words.
+//
+// From the theory (report §2), diversification can only help when all four hold: the seat
+// budget binds; the seated documents are redundant WITH EACH OTHER and correct; the answer
+// needs something the redundant group does not carry; and a document carrying it sits close
+// below the cut. This file plants exactly that, and its opposite.
+//
+// # Every factorial question asks for TWO facts
+//
+// That is deliberate and it is what makes `whole` and `split` a one-variable comparison. If
+// `whole` questions asked for one fact and `split` for two, the cells would differ in the
+// QUESTION as well as in the documents, and a difference between them would be
+// uninterpretable. So the question is the same shape throughout — it asks for the subject's
+// relation and its qualifier — and the cells differ only in whether one document carries
+// both answers or two documents carry one each.
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Duplication levels.
+const (
+	// RedDupUnset is the pre-existing behaviour: no factorial, nothing planted. A distinct
+	// level rather than a synonym, so a Spec written before this file generates what it did.
+	RedDupUnset = ""
+	// RedDupSingle: one document carries the group's fact.
+	RedDupSingle = "single"
+	// RedDupDuplicated: several correct documents each state it, in different wordings.
+	RedDupDuplicated = "duplicated"
+)
+
+// Completeness levels.
+const (
+	RedWhole = "whole"
+	// RedSplit: the two facts live in different documents and NO single document carries
+	// both, so the answer cannot be assembled from one seat.
+	RedSplit = "split"
+)
+
+// Proximity levels — meaningful only when completeness is RedSplit, because a `whole`
+// subject has no complementary document for them to describe. See report §2.4.
+const (
+	RedNear = "near"
+	RedFar  = "far"
+)
+
+// redCell is one cell of the factorial.
+type redCell struct {
+	Duplication  string
+	Completeness string
+	Proximity    string // "" when Completeness is RedWhole
+}
+
+func (c redCell) Label() string {
+	if c.Completeness == RedWhole {
+		return c.Duplication + "/" + c.Completeness
+	}
+	return c.Duplication + "/" + c.Completeness + "/" + c.Proximity
+}
+
+// redCells is the cartesian product with the undefined combinations REMOVED: proximity does
+// not apply to `whole`, and generating `whole/near` and `whole/far` as separate cells would
+// report a factorial that does not exist (report §2.4).
+func redCells(dups, completes, proxes []string) []redCell {
+	var out []redCell
+	for _, d := range dups {
+		for _, c := range completes {
+			if c == RedWhole {
+				out = append(out, redCell{Duplication: d, Completeness: c})
+				continue
+			}
+			for _, p := range proxes {
+				out = append(out, redCell{Duplication: d, Completeness: c, Proximity: p})
+			}
+		}
+	}
+	return out
+}
+
+// redDupCount is how many documents state the group's fact in this cell.
+func (c redCell) redDupCount(duplicates int) int {
+	if c.Duplication == RedDupDuplicated {
+		if duplicates < 2 {
+			return 2
+		}
+		return duplicates
+	}
+	return 1
+}
+
+// redDocCount is how many documents the cell plants: the group, plus the complement when
+// the answer is split.
+func (c redCell) redDocCount(duplicates int) int {
+	n := c.redDupCount(duplicates)
+	if c.Completeness == RedSplit {
+		n++
+	}
+	return n
+}
+
+// redFrames are the wordings a correct document may use to state one fact. PARAPHRASES, not
+// copies: the subject, the relation and the value are the only tokens they must share, and
+// everything else about the sentence differs. A duplicated group built from one frame with a
+// different value substituted would be a near-copy, and a near-copy group is a test of string
+// deduplication rather than of diversification.
+var redFrames = []string{
+	"The %[2]s of the %[1]s is %[3]s.",
+	"Recorded against the %[1]s: its %[2]s stands at %[3]s.",
+	"As surveyed, the %[1]s carries a %[2]s that comes to %[3]s.",
+	"For the %[1]s, %[3]s is what the %[2]s was found to be.",
+	"A %[2]s of %[3]s is what this register notes for the %[1]s.",
+	"Where the %[1]s is concerned the %[2]s reads %[3]s.",
+}
+
+// redStatement renders fact (subject, relation, value) in frame k.
+func redStatement(k int, subject, relation, value string) string {
+	return fmt.Sprintf(redFrames[k%len(redFrames)], subject, relation, value)
+}
+
+// redJaccard is the word-overlap ratio between two statements, used by the self-check to
+// refuse a duplicated group that is really a copied group. The three shared tokens
+// (subject, relation, value) guarantee a floor well above zero, so the threshold is about
+// separating "different sentence" from "same sentence".
+func redJaccard(a, b string) float64 {
+	fields := func(s string) map[string]bool {
+		out := map[string]bool{}
+		for _, w := range strings.Fields(strings.ToLower(s)) {
+			out[strings.Trim(w, ".,:;")] = true
+		}
+		return out
+	}
+	x, y := fields(a), fields(b)
+	inter := 0
+	for w := range x {
+		if y[w] {
+			inter++
+		}
+	}
+	union := len(x) + len(y) - inter
+	if union == 0 {
+		return 0
+	}
+	return float64(inter) / float64(union)
+}
+
+// redMaxJaccard is the ceiling a duplicated group's pairwise statement overlap must stay
+// under. Two statements sharing subject, relation and value already overlap substantially;
+// this rejects the case where they share everything else too.
+const redMaxJaccard = 0.75
+
+// redQuestionFrame asks for BOTH facts, in every cell. See the file comment.
+const redQuestionFrame = "What are the %s and the %s of the %s?"
+
+// redExtraSpec is one planted document of the factorial.
+type redExtraSpec struct {
+	kind string // red-duplicate | red-complement
+	// statement carries the GROUP's fact. statement2, when set, carries the second fact on
+	// its OWN line — never concatenated into statement.
+	//
+	// That separation is not cosmetic. In a `whole` cell each document states both facts,
+	// and concatenating them made two documents that used the same pair of frames in a
+	// different order share an identical word set: the near-copy check then read jaccard
+	// 1.00 on documents that were genuinely different sentences. Keeping the facts on
+	// separate lines also means the group statement a check compares is the group
+	// statement, in every cell.
+	statement  string
+	statement2 string
+	mention    string // the question's own words, or "" to withhold them
+	suffix     string
+}
+
+// redDoc renders one planted document and returns the RENDERED line index of its statement,
+// which is what the manifest records as the answer line.
+// The MENTION line is the proximity knob: a complement
+// that carries the question's words ranks near the seats, one that withholds them ranks
+// further down. Proximity is varied through this property and NOT by assigning a rank, so
+// where the document actually lands is a measurement rather than a setting.
+func (g *gen) redDoc(
+	sp redExtraSpec, topic GenTopic, topicIdx int, sh genShape, overlap float64,
+	topicPool []string, at time.Time, r *rand.Rand, ovlR *rand.Rand,
+) (GenDocument, int) {
+	pool := mixPool(ovlR, topicPool, g.lex.Common, overlap, genPoolSlots)
+	body := make([]string, sh.Length)
+	for j := range body {
+		body[j] = sentence(r, pool)
+	}
+	slots := r.Perm(len(body))
+	body[slots[0]] = sp.statement
+	if sp.mention != "" && len(slots) > 1 {
+		body[slots[1]] = sp.mention
+	}
+	if sp.statement2 != "" && len(slots) > 2 {
+		body[slots[2]] = sp.statement2
+	}
+	date := genDateOf(at)
+	title := strings.ToUpper(topic.Subject[:1]) + topic.Subject[1:] + " " + sp.suffix
+	lines, bodyAt := renderDocument(title, date, sh, body, r, pool)
+	return GenDocument{
+		Path: fmt.Sprintf("%s/%s-%s-%s.md", pick(r, genDirs), date, topic.Subject, sp.suffix),
+		Kind: sp.kind, Topic: topicIdx, Time: at, Shape: sh.String(),
+		Overlap: overlap, Facets: sh.facets(), Lines: lines,
+	}, bodyAt[slots[0]]
+}
+
+// redLevels supplies the pre-existing behaviour for an axis a spec does not mention.
+func redLevels(levels []string, fallback string) []string {
+	if len(levels) == 0 {
+		return []string{fallback}
+	}
+	return levels
+}
+
+// redSortedCells returns the cells in a fixed order, so a seed reproduces an assignment.
+func redSortedCells(cells []redCell) []redCell {
+	out := append([]redCell(nil), cells...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Label() < out[j].Label() })
+	return out
+}
+
+// plantRedundancy builds one factorial subject: the correct group, and — when the answer is
+// split — the complementary document carrying the second fact.
+//
+// It REPLACES the ordinary answering-document path rather than adding to it, because the
+// condition under study is a property of how the answer is distributed, and a subject with
+// both an ordinary answer document and a duplicated group would answer from the ordinary one
+// every time.
+func (g *gen) plantRedundancy(
+	c *GenCorpus, spec Spec, q GenQuestion, cell redCell, topic GenTopic, topicIdx int,
+	topicPool []string, when []time.Time, shapes []genShape, overlaps []float64,
+	valR, redR, ovlR *rand.Rand,
+) GenQuestion {
+	// The second relation, minted from its OWN stream and only for a factorial subject, so
+	// a corpus that does not use the factorial draws exactly the words it drew before.
+	qualifier := g.word(g.stream(fmt.Sprintf("redundancy-qualifier-%d", topicIdx)))
+
+	groupVal := g.value(valR)
+	compVal := g.value(valR)
+
+	q.Text = fmt.Sprintf(redQuestionFrame, topic.Relation, qualifier, topic.Subject)
+	q.RedCell = cell.Label()
+	q.RedDuplication = cell.Duplication
+	q.RedCompleteness = cell.Completeness
+	q.RedProximity = cell.Proximity
+	q.GroupValue = groupVal
+	q.ComplementValue = compVal
+	// BOTH values are required in every cell. The cells differ in where they live, not in
+	// what a correct answer has to say.
+	q.MustContain = []string{groupVal, compVal}
+	q.complementIdx = -1
+
+	mention := fmt.Sprintf("This record concerns the %s, its %s and its %s.",
+		topic.Subject, topic.Relation, qualifier)
+
+	// The group. In a `whole` cell each of its documents carries BOTH facts, so any one
+	// seat answers completely; in a `split` cell each carries only the group's fact.
+	n := cell.redDupCount(spec.RedundancyDuplicates)
+	frames := redR.Perm(len(redFrames))
+	for k := 0; k < n; k++ {
+		idx := len(c.Docs)
+		second := ""
+		if cell.Completeness == RedWhole {
+			// A different frame from the group's, and offset by the group size so no two
+			// documents of the group draw the same PAIR of frames.
+			second = redStatement(frames[(k+n)%len(frames)], topic.Subject, qualifier, compVal)
+		}
+		doc, line := g.redDoc(redExtraSpec{
+			kind:       "red-duplicate",
+			statement:  redStatement(frames[k%len(frames)], topic.Subject, topic.Relation, groupVal),
+			statement2: second,
+			mention:    mention,
+			suffix:     fmt.Sprintf("%s-%02d", topic.Relation, k),
+		}, topic, topicIdx, shapes[idx], overlaps[idx], topicPool, when[idx], redR, ovlR)
+		q.duplicateIdx = append(q.duplicateIdx, idx)
+		c.Docs = append(c.Docs, doc)
+		if k == 0 {
+			q.answerDoc = idx
+			q.AnswerPath = doc.Path
+			q.AnswerLine = line
+			q.DocLines = len(doc.Lines)
+			q.Shape = doc.Shape
+			q.Overlap = doc.Overlap
+			q.Facets = doc.Facets
+			q.AnswerTime = doc.Time
+		}
+	}
+
+	if cell.Completeness == RedSplit {
+		idx := len(c.Docs)
+		// PROXIMITY is varied through the document's wording overlap with the question and
+		// never by assigning it a rank: `near` carries the question's own words, `far`
+		// withholds them. Where it actually lands is then a measurement.
+		m := ""
+		if cell.Proximity == RedNear {
+			m = mention
+		}
+		doc, _ := g.redDoc(redExtraSpec{
+			kind:      "red-complement",
+			statement: redStatement(frames[(n+1)%len(frames)], topic.Subject, qualifier, compVal),
+			mention:   m,
+			suffix:    qualifier + "-complement",
+		}, topic, topicIdx, shapes[idx], overlaps[idx], topicPool, when[idx], redR, ovlR)
+		q.complementIdx = idx
+		q.ComplementPath = doc.Path
+		c.Docs = append(c.Docs, doc)
+	}
+	return q
+}
+
+// redundancySelfCheck refuses a corpus in which the planted condition is not actually there.
+//
+// This is the check that matters most in this directive: a sweep of clean results is what a
+// working pipeline produces AND what a generator that failed to plant the condition
+// produces, and the second is invisible from the sweep's output.
+func (c *GenCorpus) redundancySelfCheck(q GenQuestion, byPath map[string]GenDocument, qi int) error {
+	if len(q.DuplicatePaths) == 0 {
+		return fmt.Errorf("selfcheck: %s is a redundancy subject with no group documents", q.ID)
+	}
+
+	// Every group document must genuinely assert the group's fact.
+	var stmts []string
+	for _, p := range q.DuplicatePaths {
+		d, ok := byPath[p]
+		if !ok {
+			return fmt.Errorf("selfcheck: %s names a group document not in the corpus: %s", q.ID, p)
+		}
+		if !strings.Contains(d.Text(), q.GroupValue) {
+			return fmt.Errorf("selfcheck: %s's group document %s does not carry %q", q.ID, p, q.GroupValue)
+		}
+		for _, line := range d.Lines {
+			if strings.Contains(line, q.GroupValue) {
+				stmts = append(stmts, line)
+				break
+			}
+		}
+	}
+
+	// DUPLICATED means several documents, and PARAPHRASES rather than copies. A group built
+	// by substituting a value into one frame would test string deduplication instead.
+	switch q.RedDuplication {
+	case RedDupDuplicated:
+		if len(q.DuplicatePaths) < 2 {
+			return fmt.Errorf("selfcheck: %s drew %s but has %d group document(s)",
+				q.ID, RedDupDuplicated, len(q.DuplicatePaths))
+		}
+		for a := 0; a < len(stmts); a++ {
+			for b := a + 1; b < len(stmts); b++ {
+				if stmts[a] == stmts[b] {
+					return fmt.Errorf("selfcheck: %s has two identical group statements", q.ID)
+				}
+				if j := redJaccard(stmts[a], stmts[b]); j > redMaxJaccard {
+					return fmt.Errorf("selfcheck: %s's group statements are near-copies (jaccard %.2f > %.2f):\n  %s\n  %s",
+						q.ID, j, redMaxJaccard, stmts[a], stmts[b])
+				}
+			}
+		}
+	case RedDupSingle:
+		if len(q.DuplicatePaths) != 1 {
+			return fmt.Errorf("selfcheck: %s drew %s but has %d group documents",
+				q.ID, RedDupSingle, len(q.DuplicatePaths))
+		}
+	}
+
+	// SPLIT means no single document answers alone. Checked over the WHOLE corpus, not only
+	// over the planted documents, because a filler that happened to carry both values would
+	// break the condition just as thoroughly.
+	switch q.RedCompleteness {
+	case RedSplit:
+		if q.ComplementPath == "" {
+			return fmt.Errorf("selfcheck: %s drew %s with no complementary document", q.ID, RedSplit)
+		}
+		comp, ok := byPath[q.ComplementPath]
+		if !ok {
+			return fmt.Errorf("selfcheck: %s names a complement not in the corpus: %s", q.ID, q.ComplementPath)
+		}
+		if !strings.Contains(comp.Text(), q.ComplementValue) {
+			return fmt.Errorf("selfcheck: %s's complement %s does not carry %q",
+				q.ID, q.ComplementPath, q.ComplementValue)
+		}
+		for _, d := range c.Docs {
+			text := d.Text()
+			if strings.Contains(text, q.GroupValue) && strings.Contains(text, q.ComplementValue) {
+				return fmt.Errorf("selfcheck: %s drew %s but %s carries BOTH facts, so one seat answers it",
+					q.ID, RedSplit, d.Path)
+			}
+		}
+	case RedWhole:
+		if q.ComplementPath != "" {
+			return fmt.Errorf("selfcheck: %s drew %s but names a complement", q.ID, RedWhole)
+		}
+		both := false
+		for _, p := range q.DuplicatePaths {
+			text := byPath[p].Text()
+			if strings.Contains(text, q.GroupValue) && strings.Contains(text, q.ComplementValue) {
+				both = true
+				break
+			}
+		}
+		if !both {
+			return fmt.Errorf("selfcheck: %s drew %s but no single document carries both facts", q.ID, RedWhole)
+		}
+	}
+
+	// The manifest's counts must equal the documents in the corpus, or a table groups by a
+	// label with nothing behind it.
+	dups, comps := 0, 0
+	for _, d := range c.Docs {
+		if d.Topic != qi {
+			continue
+		}
+		switch d.Kind {
+		case "red-duplicate":
+			dups++
+		case "red-complement":
+			comps++
+		}
+	}
+	if dups != len(q.DuplicatePaths) {
+		return fmt.Errorf("selfcheck: %s names %d group documents but the corpus has %d",
+			q.ID, len(q.DuplicatePaths), dups)
+	}
+	want := 0
+	if q.RedCompleteness == RedSplit {
+		want = 1
+	}
+	if comps != want {
+		return fmt.Errorf("selfcheck: %s expects %d complement(s) but the corpus has %d", q.ID, want, comps)
+	}
+	return nil
+}

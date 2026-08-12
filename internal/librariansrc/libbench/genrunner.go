@@ -90,10 +90,26 @@ type GenRow struct {
 	// These are FUSED ranks — the candidate set the corpus adapter returned. The position
 	// after the cross-encoder is not observable at this seam, and widening it would mean
 	// changing production code.
+	// The redundancy cell, copied from the manifest so rows group by it directly, with the
+	// paths needed to say WHICH documents took the seats and what each of them carried.
+	RedCell         string   `json:"red_cell,omitempty"`
+	RedDuplication  string   `json:"red_duplication,omitempty"`
+	RedCompleteness string   `json:"red_completeness,omitempty"`
+	RedProximity    string   `json:"red_proximity,omitempty"`
+	DuplicatePaths  []string `json:"duplicate_paths,omitempty"`
+	ComplementPath  string   `json:"complement_path,omitempty"`
+	GroupValue      string   `json:"group_value,omitempty"`
+	ComplementValue string   `json:"complement_value,omitempty"`
+
 	SearchCount         int `json:"search_count,omitempty"`
 	AnswerFusedRank     int `json:"answer_fused_rank,omitempty"`
 	SupersededFusedRank int `json:"superseded_fused_rank,omitempty"`
 	RetractionFusedRank int `json:"retraction_fused_rank,omitempty"`
+	// ComplementFusedRank is the best position the complementary document reached, and
+	// GroupBestFusedRank the best any document of the duplicated group reached. Both are
+	// 1-based; 0 means never returned.
+	ComplementFusedRank int `json:"complement_fused_rank,omitempty"`
+	GroupBestFusedRank  int `json:"group_best_fused_rank,omitempty"`
 
 	Steps           int      `json:"steps"`
 	Tools           []string `json:"tools"`
@@ -361,6 +377,11 @@ func askOne(
 		SupersededPath: q.SupersededPath, RetractionPath: q.RetractionPath,
 		RestateCurrentDocs: q.RestateCurrentDocs, RestateSupersededDocs: q.RestateSupersededDocs,
 		SupersededValue: q.SupersededValue,
+
+		RedCell: q.RedCell, RedDuplication: q.RedDuplication,
+		RedCompleteness: q.RedCompleteness, RedProximity: q.RedProximity,
+		DuplicatePaths: q.DuplicatePaths, ComplementPath: q.ComplementPath,
+		GroupValue: q.GroupValue, ComplementValue: q.ComplementValue,
 	}
 
 	if cfg.CanonicalizeState {
@@ -398,6 +419,15 @@ func askOne(
 		}
 		if q.RetractionPath != "" {
 			watch[q.RetractionPath] = "retraction"
+		}
+		// Every group document shares ONE label, so bestRank("group") is the best position
+		// any of them reached — which is the question "did the group get near the seats",
+		// not "did this particular paraphrase".
+		for _, p := range q.DuplicatePaths {
+			watch[p] = "group"
+		}
+		if q.ComplementPath != "" {
+			watch[q.ComplementPath] = "complement"
 		}
 		ranks = newSearchObserver(c, nil, ns, proj).watchPaths(watch)
 		corpusForAsk = ranks
@@ -441,6 +471,8 @@ func askOne(
 		row.AnswerFusedRank = ranks.bestRank("answer")
 		row.SupersededFusedRank = ranks.bestRank("superseded")
 		row.RetractionFusedRank = ranks.bestRank("retraction")
+		row.ComplementFusedRank = ranks.bestRank("complement")
+		row.GroupBestFusedRank = ranks.bestRank("group")
 	}
 	row.RerankCalls = res.Trace.RerankCalls
 	row.RerankDegraded = res.Trace.RerankDegraded

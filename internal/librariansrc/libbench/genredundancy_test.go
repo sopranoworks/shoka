@@ -1,0 +1,307 @@
+package libbench
+
+// The generator must not be able to CLAIM the redundancy condition it did not plant
+// (2026-08-11 directive "plant correct redundancy").
+//
+// The stakes are the same as for supersession and the argument is §3 of the directive: a
+// sweep of clean results is what a working pipeline produces AND what a generator that
+// failed to plant the condition produces. Only these checks separate them, and only they can
+// run without a model.
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// redTestSpec covers all six cells with three subjects each, plus controls.
+func redTestSpec() Spec {
+	s := DefaultSpec()
+	s.Seed = 0xEDBEEF
+	s.Documents = 400
+	s.Questions = 36
+	s.NotFoundFraction = 0
+	s.SupersededFraction = 0 // one structure at a time; see plantRedundancy
+	s.RedundancyFraction = 0.5
+	s.RedundancyDuplication = []string{RedDupSingle, RedDupDuplicated}
+	s.RedundancyCompleteness = []string{RedWhole, RedSplit}
+	s.RedundancyProximity = []string{RedNear, RedFar}
+	s.RedundancyDuplicates = 4
+	return s
+}
+
+func redQuestions(c *GenCorpus) (factorial, controls []GenQuestion) {
+	for _, q := range c.Questions {
+		if !q.Answerable {
+			continue
+		}
+		if q.RedCell != "" {
+			factorial = append(factorial, q)
+		} else {
+			controls = append(controls, q)
+		}
+	}
+	return
+}
+
+// TestGenRed_SixCellsNotEight pins the derivation in report §2.4: proximity does not apply
+// to `whole`, so the factorial has six cells, and generating eight would report two pairs of
+// indistinguishable cells as if they were different conditions.
+func TestGenRed_SixCellsNotEight(t *testing.T) {
+	c, err := Generate(redTestSpec())
+	require.NoError(t, err)
+
+	fact, controls := redQuestions(c)
+	require.NotEmpty(t, fact)
+	require.NotEmpty(t, controls)
+
+	cells := map[string]int{}
+	for _, q := range fact {
+		cells[q.RedCell]++
+	}
+	assert.Len(t, cells, 6, "six cells, not eight: %v", cells)
+	for _, want := range []string{
+		"single/whole", "duplicated/whole",
+		"single/split/near", "single/split/far",
+		"duplicated/split/near", "duplicated/split/far",
+	} {
+		assert.Positivef(t, cells[want], "cell %s drew nothing (%v)", want, cells)
+	}
+	for name := range cells {
+		assert.NotContains(t, name, "whole/near", "proximity must not appear on a whole cell")
+		assert.NotContains(t, name, "whole/far", "proximity must not appear on a whole cell")
+	}
+}
+
+// TestGenRed_DuplicatesAreParaphrasesNotCopies is the property that separates this condition
+// from a string-deduplication test: several CORRECT documents saying the same thing in
+// DIFFERENT words.
+func TestGenRed_DuplicatesAreParaphrasesNotCopies(t *testing.T) {
+	spec := redTestSpec()
+	c, err := Generate(spec)
+	require.NoError(t, err)
+	byPath := map[string]GenDocument{}
+	for _, d := range c.Docs {
+		byPath[d.Path] = d
+	}
+
+	fact, _ := redQuestions(c)
+	dup := 0
+	for _, q := range fact {
+		if q.RedDuplication != RedDupDuplicated {
+			assert.Lenf(t, q.DuplicatePaths, 1, "%s is %s", q.ID, q.RedDuplication)
+			continue
+		}
+		dup++
+		require.Lenf(t, q.DuplicatePaths, spec.RedundancyDuplicates, "%s group size", q.ID)
+
+		var stmts []string
+		for _, p := range q.DuplicatePaths {
+			d, ok := byPath[p]
+			require.Truef(t, ok, "%s: %s not in corpus", q.ID, p)
+			assert.Containsf(t, d.Text(), q.GroupValue, "%s: %s does not assert the fact", q.ID, p)
+			for _, line := range d.Lines {
+				if strings.Contains(line, q.GroupValue) {
+					stmts = append(stmts, line)
+					break
+				}
+			}
+		}
+		require.Len(t, stmts, len(q.DuplicatePaths))
+		for a := 0; a < len(stmts); a++ {
+			for b := a + 1; b < len(stmts); b++ {
+				assert.NotEqualf(t, stmts[a], stmts[b], "%s: identical statements", q.ID)
+				assert.LessOrEqualf(t, redJaccard(stmts[a], stmts[b]), redMaxJaccard,
+					"%s: near-copies\n  %s\n  %s", q.ID, stmts[a], stmts[b])
+			}
+		}
+	}
+	assert.Positive(t, dup)
+}
+
+// TestGenRed_SplitMeansNoSingleDocumentAnswers is the condition's core. If one document
+// carries both facts, a single seat answers and the seat budget never binds — the whole
+// experiment would be measuring nothing.
+func TestGenRed_SplitMeansNoSingleDocumentAnswers(t *testing.T) {
+	c, err := Generate(redTestSpec())
+	require.NoError(t, err)
+
+	fact, _ := redQuestions(c)
+	split, whole := 0, 0
+	for _, q := range fact {
+		require.Lenf(t, q.MustContain, 2, "%s: every factorial question asks for two facts", q.ID)
+		assert.NotEqualf(t, q.GroupValue, q.ComplementValue, "%s: the two facts must differ", q.ID)
+
+		switch q.RedCompleteness {
+		case RedSplit:
+			split++
+			require.NotEmptyf(t, q.ComplementPath, "%s: split with no complement", q.ID)
+			for _, d := range c.Docs {
+				text := d.Text()
+				if strings.Contains(text, q.GroupValue) && strings.Contains(text, q.ComplementValue) {
+					t.Fatalf("%s is split but %s carries both facts", q.ID, d.Path)
+				}
+			}
+		case RedWhole:
+			whole++
+			assert.Emptyf(t, q.ComplementPath, "%s: whole must have no complement", q.ID)
+			both := false
+			for _, p := range q.DuplicatePaths {
+				text := ""
+				for _, d := range c.Docs {
+					if d.Path == p {
+						text = d.Text()
+					}
+				}
+				if strings.Contains(text, q.GroupValue) && strings.Contains(text, q.ComplementValue) {
+					both = true
+				}
+			}
+			assert.Truef(t, both, "%s is whole but no document carries both facts", q.ID)
+		}
+	}
+	assert.Positive(t, split)
+	assert.Positive(t, whole)
+}
+
+// TestGenRed_ProximityIsAWordingProperty — the directive forbids setting proximity by rank.
+// What the generator controls is whether the complement carries the question's own words;
+// where that lands is measured, not set. So the check here is on the WORDING.
+func TestGenRed_ProximityIsAWordingProperty(t *testing.T) {
+	c, err := Generate(redTestSpec())
+	require.NoError(t, err)
+	byPath := map[string]GenDocument{}
+	for _, d := range c.Docs {
+		byPath[d.Path] = d
+	}
+
+	near, far := 0, 0
+	fact, _ := redQuestions(c)
+	for _, q := range fact {
+		if q.RedCompleteness != RedSplit {
+			assert.Emptyf(t, q.RedProximity, "%s: proximity is undefined on a whole cell", q.ID)
+			continue
+		}
+		comp := byPath[q.ComplementPath].Text()
+		switch q.RedProximity {
+		case RedNear:
+			near++
+			assert.Containsf(t, comp, "This record concerns the ", "%s: near complement withholds the mention", q.ID)
+		case RedFar:
+			far++
+			assert.NotContainsf(t, comp, "This record concerns the ", "%s: far complement carries the mention", q.ID)
+		default:
+			t.Fatalf("%s: unrecognised proximity %q", q.ID, q.RedProximity)
+		}
+		// Either way it must carry its fact, or proximity is varying whether the document
+		// is useful rather than how findable it is.
+		assert.Containsf(t, comp, q.ComplementValue, "%s: complement lost its fact", q.ID)
+	}
+	assert.Positive(t, near)
+	assert.Positive(t, far)
+}
+
+// TestGenRed_ControlsCarryNoStructure — the control rate is reported first and a cell
+// difference smaller than it is not a finding, so the controls must genuinely lack the
+// condition.
+func TestGenRed_ControlsCarryNoStructure(t *testing.T) {
+	c, err := Generate(redTestSpec())
+	require.NoError(t, err)
+	_, controls := redQuestions(c)
+	require.NotEmpty(t, controls)
+
+	byTopic := map[int][]GenDocument{}
+	for _, d := range c.Docs {
+		byTopic[d.Topic] = append(byTopic[d.Topic], d)
+	}
+	for qi, q := range c.Questions {
+		if !q.Answerable || q.RedCell != "" {
+			continue
+		}
+		assert.Emptyf(t, q.DuplicatePaths, "%s is a control", q.ID)
+		assert.Emptyf(t, q.ComplementPath, "%s is a control", q.ID)
+		assert.Lenf(t, q.MustContain, 1, "%s is a control and asks for one fact", q.ID)
+		for _, d := range byTopic[qi] {
+			assert.NotEqualf(t, "red-duplicate", d.Kind, "%s: control topic has a group document", q.ID)
+			assert.NotEqualf(t, "red-complement", d.Kind, "%s: control topic has a complement", q.ID)
+		}
+	}
+}
+
+// TestGenRed_ASpecWithoutTheAxesIsUnchanged — the factorial is additive, and this is
+// stronger than it looks: the previous directive's recorded seeds must still rebuild
+// byte-identically, which they only do if no qualifier is minted from the shared word table
+// when the factorial is off.
+func TestGenRed_ASpecWithoutTheAxesIsUnchanged(t *testing.T) {
+	spec := DefaultSpec()
+	spec.Seed = 0x51EED01
+	spec.Documents = 400
+	spec.Questions = 48
+	spec.NotFoundFraction = 0
+	spec.SupersededFraction = 0.5
+	spec.SupersededDateRelations = []string{SupDateEarlier, SupDateSameDay}
+	spec.SupersededRetractions = []bool{false, true}
+	spec.SupersededBalances = []string{SupBalanceEqual, SupBalanceSkewed}
+	spec.SupersededRestateEach = 1
+	spec.SupersededSkewFactor = 4
+	require.Zero(t, spec.RedundancyFraction, "DefaultSpec must not opt into the factorial")
+
+	c, err := Generate(spec)
+	require.NoError(t, err)
+	// The exact corpus the 2026-08-11 supersession sweep measured seed 0x51EED01 on. If
+	// this fingerprint moves, that report's numbers are no longer reproducible.
+	//
+	// The value is MEASURED, not chosen: it was read from this same spec generated by the
+	// tree at commit 80a8b24, before the redundancy factorial existed, in a detached
+	// worktree. A pinned constant that was never compared against the code it claims to
+	// pin is worse than no test, because it reads like evidence.
+	assert.Equal(t, "c2b18673a11bccec", c.Fingerprint(),
+		"adding the redundancy factorial must not change a corpus that does not use it")
+	for _, q := range c.Questions {
+		assert.Empty(t, q.RedCell)
+		assert.Empty(t, q.DuplicatePaths)
+		assert.Empty(t, q.ComplementPath)
+	}
+	for _, d := range c.Docs {
+		assert.NotEqual(t, "red-duplicate", d.Kind)
+		assert.NotEqual(t, "red-complement", d.Kind)
+	}
+}
+
+// TestGenRed_ARejectedSpecIsRejectedEarly — a `duplicated` level with one document is
+// `single` under another name and would be reported as a measured difference of zero.
+func TestGenRed_ARejectedSpecIsRejectedEarly(t *testing.T) {
+	spec := redTestSpec()
+	spec.RedundancyDuplicates = 1
+	_, err := Generate(spec)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "RedundancyDuplicates")
+
+	spec = redTestSpec()
+	spec.RedundancyDuplicates = len(redFrames) + 1
+	_, err = Generate(spec)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "distinct wordings")
+
+	spec = redTestSpec()
+	spec.RedundancyCompleteness = []string{"partial"}
+	_, err = Generate(spec)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "RedundancyCompleteness")
+}
+
+// TestGenRed_TheSameSeedRebuildsTheSameCorpus — every number is keyed to a seed.
+func TestGenRed_TheSameSeedRebuildsTheSameCorpus(t *testing.T) {
+	a, err := Generate(redTestSpec())
+	require.NoError(t, err)
+	b, err := Generate(redTestSpec())
+	require.NoError(t, err)
+	require.Equal(t, a.Fingerprint(), b.Fingerprint())
+	for i := range a.Questions {
+		assert.Equal(t, a.Questions[i].RedCell, b.Questions[i].RedCell)
+		assert.Equal(t, a.Questions[i].DuplicatePaths, b.Questions[i].DuplicatePaths)
+		assert.Equal(t, a.Questions[i].ComplementPath, b.Questions[i].ComplementPath)
+	}
+}

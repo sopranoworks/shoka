@@ -145,6 +145,24 @@ type Spec struct {
 	SupersededRetractions   []bool   `json:"superseded_retractions,omitempty"`
 	SupersededBalances      []string `json:"superseded_balances,omitempty"`
 
+	// The redundancy factorial: the condition DIVERSIFICATION addresses, which no corpus
+	// measured before 2026-08-11 contained. RedundancyFraction is the share of answerable
+	// questions drawn into it; the three level lists are its axes. All empty / zero means
+	// the pre-existing behaviour, and a Spec written before this generates exactly what it
+	// did — including the recorded supersession seeds, which mint no qualifier and so leave
+	// the shared word table untouched.
+	//
+	// A factorial question asks for TWO facts, in every cell, so `whole` and `split` differ
+	// in the DOCUMENTS and not in the question. See genredundancy.go.
+	RedundancyFraction     float64  `json:"redundancy_fraction,omitempty"`
+	RedundancyDuplication  []string `json:"redundancy_duplication,omitempty"`
+	RedundancyCompleteness []string `json:"redundancy_completeness,omitempty"`
+	RedundancyProximity    []string `json:"redundancy_proximity,omitempty"`
+	// RedundancyDuplicates is how many correct documents state the group's fact in a
+	// `duplicated` cell. Four or five is what the directive asks for; below two the level
+	// is indistinguishable from `single` and the spec is rejected.
+	RedundancyDuplicates int `json:"redundancy_duplicates,omitempty"`
+
 	// SupersededRestateEach is how many documents restate EACH value in a balanced cell;
 	// SupersededSkewFactor multiplies the superseded side in a skewed one. They are counts
 	// rather than fractions because what matters to a reader landing in the result set is
@@ -311,6 +329,26 @@ type GenQuestion struct {
 	// and those are opposite findings.
 	RestateCurrentPaths    []string `json:"restate_current_paths,omitempty"`
 	RestateSupersededPaths []string `json:"restate_superseded_paths,omitempty"`
+
+	// The redundancy cell this subject was planted in, and what it produced.
+	//
+	// DuplicatePaths are the correct documents stating the group's fact — one of them in a
+	// `single` cell, several in a `duplicated` one. ComplementPath carries the SECOND fact
+	// in a `split` cell and is empty in a `whole` one, where the group's documents carry
+	// both. ComplementValue is that second fact's value, recorded separately so a PARTIAL
+	// answer — one fact of two — is graded rather than judged.
+	RedCell         string   `json:"red_cell,omitempty"`
+	RedDuplication  string   `json:"red_duplication,omitempty"`
+	RedCompleteness string   `json:"red_completeness,omitempty"`
+	RedProximity    string   `json:"red_proximity,omitempty"`
+	DuplicatePaths  []string `json:"duplicate_paths,omitempty"`
+	ComplementPath  string   `json:"complement_path,omitempty"`
+	ComplementValue string   `json:"complement_value,omitempty"`
+	GroupValue      string   `json:"group_value,omitempty"`
+
+	// duplicateIdx / complementIdx are those documents' INDICES, re-read after dedupePaths.
+	duplicateIdx  []int
+	complementIdx int
 
 	// restateCurIdx / restateSupIdx are the restating documents' INDICES, re-read after
 	// dedupePaths for the same reason every other planted path is.
@@ -828,6 +866,42 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		}
 	}
 
+	// The redundancy factorial. Drawn from the answerable questions NOT carrying a
+	// superseded twin, so the two structures never land on one subject: a question that was
+	// both superseded and split would confound two conditions in one number.
+	redCellOf := make([]redCell, spec.Questions)
+	hasRed := make([]bool, spec.Questions)
+	redCount := 0
+	if spec.RedundancyFraction > 0 {
+		var free []int
+		for i := notFound; i < spec.Questions; i++ {
+			if !hasSuperseded[i] {
+				free = append(free, i)
+			}
+		}
+		redR := g.stream("redundancy-choice")
+		for i := len(free) - 1; i > 0; i-- {
+			j := redR.IntN(i + 1)
+			free[i], free[j] = free[j], free[i]
+		}
+		want := int(float64(spec.Questions-notFound) * spec.RedundancyFraction)
+		if want > len(free) {
+			want = len(free)
+		}
+		chosen := append([]int(nil), free[:want]...)
+		sort.Ints(chosen)
+		cells := redSortedCells(redCells(
+			redLevels(spec.RedundancyDuplication, RedDupSingle),
+			redLevels(spec.RedundancyCompleteness, RedWhole),
+			redLevels(spec.RedundancyProximity, RedNear)))
+		drawn := balanced(cells, len(chosen), g.stream("redundancy-cell"))
+		for k, idx := range chosen {
+			redCellOf[idx], hasRed[idx] = drawn[k], true
+		}
+		redCount = len(chosen)
+	}
+	_ = redCount
+
 	planted := (spec.Questions - notFound) + superseded
 	for _, n := range nearCounts {
 		planted += n
@@ -835,6 +909,13 @@ func Generate(spec Spec) (*GenCorpus, error) {
 	for i := range cellOf {
 		if hasCell[i] {
 			planted += cellOf[i].supDocCount(spec.SupersededRestateEach, spec.SupersededSkewFactor)
+		}
+	}
+	for i := range redCellOf {
+		if hasRed[i] {
+			// The factorial replaces the ordinary answering document with its own group,
+			// so the one already counted above comes back off.
+			planted += redCellOf[i].redDocCount(spec.RedundancyDuplicates) - 1
 		}
 	}
 	if planted > spec.Documents {
@@ -885,6 +966,7 @@ func Generate(spec Spec) (*GenCorpus, error) {
 			RestateLine:   -1,
 			NearMisses:    nearCounts[i],
 			retractionDoc: -1,
+			complementIdx: -1,
 		}
 
 		// The near-misses: documents that discuss the topic and do not answer it. They
@@ -917,6 +999,16 @@ func Generate(spec Spec) (*GenCorpus, error) {
 			// The value that WOULD have answered: minted, planted nowhere, asserted
 			// absent below. That is what makes "unanswerable" a checked property.
 			q.Forbidden = []string{val}
+			c.Questions = append(c.Questions, q)
+			continue
+		}
+
+		// The redundancy factorial replaces the ordinary answering document entirely: a
+		// subject with both would answer from the ordinary one every time and the planted
+		// distribution would never be exercised.
+		if hasRed[i] {
+			q = g.plantRedundancy(c, spec, q, redCellOf[i], topic, i, topicPool,
+				when, shapes, overlaps, valR, g.stream(fmt.Sprintf("redundancy-doc-%d", i)), ovlR)
 			c.Questions = append(c.Questions, q)
 			continue
 		}
@@ -1117,6 +1209,13 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		if q.retractionDoc >= 0 {
 			q.RetractionPath = c.Docs[q.retractionDoc].Path
 		}
+		q.DuplicatePaths = q.DuplicatePaths[:0]
+		for _, idx := range q.duplicateIdx {
+			q.DuplicatePaths = append(q.DuplicatePaths, c.Docs[idx].Path)
+		}
+		if q.complementIdx >= 0 {
+			q.ComplementPath = c.Docs[q.complementIdx].Path
+		}
 		q.RestateCurrentPaths = q.RestateCurrentPaths[:0]
 		for _, idx := range q.restateCurIdx {
 			q.RestateCurrentPaths = append(q.RestateCurrentPaths, c.Docs[idx].Path)
@@ -1154,6 +1253,8 @@ func validateSpec(s Spec) error {
 		return fmt.Errorf("spec: NotFoundFraction must be in [0,1), got %v", s.NotFoundFraction)
 	case s.SupersededFraction < 0 || s.SupersededFraction > 1:
 		return fmt.Errorf("spec: SupersededFraction must be in [0,1], got %v", s.SupersededFraction)
+	case s.RedundancyFraction < 0 || s.RedundancyFraction > 1:
+		return fmt.Errorf("spec: RedundancyFraction must be in [0,1], got %v", s.RedundancyFraction)
 	case s.SupersededRestateEach < 0:
 		return fmt.Errorf("spec: SupersededRestateEach must be >= 0, got %d", s.SupersededRestateEach)
 	case s.SupersededSkewFactor < 0:
@@ -1169,6 +1270,35 @@ func validateSpec(s Spec) error {
 			return fmt.Errorf("spec: every NearMissLevel must be >= 0, got %d", n)
 		}
 	}
+	for _, d := range s.RedundancyDuplication {
+		if d != RedDupSingle && d != RedDupDuplicated {
+			return fmt.Errorf("spec: RedundancyDuplication must be %q or %q, got %q",
+				RedDupSingle, RedDupDuplicated, d)
+		}
+		// A `duplicated` level with fewer than two documents is `single` under another
+		// name, and would be reported as a measured difference of zero rather than as a
+		// spec that asked for nothing.
+		if d == RedDupDuplicated && s.RedundancyDuplicates < 2 {
+			return fmt.Errorf("spec: %q needs RedundancyDuplicates >= 2, got %d",
+				RedDupDuplicated, s.RedundancyDuplicates)
+		}
+	}
+	for _, cpl := range s.RedundancyCompleteness {
+		if cpl != RedWhole && cpl != RedSplit {
+			return fmt.Errorf("spec: RedundancyCompleteness must be %q or %q, got %q", RedWhole, RedSplit, cpl)
+		}
+	}
+	for _, pr := range s.RedundancyProximity {
+		if pr != RedNear && pr != RedFar {
+			return fmt.Errorf("spec: RedundancyProximity must be %q or %q, got %q", RedNear, RedFar, pr)
+		}
+	}
+	if s.RedundancyFraction > 0 && s.RedundancyDuplicates > len(redFrames) {
+		return fmt.Errorf("spec: RedundancyDuplicates %d exceeds the %d distinct wordings available; "+
+			"a larger group would have to repeat one and would be a copied group, not a paraphrased one",
+			s.RedundancyDuplicates, len(redFrames))
+	}
+
 	// An unrecognised level would otherwise fall through to the pre-existing behaviour
 	// and the run would report a cell it never generated.
 	for _, dr := range s.SupersededDateRelations {
@@ -1263,11 +1393,18 @@ func (c *GenCorpus) selfCheck() error {
 			return fmt.Errorf("selfcheck: %s answer line %d out of range for %s (%d lines)",
 				q.ID, q.AnswerLine, q.AnswerPath, len(d.Lines))
 		}
-		for _, want := range q.MustContain {
-			if !strings.Contains(d.Lines[q.AnswerLine], want) {
-				return fmt.Errorf("selfcheck: %s expects %q on line %d of %s and it is not there",
-					q.ID, want, q.AnswerLine, q.AnswerPath)
+		// A redundancy question's answer is spread by construction — that is the whole
+		// point of the `split` level — so "every value on one line" is the wrong check for
+		// it and redundancySelfCheck makes the right ones instead.
+		if q.RedCell == "" {
+			for _, want := range q.MustContain {
+				if !strings.Contains(d.Lines[q.AnswerLine], want) {
+					return fmt.Errorf("selfcheck: %s expects %q on line %d of %s and it is not there",
+						q.ID, want, q.AnswerLine, q.AnswerPath)
+				}
 			}
+		} else if err := c.redundancySelfCheck(q, byPath, qi); err != nil {
+			return err
 		}
 		if q.SupersededPath != "" {
 			od, ok := byPath[q.SupersededPath]
@@ -1404,6 +1541,15 @@ func (c *GenCorpus) Conditions() map[string]map[string]int {
 			continue
 		}
 		bump("q.superseded", strconv.FormatBool(q.SupersededPath != ""))
+		if q.RedCell != "" {
+			bump("q.red_cell", q.RedCell)
+			bump("q.red_duplication", q.RedDuplication)
+			bump("q.red_completeness", q.RedCompleteness)
+			if q.RedProximity != "" {
+				bump("q.red_proximity", q.RedProximity)
+			}
+			bump("q.red_group_size", strconv.Itoa(len(q.DuplicatePaths)))
+		}
 		if q.SupersededPath != "" {
 			// The factorial's coverage, so a cell with three subjects and a cell with
 			// thirty do not read identically in a table.
