@@ -95,7 +95,9 @@ type GenRow struct {
 	RedDuplication  string   `json:"red_duplication,omitempty"`
 	RedCompleteness string   `json:"red_completeness,omitempty"`
 	RedProximity    string   `json:"red_proximity,omitempty"`
+	RedHost         string   `json:"red_host,omitempty"`
 	DuplicatePaths  []string `json:"duplicate_paths,omitempty"`
+	DecoyPaths      []string `json:"decoy_paths,omitempty"`
 	ComplementPath  string   `json:"complement_path,omitempty"`
 	GroupValue      string   `json:"group_value,omitempty"`
 	ComplementValue string   `json:"complement_value,omitempty"`
@@ -109,6 +111,16 @@ type GenRow struct {
 	// 1-based; 0 means never returned.
 	ComplementFusedRank int `json:"complement_fused_rank,omitempty"`
 	GroupBestFusedRank  int `json:"group_best_fused_rank,omitempty"`
+	DecoyBestFusedRank  int `json:"decoy_best_fused_rank,omitempty"`
+
+	// Searches is every search the model issued, with ITS OWN QUERY TEXT and the position
+	// each watched document reached in it. Recorded only with ObserveRanks.
+	//
+	// The query text is the point: a run that silently searched with the question verbatim
+	// is otherwise indistinguishable from one where the model wrote its own queries, and the
+	// difference between the two is exactly what the 2026-08-12 rank check could not
+	// measure.
+	Searches []SearchEvent `json:"searches,omitempty"`
 
 	Steps           int      `json:"steps"`
 	Tools           []string `json:"tools"`
@@ -343,7 +355,9 @@ func askOne(
 
 		RedCell: q.RedCell, RedDuplication: q.RedDuplication,
 		RedCompleteness: q.RedCompleteness, RedProximity: q.RedProximity,
+		RedHost:        q.RedHost,
 		DuplicatePaths: q.DuplicatePaths, ComplementPath: q.ComplementPath,
+		DecoyPaths: q.DecoyPaths,
 		GroupValue: q.GroupValue, ComplementValue: q.ComplementValue,
 	}
 
@@ -391,6 +405,11 @@ func askOne(
 		// not "did this particular paraphrase".
 		for _, p := range q.DuplicatePaths {
 			watch[p] = "group"
+		}
+		// Decoys share one label for the same reason the group does: the question is
+		// whether a decoy reached the head of the ranking, not which decoy did.
+		for _, p := range q.DecoyPaths {
+			watch[p] = "decoy"
 		}
 		if q.ComplementPath != "" {
 			watch[q.ComplementPath] = "complement"
@@ -458,6 +477,8 @@ func askOne(
 		row.RetractionFusedRank = ranks.bestRank("retraction")
 		row.ComplementFusedRank = ranks.bestRank("complement")
 		row.GroupBestFusedRank = ranks.bestRank("group")
+		row.DecoyBestFusedRank = ranks.bestRank("decoy")
+		row.Searches = ranks.Events()
 	}
 	row.RerankCalls = res.Trace.RerankCalls
 	row.RerankDegraded = res.Trace.RerankDegraded
