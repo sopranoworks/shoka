@@ -306,10 +306,10 @@ func TestSupersessionSweep(t *testing.T) {
 
 	for _, seed := range seeds {
 		spec := supSweepSpec(seed)
+		land := slotEnv("SHOKA_SUPSWEEP_LAND", "")
 		// Generation is checked by the generator itself — Generate refuses a corpus whose
 		// cells it could not plant — so a corpus that arrives here carries its structure.
-		corpus, gerr := libbench.Generate(spec)
-		require.NoErrorf(t, gerr, "seed %#x", seed)
+		corpus := landOrGenerate(t, land, spec)
 		t.Logf("\n================ seed %#x: %d documents, %d questions ================",
 			seed, len(corpus.Docs), len(corpus.Questions))
 		for _, line := range corpus.ConditionReport() {
@@ -321,7 +321,7 @@ func TestSupersessionSweep(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Minute)
 		start := time.Now()
 		done := 0
-		rep, rerr := libbench.RunGenerated(ctx, cfg, spec, 1, libbench.GenRunOptions{
+		rep, rerr := libbench.RunGeneratedCorpus(ctx, cfg, corpus, 1, libbench.GenRunOptions{
 			AskTimeout:   8 * time.Minute,
 			ObserveRanks: true,
 			Progress: func(row libbench.GenRow) {
