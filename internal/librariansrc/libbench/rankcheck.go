@@ -1,0 +1,425 @@
+package libbench
+
+// Retrieval only: where does each planted document land? (2026-08-12 directive "rank check").
+//
+// Three directives in a row have spent an hour each answering questions on a corpus whose
+// complementary document turned out to sit at fused rank 1 — which is the one arrangement in
+// which the seat budget cannot exclude it. This runs the first half of that pipeline and
+// stops: generate, write, index, search, record ranks. **No LLM client is constructed, no
+// question is asked, and no cross-encoder is called.**
+//
+// # What this measures, and what it stands in for
+//
+// The rank recorded here is the FUSED rank returned by the same corpus adapter the librarian
+// searches through (`librariansrc.Corpus.Search`), at the same width the librarian asks for
+// when reranking (`rankCandidates`). It is therefore the same quantity the sweeps recorded as
+// `ComplementFusedRank`, taken at the same seam.
+//
+// One difference, and it is the reason a calibration cell exists: in a sweep the QUERY is
+// whatever the model decided to search for, while here it is the question verbatim. The
+// model's rewrites are not reproducible without running the model, so the check uses the
+// question and REPORTS the substitution rather than hiding it. Whether the substitution
+// matters is itself checked — against the ranks the sweeps already recorded on the same
+// corpus condition.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"time"
+
+	"github.com/sopranoworks/shoka/internal/librariansrc"
+	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+)
+
+// The two numbers the pass condition is expressed against. Both mirror unexported production
+// constants (pkg/librarian: rerankCandidates, autoReadCount) and are repeated rather than
+// imported because libbench must not depend on them. They are used to REPORT — never to
+// change what is generated or searched.
+const (
+	// rankCandidates is the width the librarian asks retrieval for when a reranker is
+	// configured, and therefore the size of the candidate set a document must stay inside.
+	rankCandidates = 30
+	// rankSeatCut is the auto-read count: the positions from which documents are read
+	// without the model asking.
+	rankSeatCut = 3
+)
+
+// RankLimit and RankSeatCut expose those two numbers to a harness that reports them.
+func RankLimit() int   { return rankCandidates }
+func RankSeatCut() int { return rankSeatCut }
+
+// RankCandidate is one returned hit with both retrieval signals, so the fused position can be
+// read against the halves that produced it. A nil signal means the document was not in that
+// half at all, which is a different statement from scoring badly in it.
+type RankCandidate struct {
+	Path  string   `json:"path"`
+	Kind  string   `json:"kind"`
+	Sim   *float64 `json:"similarity,omitempty"`
+	Lex   *float64 `json:"lexical,omitempty"`
+	Fused int      `json:"fused_rank"`
+	// SimRank / LexRank are 1-based positions within the candidates carrying that signal,
+	// computed over the returned set. 0 means the document carries no such signal.
+	SimRank int `json:"sim_rank"`
+	LexRank int `json:"lex_rank"`
+}
+
+// RankRow is one question's retrieval outcome.
+type RankRow struct {
+	QuestionID string `json:"question_id"`
+	Question   string `json:"question"`
+
+	RedCell         string `json:"red_cell,omitempty"`
+	RedDuplication  string `json:"red_duplication,omitempty"`
+	RedCompleteness string `json:"red_completeness,omitempty"`
+	RedProximity    string `json:"red_proximity,omitempty"`
+	RedHost         string `json:"red_host,omitempty"`
+
+	ComplementPath string   `json:"complement_path,omitempty"`
+	DuplicatePaths []string `json:"duplicate_paths,omitempty"`
+	DecoyPaths     []string `json:"decoy_paths,omitempty"`
+
+	// Returned is how many candidates the search produced; the ranks below are positions
+	// within it, 1-based, and 0 means "never returned".
+	Returned       int             `json:"returned"`
+	ComplementRank int             `json:"complement_fused_rank"`
+	GroupRanks     []int           `json:"group_fused_ranks,omitempty"`
+	GroupBestRank  int             `json:"group_best_fused_rank"`
+	DecoyBestRank  int             `json:"decoy_best_fused_rank,omitempty"`
+	ComplementSim  int             `json:"complement_sim_rank"`
+	ComplementLex  int             `json:"complement_lex_rank"`
+	GroupBestSim   int             `json:"group_best_sim_rank"`
+	GroupBestLex   int             `json:"group_best_lex_rank"`
+	Candidates     []RankCandidate `json:"candidates,omitempty"`
+	SearchMS       int64           `json:"search_ms"`
+	Error          string          `json:"error,omitempty"`
+}
+
+// RankReport is one corpus's rank check.
+type RankReport struct {
+	Seed       uint64                    `json:"seed"`
+	Spec       Spec                      `json:"spec"`
+	Documents  int                       `json:"documents"`
+	Questions  int                       `json:"questions"`
+	Conditions map[string]map[string]int `json:"conditions"`
+	Limit      int                       `json:"limit"`
+	SeatCut    int                       `json:"seat_cut"`
+	Rows       []RankRow                 `json:"rows"`
+
+	WriteWall  time.Duration `json:"write_wall"`
+	IndexWall  time.Duration `json:"index_wall"`
+	SearchWall time.Duration `json:"search_wall"`
+	TotalWall  time.Duration `json:"total_wall"`
+
+	EmbedTexts    int    `json:"embed_texts"`
+	EmbedComputed int    `json:"embed_computed"`
+	ModelIdentity string `json:"model_identity"`
+}
+
+// RankOptions are the knobs the probe needs. There is deliberately no Client field: this
+// runner cannot ask a question even by accident.
+type RankOptions struct {
+	Cache        *VectorCache
+	Embedder     llm.Embedder
+	IndexTimeout time.Duration
+	Progress     func(RankRow)
+}
+
+// RankProbe writes a corpus, indexes it once, and searches it once per question, recording
+// where every planted document landed. It runs no inference beyond the embeddings the index
+// and the query need.
+func RankProbe(ctx context.Context, cfg Config, corpus *GenCorpus, opts RankOptions) (*RankReport, error) {
+	if corpus == nil {
+		return nil, errors.New("rank probe: nil corpus")
+	}
+	if !cfg.Vector || cfg.EmbedModel == "" {
+		// A rank check on the lexical half alone would answer a question nobody asked: the
+		// recorded rank-1 results are FUSED ranks, and refusing is better than silently
+		// measuring half the pipeline.
+		return nil, errors.New("rank probe: needs the vector half configured (cfg.Vector, cfg.EmbedModel)")
+	}
+	if opts.IndexTimeout <= 0 {
+		opts.IndexTimeout = 90 * time.Minute
+	}
+	overall := time.Now()
+
+	ic, err := buildIndexedCorpus(ctx, cfg, corpus, opts.Cache, opts.Embedder, opts.IndexTimeout, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer ic.Close()
+
+	rep := &RankReport{
+		Seed: corpus.Seed, Spec: corpus.Spec,
+		Documents: len(corpus.Docs), Questions: len(corpus.Questions),
+		Conditions: corpus.Conditions(),
+		Limit:      rankCandidates, SeatCut: rankSeatCut,
+		WriteWall: ic.writeWall, IndexWall: ic.indexWall,
+		EmbedTexts:    ic.cacheHits + ic.cacheMisses,
+		EmbedComputed: ic.cacheMisses,
+		ModelIdentity: ic.modelIdentity,
+	}
+
+	kindOf := make(map[string]string, len(corpus.Docs))
+	for _, d := range corpus.Docs {
+		kindOf[d.Path] = d.Kind
+	}
+
+	searchStart := time.Now()
+	for _, q := range corpus.Questions {
+		if !q.Answerable || q.RedCell == "" {
+			continue
+		}
+		row := rankOne(ctx, ic, corpus, q, kindOf)
+		rep.Rows = append(rep.Rows, row)
+		if opts.Progress != nil {
+			opts.Progress(row)
+		}
+	}
+	rep.SearchWall = time.Since(searchStart)
+	rep.TotalWall = time.Since(overall)
+	return rep, nil
+}
+
+// rankOne searches for one question and records where its planted documents landed.
+//
+// The adapter is built exactly as askOne builds it — same store, same vector searcher, same
+// per-question chunk filter — because a rank measured through a differently-configured corpus
+// is a rank in a different pipeline.
+func rankOne(ctx context.Context, ic *indexedCorpus, corpus *GenCorpus, q GenQuestion, kindOf map[string]string) RankRow {
+	row := RankRow{
+		QuestionID: q.ID, Question: q.Text,
+		RedCell: q.RedCell, RedDuplication: q.RedDuplication,
+		RedCompleteness: q.RedCompleteness, RedProximity: q.RedProximity,
+		RedHost:        q.RedHost,
+		ComplementPath: q.ComplementPath, DuplicatePaths: q.DuplicatePaths,
+		DecoyPaths: q.DecoyPaths,
+	}
+
+	c := librariansrc.NewCorpus(NewTimedStore(ic.store, corpus.Times()), genRunNS, genRunProject).
+		WithLogger(discardLogger())
+	c.WithVectorSearch(ic.store)
+	c.WithChunkFilter(embedAdapter{ic.embedder}, q.Text)
+
+	start := time.Now()
+	hits, err := c.Search(ctx, q.Text, rankCandidates)
+	row.SearchMS = time.Since(start).Milliseconds()
+	if err != nil {
+		row.Error = err.Error()
+		return row
+	}
+
+	// The two half-rankings, derived from the signals the hits carry rather than recomputed
+	// from the index: a document's position among the candidates that have a similarity, and
+	// among those that have a lexical score. The FUSED order is production's own — nothing
+	// here re-sorts it.
+	simRank := halfRanks(hits, func(h librarian.Hit) *float64 { return h.Similarity })
+	lexRank := halfRanks(hits, func(h librarian.Hit) *float64 { return h.Lexical })
+
+	row.Returned = len(hits)
+	for i, h := range hits {
+		row.Candidates = append(row.Candidates, RankCandidate{
+			Path: h.Path, Kind: kindOf[h.Path], Sim: h.Similarity, Lex: h.Lexical,
+			Fused: i + 1, SimRank: simRank[h.Path], LexRank: lexRank[h.Path],
+		})
+	}
+	at := make(map[string]int, len(hits))
+	for i, h := range hits {
+		if _, seen := at[h.Path]; !seen {
+			at[h.Path] = i + 1
+		}
+	}
+
+	row.ComplementRank = at[q.ComplementPath]
+	row.ComplementSim, row.ComplementLex = simRank[q.ComplementPath], lexRank[q.ComplementPath]
+	for _, p := range q.DuplicatePaths {
+		r := at[p]
+		row.GroupRanks = append(row.GroupRanks, r)
+		if r > 0 && (row.GroupBestRank == 0 || r < row.GroupBestRank) {
+			row.GroupBestRank = r
+			row.GroupBestSim, row.GroupBestLex = simRank[p], lexRank[p]
+		}
+	}
+	for _, p := range q.DecoyPaths {
+		if r := at[p]; r > 0 && (row.DecoyBestRank == 0 || r < row.DecoyBestRank) {
+			row.DecoyBestRank = r
+		}
+	}
+	return row
+}
+
+// halfRanks positions the candidates that carry one signal, best first. Documents without the
+// signal get no rank at all (0), because "absent from this half" and "last in this half" are
+// different facts and the whole point of the breakdown is to tell them apart.
+//
+// Ties break on path, which is the tie-break OrderHybrid itself uses, so identical copies are
+// numbered the same way here as they are there.
+func halfRanks(hits []librarian.Hit, sel func(librarian.Hit) *float64) map[string]int {
+	type row struct {
+		path string
+		v    float64
+	}
+	var rows []row
+	for _, h := range hits {
+		if v := sel(h); v != nil {
+			rows = append(rows, row{h.Path, *v})
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].v != rows[j].v {
+			return rows[i].v > rows[j].v
+		}
+		return rows[i].path < rows[j].path
+	})
+	out := make(map[string]int, len(rows))
+	for i, r := range rows {
+		if _, seen := out[r.path]; !seen {
+			out[r.path] = i + 1
+		}
+	}
+	return out
+}
+
+// --- the shared build: write once, index once ---
+
+const (
+	genRunNS      = "genrun"
+	genRunProject = "corpus"
+)
+
+// indexedCorpus is a generated corpus written to a temporary store and indexed once. It is
+// shared by the answering runner and the rank probe on purpose: two implementations of "write
+// it and index it" would eventually differ, and every number either of them produces would
+// then be about a slightly different pipeline.
+type indexedCorpus struct {
+	store    *storage.FSGitStorage
+	dir      string
+	root     string
+	embedder llm.Embedder
+
+	written     int
+	indexPasses int
+	writeWall   time.Duration
+	indexWall   time.Duration
+
+	cacheHits     int
+	cacheMisses   int
+	modelIdentity string
+}
+
+func (ic *indexedCorpus) Close() {
+	if ic == nil {
+		return
+	}
+	if ic.store != nil {
+		ic.store.Close()
+	}
+	if ic.dir != "" {
+		os.RemoveAll(ic.dir)
+	}
+}
+
+func buildIndexedCorpus(
+	ctx context.Context, cfg Config, corpus *GenCorpus, cache *VectorCache,
+	embedder llm.Embedder, indexTimeout time.Duration, rec *phaseRecorder,
+) (*indexedCorpus, error) {
+	dir, err := os.MkdirTemp("", "genrun-*")
+	if err != nil {
+		return nil, fmt.Errorf("mkdtemp: %w", err)
+	}
+	ic := &indexedCorpus{dir: dir}
+
+	s, err := storage.NewFSGitStorage(dir)
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, fmt.Errorf("new storage: %w", err)
+	}
+	ic.store = s
+
+	if err := s.CreateProject(genRunNS, genRunProject); err != nil {
+		ic.Close()
+		return nil, fmt.Errorf("create project: %w", err)
+	}
+	root, err := s.ProjectPath(genRunNS, genRunProject)
+	if err != nil {
+		ic.Close()
+		return nil, fmt.Errorf("project path: %w", err)
+	}
+	ic.root = root
+
+	// --- write (once) ---
+	writeStart := time.Now()
+	for _, d := range corpus.Docs {
+		if _, werr := s.WriteFileVersioned(genRunNS, genRunProject, d.Path, d.Text(), ""); werr != nil {
+			ic.Close()
+			return nil, fmt.Errorf("write %s: %w", d.Path, werr)
+		}
+		ic.written++
+	}
+	if !s.WaitForWAL(20 * time.Minute) {
+		ic.Close()
+		return nil, errors.New("WAL drain timed out")
+	}
+	ic.writeWall = time.Since(writeStart)
+
+	// --- index (once) ---
+	if !cfg.Vector || cfg.EmbedModel == "" {
+		return ic, nil
+	}
+	e := embedder
+	if e == nil {
+		built, eErr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
+		if eErr != nil {
+			ic.Close()
+			return nil, fmt.Errorf("new embedder: %w", eErr)
+		}
+		if _, probeErr := built.Embed(ctx, "probe"); probeErr != nil {
+			ic.Close()
+			return nil, fmt.Errorf("embedder probe: %w", probeErr)
+		}
+		e = built
+	}
+	// The cache is ALWAYS installed, private when the caller supplied none. Its counters are
+	// how EmbedTexts and EmbedComputed are known, and a text embedded twice inside one run is
+	// the same waste as one embedded twice across runs.
+	if cache == nil {
+		cache = NewVectorCache()
+	}
+	caching := NewCachingEmbedder(e, cache)
+	use := llm.Embedder(caching)
+	// Timed OUTSIDE the cache, so what is recorded is the time the pipeline actually spends
+	// asking for a vector — a cache hit is fast and should read as fast. The recorder is reset
+	// per question, so the indexing pass below is not counted.
+	if rec != nil {
+		use = &timedEmbedder{inner: use, rec: rec}
+	}
+	// The cache may be SHARED across runs, so its counters are cumulative. Every figure this
+	// report carries is THIS run's, taken as a difference — a report that quietly included a
+	// previous run's hits would overstate exactly the thing the cache is being judged on.
+	baseHits, baseMisses, _ := cache.Stat()
+	indexStart := time.Now()
+	s.SetVectorConfig(&storage.VectorIndexConfig{
+		Embedder: use, Model: cfg.EmbedModel,
+		Provider: cfg.Provider, BaseURL: cfg.BaseURL,
+	})
+	// The identity is only derived once the store has the config, and the store needs the
+	// embedder to be configured — so it is supplied here, before any indexing starts. Until it
+	// is set the cache is inert, which is the safe direction.
+	ic.modelIdentity = s.VectorStatus().ModelIdentity
+	caching.SetIdentity(ic.modelIdentity)
+	s.StartVectorWorker(ctx, 0)
+	ic.indexPasses = 1
+	if err := waitIndexed(ctx, s, genRunNS, genRunProject, len(corpus.Docs), indexTimeout); err != nil {
+		ic.Close()
+		return nil, err
+	}
+	ic.indexWall = time.Since(indexStart)
+	ic.embedder = use
+	hits, misses, _ := cache.Stat()
+	ic.cacheHits, ic.cacheMisses = hits-baseHits, misses-baseMisses
+	return ic, nil
+}

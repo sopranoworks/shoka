@@ -72,24 +72,54 @@ const (
 	RedFar  = "far"
 )
 
+// Host levels — WHERE the complementary fact lives. Meaningful only when completeness is
+// RedSplit, for the same reason proximity is.
+//
+// This axis was added 2026-08-12 because the first three attempts all left the complement at
+// fused rank 1: varying its wording overlap with the question (`near`/`far`) moved it not at
+// all, and neither did growing the group from 1 to 4 to 12 documents. Both of those vary the
+// complement's own words or its competitors' number; neither varies what the DOCUMENT AROUND
+// the fact is about, which is the remaining candidate for why retrieval keeps it first.
+const (
+	// RedHostOwn is the pre-existing behaviour: the fact sits in a document about the
+	// subject, whose title names the subject and whose filler is drawn from the subject's
+	// own word pool. Empty is a synonym, so a Spec written before this axis is unchanged.
+	RedHostOwn = "own"
+	// RedHostForeign puts the same statement inside a document about a DIFFERENT subject:
+	// foreign title, foreign filler, and one line naming ours. The fact is still there,
+	// still findable, and still the only place the value appears — what changes is that the
+	// document is no longer about the question.
+	RedHostForeign = "foreign"
+)
+
 // redCell is one cell of the factorial.
 type redCell struct {
 	Duplication  string
 	Completeness string
 	Proximity    string // "" when Completeness is RedWhole
+	Host         string // "" when Completeness is RedWhole
 }
 
 func (c redCell) Label() string {
 	if c.Completeness == RedWhole {
 		return c.Duplication + "/" + c.Completeness
 	}
-	return c.Duplication + "/" + c.Completeness + "/" + c.Proximity
+	label := c.Duplication + "/" + c.Completeness + "/" + c.Proximity
+	// A `own` host is what every cell before this axis existed had, so it is not spelled
+	// out: the labels in the recorded reports keep meaning what they meant.
+	if c.Host != "" && c.Host != RedHostOwn {
+		label += "/" + c.Host
+	}
+	return label
 }
 
-// redCells is the cartesian product with the undefined combinations REMOVED: proximity does
-// not apply to `whole`, and generating `whole/near` and `whole/far` as separate cells would
-// report a factorial that does not exist (report §2.4).
-func redCells(dups, completes, proxes []string) []redCell {
+// redCells is the cartesian product with the undefined combinations REMOVED: proximity and
+// host do not apply to `whole`, and generating `whole/near` and `whole/far` as separate cells
+// would report a factorial that does not exist (report §2.4).
+func redCells(dups, completes, proxes, hosts []string) []redCell {
+	if len(hosts) == 0 {
+		hosts = []string{RedHostOwn}
+	}
 	var out []redCell
 	for _, d := range dups {
 		for _, c := range completes {
@@ -98,7 +128,9 @@ func redCells(dups, completes, proxes []string) []redCell {
 				continue
 			}
 			for _, p := range proxes {
-				out = append(out, redCell{Duplication: d, Completeness: c, Proximity: p})
+				for _, h := range hosts {
+					out = append(out, redCell{Duplication: d, Completeness: c, Proximity: p, Host: h})
+				}
 			}
 		}
 	}
@@ -122,12 +154,12 @@ func (c redCell) redDupCount(duplicates, identicalCopies int) int {
 	return 1
 }
 
-// redDocCount is how many documents the cell plants: the group, plus the complement when
-// the answer is split.
-func (c redCell) redDocCount(duplicates, identicalCopies int) int {
+// redDocCount is how many documents the cell plants: the group, plus the complement and its
+// decoys when the answer is split.
+func (c redCell) redDocCount(duplicates, identicalCopies, decoys int) int {
 	n := c.redDupCount(duplicates, identicalCopies)
 	if c.Completeness == RedSplit {
-		n++
+		n += 1 + decoys
 	}
 	return n
 }
@@ -201,6 +233,15 @@ type redExtraSpec struct {
 	statement2 string
 	mention    string // the question's own words, or "" to withhold them
 	suffix     string
+
+	// nameSubject overrides the subject the title and the path are built from. It is set
+	// only by a FOREIGN host, where the document is about another subject and naming it
+	// after ours would put the question's rarest term in its title and its filename — which
+	// is the opposite of what that level is for. Empty means the question's own subject.
+	nameSubject string
+	// extraLines is how many body lines the document carries beyond its drawn shape. It is
+	// the dilution knob: the statement is unchanged and the document around it grows.
+	extraLines int
 }
 
 // redDoc renders one planted document and returns the RENDERED line index of its statement,
@@ -214,7 +255,9 @@ func (g *gen) redDoc(
 	topicPool []string, at time.Time, r *rand.Rand, ovlR *rand.Rand,
 ) (GenDocument, int) {
 	pool := mixPool(ovlR, topicPool, g.lex.Common, overlap, genPoolSlots)
-	body := make([]string, sh.Length)
+	length := sh.Length + sp.extraLines
+	sh.Length = length
+	body := make([]string, length)
 	for j := range body {
 		body[j] = sentence(r, pool)
 	}
@@ -227,10 +270,14 @@ func (g *gen) redDoc(
 		body[slots[2]] = sp.statement2
 	}
 	date := genDateOf(at)
-	title := strings.ToUpper(topic.Subject[:1]) + topic.Subject[1:] + " " + sp.suffix
+	name := sp.nameSubject
+	if name == "" {
+		name = topic.Subject
+	}
+	title := strings.ToUpper(name[:1]) + name[1:] + " " + sp.suffix
 	lines, bodyAt := renderDocument(title, date, sh, body, r, pool)
 	return GenDocument{
-		Path: fmt.Sprintf("%s/%s-%s-%s.md", pick(r, genDirs), date, topic.Subject, sp.suffix),
+		Path: fmt.Sprintf("%s/%s-%s-%s.md", pick(r, genDirs), date, name, sp.suffix),
 		Kind: sp.kind, Topic: topicIdx, Time: at, Shape: sh.String(),
 		Overlap: overlap, Facets: sh.facets(), Lines: lines,
 	}, bodyAt[slots[0]]
@@ -275,6 +322,8 @@ func (g *gen) plantRedundancy(
 	q.RedDuplication = cell.Duplication
 	q.RedCompleteness = cell.Completeness
 	q.RedProximity = cell.Proximity
+	q.RedHost = cell.Host
+	q.RedQualifier = qualifier
 	q.GroupValue = groupVal
 	q.ComplementValue = compVal
 	// BOTH values are required in every cell. The cells differ in where they live, not in
@@ -360,15 +409,45 @@ func (g *gen) plantRedundancy(
 		if cell.Proximity == RedNear {
 			m = mention
 		}
+		// HOST is varied through what the document AROUND the fact is about. A foreign host
+		// draws its filler from another subject's pool and is titled and named after that
+		// subject; the statement carrying the fact is byte-for-byte the one an `own` host
+		// would carry, so the two levels differ in the surroundings and not in the fact.
+		pool, nameSubject := topicPool, ""
+		if cell.Host == RedHostForeign {
+			other := g.lex.Topics[(topicIdx+1)%len(g.lex.Topics)]
+			pool = append(append([]string{}, other.Local...), other.Subject, other.Relation)
+			nameSubject = other.Subject
+		}
 		doc, _ := g.redDoc(redExtraSpec{
-			kind:      "red-complement",
-			statement: redStatement(frames[(n+1)%len(frames)], topic.Subject, qualifier, compVal),
-			mention:   m,
-			suffix:    qualifier + "-complement",
-		}, topic, topicIdx, shapes[idx], overlaps[idx], topicPool, when[idx], redR, ovlR)
+			kind:        "red-complement",
+			statement:   redStatement(frames[(n+1)%len(frames)], topic.Subject, qualifier, compVal),
+			mention:     m,
+			suffix:      qualifier + "-complement",
+			nameSubject: nameSubject,
+			extraLines:  spec.RedundancyComplementFiller,
+		}, topic, topicIdx, shapes[idx], overlaps[idx], pool, when[idx], redR, ovlR)
 		q.complementIdx = idx
 		q.ComplementPath = doc.Path
 		c.Docs = append(c.Docs, doc)
+
+		// The DECOYS: documents about the same qualifier that do not settle it. They are to
+		// the complement what `near-miss` documents are to the answer, and they exist
+		// because the complement has so far been the corpus's only document about the half
+		// of the question it answers — which is a property of the corpus, not of the
+		// pipeline, and is the remaining explanation for its rank that had not been tried.
+		for k := 0; k < spec.RedundancyComplementDecoys; k++ {
+			didx := len(c.Docs)
+			d, _ := g.redDoc(redExtraSpec{
+				kind: "red-decoy",
+				statement: fmt.Sprintf("The %s of the %s was reviewed for this register and is not recorded here.",
+					qualifier, topic.Subject),
+				mention: mention,
+				suffix:  fmt.Sprintf("%s-review-%02d", qualifier, k),
+			}, topic, topicIdx, shapes[didx], overlaps[didx], topicPool, when[didx], redR, ovlR)
+			q.decoyIdx = append(q.decoyIdx, didx)
+			c.Docs = append(c.Docs, d)
+		}
 	}
 	return q
 }
@@ -471,6 +550,34 @@ func (c *GenCorpus) redundancySelfCheck(q GenQuestion, byPath map[string]GenDocu
 					q.ID, RedSplit, d.Path)
 			}
 		}
+		// A FOREIGN host must actually be foreign. The check is on the document's own
+		// naming, because that is what the level changes and what a reader would use to
+		// tell the two apart; a "foreign" document titled after the subject would be the
+		// `own` level under another name and the cell comparison would be empty.
+		if q.RedHost == RedHostForeign {
+			subject := c.Lexicon.Topics[qi].Subject
+			if strings.Contains(comp.Path, subject) {
+				return fmt.Errorf("selfcheck: %s drew host %s but its complement %s is named after the subject %q",
+					q.ID, RedHostForeign, comp.Path, subject)
+			}
+		}
+		// A DECOY must compete with the complement without answering for it. One that
+		// carried the value would be a second complement, and the cell would be measuring
+		// two documents where it reports one.
+		for _, p := range q.DecoyPaths {
+			d, ok := byPath[p]
+			if !ok {
+				return fmt.Errorf("selfcheck: %s names a decoy not in the corpus: %s", q.ID, p)
+			}
+			if strings.Contains(d.Text(), q.ComplementValue) {
+				return fmt.Errorf("selfcheck: %s's decoy %s carries the complement's value %q",
+					q.ID, p, q.ComplementValue)
+			}
+			if q.RedQualifier != "" && !strings.Contains(d.Text(), q.RedQualifier) {
+				return fmt.Errorf("selfcheck: %s's decoy %s does not mention the qualifier %q",
+					q.ID, p, q.RedQualifier)
+			}
+		}
 	case RedWhole:
 		if q.ComplementPath != "" {
 			return fmt.Errorf("selfcheck: %s drew %s but names a complement", q.ID, RedWhole)
@@ -490,7 +597,7 @@ func (c *GenCorpus) redundancySelfCheck(q GenQuestion, byPath map[string]GenDocu
 
 	// The manifest's counts must equal the documents in the corpus, or a table groups by a
 	// label with nothing behind it.
-	dups, comps := 0, 0
+	dups, comps, decoys := 0, 0, 0
 	for _, d := range c.Docs {
 		if d.Topic != qi {
 			continue
@@ -502,6 +609,8 @@ func (c *GenCorpus) redundancySelfCheck(q GenQuestion, byPath map[string]GenDocu
 			dups++
 		case "red-complement":
 			comps++
+		case "red-decoy":
+			decoys++
 		}
 	}
 	if dups != len(q.DuplicatePaths) {
@@ -514,6 +623,9 @@ func (c *GenCorpus) redundancySelfCheck(q GenQuestion, byPath map[string]GenDocu
 	}
 	if comps != want {
 		return fmt.Errorf("selfcheck: %s expects %d complement(s) but the corpus has %d", q.ID, want, comps)
+	}
+	if decoys != len(q.DecoyPaths) {
+		return fmt.Errorf("selfcheck: %s names %d decoy(s) but the corpus has %d", q.ID, len(q.DecoyPaths), decoys)
 	}
 	return nil
 }

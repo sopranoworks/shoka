@@ -169,6 +169,23 @@ type Spec struct {
 	// pool is mostly one document.
 	RedundancyIdenticalCopies int `json:"redundancy_identical_copies,omitempty"`
 
+	// RedundancyHost is WHERE the complementary fact lives — a fourth axis, added
+	// 2026-08-12 after three sweeps found the complement at fused rank 1 whatever was done
+	// to the group. `own` is the pre-existing behaviour (a document about the subject);
+	// `foreign` puts the same statement inside a document about a DIFFERENT subject. Empty
+	// means `own`, so a Spec written before this generates what it did.
+	RedundancyHost []string `json:"redundancy_host,omitempty"`
+	// RedundancyComplementFiller is how many EXTRA body lines the complement's host
+	// document carries beyond its drawn shape. It dilutes: a longer document is penalised
+	// by BM25's length normalisation and its chunks average in more unrelated text.
+	RedundancyComplementFiller int `json:"redundancy_complement_filler,omitempty"`
+	// RedundancyComplementDecoys is how many documents are planted that discuss the
+	// subject's QUALIFIER — the complement's own topic — without carrying its value. They
+	// compete with the complement for the half of the query it is the unique match for.
+	// They are near-misses for the complement, exactly as `near-miss` documents are for the
+	// answer, and the self-check refuses any that carry the value.
+	RedundancyComplementDecoys int `json:"redundancy_complement_decoys,omitempty"`
+
 	// SupersededRestateEach is how many documents restate EACH value in a balanced cell;
 	// SupersededSkewFactor multiplies the superseded side in a skewed one. They are counts
 	// rather than fractions because what matters to a reader landing in the result set is
@@ -347,14 +364,25 @@ type GenQuestion struct {
 	RedDuplication  string   `json:"red_duplication,omitempty"`
 	RedCompleteness string   `json:"red_completeness,omitempty"`
 	RedProximity    string   `json:"red_proximity,omitempty"`
+	RedHost         string   `json:"red_host,omitempty"`
 	DuplicatePaths  []string `json:"duplicate_paths,omitempty"`
 	ComplementPath  string   `json:"complement_path,omitempty"`
 	ComplementValue string   `json:"complement_value,omitempty"`
 	GroupValue      string   `json:"group_value,omitempty"`
+	// RedQualifier is the second relation the question asks for — the one the complement
+	// answers. Recorded because the self-check and every rank table need to say which term
+	// the complement is the corpus's match for, and re-deriving it from the question text
+	// would be parsing a sentence this generator wrote.
+	RedQualifier string `json:"red_qualifier,omitempty"`
+	// DecoyPaths are the documents planted to compete with the complement: they discuss the
+	// subject's qualifier and do NOT carry its value. Recorded so a rank table can say
+	// whether what displaced the complement was a decoy or the group.
+	DecoyPaths []string `json:"decoy_paths,omitempty"`
 
 	// duplicateIdx / complementIdx are those documents' INDICES, re-read after dedupePaths.
 	duplicateIdx  []int
 	complementIdx int
+	decoyIdx      []int
 
 	// restateCurIdx / restateSupIdx are the restating documents' INDICES, re-read after
 	// dedupePaths for the same reason every other planted path is.
@@ -899,7 +927,8 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		cells := redSortedCells(redCells(
 			redLevels(spec.RedundancyDuplication, RedDupSingle),
 			redLevels(spec.RedundancyCompleteness, RedWhole),
-			redLevels(spec.RedundancyProximity, RedNear)))
+			redLevels(spec.RedundancyProximity, RedNear),
+			redLevels(spec.RedundancyHost, RedHostOwn)))
 		drawn := balanced(cells, len(chosen), g.stream("redundancy-cell"))
 		for k, idx := range chosen {
 			redCellOf[idx], hasRed[idx] = drawn[k], true
@@ -921,7 +950,8 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		if hasRed[i] {
 			// The factorial replaces the ordinary answering document with its own group,
 			// so the one already counted above comes back off.
-			planted += redCellOf[i].redDocCount(spec.RedundancyDuplicates, spec.RedundancyIdenticalCopies) - 1
+			planted += redCellOf[i].redDocCount(spec.RedundancyDuplicates,
+				spec.RedundancyIdenticalCopies, spec.RedundancyComplementDecoys) - 1
 		}
 	}
 	if planted > spec.Documents {
@@ -1222,6 +1252,10 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		if q.complementIdx >= 0 {
 			q.ComplementPath = c.Docs[q.complementIdx].Path
 		}
+		q.DecoyPaths = q.DecoyPaths[:0]
+		for _, idx := range q.decoyIdx {
+			q.DecoyPaths = append(q.DecoyPaths, c.Docs[idx].Path)
+		}
 		q.RestateCurrentPaths = q.RestateCurrentPaths[:0]
 		for _, idx := range q.restateCurIdx {
 			q.RestateCurrentPaths = append(q.RestateCurrentPaths, c.Docs[idx].Path)
@@ -1304,6 +1338,17 @@ func validateSpec(s Spec) error {
 		if pr != RedNear && pr != RedFar {
 			return fmt.Errorf("spec: RedundancyProximity must be %q or %q, got %q", RedNear, RedFar, pr)
 		}
+	}
+	for _, h := range s.RedundancyHost {
+		if h != RedHostOwn && h != RedHostForeign {
+			return fmt.Errorf("spec: RedundancyHost must be %q or %q, got %q", RedHostOwn, RedHostForeign, h)
+		}
+	}
+	if s.RedundancyComplementFiller < 0 {
+		return fmt.Errorf("spec: RedundancyComplementFiller must not be negative, got %d", s.RedundancyComplementFiller)
+	}
+	if s.RedundancyComplementDecoys < 0 {
+		return fmt.Errorf("spec: RedundancyComplementDecoys must not be negative, got %d", s.RedundancyComplementDecoys)
 	}
 	if s.RedundancyFraction > 0 && s.RedundancyDuplicates > len(redFrames) {
 		return fmt.Errorf("spec: RedundancyDuplicates %d exceeds the %d distinct wordings available; "+
@@ -1560,7 +1605,13 @@ func (c *GenCorpus) Conditions() map[string]map[string]int {
 			if q.RedProximity != "" {
 				bump("q.red_proximity", q.RedProximity)
 			}
+			if q.RedHost != "" {
+				bump("q.red_host", q.RedHost)
+			}
 			bump("q.red_group_size", strconv.Itoa(len(q.DuplicatePaths)))
+			if q.RedCompleteness == RedSplit {
+				bump("q.red_decoys", strconv.Itoa(len(q.DecoyPaths)))
+			}
 		}
 		if q.SupersededPath != "" {
 			// The factorial's coverage, so a cell with three subjects and a cell with

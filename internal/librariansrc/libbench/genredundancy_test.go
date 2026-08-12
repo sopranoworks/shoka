@@ -376,3 +376,142 @@ func TestGenRed_ExtremeSpecIsRejectedWhenNotExtreme(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "RedundancyIdenticalCopies")
 }
+
+// --- the host axis and its two competitors (2026-08-12 directive "rank check") ---
+
+// TestGenRed_ForeignHostIsForeign — the level must actually move the fact into another
+// subject's document. A "foreign" host still titled and named after the subject would be the
+// `own` level under a second name, and the cell comparison would be measuring nothing.
+func TestGenRed_ForeignHostIsForeign(t *testing.T) {
+	s := redTestSpec()
+	s.Seed = 0xF0BE19
+	s.RedundancyDuplication = []string{RedDupSingle}
+	s.RedundancyCompleteness = []string{RedSplit}
+	s.RedundancyProximity = []string{RedFar}
+	s.RedundancyHost = []string{RedHostOwn, RedHostForeign}
+	c, err := Generate(s)
+	require.NoError(t, err)
+
+	fact, _ := redQuestions(c)
+	require.NotEmpty(t, fact)
+	byPath := map[string]GenDocument{}
+	for _, d := range c.Docs {
+		byPath[d.Path] = d
+	}
+
+	seen := map[string]int{}
+	for _, q := range fact {
+		seen[q.RedHost]++
+		comp, ok := byPath[q.ComplementPath]
+		require.True(t, ok, "%s: complement %s must exist", q.ID, q.ComplementPath)
+		subject := c.Lexicon.Topics[comp.Topic].Subject
+
+		// Whatever the host, the FACT is there: that is what makes the two levels one
+		// variable rather than two conditions.
+		assert.Containsf(t, comp.Text(), q.ComplementValue, "%s: the complement must carry its value", q.ID)
+		assert.Containsf(t, comp.Text(), q.RedQualifier, "%s: the complement must name the qualifier", q.ID)
+		assert.Containsf(t, comp.Text(), subject, "%s: the complement must name the subject", q.ID)
+
+		switch q.RedHost {
+		case RedHostForeign:
+			assert.NotContainsf(t, comp.Path, subject,
+				"%s: a foreign host must not be named after the subject", q.ID)
+			// EXACTLY ONE line may name the subject: the statement carrying the fact. The
+			// title and the filler are drawn from the other subject's pool, so a second
+			// mention would mean the document is still about ours.
+			assert.Equalf(t, 1, linesNaming(comp, subject),
+				"%s: a foreign host mentions the subject only where the fact is", q.ID)
+		case RedHostOwn:
+			assert.Containsf(t, comp.Path, subject,
+				"%s: an own host is named after the subject, as it always was", q.ID)
+			assert.Greaterf(t, linesNaming(comp, subject), 1,
+				"%s: an own host is a document about the subject", q.ID)
+		}
+	}
+	assert.Equal(t, 2, len(seen), "both host levels must appear: %v", seen)
+}
+
+// TestGenRed_DecoysCompeteWithoutAnswering — a decoy that carried the complement's value
+// would be a second complement, and the cell would report one document where it has two.
+func TestGenRed_DecoysCompeteWithoutAnswering(t *testing.T) {
+	s := redTestSpec()
+	s.Seed = 0xDEC0
+	s.RedundancyDuplication = []string{RedDupSingle}
+	s.RedundancyCompleteness = []string{RedSplit}
+	s.RedundancyProximity = []string{RedFar}
+	s.RedundancyComplementDecoys = 5
+	c, err := Generate(s)
+	require.NoError(t, err)
+
+	fact, _ := redQuestions(c)
+	require.NotEmpty(t, fact)
+	byPath := map[string]GenDocument{}
+	for _, d := range c.Docs {
+		byPath[d.Path] = d
+	}
+	for _, q := range fact {
+		require.Lenf(t, q.DecoyPaths, 5, "%s: the spec asked for five decoys", q.ID)
+		for _, p := range q.DecoyPaths {
+			d := byPath[p]
+			assert.Equalf(t, "red-decoy", d.Kind, "%s: %s", q.ID, p)
+			assert.NotContainsf(t, d.Text(), q.ComplementValue,
+				"%s: decoy %s answers the question it was planted to compete with", q.ID, p)
+			assert.Containsf(t, d.Text(), q.RedQualifier,
+				"%s: decoy %s does not discuss the qualifier and so competes for nothing", q.ID, p)
+		}
+	}
+}
+
+// TestGenRed_FillerDilutesWithoutMovingTheFact — the dilution knob must grow the document
+// around the statement and leave the statement alone.
+func TestGenRed_FillerDilutesWithoutMovingTheFact(t *testing.T) {
+	base := redTestSpec()
+	base.Seed = 0xF111E5
+	base.RedundancyDuplication = []string{RedDupSingle}
+	base.RedundancyCompleteness = []string{RedSplit}
+	base.RedundancyProximity = []string{RedFar}
+
+	thin, err := Generate(base)
+	require.NoError(t, err)
+	fat := base
+	fat.RedundancyComplementFiller = 40
+	thick, err := Generate(fat)
+	require.NoError(t, err)
+
+	thinQ, _ := redQuestions(thin)
+	thickQ, _ := redQuestions(thick)
+	require.Equal(t, len(thinQ), len(thickQ))
+
+	byPath := func(c *GenCorpus) map[string]GenDocument {
+		m := map[string]GenDocument{}
+		for _, d := range c.Docs {
+			m[d.Path] = d
+		}
+		return m
+	}
+	tm, km := byPath(thin), byPath(thick)
+	grew := 0
+	for i := range thinQ {
+		a, b := tm[thinQ[i].ComplementPath], km[thickQ[i].ComplementPath]
+		require.NotEmpty(t, a.Lines)
+		require.NotEmpty(t, b.Lines)
+		assert.Containsf(t, b.Text(), thickQ[i].ComplementValue,
+			"%s: dilution must not lose the fact", thickQ[i].ID)
+		if len(b.Lines) > len(a.Lines) {
+			grew++
+		}
+	}
+	assert.Equal(t, len(thinQ), grew, "every diluted complement must be longer than its undiluted twin")
+}
+
+// linesNaming counts the document's lines that mention a word. It separates "the fact is
+// here" from "the document is about this".
+func linesNaming(d GenDocument, word string) int {
+	n := 0
+	for _, line := range d.Lines {
+		if strings.Contains(line, word) {
+			n++
+		}
+	}
+	return n
+}
