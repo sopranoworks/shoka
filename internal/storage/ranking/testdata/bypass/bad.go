@@ -18,13 +18,14 @@ type FileRef struct{ Path string }
 
 type Part struct {
 	ordinal int
+	line    int
 	known   bool
 }
 
 type Chunk struct {
-	file   FileRef
-	part   Part
-	offset int
+	file       FileRef
+	part       Part
+	byteOffset int
 }
 
 type Candidate struct {
@@ -134,7 +135,15 @@ func r9WritesTheOrdinal(c *Candidate, ord int) {
 // The file is right, the part is right, and the candidate now points somewhere nothing
 // looked.
 func r9WritesTheOffset(c *Candidate, at int) {
-	c.chunk.offset = at
+	c.chunk.byteOffset = at
+}
+
+// r9WritesTheLine rewrites the CONVERTED position. It is the quietest of the family and
+// the one this design has to keep out: a byte offset becomes a line exactly once, in the
+// one place that read the document, and a function able to write this field is either a
+// second conversion or a first one performed by something that read nothing.
+func r9WritesTheLine(c *Candidate, line int) {
+	c.chunk.part.line = line
 }
 
 // r9PromotesAProvisionalChunk is the bypass this design creates and the one worth the
@@ -149,8 +158,8 @@ func r9PromotesAProvisionalChunk(c *Candidate) {
 // r11BuildsAPart claims a partition was in hand without one having been read. The empty
 // Part is fine and must stay fine — it is what every provisional chunk holds — but this
 // is not the empty one.
-func r11BuildsAPart(ordinal int) Part {
-	return Part{ordinal: ordinal, known: true}
+func r11BuildsAPart(ordinal, line int) Part {
+	return Part{ordinal: ordinal, line: line, known: true}
 }
 
 // unknownPartIsFine is the legitimate construction and must NOT be flagged: the zero
@@ -163,7 +172,7 @@ func unknownPartIsFine() Part {
 // something. It looks like a convenience — the fields are right there — and it is how
 // a candidate comes to refer to a part of a document that does not have one.
 func r10BuildsAChunk(f FileRef, p Part, at int) Chunk {
-	return Chunk{file: f, part: p, offset: at}
+	return Chunk{file: f, part: p, byteOffset: at}
 }
 
 // r10ReturnsTheZeroChunk is the shape that reads as careful error handling and is the

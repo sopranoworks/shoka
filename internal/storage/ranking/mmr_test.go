@@ -40,7 +40,7 @@ func cand(key string, rel float64, v []float64) Candidate {
 // assignments and a require.NoError through every line; a genuine rejection here would
 // be a bug in the fixture, and a panic is the right report for one.
 func chunkOf(path string, ordinal int) Chunk {
-	part, err := NewPart(ordinal)
+	part, err := NewPart(ordinal, 0)
 	if err != nil {
 		panic(err)
 	}
@@ -51,10 +51,10 @@ func chunkOf(path string, ordinal int) Chunk {
 	return ch
 }
 
-// provisionalOf is the other state: a position in a document with no partition, which
-// is what the lexical half produces and what the conversion resolves.
-func provisionalOf(path string, line int) Chunk {
-	ch, err := NewChunk(FileRef{Path: path}, Part{}, line)
+// provisionalOf is the other state: a BYTE position in a document with no partition,
+// which is what the lexical half produces and what the conversion resolves.
+func provisionalOf(path string, at int) Chunk {
+	ch, err := NewChunk(FileRef{Path: path}, Part{}, at)
 	if err != nil {
 		panic(err)
 	}

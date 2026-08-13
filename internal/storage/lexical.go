@@ -79,24 +79,35 @@ func lexicalTokens(text string) []string {
 	return out
 }
 
-// lexicalScan is the tokenizer itself: it yields every term with the 0-based LINE it
-// begins on. lexicalTokens is this, with the lines dropped.
+// lexicalScan is the tokenizer itself: it yields every term with the BYTE OFFSET at
+// which it begins, in the document's own bytes. lexicalTokens is this, with the offsets
+// dropped.
 //
-// # Why the line, and why here
+// # Why a byte offset, and not the line
 //
-// A lexical candidate has to say WHERE in the document its terms were found — that is
-// what a provisional chunk carries, and it is what the conversion resolves against the
-// stored partition. The position was always available: this loop visits every rune of
-// the document, and the line is one increment per newline. It was simply discarded.
+// It used to yield the line, counted by incrementing on every newline. The increment is
+// cheap; what it buys is not. A line number is CUMULATIVE — knowable only by having
+// scanned everything before it — so the counter has to run over every rune of every file
+// in the corpus, including the files that never enter the candidate pool, the candidates
+// that are never converted, and every search on the path that has no embedder and
+// resolves nothing at all.
 //
-// A LINE and not a byte offset. The partition it will be resolved against speaks lines
-// (vectorindex.ChunkVec carries StartLine and EndLine and nothing else positional), and
-// converting a byte offset to a line needs the document's text a second time — the
-// re-read this whole design removes. It is also the unit SearchMatch.Offset reports, so
-// nothing is converted at the far end either.
+// A byte offset is LOCAL. The scan knows one at the moment it sees a term, with no
+// reference to anything before it, and the range loop already has it. The conversion to a
+// line is then paid once per candidate that actually converts — see resolveLexicalLines.
 //
-// A term is reported on the line it BEGINS on. Terms cannot span lines: a newline is a
-// separator here, so it flushes whatever was being accumulated before the count moves on.
+// # The offset is into the ORIGINAL text
+//
+// The loop lower-cases rune by rune rather than lower-casing the document first, which
+// is not a micro-optimisation but a correctness requirement: lower-casing can change a
+// rune's byte length (U+0130 becomes two runes' worth of bytes), so an offset into
+// strings.ToLower(text) is not an offset into the file, and the conversion counts
+// newlines in the FILE. strings.ToLower is Map(unicode.ToLower), so the rune sequence
+// this produces is the same one, term for term.
+//
+// It also stops the walk copying every document to lower-case it.
+//
+// A term is reported at the offset it BEGINS at.
 //
 // # Why it yields rather than returning a slice
 //
@@ -104,44 +115,42 @@ func lexicalTokens(text string) []string {
 // count terms without materialising a []string of every token in the corpus first. That
 // slice was the walk's largest single allocation and nothing but the counting loop ever
 // looked at it.
-func lexicalScan(text string, yield func(term string, line int)) {
+func lexicalScan(text string, yield func(term string, at int)) {
 	var word, run []rune
-	line, wordLine, runLine := 0, 0, 0
+	wordAt, runAt := 0, 0
 
 	flushWord := func() {
 		if len(word) > 0 {
-			yield(string(word), wordLine)
+			yield(string(word), wordAt)
 			word = word[:0]
 		}
 	}
 	flushRun := func() {
 		if len(run) > 0 {
 			for _, g := range lexicalNGrams(run) {
-				yield(g, runLine)
+				yield(g, runAt)
 			}
 			run = run[:0]
 		}
 	}
-	for _, r := range strings.ToLower(text) {
+	for i, r := range text {
+		r = unicode.ToLower(r)
 		switch {
 		case unicode.Is(nonSpacingScript, r):
 			flushWord()
 			if len(run) == 0 {
-				runLine = line
+				runAt = i
 			}
 			run = append(run, r)
 		case unicode.IsLetter(r) || unicode.IsDigit(r):
 			flushRun()
 			if len(word) == 0 {
-				wordLine = line
+				wordAt = i
 			}
 			word = append(word, r)
 		default:
 			flushWord()
 			flushRun()
-			if r == '\n' {
-				line++
-			}
 		}
 	}
 	flushWord()
@@ -203,9 +212,9 @@ func lexicalNGrams(run []rune) []string {
 }
 
 // termStat is what one walk learns about one term in one document: how often it occurs,
-// and where it FIRST occurs.
+// and the BYTE OFFSET at which it first occurs.
 //
-// The line rides in the value the count already needed rather than in a second map,
+// The offset rides in the value the count already needed rather than in a second map,
 // which is what keeps the position affordable on a table rebuilt for every search: the
 // map's entry count is unchanged and only the value widens, so the bucket overhead —
 // which dominates a map of this shape — is paid once, as before.
@@ -213,10 +222,10 @@ func lexicalNGrams(run []rune) []string {
 // First occurrence and not best occurrence. "Best" would be a judgement about where a
 // document answers a question, which BM25 does not make and this table cannot support;
 // first is a fact the scan observed. Which of a query's terms to take the position of is
-// a separate decision, made once per candidate, in termLine.
+// a separate decision, made once per candidate, in termOffset.
 type termStat struct {
 	count int
-	line  int
+	at    int
 }
 
 // lexicalStats is one project's term statistics, built by a single walk.
@@ -264,16 +273,15 @@ func buildLexicalStats(projectPath string) (*lexicalStats, error) {
 		// real terms ("initial-vertical-slice-complete"), and SearchFiles already
 		// matches on them.
 		//
-		// The path's terms are recorded at line 0. They are not ON line 0 — they are not
-		// in the document at all — but a position has to be somewhere, and the start of
-		// the document is the honest answer for a term that is in its name. It is also
-		// the answer a document with no partition gets anyway.
+		// The path's terms are recorded at offset 0. They are not AT offset 0 — they are
+		// not in the document at all — but a position has to be somewhere, and the start
+		// of the document is the honest answer for a term that is in its name.
 		counts := make(map[string]termStat)
-		add := func(t string, line int) {
+		add := func(t string, at int) {
 			ts, seen := counts[t]
 			ts.count++
 			if !seen {
-				ts.line = line
+				ts.at = at
 			}
 			counts[t] = ts
 		}
@@ -423,19 +431,19 @@ func (st *lexicalStats) score(qterms []string, path string) float64 {
 type lexicalHit struct {
 	Path  string
 	Score float64
-	// Line is the 0-based line the document's most informative matched term first
-	// occurs on — the position a PROVISIONAL chunk carries. It is not a part: this half
-	// has no partition, and on the no-embedding path there is none to have. The
-	// conversion resolves it against the stored partition, on the one path that has one.
+	// At is the BYTE OFFSET at which the document's most informative matched term first
+	// occurs — the position a PROVISIONAL chunk carries. It is not a part and not a
+	// line: this half has no partition, and turning a byte offset into a line means
+	// reading the document, which is work only the candidates that convert should pay.
 	//
 	// It is 0 until lexicalHalf fills it in, and lexicalHalf fills it in for every hit
 	// it returns.
-	Line int
+	At int
 }
 
-// termLine is where a document's score points: the first occurrence of the most
-// informative of the query's terms that the document actually contains, ties resolving
-// to the earlier line.
+// termOffset is where a document's score points: the byte offset of the first occurrence
+// of the most informative of the query's terms that the document actually contains, ties
+// resolving to the earlier offset.
 //
 // # Why the most informative term and not the earliest
 //
@@ -451,24 +459,24 @@ type lexicalHit struct {
 // that mentions Order-ID ten times has one place that settles it. That is why the chunk
 // it goes into is provisional, and why nothing reports it to a caller.
 //
-// A document whose score comes only from terms in its PATH lands on line 0 — the terms
+// A document whose score comes only from terms in its PATH lands on offset 0 — the terms
 // are in its name and not in its text, and the start of the document is the honest
 // answer. So does a document for which nothing matched at all, which lexicalRank cannot
 // produce (it returns only non-zero scores).
-func (st *lexicalStats) termLine(qterms []string, path string) int {
+func (st *lexicalStats) termOffset(qterms []string, path string) int {
 	counts := st.tf[path]
-	line, best := 0, -1.0
+	at, best := 0, -1.0
 	for _, t := range qterms {
 		ts, ok := counts[t]
 		if !ok || ts.count == 0 {
 			continue
 		}
 		idf := st.idf(t)
-		if idf > best || (idf == best && ts.line < line) {
-			line, best = ts.line, idf
+		if idf > best || (idf == best && ts.at < at) {
+			at, best = ts.at, idf
 		}
 	}
-	return line
+	return at
 }
 
 // lexicalRank returns every document with a non-zero BM25 score, best first.
@@ -524,12 +532,12 @@ func (s *FSGitStorage) lexicalHalf(namespace, projectName, query string, limit i
 	// Where each surviving hit's terms are — AFTER the truncation, so the lookup is
 	// done at most `limit` times rather than once per document in the corpus. It reads
 	// the table the walk already built: no file is opened, nothing is partitioned, and
-	// no index is consulted. An earlier shape did all three here, to name a PART, and
-	// cost 649 KB and about a millisecond of every search — including every search that
-	// then had no partition to use it with.
+	// no index is consulted. The position is a byte offset because that is what the scan
+	// saw; converting it to a line is the conversion's job and is paid only by the
+	// candidates that convert.
 	qterms := lexicalTokens(query)
 	for i := range ranked {
-		ranked[i].Line = stats.termLine(qterms, ranked[i].Path)
+		ranked[i].At = stats.termOffset(qterms, ranked[i].Path)
 	}
 	return byPath, ranked, cov
 }
