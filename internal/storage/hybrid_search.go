@@ -2,10 +2,36 @@ package storage
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/sopranoworks/shoka/internal/storage/ranking"
+)
+
+// The MMR parameters this search ships with.
+//
+// NEITHER IS DERIVED FROM MEASUREMENT. No sweep was run for them, no corpus was
+// built, and neither value is claimed to retrieve better than another — they are
+// arguments to ranking.MMR precisely so that measuring them later needs data, not
+// an edit here.
+//
+// What they preserve: lambda = 1 collapses MMR's score to the half's own relevance,
+// so each half's selection is its own ranking and the fusion sees exactly what it
+// saw before this stage existed; n = 0 selects every candidate, so nothing is
+// dropped for resembling something else. The pipeline changes shape and the
+// ordering does not.
+//
+// What that costs: the redundancy this stage exists to resolve is not resolved. A
+// half whose top is three documents saying the same thing still hands the fusion
+// three ranks for one piece of material. It costs nothing at runtime — ranking.MMR
+// does not evaluate a penalty term multiplied by zero — so the price is entirely
+// that the mechanism is present and idle until somebody measures a better lambda.
+const (
+	hybridMMRLambda = 1.0
+	hybridMMRN      = 0
 )
 
 // HybridSearchResult is the result of a hybrid (lexical + semantic) search_files
@@ -64,6 +90,23 @@ const hybridCandidatePool = 30
 // It DEGRADES, never fails: when the vector index is not configured or the query
 // embed errors, it returns the exact matches with Degraded=true and a Notice,
 // omitting all Similarity.
+//
+// # The shape of the ranking
+//
+//	cos  → semantic half → MMR → ┐
+//	                             ├→ RRF → Rerank → order the merged set
+//	BM25 → lexical half  → MMR → ┘
+//
+// Each half is a ranking.VectorSearchCandidates, built through Add and therefore
+// holding only candidates that carry a usable vector; MMR, RRF and Rerank each take
+// and return that type, so the guarantee is established once, at the two Add loops,
+// and no later stage re-checks it.
+//
+// Add's refusals are NOT an admission rule over the search. The substring and BM25
+// halves still read the working tree, so a file written seconds ago is still found
+// by both, and it still reaches the caller — it is simply ranked by nothing and
+// sorts after the ranked material, which is what "no position was determined" has
+// always meant here.
 func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int) (HybridSearchResult, error) {
 	exact, err := s.SearchFiles(namespace, projectName, query, searchIn)
 	if err != nil {
@@ -118,6 +161,12 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	// are empty and exact matches carry a nil Similarity (the not-yet-embedded case).
 	st := s.vectorForRead(namespace, projectName)
 
+	// chunkVecs holds the vector of the chunk this search selected for a path. BM25
+	// determines no vector, so the lexical half's candidates are built with the one
+	// the flow already looked up while placing that hit's offset and snippet — no
+	// second scan, and never a re-embedding.
+	chunkVecs := make(map[string][]float64)
+
 	byPath := make(map[string]int, len(exact))
 	merged := make([]SearchMatch, 0, len(exact)+2*limit)
 	for _, m := range exact {
@@ -126,9 +175,10 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 			// Score the exact hit by its file's BEST chunk — NO floor: a
 			// low-similarity exact match (contains the words but is off-topic) must
 			// remain visible. nil stays nil when the file has no chunks yet.
-			if best, found := s.bestChunkForPath(st, m.Path, queryVec.Values); found {
+			if best, vec, found := s.bestChunkVecForPath(st, m.Path, queryVec.Values); found {
 				sim := best.Similarity
 				m.Similarity = &sim
+				chunkVecs[m.Path] = vec
 				// Offset stays the literal substring's line — that is a real matched
 				// span and nothing here moves it. The best chunk's line is kept
 				// BESIDE it, because for an exact hit the two are different places
@@ -145,8 +195,15 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		merged = append(merged, m)
 	}
 
+	// semHalf is the SEMANTIC half's own retrieval output. It is not the merged set
+	// and must not be: a half's candidates are what THAT half retrieved, and the
+	// semantic half retrieved by cosine, so every candidate it produced holds the
+	// vector that scored it. lexOrder above is the LEXICAL half's own output,
+	// already ranked by BM25.
+	var semHalf ranking.VectorSearchCandidates
+
 	if st != nil {
-		sem, serr := s.vectorSearchChunks(st, queryVec.Values, pool)
+		sem, semVecs, serr := s.vectorSearchChunksVecs(st, queryVec.Values, pool)
 		if serr != nil {
 			// A store read error is non-fatal here too: keep the exact matches.
 			return HybridSearchResult{
@@ -156,7 +213,20 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 				Notice:   "Semantic search index could not be read; returning exact matches.",
 			}, nil
 		}
+		// The semantic half's candidate list IS its retrieval output, in the order it
+		// produced: floored, best-chunk-per-file, truncated to the pool, each entry
+		// carrying the vector that scored it. Every Add here succeeds — a cosine
+		// search has nothing to rank a file without a vector by, so holding one is
+		// what made the file a candidate — and the error is still handled, because
+		// "cannot happen" is a claim about this loop's input, not a property of Add.
+		semHalf = semanticHalfCandidates(sem, semVecs, s.log())
+
 		for _, r := range sem {
+			if v, ok := semVecs[r.Path]; ok {
+				if _, have := chunkVecs[r.Path]; !have {
+					chunkVecs[r.Path] = v
+				}
+			}
 			if idx, ok := byPath[r.Path]; ok {
 				merged[idx].Match = "both" // exact AND a top semantic hit
 				continue
@@ -219,18 +289,48 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		// reached, or an unreadable store all mean "no position was determined", which
 		// is what offset 0 has always meant here.
 		if st != nil {
-			if best, found := s.bestChunkForPath(st, h.Path, queryVec.Values); found {
+			if best, vec, found := s.bestChunkVecForPath(st, h.Path, queryVec.Values); found {
 				m.Offset = best.StartLine
 				start := best.StartLine
 				m.ChunkOffset = &start
 				m.Snippet = s.chunkSnippet(namespace, projectName, h.Path, best.StartLine, best.EndLine)
+				chunkVecs[h.Path] = vec
 			}
 		}
 		byPath[h.Path] = len(merged)
 		merged = append(merged, m)
 	}
 
-	res := HybridSearchResult{Matches: trimAdditions(OrderHybrid(merged), limit), Terms: termCov}
+	// Each half de-duplicates itself on its OWN scale, then RRF combines two rankings
+	// of distinct material, then the judge — if one is configured — gets the last
+	// word. Neither half was handed the merged set, so neither ranks an entry it did
+	// not retrieve, and no stage between here and the result asks whether a candidate
+	// has a vector.
+	semPicks, err := semHalf.MMR(hybridMMRLambda, hybridMMRN)
+	if err != nil {
+		return HybridSearchResult{}, err
+	}
+	lexPicks, err := lexicalHalfCandidates(lexOrder, chunkVecs, s.log()).MMR(hybridMMRLambda, hybridMMRN)
+	if err != nil {
+		return HybridSearchResult{}, err
+	}
+	ranked, rr := ranking.RRF(semPicks, lexPicks).Rerank(ctx, s.rerankJudge(), query,
+		func(key string) string {
+			if i, ok := byPath[key]; ok {
+				return merged[i].Snippet
+			}
+			return ""
+		})
+	if rr.Degraded > 0 {
+		// Not an error the query sees: the retrieval order is a perfectly good answer
+		// and is what the caller had a moment ago. It is counted where it can be seen,
+		// because a configured judge that silently stopped answering must not look
+		// identical to one that was never configured.
+		s.log().Debug("hybrid search: reranker degraded, keeping the fused order",
+			slog.String("query", query), slog.String("error", rr.Err.Error()))
+	}
+
+	res := HybridSearchResult{Matches: trimAdditions(orderByRanking(merged, ranked.Keys()), limit), Terms: termCov}
 	// During migration a project's chunk index may be incomplete: results are
 	// partial (whatever is built so far). Flag it so the caller knows recall is
 	// reduced; mode:"exact" is unaffected and the exact matches are always full.
@@ -326,6 +426,108 @@ func OrderHybrid(merged []SearchMatch) []SearchMatch {
 		fi, fj := fused[scored[i].Path], fused[scored[j].Path]
 		if fi != fj {
 			return fi > fj
+		}
+		return scored[i].Path < scored[j].Path
+	})
+	return append(scored, unscored...)
+}
+
+// semanticHalfCandidates is the semantic half's own retrieval output as a ranking
+// set: one entry per file the cosine scan returned, in the order it returned them,
+// each carrying the vector of the chunk that scored it.
+//
+// No Add here is expected to fail — a cosine search has nothing to rank a file
+// without a vector by, so holding one is what made the file a candidate — and each
+// one is still handled, because "cannot fail" is a claim about this loop's input
+// and not a property of the type. A refusal here would mean the chunk index
+// returned something it cannot have returned, which is worth a log line and is not
+// worth failing a search over.
+func semanticHalfCandidates(sem []VectorSearchResult, vecs map[string][]float64, log *slog.Logger) ranking.VectorSearchCandidates {
+	var out ranking.VectorSearchCandidates
+	for _, r := range sem {
+		if err := out.Add(r.Path, r.Similarity, vecs[r.Path]); err != nil {
+			log.Debug("hybrid search: semantic candidate not ranked",
+				slog.String("path", r.Path), slog.String("reason", err.Error()))
+		}
+	}
+	return out
+}
+
+// lexicalHalfCandidates is the lexical half's own retrieval output as a ranking
+// set: the BM25 ranking, in its own order, bounded where lexicalHalf bounded it.
+//
+// Redundancy is measured between chunk vectors and BM25 determines none, so vecs
+// supplies the vector the flow already looked up for the path while placing that
+// hit's offset and snippet.
+//
+// THIS is where a file the vector index does not hold leaves the ranking, and it is
+// the only place in the search where that happens: one rule, in one place, expressed
+// as Add refusing a candidate it cannot measure. The file is not removed from the
+// search — it is already in `merged`, it still reaches the caller, and orderByRanking
+// puts it after the ranked material. What it stops being is a document MMR pretends
+// to have computed a redundancy for.
+func lexicalHalfCandidates(lexOrder []lexicalHit, vecs map[string][]float64, log *slog.Logger) ranking.VectorSearchCandidates {
+	var out ranking.VectorSearchCandidates
+	for _, h := range lexOrder {
+		if err := out.Add(h.Path, h.Score, vecs[h.Path]); err != nil {
+			log.Debug("hybrid search: lexical candidate not ranked",
+				slog.String("path", h.Path), slog.String("reason", err.Error()))
+		}
+	}
+	return out
+}
+
+// orderByRanking orders the merged result set by ONE ranking of keys — the fused,
+// reranked output of the two halves — rather than by re-deriving two rankings from
+// the merged set's score columns the way OrderHybrid does.
+//
+// The difference is not cosmetic. A merged entry can carry a cosine the semantic
+// scan never returned it for: an exact match is scored with no floor precisely so a
+// low-similarity exact hit stays visible, and that score is not a rank the semantic
+// half produced. Ranking by the halves' own output is what keeps a half from being
+// asked about material it never retrieved.
+//
+// An entry named by the ranking sorts first, in ranking order. An entry that carries
+// a score but is in no half's output sorts after them, by path — present, ranked by
+// nothing, never dropped. An entry carrying no score at all stays last in walk
+// order, exactly as OrderHybrid has always left it.
+//
+// The no-lexical-signal case is delegated to the ordering OrderHybrid has always had
+// for it: with only one axis there are no two rankings to fuse, and every caller
+// that predates term scoring must keep seeing similarity order.
+func orderByRanking(merged []SearchMatch, ranked []string) []SearchMatch {
+	scored := make([]SearchMatch, 0, len(merged))
+	unscored := make([]SearchMatch, 0)
+	anyLexical := false
+	for _, m := range merged {
+		if m.Similarity != nil || m.Lexical != nil {
+			scored = append(scored, m)
+			if m.Lexical != nil {
+				anyLexical = true
+			}
+		} else {
+			unscored = append(unscored, m)
+		}
+	}
+	if !anyLexical {
+		sort.SliceStable(scored, func(i, j int) bool {
+			return sim(scored[i]) > sim(scored[j])
+		})
+		return append(scored, unscored...)
+	}
+
+	pos := make(map[string]int, len(ranked))
+	for i, k := range ranked {
+		pos[k] = i
+	}
+	sort.SliceStable(scored, func(i, j int) bool {
+		pi, oki := pos[scored[i].Path]
+		pj, okj := pos[scored[j].Path]
+		if oki != okj {
+			return oki
+		}
+		if oki && pi != pj {
+			return pi < pj
 		}
 		return scored[i].Path < scored[j].Path
 	})

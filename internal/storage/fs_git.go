@@ -24,6 +24,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/filelock"
 	"github.com/sopranoworks/shoka/internal/storage/index"
 	"github.com/sopranoworks/shoka/internal/storage/nsregistry"
+	"github.com/sopranoworks/shoka/internal/storage/ranking"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/internal/storage/wal"
 	"github.com/sopranoworks/shoka/internal/storage/walworker"
@@ -180,6 +181,13 @@ type FSGitStorage struct {
 	vecConfig       *VectorIndexConfig
 	vecDimOnce      sync.Once
 	vecResolvedDims int
+
+	// rerankJ is the optional judge that gets the last word on a hybrid ranking
+	// (see SetRerankJudge). It is guarded by vecMu because it is part of the same
+	// retrieval configuration and is swapped by the same live-reload path that
+	// swaps vecConfig, and it is NIL by default: with nothing configured the
+	// ranking is the fusion's, exactly as it was before the stage existed.
+	rerankJ ranking.Judge
 
 	// Derived vector settings, recomputed on SetVectorConfig (guarded by vecMu):
 	// vecMaxBytes is the chunk-size bound derived from the configured embedder;
@@ -426,6 +434,33 @@ func (e *VersionConflictError) Error() string {
 // SetChangeHandler registers a handler invoked after successful writes, deletes,
 // and project creation.
 func (s *FSGitStorage) SetChangeHandler(h ChangeHandler) { s.changeHandler = h }
+
+// SetRerankJudge installs (or, with nil, removes) the judge that gets the last word
+// on a hybrid ranking. It is the LAST stage of the ranking — each half, then MMR,
+// then RRF, then this — because a reranker modifies a settled candidate list rather
+// than selecting one, and it is the only stage that costs a model round-trip.
+//
+// It is ABSENT by default and nothing in the server configures it today: the
+// librarian owns the configured cross-encoder and reranks its own hits through
+// pkg/librarian. This is the seam by which the search_files ranking could be given
+// the same judge, and with no judge installed ranking.Rerank returns the fused
+// order untouched, so the shipped behaviour is the fusion's.
+//
+// Any librarian.CrossEncoder satisfies ranking.Judge; the interface is declared in
+// internal/storage/ranking because the dependency cannot run the other way (Anchor 4,
+// internal/archlint/pkg_module_boundary_test.go).
+func (s *FSGitStorage) SetRerankJudge(j ranking.Judge) {
+	s.vecMu.Lock()
+	s.rerankJ = j
+	s.vecMu.Unlock()
+}
+
+// rerankJudge reads the installed judge, or nil.
+func (s *FSGitStorage) rerankJudge() ranking.Judge {
+	s.vecMu.Lock()
+	defer s.vecMu.Unlock()
+	return s.rerankJ
+}
 
 // SetLogger attaches a structured logger.
 func (s *FSGitStorage) SetLogger(l *slog.Logger) { s.logger = l }
