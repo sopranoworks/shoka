@@ -41,7 +41,7 @@ func rerankFixture(t *testing.T, keys ...string) VectorSearchCandidates {
 // passageOf reads what a candidate says it refers to, which is now all a caller needs
 // to fetch the text being judged. It used to take a bare key, because that was all the
 // candidate could hand out.
-func passageOf(c Candidate) string { return "passage of " + c.File().Path }
+func passageOf(c Candidate) string { return "passage of " + c.Key() }
 
 // TestRerank_PromotesTheJudgesPicksAndKeepsTheRest. A reranker modifies a candidate
 // list, it does not select one: the whole set comes back, picks first.

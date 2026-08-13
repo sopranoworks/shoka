@@ -31,7 +31,20 @@ func unit(xs ...float64) []float64 {
 // this: Candidate's fields are unexported, and R2 names the two functions inside the
 // package that may construct one.
 func cand(key string, rel float64, v []float64) Candidate {
-	return Candidate{file: FileRef{Path: key}, relevance: rel, vector: v}
+	return Candidate{chunk: chunkOf(key, 0), relevance: rel, vector: v}
+}
+
+// chunkOf is NewChunk with the error turned into a panic, for a test that supplies a
+// literal path and a literal ordinal. It exists so the tests below read as "part 3 of
+// a.md" rather than carrying a two-value assignment and a require.NoError through
+// every fixture line; a genuine rejection here would be a bug in the fixture, and a
+// panic is the right report for one.
+func chunkOf(path string, ordinal int) Chunk {
+	ch, err := NewChunk(FileRef{Path: path}, ordinal)
+	if err != nil {
+		panic(err)
+	}
+	return ch
 }
 
 func mustAdd(t *testing.T, c *VectorSearchCandidates, key string, rel float64, v []float64) {
