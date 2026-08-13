@@ -523,6 +523,13 @@ func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, 
 			Ordinal:   ch.Ordinal,
 			StartLine: ch.StartLine,
 			EndLine:   ch.EndLine,
+			// Both spans, straight from the splitter. The byte span is what a search
+			// resolves a lexical position against; the line span is what a result
+			// reports. Neither is derived from the other here — deriving one would
+			// mean reading the document, which is the read this whole change exists
+			// to remove.
+			StartByte: ch.StartByte,
+			EndByte:   ch.EndByte,
 			Vector:    vecs[i].Values,
 		})
 	}
@@ -726,28 +733,28 @@ func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, queryVec []floa
 //
 // # It also resolves positions, in the same read
 //
-// lines carries, for the paths the LEXICAL half ranked, the line its terms were found
-// on. A path that is both a semantic hit and a lexical candidate is read here and would
-// otherwise have to be read again to resolve that line against the file's parts — the
-// records are already in hand, so the second map comes free. A nil lines, or a path
-// absent from it, simply resolves nothing.
-func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, queryVec []float64, limit int, lines map[string]lexPosition) ([]VectorSearchResult, map[string]vectorindex.ChunkVec, map[string]vectorindex.ChunkVec, error) {
+// offsets carries, for the paths the LEXICAL half ranked, the byte offset its terms were
+// found at. A path that is both a semantic hit and a lexical candidate is read here and
+// would otherwise have to be read again to resolve that offset against the file's parts
+// — the records are already in hand, so the second map comes free. A nil offsets, or a
+// path absent from it, simply resolves nothing.
+func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, queryVec []float64, limit int, offsets map[string]int) ([]VectorSearchResult, map[string]vectorindex.ChunkVec, map[string]vectorindex.ChunkVec, error) {
 	results, err := s.vectorSearchChunks(st, queryVec, limit)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	chunks := make(map[string]vectorindex.ChunkVec, len(results))
-	atLine := make(map[string]vectorindex.ChunkVec)
+	at := make(map[string]vectorindex.ChunkVec)
 	for _, r := range results {
-		v := s.chunkVecsForPath(st, r.Path, queryVec, lineOf(lines, r.Path))
+		v := s.chunkVecsForPath(st, r.Path, queryVec, atOf(offsets, r.Path))
 		if v.Found {
 			chunks[r.Path] = v.BestVec
 		}
 		if v.Resolved {
-			atLine[r.Path] = v.AtLine
+			at[r.Path] = v.At
 		}
 	}
-	return results, chunks, atLine, nil
+	return results, chunks, at, nil
 }
 
 // BestChunkFor returns the start line of path's best stored chunk against vec, or
@@ -803,25 +810,31 @@ type pathChunkView struct {
 	// reports as the file's similarity and its chunk span.
 	Best    VectorSearchResult
 	BestVec vectorindex.ChunkVec
-	// AtLine is the chunk whose span CONTAINS the requested line. It is what a
+	// At is the chunk whose byte span CONTAINS the requested offset. It is what a
 	// provisional chunk resolves to, and its vector is the one the converted lexical
 	// candidate is ranked by.
-	AtLine vectorindex.ChunkVec
+	At vectorindex.ChunkVec
 	// Found says the file has stored chunks at all; Resolved says one of them contains
-	// the requested line. They are separate because a file can have parts and still not
-	// have one covering a given line — a stale index over an edited document — and that
-	// is exactly the case that must leave the ranking rather than be papered over.
+	// the requested offset. They are separate because a file can have parts and still
+	// not have one covering a given offset — a stale index over an edited document —
+	// and that is exactly the case that must leave the ranking rather than be papered
+	// over.
 	Found    bool
 	Resolved bool
 }
 
 // chunkVecsForPath reads a path's chunk records once and answers both questions.
 //
-// line < 0 means there is no position to resolve; the caller wants the best chunk only.
-// A line is resolved by containment — StartLine <= line < EndLine — which is the span
+// at < 0 means there is no position to resolve; the caller wants the best chunk only.
+// A position is resolved by containment — StartByte <= at < EndByte — which is the span
 // the chunker recorded and the store kept, so no text is read and nothing is
 // re-partitioned.
-func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, queryVec []float64, line int) pathChunkView {
+//
+// The containment test is in BYTES, and that is the whole point of storing the byte
+// span. It used to be in lines, which meant the caller had to have a line — and the only
+// way to turn the byte offset a document scan produces into a line was to open the
+// document and count newlines from zero, once per candidate, per search.
+func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, queryVec []float64, at int) pathChunkView {
 	chunks, err := st.FileChunks(path)
 	if err != nil || len(chunks) == 0 {
 		return pathChunkView{}
@@ -834,8 +847,8 @@ func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, quer
 			out.BestVec = c
 			out.Found = true
 		}
-		if line >= 0 && !out.Resolved && line >= c.StartLine && line < c.EndLine {
-			out.AtLine = c
+		if at >= 0 && !out.Resolved && at >= c.StartByte && at < c.EndByte {
+			out.At = c
 			out.Resolved = true
 		}
 	}

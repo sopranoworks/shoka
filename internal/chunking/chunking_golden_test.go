@@ -37,12 +37,17 @@ Line two.
 var bigSectionBody = strings.TrimRight(strings.Repeat("This is a filler line in the big section.\n", 60), "\n")
 
 // snapshot renders the split deterministically: one line per chunk with its
-// ordinal, span, frontmatter flag, and a short text hash.
+// ordinal, both spans, frontmatter flag, and a short text hash.
+//
+// The BYTE span is in the snapshot, not only the line span, because it is stored and
+// searched against: a change that moved a byte span while leaving the line span alone
+// would otherwise pass silently and put every resolution one part out.
 func snapshot(chunks []Chunk) string {
 	var b strings.Builder
 	for _, c := range chunks {
 		h := sha256.Sum256([]byte(c.Text))
-		fmt.Fprintf(&b, "#%d [%d,%d) fm=%v %s\n", c.Ordinal, c.StartLine, c.EndLine, c.IsFrontmatter, hex.EncodeToString(h[:])[:12])
+		fmt.Fprintf(&b, "#%d [%d,%d) b[%d,%d) fm=%v %s\n",
+			c.Ordinal, c.StartLine, c.EndLine, c.StartByte, c.EndByte, c.IsFrontmatter, hex.EncodeToString(h[:])[:12])
 	}
 	return b.String()
 }
@@ -52,21 +57,21 @@ func snapshot(chunks []Chunk) string {
 // MUST regenerate goldenSnapshot AND bump BOTH chunking.RuleVersion and this
 // constant. That coupling is what makes RuleVersion impossible to forget (the
 // vector store keys its rebuild on RuleVersion — see design-vector-invalidation).
-const wantRuleVersion = 1
+const wantRuleVersion = 2
 
 // goldenSnapshot is the expected output for goldenFixture at maxBytes=400.
-const goldenSnapshot = `#0 [0,4) fm=true aa3663b4529c
-#1 [4,7) fm=false 4f26ab9d7bae
-#2 [7,10) fm=false 11953e9c95e3
-#3 [10,13) fm=false ba2112b52a87
-#4 [13,17) fm=false ffbcba690c21
-#5 [17,27) fm=false 49e6d36746ce
-#6 [27,36) fm=false 49e6d36746ce
-#7 [36,45) fm=false 49e6d36746ce
-#8 [45,54) fm=false 49e6d36746ce
-#9 [54,63) fm=false 49e6d36746ce
-#10 [63,72) fm=false 49e6d36746ce
-#11 [72,78) fm=false 811454b5efc9
+const goldenSnapshot = `#0 [0,4) b[0,35) fm=true aa3663b4529c
+#1 [4,7) b[36,97) fm=false 4f26ab9d7bae
+#2 [7,10) b[98,137) fm=false 11953e9c95e3
+#3 [10,13) b[138,157) fm=false ba2112b52a87
+#4 [13,17) b[158,211) fm=false ffbcba690c21
+#5 [17,27) b[212,596) fm=false 49e6d36746ce
+#6 [27,36) b[597,974) fm=false 49e6d36746ce
+#7 [36,45) b[975,1352) fm=false 49e6d36746ce
+#8 [45,54) b[1353,1730) fm=false 49e6d36746ce
+#9 [54,63) b[1731,2108) fm=false 49e6d36746ce
+#10 [63,72) b[2109,2486) fm=false 49e6d36746ce
+#11 [72,78) b[2487,2738) fm=false 811454b5efc9
 `
 
 func TestSplitHeadingsGolden(t *testing.T) {

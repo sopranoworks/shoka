@@ -178,7 +178,7 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 		"r10BuildsAChunk",             // R10: a chunk assembled past the one place "real" is checked
 		"r10ReturnsTheZeroChunk",      // R10: …including the zero value, which names nothing
 		"r9WritesTheOffset",           // R9: the position moved under a measurement
-		"r9WritesTheLine",             // R9: the converted position rewritten — a second conversion
+		"r9WritesTheWithinPartOffset", // R9: the within-part position rewritten under its part
 		"r9PromotesAProvisionalChunk", // R9: an unresolved chunk made to claim it was resolved
 		"r11BuildsAPart",              // R11: a partition claimed where none was read
 	} {
@@ -334,7 +334,7 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 								what = "writes an element of a candidate's vector"
 							}
 							note(node.Pos(), where, what+"; vectors are immutable after admission and re-emissions share them")
-						case "file", "chunk", "ordinal", "byteOffset", "part", "known", "line":
+						case "file", "chunk", "ordinal", "byteOffset", "part", "known", "offset":
 							// R9: NO function may rewrite what a candidate REFERS TO. It
 							// is R4's rule for the other half of the same fact: a
 							// candidate's vector and its chunk are one measurement, and a
@@ -345,7 +345,7 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 							//
 							// It names every field of the nest, because the pair became a
 							// type and then grew: the candidate's chunk, the chunk's
-							// file, part and byteOffset, and the part's own ordinal, line
+							// file, part and byteOffset, and the part's own ordinal, offset
 							// and known. Governing only the outer field would leave
 							// `c.chunk.part.ordinal = n` — the same rewrite, two levels
 							// down, on a value the constructor had already checked.

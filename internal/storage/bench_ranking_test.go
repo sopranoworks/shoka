@@ -71,9 +71,7 @@ func benchSemanticFixture(b *testing.B) *FSGitStorage {
 			for d := range v {
 				v[d] = qv.Values[d] + (g.float()*2-1)*0.35
 			}
-			chunks[c] = vectorindex.ChunkVec{
-				Ordinal: c, StartLine: c*10 + 1, EndLine: c*10 + 10, Vector: v,
-			}
+			chunks[c] = benchChunkVec(benchDoc(i), c, c*10+1, c*10+10, v)
 		}
 		if err := st.PutFileChunks(p, []byte(fmt.Sprintf("hash%03d", i)), chunks); err != nil {
 			b.Fatalf("put chunks %s: %v", p, err)
