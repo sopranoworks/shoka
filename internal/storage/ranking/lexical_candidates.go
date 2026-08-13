@@ -1,5 +1,7 @@
 package ranking
 
+import "iter"
+
 // LexicalSearchCandidates is a ranking with NO constraint on vectors.
 //
 // It is what a term-scoring retrieval produces. BM25 ranks whole documents by how
@@ -33,17 +35,26 @@ type LexicalSearchCandidates struct {
 	base Candidates
 }
 
-// Add appends a candidate to the lexical ranking.
+// Add appends a file and the score that ranks it to the lexical ranking.
 //
-// vector may be anything at all, nil included, and nothing here looks at it. That is
-// not laxity — it is the type's definition. A caller with a vector in hand may pass
-// it and the conversion will prefer it; Shoka's BM25 half has none and passes nil.
+// # There is no vector parameter, and that is the change this type needed
+//
+// It used to take one, on the reasoning that "no constraint on vectors" meant a
+// lexical candidate MAY carry one. Carrying a vector now means carrying the chunk it
+// was computed from, and this side has no chunk to name: BM25 ranks whole documents
+// and determines no span, and on the no-embedding path there is no chunk index to
+// consult at all. A vector without its chunk is exactly the half-set field this design
+// refuses, so the parameter is gone rather than left to be passed nil by every caller.
+//
+// What that costs is nothing: no caller ever passed one. What it buys is that
+// "unconstrained about vectors" is now "has no vector", which is a property a reader
+// can check rather than a promise about behaviour.
 //
 // The only error is ErrDuplicateKey, and it is returned rather than swallowed for
 // the same reason the vector set returns its own: a caller that believes a candidate
 // is in a ranking and is wrong has the one failure that produces no evidence.
-func (c *LexicalSearchCandidates) Add(key string, relevance float64, vector []float64) error {
-	return c.base.admit(Candidate{key: key, relevance: relevance, vector: vector})
+func (c *LexicalSearchCandidates) Add(file FileRef, relevance float64) error {
+	return c.base.admit(Candidate{file: file, relevance: relevance})
 }
 
 // fromAdmittedLexical re-emits candidates as a lexical set. Its one caller today is
@@ -62,6 +73,9 @@ func (c LexicalSearchCandidates) Len() int { return c.base.Len() }
 // Keys is the ranking's keys in its own order, which is BM25's order.
 func (c LexicalSearchCandidates) Keys() []string { return c.base.Keys() }
 
-// Relevance reports a key's score and whether the key is in the ranking. See
-// Candidates.Relevance for what the number means and does not mean.
+// Relevance is a key's score, or 0 for a key the ranking does not hold. See
+// Candidates.Relevance.
 func (c LexicalSearchCandidates) Relevance(key string) float64 { return c.base.Relevance(key) }
+
+// All iterates the ranking in its own order — BM25's. See Candidates.All.
+func (c LexicalSearchCandidates) All() iter.Seq[Candidate] { return c.base.All() }

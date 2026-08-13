@@ -117,8 +117,13 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 	require.Equal(t, len(lexOrder), half.Len(), "the lexical set refuses nothing BM25 ranked")
 
 	// 2. The conversion refuses it, and hands it back rather than dropping it.
-	vecs := map[string][]float64{"indexed.md": {1, 0, 0, 0}}
-	ranked, unranked := ranking.FromLexicalSearchCandidates(half, func(k string) []float64 { return vecs[k] })
+	found := map[string]vectorindex.ChunkVec{
+		"indexed.md": {Ordinal: 0, StartLine: 0, EndLine: 1, Vector: []float64{1, 0, 0, 0}},
+	}
+	ranked, unranked := ranking.FromLexicalSearchCandidates(half, func(f ranking.FileRef) ([]float64, int) {
+		c := found[f.Path]
+		return c.Vector, c.Ordinal
+	})
 	require.Contains(t, ranked.Keys(), "indexed.md")
 	require.NotContains(t, ranked.Keys(), "unindexed.md")
 	require.Contains(t, unranked.Keys(), "unindexed.md",
@@ -183,14 +188,77 @@ func TestSemanticHalfRelevanceIsTheScansOwnSimilarity(t *testing.T) {
 	}
 	s.setVectorProjectReady("ns", "proj")
 
-	sem, vecs, err := s.vectorSearchChunksVecs(st, query, hybridCandidatePool)
+	sem, semChunks, err := s.vectorSearchChunksVecs(st, query, hybridCandidatePool)
 	require.NoError(t, err)
 	require.NotEmpty(t, sem, "the fixture must produce a semantic half to compare")
 
-	half := semanticHalfCandidates(sem, vecs, query, s.log())
+	half := semanticHalfCandidates(sem, semChunks, query, s.log())
 	require.Equal(t, len(sem), half.Len(), "every scan hit is ranked; none is refused")
 	for _, r := range sem {
 		require.Equal(t, r.Similarity, half.Relevance(r.Path),
 			"%s: the recomputed cosine must be the scan's own, bit for bit", r.Path)
+	}
+}
+
+// TestSemanticCandidateNamesTheChunkThatScoredIt checks that P is the RIGHT chunk and
+// not merely a number the candidate now has room for.
+//
+// Each file is given three chunks whose similarity to the query is engineered to peak
+// at a different, known ordinal, so a candidate that carried the first chunk, or the
+// last, or a fixed one would fail here. The ordinal the candidate reports must be the
+// one the scan's argmax actually chose — the same chunk whose vector scored the file,
+// and whose span the result reports as the offset.
+func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	ctx := context.Background()
+
+	const dims = 4
+	query := []float64{1, 0, 0, 0}
+	emb := &scriptedEmbedder{dims: dims, vec: map[string][]float64{"beacon": query}}
+	s.SetVectorConfig(&VectorIndexConfig{Embedder: emb, Model: "test-model", Dimensions: dims})
+	st, err := s.vectorFor("ns", "proj")
+	require.NoError(t, err)
+
+	// file i's best chunk is ordinal i%3, and every other chunk of that file is
+	// strictly worse against the query.
+	wantOrdinal := map[string]int{}
+	for i := 0; i < 6; i++ {
+		path := fmt.Sprintf("doc%d.md", i)
+		_, werr := s.Write(ctx, "sess", "ns", "proj", path, "a beacon in the text", nil)
+		require.NoError(t, werr)
+		best := i % 3
+		wantOrdinal[path] = best
+		chunks := make([]vectorindex.ChunkVec, 3)
+		for c := range chunks {
+			v := []float64{0.2, 1, 0, 0}
+			if c == best {
+				v = []float64{0.9, 0.1, 0, 0}
+			}
+			chunks[c] = vectorindex.ChunkVec{
+				Ordinal: c, StartLine: c * 10, EndLine: c*10 + 9, Vector: v,
+			}
+		}
+		require.NoError(t, st.PutFileChunks(path, []byte(path), chunks))
+	}
+	s.setVectorProjectReady("ns", "proj")
+
+	sem, semChunks, err := s.vectorSearchChunksVecs(st, query, hybridCandidatePool)
+	require.NoError(t, err)
+	require.Len(t, sem, 6, "every file clears the floor on this fixture")
+
+	half := semanticHalfCandidates(sem, semChunks, query, s.log())
+	require.Equal(t, 6, half.Len())
+	got := map[string]int{}
+	for cd := range half.All() {
+		got[cd.File().Path] = cd.Chunk()
+	}
+	require.Equal(t, wantOrdinal, got,
+		"each candidate must name the chunk whose vector scored its file")
+
+	// And the ordinal agrees with the span the result reports, which is the other
+	// thing that would silently disagree if the chunk were taken from anywhere else.
+	for _, r := range sem {
+		require.Equal(t, wantOrdinal[r.Path]*10, r.StartLine, "%s", r.Path)
 	}
 }

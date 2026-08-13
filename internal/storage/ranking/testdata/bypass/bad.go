@@ -14,8 +14,11 @@
 // passes them.
 package bypass
 
+type FileRef struct{ Path string }
+
 type Candidate struct {
-	key       string
+	file      FileRef
+	chunk     int
 	relevance float64
 	vector    []float64
 }
@@ -51,16 +54,16 @@ func r1FillsALexicalSetLiteral(base Candidates) LexicalSearchCandidates {
 // r2ConstructsACandidate is the shape that matters most: a helper that makes a
 // candidate out of data nothing validated. It does not even have to reach a ranking
 // to be a way in.
-func r2ConstructsACandidate(key string, vec []float64) Candidate {
-	return Candidate{key: key, relevance: 1, vector: vec}
+func r2ConstructsACandidate(f FileRef, vec []float64) Candidate {
+	return Candidate{file: f, relevance: 1, vector: vec}
 }
 
 // r2ScoresACandidateItself is the shape CalcRelevanceBetween exists to prevent: a
 // vector candidate assembled with a relevance nobody computed from the two vectors.
 // It looks harmless — the number is even plausible — and it is how a ranking ends up
 // ordered by something no measurement produced.
-func r2ScoresACandidateItself(key string, vec []float64) Candidate {
-	return Candidate{key: key, relevance: 0.99, vector: vec}
+func r2ScoresACandidateItself(f FileRef, vec []float64) Candidate {
+	return Candidate{file: f, relevance: 0.99, vector: vec}
 }
 
 // r3WritesItems is the original bypass shape — a helper that appends to the ranking
@@ -95,6 +98,21 @@ func r4WritesAVectorElement(c *Candidate, i int, v float64) {
 	c.vector[i] = v
 }
 
+// r9WritesTheFile re-points an admitted candidate at another document. Its vector,
+// its relevance and its chunk all still say they measured the first one — so the
+// ranking now holds a measurement of one file under the name of another, and there is
+// nothing in the output to show it happened.
+func r9WritesTheFile(c *Candidate, f FileRef) {
+	c.file = f
+}
+
+// r9WritesTheChunk is the same hazard one level down: the file is right and the part
+// of it is wrong, which is the version that survives review because the path looks
+// correct everywhere it is printed.
+func r9WritesTheChunk(c *Candidate, ord int) {
+	c.chunk = ord
+}
+
 // r6EmbedsTheBase is the bypass the SHAPE would have created. Embedding promotes
 // Candidates.admit into this type, so `x.admit(cd)` compiles and reads exactly like
 // a method the type declares — and it appends a candidate without anything having
@@ -124,9 +142,9 @@ func (c LexicalSearchCandidates) r8ComputesACosine(v []float64) float64 {
 
 // lexicalAddIsAllowedToSkipTheVectorRule is the DESIGN, not a bypass, and must NOT be
 // flagged: the lexical set constrains nothing, so its Add constructing a candidate
-// with a nil vector is the whole point of there being two types.
-func (c *LexicalSearchCandidates) Add(key string, relevance float64, vector []float64) error {
-	return c.base.admit(Candidate{key: key, relevance: relevance, vector: vector})
+// with no vector at all is the whole point of there being two types.
+func (c *LexicalSearchCandidates) Add(f FileRef, relevance float64) error {
+	return c.base.admit(Candidate{file: f, relevance: relevance})
 }
 
 // zeroValueIsFine exists so the fixture also proves the rule is not simply flagging

@@ -703,10 +703,13 @@ func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, queryVec []floa
 	return results, nil
 }
 
-// vectorSearchChunksVecs is vectorSearchChunks plus the VECTOR of the chunk it
-// selected for each surviving file, keyed by path. MMR measures redundancy between
-// the chunks the search selected, so a ranking candidate needs the vector that
-// scored it and not merely its span.
+// vectorSearchChunksVecs is vectorSearchChunks plus the CHUNK it selected for each
+// surviving file, keyed by path. MMR measures redundancy between the chunks the search
+// selected, so a ranking candidate needs the vector that scored it — and, since
+// b2b7e72's candidate began recording which part of which file it was scored on, the
+// ordinal that names that chunk. Both come from the same ChunkVec, which is why this
+// returns the chunk rather than the bare vector it used to: they are one fact and were
+// being split apart one line after being read together.
 //
 // The vectors are fetched AFTER the truncation, not captured during the scan, and
 // that is a measured decision rather than a stylistic one. ForEachChunk's contract
@@ -720,18 +723,18 @@ func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, queryVec []floa
 // What it costs instead is one FileChunks read per surviving path, re-deriving an
 // argmax the scan already computed. The two agree by construction: both take the
 // first strictly-greater chunk, and both see one path's chunks in ordinal order.
-func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, queryVec []float64, limit int) ([]VectorSearchResult, map[string][]float64, error) {
+func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, queryVec []float64, limit int) ([]VectorSearchResult, map[string]vectorindex.ChunkVec, error) {
 	results, err := s.vectorSearchChunks(st, queryVec, limit)
 	if err != nil {
 		return nil, nil, err
 	}
-	vecs := make(map[string][]float64, len(results))
+	chunks := make(map[string]vectorindex.ChunkVec, len(results))
 	for _, r := range results {
-		if _, v, ok := s.bestChunkVecForPath(st, r.Path, queryVec); ok {
-			vecs[r.Path] = v
+		if _, c, ok := s.bestChunkVecForPath(st, r.Path, queryVec); ok {
+			chunks[r.Path] = c
 		}
 	}
-	return results, vecs, nil
+	return results, chunks, nil
 }
 
 // BestChunkFor returns the start line of path's best stored chunk against vec, or
@@ -765,26 +768,32 @@ func (s *FSGitStorage) bestChunkForPath(st *vectorindex.Store, path string, quer
 	return best, found
 }
 
-// bestChunkVecForPath is bestChunkForPath plus the vector of the chunk it selected,
-// for the same reason vectorSearchChunksVecs exists: MMR measures redundancy between
-// the chunks the search selected, and this is where that chunk is identified.
-func (s *FSGitStorage) bestChunkVecForPath(st *vectorindex.Store, path string, queryVec []float64) (VectorSearchResult, []float64, bool) {
+// bestChunkVecForPath is bestChunkForPath plus the CHUNK it selected, for the same
+// reason vectorSearchChunksVecs exists: MMR measures redundancy between the chunks the
+// search selected, and this is where that chunk is identified.
+//
+// It returns the whole ChunkVec rather than its vector. It always had the chunk in
+// hand — the loop below is choosing one — and used to hand back only the float64s,
+// which is how a candidate ended up unable to say which part of the file it had been
+// scored on. Nothing had to be looked up again to fix that; the value was being
+// dropped one line after it was read.
+func (s *FSGitStorage) bestChunkVecForPath(st *vectorindex.Store, path string, queryVec []float64) (VectorSearchResult, vectorindex.ChunkVec, bool) {
 	chunks, err := st.FileChunks(path)
 	if err != nil || len(chunks) == 0 {
-		return VectorSearchResult{}, nil, false
+		return VectorSearchResult{}, vectorindex.ChunkVec{}, false
 	}
 	best := VectorSearchResult{Path: path}
-	var bestVec []float64
+	var bestChunk vectorindex.ChunkVec
 	found := false
 	for _, c := range chunks {
 		sim := cosineSimilarity(queryVec, c.Vector)
 		if !found || sim > best.Similarity {
 			best = VectorSearchResult{Path: path, Similarity: sim, StartLine: c.StartLine, EndLine: c.EndLine}
-			bestVec = c.Vector
+			bestChunk = c
 			found = true
 		}
 	}
-	return best, bestVec, found
+	return best, bestChunk, found
 }
 
 func cosineSimilarity(a, b []float64) float64 {

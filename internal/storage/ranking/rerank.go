@@ -72,11 +72,19 @@ type RerankOutcome struct {
 //
 // # What it returns
 //
+// # What the passage function is given
+//
+// The CANDIDATE, not its key. A candidate knows which file and which chunk it refers
+// to, so a caller that wants the text of what is being judged has what it needs to
+// fetch it; one that keeps a result set alongside can still index that set by the
+// candidate's file. Handing out a bare string was the last place the ranking asked a
+// caller to look something up on its behalf.
+//
 // The whole set, never a subset: the top rerankPicks by score first, in the judge's
 // order, then every remaining candidate in the receiver's order. A reranker
 // modifies a candidate list, it does not select one, and it must never empty a
 // result set or fail a search.
-func (c VectorSearchCandidates) Rerank(ctx context.Context, j Judge, query string, passage func(key string) string) (VectorSearchCandidates, RerankOutcome) {
+func (c VectorSearchCandidates) Rerank(ctx context.Context, j Judge, query string, passage func(Candidate) string) (VectorSearchCandidates, RerankOutcome) {
 	// Fewer than two candidates cannot be reordered, and a nil judge is the shipped
 	// configuration: absent, not broken. Neither is an attempt, so neither is counted.
 	if j == nil || c.base.Len() < 2 || passage == nil {
@@ -85,7 +93,7 @@ func (c VectorSearchCandidates) Rerank(ctx context.Context, j Judge, query strin
 	pool := c.base.head(rerankCandidates)
 	passages := make([]string, 0, len(pool))
 	for _, it := range pool {
-		passages = append(passages, passage(it.key))
+		passages = append(passages, passage(it))
 	}
 
 	out := RerankOutcome{Calls: 1}
@@ -116,11 +124,11 @@ func (c VectorSearchCandidates) Rerank(ctx context.Context, j Judge, query strin
 	promoted := make(map[string]bool, n)
 	reordered := make([]Candidate, 0, c.base.Len())
 	for _, i := range idx[:n] {
-		promoted[pool[i].key] = true
+		promoted[pool[i].Key()] = true
 		reordered = append(reordered, pool[i])
 	}
 	for _, it := range c.base.items {
-		if !promoted[it.key] {
+		if !promoted[it.Key()] {
 			reordered = append(reordered, it)
 		}
 	}

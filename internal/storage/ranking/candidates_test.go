@@ -135,7 +135,7 @@ func TestDerivedSetsSeeTheSameArrayAsTheCaller(t *testing.T) {
 	}
 
 	out, _ := fused.Rerank(context.Background(),
-		judgeStub([]float64{1, 2, 3}), "q", func(string) string { return "p" })
+		judgeStub([]float64{1, 2, 3}), "q", func(Candidate) string { return "p" })
 	for i, k := range out.Keys() {
 		if k == "a.md" {
 			require.Same(t, &v0[0], &out.base.items[i].vector[0], "and so does the reranked set")
@@ -150,4 +150,77 @@ func TestCosineNeedsNoGuards(t *testing.T) {
 	require.InDelta(t, 1.0, cosine(vec(1, 0), vec(2, 0)), 1e-12)
 	require.InDelta(t, 0.0, cosine(vec(1, 0), vec(0, 3)), 1e-12)
 	require.InDelta(t, -1.0, cosine(vec(1, 0), vec(-1, 0)), 1e-12)
+}
+
+// TestACandidateSaysWhichFileAndWhichPart is the property this type was widened for:
+// a candidate is not a name and a number, it is a measurement of a part of a document,
+// and it can say which.
+func TestACandidateSaysWhichFileAndWhichPart(t *testing.T) {
+	q := unit(1, 0, 0)
+	cd, err := CalcRelevanceBetween(q, unit(1, 1, 0), FileRef{Path: "notes/api.md"}, 7)
+	require.NoError(t, err)
+
+	require.Equal(t, FileRef{Path: "notes/api.md"}, cd.File())
+	require.Equal(t, 7, cd.Chunk(), "the chunk the vector came from, as the store names it")
+	require.Equal(t, "notes/api.md", cd.Key(), "the key IS the file's path, derived and not stored twice")
+}
+
+// TestWhatACandidateRefersToSurvivesEveryStage walks one candidate through the whole
+// pipeline and checks that its file and its chunk come out the other end.
+//
+// This is what makes the reconciliation deletable: if MMR, RRF or Rerank re-emitted a
+// candidate that had forgotten which part of which document it was, the search would
+// have to keep a parallel structure to remember for it — which is exactly what it used
+// to do.
+func TestWhatACandidateRefersToSurvivesEveryStage(t *testing.T) {
+	q := unit(1, 0, 0)
+	var a VectorSearchCandidates
+	for _, tc := range []struct {
+		path  string
+		v     []float64
+		chunk int
+	}{
+		{"a.md", unit(1, 0, 0), 3},
+		{"b.md", unit(1, 0.1, 0), 11},
+		{"c.md", unit(0, 0, 1), 0},
+	} {
+		cd, err := CalcRelevanceBetween(q, tc.v, FileRef{Path: tc.path}, tc.chunk)
+		require.NoError(t, err)
+		require.NoError(t, a.Add(cd))
+	}
+	var b VectorSearchCandidates
+	cd, err := CalcRelevanceBetween(q, unit(0, 1, 0), FileRef{Path: "d.md"}, 5)
+	require.NoError(t, err)
+	require.NoError(t, b.Add(cd))
+
+	want := map[string]int{"a.md": 3, "b.md": 11, "c.md": 0, "d.md": 5}
+
+	check := func(stage string, c VectorSearchCandidates) {
+		for got := range c.All() {
+			w, ok := want[got.File().Path]
+			require.True(t, ok, "%s: %s came from nowhere", stage, got.File().Path)
+			require.Equal(t, w, got.Chunk(), "%s: %s lost which part it measured", stage, got.File().Path)
+		}
+	}
+
+	picks, err := a.MMR(0.5, 0)
+	require.NoError(t, err)
+	check("MMR", picks)
+
+	fused := picks.RRF(b)
+	check("RRF", fused)
+	require.Equal(t, 4, fused.Len())
+
+	out, _ := fused.Rerank(context.Background(),
+		judgeStub([]float64{4, 3, 2, 1}), "q", func(Candidate) string { return "p" })
+	check("Rerank", out)
+
+	// And the conversion, which builds its candidates rather than re-emitting them.
+	var l LexicalSearchCandidates
+	require.NoError(t, l.Add(FileRef{Path: "e.md"}, 2.5))
+	converted, _ := FromLexicalSearchCandidates(l, func(FileRef) ([]float64, int) { return unit(1, 1, 1), 9 })
+	for got := range converted.All() {
+		require.Equal(t, "e.md", got.File().Path)
+		require.Equal(t, 9, got.Chunk())
+	}
 }
