@@ -2,9 +2,10 @@
 // single bbolt database at <base_dir>/<namespace>/@<project>.vector.db (one per
 // project, a sibling alongside the catalog, index, and deleted-log DBs).
 //
-// Schema v2 is CHUNK-keyed (heading-level chunk indexing): a file is split into
+// Schema v3 is CHUNK-keyed (heading-level chunk indexing): a file is split into
 // chunks and each chunk's vector is stored under K = "<path>\x1f<ordinal:be32>",
-// V = span header (startLine,endLine as be32) ++ float64 vector. A `filemeta`
+// V = a magic-tagged span header (startLine, endLine, startByte, endByte as be32)
+// ++ float64 vector — see encodeChunk for the layout and why it is tagged. A `filemeta`
 // bucket maps K = "<path>" to V = content-hash ++ chunk-count(be32) for staleness
 // detection. The `_meta` bucket stores the schema version plus the caller's
 // BuildConditions (model identity, dimensions, chunker version, max_bytes, …) so
@@ -49,9 +50,17 @@ const (
 	MetaDimensions    = "dimensions"
 )
 
-// CurrentSchemaVersion is "2": chunk-keyed storage. A store at an older version
-// (or newer than this code) is treated as a mismatch and rebuilt.
-const CurrentSchemaVersion = "2"
+// CurrentSchemaVersion is "3": chunk-keyed storage whose records carry a byte span
+// beside the line span. A store at an older version (or newer than this code) is
+// treated as a mismatch and rebuilt.
+//
+// "3" is a FORMAT BREAK, not an added field: the record header widened and the old
+// decode derived the vector's length from the record's length, so an old record read by
+// this build would be misread rather than merely incomplete. It is also
+// BuildConditions.SchemaVersion (vector_store.go), so the bump both refuses the store at
+// Open and names schema_version as the condition that changed — which is what makes the
+// existing repair discard the file and re-embed rather than leave it half-readable.
+const CurrentSchemaVersion = "3"
 
 var (
 	ErrNotFound       = errors.New("vectorindex: not found")
@@ -69,11 +78,21 @@ type Store struct {
 }
 
 // ChunkVec is one chunk's stored data: its ordinal within the file, its 0-based
-// line span (EndLine exclusive), and its vector.
+// line span (EndLine exclusive), its byte span in the source content (EndByte
+// exclusive), and its vector.
+//
+// The two spans cover the same source range in different units, and both are
+// stored because both are asked for. The LINE span is what a result reports —
+// SearchMatch.Offset and the excerpt are in lines. The BYTE span is what a search
+// resolves against: scanning a document yields a byte offset, and matching one to
+// a part used to mean opening the document and counting newlines from zero. See
+// chunking.Chunk for the invariant they share.
 type ChunkVec struct {
 	Ordinal   int
 	StartLine int
 	EndLine   int
+	StartByte int
+	EndByte   int
 	Vector    []float64
 }
 
@@ -301,7 +320,11 @@ func (st *Store) FileChunks(p string) ([]ChunkVec, error) {
 		prefix := chunkKeyPrefix(np)
 		c := cb.Cursor()
 		for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
-			out = append(out, decodeChunk(k[len(prefix):], v))
+			// A record this build cannot prove the format of is SKIPPED, not
+			// decoded into a plausible-looking zero value. See decodeChunk.
+			if cv, ok := decodeChunk(k[len(prefix):], v); ok {
+				out = append(out, cv)
+			}
 		}
 		return nil
 	})
@@ -321,8 +344,11 @@ func (st *Store) ForEachChunk(fn func(path string, c ChunkVec)) error {
 			if i < 0 || len(k) < i+1+4 {
 				return nil
 			}
-			p := string(k[:i])
-			fn(p, decodeChunk(k[i+1:], v))
+			cv, ok := decodeChunk(k[i+1:], v)
+			if !ok {
+				return nil
+			}
+			fn(string(k[:i]), cv)
 			return nil
 		})
 	})
@@ -397,32 +423,80 @@ func (st *Store) meta(key string) (string, error) {
 	return val, err
 }
 
+// The chunk record layout.
+//
+//	 0 ..  4   magic          uint32, chunkRecMagic
+//	 4 ..  8   reserved       uint32, zero
+//	 8 .. 12   StartLine      uint32 big-endian
+//	12 .. 16   EndLine        uint32 big-endian
+//	16 .. 20   StartByte      uint32 big-endian
+//	20 .. 24   EndByte        uint32 big-endian
+//	24 ..      the vector, float64 little-endian, one after another
+//
+// # Why there is a magic, when the store already refuses an old schema
+//
+// Because the failure this widening invites is SILENT. The previous layout had an
+// 8-byte header and decode derived the vector's length from the record's length —
+// n := (len(v) - 8) / 8 — so reading an old record with a 24-byte header would take two
+// floats as line and byte spans, lose two dimensions, and hand back something that still
+// looks exactly like a vector. Nothing downstream could tell: a cosine of the wrong
+// vector is a number.
+//
+// Open already rejects a store whose schema_version is not CurrentSchemaVersion, so in
+// the running system an old record is never reached. The magic is what makes that a
+// property of the RECORD rather than of the path taken to it — the same reasoning the
+// bigram store's rule applies, and the reason a decode that cannot prove what it is
+// looking at refuses instead of guessing.
+//
+// The discrimination is exact enough to state as a bound: an old record's first four
+// bytes are its StartLine, big-endian, so a collision needs a document with
+// 1,397,969,715 lines.
+const (
+	chunkRecMagic  = 0x53484B33 // "SHK3"
+	chunkRecHeader = 24
+)
+
 func encodeChunk(c ChunkVec) []byte {
-	buf := make([]byte, 8+len(c.Vector)*8)
-	binary.BigEndian.PutUint32(buf[0:], uint32(c.StartLine))
-	binary.BigEndian.PutUint32(buf[4:], uint32(c.EndLine))
+	buf := make([]byte, chunkRecHeader+len(c.Vector)*8)
+	binary.BigEndian.PutUint32(buf[0:], chunkRecMagic)
+	// buf[4:8] is the reserved word, left zero: it keeps the vector 8-byte aligned
+	// and leaves somewhere for the next field to go without moving the floats again.
+	binary.BigEndian.PutUint32(buf[8:], uint32(c.StartLine))
+	binary.BigEndian.PutUint32(buf[12:], uint32(c.EndLine))
+	binary.BigEndian.PutUint32(buf[16:], uint32(c.StartByte))
+	binary.BigEndian.PutUint32(buf[20:], uint32(c.EndByte))
 	for i, f := range c.Vector {
-		binary.LittleEndian.PutUint64(buf[8+i*8:], math.Float64bits(f))
+		binary.LittleEndian.PutUint64(buf[chunkRecHeader+i*8:], math.Float64bits(f))
 	}
 	return buf
 }
 
-func decodeChunk(ordBytes, v []byte) ChunkVec {
+// decodeChunk reads one record, or reports that it will not.
+//
+// A false is returned for anything it cannot prove is a record of this format: too
+// short, wrong magic, or a payload that is not a whole number of float64s. Every caller
+// SKIPS such a record rather than substituting a zero value, because a chunk with no
+// vector is not a chunk and a search must not rank one.
+func decodeChunk(ordBytes, v []byte) (ChunkVec, bool) {
 	c := ChunkVec{}
 	if len(ordBytes) >= 4 {
 		c.Ordinal = int(binary.BigEndian.Uint32(ordBytes))
 	}
-	if len(v) < 8 {
-		return c
+	if len(v) < chunkRecHeader ||
+		binary.BigEndian.Uint32(v[0:]) != chunkRecMagic ||
+		(len(v)-chunkRecHeader)%8 != 0 {
+		return ChunkVec{}, false
 	}
-	c.StartLine = int(binary.BigEndian.Uint32(v[0:]))
-	c.EndLine = int(binary.BigEndian.Uint32(v[4:]))
-	n := (len(v) - 8) / 8
+	c.StartLine = int(binary.BigEndian.Uint32(v[8:]))
+	c.EndLine = int(binary.BigEndian.Uint32(v[12:]))
+	c.StartByte = int(binary.BigEndian.Uint32(v[16:]))
+	c.EndByte = int(binary.BigEndian.Uint32(v[20:]))
+	n := (len(v) - chunkRecHeader) / 8
 	c.Vector = make([]float64, n)
 	for i := range c.Vector {
-		c.Vector[i] = math.Float64frombits(binary.LittleEndian.Uint64(v[8+i*8:]))
+		c.Vector[i] = math.Float64frombits(binary.LittleEndian.Uint64(v[chunkRecHeader+i*8:]))
 	}
-	return c
+	return c, true
 }
 
 func normalizePath(p string) string {

@@ -138,12 +138,12 @@ func r9WritesTheOffset(c *Candidate, at int) {
 	c.chunk.byteOffset = at
 }
 
-// r9WritesTheLine rewrites the CONVERTED position. It is the quietest of the family and
-// the one this design has to keep out: a byte offset becomes a line exactly once, in the
-// one place that read the document, and a function able to write this field is either a
-// second conversion or a first one performed by something that read nothing.
-func r9WritesTheLine(c *Candidate, line int) {
-	c.chunk.part.line = line
+// r9WritesTheWithinPartOffset rewrites where in its part the position is. It is the
+// quietest of the family and the one this design has to keep out: that number is the
+// chunk's own offset minus the part's start, and a function able to write it can put a
+// candidate somewhere its part does not reach while every other field still agrees.
+func r9WritesTheWithinPartOffset(c *Candidate, within int) {
+	c.chunk.part.offset = within
 }
 
 // r9PromotesAProvisionalChunk is the bypass this design creates and the one worth the
