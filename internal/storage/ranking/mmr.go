@@ -80,7 +80,7 @@ func (c VectorSearchCandidates) MMR(lambda float64, n int) (VectorSearchCandidat
 	}
 
 	if lambda == 1 {
-		return rebuild(c.items[:picks])
+		return fromAdmitted(c.items[:picks]), nil
 	}
 
 	taken := make([]bool, len(c.items))
@@ -114,7 +114,7 @@ func (c VectorSearchCandidates) MMR(lambda float64, n int) (VectorSearchCandidat
 		taken[best] = true
 		selected = append(selected, c.items[best])
 	}
-	return rebuild(selected)
+	return fromAdmitted(selected), nil
 }
 
 // maxSelectedSimilarity is the redundancy term: the LARGEST cosine between this
@@ -136,25 +136,8 @@ func maxSelectedSimilarity(c candidate, selected []candidate) float64 {
 	return best
 }
 
-// rebuild emits already-validated candidates as a new set THROUGH Add, so that the
-// single-entry-point property is literal rather than a convention: items is
-// appended in one function in this package and this is not it.
-//
-// Re-validating candidates that were validated on the way in is deliberate
-// redundancy at a cost of O(len × dims) per operation. It is what makes the claim
-// checkable by a parser instead of by review, and every operation in this package
-// pays it for the same reason.
-//
-// The error is impossible for input drawn from an existing set — same width, same
-// finiteness, same non-zero norm, and keys unique because the source set's were —
-// and is returned rather than dropped because "impossible" is a claim about today's
-// callers, not a property of the code.
-func rebuild(items []candidate) (VectorSearchCandidates, error) {
-	var out VectorSearchCandidates
-	for _, it := range items {
-		if err := out.Add(it.key, it.relevance, it.vector); err != nil {
-			return VectorSearchCandidates{}, err
-		}
-	}
-	return out, nil
-}
+// MMR's only error is an argument error, so a caller that passes literals — as
+// SearchFilesHybrid does, from two constants — can treat the error as unreachable
+// without that being an assumption about the data. The selection itself cannot
+// fail: fromAdmitted re-emits candidates the receiver already holds, and there is
+// nothing left for it to reject.
