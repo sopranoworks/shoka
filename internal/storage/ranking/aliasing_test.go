@@ -111,19 +111,19 @@ func TestDerivedSetsShareNothingWritable(t *testing.T) {
 	mustAdd(t, &src, "a.md", 1.0, unit(1, 0))
 	mustAdd(t, &src, "b.md", 0.5, unit(0, 1))
 
-	derived := fromAdmitted(src.items)
+	derived := fromAdmitted(src.base.items)
 	require.Equal(t, src.Keys(), derived.Keys())
 	require.Equal(t, src.Dims(), derived.Dims())
 
-	require.Len(t, derived.items, len(src.items))
-	require.Equal(t, len(derived.items), cap(derived.items),
+	require.Len(t, derived.base.items, len(src.base.items))
+	require.Equal(t, len(derived.base.items), cap(derived.base.items),
 		"capacity must equal length, so the first Add reallocates rather than writing into the source's array")
 
-	for i := range src.items {
-		require.Same(t, &src.items[i].vector[0], &derived.items[i].vector[0],
+	for i := range src.base.items {
+		require.Same(t, &src.base.items[i].vector[0], &derived.base.items[i].vector[0],
 			"the vector data IS shared — that is the whole saving, and it is safe because nothing writes to it")
 	}
-	require.NotSame(t, &src.items[0], &derived.items[0],
+	require.NotSame(t, &src.base.items[0], &derived.base.items[0],
 		"the candidate structs are not shared: the items slice is the derived set's own")
 }
 
@@ -149,8 +149,8 @@ func TestADerivativeDoesNotPinWhatItDidNotSelect(t *testing.T) {
 	require.Equal(t, []string{"kept.md"}, derived.Keys())
 
 	holds := func(c VectorSearchCandidates, v []float64) bool {
-		for i := range c.items {
-			if len(c.items[i].vector) > 0 && &c.items[i].vector[0] == &v[0] {
+		for i := range c.base.items {
+			if len(c.base.items[i].vector) > 0 && &c.base.items[i].vector[0] == &v[0] {
 				return true
 			}
 		}

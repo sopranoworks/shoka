@@ -75,20 +75,20 @@ func (c VectorSearchCandidates) MMR(lambda float64, n int) (VectorSearchCandidat
 	}
 
 	picks := n
-	if picks == 0 || picks > len(c.items) {
-		picks = len(c.items)
+	if picks == 0 || picks > c.base.Len() {
+		picks = c.base.Len()
 	}
 
 	if lambda == 1 {
-		return fromAdmitted(c.items[:picks]), nil
+		return fromAdmitted(c.base.head(picks)), nil
 	}
 
-	taken := make([]bool, len(c.items))
+	taken := make([]bool, c.base.Len())
 	selected := make([]candidate, 0, picks)
 	for len(selected) < picks {
 		best := -1
 		var bestScore float64
-		for i := range c.items {
+		for i := range c.base.items {
 			if taken[i] {
 				continue
 			}
@@ -100,7 +100,7 @@ func (c VectorSearchCandidates) MMR(lambda float64, n int) (VectorSearchCandidat
 				best = i
 				break
 			}
-			score := lambda*c.items[i].relevance - (1-lambda)*maxSelectedSimilarity(c.items[i], selected)
+			score := lambda*c.base.items[i].relevance - (1-lambda)*maxSelectedSimilarity(c.base.items[i], selected)
 			// Strict >, so a tie keeps the candidate that ranked higher in the
 			// receiver's own order. Selection is then reproducible from the input
 			// alone rather than from map or slice iteration accidents.
@@ -112,7 +112,7 @@ func (c VectorSearchCandidates) MMR(lambda float64, n int) (VectorSearchCandidat
 			break
 		}
 		taken[best] = true
-		selected = append(selected, c.items[best])
+		selected = append(selected, c.base.items[best])
 	}
 	return fromAdmitted(selected), nil
 }
