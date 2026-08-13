@@ -1,0 +1,180 @@
+package ranking
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// fakeJudge stands in for a cross-encoder. It records what it was asked so the
+// tests can assert the request shape as well as the response handling.
+type fakeJudge struct {
+	scores   []float64
+	err      error
+	calls    int
+	gotQuery string
+	gotPass  []string
+}
+
+func (f *fakeJudge) Rerank(_ context.Context, query string, passages []string) ([]float64, error) {
+	f.calls++
+	f.gotQuery, f.gotPass = query, passages
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.scores, nil
+}
+
+func rerankFixture(t *testing.T, keys ...string) VectorSearchCandidates {
+	t.Helper()
+	var c VectorSearchCandidates
+	for i, k := range keys {
+		v := make([]float64, len(keys))
+		v[i] = 1
+		mustAdd(t, &c, k, float64(len(keys)-i), v)
+	}
+	return c
+}
+
+func passageByKey(k string) string { return "passage of " + k }
+
+// TestRerank_PromotesTheJudgesPicksAndKeepsTheRest. A reranker modifies a candidate
+// list, it does not select one: the whole set comes back, picks first.
+func TestRerank_PromotesTheJudgesPicksAndKeepsTheRest(t *testing.T) {
+	c := rerankFixture(t, "a.md", "b.md", "c.md", "d.md", "e.md", "f.md", "g.md")
+	// The judge likes the tail. Only the top rerankPicks are promoted.
+	j := &fakeJudge{scores: []float64{1, 2, 3, 4, 5, 6, 7}}
+
+	out, res := c.Rerank(context.Background(), j, "q", passageByKey)
+	require.Equal(t, 1, res.Calls)
+	require.Equal(t, 0, res.Degraded)
+	require.NoError(t, res.Err)
+	require.Equal(t, c.Len(), out.Len(), "nothing is dropped")
+	require.Equal(t,
+		[]string{"g.md", "f.md", "e.md", "d.md", "c.md", "a.md", "b.md"},
+		out.Keys(),
+		"five picks in the judge's order, then the unpromoted in the receiver's order")
+
+	require.Equal(t, "q", j.gotQuery)
+	require.Equal(t, []string{
+		"passage of a.md", "passage of b.md", "passage of c.md",
+		"passage of d.md", "passage of e.md", "passage of f.md", "passage of g.md",
+	}, j.gotPass, "passages are built in the receiver's order, one per candidate")
+}
+
+// TestRerank_EqualScoresReproduceTheInputRanking. A backend that scores everything
+// alike must not shuffle the ranking it was given — the sort is stable for exactly
+// that reason.
+func TestRerank_EqualScoresReproduceTheInputRanking(t *testing.T) {
+	c := rerankFixture(t, "a.md", "b.md", "c.md", "d.md")
+	j := &fakeJudge{scores: []float64{0.5, 0.5, 0.5, 0.5}}
+
+	out, res := c.Rerank(context.Background(), j, "q", passageByKey)
+	require.Equal(t, 0, res.Degraded)
+	require.Equal(t, c.Keys(), out.Keys())
+}
+
+// TestRerank_AJudgeThatRefusesKeepsTheCallersOrder is the gate's behaviour, and it
+// is the same on every refusal: a reranker that cannot rerank must never fail a
+// search, never empty a result set and never propagate an error to the query. The
+// degrade is counted instead, so a configured judge that silently stopped answering
+// does not look identical to one that was never configured.
+func TestRerank_AJudgeThatRefusesKeepsTheCallersOrder(t *testing.T) {
+	boom := errors.New("endpoint unreachable")
+
+	t.Run("the judge errors", func(t *testing.T) {
+		c := rerankFixture(t, "a.md", "b.md", "c.md")
+		j := &fakeJudge{err: boom}
+		out, res := c.Rerank(context.Background(), j, "q", passageByKey)
+		require.Equal(t, c.Keys(), out.Keys())
+		require.Equal(t, 1, res.Calls)
+		require.Equal(t, 1, res.Degraded)
+		require.ErrorIs(t, res.Err, boom, "the reason survives for the trace")
+	})
+
+	t.Run("the judge scores the wrong number of passages", func(t *testing.T) {
+		c := rerankFixture(t, "a.md", "b.md", "c.md")
+		j := &fakeJudge{scores: []float64{1, 2}}
+		out, res := c.Rerank(context.Background(), j, "q", passageByKey)
+		require.Equal(t, c.Keys(), out.Keys())
+		require.Equal(t, 1, res.Calls)
+		require.Equal(t, 1, res.Degraded)
+		require.Error(t, res.Err)
+	})
+}
+
+// TestRerank_JudgeNotReproducibleIsADegradeAndNotAnOrdering is the specific case
+// the verification re-read exists to produce. A ranking read while the judge was
+// scoring somebody else's pairs in the same decode must not become an ordering —
+// "keep the ranking you had" is the only response that does not silently turn a
+// contaminated reading into a result — and the distinct error survives to the trace.
+func TestRerank_JudgeNotReproducibleIsADegradeAndNotAnOrdering(t *testing.T) {
+	// The sentinel the HTTP judge returns; matched by identity through errors.Is,
+	// which is what makes it worth being a distinct error at all.
+	errNotReproducible := errors.New("librarian: cross-encoder did not reproduce its own score")
+
+	c := rerankFixture(t, "a.md", "b.md", "c.md")
+	j := &fakeJudge{err: errNotReproducible}
+
+	out, res := c.Rerank(context.Background(), j, "q", passageByKey)
+	require.Equal(t, c.Keys(), out.Keys(), "the retrieval order stands")
+	require.Equal(t, 1, res.Degraded)
+	require.ErrorIs(t, res.Err, errNotReproducible)
+}
+
+// TestRerank_NothingToRank. A nil judge is the shipped configuration — absent, not
+// broken — and a set of fewer than two cannot be reordered. Neither is an attempt,
+// so neither is counted: a trace showing zero calls means the judge was never asked.
+func TestRerank_NothingToRank(t *testing.T) {
+	c := rerankFixture(t, "a.md", "b.md", "c.md")
+
+	out, res := c.Rerank(context.Background(), nil, "q", passageByKey)
+	require.Equal(t, c.Keys(), out.Keys())
+	require.Equal(t, RerankOutcome{}, res)
+
+	one := rerankFixture(t, "a.md")
+	j := &fakeJudge{scores: []float64{1}}
+	out, res = one.Rerank(context.Background(), j, "q", passageByKey)
+	require.Equal(t, one.Keys(), out.Keys())
+	require.Equal(t, RerankOutcome{}, res)
+	require.Equal(t, 0, j.calls)
+
+	out, res = c.Rerank(context.Background(), j, "q", nil)
+	require.Equal(t, c.Keys(), out.Keys())
+	require.Equal(t, RerankOutcome{}, res)
+	require.Equal(t, 0, j.calls)
+}
+
+// TestRerank_OffersAtMostRerankCandidates. The judge is asked about a bounded pool;
+// everything beyond it keeps its place. The bound is on what is JUDGED, never on
+// what is returned.
+func TestRerank_OffersAtMostRerankCandidates(t *testing.T) {
+	keys := make([]string, 0, rerankCandidates+5)
+	for i := 0; i < rerankCandidates+5; i++ {
+		keys = append(keys, string(rune('a'+i%26))+string(rune('0'+i/26))+".md")
+	}
+	c := rerankFixture(t, keys...)
+
+	scores := make([]float64, rerankCandidates)
+	j := &fakeJudge{scores: scores}
+	out, res := c.Rerank(context.Background(), j, "q", passageByKey)
+	require.Equal(t, 0, res.Degraded, "the pool and the score list must agree in length")
+	require.Len(t, j.gotPass, rerankCandidates)
+	require.Equal(t, c.Len(), out.Len())
+}
+
+// TestRerank_ResultCarriesTheGuarantee. Same point as the MMR case: a reranked set
+// is still the type, so nothing downstream revalidates it.
+func TestRerank_ResultCarriesTheGuarantee(t *testing.T) {
+	c := rerankFixture(t, "a.md", "b.md", "c.md")
+	j := &fakeJudge{scores: []float64{1, 3, 2}}
+
+	out, _ := c.Rerank(context.Background(), j, "q", passageByKey)
+	require.Equal(t, []string{"b.md", "c.md", "a.md"}, out.Keys())
+
+	sel, err := out.MMR(1.0, 0)
+	require.NoError(t, err)
+	require.Equal(t, out.Keys(), sel.Keys())
+}
