@@ -35,7 +35,7 @@ func TestDerivedSetIsNotDisturbedByItsSource(t *testing.T) {
 
 	viaMMR, err := src.MMR(0.5, 0)
 	require.NoError(t, err)
-	viaRRF := RRF(src, other)
+	viaRRF := src.RRF(other)
 	viaRerank, _ := src.Rerank(context.Background(),
 		judgeStub([]float64{3, 1, 2}), "q", func(string) string { return "p" })
 
@@ -50,12 +50,12 @@ func TestDerivedSetIsNotDisturbedByItsSource(t *testing.T) {
 
 	// Everything the source can be asked to do, including the one operation that
 	// mutates it.
-	require.NoError(t, src.Add("e.md", 0.70, unit(0, 1, 1)))
-	require.NoError(t, src.Add("f.md", 0.60, unit(1, 1, 0)))
+	require.NoError(t, src.Add(cand("e.md", 0.70, unit(0, 1, 1))))
+	require.NoError(t, src.Add(cand("f.md", 0.60, unit(1, 1, 0))))
 	if _, err := src.MMR(0, 2); err != nil {
 		t.Fatal(err)
 	}
-	_ = RRF(src, other)
+	_ = src.RRF(other)
 	_, _ = src.Rerank(context.Background(),
 		judgeStub([]float64{1, 2, 3, 4, 5}), "q", func(string) string { return "p" })
 	_ = src.Keys()
@@ -86,21 +86,18 @@ func TestSourceSetIsNotDisturbedByItsDerivative(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"a.md", "b.md"}, derived.Keys())
 
-	require.NoError(t, derived.Add("z.md", 0.1, unit(1, -1)))
+	require.NoError(t, derived.Add(cand("z.md", 0.1, unit(1, -1))))
 	require.Equal(t, []string{"a.md", "b.md", "z.md"}, derived.Keys())
 
 	require.Equal(t, []string{"a.md", "b.md", "c.md"}, src.Keys(),
 		"the source must not have acquired the derived set's Add")
 	require.Equal(t, 3, src.Len())
-	_, present := src.Relevance("z.md")
-	require.False(t, present, "the uniqueness map must not be shared either")
+	require.NotContains(t, src.Keys(), "z.md", "the uniqueness map must not be shared either")
 
 	// And the source can still take an Add of its own with the same key the
 	// derivative used, which is only true if the two sets keep separate maps.
-	require.NoError(t, src.Add("z.md", 0.2, unit(-1, 1)))
-	r, ok := src.Relevance("z.md")
-	require.True(t, ok)
-	require.Equal(t, 0.2, r, "each set holds its own entry for the key")
+	require.NoError(t, src.Add(cand("z.md", 0.2, unit(-1, 1))))
+	require.Equal(t, 0.2, src.Relevance("z.md"), "each set holds its own entry for the key")
 }
 
 // TestDerivedSetsShareNothingWritable states the aliasing decision as an assertion

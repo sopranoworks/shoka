@@ -2,66 +2,71 @@ package ranking
 
 import "sort"
 
-// K is reciprocal-rank fusion's damping constant, at its conventional 60. It is
-// exported so storage's own fuseRRF — which fuses rankings of paths rather than of
-// candidates, for the callers that have no halves to hand — can take its value from
-// here rather than keep a second copy that could drift.
-const K = 60
-
-// RRF fuses two rankings into one.
+// rrfK is reciprocal-rank fusion's damping constant, at its conventional 60.
 //
-//	score(d) = Σ over the inputs that rank d of  1 / (K + rank(d) + 1)
+// It is unexported because there is now exactly one fusion. It used to be exported so
+// that storage's own fuseRRF could take its value from here rather than keep a second
+// copy that could drift; fuseRRF is gone, its callers use the fusion below, and a
+// constant exported for a caller that no longer exists is a claim about the package's
+// surface that stopped being true. The value is unchanged.
+const rrfK = 60
+
+// rrf is reciprocal-rank fusion, and it is on the base because it needs no vector.
+//
+//	score(d) = Σ over the inputs that rank d of  1 / (rrfK + rank(d) + 1)
 //
 // The two inputs are not on a comparable scale — a cosine lives in [0,1] and a BM25
-// score is unbounded — which is the whole reason fusion is by RANK. Each input's
-// own order is its ranking; nothing here re-sorts an input.
+// score is unbounded — which is the whole reason fusion is by RANK. Each input's own
+// order is its ranking; nothing here re-sorts an input.
 //
-// The result is a VectorSearchCandidates, so a fused ranking carries the same
-// guarantee its inputs did and can be fed straight to MMR or Rerank without
-// revalidation. Its Relevance is the FUSED SCORE, which is the only relevance the
-// combined set has: neither input's scale survives the fusion, and putting one of
-// them back would silently make the fused set comparable to one half and not the
-// other.
+// # Why the base owns it
 //
-// Order is fused score descending, then key ascending. The tie-break is by key and
-// not by input position so that RRF(a, b) and RRF(b, a) agree wherever the scores do.
+// It reads a key's POSITION and nothing else. The only vector it touches is the one it
+// carries through unread, so nothing about it requires the guarantee
+// VectorSearchCandidates provides — it sat on that type because the operations around
+// it need the guarantee, not because this one does. Owning it here is what lets one
+// implementation serve both the fused ranking and the no-embedding path, which used to
+// have a second copy of this arithmetic (storage's fuseRRF) kept in step with this one
+// by a test rather than by there being one of them.
+//
+// # It returns candidates rather than a set
+//
+// So that each leaf can wrap the result in ITS OWN type exactly once. A version
+// returning Candidates would have every leaf rebuild the ranking a second time — a
+// slice copy and a uniqueness map per search, for a set nothing looked at — and the
+// leaves are where the fusion's two type-level questions are answered anyway: what the
+// result may contain, and what it is called.
 //
 // # A key present in both inputs
 //
-// It gets one entry whose score is the sum of its two reciprocal ranks — that is
-// what fusion means — and its VECTOR IS a's. The rule is positional and not
+// It gets one entry whose score is the sum of its two reciprocal ranks — that is what
+// fusion means — and its VECTOR IS the receiver's. The rule is positional and not
 // value-derived on purpose: a rule like "the higher-ranked input's" or "the longer
-// one's" would make the fused set's contents depend on which half happened to
-// measure a document better, and a later MMR over that set would then compute
-// redundancy against a vector chosen by the ranking it is about to change.
+// one's" would make the fused set's contents depend on which half happened to measure
+// a document better, and a later MMR over that set would then compute redundancy
+// against a vector chosen by the ranking it is about to change.
 //
-// In Shoka's flow the choice is not observable: both halves take a path's vector
-// from the same chunk index by the same argmax against the same query vector, so
-// for a shared key the two vectors are the same vector. The rule exists so that
-// stops being a coincidence the code relies on without saying.
+// In Shoka's flow the choice is not observable: both halves take a path's vector from
+// the same chunk index by the same argmax against the same query vector, so for a
+// shared key the two vectors are the same vector. The rule exists so that stops being
+// a coincidence the code relies on without saying.
 //
-// # Why this cannot return an error
-//
-// Both inputs are already sets, so every candidate here is already admitted and
-// there is nothing left to reject. Two conditions still have to be DECIDED, and both
-// are decided here rather than discovered by a re-validation: a repeated key is the
-// merge rule above, applied, and a width that disagrees with the fused set's is an
-// entry left out rather than made to fit, because there is no width at which both
-// halves are meaningful. Neither can leave the result invalid, so there is nothing
-// for a caller to handle and the signature says so.
-func RRF(a, b VectorSearchCandidates) VectorSearchCandidates {
-	scores := make(map[string]float64, a.base.Len()+b.base.Len())
-	for i, it := range a.base.items {
-		scores[it.key] += 1.0 / float64(K+i+1)
+// Order is fused score descending, then key ascending. The tie-break is by key and not
+// by input position so that a.rrf(b) and b.rrf(a) agree wherever the scores do.
+func (c Candidates) rrf(b Candidates) []Candidate {
+	scores := make(map[string]float64, c.Len()+b.Len())
+	for i, it := range c.items {
+		scores[it.key] += 1.0 / float64(rrfK+i+1)
 	}
-	for i, it := range b.base.items {
-		scores[it.key] += 1.0 / float64(K+i+1)
+	for i, it := range b.items {
+		scores[it.key] += 1.0 / float64(rrfK+i+1)
 	}
 
-	// a first, so a shared key's vector is a's: b's copy is the one skipped below.
-	merged := make([]candidate, 0, a.base.Len()+b.base.Len())
-	merged = append(merged, a.base.items...)
-	merged = append(merged, b.base.items...)
+	// The receiver first, so a shared key's vector is the receiver's: b's copy is the
+	// one skipped below.
+	merged := make([]Candidate, 0, c.Len()+b.Len())
+	merged = append(merged, c.items...)
+	merged = append(merged, b.items...)
 	sort.SliceStable(merged, func(i, j int) bool {
 		si, sj := scores[merged[i].key], scores[merged[j].key]
 		if si != sj {
@@ -70,28 +75,70 @@ func RRF(a, b VectorSearchCandidates) VectorSearchCandidates {
 		return merged[i].key < merged[j].key
 	})
 
-	fused := make([]candidate, 0, len(merged))
+	fused := make([]Candidate, 0, len(merged))
 	seen := make(map[string]struct{}, len(merged))
-	dims := 0
 	for _, it := range merged {
 		if _, dup := seen[it.key]; dup {
-			// The merge rule, applied: this is b's copy of a key a already
-			// contributed, and a's entry — with the summed score — stands.
-			continue
-		}
-		if dims != 0 && len(it.vector) != dims {
-			// Two inputs of different widths; see the doc comment.
+			// The merge rule, applied: this is b's copy of a key the receiver already
+			// contributed, and the receiver's entry — with the summed score — stands.
 			continue
 		}
 		seen[it.key] = struct{}{}
-		dims = len(it.vector)
 		// The fused candidate is the admitted one with a new score. Its key and its
-		// vector are carried over untouched, which is what keeps this a re-emission
-		// of something Add made rather than a second way to make one — see
+		// vector are carried over untouched, which is what keeps this a re-emission of
+		// something an admission made rather than a second way to make one — see
 		// fromAdmitted, and the anchor that enforces it.
 		f := it
 		f.relevance = scores[it.key]
 		fused = append(fused, f)
 	}
-	return fromAdmitted(fused)
+	return fused
+}
+
+// RRF fuses two rankings whose candidates carry usable vectors, and produces one.
+//
+// The fusion itself is the base's; what this adds is the one question that only exists
+// where vectors do: the result must have a single width, because MMR will take cosines
+// across it. An entry whose width disagrees with the fused set's is left out rather
+// than made to fit, because there is no width at which both halves are meaningful.
+//
+// In practice it can leave nothing out. Each input is a VectorSearchCandidates and
+// therefore already has one width, so the filter only fires when the two inputs
+// disagree with each other — which in Shoka's flow would mean two halves embedded by
+// different models.
+//
+// # Why this cannot return an error
+//
+// Both inputs are already sets, so every candidate here is already admitted and there
+// is nothing left to reject. The two conditions that remain are DECIDED rather than
+// discovered by a re-validation: a repeated key is the base's merge rule, applied, and
+// a disagreeing width is an entry left out. Neither can leave the result invalid, so
+// there is nothing for a caller to handle and the signature says so.
+func (c VectorSearchCandidates) RRF(b VectorSearchCandidates) VectorSearchCandidates {
+	fused := c.base.rrf(b.base)
+	dims := 0
+	kept := make([]Candidate, 0, len(fused))
+	for _, it := range fused {
+		if dims != 0 && len(it.vector) != dims {
+			continue
+		}
+		dims = len(it.vector)
+		kept = append(kept, it)
+	}
+	return fromAdmitted(kept)
+}
+
+// RRF fuses two lexical rankings and produces one.
+//
+// It is on this type for the same reason it is on the base: fusion reads positions,
+// not vectors, so it is not the kind of operation LexicalSearchCandidates exists to
+// keep out — see that type's doc, and R8, which enumerates this method by name rather
+// than permitting a category.
+//
+// This is what the no-embedding path fuses with. Before there was a base to put the
+// arithmetic on, that path used a second implementation over bare path lists
+// (storage's fuseRRF), kept in step with the candidate fusion by a test that compared
+// the two. There is one now, so there is nothing left to compare.
+func (c LexicalSearchCandidates) RRF(b LexicalSearchCandidates) LexicalSearchCandidates {
+	return fromAdmittedLexical(c.base.rrf(b.base))
 }

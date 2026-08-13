@@ -84,7 +84,7 @@ func (c VectorSearchCandidates) MMR(lambda float64, n int) (VectorSearchCandidat
 	}
 
 	taken := make([]bool, c.base.Len())
-	selected := make([]candidate, 0, picks)
+	selected := make([]Candidate, 0, picks)
 	for len(selected) < picks {
 		best := -1
 		var bestScore float64
@@ -125,7 +125,7 @@ func (c VectorSearchCandidates) MMR(lambda float64, n int) (VectorSearchCandidat
 // called — MMR takes its first pick without consulting it — so the loop always runs
 // at least once and the result is always a computed cosine rather than an initial
 // value that survived.
-func maxSelectedSimilarity(c candidate, selected []candidate) float64 {
+func maxSelectedSimilarity(c Candidate, selected []Candidate) float64 {
 	best := 0.0
 	for i, s := range selected {
 		sim := cosine(c.vector, s.vector)

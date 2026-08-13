@@ -27,18 +27,16 @@ func TestLexicalSetTakesWhatTheVectorSetRefuses(t *testing.T) {
 	require.Equal(t, 6, l.Len())
 	require.Equal(t, []string{"nil.md", "empty.md", "zero.md", "nan.md", "inf.md", "narrow.md"}, l.Keys(),
 		"BM25's order is the ranking, unchanged")
-	r, ok := l.Relevance("zero.md")
-	require.True(t, ok)
-	require.Equal(t, 3.0, r)
+	require.Equal(t, 3.0, l.Relevance("zero.md"))
 
 	// And each of those same vectors, offered to the vector set, is refused. Same
 	// data, different set, different answer — which is what "the constraint belongs
 	// to the set" means.
 	var v VectorSearchCandidates
-	require.ErrorIs(t, v.Add("nil.md", 5.0, nil), ErrNilVector)
-	require.ErrorIs(t, v.Add("empty.md", 4.0, []float64{}), ErrEmptyVector)
-	require.ErrorIs(t, v.Add("zero.md", 3.0, vec(0, 0, 0)), ErrZeroVector)
-	require.ErrorIs(t, v.Add("nan.md", 2.0, vec(1, math.NaN())), ErrNotFiniteVector)
+	require.ErrorIs(t, v.Add(cand("nil.md", 5.0, nil)), ErrNilVector)
+	require.ErrorIs(t, v.Add(cand("empty.md", 4.0, []float64{})), ErrEmptyVector)
+	require.ErrorIs(t, v.Add(cand("zero.md", 3.0, vec(0, 0, 0))), ErrZeroVector)
+	require.ErrorIs(t, v.Add(cand("nan.md", 2.0, vec(1, math.NaN()))), ErrNotFiniteVector)
 	require.Equal(t, 0, v.Len())
 }
 
@@ -49,8 +47,7 @@ func TestLexicalSetStillRefusesADuplicateKey(t *testing.T) {
 	require.NoError(t, l.Add("a.md", 9.0, nil))
 	require.ErrorIs(t, l.Add("a.md", 1.0, nil), ErrDuplicateKey)
 	require.Equal(t, 1, l.Len())
-	r, _ := l.Relevance("a.md")
-	require.Equal(t, 9.0, r, "the set keeps the first entry and does not update it")
+	require.Equal(t, 9.0, l.Relevance("a.md"), "the set keeps the first entry and does not update it")
 }
 
 // TestConversionReturnsBothSides is §3.1's shape: what converted and what did not,
@@ -85,9 +82,8 @@ func TestConversionCarriesRelevanceAndOrder(t *testing.T) {
 		key  string
 		want float64
 	}{{"top.md", 9.5}, {"mid.md", 4.25}, {"low.md", 0.75}} {
-		got, ok := accepted.Relevance(c.key)
-		require.True(t, ok)
-		require.Equal(t, c.want, got, "%s's BM25 score must survive the conversion", c.key)
+		require.Equal(t, c.want, accepted.Relevance(c.key),
+			"%s's BM25 score must survive the conversion", c.key)
 	}
 }
 
@@ -115,7 +111,7 @@ func TestConversionAppliesExactlyTheVectorSetsConstraint(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var v VectorSearchCandidates
-			err := v.Add("k.md", 1, tc.vector)
+			err := v.Add(cand("k.md", 1, tc.vector))
 			if tc.usable {
 				require.NoError(t, err)
 			} else {
@@ -204,9 +200,7 @@ func TestTheRejectedSideIsARankingAndNotAList(t *testing.T) {
 
 	_, rejected := FromLexicalSearchCandidates(l, nil)
 	require.Equal(t, []string{"high.md", "low.md"}, rejected.Keys())
-	r, ok := rejected.Relevance("high.md")
-	require.True(t, ok)
-	require.Equal(t, 8.0, r)
+	require.Equal(t, 8.0, rejected.Relevance("high.md"))
 
 	// And it is still a lexical set, so it can take another candidate without
 	// disturbing what it came from.

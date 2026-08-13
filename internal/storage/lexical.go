@@ -10,8 +10,6 @@ import (
 	"sort"
 	"strings"
 	"unicode"
-
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
 )
 
 // Term-level lexical scoring (BM25), the signal the 2026-08-04 C5 design measured
@@ -430,27 +428,4 @@ func (s *FSGitStorage) lexicalSnippet(namespace, projectName, rel string) string
 		text = string(r[:maxRunes]) + "…"
 	}
 	return text
-}
-
-// rrfK is reciprocal-rank fusion's damping constant, at its conventional 60. RRF
-// combines rankings without needing their scores to be commensurable, which
-// matters here: a cosine in [0,1] and an unbounded BM25 score cannot be added.
-//
-// Its value comes from ranking.K rather than being written again, because two
-// fusions with two constants is one edit away from two different fusions:
-// ranking.RRF fuses the halves' own candidate sets and fuseRRF below fuses rankings
-// of paths for the callers that have no halves to hand, and the damping must be the
-// same in both or the two orderings stop being comparable.
-const rrfK = ranking.K
-
-// fuseRRF returns a path -> fused score map over any number of rankings, each
-// given as an ordered list of paths.
-func fuseRRF(rankings ...[]string) map[string]float64 {
-	acc := make(map[string]float64)
-	for _, r := range rankings {
-		for i, p := range r {
-			acc[p] += 1.0 / float64(rrfK+i+1)
-		}
-	}
-	return acc
 }

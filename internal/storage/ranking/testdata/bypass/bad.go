@@ -14,7 +14,7 @@
 // passes them.
 package bypass
 
-type candidate struct {
+type Candidate struct {
 	key       string
 	relevance float64
 	vector    []float64
@@ -22,7 +22,7 @@ type candidate struct {
 
 type Candidates struct {
 	seen  map[string]struct{}
-	items []candidate
+	items []Candidate
 }
 
 type VectorSearchCandidates struct {
@@ -51,13 +51,21 @@ func r1FillsALexicalSetLiteral(base Candidates) LexicalSearchCandidates {
 // r2ConstructsACandidate is the shape that matters most: a helper that makes a
 // candidate out of data nothing validated. It does not even have to reach a ranking
 // to be a way in.
-func r2ConstructsACandidate(key string, vec []float64) candidate {
-	return candidate{key: key, relevance: 1, vector: vec}
+func r2ConstructsACandidate(key string, vec []float64) Candidate {
+	return Candidate{key: key, relevance: 1, vector: vec}
+}
+
+// r2ScoresACandidateItself is the shape CalcRelevanceBetween exists to prevent: a
+// vector candidate assembled with a relevance nobody computed from the two vectors.
+// It looks harmless — the number is even plausible — and it is how a ranking ends up
+// ordered by something no measurement produced.
+func r2ScoresACandidateItself(key string, vec []float64) Candidate {
+	return Candidate{key: key, relevance: 0.99, vector: vec}
 }
 
 // r3WritesItems is the original bypass shape — a helper that appends to the ranking
 // without going through the one permitted writer.
-func r3WritesItems(c *Candidates, extra []candidate) {
+func r3WritesItems(c *Candidates, extra []Candidate) {
 	c.items = append(c.items, extra...)
 }
 
@@ -77,13 +85,13 @@ func r3SwapsTheBase(v *VectorSearchCandidates, l LexicalSearchCandidates) {
 
 // r4WritesAVector replaces an admitted vector. Sets derived through a re-emission
 // share backing arrays, so this would reach through every set derived from this one.
-func r4WritesAVector(c *candidate, vec []float64) {
+func r4WritesAVector(c *Candidate, vec []float64) {
 	c.vector = vec
 }
 
 // r4WritesAVectorElement is the same hazard one level down, and the reason the rule
 // looks at indexed writes as well as whole-field ones.
-func r4WritesAVectorElement(c *candidate, i int, v float64) {
+func r4WritesAVectorElement(c *Candidate, i int, v float64) {
 	c.vector[i] = v
 }
 
@@ -98,7 +106,7 @@ type r6EmbedsTheBase struct {
 }
 
 // r7ReEmitsLexicalItems is the second bypass the split created, and the quietest.
-// fromAdmitted's parameter is []candidate, which a lexical set's items satisfy, so
+// fromAdmitted's parameter is []Candidate, which a lexical set's items satisfy, so
 // this produces a VectorSearchCandidates every one of whose members may have a nil
 // vector — with no assignment, no literal and no construction for the other rules to
 // notice.
@@ -118,7 +126,7 @@ func (c LexicalSearchCandidates) r8ComputesACosine(v []float64) float64 {
 // flagged: the lexical set constrains nothing, so its Add constructing a candidate
 // with a nil vector is the whole point of there being two types.
 func (c *LexicalSearchCandidates) Add(key string, relevance float64, vector []float64) error {
-	return c.base.admit(candidate{key: key, relevance: relevance, vector: vector})
+	return c.base.admit(Candidate{key: key, relevance: relevance, vector: vector})
 }
 
 // zeroValueIsFine exists so the fixture also proves the rule is not simply flagging
