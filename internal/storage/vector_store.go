@@ -671,32 +671,18 @@ func (s *FSGitStorage) VectorSearch(ctx context.Context, namespace, projectName,
 // and truncated to limit. No embedding — the query vector is reused across the
 // per-exact-path scoring in hybrid search too.
 func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, queryVec []float64, limit int) ([]VectorSearchResult, error) {
-	results, _, err := s.vectorSearchChunksVecs(st, queryVec, limit)
-	return results, err
-}
-
-// vectorSearchChunksVecs is vectorSearchChunks plus the VECTOR of the chunk it
-// selected for each surviving file, keyed by path.
-//
-// The redundancy term of MMR (mmr.go) is measured between the chunks the search
-// selected, so the selection is where those vectors are known — recovering them
-// afterwards would mean scanning the store a second time. The vectors are copied:
-// ForEachChunk's contract is that the callback must not retain the slice it is given.
-func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, queryVec []float64, limit int) ([]VectorSearchResult, map[string][]float64, error) {
 	if limit <= 0 {
 		limit = 10
 	}
 	best := make(map[string]VectorSearchResult)
-	vecs := make(map[string][]float64)
 	err := st.ForEachChunk(func(path string, c vectorindex.ChunkVec) {
 		sim := cosineSimilarity(queryVec, c.Vector)
 		if b, ok := best[path]; !ok || sim > b.Similarity {
 			best[path] = VectorSearchResult{Path: path, Similarity: sim, StartLine: c.StartLine, EndLine: c.EndLine}
-			vecs[path] = append([]float64(nil), c.Vector...)
 		}
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("vector search scan: %w", err)
+		return nil, fmt.Errorf("vector search scan: %w", err)
 	}
 	floor := s.vectorMinSim()
 	results := make([]VectorSearchResult, 0, len(best))
@@ -714,13 +700,38 @@ func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, queryVec []
 	if len(results) > limit {
 		results = results[:limit]
 	}
-	kept := make(map[string][]float64, len(results))
+	return results, nil
+}
+
+// vectorSearchChunksVecs is vectorSearchChunks plus the VECTOR of the chunk it
+// selected for each surviving file, keyed by path. MMR measures redundancy between
+// the chunks the search selected, so a ranking candidate needs the vector that
+// scored it and not merely its span.
+//
+// The vectors are fetched AFTER the truncation, not captured during the scan, and
+// that is a measured decision rather than a stylistic one. ForEachChunk's contract
+// is that the callback must not retain the slice it is given, so capturing during
+// the scan means one dims-wide copy for every path that ever holds a best-so-far —
+// every file in the corpus — of which all but `limit` are then discarded. On the
+// 2026-08-12 fixture (500 files, 3 chunks, 768 dimensions) that was 3.1 MB per
+// search against 0.55 MB for re-reading the survivors, and the survivors are
+// bounded by the pool while the corpus is not.
+//
+// What it costs instead is one FileChunks read per surviving path, re-deriving an
+// argmax the scan already computed. The two agree by construction: both take the
+// first strictly-greater chunk, and both see one path's chunks in ordinal order.
+func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, queryVec []float64, limit int) ([]VectorSearchResult, map[string][]float64, error) {
+	results, err := s.vectorSearchChunks(st, queryVec, limit)
+	if err != nil {
+		return nil, nil, err
+	}
+	vecs := make(map[string][]float64, len(results))
 	for _, r := range results {
-		if v, ok := vecs[r.Path]; ok {
-			kept[r.Path] = v
+		if _, v, ok := s.bestChunkVecForPath(st, r.Path, queryVec); ok {
+			vecs[r.Path] = v
 		}
 	}
-	return results, kept, nil
+	return results, vecs, nil
 }
 
 // BestChunkFor returns the start line of path's best stored chunk against vec, or
