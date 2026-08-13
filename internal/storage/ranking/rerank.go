@@ -128,13 +128,9 @@ func (c VectorSearchCandidates) Rerank(ctx context.Context, j Judge, query strin
 		}
 	}
 
-	res, rerr := rebuild(reordered)
-	if rerr != nil {
-		// Unreachable: every candidate here came out of this set. Kept because
-		// "unreachable" is a claim about today's callers, and a reranker that
-		// cannot rerank returns the order the caller had.
-		out.Degraded, out.Err = 1, rerr
-		return c, out
-	}
-	return res, out
+	// Every candidate here came out of this set, so the re-emission cannot fail and
+	// there is no failure path left to degrade through: the only ways this method
+	// keeps the caller's order are the three refusals above, which is the whole of
+	// what the gate promises.
+	return fromAdmitted(reordered), out
 }
