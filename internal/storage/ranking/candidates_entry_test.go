@@ -58,6 +58,12 @@ var (
 	// `Chunk{}` on a miss would be manufacturing the value the type exists to keep out
 	// of a ranking rather than reporting that it found nothing.
 	chunkMakers = map[string]bool{"NewChunk": true}
+	// partMakers may CONSTRUCT a non-empty Part. One, for the same reason: Part{} is
+	// "no partition is known" and is legitimate everywhere, while a FILLED Part claims
+	// a partition was in hand, and NewPart is where that claim is checked. A helper
+	// that assembled `Part{ordinal: n, known: true}` would be manufacturing exactly the
+	// difference between a provisional chunk and a resolved one.
+	partMakers = map[string]bool{"NewPart": true}
 	// vectorReEmitters may call fromAdmitted — the function that turns a bare
 	// []Candidate into a set claiming every one of them carries a usable vector.
 	// Handed a lexical set's items it would produce exactly the value the type
@@ -154,27 +160,32 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 
 	joined := strings.Join(violations, "\n")
 	for _, want := range []string{
-		"r1FillsASetLiteral",        // R1: a vector set literal with fields in it
-		"r1FillsALexicalSetLiteral", // R1: and the lexical one
-		"r2ConstructsACandidate",    // R2: a candidate built outside an admission
-		"r2ScoresACandidateItself",  // R2: a relevance nobody computed
-		"r3WritesItems",             // R3: the original bypass shape
-		"r3WritesBookkeeping",       // R3: dims and seen
-		"r3SwapsTheBase",            // R3: the whole-base swap the split makes possible
-		"r4WritesAVector",           // R4: replacing an admitted vector
-		"r4WritesAVectorElement",    // R4: writing through one
-		"r6EmbedsTheBase",           // R6: an embedded base promotes admission
-		"r7ReEmitsLexicalItems",     // R7: lexical items laundered into a vector set
-		"r8ComputesACosine",         // R8: vector arithmetic on the unconstrained type
-		"r9WritesTheFile",           // R9: a candidate re-pointed at another document
-		"r9WritesTheChunk",          // R9: …or at another part of the same one
-		"r9WritesTheOrdinal",        // R9: …or the same rewrite one level down, inside the Chunk
-		"r10BuildsAChunk",           // R10: a chunk assembled past the one place "real" is checked
-		"r10ReturnsTheZeroChunk",    // R10: …including the zero value, which names nothing
+		"r1FillsASetLiteral",          // R1: a vector set literal with fields in it
+		"r1FillsALexicalSetLiteral",   // R1: and the lexical one
+		"r2ConstructsACandidate",      // R2: a candidate built outside an admission
+		"r2ScoresACandidateItself",    // R2: a relevance nobody computed
+		"r3WritesItems",               // R3: the original bypass shape
+		"r3WritesBookkeeping",         // R3: dims and seen
+		"r3SwapsTheBase",              // R3: the whole-base swap the split makes possible
+		"r4WritesAVector",             // R4: replacing an admitted vector
+		"r4WritesAVectorElement",      // R4: writing through one
+		"r6EmbedsTheBase",             // R6: an embedded base promotes admission
+		"r7ReEmitsLexicalItems",       // R7: lexical items laundered into a vector set
+		"r8ComputesACosine",           // R8: vector arithmetic on the unconstrained type
+		"r9WritesTheFile",             // R9: a candidate re-pointed at another document
+		"r9WritesTheChunk",            // R9: …or at another part of the same one
+		"r9WritesTheOrdinal",          // R9: …or the same rewrite one level down, inside the Chunk
+		"r10BuildsAChunk",             // R10: a chunk assembled past the one place "real" is checked
+		"r10ReturnsTheZeroChunk",      // R10: …including the zero value, which names nothing
+		"r9WritesTheOffset",           // R9: the position moved under a measurement
+		"r9PromotesAProvisionalChunk", // R9: an unresolved chunk made to claim it was resolved
+		"r11BuildsAPart",              // R11: a partition claimed where none was read
 	} {
 		require.Contains(t, joined, want,
 			"the scanner did not flag %s; the rule it exercises has stopped working", want)
 	}
+	require.NotContains(t, joined, "unknownPartIsFine",
+		"the empty Part is 'no partition is known', which every provisional chunk holds; flagging it would make the unresolved state unrepresentable")
 	require.NotContains(t, joined, "zeroValueIsFine",
 		"the zero value is the legitimate construction and must not be flagged — a rule that flags everything catches nothing")
 	// The fixture's lexical Add constructs a candidate with a nil vector, which is
@@ -284,6 +295,14 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 						if !chunkMakers[where] {
 							note(node.Pos(), where, "constructs a Chunk; only NewChunk may, because that is where it is checked to name something")
 						}
+					case tn == "Part":
+						// R11: a FILLED Part may only be built by NewPart. The EMPTY one
+						// is the unknown part, which is a legitimate value anywhere — it
+						// is what every provisional chunk holds — so it is not flagged,
+						// exactly as an empty set literal is not.
+						if len(node.Elts) > 0 && !partMakers[where] {
+							note(node.Pos(), where, "fills a Part literal; only NewPart may claim a partition was known")
+						}
 					}
 				case *ast.AssignStmt:
 					for _, lhs := range node.Lhs {
@@ -314,7 +333,7 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 								what = "writes an element of a candidate's vector"
 							}
 							note(node.Pos(), where, what+"; vectors are immutable after admission and re-emissions share them")
-						case "file", "chunk", "ordinal":
+						case "file", "chunk", "ordinal", "offset", "part", "known":
 							// R9: NO function may rewrite what a candidate REFERS TO. It
 							// is R4's rule for the other half of the same fact: a
 							// candidate's vector and its chunk are one measurement, and a
@@ -323,11 +342,14 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 							// something it did not — with a relevance that still looked
 							// computed, and nothing in the result to show it.
 							//
-							// It names three fields because the pair became a type: the
-							// candidate's chunk, and the chunk's own file and ordinal.
-							// Governing only the outer field would leave `c.chunk.ordinal
-							// = n` — the same rewrite, one level down, on a value the
-							// constructor had already checked.
+							// It names every field of the nest, because the pair became a
+							// type and then grew one: the candidate's chunk, the chunk's
+							// file, part and offset, and the part's own ordinal and
+							// known. Governing only the outer field would leave
+							// `c.chunk.part.ordinal = n` — the same rewrite, two levels
+							// down, on a value the constructor had already checked — and
+							// `known` in particular is the difference between a
+							// provisional chunk and one that claims it was resolved.
 							note(node.Pos(), where, "writes a candidate's "+field+
 								"; what a candidate refers to is fixed when it is measured")
 						}

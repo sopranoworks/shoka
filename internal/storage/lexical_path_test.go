@@ -120,17 +120,19 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 	found := map[string]vectorindex.ChunkVec{
 		"indexed.md": {Ordinal: 0, StartLine: 0, EndLine: 1, Vector: []float64{1, 0, 0, 0}},
 	}
-	ranked, unranked := ranking.FromLexicalSearchCandidates(half, func(f ranking.FileRef) ([]float64, ranking.Chunk) {
-		c, ok := found[f.Path]
-		if !ok {
-			// Nothing found names no part, and the zero Chunk is what says so. It is
-			// the value the conversion refuses, which is how "the index does not hold
-			// this file" reaches the rejected side.
+	ranked, unranked := ranking.FromLexicalSearchCandidates(half, func(prov ranking.Chunk) ([]float64, ranking.Chunk) {
+		c, ok := found[prov.Key()]
+		if !ok || prov.Offset() < c.StartLine || prov.Offset() >= c.EndLine {
+			// No stored part contains the position. The zero Chunk is what says so, and
+			// it is the value the conversion refuses — which is how "the index holds no
+			// part covering this" reaches the rejected side.
 			return nil, ranking.Chunk{}
 		}
-		part, err := ranking.NewChunk(f, c.Ordinal)
+		part, err := ranking.NewPart(c.Ordinal)
 		require.NoError(t, err)
-		return c.Vector, part
+		resolved, err := ranking.NewChunk(prov.File(), part, prov.Offset()-c.StartLine)
+		require.NoError(t, err)
+		return c.Vector, resolved
 	})
 	require.Contains(t, ranked.Keys(), "indexed.md")
 	require.NotContains(t, ranked.Keys(), "unindexed.md")
@@ -196,7 +198,7 @@ func TestSemanticHalfRelevanceIsTheScansOwnSimilarity(t *testing.T) {
 	}
 	s.setVectorProjectReady("ns", "proj")
 
-	sem, semChunks, err := s.vectorSearchChunksVecs(st, query, hybridCandidatePool)
+	sem, semChunks, _, err := s.vectorSearchChunksVecs(st, query, hybridCandidatePool, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, sem, "the fixture must produce a semantic half to compare")
 
@@ -251,7 +253,7 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 	}
 	s.setVectorProjectReady("ns", "proj")
 
-	sem, semChunks, err := s.vectorSearchChunksVecs(st, query, hybridCandidatePool)
+	sem, semChunks, _, err := s.vectorSearchChunksVecs(st, query, hybridCandidatePool, nil)
 	require.NoError(t, err)
 	require.Len(t, sem, 6, "every file clears the floor on this fixture")
 
@@ -259,7 +261,7 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 	require.Equal(t, 6, half.Len())
 	got := map[string]int{}
 	for cd := range half.All() {
-		got[cd.Key()] = cd.Chunk().Ordinal()
+		got[cd.Key()] = cd.Chunk().Part().Ordinal()
 	}
 	require.Equal(t, wantOrdinal, got,
 		"each candidate must name the chunk whose vector scored its file")
@@ -271,56 +273,129 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 	}
 }
 
-// TestLexicalCandidateNamesThePartItsTermsAreIn is the lexical half's counterpart to
-// TestSemanticCandidateNamesTheChunkThatScoredIt, and it is engineered the same way:
-// each document puts the query's terms in a DIFFERENT, known section, so a candidate
-// that reported a fixed part, the first one, or the last one fails here.
+// TestConvertedLexicalCandidateNamesThePartItsTermsAreIn is what
+// TestLexicalCandidateNamesThePartItsTermsAreIn became.
 //
-// What it pins is the claim BM25's side now makes — that the part is where the score's
-// term mass actually is — rather than merely that a number is present.
-func TestLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
+// That test pinned an attribution the lexical half computed for itself, by partitioning
+// each document a second time. The half no longer does that: it names a POSITION, and
+// the conversion resolves that position against the partition the index already holds.
+// So the claim moves to where the part is now decided, and it is the same claim — the
+// part must be the RIGHT one.
+//
+// Engineered as TestSemanticCandidateNamesTheChunkThatScoredIt is: each document puts the
+// query's terms in a different, known section, so a candidate reporting a fixed part, the
+// first, or the last fails. The offset is checked too, because it is part-relative and a
+// document-relative one would still look plausible.
+func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
 
-	// Three heading sections per document, so SplitHeadings numbers them 0, 1, 2 (no
-	// frontmatter, no preamble). Only ONE of them holds the query's terms.
-	section := func(heading, body string) string {
-		return fmt.Sprintf("# %s\n\n%s\n\n", heading, body)
-	}
+	// Three heading sections of four lines each: section k spans [4k, 4k+4).
+	const linesPerSection = 4
+	const termLine = 2 // the body line within a section
 	const filler = "mountain paths and the long walk between them, nothing else at all"
 	wantOrdinal := map[string]int{}
 	for i := 0; i < 6; i++ {
 		path := fmt.Sprintf("doc%d.md", i)
 		where := i % 3
-		var sb string
+		body := ""
 		for sec := 0; sec < 3; sec++ {
-			body := filler
+			text := filler
 			if sec == where {
-				body = "the beacon was rebuilt last spring, and the harbour with it; beacon again"
+				text = "the beacon was rebuilt last spring, and the harbour with it; beacon again"
 			}
-			sb += section(fmt.Sprintf("section %d", sec), body)
+			body += fmt.Sprintf("# section %d\n\n%s\n\n", sec, text)
 		}
-		_, err := s.Write(ctx, "sess", "ns", "proj", path, sb, nil)
+		_, err := s.Write(ctx, "sess", "ns", "proj", path, body, nil)
 		require.NoError(t, err)
 		wantOrdinal[path] = where
 	}
-	require.False(t, s.VectorConfigured(), "no embedder: the part is named without one")
+
+	const dims = 4
+	query := []float64{1, 0, 0, 0}
+	emb := &scriptedEmbedder{dims: dims, vec: map[string][]float64{"beacon harbour": query}}
+	s.SetVectorConfig(&VectorIndexConfig{Embedder: emb, Model: "test-model", Dimensions: dims})
+	st, err := s.vectorFor("ns", "proj")
+	require.NoError(t, err)
+	for i := 0; i < 6; i++ {
+		path := fmt.Sprintf("doc%d.md", i)
+		chunks := make([]vectorindex.ChunkVec, 3)
+		for c := range chunks {
+			// Distinct vectors, and the BEST one is deliberately NOT the one holding the
+			// terms: a resolution that quietly fell back to the best chunk would pass
+			// this test if they agreed.
+			v := []float64{0.1, 0, 0, 0}
+			v[(c+1)%dims] = 1
+			chunks[c] = vectorindex.ChunkVec{
+				Ordinal:   c,
+				StartLine: c * linesPerSection,
+				EndLine:   c*linesPerSection + linesPerSection,
+				Vector:    v,
+			}
+		}
+		require.NoError(t, st.PutFileChunks(path, []byte(path), chunks))
+	}
+	s.setVectorProjectReady("ns", "proj")
 
 	_, lexOrder, _ := s.lexicalHalf("ns", "proj", "beacon harbour", hybridCandidatePool)
 	require.Len(t, lexOrder, 6, "every document is ranked; the fixture measures all of them")
+	for _, h := range lexOrder {
+		require.Equal(t, wantOrdinal[h.Path]*linesPerSection+termLine, h.Line,
+			"%s: the provisional position is the line the terms are on", h.Path)
+	}
 
-	half := lexicalHalfCandidates(lexOrder, s.log())
+	// The search's own wiring: the position resolves inside the read that yields the
+	// vector, and the conversion is what turns the provisional chunk into a part.
+	chunks := make(map[string]chunkRef, len(lexOrder))
+	for _, h := range lexOrder {
+		v := s.chunkVecsForPath(st, h.Path, query, h.Line)
+		require.True(t, v.Resolved, "%s: no stored part contains line %d", h.Path, h.Line)
+		part, ok := resolvedChunkAt(h.Path, v.AtLine, h.Line, s.log())
+		require.True(t, ok)
+		chunks[h.Path] = chunkRef{Vector: v.AtLine.Vector, Chunk: part}
+	}
+	converted := rankableLexicalHalf(lexicalHalfCandidates(lexOrder, s.log()), chunks, s.log())
+	require.Equal(t, 6, converted.Len(), "every candidate resolved")
+
 	got := map[string]int{}
-	for cd := range half.All() {
-		got[cd.Key()] = cd.Chunk().Ordinal()
+	for cd := range converted.All() {
+		require.True(t, cd.Chunk().Resolved())
+		require.Equal(t, termLine, cd.Chunk().Offset(),
+			"%s: the offset is relative to the PART, not to the document", cd.Key())
+		got[cd.Key()] = cd.Chunk().Part().Ordinal()
 	}
 	require.Equal(t, wantOrdinal, got,
-		"each candidate must name the section its query terms are in")
+		"each converted candidate must name the part its query terms are in")
+}
 
-	// And naming a part changes nothing a caller sees: the offset a lexical hit reports
-	// on this path is still 0, which is what "no position was determined" has always
-	// meant here. Carrying a part internally must not start reporting one.
+// TestNoEmbeddingPathReportsNoPosition is §5's other half: a provisional chunk carries a
+// real line, and none of it reaches the caller.
+//
+// With no embedder there is no partition, so there is nothing to resolve the position
+// against and nothing to report. The offset a lexical hit reports stays 0 with a nil
+// ChunkOffset, which is what "no position was determined" has always meant here.
+func TestNoEmbeddingPathReportsNoPosition(t *testing.T) {
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	ctx := context.Background()
+
+	for i := 0; i < 3; i++ {
+		_, err := s.Write(ctx, "sess", "ns", "proj", fmt.Sprintf("doc%d.md", i),
+			"# title\n\nfiller line\n\n# body\n\nthe beacon was rebuilt, and the harbour with it\n", nil)
+		require.NoError(t, err)
+	}
+	require.False(t, s.VectorConfigured())
+
+	_, lexOrder, _ := s.lexicalHalf("ns", "proj", "beacon harbour", hybridCandidatePool)
+	require.NotEmpty(t, lexOrder)
+	for _, h := range lexOrder {
+		require.Positive(t, h.Line, "%s: the half did find a position", h.Path)
+	}
+	for cd := range lexicalHalfCandidates(lexOrder, s.log()).All() {
+		require.False(t, cd.Chunk().Resolved(), "%s: there is no partition to resolve against", cd.Key())
+	}
+
 	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10)
 	require.NoError(t, err)
 	lexical := 0
@@ -331,5 +406,5 @@ func TestLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 			assert.Nil(t, m.ChunkOffset, "%s", m.Path)
 		}
 	}
-	require.Equal(t, 6, lexical, "all six reach the caller as lexical additions")
+	require.Equal(t, 3, lexical, "all three reach the caller as lexical additions")
 }

@@ -5,110 +5,176 @@ import (
 	"fmt"
 )
 
-// The two ways a chunk can fail to name something real. They are separate sentinels
-// for the same reason the vector rejections are: a caller that wants to distinguish
-// them uses errors.Is rather than reading a string, and the two mean different things —
-// one is "no document", the other is "no such part of it".
+// The ways a chunk can fail to name something real. Separate sentinels for the same
+// reason the vector rejections are: a caller that wants to distinguish them uses
+// errors.Is rather than reading a string, and each means a different thing — no
+// document, no such part, no such position.
 var (
 	// ErrUnnamedChunk is a chunk with no file. It is what the ZERO VALUE is: the one
 	// Chunk another package can produce without calling NewChunk, and the one every
 	// admission refuses.
 	ErrUnnamedChunk = errors.New("ranking: chunk names no file")
-	// ErrNegativeOrdinal is a part index below zero. Chunk ordinals are 0-based
-	// positions in document order (chunking.Chunk.Ordinal), so a negative one names
-	// no part of any document.
-	ErrNegativeOrdinal = errors.New("ranking: chunk's ordinal is negative")
+	// ErrNegativeOrdinal is a part index below zero. Parts are 0-based positions in
+	// document order (chunking.Chunk.Ordinal), so a negative one names no part.
+	ErrNegativeOrdinal = errors.New("ranking: part's ordinal is negative")
+	// ErrNegativeOffset is a position before the start of what it is measured from.
+	ErrNegativeOffset = errors.New("ranking: chunk's offset is negative")
+	// ErrUnresolvedChunk is a provisional chunk offered where a resolved one is
+	// required. It is not a malformed value — a provisional chunk is a legitimate,
+	// fully-named thing — it is one that has not yet been resolved against a partition,
+	// and a similarity is between a query and a PART.
+	ErrUnresolvedChunk = errors.New("ranking: chunk names no part of a known partition")
 )
 
-// Chunk names WHICH DOCUMENT a candidate refers to and WHICH PART of that document —
-// one fact, in one type.
+// Part is WHICH part of a document, when a partition is known — or the absence of one.
 //
-// # Why the pair is one type
+// # Why this is a type and not an int
 //
-// It used to be two fields on the candidate: a FileRef, which was a type, and an int,
-// which was not. So a candidate could hold ordinal 0 meaning the first part of the
-// document and ordinal 0 meaning nobody set one, and nothing could tell those apart —
-// which is how the previous report came to describe a lexical candidate as carrying "an
-// unread zero" and treat that as tolerable.
+// Because the absence has to be representable and must not collide with part 0. An int
+// cannot do that: 0 is the first part and is also what an unset int is, which is exactly
+// the confusion Chunk was made to end. A named zero VALUE of a named type can: Part{} is
+// "no partition is known", Part.Known says so, and no caller has to remember a sentinel.
 //
-// The cause was not that one kind of candidate has no part. It was that the field could
-// not refuse to exist: a raw int represents a state that must not occur, so a rule
-// outside the value has to be trusted to keep it from occurring. A type that is
-// constructible only when it names something real has no such state, so there is no
-// rule to trust and no reader wondering which zero this is.
+// Its fields are unexported, so the only Part another package can build is that zero
+// value. NewPart is the only way to name a real one, and TestAddIsTheOnlyWayIn's R11
+// fails on a Part composite literal anywhere in this package outside it.
+//
+// The zero value is meaningful and is not an error: a provisional chunk holds one.
+type Part struct {
+	// ordinal is the part's 0-based position in document order — the store's own name
+	// for it, and what the index's chunk key is built from.
+	ordinal int
+	// known distinguishes "part 0" from "no partition". It is a discriminant and not a
+	// convenience: both states occur, both are legitimate, and the alternative is a
+	// sentinel ordinal, which is the convention this type exists to avoid.
+	known bool
+}
+
+// NewPart names part `ordinal` of some document's partition.
+func NewPart(ordinal int) (Part, error) {
+	if ordinal < 0 {
+		return Part{}, fmt.Errorf("%w: %d", ErrNegativeOrdinal, ordinal)
+	}
+	return Part{ordinal: ordinal, known: true}, nil
+}
+
+// Known reports whether a partition is known at all. It is the question a reader and the
+// conversion ask; Ordinal is only meaningful when it is true.
+func (p Part) Known() bool { return p.known }
+
+// Ordinal is the part's position in document order. It reads 0 for an unknown part,
+// which is why Known is the question to ask first — and why nothing in this package
+// branches on Ordinal without it.
+func (p Part) Ordinal() int { return p.ordinal }
+
+// Chunk names WHICH DOCUMENT a candidate refers to, WHERE IN IT it was found, and —
+// when a partition is known — WHICH PART that position falls in.
+//
+// # Resolved and provisional
+//
+// A chunk is RESOLVED when its part is known: the offset is then relative to that
+// part's start, and the part is one the index holds. It is PROVISIONAL when the part is
+// not known: the whole document is the part, and the offset is from the document's
+// start.
+//
+// Provisional is legible from the value — Resolved() — and not from a convention. There
+// is no sentinel ordinal to remember, no negative to test for, and no doc comment a
+// reader has to have read: the absence lives in Part's zero value, which is the only
+// Part another package can build, and the only one NewChunk will accept without one
+// having been named.
+//
+// Both states are named things. Neither is Chunk{}, which names no document at all and
+// which Candidates.admit refuses (candidates.go).
+//
+// # The offset is a LINE, and that is not a detail
+//
+// It is a 0-based line index, not a byte offset. The directive that asked for this
+// called it a byte offset, and a byte offset is indeed what the scanning loop sees — but
+// the partition a provisional chunk is resolved AGAINST speaks lines: vectorindex.ChunkVec
+// carries StartLine and EndLine and nothing else positional. Resolving a byte offset
+// against a line span would need the document's text, i.e. a re-read of the file — which
+// is precisely the cost this design exists to remove. Counting lines costs one increment
+// per newline in a loop that already visits every rune.
+//
+// It is also the unit the RESULT reports (SearchMatch.Offset), so nothing has to be
+// converted at the far end either.
 //
 // # What it holds, and why only that
 //
-// The file, and the part's ordinal. FileRef is COMPOSED IN rather than subsumed: what
-// identifies a document and what identifies a part of one are different questions with
-// different answers, and the search asks the first on its own — the result set is keyed
-// by path, and Key() is the path — while nothing asks the second without the first.
-// Folding the path into this type as a bare string would have made Chunk the only way
-// to say "this file", which is a claim the retrieval halves cannot always support (see
-// below on what the lexical half names).
+//   - the file — FileRef composed in, not subsumed: which document is a question the
+//     search asks on its own (the result set is keyed by path, and Key is that path),
+//     and which part of it is not;
+//   - the part — the store's own name for a part, or the absence of one;
+//   - the offset — where in the part, or in the document.
 //
-// What is deliberately NOT here:
-//
-//   - the line span (StartLine/EndLine). vectorindex.ChunkVec carries one and the
-//     RESULT reports one, but a span is where a part IS, not which part it is: two
-//     spans can be adjacent, overlapping or recomputed by a re-index, while the ordinal
-//     is the store's own stable name for the part and is what the chunk key is built
-//     from (vectorindex.go:218, path plus the ordinal as a big-endian uint32);
-//   - the chunk's text. The ranking never reads it — the reranker is handed the
-//     result's excerpt, which is provenance and belongs to the result set;
-//   - a "whole document" alternative to an ordinal. It would be an unnamed part with a
-//     name, and every reader would have to handle it. Both halves name a real part; see
-//     the storage side for how the lexical half names one.
+// What is deliberately NOT here: the line SPAN (a span is where a part is, not which
+// part it is, and it is renumbered by a re-index while the ordinal is stable), the
+// chunk's text (the ranking never reads it; the reranker is handed the result's excerpt,
+// which is provenance), and any "whole document" alternative to a part — that is what
+// provisional IS, and giving it a second spelling would put a reader back to guessing.
 //
 // # The zero value is not a chunk
 //
-// Every field is unexported and NewChunk is the only constructor (enforced by
-// TestAddIsTheOnlyWayIn's R10, which fails on a Chunk composite literal anywhere in
-// this package outside NewChunk). So the only Chunk another package can build is
-// Chunk{}, whose file is empty — and Candidates.admit refuses it (candidates.go), which
-// is what makes "no candidate in any ranking holds a part it did not name" a property
-// of the types rather than a promise about the code.
+// Every field is unexported and NewChunk is the only constructor (R10 fails on a Chunk
+// composite literal anywhere in this package outside it). So the only Chunk another
+// package can build is Chunk{}, whose file is empty — and admission refuses it, which is
+// what makes "no candidate in any ranking holds a position nothing named" a property of
+// the types rather than a promise about the code.
 type Chunk struct {
-	// file is which document this part belongs to. It is also the candidate's
-	// identity: Key is file.Path.
+	// file is which document this position is in. It is also the candidate's identity:
+	// Key is file.Path.
 	file FileRef
-	// ordinal is which part, 0-based in document order — the p of Sim(Q, Chunk(D, p)),
-	// named the way the store names it.
-	ordinal int
+	// part is which part of that document the position falls in, or the zero Part when
+	// no partition is known. See Resolved.
+	part Part
+	// offset is where: lines from the part's start when part is known, lines from the
+	// document's start when it is not.
+	offset int
 }
 
-// NewChunk names part `ordinal` of `file`, or says why that is not a part of a
-// document.
+// NewChunk names a position in a document, and which part that position falls in when
+// the caller knows a partition.
 //
-// It is the ONLY constructor, and it is exported because the storage side is where both
-// halves learn which part they measured: the semantic half from the chunk whose vector
-// scored the file, the lexical half from the part its query terms are concentrated in.
-// Neither of those facts is available inside this package, so a package-private
-// constructor would only have moved the problem.
+// It is the ONLY constructor, for both states, which is what keeps "a provisional chunk
+// is a named thing" true rather than aspirational: there is no second entry point whose
+// checks could differ, and no way to make one of either state without passing through
+// this.
+//
+//	NewChunk(f, Part{}, 41)    a provisional chunk: line 41 of the document
+//	NewChunk(f, p, 3)          a resolved chunk: line 3 of part p
 //
 // What it can and cannot check, said plainly. It verifies that the file is named and
-// that the ordinal could be a part index. It CANNOT verify that the document has that
-// many parts — that would need the store, which is the wrong side of the dependency
-// (see FromLexicalSearchCandidates on why this package does not open an index). What
-// the type therefore guarantees is that a chunk names A file and A part of it, and
-// what the caller owes is that the part is one the document has. Every caller in the
-// repository takes the ordinal from the partition it just computed or from the record
-// it just read, which is the strongest form that guarantee can take from here.
-func NewChunk(file FileRef, ordinal int) (Chunk, error) {
+// that the offset could be a position. It CANNOT verify that the document has that part
+// or that many lines — that would need the store, which is the wrong side of the
+// dependency (see FromLexicalSearchCandidates on why this package does not open an
+// index). What the type guarantees is that a chunk names a file and a position in it;
+// what a RESOLVED chunk additionally means is that whoever named the part had the
+// partition in hand, which in this repository is only ever the conversion, reading the
+// records it is resolving against.
+func NewChunk(file FileRef, part Part, offset int) (Chunk, error) {
 	if file.Path == "" {
 		return Chunk{}, ErrUnnamedChunk
 	}
-	if ordinal < 0 {
-		return Chunk{}, fmt.Errorf("%w: %q at %d", ErrNegativeOrdinal, file.Path, ordinal)
+	if offset < 0 {
+		return Chunk{}, fmt.Errorf("%w: %q at %d", ErrNegativeOffset, file.Path, offset)
 	}
-	return Chunk{file: file, ordinal: ordinal}, nil
+	return Chunk{file: file, part: part, offset: offset}, nil
 }
 
-// File is the document this part belongs to.
+// File is the document this position is in.
 func (c Chunk) File() FileRef { return c.file }
 
-// Ordinal is which part of that document, 0-based in document order.
-func (c Chunk) Ordinal() int { return c.ordinal }
+// Part is which part of that document the position falls in, or the unknown part.
+func (c Chunk) Part() Part { return c.part }
+
+// Offset is where: lines from the part's start when the part is known, lines from the
+// document's start when it is not.
+func (c Chunk) Offset() int { return c.offset }
+
+// Resolved reports whether this chunk names a part of a known partition. A false means
+// the chunk is provisional — the whole document, offset from its start — and is the one
+// thing FromLexicalSearchCandidates is there to change.
+func (c Chunk) Resolved() bool { return c.part.Known() }
 
 // Key is the file's path, which is a candidate's identity in a ranking. It is derived
 // rather than stored, on the same reasoning that keeps Candidate.Key derived: a key
