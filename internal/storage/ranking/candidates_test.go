@@ -1,6 +1,7 @@
 package ranking
 
 import (
+	"context"
 	"math"
 	"testing"
 
@@ -85,22 +86,65 @@ func TestAddAcceptsAndPreservesOrder(t *testing.T) {
 		"the caller's order is the ranking; this type does not second-guess it")
 }
 
-// TestAddCopiesTheVector pins the guarantee's lifetime. A set whose contents a
-// caller can still rewrite is not a set that guarantees its contents.
-func TestAddCopiesTheVector(t *testing.T) {
+// TestAddTakesTheVectorWithoutCopying pins the contract Add actually has: it TAKES
+// the caller's slice. Every set that holds the candidate reads the array the search
+// decoded, which is the whole saving.
+//
+// It replaces TestAddCopiesTheVector, which asserted the opposite and — worth
+// recording rather than quietly deleting — **passed either way**. That test mutated
+// the caller's slice and then asserted an MMR order over two candidates; but MMR's
+// first pick is unconditional and the second was the only one left, so the order was
+// the same whether the vector had been copied or aliased. It read like a proof and
+// proved nothing. The assertion below cannot be satisfied by a copy.
+func TestAddTakesTheVectorWithoutCopying(t *testing.T) {
 	v := vec(1, 0)
 	var c VectorSearchCandidates
 	require.NoError(t, c.Add("a.md", 1, v))
-	require.NoError(t, c.Add("b.md", 1, vec(0, 1)))
 
-	v[0], v[1] = math.NaN(), 0 // the caller mutates the slice it handed over
+	require.Same(t, &v[0], &c.items[0].vector[0],
+		"Add must not copy: the set and the caller name the same array")
 
-	// Orthogonal vectors, so the redundancy penalty is a real 0 and the selection is
-	// well defined. If the set had aliased v, this cosine would be NaN and the
-	// selection would depend on comparison accidents.
+	// The consequence, stated as behaviour rather than left implicit: a caller that
+	// writes to the slice afterwards IS visible to the set. That is not a bug being
+	// pinned, it is the contract — a vector is an immutable value, and a caller that
+	// mutates one has broken the contract, which R4 and internal/storage's R5 exist
+	// to prevent anyone doing.
+	v[0] = 2
+	r, ok := c.Relevance("a.md")
+	require.True(t, ok)
+	require.Equal(t, 1.0, r)
+	require.Equal(t, 2.0, c.items[0].vector[0])
+}
+
+// TestDerivedSetsSeeTheSameArrayAsTheCaller carries the sharing all the way through
+// the pipeline: what Add took, MMR, RRF and Rerank all still name. If any stage
+// reintroduced a copy this fails, which is what keeps the method one method.
+func TestDerivedSetsSeeTheSameArrayAsTheCaller(t *testing.T) {
+	v0, v1 := unit(1, 0), unit(0, 1)
+	var c VectorSearchCandidates
+	require.NoError(t, c.Add("a.md", 1.0, v0))
+	require.NoError(t, c.Add("b.md", 0.5, v1))
+
 	sel, err := c.MMR(0.5, 0)
 	require.NoError(t, err)
-	require.Equal(t, []string{"a.md", "b.md"}, sel.Keys())
+	require.Same(t, &v0[0], &sel.items[0].vector[0], "MMR's selection shares the caller's array")
+
+	var other VectorSearchCandidates
+	require.NoError(t, other.Add("c.md", 9, unit(1, 1)))
+	fused := RRF(sel, other)
+	for i, k := range fused.Keys() {
+		if k == "a.md" {
+			require.Same(t, &v0[0], &fused.items[i].vector[0], "RRF's fusion shares it too")
+		}
+	}
+
+	out, _ := fused.Rerank(context.Background(),
+		judgeStub([]float64{1, 2, 3}), "q", func(string) string { return "p" })
+	for i, k := range out.Keys() {
+		if k == "a.md" {
+			require.Same(t, &v0[0], &out.items[i].vector[0], "and so does the reranked set")
+		}
+	}
 }
 
 // TestCosineNeedsNoGuards states the consequence of the type's guarantee at the one

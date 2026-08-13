@@ -122,13 +122,40 @@ type VectorSearchCandidates struct {
 // handle it by keeping the document in the RESULT while leaving it out of the
 // ranking, which is the only honest thing to do with a document nothing can measure.
 //
-// The vector is COPIED. The set's guarantee is about its contents for the whole of
-// its life, and a guarantee that a caller can revoke afterwards by writing to a
-// slice it still holds is not one. The copy is O(dims) per candidate, which is the
-// price of the guarantee being a property rather than a promise.
+// # The vector is NOT copied, and that is one rule rather than two
+//
+// Add takes the caller's slice as it is. It used to copy, on the reasoning that a
+// guarantee a caller can revoke by writing to a slice it still holds is not one —
+// but that reasoning proves too much, because it is exactly the reasoning
+// fromAdmitted stopped applying inside the package, and the property it rests on
+// is not a property of the package at all.
+//
+// A candidate's vector is an EMBEDDING READ OUT OF AN INDEX. Nothing in this system
+// has cause to write one: MMR, RRF and the reranker read and compare; normalising or
+// projecting produces a new vector rather than overwriting an old one; and the only
+// code in the repository that ever assigns to one is vectorindex.decodeChunk, which
+// is where a vector comes into existence in the first place. The value is immutable
+// by its nature, not by a local convention, so the same method applies on both sides
+// of this function's signature.
+//
+// # What the caller owes, and what enforces it
+//
+//   - The contract: Add TAKES the vector. A caller must not retain the slice and
+//     write to it afterwards. It may keep reading it — every set that holds the
+//     candidate reads the same array, which is the point.
+//   - What enforces it inside this package: TestAddIsTheOnlyWayIn's R4, which fails
+//     on any assignment to a candidate's vector or to an element of one.
+//   - What enforces it outside: TestVectorsAreNeverWritten in internal/storage,
+//     which scans the whole of internal/storage/ — the only tree that can import
+//     this package, because this package is under internal/ — and permits an
+//     assignment to a vector only in decodeChunk.
+//   - What neither enforces: a write made THROUGH a slice rather than to it, such as
+//     copy(v, …). Nothing in the repository does that, and the limit is stated
+//     rather than papered over.
 //
 // Checks run in a fixed order — presence, width, finiteness, non-zero, uniqueness —
-// so a candidate that fails more than one always reports the same reason.
+// so a candidate that fails more than one always reports the same reason. They read
+// the caller's slice and do not retain a second copy of it.
 func (c *VectorSearchCandidates) Add(key string, relevance float64, vector []float64) error {
 	if vector == nil {
 		return fmt.Errorf("%w: %q", ErrNilVector, key)
@@ -162,26 +189,23 @@ func (c *VectorSearchCandidates) Add(key string, relevance float64, vector []flo
 	c.items = append(c.items, candidate{
 		key:       key,
 		relevance: relevance,
-		vector:    append([]float64(nil), vector...),
+		vector:    vector,
 	})
 	return nil
 }
 
 // fromAdmitted builds a set from candidates this package ALREADY ADMITTED. It is
-// the internal counterpart of Add, and the whole of the difference is that it does
-// neither of the two things Add does beyond appending: it does not validate, and it
-// does not copy the vector.
+// the internal counterpart of Add, and the difference between them is now only that
+// it does not validate: neither copies the vector.
 //
-// # Why neither is needed here
+// # Why validating again is not needed here
 //
-// Add validates because the caller's vector is unvalidated, and copies because a
-// slice the caller kept is a guarantee the caller can revoke. Neither reason
-// survives inside the package. Every element of items came out of a set, so it was
-// finite, non-zero, of the set's width and uniquely keyed when it went in; and its
-// backing array belongs to this package, because Add copied it away from whoever
-// handed it over and nothing outside can reach it. Re-checking and re-copying would
-// be establishing the same guarantee a second and a third time — which is what MMR
-// and RRF were doing, at roughly 738 KB per search.
+// Add validates because the caller's vector is unvalidated. That reason does not
+// survive inside the package: every element of items came out of a set, so it was
+// finite, non-zero, of the set's width and uniquely keyed when it went in.
+// Re-checking would be establishing the same guarantee a second and a third time —
+// which is what MMR and RRF were doing, at roughly 738 KB per search when they were
+// re-copying too.
 //
 // # What it still does
 //
@@ -192,11 +216,12 @@ func (c *VectorSearchCandidates) Add(key string, relevance float64, vector []flo
 //
 // # Why sharing the vectors is safe
 //
-// Because nothing in this package ever writes to a candidate's vector after
-// admission. That is not a promise: TestAddIsTheOnlyWayIn's R4 fails on any
-// assignment to the field or to an element of it, ANYWHERE in the package — not
-// merely outside this function — and TestDerivedSetIsNotDisturbedByItsSource pins
-// the behaviour from the other side.
+// Because a vector is never written after it is decoded, anywhere — see Add for the
+// whole of the argument and for what enforces it on each side of this package's
+// boundary. Inside, that is TestAddIsTheOnlyWayIn's R4, which fails on any
+// assignment to the field or to an element of it, ANYWHERE in the package, not
+// merely outside this function; TestDerivedSetIsNotDisturbedByItsSource pins the
+// behaviour from the other side.
 //
 // What would break if something later did write one: the write would reach through
 // every set derived from that one, and since the search chains MMR into RRF into
