@@ -118,6 +118,14 @@ const (
 // and I3 extend IndexRecord additively (zero-valued new fields), so they do not
 // bump this; a bump is reserved for an incompatible on-disk layout change, which
 // — because the store is disposable — simply triggers a rebuild.
+//
+// The BM25 statistics (lexical.go) do NOT bump it either, though they are not an
+// additive field that reads as its zero value: an index written before them holds no
+// postings, and a search trusting that would find nothing where it used to find matches.
+// A version bump would fix that by throwing away every project's bigram records too, to
+// re-derive data that is perfectly good. The narrower trigger is to ask the index the
+// question directly — records but no statistics — which storage.reconcileIndex does, and
+// which storage.lexicalHalf covers in the meantime by answering from the corpus walk.
 const CurrentSchemaVersion = "1"
 
 const (
@@ -236,9 +244,15 @@ func (idx *Index) Close() error {
 // Path returns the index's filesystem path (useful for logging).
 func (idx *Index) Path() string { return idx.path }
 
-// PutRecord inserts or updates the record at a within-project path. The path is
-// normalised to forward-slash form (no leading "/").
-func (idx *Index) PutRecord(p string, rec IndexRecord) error {
+// PutRecord inserts or updates the record at a within-project path, together with the
+// document's BM25 statistics. The path is normalised to forward-slash form (no leading
+// "/").
+//
+// One transaction for both. The bigram record and the lexical statistics are derived from
+// the same bytes at the same moment, and a crash that left one written and the other not
+// would leave a document findable by substring and unfindable by term, or the reverse —
+// so they commit together or not at all.
+func (idx *Index) PutRecord(p string, rec IndexRecord, lex LexDoc) error {
 	np := normalizePath(p)
 	if np == "" {
 		return fmt.Errorf("index: cannot put a record at an empty path")
@@ -252,7 +266,10 @@ func (idx *Index) PutRecord(p string, rec IndexRecord) error {
 		if err != nil {
 			return err
 		}
-		return b.Put([]byte(np), val)
+		if perr := b.Put([]byte(np), val); perr != nil {
+			return perr
+		}
+		return putLex(tx, np, lex)
 	})
 }
 
@@ -264,11 +281,16 @@ func (idx *Index) DeleteRecord(p string) error {
 		return nil
 	}
 	return idx.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(filesBucket))
-		if b == nil {
-			return nil
+		if b := tx.Bucket([]byte(filesBucket)); b != nil {
+			if derr := b.Delete([]byte(np)); derr != nil {
+				return derr
+			}
 		}
-		return b.Delete([]byte(np))
+		// The document's postings go with it. A posting left behind would keep the
+		// document scoring for terms it no longer has anywhere — and would keep
+		// inflating those terms' df, which is a corpus-wide error from a single-file
+		// operation.
+		return deleteLex(tx, np)
 	})
 }
 
@@ -303,7 +325,7 @@ func (idx *Index) GetRecord(p string) (IndexRecord, bool, error) {
 // rebuild the repair sweep performs from working-tree bytes (I1 build order §3.3,
 // decision 4): the files bucket is dropped and recreated so stale paths cannot
 // survive, then every record is written and the marker advanced — all-or-nothing.
-func (idx *Index) ReplaceAll(records map[string]IndexRecord, commit string) error {
+func (idx *Index) ReplaceAll(records map[string]IndexRecord, lex map[string]LexDoc, commit string) error {
 	return idx.db.Update(func(tx *bolt.Tx) error {
 		if b := tx.Bucket([]byte(filesBucket)); b != nil {
 			if err := tx.DeleteBucket([]byte(filesBucket)); err != nil {
@@ -326,6 +348,12 @@ func (idx *Index) ReplaceAll(records map[string]IndexRecord, commit string) erro
 			if err := b.Put([]byte(np), val); err != nil {
 				return err
 			}
+		}
+		// The lexical statistics are rebuilt in the same transaction and on the same
+		// terms: both buckets dropped, so no stale posting can survive a rebuild, and
+		// the counters recomputed from the records rather than adjusted.
+		if lerr := replaceAllLex(tx, lex); lerr != nil {
+			return lerr
 		}
 		meta, err := tx.CreateBucketIfNotExists([]byte(metaBucket))
 		if err != nil {
