@@ -75,7 +75,7 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 	half := func(order []string) ranking.VectorSearchCandidates {
 		var out ranking.VectorSearchCandidates
 		for _, p := range order {
-			at, perr := ranking.NewPart(0)
+			at, perr := ranking.NewPart(0, 0)
 			require.NoError(t, perr)
 			part, perr := ranking.NewChunk(ranking.FileRef{Path: p}, at, 0)
 			require.NoError(t, perr)
