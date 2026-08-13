@@ -101,7 +101,7 @@ func TestAddTakesTheVectorWithoutCopying(t *testing.T) {
 	var c VectorSearchCandidates
 	require.NoError(t, c.Add("a.md", 1, v))
 
-	require.Same(t, &v[0], &c.items[0].vector[0],
+	require.Same(t, &v[0], &c.base.items[0].vector[0],
 		"Add must not copy: the set and the caller name the same array")
 
 	// The consequence, stated as behaviour rather than left implicit: a caller that
@@ -113,7 +113,7 @@ func TestAddTakesTheVectorWithoutCopying(t *testing.T) {
 	r, ok := c.Relevance("a.md")
 	require.True(t, ok)
 	require.Equal(t, 1.0, r)
-	require.Equal(t, 2.0, c.items[0].vector[0])
+	require.Equal(t, 2.0, c.base.items[0].vector[0])
 }
 
 // TestDerivedSetsSeeTheSameArrayAsTheCaller carries the sharing all the way through
@@ -127,14 +127,14 @@ func TestDerivedSetsSeeTheSameArrayAsTheCaller(t *testing.T) {
 
 	sel, err := c.MMR(0.5, 0)
 	require.NoError(t, err)
-	require.Same(t, &v0[0], &sel.items[0].vector[0], "MMR's selection shares the caller's array")
+	require.Same(t, &v0[0], &sel.base.items[0].vector[0], "MMR's selection shares the caller's array")
 
 	var other VectorSearchCandidates
 	require.NoError(t, other.Add("c.md", 9, unit(1, 1)))
 	fused := RRF(sel, other)
 	for i, k := range fused.Keys() {
 		if k == "a.md" {
-			require.Same(t, &v0[0], &fused.items[i].vector[0], "RRF's fusion shares it too")
+			require.Same(t, &v0[0], &fused.base.items[i].vector[0], "RRF's fusion shares it too")
 		}
 	}
 
@@ -142,7 +142,7 @@ func TestDerivedSetsSeeTheSameArrayAsTheCaller(t *testing.T) {
 		judgeStub([]float64{1, 2, 3}), "q", func(string) string { return "p" })
 	for i, k := range out.Keys() {
 		if k == "a.md" {
-			require.Same(t, &v0[0], &out.items[i].vector[0], "and so does the reranked set")
+			require.Same(t, &v0[0], &out.base.items[i].vector[0], "and so does the reranked set")
 		}
 	}
 }

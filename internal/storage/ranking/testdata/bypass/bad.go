@@ -2,10 +2,16 @@
 // self-test. It never builds and is never imported: the go tool ignores testdata
 // entirely, so nothing here reaches a compiler.
 //
-// Every function below is one of the bypasses the anchor exists to catch, written
+// Every declaration below is one of the bypasses the anchor exists to catch, written
 // the way somebody would plausibly write it while meaning well. The self-test scans
 // this directory and fails if any of them slips through — because a rule whose
 // detector has quietly stopped working looks exactly like a rule that is passing.
+//
+// Two of them are the shapes the two-type split created, and they are the reason the
+// fixture grew: a whole base swapped between the leaves, and a lexical set's items
+// handed to the vector re-emitter. Both type-check. Neither writes a vector, fills a
+// literal or constructs a candidate, so every rule that existed before the split
+// passes them.
 package bypass
 
 type candidate struct {
@@ -14,41 +20,65 @@ type candidate struct {
 	vector    []float64
 }
 
-type VectorSearchCandidates struct {
-	dims  int
+type Candidates struct {
 	seen  map[string]struct{}
 	items []candidate
 }
 
-// r1FillsASetLiteral assembles a set past both writers. The zero value
+type VectorSearchCandidates struct {
+	base Candidates
+	dims int
+}
+
+type LexicalSearchCandidates struct {
+	base Candidates
+}
+
+// r1FillsASetLiteral assembles a set past every writer. The zero value
 // VectorSearchCandidates{} is fine and must stay fine; this is not the zero value.
-func r1FillsASetLiteral(items []candidate) VectorSearchCandidates {
-	return VectorSearchCandidates{items: items, dims: 3}
+func r1FillsASetLiteral(base Candidates) VectorSearchCandidates {
+	return VectorSearchCandidates{base: base, dims: 3}
+}
+
+// r1FillsALexicalSetLiteral is the same shape on the other leaf. It matters even
+// though the lexical type constrains nothing: a set assembled here is one whose
+// uniqueness map and ranking were never agreed with each other, and it is one
+// conversion away from the vector side.
+func r1FillsALexicalSetLiteral(base Candidates) LexicalSearchCandidates {
+	return LexicalSearchCandidates{base: base}
 }
 
 // r2ConstructsACandidate is the shape that matters most: a helper that makes a
-// candidate out of data nothing validated. It does not even have to reach items to
-// be a way in.
+// candidate out of data nothing validated. It does not even have to reach a ranking
+// to be a way in.
 func r2ConstructsACandidate(key string, vec []float64) candidate {
 	return candidate{key: key, relevance: 1, vector: vec}
 }
 
 // r3WritesItems is the original bypass shape — a helper that appends to the ranking
-// without going through either permitted writer.
-func r3WritesItems(c *VectorSearchCandidates, extra []candidate) {
+// without going through the one permitted writer.
+func r3WritesItems(c *Candidates, extra []candidate) {
 	c.items = append(c.items, extra...)
 }
 
-// r3WritesBookkeeping widens the set's own description of itself.
-func r3WritesBookkeeping(c *VectorSearchCandidates, n int) {
+// r3WritesBookkeeping widens a set's own description of itself.
+func r3WritesBookkeeping(c *VectorSearchCandidates, b *Candidates, n int) {
 	c.dims = n
-	c.seen = make(map[string]struct{})
+	b.seen = make(map[string]struct{})
 }
 
-// r4WritesAVector replaces an admitted vector. Sets derived through fromAdmitted
+// r3SwapsTheBase is the first bypass the split created. Both leaves hold a
+// Candidates, so this type-checks, writes no vector, constructs no candidate and
+// fills no literal — and it installs a ranking the vector constraint never saw into
+// the type whose entire promise is that it did.
+func r3SwapsTheBase(v *VectorSearchCandidates, l LexicalSearchCandidates) {
+	v.base = l.base
+}
+
+// r4WritesAVector replaces an admitted vector. Sets derived through a re-emission
 // share backing arrays, so this would reach through every set derived from this one.
-func r4WritesAVector(c *VectorSearchCandidates, vec []float64) {
-	c.items[0].vector = vec
+func r4WritesAVector(c *candidate, vec []float64) {
+	c.vector = vec
 }
 
 // r4WritesAVectorElement is the same hazard one level down, and the reason the rule
@@ -57,8 +87,42 @@ func r4WritesAVectorElement(c *candidate, i int, v float64) {
 	c.vector[i] = v
 }
 
-// zeroValueIsFine exists so the fixture also proves the rule is not simply
-// flagging everything: this is the legitimate construction and must NOT be flagged.
+// r6EmbedsTheBase is the bypass the SHAPE would have created. Embedding promotes
+// Candidates.admit into this type, so `x.admit(cd)` compiles and reads exactly like
+// a method the type declares — and it appends a candidate without anything having
+// applied that type's constraint. Nothing here has to be written wrong; the
+// declaration is the bypass.
+type r6EmbedsTheBase struct {
+	Candidates
+	dims int
+}
+
+// r7ReEmitsLexicalItems is the second bypass the split created, and the quietest.
+// fromAdmitted's parameter is []candidate, which a lexical set's items satisfy, so
+// this produces a VectorSearchCandidates every one of whose members may have a nil
+// vector — with no assignment, no literal and no construction for the other rules to
+// notice.
+func r7ReEmitsLexicalItems(l LexicalSearchCandidates) VectorSearchCandidates {
+	return fromAdmitted(l.base.items)
+}
+
+// r8ComputesACosine puts vector arithmetic on the type that promises no vectors.
+// This is 8cb435c in miniature: once the operation exists, something has to guarantee
+// its input, and the only place left to put that guarantee is a gate over a path that
+// never needed one.
+func (c LexicalSearchCandidates) r8ComputesACosine(v []float64) float64 {
+	return cosine(c.base.items[0].vector, v)
+}
+
+// lexicalAddIsAllowedToSkipTheVectorRule is the DESIGN, not a bypass, and must NOT be
+// flagged: the lexical set constrains nothing, so its Add constructing a candidate
+// with a nil vector is the whole point of there being two types.
+func (c *LexicalSearchCandidates) Add(key string, relevance float64, vector []float64) error {
+	return c.base.admit(candidate{key: key, relevance: relevance, vector: vector})
+}
+
+// zeroValueIsFine exists so the fixture also proves the rule is not simply flagging
+// everything: this is the legitimate construction and must NOT be flagged.
 func zeroValueIsFine() VectorSearchCandidates {
 	return VectorSearchCandidates{}
 }

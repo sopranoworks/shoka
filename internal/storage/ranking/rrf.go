@@ -50,18 +50,18 @@ const K = 60
 // halves are meaningful. Neither can leave the result invalid, so there is nothing
 // for a caller to handle and the signature says so.
 func RRF(a, b VectorSearchCandidates) VectorSearchCandidates {
-	scores := make(map[string]float64, len(a.items)+len(b.items))
-	for i, it := range a.items {
+	scores := make(map[string]float64, a.base.Len()+b.base.Len())
+	for i, it := range a.base.items {
 		scores[it.key] += 1.0 / float64(K+i+1)
 	}
-	for i, it := range b.items {
+	for i, it := range b.base.items {
 		scores[it.key] += 1.0 / float64(K+i+1)
 	}
 
 	// a first, so a shared key's vector is a's: b's copy is the one skipped below.
-	merged := make([]candidate, 0, len(a.items)+len(b.items))
-	merged = append(merged, a.items...)
-	merged = append(merged, b.items...)
+	merged := make([]candidate, 0, a.base.Len()+b.base.Len())
+	merged = append(merged, a.base.items...)
+	merged = append(merged, b.base.items...)
 	sort.SliceStable(merged, func(i, j int) bool {
 		si, sj := scores[merged[i].key], scores[merged[j].key]
 		if si != sj {
