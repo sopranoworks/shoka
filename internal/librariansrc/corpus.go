@@ -44,9 +44,17 @@ type VectorSearcher interface {
 //
 // A searcher that offers only VectorSearch (the test fakes, which inject synthetic
 // semantic results) still works: Search falls back to running the two halves
-// itself. Both paths finish through storage.OrderHybrid, so they cannot disagree
-// about ordering — only about how many lexical hits carry a score, which is a
-// limit of what an injected fake can supply.
+// itself.
+//
+// The two paths fuse the same way — reciprocal-rank fusion at the same damping
+// constant, with the same path tie-break — but they do not fuse the same rankings,
+// and that is deliberate rather than an oversight. The production path fuses each
+// half's OWN retrieval output; the fallback has no halves to hand, so it fuses the
+// two rankings storage.OrderHybrid derives from the merged set's score columns. The
+// difference shows on an entry carrying a score its half never ranked it for — an
+// exact match is scored with no similarity floor, and that cosine is not a rank the
+// semantic scan returned — which the production path leaves ranked by nothing rather
+// than granting it a position on an axis it was never retrieved on.
 type HybridSearcher interface {
 	SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int) (storage.HybridSearchResult, error)
 }
@@ -357,7 +365,10 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 // hybridSearch is the production path: one call that runs both halves, scores
 // EVERY lexical hit with a real cosine (no floor, so a low-similarity exact match
 // stays visible and distinguishable rather than being assumed relevant), and
-// returns them already ordered by storage.OrderHybrid.
+// returns them already ranked — each half de-duplicated on its own scale, the two
+// fused, and a judge given the last word where one is installed. The librarian and
+// the search_files tool get that ordering from the same function, so the two tools
+// cannot rank a corpus differently.
 //
 // The librarian differs from the search_files tool surface in one way, and it is
 // deliberate: the tool never drops a lexical hit, whereas the librarian must fit a
