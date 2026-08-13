@@ -23,11 +23,11 @@ func TestCalcRelevanceBetweenComputesTheCosine(t *testing.T) {
 		{"partial", unit(1, 1, 0), 1 / math.Sqrt2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cd, err := CalcRelevanceBetween(q, tc.v, FileRef{Path: "a.md"}, 0)
+			cd, err := CalcRelevanceBetween(q, tc.v, chunkOf("a.md", 0))
 			require.NoError(t, err)
 			require.InDelta(t, tc.want, cd.relevance, 1e-12)
 			require.Equal(t, "a.md", cd.Key())
-			require.Equal(t, "a.md", cd.File().Path)
+			require.Equal(t, "a.md", cd.Key())
 			require.Same(t, &tc.v[0], &cd.vector[0],
 				"the candidate carries the vector it was measured with, uncopied")
 		})
@@ -41,7 +41,7 @@ func TestCalcRelevanceBetweenIsTheOnlyWayToScoreAVectorCandidate(t *testing.T) {
 	q := unit(1, 0)
 	var c VectorSearchCandidates
 	for _, v := range [][]float64{unit(1, 0), unit(1, 1), unit(0, 1)} {
-		cd, err := CalcRelevanceBetween(q, v, FileRef{Path: string(rune('a' + len(c.Keys())))}, 0)
+		cd, err := CalcRelevanceBetween(q, v, chunkOf(string(rune('a'+len(c.Keys()))), 0))
 		require.NoError(t, err)
 		require.NoError(t, c.Add(cd))
 	}
@@ -73,7 +73,7 @@ func TestCalcRelevanceBetweenRejects(t *testing.T) {
 			{"a different width", vec(1, 0), ErrDimensionMismatch},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				_, err := CalcRelevanceBetween(good, tc.v, FileRef{Path: "a.md"}, 0)
+				_, err := CalcRelevanceBetween(good, tc.v, chunkOf("a.md", 0))
 				require.ErrorIs(t, err, tc.want)
 			})
 		}
@@ -95,7 +95,7 @@ func TestCalcRelevanceBetweenRejects(t *testing.T) {
 			{"NaN", vec(math.NaN(), 0, 0), ErrNotFiniteVector},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				_, err := CalcRelevanceBetween(tc.q, good, FileRef{Path: "a.md"}, 0)
+				_, err := CalcRelevanceBetween(tc.q, good, chunkOf("a.md", 0))
 				require.ErrorIs(t, err, tc.want)
 			})
 		}
@@ -103,7 +103,7 @@ func TestCalcRelevanceBetweenRejects(t *testing.T) {
 
 	// A rejection produces no candidate at all, rather than one with a relevance
 	// standing in for the computation that did not happen.
-	cd, err := CalcRelevanceBetween(good, nil, FileRef{Path: "a.md"}, 0)
+	cd, err := CalcRelevanceBetween(good, nil, chunkOf("a.md", 0))
 	require.Error(t, err)
 	require.Equal(t, Candidate{}, cd)
 	require.False(t, cd.IsValidForVectorSearch(),
@@ -159,17 +159,17 @@ func TestTheSetOwnsTheWidthRequirement(t *testing.T) {
 func TestRelevanceIsNeverAbsent(t *testing.T) {
 	q := unit(1, 0)
 
-	computed, err := CalcRelevanceBetween(q, unit(1, 1), FileRef{Path: "computed.md"}, 0)
+	computed, err := CalcRelevanceBetween(q, unit(1, 1), chunkOf("computed.md", 0))
 	require.NoError(t, err)
 	var v VectorSearchCandidates
 	require.NoError(t, v.Add(computed))
 	require.InDelta(t, 1/math.Sqrt2, v.Relevance("computed.md"), 1e-12)
 
 	var l LexicalSearchCandidates
-	require.NoError(t, l.Add(FileRef{Path: "bm25.md"}, 7.5))
+	require.NoError(t, l.Add(chunkOf("bm25.md", 0), 7.5))
 	require.Equal(t, 7.5, l.Relevance("bm25.md"), "BM25's own score, carried")
 
-	carried, _ := FromLexicalSearchCandidates(l, func(FileRef) ([]float64, int) { return unit(0, 1), 0 })
+	carried, _ := FromLexicalSearchCandidates(l, func(f FileRef) ([]float64, Chunk) { return unit(0, 1), chunkOf(f.Path, 0) })
 	require.Equal(t, 7.5, carried.Relevance("bm25.md"),
 		"the conversion carries the score across rather than computing a second one")
 

@@ -120,9 +120,17 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 	found := map[string]vectorindex.ChunkVec{
 		"indexed.md": {Ordinal: 0, StartLine: 0, EndLine: 1, Vector: []float64{1, 0, 0, 0}},
 	}
-	ranked, unranked := ranking.FromLexicalSearchCandidates(half, func(f ranking.FileRef) ([]float64, int) {
-		c := found[f.Path]
-		return c.Vector, c.Ordinal
+	ranked, unranked := ranking.FromLexicalSearchCandidates(half, func(f ranking.FileRef) ([]float64, ranking.Chunk) {
+		c, ok := found[f.Path]
+		if !ok {
+			// Nothing found names no part, and the zero Chunk is what says so. It is
+			// the value the conversion refuses, which is how "the index does not hold
+			// this file" reaches the rejected side.
+			return nil, ranking.Chunk{}
+		}
+		part, err := ranking.NewChunk(f, c.Ordinal)
+		require.NoError(t, err)
+		return c.Vector, part
 	})
 	require.Contains(t, ranked.Keys(), "indexed.md")
 	require.NotContains(t, ranked.Keys(), "unindexed.md")
@@ -251,7 +259,7 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 	require.Equal(t, 6, half.Len())
 	got := map[string]int{}
 	for cd := range half.All() {
-		got[cd.File().Path] = cd.Chunk()
+		got[cd.Key()] = cd.Chunk().Ordinal()
 	}
 	require.Equal(t, wantOrdinal, got,
 		"each candidate must name the chunk whose vector scored its file")
@@ -261,4 +269,67 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 	for _, r := range sem {
 		require.Equal(t, wantOrdinal[r.Path]*10, r.StartLine, "%s", r.Path)
 	}
+}
+
+// TestLexicalCandidateNamesThePartItsTermsAreIn is the lexical half's counterpart to
+// TestSemanticCandidateNamesTheChunkThatScoredIt, and it is engineered the same way:
+// each document puts the query's terms in a DIFFERENT, known section, so a candidate
+// that reported a fixed part, the first one, or the last one fails here.
+//
+// What it pins is the claim BM25's side now makes — that the part is where the score's
+// term mass actually is — rather than merely that a number is present.
+func TestLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	ctx := context.Background()
+
+	// Three heading sections per document, so SplitHeadings numbers them 0, 1, 2 (no
+	// frontmatter, no preamble). Only ONE of them holds the query's terms.
+	section := func(heading, body string) string {
+		return fmt.Sprintf("# %s\n\n%s\n\n", heading, body)
+	}
+	const filler = "mountain paths and the long walk between them, nothing else at all"
+	wantOrdinal := map[string]int{}
+	for i := 0; i < 6; i++ {
+		path := fmt.Sprintf("doc%d.md", i)
+		where := i % 3
+		var sb string
+		for sec := 0; sec < 3; sec++ {
+			body := filler
+			if sec == where {
+				body = "the beacon was rebuilt last spring, and the harbour with it; beacon again"
+			}
+			sb += section(fmt.Sprintf("section %d", sec), body)
+		}
+		_, err := s.Write(ctx, "sess", "ns", "proj", path, sb, nil)
+		require.NoError(t, err)
+		wantOrdinal[path] = where
+	}
+	require.False(t, s.VectorConfigured(), "no embedder: the part is named without one")
+
+	_, lexOrder, _ := s.lexicalHalf("ns", "proj", "beacon harbour", hybridCandidatePool)
+	require.Len(t, lexOrder, 6, "every document is ranked; the fixture measures all of them")
+
+	half := lexicalHalfCandidates(lexOrder, s.log())
+	got := map[string]int{}
+	for cd := range half.All() {
+		got[cd.Key()] = cd.Chunk().Ordinal()
+	}
+	require.Equal(t, wantOrdinal, got,
+		"each candidate must name the section its query terms are in")
+
+	// And naming a part changes nothing a caller sees: the offset a lexical hit reports
+	// on this path is still 0, which is what "no position was determined" has always
+	// meant here. Carrying a part internally must not start reporting one.
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10)
+	require.NoError(t, err)
+	lexical := 0
+	for _, m := range res.Matches {
+		if m.Match == "lexical" {
+			lexical++
+			assert.Equal(t, 0, m.Offset, "%s: the reported offset is unchanged", m.Path)
+			assert.Nil(t, m.ChunkOffset, "%s", m.Path)
+		}
+	}
+	require.Equal(t, 6, lexical, "all six reach the caller as lexical additions")
 }

@@ -51,6 +51,13 @@ var (
 		"LexicalSearchCandidates.Add": true,
 		"FromLexicalSearchCandidates": true,
 	}
+	// chunkMakers may CONSTRUCT a Chunk. There is one, and that is the point: a chunk
+	// names a real part of a real document, and NewChunk is where "real" is checked.
+	// A literal anywhere else would be a chunk assembled past that check — including
+	// the zero value, which is the one thing admission refuses, so a helper returning
+	// `Chunk{}` on a miss would be manufacturing the value the type exists to keep out
+	// of a ranking rather than reporting that it found nothing.
+	chunkMakers = map[string]bool{"NewChunk": true}
 	// vectorReEmitters may call fromAdmitted — the function that turns a bare
 	// []Candidate into a set claiming every one of them carries a usable vector.
 	// Handed a lexical set's items it would produce exactly the value the type
@@ -129,8 +136,8 @@ var (
 // passes because its detector stopped working is worse than no rule.
 func TestAddIsTheOnlyWayIn(t *testing.T) {
 	violations, scanned := scanEntryRules(t, ".")
-	require.GreaterOrEqual(t, scanned, 6,
-		"the scan found %d source files; the package has candidates.go, vector_candidates.go, lexical_candidates.go, mmr.go, rrf.go and rerank.go — the walker is broken", scanned)
+	require.GreaterOrEqual(t, scanned, 7,
+		"the scan found %d source files; the package has candidates.go, chunk.go, vector_candidates.go, lexical_candidates.go, mmr.go, rrf.go and rerank.go — the walker is broken", scanned)
 	require.Empty(t, violations)
 }
 
@@ -161,6 +168,9 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 		"r8ComputesACosine",         // R8: vector arithmetic on the unconstrained type
 		"r9WritesTheFile",           // R9: a candidate re-pointed at another document
 		"r9WritesTheChunk",          // R9: …or at another part of the same one
+		"r9WritesTheOrdinal",        // R9: …or the same rewrite one level down, inside the Chunk
+		"r10BuildsAChunk",           // R10: a chunk assembled past the one place "real" is checked
+		"r10ReturnsTheZeroChunk",    // R10: …including the zero value, which names nothing
 	} {
 		require.Contains(t, joined, want,
 			"the scanner did not flag %s; the rule it exercises has stopped working", want)
@@ -267,6 +277,13 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 						if !candidateMakers[where] {
 							note(node.Pos(), where, "constructs a candidate; only an admission or the conversion may")
 						}
+					case tn == "Chunk":
+						// R10: a Chunk may only be built by its constructor, which is
+						// what makes "constructible only when it names something real"
+						// mechanical rather than a convention.
+						if !chunkMakers[where] {
+							note(node.Pos(), where, "constructs a Chunk; only NewChunk may, because that is where it is checked to name something")
+						}
 					}
 				case *ast.AssignStmt:
 					for _, lhs := range node.Lhs {
@@ -297,14 +314,20 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 								what = "writes an element of a candidate's vector"
 							}
 							note(node.Pos(), where, what+"; vectors are immutable after admission and re-emissions share them")
-						case "file", "chunk":
+						case "file", "chunk", "ordinal":
 							// R9: NO function may rewrite what a candidate REFERS TO. It
 							// is R4's rule for the other half of the same fact: a
-							// candidate's vector, its file and its chunk are one
-							// measurement, and a function that changed the file or the
-							// chunk under a vector would leave a candidate claiming to
-							// have measured a document it did not — with a relevance that
-							// still looked computed, and nothing in the result to show it.
+							// candidate's vector and its chunk are one measurement, and a
+							// function that changed the document or the part under a
+							// vector would leave a candidate claiming to have measured
+							// something it did not — with a relevance that still looked
+							// computed, and nothing in the result to show it.
+							//
+							// It names three fields because the pair became a type: the
+							// candidate's chunk, and the chunk's own file and ordinal.
+							// Governing only the outer field would leave `c.chunk.ordinal
+							// = n` — the same rewrite, one level down, on a value the
+							// constructor had already checked.
 							note(node.Pos(), where, "writes a candidate's "+field+
 								"; what a candidate refers to is fixed when it is measured")
 						}

@@ -16,9 +16,13 @@ package bypass
 
 type FileRef struct{ Path string }
 
+type Chunk struct {
+	file    FileRef
+	ordinal int
+}
+
 type Candidate struct {
-	file      FileRef
-	chunk     int
+	chunk     Chunk
 	relevance float64
 	vector    []float64
 }
@@ -54,16 +58,16 @@ func r1FillsALexicalSetLiteral(base Candidates) LexicalSearchCandidates {
 // r2ConstructsACandidate is the shape that matters most: a helper that makes a
 // candidate out of data nothing validated. It does not even have to reach a ranking
 // to be a way in.
-func r2ConstructsACandidate(f FileRef, vec []float64) Candidate {
-	return Candidate{file: f, relevance: 1, vector: vec}
+func r2ConstructsACandidate(ch Chunk, vec []float64) Candidate {
+	return Candidate{chunk: ch, relevance: 1, vector: vec}
 }
 
 // r2ScoresACandidateItself is the shape CalcRelevanceBetween exists to prevent: a
 // vector candidate assembled with a relevance nobody computed from the two vectors.
 // It looks harmless — the number is even plausible — and it is how a ranking ends up
 // ordered by something no measurement produced.
-func r2ScoresACandidateItself(f FileRef, vec []float64) Candidate {
-	return Candidate{file: f, relevance: 0.99, vector: vec}
+func r2ScoresACandidateItself(ch Chunk, vec []float64) Candidate {
+	return Candidate{chunk: ch, relevance: 0.99, vector: vec}
 }
 
 // r3WritesItems is the original bypass shape — a helper that appends to the ranking
@@ -98,19 +102,44 @@ func r4WritesAVectorElement(c *Candidate, i int, v float64) {
 	c.vector[i] = v
 }
 
-// r9WritesTheFile re-points an admitted candidate at another document. Its vector,
-// its relevance and its chunk all still say they measured the first one — so the
-// ranking now holds a measurement of one file under the name of another, and there is
+// r9WritesTheChunk re-points an admitted candidate at another document, or another
+// part of one. Its vector and its relevance still say they measured the first — so the
+// ranking now holds a measurement of one thing under the name of another, and there is
 // nothing in the output to show it happened.
-func r9WritesTheFile(c *Candidate, f FileRef) {
-	c.file = f
+func r9WritesTheChunk(c *Candidate, ch Chunk) {
+	c.chunk = ch
 }
 
-// r9WritesTheChunk is the same hazard one level down: the file is right and the part
+// r9WritesTheFile is the same rewrite reaching INSIDE the chunk. It matters because
+// the chunk became a type: a rule that governed only the candidate's own field would
+// pass this, and it undoes NewChunk's check on a value that has already been admitted.
+func r9WritesTheFile(c *Candidate, f FileRef) {
+	c.chunk.file = f
+}
+
+// r9WritesTheOrdinal is the quietest of the three: the document is right and the part
 // of it is wrong, which is the version that survives review because the path looks
 // correct everywhere it is printed.
-func r9WritesTheChunk(c *Candidate, ord int) {
-	c.chunk = ord
+func r9WritesTheOrdinal(c *Candidate, ord int) {
+	c.chunk.ordinal = ord
+}
+
+// r10BuildsAChunk assembles a chunk past the one place a chunk is checked to name
+// something. It looks like a convenience — the fields are right there — and it is how
+// a candidate comes to refer to a part of a document that does not have one.
+func r10BuildsAChunk(f FileRef, ord int) Chunk {
+	return Chunk{file: f, ordinal: ord}
+}
+
+// r10ReturnsTheZeroChunk is the shape that reads as careful error handling and is the
+// worst of the two: a lookup that returns the ZERO chunk when it finds nothing hands
+// back a value naming no document at all, which is precisely what admission refuses.
+// Reporting the miss is the caller's job; manufacturing a chunk for it is not.
+func r10ReturnsTheZeroChunk(m map[string]Chunk, path string) Chunk {
+	if ch, ok := m[path]; ok {
+		return ch
+	}
+	return Chunk{}
 }
 
 // r6EmbedsTheBase is the bypass the SHAPE would have created. Embedding promotes
@@ -143,8 +172,8 @@ func (c LexicalSearchCandidates) r8ComputesACosine(v []float64) float64 {
 // lexicalAddIsAllowedToSkipTheVectorRule is the DESIGN, not a bypass, and must NOT be
 // flagged: the lexical set constrains nothing, so its Add constructing a candidate
 // with no vector at all is the whole point of there being two types.
-func (c *LexicalSearchCandidates) Add(f FileRef, relevance float64) error {
-	return c.base.admit(Candidate{file: f, relevance: relevance})
+func (c *LexicalSearchCandidates) Add(ch Chunk, relevance float64) error {
+	return c.base.admit(Candidate{chunk: ch, relevance: relevance})
 }
 
 // zeroValueIsFine exists so the fixture also proves the rule is not simply flagging
