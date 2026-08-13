@@ -116,8 +116,13 @@ func (c Candidates) rrf(b Candidates) []Candidate {
 // there is nothing for a caller to handle and the signature says so.
 func (c VectorSearchCandidates) RRF(b VectorSearchCandidates) VectorSearchCandidates {
 	fused := c.base.rrf(b.base)
+	// Filtered IN PLACE, into the slice rrf just built. That slice is this call's own —
+	// rrf makes it and returns it to exactly one caller, and fromAdmitted copies out of
+	// it — so there is nothing else that could observe the rewrite, and a second buffer
+	// here would be an allocation per search for a list that is read once. It shortens
+	// or leaves alone: kept never overtakes the read cursor.
+	kept := fused[:0]
 	dims := 0
-	kept := make([]Candidate, 0, len(fused))
 	for _, it := range fused {
 		if dims != 0 && len(it.vector) != dims {
 			continue
