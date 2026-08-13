@@ -193,10 +193,18 @@ func (c *VectorSearchCandidates) Add(key string, relevance float64, vector []flo
 // # Why sharing the vectors is safe
 //
 // Because nothing in this package ever writes to a candidate's vector after
-// admission. That is not a promise: TestAddIsTheOnlyWayIn fails on any assignment to
-// the field or to an element of it, anywhere in the package, and TestDerivedSetIsNotDisturbedByItsSource
-// pins the behaviour. If some later operation needed to mutate a vector in place, it
-// would have to copy first — and the anchor would stop it until it did.
+// admission. That is not a promise: TestAddIsTheOnlyWayIn's R4 fails on any
+// assignment to the field or to an element of it, ANYWHERE in the package — not
+// merely outside this function — and TestDerivedSetIsNotDisturbedByItsSource pins
+// the behaviour from the other side.
+//
+// What would break if something later did write one: the write would reach through
+// every set derived from that one, and since the search chains MMR into RRF into
+// Rerank, through every stage downstream of it. A ranking already computed would
+// change underneath its holder, with no error and nothing in the result to show it
+// happened — the worst shape a bug can take here, because the output still looks
+// like a measurement. An operation that genuinely needed to mutate a vector would
+// have to copy first, and R4 would stop it until it did.
 //
 // # Why no other package can reach it
 //
