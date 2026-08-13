@@ -7,31 +7,41 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The lexical set's whole content is what it does NOT do, so that is what these
-// assert: every vector a VectorSearchCandidates refuses, a LexicalSearchCandidates
-// takes, and the only thing it refuses is the one rule every ranking shares.
+// The lexical set's whole content is what it does NOT do, so that is what this
+// asserts: it takes a file and a score, it refuses nothing but a repeated file, and
+// there is no vector for a vector rule to have an opinion about.
 //
-// This is 8cb435c stated as a test. That commit applied a vector-search admission
-// rule to a path that performs no vector arithmetic, and a file the index did not yet
-// hold stopped being findable. Here that rule cannot be applied on this path, because
-// this type has no operation that would need it.
-func TestLexicalSetTakesWhatTheVectorSetRefuses(t *testing.T) {
+// This is 8cb435c stated as a test. That commit applied a vector-search admission rule
+// to a path that performs no vector arithmetic, and a file the index did not yet hold
+// stopped being findable. Here that rule cannot be applied on this path: the type has
+// no operation that would need it and, since the candidate began carrying the chunk
+// its vector came from, no vector either — a vector without its chunk is a half-stated
+// measurement, and this side has no chunk to state.
+func TestLexicalSetTakesEveryFileBM25Ranked(t *testing.T) {
 	var l LexicalSearchCandidates
-	require.NoError(t, l.Add("nil.md", 5.0, nil))
-	require.NoError(t, l.Add("empty.md", 4.0, []float64{}))
-	require.NoError(t, l.Add("zero.md", 3.0, vec(0, 0, 0)))
-	require.NoError(t, l.Add("nan.md", 2.0, vec(1, math.NaN())))
-	require.NoError(t, l.Add("inf.md", 1.0, vec(math.Inf(-1), 1)))
-	require.NoError(t, l.Add("narrow.md", 0.5, vec(1)), "widths are not compared: there is nothing to compare them for")
+	require.NoError(t, l.Add(FileRef{Path: "nil.md"}, 5.0))
+	require.NoError(t, l.Add(FileRef{Path: "empty.md"}, 4.0))
+	require.NoError(t, l.Add(FileRef{Path: "zero.md"}, 3.0))
+	require.NoError(t, l.Add(FileRef{Path: "nan.md"}, 2.0))
+	require.NoError(t, l.Add(FileRef{Path: "inf.md"}, 1.0))
+	require.NoError(t, l.Add(FileRef{Path: "narrow.md"}, 0.5))
 
 	require.Equal(t, 6, l.Len())
 	require.Equal(t, []string{"nil.md", "empty.md", "zero.md", "nan.md", "inf.md", "narrow.md"}, l.Keys(),
 		"BM25's order is the ranking, unchanged")
 	require.Equal(t, 3.0, l.Relevance("zero.md"))
 
-	// And each of those same vectors, offered to the vector set, is refused. Same
-	// data, different set, different answer — which is what "the constraint belongs
-	// to the set" means.
+	// Every one of them holds its file and no vector, so IsValidForVectorSearch is
+	// false for all of them — which is not a rejection, it is the reason the
+	// conversion exists.
+	for cd := range l.All() {
+		require.False(t, cd.IsValidForVectorSearch(), "%s", cd.Key())
+		require.Equal(t, cd.Key(), cd.File().Path)
+	}
+
+	// And the vectors those files WOULD be refused for, offered to the vector set,
+	// are refused there. Same data, different set, different answer — which is what
+	// "the constraint belongs to the set" means.
 	var v VectorSearchCandidates
 	require.ErrorIs(t, v.Add(cand("nil.md", 5.0, nil)), ErrNilVector)
 	require.ErrorIs(t, v.Add(cand("empty.md", 4.0, []float64{})), ErrEmptyVector)
@@ -44,8 +54,8 @@ func TestLexicalSetTakesWhatTheVectorSetRefuses(t *testing.T) {
 // it because it is the base's: a ranking is over distinct documents.
 func TestLexicalSetStillRefusesADuplicateKey(t *testing.T) {
 	var l LexicalSearchCandidates
-	require.NoError(t, l.Add("a.md", 9.0, nil))
-	require.ErrorIs(t, l.Add("a.md", 1.0, nil), ErrDuplicateKey)
+	require.NoError(t, l.Add(FileRef{Path: "a.md"}, 9.0))
+	require.ErrorIs(t, l.Add(FileRef{Path: "a.md"}, 1.0), ErrDuplicateKey)
 	require.Equal(t, 1, l.Len())
 	require.Equal(t, 9.0, l.Relevance("a.md"), "the set keeps the first entry and does not update it")
 }
@@ -55,27 +65,36 @@ func TestLexicalSetStillRefusesADuplicateKey(t *testing.T) {
 func TestConversionReturnsBothSides(t *testing.T) {
 	var l LexicalSearchCandidates
 	for _, k := range []string{"has.md", "none.md", "also-has.md", "also-none.md"} {
-		require.NoError(t, l.Add(k, 0, nil))
+		require.NoError(t, l.Add(FileRef{Path: k}, 0))
 	}
 	vectors := map[string][]float64{"has.md": unit(1, 0), "also-has.md": unit(0, 1)}
+	chunks := map[string]int{"has.md": 4, "also-has.md": 2}
 
-	accepted, rejected := FromLexicalSearchCandidates(l, func(k string) []float64 { return vectors[k] })
+	accepted, rejected := FromLexicalSearchCandidates(l, func(f FileRef) ([]float64, int) { return vectors[f.Path], chunks[f.Path] })
 
 	require.Equal(t, []string{"has.md", "also-has.md"}, accepted.Keys())
 	require.Equal(t, []string{"none.md", "also-none.md"}, rejected.Keys())
 	require.Equal(t, 2, accepted.Dims(), "the first accepted candidate fixes the width")
 	require.Equal(t, 4, l.Len(), "the input is untouched: conversion produces, it does not consume")
+
+	// The chunk comes across with the vector, because they are one fact: this
+	// candidate was measured on THAT part of the file.
+	got := map[string]int{}
+	for cd := range accepted.All() {
+		got[cd.File().Path] = cd.Chunk()
+	}
+	require.Equal(t, chunks, got)
 }
 
 // TestConversionCarriesRelevanceAndOrder pins that the conversion is a change of
 // TYPE and not of ranking: BM25's order and BM25's scores come out the other side.
 func TestConversionCarriesRelevanceAndOrder(t *testing.T) {
 	var l LexicalSearchCandidates
-	require.NoError(t, l.Add("top.md", 9.5, nil))
-	require.NoError(t, l.Add("mid.md", 4.25, nil))
-	require.NoError(t, l.Add("low.md", 0.75, nil))
+	require.NoError(t, l.Add(FileRef{Path: "top.md"}, 9.5))
+	require.NoError(t, l.Add(FileRef{Path: "mid.md"}, 4.25))
+	require.NoError(t, l.Add(FileRef{Path: "low.md"}, 0.75))
 
-	accepted, rejected := FromLexicalSearchCandidates(l, func(string) []float64 { return unit(1, 1) })
+	accepted, rejected := FromLexicalSearchCandidates(l, func(FileRef) ([]float64, int) { return unit(1, 1), 0 })
 	require.Equal(t, 0, rejected.Len())
 	require.Equal(t, []string{"top.md", "mid.md", "low.md"}, accepted.Keys())
 	for _, c := range []struct {
@@ -119,8 +138,8 @@ func TestConversionAppliesExactlyTheVectorSetsConstraint(t *testing.T) {
 			}
 
 			var l LexicalSearchCandidates
-			require.NoError(t, l.Add("k.md", 1, nil))
-			accepted, rejected := FromLexicalSearchCandidates(l, func(string) []float64 { return tc.vector })
+			require.NoError(t, l.Add(FileRef{Path: "k.md"}, 1))
+			accepted, rejected := FromLexicalSearchCandidates(l, func(FileRef) ([]float64, int) { return tc.vector, 0 })
 			require.Equal(t, tc.usable, accepted.Len() == 1,
 				"the conversion and Add must agree about %s", tc.name)
 			require.Equal(t, tc.usable, rejected.Len() == 0)
@@ -132,48 +151,57 @@ func TestConversionAppliesExactlyTheVectorSetsConstraint(t *testing.T) {
 // on the set being built rather than on the candidate alone.
 func TestConversionFixesTheWidthFromTheFirstAccepted(t *testing.T) {
 	var l LexicalSearchCandidates
-	require.NoError(t, l.Add("three.md", 3, nil))
-	require.NoError(t, l.Add("two.md", 2, nil))
-	require.NoError(t, l.Add("also-three.md", 1, nil))
+	require.NoError(t, l.Add(FileRef{Path: "three.md"}, 3))
+	require.NoError(t, l.Add(FileRef{Path: "two.md"}, 2))
+	require.NoError(t, l.Add(FileRef{Path: "also-three.md"}, 1))
 
 	widths := map[string][]float64{
 		"three.md": unit(1, 0, 0), "two.md": unit(0, 1), "also-three.md": unit(0, 0, 1),
 	}
-	accepted, rejected := FromLexicalSearchCandidates(l, func(k string) []float64 { return widths[k] })
+	accepted, rejected := FromLexicalSearchCandidates(l, func(f FileRef) ([]float64, int) { return widths[f.Path], 0 })
 	require.Equal(t, []string{"three.md", "also-three.md"}, accepted.Keys())
 	require.Equal(t, []string{"two.md"}, rejected.Keys(),
 		"a width the set has already fixed is refused, exactly as Add refuses it")
 	require.Equal(t, 3, accepted.Dims())
 }
 
-// TestConversionPrefersTheCandidatesOwnVector states the source rule: a retrieval
-// that determined a vector has better claim to it than a lookup handed in
-// afterwards. Shoka's BM25 half determines none, so in the live flow every candidate
-// takes the lookup's — but the rule is decided here rather than left to be a
-// coincidence of the caller.
-func TestConversionPrefersTheCandidatesOwnVector(t *testing.T) {
-	own, looked := unit(1, 0), unit(0, 1)
+// TestConversionTakesTheVectorAndTheChunkTogether replaces the old
+// "prefers the candidate's own vector" case, which no longer has a subject: a lexical
+// candidate carries no vector, so there is no second source for the conversion to
+// choose between. What is left to pin is that the two halves of one measurement arrive
+// together and are not separable — the vector the lookup returned and the chunk it
+// says that vector came from end up on the same candidate.
+func TestConversionTakesTheVectorAndTheChunkTogether(t *testing.T) {
+	v := unit(1, 0)
 	var l LexicalSearchCandidates
-	require.NoError(t, l.Add("own.md", 1, own))
-	require.NoError(t, l.Add("looked.md", 1, nil))
+	require.NoError(t, l.Add(FileRef{Path: "a.md"}, 1))
 
-	accepted, rejected := FromLexicalSearchCandidates(l, func(string) []float64 { return looked })
+	accepted, rejected := FromLexicalSearchCandidates(l, func(FileRef) ([]float64, int) { return v, 7 })
 	require.Equal(t, 0, rejected.Len())
-	require.Same(t, &own[0], &accepted.base.items[0].vector[0], "its own vector, kept")
-	require.Same(t, &looked[0], &accepted.base.items[1].vector[0], "the lookup's, for the one that had none")
+	require.Equal(t, 1, accepted.Len())
+	for cd := range accepted.All() {
+		require.Equal(t, 7, cd.Chunk(), "the chunk the lookup named, on the same candidate")
+		require.Equal(t, "a.md", cd.File().Path)
+	}
 }
 
-// TestConversionWithNoLookupRejectsEverythingVectorless keeps the nil case total: a
-// caller with no index to consult gets every vectorless candidate back on the
-// rejected side rather than a panic or a silently empty ranking.
-func TestConversionWithNoLookupRejectsEverythingVectorless(t *testing.T) {
+// TestConversionWithNoLookupRejectsEverything keeps the nil case total: a caller with
+// no index to consult gets the whole ranking back on the rejected side, in its own
+// order, rather than a panic or a silently empty result.
+//
+// It used to accept the one candidate that arrived carrying its own vector. That case
+// is gone with the parameter: a lexical candidate has no vector, so with nothing to
+// consult there is nothing to convert — which is precisely the no-embedding path, and
+// what it should produce is every file BM25 ranked, unranked by cosine and still there.
+func TestConversionWithNoLookupRejectsEverything(t *testing.T) {
 	var l LexicalSearchCandidates
-	require.NoError(t, l.Add("a.md", 2, nil))
-	require.NoError(t, l.Add("b.md", 1, unit(1, 1)))
+	require.NoError(t, l.Add(FileRef{Path: "a.md"}, 2))
+	require.NoError(t, l.Add(FileRef{Path: "b.md"}, 1))
 
 	accepted, rejected := FromLexicalSearchCandidates(l, nil)
-	require.Equal(t, []string{"b.md"}, accepted.Keys())
-	require.Equal(t, []string{"a.md"}, rejected.Keys())
+	require.Equal(t, 0, accepted.Len())
+	require.Equal(t, []string{"a.md", "b.md"}, rejected.Keys(), "in BM25's order, all of them")
+	require.Equal(t, 2.0, rejected.Relevance("a.md"), "with their scores")
 }
 
 // TestConversionSharesTheLookedUpArray carries the one-method rule across the new
@@ -182,9 +210,9 @@ func TestConversionWithNoLookupRejectsEverythingVectorless(t *testing.T) {
 func TestConversionSharesTheLookedUpArray(t *testing.T) {
 	v := unit(1, 0)
 	var l LexicalSearchCandidates
-	require.NoError(t, l.Add("a.md", 1, nil))
+	require.NoError(t, l.Add(FileRef{Path: "a.md"}, 1))
 
-	accepted, _ := FromLexicalSearchCandidates(l, func(string) []float64 { return v })
+	accepted, _ := FromLexicalSearchCandidates(l, func(FileRef) ([]float64, int) { return v, 0 })
 	require.Equal(t, 1, accepted.Len())
 	require.Same(t, &v[0], &accepted.base.items[0].vector[0],
 		"the conversion must not copy: one method on both sides of every admission")
@@ -195,8 +223,8 @@ func TestConversionSharesTheLookedUpArray(t *testing.T) {
 // scores and their order, so a caller can still rank them by what DID measure them.
 func TestTheRejectedSideIsARankingAndNotAList(t *testing.T) {
 	var l LexicalSearchCandidates
-	require.NoError(t, l.Add("high.md", 8.0, nil))
-	require.NoError(t, l.Add("low.md", 0.5, nil))
+	require.NoError(t, l.Add(FileRef{Path: "high.md"}, 8.0))
+	require.NoError(t, l.Add(FileRef{Path: "low.md"}, 0.5))
 
 	_, rejected := FromLexicalSearchCandidates(l, nil)
 	require.Equal(t, []string{"high.md", "low.md"}, rejected.Keys())
@@ -204,6 +232,6 @@ func TestTheRejectedSideIsARankingAndNotAList(t *testing.T) {
 
 	// And it is still a lexical set, so it can take another candidate without
 	// disturbing what it came from.
-	require.NoError(t, rejected.Add("later.md", 0.1, nil))
+	require.NoError(t, rejected.Add(FileRef{Path: "later.md"}, 0.1))
 	require.Equal(t, 2, l.Len())
 }

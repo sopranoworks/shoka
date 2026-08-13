@@ -75,7 +75,7 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 	half := func(order []string) ranking.VectorSearchCandidates {
 		var out ranking.VectorSearchCandidates
 		for _, p := range order {
-			cd, err := ranking.CalcRelevanceBetween(query, axis(dims, idx[p]), p)
+			cd, err := ranking.CalcRelevanceBetween(query, axis(dims, idx[p]), ranking.FileRef{Path: p}, 0)
 			require.NoError(t, err)
 			require.NoError(t, out.Add(cd))
 		}
@@ -91,8 +91,12 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 
 	// And the whole search path agrees: orderByRanking over the halves' fused ranking
 	// reproduces the order OrderHybrid derives from the score columns.
+	byPath := make(map[string]int, len(merged))
+	for i, m := range merged {
+		byPath[m.Path] = i
+	}
 	got := make([]string, 0, len(merged))
-	for _, m := range orderByRanking(merged, sem.RRF(lex).Keys()) {
+	for _, m := range orderByRanking(merged, byPath, sem.RRF(lex)) {
 		got = append(got, m.Path)
 	}
 	require.Equal(t, want, got)

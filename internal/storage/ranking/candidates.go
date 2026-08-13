@@ -57,6 +57,7 @@ package ranking
 import (
 	"errors"
 	"fmt"
+	"iter"
 )
 
 // ErrDuplicateKey is a key already in the set. It is the one rejection BOTH sets
@@ -67,8 +68,9 @@ import (
 // failure MMR exists to resolve.
 var ErrDuplicateKey = errors.New("ranking: candidate's key is already in the set")
 
-// Candidate is one entry: a key, the relevance that ranks it, and the vector it was
-// measured with — if it was measured with one.
+// Candidate is one entry: the file it refers to, which part of that file it was
+// measured on, the relevance that ranks it, and the vector it was measured with — the
+// last two of those present only if a vector search produced it.
 //
 // # Exported type, unexported fields
 //
@@ -89,6 +91,15 @@ var ErrDuplicateKey = errors.New("ranking: candidate's key is already in the set
 // (float64, bool): the bool asked a caller to reason about a state the type cannot be
 // in.
 //
+// # What it refers to
+//
+// A candidate that could not say which document and which part of it it refers to
+// would not be a candidate: nothing downstream could fetch its text or say what it
+// had ranked. So file is not optional and is the identity — Key is file.Path — and
+// chunk is present wherever a vector is, because a chunk is what a vector was computed
+// from. Carrying them is what let the search stop maintaining a parallel result set
+// and reconciling it against the ranking by string.
+//
 // # A vector is optional, and what requires one is the SET's business
 //
 // A candidate may carry a vector and may not. IsValidForVectorSearch
@@ -98,10 +109,62 @@ var ErrDuplicateKey = errors.New("ranking: candidate's key is already in the set
 // so VectorSearchCandidates.Add asks the candidate what it is and then adds the one
 // requirement only a set can have.
 type Candidate struct {
-	key       string
+	// file is which document this candidate refers to. It is also the candidate's
+	// identity: Key is file.Path, and the ranking's uniqueness is over files.
+	file FileRef
+	// chunk is which part of that document the vector came from — the p of
+	// Sim(Q, Chunk(D, p)) — named the way the store names it, by ordinal.
+	//
+	// It is meaningful exactly when vector is: the two arrive together, from the
+	// same lookup, because a chunk is what a vector was computed FROM. A candidate
+	// with no vector has no chunk, and IsValidForVectorSearch is what tells the two
+	// kinds apart. See the report for why the lexical half cannot supply one.
+	chunk     int
 	relevance float64
 	vector    []float64
 }
+
+// FileRef identifies the file a candidate refers to.
+//
+// # What it holds, and why only that
+//
+// A path, and nothing else. Three things were considered and rejected:
+//
+//   - namespace and project — fixed for the whole of a search (they are arguments to
+//     SearchFilesHybrid), so they distinguish no two candidates in any ranking this
+//     type can hold;
+//   - the content hash the vector index stores per file (vectorindex.Store.FileHash)
+//     — it exists and would say WHICH VERSION of the file was embedded, which is a
+//     real question, but nothing downstream asks it and reading it costs one bbolt
+//     lookup per candidate. A field nothing reads, paid for per candidate, is padding;
+//   - the merged result's index — that is result provenance, not a property of the
+//     file, and putting it here would recreate the coupling this type was widened to
+//     remove.
+//
+// It is a struct rather than a bare string because a candidate referring to a file is
+// a different claim from a candidate having a name, and because the two questions the
+// last three directives kept running together — what this refers to, and how it is
+// keyed — become one field and one accessor rather than two strings that can disagree.
+type FileRef struct {
+	// Path is the file's path within the project, in the same form the search and
+	// the store use it.
+	Path string
+}
+
+// File is the document this candidate refers to.
+func (c Candidate) File() FileRef { return c.file }
+
+// Chunk is which part of that document the candidate's vector came from. It is
+// meaningful only for a candidate that carries a vector; see the field.
+func (c Candidate) Chunk() int { return c.chunk }
+
+// Key is the candidate's identity in a ranking, which is its file's path. It is
+// derived rather than stored: a key beside a FileRef would be the same fact written
+// twice, and two places for one fact is two places to disagree.
+func (c Candidate) Key() string { return c.file.Path }
+
+// Relevance is what ranks this candidate, on its producing half's own scale.
+func (c Candidate) Relevance() float64 { return c.relevance }
 
 // Candidates is the base: a ranking of uniquely-keyed candidates, and the operations
 // over one that need no vector.
@@ -143,13 +206,13 @@ type Candidates struct {
 // could be skipped. TestAddIsTheOnlyWayIn's R2 enumerates the three functions that
 // may construct a candidate at all, which is what stops this being a way in.
 func (c *Candidates) admit(cd Candidate) error {
-	if _, dup := c.seen[cd.key]; dup {
-		return fmt.Errorf("%w: %q", ErrDuplicateKey, cd.key)
+	if _, dup := c.seen[cd.Key()]; dup {
+		return fmt.Errorf("%w: %q", ErrDuplicateKey, cd.Key())
 	}
 	if c.seen == nil {
 		c.seen = make(map[string]struct{})
 	}
-	c.seen[cd.key] = struct{}{}
+	c.seen[cd.Key()] = struct{}{}
 	c.items = append(c.items, cd)
 	return nil
 }
@@ -162,9 +225,26 @@ func (c Candidates) Len() int { return len(c.items) }
 func (c Candidates) Keys() []string {
 	out := make([]string, 0, len(c.items))
 	for _, it := range c.items {
-		out = append(out, it.key)
+		out = append(out, it.Key())
 	}
 	return out
+}
+
+// All iterates the ranking in its own order.
+//
+// It exists so a caller can ask the ranking what it holds instead of asking for a
+// list of keys and then looking each one up somewhere else. That is what the search
+// used to do — Keys() into a position map into a parallel result set — and the
+// candidates now carry enough (their file, their chunk, their relevance) that the
+// walk answers directly.
+func (c Candidates) All() iter.Seq[Candidate] {
+	return func(yield func(Candidate) bool) {
+		for _, it := range c.items {
+			if !yield(it) {
+				return
+			}
+		}
+	}
 }
 
 // Relevance is a key's relevance, or 0 for a key the ranking does not hold.
@@ -185,7 +265,7 @@ func (c Candidates) Keys() []string {
 // something needs it.
 func (c Candidates) Relevance(key string) float64 {
 	for _, it := range c.items {
-		if it.key == key {
+		if it.Key() == key {
 			return it.relevance
 		}
 	}
@@ -223,7 +303,7 @@ func baseFromAdmitted(items []Candidate) Candidates {
 	copy(out.items, items)
 	out.seen = make(map[string]struct{}, len(items))
 	for _, it := range out.items {
-		out.seen[it.key] = struct{}{}
+		out.seen[it.Key()] = struct{}{}
 	}
 	return out
 }

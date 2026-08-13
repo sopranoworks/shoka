@@ -68,7 +68,7 @@ var (
 	// input the type does not guarantee, and the way that goes wrong is a gate
 	// hoisted over a path with no vector arithmetic in it (8cb435c).
 	lexicalMethods = map[string]bool{
-		"Add": true, "Len": true, "Keys": true, "Relevance": true,
+		"Add": true, "Len": true, "Keys": true, "Relevance": true, "All": true,
 		// RRF reads a key's position and never a vector — see rrf.go. It is
 		// enumerated BY NAME rather than by a category ("fusion is fine"), because a
 		// category is what a later vector-aware method would arrive through.
@@ -159,6 +159,8 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 		"r6EmbedsTheBase",           // R6: an embedded base promotes admission
 		"r7ReEmitsLexicalItems",     // R7: lexical items laundered into a vector set
 		"r8ComputesACosine",         // R8: vector arithmetic on the unconstrained type
+		"r9WritesTheFile",           // R9: a candidate re-pointed at another document
+		"r9WritesTheChunk",          // R9: …or at another part of the same one
 	} {
 		require.Contains(t, joined, want,
 			"the scanner did not flag %s; the rule it exercises has stopped working", want)
@@ -295,6 +297,16 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 								what = "writes an element of a candidate's vector"
 							}
 							note(node.Pos(), where, what+"; vectors are immutable after admission and re-emissions share them")
+						case "file", "chunk":
+							// R9: NO function may rewrite what a candidate REFERS TO. It
+							// is R4's rule for the other half of the same fact: a
+							// candidate's vector, its file and its chunk are one
+							// measurement, and a function that changed the file or the
+							// chunk under a vector would leave a candidate claiming to
+							// have measured a document it did not — with a relevance that
+							// still looked computed, and nothing in the result to show it.
+							note(node.Pos(), where, "writes a candidate's "+field+
+								"; what a candidate refers to is fixed when it is measured")
 						}
 					}
 				}

@@ -56,10 +56,10 @@ const rrfK = 60
 func (c Candidates) rrf(b Candidates) []Candidate {
 	scores := make(map[string]float64, c.Len()+b.Len())
 	for i, it := range c.items {
-		scores[it.key] += 1.0 / float64(rrfK+i+1)
+		scores[it.Key()] += 1.0 / float64(rrfK+i+1)
 	}
 	for i, it := range b.items {
-		scores[it.key] += 1.0 / float64(rrfK+i+1)
+		scores[it.Key()] += 1.0 / float64(rrfK+i+1)
 	}
 
 	// The receiver first, so a shared key's vector is the receiver's: b's copy is the
@@ -68,28 +68,28 @@ func (c Candidates) rrf(b Candidates) []Candidate {
 	merged = append(merged, c.items...)
 	merged = append(merged, b.items...)
 	sort.SliceStable(merged, func(i, j int) bool {
-		si, sj := scores[merged[i].key], scores[merged[j].key]
+		si, sj := scores[merged[i].Key()], scores[merged[j].Key()]
 		if si != sj {
 			return si > sj
 		}
-		return merged[i].key < merged[j].key
+		return merged[i].Key() < merged[j].Key()
 	})
 
 	fused := make([]Candidate, 0, len(merged))
 	seen := make(map[string]struct{}, len(merged))
 	for _, it := range merged {
-		if _, dup := seen[it.key]; dup {
+		if _, dup := seen[it.Key()]; dup {
 			// The merge rule, applied: this is b's copy of a key the receiver already
 			// contributed, and the receiver's entry — with the summed score — stands.
 			continue
 		}
-		seen[it.key] = struct{}{}
+		seen[it.Key()] = struct{}{}
 		// The fused candidate is the admitted one with a new score. Its key and its
 		// vector are carried over untouched, which is what keeps this a re-emission of
 		// something an admission made rather than a second way to make one — see
 		// fromAdmitted, and the anchor that enforces it.
 		f := it
-		f.relevance = scores[it.key]
+		f.relevance = scores[it.Key()]
 		fused = append(fused, f)
 	}
 	return fused

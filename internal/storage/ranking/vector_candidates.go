@@ -3,6 +3,7 @@ package ranking
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"math"
 )
 
@@ -139,7 +140,7 @@ func (c *VectorSearchCandidates) Add(cd Candidate) error {
 	}
 	if c.dims != 0 && len(cd.vector) != c.dims {
 		return fmt.Errorf("%w: %q has %d components, the set has %d",
-			ErrDimensionMismatch, cd.key, len(cd.vector), c.dims)
+			ErrDimensionMismatch, cd.Key(), len(cd.vector), c.dims)
 	}
 	if err := c.base.admit(cd); err != nil {
 		return err
@@ -176,22 +177,22 @@ func (c Candidate) IsValidForVectorSearch() bool { return c.vectorFault() == nil
 // more than one always reports the same reason.
 func (c Candidate) vectorFault() error {
 	if c.vector == nil {
-		return fmt.Errorf("%w: %q", ErrNilVector, c.key)
+		return fmt.Errorf("%w: %q", ErrNilVector, c.Key())
 	}
 	if len(c.vector) == 0 {
-		return fmt.Errorf("%w: %q", ErrEmptyVector, c.key)
+		return fmt.Errorf("%w: %q", ErrEmptyVector, c.Key())
 	}
 	zero := true
 	for i, v := range c.vector {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return fmt.Errorf("%w: %q at component %d is %v", ErrNotFiniteVector, c.key, i, v)
+			return fmt.Errorf("%w: %q at component %d is %v", ErrNotFiniteVector, c.Key(), i, v)
 		}
 		if v != 0 {
 			zero = false
 		}
 	}
 	if zero {
-		return fmt.Errorf("%w: %q", ErrZeroVector, c.key)
+		return fmt.Errorf("%w: %q", ErrZeroVector, c.Key())
 	}
 	return nil
 }
@@ -220,20 +221,25 @@ func (c Candidate) vectorFault() error {
 //
 // The returned candidate carries the vector it was measured with, uncopied, on the
 // same terms as everything else here: see Add.
-func CalcRelevanceBetween(queryVec, candidateVec []float64, key string) (Candidate, error) {
-	q := Candidate{key: "query", vector: queryVec}
+func CalcRelevanceBetween(queryVec, candidateVec []float64, file FileRef, chunk int) (Candidate, error) {
+	q := Candidate{file: FileRef{Path: "query"}, vector: queryVec}
 	if err := q.vectorFault(); err != nil {
 		return Candidate{}, err
 	}
-	cd := Candidate{key: key, vector: candidateVec}
+	cd := Candidate{file: file, chunk: chunk, vector: candidateVec}
 	if err := cd.vectorFault(); err != nil {
 		return Candidate{}, err
 	}
 	if len(queryVec) != len(candidateVec) {
 		return Candidate{}, fmt.Errorf("%w: %q has %d components, the query has %d",
-			ErrDimensionMismatch, key, len(candidateVec), len(queryVec))
+			ErrDimensionMismatch, file.Path, len(candidateVec), len(queryVec))
 	}
-	return Candidate{key: key, relevance: cosine(queryVec, candidateVec), vector: candidateVec}, nil
+	return Candidate{
+		file:      file,
+		chunk:     chunk,
+		relevance: cosine(queryVec, candidateVec),
+		vector:    candidateVec,
+	}, nil
 }
 
 // FromLexicalSearchCandidates is the ONE place the vector constraint is applied to
@@ -258,12 +264,13 @@ func CalcRelevanceBetween(queryVec, candidateVec []float64, key string) (Candida
 // looked it up while placing that hit's offset and snippet, so a lookup closure over
 // what it already has costs nothing and a second index scan would cost a scan.
 //
-// A candidate that already carries a vector keeps it, and the lookup is consulted
-// only for one that does not. A retrieval that determined a vector has better claim
-// to it than a lookup handed in afterwards; BM25 determines none, so in Shoka's flow
-// every candidate takes the lookup's. A nil lookup is legal and means there is
-// nothing to fill in with — every vectorless candidate is then rejected, which is
-// exactly what a caller with no index should get.
+// The lookup returns BOTH the vector and the chunk it came from, because those are
+// one fact: a vector is what some part of a file embedded to, and a candidate that
+// held one without the other could not say what it had been measured on. A lexical
+// candidate arrives with neither, so there is no "keeps its own" case to decide.
+//
+// A nil lookup is legal and means there is nothing to fill in with — every candidate
+// is then rejected, which is exactly what a caller with no index should get.
 //
 // # The two returns
 //
@@ -290,19 +297,21 @@ func CalcRelevanceBetween(queryVec, candidateVec []float64, key string) (Candida
 // RRF fuses by RANK, so what has to survive the conversion is the order, and the score
 // that explains that order has to survive with it or the set stops being able to say
 // what ranked it.
-func FromLexicalSearchCandidates(l LexicalSearchCandidates, vector func(key string) []float64) (VectorSearchCandidates, LexicalSearchCandidates) {
+func FromLexicalSearchCandidates(l LexicalSearchCandidates, measured func(FileRef) ([]float64, int)) (VectorSearchCandidates, LexicalSearchCandidates) {
 	accepted := make([]Candidate, 0, l.base.Len())
 	rejected := make([]Candidate, 0)
 	dims := 0
 	for _, it := range l.base.items {
-		// The candidate that WOULD be admitted: its own score, kept, with whatever
-		// vector it turns out to have. Asking it whether it is valid is the same
-		// question Add asks, of the same method — see IsValidForVectorSearch.
-		v := it.vector
-		if v == nil && vector != nil {
-			v = vector(it.key)
+		// The candidate that WOULD be admitted: this file and its own BM25 score,
+		// kept, with the vector the caller found for it and the chunk that vector came
+		// from. Asking it whether it is valid is the same question Add asks, of the
+		// same method — see IsValidForVectorSearch.
+		var v []float64
+		var chunk int
+		if measured != nil {
+			v, chunk = measured(it.file)
 		}
-		cd := Candidate{key: it.key, relevance: it.relevance, vector: v}
+		cd := Candidate{file: it.file, chunk: chunk, relevance: it.relevance, vector: v}
 		if !cd.IsValidForVectorSearch() || (dims != 0 && len(v) != dims) {
 			// The REJECTED candidate is the input, not this one: it goes back to a
 			// set that constrains nothing, so it keeps the vector it arrived with
@@ -351,6 +360,9 @@ func (c VectorSearchCandidates) Len() int { return c.base.Len() }
 
 // Keys is the set's keys in its own order, which is the ranking.
 func (c VectorSearchCandidates) Keys() []string { return c.base.Keys() }
+
+// All iterates the ranking in its own order. See Candidates.All.
+func (c VectorSearchCandidates) All() iter.Seq[Candidate] { return c.base.All() }
 
 // Relevance reports a key's relevance and whether the key is in the set. See
 // Candidates.Relevance for what the number means and does not mean.
