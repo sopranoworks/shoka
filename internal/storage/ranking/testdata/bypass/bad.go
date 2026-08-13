@@ -16,9 +16,15 @@ package bypass
 
 type FileRef struct{ Path string }
 
-type Chunk struct {
-	file    FileRef
+type Part struct {
 	ordinal int
+	known   bool
+}
+
+type Chunk struct {
+	file   FileRef
+	part   Part
+	offset int
 }
 
 type Candidate struct {
@@ -121,14 +127,43 @@ func r9WritesTheFile(c *Candidate, f FileRef) {
 // of it is wrong, which is the version that survives review because the path looks
 // correct everywhere it is printed.
 func r9WritesTheOrdinal(c *Candidate, ord int) {
-	c.chunk.ordinal = ord
+	c.chunk.part.ordinal = ord
+}
+
+// r9WritesTheOffset moves the position under a measurement that has already been made.
+// The file is right, the part is right, and the candidate now points somewhere nothing
+// looked.
+func r9WritesTheOffset(c *Candidate, at int) {
+	c.chunk.offset = at
+}
+
+// r9PromotesAProvisionalChunk is the bypass this design creates and the one worth the
+// most care: it does not change which document or which part, it changes whether the
+// chunk CLAIMS to have been resolved against a partition. A provisional chunk promoted
+// this way passes every resolution check in the conversion while naming a part nobody
+// read, which is the whole difference the type exists to carry.
+func r9PromotesAProvisionalChunk(c *Candidate) {
+	c.chunk.part.known = true
+}
+
+// r11BuildsAPart claims a partition was in hand without one having been read. The empty
+// Part is fine and must stay fine — it is what every provisional chunk holds — but this
+// is not the empty one.
+func r11BuildsAPart(ordinal int) Part {
+	return Part{ordinal: ordinal, known: true}
+}
+
+// unknownPartIsFine is the legitimate construction and must NOT be flagged: the zero
+// Part is "no partition is known", which is a value, not an omission.
+func unknownPartIsFine() Part {
+	return Part{}
 }
 
 // r10BuildsAChunk assembles a chunk past the one place a chunk is checked to name
 // something. It looks like a convenience — the fields are right there — and it is how
 // a candidate comes to refer to a part of a document that does not have one.
-func r10BuildsAChunk(f FileRef, ord int) Chunk {
-	return Chunk{file: f, ordinal: ord}
+func r10BuildsAChunk(f FileRef, p Part, at int) Chunk {
+	return Chunk{file: f, part: p, offset: at}
 }
 
 // r10ReturnsTheZeroChunk is the shape that reads as careful error handling and is the

@@ -34,13 +34,27 @@ func cand(key string, rel float64, v []float64) Candidate {
 	return Candidate{chunk: chunkOf(key, 0), relevance: rel, vector: v}
 }
 
-// chunkOf is NewChunk with the error turned into a panic, for a test that supplies a
-// literal path and a literal ordinal. It exists so the tests below read as "part 3 of
-// a.md" rather than carrying a two-value assignment and a require.NoError through
-// every fixture line; a genuine rejection here would be a bug in the fixture, and a
-// panic is the right report for one.
+// chunkOf is a RESOLVED chunk — part `ordinal`, at its start — with the errors turned
+// into a panic, for tests that supply literal paths and literal ordinals. It exists so
+// the fixtures below read as "part 3 of a.md" rather than carrying two two-value
+// assignments and a require.NoError through every line; a genuine rejection here would
+// be a bug in the fixture, and a panic is the right report for one.
 func chunkOf(path string, ordinal int) Chunk {
-	ch, err := NewChunk(FileRef{Path: path}, ordinal)
+	part, err := NewPart(ordinal)
+	if err != nil {
+		panic(err)
+	}
+	ch, err := NewChunk(FileRef{Path: path}, part, 0)
+	if err != nil {
+		panic(err)
+	}
+	return ch
+}
+
+// provisionalOf is the other state: a position in a document with no partition, which
+// is what the lexical half produces and what the conversion resolves.
+func provisionalOf(path string, line int) Chunk {
+	ch, err := NewChunk(FileRef{Path: path}, Part{}, line)
 	if err != nil {
 		panic(err)
 	}

@@ -4,16 +4,34 @@ import (
 	"testing"
 )
 
-// A CONTROL benchmark.
+// The control, and the walk it used to be.
 //
-// BenchmarkLexicalHalf_Revert isolates the BM25 half. lexicalHalf names each ranked
-// hit's part, so that benchmark is a SUBJECT of that naming and cannot also be its
-// reference.
+// The tokenizer yields each term's line, and the term table carries where each term was
+// first seen, both inside buildLexicalStats. So the benchmark of it is a SUBJECT and is
+// named for what it measures.
 //
-// buildLexicalStats is the reference. It is the whole-corpus term walk, the hottest scan
-// in the search, and the naming does not touch it: the naming runs after lexicalRank has
-// truncated to the candidate pool. Its numbers moving means the machine moved.
-func BenchmarkLexicalStats_Control(b *testing.B) {
+// A control has to be code the change does not touch. BenchmarkSubstringWalk_Control is
+// SearchFiles: the same corpus, the same read of every file, the same scan of every
+// byte. Its numbers moving means the machine moved.
+
+// BenchmarkSubstringWalk_Control is the reference: the exact-substring walk.
+func BenchmarkSubstringWalk_Control(b *testing.B) {
+	s := benchDegradedFixture(b)
+	b.ReportAllocs()
+	for b.Loop() {
+		ms, err := s.SearchFiles("ns", "proj", "beacon", "content")
+		if err != nil {
+			b.Fatalf("search: %v", err)
+		}
+		if len(ms) == 0 {
+			b.Fatal("no matches — the control is not walking a corpus that matches")
+		}
+	}
+}
+
+// BenchmarkLexicalStats_Walk is the whole-corpus term walk: read every file, tokenize
+// it, count its terms. It is the hottest scan in the search.
+func BenchmarkLexicalStats_Walk(b *testing.B) {
 	s := benchDegradedFixture(b)
 	projectPath, err := s.getProjectPath("ns", "proj")
 	if err != nil {
@@ -26,7 +44,7 @@ func BenchmarkLexicalStats_Control(b *testing.B) {
 			b.Fatalf("stats: %v", serr)
 		}
 		if st.n != benchFiles {
-			b.Fatalf("walked %d documents, not %d — the control is not measuring the corpus", st.n, benchFiles)
+			b.Fatalf("walked %d documents, not %d — the benchmark is not measuring the corpus", st.n, benchFiles)
 		}
 	}
 }
