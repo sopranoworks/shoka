@@ -90,11 +90,11 @@ type candidate struct {
 //     point and grants nothing.
 //  2. candidate's fields are unexported too, so there is no value another package
 //     could construct to put in items even if it could reach items.
-//  3. Inside this package, items is appended in exactly ONE function: Add. MMR, RRF
-//     and Rerank all build their results by calling Add, so they re-validate what
-//     they re-emit rather than assembling a set behind the check. That is enforced
-//     by TestAddIsTheOnlyWayIn (candidates_entry_test.go), which parses this
-//     package and fails if any other function assigns to the field.
+//  3. Inside this package, a candidate is CONSTRUCTED in exactly one function: Add.
+//     MMR, RRF and Rerank re-emit candidates Add already made, through fromAdmitted,
+//     which cannot invent one because its argument type is unexported and its
+//     elements can only have come out of a set. That is enforced by
+//     TestAddIsTheOnlyWayIn (candidates_entry_test.go), which parses this package.
 //
 // The zero value is a usable empty set. Add is a pointer method because it appends;
 // every other operation takes a value receiver and returns a new set, so a value
@@ -165,6 +165,57 @@ func (c *VectorSearchCandidates) Add(key string, relevance float64, vector []flo
 		vector:    append([]float64(nil), vector...),
 	})
 	return nil
+}
+
+// fromAdmitted builds a set from candidates this package ALREADY ADMITTED. It is
+// the internal counterpart of Add, and the whole of the difference is that it does
+// neither of the two things Add does beyond appending: it does not validate, and it
+// does not copy the vector.
+//
+// # Why neither is needed here
+//
+// Add validates because the caller's vector is unvalidated, and copies because a
+// slice the caller kept is a guarantee the caller can revoke. Neither reason
+// survives inside the package. Every element of items came out of a set, so it was
+// finite, non-zero, of the set's width and uniquely keyed when it went in; and its
+// backing array belongs to this package, because Add copied it away from whoever
+// handed it over and nothing outside can reach it. Re-checking and re-copying would
+// be establishing the same guarantee a second and a third time — which is what MMR
+// and RRF were doing, at roughly 738 KB per search.
+//
+// # What it still does
+//
+// The items SLICE and the seen MAP are new. Only the float64 backing arrays are
+// shared. That matters: a derived set must be able to take an Add of its own without
+// writing into the set it came from, so its slice has capacity exactly len (the
+// first append reallocates) and its map is its own.
+//
+// # Why sharing the vectors is safe
+//
+// Because nothing in this package ever writes to a candidate's vector after
+// admission. That is not a promise: TestAddIsTheOnlyWayIn fails on any assignment to
+// the field or to an element of it, anywhere in the package, and TestDerivedSetIsNotDisturbedByItsSource
+// pins the behaviour. If some later operation needed to mutate a vector in place, it
+// would have to copy first — and the anchor would stop it until it did.
+//
+// # Why no other package can reach it
+//
+// It is unexported, and so is its parameter type: []candidate cannot be named,
+// constructed or obtained outside this package (candidate at candidates.go:75 has no
+// exported field and no constructor but Add). So there is no argument another
+// package could build for it even if it could name it.
+func fromAdmitted(items []candidate) VectorSearchCandidates {
+	var out VectorSearchCandidates
+	out.items = make([]candidate, len(items))
+	copy(out.items, items)
+	out.seen = make(map[string]struct{}, len(items))
+	for _, it := range out.items {
+		out.seen[it.key] = struct{}{}
+	}
+	if len(out.items) > 0 {
+		out.dims = len(out.items[0].vector)
+	}
+	return out
 }
 
 // Len is how many candidates the set holds.

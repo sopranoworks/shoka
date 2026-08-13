@@ -1,9 +1,6 @@
 package ranking
 
-import (
-	"errors"
-	"sort"
-)
+import "sort"
 
 // K is reciprocal-rank fusion's damping constant, at its conventional 60. It is
 // exported so storage's own fuseRRF — which fuses rankings of paths rather than of
@@ -45,14 +42,13 @@ const K = 60
 //
 // # Why this cannot return an error
 //
-// Two Adds can refuse here. ErrDuplicateKey is not a refusal but the merge rule
-// above, applied: b's copy of a shared key is skipped and a's stands.
-// ErrDimensionMismatch means the two inputs came from indexes of different widths,
-// which no single search can produce — one query vector, one index, one width — and
-// if it ever did, the fused set keeps a's width and drops the entries that cannot
-// live in it, because a set of two widths is not a set this package can rank.
-// Neither case can leave the result invalid, so there is nothing for a caller to
-// handle and the signature says so.
+// Both inputs are already sets, so every candidate here is already admitted and
+// there is nothing left to reject. Two conditions still have to be DECIDED, and both
+// are decided here rather than discovered by a re-validation: a repeated key is the
+// merge rule above, applied, and a width that disagrees with the fused set's is an
+// entry left out rather than made to fit, because there is no width at which both
+// halves are meaningful. Neither can leave the result invalid, so there is nothing
+// for a caller to handle and the signature says so.
 func RRF(a, b VectorSearchCandidates) VectorSearchCandidates {
 	scores := make(map[string]float64, len(a.items)+len(b.items))
 	for i, it := range a.items {
@@ -62,8 +58,7 @@ func RRF(a, b VectorSearchCandidates) VectorSearchCandidates {
 		scores[it.key] += 1.0 / float64(K+i+1)
 	}
 
-	// a first, so a shared key's vector is a's: b's Add is the one that meets
-	// ErrDuplicateKey.
+	// a first, so a shared key's vector is a's: b's copy is the one skipped below.
 	merged := make([]candidate, 0, len(a.items)+len(b.items))
 	merged = append(merged, a.items...)
 	merged = append(merged, b.items...)
@@ -75,18 +70,28 @@ func RRF(a, b VectorSearchCandidates) VectorSearchCandidates {
 		return merged[i].key < merged[j].key
 	})
 
-	var out VectorSearchCandidates
+	fused := make([]candidate, 0, len(merged))
+	seen := make(map[string]struct{}, len(merged))
+	dims := 0
 	for _, it := range merged {
-		switch err := out.Add(it.key, scores[it.key], it.vector); {
-		case err == nil:
-		case errors.Is(err, ErrDuplicateKey):
+		if _, dup := seen[it.key]; dup {
 			// The merge rule, applied: this is b's copy of a key a already
 			// contributed, and a's entry — with the summed score — stands.
-		case errors.Is(err, ErrDimensionMismatch):
-			// Two inputs of different widths. Not reachable from one search; see
-			// the doc comment. The entry is left out rather than made to fit,
-			// because there is no width at which both halves are meaningful.
+			continue
 		}
+		if dims != 0 && len(it.vector) != dims {
+			// Two inputs of different widths; see the doc comment.
+			continue
+		}
+		seen[it.key] = struct{}{}
+		dims = len(it.vector)
+		// The fused candidate is the admitted one with a new score. Its key and its
+		// vector are carried over untouched, which is what keeps this a re-emission
+		// of something Add made rather than a second way to make one — see
+		// fromAdmitted, and the anchor that enforces it.
+		f := it
+		f.relevance = scores[it.key]
+		fused = append(fused, f)
 	}
-	return out
+	return fromAdmitted(fused)
 }
