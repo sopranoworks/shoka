@@ -531,9 +531,17 @@ func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]vectorin
 // vector, so there is no rule about vectors for this function to apply, and the
 // no-embedding path can carry this set to the caller untouched.
 //
-// The only rejection possible is a duplicate key, which lexicalRank cannot produce
-// (it ranks a map of documents). It is handled anyway, because "cannot happen" is a
-// claim about this loop's input and not a property of the type.
+// The rejections possible are a duplicate key, which lexicalRank cannot produce (it
+// ranks a map of documents), and a part that names nothing, which lexicalHalf cannot
+// produce (lexicalParts returns an index into a partition, or 0 for a document it
+// cannot partition). Both are handled anyway, because "cannot happen" is a claim about
+// this loop's input and not a property of the type.
+//
+// A candidate dropped here WOULD be lost on the no-embedding path, where withLexical
+// builds the lexical additions from this set. That is why the two conditions above are
+// ruled out at their sources rather than merely logged here: an unnamable part must be
+// impossible to produce, not merely rare, because this is the one place in the search
+// where dropping one would cost a result.
 func lexicalHalfCandidates(lexOrder []lexicalHit, log *slog.Logger) ranking.LexicalSearchCandidates {
 	var out ranking.LexicalSearchCandidates
 	for _, h := range lexOrder {
