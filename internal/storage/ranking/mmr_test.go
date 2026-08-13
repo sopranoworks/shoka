@@ -23,9 +23,20 @@ func unit(xs ...float64) []float64 {
 	return out
 }
 
+// cand builds a candidate directly rather than through CalcRelevanceBetween. That is
+// a liberty only a test inside this package has, and it is the right one here: these
+// tests choose a relevance and a vector INDEPENDENTLY — a high score on a
+// near-duplicate vector is the exact shape MMR's lambda trades against — and a
+// relevance computed from the vector could not express it. Production code cannot do
+// this: Candidate's fields are unexported, and R2 names the two functions inside the
+// package that may construct one.
+func cand(key string, rel float64, v []float64) Candidate {
+	return Candidate{key: key, relevance: rel, vector: v}
+}
+
 func mustAdd(t *testing.T, c *VectorSearchCandidates, key string, rel float64, v []float64) {
 	t.Helper()
-	require.NoError(t, c.Add(key, rel, v))
+	require.NoError(t, c.Add(cand(key, rel, v)))
 }
 
 // TestMMR_FirstPickIsTheTopRankedAtEveryLambda. The first pick has an empty
@@ -202,7 +213,7 @@ func benchmarkMMR(b *testing.B, lambda float64) {
 		for d := range v {
 			v[d] = math.Sin(float64(i*dims+d)) + 1.5
 		}
-		if err := c.Add(string(rune('a'+i%26))+string(rune('a'+i/26)), float64(candidates-i), v); err != nil {
+		if err := c.Add(cand(string(rune('a'+i%26))+string(rune('a'+i/26)), float64(candidates-i), v)); err != nil {
 			b.Fatal(err)
 		}
 	}
