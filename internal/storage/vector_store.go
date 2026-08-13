@@ -731,7 +731,7 @@ func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, queryVec []floa
 // otherwise have to be read again to resolve that line against the file's parts — the
 // records are already in hand, so the second map comes free. A nil lines, or a path
 // absent from it, simply resolves nothing.
-func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, queryVec []float64, limit int, lines map[string]int) ([]VectorSearchResult, map[string]vectorindex.ChunkVec, map[string]vectorindex.ChunkVec, error) {
+func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, queryVec []float64, limit int, lines map[string]lexPosition) ([]VectorSearchResult, map[string]vectorindex.ChunkVec, map[string]vectorindex.ChunkVec, error) {
 	results, err := s.vectorSearchChunks(st, queryVec, limit)
 	if err != nil {
 		return nil, nil, nil, err
@@ -748,16 +748,6 @@ func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, queryVec []
 		}
 	}
 	return results, chunks, atLine, nil
-}
-
-// lineOf is the line the lexical half found a path's terms on, or -1 for a path it did
-// not rank. -1 is not a position and resolves to nothing; it is the argument shape for
-// "there is nothing to resolve here", which every non-lexical caller passes.
-func lineOf(lines map[string]int, path string) int {
-	if l, ok := lines[path]; ok {
-		return l
-	}
-	return -1
 }
 
 // BestChunkFor returns the start line of path's best stored chunk against vec, or
