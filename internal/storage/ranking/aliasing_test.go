@@ -127,6 +127,42 @@ func TestDerivedSetsShareNothingWritable(t *testing.T) {
 		"the candidate structs are not shared: the items slice is the derived set's own")
 }
 
+// TestADerivativeDoesNotPinWhatItDidNotSelect answers the lifetime question a
+// sharing scheme naturally raises: if a derived set shares its source's arrays, does
+// one surviving derivative keep every vector the source held alive, including the
+// candidates it rejected?
+//
+// **No.** fromAdmitted builds a NEW items slice holding only the selected
+// candidates, so an unselected candidate is not reachable from the derivative at
+// all — its vector becomes collectable as soon as the source does. Sharing is
+// per-candidate, not per-set, which is the difference between a bounded working set
+// and a ratchet.
+func TestADerivativeDoesNotPinWhatItDidNotSelect(t *testing.T) {
+	kept, dropped := unit(1, 0, 0), unit(0, 0, 1)
+	var src VectorSearchCandidates
+	mustAdd(t, &src, "kept.md", 1.0, kept)
+	mustAdd(t, &src, "middle.md", 0.9, unit(0, 1, 0))
+	mustAdd(t, &src, "dropped.md", 0.8, dropped)
+
+	derived, err := src.MMR(1.0, 1)
+	require.NoError(t, err)
+	require.Equal(t, []string{"kept.md"}, derived.Keys())
+
+	holds := func(c VectorSearchCandidates, v []float64) bool {
+		for i := range c.items {
+			if len(c.items[i].vector) > 0 && &c.items[i].vector[0] == &v[0] {
+				return true
+			}
+		}
+		return false
+	}
+	require.True(t, holds(derived, kept), "the selected candidate's array is shared, as it must be")
+	require.False(t, holds(derived, dropped),
+		"an unselected candidate must not be reachable from the derivative — otherwise one "+
+			"surviving selection would pin every vector its source ever held")
+	require.True(t, holds(src, dropped), "the source still holds it, for as long as the source lives")
+}
+
 // judgeStub returns fixed scores. Distinct from rerank_test.go's fakeJudge, which
 // records what it was asked; here only the reordering matters.
 type judgeStub []float64
