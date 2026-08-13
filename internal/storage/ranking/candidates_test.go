@@ -157,11 +157,11 @@ func TestCosineNeedsNoGuards(t *testing.T) {
 // and it can say which.
 func TestACandidateSaysWhichFileAndWhichPart(t *testing.T) {
 	q := unit(1, 0, 0)
-	cd, err := CalcRelevanceBetween(q, unit(1, 1, 0), FileRef{Path: "notes/api.md"}, 7)
+	cd, err := CalcRelevanceBetween(q, unit(1, 1, 0), chunkOf("notes/api.md", 7))
 	require.NoError(t, err)
 
-	require.Equal(t, FileRef{Path: "notes/api.md"}, cd.File())
-	require.Equal(t, 7, cd.Chunk(), "the chunk the vector came from, as the store names it")
+	require.Equal(t, FileRef{Path: "notes/api.md"}, cd.Chunk().File())
+	require.Equal(t, 7, cd.Chunk().Ordinal(), "the chunk the vector came from, as the store names it")
 	require.Equal(t, "notes/api.md", cd.Key(), "the key IS the file's path, derived and not stored twice")
 }
 
@@ -184,12 +184,12 @@ func TestWhatACandidateRefersToSurvivesEveryStage(t *testing.T) {
 		{"b.md", unit(1, 0.1, 0), 11},
 		{"c.md", unit(0, 0, 1), 0},
 	} {
-		cd, err := CalcRelevanceBetween(q, tc.v, FileRef{Path: tc.path}, tc.chunk)
+		cd, err := CalcRelevanceBetween(q, tc.v, chunkOf(tc.path, tc.chunk))
 		require.NoError(t, err)
 		require.NoError(t, a.Add(cd))
 	}
 	var b VectorSearchCandidates
-	cd, err := CalcRelevanceBetween(q, unit(0, 1, 0), FileRef{Path: "d.md"}, 5)
+	cd, err := CalcRelevanceBetween(q, unit(0, 1, 0), chunkOf("d.md", 5))
 	require.NoError(t, err)
 	require.NoError(t, b.Add(cd))
 
@@ -197,9 +197,9 @@ func TestWhatACandidateRefersToSurvivesEveryStage(t *testing.T) {
 
 	check := func(stage string, c VectorSearchCandidates) {
 		for got := range c.All() {
-			w, ok := want[got.File().Path]
-			require.True(t, ok, "%s: %s came from nowhere", stage, got.File().Path)
-			require.Equal(t, w, got.Chunk(), "%s: %s lost which part it measured", stage, got.File().Path)
+			w, ok := want[got.Key()]
+			require.True(t, ok, "%s: %s came from nowhere", stage, got.Key())
+			require.Equal(t, w, got.Chunk().Ordinal(), "%s: %s lost which part it measured", stage, got.Key())
 		}
 	}
 
@@ -217,10 +217,10 @@ func TestWhatACandidateRefersToSurvivesEveryStage(t *testing.T) {
 
 	// And the conversion, which builds its candidates rather than re-emitting them.
 	var l LexicalSearchCandidates
-	require.NoError(t, l.Add(FileRef{Path: "e.md"}, 2.5))
-	converted, _ := FromLexicalSearchCandidates(l, func(FileRef) ([]float64, int) { return unit(1, 1, 1), 9 })
+	require.NoError(t, l.Add(chunkOf("e.md", 0), 2.5))
+	converted, _ := FromLexicalSearchCandidates(l, func(f FileRef) ([]float64, Chunk) { return unit(1, 1, 1), chunkOf(f.Path, 9) })
 	for got := range converted.All() {
-		require.Equal(t, "e.md", got.File().Path)
-		require.Equal(t, 9, got.Chunk())
+		require.Equal(t, "e.md", got.Key())
+		require.Equal(t, 9, got.Chunk().Ordinal())
 	}
 }

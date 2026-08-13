@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/sopranoworks/shoka/internal/chunking"
 )
 
 // Term-level lexical scoring (BM25), the signal the 2026-08-04 C5 design measured
@@ -350,10 +352,81 @@ func (st *lexicalStats) score(qterms []string, path string) float64 {
 	return s
 }
 
-// lexicalHit is one BM25-scored document.
+// lexicalHit is one BM25-scored document, and which part of it the score came from.
 type lexicalHit struct {
 	Path  string
 	Score float64
+	// Ordinal names the part: the heading-anchored chunk holding the greatest
+	// idf-weighted mass of the query's matched terms. It is the store's own name for a
+	// part (chunking.Chunk.Ordinal), so both retrieval halves name parts in one
+	// identifier space. See lexicalParts for what it can and cannot claim; it is 0
+	// until lexicalHalf fills it in, and lexicalHalf fills it in for every hit it
+	// returns.
+	Ordinal int
+}
+
+// queryMass is the idf weight of each distinct query term, which is the weight the
+// scorer itself uses. A term repeated in the query contributes twice, exactly as it
+// does in score, so the two agree about what the query asks for.
+func (st *lexicalStats) queryMass(qterms []string) map[string]float64 {
+	mass := make(map[string]float64, len(qterms))
+	for _, t := range qterms {
+		mass[t] += st.idf(t)
+	}
+	return mass
+}
+
+// lexicalParts names which part of a document its BM25 score came from: the
+// heading-anchored chunk holding the greatest idf-weighted mass of the query's matched
+// terms, ties resolving to the earliest part.
+//
+// # Why this is an attribution and not a per-part re-score
+//
+// BM25's saturation and its length normalisation are DOCUMENT-level: the score is not a
+// sum of per-part scores, so there is no part whose BM25 score is the document's. What
+// there is, and what this measures, is the term mass the score is built from — every
+// occurrence weighted by the same idf the scorer weights it by. The part holding most of
+// it is the part the score came from, and that claim is exactly as strong as the words
+// in it.
+//
+// # Why the partition is the store's
+//
+// chunking.SplitHeadings with the CONFIGURED embedder's byte bound is what the vector
+// worker indexes with (vector_store.go:501), and that bound is recorded in the index's
+// build conditions, so a change to it invalidates every stored vector rather than
+// silently re-numbering the parts. Naming with the same partition is what puts both
+// halves' ordinals in one identifier space.
+//
+// With no embedder configured the bound is 0, sections are never sub-split, and the
+// partition is coarser than an index built later would be. Nothing can observe the
+// difference: on that path there is no index to disagree with, and the ordinal is never
+// reported to the caller.
+//
+// # The two cases it cannot attribute, said plainly
+//
+// A document the splitter finds no parts in — empty or whitespace-only — is one part,
+// ordinal 0, the whole of it. "Nothing to embed" is not "no parts", and such a document
+// can still be ranked, because the PATH is part of the scored document
+// (buildLexicalStats) and a filename alone can carry the query's terms. Refusing to
+// name it would drop it from the lexical set and therefore from the degraded path's
+// results, which is a behaviour change nothing here is allowed to make.
+//
+// A score built only from path terms lands on the same ordinal 0, for the same reason
+// stated the other way round: the path belongs to no part of the document, so no part
+// holds any of that mass and the tie-break answers.
+func lexicalParts(mass map[string]float64, content string, maxBytes int) int {
+	chunks := chunking.SplitHeadings(content, maxBytes)
+	best, bestMass := 0, 0.0
+	for _, ch := range chunks {
+		m := 0.0
+		for _, tok := range lexicalTokens(ch.Text) {
+			m += mass[tok]
+		}
+		if m > bestMass {
+			best, bestMass = ch.Ordinal, m
+		}
+	}
+	return best
 }
 
 // lexicalRank returns every document with a non-zero BM25 score, best first.
@@ -405,6 +478,28 @@ func (s *FSGitStorage) lexicalHalf(namespace, projectName, query string, limit i
 	}
 	if limit > 0 && len(ranked) > limit {
 		ranked = ranked[:limit]
+	}
+	// Name each hit's part — AFTER the truncation, so the cost is bounded by the
+	// candidate pool rather than by the corpus. The alternative was to keep per-part
+	// term tables for every document the walk touches, which would have put the work on
+	// the hottest full scan in the search and the memory on every search, to answer a
+	// question asked of at most `limit` documents.
+	//
+	// The file is re-read rather than kept: buildLexicalStats reads every document and
+	// holds none of them, and holding 500 documents' text to look at 30 of them is the
+	// same trade in the other direction.
+	mass := stats.queryMass(lexicalTokens(query))
+	maxBytes := s.vectorMaxBytes()
+	for i := range ranked {
+		data, rerr := os.ReadFile(filepath.Join(projectPath, filepath.FromSlash(ranked[i].Path)))
+		if rerr != nil {
+			// Unreadable between the walk and here — deleted, most likely. Ordinal 0 is
+			// the whole-document answer lexicalParts gives for a document it cannot
+			// partition, and the hit keeps its score: an unreadable file is not a
+			// scoring error, which is the rule buildLexicalStats already follows.
+			continue
+		}
+		ranked[i].Ordinal = lexicalParts(mass, string(data), maxBytes)
 	}
 	return byPath, ranked, cov
 }

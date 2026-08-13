@@ -219,28 +219,46 @@ func (c Candidate) vectorFault() error {
 // candidate's own and stating them twice is the thing being avoided. It is never
 // admitted to anything.
 //
+// # It takes a Chunk, and therefore cannot be handed half a measurement
+//
+// A similarity is between the query and ONE PART of a document, so the caller says
+// which part. It used to take a FileRef and an int, and the int could be 0 because the
+// caller had nothing better; now the caller has to have produced a Chunk, which it
+// cannot do without naming a file and a part. An unnamed chunk is refused here rather
+// than at admission, so the candidate never exists.
+//
 // The returned candidate carries the vector it was measured with, uncopied, on the
 // same terms as everything else here: see Add.
-func CalcRelevanceBetween(queryVec, candidateVec []float64, file FileRef, chunk int) (Candidate, error) {
-	q := Candidate{file: FileRef{Path: "query"}, vector: queryVec}
+func CalcRelevanceBetween(queryVec, candidateVec []float64, chunk Chunk) (Candidate, error) {
+	if !chunk.names() {
+		return Candidate{}, ErrUnnamedChunk
+	}
+	q := Candidate{chunk: queryChunk, vector: queryVec}
 	if err := q.vectorFault(); err != nil {
 		return Candidate{}, err
 	}
-	cd := Candidate{file: file, chunk: chunk, vector: candidateVec}
+	cd := Candidate{chunk: chunk, vector: candidateVec}
 	if err := cd.vectorFault(); err != nil {
 		return Candidate{}, err
 	}
 	if len(queryVec) != len(candidateVec) {
 		return Candidate{}, fmt.Errorf("%w: %q has %d components, the query has %d",
-			ErrDimensionMismatch, file.Path, len(candidateVec), len(queryVec))
+			ErrDimensionMismatch, chunk.Key(), len(candidateVec), len(queryVec))
 	}
 	return Candidate{
-		file:      file,
 		chunk:     chunk,
 		relevance: cosine(queryVec, candidateVec),
 		vector:    candidateVec,
 	}, nil
 }
+
+// queryChunk is what the query vector is checked UNDER: it is not a document and is
+// never admitted to anything, but vectorFault reports the key it failed on and a
+// rejection reading `""` would be worse than one reading "query".
+//
+// The error is discarded because it cannot occur: NewChunk refuses an empty path and a
+// negative ordinal, and both arguments here are constants that are neither.
+var queryChunk, _ = NewChunk(FileRef{Path: "query"}, 0)
 
 // FromLexicalSearchCandidates is the ONE place the vector constraint is applied to
 // lexical candidates. It returns what converted and what did not.
@@ -266,8 +284,19 @@ func CalcRelevanceBetween(queryVec, candidateVec []float64, file FileRef, chunk 
 //
 // The lookup returns BOTH the vector and the chunk it came from, because those are
 // one fact: a vector is what some part of a file embedded to, and a candidate that
-// held one without the other could not say what it had been measured on. A lexical
-// candidate arrives with neither, so there is no "keeps its own" case to decide.
+// held one without the other could not say what it had been measured on.
+//
+// A lexical candidate arrives already naming a part — the one its terms are
+// concentrated in — and the lookup's chunk REPLACES it, because what is being carried
+// across is the vector, and the part a vector was computed from is the part that vector
+// measures. The two namings are not in competition: one says where the terms are, the
+// other says what the embedding is of, and only the second is meaningful to the cosine
+// this candidate is about to be ranked by.
+//
+// A lookup that names a DIFFERENT FILE is refused. Nothing in the repository does it —
+// every caller closes over a map keyed by the path it is handed — but a conversion that
+// accepted one would produce a candidate whose relevance measured one document under
+// another's name, which is exactly what R9 forbids the package from doing by assignment.
 //
 // A nil lookup is legal and means there is nothing to fill in with — every candidate
 // is then rejected, which is exactly what a caller with no index should get.
@@ -297,22 +326,22 @@ func CalcRelevanceBetween(queryVec, candidateVec []float64, file FileRef, chunk 
 // RRF fuses by RANK, so what has to survive the conversion is the order, and the score
 // that explains that order has to survive with it or the set stops being able to say
 // what ranked it.
-func FromLexicalSearchCandidates(l LexicalSearchCandidates, measured func(FileRef) ([]float64, int)) (VectorSearchCandidates, LexicalSearchCandidates) {
+func FromLexicalSearchCandidates(l LexicalSearchCandidates, measured func(FileRef) ([]float64, Chunk)) (VectorSearchCandidates, LexicalSearchCandidates) {
 	accepted := make([]Candidate, 0, l.base.Len())
 	rejected := make([]Candidate, 0)
 	dims := 0
 	for _, it := range l.base.items {
-		// The candidate that WOULD be admitted: this file and its own BM25 score,
-		// kept, with the vector the caller found for it and the chunk that vector came
-		// from. Asking it whether it is valid is the same question Add asks, of the
-		// same method — see IsValidForVectorSearch.
+		// The candidate that WOULD be admitted: this file's own BM25 score, kept, with
+		// the vector the caller found for it and the chunk that vector came from.
+		// Asking it whether it is valid is the same question Add asks, of the same
+		// method — see IsValidForVectorSearch.
 		var v []float64
-		var chunk int
+		var chunk Chunk
 		if measured != nil {
-			v, chunk = measured(it.file)
+			v, chunk = measured(it.chunk.File())
 		}
-		cd := Candidate{file: it.file, chunk: chunk, relevance: it.relevance, vector: v}
-		if !cd.IsValidForVectorSearch() || (dims != 0 && len(v) != dims) {
+		cd := Candidate{chunk: chunk, relevance: it.relevance, vector: v}
+		if chunk.Key() != it.Key() || !cd.IsValidForVectorSearch() || (dims != 0 && len(v) != dims) {
 			// The REJECTED candidate is the input, not this one: it goes back to a
 			// set that constrains nothing, so it keeps the vector it arrived with
 			// (usually none) rather than the one that failed to qualify it.

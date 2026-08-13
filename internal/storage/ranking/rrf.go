@@ -11,6 +11,22 @@ import "sort"
 // surface that stopped being true. The value is unchanged.
 const rrfK = 60
 
+// rrfWeight is what one input contributes for a key it ranks at position i. It is the
+// whole of the arithmetic, in one place, so the two fusions below cannot drift: the
+// candidate fusion, which carries vectors, and FuseRanks, which carries nothing but an
+// order.
+func rrfWeight(i int) float64 { return 1.0 / float64(rrfK+i+1) }
+
+// rrfBefore is the fused ORDER: score descending, then key ascending. Also one place,
+// for the same reason — and the tie-break is by key rather than by input position so
+// that fusing a with b and b with a agree wherever the scores do.
+func rrfBefore(si, sj float64, ki, kj string) bool {
+	if si != sj {
+		return si > sj
+	}
+	return ki < kj
+}
+
 // rrf is reciprocal-rank fusion, and it is on the base because it needs no vector.
 //
 //	score(d) = Σ over the inputs that rank d of  1 / (rrfK + rank(d) + 1)
@@ -56,10 +72,10 @@ const rrfK = 60
 func (c Candidates) rrf(b Candidates) []Candidate {
 	scores := make(map[string]float64, c.Len()+b.Len())
 	for i, it := range c.items {
-		scores[it.Key()] += 1.0 / float64(rrfK+i+1)
+		scores[it.Key()] += rrfWeight(i)
 	}
 	for i, it := range b.items {
-		scores[it.Key()] += 1.0 / float64(rrfK+i+1)
+		scores[it.Key()] += rrfWeight(i)
 	}
 
 	// The receiver first, so a shared key's vector is the receiver's: b's copy is the
@@ -68,11 +84,8 @@ func (c Candidates) rrf(b Candidates) []Candidate {
 	merged = append(merged, c.items...)
 	merged = append(merged, b.items...)
 	sort.SliceStable(merged, func(i, j int) bool {
-		si, sj := scores[merged[i].Key()], scores[merged[j].Key()]
-		if si != sj {
-			return si > sj
-		}
-		return merged[i].Key() < merged[j].Key()
+		ki, kj := merged[i].Key(), merged[j].Key()
+		return rrfBefore(scores[ki], scores[kj], ki, kj)
 	})
 
 	fused := make([]Candidate, 0, len(merged))
@@ -131,6 +144,54 @@ func (c VectorSearchCandidates) RRF(b VectorSearchCandidates) VectorSearchCandid
 		kept = append(kept, it)
 	}
 	return fromAdmitted(kept)
+}
+
+// FuseRanks fuses two ORDERINGS OF KEYS and returns the fused order.
+//
+// # Why this exists rather than a set
+//
+// Its caller — storage's OrderHybrid — has no candidates and never had any. It has a
+// merged result set and two of its score columns, and what it needs is the order those
+// two columns agree on. It used to express that by building two LexicalSearchCandidates
+// out of bare paths, with a relevance written to keep the set self-consistent and
+// documented as never read.
+//
+// That worked while a candidate was a key and a number. It stopped working when a
+// candidate had to name WHICH PART of a document it refers to, because an ordering of
+// paths names no part and cannot be made to: the honest options were to invent an
+// ordinal — reintroducing exactly the meaningless zero Chunk exists to abolish — or to
+// admit that this caller was never ranking candidates. This is the second.
+//
+// # What is shared with the candidate fusion, and what is not
+//
+// Shared: rrfK, rrfWeight and rrfBefore — the constant, the arithmetic and the order.
+// Those are the three things that can silently disagree, and they are the three that
+// storage's deleted fuseRRF did disagree on until a test was written to compare them.
+//
+// Not shared: the merge itself, because the elements are not the same thing. The
+// candidate fusion has to decide WHICH copy of a key survives (the receiver's, so its
+// vector is the one MMR later measures redundancy against) and re-emit a candidate with
+// the fused score. Here there is only a key, so a key present in both inputs is one
+// entry and there is nothing to choose.
+//
+// Order is fused score descending, then key ascending. A key in both inputs appears
+// once, scored with the sum of its two reciprocal ranks.
+func FuseRanks(a, b []string) []string {
+	scores := make(map[string]float64, len(a)+len(b))
+	for i, k := range a {
+		scores[k] += rrfWeight(i)
+	}
+	for i, k := range b {
+		scores[k] += rrfWeight(i)
+	}
+	out := make([]string, 0, len(scores))
+	for k := range scores {
+		out = append(out, k)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return rrfBefore(scores[out[i]], scores[out[j]], out[i], out[j])
+	})
+	return out
 }
 
 // RRF fuses two lexical rankings and produces one.

@@ -35,26 +35,30 @@ type LexicalSearchCandidates struct {
 	base Candidates
 }
 
-// Add appends a file and the score that ranks it to the lexical ranking.
+// Add appends a chunk and the score that ranks it to the lexical ranking.
 //
-// # There is no vector parameter, and that is the change this type needed
+// # It takes a Chunk, and this side really can name one
 //
-// It used to take one, on the reasoning that "no constraint on vectors" meant a
-// lexical candidate MAY carry one. Carrying a vector now means carrying the chunk it
-// was computed from, and this side has no chunk to name: BM25 ranks whole documents
-// and determines no span, and on the no-embedding path there is no chunk index to
-// consult at all. A vector without its chunk is exactly the half-set field this design
-// refuses, so the parameter is gone rather than left to be passed nil by every caller.
+// The previous shape took a FileRef alone, on the finding that BM25 "ranks whole
+// documents and determines no span". That was a fact about the implementation and not
+// about BM25: a term frequency is obtained by walking the document and finding the
+// terms, so where they are is determined at the moment the score is built and was
+// simply discarded. What the caller names here is the part of the document holding the
+// greatest idf-weighted mass of the query's matched terms — see storage's lexicalHalf,
+// which computes it, and the report for what it can and cannot claim.
 //
-// What that costs is nothing: no caller ever passed one. What it buys is that
-// "unconstrained about vectors" is now "has no vector", which is a property a reader
-// can check rather than a promise about behaviour.
+// There is still NO vector parameter. That is the type's definition rather than a gap:
+// BM25 determines no vector, nothing that can be done with this type reads one, and a
+// candidate here carrying one would be claiming a measurement nothing performed. A
+// vector reaches these candidates in exactly one place, FromLexicalSearchCandidates,
+// which brings the chunk that vector was computed from with it.
 //
-// The only error is ErrDuplicateKey, and it is returned rather than swallowed for
-// the same reason the vector set returns its own: a caller that believes a candidate
-// is in a ranking and is wrong has the one failure that produces no evidence.
-func (c *LexicalSearchCandidates) Add(file FileRef, relevance float64) error {
-	return c.base.admit(Candidate{file: file, relevance: relevance})
+// The errors are ErrDuplicateKey and ErrUnnamedChunk, and they are returned rather
+// than swallowed for the same reason the vector set returns its own: a caller that
+// believes a candidate is in a ranking and is wrong has the one failure that produces
+// no evidence.
+func (c *LexicalSearchCandidates) Add(chunk Chunk, relevance float64) error {
+	return c.base.admit(Candidate{chunk: chunk, relevance: relevance})
 }
 
 // fromAdmittedLexical re-emits candidates as a lexical set. Its one caller today is

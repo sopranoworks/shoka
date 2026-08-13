@@ -68,9 +68,9 @@ import (
 // failure MMR exists to resolve.
 var ErrDuplicateKey = errors.New("ranking: candidate's key is already in the set")
 
-// Candidate is one entry: the file it refers to, which part of that file it was
-// measured on, the relevance that ranks it, and the vector it was measured with — the
-// last two of those present only if a vector search produced it.
+// Candidate is one entry: the chunk it refers to — which document, and which part of
+// it — the relevance that ranks it, and the vector it was measured with, the last of
+// those present only if a vector search produced it.
 //
 // # Exported type, unexported fields
 //
@@ -95,10 +95,15 @@ var ErrDuplicateKey = errors.New("ranking: candidate's key is already in the set
 //
 // A candidate that could not say which document and which part of it it refers to
 // would not be a candidate: nothing downstream could fetch its text or say what it
-// had ranked. So file is not optional and is the identity — Key is file.Path — and
-// chunk is present wherever a vector is, because a chunk is what a vector was computed
-// from. Carrying them is what let the search stop maintaining a parallel result set
-// and reconciling it against the ranking by string.
+// had ranked. So it holds a Chunk — one type for both halves of that one question
+// (chunk.go) — it is not optional, and it is the identity: Key is the chunk's path.
+// Carrying it is what let the search stop maintaining a parallel result set and
+// reconciling it against the ranking by string.
+//
+// It used to be a FileRef plus a bare int, and the int could not refuse to exist: a
+// candidate could hold ordinal 0 meaning the first part and ordinal 0 meaning nobody
+// set one. Chunk is constructible only when it names something real, so admit can
+// refuse the one value that names nothing and there is no unset state left to tolerate.
 //
 // # A vector is optional, and what requires one is the SET's business
 //
@@ -109,17 +114,16 @@ var ErrDuplicateKey = errors.New("ranking: candidate's key is already in the set
 // so VectorSearchCandidates.Add asks the candidate what it is and then adds the one
 // requirement only a set can have.
 type Candidate struct {
-	// file is which document this candidate refers to. It is also the candidate's
-	// identity: Key is file.Path, and the ranking's uniqueness is over files.
-	file FileRef
-	// chunk is which part of that document the vector came from — the p of
-	// Sim(Q, Chunk(D, p)) — named the way the store names it, by ordinal.
+	// chunk is which document this candidate refers to and which part of it — the
+	// D and the p of Sim(Q, Chunk(D, p)). It is also the candidate's identity: Key
+	// is the chunk's path, and the ranking's uniqueness is over files.
 	//
-	// It is meaningful exactly when vector is: the two arrive together, from the
-	// same lookup, because a chunk is what a vector was computed FROM. A candidate
-	// with no vector has no chunk, and IsValidForVectorSearch is what tells the two
-	// kinds apart. See the report for why the lexical half cannot supply one.
-	chunk     int
+	// Every candidate names one, whichever half produced it, and admit refuses one
+	// that does not. A vector is what SOME part of a document embedded to, so a
+	// candidate carrying a vector and no part could not say what it had measured;
+	// and a candidate carrying no vector still refers to a part, because BM25's
+	// score is built from terms that are somewhere in the document.
+	chunk     Chunk
 	relevance float64
 	vector    []float64
 }
@@ -145,23 +149,24 @@ type Candidate struct {
 // a different claim from a candidate having a name, and because the two questions the
 // last three directives kept running together — what this refers to, and how it is
 // keyed — become one field and one accessor rather than two strings that can disagree.
+//
+// It is composed into Chunk (chunk.go) rather than replaced by it: which document is a
+// question the search asks on its own, and which part of it is not.
 type FileRef struct {
 	// Path is the file's path within the project, in the same form the search and
 	// the store use it.
 	Path string
 }
 
-// File is the document this candidate refers to.
-func (c Candidate) File() FileRef { return c.file }
-
-// Chunk is which part of that document the candidate's vector came from. It is
-// meaningful only for a candidate that carries a vector; see the field.
-func (c Candidate) Chunk() int { return c.chunk }
+// Chunk is which document this candidate refers to and which part of it. There is no
+// second accessor for the file alone: the chunk answers that (Chunk.File), and a
+// candidate-level shortcut would be a second spelling of one fact.
+func (c Candidate) Chunk() Chunk { return c.chunk }
 
 // Key is the candidate's identity in a ranking, which is its file's path. It is
-// derived rather than stored: a key beside a FileRef would be the same fact written
-// twice, and two places for one fact is two places to disagree.
-func (c Candidate) Key() string { return c.file.Path }
+// derived rather than stored: a key beside the chunk that names the file would be the
+// same fact written twice, and two places for one fact is two places to disagree.
+func (c Candidate) Key() string { return c.chunk.Key() }
 
 // Relevance is what ranks this candidate, on its producing half's own scale.
 func (c Candidate) Relevance() float64 { return c.relevance }
@@ -196,8 +201,19 @@ type Candidates struct {
 	items []Candidate
 }
 
-// admit appends an already-constructed candidate, enforcing the one rule common to
-// every ranking: a key appears once.
+// admit appends an already-constructed candidate, enforcing the two rules common to
+// every ranking: it names a chunk, and a key appears once.
+//
+// # Why the chunk rule is here
+//
+// Because it is not a vector rule. Both halves name a part — the semantic half the
+// chunk whose vector scored the file, the lexical half the part its terms are
+// concentrated in — so the requirement is shared, and a requirement shared by both
+// sets belongs to the base for the same reason uniqueness does. Putting it here is
+// also what makes it unavoidable: admit is the only append, so THIS LINE is what
+// prevents an unnamed part from existing anywhere in any ranking. The zero Chunk is
+// the only one another package can build (chunk.go), and it is exactly what this
+// refuses.
 //
 // It takes a candidate rather than the parts of one ON PURPOSE. Constructing a
 // candidate is where a set's own constraint is applied — the vector set's Add checks
@@ -206,6 +222,9 @@ type Candidates struct {
 // could be skipped. TestAddIsTheOnlyWayIn's R2 enumerates the three functions that
 // may construct a candidate at all, which is what stops this being a way in.
 func (c *Candidates) admit(cd Candidate) error {
+	if !cd.chunk.names() {
+		return ErrUnnamedChunk
+	}
 	if _, dup := c.seen[cd.Key()]; dup {
 		return fmt.Errorf("%w: %q", ErrDuplicateKey, cd.Key())
 	}

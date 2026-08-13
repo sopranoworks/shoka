@@ -195,7 +195,9 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 			if best, ch, found := s.bestChunkVecForPath(st, m.Path, queryVec.Values); found {
 				sim := best.Similarity
 				m.Similarity = &sim
-				chunks[m.Path] = chunkRef{Vector: ch.Vector, Ordinal: ch.Ordinal}
+				if part, ok := namedChunk(m.Path, ch.Ordinal, s.log()); ok {
+					chunks[m.Path] = chunkRef{Vector: ch.Vector, Chunk: part}
+				}
 				// Offset stays the literal substring's line — that is a real matched
 				// span and nothing here moves it. The best chunk's line is kept
 				// BESIDE it, because for an exact hit the two are different places
@@ -241,7 +243,9 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		for _, r := range sem {
 			if c, ok := semChunks[r.Path]; ok {
 				if _, have := chunks[r.Path]; !have {
-					chunks[r.Path] = chunkRef{Vector: c.Vector, Ordinal: c.Ordinal}
+					if part, named := namedChunk(r.Path, c.Ordinal, s.log()); named {
+						chunks[r.Path] = chunkRef{Vector: c.Vector, Chunk: part}
+					}
 				}
 			}
 			if idx, ok := byPath[r.Path]; ok {
@@ -311,7 +315,9 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 				start := best.StartLine
 				m.ChunkOffset = &start
 				m.Snippet = s.chunkSnippet(namespace, projectName, h.Path, best.StartLine, best.EndLine)
-				chunks[h.Path] = chunkRef{Vector: ch.Vector, Ordinal: ch.Ordinal}
+				if part, ok := namedChunk(h.Path, ch.Ordinal, s.log()); ok {
+					chunks[h.Path] = chunkRef{Vector: ch.Vector, Chunk: part}
+				}
 			}
 		}
 		byPath[h.Path] = len(merged)
@@ -338,7 +344,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 			// matched, which is a different span from the chunk that scored it. The
 			// candidate says which file that is; what the reader would have seen for
 			// that file is the result set's to answer.
-			if i, ok := byPath[cd.File().Path]; ok {
+			if i, ok := byPath[cd.Key()]; ok {
 				return merged[i].Snippet
 			}
 			return ""
@@ -443,18 +449,21 @@ func OrderHybrid(merged []SearchMatch) []SearchMatch {
 		}
 		return *m.Lexical, true
 	})
-	// One fusion, and it is the ranking package's. These two rankings carry no
-	// vectors — they are orders over paths, derived from the merged set's two score
-	// columns — so they are lexical sets, which is the type that promises nothing
-	// about vectors. Fusing them here rather than in a second implementation is what
-	// deleted storage's own fuseRRF: the degraded path and the live path now run the
-	// same arithmetic because it is the same code, not because a test says so.
-	fused := pathRanking(simOrder).RRF(pathRanking(lexOrder))
-	// RRF's own output order IS fused score descending, then key ascending — exactly
-	// the comparison this used to make against a score map — so ordering by its
-	// position is the same ordering, without asking for each score again.
-	at := make(map[string]int, fused.Len())
-	for i, k := range fused.Keys() {
+	// One fusion, and it is the ranking package's. What this has is two ORDERS OVER
+	// PATHS, derived from the merged set's two score columns — not two rankings of
+	// candidates: nothing here retrieved anything, and a path in a result set names no
+	// part of a document. It used to build two LexicalSearchCandidates out of these
+	// paths, with a relevance written only to keep the set self-consistent and
+	// documented as never read; that stopped being possible when a candidate had to name
+	// which part of a document it refers to, and the honest reading is that this caller
+	// never had candidates. ranking.FuseRanks is the same arithmetic — same constant,
+	// same weight, same order — over what this actually holds.
+	fused := ranking.FuseRanks(simOrder, lexOrder)
+	// The fused output IS fused score descending, then key ascending — exactly the
+	// comparison this used to make against a score map — so ordering by its position is
+	// the same ordering, without asking for each score again.
+	at := make(map[string]int, len(fused))
+	for i, k := range fused {
 		at[k] = i
 	}
 	sort.SliceStable(scored, func(i, j int) bool {
@@ -469,26 +478,6 @@ func OrderHybrid(merged []SearchMatch) []SearchMatch {
 		return scored[i].Path < scored[j].Path
 	})
 	return append(scored, unscored...)
-}
-
-// pathRanking turns an ordered list of paths into a ranking that can be fused.
-//
-// The relevance it gives each entry is its position counted down from the top, which
-// is never read: RRF fuses by RANK, and the rank is the order these arrive in. It is
-// written that way rather than left at zero so that a set built here still answers
-// Relevance with something that agrees with its own order, rather than a column of
-// zeros that would look like a bug to the next reader.
-//
-// A duplicate path cannot occur — rankedPaths derives these from a set already keyed
-// by path — and the error is handled anyway, because that is a claim about this
-// caller's input and not a property of the type.
-func pathRanking(paths []string) ranking.LexicalSearchCandidates {
-	var out ranking.LexicalSearchCandidates
-	for i, p := range paths {
-		// An ordering of paths determines no vector and no chunk, and needs neither.
-		_ = out.Add(ranking.FileRef{Path: p}, float64(len(paths)-i))
-	}
-	return out
 }
 
 // semanticHalfCandidates is the semantic half's own retrieval output as a ranking
@@ -517,7 +506,11 @@ func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]vectorin
 	var out ranking.VectorSearchCandidates
 	for _, r := range sem {
 		ch := chunks[r.Path]
-		cd, err := ranking.CalcRelevanceBetween(queryVec, ch.Vector, ranking.FileRef{Path: r.Path}, ch.Ordinal)
+		part, named := namedChunk(r.Path, ch.Ordinal, log)
+		if !named {
+			continue
+		}
+		cd, err := ranking.CalcRelevanceBetween(queryVec, ch.Vector, part)
 		if err == nil {
 			err = out.Add(cd)
 		}
@@ -544,10 +537,16 @@ func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]vectorin
 func lexicalHalfCandidates(lexOrder []lexicalHit, log *slog.Logger) ranking.LexicalSearchCandidates {
 	var out ranking.LexicalSearchCandidates
 	for _, h := range lexOrder {
-		// The file and the score that ranked it, and nothing else: BM25 determined no
-		// vector and therefore no chunk. Where the fused ranking needs both,
-		// ranking.FromLexicalSearchCandidates asks for them.
-		if err := out.Add(ranking.FileRef{Path: h.Path}, h.Score); err != nil {
+		// The part and the score that ranked it. The part is the one lexicalHalf
+		// attributed the score to — where the query's terms are concentrated — and NOT a
+		// vector's chunk, because BM25 determines no vector. Where the fused ranking
+		// needs a vector, ranking.FromLexicalSearchCandidates asks for it and brings the
+		// chunk that vector is of with it.
+		part, named := namedChunk(h.Path, h.Ordinal, log)
+		if !named {
+			continue
+		}
+		if err := out.Add(part, h.Score); err != nil {
 			log.Debug("hybrid search: lexical candidate not ranked",
 				slog.String("path", h.Path), slog.String("reason", err.Error()))
 		}
@@ -570,9 +569,9 @@ func lexicalHalfCandidates(lexOrder []lexicalHit, log *slog.Logger) ranking.Lexi
 // to have computed a redundancy for. The conversion hands back exactly those files
 // as a lexical set, which is how they can be counted here without a second mechanism.
 func rankableLexicalHalf(lex ranking.LexicalSearchCandidates, chunks map[string]chunkRef, log *slog.Logger) ranking.VectorSearchCandidates {
-	ranked, unranked := ranking.FromLexicalSearchCandidates(lex, func(f ranking.FileRef) ([]float64, int) {
+	ranked, unranked := ranking.FromLexicalSearchCandidates(lex, func(f ranking.FileRef) ([]float64, ranking.Chunk) {
 		c := chunks[f.Path]
-		return c.Vector, c.Ordinal
+		return c.Vector, c.Chunk
 	})
 	if n := unranked.Len(); n > 0 {
 		log.Debug("hybrid search: lexical candidates not ranked",
@@ -646,7 +645,7 @@ func orderByRanking(merged []SearchMatch, byPath map[string]int, ranked ranking.
 		}
 		next := 0
 		for cd := range ranked.All() {
-			if i, ok := byPath[cd.File().Path]; ok && rank[i] < 0 {
+			if i, ok := byPath[cd.Key()]; ok && rank[i] < 0 {
 				rank[i] = next
 				next++
 			}
@@ -693,11 +692,11 @@ func withLexical(exact []SearchMatch, lex map[string]float64, lexHalf ranking.Le
 	// ranked them in. Nothing here asks a candidate about a vector, and the type it is
 	// holding has nothing that could.
 	for cd := range lexHalf.All() {
-		if seen[cd.File().Path] {
+		if seen[cd.Key()] {
 			continue
 		}
 		score := cd.Relevance()
-		out = append(out, SearchMatch{Path: cd.File().Path, Match: "lexical", Lexical: &score})
+		out = append(out, SearchMatch{Path: cd.Key(), Match: "lexical", Lexical: &score})
 	}
 	return out
 }
@@ -761,18 +760,42 @@ func rankedPaths(ms []SearchMatch, sel func(SearchMatch) (float64, bool)) []stri
 }
 
 // chunkRef is what the RANKING needs from the chunk a search selected for a path: the
-// vector that scored it, and the ordinal that names it within the file. Those two
-// travel together because they are one fact — a vector is what some part of a file
-// embedded to — and a candidate holding one without the other could not say what it
-// had been measured on.
+// vector that scored it, and the chunk that vector is of. Those two travel together
+// because they are one fact — a vector is what some part of a file embedded to — and a
+// candidate holding one without the other could not say what it had been measured on.
+//
+// # Why the part is a ranking.Chunk and no longer a bare ordinal
+//
+// Because the check belongs where the value is made. ranking.NewChunk is the one place
+// a part is checked to name something, and it can fail; a struct holding an int would
+// have deferred that failure to the ranking boundary, where the lookup closure has no
+// way to report it. Building the chunk HERE, at the site that read the record, means
+// the one place that knows the path, the ordinal and the logger is the place that
+// handles it.
 //
 // It is not vectorindex.ChunkVec. That record also carries the chunk's line span,
 // which the ranking never reads: the span the RESULT reports comes from the
-// VectorSearchResult, where it is provenance. Storing it here would be 16 bytes per
-// entry in a per-search map for a field nothing in the ranking path consults.
+// VectorSearchResult, where it is provenance. ChunkVec stays exactly as it is — it is
+// the store's on-disk record and its span is what the store is for — and this is the
+// per-search projection of it the ranking path actually consults.
 type chunkRef struct {
-	Vector  []float64
-	Ordinal int
+	Vector []float64
+	Chunk  ranking.Chunk
+}
+
+// namedChunk is the search's one way of turning a path and a stored ordinal into the
+// ranking's name for a part. It reports rather than repairs: a record whose ordinal
+// names no part is a broken index, and the honest outcome is a document that is ranked
+// by nothing and still returned, which is what every caller here does with a false.
+func namedChunk(path string, ordinal int, log *slog.Logger) (ranking.Chunk, bool) {
+	ch, err := ranking.NewChunk(ranking.FileRef{Path: path}, ordinal)
+	if err != nil {
+		log.Debug("hybrid search: chunk names no part",
+			slog.String("path", path), slog.Int("ordinal", ordinal),
+			slog.String("reason", err.Error()))
+		return ranking.Chunk{}, false
+	}
+	return ch, true
 }
 
 // chunkStart boxes a chunk's start line. A helper rather than an inline address-of so a

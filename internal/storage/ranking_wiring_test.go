@@ -75,7 +75,9 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 	half := func(order []string) ranking.VectorSearchCandidates {
 		var out ranking.VectorSearchCandidates
 		for _, p := range order {
-			cd, err := ranking.CalcRelevanceBetween(query, axis(dims, idx[p]), ranking.FileRef{Path: p}, 0)
+			part, perr := ranking.NewChunk(ranking.FileRef{Path: p}, 0)
+			require.NoError(t, perr)
+			cd, err := ranking.CalcRelevanceBetween(query, axis(dims, idx[p]), part)
 			require.NoError(t, err)
 			require.NoError(t, out.Add(cd))
 		}
