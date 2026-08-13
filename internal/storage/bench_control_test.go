@@ -4,23 +4,40 @@ import (
 	"testing"
 )
 
-// A CONTROL, and it exists because this change took the previous one away.
+// The control, and the walk it used to be.
 //
-// BenchmarkLexicalHalf_Revert was the control for the last three measurements: it
-// isolates the BM25 half, and nothing those changes touched was in it, so a shift in
-// its numbers was a shift in the machine rather than in the code. This change is inside
-// lexicalHalf — it names each ranked hit's part — so that benchmark is now a SUBJECT and
-// cannot also be the reference.
+// BenchmarkLexicalHalf_Revert was the control for three measurements, until a change
+// landed inside lexicalHalf. BenchmarkLexicalStats_Control replaced it for one
+// measurement, until a change landed inside buildLexicalStats — which is this one: the
+// tokenizer now yields each term's line, and the term table carries where each term was
+// first seen. So that benchmark is a SUBJECT now and is named for what it measures.
 //
-// buildLexicalStats is what takes its place. It is the whole-corpus term walk, the
-// hottest scan in the search, and this change does not touch it: the naming runs after
-// lexicalRank has truncated to the candidate pool, so the walk reads, tokenizes and
-// counts exactly what it did before. Its numbers moving means the machine moved.
+// A control has to be code the change does not touch. BenchmarkSubstringWalk_Control is
+// SearchFiles: the same corpus, the same read of every file, the same scan of every
+// byte, and not one line of it in this change's diff. Its numbers moving means the
+// machine moved.
 //
-// It is written to compile and run UNCHANGED at 9b8177b, d4ab9f0 and the new tip, and
-// it shares benchDegradedFixture with the no-embedder benchmark so the corpus is the
-// same corpus.
-func BenchmarkLexicalStats_Control(b *testing.B) {
+// Both are written to compile and run UNCHANGED at 9b8177b, fcc416b and the new tip.
+
+// BenchmarkSubstringWalk_Control is the reference: the exact-substring walk, untouched.
+func BenchmarkSubstringWalk_Control(b *testing.B) {
+	s := benchDegradedFixture(b)
+	b.ReportAllocs()
+	for b.Loop() {
+		ms, err := s.SearchFiles("ns", "proj", "beacon", "content")
+		if err != nil {
+			b.Fatalf("search: %v", err)
+		}
+		if len(ms) == 0 {
+			b.Fatal("no matches — the control is not walking a corpus that matches")
+		}
+	}
+}
+
+// BenchmarkLexicalStats_Walk is the whole-corpus term walk: read every file, tokenize
+// it, count its terms. It is the hottest scan in the search and it is a subject of this
+// change, which is why it is no longer named a control.
+func BenchmarkLexicalStats_Walk(b *testing.B) {
 	s := benchDegradedFixture(b)
 	projectPath, err := s.getProjectPath("ns", "proj")
 	if err != nil {
@@ -33,7 +50,7 @@ func BenchmarkLexicalStats_Control(b *testing.B) {
 			b.Fatalf("stats: %v", serr)
 		}
 		if st.n != benchFiles {
-			b.Fatalf("walked %d documents, not %d — the control is not measuring the corpus", st.n, benchFiles)
+			b.Fatalf("walked %d documents, not %d — the benchmark is not measuring the corpus", st.n, benchFiles)
 		}
 	}
 }

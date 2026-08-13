@@ -37,15 +37,22 @@ type LexicalSearchCandidates struct {
 
 // Add appends a chunk and the score that ranks it to the lexical ranking.
 //
-// # It takes a Chunk, and this side really can name one
+// # It takes a PROVISIONAL Chunk, and that is the honest shape for this side
 //
-// The previous shape took a FileRef alone, on the finding that BM25 "ranks whole
-// documents and determines no span". That was a fact about the implementation and not
-// about BM25: a term frequency is obtained by walking the document and finding the
-// terms, so where they are is determined at the moment the score is built and was
-// simply discarded. What the caller names here is the part of the document holding the
-// greatest idf-weighted mass of the query's matched terms — see storage's lexicalHalf,
-// which computes it, and the report for what it can and cannot claim.
+// A term frequency is obtained by walking the document and finding the terms, so where
+// they are is determined at the moment the score is built. What is NOT determined is
+// which part of the document that is: the partition lives in the vector index, and this
+// half has no index — on the no-embedding path there is none to have.
+//
+// So what the caller names is a position and not a part: the line its most informative
+// matched term first occurs on, in a document with no partition. Chunk calls that
+// provisional, and it is a fully named thing rather than an absence — see chunk.go.
+// FromLexicalSearchCandidates resolves it, on the one path that has a partition to
+// resolve it against, and the path that never converts never pays for one.
+//
+// An earlier shape had this side compute a partition of its own to name a part with.
+// That was correct and cost 649 KB and ~1.1 ms of every search, including every search
+// that then threw the answer away.
 //
 // There is still NO vector parameter. That is the type's definition rather than a gap:
 // BM25 determines no vector, nothing that can be done with this type reads one, and a

@@ -723,18 +723,41 @@ func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, queryVec []floa
 // What it costs instead is one FileChunks read per surviving path, re-deriving an
 // argmax the scan already computed. The two agree by construction: both take the
 // first strictly-greater chunk, and both see one path's chunks in ordinal order.
-func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, queryVec []float64, limit int) ([]VectorSearchResult, map[string]vectorindex.ChunkVec, error) {
+//
+// # It also resolves positions, in the same read
+//
+// lines carries, for the paths the LEXICAL half ranked, the line its terms were found
+// on. A path that is both a semantic hit and a lexical candidate is read here and would
+// otherwise have to be read again to resolve that line against the file's parts — the
+// records are already in hand, so the second map comes free. A nil lines, or a path
+// absent from it, simply resolves nothing.
+func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, queryVec []float64, limit int, lines map[string]int) ([]VectorSearchResult, map[string]vectorindex.ChunkVec, map[string]vectorindex.ChunkVec, error) {
 	results, err := s.vectorSearchChunks(st, queryVec, limit)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	chunks := make(map[string]vectorindex.ChunkVec, len(results))
+	atLine := make(map[string]vectorindex.ChunkVec)
 	for _, r := range results {
-		if _, c, ok := s.bestChunkVecForPath(st, r.Path, queryVec); ok {
-			chunks[r.Path] = c
+		v := s.chunkVecsForPath(st, r.Path, queryVec, lineOf(lines, r.Path))
+		if v.Found {
+			chunks[r.Path] = v.BestVec
+		}
+		if v.Resolved {
+			atLine[r.Path] = v.AtLine
 		}
 	}
-	return results, chunks, nil
+	return results, chunks, atLine, nil
+}
+
+// lineOf is the line the lexical half found a path's terms on, or -1 for a path it did
+// not rank. -1 is not a position and resolves to nothing; it is the argument shape for
+// "there is nothing to resolve here", which every non-lexical caller passes.
+func lineOf(lines map[string]int, path string) int {
+	if l, ok := lines[path]; ok {
+		return l
+	}
+	return -1
 }
 
 // BestChunkFor returns the start line of path's best stored chunk against vec, or
@@ -778,22 +801,55 @@ func (s *FSGitStorage) bestChunkForPath(st *vectorindex.Store, path string, quer
 // scored on. Nothing had to be looked up again to fix that; the value was being
 // dropped one line after it was read.
 func (s *FSGitStorage) bestChunkVecForPath(st *vectorindex.Store, path string, queryVec []float64) (VectorSearchResult, vectorindex.ChunkVec, bool) {
+	v := s.chunkVecsForPath(st, path, queryVec, -1)
+	return v.Best, v.BestVec, v.Found
+}
+
+// pathChunkView is what ONE read of a path's chunk records yields. Both questions the
+// search asks of those records are answered from the same read, because both used to
+// need one and reading them twice would decode every one of the file's vectors twice.
+type pathChunkView struct {
+	// Best is the chunk that scores highest against the query — what the RESULT
+	// reports as the file's similarity and its chunk span.
+	Best    VectorSearchResult
+	BestVec vectorindex.ChunkVec
+	// AtLine is the chunk whose span CONTAINS the requested line. It is what a
+	// provisional chunk resolves to, and its vector is the one the converted lexical
+	// candidate is ranked by.
+	AtLine vectorindex.ChunkVec
+	// Found says the file has stored chunks at all; Resolved says one of them contains
+	// the requested line. They are separate because a file can have parts and still not
+	// have one covering a given line — a stale index over an edited document — and that
+	// is exactly the case that must leave the ranking rather than be papered over.
+	Found    bool
+	Resolved bool
+}
+
+// chunkVecsForPath reads a path's chunk records once and answers both questions.
+//
+// line < 0 means there is no position to resolve; the caller wants the best chunk only.
+// A line is resolved by containment — StartLine <= line < EndLine — which is the span
+// the chunker recorded and the store kept, so no text is read and nothing is
+// re-partitioned.
+func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, queryVec []float64, line int) pathChunkView {
 	chunks, err := st.FileChunks(path)
 	if err != nil || len(chunks) == 0 {
-		return VectorSearchResult{}, vectorindex.ChunkVec{}, false
+		return pathChunkView{}
 	}
-	best := VectorSearchResult{Path: path}
-	var bestChunk vectorindex.ChunkVec
-	found := false
+	out := pathChunkView{Best: VectorSearchResult{Path: path}}
 	for _, c := range chunks {
 		sim := cosineSimilarity(queryVec, c.Vector)
-		if !found || sim > best.Similarity {
-			best = VectorSearchResult{Path: path, Similarity: sim, StartLine: c.StartLine, EndLine: c.EndLine}
-			bestChunk = c
-			found = true
+		if !out.Found || sim > out.Best.Similarity {
+			out.Best = VectorSearchResult{Path: path, Similarity: sim, StartLine: c.StartLine, EndLine: c.EndLine}
+			out.BestVec = c
+			out.Found = true
+		}
+		if line >= 0 && !out.Resolved && line >= c.StartLine && line < c.EndLine {
+			out.AtLine = c
+			out.Resolved = true
 		}
 	}
-	return best, bestChunk, found
+	return out
 }
 
 func cosineSimilarity(a, b []float64) float64 {

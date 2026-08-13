@@ -149,6 +149,15 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	// no-embedding path" a property of the type rather than a promise about the code.
 	lexHalf := lexicalHalfCandidates(lexOrder, s.log())
 
+	// Where each lexical candidate's terms were found, by path. It is what the
+	// conversion resolves against the stored partition, and it is threaded into the
+	// chunk reads below so no read happens for it: every path that reaches the
+	// conversion is already being read for its similarity or its snippet.
+	lexLines := make(map[string]int, len(lexOrder))
+	for _, h := range lexOrder {
+		lexLines[h.Path] = h.Line
+	}
+
 	// Degrade (never fail) when semantic search is not configured. Exact matches
 	// and term scores are still real signals, so they are still returned and still
 	// ranked against each other.
@@ -192,17 +201,19 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 			// Score the exact hit by its file's BEST chunk — NO floor: a
 			// low-similarity exact match (contains the words but is off-topic) must
 			// remain visible. nil stays nil when the file has no chunks yet.
-			if best, ch, found := s.bestChunkVecForPath(st, m.Path, queryVec.Values); found {
-				sim := best.Similarity
+			if v := s.chunkVecsForPath(st, m.Path, queryVec.Values, lineOf(lexLines, m.Path)); v.Found {
+				sim := v.Best.Similarity
 				m.Similarity = &sim
-				if part, ok := namedChunk(m.Path, ch.Ordinal, s.log()); ok {
-					chunks[m.Path] = chunkRef{Vector: ch.Vector, Chunk: part}
+				if v.Resolved {
+					if part, ok := resolvedChunkAt(m.Path, v.AtLine, lexLines[m.Path], s.log()); ok {
+						chunks[m.Path] = chunkRef{Vector: v.AtLine.Vector, Chunk: part}
+					}
 				}
 				// Offset stays the literal substring's line — that is a real matched
 				// span and nothing here moves it. The best chunk's line is kept
 				// BESIDE it, because for an exact hit the two are different places
 				// and a judge needs the second one (125681f §1.3).
-				start := best.StartLine
+				start := v.Best.StartLine
 				m.ChunkOffset = &start
 			}
 		}
@@ -222,7 +233,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	var semHalf ranking.VectorSearchCandidates
 
 	if st != nil {
-		sem, semChunks, serr := s.vectorSearchChunksVecs(st, queryVec.Values, pool)
+		sem, semChunks, semAtLine, serr := s.vectorSearchChunksVecs(st, queryVec.Values, pool, lexLines)
 		if serr != nil {
 			// A store read error is non-fatal here too: keep the exact matches.
 			return HybridSearchResult{
@@ -241,9 +252,9 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		semHalf = semanticHalfCandidates(sem, semChunks, queryVec.Values, s.log())
 
 		for _, r := range sem {
-			if c, ok := semChunks[r.Path]; ok {
+			if c, ok := semAtLine[r.Path]; ok {
 				if _, have := chunks[r.Path]; !have {
-					if part, named := namedChunk(r.Path, c.Ordinal, s.log()); named {
+					if part, named := resolvedChunkAt(r.Path, c, lexLines[r.Path], s.log()); named {
 						chunks[r.Path] = chunkRef{Vector: c.Vector, Chunk: part}
 					}
 				}
@@ -310,13 +321,15 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		// reached, or an unreadable store all mean "no position was determined", which
 		// is what offset 0 has always meant here.
 		if st != nil {
-			if best, ch, found := s.bestChunkVecForPath(st, h.Path, queryVec.Values); found {
-				m.Offset = best.StartLine
-				start := best.StartLine
+			if v := s.chunkVecsForPath(st, h.Path, queryVec.Values, h.Line); v.Found {
+				m.Offset = v.Best.StartLine
+				start := v.Best.StartLine
 				m.ChunkOffset = &start
-				m.Snippet = s.chunkSnippet(namespace, projectName, h.Path, best.StartLine, best.EndLine)
-				if part, ok := namedChunk(h.Path, ch.Ordinal, s.log()); ok {
-					chunks[h.Path] = chunkRef{Vector: ch.Vector, Chunk: part}
+				m.Snippet = s.chunkSnippet(namespace, projectName, h.Path, v.Best.StartLine, v.Best.EndLine)
+				if v.Resolved {
+					if part, ok := resolvedChunkAt(h.Path, v.AtLine, h.Line, s.log()); ok {
+						chunks[h.Path] = chunkRef{Vector: v.AtLine.Vector, Chunk: part}
+					}
 				}
 			}
 		}
@@ -506,7 +519,9 @@ func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]vectorin
 	var out ranking.VectorSearchCandidates
 	for _, r := range sem {
 		ch := chunks[r.Path]
-		part, named := namedChunk(r.Path, ch.Ordinal, log)
+		// The chunk that scored the file, and no finer position than it: the cosine was
+		// computed over the whole part, so the part's start is where the measurement is.
+		part, named := resolvedChunkAt(r.Path, ch, ch.StartLine, log)
 		if !named {
 			continue
 		}
@@ -550,7 +565,7 @@ func lexicalHalfCandidates(lexOrder []lexicalHit, log *slog.Logger) ranking.Lexi
 		// vector's chunk, because BM25 determines no vector. Where the fused ranking
 		// needs a vector, ranking.FromLexicalSearchCandidates asks for it and brings the
 		// chunk that vector is of with it.
-		part, named := namedChunk(h.Path, h.Ordinal, log)
+		part, named := provisionalChunk(h.Path, h.Line, log)
 		if !named {
 			continue
 		}
@@ -577,8 +592,11 @@ func lexicalHalfCandidates(lexOrder []lexicalHit, log *slog.Logger) ranking.Lexi
 // to have computed a redundancy for. The conversion hands back exactly those files
 // as a lexical set, which is how they can be counted here without a second mechanism.
 func rankableLexicalHalf(lex ranking.LexicalSearchCandidates, chunks map[string]chunkRef, log *slog.Logger) ranking.VectorSearchCandidates {
-	ranked, unranked := ranking.FromLexicalSearchCandidates(lex, func(f ranking.FileRef) ([]float64, ranking.Chunk) {
-		c := chunks[f.Path]
+	ranked, unranked := ranking.FromLexicalSearchCandidates(lex, func(provisional ranking.Chunk) ([]float64, ranking.Chunk) {
+		// The resolution happened where the record was read; this hands back what that
+		// read produced. A path with no entry yields the zero chunk, which is not
+		// resolved, which is what the conversion refuses.
+		c := chunks[provisional.Key()]
 		return c.Vector, c.Chunk
 	})
 	if n := unranked.Len(); n > 0 {
@@ -791,19 +809,52 @@ type chunkRef struct {
 	Chunk  ranking.Chunk
 }
 
-// namedChunk is the search's one way of turning a path and a stored ordinal into the
-// ranking's name for a part. It reports rather than repairs: a record whose ordinal
-// names no part is a broken index, and the honest outcome is a document that is ranked
-// by nothing and still returned, which is what every caller here does with a false.
-func namedChunk(path string, ordinal int, log *slog.Logger) (ranking.Chunk, bool) {
-	ch, err := ranking.NewChunk(ranking.FileRef{Path: path}, ordinal)
+// provisionalChunk names where the lexical half found a document's terms: the document,
+// the line, and no partition — because this side has none, and on the no-embedding path
+// there is none to have.
+//
+// It reports rather than repairs. The only way it can fail is a path that is empty or a
+// line below zero, neither of which lexicalHalf can produce, and a candidate it refuses
+// would be LOST on the no-embedding path, where withLexical builds the lexical additions
+// from the set. That is why the conditions are ruled out at their source rather than
+// merely logged here.
+func provisionalChunk(path string, line int, log *slog.Logger) (ranking.Chunk, bool) {
+	ch, err := ranking.NewChunk(ranking.FileRef{Path: path}, ranking.Part{}, line)
 	if err != nil {
-		log.Debug("hybrid search: chunk names no part",
-			slog.String("path", path), slog.Int("ordinal", ordinal),
+		log.Debug("hybrid search: lexical position names nothing",
+			slog.String("path", path), slog.Int("line", line),
 			slog.String("reason", err.Error()))
 		return ranking.Chunk{}, false
 	}
 	return ch, true
+}
+
+// resolvedChunkAt names the part a line fell in, with the line's offset INSIDE that
+// part. It is the search's one way of producing a resolved chunk, and every caller has
+// the record in hand when it calls: resolution is a fact about a stored part, so it is
+// made where that part was read.
+//
+// A line before the part's start cannot occur — the part was chosen because it contains
+// the line — and is clamped rather than turned into a negative offset, which NewChunk
+// would refuse. A caller with no finer position than the part passes the part's own
+// start line and gets offset 0, which is what "somewhere in this part" means here.
+func resolvedChunkAt(path string, c vectorindex.ChunkVec, line int, log *slog.Logger) (ranking.Chunk, bool) {
+	part, err := ranking.NewPart(c.Ordinal)
+	if err == nil {
+		offset := line - c.StartLine
+		if offset < 0 {
+			offset = 0
+		}
+		var ch ranking.Chunk
+		ch, err = ranking.NewChunk(ranking.FileRef{Path: path}, part, offset)
+		if err == nil {
+			return ch, true
+		}
+	}
+	log.Debug("hybrid search: stored part names nothing",
+		slog.String("path", path), slog.Int("ordinal", c.Ordinal),
+		slog.String("reason", err.Error()))
+	return ranking.Chunk{}, false
 }
 
 // chunkStart boxes a chunk's start line. A helper rather than an inline address-of so a

@@ -161,7 +161,7 @@ func TestACandidateSaysWhichFileAndWhichPart(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, FileRef{Path: "notes/api.md"}, cd.Chunk().File())
-	require.Equal(t, 7, cd.Chunk().Ordinal(), "the chunk the vector came from, as the store names it")
+	require.Equal(t, 7, cd.Chunk().Part().Ordinal(), "the chunk the vector came from, as the store names it")
 	require.Equal(t, "notes/api.md", cd.Key(), "the key IS the file's path, derived and not stored twice")
 }
 
@@ -199,7 +199,7 @@ func TestWhatACandidateRefersToSurvivesEveryStage(t *testing.T) {
 		for got := range c.All() {
 			w, ok := want[got.Key()]
 			require.True(t, ok, "%s: %s came from nowhere", stage, got.Key())
-			require.Equal(t, w, got.Chunk().Ordinal(), "%s: %s lost which part it measured", stage, got.Key())
+			require.Equal(t, w, got.Chunk().Part().Ordinal(), "%s: %s lost which part it measured", stage, got.Key())
 		}
 	}
 
@@ -218,9 +218,9 @@ func TestWhatACandidateRefersToSurvivesEveryStage(t *testing.T) {
 	// And the conversion, which builds its candidates rather than re-emitting them.
 	var l LexicalSearchCandidates
 	require.NoError(t, l.Add(chunkOf("e.md", 0), 2.5))
-	converted, _ := FromLexicalSearchCandidates(l, func(f FileRef) ([]float64, Chunk) { return unit(1, 1, 1), chunkOf(f.Path, 9) })
+	converted, _ := FromLexicalSearchCandidates(l, func(f Chunk) ([]float64, Chunk) { return unit(1, 1, 1), chunkOf(f.Key(), 9) })
 	for got := range converted.All() {
 		require.Equal(t, "e.md", got.Key())
-		require.Equal(t, 9, got.Chunk().Ordinal())
+		require.Equal(t, 9, got.Chunk().Part().Ordinal())
 	}
 }

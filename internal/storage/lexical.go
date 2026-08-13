@@ -10,8 +10,6 @@ import (
 	"sort"
 	"strings"
 	"unicode"
-
-	"github.com/sopranoworks/shoka/internal/chunking"
 )
 
 // Term-level lexical scoring (BM25), the signal the 2026-08-04 C5 design measured
@@ -70,35 +68,7 @@ const (
 // "Rohrpostの実装" yields "rohrpost" plus the bigrams of "の実装".
 func lexicalTokens(text string) []string {
 	var out []string
-	var word, run []rune
-
-	flushWord := func() {
-		if len(word) > 0 {
-			out = append(out, string(word))
-			word = word[:0]
-		}
-	}
-	flushRun := func() {
-		if len(run) > 0 {
-			out = append(out, lexicalNGrams(run)...)
-			run = run[:0]
-		}
-	}
-	for _, r := range strings.ToLower(text) {
-		switch {
-		case unicode.Is(nonSpacingScript, r):
-			flushWord()
-			run = append(run, r)
-		case unicode.IsLetter(r) || unicode.IsDigit(r):
-			flushRun()
-			word = append(word, r)
-		default:
-			flushWord()
-			flushRun()
-		}
-	}
-	flushWord()
-	flushRun()
+	lexicalScan(text, func(term string, _ int) { out = append(out, term) })
 	if out == nil {
 		// strings.FieldsFunc returns an empty non-nil slice when there is nothing to
 		// split, and this must match it exactly: "byte-identical for whitespace-delimited
@@ -107,6 +77,75 @@ func lexicalTokens(text string) []string {
 		return []string{}
 	}
 	return out
+}
+
+// lexicalScan is the tokenizer itself: it yields every term with the 0-based LINE it
+// begins on. lexicalTokens is this, with the lines dropped.
+//
+// # Why the line, and why here
+//
+// A lexical candidate has to say WHERE in the document its terms were found — that is
+// what a provisional chunk carries, and it is what the conversion resolves against the
+// stored partition. The position was always available: this loop visits every rune of
+// the document, and the line is one increment per newline. It was simply discarded.
+//
+// A LINE and not a byte offset. The partition it will be resolved against speaks lines
+// (vectorindex.ChunkVec carries StartLine and EndLine and nothing else positional), and
+// converting a byte offset to a line needs the document's text a second time — the
+// re-read this whole design removes. It is also the unit SearchMatch.Offset reports, so
+// nothing is converted at the far end either.
+//
+// A term is reported on the line it BEGINS on. Terms cannot span lines: a newline is a
+// separator here, so it flushes whatever was being accumulated before the count moves on.
+//
+// # Why it yields rather than returning a slice
+//
+// So buildLexicalStats — which reads every document in the project on every search — can
+// count terms without materialising a []string of every token in the corpus first. That
+// slice was the walk's largest single allocation and nothing but the counting loop ever
+// looked at it.
+func lexicalScan(text string, yield func(term string, line int)) {
+	var word, run []rune
+	line, wordLine, runLine := 0, 0, 0
+
+	flushWord := func() {
+		if len(word) > 0 {
+			yield(string(word), wordLine)
+			word = word[:0]
+		}
+	}
+	flushRun := func() {
+		if len(run) > 0 {
+			for _, g := range lexicalNGrams(run) {
+				yield(g, runLine)
+			}
+			run = run[:0]
+		}
+	}
+	for _, r := range strings.ToLower(text) {
+		switch {
+		case unicode.Is(nonSpacingScript, r):
+			flushWord()
+			if len(run) == 0 {
+				runLine = line
+			}
+			run = append(run, r)
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			flushRun()
+			if len(word) == 0 {
+				wordLine = line
+			}
+			word = append(word, r)
+		default:
+			flushWord()
+			flushRun()
+			if r == '\n' {
+				line++
+			}
+		}
+	}
+	flushWord()
+	flushRun()
 }
 
 // lexicalLength is a document's length for BM25's length normalisation, counted as the
@@ -163,12 +202,29 @@ func lexicalNGrams(run []rune) []string {
 	return out
 }
 
+// termStat is what one walk learns about one term in one document: how often it occurs,
+// and where it FIRST occurs.
+//
+// The line rides in the value the count already needed rather than in a second map,
+// which is what keeps the position affordable on a table rebuilt for every search: the
+// map's entry count is unchanged and only the value widens, so the bucket overhead —
+// which dominates a map of this shape — is paid once, as before.
+//
+// First occurrence and not best occurrence. "Best" would be a judgement about where a
+// document answers a question, which BM25 does not make and this table cannot support;
+// first is a fact the scan observed. Which of a query's terms to take the position of is
+// a separate decision, made once per candidate, in termLine.
+type termStat struct {
+	count int
+	line  int
+}
+
 // lexicalStats is one project's term statistics, built by a single walk.
 type lexicalStats struct {
-	tf    map[string]map[string]int // path -> term -> frequency
-	dl    map[string]int            // path -> length in tokens
-	df    map[string]int            // term -> document frequency
-	n     int                       // document count
+	tf    map[string]map[string]termStat // path -> term -> frequency and first line
+	dl    map[string]int                 // path -> length in tokens
+	df    map[string]int                 // term -> document frequency
+	n     int                            // document count
 	avgdl float64
 }
 
@@ -181,7 +237,7 @@ type lexicalStats struct {
 // none has been measured; when a project large enough to need an index appears,
 // the threshold should come from measuring that project rather than from a guess.
 func buildLexicalStats(projectPath string) (*lexicalStats, error) {
-	st := &lexicalStats{tf: map[string]map[string]int{}, dl: map[string]int{}, df: map[string]int{}}
+	st := &lexicalStats{tf: map[string]map[string]termStat{}, dl: map[string]int{}, df: map[string]int{}}
 	err := filepath.WalkDir(projectPath, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -207,11 +263,22 @@ func buildLexicalStats(projectPath string) (*lexicalStats, error) {
 		// The path itself is part of the document: filenames in this corpus carry
 		// real terms ("initial-vertical-slice-complete"), and SearchFiles already
 		// matches on them.
-		toks := append(lexicalTokens(rel), lexicalTokens(string(data))...)
-		counts := make(map[string]int, len(toks))
-		for _, t := range toks {
-			counts[t]++
+		//
+		// The path's terms are recorded at line 0. They are not ON line 0 — they are not
+		// in the document at all — but a position has to be somewhere, and the start of
+		// the document is the honest answer for a term that is in its name. It is also
+		// the answer a document with no partition gets anyway.
+		counts := make(map[string]termStat)
+		add := func(t string, line int) {
+			ts, seen := counts[t]
+			ts.count++
+			if !seen {
+				ts.line = line
+			}
+			counts[t] = ts
 		}
+		lexicalScan(rel, func(t string, _ int) { add(t, 0) })
+		lexicalScan(string(data), add)
 		st.tf[rel] = counts
 		st.dl[rel] = lexicalLength(rel) + lexicalLength(string(data))
 		for t := range counts {
@@ -343,7 +410,7 @@ func (st *lexicalStats) score(qterms []string, path string) float64 {
 	dl := float64(st.dl[path])
 	var s float64
 	for _, t := range qterms {
-		f := float64(counts[t])
+		f := float64(counts[t].count)
 		if f == 0 {
 			continue
 		}
@@ -352,81 +419,56 @@ func (st *lexicalStats) score(qterms []string, path string) float64 {
 	return s
 }
 
-// lexicalHit is one BM25-scored document, and which part of it the score came from.
+// lexicalHit is one BM25-scored document, and where in it the score's terms are.
 type lexicalHit struct {
 	Path  string
 	Score float64
-	// Ordinal names the part: the heading-anchored chunk holding the greatest
-	// idf-weighted mass of the query's matched terms. It is the store's own name for a
-	// part (chunking.Chunk.Ordinal), so both retrieval halves name parts in one
-	// identifier space. See lexicalParts for what it can and cannot claim; it is 0
-	// until lexicalHalf fills it in, and lexicalHalf fills it in for every hit it
-	// returns.
-	Ordinal int
+	// Line is the 0-based line the document's most informative matched term first
+	// occurs on — the position a PROVISIONAL chunk carries. It is not a part: this half
+	// has no partition, and on the no-embedding path there is none to have. The
+	// conversion resolves it against the stored partition, on the one path that has one.
+	//
+	// It is 0 until lexicalHalf fills it in, and lexicalHalf fills it in for every hit
+	// it returns.
+	Line int
 }
 
-// queryMass is the idf weight of each distinct query term, which is the weight the
-// scorer itself uses. A term repeated in the query contributes twice, exactly as it
-// does in score, so the two agree about what the query asks for.
-func (st *lexicalStats) queryMass(qterms []string) map[string]float64 {
-	mass := make(map[string]float64, len(qterms))
+// termLine is where a document's score points: the first occurrence of the most
+// informative of the query's terms that the document actually contains, ties resolving
+// to the earlier line.
+//
+// # Why the most informative term and not the earliest
+//
+// Because the earliest occurrence of ANY term systematically lands at the top of the
+// document, which in this corpus is the YAML frontmatter — the exact failure 1820fec
+// measured, where the model was handed a document's title while its answer sat at line
+// 36. Idf is the scorer's own notion of informative, so no second one is introduced.
+//
+// # What it does and does not claim
+//
+// It names an occurrence the scan actually saw. It does NOT claim to be where the
+// document answers the query: a term's position is where the WORD is, and a document
+// that mentions Order-ID ten times has one place that settles it. That is why the chunk
+// it goes into is provisional, and why nothing reports it to a caller.
+//
+// A document whose score comes only from terms in its PATH lands on line 0 — the terms
+// are in its name and not in its text, and the start of the document is the honest
+// answer. So does a document for which nothing matched at all, which lexicalRank cannot
+// produce (it returns only non-zero scores).
+func (st *lexicalStats) termLine(qterms []string, path string) int {
+	counts := st.tf[path]
+	line, best := 0, -1.0
 	for _, t := range qterms {
-		mass[t] += st.idf(t)
-	}
-	return mass
-}
-
-// lexicalParts names which part of a document its BM25 score came from: the
-// heading-anchored chunk holding the greatest idf-weighted mass of the query's matched
-// terms, ties resolving to the earliest part.
-//
-// # Why this is an attribution and not a per-part re-score
-//
-// BM25's saturation and its length normalisation are DOCUMENT-level: the score is not a
-// sum of per-part scores, so there is no part whose BM25 score is the document's. What
-// there is, and what this measures, is the term mass the score is built from — every
-// occurrence weighted by the same idf the scorer weights it by. The part holding most of
-// it is the part the score came from, and that claim is exactly as strong as the words
-// in it.
-//
-// # Why the partition is the store's
-//
-// chunking.SplitHeadings with the CONFIGURED embedder's byte bound is what the vector
-// worker indexes with (vector_store.go:501), and that bound is recorded in the index's
-// build conditions, so a change to it invalidates every stored vector rather than
-// silently re-numbering the parts. Naming with the same partition is what puts both
-// halves' ordinals in one identifier space.
-//
-// With no embedder configured the bound is 0, sections are never sub-split, and the
-// partition is coarser than an index built later would be. Nothing can observe the
-// difference: on that path there is no index to disagree with, and the ordinal is never
-// reported to the caller.
-//
-// # The two cases it cannot attribute, said plainly
-//
-// A document the splitter finds no parts in — empty or whitespace-only — is one part,
-// ordinal 0, the whole of it. "Nothing to embed" is not "no parts", and such a document
-// can still be ranked, because the PATH is part of the scored document
-// (buildLexicalStats) and a filename alone can carry the query's terms. Refusing to
-// name it would drop it from the lexical set and therefore from the degraded path's
-// results, which is a behaviour change nothing here is allowed to make.
-//
-// A score built only from path terms lands on the same ordinal 0, for the same reason
-// stated the other way round: the path belongs to no part of the document, so no part
-// holds any of that mass and the tie-break answers.
-func lexicalParts(mass map[string]float64, content string, maxBytes int) int {
-	chunks := chunking.SplitHeadings(content, maxBytes)
-	best, bestMass := 0, 0.0
-	for _, ch := range chunks {
-		m := 0.0
-		for _, tok := range lexicalTokens(ch.Text) {
-			m += mass[tok]
+		ts, ok := counts[t]
+		if !ok || ts.count == 0 {
+			continue
 		}
-		if m > bestMass {
-			best, bestMass = ch.Ordinal, m
+		idf := st.idf(t)
+		if idf > best || (idf == best && ts.line < line) {
+			line, best = ts.line, idf
 		}
 	}
-	return best
+	return line
 }
 
 // lexicalRank returns every document with a non-zero BM25 score, best first.
@@ -479,27 +521,15 @@ func (s *FSGitStorage) lexicalHalf(namespace, projectName, query string, limit i
 	if limit > 0 && len(ranked) > limit {
 		ranked = ranked[:limit]
 	}
-	// Name each hit's part — AFTER the truncation, so the cost is bounded by the
-	// candidate pool rather than by the corpus. The alternative was to keep per-part
-	// term tables for every document the walk touches, which would have put the work on
-	// the hottest full scan in the search and the memory on every search, to answer a
-	// question asked of at most `limit` documents.
-	//
-	// The file is re-read rather than kept: buildLexicalStats reads every document and
-	// holds none of them, and holding 500 documents' text to look at 30 of them is the
-	// same trade in the other direction.
-	mass := stats.queryMass(lexicalTokens(query))
-	maxBytes := s.vectorMaxBytes()
+	// Where each surviving hit's terms are — AFTER the truncation, so the lookup is
+	// done at most `limit` times rather than once per document in the corpus. It reads
+	// the table the walk already built: no file is opened, nothing is partitioned, and
+	// no index is consulted. An earlier shape did all three here, to name a PART, and
+	// cost 649 KB and about a millisecond of every search — including every search that
+	// then had no partition to use it with.
+	qterms := lexicalTokens(query)
 	for i := range ranked {
-		data, rerr := os.ReadFile(filepath.Join(projectPath, filepath.FromSlash(ranked[i].Path)))
-		if rerr != nil {
-			// Unreadable between the walk and here — deleted, most likely. Ordinal 0 is
-			// the whole-document answer lexicalParts gives for a document it cannot
-			// partition, and the hit keeps its score: an unreadable file is not a
-			// scoring error, which is the rule buildLexicalStats already follows.
-			continue
-		}
-		ranked[i].Ordinal = lexicalParts(mass, string(data), maxBytes)
+		ranked[i].Line = stats.termLine(qterms, ranked[i].Path)
 	}
 	return byPath, ranked, cov
 }

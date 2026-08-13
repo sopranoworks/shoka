@@ -169,7 +169,7 @@ func TestRelevanceIsNeverAbsent(t *testing.T) {
 	require.NoError(t, l.Add(chunkOf("bm25.md", 0), 7.5))
 	require.Equal(t, 7.5, l.Relevance("bm25.md"), "BM25's own score, carried")
 
-	carried, _ := FromLexicalSearchCandidates(l, func(f FileRef) ([]float64, Chunk) { return unit(0, 1), chunkOf(f.Path, 0) })
+	carried, _ := FromLexicalSearchCandidates(l, func(f Chunk) ([]float64, Chunk) { return unit(0, 1), chunkOf(f.Key(), 0) })
 	require.Equal(t, 7.5, carried.Relevance("bm25.md"),
 		"the conversion carries the score across rather than computing a second one")
 
