@@ -3,6 +3,7 @@ package storage
 //go:generate go run gen_nonspacing.go
 
 import (
+	"fmt"
 	"io/fs"
 	"math"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/sopranoworks/shoka/internal/storage/index"
 )
 
 // Term-level lexical scoring (BM25), the signal the 2026-08-04 C5 design measured
@@ -237,14 +240,153 @@ type lexicalStats struct {
 	avgdl float64
 }
 
+// lexicalDoc derives everything BM25 needs to know about ONE document: its length, and
+// its distinct terms with their counts and first byte offsets.
+//
+// It is the single derivation. The write path stores what it returns (indexPut), the
+// repair sweep rebuilds from it (workingTreeIndexRecords), and the fallback walk counts
+// with it (buildLexicalStats) — so the statistics a search reads out of the index and the
+// statistics a walk would compute cannot be derived differently, because there is only
+// one derivation.
+//
+// # The path is part of the document
+//
+// Filenames in this corpus carry real terms ("initial-vertical-slice-complete"), and
+// SearchFiles already matches on them, so the path is tokenised too and its terms count
+// toward both tf and dl.
+//
+// Those terms are recorded at offset 0. They are not AT offset 0 — they are not in the
+// document at all — but a position has to be somewhere, and the start of the document is
+// the honest answer for a term that is in its name.
+func lexicalDoc(rel string, data []byte) index.LexDoc {
+	// One conversion, not two: this used to be string(data) for the scan and again for
+	// the length, which copied every document twice on a path that runs for every file
+	// written and (on the fallback) for every file in the corpus.
+	text := string(data)
+
+	counts := make(map[string]termStat)
+	add := func(t string, at int) {
+		ts, seen := counts[t]
+		ts.count++
+		if !seen {
+			ts.at = at
+		}
+		counts[t] = ts
+	}
+	lexicalScan(rel, func(t string, _ int) { add(t, 0) })
+	lexicalScan(text, add)
+
+	terms := make([]index.LexTerm, 0, len(counts))
+	for t, ts := range counts {
+		terms = append(terms, index.LexTerm{Term: t, Count: ts.count, At: ts.at})
+	}
+	return index.LexDoc{DL: lexicalLength(rel) + lexicalLength(text), Terms: terms}
+}
+
+// indexedLexicalStats builds the statistics a query needs from the stored ones, reading
+// no file at all.
+//
+// # Why it fills the same struct
+//
+// Because §3's "identical scores" is then not a coincidence to be tested for but a
+// property of there being one implementation: score, idf, termOffset, termCoverage and
+// rankedTerms are the same functions over the same fields, and the only thing that
+// changes is where the numbers came from. A second BM25 written against the postings
+// would be a second thing to keep in step, which is exactly how storage's deleted fuseRRF
+// drifted from ranking's.
+//
+// # Why tf holds only the query's documents
+//
+// A document scores non-zero exactly when it contains at least one query term, and
+// lexicalRank returns only non-zero scores — so the documents in the postings of the
+// query's terms ARE the result set. Holding the whole corpus in tf would be holding the
+// documents the ranking is about to discard.
+//
+// avgdl is total/n, the same division buildLexicalStats does over the same integer sums,
+// so the two agree bit for bit rather than approximately.
+func indexedLexicalStats(ix *index.Index, qterms []string) (*lexicalStats, error) {
+	corp, err := ix.LexCorpus()
+	if err != nil {
+		return nil, err
+	}
+	if corp.N == 0 {
+		// No statistics — NOT an empty corpus. The caller answers this with the walk;
+		// see lexicalStatsFor.
+		return nil, nil
+	}
+	postings, err := ix.LexPostings(qterms)
+	if err != nil {
+		return nil, err
+	}
+	st := &lexicalStats{
+		tf:    make(map[string]map[string]termStat, len(postings)),
+		dl:    map[string]int{},
+		df:    make(map[string]int, len(qterms)),
+		n:     corp.N,
+		avgdl: float64(corp.TotalDL) / float64(corp.N),
+	}
+	for term, ps := range postings {
+		// df is the number of documents in the term's posting range. It is counted
+		// here rather than stored, so it cannot disagree with the postings it
+		// describes.
+		st.df[term] = len(ps)
+		for _, p := range ps {
+			counts, ok := st.tf[p.Path]
+			if !ok {
+				counts = map[string]termStat{}
+				st.tf[p.Path] = counts
+			}
+			counts[term] = termStat{count: p.Count, at: p.At}
+			st.dl[p.Path] = p.DL
+		}
+	}
+	return st, nil
+}
+
+// lexicalStatsFor answers a query's statistics from the index, and falls back to the walk
+// when there are none.
+//
+// # Exactly when the walk runs
+//
+// Only when the index cannot answer at all: no index handle (missing, corrupt, or built
+// at an older schema version and not yet rebuilt), a read error, or a corpus count of
+// zero. It does NOT run because a file was written a moment ago — indexPut is
+// synchronous, under the same per-file lock as the working-tree write and strictly after
+// it, so a document is in the postings before Write returns.
+//
+// That is why the gate is not IndexHealthy: that compares the sweep's marker against git
+// HEAD, the marker only advances in the sweep, and gating on it would send every search
+// after every write down the walk — which is the walk with extra steps.
+//
+// A project whose index has never been built therefore gets correct, slow answers until
+// the next sweep pass rebuilds it, rather than wrong fast ones.
+func (s *FSGitStorage) lexicalStatsFor(namespace, projectName string, qterms []string) *lexicalStats {
+	if ix := s.indexForRead(namespace, projectName); ix != nil {
+		st, err := indexedLexicalStats(ix, qterms)
+		if err != nil {
+			s.log().Warn("lexical statistics unreadable; falling back to the corpus walk",
+				"namespace", namespace, "project", projectName, "err", err)
+		} else if st != nil {
+			return st
+		}
+	}
+	projectPath, err := s.getProjectPath(namespace, projectName)
+	if err != nil {
+		return nil
+	}
+	st, err := buildLexicalStats(projectPath)
+	if err != nil {
+		return nil
+	}
+	return st
+}
+
 // buildLexicalStats walks a project once and tokenises every file.
 //
-// It rescans rather than consulting a persisted index. The design measured 0.19s
-// to build these tables cold over 113 documents / 1.17 MB, against a search
-// latency of roughly 215 ms, and the search walk already reads every file — so a
-// rescan is affordable at that size. No size threshold is imposed here, because
-// none has been measured; when a project large enough to need an index appears,
-// the threshold should come from measuring that project rather than from a guess.
+// It is the FALLBACK now, not the search path: the statistics are maintained at write
+// time (internal/storage/index/lexical.go) and a search reads them. This runs only when
+// there are none to read — see lexicalStatsFor for the exact conditions — and when the
+// repair sweep rebuilds them.
 func buildLexicalStats(projectPath string) (*lexicalStats, error) {
 	st := &lexicalStats{tf: map[string]map[string]termStat{}, dl: map[string]int{}, df: map[string]int{}}
 	err := filepath.WalkDir(projectPath, func(p string, d fs.DirEntry, err error) error {
@@ -269,29 +411,16 @@ func buildLexicalStats(projectPath string) (*lexicalStats, error) {
 		if readErr != nil {
 			return nil // unreadable file is not a scoring error
 		}
-		// The path itself is part of the document: filenames in this corpus carry
-		// real terms ("initial-vertical-slice-complete"), and SearchFiles already
-		// matches on them.
-		//
-		// The path's terms are recorded at offset 0. They are not AT offset 0 — they are
-		// not in the document at all — but a position has to be somewhere, and the start
-		// of the document is the honest answer for a term that is in its name.
-		counts := make(map[string]termStat)
-		add := func(t string, at int) {
-			ts, seen := counts[t]
-			ts.count++
-			if !seen {
-				ts.at = at
-			}
-			counts[t] = ts
+		// The same derivation the write path stores, so the walk and the index can
+		// never disagree about what a document's terms are.
+		doc := lexicalDoc(rel, data)
+		counts := make(map[string]termStat, len(doc.Terms))
+		for _, t := range doc.Terms {
+			counts[t.Term] = termStat{count: t.Count, at: t.At}
+			st.df[t.Term]++
 		}
-		lexicalScan(rel, func(t string, _ int) { add(t, 0) })
-		lexicalScan(string(data), add)
 		st.tf[rel] = counts
-		st.dl[rel] = lexicalLength(rel) + lexicalLength(string(data))
-		for t := range counts {
-			st.df[t]++
-		}
+		st.dl[rel] = doc.DL
 		st.n++
 		return nil
 	})
@@ -345,13 +474,10 @@ type TermStat struct {
 // It builds the same tables BM25 builds and splits with the same tokenizer; nothing extra
 // is scanned and there is no second splitter.
 func (s *FSGitStorage) QueryTermStats(namespace, projectName, query string) ([]TermStat, error) {
-	projectPath, err := s.getProjectPath(namespace, projectName)
-	if err != nil {
-		return nil, err
-	}
-	st, err := buildLexicalStats(projectPath)
-	if err != nil {
-		return nil, err
+	qterms := lexicalTokens(query)
+	st := s.lexicalStatsFor(namespace, projectName, qterms)
+	if st == nil {
+		return nil, fmt.Errorf("lexical statistics unavailable for %s", projectKey(namespace, projectName))
 	}
 	return st.rankedTerms(query), nil
 }
@@ -501,20 +627,20 @@ func lexicalRank(st *lexicalStats, query string) []lexicalHit {
 	return out
 }
 
-// lexicalHalf builds the term statistics for a project and scores the query
-// against them. It returns the score per path and the ranked list of the top
-// `limit` LEXICAL-ONLY candidates the caller may add.
+// lexicalHalf reads the term statistics for a query and scores it against them. It
+// returns the score per path and the ranked list of the top `limit` LEXICAL-ONLY
+// candidates the caller may add.
 //
-// Best-effort by design: a project path that cannot be resolved or a walk that
-// fails leaves both results empty, and hybrid search proceeds on its other
-// signals. A missing lexical half degrades recall; it must never fail a search.
+// It reads the maintained statistics and walks no files; lexicalStatsFor says when that
+// is not possible and what happens then.
+//
+// Best-effort by design: a project that cannot be resolved or statistics that cannot be
+// read leave both results empty, and hybrid search proceeds on its other signals. A
+// missing lexical half degrades recall; it must never fail a search.
 func (s *FSGitStorage) lexicalHalf(namespace, projectName, query string, limit int) (map[string]float64, []lexicalHit, TermCoverage) {
-	projectPath, err := s.getProjectPath(namespace, projectName)
-	if err != nil {
-		return nil, nil, TermCoverage{}
-	}
-	stats, err := buildLexicalStats(projectPath)
-	if err != nil || stats.n == 0 {
+	qterms := lexicalTokens(query)
+	stats := s.lexicalStatsFor(namespace, projectName, qterms)
+	if stats == nil || stats.n == 0 {
 		// No term table means no measurement — NOT "every term is absent". Reporting
 		// the latter would make an unavailable index indistinguishable from a query
 		// whose words the corpus does not use, which is the firing condition.
@@ -531,11 +657,10 @@ func (s *FSGitStorage) lexicalHalf(namespace, projectName, query string, limit i
 	}
 	// Where each surviving hit's terms are — AFTER the truncation, so the lookup is
 	// done at most `limit` times rather than once per document in the corpus. It reads
-	// the table the walk already built: no file is opened, nothing is partitioned, and
-	// no index is consulted. The position is a byte offset because that is what the scan
-	// saw; converting it to a line is the conversion's job and is paid only by the
-	// candidates that convert.
-	qterms := lexicalTokens(query)
+	// the table already in hand: no file is opened and nothing is partitioned. The
+	// position is a byte offset because that is what the scan that produced it saw;
+	// converting it to a line is the conversion's job and is paid only by the candidates
+	// that convert.
 	for i := range ranked {
 		ranked[i].At = stats.termOffset(qterms, ranked[i].Path)
 	}
