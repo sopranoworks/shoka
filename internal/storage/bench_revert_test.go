@@ -138,9 +138,7 @@ func benchFixture(b *testing.B) (*FSGitStorage, *vectorindex.Store) {
 			for d := range v {
 				v[d] = g.float()*2 - 1
 			}
-			chunks[c] = vectorindex.ChunkVec{
-				Ordinal: c, StartLine: c*10 + 1, EndLine: c*10 + 10, Vector: v,
-			}
+			chunks[c] = benchChunkVec(benchDoc(i), c, c*10+1, c*10+10, v)
 		}
 		if err := st.PutFileChunks(p, []byte(fmt.Sprintf("hash%03d", i)), chunks); err != nil {
 			b.Fatalf("put chunks %s: %v", p, err)

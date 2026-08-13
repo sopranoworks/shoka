@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sopranoworks/shoka/internal/chunking"
+
 	"github.com/sopranoworks/shoka/internal/storage/ranking"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/stretchr/testify/assert"
@@ -101,7 +103,7 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 	st, err := s.vectorFor("ns", "proj")
 	require.NoError(t, err)
 	require.NoError(t, st.PutFileChunks("indexed.md", []byte("indexed.md"),
-		[]vectorindex.ChunkVec{{Ordinal: 0, StartLine: 0, EndLine: 1, Vector: []float64{1, 0, 0, 0}}}))
+		[]vectorindex.ChunkVec{{Ordinal: 0, StartLine: 0, EndLine: 1, StartByte: 0, EndByte: 1 << 20, Vector: []float64{1, 0, 0, 0}}}))
 	s.setVectorProjectReady("ns", "proj")
 
 	_, lexOrder, _ := s.lexicalHalf("ns", "proj", "harbour beacon", hybridCandidatePool)
@@ -118,22 +120,21 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 
 	// 2. The conversion refuses it, and hands it back rather than dropping it.
 	found := map[string]vectorindex.ChunkVec{
-		"indexed.md": {Ordinal: 0, StartLine: 0, EndLine: 1, Vector: []float64{1, 0, 0, 0}},
+		"indexed.md": {Ordinal: 0, StartLine: 0, EndLine: 1, StartByte: 0, EndByte: 1 << 20, Vector: []float64{1, 0, 0, 0}},
 	}
 	ranked, unranked := ranking.FromLexicalSearchCandidates(half, func(prov ranking.Chunk) ([]float64, ranking.Chunk) {
 		c, ok := found[prov.Key()]
-		// The fixture's documents are one line each, so the byte offset converts to line
-		// 0 — the conversion the search does by reading the document is stood in for
-		// here, because what this test is about is what the CONVERSION does with the
-		// result, not how the line is obtained.
-		const line = 0
-		if !ok || line < c.StartLine || line >= c.EndLine {
+		// The search resolves by comparing the offset against the stored BYTE span;
+		// that comparison is stood in for here, because what this test is about is what
+		// the CONVERSION does with the result, not how the part is found.
+		at := prov.ByteOffset()
+		if !ok || at < c.StartByte || at >= c.EndByte {
 			// No stored part contains the position. The zero Chunk is what says so, and
 			// it is the value the conversion refuses — which is how "the index holds no
 			// part covering this" reaches the rejected side.
 			return nil, ranking.Chunk{}
 		}
-		part, err := ranking.NewPart(c.Ordinal, line-c.StartLine)
+		part, err := ranking.NewPart(c.Ordinal, at-c.StartByte)
 		require.NoError(t, err)
 		resolved, err := ranking.NewChunk(prov.File(), part, prov.ByteOffset())
 		require.NoError(t, err)
@@ -283,7 +284,7 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 //
 // That test pinned an attribution the lexical half computed for itself, by partitioning
 // each document a second time. The half no longer does that: it names a POSITION, and
-// the conversion resolves that position against the partition the index already holds.
+// the resolution matches that position against the partition the index already holds.
 // So the claim moves to where the part is now decided, and it is the same claim — the
 // part must be the RIGHT one.
 //
@@ -291,28 +292,44 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 // query's terms in a different, known section, so a candidate reporting a fixed part, the
 // first, or the last fails. The offset is checked too, because it is part-relative and a
 // document-relative one would still look plausible.
+//
+// # What changed when the byte span landed
+//
+// The claim did not; the unit did. The half hands out a byte offset, the store holds a
+// byte span, and the part is the span that CONTAINS the offset — no line, and no document
+// opened to find one. So the assertions that used to go through a converted line now go
+// through the offset directly, and the part-relative offset they check is in bytes.
+//
+// The spans come from chunking.SplitHeadings over the same body the fixture wrote, which
+// is what the embedder stores in production. Hand-written spans would have been a second
+// opinion about where the sections are, and the point of the test is that there is only
+// one.
 func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
 
-	// Three heading sections of four lines each: section k spans [4k, 4k+4).
-	const linesPerSection = 4
-	const termLine = 2 // the body line within a section
 	const filler = "mountain paths and the long walk between them, nothing else at all"
-	wantOrdinal := map[string]int{}
-	for i := 0; i < 6; i++ {
-		path := fmt.Sprintf("doc%d.md", i)
-		where := i % 3
+	const terms = "the beacon was rebuilt last spring, and the harbour with it; beacon again"
+	bodyOf := func(where int) string {
 		body := ""
 		for sec := 0; sec < 3; sec++ {
 			text := filler
 			if sec == where {
-				text = "the beacon was rebuilt last spring, and the harbour with it; beacon again"
+				text = terms
 			}
 			body += fmt.Sprintf("# section %d\n\n%s\n\n", sec, text)
 		}
-		_, err := s.Write(ctx, "sess", "ns", "proj", path, body, nil)
+		return body
+	}
+
+	wantOrdinal := map[string]int{}
+	bodies := map[string]string{}
+	for i := 0; i < 6; i++ {
+		path := fmt.Sprintf("doc%d.md", i)
+		where := i % 3
+		bodies[path] = bodyOf(where)
+		_, err := s.Write(ctx, "sess", "ns", "proj", path, bodies[path], nil)
 		require.NoError(t, err)
 		wantOrdinal[path] = where
 	}
@@ -323,19 +340,25 @@ func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 	s.SetVectorConfig(&VectorIndexConfig{Embedder: emb, Model: "test-model", Dimensions: dims})
 	st, err := s.vectorFor("ns", "proj")
 	require.NoError(t, err)
-	for i := 0; i < 6; i++ {
-		path := fmt.Sprintf("doc%d.md", i)
-		chunks := make([]vectorindex.ChunkVec, 3)
-		for c := range chunks {
+
+	parts := map[string][]chunking.Chunk{}
+	for path, body := range bodies {
+		split := chunking.SplitHeadings(body, 0)
+		require.Len(t, split, 3, "%s: the fixture is three heading sections", path)
+		parts[path] = split
+		chunks := make([]vectorindex.ChunkVec, len(split))
+		for c, ch := range split {
 			// Distinct vectors, and the BEST one is deliberately NOT the one holding the
 			// terms: a resolution that quietly fell back to the best chunk would pass
 			// this test if they agreed.
 			v := []float64{0.1, 0, 0, 0}
 			v[(c+1)%dims] = 1
 			chunks[c] = vectorindex.ChunkVec{
-				Ordinal:   c,
-				StartLine: c * linesPerSection,
-				EndLine:   c*linesPerSection + linesPerSection,
+				Ordinal:   ch.Ordinal,
+				StartLine: ch.StartLine,
+				EndLine:   ch.EndLine,
+				StartByte: ch.StartByte,
+				EndByte:   ch.EndByte,
 				Vector:    v,
 			}
 		}
@@ -346,26 +369,27 @@ func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 	_, lexOrder, _ := s.lexicalHalf("ns", "proj", "beacon harbour", hybridCandidatePool)
 	require.Len(t, lexOrder, 6, "every document is ranked; the fixture measures all of them")
 
-	// The half hands out BYTE offsets. That the byte offset is the right one is checked
-	// through the line it converts to, below — a byte offset asserted against a literal
-	// would pin the fixture's formatting rather than the behaviour.
-	lexPos := s.resolveLexicalLines(st, "ns", "proj", lexOrder)
-	require.Len(t, lexPos, 6, "every candidate's file is in the index, so every one converts")
+	// The half hands out BYTE offsets, and there is nothing between them and the
+	// resolution: the map is a projection of the ranking, not a conversion of it.
+	lexAt := lexicalOffsets(lexOrder)
+	require.Len(t, lexAt, 6)
 	for _, h := range lexOrder {
-		require.Equal(t, h.At, lexPos[h.Path].At, "%s: the byte offset is carried, not recomputed", h.Path)
-		require.Equal(t, wantOrdinal[h.Path]*linesPerSection+termLine, lexPos[h.Path].Line,
-			"%s: the byte offset converts to the line the terms are on", h.Path)
+		require.Equal(t, h.At, lexAt[h.Path], "%s: the byte offset is carried, not recomputed", h.Path)
+		want := parts[h.Path][wantOrdinal[h.Path]]
+		require.GreaterOrEqual(t, h.At, want.StartByte,
+			"%s: the offset must land inside the section holding the terms", h.Path)
+		require.Less(t, h.At, want.EndByte, "%s: and not past its end", h.Path)
 	}
 
 	// The search's own wiring: the position resolves inside the read that yields the
-	// vector, and the conversion is what turns the provisional chunk into a part.
+	// vector, and that read opens no document.
 	chunks := make(map[string]chunkRef, len(lexOrder))
 	for _, h := range lexOrder {
-		v := s.chunkVecsForPath(st, h.Path, query, lexPos[h.Path].Line)
-		require.True(t, v.Resolved, "%s: no stored part contains line %d", h.Path, lexPos[h.Path].Line)
-		part, ok := resolvedChunkAt(h.Path, v.AtLine, lexPos[h.Path], s.log())
+		v := s.chunkVecsForPath(st, h.Path, query, lexAt[h.Path])
+		require.True(t, v.Resolved, "%s: no stored part contains byte %d", h.Path, lexAt[h.Path])
+		part, ok := resolvedChunkAt(h.Path, v.At, lexAt[h.Path], s.log())
 		require.True(t, ok)
-		chunks[h.Path] = chunkRef{Vector: v.AtLine.Vector, Chunk: part}
+		chunks[h.Path] = chunkRef{Vector: v.At.Vector, Chunk: part}
 	}
 	converted := rankableLexicalHalf(lexicalHalfCandidates(lexOrder, s.log()), chunks, s.log())
 	require.Equal(t, 6, converted.Len(), "every candidate resolved")
@@ -373,10 +397,15 @@ func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 	got := map[string]int{}
 	for cd := range converted.All() {
 		require.True(t, cd.Chunk().Resolved())
-		require.Equal(t, termLine, cd.Chunk().Part().Line(),
-			"%s: the line is relative to the PART, not to the document", cd.Key())
-		require.Equal(t, lexPos[cd.Key()].At, cd.Chunk().ByteOffset(),
-			"%s: and the byte offset the scan saw survives the conversion untouched", cd.Key())
+		want := parts[cd.Key()][wantOrdinal[cd.Key()]]
+		require.Equal(t, lexAt[cd.Key()]-want.StartByte, cd.Chunk().Part().Offset(),
+			"%s: the offset is relative to the PART, not to the document", cd.Key())
+		if want.Ordinal > 0 {
+			require.NotEqual(t, cd.Chunk().ByteOffset(), cd.Chunk().Part().Offset(),
+				"%s: a document-relative offset would be a different number here, and is not it", cd.Key())
+		}
+		require.Equal(t, lexAt[cd.Key()], cd.Chunk().ByteOffset(),
+			"%s: and the byte offset the scan saw survives the resolution untouched", cd.Key())
 		got[cd.Key()] = cd.Chunk().Part().Ordinal()
 	}
 	require.Equal(t, wantOrdinal, got,
@@ -387,8 +416,8 @@ func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 // real byte offset, nothing converts it, and none of it reaches the caller.
 //
 // With no embedder there is no partition, so there is nothing to resolve the position
-// against — resolveLexicalLines is never called, because the search has already returned
-// — and nothing to report. The offset a lexical hit reports stays 0 with a nil
+// against — the search has already returned before any part is looked at — and nothing
+// to report. The offset a lexical hit reports stays 0 with a nil
 // ChunkOffset, which is what "no position was determined" has always meant here.
 func TestNoEmbeddingPathReportsNoPosition(t *testing.T) {
 	s, _ := newStore(t, Options{})
@@ -407,8 +436,8 @@ func TestNoEmbeddingPathReportsNoPosition(t *testing.T) {
 	for _, h := range lexOrder {
 		require.Positive(t, h.At, "%s: the half did find a position", h.Path)
 	}
-	require.Nil(t, s.resolveLexicalLines(nil, "ns", "proj", lexOrder),
-		"with no index there is nothing to convert against, and no document is opened")
+	require.Nil(t, lexicalOffsets(nil),
+		"with nothing ranked there is no position to resolve, and no document is opened")
 	for cd := range lexicalHalfCandidates(lexOrder, s.log()).All() {
 		require.False(t, cd.Chunk().Resolved(), "%s: there is no partition to resolve against", cd.Key())
 	}

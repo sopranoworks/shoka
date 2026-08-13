@@ -23,17 +23,93 @@ import "strings"
 // ordinal assignment, the sub-chunk heading-prefix, or the sub-split algorithm).
 // A golden snapshot test (chunking_golden_test.go) fails when the output changes
 // without a bump, so this is enforced rather than merely remembered.
-const RuleVersion = 1
+//
+// 2 adds the byte span (StartByte/EndByte) to every emitted chunk.
+const RuleVersion = 2
 
 // Chunk is one unit of content to embed. StartLine is the 0-based inclusive line
 // of the chunk's first source line; EndLine is exclusive. Ordinal is the chunk's
 // 0-based position in document order — the stable key component in the store.
+//
+// # The byte span, and what it is a span OF
+//
+// StartByte is the offset in the ORIGINAL content at which the chunk's first
+// source line begins; EndByte is exclusive and lands on the newline that ends the
+// last source line (or on len(content) for the final line). The invariant, which
+// TestByteSpansAreTheSourceBytes asserts over every branch:
+//
+//	content[StartByte:EndByte] == strings.Join(lines[StartLine:EndLine], "\n")
+//
+// It is a span of the SOURCE, exactly as the line span is — not of Text. The two
+// differ for a sub-split continuation piece, which gets its section's heading
+// prefixed to Text so it keeps its topical anchor; the heading is not at that
+// place in the file and the span does not claim it is. One rule, both splitters,
+// no branch where the unit of the span depends on how the chunk was produced.
+//
+// # Why it is stored at all
+//
+// Because a search knows a BYTE offset — that is what scanning a document
+// produces — and had to open the document and count newlines to find out which
+// part that offset was in. With the span recorded, the part is a comparison
+// against records the search is already reading. See storage.chunkVecsForPath.
 type Chunk struct {
 	Text          string
 	StartLine     int
 	EndLine       int
+	StartByte     int
+	EndByte       int
 	Ordinal       int
 	IsFrontmatter bool
+}
+
+// lineStarts returns the byte offset at which each line begins, with one extra
+// entry past the end: starts[i] for i in [0,len(lines)] and starts[len(lines)] ==
+// len(content)+1.
+//
+// It reconstructs what strings.Split removed. Both splitters split on "\n" and
+// join on "\n", so a line's offset is the running sum of the preceding lines'
+// lengths plus one separator each — no rescan of the content, and one int slice
+// per document rather than per chunk.
+func lineStarts(lines []string) []int {
+	starts := make([]int, len(lines)+1)
+	n := 0
+	for i, l := range lines {
+		starts[i] = n
+		n += len(l) + 1 // the separator strings.Split consumed
+	}
+	starts[len(lines)] = n
+	return starts
+}
+
+// fillByteSpans derives every chunk's byte span from its line span.
+//
+// Done once, at the end, for both splitters: the line span is the thing each
+// emit path already computes correctly (including the sub-split's line groups
+// and the paragraph splitter's merges), so deriving from it is one rule rather
+// than a rule per emit site — and there is no path that can emit a chunk with a
+// line span and forget the bytes.
+//
+// EndByte is starts[EndLine]-1 because the joined text stops one byte short of
+// the following line's start: that byte is the separator. A chunk always has
+// EndLine >= 1 (every emit path rejects an empty span), and the indices are
+// clamped anyway rather than trusted.
+func fillByteSpans(chunks []Chunk, starts []int) {
+	last := len(starts) - 1
+	for i := range chunks {
+		s, e := chunks[i].StartLine, chunks[i].EndLine
+		if s < 0 {
+			s = 0
+		}
+		if e > last {
+			e = last
+		}
+		if e <= s {
+			chunks[i].StartByte, chunks[i].EndByte = starts[s], starts[s]
+			continue
+		}
+		chunks[i].StartByte = starts[s]
+		chunks[i].EndByte = starts[e] - 1
+	}
 }
 
 // isATXHeading reports whether a line is a Markdown ATX heading: 1-6 '#' followed
@@ -120,6 +196,7 @@ func SplitHeadings(content string, maxBytes int) []Chunk {
 		}
 		emit(start, i, false)
 	}
+	fillByteSpans(out, lineStarts(lines))
 	return out
 }
 
@@ -252,6 +329,7 @@ func SplitParagraphs(content string, minChars, maxChars int) []Chunk {
 	for i := range merged {
 		merged[i].Ordinal = i
 	}
+	fillByteSpans(merged, lineStarts(lines))
 	return merged
 }
 

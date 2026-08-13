@@ -65,14 +65,23 @@ func TestSearchFilesHybrid(t *testing.T) {
 	// One chunk per file so best-chunk == the file's single vector.
 	st, err := s.vectorFor("ns", "proj")
 	require.NoError(t, err)
-	putVec := func(path string, v []float64) {
+	// The span covers the whole document, in BOTH units, because these fixtures stand
+	// in for what the embedder would have stored: each file is one line, so the single
+	// chunk is lines [0,1) and bytes [0,len). A record with a line span and no byte
+	// span is not a record the splitter can produce, and the resolution would find no
+	// part containing any offset.
+	putVec := func(path, content string, v []float64) {
 		require.NoError(t, st.PutFileChunks(path, []byte(path),
-			[]vectorindex.ChunkVec{{Ordinal: 0, StartLine: 0, EndLine: 1, Vector: v}}))
+			[]vectorindex.ChunkVec{{
+				Ordinal: 0, StartLine: 0, EndLine: 1,
+				StartByte: 0, EndByte: len(content),
+				Vector: v,
+			}}))
 	}
-	putVec("high.md", []float64{1, 0, 0, 0})     // cos 1.0
-	putVec("lowexact.md", []float64{0, 0, 0, 1}) // cos 0.0
-	putVec("semantic.md", []float64{1, 0, 0, 0}) // cos 1.0
-	putVec("offtopic.md", []float64{0, 0, 0, 1}) // cos 0.0
+	putVec("high.md", "beacon is the very topic here", []float64{1, 0, 0, 0})            // cos 1.0
+	putVec("lowexact.md", "utterly unrelated wording but beacon", []float64{0, 0, 0, 1}) // cos 0.0
+	putVec("semantic.md", "conceptually the same theme entirely", []float64{1, 0, 0, 0}) // cos 1.0
+	putVec("offtopic.md", "nothing whatsoever to do with it", []float64{0, 0, 0, 1})     // cos 0.0
 	// notembedded.md: intentionally no chunks.
 	s.setVectorProjectReady("ns", "proj") // vectors populated directly; mark ready
 

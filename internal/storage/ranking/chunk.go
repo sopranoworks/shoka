@@ -18,7 +18,8 @@ var (
 	// document order (chunking.Chunk.Ordinal), so a negative one names no part.
 	ErrNegativeOrdinal = errors.New("ranking: part's ordinal is negative")
 	// ErrNegativeOffset is a position before the start of what it is measured from —
-	// either a chunk's byte offset in its document or a part's line within itself.
+	// either a chunk's byte offset in its document or a position's offset within its
+	// part.
 	ErrNegativeOffset = errors.New("ranking: offset is negative")
 	// ErrUnresolvedChunk is a provisional chunk offered where a resolved one is
 	// required. It is not a malformed value — a provisional chunk is a legitimate,
@@ -43,46 +44,46 @@ var (
 //
 // The zero value is meaningful and is not an error: a provisional chunk holds one.
 //
-// # It carries the CONVERTED position, and that is what makes conversion once-only
+// # It carries the position RELATIVE to the part, in the same unit
 //
-// A chunk's own offset is a BYTE offset, which is what a scan of a document produces. A
-// line is a different quantity, obtainable only by reading the document, and it exists
-// exactly when a partition does — so it lives here, in the value that only comes into
-// existence when a partition has been read. There is no state in which a byte offset has
-// been converted and the result is somewhere else, and no state in which a line is
-// present without the part it is measured from.
+// A chunk's own offset is a BYTE offset, which is what a scan of a document produces.
+// This is the same quantity measured from the part's start instead of the document's, so
+// it is a subtraction — offset minus the part's own StartByte — and not a conversion.
 //
-// That is what stops anything converting twice. A Part cannot be built without its line
-// (NewPart takes it), a Part cannot be built outside NewPart (R11), and NewPart is
-// called in exactly one place in the search — where the document was read. Nothing
-// downstream has a byte offset to re-convert, because everything downstream that needs a
-// position has this.
+// It used to be a LINE, which was a different quantity in a different unit, obtainable
+// only by opening the document and counting newlines from byte zero. That read was the
+// last full traversal on the search path and it is gone: the store now records each
+// part's byte span beside its line span (vectorindex.ChunkVec), so which part an offset
+// falls in is a comparison, and where in that part it lands is arithmetic.
+//
+// Nothing reports this number. A result's offset comes from the stored part's StartLine,
+// which is still a line and still stored — so removing the line from HERE changed no
+// output. What it removed is the only reason the ranking path had to read a file.
 type Part struct {
 	// ordinal is the part's 0-based position in document order — the store's own name
 	// for it, and what the index's chunk key is built from.
 	ordinal int
-	// line is where in THIS part the position is: lines from the part's start. It is the
-	// converted form of the chunk's byte offset, and it exists only here.
-	line int
+	// offset is where in THIS part the position is: bytes from the part's start. Same
+	// unit as the chunk's own offset, measured from a different origin.
+	offset int
 	// known distinguishes "part 0" from "no partition". It is a discriminant and not a
 	// convenience: both states occur, both are legitimate, and the alternative is a
 	// sentinel ordinal, which is the convention this type exists to avoid.
 	known bool
 }
 
-// NewPart names part `ordinal` of some document's partition, and the line within it.
+// NewPart names part `ordinal` of some document's partition, and the offset within it.
 //
-// The two are one argument list on purpose: a part without a line would leave the
-// converted position to be filled in later, which is the mutable state §3 of the
-// directive that produced this forbids and which R9 forbids mechanically.
-func NewPart(ordinal, line int) (Part, error) {
+// The two are one argument list on purpose: a part whose within-part offset was filled
+// in later would be mutable state, which R9 forbids mechanically.
+func NewPart(ordinal, offset int) (Part, error) {
 	if ordinal < 0 {
 		return Part{}, fmt.Errorf("%w: %d", ErrNegativeOrdinal, ordinal)
 	}
-	if line < 0 {
-		return Part{}, fmt.Errorf("%w: line %d in part %d", ErrNegativeOffset, line, ordinal)
+	if offset < 0 {
+		return Part{}, fmt.Errorf("%w: byte %d in part %d", ErrNegativeOffset, offset, ordinal)
 	}
-	return Part{ordinal: ordinal, line: line, known: true}, nil
+	return Part{ordinal: ordinal, offset: offset, known: true}, nil
 }
 
 // Known reports whether a partition is known at all. It is the question a reader and the
@@ -94,10 +95,10 @@ func (p Part) Known() bool { return p.known }
 // branches on Ordinal without it.
 func (p Part) Ordinal() int { return p.ordinal }
 
-// Line is where in this part the position is, in lines from the part's start. Like
-// Ordinal it reads 0 for an unknown part, and for the same reason: it is the converted
-// position, and there is no conversion without a partition.
-func (p Part) Line() int { return p.line }
+// Offset is where in this part the position is, in bytes from the part's start. Like
+// Ordinal it reads 0 for an unknown part, and for the same reason: it is measured from a
+// part, and there is no part without a partition.
+func (p Part) Offset() int { return p.offset }
 
 // Chunk names WHICH DOCUMENT a candidate refers to, WHERE IN IT it was found, and —
 // when a partition is known — WHICH PART that position falls in.
@@ -105,14 +106,14 @@ func (p Part) Line() int { return p.line }
 // # Resolved and provisional
 //
 // A chunk is RESOLVED when its part is known: the index holds that part, and the part
-// carries the LINE the position converts to. It is PROVISIONAL when the part is not
-// known: the whole document is the part, and all that is known is where in its bytes the
-// position is.
+// carries the same position measured from the part's own start. It is PROVISIONAL when
+// the part is not known: the whole document is the part, and all that is known is where
+// in its bytes the position is.
 //
 // The byte offset means the same thing in both states — bytes from the document's start
-// — and is never rewritten. What resolution ADDS is the part and the line. An earlier
-// shape had one offset field whose unit depended on the state, which is the same
-// two-meanings-one-value fault this series has been removing everywhere else.
+// — and is never rewritten. What resolution ADDS is the part and the offset within it.
+// An earlier shape had one offset field whose unit depended on the state, which is the
+// same two-meanings-one-value fault this series has been removing everywhere else.
 //
 // Provisional is legible from the value — Resolved() — and not from a convention. There
 // is no sentinel ordinal to remember, no negative to test for, and no doc comment a
@@ -123,24 +124,20 @@ func (p Part) Line() int { return p.line }
 // Both states are named things. Neither is Chunk{}, which names no document at all and
 // which Candidates.admit refuses (candidates.go).
 //
-// # Why the chunk holds bytes and the part holds lines
+// # Both halves are bytes, and that is the point
 //
-// Because that is where each becomes knowable. A scan of a document produces byte
-// offsets and nothing else without a cumulative counter over the whole corpus; a line
-// requires reading the document, and vectorindex.ChunkVec carries StartLine and EndLine
-// and nothing byte-addressed, so the resolution needs the document anyway. Putting the
-// line in Part puts it exactly where the read that produced it also produced the part.
-//
-// The line is also the unit the RESULT reports (SearchMatch.Offset), so nothing has to
-// be converted at the far end either.
+// A scan of a document produces byte offsets. The store now records each part's byte
+// span (vectorindex.ChunkVec), so which part an offset is in is a comparison against
+// records the search already reads, and where in that part it is is a subtraction. No
+// unit changes anywhere along the path, and nothing opens a file to find out.
 //
 // # What it holds, and why only that
 //
 //   - the file — FileRef composed in, not subsumed: which document is a question the
 //     search asks on its own (the result set is keyed by path, and Key is that path),
 //     and which part of it is not;
-//   - the part — the store's own name for a part and the line within it, or the absence
-//     of a partition;
+//   - the part — the store's own name for a part and the offset within it, or the
+//     absence of a partition;
 //   - the byte offset — where in the document, in its own bytes, always.
 //
 // What is deliberately NOT here: the line SPAN (a span is where a part is, not which
@@ -160,8 +157,8 @@ type Chunk struct {
 	// file is which document this position is in. It is also the candidate's identity:
 	// Key is file.Path.
 	file FileRef
-	// part is which part of that document the position falls in and the line within it,
-	// or the zero Part when no partition is known. See Resolved.
+	// part is which part of that document the position falls in and the offset within
+	// it, or the zero Part when no partition is known. See Resolved.
 	part Part
 	// byteOffset is where in the document, in bytes from its start. It means the same
 	// thing in both states and is never rewritten.
@@ -177,8 +174,8 @@ type Chunk struct {
 // this.
 //
 //	NewChunk(f, Part{}, 812)   a provisional chunk: byte 812 of the document
-//	NewChunk(f, p, 812)        the same position, resolved: p says which part and which
-//	                           line, and 812 is still where in the document it is
+//	NewChunk(f, p, 812)        the same position, resolved: p says which part and where
+//	                           in it, and 812 is still where in the document it is
 //
 // What it can and cannot check, said plainly. It verifies that the file is named and
 // that the offset could be a position. It CANNOT verify that the document has that part
@@ -206,7 +203,8 @@ func (c Chunk) File() FileRef { return c.file }
 func (c Chunk) Part() Part { return c.part }
 
 // ByteOffset is where in the document, in bytes from its start. It is what the scan saw
-// and is the same number in both states; the LINE, when there is one, is Part().Line().
+// and is the same number in both states; the same position measured from the part, when
+// there is a part, is Part().Offset().
 func (c Chunk) ByteOffset() int { return c.byteOffset }
 
 // Resolved reports whether this chunk names a part of a known partition. A false means

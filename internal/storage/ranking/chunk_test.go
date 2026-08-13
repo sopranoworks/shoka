@@ -18,7 +18,7 @@ func TestNewChunkIsTheOnlyWayToNameAPosition(t *testing.T) {
 	require.Equal(t, FileRef{Path: "notes/api.md"}, resolved.File())
 	require.True(t, resolved.Resolved())
 	require.Equal(t, 7, resolved.Part().Ordinal())
-	require.Equal(t, 3, resolved.Part().Line(), "lines from the PART's start — the converted position")
+	require.Equal(t, 3, resolved.Part().Offset(), "bytes from the PART's start — the same position, other origin")
 	require.Equal(t, 812, resolved.ByteOffset(), "and the byte offset is untouched by the conversion")
 	require.Equal(t, "notes/api.md", resolved.Key(), "the key is the path, derived and not stored twice")
 
@@ -27,8 +27,8 @@ func TestNewChunkIsTheOnlyWayToNameAPosition(t *testing.T) {
 	require.False(t, provisional.Resolved(), "no partition was known")
 	require.False(t, provisional.Part().Known())
 	require.Equal(t, 812, provisional.ByteOffset(), "bytes from the DOCUMENT's start")
-	require.Equal(t, 0, provisional.Part().Line(),
-		"there is no converted position without a partition, and it reads 0 rather than pretending")
+	require.Equal(t, 0, provisional.Part().Offset(),
+		"there is no part-relative position without a partition, and it reads 0 rather than pretending")
 
 	first, err := NewChunk(FileRef{Path: "a.md"}, part, 0)
 	require.NoError(t, err)
@@ -42,7 +42,7 @@ func TestNewChunkIsTheOnlyWayToNameAPosition(t *testing.T) {
 	_, err = NewPart(-1, 0)
 	require.ErrorIs(t, err, ErrNegativeOrdinal, "parts are 0-based positions in document order")
 	_, err = NewPart(0, -1)
-	require.ErrorIs(t, err, ErrNegativeOffset, "and a line before a part's own start is not in it")
+	require.ErrorIs(t, err, ErrNegativeOffset, "and a byte before a part's own start is not in it")
 }
 
 // TestProvisionalIsLegibleFromTheValue is §1's requirement stated as behaviour: telling a
@@ -153,10 +153,10 @@ func TestConversionResolvesThePositionItIsGiven(t *testing.T) {
 	got := map[string][3]int{}
 	for cd := range accepted.All() {
 		ch := cd.Chunk()
-		got[cd.Key()] = [3]int{ch.Part().Ordinal(), ch.Part().Line(), ch.ByteOffset()}
+		got[cd.Key()] = [3]int{ch.Part().Ordinal(), ch.Part().Offset(), ch.ByteOffset()}
 	}
 	require.Equal(t, map[string][3]int{"a.md": {2, 7, 37}, "b.md": {0, 4, 4}}, got,
-		"the part, the line INSIDE it, and the byte offset the scan saw, unchanged")
+		"the part, the offset INSIDE it, and the byte offset the scan saw, unchanged")
 	require.Equal(t, 5.0, accepted.Relevance("a.md"), "BM25's score still survives the conversion")
 }
 
@@ -236,11 +236,11 @@ func TestFuseRanksIsTheSameFusionOverKeys(t *testing.T) {
 	require.Empty(t, FuseRanks(nil, nil))
 }
 
-// mustChunk is chunkOf with a caller-chosen line inside the part and a caller-chosen
+// mustChunk is chunkOf with a caller-chosen offset inside the part and a caller-chosen
 // byte offset in the document.
-func mustChunk(t *testing.T, path string, ordinal, line, at int) Chunk {
+func mustChunk(t *testing.T, path string, ordinal, within, at int) Chunk {
 	t.Helper()
-	part, err := NewPart(ordinal, line)
+	part, err := NewPart(ordinal, within)
 	require.NoError(t, err)
 	ch, err := NewChunk(FileRef{Path: path}, part, at)
 	require.NoError(t, err)
