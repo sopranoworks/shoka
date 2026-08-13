@@ -37,7 +37,7 @@ func TestDerivedSetIsNotDisturbedByItsSource(t *testing.T) {
 	require.NoError(t, err)
 	viaRRF := src.RRF(other)
 	viaRerank, _ := src.Rerank(context.Background(),
-		judgeStub([]float64{3, 1, 2}), "q", func(string) string { return "p" })
+		judgeStub([]float64{3, 1, 2}), "q", func(Candidate) string { return "p" })
 
 	wantMMR, wantRRF, wantRerank := viaMMR.Keys(), viaRRF.Keys(), viaRerank.Keys()
 	// Behaviour, not just shape: a lambda below 1 reads every vector.
@@ -57,7 +57,7 @@ func TestDerivedSetIsNotDisturbedByItsSource(t *testing.T) {
 	}
 	_ = src.RRF(other)
 	_, _ = src.Rerank(context.Background(),
-		judgeStub([]float64{1, 2, 3, 4, 5}), "q", func(string) string { return "p" })
+		judgeStub([]float64{1, 2, 3, 4, 5}), "q", func(Candidate) string { return "p" })
 	_ = src.Keys()
 
 	require.Equal(t, wantMMR, viaMMR.Keys(), "an MMR selection must not follow its source")

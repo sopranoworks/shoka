@@ -31,7 +31,7 @@ func unit(xs ...float64) []float64 {
 // this: Candidate's fields are unexported, and R2 names the two functions inside the
 // package that may construct one.
 func cand(key string, rel float64, v []float64) Candidate {
-	return Candidate{key: key, relevance: rel, vector: v}
+	return Candidate{file: FileRef{Path: key}, relevance: rel, vector: v}
 }
 
 func mustAdd(t *testing.T, c *VectorSearchCandidates, key string, rel float64, v []float64) {
