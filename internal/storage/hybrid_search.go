@@ -182,7 +182,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	// ordinal that names it within the file. BM25 determines neither, so the lexical
 	// half's candidates take both from the lookup the flow already did while placing
 	// that hit's offset and snippet — no second scan, and never a re-embedding.
-	chunks := make(map[string]vectorindex.ChunkVec)
+	chunks := make(map[string]chunkRef)
 
 	byPath := make(map[string]int, len(exact))
 	merged := make([]SearchMatch, 0, len(exact)+2*limit)
@@ -195,7 +195,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 			if best, ch, found := s.bestChunkVecForPath(st, m.Path, queryVec.Values); found {
 				sim := best.Similarity
 				m.Similarity = &sim
-				chunks[m.Path] = ch
+				chunks[m.Path] = chunkRef{Vector: ch.Vector, Ordinal: ch.Ordinal}
 				// Offset stays the literal substring's line — that is a real matched
 				// span and nothing here moves it. The best chunk's line is kept
 				// BESIDE it, because for an exact hit the two are different places
@@ -241,7 +241,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		for _, r := range sem {
 			if c, ok := semChunks[r.Path]; ok {
 				if _, have := chunks[r.Path]; !have {
-					chunks[r.Path] = c
+					chunks[r.Path] = chunkRef{Vector: c.Vector, Ordinal: c.Ordinal}
 				}
 			}
 			if idx, ok := byPath[r.Path]; ok {
@@ -311,7 +311,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 				start := best.StartLine
 				m.ChunkOffset = &start
 				m.Snippet = s.chunkSnippet(namespace, projectName, h.Path, best.StartLine, best.EndLine)
-				chunks[h.Path] = ch
+				chunks[h.Path] = chunkRef{Vector: ch.Vector, Ordinal: ch.Ordinal}
 			}
 		}
 		byPath[h.Path] = len(merged)
@@ -569,7 +569,7 @@ func lexicalHalfCandidates(lexOrder []lexicalHit, log *slog.Logger) ranking.Lexi
 // puts it after the ranked material. What it stops being is a document MMR pretends
 // to have computed a redundancy for. The conversion hands back exactly those files
 // as a lexical set, which is how they can be counted here without a second mechanism.
-func rankableLexicalHalf(lex ranking.LexicalSearchCandidates, chunks map[string]vectorindex.ChunkVec, log *slog.Logger) ranking.VectorSearchCandidates {
+func rankableLexicalHalf(lex ranking.LexicalSearchCandidates, chunks map[string]chunkRef, log *slog.Logger) ranking.VectorSearchCandidates {
 	ranked, unranked := ranking.FromLexicalSearchCandidates(lex, func(f ranking.FileRef) ([]float64, int) {
 		c := chunks[f.Path]
 		return c.Vector, c.Ordinal
@@ -598,11 +598,12 @@ func rankableLexicalHalf(lex ranking.LexicalSearchCandidates, chunks map[string]
 // it, and sort the results by looking each path up in that map. Two structures per
 // search whose only job was to join a ranking back to a result set by string.
 //
-// Now the candidates say which file they refer to, so the ranking is WALKED: each
-// candidate names its file, byPath (which exists anyway, to build the merged set)
-// gives that file's entry, and the entries come out in the ranking's own order. What
-// remains is a bitmap over the merged set to record which entries the walk placed —
-// one byte per result against a string map of them.
+// Now the candidates say which file they refer to, so the ranking is WALKED, once:
+// each candidate names its file, byPath (which exists anyway, to build the merged set)
+// gives that file's position in the result set, and an []int records the rank. The
+// sort then compares integers. The join happens len(ranking) times instead of twice
+// per comparison, and the structure it needs is an int per result rather than a string
+// map of them.
 //
 // The order is unchanged, tier for tier. An entry named by the ranking sorts first, in
 // ranking order. An entry that carries a score but is in no half's output sorts after
@@ -613,50 +614,63 @@ func rankableLexicalHalf(lex ranking.LexicalSearchCandidates, chunks map[string]
 // for it: with only one axis there are no two rankings to fuse, and every caller that
 // predates term scoring must keep seeing similarity order.
 func orderByRanking(merged []SearchMatch, byPath map[string]int, ranked ranking.VectorSearchCandidates) []SearchMatch {
-	scored := make([]SearchMatch, 0, len(merged))
-	unscored := make([]SearchMatch, 0)
+	// Indices into merged rather than copies of it, so the ordering below can be
+	// decided by integer comparison and the result assembled once at the end.
+	scored := make([]int, 0, len(merged))
+	unscored := make([]int, 0)
 	anyLexical := false
-	for _, m := range merged {
+	for i, m := range merged {
 		if m.Similarity != nil || m.Lexical != nil {
-			scored = append(scored, m)
+			scored = append(scored, i)
 			if m.Lexical != nil {
 				anyLexical = true
 			}
 		} else {
-			unscored = append(unscored, m)
+			unscored = append(unscored, i)
 		}
 	}
+
 	if !anyLexical {
-		sort.SliceStable(scored, func(i, j int) bool {
-			return sim(scored[i]) > sim(scored[j])
+		sort.SliceStable(scored, func(a, b int) bool {
+			return sim(merged[scored[a]]) > sim(merged[scored[b]])
 		})
-		return append(scored, unscored...)
+	} else {
+		// The join, done ONCE, by walking the ranking: each candidate says which file
+		// it is, byPath — which exists anyway, to build the merged set — says where
+		// that file's result is, and rank records the position. What used to be here
+		// was ranked.Keys() into a second map[string]int, consulted again for every
+		// comparison the sort made.
+		rank := make([]int, len(merged))
+		for i := range rank {
+			rank[i] = -1
+		}
+		next := 0
+		for cd := range ranked.All() {
+			if i, ok := byPath[cd.File().Path]; ok && rank[i] < 0 {
+				rank[i] = next
+				next++
+			}
+		}
+		sort.SliceStable(scored, func(a, b int) bool {
+			ra, rb := rank[scored[a]], rank[scored[b]]
+			if (ra >= 0) != (rb >= 0) {
+				return ra >= 0
+			}
+			if ra >= 0 && ra != rb {
+				return ra < rb
+			}
+			return merged[scored[a]].Path < merged[scored[b]].Path
+		})
 	}
 
 	out := make([]SearchMatch, 0, len(merged))
-	placed := make([]bool, len(merged))
-	for cd := range ranked.All() {
-		i, ok := byPath[cd.File().Path]
-		if !ok || placed[i] {
-			continue
-		}
-		placed[i] = true
+	for _, i := range scored {
 		out = append(out, merged[i])
 	}
-
-	// The scored entries the ranking does not name, by path. Filtered in place into
-	// the slice this function already owns: nothing else can observe it, and out
-	// holds copies rather than a view of it.
-	rest := scored[:0]
-	for _, m := range scored {
-		if i, ok := byPath[m.Path]; ok && placed[i] {
-			continue
-		}
-		rest = append(rest, m)
+	for _, i := range unscored {
+		out = append(out, merged[i])
 	}
-	sort.SliceStable(rest, func(i, j int) bool { return rest[i].Path < rest[j].Path })
-	out = append(out, rest...)
-	return append(out, unscored...)
+	return out
 }
 
 // withLexical is the degraded-path merge: exact matches carrying their term score,
@@ -744,6 +758,21 @@ func rankedPaths(ms []SearchMatch, sel func(SearchMatch) (float64, bool)) []stri
 		out[i] = r.path
 	}
 	return out
+}
+
+// chunkRef is what the RANKING needs from the chunk a search selected for a path: the
+// vector that scored it, and the ordinal that names it within the file. Those two
+// travel together because they are one fact — a vector is what some part of a file
+// embedded to — and a candidate holding one without the other could not say what it
+// had been measured on.
+//
+// It is not vectorindex.ChunkVec. That record also carries the chunk's line span,
+// which the ranking never reads: the span the RESULT reports comes from the
+// VectorSearchResult, where it is provenance. Storing it here would be 16 bytes per
+// entry in a per-search map for a field nothing in the ranking path consults.
+type chunkRef struct {
+	Vector  []float64
+	Ordinal int
 }
 
 // chunkStart boxes a chunk's start line. A helper rather than an inline address-of so a
