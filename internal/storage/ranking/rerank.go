@@ -79,13 +79,10 @@ type RerankOutcome struct {
 func (c VectorSearchCandidates) Rerank(ctx context.Context, j Judge, query string, passage func(key string) string) (VectorSearchCandidates, RerankOutcome) {
 	// Fewer than two candidates cannot be reordered, and a nil judge is the shipped
 	// configuration: absent, not broken. Neither is an attempt, so neither is counted.
-	if j == nil || len(c.items) < 2 || passage == nil {
+	if j == nil || c.base.Len() < 2 || passage == nil {
 		return c, RerankOutcome{}
 	}
-	pool := c.items
-	if len(pool) > rerankCandidates {
-		pool = pool[:rerankCandidates]
-	}
+	pool := c.base.head(rerankCandidates)
 	passages := make([]string, 0, len(pool))
 	for _, it := range pool {
 		passages = append(passages, passage(it.key))
@@ -117,12 +114,12 @@ func (c VectorSearchCandidates) Rerank(ctx context.Context, j Judge, query strin
 	}
 
 	promoted := make(map[string]bool, n)
-	reordered := make([]candidate, 0, len(c.items))
+	reordered := make([]candidate, 0, c.base.Len())
 	for _, i := range idx[:n] {
 		promoted[pool[i].key] = true
 		reordered = append(reordered, pool[i])
 	}
-	for _, it := range c.items {
+	for _, it := range c.base.items {
 		if !promoted[it.key] {
 			reordered = append(reordered, it)
 		}

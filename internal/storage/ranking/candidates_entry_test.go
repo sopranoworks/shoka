@@ -12,90 +12,126 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The functions permitted to write each unexported field, enumerated by name.
+// The functions permitted to do each of the things that could put a candidate into a
+// set the constraint was never applied to, enumerated BY RECEIVER AND NAME.
 //
-// This is deliberately an ALLOWLIST OF FUNCTIONS and not "anything in candidates.go":
-// the property being defended is that a candidate can only come from Add, and a rule
-// scoped to a file would let the next helper added to that file quietly become a
+// This is deliberately an allowlist of functions and not "anything in this file": the
+// property being defended is that a candidate can only come from an admission, and a
+// rule scoped to a file would let the next helper added to that file quietly become a
 // second way in. Adding a name here is a decision a reviewer has to make on purpose.
+//
+// The keys are "Type.Method" for methods and a bare name for functions. That is what
+// the split made necessary: there are now two methods called Add, one of which
+// applies the vector constraint and one of which is defined by not having it, and a
+// rule that could not tell them apart would have had to permit both everywhere.
 var (
-	// itemsWriters may append to or replace the ranking.
+	// itemsWriters may append to or replace the ranking itself. Both are on the
+	// base, which is the whole reason the base exists: one implementation of "a
+	// candidate joins a ranking", shared by two sets that disagree about what may
+	// join.
 	//
-	//   Add          — the external entry point; validates and copies.
-	//   fromAdmitted — the internal one; takes []candidate, so its elements can only
-	//                  have come out of a set, and there is nothing left to validate.
-	itemsWriters = map[string]bool{"Add": true, "fromAdmitted": true}
-	// bookkeepingWriters may write the two fields that describe the ranking.
-	bookkeepingWriters = map[string]bool{"Add": true, "fromAdmitted": true}
+	//   Candidates.admit  — the append, plus the uniqueness rule both sets share.
+	//   baseFromAdmitted  — re-emission; its argument is []candidate, whose elements
+	//                       can only have come out of a set.
+	itemsWriters = map[string]bool{"Candidates.admit": true, "baseFromAdmitted": true}
+	// dimsWriters may write the vector set's width. Only the vector set has one.
+	dimsWriters = map[string]bool{"VectorSearchCandidates.Add": true, "fromAdmitted": true}
+	// baseWriters may replace a set's whole base. This is the bypass the split
+	// creates and the language cannot see: both leaves hold a Candidates, so
+	// `v.base = l.base` type-checks and would install candidates the vector
+	// constraint never touched.
+	baseWriters = map[string]bool{"fromAdmitted": true, "fromAdmittedLexical": true}
 	// candidateMakers may CONSTRUCT a candidate. This is the narrow one, and it is
-	// what makes the enumeration above safe: fromAdmitted can re-emit candidates but
-	// cannot invent one, so widening itemsWriters did not widen the set of things a
-	// candidate can be made out of.
-	candidateMakers = map[string]bool{"Add": true}
+	// what makes the enumerations above safe: a re-emitter can pass candidates on
+	// but cannot invent one. Each of the three applies the constraint of the set it
+	// builds for — the vector set's Add and the conversion both call usableVector,
+	// and the lexical set's Add has nothing to apply.
+	candidateMakers = map[string]bool{
+		"VectorSearchCandidates.Add":  true,
+		"LexicalSearchCandidates.Add": true,
+		"FromLexicalSearchCandidates": true,
+	}
+	// vectorReEmitters may call fromAdmitted — the function that turns a bare
+	// []candidate into a set claiming every one of them carries a usable vector.
+	// Handed a lexical set's items it would produce exactly the value the type
+	// exists to make impossible, with no assignment and no literal for the other
+	// rules to catch.
+	vectorReEmitters = map[string]bool{
+		"VectorSearchCandidates.MMR":    true,
+		"VectorSearchCandidates.Rerank": true,
+		"RRF":                           true,
+		"FromLexicalSearchCandidates":   true,
+	}
+	// lexicalMethods is the COMPLETE method set of LexicalSearchCandidates. Not a
+	// permission list — an enumeration: the type's definition is that it promises
+	// nothing about vectors, so a method that needed one would be a method whose
+	// input the type does not guarantee, and the way that goes wrong is a gate
+	// hoisted over a path with no vector arithmetic in it (8cb435c).
+	lexicalMethods = map[string]bool{"Add": true, "Len": true, "Keys": true, "Relevance": true}
+	// setTypes are the three whose composite literals must be empty.
+	setTypes = map[string]bool{
+		"Candidates":              true,
+		"VectorSearchCandidates":  true,
+		"LexicalSearchCandidates": true,
+	}
 )
 
-// TestAddIsTheOnlyWayIn is the mechanical half of the type's central claim.
+// TestAddIsTheOnlyWayIn is the mechanical half of the vector type's central claim.
 //
 // Unexported fields keep every other PACKAGE out — that part needs no test, the
 // compiler enforces it. What no compiler enforces is this package's own discipline:
 // a helper here could assemble a set directly and the type would still compile,
 // still look built, and no longer be. So this parses the package's own non-test
-// sources and enforces four rules.
+// sources and enforces seven rules.
 //
-// # What changed when fromAdmitted arrived, and why the anchor did not get weaker
+// # What the split changed, and why the anchor did not get weaker
 //
-// Before fromAdmitted, MMR and RRF re-emitted their results by calling Add, and one
-// rule sufficed: nothing but Add writes items. fromAdmitted writes items too, so
-// that rule alone would have had to be relaxed. It was not relaxed — it was SPLIT,
-// and the half that matters was tightened:
+// Before the split there was one set and one entry, and R2 could say "only Add
+// constructs a candidate". Now there are two sets, two Adds and a conversion, and
+// three new shapes of bypass exist that none of the old rules could see:
 //
-//   - R3 (write items) now names two functions instead of one. On its own that is a
-//     weakening.
-//   - R2 (construct a candidate) names ONE, and did not exist before. fromAdmitted's
-//     parameter is []candidate, an unexported element type with no exported field
-//     and no constructor but Add, so it can only carry candidates Add already made.
-//     Re-emitting is therefore not a way in, and R2 is what says so mechanically.
+//   - a candidate built by the LEXICAL Add — which applies no vector rule, correctly
+//     — reaching a vector set. R2 still names who may construct, but the names now
+//     carry their receiver, so "an Add" is no longer one thing.
+//   - a whole base swapped between the two leaves (`v.base = l.base`). Both are
+//     Candidates, so it type-checks. R3's baseWriters is the rule.
+//   - a lexical set's items handed to fromAdmitted. No field is written and no
+//     candidate is constructed, so R1-R4 all pass while the result is a vector set
+//     full of candidates nothing checked. R7 is the rule.
 //
-// Net: the package now proves that every candidate in every set was CONSTRUCTED by
-// Add, which is strictly stronger than the old claim that every candidate was
-// APPENDED by Add — the old rule was satisfied by Add re-validating, this one is
-// satisfied by there being no other way to make one.
+// and one that the shape ITSELF could have created: an embedded base, whose admit
+// would be promoted into both leaves and callable as `v.admit(…)`, indistinguishable
+// from a method the type declares. R6 forbids embedding the base at all, which is why
+// the leaves hold it as a named field.
 //
-// # What it still catches
-//
-//   - a new helper that appends to items (R3) — the original bypass shape;
-//     fromAdmitted is not a hole for it, because a caller still has to supply
-//     []candidate and cannot manufacture the elements;
-//   - a new helper that builds a candidate from unvalidated data (R2), whether it
-//     reaches items or not;
-//   - a composite literal that fills a set's fields directly, side-stepping both
-//     writers (R1);
-//   - any write to a candidate's vector after admission (R4), which is the aliasing
-//     safety property fromAdmitted depends on.
+// Net: what the package proves is stronger than before. Every candidate in a
+// VectorSearchCandidates was constructed by a function that applied the vector
+// constraint, and there is no path from a lexical candidate into a vector set except
+// the conversion, which applies it.
 //
 // # What it does not catch, said plainly
 //
-// R4 sees `c.vector = x` and `c.vector[i] = x`. It does not see a vector passed to
-// a function that writes through it — `copy(c.vector, …)`, or a slice handed to an
+// R4 sees `c.vector = x` and `c.vector[i] = x`. It does not see a vector passed to a
+// function that writes through it — `copy(c.vector, …)`, or a slice handed to an
 // external writer. Nothing in the package does either, and
-// TestDerivedSetIsNotDisturbedByItsSource pins the behaviour a reader actually
-// cares about; but the parser's guarantee stops at assignment, and pretending
-// otherwise would be worse than saying so.
+// TestDerivedSetIsNotDisturbedByItsSource pins the behaviour a reader actually cares
+// about; but the parser's guarantee stops at assignment, and pretending otherwise
+// would be worse than saying so.
 //
 // It is written the way internal/archlint writes its anchors, including the
 // non-vacuity floor: a scan that suddenly finds no files has broken, and a rule that
 // passes because its detector stopped working is worse than no rule.
 func TestAddIsTheOnlyWayIn(t *testing.T) {
 	violations, scanned := scanEntryRules(t, ".")
-	require.GreaterOrEqual(t, scanned, 4,
-		"the scan found %d source files; the package has candidates.go, mmr.go, rrf.go and rerank.go — the walker is broken", scanned)
+	require.GreaterOrEqual(t, scanned, 6,
+		"the scan found %d source files; the package has candidates.go, vector_candidates.go, lexical_candidates.go, mmr.go, rrf.go and rerank.go — the walker is broken", scanned)
 	require.Empty(t, violations)
 }
 
 // TestAddIsTheOnlyWayIn_DetectsBypasses is the self-test. The rule above passing
 // proves nothing on its own — a detector that silently stopped working produces the
 // same empty result as a package with nothing wrong in it. So the same scanner is
-// pointed at testdata/bypass, which contains one function per rule written the way
+// pointed at testdata/bypass, which contains one case per rule written the way
 // somebody would plausibly write it, and every one of them must be flagged.
 //
 // The go tool ignores testdata, so the fixture never reaches a build.
@@ -105,18 +141,29 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 
 	joined := strings.Join(violations, "\n")
 	for _, want := range []string{
-		"r1FillsASetLiteral",     // R1: a set literal with fields in it
-		"r2ConstructsACandidate", // R2: a candidate built outside Add
-		"r3WritesItems",          // R3: the original bypass shape
-		"r3WritesBookkeeping",    // R3: dims and seen
-		"r4WritesAVector",        // R4: replacing an admitted vector
-		"r4WritesAVectorElement", // R4: writing through one
+		"r1FillsASetLiteral",        // R1: a vector set literal with fields in it
+		"r1FillsALexicalSetLiteral", // R1: and the lexical one
+		"r2ConstructsACandidate",    // R2: a candidate built outside an admission
+		"r3WritesItems",             // R3: the original bypass shape
+		"r3WritesBookkeeping",       // R3: dims and seen
+		"r3SwapsTheBase",            // R3: the whole-base swap the split makes possible
+		"r4WritesAVector",           // R4: replacing an admitted vector
+		"r4WritesAVectorElement",    // R4: writing through one
+		"r6EmbedsTheBase",           // R6: an embedded base promotes admission
+		"r7ReEmitsLexicalItems",     // R7: lexical items laundered into a vector set
+		"r8ComputesACosine",         // R8: vector arithmetic on the unconstrained type
 	} {
 		require.Contains(t, joined, want,
 			"the scanner did not flag %s; the rule it exercises has stopped working", want)
 	}
 	require.NotContains(t, joined, "zeroValueIsFine",
 		"the zero value is the legitimate construction and must not be flagged — a rule that flags everything catches nothing")
+	// The fixture's lexical Add constructs a candidate with a nil vector, which is
+	// the DESIGN and not a bypass. It is the case that proves the allowlists are
+	// receiver-aware: a rule keyed on the bare name "Add" would either flag this or
+	// would have had to permit the vector set's Add everywhere it permitted this one.
+	require.NotContains(t, joined, "LexicalSearchCandidates.Add",
+		"the lexical Add applying no vector rule is which set the constraint belongs to, stated in code; flagging it misreads the design")
 }
 
 // scanEntryRules parses every non-test .go file directly under dir and returns the
@@ -131,8 +178,8 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 
 	fset := token.NewFileSet()
 
-	note := func(pos token.Pos, fn, msg string) {
-		violations = append(violations, fset.Position(pos).String()+" in "+fn+": "+msg)
+	note := func(pos token.Pos, where, msg string) {
+		violations = append(violations, fset.Position(pos).String()+" in "+where+": "+msg)
 	}
 
 	for _, e := range entries {
@@ -145,41 +192,92 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 		scanned++
 
 		for _, decl := range f.Decls {
+			// R6: no struct in this package may EMBED the base. An embedded
+			// Candidates would promote admit into the embedding type, giving it a
+			// way in that skips whatever constraint that type applies — and the call
+			// site would look exactly like a method the type declares.
+			if gen, ok := decl.(*ast.GenDecl); ok {
+				for _, spec := range gen.Specs {
+					ts, ok := spec.(*ast.TypeSpec)
+					if !ok {
+						continue
+					}
+					st, ok := ts.Type.(*ast.StructType)
+					if !ok {
+						continue
+					}
+					for _, fld := range st.Fields.List {
+						if len(fld.Names) == 0 && typeNameOf(fld.Type) == "Candidates" {
+							note(fld.Pos(), ts.Name.Name,
+								"embeds Candidates; admission would be promoted — hold it as a named field")
+						}
+					}
+				}
+				continue
+			}
+
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {
 				continue
 			}
+			recv := receiverTypeOf(fn)
 			where := fn.Name.Name
+			if recv != "" {
+				where = recv + "." + fn.Name.Name
+			}
+
+			// R8: LexicalSearchCandidates' method set is enumerated, so a
+			// vector-arithmetic method cannot be added to the type that promises no
+			// vectors without this failing.
+			if recv == "LexicalSearchCandidates" && !lexicalMethods[fn.Name.Name] {
+				note(fn.Pos(), where,
+					"is a method on LexicalSearchCandidates that its method set does not name; "+
+						"an operation needing a vector goes through FromLexicalSearchCandidates")
+			}
+
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch node := n.(type) {
+				case *ast.CallExpr:
+					// R7
+					if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "fromAdmitted" && !vectorReEmitters[where] {
+						note(node.Pos(), where,
+							"calls fromAdmitted; only the vector set's own operations and the conversion may, "+
+								"because its argument is not required by the language to be vector candidates")
+					}
 				case *ast.CompositeLit:
-					switch typeNameOf(node.Type) {
-					case "VectorSearchCandidates":
-						// R1: a set literal must be EMPTY. `VectorSearchCandidates{}`
-						// is the zero value and grants nothing; anything with a field
-						// in it is a set assembled past both writers.
+					switch tn := typeNameOf(node.Type); {
+					case setTypes[tn]:
+						// R1: a set literal must be EMPTY. `T{}` is the zero value
+						// and grants nothing; anything with a field in it is a set
+						// assembled past every writer.
 						if len(node.Elts) > 0 {
-							note(node.Pos(), where, "fills a VectorSearchCandidates literal; use Add or fromAdmitted")
+							note(node.Pos(), where, "fills a "+tn+" literal; use an admission or a re-emission")
 						}
-					case "candidate":
-						// R2: only Add may construct one.
+					case tn == "candidate":
+						// R2
 						if !candidateMakers[where] {
-							note(node.Pos(), where, "constructs a candidate; only Add may")
+							note(node.Pos(), where, "constructs a candidate; only an admission or the conversion may")
 						}
 					}
 				case *ast.AssignStmt:
 					for _, lhs := range node.Lhs {
 						field, elem := assignedField(lhs)
 						switch field {
-						case "items":
+						case "items", "seen":
 							// R3
 							if !itemsWriters[where] {
-								note(node.Pos(), where, "writes items; only Add and fromAdmitted may")
+								note(node.Pos(), where, "writes "+field+"; only Candidates.admit and baseFromAdmitted may")
 							}
-						case "seen", "dims":
-							// R3, the bookkeeping half
-							if !bookkeepingWriters[where] {
-								note(node.Pos(), where, "writes "+field+"; only Add and fromAdmitted may")
+						case "dims":
+							// R3, the width half
+							if !dimsWriters[where] {
+								note(node.Pos(), where, "writes dims; only the vector set's Add and fromAdmitted may")
+							}
+						case "base":
+							// R3, and the one the split made possible: both leaves
+							// hold a Candidates, so a swap between them type-checks.
+							if !baseWriters[where] {
+								note(node.Pos(), where, "writes base; a whole ranking may only be installed by a re-emission")
 							}
 						case "vector":
 							// R4: NO function may write a vector after admission —
@@ -189,7 +287,7 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 							if elem {
 								what = "writes an element of a candidate's vector"
 							}
-							note(node.Pos(), where, what+"; vectors are immutable after admission and fromAdmitted shares them")
+							note(node.Pos(), where, what+"; vectors are immutable after admission and re-emissions share them")
 						}
 					}
 				}
@@ -200,14 +298,29 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 	return violations, scanned
 }
 
-// typeNameOf returns the bare type name of a composite literal's type, for the two
-// shapes that occur here: `T{…}` and `[]T{…}`.
+// receiverTypeOf returns a method's receiver type name, dereferenced, or "" for a
+// plain function. It is what lets the allowlists distinguish the two Adds.
+func receiverTypeOf(fn *ast.FuncDecl) string {
+	if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		return ""
+	}
+	t := fn.Recv.List[0].Type
+	if star, ok := t.(*ast.StarExpr); ok {
+		t = star.X
+	}
+	return typeNameOf(t)
+}
+
+// typeNameOf returns the bare type name of a composite literal's or a field's type,
+// for the shapes that occur here: `T{…}`, `[]T{…}` and `*T`.
 func typeNameOf(e ast.Expr) string {
 	switch t := e.(type) {
 	case *ast.Ident:
 		return t.Name
 	case *ast.ArrayType:
 		return typeNameOf(t.Elt)
+	case *ast.StarExpr:
+		return typeNameOf(t.X)
 	}
 	return ""
 }
@@ -227,48 +340,77 @@ func assignedField(lhs ast.Expr) (field string, elem bool) {
 	return "", false
 }
 
-// TestTheInternalPathCannotInventACandidate pins the property that makes R3's
-// two-name allowlist safe, at the level the compiler works on rather than the
-// parser: fromAdmitted is unexported, and its parameter is a slice of an unexported
-// type with no exported field. No other package can name it, call it, or build an
-// argument for it.
+// TestTheInternalPathCannotInventACandidate pins the property that makes the
+// allowlists safe, at the level the compiler works on rather than the parser: the
+// re-emitters are unexported and take a slice of an unexported type with no exported
+// field. No other package can name one, call one, or build an argument for one.
+//
+// It also pins the shape the whole split rests on: neither leaf embeds anything. R6
+// says so about the base by parsing; this says it about the leaves' declared fields,
+// which is the same property approached from the type that would have inherited.
 func TestTheInternalPathCannotInventACandidate(t *testing.T) {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "candidates.go", nil, 0)
+	pkg, err := parser.ParseDir(fset, ".", func(fi os.FileInfo) bool {
+		return !strings.HasSuffix(fi.Name(), "_test.go")
+	}, 0)
 	require.NoError(t, err)
+	require.Contains(t, pkg, "ranking")
 
-	var sig *ast.FuncDecl
-	var fields []*ast.Field
-	for _, decl := range f.Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "fromAdmitted" {
-			sig = fn
-		}
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok {
-			continue
-		}
-		for _, spec := range gen.Specs {
-			ts, ok := spec.(*ast.TypeSpec)
-			if !ok || ts.Name.Name != "candidate" {
+	reEmitters := map[string]*ast.FuncDecl{}
+	structs := map[string]*ast.StructType{}
+	for _, f := range pkg["ranking"].Files {
+		for _, decl := range f.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
+				switch fn.Name.Name {
+				case "fromAdmitted", "fromAdmittedLexical", "baseFromAdmitted":
+					reEmitters[fn.Name.Name] = fn
+				}
+			}
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok {
 				continue
 			}
-			if st, ok := ts.Type.(*ast.StructType); ok {
-				fields = st.Fields.List
+			for _, spec := range gen.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok {
+					continue
+				}
+				if st, ok := ts.Type.(*ast.StructType); ok {
+					structs[ts.Name.Name] = st
+				}
 			}
 		}
 	}
 
-	require.NotNil(t, sig, "fromAdmitted must live in candidates.go beside Add")
-	require.True(t, ast.IsExported(sig.Name.Name) == false, "fromAdmitted must be unexported")
-	require.Len(t, sig.Type.Params.List, 1)
-	require.Equal(t, "candidate", typeNameOf(sig.Type.Params.List[0].Type),
-		"fromAdmitted's argument must be []candidate: an unexported element type is what stops another package building one")
+	for _, name := range []string{"fromAdmitted", "fromAdmittedLexical", "baseFromAdmitted"} {
+		fn := reEmitters[name]
+		require.NotNil(t, fn, "%s must exist: it is the only way a set is built from candidates already admitted", name)
+		require.False(t, ast.IsExported(name), "%s must be unexported", name)
+		require.Len(t, fn.Type.Params.List, 1)
+		require.Equal(t, "candidate", typeNameOf(fn.Type.Params.List[0].Type),
+			"%s's argument must be []candidate: an unexported element type is what stops another package building one", name)
+	}
 
-	require.NotEmpty(t, fields, "candidate must be a struct with fields")
-	for _, f := range fields {
-		for _, name := range f.Names {
-			require.False(t, ast.IsExported(name.Name),
-				"candidate.%s is exported; every field must be unexported or a candidate can be filled from outside", name.Name)
+	cand := structs["candidate"]
+	require.NotNil(t, cand, "candidate must be a struct")
+	require.NotEmpty(t, cand.Fields.List)
+	for _, f := range cand.Fields.List {
+		for _, n := range f.Names {
+			require.False(t, ast.IsExported(n.Name),
+				"candidate.%s is exported; every field must be unexported or a candidate can be filled from outside", n.Name)
+		}
+	}
+
+	for _, name := range []string{"VectorSearchCandidates", "LexicalSearchCandidates"} {
+		st := structs[name]
+		require.NotNil(t, st, "%s must be a struct", name)
+		for _, f := range st.Fields.List {
+			require.NotEmpty(t, f.Names,
+				"%s has an embedded field; an embedded type's methods are promoted and admission must not be inheritable", name)
+			for _, n := range f.Names {
+				require.False(t, ast.IsExported(n.Name),
+					"%s.%s is exported; another package could assign it a whole ranking the constraint never saw", name, n.Name)
+			}
 		}
 	}
 }

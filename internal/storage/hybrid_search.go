@@ -93,14 +93,23 @@ const hybridCandidatePool = 30
 //
 // # The shape of the ranking
 //
-//	cos  → semantic half → MMR → ┐
-//	                             ├→ RRF → Rerank → order the merged set
-//	BM25 → lexical half  → MMR → ┘
+//	cos  → semantic half ─────────────────→ MMR → ┐
+//	                                              ├→ RRF → Rerank → order the merged set
+//	BM25 → lexical half → FromLexicalSearch… → MMR ┘
 //
-// Each half is a ranking.VectorSearchCandidates, built through Add and therefore
-// holding only candidates that carry a usable vector; MMR, RRF and Rerank each take
-// and return that type, so the guarantee is established once, at the two Add loops,
-// and no later stage re-checks it.
+// The semantic half is a ranking.VectorSearchCandidates from the start: a cosine scan
+// cannot return a file it has no vector for, so holding one is what made the file a
+// candidate. The lexical half is a ranking.LexicalSearchCandidates, which promises
+// nothing about vectors because BM25 determines none, and it is CONVERTED — once, in
+// rankableLexicalHalf — because what comes next is MMR, RRF and a reranker.
+//
+// MMR, RRF and Rerank each take and return the vector type, so the guarantee is
+// established at exactly two places — the semantic half's Add loop and that one
+// conversion — and no later stage re-checks it.
+//
+// When no embedding model is configured the search returns before any of this, on
+// the lexical ranking alone. There is no vector arithmetic on that path, so no vector
+// rule is applied to it anywhere — which is the distinction 8cb435c lost.
 //
 // Add's refusals are NOT an admission rule over the search. The substring and BM25
 // halves still read the working tree, so a file written seconds ago is still found
@@ -310,7 +319,8 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	if err != nil {
 		return HybridSearchResult{}, err
 	}
-	lexPicks, err := lexicalHalfCandidates(lexOrder, chunkVecs, s.log()).MMR(hybridMMRLambda, hybridMMRN)
+	lexPicks, err := rankableLexicalHalf(lexicalHalfCandidates(lexOrder, s.log()), chunkVecs, s.log()).
+		MMR(hybridMMRLambda, hybridMMRN)
 	if err != nil {
 		return HybridSearchResult{}, err
 	}
@@ -456,25 +466,52 @@ func semanticHalfCandidates(sem []VectorSearchResult, vecs map[string][]float64,
 // lexicalHalfCandidates is the lexical half's own retrieval output as a ranking
 // set: the BM25 ranking, in its own order, bounded where lexicalHalf bounded it.
 //
-// Redundancy is measured between chunk vectors and BM25 determines none, so vecs
-// supplies the vector the flow already looked up for the path while placing that
-// hit's offset and snippet.
+// It is a ranking.LexicalSearchCandidates and carries NO vectors — BM25 ranks whole
+// documents by their terms and determines none — which is not a gap to be filled
+// here but the type's definition. Nothing that can be done with this value reads a
+// vector, so there is no rule about vectors for this function to apply, and the
+// no-embedding path can carry this set to the caller untouched.
 //
-// THIS is where a file the vector index does not hold leaves the ranking, and it is
-// the only place in the search where that happens: one rule, in one place, expressed
-// as Add refusing a candidate it cannot measure. The file is not removed from the
-// search — it is already in `merged`, it still reaches the caller, and orderByRanking
-// puts it after the ranked material. What it stops being is a document MMR pretends
-// to have computed a redundancy for.
-func lexicalHalfCandidates(lexOrder []lexicalHit, vecs map[string][]float64, log *slog.Logger) ranking.VectorSearchCandidates {
-	var out ranking.VectorSearchCandidates
+// The only rejection possible is a duplicate key, which lexicalRank cannot produce
+// (it ranks a map of documents). It is handled anyway, because "cannot happen" is a
+// claim about this loop's input and not a property of the type.
+func lexicalHalfCandidates(lexOrder []lexicalHit, log *slog.Logger) ranking.LexicalSearchCandidates {
+	var out ranking.LexicalSearchCandidates
 	for _, h := range lexOrder {
-		if err := out.Add(h.Path, h.Score, vecs[h.Path]); err != nil {
+		// nil: BM25 determined no vector. Where the fused ranking needs one,
+		// ranking.FromLexicalSearchCandidates asks for it.
+		if err := out.Add(h.Path, h.Score, nil); err != nil {
 			log.Debug("hybrid search: lexical candidate not ranked",
 				slog.String("path", h.Path), slog.String("reason", err.Error()))
 		}
 	}
 	return out
+}
+
+// rankableLexicalHalf converts the lexical half for the fused ranking, and is the
+// ONLY place in the search where the vector constraint meets a lexical candidate.
+//
+// Redundancy is measured between chunk vectors, so a candidate MMR and RRF are going
+// to rank has to have one; vecs supplies the vector the flow already looked up for
+// the path while placing that hit's offset and snippet, which is why the lookup is
+// a closure over what the search already holds rather than a second index scan.
+//
+// THIS is where a file the vector index does not hold leaves the RANKING, and it is
+// the only place in the search where that happens. The file is not removed from the
+// search — it is already in `merged`, it still reaches the caller, and orderByRanking
+// puts it after the ranked material. What it stops being is a document MMR pretends
+// to have computed a redundancy for. The conversion hands back exactly those files
+// as a lexical set, which is how they can be counted here without a second mechanism.
+func rankableLexicalHalf(lex ranking.LexicalSearchCandidates, vecs map[string][]float64, log *slog.Logger) ranking.VectorSearchCandidates {
+	ranked, unranked := ranking.FromLexicalSearchCandidates(lex, func(key string) []float64 {
+		return vecs[key]
+	})
+	if n := unranked.Len(); n > 0 {
+		log.Debug("hybrid search: lexical candidates not ranked",
+			slog.Int("count", n), slog.Any("paths", unranked.Keys()),
+			slog.String("reason", "no usable vector for the path"))
+	}
+	return ranked
 }
 
 // orderByRanking orders the merged result set by ONE ranking of keys — the fused,
