@@ -67,15 +67,37 @@ import (
 // failure MMR exists to resolve.
 var ErrDuplicateKey = errors.New("ranking: candidate's key is already in the set")
 
-// candidate is one entry. Every field is unexported and no function outside this
-// package can construct one, which is half of what makes admission the only way in.
-// The other half is that Candidates.items is unexported, so no slice of them can be
-// handed in.
+// Candidate is one entry: a key, the relevance that ranks it, and the vector it was
+// measured with — if it was measured with one.
 //
-// A candidate MAY carry a vector and may not. Which of the two a given candidate is
-// depends on the set holding it, and that is the whole point of the split: this
-// struct promises nothing about its vector, VectorSearchCandidates does.
-type candidate struct {
+// # Exported type, unexported fields
+//
+// The type is exported because CalcRelevanceBetween returns one and
+// VectorSearchCandidates.Add takes one: a caller outside this package has to be able
+// to name what it is holding. Every FIELD stays unexported, so what it can hold is
+// only what this package produced. `ranking.Candidate{}` written elsewhere is the zero
+// value, whose vector is nil, and Add refuses it — there is no exported way to fill
+// one in, which is what keeps an exported type from being a way in.
+//
+// # Relevance is never absent
+//
+// Every candidate carries one, because there is no way to make one without producing
+// it: CalcRelevanceBetween computes it from two vectors
+// (vector_candidates.go), LexicalSearchCandidates.Add takes the score BM25 already
+// ranked by (lexical_candidates.go), and FromLexicalSearchCandidates carries that
+// score across. Candidates.Relevance therefore returns a float64 and not a
+// (float64, bool): the bool asked a caller to reason about a state the type cannot be
+// in.
+//
+// # A vector is optional, and what requires one is the SET's business
+//
+// A candidate may carry a vector and may not. IsValidForVectorSearch
+// (vector_candidates.go) is the candidate's own answer to whether it could be ranked
+// by one. What a set requires is the set's answer, and the two are deliberately
+// separate: a shared width is a fact about a ranking, not about any one member of it,
+// so VectorSearchCandidates.Add asks the candidate what it is and then adds the one
+// requirement only a set can have.
+type Candidate struct {
 	key       string
 	relevance float64
 	vector    []float64
@@ -108,7 +130,7 @@ type Candidates struct {
 	// items is the ranking, in admission order. That order IS the order: nothing
 	// here sorts, because the caller's order is a decision these types must not
 	// overwrite — see MMR for what that buys at lambda = 1.
-	items []candidate
+	items []Candidate
 }
 
 // admit appends an already-constructed candidate, enforcing the one rule common to
@@ -120,7 +142,7 @@ type Candidates struct {
 // admission has to be the step AFTER that decision, not a place where the decision
 // could be skipped. TestAddIsTheOnlyWayIn's R2 enumerates the three functions that
 // may construct a candidate at all, which is what stops this being a way in.
-func (c *Candidates) admit(cd candidate) error {
+func (c *Candidates) admit(cd Candidate) error {
 	if _, dup := c.seen[cd.key]; dup {
 		return fmt.Errorf("%w: %q", ErrDuplicateKey, cd.key)
 	}
@@ -145,18 +167,29 @@ func (c Candidates) Keys() []string {
 	return out
 }
 
-// Relevance reports a key's relevance and whether the key is in the ranking.
-// Relevance is on the producing half's OWN scale — a cosine for the semantic half, a
-// BM25 score for the lexical half, a fused rank score after RRF — and is never
-// comparable across sets that came from different halves. Nothing in this package
-// compares two sets' relevances; that is what RRF is for.
-func (c Candidates) Relevance(key string) (float64, bool) {
+// Relevance is a key's relevance, or 0 for a key the ranking does not hold.
+//
+// It is on the producing half's OWN scale — a cosine for the semantic half, a BM25
+// score for the lexical half, a fused rank score after RRF — and is never comparable
+// across sets that came from different halves. Nothing in this package compares two
+// sets' relevances; that is what RRF is for.
+//
+// # Why there is no second return value
+//
+// It used to return (float64, bool). The bool asked the caller to reason about a
+// state that does not exist: a candidate's relevance is never absent — see Candidate
+// — so the only thing the bool could distinguish was a key the set does not hold at
+// all, which is a different question and had no caller asking it. Every caller in the
+// repository discarded it or asserted it true. A method that answers "is this key
+// here" belongs beside this one, named for that question, and can be added when
+// something needs it.
+func (c Candidates) Relevance(key string) float64 {
 	for _, it := range c.items {
 		if it.key == key {
-			return it.relevance, true
+			return it.relevance
 		}
 	}
-	return 0, false
+	return 0
 }
 
 // head is the ranking's first n candidates — the truncation MMR needs for its n and
@@ -166,7 +199,7 @@ func (c Candidates) Relevance(key string) (float64, bool) {
 // straight to a re-emission, which copies; none retains it; and it is unexported, so
 // the set of callers is this package. A copy here would be a second allocation per
 // stage for a slice that is read once.
-func (c Candidates) head(n int) []candidate {
+func (c Candidates) head(n int) []Candidate {
 	if n > len(c.items) {
 		n = len(c.items)
 	}
@@ -184,9 +217,9 @@ func (c Candidates) head(n int) []candidate {
 //
 // Why sharing the vectors is safe, and what would break if it stopped being: see
 // VectorSearchCandidates.Add (vector_candidates.go).
-func baseFromAdmitted(items []candidate) Candidates {
+func baseFromAdmitted(items []Candidate) Candidates {
 	var out Candidates
-	out.items = make([]candidate, len(items))
+	out.items = make([]Candidate, len(items))
 	copy(out.items, items)
 	out.seen = make(map[string]struct{}, len(items))
 	for _, it := range out.items {

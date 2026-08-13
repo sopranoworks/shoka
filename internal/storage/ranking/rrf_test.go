@@ -7,7 +7,7 @@ import (
 )
 
 // rr is the reciprocal rank contribution of position i (0-based).
-func rr(i int) float64 { return 1.0 / float64(K+i+1) }
+func rr(i int) float64 { return 1.0 / float64(rrfK+i+1) }
 
 // TestRRF_FusesByRankAndReturnsTheType. The result's relevance is the fused score —
 // neither input's scale survives — and it is a VectorSearchCandidates, so it can go
@@ -19,16 +19,12 @@ func TestRRF_FusesByRankAndReturnsTheType(t *testing.T) {
 	mustAdd(t, &lex, "b.md", 12.5, unit(0, 1))
 	mustAdd(t, &lex, "c.md", 9.0, unit(1, 1))
 
-	fused := RRF(sem, lex)
+	fused := sem.RRF(lex)
 	require.Equal(t, []string{"b.md", "a.md", "c.md"}, fused.Keys(),
 		"b.md is the only key both halves rank, so it leads despite being second in each")
 
-	got, ok := fused.Relevance("b.md")
-	require.True(t, ok)
-	require.InDelta(t, rr(1)+rr(0), got, 1e-15)
-	got, ok = fused.Relevance("a.md")
-	require.True(t, ok)
-	require.InDelta(t, rr(0), got, 1e-15)
+	require.InDelta(t, rr(1)+rr(0), fused.Relevance("b.md"), 1e-15)
+	require.InDelta(t, rr(0), fused.Relevance("a.md"), 1e-15)
 	require.Equal(t, 2, fused.Dims())
 }
 
@@ -41,7 +37,7 @@ func TestRRF_SharedKeyTakesTheFirstInputsVector(t *testing.T) {
 	mustAdd(t, &b, "shared.md", 5.0, unit(0, 1))
 	mustAdd(t, &b, "other.md", 4.0, unit(1, 0))
 
-	fused := RRF(a, b)
+	fused := a.RRF(b)
 	require.Equal(t, 2, fused.Len(), "a shared key gets ONE entry, not two")
 
 	// The vector is not directly readable, which is the point of the type — so the
@@ -55,15 +51,15 @@ func TestRRF_SharedKeyTakesTheFirstInputsVector(t *testing.T) {
 }
 
 // TestRRF_OrdersByScoreThenKey. The tie-break is the key, not the input position,
-// so RRF(a, b) and RRF(b, a) agree wherever their scores do.
+// so a.RRF(b) and b.RRF(a) agree wherever their scores do.
 func TestRRF_OrdersByScoreThenKey(t *testing.T) {
 	var a, b VectorSearchCandidates
 	mustAdd(t, &a, "z.md", 0.9, unit(1, 0))
 	mustAdd(t, &b, "y.md", 9.0, unit(0, 1))
 
-	require.Equal(t, []string{"y.md", "z.md"}, RRF(a, b).Keys(),
+	require.Equal(t, []string{"y.md", "z.md"}, a.RRF(b).Keys(),
 		"both are ranked first in one half, so the scores tie and the key decides")
-	require.Equal(t, RRF(a, b).Keys(), RRF(b, a).Keys())
+	require.Equal(t, a.RRF(b).Keys(), b.RRF(a).Keys())
 }
 
 // TestRRF_EmptyInputs. Fusing with nothing is the ranking that was there.
@@ -72,9 +68,9 @@ func TestRRF_EmptyInputs(t *testing.T) {
 	mustAdd(t, &a, "a.md", 0.9, unit(1, 0))
 	mustAdd(t, &a, "b.md", 0.8, unit(0, 1))
 
-	require.Equal(t, []string{"a.md", "b.md"}, RRF(a, empty).Keys())
-	require.Equal(t, []string{"a.md", "b.md"}, RRF(empty, a).Keys())
-	require.Equal(t, 0, RRF(empty, empty).Len())
+	require.Equal(t, []string{"a.md", "b.md"}, a.RRF(empty).Keys())
+	require.Equal(t, []string{"a.md", "b.md"}, empty.RRF(a).Keys())
+	require.Equal(t, 0, empty.RRF(empty).Len())
 }
 
 // TestRRF_MismatchedWidthsKeepTheFirstInput documents the one Add refusal that is
@@ -87,7 +83,7 @@ func TestRRF_MismatchedWidthsKeepTheFirstInput(t *testing.T) {
 	mustAdd(t, &a, "a.md", 0.9, unit(1, 0))
 	mustAdd(t, &b, "b.md", 9.0, unit(1, 0, 0))
 
-	fused := RRF(a, b)
+	fused := a.RRF(b)
 	require.Equal(t, []string{"a.md"}, fused.Keys())
 	require.Equal(t, 2, fused.Dims())
 }

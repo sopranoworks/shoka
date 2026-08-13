@@ -18,7 +18,7 @@ func vec(xs ...float64) []float64 { return xs }
 func TestAddRejects(t *testing.T) {
 	t.Run("a nil vector", func(t *testing.T) {
 		var c VectorSearchCandidates
-		err := c.Add("a.md", 1, nil)
+		err := c.Add(cand("a.md", 1, nil))
 		require.ErrorIs(t, err, ErrNilVector)
 		require.Equal(t, 0, c.Len(), "a rejected candidate must not be half in")
 	})
@@ -28,7 +28,7 @@ func TestAddRejects(t *testing.T) {
 		// Non-nil and length zero. Go's len() cannot tell this from nil, which is
 		// exactly why the two errors are separate: this one means a lookup happened
 		// and produced no components.
-		err := c.Add("a.md", 1, []float64{})
+		err := c.Add(cand("a.md", 1, []float64{}))
 		require.ErrorIs(t, err, ErrEmptyVector)
 		require.NotErrorIs(t, err, ErrNilVector)
 		require.Equal(t, 0, c.Len())
@@ -36,43 +36,41 @@ func TestAddRejects(t *testing.T) {
 
 	t.Run("a width the set has already fixed", func(t *testing.T) {
 		var c VectorSearchCandidates
-		require.NoError(t, c.Add("a.md", 1, vec(1, 0, 0)))
+		require.NoError(t, c.Add(cand("a.md", 1, vec(1, 0, 0))))
 		require.Equal(t, 3, c.Dims(), "the first Add fixes the width")
-		err := c.Add("b.md", 1, vec(1, 0))
+		err := c.Add(cand("b.md", 1, vec(1, 0)))
 		require.ErrorIs(t, err, ErrDimensionMismatch)
 		require.Equal(t, 1, c.Len())
 	})
 
 	t.Run("a zero vector", func(t *testing.T) {
 		var c VectorSearchCandidates
-		err := c.Add("a.md", 1, vec(0, 0, 0))
+		err := c.Add(cand("a.md", 1, vec(0, 0, 0)))
 		require.ErrorIs(t, err, ErrZeroVector)
 		require.Equal(t, 0, c.Len())
 	})
 
 	t.Run("a NaN component", func(t *testing.T) {
 		var c VectorSearchCandidates
-		err := c.Add("a.md", 1, vec(1, math.NaN(), 0))
+		err := c.Add(cand("a.md", 1, vec(1, math.NaN(), 0)))
 		require.ErrorIs(t, err, ErrNotFiniteVector)
 		require.Equal(t, 0, c.Len())
 	})
 
 	t.Run("an Inf component", func(t *testing.T) {
 		var c VectorSearchCandidates
-		require.ErrorIs(t, c.Add("a.md", 1, vec(1, math.Inf(1), 0)), ErrNotFiniteVector)
-		require.ErrorIs(t, c.Add("b.md", 1, vec(1, math.Inf(-1), 0)), ErrNotFiniteVector)
+		require.ErrorIs(t, c.Add(cand("a.md", 1, vec(1, math.Inf(1), 0))), ErrNotFiniteVector)
+		require.ErrorIs(t, c.Add(cand("b.md", 1, vec(1, math.Inf(-1), 0))), ErrNotFiniteVector)
 		require.Equal(t, 0, c.Len())
 	})
 
 	t.Run("a duplicate key", func(t *testing.T) {
 		var c VectorSearchCandidates
-		require.NoError(t, c.Add("a.md", 1, vec(1, 0)))
-		err := c.Add("a.md", 9, vec(0, 1))
+		require.NoError(t, c.Add(cand("a.md", 1, vec(1, 0))))
+		err := c.Add(cand("a.md", 9, vec(0, 1)))
 		require.ErrorIs(t, err, ErrDuplicateKey)
 		require.Equal(t, 1, c.Len(), "the set keeps the first entry and does not update it")
-		r, ok := c.Relevance("a.md")
-		require.True(t, ok)
-		require.Equal(t, 1.0, r)
+		require.Equal(t, 1.0, c.Relevance("a.md"))
 	})
 }
 
@@ -80,8 +78,8 @@ func TestAddRejects(t *testing.T) {
 // and nothing sorts.
 func TestAddAcceptsAndPreservesOrder(t *testing.T) {
 	var c VectorSearchCandidates
-	require.NoError(t, c.Add("low.md", 0.1, vec(1, 0)))
-	require.NoError(t, c.Add("high.md", 0.9, vec(0, 1)))
+	require.NoError(t, c.Add(cand("low.md", 0.1, vec(1, 0))))
+	require.NoError(t, c.Add(cand("high.md", 0.9, vec(0, 1))))
 	require.Equal(t, []string{"low.md", "high.md"}, c.Keys(),
 		"the caller's order is the ranking; this type does not second-guess it")
 }
@@ -99,7 +97,7 @@ func TestAddAcceptsAndPreservesOrder(t *testing.T) {
 func TestAddTakesTheVectorWithoutCopying(t *testing.T) {
 	v := vec(1, 0)
 	var c VectorSearchCandidates
-	require.NoError(t, c.Add("a.md", 1, v))
+	require.NoError(t, c.Add(cand("a.md", 1, v)))
 
 	require.Same(t, &v[0], &c.base.items[0].vector[0],
 		"Add must not copy: the set and the caller name the same array")
@@ -110,9 +108,7 @@ func TestAddTakesTheVectorWithoutCopying(t *testing.T) {
 	// mutates one has broken the contract, which R4 and internal/storage's R5 exist
 	// to prevent anyone doing.
 	v[0] = 2
-	r, ok := c.Relevance("a.md")
-	require.True(t, ok)
-	require.Equal(t, 1.0, r)
+	require.Equal(t, 1.0, c.Relevance("a.md"))
 	require.Equal(t, 2.0, c.base.items[0].vector[0])
 }
 
@@ -122,16 +118,16 @@ func TestAddTakesTheVectorWithoutCopying(t *testing.T) {
 func TestDerivedSetsSeeTheSameArrayAsTheCaller(t *testing.T) {
 	v0, v1 := unit(1, 0), unit(0, 1)
 	var c VectorSearchCandidates
-	require.NoError(t, c.Add("a.md", 1.0, v0))
-	require.NoError(t, c.Add("b.md", 0.5, v1))
+	require.NoError(t, c.Add(cand("a.md", 1.0, v0)))
+	require.NoError(t, c.Add(cand("b.md", 0.5, v1)))
 
 	sel, err := c.MMR(0.5, 0)
 	require.NoError(t, err)
 	require.Same(t, &v0[0], &sel.base.items[0].vector[0], "MMR's selection shares the caller's array")
 
 	var other VectorSearchCandidates
-	require.NoError(t, other.Add("c.md", 9, unit(1, 1)))
-	fused := RRF(sel, other)
+	require.NoError(t, other.Add(cand("c.md", 9, unit(1, 1))))
+	fused := sel.RRF(other)
 	for i, k := range fused.Keys() {
 		if k == "a.md" {
 			require.Same(t, &v0[0], &fused.base.items[i].vector[0], "RRF's fusion shares it too")

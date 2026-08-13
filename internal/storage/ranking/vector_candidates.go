@@ -48,16 +48,17 @@ var (
 //  1. Every field here is unexported, so a struct literal from another package can
 //     only produce the zero value — the empty set, which is a legitimate starting
 //     point and grants nothing.
-//  2. candidate's fields are unexported too, so there is no value another package
-//     could construct to put in the ranking even if it could reach it.
+//  2. Candidate's fields are unexported too, so the only Candidate another package
+//     can build is the zero value, whose vector is nil and which Add refuses.
 //  3. The base is a NAMED FIELD and not an embedded one, so no method of it is
 //     promoted here and admission cannot be inherited — see Candidates
 //     (candidates.go:103) for the whole of that argument.
 //  4. Inside this package, a candidate that ends up in one of these is CONSTRUCTED
-//     in exactly two functions: Add and FromLexicalSearchCandidates, both of which
-//     apply the constraint below. MMR, RRF and Rerank re-emit candidates one of
-//     those already made, through fromAdmitted, which cannot invent one because its
-//     argument type is unexported and its elements can only have come out of a set.
+//     in exactly two functions: CalcRelevanceBetween, which computes its relevance
+//     from the two vectors, and FromLexicalSearchCandidates, which carries BM25's
+//     across. MMR, RRF and Rerank re-emit candidates one of those already made,
+//     through fromAdmitted, which cannot invent one because it is unexported and its
+//     elements can only have come out of a set.
 //
 // All four are enforced by TestAddIsTheOnlyWayIn (candidates_entry_test.go), which
 // parses this package.
@@ -74,8 +75,12 @@ type VectorSearchCandidates struct {
 	dims int
 }
 
-// Add validates a candidate and appends it to the set, or returns the reason it
-// cannot be ranked.
+// Add appends a candidate to the set, or returns the reason it cannot be ranked.
+//
+// It takes a Candidate rather than the parts of one, which is what makes
+// CalcRelevanceBetween the way a vector candidate comes to exist: outside this package
+// there is no other way to obtain one whose vector is not nil, so there is no way to
+// put a candidate in this set whose relevance nobody computed.
 //
 // The error is not advisory. A caller that ignores it has a candidate it believes
 // is in a ranking and is not, which is worse than either outcome on its own — so
@@ -114,49 +119,121 @@ type VectorSearchCandidates struct {
 //     copy(v, …). Nothing in the repository does that, and the limit is stated
 //     rather than papered over.
 //
-// Checks run in a fixed order — presence, width, finiteness, non-zero, uniqueness —
-// so a candidate that fails more than one always reports the same reason. They read
-// the caller's slice and do not retain a second copy of it.
-func (c *VectorSearchCandidates) Add(key string, relevance float64, vector []float64) error {
-	if err := usableVector(key, vector, c.dims); err != nil {
+// # What Add checks, and what it does not
+//
+// It asks the CANDIDATE whether it can be ranked by a vector at all
+// (IsValidForVectorSearch), and then adds the one requirement that is not a property
+// of any single candidate: the set's shared width. A width is a fact about a ranking —
+// two vectors of different lengths have no cosine between them — so it cannot be asked
+// of a candidate on its own, and this is the whole of what "the set states what it
+// requires; the candidate knows what makes it valid" means in code.
+//
+// The error carries WHICH condition failed, even though the predicate is a bool. The
+// two are not the same question: nothing in the repository branches on the six, but
+// SearchFilesHybrid logs the reason, and a rejection that said only "invalid" would
+// make a broken index (ErrEmptyVector) indistinguishable from a missing one
+// (ErrNilVector) in the one place anybody would look.
+func (c *VectorSearchCandidates) Add(cd Candidate) error {
+	if !cd.IsValidForVectorSearch() {
+		return cd.vectorFault()
+	}
+	if c.dims != 0 && len(cd.vector) != c.dims {
+		return fmt.Errorf("%w: %q has %d components, the set has %d",
+			ErrDimensionMismatch, cd.key, len(cd.vector), c.dims)
+	}
+	if err := c.base.admit(cd); err != nil {
 		return err
 	}
-	if err := c.base.admit(candidate{key: key, relevance: relevance, vector: vector}); err != nil {
-		return err
-	}
-	c.dims = len(vector)
+	c.dims = len(cd.vector)
 	return nil
 }
 
-// usableVector is the constraint itself, in one place because it is applied in two:
-// here for a candidate a caller offers, and in FromLexicalSearchCandidates for one
-// that arrives with a vector found for it afterwards. Two copies of a rule is how
-// the four-commit history in the package doc started.
+// IsValidForVectorSearch reports whether this candidate could be ranked by its vector:
+// it has one, it is not empty, every component is finite, and it is not all zeros (so
+// it has a norm and therefore a cosine).
 //
-// dims is the set's current width, or 0 for a set that has not fixed one yet.
-func usableVector(key string, vector []float64, dims int) error {
-	if vector == nil {
-		return fmt.Errorf("%w: %q", ErrNilVector, key)
+// It is a fact about the candidate, so it lives on the candidate. What it deliberately
+// does NOT ask is width — no candidate can know a width it is not being compared to,
+// and both callers supply the other side of that question themselves: Add compares it
+// with the set's, CalcRelevanceBetween with the query's.
+//
+// It returns a bool rather than an error because the caller that needs a reason
+// already has something better than one: FromLexicalSearchCandidates hands back the
+// rejected candidates themselves, which carry their key, their score and their vector,
+// where an error would carry a sentence.
+func (c Candidate) IsValidForVectorSearch() bool { return c.vectorFault() == nil }
+
+// vectorFault is the one implementation of the four conditions above, returning WHICH
+// one failed. IsValidForVectorSearch is this, reduced to a bool; Add and
+// CalcRelevanceBetween return it when they have to say why.
+//
+// It is a method and not a function over a raw slice, which is not a cosmetic
+// difference: a package-level predicate over a []float64 is a rule anybody can apply
+// anywhere and therefore a rule that will be applied in more than one place, which is
+// exactly the four-commit history the package doc describes.
+//
+// Order is fixed — presence, emptiness, finiteness, non-zero — so a candidate failing
+// more than one always reports the same reason.
+func (c Candidate) vectorFault() error {
+	if c.vector == nil {
+		return fmt.Errorf("%w: %q", ErrNilVector, c.key)
 	}
-	if len(vector) == 0 {
-		return fmt.Errorf("%w: %q", ErrEmptyVector, key)
-	}
-	if dims != 0 && len(vector) != dims {
-		return fmt.Errorf("%w: %q has %d components, the set has %d", ErrDimensionMismatch, key, len(vector), dims)
+	if len(c.vector) == 0 {
+		return fmt.Errorf("%w: %q", ErrEmptyVector, c.key)
 	}
 	zero := true
-	for i, v := range vector {
+	for i, v := range c.vector {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return fmt.Errorf("%w: %q at component %d is %v", ErrNotFiniteVector, key, i, v)
+			return fmt.Errorf("%w: %q at component %d is %v", ErrNotFiniteVector, c.key, i, v)
 		}
 		if v != 0 {
 			zero = false
 		}
 	}
 	if zero {
-		return fmt.Errorf("%w: %q", ErrZeroVector, key)
+		return fmt.Errorf("%w: %q", ErrZeroVector, c.key)
 	}
 	return nil
+}
+
+// CalcRelevanceBetween is how a vector candidate comes into existence: by having its
+// similarity to the query computed, not by being assembled and scored afterwards.
+//
+// The conditions under which a candidate is valid for vector search are exactly the
+// conditions under which this computation is possible — a vector that is missing,
+// empty, non-finite or without a norm has no cosine — so there is no separate
+// validation step here, only the same question asked of both operands, plus the one
+// question that is about the PAIR: whether they are the same width.
+//
+// # The query is checked per call
+//
+// It would be cheaper to check the query vector once per search and trust it
+// afterwards. This does not, and the reason is the package doc's: a function that
+// trusted one of its arguments would be a rule established somewhere else, and
+// "somewhere else" is where the four commits before this type put it. The cost is one
+// extra pass over the query vector per candidate, on a path that already reads both
+// vectors twice; it is measured in the report rather than assumed.
+//
+// The query is checked AS a candidate, keyed "query", because the conditions are the
+// candidate's own and stating them twice is the thing being avoided. It is never
+// admitted to anything.
+//
+// The returned candidate carries the vector it was measured with, uncopied, on the
+// same terms as everything else here: see Add.
+func CalcRelevanceBetween(queryVec, candidateVec []float64, key string) (Candidate, error) {
+	q := Candidate{key: "query", vector: queryVec}
+	if err := q.vectorFault(); err != nil {
+		return Candidate{}, err
+	}
+	cd := Candidate{key: key, vector: candidateVec}
+	if err := cd.vectorFault(); err != nil {
+		return Candidate{}, err
+	}
+	if len(queryVec) != len(candidateVec) {
+		return Candidate{}, fmt.Errorf("%w: %q has %d components, the query has %d",
+			ErrDimensionMismatch, key, len(candidateVec), len(queryVec))
+	}
+	return Candidate{key: key, relevance: cosine(queryVec, candidateVec), vector: candidateVec}, nil
 }
 
 // FromLexicalSearchCandidates is the ONE place the vector constraint is applied to
@@ -199,21 +276,42 @@ func usableVector(key string, vector []float64, dims int) error {
 //
 // Order is preserved on both sides: each output holds its members in the order the
 // input ranked them.
+//
+// # The one vector candidate whose relevance is not a similarity
+//
+// Everywhere else, a vector candidate is the result of CalcRelevanceBetween and its
+// relevance IS its cosine to the query. Here it is not: the converted candidate keeps
+// the BM25 score it arrived with. That is deliberate and is the whole reason the
+// fusion downstream exists.
+//
+// BM25 ranked these documents, and that ranking is the second axis. Recomputing each
+// one's relevance as a cosine would hand RRF two cosine rankings and quietly delete
+// the axis the fusion is for — a fused set that looked like two opinions and was one.
+// RRF fuses by RANK, so what has to survive the conversion is the order, and the score
+// that explains that order has to survive with it or the set stops being able to say
+// what ranked it.
 func FromLexicalSearchCandidates(l LexicalSearchCandidates, vector func(key string) []float64) (VectorSearchCandidates, LexicalSearchCandidates) {
-	accepted := make([]candidate, 0, l.base.Len())
-	rejected := make([]candidate, 0)
+	accepted := make([]Candidate, 0, l.base.Len())
+	rejected := make([]Candidate, 0)
 	dims := 0
 	for _, it := range l.base.items {
+		// The candidate that WOULD be admitted: its own score, kept, with whatever
+		// vector it turns out to have. Asking it whether it is valid is the same
+		// question Add asks, of the same method — see IsValidForVectorSearch.
 		v := it.vector
 		if v == nil && vector != nil {
 			v = vector(it.key)
 		}
-		if err := usableVector(it.key, v, dims); err != nil {
+		cd := Candidate{key: it.key, relevance: it.relevance, vector: v}
+		if !cd.IsValidForVectorSearch() || (dims != 0 && len(v) != dims) {
+			// The REJECTED candidate is the input, not this one: it goes back to a
+			// set that constrains nothing, so it keeps the vector it arrived with
+			// (usually none) rather than the one that failed to qualify it.
 			rejected = append(rejected, it)
 			continue
 		}
 		dims = len(v)
-		accepted = append(accepted, candidate{key: it.key, relevance: it.relevance, vector: v})
+		accepted = append(accepted, cd)
 	}
 	return fromAdmitted(accepted), fromAdmittedLexical(rejected)
 }
@@ -232,14 +330,14 @@ func FromLexicalSearchCandidates(l LexicalSearchCandidates, vector func(key stri
 //
 // # Why no other package can reach it, and what stops THIS one misusing it
 //
-// It is unexported, and so is its parameter type: []candidate cannot be named,
+// It is unexported, and so is its parameter type: []Candidate cannot be named,
 // constructed or obtained outside this package. Inside the package there is one
 // thing it must not be handed — a lexical set's items, which are candidates the
 // vector constraint was never applied to and which would arrive here as a set
 // claiming they were. Nothing in the language stops that, because both sets hold
-// []candidate; TestAddIsTheOnlyWayIn's R7 does, by enumerating the four functions
+// []Candidate; TestAddIsTheOnlyWayIn's R7 does, by enumerating the four functions
 // that may call this at all.
-func fromAdmitted(items []candidate) VectorSearchCandidates {
+func fromAdmitted(items []Candidate) VectorSearchCandidates {
 	var out VectorSearchCandidates
 	out.base = baseFromAdmitted(items)
 	if len(items) > 0 {
@@ -256,7 +354,7 @@ func (c VectorSearchCandidates) Keys() []string { return c.base.Keys() }
 
 // Relevance reports a key's relevance and whether the key is in the set. See
 // Candidates.Relevance for what the number means and does not mean.
-func (c VectorSearchCandidates) Relevance(key string) (float64, bool) { return c.base.Relevance(key) }
+func (c VectorSearchCandidates) Relevance(key string) float64 { return c.base.Relevance(key) }
 
 // Dims is the width every vector in the set has, or 0 for an empty set. It is the
 // one accessor that has no counterpart on the lexical type, because a width is only

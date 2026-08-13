@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage/ranking"
@@ -136,4 +137,60 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 	assert.Greater(t, *byPath["unindexed.md"].Lexical, 0.0)
 	require.Contains(t, byPath, "indexed.md")
 	require.NotNil(t, byPath["indexed.md"].Similarity)
+}
+
+// TestSemanticHalfRelevanceIsTheScansOwnSimilarity is the assertion that licenses
+// recomputing the cosine in semanticHalfCandidates.
+//
+// The half is now built through ranking.CalcRelevanceBetween, so the ranking's
+// relevance is a value the ranking computed rather than a number the search asserted.
+// That is only a restructuring if the two numbers are the same number — and they are,
+// exactly: vectorSearchChunksVecs returns a path's best-chunk similarity together with
+// that same chunk's vector, and the two cosine loops accumulate the same products in
+// the same order over the same operands.
+//
+// require.Equal on float64 is deliberate. A delta would pass while the two drifted,
+// and drift is the thing being ruled out: the claim in the report is that no ordering
+// and no similarity a caller sees changed, and an approximate equality would not
+// support it.
+func TestSemanticHalfRelevanceIsTheScansOwnSimilarity(t *testing.T) {
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	ctx := context.Background()
+
+	const dims = 6
+	query := []float64{0.31, -0.52, 0.11, 0.87, -0.04, 0.63}
+	emb := &scriptedEmbedder{dims: dims, vec: map[string][]float64{"beacon": query}}
+	s.SetVectorConfig(&VectorIndexConfig{Embedder: emb, Model: "test-model", Dimensions: dims})
+
+	st, err := s.vectorFor("ns", "proj")
+	require.NoError(t, err)
+	for i := 0; i < 8; i++ {
+		path := fmt.Sprintf("doc%d.md", i)
+		_, werr := s.Write(ctx, "sess", "ns", "proj", path, "a beacon and some other words here", nil)
+		require.NoError(t, werr)
+		chunks := make([]vectorindex.ChunkVec, 3)
+		for c := range chunks {
+			// Awkward on purpose: components of differing magnitude and sign, so a
+			// summation order that differed anywhere would show up in the low bits.
+			v := make([]float64, dims)
+			for d := range v {
+				v[d] = query[d]*float64(c+1)*0.37 + float64(d-i)*0.019 - 0.4
+			}
+			chunks[c] = vectorindex.ChunkVec{Ordinal: c, StartLine: c * 10, EndLine: c*10 + 9, Vector: v}
+		}
+		require.NoError(t, st.PutFileChunks(path, []byte(path), chunks))
+	}
+	s.setVectorProjectReady("ns", "proj")
+
+	sem, vecs, err := s.vectorSearchChunksVecs(st, query, hybridCandidatePool)
+	require.NoError(t, err)
+	require.NotEmpty(t, sem, "the fixture must produce a semantic half to compare")
+
+	half := semanticHalfCandidates(sem, vecs, query, s.log())
+	require.Equal(t, len(sem), half.Len(), "every scan hit is ranked; none is refused")
+	for _, r := range sem {
+		require.Equal(t, r.Similarity, half.Relevance(r.Path),
+			"%s: the recomputed cosine must be the scan's own, bit for bit", r.Path)
+	}
 }

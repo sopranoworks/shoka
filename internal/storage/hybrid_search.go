@@ -141,12 +141,19 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	}
 	lex, lexOrder, termCov := s.lexicalHalf(namespace, projectName, query, pool)
 
+	// BM25 runs once and yields the lexical set. It carries the half on BOTH paths:
+	// on the two degraded ones below it IS the result, and on the live path it is what
+	// FromLexicalSearchCandidates converts. Nothing that can be done with this value
+	// reads a vector, which is what makes "no vector rule is applied on the
+	// no-embedding path" a property of the type rather than a promise about the code.
+	lexHalf := lexicalHalfCandidates(lexOrder, s.log())
+
 	// Degrade (never fail) when semantic search is not configured. Exact matches
 	// and term scores are still real signals, so they are still returned and still
 	// ranked against each other.
 	if !s.VectorConfigured() {
 		return HybridSearchResult{
-			Matches:  trimAdditions(OrderHybrid(withLexical(exact, lex, lexOrder)), limit),
+			Matches:  trimAdditions(OrderHybrid(withLexical(exact, lex, lexHalf)), limit),
 			Degraded: true,
 			Terms:    termCov,
 			Notice:   "Semantic search is not configured; returning exact and term matches only.",
@@ -158,7 +165,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	queryVec, embErr := cfg.Embedder.Embed(ctx, query)
 	if embErr != nil {
 		return HybridSearchResult{
-			Matches:  trimAdditions(OrderHybrid(withLexical(exact, lex, lexOrder)), limit),
+			Matches:  trimAdditions(OrderHybrid(withLexical(exact, lex, lexHalf)), limit),
 			Degraded: true,
 			Terms:    termCov,
 			Notice:   "Semantic search backend is unavailable; returning exact and term matches only.",
@@ -228,7 +235,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		// search has nothing to rank a file without a vector by, so holding one is
 		// what made the file a candidate — and the error is still handled, because
 		// "cannot happen" is a claim about this loop's input, not a property of Add.
-		semHalf = semanticHalfCandidates(sem, semVecs, s.log())
+		semHalf = semanticHalfCandidates(sem, semVecs, queryVec.Values, s.log())
 
 		for _, r := range sem {
 			if v, ok := semVecs[r.Path]; ok {
@@ -319,12 +326,11 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	if err != nil {
 		return HybridSearchResult{}, err
 	}
-	lexPicks, err := rankableLexicalHalf(lexicalHalfCandidates(lexOrder, s.log()), chunkVecs, s.log()).
-		MMR(hybridMMRLambda, hybridMMRN)
+	lexPicks, err := rankableLexicalHalf(lexHalf, chunkVecs, s.log()).MMR(hybridMMRLambda, hybridMMRN)
 	if err != nil {
 		return HybridSearchResult{}, err
 	}
-	ranked, rr := ranking.RRF(semPicks, lexPicks).Rerank(ctx, s.rerankJudge(), query,
+	ranked, rr := semPicks.RRF(lexPicks).Rerank(ctx, s.rerankJudge(), query,
 		func(key string) string {
 			if i, ok := byPath[key]; ok {
 				return merged[i].Snippet
@@ -431,31 +437,84 @@ func OrderHybrid(merged []SearchMatch) []SearchMatch {
 		}
 		return *m.Lexical, true
 	})
-	fused := fuseRRF(simOrder, lexOrder)
+	// One fusion, and it is the ranking package's. These two rankings carry no
+	// vectors — they are orders over paths, derived from the merged set's two score
+	// columns — so they are lexical sets, which is the type that promises nothing
+	// about vectors. Fusing them here rather than in a second implementation is what
+	// deleted storage's own fuseRRF: the degraded path and the live path now run the
+	// same arithmetic because it is the same code, not because a test says so.
+	fused := pathRanking(simOrder).RRF(pathRanking(lexOrder))
+	// RRF's own output order IS fused score descending, then key ascending — exactly
+	// the comparison this used to make against a score map — so ordering by its
+	// position is the same ordering, without asking for each score again.
+	at := make(map[string]int, fused.Len())
+	for i, k := range fused.Keys() {
+		at[k] = i
+	}
 	sort.SliceStable(scored, func(i, j int) bool {
-		fi, fj := fused[scored[i].Path], fused[scored[j].Path]
-		if fi != fj {
-			return fi > fj
+		pi, oki := at[scored[i].Path]
+		pj, okj := at[scored[j].Path]
+		if oki != okj {
+			return oki
+		}
+		if oki && pi != pj {
+			return pi < pj
 		}
 		return scored[i].Path < scored[j].Path
 	})
 	return append(scored, unscored...)
 }
 
+// pathRanking turns an ordered list of paths into a ranking that can be fused.
+//
+// The relevance it gives each entry is its position counted down from the top, which
+// is never read: RRF fuses by RANK, and the rank is the order these arrive in. It is
+// written that way rather than left at zero so that a set built here still answers
+// Relevance with something that agrees with its own order, rather than a column of
+// zeros that would look like a bug to the next reader.
+//
+// A duplicate path cannot occur — rankedPaths derives these from a set already keyed
+// by path — and the error is handled anyway, because that is a claim about this
+// caller's input and not a property of the type.
+func pathRanking(paths []string) ranking.LexicalSearchCandidates {
+	var out ranking.LexicalSearchCandidates
+	for i, p := range paths {
+		// nil: an ordering of paths determines no vector, and needs none.
+		_ = out.Add(p, float64(len(paths)-i), nil)
+	}
+	return out
+}
+
 // semanticHalfCandidates is the semantic half's own retrieval output as a ranking
 // set: one entry per file the cosine scan returned, in the order it returned them,
 // each carrying the vector of the chunk that scored it.
 //
-// No Add here is expected to fail — a cosine search has nothing to rank a file
-// without a vector by, so holding one is what made the file a candidate — and each
-// one is still handled, because "cannot fail" is a claim about this loop's input
-// and not a property of the type. A refusal here would mean the chunk index
-// returned something it cannot have returned, which is worth a log line and is not
-// worth failing a search over.
-func semanticHalfCandidates(sem []VectorSearchResult, vecs map[string][]float64, log *slog.Logger) ranking.VectorSearchCandidates {
+// # Each candidate is the result of its own computation
+//
+// ranking.CalcRelevanceBetween recomputes the cosine between the query vector and the
+// chunk vector that scored this path, rather than the set being handed r.Similarity to
+// hold. The number is the same one — vectorSearchChunksVecs returns the best chunk's
+// similarity and that same chunk's vector, and the two cosine loops are the same
+// arithmetic in the same order — so this changes no ordering and no similarity the
+// caller sees. What it changes is that the ranking's relevance is a value the ranking
+// computed from the two vectors it holds, instead of a number a caller asserted, and
+// there is no longer a way to build a vector candidate that asserts one.
+//
+// r.Similarity remains what the RESULT reports (merged[i].Similarity), because that is
+// the scan's own measurement of the file and is what the caller asked about.
+//
+// No candidate here is expected to be refused — a cosine search has nothing to rank a
+// file without a vector by, so holding one is what made the file a candidate — and
+// every refusal is still handled, because "cannot fail" is a claim about this loop's
+// input and not a property of the type.
+func semanticHalfCandidates(sem []VectorSearchResult, vecs map[string][]float64, queryVec []float64, log *slog.Logger) ranking.VectorSearchCandidates {
 	var out ranking.VectorSearchCandidates
 	for _, r := range sem {
-		if err := out.Add(r.Path, r.Similarity, vecs[r.Path]); err != nil {
+		cd, err := ranking.CalcRelevanceBetween(queryVec, vecs[r.Path], r.Path)
+		if err == nil {
+			err = out.Add(cd)
+		}
+		if err != nil {
 			log.Debug("hybrid search: semantic candidate not ranked",
 				slog.String("path", r.Path), slog.String("reason", err.Error()))
 		}
@@ -574,9 +633,9 @@ func orderByRanking(merged []SearchMatch, ranked []string) []SearchMatch {
 // withLexical is the degraded-path merge: exact matches carrying their term score,
 // plus the lexical-only additions. It is what a search still returns when the
 // embedding backend is absent.
-func withLexical(exact []SearchMatch, lex map[string]float64, lexOrder []lexicalHit) []SearchMatch {
+func withLexical(exact []SearchMatch, lex map[string]float64, lexHalf ranking.LexicalSearchCandidates) []SearchMatch {
 	seen := make(map[string]bool, len(exact))
-	out := make([]SearchMatch, 0, len(exact)+len(lexOrder))
+	out := make([]SearchMatch, 0, len(exact)+lexHalf.Len())
 	for _, m := range exact {
 		m.Match = "exact"
 		if l, ok := lex[m.Path]; ok {
@@ -586,12 +645,16 @@ func withLexical(exact []SearchMatch, lex map[string]float64, lexOrder []lexical
 		seen[m.Path] = true
 		out = append(out, m)
 	}
-	for _, h := range lexOrder {
-		if seen[h.Path] {
+	// The lexical SET is what this path carries, in its own order, which is BM25's:
+	// the set preserves admission order and admission order is the order lexicalHalf
+	// ranked them in. Nothing here asks a candidate about a vector, and the type it is
+	// holding has nothing that could.
+	for _, key := range lexHalf.Keys() {
+		if seen[key] {
 			continue
 		}
-		score := h.Score
-		out = append(out, SearchMatch{Path: h.Path, Match: "lexical", Lexical: &score})
+		score := lexHalf.Relevance(key)
+		out = append(out, SearchMatch{Path: key, Match: "lexical", Lexical: &score})
 	}
 	return out
 }

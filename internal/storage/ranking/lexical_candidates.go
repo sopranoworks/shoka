@@ -43,14 +43,14 @@ type LexicalSearchCandidates struct {
 // the same reason the vector set returns its own: a caller that believes a candidate
 // is in a ranking and is wrong has the one failure that produces no evidence.
 func (c *LexicalSearchCandidates) Add(key string, relevance float64, vector []float64) error {
-	return c.base.admit(candidate{key: key, relevance: relevance, vector: vector})
+	return c.base.admit(Candidate{key: key, relevance: relevance, vector: vector})
 }
 
 // fromAdmittedLexical re-emits candidates as a lexical set. Its one caller today is
 // FromLexicalSearchCandidates, for the rejected side, and it needs no counterpart to
 // fromAdmitted's caution: this type applies no constraint, so there is no guarantee
 // a re-emission could launder.
-func fromAdmittedLexical(items []candidate) LexicalSearchCandidates {
+func fromAdmittedLexical(items []Candidate) LexicalSearchCandidates {
 	var out LexicalSearchCandidates
 	out.base = baseFromAdmitted(items)
 	return out
@@ -64,4 +64,4 @@ func (c LexicalSearchCandidates) Keys() []string { return c.base.Keys() }
 
 // Relevance reports a key's score and whether the key is in the ranking. See
 // Candidates.Relevance for what the number means and does not mean.
-func (c LexicalSearchCandidates) Relevance(key string) (float64, bool) { return c.base.Relevance(key) }
+func (c LexicalSearchCandidates) Relevance(key string) float64 { return c.base.Relevance(key) }

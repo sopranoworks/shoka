@@ -114,7 +114,7 @@ func (c VectorSearchCandidates) Rerank(ctx context.Context, j Judge, query strin
 	}
 
 	promoted := make(map[string]bool, n)
-	reordered := make([]candidate, 0, c.base.Len())
+	reordered := make([]Candidate, 0, c.base.Len())
 	for _, i := range idx[:n] {
 		promoted[pool[i].key] = true
 		reordered = append(reordered, pool[i])

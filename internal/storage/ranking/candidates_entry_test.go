@@ -31,7 +31,7 @@ var (
 	// join.
 	//
 	//   Candidates.admit  — the append, plus the uniqueness rule both sets share.
-	//   baseFromAdmitted  — re-emission; its argument is []candidate, whose elements
+	//   baseFromAdmitted  — re-emission; its argument is []Candidate, whose elements
 	//                       can only have come out of a set.
 	itemsWriters = map[string]bool{"Candidates.admit": true, "baseFromAdmitted": true}
 	// dimsWriters may write the vector set's width. Only the vector set has one.
@@ -47,19 +47,19 @@ var (
 	// builds for — the vector set's Add and the conversion both call usableVector,
 	// and the lexical set's Add has nothing to apply.
 	candidateMakers = map[string]bool{
-		"VectorSearchCandidates.Add":  true,
+		"CalcRelevanceBetween":        true,
 		"LexicalSearchCandidates.Add": true,
 		"FromLexicalSearchCandidates": true,
 	}
 	// vectorReEmitters may call fromAdmitted — the function that turns a bare
-	// []candidate into a set claiming every one of them carries a usable vector.
+	// []Candidate into a set claiming every one of them carries a usable vector.
 	// Handed a lexical set's items it would produce exactly the value the type
 	// exists to make impossible, with no assignment and no literal for the other
 	// rules to catch.
 	vectorReEmitters = map[string]bool{
 		"VectorSearchCandidates.MMR":    true,
 		"VectorSearchCandidates.Rerank": true,
-		"RRF":                           true,
+		"VectorSearchCandidates.RRF":    true,
 		"FromLexicalSearchCandidates":   true,
 	}
 	// lexicalMethods is the COMPLETE method set of LexicalSearchCandidates. Not a
@@ -67,7 +67,13 @@ var (
 	// nothing about vectors, so a method that needed one would be a method whose
 	// input the type does not guarantee, and the way that goes wrong is a gate
 	// hoisted over a path with no vector arithmetic in it (8cb435c).
-	lexicalMethods = map[string]bool{"Add": true, "Len": true, "Keys": true, "Relevance": true}
+	lexicalMethods = map[string]bool{
+		"Add": true, "Len": true, "Keys": true, "Relevance": true,
+		// RRF reads a key's position and never a vector — see rrf.go. It is
+		// enumerated BY NAME rather than by a category ("fusion is fine"), because a
+		// category is what a later vector-aware method would arrive through.
+		"RRF": true,
+	}
 	// setTypes are the three whose composite literals must be empty.
 	setTypes = map[string]bool{
 		"Candidates":              true,
@@ -144,6 +150,7 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 		"r1FillsASetLiteral",        // R1: a vector set literal with fields in it
 		"r1FillsALexicalSetLiteral", // R1: and the lexical one
 		"r2ConstructsACandidate",    // R2: a candidate built outside an admission
+		"r2ScoresACandidateItself",  // R2: a relevance nobody computed
 		"r3WritesItems",             // R3: the original bypass shape
 		"r3WritesBookkeeping",       // R3: dims and seen
 		"r3SwapsTheBase",            // R3: the whole-base swap the split makes possible
@@ -253,7 +260,7 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 						if len(node.Elts) > 0 {
 							note(node.Pos(), where, "fills a "+tn+" literal; use an admission or a re-emission")
 						}
-					case tn == "candidate":
+					case tn == "Candidate":
 						// R2
 						if !candidateMakers[where] {
 							note(node.Pos(), where, "constructs a candidate; only an admission or the conversion may")
@@ -387,12 +394,12 @@ func TestTheInternalPathCannotInventACandidate(t *testing.T) {
 		require.NotNil(t, fn, "%s must exist: it is the only way a set is built from candidates already admitted", name)
 		require.False(t, ast.IsExported(name), "%s must be unexported", name)
 		require.Len(t, fn.Type.Params.List, 1)
-		require.Equal(t, "candidate", typeNameOf(fn.Type.Params.List[0].Type),
-			"%s's argument must be []candidate: an unexported element type is what stops another package building one", name)
+		require.Equal(t, "Candidate", typeNameOf(fn.Type.Params.List[0].Type),
+			"%s's argument must be []Candidate: an unexported element type is what stops another package building one", name)
 	}
 
-	cand := structs["candidate"]
-	require.NotNil(t, cand, "candidate must be a struct")
+	cand := structs["Candidate"]
+	require.NotNil(t, cand, "Candidate must be a struct")
 	require.NotEmpty(t, cand.Fields.List)
 	for _, f := range cand.Fields.List {
 		for _, n := range f.Names {

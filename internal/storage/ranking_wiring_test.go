@@ -20,18 +20,26 @@ func axis(dims, i int) []float64 {
 
 func f64(v float64) *float64 { return &v }
 
-// TestRRF_MatchesOrderHybridOnTheSameInputs is the equivalence assertion: the new
-// fusion is the old fusion.
+// TestTheTwoOrderingsAgreeOnTheSameRankings is what the old equivalence assertion
+// became.
 //
-// ranking.RRF fuses two CANDIDATE SETS; OrderHybrid derives two rankings from a
-// merged set's two score columns and fuses those. Given the same two rankings they
-// must produce the same order, damping constant and tie-break included — otherwise
-// the type is not a refactor of the fusion, it is a second one.
+// It used to compare two IMPLEMENTATIONS of reciprocal-rank fusion — ranking.RRF over
+// candidate sets, and storage's own fuseRRF over path lists — because there were two,
+// and a damping constant or a tie-break drifting apart in one of them would have made
+// the live path and the degraded path order the same evidence differently. There is
+// one implementation now (Candidates.rrf), so that comparison would be a thing
+// asserted against itself, and it is gone.
 //
-// The fixture is deliberately awkward: entries ranked by one axis only, entries
-// ranked by both, and a pair that ties on the fused score so the path tie-break has
-// to decide.
-func TestRRF_MatchesOrderHybridOnTheSameInputs(t *testing.T) {
+// What is left is not tautological and is worth more: the two ORDERINGS still exist.
+// OrderHybrid derives two rankings from a merged set's score columns; the live path
+// orders by the halves' own fused output through orderByRanking. Those are different
+// functions over different inputs, sharing only the fusion, and they must agree on the
+// same evidence — otherwise a search and its degraded counterpart would disagree about
+// what outranks what.
+//
+// The fixture is deliberately awkward: entries ranked by one axis only, entries ranked
+// by both, and a pair that ties on the fused score so the path tie-break has to decide.
+func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 	merged := []SearchMatch{
 		{Path: "both-high.md", Similarity: f64(0.90), Lexical: f64(3.0)},
 		{Path: "sem-only.md", Similarity: f64(0.95)},
@@ -59,24 +67,32 @@ func TestRRF_MatchesOrderHybridOnTheSameInputs(t *testing.T) {
 	for i, m := range merged {
 		idx[m.Path] = i
 	}
-	var sem, lex ranking.VectorSearchCandidates
-	for i, p := range simOrder {
-		require.NoError(t, sem.Add(p, float64(len(simOrder)-i), axis(dims, idx[p])))
+	// The halves are built the only way a package outside ranking can build a vector
+	// candidate: by having its similarity computed. The relevance those cosines produce
+	// is not what ranks anything here — RRF fuses by RANK, and the rank is the order
+	// these are added in, which is each half's own.
+	query := axis(dims, 0)
+	half := func(order []string) ranking.VectorSearchCandidates {
+		var out ranking.VectorSearchCandidates
+		for _, p := range order {
+			cd, err := ranking.CalcRelevanceBetween(query, axis(dims, idx[p]), p)
+			require.NoError(t, err)
+			require.NoError(t, out.Add(cd))
+		}
+		return out
 	}
-	for i, p := range lexOrder {
-		require.NoError(t, lex.Add(p, float64(len(lexOrder)-i), axis(dims, idx[p])))
-	}
+	sem, lex := half(simOrder), half(lexOrder)
 
 	want := make([]string, 0, len(merged))
 	for _, m := range OrderHybrid(merged) {
 		want = append(want, m.Path)
 	}
-	require.Equal(t, want, ranking.RRF(sem, lex).Keys())
+	require.Equal(t, want, sem.RRF(lex).Keys())
 
-	// And the whole search path agrees with the fusion, not merely the fusion with
-	// itself: orderByRanking over the same ranking reproduces OrderHybrid's order.
+	// And the whole search path agrees: orderByRanking over the halves' fused ranking
+	// reproduces the order OrderHybrid derives from the score columns.
 	got := make([]string, 0, len(merged))
-	for _, m := range orderByRanking(merged, ranking.RRF(sem, lex).Keys()) {
+	for _, m := range orderByRanking(merged, sem.RRF(lex).Keys()) {
 		got = append(got, m.Path)
 	}
 	require.Equal(t, want, got)
