@@ -60,6 +60,15 @@ var (
 	// which is the one thing admission refuses, so a helper returning `Chunk{}` on a
 	// miss would be manufacturing the value the type exists to keep out of a ranking
 	// rather than reporting that it found nothing.
+	//
+	// The type and its constructors live in internal/storage/document now — the
+	// scanner walks that package's sources alongside this one's (TestAddIsTheOnlyWayIn
+	// runs it over both dirs), so the rule moved WITH the type rather than lapsing
+	// into vacuity here. In this package a chunk literal can only be spelled
+	// qualified, `document.Chunk{}`, which is why typeNameOf resolves a qualified
+	// type to its bare name: the compiler already refuses a FILLED cross-package
+	// literal (the fields are unexported), and the qualified ZERO value is exactly
+	// the manufactured miss the rule exists to catch.
 	chunkMakers = map[string]bool{
 		"NewChunk":         true,
 		"NewStoredChunk":   true,
@@ -156,8 +165,18 @@ var (
 func TestAddIsTheOnlyWayIn(t *testing.T) {
 	violations, scanned := scanEntryRules(t, ".")
 	require.GreaterOrEqual(t, scanned, 7,
-		"the scan found %d source files; the package has candidates.go, chunk.go, vector_candidates.go, lexical_candidates.go, mmr.go, rrf.go and rerank.go — the walker is broken", scanned)
+		"the scan found %d source files; the package has candidates.go, cosine.go, vector_candidates.go, lexical_candidates.go, mmr.go, rrf.go and rerank.go — the walker is broken", scanned)
 	require.Empty(t, violations)
+
+	// The chunk moved to internal/storage/document, and the rules that govern it —
+	// R4's vector writes, R9's field rewrites, R10's literals, R11's parts — moved
+	// what they walk: the same scanner runs over that package's sources, so a helper
+	// added THERE that assembled a chunk past its constructors is caught by the same
+	// rule that would have caught it here.
+	docViolations, docScanned := scanEntryRules(t, filepath.Join("..", "document"))
+	require.GreaterOrEqual(t, docScanned, 2,
+		"the document scan found %d source files; the package has chunk.go and fileref.go — the walker is broken", docScanned)
+	require.Empty(t, docViolations)
 }
 
 // TestAddIsTheOnlyWayIn_DetectsBypasses is the self-test. The rule above passing
@@ -173,29 +192,30 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 
 	joined := strings.Join(violations, "\n")
 	for _, want := range []string{
-		"r1FillsASetLiteral",          // R1: a vector set literal with fields in it
-		"r1FillsALexicalSetLiteral",   // R1: and the lexical one
-		"r2ConstructsACandidate",      // R2: a candidate built outside an admission
-		"r2ScoresACandidateItself",    // R2: a relevance nobody computed
-		"r3WritesItems",               // R3: the original bypass shape
-		"r3WritesBookkeeping",         // R3: dims and seen
-		"r3SwapsTheBase",              // R3: the whole-base swap the split makes possible
-		"r4WritesAVector",             // R4: replacing an admitted vector
-		"r4WritesAVectorElement",      // R4: writing through one
-		"r6EmbedsTheBase",             // R6: an embedded base promotes admission
-		"r7ReEmitsLexicalItems",       // R7: lexical items laundered into a vector set
-		"r8ComputesACosine",           // R8: vector arithmetic on the unconstrained type
-		"r9WritesTheFile",             // R9: a candidate re-pointed at another document
-		"r9WritesTheChunk",            // R9: …or at another part of the same one
-		"r9WritesTheOrdinal",          // R9: …or the same rewrite one level down, inside the Chunk
-		"r10BuildsAChunk",             // R10: a chunk assembled past the places "real" is checked
-		"r10ReturnsTheZeroChunk",      // R10: …including the zero value, which names nothing
-		"r9WritesTheOffset",           // R9: the position moved under a measurement
-		"r9WritesTheWithinPartOffset", // R9: the within-part position rewritten under its part
-		"r9WritesTheSpan",             // R9: the part's coordinates moved under a stored measurement
-		"r9PromotesAProvisionalChunk", // R9: an unresolved chunk made to claim it was resolved
-		"r11BuildsAPart",              // R11: a partition claimed where none was read
-		"r4SwapsTheVec",               // R4: the chunk's vector replaced, relevance left standing
+		"r1FillsASetLiteral",           // R1: a vector set literal with fields in it
+		"r1FillsALexicalSetLiteral",    // R1: and the lexical one
+		"r2ConstructsACandidate",       // R2: a candidate built outside an admission
+		"r2ScoresACandidateItself",     // R2: a relevance nobody computed
+		"r3WritesItems",                // R3: the original bypass shape
+		"r3WritesBookkeeping",          // R3: dims and seen
+		"r3SwapsTheBase",               // R3: the whole-base swap the split makes possible
+		"r4WritesAVector",              // R4: replacing an admitted vector
+		"r4WritesAVectorElement",       // R4: writing through one
+		"r6EmbedsTheBase",              // R6: an embedded base promotes admission
+		"r7ReEmitsLexicalItems",        // R7: lexical items laundered into a vector set
+		"r8ComputesACosine",            // R8: vector arithmetic on the unconstrained type
+		"r9WritesTheFile",              // R9: a candidate re-pointed at another document
+		"r9WritesTheChunk",             // R9: …or at another part of the same one
+		"r9WritesTheOrdinal",           // R9: …or the same rewrite one level down, inside the Chunk
+		"r10BuildsAChunk",              // R10: a chunk assembled past the places "real" is checked
+		"r10ReturnsTheZeroChunk",       // R10: …including the zero value, which names nothing
+		"r9WritesTheOffset",            // R9: the position moved under a measurement
+		"r9WritesTheWithinPartOffset",  // R9: the within-part position rewritten under its part
+		"r9WritesTheSpan",              // R9: the part's coordinates moved under a stored measurement
+		"r9PromotesAProvisionalChunk",  // R9: an unresolved chunk made to claim it was resolved
+		"r11BuildsAPart",               // R11: a partition claimed where none was read
+		"r4SwapsTheVec",                // R4: the chunk's vector replaced, relevance left standing
+		"r10BuildsAQualifiedZeroChunk", // R10: the zero chunk manufactured under the moved type's qualified name
 	} {
 		require.Contains(t, joined, want,
 			"the scanner did not flag %s; the rule it exercises has stopped working", want)
@@ -408,7 +428,12 @@ func receiverTypeOf(fn *ast.FuncDecl) string {
 }
 
 // typeNameOf returns the bare type name of a composite literal's or a field's type,
-// for the shapes that occur here: `T{…}`, `[]T{…}` and `*T`.
+// for the shapes that occur here: `T{…}`, `[]T{…}`, `*T` — and `pkg.T{…}`, which is
+// how a governed type is spelled from outside its package now that Chunk and Part
+// live in internal/storage/document. Resolving the qualified spelling to the bare
+// name is what keeps `document.Chunk{}` written in THIS package governed by the same
+// R10 that governs `Chunk{}` written in that one; without it, moving the type would
+// have quietly narrowed the rule to one of the two spellings.
 func typeNameOf(e ast.Expr) string {
 	switch t := e.(type) {
 	case *ast.Ident:
@@ -417,6 +442,8 @@ func typeNameOf(e ast.Expr) string {
 		return typeNameOf(t.Elt)
 	case *ast.StarExpr:
 		return typeNameOf(t.X)
+	case *ast.SelectorExpr:
+		return t.Sel.Name
 	}
 	return ""
 }

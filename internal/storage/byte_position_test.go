@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/chunking"
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/stretchr/testify/require"
 )
@@ -197,11 +197,11 @@ func bytePositionFixture(t *testing.T) (*FSGitStorage, *vectorindex.Store, map[s
 		require.Len(t, split, 3)
 		parts[path] = split[where]
 
-		chunks := make([]ranking.Chunk, len(split))
+		chunks := make([]document.Chunk, len(split))
 		for c, ch := range split {
 			v := []float64{0.1, 0, 0, 0}
 			v[(c+1)%4] = 1
-			chunks[c] = mustStoredChunk(t, path, ch.Ordinal, ranking.Span{
+			chunks[c] = mustStoredChunk(t, path, ch.Ordinal, document.Span{
 				StartLine: ch.StartLine,
 				EndLine:   ch.EndLine,
 				StartByte: ch.StartByte,

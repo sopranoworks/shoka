@@ -262,3 +262,17 @@ func r4SwapsTheVec(c *Candidate, e *EvaluationVector) {
 func r9WritesTheSpan(c *Candidate, sp Span) {
 	c.chunk.span = sp
 }
+
+// r10BuildsAQualifiedZeroChunk is r10ReturnsTheZeroChunk in the spelling the type's
+// move to internal/storage/document made possible: from outside that package the
+// only literal that compiles is the qualified zero value, and it is the same
+// manufactured miss. This case exists to prove typeNameOf resolves `document.Chunk{}`
+// to the governed name — without it, moving the type would have narrowed R10 to the
+// bare spelling. (The fixture is parsed, never compiled, so the qualifier needs no
+// import.)
+func r10BuildsAQualifiedZeroChunk(m map[string]document.Chunk, path string) document.Chunk {
+	if ch, ok := m[path]; ok {
+		return ch
+	}
+	return document.Chunk{}
+}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -61,12 +62,12 @@ func mustVec(v []float64) *vector.EvaluationVector {
 // with the errors turned into a panic, for tests that supply literal paths and
 // literal ordinals. A genuine rejection here would be a bug in the fixture, and a
 // panic is the right report for one.
-func chunkOf(path string, ordinal int) Chunk {
-	part, err := NewPart(ordinal, 0)
+func chunkOf(path string, ordinal int) document.Chunk {
+	part, err := document.NewPart(ordinal, 0)
 	if err != nil {
 		panic(err)
 	}
-	ch, err := NewChunk(FileRef{Path: path}, part, 0, nil)
+	ch, err := document.NewChunk(document.FileRef{Path: path}, part, 0, nil)
 	if err != nil {
 		panic(err)
 	}
@@ -75,12 +76,12 @@ func chunkOf(path string, ordinal int) Chunk {
 
 // chunkWithVec is chunkOf carrying what its part embedded to — the state a stored
 // chunk and a converted lexical candidate are in.
-func chunkWithVec(path string, ordinal int, v []float64) Chunk {
-	part, err := NewPart(ordinal, 0)
+func chunkWithVec(path string, ordinal int, v []float64) document.Chunk {
+	part, err := document.NewPart(ordinal, 0)
 	if err != nil {
 		panic(err)
 	}
-	ch, err := NewChunk(FileRef{Path: path}, part, 0, mustVec(v))
+	ch, err := document.NewChunk(document.FileRef{Path: path}, part, 0, mustVec(v))
 	if err != nil {
 		panic(err)
 	}
@@ -90,8 +91,8 @@ func chunkWithVec(path string, ordinal int, v []float64) Chunk {
 // provisionalOf is the other state: a BYTE position in a document with no partition
 // and no vector, which is what the lexical half produces and what the conversion
 // resolves.
-func provisionalOf(path string, at int) Chunk {
-	ch, err := NewChunk(FileRef{Path: path}, Part{}, at, nil)
+func provisionalOf(path string, at int) document.Chunk {
+	ch, err := document.NewChunk(document.FileRef{Path: path}, document.Part{}, at, nil)
 	if err != nil {
 		panic(err)
 	}

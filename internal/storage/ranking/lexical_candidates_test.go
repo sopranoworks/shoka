@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -77,7 +78,7 @@ func TestConversionReturnsBothSides(t *testing.T) {
 	vectors := map[string][]float64{"has.md": unit(1, 0), "also-has.md": unit(0, 1)}
 	chunks := map[string]int{"has.md": 4, "also-has.md": 2}
 
-	accepted, rejected := FromLexicalSearchCandidates(l, func(f Chunk) Chunk {
+	accepted, rejected := FromLexicalSearchCandidates(l, func(f document.Chunk) document.Chunk {
 		if v, ok := vectors[f.Key()]; ok {
 			return chunkWithVec(f.Key(), chunks[f.Key()], v)
 		}
@@ -106,7 +107,7 @@ func TestConversionCarriesRelevanceAndOrder(t *testing.T) {
 	require.NoError(t, l.Add(provisionalOf("mid.md", 0), 4.25))
 	require.NoError(t, l.Add(provisionalOf("low.md", 0), 0.75))
 
-	accepted, rejected := FromLexicalSearchCandidates(l, func(f Chunk) Chunk { return chunkWithVec(f.Key(), 0, unit(1, 1)) })
+	accepted, rejected := FromLexicalSearchCandidates(l, func(f document.Chunk) document.Chunk { return chunkWithVec(f.Key(), 0, unit(1, 1)) })
 	require.Equal(t, 0, rejected.Len())
 	require.Equal(t, []string{"top.md", "mid.md", "low.md"}, accepted.Keys())
 	for _, c := range []struct {
@@ -169,7 +170,7 @@ func TestConversionAppliesExactlyTheVectorSetsConstraint(t *testing.T) {
 
 			var l LexicalSearchCandidates
 			require.NoError(t, l.Add(provisionalOf("k.md", 0), 1))
-			accepted, rejected := FromLexicalSearchCandidates(l, func(f Chunk) Chunk { return measured })
+			accepted, rejected := FromLexicalSearchCandidates(l, func(f document.Chunk) document.Chunk { return measured })
 			require.Equal(t, tc.usable, accepted.Len() == 1,
 				"the conversion and Add must agree about %s", tc.name)
 			require.Equal(t, tc.usable, rejected.Len() == 0)
@@ -188,7 +189,7 @@ func TestConversionFixesTheWidthFromTheFirstAccepted(t *testing.T) {
 	widths := map[string][]float64{
 		"three.md": unit(1, 0, 0), "two.md": unit(0, 1), "also-three.md": unit(0, 0, 1),
 	}
-	accepted, rejected := FromLexicalSearchCandidates(l, func(f Chunk) Chunk { return chunkWithVec(f.Key(), 0, widths[f.Key()]) })
+	accepted, rejected := FromLexicalSearchCandidates(l, func(f document.Chunk) document.Chunk { return chunkWithVec(f.Key(), 0, widths[f.Key()]) })
 	require.Equal(t, []string{"three.md", "also-three.md"}, accepted.Keys())
 	require.Equal(t, []string{"two.md"}, rejected.Keys(),
 		"a width the set has already fixed is refused, exactly as Add refuses it")
@@ -206,7 +207,7 @@ func TestConversionTakesTheVectorAndTheChunkTogether(t *testing.T) {
 	var l LexicalSearchCandidates
 	require.NoError(t, l.Add(provisionalOf("a.md", 0), 1))
 
-	accepted, rejected := FromLexicalSearchCandidates(l, func(f Chunk) Chunk { return chunkWithVec(f.Key(), 7, v) })
+	accepted, rejected := FromLexicalSearchCandidates(l, func(f document.Chunk) document.Chunk { return chunkWithVec(f.Key(), 7, v) })
 	require.Equal(t, 0, rejected.Len())
 	require.Equal(t, 1, accepted.Len())
 	for cd := range accepted.All() {
@@ -242,9 +243,9 @@ func TestConversionSharesTheLookedUpArray(t *testing.T) {
 	var l LexicalSearchCandidates
 	require.NoError(t, l.Add(provisionalOf("a.md", 0), 1))
 
-	accepted, _ := FromLexicalSearchCandidates(l, func(f Chunk) Chunk { return chunkWithVec(f.Key(), 0, v) })
+	accepted, _ := FromLexicalSearchCandidates(l, func(f document.Chunk) document.Chunk { return chunkWithVec(f.Key(), 0, v) })
 	require.Equal(t, 1, accepted.Len())
-	require.Same(t, &v[0], &accepted.base.items[0].chunk.vec.Values()[0],
+	require.Same(t, &v[0], &accepted.base.items[0].chunk.Vector().Values()[0],
 		"the conversion must not copy: one method on both sides of every admission")
 }
 

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
 )
 
 // vec is a small helper so a test reads as the case it is making rather than as a
@@ -84,7 +86,7 @@ func TestAddTakesTheVectorWithoutCopying(t *testing.T) {
 	var c VectorSearchCandidates
 	require.NoError(t, c.Add(cand("a.md", 1, v)))
 
-	require.Same(t, &v[0], &c.base.items[0].chunk.vec.Values()[0],
+	require.Same(t, &v[0], &c.base.items[0].chunk.Vector().Values()[0],
 		"Add must not copy: the set and the caller name the same array")
 
 	// The consequence, stated as behaviour rather than left implicit: a caller that
@@ -94,7 +96,7 @@ func TestAddTakesTheVectorWithoutCopying(t *testing.T) {
 	// to prevent anyone doing.
 	v[0] = 2
 	require.Equal(t, 1.0, c.Relevance("a.md"))
-	require.Equal(t, 2.0, c.base.items[0].chunk.vec.Values()[0])
+	require.Equal(t, 2.0, c.base.items[0].chunk.Vector().Values()[0])
 }
 
 // TestDerivedSetsSeeTheSameArrayAsTheCaller carries the sharing all the way through
@@ -108,14 +110,14 @@ func TestDerivedSetsSeeTheSameArrayAsTheCaller(t *testing.T) {
 
 	sel, err := c.MMR(0.5, 0)
 	require.NoError(t, err)
-	require.Same(t, &v0[0], &sel.base.items[0].chunk.vec.Values()[0], "MMR's selection shares the caller's array")
+	require.Same(t, &v0[0], &sel.base.items[0].chunk.Vector().Values()[0], "MMR's selection shares the caller's array")
 
 	var other VectorSearchCandidates
 	require.NoError(t, other.Add(cand("c.md", 9, unit(1, 1))))
 	fused := sel.RRF(other)
 	for i, k := range fused.Keys() {
 		if k == "a.md" {
-			require.Same(t, &v0[0], &fused.base.items[i].chunk.vec.Values()[0], "RRF's fusion shares it too")
+			require.Same(t, &v0[0], &fused.base.items[i].chunk.Vector().Values()[0], "RRF's fusion shares it too")
 		}
 	}
 
@@ -123,7 +125,7 @@ func TestDerivedSetsSeeTheSameArrayAsTheCaller(t *testing.T) {
 		judgeStub([]float64{1, 2, 3}), "q", func(Candidate) string { return "p" })
 	for i, k := range out.Keys() {
 		if k == "a.md" {
-			require.Same(t, &v0[0], &out.base.items[i].chunk.vec.Values()[0], "and so does the reranked set")
+			require.Same(t, &v0[0], &out.base.items[i].chunk.Vector().Values()[0], "and so does the reranked set")
 		}
 	}
 }
@@ -145,7 +147,7 @@ func TestACandidateSaysWhichFileAndWhichPart(t *testing.T) {
 	cd, err := CalcRelevanceBetween(qv(q), chunkWithVec("notes/api.md", 7, unit(1, 1, 0)))
 	require.NoError(t, err)
 
-	require.Equal(t, FileRef{Path: "notes/api.md"}, cd.Chunk().File())
+	require.Equal(t, document.FileRef{Path: "notes/api.md"}, cd.Chunk().File())
 	require.Equal(t, 7, cd.Chunk().Part().Ordinal(), "the chunk the vector came from, as the store names it")
 	require.Equal(t, "notes/api.md", cd.Key(), "the key IS the file's path, derived and not stored twice")
 }
@@ -203,7 +205,7 @@ func TestWhatACandidateRefersToSurvivesEveryStage(t *testing.T) {
 	// And the conversion, which builds its candidates rather than re-emitting them.
 	var l LexicalSearchCandidates
 	require.NoError(t, l.Add(chunkOf("e.md", 0), 2.5))
-	converted, _ := FromLexicalSearchCandidates(l, func(f Chunk) Chunk { return chunkWithVec(f.Key(), 9, unit(1, 1, 1)) })
+	converted, _ := FromLexicalSearchCandidates(l, func(f document.Chunk) document.Chunk { return chunkWithVec(f.Key(), 9, unit(1, 1, 1)) })
 	for got := range converted.All() {
 		require.Equal(t, "e.md", got.Key())
 		require.Equal(t, 9, got.Chunk().Part().Ordinal())

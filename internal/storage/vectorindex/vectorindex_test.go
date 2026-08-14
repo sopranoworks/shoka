@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 )
 
 func TestCreateAndOpen(t *testing.T) {
@@ -50,9 +50,9 @@ func TestPutFileChunksRoundTrip(t *testing.T) {
 	defer st.Close()
 
 	hash := []byte("hash-a-32-bytes-padded-xxxxxxxxx")
-	chunks := []ranking.Chunk{
-		storedChunk(t, "docs/readme.md", 0, ranking.Span{StartLine: 0, EndLine: 2}, []float64{0.1, 0.2, 0.3}),
-		storedChunk(t, "docs/readme.md", 1, ranking.Span{StartLine: 2, EndLine: 5}, []float64{0.4, 0.5, 0.6}),
+	chunks := []document.Chunk{
+		storedChunk(t, "docs/readme.md", 0, document.Span{StartLine: 0, EndLine: 2}, []float64{0.1, 0.2, 0.3}),
+		storedChunk(t, "docs/readme.md", 1, document.Span{StartLine: 2, EndLine: 5}, []float64{0.4, 0.5, 0.6}),
 	}
 	require.NoError(t, st.PutFileChunks("docs/readme.md", hash, chunks))
 
@@ -74,8 +74,8 @@ func TestPutFileChunksRoundTrip(t *testing.T) {
 	assert.Equal(t, hash, h)
 
 	// Replacing with a smaller chunk set drops the old chunks.
-	require.NoError(t, st.PutFileChunks("docs/readme.md", []byte("h2"), []ranking.Chunk{
-		storedChunk(t, "docs/readme.md", 0, ranking.Span{StartLine: 0, EndLine: 1}, []float64{1, 1, 1}),
+	require.NoError(t, st.PutFileChunks("docs/readme.md", []byte("h2"), []document.Chunk{
+		storedChunk(t, "docs/readme.md", 0, document.Span{StartLine: 0, EndLine: 1}, []float64{1, 1, 1}),
 	}))
 	got, _ = st.FileChunks("docs/readme.md")
 	require.Len(t, got, 1)
@@ -95,12 +95,12 @@ func TestForEachChunkAndCount(t *testing.T) {
 	require.NoError(t, err)
 	defer st.Close()
 
-	require.NoError(t, st.PutFileChunks("a.md", []byte("ha"), []ranking.Chunk{
-		storedChunk(t, "a.md", 0, ranking.Span{EndLine: 1, EndByte: 1}, []float64{1, 2}),
-		storedChunk(t, "a.md", 1, ranking.Span{EndLine: 1, EndByte: 1}, []float64{3, 4}),
+	require.NoError(t, st.PutFileChunks("a.md", []byte("ha"), []document.Chunk{
+		storedChunk(t, "a.md", 0, document.Span{EndLine: 1, EndByte: 1}, []float64{1, 2}),
+		storedChunk(t, "a.md", 1, document.Span{EndLine: 1, EndByte: 1}, []float64{3, 4}),
 	}))
-	require.NoError(t, st.PutFileChunks("b.md", []byte("hb"), []ranking.Chunk{
-		storedChunk(t, "b.md", 0, ranking.Span{EndLine: 1, EndByte: 1}, []float64{5, 6}),
+	require.NoError(t, st.PutFileChunks("b.md", []byte("hb"), []document.Chunk{
+		storedChunk(t, "b.md", 0, document.Span{EndLine: 1, EndByte: 1}, []float64{5, 6}),
 	}))
 
 	n, err := st.ChunkCount()
@@ -108,7 +108,7 @@ func TestForEachChunkAndCount(t *testing.T) {
 	assert.Equal(t, 3, n)
 
 	seen := map[string]int{}
-	require.NoError(t, st.ForEachChunk(func(c ranking.Chunk) {
+	require.NoError(t, st.ForEachChunk(func(c document.Chunk) {
 		seen[c.Key()]++
 	}))
 	assert.Equal(t, 2, seen["a.md"])

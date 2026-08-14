@@ -1,4 +1,24 @@
-package ranking
+// Package document names positions in documents: which document, where in it, which
+// part of a partition that position falls in, and — when a part embedded to one — the
+// vector it embedded to. It is the substrate vocabulary shared by the layers built on
+// documents, and deliberately nothing more: no set, no ordering, no admission.
+//
+// # Why this package exists, and why here
+//
+// It is placed on the same grounds pkg/vector's EvaluationVector was: at the lowest
+// layer every consumer reaches, and no lower. Three packages need Chunk — the vector
+// index, to encode and decode a record; the ranking, to hold a candidate; the search,
+// to resolve positions and build results. The index is a persistence substrate and the
+// ranking is a stage built above it, so the type can live in neither without an edge
+// pointing from one to the other — which is exactly what holding it in ranking caused:
+// vectorindex imported the ranking layer to know what it stores. Nothing in the
+// published pkg/ module holds or produces a chunk, so — unlike the vector, whose
+// producers live there — publishing this type would widen that module's API for no
+// consumer, and it stays in the root module, beside the packages that speak it.
+//
+// It imports pkg/vector and the standard library, and must keep importing nothing
+// else: anything more would be a layer's business smuggled into the vocabulary.
+package document
 
 import (
 	"errors"
@@ -11,6 +31,11 @@ import (
 // reason the vector rejections are: a caller that wants to distinguish them uses
 // errors.Is rather than reading a string, and each means a different thing — no
 // document, no such part, no such position.
+//
+// The wording is the ranking package's, where these sentinels lived while the type
+// did: every existing errors.Is caller reads the same object through either name
+// (ranking aliases ErrUnnamedChunk, the one it raises itself), and the strings a log
+// reader has learned did not change because a declaration moved.
 var (
 	// ErrUnnamedChunk is a chunk with no file. It is what the ZERO VALUE is: the one
 	// Chunk another package can produce without calling NewChunk, and the one every
@@ -23,11 +48,6 @@ var (
 	// either a chunk's byte offset in its document or a position's offset within its
 	// part.
 	ErrNegativeOffset = errors.New("ranking: offset is negative")
-	// ErrUnresolvedChunk is a provisional chunk offered where a resolved one is
-	// required. It is not a malformed value — a provisional chunk is a legitimate,
-	// fully-named thing — it is one that has not yet been resolved against a partition,
-	// and a similarity is between a query and a PART.
-	ErrUnresolvedChunk = errors.New("ranking: chunk names no part of a known partition")
 )
 
 // Part is WHICH part of a document a position falls in AND WHERE within that part, when a
@@ -41,8 +61,9 @@ var (
 // "no partition is known", Part.Known says so, and no caller has to remember a sentinel.
 //
 // Its fields are unexported, so the only Part another package can build is that zero
-// value. NewPart is the only way to name a real one, and TestAddIsTheOnlyWayIn's R11
-// fails on a Part composite literal anywhere in this package outside it.
+// value. NewPart is the only way to name a real one, and the entry anchor — ranking's
+// TestAddIsTheOnlyWayIn, whose scanner walks this package's sources too — fails its
+// R11 on a Part composite literal anywhere in this package outside it.
 //
 // The zero value is meaningful and is not an error: a provisional chunk holds one.
 //
@@ -55,8 +76,8 @@ var (
 // It used to be a LINE, which was a different quantity in a different unit, obtainable
 // only by opening the document and counting newlines from byte zero. That read was the
 // last full traversal on the search path and it is gone: the store now records each
-// part's byte span beside its line span (vectorindex.ChunkVec), so which part an offset
-// falls in is a comparison, and where in that part it lands is arithmetic.
+// part's byte span beside its line span (Span, on every stored chunk), so which part an
+// offset falls in is a comparison, and where in that part it lands is arithmetic.
 //
 // Nothing reports this number. A result's offset comes from the stored part's StartLine,
 // which is still a line and still stored — so removing the line from HERE changed no
@@ -144,14 +165,15 @@ type Span struct {
 // having been named.
 //
 // Both states are named things. Neither is Chunk{}, which names no document at all and
-// which Candidates.admit refuses (candidates.go).
+// which the ranking's admission refuses (ranking.Candidates.admit).
 //
 // # Both halves are bytes, and that is the point
 //
 // A scan of a document produces byte offsets. The store now records each part's byte
-// span (vectorindex.ChunkVec), so which part an offset is in is a comparison against
-// records the search already reads, and where in that part it is is a subtraction. No
-// unit changes anywhere along the path, and nothing opens a file to find out.
+// span (Span, decoded with the vector), so which part an offset is in is a comparison
+// against records the search already reads, and where in that part it is is a
+// subtraction. No unit changes anywhere along the path, and nothing opens a file to
+// find out.
 //
 // # What it holds, and why only that
 //
@@ -170,11 +192,12 @@ type Span struct {
 //
 // # The zero value is not a chunk
 //
-// Every field is unexported and NewChunk is the only constructor (R10 fails on a Chunk
-// composite literal anywhere in this package outside it). So the only Chunk another
-// package can build is Chunk{}, whose file is empty — and admission refuses it, which is
-// what makes "no candidate in any ranking holds a position nothing named" a property of
-// the types rather than a promise about the code.
+// Every field is unexported and the constructors are the only way in (the entry
+// anchor's R10 fails on a Chunk composite literal anywhere in this package outside
+// them). So the only Chunk another package can build is Chunk{}, whose file is empty —
+// and the ranking's admission refuses it, which is what makes "no candidate in any
+// ranking holds a position nothing named" a property of the types rather than a promise
+// about the code.
 type Chunk struct {
 	// file is which document this position is in. It is also the candidate's identity:
 	// Key is file.Path.
@@ -216,10 +239,11 @@ type Chunk struct {
 //
 // What it can and cannot check, said plainly. It verifies that the file is named and
 // that the offset could be a position. It CANNOT verify that the document has that part
-// or is that long — that would need the store and the document, which are the wrong side
-// of the dependency (see FromLexicalSearchCandidates on why this package does not open an
-// index). The vector needs no check here: a *vector.EvaluationVector is validated where
-// it comes into existence, and nil is the ordinary "carries none".
+// or is that long — that would need the store and the document, and a vocabulary
+// package that opened an index would drag persistence into every layer that speaks it
+// (see ranking.FromLexicalSearchCandidates for the same rule applied one layer up).
+// The vector needs no check here: a *vector.EvaluationVector is validated where it
+// comes into existence, and nil is the ordinary "carries none".
 func NewChunk(file FileRef, part Part, byteOffset int, vec *vector.EvaluationVector) (Chunk, error) {
 	if file.Path == "" {
 		return Chunk{}, ErrUnnamedChunk
@@ -241,7 +265,7 @@ func NewChunk(file FileRef, part Part, byteOffset int, vec *vector.EvaluationVec
 // stored chunk without one is not a state this package represents.
 func NewStoredChunk(file FileRef, ordinal int, span Span, vec *vector.EvaluationVector) (Chunk, error) {
 	if vec == nil {
-		return Chunk{}, fmt.Errorf("%w: %q part %d has no vector to store", ErrNilVector, file.Path, ordinal)
+		return Chunk{}, fmt.Errorf("%w: %q part %d has no vector to store", vector.ErrNilVector, file.Path, ordinal)
 	}
 	part, err := NewPart(ordinal, 0)
 	if err != nil {
@@ -319,10 +343,12 @@ func (c Chunk) Span() Span { return c.span }
 func (c Chunk) Key() string { return c.file.Path }
 
 // names reports whether this chunk names a document at all. It is the zero value's one
-// distinguishing property, and it is what admission refuses on.
+// distinguishing property, and it is what the ranking's admission refuses on.
 //
-// It is unexported and returns a bool rather than an error because its only caller is
-// the admission, which supplies the error itself with the key it already has. An
+// It is unexported and returns a bool rather than an error because its callers supply
+// the error themselves with the key they already have: ResolvedAt here, and the
+// admission one layer up, which asks the same question through the Key it reads anyway
+// (an empty Key IS a chunk that names nothing — one fact, already exported). An
 // exported predicate would be a rule anybody could apply anywhere, which is the shape
-// this package spent four commits removing.
+// the ranking package spent four commits removing.
 func (c Chunk) names() bool { return c.file.Path != "" }
