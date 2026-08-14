@@ -28,6 +28,7 @@ import (
 	"sync"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // VectorCache holds embeddings keyed on (model identity, exact text). It is safe for
@@ -35,14 +36,14 @@ import (
 // configuration over the same corpus text pays nothing.
 type VectorCache struct {
 	mu   sync.RWMutex
-	m    map[string]*llm.EmbeddingVector
+	m    map[string]*vector.EvaluationVector
 	hits int
 	miss int
 }
 
 // NewVectorCache returns an empty cache.
 func NewVectorCache() *VectorCache {
-	return &VectorCache{m: map[string]*llm.EmbeddingVector{}}
+	return &VectorCache{m: map[string]*vector.EvaluationVector{}}
 }
 
 func vectorCacheKey(identity, text string) string {
@@ -53,14 +54,14 @@ func vectorCacheKey(identity, text string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (c *VectorCache) get(key string) (*llm.EmbeddingVector, bool) {
+func (c *VectorCache) get(key string) (*vector.EvaluationVector, bool) {
 	c.mu.RLock()
 	v, ok := c.m[key]
 	c.mu.RUnlock()
 	return v, ok
 }
 
-func (c *VectorCache) put(key string, v *llm.EmbeddingVector) {
+func (c *VectorCache) put(key string, v *vector.EvaluationVector) {
 	c.mu.Lock()
 	c.m[key] = v
 	c.mu.Unlock()
@@ -124,7 +125,7 @@ func (e *CachingEmbedder) id() string {
 	return e.identity
 }
 
-func (e *CachingEmbedder) Embed(ctx context.Context, text string) (*llm.EmbeddingVector, error) {
+func (e *CachingEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	identity := e.id()
 	if identity == "" {
 		return e.inner.Embed(ctx, text)
@@ -146,7 +147,7 @@ func (e *CachingEmbedder) Embed(ctx context.Context, text string) (*llm.Embeddin
 // EmbedBatch serves the hits from the cache and sends only the misses on, preserving the
 // caller's order. A partially-cached batch is the normal case on a second run of a
 // configuration whose corpus changed a little.
-func (e *CachingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*llm.EmbeddingVector, error) {
+func (e *CachingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error) {
 	batcher, canBatch := e.inner.(llm.BatchEmbedder)
 	identity := e.id()
 	if identity == "" {
@@ -156,7 +157,7 @@ func (e *CachingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*ll
 		return batcher.EmbedBatch(ctx, texts)
 	}
 
-	out := make([]*llm.EmbeddingVector, len(texts))
+	out := make([]*vector.EvaluationVector, len(texts))
 	var missIdx []int
 	var missTexts []string
 	for i, t := range texts {

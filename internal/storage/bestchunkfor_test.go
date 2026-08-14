@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 func TestBestChunkFor_NamesTheClosestStoredChunk(t *testing.T) {
@@ -25,9 +27,11 @@ func TestBestChunkFor_NamesTheClosestStoredChunk(t *testing.T) {
 	chunkIndex(t, s, e, "doc.md", [][2]int{{0, 10}, {10, 20}, {20, 30}},
 		[]string{"alpha alpha", "alpha beta", "beta beta"})
 
-	vec, err := e.raw(context.Background(), "beta")
+	raw, err := e.raw(context.Background(), "beta")
 	require.NoError(t, err)
-	start, ok := s.BestChunkFor("ns", "proj", "doc.md", vec)
+	ev, err := vector.New(raw)
+	require.NoError(t, err)
+	start, ok := s.BestChunkFor("ns", "proj", "doc.md", ev)
 	require.True(t, ok)
 	assert.Equal(t, 20, start, "the chunk closest to the vector, not the first or the best-for-anything-else")
 }
@@ -38,15 +42,17 @@ func TestBestChunkFor_AbsenceIsReportedNotInvented(t *testing.T) {
 	defer s.Close()
 	chunkIndex(t, s, e, "doc.md", [][2]int{{0, 10}}, []string{"alpha"})
 
-	vec, err := e.raw(context.Background(), "alpha")
+	raw, err := e.raw(context.Background(), "alpha")
+	require.NoError(t, err)
+	ev, err := vector.New(raw)
 	require.NoError(t, err)
 
-	_, ok := s.BestChunkFor("ns", "proj", "other.md", vec)
+	_, ok := s.BestChunkFor("ns", "proj", "other.md", ev)
 	assert.False(t, ok, "a file with no stored chunks has no anchor")
 
 	_, ok = s.BestChunkFor("ns", "proj", "doc.md", nil)
-	assert.False(t, ok, "an empty vector cannot rank anything")
+	assert.False(t, ok, "no vector cannot rank anything")
 
-	_, ok = s.BestChunkFor("ns", "nosuch", "doc.md", vec)
+	_, ok = s.BestChunkFor("ns", "nosuch", "doc.md", ev)
 	assert.False(t, ok, "a project with no vector index has no anchor")
 }

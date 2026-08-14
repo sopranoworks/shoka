@@ -9,6 +9,8 @@ import (
 	"sync"
 
 	"google.golang.org/genai"
+
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // geminiClient adapts the official google.golang.org/genai SDK to the neutral
@@ -306,7 +308,7 @@ func (g *geminiEmbedder) ensure(ctx context.Context) (*genai.Client, error) {
 	return g.client, g.initErr
 }
 
-func (g *geminiEmbedder) Embed(ctx context.Context, text string) (*EmbeddingVector, error) {
+func (g *geminiEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	client, err := g.ensure(ctx)
 	if err != nil {
 		return nil, err
@@ -325,11 +327,8 @@ func (g *geminiEmbedder) Embed(ctx context.Context, text string) (*EmbeddingVect
 	for i, v := range vals32 {
 		vals[i] = float64(v)
 	}
-	return &EmbeddingVector{
-		Model:      g.cfg.Model,
-		Dimensions: len(vals),
-		Values:     vals,
-	}, nil
+	// The norm is settled when the embedder answers; see openaiEmbedder.Embed.
+	return vector.New(vals)
 }
 
 // ContextWindow implements ContextWindower.

@@ -6,8 +6,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,15 +22,18 @@ type scriptedEmbedder struct {
 	calls int
 }
 
-func (e *scriptedEmbedder) Embed(_ context.Context, text string) (*llm.EmbeddingVector, error) {
+func (e *scriptedEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.calls++
 	v, ok := e.vec[text]
 	if !ok {
+		// An unscripted text used to embed to the zero vector; the constructor
+		// refuses that, which reaches the search as an embed error — the same
+		// degrade the unusable query always produced, decided one layer earlier.
 		v = make([]float64, e.dims)
 	}
-	return &llm.EmbeddingVector{Model: "test-model", Dimensions: e.dims, Values: v}, nil
+	return vector.New(v)
 }
 
 func (e *scriptedEmbedder) callCount() int {
@@ -72,11 +75,9 @@ func TestSearchFilesHybrid(t *testing.T) {
 	// part containing any offset.
 	putVec := func(path, content string, v []float64) {
 		require.NoError(t, st.PutFileChunks(path, []byte(path),
-			[]vectorindex.ChunkVec{{
-				Ordinal: 0, StartLine: 0, EndLine: 1,
-				StartByte: 0, EndByte: len(content),
-				Vector: v,
-			}}))
+			[]ranking.Chunk{mustStoredChunk(t, path, 0, ranking.Span{
+				StartLine: 0, EndLine: 1, StartByte: 0, EndByte: len(content),
+			}, v)}))
 	}
 	putVec("high.md", "beacon is the very topic here", []float64{1, 0, 0, 0})            // cos 1.0
 	putVec("lowexact.md", "utterly unrelated wording but beacon", []float64{0, 0, 0, 1}) // cos 0.0

@@ -99,8 +99,8 @@ func TestEmbedBatch_OneRequestInInputOrder(t *testing.T) {
 	assert.Equal(t, texts, srv.got[0], "and in the order given")
 	require.Len(t, out, len(texts))
 	for i, v := range out {
-		assert.Equal(t, float64(i), v.Values[0], "entry %d must be the embedding of texts[%d]", i, i)
-		assert.Equal(t, 2, v.Dimensions)
+		assert.Equal(t, float64(i), v.Values()[0], "entry %d must be the embedding of texts[%d]", i, i)
+		assert.Equal(t, 2, v.Width())
 	}
 }
 
@@ -115,7 +115,7 @@ func TestEmbedBatch_PlacesByIndexNotByArrivalOrder(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, out, 4)
 	for i, v := range out {
-		assert.Equal(t, float64(i), v.Values[0],
+		assert.Equal(t, float64(i), v.Values()[0],
 			"a shuffled response must still land each vector on its own input")
 	}
 }
@@ -178,8 +178,8 @@ func TestEmbedBatch_AgreesWithEmbedOnOneText(t *testing.T) {
 	batched, err := e.EmbedBatch(context.Background(), []string{"only"})
 	require.NoError(t, err)
 	require.Len(t, batched, 1)
-	assert.Equal(t, single.Values, batched[0].Values)
-	assert.Equal(t, single.Dimensions, batched[0].Dimensions)
+	assert.Equal(t, single.Values(), batched[0].Values())
+	assert.Equal(t, single.Width(), batched[0].Width())
 	require.Len(t, srv.got, 2)
 	assert.Equal(t, []string{"only"}, srv.got[0])
 	assert.Equal(t, []string{"only"}, srv.got[1])

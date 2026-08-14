@@ -33,18 +33,15 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // replayEmbed adapts llm.Embedder to the corpus chunk filter, mirroring the runner's
 // unexported embedAdapter.
 type replayEmbed struct{ e llm.Embedder }
 
-func (a replayEmbed) EmbedText(ctx context.Context, text string) ([]float64, error) {
-	vec, err := a.e.Embed(ctx, text)
-	if err != nil {
-		return nil, err
-	}
-	return vec.Values, nil
+func (a replayEmbed) EmbedText(ctx context.Context, text string) (*vector.EvaluationVector, error) {
+	return a.e.Embed(ctx, text)
 }
 
 func TestGenReplay(t *testing.T) {

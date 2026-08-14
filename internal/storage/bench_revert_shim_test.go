@@ -1,10 +1,12 @@
 package storage
 
 import (
+	"context"
 	"strings"
 
 	"github.com/sopranoworks/shoka/internal/storage/ranking"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // benchLexicalHalfFunc binds lexicalHalf's arguments. st is kept in the signature
@@ -19,14 +21,18 @@ func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, i
 // benchChunkVec builds one stored chunk record for the fixture, and is the second thing
 // this shim exists for.
 //
-// The line span is the fixture's own synthetic one. A record also carries a BYTE
-// span, and the construction, and only the construction, lives here.
+// The line span is the fixture's own synthetic one. The record is a ranking.Chunk
+// carrying its vector (norm settled at construction), and the construction, and only
+// the construction, lives here. The name is a placeholder: the path a stored record
+// answers to is PutFileChunks' argument (it lives in the bbolt key, and decode reads it
+// from there), so what the fixture chunk carries is not read back and only has to be
+// non-empty for the constructor.
 //
 // The span is derived from the document the same way the splitter derives it: the byte
 // offset of the first source line, to one before the byte offset of the line after the
 // last. A fixture that left it zero would resolve NOTHING, and the benchmark would
 // measure a search that quietly skipped the work it is there to measure.
-func benchChunkVec(doc string, ordinal, startLine, endLine int, v []float64) vectorindex.ChunkVec {
+func benchChunkVec(doc string, ordinal, startLine, endLine int, v []float64) ranking.Chunk {
 	starts := benchLineStarts(doc)
 	clamp := func(n int) int {
 		if n < 0 {
@@ -45,11 +51,43 @@ func benchChunkVec(doc string, ordinal, startLine, endLine int, v []float64) vec
 	if eb > sb {
 		eb-- // the separator the join does not include
 	}
-	return vectorindex.ChunkVec{
-		Ordinal: ordinal, StartLine: startLine, EndLine: endLine,
-		StartByte: sb, EndByte: eb, Vector: v,
+	ev, err := vector.New(v)
+	if err != nil {
+		panic(err)
 	}
+	ch, err := ranking.NewStoredChunk(ranking.FileRef{Path: "bench.md"}, ordinal, ranking.Span{
+		StartLine: startLine, EndLine: endLine, StartByte: sb, EndByte: eb,
+	}, ev)
+	if err != nil {
+		panic(err)
+	}
+	return ch
 }
+
+// benchEmbedder embeds a string as a deterministic function of its bytes. It is not a
+// model and makes no call of any kind; it exists so SearchFilesHybrid has a query
+// vector. It lives in the SHIM because it depends on the Embedder interface's return
+// type.
+type benchEmbedder struct{ dims int }
+
+func (e *benchEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
+	g := benchLCG(0)
+	for _, b := range []byte(text) {
+		g = benchLCG(uint64(g)*31 + uint64(b))
+	}
+	v := make([]float64, e.dims)
+	for i := range v {
+		v[i] = g.float()*2 - 1
+	}
+	return vector.New(v)
+}
+
+// benchStoredChunk is the type a fixture's stored chunk has — the ranking's own Chunk.
+// The alias keeps the bench files' fixture loops independent of it.
+type benchStoredChunk = ranking.Chunk
+
+// benchVecValues reads the raw values out of whatever the embedder returns.
+func benchVecValues(qv *vector.EvaluationVector) []float64 { return qv.Values() }
 
 // benchLineStarts is chunking's own running sum, repeated here because the fixture must
 // not depend on an unexported helper.
@@ -69,10 +107,16 @@ func benchLineStarts(doc string) []int {
 // which executes ONCE PER STORED CHUNK, not once per search — and is the third thing this
 // shim exists for.
 //
-// The scan takes the query as a named value, so the wrapping happens here rather than in
-// the benchmark that calls it.
+// The scan takes the query as the ranking's own value (a Chunk holding an
+// EvaluationVector), so the wrapping happens here rather than in the benchmark that
+// calls it. Building the query chunk is once-per-search work — naming it is a pointer
+// wrap; the norm is the one traversal of the query vector the scan pays exactly once.
 func benchVectorScan(s *FSGitStorage, st *vectorindex.Store, qv []float64, limit int) int {
-	q, err := ranking.NewEmbedding("query", qv)
+	ev, err := vector.New(qv)
+	if err != nil {
+		return 0
+	}
+	q, err := queryEmbedding(ev)
 	if err != nil {
 		return 0
 	}

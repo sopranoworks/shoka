@@ -9,6 +9,8 @@ import (
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/shared"
+
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // openaiClient adapts the official openai-go SDK to the neutral Client seam,
@@ -165,7 +167,7 @@ func newOpenAIEmbedder(cfg LLMConfig) Embedder {
 	}
 }
 
-func (e *openaiEmbedder) Embed(ctx context.Context, text string) (*EmbeddingVector, error) {
+func (e *openaiEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	resp, err := e.client.Embeddings.New(ctx, openai.EmbeddingNewParams{
 		Model: openai.EmbeddingModel(e.model),
 		Input: openai.EmbeddingNewParamsInputUnion{OfString: openai.String(text)},
@@ -176,12 +178,11 @@ func (e *openaiEmbedder) Embed(ctx context.Context, text string) (*EmbeddingVect
 	if len(resp.Data) == 0 {
 		return nil, fmt.Errorf("embedding response contained no data")
 	}
-	embedding := resp.Data[0].Embedding
-	return &EmbeddingVector{
-		Model:      resp.Model,
-		Dimensions: len(embedding),
-		Values:     embedding,
-	}, nil
+	// The norm is settled HERE, when the embedder answers — and so is the
+	// validation, so a backend that answers successfully and uselessly (empty,
+	// all-zero, non-finite) is an error from this call rather than a stored value
+	// every later reader must guard against.
+	return vector.New(resp.Data[0].Embedding)
 }
 
 // EmbedBatch sends every text in ONE request, which is what the endpoint's array input is
@@ -194,7 +195,7 @@ func (e *openaiEmbedder) Embed(ctx context.Context, text string) (*EmbeddingVect
 // authority on which input a vector belongs to; relying on array order instead would be
 // relying on something the contract does not promise, and a silent mis-association would
 // put one document's vector under another document's chunk.
-func (e *openaiEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*EmbeddingVector, error) {
+func (e *openaiEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error) {
 	if len(texts) == 0 {
 		return nil, nil
 	}
@@ -208,7 +209,7 @@ func (e *openaiEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*Emb
 	if len(resp.Data) != len(texts) {
 		return nil, fmt.Errorf("embedding response carried %d vectors for %d inputs", len(resp.Data), len(texts))
 	}
-	out := make([]*EmbeddingVector, len(texts))
+	out := make([]*vector.EvaluationVector, len(texts))
 	for _, d := range resp.Data {
 		if d.Index < 0 || int(d.Index) >= len(out) {
 			return nil, fmt.Errorf("embedding response index %d is outside the %d inputs sent", d.Index, len(texts))
@@ -216,11 +217,11 @@ func (e *openaiEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*Emb
 		if out[d.Index] != nil {
 			return nil, fmt.Errorf("embedding response repeated index %d", d.Index)
 		}
-		out[d.Index] = &EmbeddingVector{
-			Model:      resp.Model,
-			Dimensions: len(d.Embedding),
-			Values:     d.Embedding,
+		ev, verr := vector.New(d.Embedding)
+		if verr != nil {
+			return nil, fmt.Errorf("embedding response vector for input %d: %w", d.Index, verr)
 		}
+		out[d.Index] = ev
 	}
 	for i, v := range out {
 		if v == nil {

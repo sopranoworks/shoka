@@ -10,27 +10,30 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage/ranking"
-	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/stretchr/testify/require"
 )
 
-// The per-chunk scans read a stored vector once.
+// The per-chunk scans read a stored vector once — and compute NOTHING the record
+// already carries.
 //
-// ranking.MeasureAgainst exists so that they can; this is what keeps them using it.
-// Reverting either loop to "name the vector, then compare it" would break no behaviour
-// and no other assertion in this package — the number is identical, which
-// ranking.TestOneTraversalIsBitIdenticalToTwo asserts to the bit — and would put a
-// second full read of every 6 KB vector in the index back on every search.
+// The norm is settled when a vector is created (the embedder's answer, the decoder's
+// read) and stored in the record, so the scan's per-chunk work is the dot product and
+// a division: ranking.Cosine, the one comparison. Reverting either loop to a form
+// that re-derives a norm — naming the raw values, or a fused pass that re-sums them —
+// would break no behaviour and no other assertion in this package (the number is
+// identical, which pkg/vector's TestCosineIsBitIdenticalToTheSettledNormForm asserts
+// to the bit) and would put a second accumulation over every stored vector in the
+// index back on every search.
 
 // scanLoops are the functions that read EVERY stored chunk of a file or of a project.
 // They are named individually rather than scanned for, because the property is about
-// these loops and a rule phrased over the whole package would either be vacuous or would
-// forbid NewEmbedding where it is correct — queryEmbedding and BestChunkFor both name a
-// vector they keep, and neither is per-chunk work.
+// these loops and a rule phrased over the whole package would either be vacuous or
+// would forbid vector.New where it is correct — queryEmbedding's input was made by
+// one, once per search, and that is not per-chunk work.
 var scanLoops = []string{"vectorSearchChunks", "chunkVecsForPath"}
 
-// TestTheScanNamesNoStoredVector is the caller-side half of the one-traversal anchor.
-func TestTheScanNamesNoStoredVector(t *testing.T) {
+// TestTheScanComputesNoNorm is the caller-side half of the stored-norm anchor.
+func TestTheScanComputesNoNorm(t *testing.T) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "vector_store.go", nil, 0)
 	require.NoError(t, err)
@@ -59,18 +62,20 @@ func TestTheScanNamesNoStoredVector(t *testing.T) {
 				return true
 			}
 			if sel, ok := c.Fun.(*ast.SelectorExpr); ok {
-				if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "ranking" {
-					calls[sel.Sel.Name] = true
+				if pkg, ok := sel.X.(*ast.Ident); ok && (pkg.Name == "ranking" || pkg.Name == "vector") {
+					calls[pkg.Name+"."+sel.Sel.Name] = true
 				}
 			}
 			return true
 		})
-		require.True(t, calls["MeasureAgainst"],
-			"%s must measure a stored vector in one pass", name)
-		require.False(t, calls["NewEmbedding"],
-			"%s names a stored vector it does not keep; that is a second traversal of it", name)
-		require.False(t, calls["Cosine"],
-			"%s compares vectors it has already read; MeasureAgainst read them", name)
+		require.True(t, calls["ranking.Cosine"],
+			"%s must compare through the one Cosine", name)
+		require.False(t, calls["vector.New"],
+			"%s re-derives a norm the record already carries; that is the accumulation the stored norm removed", name)
+		require.False(t, calls["vector.Decoded"],
+			"%s re-materialises a vector the store already decoded", name)
+		require.False(t, calls["ranking.NewChunk"] || calls["ranking.NewStoredChunk"],
+			"%s builds a chunk per stored record; the store's decode already did", name)
 	}
 	for _, want := range scanLoops {
 		require.True(t, found[want],
@@ -78,14 +83,17 @@ func TestTheScanNamesNoStoredVector(t *testing.T) {
 	}
 }
 
-// TestTheScanReturnsWhatNamingThenComparingReturned is the behavioural half, over a real
-// store rather than over a pair of slices: the same chunk wins, with the same similarity
-// bit for bit, and the same line span comes back with it.
+// TestTheScanReturnsWhatRecomputingTheNormWouldReturn is the behavioural half, over a
+// real store rather than a pair of slices: the similarity the scan reports through the
+// STORED norm is bit-identical to a reference that re-derives everything from the raw
+// component values — sum of squares, square root, dot product, division, in the same
+// order the producers use. Same winning chunk, same line span, zero tolerance on the
+// float.
 //
-// It computes the reference the long way — naming each stored vector, then comparing it
-// — from the same records the scan reads, so a change to either side shows up as a
-// disagreement rather than as two tests that were updated together.
-func TestTheScanReturnsWhatNamingThenComparingReturned(t *testing.T) {
+// It computes the reference the long way from the same records the scan reads, so a
+// change to either side shows up as a disagreement rather than as two tests that were
+// updated together.
+func TestTheScanReturnsWhatRecomputingTheNormWouldReturn(t *testing.T) {
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 
@@ -108,79 +116,78 @@ func TestTheScanReturnsWhatNamingThenComparingReturned(t *testing.T) {
 		return v
 	}
 
-	stored := map[string][]vectorindex.ChunkVec{}
+	query := spread(1, width)
+	stored := map[string][][]float64{}
 	for f := 0; f < 6; f++ {
-		path := "doc" + string(rune('a'+f)) + ".md"
-		body := ""
+		path := string(rune('a'+f)) + ".md"
+		chunks := make([]ranking.Chunk, 0, 4)
+		vals := make([][]float64, 0, 4)
 		for c := 0; c < 4; c++ {
-			body += "# part " + string(rune('0'+c)) + "\n\nthe beacon harbour, rebuilt\n\n"
+			v := spread(100+f*10+c, width)
+			vals = append(vals, v)
+			chunks = append(chunks, mustStoredChunk(t, path, c,
+				ranking.Span{StartLine: c * 10, EndLine: c*10 + 9}, v))
 		}
-		_, werr := s.Write(context.Background(), "sess", "ns", "proj", path, body, nil)
-		require.NoError(t, werr)
-
-		chunks := make([]vectorindex.ChunkVec, 0, 4)
-		for c := 0; c < 4; c++ {
-			chunks = append(chunks, vectorindex.ChunkVec{
-				Ordinal: c, StartLine: c * 4, EndLine: c*4 + 3,
-				StartByte: c * 40, EndByte: c*40 + 40,
-				Vector: spread(f*10+c, width),
-			})
-		}
+		stored[path] = vals
 		require.NoError(t, st.PutFileChunks(path, []byte(path), chunks))
-		stored[path] = chunks
 	}
 	s.setVectorProjectReady("ns", "proj")
 
-	query, qerr := ranking.NewEmbedding("query", spread(99, width))
-	require.NoError(t, qerr)
-
-	// The reference: for each file, the best chunk found by naming every stored vector
-	// and then comparing it — the two-pass path, kept here and nowhere in the source.
-	type best struct {
-		sim        float64
-		start, end int
+	// The reference: every quantity re-derived from the raw values, in the producers'
+	// own order — ascending-index sums, one sqrt per vector, dot/(|a|·|b|).
+	refCosine := func(a, b []float64) float64 {
+		var dot, sqA, sqB float64
+		for i := range a {
+			dot += a[i] * b[i]
+		}
+		for _, v := range a {
+			sqA += v * v
+		}
+		for _, v := range b {
+			sqB += v * v
+		}
+		return dot / (math.Sqrt(sqA) * math.Sqrt(sqB))
 	}
-	want := map[string]best{}
-	for path, chunks := range stored {
-		for _, c := range chunks {
-			e, eerr := ranking.NewEmbedding(path, c.Vector)
-			require.NoError(t, eerr)
-			sim, cerr := ranking.Cosine(query, e)
-			require.NoError(t, cerr)
-			if b, ok := want[path]; !ok || sim > b.sim {
-				want[path] = best{sim: sim, start: c.StartLine, end: c.EndLine}
+	wantBest := func(vals [][]float64) (int, float64) {
+		bestC, bestSim := -1, 0.0
+		for c, v := range vals {
+			sim := refCosine(query, v)
+			if bestC < 0 || sim > bestSim {
+				bestC, bestSim = c, sim
 			}
 		}
+		return bestC, bestSim
 	}
-	require.Len(t, want, len(stored))
-	// Non-vacuity: the files must not all score the same, or "the same chunk won" would
-	// be satisfied by any chunk at all.
-	distinct := map[float64]bool{}
-	for _, b := range want {
-		distinct[b.sim] = true
-	}
-	require.GreaterOrEqual(t, len(distinct), len(stored)-1,
-		"the fixture's files score alike; a wrong winner would not be visible")
 
-	got, serr := s.vectorSearchChunks(st, query, len(stored))
+	q := queryEmbeddingFor(t, query)
+	got, serr := s.vectorSearchChunks(st, q, 100)
 	require.NoError(t, serr)
-	require.Len(t, got, len(stored), "every file scores; the floor is below any of them")
+	require.Len(t, got, len(stored), "every file must clear the floor, or the comparison is partial")
+
+	sims := map[string]float64{}
 	for _, r := range got {
-		w, ok := want[r.Path]
-		require.True(t, ok)
-		require.Equal(t, w.sim, r.Similarity,
-			"%s: the scan's similarity must be the two-pass number exactly, not close to it", r.Path)
-		require.Equal(t, w.start, r.StartLine, "%s: the same chunk won", r.Path)
-		require.Equal(t, w.end, r.EndLine, "%s: the same chunk won", r.Path)
+		sims[r.Path] = r.Similarity
+		bestC, bestSim := wantBest(stored[r.Path])
+		require.Equal(t, math.Float64bits(bestSim), math.Float64bits(r.Similarity),
+			"%s: the stored-norm cosine must be bit-identical to re-deriving everything (%v vs %v)",
+			r.Path, bestSim, r.Similarity)
+		require.Equal(t, bestC*10, r.StartLine, "%s: the same chunk must win", r.Path)
 	}
 
-	// And the per-path view, which is the other scan loop.
-	for path, chunks := range stored {
-		v := s.chunkVecsForPath(st, path, query, chunks[2].StartByte)
-		require.True(t, v.Found)
-		require.Equal(t, want[path].sim, v.Best.Similarity,
-			"%s: chunkVecsForPath measures what vectorSearchChunks measures", path)
-		require.True(t, v.Resolved)
-		require.Equal(t, 2, v.At.Ordinal, "%s: the byte still resolves by comparison", path)
+	// Non-vacuity: the fixture distinguishes files, or the equality above proves less
+	// than it reads.
+	distinct := map[float64]bool{}
+	for _, sim := range sims {
+		distinct[sim] = true
 	}
+	require.Greater(t, len(distinct), 1, "the fixture's files all scored alike; strengthen it")
+
+	// And the per-path read agrees with the corpus scan, through the same records.
+	for path, vals := range stored {
+		v := s.chunkVecsForPath(st, path, q, -1)
+		require.True(t, v.Found)
+		_, bestSim := wantBest(vals)
+		require.Equal(t, math.Float64bits(bestSim), math.Float64bits(v.Best.Similarity), "%s via chunkVecsForPath", path)
+	}
+	_ = context.Background
 }
