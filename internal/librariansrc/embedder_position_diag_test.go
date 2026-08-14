@@ -30,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 func TestEmbedderPosition(t *testing.T) {
@@ -63,15 +64,15 @@ func TestEmbedderPosition(t *testing.T) {
 	batcher, ok := emb.(llm.BatchEmbedder)
 	require.True(t, ok, "the shipped embedder implements EmbedBatch")
 
-	maxDiff := func(a, b *llm.EmbeddingVector) float64 {
-		require.Equal(t, len(a.Values), len(b.Values))
+	maxDiff := func(a, b *vector.EvaluationVector) float64 {
+		require.Equal(t, len(a.Values()), len(b.Values()))
 		d := 0.0
-		for i := range a.Values {
-			d = math.Max(d, math.Abs(a.Values[i]-b.Values[i]))
+		for i := range a.Values() {
+			d = math.Max(d, math.Abs(a.Values()[i]-b.Values()[i]))
 		}
 		return d
 	}
-	batchAt := func(companions []string, idx int) *llm.EmbeddingVector {
+	batchAt := func(companions []string, idx int) *vector.EvaluationVector {
 		docs := make([]string, 0, len(companions)+1)
 		docs = append(docs, companions[:idx]...)
 		docs = append(docs, under)

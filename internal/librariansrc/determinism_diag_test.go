@@ -27,6 +27,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 func denv(key, def string) string {
@@ -134,10 +135,6 @@ func TestDeterminismCapture(t *testing.T) {
 
 type detEmbed struct{ e llm.Embedder }
 
-func (a detEmbed) EmbedText(ctx context.Context, text string) ([]float64, error) {
-	v, err := a.e.Embed(ctx, text)
-	if err != nil {
-		return nil, err
-	}
-	return v.Values, nil
+func (a detEmbed) EmbedText(ctx context.Context, text string) (*vector.EvaluationVector, error) {
+	return a.e.Embed(ctx, text)
 }

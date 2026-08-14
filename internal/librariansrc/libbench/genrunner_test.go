@@ -24,6 +24,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -50,20 +51,24 @@ func (e *runnerEmbedder) vector(text string) []float64 {
 	return v
 }
 
-func (e *runnerEmbedder) Embed(_ context.Context, text string) (*llm.EmbeddingVector, error) {
+func (e *runnerEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
 	e.mu.Lock()
 	e.computed = append(e.computed, text)
 	e.mu.Unlock()
-	return &llm.EmbeddingVector{Model: "runner-test", Dimensions: e.dims, Values: e.vector(text)}, nil
+	return vector.New(e.vector(text))
 }
 
-func (e *runnerEmbedder) EmbedBatch(_ context.Context, texts []string) ([]*llm.EmbeddingVector, error) {
+func (e *runnerEmbedder) EmbedBatch(_ context.Context, texts []string) ([]*vector.EvaluationVector, error) {
 	e.mu.Lock()
 	e.computed = append(e.computed, texts...)
 	e.mu.Unlock()
-	out := make([]*llm.EmbeddingVector, len(texts))
+	out := make([]*vector.EvaluationVector, len(texts))
 	for i, t := range texts {
-		out[i] = &llm.EmbeddingVector{Model: "runner-test", Dimensions: e.dims, Values: e.vector(t)}
+		ev, err := vector.New(e.vector(t))
+		if err != nil {
+			return nil, err
+		}
+		out[i] = ev
 	}
 	return out, nil
 }
@@ -520,7 +525,7 @@ func TestVectorCache_KeyMissesOnAnythingThatChangesTheVector(t *testing.T) {
 	require.NoError(t, err)
 	v2, err := e.Embed(ctx, "the same text")
 	require.NoError(t, err)
-	assert.Equal(t, v1.Values, v2.Values)
+	assert.Equal(t, v1.Values(), v2.Values())
 	assert.Equal(t, 1, inner.computedCount(), "the second ask was served from the cache")
 
 	_, err = e.Embed(ctx, "a different text")
@@ -573,7 +578,7 @@ func TestVectorCache_PartialBatchKeepsOrder(t *testing.T) {
 	require.Len(t, all, len(texts))
 	assert.Equal(t, before+2, inner.computedCount(), "only the two new texts were computed")
 	for i, text := range texts {
-		assert.Equal(t, inner.vector(text), all[i].Values,
+		assert.Equal(t, inner.vector(text), all[i].Values(),
 			"entry %d must be the embedding of %q whether it was cached or computed", i, text)
 	}
 }

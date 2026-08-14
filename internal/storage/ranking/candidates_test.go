@@ -20,9 +20,9 @@ func vec(xs ...float64) []float64 { return xs }
 // Add used to reject four vector conditions — nil, empty, zero, non-finite — plus a
 // width and a duplicate. The four are gone, and not because they stopped mattering:
 // they are the conditions under which a cosine exists, so they became the conditions
-// under which an Embedding exists, and a candidate holding a vector that fails them is
-// no longer constructible. TestNewEmbeddingIsTheOnlyWayToNameAVector is where they are
-// asserted now, once, at the only place a vector enters this package.
+// under which an EvaluationVector exists, and a candidate holding a vector that fails
+// them is no longer constructible. pkg/vector's constructor tests are where they are
+// asserted now, once, at the only places a vector comes into existence.
 //
 // What is left is what Add alone can know: whether the candidate has a vector at all,
 // whether it is the width this SET has fixed, and whether the key is already here.
@@ -84,7 +84,7 @@ func TestAddTakesTheVectorWithoutCopying(t *testing.T) {
 	var c VectorSearchCandidates
 	require.NoError(t, c.Add(cand("a.md", 1, v)))
 
-	require.Same(t, &v[0], &c.base.items[0].embedding.vector[0],
+	require.Same(t, &v[0], &c.base.items[0].chunk.vec.Values()[0],
 		"Add must not copy: the set and the caller name the same array")
 
 	// The consequence, stated as behaviour rather than left implicit: a caller that
@@ -94,7 +94,7 @@ func TestAddTakesTheVectorWithoutCopying(t *testing.T) {
 	// to prevent anyone doing.
 	v[0] = 2
 	require.Equal(t, 1.0, c.Relevance("a.md"))
-	require.Equal(t, 2.0, c.base.items[0].embedding.vector[0])
+	require.Equal(t, 2.0, c.base.items[0].chunk.vec.Values()[0])
 }
 
 // TestDerivedSetsSeeTheSameArrayAsTheCaller carries the sharing all the way through
@@ -108,14 +108,14 @@ func TestDerivedSetsSeeTheSameArrayAsTheCaller(t *testing.T) {
 
 	sel, err := c.MMR(0.5, 0)
 	require.NoError(t, err)
-	require.Same(t, &v0[0], &sel.base.items[0].embedding.vector[0], "MMR's selection shares the caller's array")
+	require.Same(t, &v0[0], &sel.base.items[0].chunk.vec.Values()[0], "MMR's selection shares the caller's array")
 
 	var other VectorSearchCandidates
 	require.NoError(t, other.Add(cand("c.md", 9, unit(1, 1))))
 	fused := sel.RRF(other)
 	for i, k := range fused.Keys() {
 		if k == "a.md" {
-			require.Same(t, &v0[0], &fused.base.items[i].embedding.vector[0], "RRF's fusion shares it too")
+			require.Same(t, &v0[0], &fused.base.items[i].chunk.vec.Values()[0], "RRF's fusion shares it too")
 		}
 	}
 
@@ -123,7 +123,7 @@ func TestDerivedSetsSeeTheSameArrayAsTheCaller(t *testing.T) {
 		judgeStub([]float64{1, 2, 3}), "q", func(Candidate) string { return "p" })
 	for i, k := range out.Keys() {
 		if k == "a.md" {
-			require.Same(t, &v0[0], &out.base.items[i].embedding.vector[0], "and so does the reranked set")
+			require.Same(t, &v0[0], &out.base.items[i].chunk.vec.Values()[0], "and so does the reranked set")
 		}
 	}
 }
@@ -142,7 +142,7 @@ func TestCosineNeedsNoGuards(t *testing.T) {
 // and it can say which.
 func TestACandidateSaysWhichFileAndWhichPart(t *testing.T) {
 	q := unit(1, 0, 0)
-	cd, err := CalcRelevanceBetween(qv(q), nv("notes/api.md", unit(1, 1, 0)), chunkOf("notes/api.md", 7))
+	cd, err := CalcRelevanceBetween(qv(q), chunkWithVec("notes/api.md", 7, unit(1, 1, 0)))
 	require.NoError(t, err)
 
 	require.Equal(t, FileRef{Path: "notes/api.md"}, cd.Chunk().File())
@@ -169,12 +169,12 @@ func TestWhatACandidateRefersToSurvivesEveryStage(t *testing.T) {
 		{"b.md", unit(1, 0.1, 0), 11},
 		{"c.md", unit(0, 0, 1), 0},
 	} {
-		cd, err := CalcRelevanceBetween(qv(q), nv(tc.path, tc.v), chunkOf(tc.path, tc.chunk))
+		cd, err := CalcRelevanceBetween(qv(q), chunkWithVec(tc.path, tc.chunk, tc.v))
 		require.NoError(t, err)
 		require.NoError(t, a.Add(cd))
 	}
 	var b VectorSearchCandidates
-	cd, err := CalcRelevanceBetween(qv(q), nv("d.md", unit(0, 1, 0)), chunkOf("d.md", 5))
+	cd, err := CalcRelevanceBetween(qv(q), chunkWithVec("d.md", 5, unit(0, 1, 0)))
 	require.NoError(t, err)
 	require.NoError(t, b.Add(cd))
 
@@ -203,7 +203,7 @@ func TestWhatACandidateRefersToSurvivesEveryStage(t *testing.T) {
 	// And the conversion, which builds its candidates rather than re-emitting them.
 	var l LexicalSearchCandidates
 	require.NoError(t, l.Add(chunkOf("e.md", 0), 2.5))
-	converted, _ := FromLexicalSearchCandidates(l, func(f Chunk) ([]float64, Chunk) { return unit(1, 1, 1), chunkOf(f.Key(), 9) })
+	converted, _ := FromLexicalSearchCandidates(l, func(f Chunk) Chunk { return chunkWithVec(f.Key(), 9, unit(1, 1, 1)) })
 	for got := range converted.All() {
 		require.Equal(t, "e.md", got.Key())
 		require.Equal(t, 9, got.Chunk().Part().Ordinal())

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 // Benchmarks for the 8cb435c revert. They exist to answer one question — did removing
@@ -49,23 +48,6 @@ func (g *benchLCG) next() uint64 {
 }
 
 func (g *benchLCG) float() float64 { return float64(g.next()>>11) / float64(1<<53) }
-
-// benchEmbedder embeds a string as a deterministic function of its bytes. It is not a
-// model and makes no call of any kind; it exists so SearchFilesHybrid has a query
-// vector.
-type benchEmbedder struct{ dims int }
-
-func (e *benchEmbedder) Embed(_ context.Context, text string) (*llm.EmbeddingVector, error) {
-	g := benchLCG(0)
-	for _, b := range []byte(text) {
-		g = benchLCG(uint64(g)*31 + uint64(b))
-	}
-	v := make([]float64, e.dims)
-	for i := range v {
-		v[i] = g.float()*2 - 1
-	}
-	return &llm.EmbeddingVector{Model: "bench-model", Dimensions: e.dims, Values: v}, nil
-}
 
 var benchVocab = strings.Fields(
 	"beacon lighthouse harbour signal keeper lamp fog rock tide chart channel " +
@@ -132,7 +114,7 @@ func benchFixture(b *testing.B) (*FSGitStorage, *vectorindex.Store) {
 	}
 	g := benchLCG(12345)
 	for i, p := range paths {
-		chunks := make([]vectorindex.ChunkVec, benchChunksPerFile)
+		chunks := make([]benchStoredChunk, benchChunksPerFile)
 		for c := range chunks {
 			v := make([]float64, benchDims)
 			for d := range v {

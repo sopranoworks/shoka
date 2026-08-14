@@ -84,9 +84,10 @@ func CheckEmbedHealth(ctx context.Context, cfg LLMConfig) HealthResult {
 	if err != nil {
 		return classifyError(err)
 	}
-	if vec == nil || len(vec.Values) == 0 {
-		// A 200 that carries no vector is not usable — treat it as a bad response
-		// rather than reporting ready and failing on every real embed later.
+	if vec == nil || vec.Width() == 0 {
+		// A 200 that carries no vector is not usable. The constructor inside Embed
+		// refuses an empty or unusable vector already, so this branch is a backstop
+		// for an Embedder implementation that returns (nil, nil).
 		return HealthResult{Kind: HealthMisconfigured, Detail: "the embedding endpoint returned an empty vector"}
 	}
 	return HealthResult{Kind: HealthReady}

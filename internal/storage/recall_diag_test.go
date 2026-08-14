@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
+	"github.com/sopranoworks/shoka/internal/storage/ranking"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/stretchr/testify/require"
 )
@@ -72,7 +72,7 @@ func TestRecallDiag_RankAndScore(t *testing.T) {
 	t.Logf("  files=%d chunks=%d floor=%.4f", len(paths), total, s.vectorMinSim())
 	t.Logf("  target=%s chunks=%d", target, len(chunks))
 	for _, c := range chunks {
-		t.Logf("    chunk[%02d] lines %d-%d dims=%d", c.Ordinal, c.StartLine, c.EndLine, len(c.Vector))
+		t.Logf("    chunk[%02d] lines %d-%d dims=%d", c.Part().Ordinal(), c.Span().StartLine, c.Span().EndLine, c.Vector().Width())
 	}
 
 	ctx := context.Background()
@@ -86,10 +86,10 @@ func TestRecallDiag_RankAndScore(t *testing.T) {
 
 		// FULL ranking: every file's best chunk, no floor, no truncation.
 		best := map[string]VectorSearchResult{}
-		require.NoError(t, st.ForEachChunk(func(path string, c vectorindex.ChunkVec) {
-			sim := diagCosine(qv.Values, c.Vector)
-			if b, ok := best[path]; !ok || sim > b.Similarity {
-				best[path] = VectorSearchResult{Path: path, Similarity: sim, StartLine: c.StartLine, EndLine: c.EndLine}
+		require.NoError(t, st.ForEachChunk(func(c ranking.Chunk) {
+			sim := diagCosine(qv.Values(), c.Vector().Values())
+			if b, ok := best[c.Key()]; !ok || sim > b.Similarity {
+				best[c.Key()] = VectorSearchResult{Path: c.Key(), Similarity: sim, StartLine: c.Span().StartLine, EndLine: c.Span().EndLine}
 			}
 		}))
 		all := make([]VectorSearchResult, 0, len(best))

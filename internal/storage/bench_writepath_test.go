@@ -80,7 +80,7 @@ func BenchmarkVectorScan_PerChunk(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if benchVectorScan(s, st, qv.Values, hybridCandidatePool) == 0 {
+		if benchVectorScan(s, st, benchVecValues(qv), hybridCandidatePool) == 0 {
 			b.Fatal("the scan returned nothing; the fixture is not exercising it")
 		}
 	}

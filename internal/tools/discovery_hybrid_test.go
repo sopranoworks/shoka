@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -19,11 +19,11 @@ type recordingEmbedder struct {
 	calls int
 }
 
-func (e *recordingEmbedder) Embed(_ context.Context, _ string) (*llm.EmbeddingVector, error) {
+func (e *recordingEmbedder) Embed(_ context.Context, _ string) (*vector.EvaluationVector, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.calls++
-	return &llm.EmbeddingVector{Model: "test-model", Dimensions: 4, Values: []float64{1, 0, 0, 0}}, nil
+	return vector.New([]float64{1, 0, 0, 0})
 }
 
 func (e *recordingEmbedder) callCount() int {

@@ -5,98 +5,71 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
-// mustCosine names both vectors and compares them, for tests that are about the
-// arithmetic rather than about the naming.
+// mustCosine compares what two chunks embedded to, for tests that are about the
+// arithmetic rather than about the wrapping.
 func mustCosine(t *testing.T, ka string, a []float64, kb string, b []float64) float64 {
 	t.Helper()
-	ea, err := NewEmbedding(ka, a)
-	require.NoError(t, err)
-	eb, err := NewEmbedding(kb, b)
-	require.NoError(t, err)
-	sim, err := Cosine(ea, eb)
+	sim, err := Cosine(nv(ka, a), nv(kb, b))
 	require.NoError(t, err)
 	return sim
 }
 
-// TestNewEmbeddingIsTheOnlyWayToNameAVector covers the constructor across every
-// condition it exists to apply — the four that used to be re-applied on every admission,
-// plus the key.
-//
-// The order is asserted as well as the outcomes: a vector failing more than one condition
-// must always report the same reason, or a rejection is not reproducible from its own
-// message.
-func TestNewEmbeddingIsTheOnlyWayToNameAVector(t *testing.T) {
-	e, err := NewEmbedding("notes/api.md", []float64{3, 4})
-	require.NoError(t, err)
-	require.Equal(t, "notes/api.md", e.Key())
-	require.Equal(t, 2, e.Width())
-	require.InDelta(t, 5.0, e.norm, 1e-12, "the norm is computed once, at construction")
-
-	for _, tc := range []struct {
-		name   string
-		key    string
-		vector []float64
-		want   error
-	}{
-		{"no key", "", []float64{1, 0}, ErrUnnamedEmbedding},
-		{"nil vector", "a.md", nil, ErrNilVector},
-		{"empty vector", "a.md", []float64{}, ErrEmptyVector},
-		{"a NaN", "a.md", []float64{1, math.NaN()}, ErrNotFiniteVector},
-		{"an Inf", "a.md", []float64{math.Inf(1), 1}, ErrNotFiniteVector},
-		{"all zeros", "a.md", []float64{0, 0, 0}, ErrZeroVector},
-		{"unnamed beats everything", "", nil, ErrUnnamedEmbedding},
-		{"nil beats non-finite", "a.md", nil, ErrNilVector},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := NewEmbedding(tc.key, tc.vector)
-			require.ErrorIs(t, err, tc.want)
-			require.False(t, got.named(), "a refused embedding is the zero value, which names nothing")
-		})
+// qv is a query chunk — a named vector at no position — and nv a measured one:
+// resolved part 0 of the named file, carrying the vector. Both panic rather than
+// return an error: a fixture that cannot build its own inputs is a broken fixture,
+// and every test that means to exercise a REFUSAL calls the constructors directly.
+func qv(v []float64) Chunk {
+	ch, err := NewChunk(FileRef{Path: "query"}, Part{}, 0, mustVec(v))
+	if err != nil {
+		panic(err)
 	}
+	return ch
 }
 
-// TestTheVectorIsSharedNotCopied is the promise every re-emission depends on, asserted at
-// the constructor rather than inferred from the sets that hold it.
+func nv(key string, v []float64) Chunk { return chunkWithVec(key, 0, v) }
+
+// TestTheVectorIsSharedNotCopied is the promise every re-emission depends on,
+// asserted at the seam this package controls: a chunk takes the *EvaluationVector it
+// is given, and the vector's own backing array is the producer's — pkg/vector's
+// same-named test pins the constructor half, and this pins the carry.
 func TestTheVectorIsSharedNotCopied(t *testing.T) {
 	v := []float64{1, 2, 3}
-	e, err := NewEmbedding("a.md", v)
+	ev := mustVec(v)
+	ch, err := NewChunk(FileRef{Path: "a.md"}, Part{}, 0, ev)
 	require.NoError(t, err)
-	require.Same(t, &v[0], &e.vector[0], "NewEmbedding takes the vector; it does not copy it")
+	require.Same(t, ev, ch.Vector(), "NewChunk takes the vector; it does not copy it")
+	require.Same(t, &v[0], &ch.Vector().Values()[0],
+		"and the values are the caller's own array, end to end")
 }
 
-// TestCosineHasExactlyOneWayToFail is what the extracted layer bought.
-//
-// Every condition that is a property of ONE vector is settled at construction, so the
-// only comparison that can fail is one between different widths — and it fails with an
-// ERROR, never with a number. That is the whole of §3's fault: storage.cosineSimilarity
-// returned 0 for a pair it could not compare, and 0 is a real cosine.
-func TestCosineHasExactlyOneWayToFail(t *testing.T) {
-	a, err := NewEmbedding("a.md", []float64{1, 0})
-	require.NoError(t, err)
-	b, err := NewEmbedding("b.md", []float64{1, 0, 0})
-	require.NoError(t, err)
+// TestCosineJudgesSoNoCallerChecks is the wrapper-level half of §3: a missing vector
+// on either side is an error from Cosine itself — decided inside, so no call site
+// checks nil — and a mismatched width is the other error. A genuine zero is still a
+// number, distinguishable from both only because they are not numbers.
+func TestCosineJudgesSoNoCallerChecks(t *testing.T) {
+	a := nv("a.md", []float64{1, 0})
 
-	_, cerr := Cosine(a, b)
+	_, cerr := Cosine(a, chunkOf("b.md", 0))
+	require.ErrorIs(t, cerr, ErrNilVector, "a chunk carrying no vector is judged, not dereferenced")
+	_, cerr = Cosine(chunkOf("b.md", 0), a)
+	require.ErrorIs(t, cerr, ErrNilVector, "on either side")
+	_, cerr = Cosine(Chunk{}, a)
+	require.ErrorIs(t, cerr, ErrNilVector, "the zero chunk carries no vector and is the same refusal")
+
+	_, cerr = Cosine(a, nv("b.md", []float64{1, 0, 0}))
 	require.ErrorIs(t, cerr, ErrDimensionMismatch)
-	require.Contains(t, cerr.Error(), "a.md")
-	require.Contains(t, cerr.Error(), "b.md", "the error names BOTH sides, which a raw slice could not")
 
-	_, cerr = Cosine(a, Embedding{})
-	require.ErrorIs(t, cerr, ErrUnnamedEmbedding)
-
-	// A genuine zero cosine is still an answer, and is distinguishable from the failure
-	// above only because the failure is not a number.
-	orth, err := NewEmbedding("c.md", []float64{0, 1})
-	require.NoError(t, err)
-	sim, cerr := Cosine(a, orth)
+	sim, cerr := Cosine(a, nv("c.md", []float64{0, 1}))
 	require.NoError(t, cerr)
 	require.InDelta(t, 0.0, sim, 1e-12)
 }
 
-// TestCosineAgreesWithTheThreePassForm pins that precomputing the norms changed the
-// arithmetic's cost and not its result.
+// TestCosineAgreesWithTheThreePassForm pins that settling the norms at creation
+// changed the arithmetic's cost and not its result.
 func TestCosineAgreesWithTheThreePassForm(t *testing.T) {
 	threePass := func(a, b []float64) float64 {
 		var dot, na, nb float64
@@ -118,17 +91,27 @@ func TestCosineAgreesWithTheThreePassForm(t *testing.T) {
 	}
 }
 
-// qv names a query vector for a test, and nv names a candidate's. Both panic rather than
-// return an error: a fixture that cannot build its own inputs is a broken fixture, and
-// every test that means to exercise a REFUSAL calls NewEmbedding directly.
-func qv(v []float64) Embedding { return mustEmbed("query", v) }
-
-func nv(key string, v []float64) Embedding { return mustEmbed(key, v) }
-
-func mustEmbed(key string, v []float64) Embedding {
-	e, err := NewEmbedding(key, v)
-	if err != nil {
-		panic(err)
+// TestAVectorWithNoCosineCannotBeMade is the constructor gate as this package's
+// callers see it: the four conditions that used to be re-applied on every admission
+// are applied where a vector comes into existence, so no chunk can ever carry a
+// vector that fails them.
+func TestAVectorWithNoCosineCannotBeMade(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		values []float64
+		want   error
+	}{
+		{"nil vector", nil, ErrNilVector},
+		{"empty vector", []float64{}, ErrEmptyVector},
+		{"a NaN", []float64{1, math.NaN()}, ErrNotFiniteVector},
+		{"an Inf", []float64{math.Inf(1), 1}, ErrNotFiniteVector},
+		{"all zeros", []float64{0, 0, 0}, ErrZeroVector},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ev, err := vector.New(tc.values)
+			require.ErrorIs(t, err, tc.want,
+				"the sentinel is the same object this package aliases, so errors.Is works through either name")
+			require.Nil(t, ev, "a refusal produces no vector at all")
+		})
 	}
-	return e
 }

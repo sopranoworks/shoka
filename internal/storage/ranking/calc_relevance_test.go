@@ -5,11 +5,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // TestCalcRelevanceBetweenComputesTheCosine is the positive case: what comes back is
-// the similarity of the two vectors, under the caller's key, carrying the vector it
-// was measured with.
+// the similarity of the query and the measured chunk's vector, on the measured
+// chunk, carrying the vector it was measured on.
 func TestCalcRelevanceBetweenComputesTheCosine(t *testing.T) {
 	q := unit(1, 0, 0)
 	for _, tc := range []struct {
@@ -23,13 +25,13 @@ func TestCalcRelevanceBetweenComputesTheCosine(t *testing.T) {
 		{"partial", unit(1, 1, 0), 1 / math.Sqrt2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cd, err := CalcRelevanceBetween(qv(q), nv("a.md", tc.v), chunkOf("a.md", 0))
+			measured := nv("a.md", tc.v)
+			cd, err := CalcRelevanceBetween(qv(q), measured)
 			require.NoError(t, err)
 			require.InDelta(t, tc.want, cd.relevance, 1e-12)
 			require.Equal(t, "a.md", cd.Key())
-			require.Equal(t, "a.md", cd.Key())
-			require.Same(t, &tc.v[0], &cd.embedding.vector[0],
-				"the candidate carries the vector it was measured with, uncopied")
+			require.Same(t, &tc.v[0], &cd.chunk.vec.Values()[0],
+				"the candidate carries the vector it was measured on, uncopied")
 		})
 	}
 }
@@ -42,7 +44,7 @@ func TestCalcRelevanceBetweenIsTheOnlyWayToScoreAVectorCandidate(t *testing.T) {
 	var c VectorSearchCandidates
 	for _, v := range [][]float64{unit(1, 0), unit(1, 1), unit(0, 1)} {
 		key := string(rune('a' + len(c.Keys())))
-		cd, err := CalcRelevanceBetween(qv(q), nv(key, v), chunkOf(key, 0))
+		cd, err := CalcRelevanceBetween(qv(q), nv(key, v))
 		require.NoError(t, err)
 		require.NoError(t, c.Add(cd))
 	}
@@ -51,74 +53,76 @@ func TestCalcRelevanceBetweenIsTheOnlyWayToScoreAVectorCandidate(t *testing.T) {
 	require.InDelta(t, 0.0, c.Relevance("c"), 1e-12)
 }
 
-// TestCalcRelevanceBetweenRejects covers every condition under which the computation is
-// not possible — which, since the layer below was extracted, is a SHORTER list than it
-// was.
+// TestCalcRelevanceBetweenRejects covers every condition under which the computation
+// is not possible — which, since the vector's own conditions moved to its
+// constructors, is a SHORTER list than it ever was.
 //
-// The four conditions that are properties of one vector — missing, empty, non-finite, no
-// norm — are gone from here. They did not become unchecked; they became impossible to
-// present, because an Embedding cannot be built from a vector that fails them
-// (TestNewEmbeddingIsTheOnlyWayToNameAVector). What is left is what is a property of the
-// PAIR or of the chunk.
+// The four conditions that are properties of one vector — missing, empty, non-finite,
+// no norm — are gone from here. They did not become unchecked; they became impossible
+// to present, because an EvaluationVector cannot be built from values that fail them.
+// What is left is what is a property of the PAIR (Cosine's judgement: a missing
+// vector, a mismatched width) or of the chunk (unnamed, unresolved).
+//
+// The key-agreement rejection is gone WITH ITS SUBJECT: a candidate used to carry the
+// name twice — in its chunk and in its embedding — and the two could disagree. The
+// name is carried once now, so there is nothing left to compare and
+// ErrMismatchedEmbedding has no state to describe.
 func TestCalcRelevanceBetweenRejects(t *testing.T) {
 	good := unit(1, 0, 0)
 
 	t.Run("a width the query cannot be compared to", func(t *testing.T) {
-		_, err := CalcRelevanceBetween(qv(good), nv("a.md", vec(1, 0)), chunkOf("a.md", 0))
+		_, err := CalcRelevanceBetween(qv(good), nv("a.md", vec(1, 0)))
 		require.ErrorIs(t, err, ErrDimensionMismatch)
 	})
 
 	t.Run("a chunk that names nothing", func(t *testing.T) {
-		_, err := CalcRelevanceBetween(qv(good), nv("a.md", good), Chunk{})
+		_, err := CalcRelevanceBetween(qv(good), Chunk{})
 		require.ErrorIs(t, err, ErrUnnamedChunk)
 	})
 
 	t.Run("a chunk with no partition", func(t *testing.T) {
-		_, err := CalcRelevanceBetween(qv(good), nv("a.md", good), provisionalOf("a.md", 4))
+		provisionalWithVec, perr := NewChunk(FileRef{Path: "a.md"}, Part{}, 4, mustVec(good))
+		require.NoError(t, perr)
+		_, err := CalcRelevanceBetween(qv(good), provisionalWithVec)
 		require.ErrorIs(t, err, ErrUnresolvedChunk)
 	})
 
-	t.Run("no vector at all", func(t *testing.T) {
-		_, err := CalcRelevanceBetween(qv(good), Embedding{}, chunkOf("a.md", 0))
-		require.ErrorIs(t, err, ErrNilVector)
-		_, err = CalcRelevanceBetween(Embedding{}, nv("a.md", good), chunkOf("a.md", 0))
+	t.Run("no vector on the measured side", func(t *testing.T) {
+		_, err := CalcRelevanceBetween(qv(good), chunkOf("a.md", 0))
 		require.ErrorIs(t, err, ErrNilVector)
 	})
 
-	// The one this layer made expressible. Before the vector carried a key, a chunk
-	// naming one file beside a vector belonging to another was a call nothing could
-	// object to — see the semantic half's missing-map-entry case.
-	t.Run("a vector belonging to another file", func(t *testing.T) {
-		_, err := CalcRelevanceBetween(qv(good), nv("other.md", good), chunkOf("a.md", 0))
-		require.ErrorIs(t, err, ErrMismatchedEmbedding)
-		require.Contains(t, err.Error(), "a.md")
-		require.Contains(t, err.Error(), "other.md")
+	t.Run("no vector on the query side", func(t *testing.T) {
+		bare, perr := NewChunk(FileRef{Path: "query"}, Part{}, 0, nil)
+		require.NoError(t, perr)
+		_, err := CalcRelevanceBetween(bare, nv("a.md", good))
+		require.ErrorIs(t, err, ErrNilVector)
 	})
 
 	// A rejection produces no candidate at all, rather than one with a relevance
 	// standing in for the computation that did not happen.
-	cd, err := CalcRelevanceBetween(qv(good), Embedding{}, chunkOf("a.md", 0))
+	cd, err := CalcRelevanceBetween(qv(good), chunkOf("a.md", 0))
 	require.Error(t, err)
 	require.Equal(t, Candidate{}, cd)
 	require.False(t, cd.IsValidForVectorSearch(),
 		"and the zero candidate is exactly what Add refuses, so a dropped error cannot smuggle one in")
 }
 
-// TestIsValidForVectorSearch is the candidate's own answer, and the four conditions it
-// covers. What it deliberately does NOT cover is width, which no candidate can know on
-// its own — see TestTheSetOwnsTheWidthRequirement.
+// TestIsValidForVectorSearch is the candidate's own answer. What it deliberately does
+// NOT cover is width, which no candidate can know on its own — see
+// TestTheSetOwnsTheWidthRequirement.
 func TestIsValidForVectorSearch(t *testing.T) {
 	require.True(t, cand("a.md", 1, vec(1, 0)).IsValidForVectorSearch())
 	require.True(t, cand("a.md", 1, vec(-1, 0, 0.5)).IsValidForVectorSearch(),
 		"negative components are fine: a cosine lives in [-1, 1]")
 
-	// The four conditions that used to be asked here are asked at the constructor now
-	// (TestNewEmbeddingIsTheOnlyWayToNameAVector), and they collapse to ONE state on
-	// this side: a candidate that was given no embedding, because none could be made.
+	// The four conditions that used to be asked here are asked at the vector's
+	// constructors now, and they collapse to ONE state on this side: a chunk that was
+	// given no vector, because none could be made.
 	require.False(t, candNoVector("a.md", 1).IsValidForVectorSearch())
 	for _, unusable := range [][]float64{nil, {}, vec(0, 0), vec(1, math.NaN()), vec(1, math.Inf(-1))} {
-		_, err := NewEmbedding("a.md", unusable)
-		require.Error(t, err, "a vector with no cosine must not become an embedding")
+		_, err := vector.New(unusable)
+		require.Error(t, err, "a vector with no cosine must not come into existence")
 	}
 
 	require.False(t, Candidate{}.IsValidForVectorSearch(),
@@ -156,7 +160,7 @@ func TestTheSetOwnsTheWidthRequirement(t *testing.T) {
 func TestRelevanceIsNeverAbsent(t *testing.T) {
 	q := unit(1, 0)
 
-	computed, err := CalcRelevanceBetween(qv(q), nv("computed.md", unit(1, 1)), chunkOf("computed.md", 0))
+	computed, err := CalcRelevanceBetween(qv(q), nv("computed.md", unit(1, 1)))
 	require.NoError(t, err)
 	var v VectorSearchCandidates
 	require.NoError(t, v.Add(computed))
@@ -166,7 +170,7 @@ func TestRelevanceIsNeverAbsent(t *testing.T) {
 	require.NoError(t, l.Add(chunkOf("bm25.md", 0), 7.5))
 	require.Equal(t, 7.5, l.Relevance("bm25.md"), "BM25's own score, carried")
 
-	carried, _ := FromLexicalSearchCandidates(l, func(f Chunk) ([]float64, Chunk) { return unit(0, 1), chunkOf(f.Key(), 0) })
+	carried, _ := FromLexicalSearchCandidates(l, func(f Chunk) Chunk { return chunkWithVec(f.Key(), 0, unit(0, 1)) })
 	require.Equal(t, 7.5, carried.Relevance("bm25.md"),
 		"the conversion carries the score across rather than computing a second one")
 

@@ -182,8 +182,8 @@ func TestSeatDiversity(t *testing.T) {
 		}
 		v, verr := emb.Embed(ctx, text)
 		require.NoError(t, verr)
-		cache[text] = v.Values
-		return v.Values
+		cache[text] = v.Values()
+		return v.Values()
 	}
 	ce := librarian.NewHTTPCrossEncoder(rerankURL, "")
 

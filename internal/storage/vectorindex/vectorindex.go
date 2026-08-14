@@ -32,6 +32,9 @@ import (
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 const (
@@ -77,9 +80,11 @@ type Store struct {
 	path string
 }
 
-// ChunkVec is one chunk's stored data: its ordinal within the file, its 0-based
-// line span (EndLine exclusive), its byte span in the source content (EndByte
-// exclusive), and its vector.
+// A stored chunk is a ranking.Chunk: the file, the part's ordinal, the span in both
+// units, and the vector WITH ITS NORM — one value, produced here by decodeChunk and
+// consumed by the search without any intermediate spelling. ChunkVec, which used to
+// stand between the record and the ranking, was a record layout counted as a type;
+// the layout is documented at encodeChunk and the type is the ranking's own.
 //
 // The two spans cover the same source range in different units, and both are
 // stored because both are asked for. The LINE span is what a result reports —
@@ -87,14 +92,6 @@ type Store struct {
 // resolves against: scanning a document yields a byte offset, and matching one to
 // a part used to mean opening the document and counting newlines from zero. See
 // chunking.Chunk for the invariant they share.
-type ChunkVec struct {
-	Ordinal   int
-	StartLine int
-	EndLine   int
-	StartByte int
-	EndByte   int
-	Vector    []float64
-}
 
 // Open opens the vector index at path. Returns ErrNotFound if the file does not
 // exist, ErrCorrupt if it is not a valid bbolt database, and ErrSchemaMismatch if
@@ -215,10 +212,19 @@ func chunkKeyPrefix(np string) []byte {
 // PutFileChunks atomically replaces a file's chunk set: deletes any existing
 // "<path>\x1f*" chunk keys, writes the new ones, and records the content hash +
 // chunk count in filemeta — all in one transaction.
-func (st *Store) PutFileChunks(p string, contentHash []byte, chunks []ChunkVec) error {
+//
+// Every chunk must carry a vector: the index exists to hold them, and a chunk
+// without one is refused before the transaction starts rather than written as a
+// record no decode could accept.
+func (st *Store) PutFileChunks(p string, contentHash []byte, chunks []ranking.Chunk) error {
 	np := normalizePath(p)
 	if np == "" {
 		return fmt.Errorf("vectorindex: cannot put at an empty path")
+	}
+	for _, c := range chunks {
+		if c.Vector() == nil {
+			return fmt.Errorf("vectorindex: chunk %d of %q carries no vector", c.Part().Ordinal(), p)
+		}
 	}
 	return st.db.Update(func(tx *bolt.Tx) error {
 		cb, err := tx.CreateBucketIfNotExists([]byte(chunksBucket))
@@ -234,7 +240,7 @@ func (st *Store) PutFileChunks(p string, contentHash []byte, chunks []ChunkVec) 
 			return err
 		}
 		for _, c := range chunks {
-			if err := cb.Put(chunkKey(np, c.Ordinal), encodeChunk(c)); err != nil {
+			if err := cb.Put(chunkKey(np, c.Part().Ordinal()), encodeChunk(c)); err != nil {
 				return err
 			}
 		}
@@ -305,13 +311,14 @@ func (st *Store) FileHash(p string) ([]byte, bool, error) {
 	return hash, found, err
 }
 
-// FileChunks returns all chunks stored for a file, ordered by ordinal.
-func (st *Store) FileChunks(p string) ([]ChunkVec, error) {
+// FileChunks returns all chunks stored for a file, ordered by ordinal. Each is a
+// complete ranking.Chunk: file, part, span, and the vector with its stored norm.
+func (st *Store) FileChunks(p string) ([]ranking.Chunk, error) {
 	np := normalizePath(p)
 	if np == "" {
 		return nil, nil
 	}
-	var out []ChunkVec
+	var out []ranking.Chunk
 	err := st.db.View(func(tx *bolt.Tx) error {
 		cb := tx.Bucket([]byte(chunksBucket))
 		if cb == nil {
@@ -322,7 +329,7 @@ func (st *Store) FileChunks(p string) ([]ChunkVec, error) {
 		for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
 			// A record this build cannot prove the format of is SKIPPED, not
 			// decoded into a plausible-looking zero value. See decodeChunk.
-			if cv, ok := decodeChunk(k[len(prefix):], v); ok {
+			if cv, ok := decodeChunk(np, k[len(prefix):], v); ok {
 				out = append(out, cv)
 			}
 		}
@@ -332,8 +339,9 @@ func (st *Store) FileChunks(p string) ([]ChunkVec, error) {
 }
 
 // ForEachChunk calls fn for every stored chunk across all files. The scan order
-// is bbolt key order (grouped by path). fn must not retain the vector slice.
-func (st *Store) ForEachChunk(fn func(path string, c ChunkVec)) error {
+// is bbolt key order (grouped by path). fn must not retain the chunk's vector
+// slice beyond the call.
+func (st *Store) ForEachChunk(fn func(c ranking.Chunk)) error {
 	return st.db.View(func(tx *bolt.Tx) error {
 		cb := tx.Bucket([]byte(chunksBucket))
 		if cb == nil {
@@ -344,11 +352,11 @@ func (st *Store) ForEachChunk(fn func(path string, c ChunkVec)) error {
 			if i < 0 || len(k) < i+1+4 {
 				return nil
 			}
-			cv, ok := decodeChunk(k[i+1:], v)
+			cv, ok := decodeChunk(string(k[:i]), k[i+1:], v)
 			if !ok {
 				return nil
 			}
-			fn(string(k[:i]), cv)
+			fn(cv)
 			return nil
 		})
 	})
@@ -426,16 +434,26 @@ func (st *Store) meta(key string) (string, error) {
 // The chunk record layout.
 //
 //	 0 ..  4   magic          uint32, chunkRecMagic
-//	 4 ..  8   reserved       uint32, zero
+//	 4 ..  8   layout         uint32 big-endian, chunkRecLayout
 //	 8 .. 12   StartLine      uint32 big-endian
 //	12 .. 16   EndLine        uint32 big-endian
 //	16 .. 20   StartByte      uint32 big-endian
 //	20 .. 24   EndByte        uint32 big-endian
-//	24 ..      the vector, float64 little-endian, one after another
+//	24 .. -8   the vector, float64 little-endian, one after another
+//	-8 ..      the vector's NORM, float64 little-endian
+//
+// # The norm is stored
+//
+// It was settled when the embedder answered, it is a property of exactly these
+// floats, and recomputing it at every read is the second traversal the 2026-08-13
+// one-traversal work paid to remove. So it rides at the record's tail and a decoded
+// chunk arrives with its vector complete. It sits AFTER the floats rather than in
+// the header so the header's arithmetic — which the old-record test pins — is
+// unchanged.
 //
 // # Why there is a magic, when the store already refuses an old schema
 //
-// Because the failure this widening invites is SILENT. The previous layout had an
+// Because the failure a widening invites is SILENT. The schema-2 layout had an
 // 8-byte header and decode derived the vector's length from the record's length —
 // n := (len(v) - 8) / 8 — so reading an old record with a 24-byte header would take two
 // floats as line and byte spans, lose two dimensions, and hand back something that still
@@ -448,55 +466,85 @@ func (st *Store) meta(key string) (string, error) {
 // bigram store's rule applies, and the reason a decode that cannot prove what it is
 // looking at refuses instead of guessing.
 //
-// The discrimination is exact enough to state as a bound: an old record's first four
-// bytes are its StartLine, big-endian, so a collision needs a document with
-// 1,397,969,715 lines.
+// # The layout word
+//
+// The word at bytes 4-8 was reserved — held zero — in the norm-less layout this
+// unreleased branch briefly carried, and it exists precisely so the next field had
+// somewhere to go. The norm is that field, and the word now says so: norm-bearing
+// records write chunkRecLayout, and decode refuses anything else. A norm-less record
+// is refused by the word rather than misread by the length, because BY LENGTH the two
+// are indistinguishable — a trailing norm is 8 bytes, exactly one float, so a norm-less
+// record of n+1 components has the same length as a norm-bearing record of n.
+//
+// The discrimination against schema-2 records is exact enough to state as a bound: an
+// old record's first four bytes are its StartLine, big-endian, so a magic collision
+// needs a document with 1,397,969,715 lines.
 const (
 	chunkRecMagic  = 0x53484B33 // "SHK3"
+	chunkRecLayout = 1          // the norm-bearing layout; 0 was the norm-less reserved word
 	chunkRecHeader = 24
 )
 
-func encodeChunk(c ChunkVec) []byte {
-	buf := make([]byte, chunkRecHeader+len(c.Vector)*8)
+func encodeChunk(c ranking.Chunk) []byte {
+	vals := c.Vector().Values()
+	span := c.Span()
+	buf := make([]byte, chunkRecHeader+len(vals)*8+8)
 	binary.BigEndian.PutUint32(buf[0:], chunkRecMagic)
-	// buf[4:8] is the reserved word, left zero: it keeps the vector 8-byte aligned
-	// and leaves somewhere for the next field to go without moving the floats again.
-	binary.BigEndian.PutUint32(buf[8:], uint32(c.StartLine))
-	binary.BigEndian.PutUint32(buf[12:], uint32(c.EndLine))
-	binary.BigEndian.PutUint32(buf[16:], uint32(c.StartByte))
-	binary.BigEndian.PutUint32(buf[20:], uint32(c.EndByte))
-	for i, f := range c.Vector {
+	binary.BigEndian.PutUint32(buf[4:], chunkRecLayout)
+	binary.BigEndian.PutUint32(buf[8:], uint32(span.StartLine))
+	binary.BigEndian.PutUint32(buf[12:], uint32(span.EndLine))
+	binary.BigEndian.PutUint32(buf[16:], uint32(span.StartByte))
+	binary.BigEndian.PutUint32(buf[20:], uint32(span.EndByte))
+	for i, f := range vals {
 		binary.LittleEndian.PutUint64(buf[chunkRecHeader+i*8:], math.Float64bits(f))
 	}
+	binary.LittleEndian.PutUint64(buf[chunkRecHeader+len(vals)*8:], math.Float64bits(c.Vector().Norm()))
 	return buf
 }
 
-// decodeChunk reads one record, or reports that it will not.
+// decodeChunk reads one record into a complete ranking.Chunk, or reports that it
+// will not.
 //
 // A false is returned for anything it cannot prove is a record of this format: too
-// short, wrong magic, or a payload that is not a whole number of float64s. Every caller
-// SKIPS such a record rather than substituting a zero value, because a chunk with no
-// vector is not a chunk and a search must not rank one.
-func decodeChunk(ordBytes, v []byte) (ChunkVec, bool) {
-	c := ChunkVec{}
+// short, wrong magic, wrong layout word, a payload that is not a whole number of
+// float64s, or a stored vector/norm the constructors refuse. Every caller SKIPS such
+// a record rather than substituting a zero value, because a chunk with no vector is
+// not a chunk and a search must not rank one.
+//
+// The norm is READ, not recomputed — vector.Decoded is the constructor that carries
+// a stored norm through, and this function is its one caller in the repository.
+func decodeChunk(path string, ordBytes, v []byte) (ranking.Chunk, bool) {
+	ordinal := 0
 	if len(ordBytes) >= 4 {
-		c.Ordinal = int(binary.BigEndian.Uint32(ordBytes))
+		ordinal = int(binary.BigEndian.Uint32(ordBytes))
 	}
-	if len(v) < chunkRecHeader ||
+	if len(v) < chunkRecHeader+16 || // at least one component plus the norm
 		binary.BigEndian.Uint32(v[0:]) != chunkRecMagic ||
+		binary.BigEndian.Uint32(v[4:]) != chunkRecLayout ||
 		(len(v)-chunkRecHeader)%8 != 0 {
-		return ChunkVec{}, false
+		return ranking.Chunk{}, false
 	}
-	c.StartLine = int(binary.BigEndian.Uint32(v[8:]))
-	c.EndLine = int(binary.BigEndian.Uint32(v[12:]))
-	c.StartByte = int(binary.BigEndian.Uint32(v[16:]))
-	c.EndByte = int(binary.BigEndian.Uint32(v[20:]))
-	n := (len(v) - chunkRecHeader) / 8
-	c.Vector = make([]float64, n)
-	for i := range c.Vector {
-		c.Vector[i] = math.Float64frombits(binary.LittleEndian.Uint64(v[chunkRecHeader+i*8:]))
+	span := ranking.Span{
+		StartLine: int(binary.BigEndian.Uint32(v[8:])),
+		EndLine:   int(binary.BigEndian.Uint32(v[12:])),
+		StartByte: int(binary.BigEndian.Uint32(v[16:])),
+		EndByte:   int(binary.BigEndian.Uint32(v[20:])),
 	}
-	return c, true
+	n := (len(v)-chunkRecHeader)/8 - 1
+	vals := make([]float64, n)
+	for i := range vals {
+		vals[i] = math.Float64frombits(binary.LittleEndian.Uint64(v[chunkRecHeader+i*8:]))
+	}
+	norm := math.Float64frombits(binary.LittleEndian.Uint64(v[chunkRecHeader+n*8:]))
+	ev, err := vector.Decoded(vals, norm)
+	if err != nil {
+		return ranking.Chunk{}, false
+	}
+	ch, err := ranking.NewStoredChunk(ranking.FileRef{Path: path}, ordinal, span, ev)
+	if err != nil {
+		return ranking.Chunk{}, false
+	}
+	return ch, true
 }
 
 func normalizePath(p string) string {

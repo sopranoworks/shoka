@@ -45,6 +45,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
 
@@ -76,14 +77,14 @@ func (c *countingEmbedder) record(d time.Duration, byteCount, textCount int) {
 	c.mu.Unlock()
 }
 
-func (c *countingEmbedder) Embed(ctx context.Context, text string) (*llm.EmbeddingVector, error) {
+func (c *countingEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	start := time.Now()
 	v, err := c.inner.Embed(ctx, text)
 	c.record(time.Since(start), len(text), 1)
 	return v, err
 }
 
-func (c *countingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*llm.EmbeddingVector, error) {
+func (c *countingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error) {
 	b, ok := c.inner.(llm.BatchEmbedder)
 	if !ok {
 		return nil, fmt.Errorf("wrapped embedder does not batch")
@@ -125,8 +126,8 @@ func (c *countingEmbedder) stat() embreakStat {
 // and the store writes.
 type nullEmbedder struct{ dims int }
 
-func (n nullEmbedder) Embed(context.Context, string) (*llm.EmbeddingVector, error) {
-	return &llm.EmbeddingVector{Model: "null", Dimensions: n.dims, Values: make([]float64, n.dims)}, nil
+func (n nullEmbedder) Embed(context.Context, string) (*vector.EvaluationVector, error) {
+	return vector.New(make([]float64, n.dims))
 }
 
 // embreakRun writes a corpus into a fresh store, indexes it with the given embedder, and

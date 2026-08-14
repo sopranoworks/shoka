@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // fakeEmbedder returns a fixed vector per text content, allowing tests to
@@ -14,11 +16,14 @@ type fakeEmbedder struct {
 	vectors map[string][]float64
 }
 
-func (f *fakeEmbedder) EmbedText(_ context.Context, text string) ([]float64, error) {
+func (f *fakeEmbedder) EmbedText(_ context.Context, text string) (*vector.EvaluationVector, error) {
 	if v, ok := f.vectors[text]; ok {
-		return v, nil
+		return vector.New(v)
 	}
-	return []float64{0, 0, 0}, nil
+	// An unscripted text used to embed to the zero vector, which the constructor
+	// refuses; an axis orthogonal to every scripted query is the same statement —
+	// cosine 0 against {1,0,0} — made with a constructible value.
+	return vector.New([]float64{0, 0, 1})
 }
 
 func TestSplitChunks_Basic(t *testing.T) {

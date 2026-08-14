@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // A lexical hit is excerpted from its nearest chunk (2026-08-08).
@@ -33,12 +33,12 @@ type chunkEmbedder struct {
 	calls   int
 }
 
-func (e *chunkEmbedder) Embed(ctx context.Context, text string) (*llm.EmbeddingVector, error) {
+func (e *chunkEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	v, err := e.raw(ctx, text)
 	if err != nil {
 		return nil, err
 	}
-	return &llm.EmbeddingVector{Values: v}, nil
+	return vector.New(v)
 }
 
 func (e *chunkEmbedder) raw(_ context.Context, text string) ([]float64, error) {
@@ -76,15 +76,23 @@ func chunkIndex(t *testing.T, s *FSGitStorage, e *chunkEmbedder, path string, sp
 	st, err := s.vectorFor("ns", "proj")
 	require.NoError(t, err)
 	require.NotNil(t, st, "vector store must be available")
-	chunks := make([]vectorindex.ChunkVec, 0, len(spans))
+	chunks := make([]ranking.Chunk, 0, len(spans))
 	for i, sp := range spans {
 		v, verr := e.raw(context.Background(), texts[i])
 		require.NoError(t, verr)
+		ev, everr := vector.New(v)
+		if everr != nil {
+			// A marker-less text embeds to the zero vector, which the constructor
+			// refuses — the same chunk the old scan skipped on every read, refused
+			// once where the value would have been made. Not storing it is the
+			// behaviour the search always saw: no score and no resolution from it.
+			continue
+		}
 		// Ordinal is the chunk's KEY in the store (chunkKey(path, ordinal)). Leaving it
 		// zero made every chunk overwrite the last, so a fixture that meant to store two
 		// stored one — which is a fixture silently weaker than it reads.
-		chunks = append(chunks, vectorindex.ChunkVec{
-			Ordinal: i, StartLine: sp[0], EndLine: sp[1], Vector: v})
+		chunks = append(chunks, mustStoredChunk(t, path, i,
+			ranking.Span{StartLine: sp[0], EndLine: sp[1]}, ev.Values()))
 	}
 	require.NoError(t, st.PutFileChunks(path, []byte("hash"), chunks))
 }

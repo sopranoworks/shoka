@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"testing"
 	"time"
-
-	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 )
 
 // A second benchmark, for the half the inherited fixture cannot reach.
@@ -62,14 +60,14 @@ func benchSemanticFixture(b *testing.B) *FSGitStorage {
 	}
 	g := benchLCG(98765)
 	for i, p := range paths {
-		chunks := make([]vectorindex.ChunkVec, benchChunksPerFile)
+		chunks := make([]benchStoredChunk, benchChunksPerFile)
 		for c := range chunks {
 			// The query vector plus a small per-chunk perturbation: a cosine well
 			// above the floor, and different per chunk and per file, so the scan's
 			// best-chunk choice and the ranking's ordering are both real work.
 			v := make([]float64, benchDims)
 			for d := range v {
-				v[d] = qv.Values[d] + (g.float()*2-1)*0.35
+				v[d] = benchVecValues(qv)[d] + (g.float()*2-1)*0.35
 			}
 			chunks[c] = benchChunkVec(benchDoc(i), c, c*10+1, c*10+10, v)
 		}

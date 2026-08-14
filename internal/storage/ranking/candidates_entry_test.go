@@ -51,25 +51,32 @@ var (
 		"LexicalSearchCandidates.Add": true,
 		"FromLexicalSearchCandidates": true,
 	}
-	// chunkMakers may CONSTRUCT a Chunk. There is one, and that is the point: a chunk
-	// names a real part of a real document, and NewChunk is where "real" is checked.
-	// A literal anywhere else would be a chunk assembled past that check — including
-	// the zero value, which is the one thing admission refuses, so a helper returning
-	// `Chunk{}` on a miss would be manufacturing the value the type exists to keep out
-	// of a ranking rather than reporting that it found nothing.
-	chunkMakers = map[string]bool{"NewChunk": true}
+	// chunkMakers may CONSTRUCT a Chunk. Three, each validating, and each a distinct
+	// state of the same thing: NewChunk (a named position, provisional or resolved,
+	// with or without a vector), NewStoredChunk (the decoder's state — a part at its
+	// stored span, vector required), and Chunk.ResolvedAt (a stored chunk with a
+	// position resolved into it, span and vector carried through). A literal anywhere
+	// else would be a chunk assembled past those checks — including the zero value,
+	// which is the one thing admission refuses, so a helper returning `Chunk{}` on a
+	// miss would be manufacturing the value the type exists to keep out of a ranking
+	// rather than reporting that it found nothing.
+	chunkMakers = map[string]bool{
+		"NewChunk":         true,
+		"NewStoredChunk":   true,
+		"Chunk.ResolvedAt": true,
+	}
 	// partMakers may CONSTRUCT a non-empty Part. One, for the same reason: Part{} is
 	// "no partition is known" and is legitimate everywhere, while a FILLED Part claims
 	// a partition was in hand, and NewPart is where that claim is checked. A helper
 	// that assembled `Part{ordinal: n, known: true}` would be manufacturing exactly the
 	// difference between a provisional chunk and a resolved one.
 	partMakers = map[string]bool{"NewPart": true}
-	// embeddingMakers may CONSTRUCT a non-empty Embedding. One, and for the reason the
-	// whole type exists: a vector that has no cosine must not be able to become a named
-	// one, and there is exactly one place that decides. The EMPTY literal is the
-	// "carries no vector" state, legitimate anywhere, and is not flagged — the same
-	// exemption Part{} has.
-	embeddingMakers = map[string]bool{"NewEmbedding": true}
+	// R12's subject — a FILLED Embedding literal — no longer exists to govern: the
+	// vector-and-norm type moved to pkg/vector with unexported fields, so a filled
+	// literal of it in this package does not compile. The COMPILER now enforces what
+	// the rule enforced, which is stronger than a parser test, and the two rewrite
+	// shapes the rule also caught (swapping a chunk's vector, writing its norm) are
+	// covered by R4's field list, which names `vec`.
 	// vectorReEmitters may call fromAdmitted — the function that turns a bare
 	// []Candidate into a set claiming every one of them carries a usable vector.
 	// Handed a lexical set's items it would produce exactly the value the type
@@ -181,24 +188,24 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 		"r9WritesTheFile",             // R9: a candidate re-pointed at another document
 		"r9WritesTheChunk",            // R9: …or at another part of the same one
 		"r9WritesTheOrdinal",          // R9: …or the same rewrite one level down, inside the Chunk
-		"r10BuildsAChunk",             // R10: a chunk assembled past the one place "real" is checked
+		"r10BuildsAChunk",             // R10: a chunk assembled past the places "real" is checked
 		"r10ReturnsTheZeroChunk",      // R10: …including the zero value, which names nothing
 		"r9WritesTheOffset",           // R9: the position moved under a measurement
 		"r9WritesTheWithinPartOffset", // R9: the within-part position rewritten under its part
+		"r9WritesTheSpan",             // R9: the part's coordinates moved under a stored measurement
 		"r9PromotesAProvisionalChunk", // R9: an unresolved chunk made to claim it was resolved
 		"r11BuildsAPart",              // R11: a partition claimed where none was read
-		"r12BuildsAnEmbedding",        // R12: a vector named without being checked to have a cosine
-		"r12WritesAnEmbeddingsVector", // R12/R4: a named vector rewritten, leaving its norm describing the old one
-		"r4SwapsTheWholeEmbedding",    // R4: the vector replaced one level up, relevance left standing
-		"r4WritesTheNorm",             // R4: the divisor corrupted, every cosine wrong and every one plausible
+		"r4SwapsTheVec",               // R4: the chunk's vector replaced, relevance left standing
 	} {
 		require.Contains(t, joined, want,
 			"the scanner did not flag %s; the rule it exercises has stopped working", want)
 	}
 	require.NotContains(t, joined, "unknownPartIsFine",
 		"the empty Part is 'no partition is known', which every provisional chunk holds; flagging it would make the unresolved state unrepresentable")
-	require.NotContains(t, joined, "emptyEmbeddingIsFine",
-		"the zero Embedding is 'this candidate carries no vector', which is what BM25 produces; flagging it would make the no-vector state unrepresentable")
+	// There is no "empty Chunk literal is fine" exemption to assert: unlike Part{},
+	// the zero Chunk is exactly what admission refuses, so EVERY Chunk literal is
+	// governed — the no-vector state is reached through NewChunk with a nil vector,
+	// which is a constructor call and not a literal.
 	require.NotContains(t, joined, "zeroValueIsFine",
 		"the zero value is the legitimate construction and must not be flagged — a rule that flags everything catches nothing")
 	// The fixture's lexical Add constructs a candidate with a nil vector, which is
@@ -302,18 +309,11 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 							note(node.Pos(), where, "constructs a candidate; only an admission or the conversion may")
 						}
 					case tn == "Chunk":
-						// R10: a Chunk may only be built by its constructor, which is
+						// R10: a Chunk may only be built by its constructors, which is
 						// what makes "constructible only when it names something real"
 						// mechanical rather than a convention.
 						if !chunkMakers[where] {
-							note(node.Pos(), where, "constructs a Chunk; only NewChunk may, because that is where it is checked to name something")
-						}
-					case tn == "Embedding":
-						// R12: a FILLED Embedding may only be built by NewEmbedding.
-						// This is what moved the four vector conditions out of every
-						// admission and made them unreachable rather than repeated.
-						if len(node.Elts) > 0 && !embeddingMakers[where] {
-							note(node.Pos(), where, "fills an Embedding literal; only NewEmbedding may, because that is where a vector is checked to have a cosine")
+							note(node.Pos(), where, "constructs a Chunk; only its validating constructors may, because they are where it is checked to name something")
 						}
 					case tn == "Part":
 						// R11: a FILLED Part may only be built by NewPart. The EMPTY one
@@ -344,24 +344,23 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 							if !baseWriters[where] {
 								note(node.Pos(), where, "writes base; a whole ranking may only be installed by a re-emission")
 							}
-						case "vector", "embedding", "norm":
+						case "vec", "vector", "embedding", "norm":
 							// R4: NO function may write a vector after admission —
 							// not even Add, which builds its candidate whole rather
 							// than assigning the field afterwards.
 							//
-							// All three names, because the vector became a nest: the
-							// candidate's whole embedding, the embedding's vector, and
-							// the norm that describes it. Governing only the innermost
-							// would leave `c.embedding = other` — the same rewrite one
-							// level up — and governing only the outer would leave a norm
-							// that no longer describes the vector it is divided by,
-							// which is a wrong cosine with nothing to show for it.
+							// `vec` is the chunk's vector today. The other three are
+							// the names the nest had before pkg/vector took the inner
+							// two out of this package's reach entirely (unexported
+							// fields elsewhere do not compile here); they stay in the
+							// list so a field reintroduced under an old name is caught
+							// on arrival rather than after a rename of this rule.
 							what := "writes a candidate's " + field
 							if elem {
 								what = "writes an element of a candidate's " + field
 							}
 							note(node.Pos(), where, what+"; vectors are immutable after admission and re-emissions share them")
-						case "file", "chunk", "ordinal", "byteOffset", "part", "known", "offset":
+						case "file", "chunk", "ordinal", "byteOffset", "part", "known", "offset", "span":
 							// R9: NO function may rewrite what a candidate REFERS TO. It
 							// is R4's rule for the other half of the same fact: a
 							// candidate's vector and its chunk are one measurement, and a
@@ -372,8 +371,8 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 							//
 							// It names every field of the nest, because the pair became a
 							// type and then grew: the candidate's chunk, the chunk's
-							// file, part and byteOffset, and the part's own ordinal, offset
-							// and known. Governing only the outer field would leave
+							// file, part, byteOffset and span, and the part's own ordinal,
+							// offset and known. Governing only the outer field would leave
 							// `c.chunk.part.ordinal = n` — the same rewrite, two levels
 							// down, on a value the constructor had already checked.
 							//

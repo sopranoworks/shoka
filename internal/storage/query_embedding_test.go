@@ -4,17 +4,20 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
 
-// queryEmbeddingFor names a test's raw query vector, which is what the search does at
-// hybrid_search.go the moment the embedder answers. It exists so a fixture that used to
-// pass a []float64 changes by one call rather than by a rewrite.
-func queryEmbeddingFor(t *testing.T, v []float64) ranking.Embedding {
+// queryEmbeddingFor names a test's raw query vector as the query chunk, which is what
+// the search does at hybrid_search.go the moment the embedder answers. It exists so a
+// fixture that used to pass a []float64 changes by one call rather than by a rewrite.
+func queryEmbeddingFor(t *testing.T, v []float64) ranking.Chunk {
 	t.Helper()
-	e, err := ranking.NewEmbedding(queryEmbeddingKey, v)
+	ev, err := vector.New(v)
 	require.NoError(t, err)
-	return e
+	q, err := queryEmbedding(ev)
+	require.NoError(t, err)
+	return q
 }
 
 // diagCosine is the guarded cosine the diagnostic tests used before the layer existed.
@@ -22,19 +25,19 @@ func queryEmbeddingFor(t *testing.T, v []float64) ranking.Embedding {
 // whatever a live index happens to hold, so "not comparable" genuinely is a number they
 // want to skip past rather than an error they want to handle.
 //
-// Production has no such function any more. ranking.Cosine returns an error instead of a
+// Production has no such function any more. vector.Cosine returns an error instead of a
 // zero, because on the search path a zero cosine is a real answer and must not also mean
 // "these were not comparable".
 func diagCosine(a, b []float64) float64 {
-	ea, err := ranking.NewEmbedding("a", a)
+	ea, err := vector.New(a)
 	if err != nil {
 		return 0
 	}
-	eb, err := ranking.NewEmbedding("b", b)
+	eb, err := vector.New(b)
 	if err != nil {
 		return 0
 	}
-	sim, err := ranking.Cosine(ea, eb)
+	sim, err := vector.Cosine(ea, eb)
 	if err != nil {
 		return 0
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // anchoringStub is a hybridStub that also answers BestChunkFor, recording the vector it
@@ -26,8 +27,8 @@ type anchoringStub struct {
 	gotVecs [][]float64
 }
 
-func (a *anchoringStub) BestChunkFor(_, _, path string, vec []float64) (int, bool) {
-	a.gotVecs = append(a.gotVecs, vec)
+func (a *anchoringStub) BestChunkFor(_, _, path string, vec *vector.EvaluationVector) (int, bool) {
+	a.gotVecs = append(a.gotVecs, vec.Values())
 	start, ok := a.anchors[path]
 	return start, ok
 }
@@ -39,12 +40,12 @@ type countingEmbedder struct {
 	fail  bool
 }
 
-func (e *countingEmbedder) EmbedText(context.Context, string) ([]float64, error) {
+func (e *countingEmbedder) EmbedText(context.Context, string) (*vector.EvaluationVector, error) {
 	e.calls++
 	if e.fail {
 		return nil, fmt.Errorf("embedding backend is down")
 	}
-	return []float64{0.5, 0.5}, nil
+	return vector.New([]float64{0.5, 0.5})
 }
 
 func anchorResult(paths ...string) storage.HybridSearchResult {

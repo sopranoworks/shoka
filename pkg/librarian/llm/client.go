@@ -13,6 +13,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // Role is the conversational role of a message.
@@ -252,16 +254,16 @@ func NewClient(cfg LLMConfig) (Client, error) {
 	}
 }
 
-// EmbeddingVector is the result of an embedding call.
-type EmbeddingVector struct {
-	Model      string
-	Dimensions int
-	Values     []float64
-}
-
 // Embedder produces embedding vectors from text via an LLM provider.
+//
+// It returns a *vector.EvaluationVector: the norm is settled here, when the embedder
+// answers, and the constructor's validation runs at the same moment — so a backend
+// that answers successfully and uselessly (an empty array, an all-zero vector, a NaN)
+// is an ERROR from Embed rather than a value every later reader has to guard against.
+// The former EmbeddingVector carried Model and Dimensions beside the values; Model had
+// no reader on the storage path, and Dimensions' readers ask Width() of the vector.
 type Embedder interface {
-	Embed(ctx context.Context, text string) (*EmbeddingVector, error)
+	Embed(ctx context.Context, text string) (*vector.EvaluationVector, error)
 }
 
 // BatchEmbedder is an Embedder that can embed several texts in ONE request. The
@@ -278,7 +280,7 @@ type Embedder interface {
 // without batch support needs no stub and no caller needs to care which it has.
 type BatchEmbedder interface {
 	Embedder
-	EmbedBatch(ctx context.Context, texts []string) ([]*EmbeddingVector, error)
+	EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error)
 }
 
 // NewEmbedder builds an Embedder for the configured provider.
