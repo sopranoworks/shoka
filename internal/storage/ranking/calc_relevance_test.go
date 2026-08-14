@@ -23,12 +23,12 @@ func TestCalcRelevanceBetweenComputesTheCosine(t *testing.T) {
 		{"partial", unit(1, 1, 0), 1 / math.Sqrt2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cd, err := CalcRelevanceBetween(q, tc.v, chunkOf("a.md", 0))
+			cd, err := CalcRelevanceBetween(qv(q), nv("a.md", tc.v), chunkOf("a.md", 0))
 			require.NoError(t, err)
 			require.InDelta(t, tc.want, cd.relevance, 1e-12)
 			require.Equal(t, "a.md", cd.Key())
 			require.Equal(t, "a.md", cd.Key())
-			require.Same(t, &tc.v[0], &cd.vector[0],
+			require.Same(t, &tc.v[0], &cd.embedding.vector[0],
 				"the candidate carries the vector it was measured with, uncopied")
 		})
 	}
@@ -41,7 +41,8 @@ func TestCalcRelevanceBetweenIsTheOnlyWayToScoreAVectorCandidate(t *testing.T) {
 	q := unit(1, 0)
 	var c VectorSearchCandidates
 	for _, v := range [][]float64{unit(1, 0), unit(1, 1), unit(0, 1)} {
-		cd, err := CalcRelevanceBetween(q, v, chunkOf(string(rune('a'+len(c.Keys()))), 0))
+		key := string(rune('a' + len(c.Keys())))
+		cd, err := CalcRelevanceBetween(qv(q), nv(key, v), chunkOf(key, 0))
 		require.NoError(t, err)
 		require.NoError(t, c.Add(cd))
 	}
@@ -50,60 +51,53 @@ func TestCalcRelevanceBetweenIsTheOnlyWayToScoreAVectorCandidate(t *testing.T) {
 	require.InDelta(t, 0.0, c.Relevance("c"), 1e-12)
 }
 
-// TestCalcRelevanceBetweenRejects covers every condition under which the computation
-// is not possible — which is the same list as "not valid for vector search", because
-// they are the same conditions, asked of the operands rather than of a set member.
+// TestCalcRelevanceBetweenRejects covers every condition under which the computation is
+// not possible — which, since the layer below was extracted, is a SHORTER list than it
+// was.
 //
-// The sentinels are the ones that existed before this function did: a caller that
-// distinguished them still can, and errors.Is is what it uses.
+// The four conditions that are properties of one vector — missing, empty, non-finite, no
+// norm — are gone from here. They did not become unchecked; they became impossible to
+// present, because an Embedding cannot be built from a vector that fails them
+// (TestNewEmbeddingIsTheOnlyWayToNameAVector). What is left is what is a property of the
+// PAIR or of the chunk.
 func TestCalcRelevanceBetweenRejects(t *testing.T) {
 	good := unit(1, 0, 0)
 
-	t.Run("the candidate's vector", func(t *testing.T) {
-		for _, tc := range []struct {
-			name string
-			v    []float64
-			want error
-		}{
-			{"nil", nil, ErrNilVector},
-			{"empty", []float64{}, ErrEmptyVector},
-			{"zero", vec(0, 0, 0), ErrZeroVector},
-			{"NaN", vec(1, math.NaN(), 0), ErrNotFiniteVector},
-			{"Inf", vec(1, 0, math.Inf(1)), ErrNotFiniteVector},
-			{"a different width", vec(1, 0), ErrDimensionMismatch},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				_, err := CalcRelevanceBetween(good, tc.v, chunkOf("a.md", 0))
-				require.ErrorIs(t, err, tc.want)
-			})
-		}
+	t.Run("a width the query cannot be compared to", func(t *testing.T) {
+		_, err := CalcRelevanceBetween(qv(good), nv("a.md", vec(1, 0)), chunkOf("a.md", 0))
+		require.ErrorIs(t, err, ErrDimensionMismatch)
 	})
 
-	// The query is checked too, and per call. It would be cheaper to check it once
-	// per search and trust it here; a function that trusted one of its arguments
-	// would be a rule established somewhere else, which is the whole history the
-	// package doc describes.
-	t.Run("the query vector", func(t *testing.T) {
-		for _, tc := range []struct {
-			name string
-			q    []float64
-			want error
-		}{
-			{"nil", nil, ErrNilVector},
-			{"empty", []float64{}, ErrEmptyVector},
-			{"zero", vec(0, 0, 0), ErrZeroVector},
-			{"NaN", vec(math.NaN(), 0, 0), ErrNotFiniteVector},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				_, err := CalcRelevanceBetween(tc.q, good, chunkOf("a.md", 0))
-				require.ErrorIs(t, err, tc.want)
-			})
-		}
+	t.Run("a chunk that names nothing", func(t *testing.T) {
+		_, err := CalcRelevanceBetween(qv(good), nv("a.md", good), Chunk{})
+		require.ErrorIs(t, err, ErrUnnamedChunk)
+	})
+
+	t.Run("a chunk with no partition", func(t *testing.T) {
+		_, err := CalcRelevanceBetween(qv(good), nv("a.md", good), provisionalOf("a.md", 4))
+		require.ErrorIs(t, err, ErrUnresolvedChunk)
+	})
+
+	t.Run("no vector at all", func(t *testing.T) {
+		_, err := CalcRelevanceBetween(qv(good), Embedding{}, chunkOf("a.md", 0))
+		require.ErrorIs(t, err, ErrNilVector)
+		_, err = CalcRelevanceBetween(Embedding{}, nv("a.md", good), chunkOf("a.md", 0))
+		require.ErrorIs(t, err, ErrNilVector)
+	})
+
+	// The one this layer made expressible. Before the vector carried a key, a chunk
+	// naming one file beside a vector belonging to another was a call nothing could
+	// object to — see the semantic half's missing-map-entry case.
+	t.Run("a vector belonging to another file", func(t *testing.T) {
+		_, err := CalcRelevanceBetween(qv(good), nv("other.md", good), chunkOf("a.md", 0))
+		require.ErrorIs(t, err, ErrMismatchedEmbedding)
+		require.Contains(t, err.Error(), "a.md")
+		require.Contains(t, err.Error(), "other.md")
 	})
 
 	// A rejection produces no candidate at all, rather than one with a relevance
 	// standing in for the computation that did not happen.
-	cd, err := CalcRelevanceBetween(good, nil, chunkOf("a.md", 0))
+	cd, err := CalcRelevanceBetween(qv(good), Embedding{}, chunkOf("a.md", 0))
 	require.Error(t, err)
 	require.Equal(t, Candidate{}, cd)
 	require.False(t, cd.IsValidForVectorSearch(),
@@ -118,11 +112,14 @@ func TestIsValidForVectorSearch(t *testing.T) {
 	require.True(t, cand("a.md", 1, vec(-1, 0, 0.5)).IsValidForVectorSearch(),
 		"negative components are fine: a cosine lives in [-1, 1]")
 
-	require.False(t, cand("a.md", 1, nil).IsValidForVectorSearch())
-	require.False(t, cand("a.md", 1, []float64{}).IsValidForVectorSearch())
-	require.False(t, cand("a.md", 1, vec(0, 0)).IsValidForVectorSearch())
-	require.False(t, cand("a.md", 1, vec(1, math.NaN())).IsValidForVectorSearch())
-	require.False(t, cand("a.md", 1, vec(1, math.Inf(-1))).IsValidForVectorSearch())
+	// The four conditions that used to be asked here are asked at the constructor now
+	// (TestNewEmbeddingIsTheOnlyWayToNameAVector), and they collapse to ONE state on
+	// this side: a candidate that was given no embedding, because none could be made.
+	require.False(t, candNoVector("a.md", 1).IsValidForVectorSearch())
+	for _, unusable := range [][]float64{nil, {}, vec(0, 0), vec(1, math.NaN()), vec(1, math.Inf(-1))} {
+		_, err := NewEmbedding("a.md", unusable)
+		require.Error(t, err, "a vector with no cosine must not become an embedding")
+	}
 
 	require.False(t, Candidate{}.IsValidForVectorSearch(),
 		"the zero value is the one another package can build, and it is not valid")
@@ -159,7 +156,7 @@ func TestTheSetOwnsTheWidthRequirement(t *testing.T) {
 func TestRelevanceIsNeverAbsent(t *testing.T) {
 	q := unit(1, 0)
 
-	computed, err := CalcRelevanceBetween(q, unit(1, 1), chunkOf("computed.md", 0))
+	computed, err := CalcRelevanceBetween(qv(q), nv("computed.md", unit(1, 1)), chunkOf("computed.md", 0))
 	require.NoError(t, err)
 	var v VectorSearchCandidates
 	require.NoError(t, v.Add(computed))

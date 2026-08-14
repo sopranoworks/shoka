@@ -99,13 +99,13 @@ func TestChunkWindowDiag(t *testing.T) {
 			}
 			bestIdx, bestSim := -1, 0.0
 			for ci, c := range chunks {
-				sim := cosineSimilarity(qv.Values, c.Vector)
+				sim := diagCosine(qv.Values, c.Vector)
 				if bestIdx < 0 || sim > bestSim {
 					bestIdx, bestSim = ci, sim
 				}
 			}
 			for ci, c := range chunks {
-				sim := cosineSimilarity(qv.Values, c.Vector)
+				sim := diagCosine(qv.Values, c.Vector)
 				mark := "  "
 				if ci == bestIdx {
 					mark = "->"

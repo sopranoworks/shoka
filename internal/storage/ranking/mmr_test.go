@@ -31,7 +31,22 @@ func unit(xs ...float64) []float64 {
 // this: Candidate's fields are unexported, and R2 names the two functions inside the
 // package that may construct one.
 func cand(key string, rel float64, v []float64) Candidate {
-	return Candidate{chunk: chunkOf(key, 0), relevance: rel, vector: v}
+	emb, err := NewEmbedding(key, v)
+	if err != nil {
+		panic(err)
+	}
+	return Candidate{chunk: chunkOf(key, 0), relevance: rel, embedding: emb}
+}
+
+// candNoVector is a candidate carrying NO vector — the one state a candidate can be in
+// that IsValidForVectorSearch refuses, and now the only one. It is what BM25 produces and
+// what the conversion refuses, expressed directly.
+//
+// It exists because cand cannot express it any more: a vector that fails a condition
+// yields no Embedding at all, so there is no longer a "candidate holding a bad vector"
+// to build. That collapse is the point of the layer.
+func candNoVector(key string, rel float64) Candidate {
+	return Candidate{chunk: chunkOf(key, 0), relevance: rel}
 }
 
 // chunkOf is a RESOLVED chunk — part `ordinal`, at its start — with the errors turned

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"testing"
 )
 
@@ -53,5 +54,34 @@ func BenchmarkIndex_MovePair(b *testing.B) {
 	for b.Loop() {
 		s.indexDelete("ns", "proj", "fresh.md")
 		s.indexPut("ns", "proj", "fresh.md", content, etag)
+	}
+}
+
+// BenchmarkVectorScan_PerChunk is the loop that runs once per STORED CHUNK — every chunk
+// of every file in the project, on every search — rather than once per candidate.
+//
+// It is measured on its own because that is where naming each stored vector could cost
+// something: the scan pairs the query with benchFiles*benchChunksPerFile vectors, so a
+// per-pairing cost lands here multiplied, and nowhere else does. The benchmark is
+// byte-identical at every column; benchVectorScan in the shim absorbs the signature.
+func BenchmarkVectorScan_PerChunk(b *testing.B) {
+	// The SEMANTIC fixture, whose stored vectors sit near the query — so the scan's
+	// similarity floor keeps results and the loop is measured with its output intact
+	// rather than filtered away.
+	s := benchSemanticFixture(b)
+	st := s.vectorForRead("ns", "proj")
+	if st == nil {
+		b.Fatal("no vector store")
+	}
+	emb := &benchEmbedder{dims: benchDims}
+	qv, err := emb.Embed(context.Background(), benchQuery)
+	if err != nil {
+		b.Fatalf("embed: %v", err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if benchVectorScan(s, st, qv.Values, hybridCandidatePool) == 0 {
+			b.Fatal("the scan returned nothing; the fixture is not exercising it")
+		}
 	}
 }

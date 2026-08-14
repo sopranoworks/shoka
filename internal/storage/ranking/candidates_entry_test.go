@@ -64,6 +64,12 @@ var (
 	// that assembled `Part{ordinal: n, known: true}` would be manufacturing exactly the
 	// difference between a provisional chunk and a resolved one.
 	partMakers = map[string]bool{"NewPart": true}
+	// embeddingMakers may CONSTRUCT a non-empty Embedding. One, and for the reason the
+	// whole type exists: a vector that has no cosine must not be able to become a named
+	// one, and there is exactly one place that decides. The EMPTY literal is the
+	// "carries no vector" state, legitimate anywhere, and is not flagged — the same
+	// exemption Part{} has.
+	embeddingMakers = map[string]bool{"NewEmbedding": true}
 	// vectorReEmitters may call fromAdmitted — the function that turns a bare
 	// []Candidate into a set claiming every one of them carries a usable vector.
 	// Handed a lexical set's items it would produce exactly the value the type
@@ -181,12 +187,18 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 		"r9WritesTheWithinPartOffset", // R9: the within-part position rewritten under its part
 		"r9PromotesAProvisionalChunk", // R9: an unresolved chunk made to claim it was resolved
 		"r11BuildsAPart",              // R11: a partition claimed where none was read
+		"r12BuildsAnEmbedding",        // R12: a vector named without being checked to have a cosine
+		"r12WritesAnEmbeddingsVector", // R12/R4: a named vector rewritten, leaving its norm describing the old one
+		"r4SwapsTheWholeEmbedding",    // R4: the vector replaced one level up, relevance left standing
+		"r4WritesTheNorm",             // R4: the divisor corrupted, every cosine wrong and every one plausible
 	} {
 		require.Contains(t, joined, want,
 			"the scanner did not flag %s; the rule it exercises has stopped working", want)
 	}
 	require.NotContains(t, joined, "unknownPartIsFine",
 		"the empty Part is 'no partition is known', which every provisional chunk holds; flagging it would make the unresolved state unrepresentable")
+	require.NotContains(t, joined, "emptyEmbeddingIsFine",
+		"the zero Embedding is 'this candidate carries no vector', which is what BM25 produces; flagging it would make the no-vector state unrepresentable")
 	require.NotContains(t, joined, "zeroValueIsFine",
 		"the zero value is the legitimate construction and must not be flagged — a rule that flags everything catches nothing")
 	// The fixture's lexical Add constructs a candidate with a nil vector, which is
@@ -296,6 +308,13 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 						if !chunkMakers[where] {
 							note(node.Pos(), where, "constructs a Chunk; only NewChunk may, because that is where it is checked to name something")
 						}
+					case tn == "Embedding":
+						// R12: a FILLED Embedding may only be built by NewEmbedding.
+						// This is what moved the four vector conditions out of every
+						// admission and made them unreachable rather than repeated.
+						if len(node.Elts) > 0 && !embeddingMakers[where] {
+							note(node.Pos(), where, "fills an Embedding literal; only NewEmbedding may, because that is where a vector is checked to have a cosine")
+						}
 					case tn == "Part":
 						// R11: a FILLED Part may only be built by NewPart. The EMPTY one
 						// is the unknown part, which is a legitimate value anywhere — it
@@ -325,13 +344,21 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 							if !baseWriters[where] {
 								note(node.Pos(), where, "writes base; a whole ranking may only be installed by a re-emission")
 							}
-						case "vector":
+						case "vector", "embedding", "norm":
 							// R4: NO function may write a vector after admission —
 							// not even Add, which builds its candidate whole rather
 							// than assigning the field afterwards.
-							what := "writes a candidate's vector"
+							//
+							// All three names, because the vector became a nest: the
+							// candidate's whole embedding, the embedding's vector, and
+							// the norm that describes it. Governing only the innermost
+							// would leave `c.embedding = other` — the same rewrite one
+							// level up — and governing only the outer would leave a norm
+							// that no longer describes the vector it is divided by,
+							// which is a wrong cosine with nothing to show for it.
+							what := "writes a candidate's " + field
 							if elem {
-								what = "writes an element of a candidate's vector"
+								what = "writes an element of a candidate's " + field
 							}
 							note(node.Pos(), where, what+"; vectors are immutable after admission and re-emissions share them")
 						case "file", "chunk", "ordinal", "byteOffset", "part", "known", "offset":

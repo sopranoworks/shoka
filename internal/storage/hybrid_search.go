@@ -162,9 +162,35 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	}
 
 	// Embed the query ONCE; reused for the semantic scan and per-exact-path scoring.
+	//
+	// queryEmb is the query as the ranking's own value. Nothing below takes a
+	// []float64: every comparison site takes this, which is what makes "the query is
+	// checked once, where it is named" a property of the signatures rather than a rule
+	// somebody has to keep.
+	var queryEmb ranking.Embedding
 	cfg := s.currentVecConfig()
 	queryVec, embErr := cfg.Embedder.Embed(ctx, query)
+	if embErr == nil {
+		// And NAME it once, which is where it is validated. A vector that has no
+		// cosine — absent, empty, non-finite, without a norm — cannot become an
+		// Embedding, so it cannot reach a comparison at all; every site below takes
+		// the named value and none takes a slice.
+		//
+		// This is also where a nil *EmbeddingVector stops being a panic. The value used
+		// to be dereferenced at the first use with nothing between it and the embed
+		// call, so an Embedder returning (nil, nil) — which the interface permits and
+		// neither shipped implementation does — crashed the search.
+		var qerr error
+		queryEmb, qerr = queryEmbedding(queryVec)
+		if qerr != nil {
+			embErr = qerr
+		}
+	}
 	if embErr != nil {
+		// A query with no usable vector degrades exactly as an unreachable backend
+		// does: exact and term matches, ranked, and NO similarity anywhere — rather
+		// than a fabricated 0.0 on every exact hit, which is what a raw cosine over an
+		// incomparable pair used to produce.
 		return HybridSearchResult{
 			Matches:  trimAdditions(OrderHybrid(withLexical(exact, lex, lexHalf)), limit),
 			Degraded: true,
@@ -198,7 +224,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 			// Score the exact hit by its file's BEST chunk — NO floor: a
 			// low-similarity exact match (contains the words but is off-topic) must
 			// remain visible. nil stays nil when the file has no chunks yet.
-			if v := s.chunkVecsForPath(st, m.Path, queryVec.Values, atOf(lexAt, m.Path)); v.Found {
+			if v := s.chunkVecsForPath(st, m.Path, queryEmb, atOf(lexAt, m.Path)); v.Found {
 				sim := v.Best.Similarity
 				m.Similarity = &sim
 				if v.Resolved {
@@ -230,7 +256,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	var semHalf ranking.VectorSearchCandidates
 
 	if st != nil {
-		sem, semChunks, semAt, serr := s.vectorSearchChunksVecs(st, queryVec.Values, pool, lexAt)
+		sem, semChunks, semAt, serr := s.vectorSearchChunksVecs(st, queryEmb, pool, lexAt)
 		if serr != nil {
 			// A store read error is non-fatal here too: keep the exact matches.
 			return HybridSearchResult{
@@ -246,7 +272,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		// search has nothing to rank a file without a vector by, so holding one is
 		// what made the file a candidate — and the error is still handled, because
 		// "cannot happen" is a claim about this loop's input, not a property of Add.
-		semHalf = semanticHalfCandidates(sem, semChunks, queryVec.Values, s.log())
+		semHalf = semanticHalfCandidates(sem, semChunks, queryEmb, s.log())
 
 		for _, r := range sem {
 			if c, ok := semAt[r.Path]; ok {
@@ -318,7 +344,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		// reached, or an unreadable store all mean "no position was determined", which
 		// is what offset 0 has always meant here.
 		if st != nil {
-			if v := s.chunkVecsForPath(st, h.Path, queryVec.Values, atOf(lexAt, h.Path)); v.Found {
+			if v := s.chunkVecsForPath(st, h.Path, queryEmb, atOf(lexAt, h.Path)); v.Found {
 				m.Offset = v.Best.StartLine
 				start := v.Best.StartLine
 				m.ChunkOffset = &start
@@ -512,7 +538,7 @@ func OrderHybrid(merged []SearchMatch) []SearchMatch {
 // file without a vector by, so holding one is what made the file a candidate — and
 // every refusal is still handled, because "cannot fail" is a claim about this loop's
 // input and not a property of the type.
-func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]vectorindex.ChunkVec, queryVec []float64, log *slog.Logger) ranking.VectorSearchCandidates {
+func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]vectorindex.ChunkVec, query ranking.Embedding, log *slog.Logger) ranking.VectorSearchCandidates {
 	var out ranking.VectorSearchCandidates
 	for _, r := range sem {
 		ch := chunks[r.Path]
@@ -522,7 +548,18 @@ func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]vectorin
 		if !named {
 			continue
 		}
-		cd, err := ranking.CalcRelevanceBetween(queryVec, ch.Vector, part)
+		// The vector and the name it belongs to, as one value. A path missing from
+		// chunks yields the zero ChunkVec, whose nil vector cannot be named — so the
+		// mismatch that used to be constructible here (a part naming ordinal 0 of the
+		// right file, beside a vector belonging to nothing) is refused before a
+		// candidate exists rather than after one does.
+		measured, merr := ranking.NewEmbedding(r.Path, ch.Vector)
+		if merr != nil {
+			log.Debug("hybrid search: semantic candidate not ranked",
+				slog.String("path", r.Path), slog.String("reason", merr.Error()))
+			continue
+		}
+		cd, err := ranking.CalcRelevanceBetween(query, measured, part)
 		if err == nil {
 			err = out.Add(cd)
 		}

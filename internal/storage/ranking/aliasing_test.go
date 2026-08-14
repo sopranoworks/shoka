@@ -117,7 +117,7 @@ func TestDerivedSetsShareNothingWritable(t *testing.T) {
 		"capacity must equal length, so the first Add reallocates rather than writing into the source's array")
 
 	for i := range src.base.items {
-		require.Same(t, &src.base.items[i].vector[0], &derived.base.items[i].vector[0],
+		require.Same(t, &src.base.items[i].embedding.vector[0], &derived.base.items[i].embedding.vector[0],
 			"the vector data IS shared — that is the whole saving, and it is safe because nothing writes to it")
 	}
 	require.NotSame(t, &src.base.items[0], &derived.base.items[0],
@@ -147,7 +147,7 @@ func TestADerivativeDoesNotPinWhatItDidNotSelect(t *testing.T) {
 
 	holds := func(c VectorSearchCandidates, v []float64) bool {
 		for i := range c.base.items {
-			if len(c.base.items[i].vector) > 0 && &c.base.items[i].vector[0] == &v[0] {
+			if len(c.base.items[i].embedding.vector) > 0 && &c.base.items[i].embedding.vector[0] == &v[0] {
 				return true
 			}
 		}

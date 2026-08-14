@@ -128,7 +128,13 @@ func (c VectorSearchCandidates) MMR(lambda float64, n int) (VectorSearchCandidat
 func maxSelectedSimilarity(c Candidate, selected []Candidate) float64 {
 	best := 0.0
 	for i, s := range selected {
-		sim := cosine(c.vector, s.vector)
+		// Both are admitted candidates, so both carry an Embedding of the set's shared
+		// width; the error cannot occur and is handled rather than discarded, on the
+		// same terms as everywhere else in this package.
+		sim, cerr := Cosine(c.embedding, s.embedding)
+		if cerr != nil {
+			continue
+		}
 		if i == 0 || sim > best {
 			best = sim
 		}

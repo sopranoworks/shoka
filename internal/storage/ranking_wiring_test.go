@@ -71,7 +71,7 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 	// candidate: by having its similarity computed. The relevance those cosines produce
 	// is not what ranks anything here — RRF fuses by RANK, and the rank is the order
 	// these are added in, which is each half's own.
-	query := axis(dims, 0)
+	query := queryEmbeddingFor(t, axis(dims, 0))
 	half := func(order []string) ranking.VectorSearchCandidates {
 		var out ranking.VectorSearchCandidates
 		for _, p := range order {
@@ -79,7 +79,9 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 			require.NoError(t, perr)
 			part, perr := ranking.NewChunk(ranking.FileRef{Path: p}, at, 0)
 			require.NoError(t, perr)
-			cd, err := ranking.CalcRelevanceBetween(query, axis(dims, idx[p]), part)
+			measured, merr := ranking.NewEmbedding(p, axis(dims, idx[p]))
+			require.NoError(t, merr)
+			cd, err := ranking.CalcRelevanceBetween(query, measured, part)
 			require.NoError(t, err)
 			require.NoError(t, out.Add(cd))
 		}

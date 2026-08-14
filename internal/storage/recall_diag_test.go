@@ -87,7 +87,7 @@ func TestRecallDiag_RankAndScore(t *testing.T) {
 		// FULL ranking: every file's best chunk, no floor, no truncation.
 		best := map[string]VectorSearchResult{}
 		require.NoError(t, st.ForEachChunk(func(path string, c vectorindex.ChunkVec) {
-			sim := cosineSimilarity(qv.Values, c.Vector)
+			sim := diagCosine(qv.Values, c.Vector)
 			if b, ok := best[path]; !ok || sim > b.Similarity {
 				best[path] = VectorSearchResult{Path: path, Similarity: sim, StartLine: c.StartLine, EndLine: c.EndLine}
 			}

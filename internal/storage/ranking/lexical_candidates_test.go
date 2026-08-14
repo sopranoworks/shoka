@@ -40,14 +40,18 @@ func TestLexicalSetTakesEveryFileBM25Ranked(t *testing.T) {
 			"the key is the chunk's file, derived and not stored beside it")
 	}
 
-	// And the vectors those files WOULD be refused for, offered to the vector set,
-	// are refused there. Same data, different set, different answer — which is what
-	// "the constraint belongs to the set" means.
+	// And the vectors those files WOULD be refused for cannot even be named, so the
+	// vector set never sees them. Same data, different set, different answer — which
+	// is what "the constraint belongs to the set" means, now enforced one layer down:
+	// the refusal happens where the vector would enter, not where the candidate does.
+	for key, unusable := range map[string][]float64{
+		"nil.md": nil, "empty.md": {}, "zero.md": vec(0, 0, 0), "nan.md": vec(1, math.NaN()),
+	} {
+		_, err := NewEmbedding(key, unusable)
+		require.Error(t, err, "%s", key)
+	}
 	var v VectorSearchCandidates
-	require.ErrorIs(t, v.Add(cand("nil.md", 5.0, nil)), ErrNilVector)
-	require.ErrorIs(t, v.Add(cand("empty.md", 4.0, []float64{})), ErrEmptyVector)
-	require.ErrorIs(t, v.Add(cand("zero.md", 3.0, vec(0, 0, 0))), ErrZeroVector)
-	require.ErrorIs(t, v.Add(cand("nan.md", 2.0, vec(1, math.NaN()))), ErrNotFiniteVector)
+	require.ErrorIs(t, v.Add(candNoVector("nil.md", 5.0)), ErrNilVector)
 	require.Equal(t, 0, v.Len())
 }
 
@@ -130,12 +134,22 @@ func TestConversionAppliesExactlyTheVectorSetsConstraint(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			// The vector either becomes an Embedding or does not, and that single
+			// question replaces the per-set re-application of the same conditions.
+			emb, eerr := NewEmbedding("k.md", tc.vector)
+			if tc.usable {
+				require.NoError(t, eerr)
+			} else {
+				require.ErrorIs(t, eerr, tc.sentinel)
+			}
+
 			var v VectorSearchCandidates
-			err := v.Add(cand("k.md", 1, tc.vector))
+			err := v.Add(Candidate{chunk: chunkOf("k.md", 0), relevance: 1, embedding: emb})
 			if tc.usable {
 				require.NoError(t, err)
 			} else {
-				require.ErrorIs(t, err, tc.sentinel)
+				require.ErrorIs(t, err, ErrNilVector,
+					"a candidate that could not be given a vector has none, whatever the vector's fault was")
 			}
 
 			var l LexicalSearchCandidates
@@ -215,7 +229,7 @@ func TestConversionSharesTheLookedUpArray(t *testing.T) {
 
 	accepted, _ := FromLexicalSearchCandidates(l, func(f Chunk) ([]float64, Chunk) { return v, chunkOf(f.Key(), 0) })
 	require.Equal(t, 1, accepted.Len())
-	require.Same(t, &v[0], &accepted.base.items[0].vector[0],
+	require.Same(t, &v[0], &accepted.base.items[0].embedding.vector[0],
 		"the conversion must not copy: one method on both sides of every admission")
 }
 

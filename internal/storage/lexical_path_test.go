@@ -204,11 +204,11 @@ func TestSemanticHalfRelevanceIsTheScansOwnSimilarity(t *testing.T) {
 	}
 	s.setVectorProjectReady("ns", "proj")
 
-	sem, semChunks, _, err := s.vectorSearchChunksVecs(st, query, hybridCandidatePool, nil)
+	sem, semChunks, _, err := s.vectorSearchChunksVecs(st, queryEmbeddingFor(t, query), hybridCandidatePool, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, sem, "the fixture must produce a semantic half to compare")
 
-	half := semanticHalfCandidates(sem, semChunks, query, s.log())
+	half := semanticHalfCandidates(sem, semChunks, queryEmbeddingFor(t, query), s.log())
 	require.Equal(t, len(sem), half.Len(), "every scan hit is ranked; none is refused")
 	for _, r := range sem {
 		require.Equal(t, r.Similarity, half.Relevance(r.Path),
@@ -259,11 +259,11 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 	}
 	s.setVectorProjectReady("ns", "proj")
 
-	sem, semChunks, _, err := s.vectorSearchChunksVecs(st, query, hybridCandidatePool, nil)
+	sem, semChunks, _, err := s.vectorSearchChunksVecs(st, queryEmbeddingFor(t, query), hybridCandidatePool, nil)
 	require.NoError(t, err)
 	require.Len(t, sem, 6, "every file clears the floor on this fixture")
 
-	half := semanticHalfCandidates(sem, semChunks, query, s.log())
+	half := semanticHalfCandidates(sem, semChunks, queryEmbeddingFor(t, query), s.log())
 	require.Equal(t, 6, half.Len())
 	got := map[string]int{}
 	for cd := range half.All() {
@@ -385,7 +385,7 @@ func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 	// vector, and that read opens no document.
 	chunks := make(map[string]chunkRef, len(lexOrder))
 	for _, h := range lexOrder {
-		v := s.chunkVecsForPath(st, h.Path, query, lexAt[h.Path])
+		v := s.chunkVecsForPath(st, h.Path, queryEmbeddingFor(t, query), lexAt[h.Path])
 		require.True(t, v.Resolved, "%s: no stored part contains byte %d", h.Path, lexAt[h.Path])
 		part, ok := resolvedChunkAt(h.Path, v.At, lexAt[h.Path], s.log())
 		require.True(t, ok)
