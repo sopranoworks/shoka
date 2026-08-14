@@ -165,7 +165,7 @@ var (
 func TestAddIsTheOnlyWayIn(t *testing.T) {
 	violations, scanned := scanEntryRules(t, ".")
 	require.GreaterOrEqual(t, scanned, 7,
-		"the scan found %d source files; the package has candidates.go, cosine.go, vector_candidates.go, lexical_candidates.go, mmr.go, rrf.go and rerank.go — the walker is broken", scanned)
+		"the scan found %d source files; the package has candidates.go, sentinels.go, vector_candidates.go, lexical_candidates.go, mmr.go, rrf.go and rerank.go — the walker is broken", scanned)
 	require.Empty(t, violations)
 
 	// The chunk moved to internal/storage/document, and the rules that govern it —
@@ -174,8 +174,8 @@ func TestAddIsTheOnlyWayIn(t *testing.T) {
 	// added THERE that assembled a chunk past its constructors is caught by the same
 	// rule that would have caught it here.
 	docViolations, docScanned := scanEntryRules(t, filepath.Join("..", "document"))
-	require.GreaterOrEqual(t, docScanned, 2,
-		"the document scan found %d source files; the package has chunk.go and fileref.go — the walker is broken", docScanned)
+	require.GreaterOrEqual(t, docScanned, 3,
+		"the document scan found %d source files; the package has chunk.go, cosine.go and fileref.go — the walker is broken", docScanned)
 	require.Empty(t, docViolations)
 }
 

@@ -14,7 +14,7 @@ import (
 // arithmetic rather than about the wrapping.
 func mustCosine(t *testing.T, ka string, a []float64, kb string, b []float64) float64 {
 	t.Helper()
-	sim, err := Cosine(nv(ka, a), nv(kb, b))
+	sim, err := document.Cosine(nv(ka, a), nv(kb, b))
 	require.NoError(t, err)
 	return sim
 }
@@ -40,17 +40,17 @@ func nv(key string, v []float64) document.Chunk { return chunkWithVec(key, 0, v)
 func TestCosineJudgesSoNoCallerChecks(t *testing.T) {
 	a := nv("a.md", []float64{1, 0})
 
-	_, cerr := Cosine(a, chunkOf("b.md", 0))
+	_, cerr := document.Cosine(a, chunkOf("b.md", 0))
 	require.ErrorIs(t, cerr, ErrNilVector, "a chunk carrying no vector is judged, not dereferenced")
-	_, cerr = Cosine(chunkOf("b.md", 0), a)
+	_, cerr = document.Cosine(chunkOf("b.md", 0), a)
 	require.ErrorIs(t, cerr, ErrNilVector, "on either side")
-	_, cerr = Cosine(document.Chunk{}, a)
+	_, cerr = document.Cosine(document.Chunk{}, a)
 	require.ErrorIs(t, cerr, ErrNilVector, "the zero chunk carries no vector and is the same refusal")
 
-	_, cerr = Cosine(a, nv("b.md", []float64{1, 0, 0}))
+	_, cerr = document.Cosine(a, nv("b.md", []float64{1, 0, 0}))
 	require.ErrorIs(t, cerr, ErrDimensionMismatch)
 
-	sim, cerr := Cosine(a, nv("c.md", []float64{0, 1}))
+	sim, cerr := document.Cosine(a, nv("c.md", []float64{0, 1}))
 	require.NoError(t, cerr)
 	require.InDelta(t, 0.0, sim, 1e-12)
 }

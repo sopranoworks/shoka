@@ -7,7 +7,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/document"
 )
 
-// The vector rejections live in cosine.go as aliases of pkg/vector's sentinels: the
+// The vector rejections live in sentinels.go as aliases of pkg/vector's sentinels: the
 // conditions they describe are properties of a vector, checked where a vector comes
 // into existence, and this set raises only the two that are its own business — no
 // vector at all (a candidate the ranking cannot measure) and a width the set did not
@@ -197,7 +197,7 @@ func CalcRelevanceBetween(query, measured document.Chunk) (Candidate, error) {
 	if !measured.Resolved() {
 		return Candidate{}, fmt.Errorf("%w: %q", ErrUnresolvedChunk, measured.Key())
 	}
-	sim, err := Cosine(query, measured)
+	sim, err := document.Cosine(query, measured)
 	if err != nil {
 		return Candidate{}, fmt.Errorf("%w (%q)", err, measured.Key())
 	}
