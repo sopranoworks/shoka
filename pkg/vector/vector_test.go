@@ -166,3 +166,33 @@ func TestCosineIsBitIdenticalToTheSettledNormForm(t *testing.T) {
 		}
 	}
 }
+
+// TestTheDecodedHeaderDoesNotEscape pins what makes batching possible in the index:
+// a caller that takes Decoded's header and copies it into storage it already owns
+// pays NO allocation for the header itself.
+//
+// That holds only while Decoded's body stays small enough to inline — which is why
+// its refusals live in a separate function. A statement added to Decoded can push it
+// past the inliner's budget and put one 32-byte allocation back on every record read,
+// 1,500 per search on the 500-file fixture, with nothing in the diff that looks like
+// an allocation. This test is what fails when that happens.
+//
+// It asserts about the CONSTRUCTOR, not about the index: the values slice is made
+// once, outside the measured function, because sharing it is the point.
+func TestTheDecodedHeaderDoesNotEscape(t *testing.T) {
+	values := []float64{3, 4}
+	var dst EvaluationVector
+
+	got := testing.AllocsPerRun(100, func() {
+		e, err := Decoded(values, 5)
+		if err != nil {
+			panic(err)
+		}
+		dst = *e
+	})
+
+	require.Zero(t, got,
+		"Decoded's header escaped to the heap; every batched record pays an allocation again")
+	require.Equal(t, 5.0, dst.Norm(), "the copied header carries the stored norm")
+	require.Same(t, &values[0], &dst.Values()[0], "the copy shares the values; it does not duplicate them")
+}

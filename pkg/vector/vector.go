@@ -125,17 +125,40 @@ func New(values []float64) (*EvaluationVector, error) {
 // storage-side anchor enumerates this function's callers). On disk, a flipped bit in
 // the norm is exactly as undetectable as a flipped bit in a component was before the
 // norm was stored; the trust level of the record did not change, only its length.
+//
+// # Why the refusals are held in another function
+//
+// So that THIS one stays small enough for the compiler to inline it. A caller that
+// reads records in batches — the index's file read and its corpus walk — takes the
+// header this returns, copies it into a backing array it allocated once for the
+// whole batch, and keeps a pointer into that array. When this function is inlined
+// the header never escapes the caller's frame, so the batch pays one allocation
+// instead of one per record: 1,500 per search on the 500-file fixture.
+//
+// Adding statements here can push it past the inliner's budget and put those
+// allocations back with nothing in the diff that looks like an allocation.
+// TestTheDecodedHeaderDoesNotEscape is what fails when that happens.
 func Decoded(values []float64, norm float64) (*EvaluationVector, error) {
-	if err := present(values); err != nil {
+	if err := decodable(values, norm); err != nil {
 		return nil, err
 	}
+	return &EvaluationVector{values: values, norm: norm}, nil
+}
+
+// decodable is Decoded's refusals — present and non-empty values, a finite positive
+// norm — in the same order, reporting the same sentinels. It is a separate function
+// only so Decoded's body stays inlinable; nothing else calls it.
+func decodable(values []float64, norm float64) error {
+	if err := present(values); err != nil {
+		return err
+	}
 	if math.IsNaN(norm) || math.IsInf(norm, 0) {
-		return nil, fmt.Errorf("%w: the stored norm is %v", ErrNotFiniteVector, norm)
+		return fmt.Errorf("%w: the stored norm is %v", ErrNotFiniteVector, norm)
 	}
 	if norm <= 0 {
-		return nil, fmt.Errorf("%w: the stored norm is %v", ErrZeroVector, norm)
+		return fmt.Errorf("%w: the stored norm is %v", ErrZeroVector, norm)
 	}
-	return &EvaluationVector{values: values, norm: norm}, nil
+	return nil
 }
 
 // present is the half of the conditions answerable without reading a component,
