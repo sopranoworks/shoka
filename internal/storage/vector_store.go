@@ -688,15 +688,16 @@ func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, query ranking.E
 	}
 	best := make(map[string]VectorSearchResult)
 	err := st.ForEachChunk(func(path string, c vectorindex.ChunkVec) {
-		// A stored vector that has no cosine — empty, non-finite, no norm — yields no
-		// Embedding and therefore no similarity, and the chunk is SKIPPED. It used to
+		// A stored vector that has no cosine — empty, non-finite, no norm, or of the
+		// query's width — yields NO similarity, and the chunk is SKIPPED. It used to
 		// score 0 and compete: cosineSimilarity had no way to say "not comparable"
 		// other than returning a number, and 0 is a real cosine.
-		e, eerr := ranking.NewEmbedding(path, c.Vector)
-		if eerr != nil {
-			return
-		}
-		sim, cerr := ranking.Cosine(query, e)
+		//
+		// One call, and therefore one traversal of the stored vector. This scan reads
+		// every chunk of every file in the project, so what it does per component is
+		// multiplied by the whole index — and it does not keep the vector, it keeps the
+		// number, which is why it measures rather than names.
+		sim, cerr := ranking.MeasureAgainst(query, path, c.Vector)
 		if cerr != nil {
 			return
 		}
@@ -862,15 +863,11 @@ func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, quer
 	}
 	out := pathChunkView{Best: VectorSearchResult{Path: path}}
 	for _, c := range chunks {
-		e, eerr := ranking.NewEmbedding(path, c.Vector)
-		if eerr != nil {
-			continue
-		}
-		sim, cerr := ranking.Cosine(query, e)
+		sim, cerr := ranking.MeasureAgainst(query, path, c.Vector)
 		if cerr != nil {
-			// Not comparable — a query of a different width, or none at all. Found
-			// stays false, so the caller reports NO similarity rather than a
-			// fabricated zero. This is the one behaviour §3 of the directive changes.
+			// Not comparable — a query of a different width, or none at all, or a
+			// stored vector with no cosine of its own. Found stays false, so the
+			// caller reports NO similarity rather than a fabricated zero.
 			continue
 		}
 		if !out.Found || sim > out.Best.Similarity {
