@@ -3,6 +3,8 @@ package ranking
 import (
 	"errors"
 	"fmt"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
 )
 
 // MMR's two argument errors. Both are programming errors rather than data
@@ -131,7 +133,7 @@ func maxSelectedSimilarity(c Candidate, selected []Candidate) float64 {
 		// Both are admitted candidates, so both chunks carry a vector of the set's
 		// shared width; the error cannot occur and is handled rather than discarded,
 		// on the same terms as everywhere else in this package.
-		sim, cerr := Cosine(c.chunk, s.chunk)
+		sim, cerr := document.Cosine(c.chunk, s.chunk)
 		if cerr != nil {
 			continue
 		}
