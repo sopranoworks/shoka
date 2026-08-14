@@ -3,6 +3,8 @@ package ranking
 import (
 	"errors"
 	"fmt"
+
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // The ways a chunk can fail to name something real. Separate sentinels for the same
@@ -100,8 +102,28 @@ func (p Part) Ordinal() int { return p.ordinal }
 // part, and there is no part without a partition.
 func (p Part) Offset() int { return p.offset }
 
+// Span is where a part of a document is, in both units the store keeps: the 0-based
+// line span (EndLine exclusive) a result reports, and the byte span (EndByte
+// exclusive) a search resolves positions against. The two cover the same source
+// range — chunking.Chunk states the invariant they share.
+//
+// It has exported fields and no constructor because it CLAIMS nothing: a span is
+// coordinates, not a judgement, and the zero Span is simply "no span is known" —
+// the state every provisional chunk and every query is in. What may not happen to
+// one after admission is the same thing that may not happen to any other field of a
+// measured candidate, and R9 governs the field it lives in.
+type Span struct {
+	StartLine int
+	EndLine   int
+	StartByte int
+	EndByte   int
+}
+
 // Chunk names WHICH DOCUMENT a candidate refers to, WHERE IN IT it was found, and —
-// when a partition is known — WHICH PART that position falls in.
+// when a partition is known — WHICH PART that position falls in. It also HOLDS the
+// vector that part embedded to, when there is one: a vector is what some part of a
+// document embedded to, so the part is where it lives, and a name paired with a
+// vector is one value rather than two that must be checked against each other.
 //
 // # Resolved and provisional
 //
@@ -163,6 +185,17 @@ type Chunk struct {
 	// byteOffset is where in the document, in bytes from its start. It means the same
 	// thing in both states and is never rewritten.
 	byteOffset int
+	// span is where the part is, in lines and in bytes, when the chunk came from the
+	// store — the zero Span otherwise. A provisional chunk has no partition and
+	// therefore no span; a query has neither.
+	span Span
+	// vec is what this part embedded to, or nil for a chunk that carries no vector —
+	// which is an ORDINARY state: a lexical hit, a substring match, a file the
+	// indexer has not reached. nil says "no vector" once, as a lump: the vector and
+	// its norm travel as one value, so there is no state where one is present and
+	// the other is not. It is SHARED, never copied — every holder reads the same
+	// array; see vector.EvaluationVector.Values on what a caller owes.
+	vec *vector.EvaluationVector
 }
 
 // NewChunk names a position in a document, and which part that position falls in when
@@ -173,26 +206,84 @@ type Chunk struct {
 // checks could differ, and no way to make one of either state without passing through
 // this.
 //
-//	NewChunk(f, Part{}, 812)   a provisional chunk: byte 812 of the document
-//	NewChunk(f, p, 812)        the same position, resolved: p says which part and where
-//	                           in it, and 812 is still where in the document it is
+//	NewChunk(f, Part{}, 812, nil)   a provisional chunk: byte 812 of the document,
+//	                                carrying no vector — the lexical half's state
+//	NewChunk(f, p, 812, v)          the same position, resolved against a partition,
+//	                                carrying what its part embedded to
+//	NewChunk(q, Part{}, 0, v)       a query: a named vector at no position — a chunk
+//	                                like any other, which is what lets one Cosine
+//	                                serve the scan, the admission and MMR
 //
 // What it can and cannot check, said plainly. It verifies that the file is named and
 // that the offset could be a position. It CANNOT verify that the document has that part
 // or is that long — that would need the store and the document, which are the wrong side
 // of the dependency (see FromLexicalSearchCandidates on why this package does not open an
-// index). What the type guarantees is that a chunk names a file and a position in it;
-// what a RESOLVED chunk additionally means is that whoever named the part had the
-// partition in hand, which in this repository is only ever the conversion, reading the
-// records it is resolving against.
-func NewChunk(file FileRef, part Part, byteOffset int) (Chunk, error) {
+// index). The vector needs no check here: a *vector.EvaluationVector is validated where
+// it comes into existence, and nil is the ordinary "carries none".
+func NewChunk(file FileRef, part Part, byteOffset int, vec *vector.EvaluationVector) (Chunk, error) {
 	if file.Path == "" {
 		return Chunk{}, ErrUnnamedChunk
 	}
 	if byteOffset < 0 {
 		return Chunk{}, fmt.Errorf("%w: %q at byte %d", ErrNegativeOffset, file.Path, byteOffset)
 	}
-	return Chunk{file: file, part: part, byteOffset: byteOffset}, nil
+	return Chunk{file: file, part: part, byteOffset: byteOffset, vec: vec}, nil
+}
+
+// NewStoredChunk is the decoder's constructor: part `ordinal` of a document, at the
+// span the store recorded for it, carrying the vector the record holds. The
+// within-part offset is 0 — "somewhere in this part" — and the byte offset is the
+// span's own start, because a decoded chunk's position IS its part until a search
+// resolves a finer one (ResolvedAt).
+//
+// The vector is REQUIRED. A stored chunk is a chunk the index holds, and the index
+// exists to hold vectors: a record with no usable vector is refused at decode, so a
+// stored chunk without one is not a state this package represents.
+func NewStoredChunk(file FileRef, ordinal int, span Span, vec *vector.EvaluationVector) (Chunk, error) {
+	if vec == nil {
+		return Chunk{}, fmt.Errorf("%w: %q part %d has no vector to store", ErrNilVector, file.Path, ordinal)
+	}
+	part, err := NewPart(ordinal, 0)
+	if err != nil {
+		return Chunk{}, err
+	}
+	if span.StartByte < 0 || span.StartLine < 0 {
+		return Chunk{}, fmt.Errorf("%w: %q part %d spans from byte %d, line %d",
+			ErrNegativeOffset, file.Path, ordinal, span.StartByte, span.StartLine)
+	}
+	if file.Path == "" {
+		return Chunk{}, ErrUnnamedChunk
+	}
+	return Chunk{file: file, part: part, byteOffset: span.StartByte, span: span, vec: vec}, nil
+}
+
+// ResolvedAt is this stored chunk with a position resolved INTO it: the byte offset a
+// scan produced, expressed also from the part's own start. It is how a provisional
+// position becomes a resolved one — the caller has established containment against
+// this chunk's span (that is why it chose this chunk), and the within-part offset is
+// a subtraction, clamped at 0 for a caller whose finest position is the part itself.
+//
+// The span and the vector are carried through untouched: resolution adds a position,
+// it does not move the part or re-measure anything.
+func (c Chunk) ResolvedAt(at int) (Chunk, error) {
+	if !c.names() {
+		// The zero Chunk — what a missing map entry yields. Refused here, where the
+		// resolution is attempted, so no caller can promote "nothing was read" into
+		// a resolved position.
+		return Chunk{}, ErrUnnamedChunk
+	}
+	within := at - c.span.StartByte
+	if within < 0 {
+		within = 0
+	}
+	part, err := NewPart(c.part.ordinal, within)
+	if err != nil {
+		return Chunk{}, err
+	}
+	if at < 0 {
+		return Chunk{}, fmt.Errorf("%w: %q at byte %d", ErrNegativeOffset, c.file.Path, at)
+	}
+	return Chunk{file: c.file, part: part, byteOffset: at, span: c.span, vec: c.vec}, nil
 }
 
 // File is the document this position is in.
@@ -211,6 +302,16 @@ func (c Chunk) ByteOffset() int { return c.byteOffset }
 // the chunk is provisional — the whole document, offset from its start — and is the one
 // thing FromLexicalSearchCandidates is there to change.
 func (c Chunk) Resolved() bool { return c.part.Known() }
+
+// Vector is what this chunk's part embedded to, or nil for a chunk that carries no
+// vector — the ordinary state of a lexical hit, a substring match, or a query the
+// backend could not embed. Cosine judges nil itself, so a caller holding two chunks
+// compares them without asking this first.
+func (c Chunk) Vector() *vector.EvaluationVector { return c.vec }
+
+// Span is where this part is, in lines and bytes, when the chunk came from the
+// store; the zero Span otherwise. Coordinates, not a judgement — see the type.
+func (c Chunk) Span() Span { return c.span }
 
 // Key is the file's path, which is a candidate's identity in a ranking. It is derived
 // rather than stored, on the same reasoning that keeps Candidate.Key derived: a key

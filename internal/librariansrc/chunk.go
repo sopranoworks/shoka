@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/chunking"
-	"github.com/sopranoworks/shoka/pkg/librarian/classifier"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 const (
@@ -19,8 +19,11 @@ const (
 )
 
 // ChunkEmbedder embeds text into a vector for chunk-level similarity filtering.
+// The vector arrives with its norm settled — the embedder computed it when it
+// answered — so scoring a chunk against the query is one dot product, judged by
+// vector.Cosine itself.
 type ChunkEmbedder interface {
-	EmbedText(ctx context.Context, text string) ([]float64, error)
+	EmbedText(ctx context.Context, text string) (*vector.EvaluationVector, error)
 }
 
 // scored is a chunk with its similarity to the query, the unit both the threshold
@@ -104,7 +107,17 @@ func chunkFilter(ctx context.Context, embedder ChunkEmbedder, query, content str
 		if err != nil {
 			return "", fmt.Errorf("embed chunk [lines %d-%d]: %w", ch.startLine+1, ch.endLine, err)
 		}
-		sim := classifier.CosineSimilarity(queryVec, vec)
+		sim, cerr := vector.Cosine(queryVec, vec)
+		if cerr != nil {
+			// A pair the judgement refuses — a width mismatch between two answers
+			// from the same embedder, which no shipped backend produces — scores the
+			// chunk at the floor's own zero rather than failing the whole read: the
+			// filter is an enrichment, and this caller's refusal-meaning is "not
+			// selected", logged rather than fatal.
+			log.Debug("chunk filter: chunk not comparable to the query",
+				slog.Int("start_line", ch.startLine+1), slog.String("reason", cerr.Error()))
+			sim = 0
+		}
 		body = append(body, scored{ch: ch, sim: sim})
 	}
 	embedMs := time.Since(embedStart).Milliseconds()

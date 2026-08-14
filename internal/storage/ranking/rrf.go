@@ -137,10 +137,10 @@ func (c VectorSearchCandidates) RRF(b VectorSearchCandidates) VectorSearchCandid
 	kept := fused[:0]
 	dims := 0
 	for _, it := range fused {
-		if dims != 0 && it.embedding.Width() != dims {
+		if dims != 0 && it.chunk.vec.Width() != dims {
 			continue
 		}
-		dims = it.embedding.Width()
+		dims = it.chunk.vec.Width()
 		kept = append(kept, it)
 	}
 	return fromAdmitted(kept)

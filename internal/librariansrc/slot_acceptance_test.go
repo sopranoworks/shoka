@@ -30,7 +30,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // fixedEmbedder returns a vector chosen by which marker the text contains, so the cosine
@@ -38,7 +38,7 @@ import (
 // Anything unrecognised lands far from the query.
 type fixedEmbedder struct{}
 
-func (fixedEmbedder) Embed(_ context.Context, text string) (*llm.EmbeddingVector, error) {
+func (fixedEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
 	// Three orthogonal-ish directions; the mix decides the cosine.
 	var v []float64
 	switch {
@@ -51,7 +51,7 @@ func (fixedEmbedder) Embed(_ context.Context, text string) (*llm.EmbeddingVector
 	default: // topically adjacent but semantically distant: ~0.55
 		v = []float64{0.55, 0.835, 0}
 	}
-	return &llm.EmbeddingVector{Model: "fixed", Dimensions: len(v), Values: v}, nil
+	return vector.New(v)
 }
 
 // slotAcceptanceCorpus writes the corpus and returns the store plus the corrective's path.

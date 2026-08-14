@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // unit normalises so a test can write the cosine it means rather than a vector it
@@ -28,48 +30,68 @@ func unit(xs ...float64) []float64 {
 // tests choose a relevance and a vector INDEPENDENTLY — a high score on a
 // near-duplicate vector is the exact shape MMR's lambda trades against — and a
 // relevance computed from the vector could not express it. Production code cannot do
-// this: Candidate's fields are unexported, and R2 names the two functions inside the
+// this: Candidate's fields are unexported, and R2 names the functions inside the
 // package that may construct one.
 func cand(key string, rel float64, v []float64) Candidate {
-	emb, err := NewEmbedding(key, v)
-	if err != nil {
-		panic(err)
-	}
-	return Candidate{chunk: chunkOf(key, 0), relevance: rel, embedding: emb}
+	return Candidate{chunk: chunkWithVec(key, 0, v), relevance: rel}
 }
 
 // candNoVector is a candidate carrying NO vector — the one state a candidate can be in
 // that IsValidForVectorSearch refuses, and now the only one. It is what BM25 produces and
 // what the conversion refuses, expressed directly.
 //
-// It exists because cand cannot express it any more: a vector that fails a condition
-// yields no Embedding at all, so there is no longer a "candidate holding a bad vector"
+// It exists because cand cannot express a bad vector: one that fails a condition
+// yields no EvaluationVector at all, so there is no "candidate holding a bad vector"
 // to build. That collapse is the point of the layer.
 func candNoVector(key string, rel float64) Candidate {
 	return Candidate{chunk: chunkOf(key, 0), relevance: rel}
 }
 
-// chunkOf is a RESOLVED chunk — part `ordinal`, at its start — with the errors turned
-// into a panic, for tests that supply literal paths and literal ordinals. It exists so
-// the fixtures below read as "part 3 of a.md" rather than carrying two two-value
-// assignments and a require.NoError through every line; a genuine rejection here would
-// be a bug in the fixture, and a panic is the right report for one.
+// mustVec settles a test vector's norm, panicking on a fixture that cannot build its
+// own inputs; a test that means to exercise a REFUSAL calls vector.New directly.
+func mustVec(v []float64) *vector.EvaluationVector {
+	e, err := vector.New(v)
+	if err != nil {
+		panic(err)
+	}
+	return e
+}
+
+// chunkOf is a RESOLVED chunk — part `ordinal`, at its start — carrying NO vector,
+// with the errors turned into a panic, for tests that supply literal paths and
+// literal ordinals. A genuine rejection here would be a bug in the fixture, and a
+// panic is the right report for one.
 func chunkOf(path string, ordinal int) Chunk {
 	part, err := NewPart(ordinal, 0)
 	if err != nil {
 		panic(err)
 	}
-	ch, err := NewChunk(FileRef{Path: path}, part, 0)
+	ch, err := NewChunk(FileRef{Path: path}, part, 0, nil)
 	if err != nil {
 		panic(err)
 	}
 	return ch
 }
 
-// provisionalOf is the other state: a BYTE position in a document with no partition,
-// which is what the lexical half produces and what the conversion resolves.
+// chunkWithVec is chunkOf carrying what its part embedded to — the state a stored
+// chunk and a converted lexical candidate are in.
+func chunkWithVec(path string, ordinal int, v []float64) Chunk {
+	part, err := NewPart(ordinal, 0)
+	if err != nil {
+		panic(err)
+	}
+	ch, err := NewChunk(FileRef{Path: path}, part, 0, mustVec(v))
+	if err != nil {
+		panic(err)
+	}
+	return ch
+}
+
+// provisionalOf is the other state: a BYTE position in a document with no partition
+// and no vector, which is what the lexical half produces and what the conversion
+// resolves.
 func provisionalOf(path string, at int) Chunk {
-	ch, err := NewChunk(FileRef{Path: path}, Part{}, at)
+	ch, err := NewChunk(FileRef{Path: path}, Part{}, at, nil)
 	if err != nil {
 		panic(err)
 	}

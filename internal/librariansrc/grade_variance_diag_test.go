@@ -51,6 +51,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // hashEmb sits between the raw embedder and the caching one, recording a hash of every
@@ -62,16 +63,16 @@ type hashEmb struct {
 	recs  map[string]string // sha(input) -> sha(vector)
 }
 
-func vecSha(v *llm.EmbeddingVector) string {
+func vecSha(v *vector.EvaluationVector) string {
 	var b strings.Builder
-	for _, f := range v.Values {
+	for _, f := range v.Values() {
 		b.WriteString(strconv.FormatFloat(f, 'g', -1, 64))
 		b.WriteByte(',')
 	}
 	return sha([]byte(b.String()))
 }
 
-func (h *hashEmb) record(text string, v *llm.EmbeddingVector) {
+func (h *hashEmb) record(text string, v *vector.EvaluationVector) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.recs == nil {
@@ -80,7 +81,7 @@ func (h *hashEmb) record(text string, v *llm.EmbeddingVector) {
 	h.recs[sha([]byte(text))] = vecSha(v)
 }
 
-func (h *hashEmb) Embed(ctx context.Context, text string) (*llm.EmbeddingVector, error) {
+func (h *hashEmb) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	v, err := h.inner.Embed(ctx, text)
 	if err == nil && v != nil {
 		h.record(text, v)
@@ -88,10 +89,10 @@ func (h *hashEmb) Embed(ctx context.Context, text string) (*llm.EmbeddingVector,
 	return v, err
 }
 
-func (h *hashEmb) EmbedBatch(ctx context.Context, texts []string) ([]*llm.EmbeddingVector, error) {
+func (h *hashEmb) EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error) {
 	b, ok := h.inner.(llm.BatchEmbedder)
 	if !ok {
-		out := make([]*llm.EmbeddingVector, len(texts))
+		out := make([]*vector.EvaluationVector, len(texts))
 		for i, t := range texts {
 			v, err := h.Embed(ctx, t)
 			if err != nil {

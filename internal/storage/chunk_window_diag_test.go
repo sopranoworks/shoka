@@ -99,18 +99,18 @@ func TestChunkWindowDiag(t *testing.T) {
 			}
 			bestIdx, bestSim := -1, 0.0
 			for ci, c := range chunks {
-				sim := diagCosine(qv.Values, c.Vector)
+				sim := diagCosine(qv.Values(), c.Vector().Values())
 				if bestIdx < 0 || sim > bestSim {
 					bestIdx, bestSim = ci, sim
 				}
 			}
 			for ci, c := range chunks {
-				sim := diagCosine(qv.Values, c.Vector)
+				sim := diagCosine(qv.Values(), c.Vector().Values())
 				mark := "  "
 				if ci == bestIdx {
 					mark = "->"
 				}
-				t.Logf("       %s chunk %2d lines %4d-%-4d sim=%.4f", mark, ci, c.StartLine, c.EndLine, sim)
+				t.Logf("       %s chunk %2d lines %4d-%-4d sim=%.4f", mark, ci, c.Span().StartLine, c.Span().EndLine, sim)
 			}
 			for _, mk := range marks {
 				if mk == "" {

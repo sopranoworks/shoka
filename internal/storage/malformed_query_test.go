@@ -4,8 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
+	"github.com/sopranoworks/shoka/internal/storage/ranking"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,19 +24,26 @@ import (
 // These assert the fix at the CALLER's level — what SearchFilesHybrid returns — and not
 // merely that an error appears somewhere inside the ranking.
 
-// brokenEmbedder returns a vector of a chosen shape, with no error. It stands for every
-// way a backend can answer successfully and uselessly: a truncated response, a model
-// swapped underneath, a proxy returning an empty array.
+// brokenEmbedder answers with a vector of a chosen shape. It stands for every way a
+// backend can answer successfully and uselessly: a truncated response, a model swapped
+// underneath, a proxy returning an empty array.
+//
+// The constructor inside the interface's contract now decides what those answers
+// become: an empty or all-zero vector cannot BE a *vector.EvaluationVector, so those
+// rows reach the search as an embed error — the same degrade, decided where the value
+// would have been made. A wrong-width vector is perfectly constructible (width is a
+// property of the pair) and still fails at every comparison; (nil, nil) is still the
+// interface-permitted answer nothing shipped produces.
 type brokenEmbedder struct {
 	values []float64
 	nilVec bool
 }
 
-func (e *brokenEmbedder) Embed(context.Context, string) (*llm.EmbeddingVector, error) {
+func (e *brokenEmbedder) Embed(context.Context, string) (*vector.EvaluationVector, error) {
 	if e.nilVec {
 		return nil, nil
 	}
-	return &llm.EmbeddingVector{Model: "test-model", Dimensions: len(e.values), Values: e.values}, nil
+	return vector.New(e.values)
 }
 
 // malformedQueryFixture is a project with one embedded file, so a similarity IS available
@@ -52,10 +60,9 @@ func malformedQueryFixture(t *testing.T, emb llm.Embedder) *FSGitStorage {
 	st, err := s.vectorFor("ns", "proj")
 	require.NoError(t, err)
 	require.NoError(t, st.PutFileChunks("beacon.md", []byte("beacon.md"),
-		[]vectorindex.ChunkVec{{
-			Ordinal: 0, StartLine: 0, EndLine: 1, StartByte: 0, EndByte: 42,
-			Vector: []float64{1, 0, 0, 0},
-		}}))
+		[]ranking.Chunk{mustStoredChunk(t, "beacon.md", 0,
+			ranking.Span{StartLine: 0, EndLine: 1, StartByte: 0, EndByte: 42},
+			[]float64{1, 0, 0, 0})}))
 	s.setVectorProjectReady("ns", "proj")
 	return s
 }
@@ -141,7 +148,7 @@ func TestAComparableQueryStillReportsAGenuineZero(t *testing.T) {
 
 // TestANilEmbeddingVectorDoesNotPanic pins the crash the preceding read found.
 //
-// *llm.EmbeddingVector was dereferenced at its first use with nothing between it and the
+// The embedder's answer was dereferenced at its first use with nothing between it and the
 // embed call, so an Embedder returning (nil, nil) — which the interface permits and
 // neither shipped implementation does — took the search down. Naming the query at the
 // seam is what removed it: there is now exactly one place the pointer is read, and it

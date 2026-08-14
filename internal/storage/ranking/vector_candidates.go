@@ -1,42 +1,16 @@
 package ranking
 
 import (
-	"errors"
 	"fmt"
 	"iter"
 )
 
-// The vector rejections, each its own sentinel so a caller can distinguish them with
-// errors.Is rather than by reading a string. Every one of them describes a candidate
-// on which some later operation would have no defined answer, which is the whole
-// basis for rejecting it here rather than guarding for it there.
-//
-// They belong to THIS set and to the conversion into it. LexicalSearchCandidates
-// raises none of them, because it performs no vector arithmetic and has nothing that
-// would go undefined.
-var (
-	// ErrNilVector is a candidate with no vector at all. It is separate from
-	// ErrEmptyVector because the two mean different things to a caller even though
-	// Go's len() cannot tell them apart: nil is "nothing was looked up for this
-	// key" (the lexical half's hit whose file the index does not hold), while a
-	// non-nil zero-length slice is "a lookup happened and produced no components",
-	// which is a broken index rather than a missing one.
-	ErrNilVector = errors.New("ranking: candidate has no vector")
-	// ErrEmptyVector is a non-nil vector of length zero. See ErrNilVector.
-	ErrEmptyVector = errors.New("ranking: candidate's vector is empty")
-	// ErrDimensionMismatch is a vector of a different width from the set's. The
-	// FIRST admitted candidate fixes the width; a cosine between two widths is not a
-	// smaller number, it is not an operation.
-	ErrDimensionMismatch = errors.New("ranking: candidate's vector has a different width")
-	// ErrZeroVector is a vector whose every component is zero. It has no norm, so
-	// cosine is undefined for it: it cannot be scored, ranked or thresholded, and a
-	// division that returns NaN would poison every comparison it reached.
-	ErrZeroVector = errors.New("ranking: candidate's vector is zero")
-	// ErrNotFiniteVector is a NaN or an Inf in any component. NaN compares false
-	// against everything including itself, so one of them anywhere in a set makes
-	// the selection order depend on iteration order rather than on the data.
-	ErrNotFiniteVector = errors.New("ranking: candidate's vector holds a non-finite component")
-)
+// The vector rejections live in cosine.go as aliases of pkg/vector's sentinels: the
+// conditions they describe are properties of a vector, checked where a vector comes
+// into existence, and this set raises only the two that are its own business — no
+// vector at all (a candidate the ranking cannot measure) and a width the set did not
+// fix. LexicalSearchCandidates raises none of them, because it performs no vector
+// arithmetic and has nothing that would go undefined.
 
 // VectorSearchCandidates is a ranking whose every member is GUARANTEED to carry a
 // finite, non-zero vector of one shared width, under a key unique in the set.
@@ -137,45 +111,45 @@ func (c *VectorSearchCandidates) Add(cd Candidate) error {
 	if !cd.IsValidForVectorSearch() {
 		return cd.vectorFault()
 	}
-	if c.dims != 0 && cd.embedding.Width() != c.dims {
+	if c.dims != 0 && cd.chunk.vec.Width() != c.dims {
 		return fmt.Errorf("%w: %q has %d components, the set has %d",
-			ErrDimensionMismatch, cd.Key(), cd.embedding.Width(), c.dims)
+			ErrDimensionMismatch, cd.Key(), cd.chunk.vec.Width(), c.dims)
 	}
 	if err := c.base.admit(cd); err != nil {
 		return err
 	}
-	c.dims = cd.embedding.Width()
+	c.dims = cd.chunk.vec.Width()
 	return nil
 }
 
 // IsValidForVectorSearch reports whether this candidate could be ranked by its vector:
-// it has one.
+// its chunk carries one.
 //
-// That is the whole question now. It used to be four — present, non-empty, finite,
-// non-zero — asked of a raw slice on every admission. They are the conditions under which
-// a cosine exists, so they became the conditions under which an Embedding exists
-// (NewEmbedding), and a candidate either was given one or was not. The four did not go
-// away; they moved to the one place a vector can enter this package, which is what makes
-// them unreachable here rather than merely correct here.
+// That is the whole question. It used to be four — present, non-empty, finite,
+// non-zero — asked of a raw slice on every admission. They are the conditions under
+// which a cosine exists, so they are checked where a vector comes into existence
+// (vector.New, vector.Decoded), and a chunk either was given one or was not. The four
+// did not go away; they moved to the only places a vector is produced, which is what
+// makes them unreachable here rather than merely correct here.
 //
 // What it deliberately does NOT ask is width — no candidate can know a width it is not
 // being compared to, and both callers supply the other side of that question themselves:
-// Add compares it with the set's, CalcRelevanceBetween with the query's.
+// Add compares it with the set's, CalcRelevanceBetween's Cosine with the query's.
 //
 // It returns a bool rather than an error because the caller that needs a reason already
 // has something better than one: FromLexicalSearchCandidates hands back the rejected
-// candidates themselves, which carry their key, their score and their vector, where an
+// candidates themselves, which carry their key, their score and their position, where an
 // error would carry a sentence.
-func (c Candidate) IsValidForVectorSearch() bool { return c.embedding.named() }
+func (c Candidate) IsValidForVectorSearch() bool { return c.chunk.vec != nil }
 
 // vectorFault says why a candidate cannot be ranked by a vector. There is one reason
-// left: it has none.
+// left: its chunk carries none.
 //
 // The other four are gone from here and cannot recur, because the value that would have
 // failed them cannot be constructed. That is the same shape as Chunk: the zero value is
 // the only one another package can build, and it is the only one refused.
 func (c Candidate) vectorFault() error {
-	if !c.embedding.named() {
+	if c.chunk.vec == nil {
 		return fmt.Errorf("%w: %q", ErrNilVector, c.Key())
 	}
 	return nil
@@ -185,65 +159,49 @@ func (c Candidate) vectorFault() error {
 // similarity to the query computed, not by being assembled and scored afterwards.
 //
 // The conditions under which a candidate is valid for vector search are exactly the
-// conditions under which this computation is possible — a vector that is missing,
-// empty, non-finite or without a norm has no cosine — so there is no separate
-// validation step here, only the same question asked of both operands, plus the one
-// question that is about the PAIR: whether they are the same width.
+// conditions under which this computation is possible — a chunk with no vector has
+// nothing to measure, and Cosine judges that together with the one question that is
+// about the PAIR, the width. There is no separate validation step here and no
+// key-agreement check either: the measured chunk carries its name and its vector as
+// ONE value, so there is no second key for the first to disagree with. That check —
+// and ErrMismatchedEmbedding, the error only it could raise — went with the second
+// copy of the name.
 //
-// # The query is checked per call
+// # The query is a chunk like any other
 //
-// It would be cheaper to check the query vector once per search and trust it
-// afterwards. This does not, and the reason is the package doc's: a function that
-// trusted one of its arguments would be a rule established somewhere else, and
-// "somewhere else" is where the four commits before this type put it. The cost is one
-// extra pass over the query vector per candidate, on a path that already reads both
-// vectors twice; it is measured in the report rather than assumed.
+// It arrives as a Chunk — a named vector at no position — so the same Cosine that
+// compares two candidates compares it to a part. A query chunk with no vector is
+// refused by that same judgement (ErrNilVector), in the same place every other
+// missing vector is.
 //
-// The query is checked AS a candidate, keyed "query", because the conditions are the
-// candidate's own and stating them twice is the thing being avoided. It is never
-// admitted to anything.
+// # It takes a RESOLVED chunk, and therefore cannot be handed half a measurement
 //
-// # It takes a RESOLVED Chunk, and therefore cannot be handed half a measurement
-//
-// A similarity is between the query and ONE PART of a document, so the caller says
-// which part — and a caller that has no partition has not measured a part and has
-// nothing to be scored. A provisional chunk is refused here (ErrUnresolvedChunk), as is
-// an unnamed one, both before a candidate exists.
+// A similarity is between the query and ONE PART of a document, so the caller hands
+// in the part — and a caller that has no partition has not measured a part and has
+// nothing to be scored. A provisional chunk is refused here (ErrUnresolvedChunk), as
+// is an unnamed one, both before a candidate exists.
 //
 // That is what makes "every candidate in a VectorSearchCandidates names a resolved
 // part" true rather than customary: this and FromLexicalSearchCandidates are the only
 // two functions that build one, both require resolution, and every later stage
 // re-emits what they made.
 //
-// The returned candidate carries the vector it was measured with, uncopied, on the
-// same terms as everything else here: see Add.
-func CalcRelevanceBetween(query, measured Embedding, chunk Chunk) (Candidate, error) {
-	if !chunk.names() {
+// The returned candidate carries the chunk it was measured on — vector included,
+// uncopied, on the same terms as everything else here: see Add.
+func CalcRelevanceBetween(query, measured Chunk) (Candidate, error) {
+	if !measured.names() {
 		return Candidate{}, ErrUnnamedChunk
 	}
-	if !chunk.Resolved() {
-		return Candidate{}, fmt.Errorf("%w: %q", ErrUnresolvedChunk, chunk.Key())
-	}
-	if !query.named() || !measured.named() {
-		return Candidate{}, fmt.Errorf("%w: %q", ErrNilVector, chunk.Key())
-	}
-	// The chunk and the embedding must name the same file. Both arguments carry a key
-	// now, so this is checkable at all — and it is the pairing fault the preceding read
-	// found at hybrid_search.go:518-525, where a missing map entry produced a zero
-	// record whose part still named ordinal 0 of the right path, beside a vector
-	// belonging to nothing.
-	if measured.Key() != chunk.Key() {
-		return Candidate{}, fmt.Errorf("%w: the chunk names %q, the vector names %q",
-			ErrMismatchedEmbedding, chunk.Key(), measured.Key())
+	if !measured.Resolved() {
+		return Candidate{}, fmt.Errorf("%w: %q", ErrUnresolvedChunk, measured.Key())
 	}
 	sim, err := Cosine(query, measured)
 	if err != nil {
-		return Candidate{}, err
+		return Candidate{}, fmt.Errorf("%w (%q)", err, measured.Key())
 	}
 	return Candidate{
-		chunk:     chunk,
+		chunk:     measured,
 		relevance: sim,
-		embedding: measured,
 	}, nil
 }
 
@@ -333,34 +291,31 @@ func CalcRelevanceBetween(query, measured Embedding, chunk Chunk) (Candidate, er
 // RRF fuses by RANK, so what has to survive the conversion is the order, and the score
 // that explains that order has to survive with it or the set stops being able to say
 // what ranked it.
-func FromLexicalSearchCandidates(l LexicalSearchCandidates, measured func(Chunk) ([]float64, Chunk)) (VectorSearchCandidates, LexicalSearchCandidates) {
+func FromLexicalSearchCandidates(l LexicalSearchCandidates, measured func(Chunk) Chunk) (VectorSearchCandidates, LexicalSearchCandidates) {
 	accepted := make([]Candidate, 0, l.base.Len())
 	rejected := make([]Candidate, 0)
 	dims := 0
 	for _, it := range l.base.items {
-		// The candidate that WOULD be admitted: this file's own BM25 score, kept, with
-		// the resolved position and the vector of the part it resolved to. Asking it
-		// whether it is valid is the same question Add asks, of the same method — see
-		// IsValidForVectorSearch.
-		var v []float64
+		// The candidate that WOULD be admitted: this file's own BM25 score, kept, on
+		// the resolved chunk the lookup produced — which carries the vector of the
+		// part it resolved to, because a resolved position and its vector come out of
+		// ONE record read. Asking it whether it is valid is the same question Add
+		// asks, of the same method — see IsValidForVectorSearch.
 		var chunk Chunk
 		if measured != nil {
-			v, chunk = measured(it.chunk)
+			chunk = measured(it.chunk)
 		}
-		// An unusable vector yields the zero Embedding, which is exactly what the
-		// rejection below tests for: the conditions are applied once, where the value
-		// is made, not re-applied here.
-		emb, _ := NewEmbedding(chunk.Key(), v)
-		cd := Candidate{chunk: chunk, relevance: it.relevance, embedding: emb}
+		cd := Candidate{chunk: chunk, relevance: it.relevance}
 		if !chunk.Resolved() || chunk.Key() != it.Key() ||
-			!cd.IsValidForVectorSearch() || (dims != 0 && emb.Width() != dims) {
+			!cd.IsValidForVectorSearch() || (dims != 0 && chunk.vec.Width() != dims) {
 			// The REJECTED candidate is the input, not this one: it goes back to a
-			// set that constrains nothing, so it keeps the vector it arrived with
-			// (usually none) rather than the one that failed to qualify it.
+			// set that constrains nothing, so it keeps the chunk it arrived with
+			// (provisional, vector-less) rather than the one that failed to qualify
+			// it.
 			rejected = append(rejected, it)
 			continue
 		}
-		dims = emb.Width()
+		dims = chunk.vec.Width()
 		accepted = append(accepted, cd)
 	}
 	return fromAdmitted(accepted), fromAdmittedLexical(rejected)
@@ -391,7 +346,7 @@ func fromAdmitted(items []Candidate) VectorSearchCandidates {
 	var out VectorSearchCandidates
 	out.base = baseFromAdmitted(items)
 	if len(items) > 0 {
-		out.dims = items[0].embedding.Width()
+		out.dims = items[0].chunk.vec.Width()
 	}
 	return out
 }

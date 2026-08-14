@@ -75,7 +75,7 @@ func TestSeatRedundancy(t *testing.T) {
 		}
 		v, verr := emb.Embed(ctx, text)
 		require.NoError(t, verr)
-		return v.Values
+		return v.Values()
 	}
 
 	// --- A. the pinned GitCote set ---

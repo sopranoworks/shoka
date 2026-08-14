@@ -37,6 +37,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // RoundTrip is one LLM call: how long it took and how much text went each way.
@@ -189,7 +190,7 @@ type timedEmbedder struct {
 	rec   *phaseRecorder
 }
 
-func (e *timedEmbedder) Embed(ctx context.Context, text string) (*llm.EmbeddingVector, error) {
+func (e *timedEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	start := time.Now()
 	v, err := e.inner.Embed(ctx, text)
 	e.rec.addEmbed(time.Since(start))
@@ -199,10 +200,10 @@ func (e *timedEmbedder) Embed(ctx context.Context, text string) (*llm.EmbeddingV
 // EmbedBatch forwards the batch interface when the inner embedder has it. Dropping it would
 // turn one request per index pass into one per chunk, which is a large and silent change to
 // what is being measured — the same class of mistake as dropping BudgetedCorpus.
-func (e *timedEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*llm.EmbeddingVector, error) {
+func (e *timedEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error) {
 	b, ok := e.inner.(llm.BatchEmbedder)
 	if !ok {
-		out := make([]*llm.EmbeddingVector, 0, len(texts))
+		out := make([]*vector.EvaluationVector, 0, len(texts))
 		for _, t := range texts {
 			v, err := e.Embed(ctx, t)
 			if err != nil {

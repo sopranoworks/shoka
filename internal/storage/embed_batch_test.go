@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -53,14 +54,14 @@ type batchingEmbedder struct {
 	failBatch error
 }
 
-func (b *batchingEmbedder) Embed(_ context.Context, text string) (*llm.EmbeddingVector, error) {
+func (b *batchingEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
 	b.mu.Lock()
 	b.singles++
 	b.mu.Unlock()
-	return &llm.EmbeddingVector{Model: "batch-test", Dimensions: b.dims, Values: batchTestVector(text, b.dims)}, nil
+	return vector.New(batchTestVector(text, b.dims))
 }
 
-func (b *batchingEmbedder) EmbedBatch(_ context.Context, texts []string) ([]*llm.EmbeddingVector, error) {
+func (b *batchingEmbedder) EmbedBatch(_ context.Context, texts []string) ([]*vector.EvaluationVector, error) {
 	b.mu.Lock()
 	b.sizes = append(b.sizes, len(texts))
 	fail := b.failBatch
@@ -68,9 +69,13 @@ func (b *batchingEmbedder) EmbedBatch(_ context.Context, texts []string) ([]*llm
 	if fail != nil {
 		return nil, fail
 	}
-	out := make([]*llm.EmbeddingVector, len(texts))
+	out := make([]*vector.EvaluationVector, len(texts))
 	for i, t := range texts {
-		out[i] = &llm.EmbeddingVector{Model: "batch-test", Dimensions: b.dims, Values: batchTestVector(t, b.dims)}
+		ev, err := vector.New(batchTestVector(t, b.dims))
+		if err != nil {
+			return nil, err
+		}
+		out[i] = ev
 	}
 	return out, nil
 }
@@ -90,11 +95,11 @@ type singleOnlyEmbedder struct {
 	calls int
 }
 
-func (o *singleOnlyEmbedder) Embed(_ context.Context, text string) (*llm.EmbeddingVector, error) {
+func (o *singleOnlyEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
 	o.mu.Lock()
 	o.calls++
 	o.mu.Unlock()
-	return &llm.EmbeddingVector{Model: "batch-test", Dimensions: o.dims, Values: batchTestVector(text, o.dims)}, nil
+	return vector.New(batchTestVector(text, o.dims))
 }
 
 func (o *singleOnlyEmbedder) callCount() int {
@@ -149,7 +154,7 @@ func snapshotIndex(t *testing.T, s *FSGitStorage, paths []string) map[string][]s
 		require.NotEmpty(t, chunks, "no chunks stored for %s", p)
 		rows := make([]string, 0, len(chunks))
 		for _, c := range chunks {
-			rows = append(rows, fmt.Sprintf("%d:%d-%d:%v", c.Ordinal, c.StartLine, c.EndLine, c.Vector))
+			rows = append(rows, fmt.Sprintf("%d:%d-%d:%v:%v", c.Part().Ordinal(), c.Span().StartLine, c.Span().EndLine, c.Vector().Values(), c.Vector().Norm()))
 		}
 		out[p] = rows
 	}

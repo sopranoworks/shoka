@@ -12,19 +12,18 @@ import (
 	"github.com/sopranoworks/shoka/internal/utils"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // classifierEmbedAdapter adapts librarian.Classifier to librariansrc.ChunkEmbedder.
+// It is a method rename and nothing else now: both sides speak *vector.EvaluationVector,
+// so the vector passes through untouched, norm and all.
 type classifierEmbedAdapter struct {
 	c librarian.Classifier
 }
 
-func (a classifierEmbedAdapter) EmbedText(ctx context.Context, text string) ([]float64, error) {
-	vec, err := a.c.Embed(ctx, text)
-	if err != nil {
-		return nil, err
-	}
-	return vec.Values, nil
+func (a classifierEmbedAdapter) EmbedText(ctx context.Context, text string) (*vector.EvaluationVector, error) {
+	return a.c.Embed(ctx, text)
 }
 
 var _ librariansrc.ChunkEmbedder = classifierEmbedAdapter{}

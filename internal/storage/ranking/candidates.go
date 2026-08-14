@@ -115,23 +115,18 @@ var ErrDuplicateKey = errors.New("ranking: candidate's key is already in the set
 // ranking, not about any one member of it, so VectorSearchCandidates.Add asks the
 // candidate what it is and then adds the one requirement only a set can have.
 type Candidate struct {
-	// chunk is which document this candidate refers to and which part of it — the
-	// D and the p of Sim(Q, Chunk(D, p)). It is also the candidate's identity: Key
+	// chunk is which document this candidate refers to, which part of it — the
+	// D and the p of Sim(Q, Chunk(D, p)) — and the vector that part embedded to,
+	// when a vector search produced it. It is also the candidate's identity: Key
 	// is the chunk's path, and the ranking's uniqueness is over files.
 	//
 	// Every candidate names one, whichever half produced it, and admit refuses one
-	// that does not. A vector is what SOME part of a document embedded to, so a
-	// candidate carrying a vector and no part could not say what it had measured;
-	// and a candidate carrying no vector still refers to a part, because BM25's
-	// score is built from terms that are somewhere in the document.
+	// that does not. The vector lives INSIDE the chunk because a vector is what
+	// some part of a document embedded to: the name is carried once, so there is no
+	// second key to check the first against — which is what deleted
+	// CalcRelevanceBetween's key-agreement check and the error it raised.
 	chunk     Chunk
 	relevance float64
-	// embedding is the named vector this candidate was measured on, or the zero
-	// Embedding when it carries none. It is one value rather than a loose []float64
-	// because a vector and what it is of are one fact: a candidate holding a vector
-	// whose key was somebody else's could not say what it had measured, and no call
-	// site can now express that.
-	embedding Embedding
 }
 
 // FileRef identifies the file a candidate refers to.

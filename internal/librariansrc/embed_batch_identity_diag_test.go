@@ -30,6 +30,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -39,7 +40,7 @@ import (
 // arms then talk to the same model on the same machine at the same time.
 type singleOnly struct{ inner llm.Embedder }
 
-func (s singleOnly) Embed(ctx context.Context, text string) (*llm.EmbeddingVector, error) {
+func (s singleOnly) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	return s.inner.Embed(ctx, text)
 }
 
@@ -91,10 +92,10 @@ func TestEmbedBatchIdentity(t *testing.T) {
 	for i, text := range texts {
 		single, serr := real.Embed(ctx, text)
 		require.NoError(t, serr)
-		require.Equal(t, single.Dimensions, batched[i].Dimensions)
-		assert.Equal(t, single.Values, batched[i].Values,
+		require.Equal(t, single.Width(), batched[i].Width())
+		assert.Equal(t, single.Values(), batched[i].Values(),
 			"chunk %d (%d bytes) embedded differently in a batch than alone", i, len(text))
-		if assert.ObjectsAreEqual(single.Values, batched[i].Values) {
+		if assert.ObjectsAreEqual(single.Values(), batched[i].Values()) {
 			identical++
 		}
 	}

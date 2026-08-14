@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/internal/storage/ranking"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,7 +28,7 @@ func newFakeEmbedder(dims int) *fakeEmbedder {
 	return &fakeEmbedder{dimensions: dims}
 }
 
-func (f *fakeEmbedder) Embed(_ context.Context, text string) (*llm.EmbeddingVector, error) {
+func (f *fakeEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -44,11 +45,7 @@ func (f *fakeEmbedder) Embed(_ context.Context, text string) (*llm.EmbeddingVect
 			vec[i] = float64(text[i]) / 255.0
 		}
 	}
-	return &llm.EmbeddingVector{
-		Model:      "test-model",
-		Dimensions: f.dimensions,
-		Values:     vec,
-	}, nil
+	return vector.New(vec)
 }
 
 func (f *fakeEmbedder) callCount() int {
@@ -174,7 +171,7 @@ func TestVector_WriteEnqueuesAndWorkerProcesses(t *testing.T) {
 	chunks, err := st.FileChunks("a.md")
 	require.NoError(t, err)
 	require.NotEmpty(t, chunks)
-	assert.Len(t, chunks[0].Vector, 4)
+	assert.Equal(t, 4, chunks[0].Vector().Width())
 }
 
 func TestVector_DeleteRemovesEntry(t *testing.T) {
@@ -321,7 +318,7 @@ func TestVector_ModelChange_DiscardsStore(t *testing.T) {
 	st2, err := vectorindex.Create(p, "ns", "proj", "old-model", 4)
 	require.NoError(t, err)
 	require.NoError(t, st2.PutFileChunks("a.md", []byte("h"),
-		[]vectorindex.ChunkVec{{Ordinal: 0, Vector: []float64{1, 2, 3, 4}}}))
+		[]ranking.Chunk{mustStoredChunk(t, "z.md", 0, ranking.Span{}, []float64{1, 2, 3, 4})}))
 	s.registerVectorStore("ns", "proj", st2)
 
 	// Write again — the worker detects model mismatch and discards the store

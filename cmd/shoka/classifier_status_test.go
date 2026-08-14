@@ -10,12 +10,13 @@ import (
 	"github.com/sopranoworks/shoka/internal/libstatus"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 type fakeEmbedder struct{}
 
-func (fakeEmbedder) Embed(context.Context, string) (*llm.EmbeddingVector, error) {
-	return &llm.EmbeddingVector{}, nil
+func (fakeEmbedder) Embed(context.Context, string) (*vector.EvaluationVector, error) {
+	return vector.New([]float64{1})
 }
 
 func quietLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }

@@ -23,6 +23,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // Config is one matrix CELL and the baseline/diff key. Every field that can change
@@ -196,12 +197,8 @@ func (w *benchWriter) CommitTime(path string) (time.Time, error) {
 // embedAdapter adapts an llm.Embedder to the corpus chunk-filter's ChunkEmbedder.
 type embedAdapter struct{ e llm.Embedder }
 
-func (a embedAdapter) EmbedText(ctx context.Context, text string) ([]float64, error) {
-	vec, err := a.e.Embed(ctx, text)
-	if err != nil {
-		return nil, err
-	}
-	return vec.Values, nil
+func (a embedAdapter) EmbedText(ctx context.Context, text string) (*vector.EvaluationVector, error) {
+	return a.e.Embed(ctx, text)
 }
 
 // RunTrial runs one Case at one Config through the REAL librarian path — a fresh

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/chunking"
+	"github.com/sopranoworks/shoka/internal/storage/ranking"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/stretchr/testify/require"
 )
@@ -107,7 +108,7 @@ func TestTheResolutionOpensNoDocument(t *testing.T) {
 			h.Path, lexAt[h.Path])
 
 		want := parts[h.Path]
-		require.Equal(t, want.Ordinal, v.At.Ordinal, "%s: the part containing the offset", h.Path)
+		require.Equal(t, want.Ordinal, v.At.Part().Ordinal(), "%s: the part containing the offset", h.Path)
 
 		ch, ok := resolvedChunkAt(h.Path, v.At, lexAt[h.Path], s.log())
 		require.True(t, ok)
@@ -116,11 +117,14 @@ func TestTheResolutionOpensNoDocument(t *testing.T) {
 			"%s: located within the part by subtraction", h.Path)
 
 		// The vector travels by reference from the record the resolution read, as it
-		// always has. Checked rather than assumed: the ranking's own re-emissions are
-		// covered by ranking/aliasing_test.go, and this is the seam that feeds them.
-		ref := chunkRef{Vector: v.At.Vector, Chunk: ch}
-		require.NotEmpty(t, ref.Vector)
-		require.Same(t, &v.At.Vector[0], &ref.Vector[0],
+		// always has — resolution carries the SAME *EvaluationVector through, so the
+		// candidate and the record name one array. Checked rather than assumed: the
+		// ranking's own re-emissions are covered by ranking/aliasing_test.go, and this
+		// is the seam that feeds them.
+		require.NotNil(t, ch.Vector())
+		require.Same(t, v.At.Vector(), ch.Vector(),
+			"%s: resolution must carry the record's vector, not copy it", h.Path)
+		require.Same(t, &v.At.Vector().Values()[0], &ch.Vector().Values()[0],
 			"%s: the candidate's vector must share the record's array, not copy it", h.Path)
 	}
 }
@@ -147,11 +151,12 @@ func TestEachDocumentIsReadOnceWhenItIsWritten(t *testing.T) {
 		split := chunking.SplitHeadings(string(data), 0)
 		require.Len(t, stored, len(split))
 		for i, c := range stored {
-			require.Equal(t, split[i].StartByte, c.StartByte, "%s chunk %d start", path, i)
-			require.Equal(t, split[i].EndByte, c.EndByte, "%s chunk %d end", path, i)
-			require.Equal(t, split[i].StartLine, c.StartLine, "%s chunk %d start line", path, i)
-			require.Equal(t, string(data[c.StartByte:c.EndByte]),
-				strings.Join(strings.Split(string(data), "\n")[c.StartLine:c.EndLine], "\n"),
+			span := c.Span()
+			require.Equal(t, split[i].StartByte, span.StartByte, "%s chunk %d start", path, i)
+			require.Equal(t, split[i].EndByte, span.EndByte, "%s chunk %d end", path, i)
+			require.Equal(t, split[i].StartLine, span.StartLine, "%s chunk %d start line", path, i)
+			require.Equal(t, string(data[span.StartByte:span.EndByte]),
+				strings.Join(strings.Split(string(data), "\n")[span.StartLine:span.EndLine], "\n"),
 				"%s chunk %d: the stored byte span is the stored line span", path, i)
 		}
 	}
@@ -192,18 +197,16 @@ func bytePositionFixture(t *testing.T) (*FSGitStorage, *vectorindex.Store, map[s
 		require.Len(t, split, 3)
 		parts[path] = split[where]
 
-		chunks := make([]vectorindex.ChunkVec, len(split))
+		chunks := make([]ranking.Chunk, len(split))
 		for c, ch := range split {
 			v := []float64{0.1, 0, 0, 0}
 			v[(c+1)%4] = 1
-			chunks[c] = vectorindex.ChunkVec{
-				Ordinal:   ch.Ordinal,
+			chunks[c] = mustStoredChunk(t, path, ch.Ordinal, ranking.Span{
 				StartLine: ch.StartLine,
 				EndLine:   ch.EndLine,
 				StartByte: ch.StartByte,
 				EndByte:   ch.EndByte,
-				Vector:    v,
-			}
+			}, v)
 		}
 		require.NoError(t, st.PutFileChunks(path, []byte(path), chunks))
 	}

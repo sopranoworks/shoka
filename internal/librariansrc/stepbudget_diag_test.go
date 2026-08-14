@@ -27,6 +27,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // recordingClient wraps a real llm.Client and keeps the full request/response
@@ -143,12 +144,8 @@ func oneLine(s string, n int) string {
 // embedDiag adapts an llm.Embedder to the corpus chunk filter.
 type embedDiag struct{ e llm.Embedder }
 
-func (a embedDiag) EmbedText(ctx context.Context, text string) ([]float64, error) {
-	v, err := a.e.Embed(ctx, text)
-	if err != nil {
-		return nil, err
-	}
-	return v.Values, nil
+func (a embedDiag) EmbedText(ctx context.Context, text string) (*vector.EvaluationVector, error) {
+	return a.e.Embed(ctx, text)
 }
 
 func diagEnv(key, def string) string {

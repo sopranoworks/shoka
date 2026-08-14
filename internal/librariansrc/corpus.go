@@ -17,6 +17,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // Store is the minimal slice of the storage layer the adapter needs.
@@ -66,7 +67,7 @@ type HybridSearcher interface {
 // embedding call. Absence of the capability, of the index, or of the file's chunks all
 // mean "no anchor", and the hit keeps only the anchors it already had.
 type QuestionAnchorer interface {
-	BestChunkFor(namespace, projectName, path string, vec []float64) (int, bool)
+	BestChunkFor(namespace, projectName, path string, vec *vector.EvaluationVector) (int, bool)
 }
 
 // Corpus adapts one Shoka project to librarian.Corpus.
@@ -85,7 +86,7 @@ type Corpus struct {
 	// many searches the loop issues. questionVecTried distinguishes "not yet embedded"
 	// from "embedding failed" so a broken embedder is not retried on every search.
 	questionMu       sync.Mutex
-	questionVec      []float64
+	questionVec      *vector.EvaluationVector
 	questionVecTried bool
 
 	// lastCoverage is the lexical coverage of the most recent Search, for
@@ -407,7 +408,7 @@ func (c *Corpus) populateQuestionAnchors(ctx context.Context, hits []librarian.H
 		return
 	}
 	vec := c.questionVector(ctx)
-	if len(vec) == 0 {
+	if vec == nil {
 		return
 	}
 	for i := range hits {
@@ -422,7 +423,7 @@ func (c *Corpus) populateQuestionAnchors(ctx context.Context, hits []librarian.H
 // of the same Corpus. A failure is cached too — the loop issues several searches, and
 // re-embedding against a backend that just failed would add latency to every one of
 // them for the same nil.
-func (c *Corpus) questionVector(ctx context.Context) []float64 {
+func (c *Corpus) questionVector(ctx context.Context) *vector.EvaluationVector {
 	c.questionMu.Lock()
 	defer c.questionMu.Unlock()
 	if c.questionVecTried {
@@ -448,7 +449,7 @@ func (c *Corpus) questionVector(ctx context.Context) []float64 {
 func (c *Corpus) QuestionAnchorState() (tried, ok bool) {
 	c.questionMu.Lock()
 	defer c.questionMu.Unlock()
-	return c.questionVecTried, len(c.questionVec) > 0
+	return c.questionVecTried, c.questionVec != nil
 }
 
 // hitsFromMatches maps ranked storage matches to librarian hits, preserving R1's

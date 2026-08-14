@@ -15,6 +15,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/ranking"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // VectorIndexConfig holds the embedder configuration needed to operate the
@@ -515,23 +516,27 @@ func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, 
 		return 0, err
 	}
 	dims := 0
-	cvs := make([]vectorindex.ChunkVec, 0, len(chunks))
+	cvs := make([]ranking.Chunk, 0, len(chunks))
 	for i, ch := range chunks {
-		dims = vecs[i].Dimensions
-		s.vecDimOnce.Do(func() { s.vecResolvedDims = vecs[i].Dimensions })
-		cvs = append(cvs, vectorindex.ChunkVec{
-			Ordinal:   ch.Ordinal,
+		dims = vecs[i].Width()
+		s.vecDimOnce.Do(func() { s.vecResolvedDims = vecs[i].Width() })
+		// Both spans, straight from the splitter. The byte span is what a search
+		// resolves a lexical position against; the line span is what a result
+		// reports. Neither is derived from the other here — deriving one would
+		// mean reading the document, which is the read the byte-span change exists
+		// to remove. The vector arrives with its norm settled by the embedder, and
+		// the store will write both.
+		sc, scErr := ranking.NewStoredChunk(ranking.FileRef{Path: rel}, ch.Ordinal, ranking.Span{
 			StartLine: ch.StartLine,
 			EndLine:   ch.EndLine,
-			// Both spans, straight from the splitter. The byte span is what a search
-			// resolves a lexical position against; the line span is what a result
-			// reports. Neither is derived from the other here — deriving one would
-			// mean reading the document, which is the read this whole change exists
-			// to remove.
 			StartByte: ch.StartByte,
 			EndByte:   ch.EndByte,
-			Vector:    vecs[i].Values,
-		})
+		}, vecs[i])
+		if scErr != nil {
+			s.vecFailedEmbed.Add(1)
+			return dims, fmt.Errorf("vectorindex: chunk %d of %q: %w", ch.Ordinal, rel, scErr)
+		}
+		cvs = append(cvs, sc)
 	}
 
 	st, stErr := s.vectorFor(namespace, projectName)
@@ -582,8 +587,8 @@ const vectorEmbedBatch = 16
 // vectors that come back are byte-identical (TestEmbedBatch_MatchesSingle pins that
 // against a live embedder). Batching changes what the transport carries, not what is
 // indexed.
-func (s *FSGitStorage) embedChunks(ctx context.Context, cfg *VectorIndexConfig, chunks []chunking.Chunk) ([]*llm.EmbeddingVector, error) {
-	out := make([]*llm.EmbeddingVector, len(chunks))
+func (s *FSGitStorage) embedChunks(ctx context.Context, cfg *VectorIndexConfig, chunks []chunking.Chunk) ([]*vector.EvaluationVector, error) {
+	out := make([]*vector.EvaluationVector, len(chunks))
 	batcher, canBatch := cfg.Embedder.(llm.BatchEmbedder)
 	if !canBatch {
 		for i, ch := range chunks {
@@ -682,27 +687,25 @@ func (s *FSGitStorage) VectorSearch(ctx context.Context, namespace, projectName,
 // keeping files whose best score is >= the configured floor, sorted descending
 // and truncated to limit. No embedding — the query vector is reused across the
 // per-exact-path scoring in hybrid search too.
-func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, query ranking.Embedding, limit int) ([]VectorSearchResult, error) {
+func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, query ranking.Chunk, limit int) ([]VectorSearchResult, error) {
 	if limit <= 0 {
 		limit = 10
 	}
 	best := make(map[string]VectorSearchResult)
-	err := st.ForEachChunk(func(path string, c vectorindex.ChunkVec) {
-		// A stored vector that has no cosine — empty, non-finite, no norm, or of the
-		// query's width — yields NO similarity, and the chunk is SKIPPED. It used to
-		// score 0 and compete: cosineSimilarity had no way to say "not comparable"
-		// other than returning a number, and 0 is a real cosine.
-		//
-		// One call, and therefore one traversal of the stored vector. This scan reads
-		// every chunk of every file in the project, so what it does per component is
-		// multiplied by the whole index — and it does not keep the vector, it keeps the
-		// number, which is why it measures rather than names.
-		sim, cerr := ranking.MeasureAgainst(query, path, c.Vector)
+	err := st.ForEachChunk(func(c ranking.Chunk) {
+		// A stored chunk arrives COMPLETE — its vector and the norm that was settled
+		// when it was embedded — or not at all: a record with no usable vector was
+		// refused at decode, so there is nothing here to guard. The comparison is one
+		// dot product; the judgement (a query of a different width, or a query with
+		// no vector at all) lives inside Cosine and yields NO similarity — the chunk
+		// is SKIPPED, never scored 0, because 0 is a real cosine.
+		sim, cerr := ranking.Cosine(query, c)
 		if cerr != nil {
 			return
 		}
-		if b, ok := best[path]; !ok || sim > b.Similarity {
-			best[path] = VectorSearchResult{Path: path, Similarity: sim, StartLine: c.StartLine, EndLine: c.EndLine}
+		if b, ok := best[c.Key()]; !ok || sim > b.Similarity {
+			span := c.Span()
+			best[c.Key()] = VectorSearchResult{Path: c.Key(), Similarity: sim, StartLine: span.StartLine, EndLine: span.EndLine}
 		}
 	})
 	if err != nil {
@@ -755,17 +758,17 @@ func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, query ranking.E
 // would otherwise have to be read again to resolve that offset against the file's parts
 // — the records are already in hand, so the second map comes free. A nil offsets, or a
 // path absent from it, simply resolves nothing.
-func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, query ranking.Embedding, limit int, offsets map[string]int) ([]VectorSearchResult, map[string]vectorindex.ChunkVec, map[string]vectorindex.ChunkVec, error) {
+func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, query ranking.Chunk, limit int, offsets map[string]int) ([]VectorSearchResult, map[string]ranking.Chunk, map[string]ranking.Chunk, error) {
 	results, err := s.vectorSearchChunks(st, query, limit)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	chunks := make(map[string]vectorindex.ChunkVec, len(results))
-	at := make(map[string]vectorindex.ChunkVec)
+	chunks := make(map[string]ranking.Chunk, len(results))
+	at := make(map[string]ranking.Chunk)
 	for _, r := range results {
 		v := s.chunkVecsForPath(st, r.Path, query, atOf(offsets, r.Path))
 		if v.Found {
-			chunks[r.Path] = v.BestVec
+			chunks[r.Path] = v.BestChunk
 		}
 		if v.Resolved {
 			at[r.Path] = v.At
@@ -781,12 +784,13 @@ func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, query ranki
 // passage by the question costs one embedding for the question and a map lookup per
 // candidate — never a per-candidate embedding call. Absence is reported, not papered
 // over: a caller with no anchor falls back to the anchors it already had.
-func (s *FSGitStorage) BestChunkFor(namespace, projectName, path string, vec []float64) (int, bool) {
-	// The caller hands in a raw slice — it is the reranker's anchor vector, from
-	// outside this package — so this is the boundary where it becomes a named one. An
-	// anchor with no cosine reports absence, which is what this function already did
-	// for every other kind of missing anchor.
-	q, qerr := ranking.NewEmbedding(queryEmbeddingKey, vec)
+func (s *FSGitStorage) BestChunkFor(namespace, projectName, path string, vec *vector.EvaluationVector) (int, bool) {
+	// The anchor vector arrives with its norm already settled — the embedder
+	// computed it once, when the question was embedded — so wrapping it as the query
+	// chunk is a pointer copy per call, not a traversal per hit. An anchor with no
+	// vector reports absence, which is what this function already did for every
+	// other kind of missing anchor.
+	q, qerr := queryEmbedding(vec)
 	if qerr != nil {
 		return 0, false
 	}
@@ -805,7 +809,7 @@ func (s *FSGitStorage) BestChunkFor(namespace, projectName, path string, vec []f
 // query vector, with NO floor — so a low-similarity exact hit (a file that
 // contains the query term but is off-topic) keeps its true low score, preserving
 // the two-axis principle. ok=false when the file has no stored chunks yet.
-func (s *FSGitStorage) bestChunkForPath(st *vectorindex.Store, path string, query ranking.Embedding) (VectorSearchResult, bool) {
+func (s *FSGitStorage) bestChunkForPath(st *vectorindex.Store, path string, query ranking.Chunk) (VectorSearchResult, bool) {
 	best, _, found := s.bestChunkVecForPath(st, path, query)
 	return best, found
 }
@@ -819,9 +823,9 @@ func (s *FSGitStorage) bestChunkForPath(st *vectorindex.Store, path string, quer
 // which is how a candidate ended up unable to say which part of the file it had been
 // scored on. Nothing had to be looked up again to fix that; the value was being
 // dropped one line after it was read.
-func (s *FSGitStorage) bestChunkVecForPath(st *vectorindex.Store, path string, query ranking.Embedding) (VectorSearchResult, vectorindex.ChunkVec, bool) {
+func (s *FSGitStorage) bestChunkVecForPath(st *vectorindex.Store, path string, query ranking.Chunk) (VectorSearchResult, ranking.Chunk, bool) {
 	v := s.chunkVecsForPath(st, path, query, -1)
-	return v.Best, v.BestVec, v.Found
+	return v.Best, v.BestChunk, v.Found
 }
 
 // pathChunkView is what ONE read of a path's chunk records yields. Both questions the
@@ -830,12 +834,12 @@ func (s *FSGitStorage) bestChunkVecForPath(st *vectorindex.Store, path string, q
 type pathChunkView struct {
 	// Best is the chunk that scores highest against the query — what the RESULT
 	// reports as the file's similarity and its chunk span.
-	Best    VectorSearchResult
-	BestVec vectorindex.ChunkVec
+	Best      VectorSearchResult
+	BestChunk ranking.Chunk
 	// At is the chunk whose byte span CONTAINS the requested offset. It is what a
 	// provisional chunk resolves to, and its vector is the one the converted lexical
 	// candidate is ranked by.
-	At vectorindex.ChunkVec
+	At ranking.Chunk
 	// Found says the file has stored chunks at all; Resolved says one of them contains
 	// the requested offset. They are separate because a file can have parts and still
 	// not have one covering a given offset — a stale index over an edited document —
@@ -856,26 +860,28 @@ type pathChunkView struct {
 // span. It used to be in lines, which meant the caller had to have a line — and the only
 // way to turn the byte offset a document scan produces into a line was to open the
 // document and count newlines from zero, once per candidate, per search.
-func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, query ranking.Embedding, at int) pathChunkView {
+func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, query ranking.Chunk, at int) pathChunkView {
 	chunks, err := st.FileChunks(path)
 	if err != nil || len(chunks) == 0 {
 		return pathChunkView{}
 	}
 	out := pathChunkView{Best: VectorSearchResult{Path: path}}
 	for _, c := range chunks {
-		sim, cerr := ranking.MeasureAgainst(query, path, c.Vector)
+		sim, cerr := ranking.Cosine(query, c)
 		if cerr != nil {
-			// Not comparable — a query of a different width, or none at all, or a
-			// stored vector with no cosine of its own. Found stays false, so the
-			// caller reports NO similarity rather than a fabricated zero.
+			// Not comparable — a query of a different width, or none at all. Found
+			// stays false, so the caller reports NO similarity rather than a
+			// fabricated zero. (A stored chunk with no usable vector never gets
+			// here: decode refused its record.)
 			continue
 		}
+		span := c.Span()
 		if !out.Found || sim > out.Best.Similarity {
-			out.Best = VectorSearchResult{Path: path, Similarity: sim, StartLine: c.StartLine, EndLine: c.EndLine}
-			out.BestVec = c
+			out.Best = VectorSearchResult{Path: path, Similarity: sim, StartLine: span.StartLine, EndLine: span.EndLine}
+			out.BestChunk = c
 			out.Found = true
 		}
-		if at >= 0 && !out.Resolved && at >= c.StartByte && at < c.EndByte {
+		if at >= 0 && !out.Resolved && at >= span.StartByte && at < span.EndByte {
 			out.At = c
 			out.Resolved = true
 		}
@@ -883,28 +889,23 @@ func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, quer
 	return out
 }
 
-// queryEmbeddingKey is what a query's vector is named. A query is not a file, so it has
-// no path; it needs a key only so a refusal can say which vector failed.
-//
-// It replaces ranking.queryChunk, which was a whole fabricated Chunk — path "query",
-// unresolved Part{} — existing for the same one purpose. A Chunk had to be invented
-// because Candidate was the lowest thing there was; an Embedding is one layer below, and
-// a query is one of those outright.
+// queryEmbeddingKey is what a query's chunk is named. A query is not a file, so it
+// has no path of its own; it carries this one so a refusal in a log can say which
+// side failed — which is where the name an error message uses comes from.
 const queryEmbeddingKey = "query"
 
-// queryEmbedding names a freshly-embedded query vector, once per search.
+// queryEmbedding wraps a freshly-embedded query vector as a Chunk, once per search:
+// a named vector at no position — a chunk like any other, which is what lets the one
+// Cosine serve the scan, the per-path scoring, the admission and MMR without a
+// second entry point.
 //
-// This is where the query's vector is validated, and it is the ONLY place. It used to be
-// checked once per candidate — deliberately, on the argument that a function trusting one
-// of its arguments would be a rule established somewhere else. That argument no longer
-// applies: nothing downstream trusts an argument, it receives a type that cannot be
-// invalid, which is the difference between a convention and a constructor.
-//
-// It also handles the *EmbeddingVector being nil, which nothing did before: the value was
-// dereferenced at the first use with no check between it and the embed call.
-func queryEmbedding(v *llm.EmbeddingVector) (ranking.Embedding, error) {
+// The VALIDATION happened where the vector was produced (vector.New, inside the
+// embedder's answer), so the only thing left to judge here is an Embedder
+// implementation returning (nil, nil) — which the interface permits and neither
+// shipped implementation does, and which used to be a panic at first dereference.
+func queryEmbedding(v *vector.EvaluationVector) (ranking.Chunk, error) {
 	if v == nil {
-		return ranking.Embedding{}, fmt.Errorf("%w: the embedder returned no vector", ranking.ErrNilVector)
+		return ranking.Chunk{}, fmt.Errorf("%w: the embedder returned no vector", ranking.ErrNilVector)
 	}
-	return ranking.NewEmbedding(queryEmbeddingKey, v.Values)
+	return ranking.NewChunk(ranking.FileRef{Path: queryEmbeddingKey}, ranking.Part{}, 0, v)
 }

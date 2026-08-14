@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/sopranoworks/shoka/internal/storage/ranking"
-	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 )
 
 // The MMR parameters this search ships with.
@@ -163,11 +162,12 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 
 	// Embed the query ONCE; reused for the semantic scan and per-exact-path scoring.
 	//
-	// queryEmb is the query as the ranking's own value. Nothing below takes a
-	// []float64: every comparison site takes this, which is what makes "the query is
-	// checked once, where it is named" a property of the signatures rather than a rule
-	// somebody has to keep.
-	var queryEmb ranking.Embedding
+	// queryEmb is the query as the ranking's own value: a Chunk — a named vector at
+	// no position, a chunk like any other. Nothing below takes a []float64: every
+	// comparison site takes this, which is what makes "the query is checked once,
+	// where it is named" a property of the signatures rather than a rule somebody
+	// has to keep.
+	var queryEmb ranking.Chunk
 	cfg := s.currentVecConfig()
 	queryVec, embErr := cfg.Embedder.Embed(ctx, query)
 	if embErr == nil {
@@ -210,11 +210,13 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	// snippet.
 	lexAt := lexicalOffsets(lexOrder)
 
-	// chunks holds the chunk this search selected for a path: its vector, and the
-	// ordinal that names it within the file. BM25 determines neither, so the lexical
-	// half's candidates take both from the lookup the flow already did while placing
-	// that hit's offset and snippet — no second scan, and never a re-embedding.
-	chunks := make(map[string]chunkRef)
+	// chunks holds the RESOLVED chunk this search selected for a path: the part, the
+	// position within it, and the vector that part embedded to — one value, because
+	// the record read that resolved the position had all of it in hand. BM25
+	// determines none of these, so the lexical half's candidates take the whole
+	// chunk from the lookup the flow already did while placing that hit's offset and
+	// snippet — no second scan, and never a re-embedding.
+	chunks := make(map[string]ranking.Chunk)
 
 	byPath := make(map[string]int, len(exact))
 	merged := make([]SearchMatch, 0, len(exact)+2*limit)
@@ -229,7 +231,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 				m.Similarity = &sim
 				if v.Resolved {
 					if part, ok := resolvedChunkAt(m.Path, v.At, lexAt[m.Path], s.log()); ok {
-						chunks[m.Path] = chunkRef{Vector: v.At.Vector, Chunk: part}
+						chunks[m.Path] = part
 					}
 				}
 				// Offset stays the literal substring's line — that is a real matched
@@ -278,7 +280,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 			if c, ok := semAt[r.Path]; ok {
 				if _, have := chunks[r.Path]; !have {
 					if part, named := resolvedChunkAt(r.Path, c, lexAt[r.Path], s.log()); named {
-						chunks[r.Path] = chunkRef{Vector: c.Vector, Chunk: part}
+						chunks[r.Path] = part
 					}
 				}
 			}
@@ -351,7 +353,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 				m.Snippet = s.chunkSnippet(namespace, projectName, h.Path, v.Best.StartLine, v.Best.EndLine)
 				if v.Resolved {
 					if part, ok := resolvedChunkAt(h.Path, v.At, lexAt[h.Path], s.log()); ok {
-						chunks[h.Path] = chunkRef{Vector: v.At.Vector, Chunk: part}
+						chunks[h.Path] = part
 					}
 				}
 			}
@@ -538,28 +540,22 @@ func OrderHybrid(merged []SearchMatch) []SearchMatch {
 // file without a vector by, so holding one is what made the file a candidate — and
 // every refusal is still handled, because "cannot fail" is a claim about this loop's
 // input and not a property of the type.
-func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]vectorindex.ChunkVec, query ranking.Embedding, log *slog.Logger) ranking.VectorSearchCandidates {
+func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]ranking.Chunk, query ranking.Chunk, log *slog.Logger) ranking.VectorSearchCandidates {
 	var out ranking.VectorSearchCandidates
 	for _, r := range sem {
 		ch := chunks[r.Path]
-		// The chunk that scored the file, and no finer position than it: the cosine was
-		// computed over the whole part, so the part's start is where the measurement is.
-		part, named := resolvedChunkAt(r.Path, ch, ch.StartByte, log)
+		// The chunk that scored the file, and no finer position than it: the cosine
+		// was computed over the whole part, so the part's start is where the
+		// measurement is. The chunk arrived from the record read COMPLETE — part,
+		// span and vector as one value — so the mismatch that used to be
+		// constructible here (a part naming ordinal 0 of the right file, beside a
+		// vector belonging to nothing) has no seam left to happen in: a path missing
+		// from chunks yields the zero Chunk, which names nothing and is refused.
+		part, named := resolvedChunkAt(r.Path, ch, ch.Span().StartByte, log)
 		if !named {
 			continue
 		}
-		// The vector and the name it belongs to, as one value. A path missing from
-		// chunks yields the zero ChunkVec, whose nil vector cannot be named — so the
-		// mismatch that used to be constructible here (a part naming ordinal 0 of the
-		// right file, beside a vector belonging to nothing) is refused before a
-		// candidate exists rather than after one does.
-		measured, merr := ranking.NewEmbedding(r.Path, ch.Vector)
-		if merr != nil {
-			log.Debug("hybrid search: semantic candidate not ranked",
-				slog.String("path", r.Path), slog.String("reason", merr.Error()))
-			continue
-		}
-		cd, err := ranking.CalcRelevanceBetween(query, measured, part)
+		cd, err := ranking.CalcRelevanceBetween(query, part)
 		if err == nil {
 			err = out.Add(cd)
 		}
@@ -625,13 +621,13 @@ func lexicalHalfCandidates(lexOrder []lexicalHit, log *slog.Logger) ranking.Lexi
 // puts it after the ranked material. What it stops being is a document MMR pretends
 // to have computed a redundancy for. The conversion hands back exactly those files
 // as a lexical set, which is how they can be counted here without a second mechanism.
-func rankableLexicalHalf(lex ranking.LexicalSearchCandidates, chunks map[string]chunkRef, log *slog.Logger) ranking.VectorSearchCandidates {
-	ranked, unranked := ranking.FromLexicalSearchCandidates(lex, func(provisional ranking.Chunk) ([]float64, ranking.Chunk) {
+func rankableLexicalHalf(lex ranking.LexicalSearchCandidates, chunks map[string]ranking.Chunk, log *slog.Logger) ranking.VectorSearchCandidates {
+	ranked, unranked := ranking.FromLexicalSearchCandidates(lex, func(provisional ranking.Chunk) ranking.Chunk {
 		// The resolution happened where the record was read; this hands back what that
-		// read produced. A path with no entry yields the zero chunk, which is not
-		// resolved, which is what the conversion refuses.
-		c := chunks[provisional.Key()]
-		return c.Vector, c.Chunk
+		// read produced — the resolved chunk, vector included, as one value. A path
+		// with no entry yields the zero chunk, which is not resolved, which is what
+		// the conversion refuses.
+		return chunks[provisional.Key()]
 	})
 	if n := unranked.Len(); n > 0 {
 		log.Debug("hybrid search: lexical candidates not ranked",
@@ -819,30 +815,6 @@ func rankedPaths(ms []SearchMatch, sel func(SearchMatch) (float64, bool)) []stri
 	return out
 }
 
-// chunkRef is what the RANKING needs from the chunk a search selected for a path: the
-// vector that scored it, and the chunk that vector is of. Those two travel together
-// because they are one fact — a vector is what some part of a file embedded to — and a
-// candidate holding one without the other could not say what it had been measured on.
-//
-// # Why the part is a ranking.Chunk and no longer a bare ordinal
-//
-// Because the check belongs where the value is made. ranking.NewChunk is the one place
-// a part is checked to name something, and it can fail; a struct holding an int would
-// have deferred that failure to the ranking boundary, where the lookup closure has no
-// way to report it. Building the chunk HERE, at the site that read the record, means
-// the one place that knows the path, the ordinal and the logger is the place that
-// handles it.
-//
-// It is not vectorindex.ChunkVec. That record also carries the chunk's line span,
-// which the ranking never reads: the span the RESULT reports comes from the
-// VectorSearchResult, where it is provenance. ChunkVec stays exactly as it is — it is
-// the store's on-disk record and its span is what the store is for — and this is the
-// per-search projection of it the ranking path actually consults.
-type chunkRef struct {
-	Vector []float64
-	Chunk  ranking.Chunk
-}
-
 // lexicalOffsets is where each lexical candidate's terms are, by path: the BYTE OFFSET
 // the scan already produced, and nothing else.
 //
@@ -897,7 +869,7 @@ func atOf(offsets map[string]int, path string) int {
 // from the set. That is why the conditions are ruled out at their source rather than
 // merely logged here.
 func provisionalChunk(path string, at int, log *slog.Logger) (ranking.Chunk, bool) {
-	ch, err := ranking.NewChunk(ranking.FileRef{Path: path}, ranking.Part{}, at)
+	ch, err := ranking.NewChunk(ranking.FileRef{Path: path}, ranking.Part{}, at, nil)
 	if err != nil {
 		log.Debug("hybrid search: lexical position names nothing",
 			slog.String("path", path), slog.Int("byte_offset", at),
@@ -912,29 +884,20 @@ func provisionalChunk(path string, at int, log *slog.Logger) (ranking.Chunk, boo
 // every caller has the record in hand when it calls: resolution is a fact about a stored
 // part, so it is made where that part was read.
 //
-// The chunk keeps the byte offset it always had; what resolution adds is the part and
-// the same position measured from it. An offset before the part's start cannot occur —
-// the part was chosen because its span contains the offset — and is clamped rather than
-// turned into a negative, which NewPart would refuse. A caller with no finer position
-// than the part passes the part's own start and gets 0, which is what "somewhere in this
-// part" means.
-func resolvedChunkAt(path string, c vectorindex.ChunkVec, at int, log *slog.Logger) (ranking.Chunk, bool) {
-	within := at - c.StartByte
-	if within < 0 {
-		within = 0
+// The work is the chunk's own (ranking.Chunk.ResolvedAt): the span and the vector are
+// carried through untouched, the within-part offset is a subtraction clamped at 0, and
+// a stored chunk that names nothing — the zero Chunk a missing map entry yields — is
+// refused there rather than papered over here. This wrapper adds only the log line,
+// because the site that read the record is the site that knows the path and the logger.
+func resolvedChunkAt(path string, c ranking.Chunk, at int, log *slog.Logger) (ranking.Chunk, bool) {
+	ch, err := c.ResolvedAt(at)
+	if err != nil {
+		log.Debug("hybrid search: stored part names nothing",
+			slog.String("path", path), slog.Int("ordinal", c.Part().Ordinal()),
+			slog.String("reason", err.Error()))
+		return ranking.Chunk{}, false
 	}
-	part, err := ranking.NewPart(c.Ordinal, within)
-	if err == nil {
-		var ch ranking.Chunk
-		ch, err = ranking.NewChunk(ranking.FileRef{Path: path}, part, at)
-		if err == nil {
-			return ch, true
-		}
-	}
-	log.Debug("hybrid search: stored part names nothing",
-		slog.String("path", path), slog.Int("ordinal", c.Ordinal),
-		slog.String("reason", err.Error()))
-	return ranking.Chunk{}, false
+	return ch, true
 }
 
 // chunkStart boxes a chunk's start line. A helper rather than an inline address-of so a
