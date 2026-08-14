@@ -315,6 +315,17 @@ func (st *Store) FileHash(p string) ([]byte, bool, error) {
 
 // FileChunks returns all chunks stored for a file, ordered by ordinal. Each is a
 // complete document.Chunk: file, part, span, and the vector with its stored norm.
+//
+// # It is a batch, and it does not ask how big
+//
+// The result and the batch's headers start at the size a file's read usually is
+// (fileHeaderBlock) and grow if the file is larger, so a whole file's chunks cost
+// one array of headers and one result slice rather than one of each per record.
+//
+// The file's metadata does record the count, and reading it would size both exactly
+// — but that read is a second bucket lookup per file, and bbolt charges more
+// allocations for the lookup than the exact size saves: measured at 802 allocations
+// per search against 58 file reads. So this asks nothing and grows instead.
 func (st *Store) FileChunks(p string) ([]document.Chunk, error) {
 	np := normalizePath(p)
 	if np == "" {
@@ -326,12 +337,14 @@ func (st *Store) FileChunks(p string) ([]document.Chunk, error) {
 		if cb == nil {
 			return nil
 		}
+		hdrs := headerArena{block: fileHeaderBlock}
+		out = make([]document.Chunk, 0, fileHeaderBlock)
 		prefix := chunkKeyPrefix(np)
 		c := cb.Cursor()
 		for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
 			// A record this build cannot prove the format of is SKIPPED, not
 			// decoded into a plausible-looking zero value. See decodeChunk.
-			if cv, ok := decodeChunk(np, k[len(prefix):], v); ok {
+			if cv, ok := decodeChunk(&hdrs, np, k[len(prefix):], v); ok {
 				out = append(out, cv)
 			}
 		}
@@ -343,18 +356,24 @@ func (st *Store) FileChunks(p string) ([]document.Chunk, error) {
 // ForEachChunk calls fn for every stored chunk across all files. The scan order
 // is bbolt key order (grouped by path). fn must not retain the chunk's vector
 // slice beyond the call.
+//
+// The walk's size is not known before it starts — that is what a walk is — so its
+// headers come from fixed blocks rather than from one exactly-sized array. A chunk
+// fn retained anyway would pin one block, headerBlock headers and no more; see
+// headerArena.
 func (st *Store) ForEachChunk(fn func(c document.Chunk)) error {
 	return st.db.View(func(tx *bolt.Tx) error {
 		cb := tx.Bucket([]byte(chunksBucket))
 		if cb == nil {
 			return nil
 		}
+		hdrs := headerArena{block: headerBlock}
 		return cb.ForEach(func(k, v []byte) error {
 			i := bytes.IndexByte(k, chunkKeySep)
 			if i < 0 || len(k) < i+1+4 {
 				return nil
 			}
-			cv, ok := decodeChunk(string(k[:i]), k[i+1:], v)
+			cv, ok := decodeChunk(&hdrs, string(k[:i]), k[i+1:], v)
 			if !ok {
 				return nil
 			}
@@ -515,7 +534,16 @@ func encodeChunk(c document.Chunk) []byte {
 //
 // The norm is READ, not recomputed — vector.Decoded is the constructor that carries
 // a stored norm through, and this function is its one caller in the repository.
-func decodeChunk(path string, ordBytes, v []byte) (document.Chunk, bool) {
+//
+// # Where the header comes from
+//
+// From the caller's batch, not from this record. vector.Decoded is small enough to
+// inline, so the header it returns lives in this frame; it is COPIED into a slot of
+// the arena the batch allocated, and the chunk carries a pointer to that slot. The
+// values slice is not copied — the header in the arena points at the very array
+// decoded above, which is what keeps "vectors are shared, never copied" true through
+// the batching.
+func decodeChunk(a *headerArena, path string, ordBytes, v []byte) (document.Chunk, bool) {
 	ordinal := 0
 	if len(ordBytes) >= 4 {
 		ordinal = int(binary.BigEndian.Uint32(ordBytes))
@@ -542,7 +570,9 @@ func decodeChunk(path string, ordBytes, v []byte) (document.Chunk, bool) {
 	if err != nil {
 		return document.Chunk{}, false
 	}
-	ch, err := document.NewStoredChunk(document.FileRef{Path: path}, ordinal, span, ev)
+	hdr := a.take()
+	*hdr = *ev
+	ch, err := document.NewStoredChunk(document.FileRef{Path: path}, ordinal, span, hdr)
 	if err != nil {
 		return document.Chunk{}, false
 	}
