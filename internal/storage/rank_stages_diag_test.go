@@ -102,7 +102,11 @@ func TestRankStagesDiag(t *testing.T) {
 		t.Logf("      target lexical rank: %s", rankOf(lexPaths))
 
 		// --- stage 2: the semantic half, exactly as SearchFilesHybrid calls it ---
-		sem, serr := s.vectorSearchChunks(st, qv.Values, stagesFetchWidth)
+		qe, qerr := queryEmbedding(qv)
+		if qerr != nil {
+			t.Fatalf("query embedding: %v", qerr)
+		}
+		sem, serr := s.vectorSearchChunks(st, qe, stagesFetchWidth)
 		require.NoError(t, serr)
 		var semPaths []string
 		t.Logf("\n  [2] SEMANTIC half (best chunk per file) — %d hits", len(sem))

@@ -107,12 +107,13 @@ var ErrDuplicateKey = errors.New("ranking: candidate's key is already in the set
 //
 // # A vector is optional, and what requires one is the SET's business
 //
-// A candidate may carry a vector and may not. IsValidForVectorSearch
+// A candidate may carry an Embedding and may not. IsValidForVectorSearch
 // (vector_candidates.go) is the candidate's own answer to whether it could be ranked
-// by one. What a set requires is the set's answer, and the two are deliberately
-// separate: a shared width is a fact about a ranking, not about any one member of it,
-// so VectorSearchCandidates.Add asks the candidate what it is and then adds the one
-// requirement only a set can have.
+// by one, and since an Embedding cannot exist unless it has a cosine, that answer is
+// now "did anyone give me one" rather than four conditions re-applied per admission.
+// What a set requires is still the set's answer: a shared width is a fact about a
+// ranking, not about any one member of it, so VectorSearchCandidates.Add asks the
+// candidate what it is and then adds the one requirement only a set can have.
 type Candidate struct {
 	// chunk is which document this candidate refers to and which part of it — the
 	// D and the p of Sim(Q, Chunk(D, p)). It is also the candidate's identity: Key
@@ -125,7 +126,12 @@ type Candidate struct {
 	// score is built from terms that are somewhere in the document.
 	chunk     Chunk
 	relevance float64
-	vector    []float64
+	// embedding is the named vector this candidate was measured on, or the zero
+	// Embedding when it carries none. It is one value rather than a loose []float64
+	// because a vector and what it is of are one fact: a candidate holding a vector
+	// whose key was somebody else's could not say what it had measured, and no call
+	// site can now express that.
+	embedding Embedding
 }
 
 // FileRef identifies the file a candidate refers to.

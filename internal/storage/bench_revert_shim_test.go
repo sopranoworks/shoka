@@ -3,6 +3,7 @@ package storage
 import (
 	"strings"
 
+	"github.com/sopranoworks/shoka/internal/storage/ranking"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 )
 
@@ -71,4 +72,22 @@ func benchLineStarts(doc string) []int {
 	}
 	out[len(lines)] = n
 	return out
+}
+
+// benchVectorScan runs the whole-corpus chunk scan — vector_store.go's ForEachChunk loop,
+// which executes ONCE PER STORED CHUNK, not once per search — and is the third thing this
+// shim exists for.
+//
+// The scan's signature is what changed: it takes the query as a named value now, so the
+// wrapping happens here and the benchmark that calls it is byte-identical at every column.
+func benchVectorScan(s *FSGitStorage, st *vectorindex.Store, qv []float64, limit int) int {
+	q, err := ranking.NewEmbedding("query", qv)
+	if err != nil {
+		return 0
+	}
+	out, serr := s.vectorSearchChunks(st, q, limit)
+	if serr != nil {
+		return 0
+	}
+	return len(out)
 }

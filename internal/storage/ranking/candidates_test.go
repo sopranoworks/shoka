@@ -2,7 +2,6 @@ package ranking
 
 import (
 	"context"
-	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,22 +14,29 @@ func vec(xs ...float64) []float64 { return xs }
 // TestAddRejects covers every rejection the type promises, one case each, asserting
 // the SENTINEL rather than a message: a caller distinguishes these with errors.Is,
 // and a test that matched on strings would pass a rename that broke every caller.
+//
+// # It is a shorter list than it was
+//
+// Add used to reject four vector conditions — nil, empty, zero, non-finite — plus a
+// width and a duplicate. The four are gone, and not because they stopped mattering:
+// they are the conditions under which a cosine exists, so they became the conditions
+// under which an Embedding exists, and a candidate holding a vector that fails them is
+// no longer constructible. TestNewEmbeddingIsTheOnlyWayToNameAVector is where they are
+// asserted now, once, at the only place a vector enters this package.
+//
+// What is left is what Add alone can know: whether the candidate has a vector at all,
+// whether it is the width this SET has fixed, and whether the key is already here.
 func TestAddRejects(t *testing.T) {
-	t.Run("a nil vector", func(t *testing.T) {
+	t.Run("no vector at all", func(t *testing.T) {
 		var c VectorSearchCandidates
-		err := c.Add(cand("a.md", 1, nil))
+		err := c.Add(candNoVector("a.md", 1))
 		require.ErrorIs(t, err, ErrNilVector)
 		require.Equal(t, 0, c.Len(), "a rejected candidate must not be half in")
 	})
 
-	t.Run("an empty vector", func(t *testing.T) {
+	t.Run("the zero candidate", func(t *testing.T) {
 		var c VectorSearchCandidates
-		// Non-nil and length zero. Go's len() cannot tell this from nil, which is
-		// exactly why the two errors are separate: this one means a lookup happened
-		// and produced no components.
-		err := c.Add(cand("a.md", 1, []float64{}))
-		require.ErrorIs(t, err, ErrEmptyVector)
-		require.NotErrorIs(t, err, ErrNilVector)
+		require.Error(t, c.Add(Candidate{}))
 		require.Equal(t, 0, c.Len())
 	})
 
@@ -41,27 +47,6 @@ func TestAddRejects(t *testing.T) {
 		err := c.Add(cand("b.md", 1, vec(1, 0)))
 		require.ErrorIs(t, err, ErrDimensionMismatch)
 		require.Equal(t, 1, c.Len())
-	})
-
-	t.Run("a zero vector", func(t *testing.T) {
-		var c VectorSearchCandidates
-		err := c.Add(cand("a.md", 1, vec(0, 0, 0)))
-		require.ErrorIs(t, err, ErrZeroVector)
-		require.Equal(t, 0, c.Len())
-	})
-
-	t.Run("a NaN component", func(t *testing.T) {
-		var c VectorSearchCandidates
-		err := c.Add(cand("a.md", 1, vec(1, math.NaN(), 0)))
-		require.ErrorIs(t, err, ErrNotFiniteVector)
-		require.Equal(t, 0, c.Len())
-	})
-
-	t.Run("an Inf component", func(t *testing.T) {
-		var c VectorSearchCandidates
-		require.ErrorIs(t, c.Add(cand("a.md", 1, vec(1, math.Inf(1), 0))), ErrNotFiniteVector)
-		require.ErrorIs(t, c.Add(cand("b.md", 1, vec(1, math.Inf(-1), 0))), ErrNotFiniteVector)
-		require.Equal(t, 0, c.Len())
 	})
 
 	t.Run("a duplicate key", func(t *testing.T) {
@@ -99,7 +84,7 @@ func TestAddTakesTheVectorWithoutCopying(t *testing.T) {
 	var c VectorSearchCandidates
 	require.NoError(t, c.Add(cand("a.md", 1, v)))
 
-	require.Same(t, &v[0], &c.base.items[0].vector[0],
+	require.Same(t, &v[0], &c.base.items[0].embedding.vector[0],
 		"Add must not copy: the set and the caller name the same array")
 
 	// The consequence, stated as behaviour rather than left implicit: a caller that
@@ -109,7 +94,7 @@ func TestAddTakesTheVectorWithoutCopying(t *testing.T) {
 	// to prevent anyone doing.
 	v[0] = 2
 	require.Equal(t, 1.0, c.Relevance("a.md"))
-	require.Equal(t, 2.0, c.base.items[0].vector[0])
+	require.Equal(t, 2.0, c.base.items[0].embedding.vector[0])
 }
 
 // TestDerivedSetsSeeTheSameArrayAsTheCaller carries the sharing all the way through
@@ -123,14 +108,14 @@ func TestDerivedSetsSeeTheSameArrayAsTheCaller(t *testing.T) {
 
 	sel, err := c.MMR(0.5, 0)
 	require.NoError(t, err)
-	require.Same(t, &v0[0], &sel.base.items[0].vector[0], "MMR's selection shares the caller's array")
+	require.Same(t, &v0[0], &sel.base.items[0].embedding.vector[0], "MMR's selection shares the caller's array")
 
 	var other VectorSearchCandidates
 	require.NoError(t, other.Add(cand("c.md", 9, unit(1, 1))))
 	fused := sel.RRF(other)
 	for i, k := range fused.Keys() {
 		if k == "a.md" {
-			require.Same(t, &v0[0], &fused.base.items[i].vector[0], "RRF's fusion shares it too")
+			require.Same(t, &v0[0], &fused.base.items[i].embedding.vector[0], "RRF's fusion shares it too")
 		}
 	}
 
@@ -138,7 +123,7 @@ func TestDerivedSetsSeeTheSameArrayAsTheCaller(t *testing.T) {
 		judgeStub([]float64{1, 2, 3}), "q", func(Candidate) string { return "p" })
 	for i, k := range out.Keys() {
 		if k == "a.md" {
-			require.Same(t, &v0[0], &out.base.items[i].vector[0], "and so does the reranked set")
+			require.Same(t, &v0[0], &out.base.items[i].embedding.vector[0], "and so does the reranked set")
 		}
 	}
 }
@@ -147,9 +132,9 @@ func TestDerivedSetsSeeTheSameArrayAsTheCaller(t *testing.T) {
 // place the old code carried a guard: equal widths and a non-zero norm are
 // established by Add, so cosine is a plain computation.
 func TestCosineNeedsNoGuards(t *testing.T) {
-	require.InDelta(t, 1.0, cosine(vec(1, 0), vec(2, 0)), 1e-12)
-	require.InDelta(t, 0.0, cosine(vec(1, 0), vec(0, 3)), 1e-12)
-	require.InDelta(t, -1.0, cosine(vec(1, 0), vec(-1, 0)), 1e-12)
+	require.InDelta(t, 1.0, mustCosine(t, "a", vec(1, 0), "b", vec(2, 0)), 1e-12)
+	require.InDelta(t, 0.0, mustCosine(t, "a", vec(1, 0), "b", vec(0, 3)), 1e-12)
+	require.InDelta(t, -1.0, mustCosine(t, "a", vec(1, 0), "b", vec(-1, 0)), 1e-12)
 }
 
 // TestACandidateSaysWhichFileAndWhichPart is the property this type was widened for:
@@ -157,7 +142,7 @@ func TestCosineNeedsNoGuards(t *testing.T) {
 // and it can say which.
 func TestACandidateSaysWhichFileAndWhichPart(t *testing.T) {
 	q := unit(1, 0, 0)
-	cd, err := CalcRelevanceBetween(q, unit(1, 1, 0), chunkOf("notes/api.md", 7))
+	cd, err := CalcRelevanceBetween(qv(q), nv("notes/api.md", unit(1, 1, 0)), chunkOf("notes/api.md", 7))
 	require.NoError(t, err)
 
 	require.Equal(t, FileRef{Path: "notes/api.md"}, cd.Chunk().File())
@@ -184,12 +169,12 @@ func TestWhatACandidateRefersToSurvivesEveryStage(t *testing.T) {
 		{"b.md", unit(1, 0.1, 0), 11},
 		{"c.md", unit(0, 0, 1), 0},
 	} {
-		cd, err := CalcRelevanceBetween(q, tc.v, chunkOf(tc.path, tc.chunk))
+		cd, err := CalcRelevanceBetween(qv(q), nv(tc.path, tc.v), chunkOf(tc.path, tc.chunk))
 		require.NoError(t, err)
 		require.NoError(t, a.Add(cd))
 	}
 	var b VectorSearchCandidates
-	cd, err := CalcRelevanceBetween(q, unit(0, 1, 0), chunkOf("d.md", 5))
+	cd, err := CalcRelevanceBetween(qv(q), nv("d.md", unit(0, 1, 0)), chunkOf("d.md", 5))
 	require.NoError(t, err)
 	require.NoError(t, b.Add(cd))
 

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"math"
 )
 
 // The vector rejections, each its own sentinel so a caller can distinguish them with
@@ -138,61 +137,46 @@ func (c *VectorSearchCandidates) Add(cd Candidate) error {
 	if !cd.IsValidForVectorSearch() {
 		return cd.vectorFault()
 	}
-	if c.dims != 0 && len(cd.vector) != c.dims {
+	if c.dims != 0 && cd.embedding.Width() != c.dims {
 		return fmt.Errorf("%w: %q has %d components, the set has %d",
-			ErrDimensionMismatch, cd.Key(), len(cd.vector), c.dims)
+			ErrDimensionMismatch, cd.Key(), cd.embedding.Width(), c.dims)
 	}
 	if err := c.base.admit(cd); err != nil {
 		return err
 	}
-	c.dims = len(cd.vector)
+	c.dims = cd.embedding.Width()
 	return nil
 }
 
 // IsValidForVectorSearch reports whether this candidate could be ranked by its vector:
-// it has one, it is not empty, every component is finite, and it is not all zeros (so
-// it has a norm and therefore a cosine).
+// it has one.
 //
-// It is a fact about the candidate, so it lives on the candidate. What it deliberately
-// does NOT ask is width — no candidate can know a width it is not being compared to,
-// and both callers supply the other side of that question themselves: Add compares it
-// with the set's, CalcRelevanceBetween with the query's.
+// That is the whole question now. It used to be four — present, non-empty, finite,
+// non-zero — asked of a raw slice on every admission. They are the conditions under which
+// a cosine exists, so they became the conditions under which an Embedding exists
+// (NewEmbedding), and a candidate either was given one or was not. The four did not go
+// away; they moved to the one place a vector can enter this package, which is what makes
+// them unreachable here rather than merely correct here.
 //
-// It returns a bool rather than an error because the caller that needs a reason
-// already has something better than one: FromLexicalSearchCandidates hands back the
-// rejected candidates themselves, which carry their key, their score and their vector,
-// where an error would carry a sentence.
-func (c Candidate) IsValidForVectorSearch() bool { return c.vectorFault() == nil }
+// What it deliberately does NOT ask is width — no candidate can know a width it is not
+// being compared to, and both callers supply the other side of that question themselves:
+// Add compares it with the set's, CalcRelevanceBetween with the query's.
+//
+// It returns a bool rather than an error because the caller that needs a reason already
+// has something better than one: FromLexicalSearchCandidates hands back the rejected
+// candidates themselves, which carry their key, their score and their vector, where an
+// error would carry a sentence.
+func (c Candidate) IsValidForVectorSearch() bool { return c.embedding.named() }
 
-// vectorFault is the one implementation of the four conditions above, returning WHICH
-// one failed. IsValidForVectorSearch is this, reduced to a bool; Add and
-// CalcRelevanceBetween return it when they have to say why.
+// vectorFault says why a candidate cannot be ranked by a vector. There is one reason
+// left: it has none.
 //
-// It is a method and not a function over a raw slice, which is not a cosmetic
-// difference: a package-level predicate over a []float64 is a rule anybody can apply
-// anywhere and therefore a rule that will be applied in more than one place, which is
-// exactly the four-commit history the package doc describes.
-//
-// Order is fixed — presence, emptiness, finiteness, non-zero — so a candidate failing
-// more than one always reports the same reason.
+// The other four are gone from here and cannot recur, because the value that would have
+// failed them cannot be constructed. That is the same shape as Chunk: the zero value is
+// the only one another package can build, and it is the only one refused.
 func (c Candidate) vectorFault() error {
-	if c.vector == nil {
+	if !c.embedding.named() {
 		return fmt.Errorf("%w: %q", ErrNilVector, c.Key())
-	}
-	if len(c.vector) == 0 {
-		return fmt.Errorf("%w: %q", ErrEmptyVector, c.Key())
-	}
-	zero := true
-	for i, v := range c.vector {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return fmt.Errorf("%w: %q at component %d is %v", ErrNotFiniteVector, c.Key(), i, v)
-		}
-		if v != 0 {
-			zero = false
-		}
-	}
-	if zero {
-		return fmt.Errorf("%w: %q", ErrZeroVector, c.Key())
 	}
 	return nil
 }
@@ -233,41 +217,35 @@ func (c Candidate) vectorFault() error {
 //
 // The returned candidate carries the vector it was measured with, uncopied, on the
 // same terms as everything else here: see Add.
-func CalcRelevanceBetween(queryVec, candidateVec []float64, chunk Chunk) (Candidate, error) {
+func CalcRelevanceBetween(query, measured Embedding, chunk Chunk) (Candidate, error) {
 	if !chunk.names() {
 		return Candidate{}, ErrUnnamedChunk
 	}
 	if !chunk.Resolved() {
 		return Candidate{}, fmt.Errorf("%w: %q", ErrUnresolvedChunk, chunk.Key())
 	}
-	q := Candidate{chunk: queryChunk, vector: queryVec}
-	if err := q.vectorFault(); err != nil {
-		return Candidate{}, err
+	if !query.named() || !measured.named() {
+		return Candidate{}, fmt.Errorf("%w: %q", ErrNilVector, chunk.Key())
 	}
-	cd := Candidate{chunk: chunk, vector: candidateVec}
-	if err := cd.vectorFault(); err != nil {
-		return Candidate{}, err
+	// The chunk and the embedding must name the same file. Both arguments carry a key
+	// now, so this is checkable at all — and it is the pairing fault the preceding read
+	// found at hybrid_search.go:518-525, where a missing map entry produced a zero
+	// record whose part still named ordinal 0 of the right path, beside a vector
+	// belonging to nothing.
+	if measured.Key() != chunk.Key() {
+		return Candidate{}, fmt.Errorf("%w: the chunk names %q, the vector names %q",
+			ErrMismatchedEmbedding, chunk.Key(), measured.Key())
 	}
-	if len(queryVec) != len(candidateVec) {
-		return Candidate{}, fmt.Errorf("%w: %q has %d components, the query has %d",
-			ErrDimensionMismatch, chunk.Key(), len(candidateVec), len(queryVec))
+	sim, err := Cosine(query, measured)
+	if err != nil {
+		return Candidate{}, err
 	}
 	return Candidate{
 		chunk:     chunk,
-		relevance: cosine(queryVec, candidateVec),
-		vector:    candidateVec,
+		relevance: sim,
+		embedding: measured,
 	}, nil
 }
-
-// queryChunk is what the query vector is checked UNDER: it is not a document and is
-// never admitted to anything, but vectorFault reports the key it failed on and a
-// rejection reading `""` would be worse than one reading "query".
-//
-// The error is discarded because it cannot occur: NewChunk refuses an empty path and a
-// negative offset, and both arguments here are constants that are neither. Its part is
-// the unknown one, which is honest — a query has no partition — and harmless, because
-// this value is never scored, only read for its key.
-var queryChunk, _ = NewChunk(FileRef{Path: "query"}, Part{}, 0)
 
 // FromLexicalSearchCandidates is the ONE place the vector constraint is applied to
 // lexical candidates. It returns what converted and what did not.
@@ -369,16 +347,20 @@ func FromLexicalSearchCandidates(l LexicalSearchCandidates, measured func(Chunk)
 		if measured != nil {
 			v, chunk = measured(it.chunk)
 		}
-		cd := Candidate{chunk: chunk, relevance: it.relevance, vector: v}
+		// An unusable vector yields the zero Embedding, which is exactly what the
+		// rejection below tests for: the conditions are applied once, where the value
+		// is made, not re-applied here.
+		emb, _ := NewEmbedding(chunk.Key(), v)
+		cd := Candidate{chunk: chunk, relevance: it.relevance, embedding: emb}
 		if !chunk.Resolved() || chunk.Key() != it.Key() ||
-			!cd.IsValidForVectorSearch() || (dims != 0 && len(v) != dims) {
+			!cd.IsValidForVectorSearch() || (dims != 0 && emb.Width() != dims) {
 			// The REJECTED candidate is the input, not this one: it goes back to a
 			// set that constrains nothing, so it keeps the vector it arrived with
 			// (usually none) rather than the one that failed to qualify it.
 			rejected = append(rejected, it)
 			continue
 		}
-		dims = len(v)
+		dims = emb.Width()
 		accepted = append(accepted, cd)
 	}
 	return fromAdmitted(accepted), fromAdmittedLexical(rejected)
@@ -409,7 +391,7 @@ func fromAdmitted(items []Candidate) VectorSearchCandidates {
 	var out VectorSearchCandidates
 	out.base = baseFromAdmitted(items)
 	if len(items) > 0 {
-		out.dims = len(items[0].vector)
+		out.dims = items[0].embedding.Width()
 	}
 	return out
 }
@@ -431,21 +413,3 @@ func (c VectorSearchCandidates) Relevance(key string) float64 { return c.base.Re
 // one accessor that has no counterpart on the lexical type, because a width is only
 // meaningful where every member has one.
 func (c VectorSearchCandidates) Dims() int { return c.dims }
-
-// cosine is the similarity between two of this set's vectors.
-//
-// It has NO guards, and that is the point of the whole file. Admission has already
-// established that both operands are the same width, are finite, and have a
-// non-zero norm, so there is no length check to make, no division by zero to avoid,
-// and no branch that could return a number for a computation that did not happen.
-// storage.cosineSimilarity keeps its own guards because it has other callers whose
-// inputs nothing has validated; nothing inside this type consults it.
-func cosine(a, b []float64) float64 {
-	var dot, na, nb float64
-	for i := range a {
-		dot += a[i] * b[i]
-		na += a[i] * a[i]
-		nb += b[i] * b[i]
-	}
-	return dot / (math.Sqrt(na) * math.Sqrt(nb))
-}

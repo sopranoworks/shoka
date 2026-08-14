@@ -225,3 +225,39 @@ func (c *LexicalSearchCandidates) Add(ch Chunk, relevance float64) error {
 func zeroValueIsFine() VectorSearchCandidates {
 	return VectorSearchCandidates{}
 }
+
+// r12BuildsAnEmbedding names a vector without passing the one place a vector is checked
+// to have a cosine. It is the bypass this layer creates and the one that matters most:
+// every set below it now trusts that an Embedding it holds is comparable, so a value
+// assembled here would put a NaN, a zero-norm or a mismatched name into a cosine that has
+// no guards left to catch it.
+func r12BuildsAnEmbedding(key string, v []float64) Embedding {
+	return Embedding{key: key, vector: v, norm: 1}
+}
+
+// r12WritesAnEmbeddingsVector reaches past the constructor the other way: the value was
+// built correctly and is then rewritten, so its norm no longer describes its vector and
+// every cosine computed from it is silently wrong.
+func r12WritesAnEmbeddingsVector(e *Embedding, v []float64) {
+	e.vector = v
+}
+
+// emptyEmbeddingIsFine is the legitimate literal, and must NOT be flagged: the zero
+// Embedding is "this candidate carries no vector", which is what BM25 produces.
+func emptyEmbeddingIsFine() Embedding {
+	return Embedding{}
+}
+
+// r4SwapsTheWholeEmbedding is the rewrite one level up from r4WritesAVector: the
+// candidate keeps its chunk and its relevance, and the vector that relevance was computed
+// from is replaced. Nothing downstream can tell — the number still looks computed.
+func r4SwapsTheWholeEmbedding(c *Candidate, e Embedding) {
+	c.embedding = e
+}
+
+// r4WritesTheNorm leaves the vector alone and corrupts what it is divided by. It is the
+// quietest member of the family: every cosine from this candidate is scaled by a constant
+// nobody chose, and every one of them is still a plausible number in [-1, 1].
+func r4WritesTheNorm(e *Embedding, n float64) {
+	e.norm = n
+}

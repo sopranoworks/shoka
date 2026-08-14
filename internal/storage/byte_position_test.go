@@ -101,7 +101,7 @@ func TestTheResolutionOpensNoDocument(t *testing.T) {
 
 	query := []float64{1, 0, 0, 0}
 	for _, h := range lexOrder {
-		v := s.chunkVecsForPath(st, h.Path, query, lexAt[h.Path])
+		v := s.chunkVecsForPath(st, h.Path, queryEmbeddingFor(t, query), lexAt[h.Path])
 		require.True(t, v.Resolved,
 			"%s: byte %d fell in no stored span — with the file gone there is nothing else to ask",
 			h.Path, lexAt[h.Path])
