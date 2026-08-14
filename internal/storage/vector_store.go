@@ -700,7 +700,7 @@ func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, query document.
 		// dot product; the judgement (a query of a different width, or a query with
 		// no vector at all) lives inside Cosine and yields NO similarity — the chunk
 		// is SKIPPED, never scored 0, because 0 is a real cosine.
-		sim, cerr := ranking.Cosine(query, c)
+		sim, cerr := document.Cosine(query, c)
 		if cerr != nil {
 			return
 		}
@@ -868,7 +868,7 @@ func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, quer
 	}
 	out := pathChunkView{Best: VectorSearchResult{Path: path}}
 	for _, c := range chunks {
-		sim, cerr := ranking.Cosine(query, c)
+		sim, cerr := document.Cosine(query, c)
 		if cerr != nil {
 			// Not comparable — a query of a different width, or none at all. Found
 			// stays false, so the caller reports NO similarity rather than a

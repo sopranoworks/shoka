@@ -18,7 +18,7 @@ import (
 //
 // The norm is settled when a vector is created (the embedder's answer, the decoder's
 // read) and stored in the record, so the scan's per-chunk work is the dot product and
-// a division: ranking.Cosine, the one comparison. Reverting either loop to a form
+// a division: document.Cosine, the one comparison. Reverting either loop to a form
 // that re-derives a norm — naming the raw values, or a fused pass that re-sums them —
 // would break no behaviour and no other assertion in this package (the number is
 // identical, which pkg/vector's TestCosineIsBitIdenticalToTheSettledNormForm asserts
@@ -68,8 +68,10 @@ func TestTheScanComputesNoNorm(t *testing.T) {
 			}
 			return true
 		})
-		require.True(t, calls["ranking.Cosine"],
+		require.True(t, calls["document.Cosine"],
 			"%s must compare through the one Cosine", name)
+		require.False(t, calls["vector.Cosine"],
+			"%s reaches past the wrapper; the one Cosine chunks compare through is document's", name)
 		require.False(t, calls["vector.New"],
 			"%s re-derives a norm the record already carries; that is the accumulation the stored norm removed", name)
 		require.False(t, calls["vector.Decoded"],
