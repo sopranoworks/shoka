@@ -67,7 +67,7 @@ func TestAnOldRecordIsRefusedAndNotMisread(t *testing.T) {
 	var ord [4]byte
 	binary.BigEndian.PutUint32(ord[:], 7)
 
-	if _, ok := decodeChunk("a.md", ord[:], old); ok {
+	if _, ok := decodeChunk(&headerArena{}, "a.md", ord[:], old); ok {
 		t.Fatal("an old-format record was decoded; it must be refused")
 	}
 
@@ -85,7 +85,7 @@ func TestAnOldRecordIsRefusedAndNotMisread(t *testing.T) {
 	// And a record this build wrote round-trips, so the refusal is about the format and
 	// not about decoding being broken.
 	want := storedChunk(t, "a.md", 7, document.Span{StartLine: 3, EndLine: 9, StartByte: 40, EndByte: 130}, vec)
-	fresh, ok := decodeChunk("a.md", ord[:], encodeChunk(want))
+	fresh, ok := decodeChunk(&headerArena{}, "a.md", ord[:], encodeChunk(want))
 	if !ok {
 		t.Fatal("a record written by this build was refused")
 	}
@@ -177,7 +177,7 @@ func TestANormlessRecordIsRefusedAndNotMisread(t *testing.T) {
 	var ord [4]byte
 	binary.BigEndian.PutUint32(ord[:], 7)
 
-	if _, ok := decodeChunk("a.md", ord[:], normless); ok {
+	if _, ok := decodeChunk(&headerArena{}, "a.md", ord[:], normless); ok {
 		t.Fatal("a norm-less record was decoded; it must be refused")
 	}
 
@@ -193,7 +193,7 @@ func TestANormlessRecordIsRefusedAndNotMisread(t *testing.T) {
 	// wrong vector — which is exactly the silent misread the word exists to prevent.
 	misread := append([]byte(nil), normless...)
 	binary.BigEndian.PutUint32(misread[4:], chunkRecLayout)
-	cv, ok := decodeChunk("a.md", ord[:], misread)
+	cv, ok := decodeChunk(&headerArena{}, "a.md", ord[:], misread)
 	if !ok {
 		t.Fatal("the ambiguity this test defends against is gone; update its premise")
 	}
