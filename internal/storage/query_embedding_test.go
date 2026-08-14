@@ -3,7 +3,7 @@ package storage
 import (
 	"testing"
 
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -11,7 +11,7 @@ import (
 // queryEmbeddingFor names a test's raw query vector as the query chunk, which is what
 // the search does at hybrid_search.go the moment the embedder answers. It exists so a
 // fixture that used to pass a []float64 changes by one call rather than by a rewrite.
-func queryEmbeddingFor(t *testing.T, v []float64) ranking.Chunk {
+func queryEmbeddingFor(t *testing.T, v []float64) document.Chunk {
 	t.Helper()
 	ev, err := vector.New(v)
 	require.NoError(t, err)

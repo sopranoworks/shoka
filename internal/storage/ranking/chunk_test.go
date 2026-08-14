@@ -4,80 +4,19 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
 )
-
-// TestNewChunkIsTheOnlyWayToNameAPosition covers the constructor for both states: it
-// produces a chunk exactly when its arguments name something, and the zero value — which
-// is not a chunk — when they do not.
-func TestNewChunkIsTheOnlyWayToNameAPosition(t *testing.T) {
-	part, err := NewPart(7, 3)
-	require.NoError(t, err)
-
-	resolved, err := NewChunk(FileRef{Path: "notes/api.md"}, part, 812, nil)
-	require.NoError(t, err)
-	require.Equal(t, FileRef{Path: "notes/api.md"}, resolved.File())
-	require.True(t, resolved.Resolved())
-	require.Equal(t, 7, resolved.Part().Ordinal())
-	require.Equal(t, 3, resolved.Part().Offset(), "bytes from the PART's start — the same position, other origin")
-	require.Equal(t, 812, resolved.ByteOffset(), "and the byte offset is untouched by the conversion")
-	require.Equal(t, "notes/api.md", resolved.Key(), "the key is the path, derived and not stored twice")
-
-	provisional, err := NewChunk(FileRef{Path: "notes/api.md"}, Part{}, 812, nil)
-	require.NoError(t, err)
-	require.False(t, provisional.Resolved(), "no partition was known")
-	require.False(t, provisional.Part().Known())
-	require.Equal(t, 812, provisional.ByteOffset(), "bytes from the DOCUMENT's start")
-	require.Equal(t, 0, provisional.Part().Offset(),
-		"there is no part-relative position without a partition, and it reads 0 rather than pretending")
-
-	first, err := NewChunk(FileRef{Path: "a.md"}, part, 0, nil)
-	require.NoError(t, err)
-	require.Equal(t, 0, first.ByteOffset(),
-		"byte 0 is the start of the document and a perfectly good answer; what it must not also mean is 'unset'")
-
-	_, err = NewChunk(FileRef{}, part, 3, nil)
-	require.ErrorIs(t, err, ErrUnnamedChunk, "a position in no document is not a position")
-	_, err = NewChunk(FileRef{Path: "a.md"}, part, -1, nil)
-	require.ErrorIs(t, err, ErrNegativeOffset)
-	_, err = NewPart(-1, 0)
-	require.ErrorIs(t, err, ErrNegativeOrdinal, "parts are 0-based positions in document order")
-	_, err = NewPart(0, -1)
-	require.ErrorIs(t, err, ErrNegativeOffset, "and a byte before a part's own start is not in it")
-}
-
-// TestProvisionalIsLegibleFromTheValue is §1's requirement stated as behaviour: telling a
-// resolved chunk from an unresolved one takes no convention — no sentinel ordinal, no
-// negative to test for, no doc comment the reader has to have read.
-//
-// The unknown part is a VALUE, not an absence: Part{} is the only Part another package can
-// build, and it is what every provisional chunk holds.
-func TestProvisionalIsLegibleFromTheValue(t *testing.T) {
-	prov := provisionalOf("a.md", 12)
-	res := chunkOf("a.md", 4)
-
-	require.False(t, prov.Resolved())
-	require.True(t, res.Resolved())
-
-	// Part 0 and "no partition" are different values, which is the confusion the type
-	// exists to end.
-	zeroPart, err := NewPart(0, 0)
-	require.NoError(t, err)
-	require.True(t, zeroPart.Known())
-	require.Equal(t, 0, zeroPart.Ordinal())
-	require.False(t, Part{}.Known())
-	require.Equal(t, 0, Part{}.Ordinal(), "reads 0, which is why Known is the question asked first")
-	require.NotEqual(t, zeroPart, Part{})
-}
 
 // TestTheZeroChunkIsRefusedByEverySet is the rule that keeps "no ranking holds a position
 // nothing named" a property of the types. Both sets, because it is the base's: naming a
 // position is what BOTH halves owe.
 func TestTheZeroChunkIsRefusedByEverySet(t *testing.T) {
 	var l LexicalSearchCandidates
-	require.ErrorIs(t, l.Add(Chunk{}, 9.0), ErrUnnamedChunk)
+	require.ErrorIs(t, l.Add(document.Chunk{}, 9.0), ErrUnnamedChunk)
 	require.Equal(t, 0, l.Len())
 
-	_, err := CalcRelevanceBetween(qv(unit(1, 0)), Chunk{})
+	_, err := CalcRelevanceBetween(qv(unit(1, 0)), document.Chunk{})
 	require.ErrorIs(t, err, ErrUnnamedChunk)
 
 	var v VectorSearchCandidates
@@ -93,7 +32,7 @@ func TestTheZeroChunkIsRefusedByEverySet(t *testing.T) {
 // simply not a thing that has been measured yet, and CalcRelevanceBetween says so with its
 // own sentinel rather than by pretending the chunk is broken.
 func TestAVectorCandidateNamesAResolvedPart(t *testing.T) {
-	prov, perr := NewChunk(FileRef{Path: "a.md"}, Part{}, 12, mustVec(unit(1, 0)))
+	prov, perr := document.NewChunk(document.FileRef{Path: "a.md"}, document.Part{}, 12, mustVec(unit(1, 0)))
 	require.NoError(t, perr)
 	_, err := CalcRelevanceBetween(qv(unit(1, 0)), prov)
 	require.ErrorIs(t, err, ErrUnresolvedChunk)
@@ -107,7 +46,7 @@ func TestAVectorCandidateNamesAResolvedPart(t *testing.T) {
 	}
 	var l LexicalSearchCandidates
 	require.NoError(t, l.Add(provisionalOf("d.md", 9), 3.5))
-	converted, _ := FromLexicalSearchCandidates(l, func(prov Chunk) Chunk {
+	converted, _ := FromLexicalSearchCandidates(l, func(prov document.Chunk) document.Chunk {
 		return chunkWithVec(prov.Key(), 6, unit(0, 1, 0))
 	})
 
@@ -138,7 +77,7 @@ func TestConversionResolvesThePositionItIsGiven(t *testing.T) {
 	// A partition, as the store would hold it: part 2 of a.md spans lines 30-49, part 0
 	// of b.md spans 0-9.
 	seen := map[string]int{}
-	accepted, rejected := FromLexicalSearchCandidates(l, func(prov Chunk) Chunk {
+	accepted, rejected := FromLexicalSearchCandidates(l, func(prov document.Chunk) document.Chunk {
 		seen[prov.Key()] = prov.ByteOffset()
 		switch prov.Key() {
 		case "a.md":
@@ -146,7 +85,7 @@ func TestConversionResolvesThePositionItIsGiven(t *testing.T) {
 		case "b.md":
 			return mustChunk(t, "b.md", 0, 4, prov.ByteOffset(), unit(0, 1))
 		}
-		return Chunk{}
+		return document.Chunk{}
 	})
 	require.Equal(t, map[string]int{"a.md": 37, "b.md": 4}, seen,
 		"the lookup is given the position to resolve, which is the whole reason it takes a Chunk")
@@ -168,26 +107,26 @@ func TestConversionResolvesThePositionItIsGiven(t *testing.T) {
 func TestConversionRefusesWhatDidNotResolve(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		lookup func(Chunk) Chunk
+		lookup func(document.Chunk) document.Chunk
 	}{
 		{
 			// The index holds no part containing that line. THIS is what
 			// disqualification means now, and it replaces "the index holds no vector".
 			"no part contains the position",
-			func(Chunk) Chunk { return Chunk{} },
+			func(document.Chunk) document.Chunk { return document.Chunk{} },
 		},
 		{
 			// A chunk that is still provisional. Nothing in the repository does it; a
 			// conversion that accepted one would put an unresolved position into a set
 			// whose whole promise is that it was measured.
 			"the lookup resolved nothing",
-			func(prov Chunk) Chunk { return provisionalOf(prov.Key(), 1) },
+			func(prov document.Chunk) document.Chunk { return provisionalOf(prov.Key(), 1) },
 		},
 		{
 			// Another document's part: the relevance would be one file's, the vector
 			// another's, and the name the second's.
 			"the lookup named another file",
-			func(Chunk) Chunk { return chunkWithVec("other.md", 2, unit(1, 0)) },
+			func(document.Chunk) document.Chunk { return chunkWithVec("other.md", 2, unit(1, 0)) },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -240,11 +179,11 @@ func TestFuseRanksIsTheSameFusionOverKeys(t *testing.T) {
 
 // mustChunk is chunkOf with a caller-chosen offset inside the part, a caller-chosen
 // byte offset in the document, and the vector the part embedded to.
-func mustChunk(t *testing.T, path string, ordinal, within, at int, v []float64) Chunk {
+func mustChunk(t *testing.T, path string, ordinal, within, at int, v []float64) document.Chunk {
 	t.Helper()
-	part, err := NewPart(ordinal, within)
+	part, err := document.NewPart(ordinal, within)
 	require.NoError(t, err)
-	ch, err := NewChunk(FileRef{Path: path}, part, at, mustVec(v))
+	ch, err := document.NewChunk(document.FileRef{Path: path}, part, at, mustVec(v))
 	require.NoError(t, err)
 	return ch
 }

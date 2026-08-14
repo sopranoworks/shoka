@@ -3,6 +3,8 @@ package ranking
 import (
 	"fmt"
 	"iter"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
 )
 
 // The vector rejections live in cosine.go as aliases of pkg/vector's sentinels: the
@@ -111,14 +113,14 @@ func (c *VectorSearchCandidates) Add(cd Candidate) error {
 	if !cd.IsValidForVectorSearch() {
 		return cd.vectorFault()
 	}
-	if c.dims != 0 && cd.chunk.vec.Width() != c.dims {
+	if c.dims != 0 && cd.chunk.Vector().Width() != c.dims {
 		return fmt.Errorf("%w: %q has %d components, the set has %d",
-			ErrDimensionMismatch, cd.Key(), cd.chunk.vec.Width(), c.dims)
+			ErrDimensionMismatch, cd.Key(), cd.chunk.Vector().Width(), c.dims)
 	}
 	if err := c.base.admit(cd); err != nil {
 		return err
 	}
-	c.dims = cd.chunk.vec.Width()
+	c.dims = cd.chunk.Vector().Width()
 	return nil
 }
 
@@ -140,7 +142,7 @@ func (c *VectorSearchCandidates) Add(cd Candidate) error {
 // has something better than one: FromLexicalSearchCandidates hands back the rejected
 // candidates themselves, which carry their key, their score and their position, where an
 // error would carry a sentence.
-func (c Candidate) IsValidForVectorSearch() bool { return c.chunk.vec != nil }
+func (c Candidate) IsValidForVectorSearch() bool { return c.chunk.Vector() != nil }
 
 // vectorFault says why a candidate cannot be ranked by a vector. There is one reason
 // left: its chunk carries none.
@@ -149,7 +151,7 @@ func (c Candidate) IsValidForVectorSearch() bool { return c.chunk.vec != nil }
 // failed them cannot be constructed. That is the same shape as Chunk: the zero value is
 // the only one another package can build, and it is the only one refused.
 func (c Candidate) vectorFault() error {
-	if c.chunk.vec == nil {
+	if c.chunk.Vector() == nil {
 		return fmt.Errorf("%w: %q", ErrNilVector, c.Key())
 	}
 	return nil
@@ -188,8 +190,8 @@ func (c Candidate) vectorFault() error {
 //
 // The returned candidate carries the chunk it was measured on — vector included,
 // uncopied, on the same terms as everything else here: see Add.
-func CalcRelevanceBetween(query, measured Chunk) (Candidate, error) {
-	if !measured.names() {
+func CalcRelevanceBetween(query, measured document.Chunk) (Candidate, error) {
+	if measured.Key() == "" {
 		return Candidate{}, ErrUnnamedChunk
 	}
 	if !measured.Resolved() {
@@ -291,7 +293,7 @@ func CalcRelevanceBetween(query, measured Chunk) (Candidate, error) {
 // RRF fuses by RANK, so what has to survive the conversion is the order, and the score
 // that explains that order has to survive with it or the set stops being able to say
 // what ranked it.
-func FromLexicalSearchCandidates(l LexicalSearchCandidates, measured func(Chunk) Chunk) (VectorSearchCandidates, LexicalSearchCandidates) {
+func FromLexicalSearchCandidates(l LexicalSearchCandidates, measured func(document.Chunk) document.Chunk) (VectorSearchCandidates, LexicalSearchCandidates) {
 	accepted := make([]Candidate, 0, l.base.Len())
 	rejected := make([]Candidate, 0)
 	dims := 0
@@ -301,13 +303,13 @@ func FromLexicalSearchCandidates(l LexicalSearchCandidates, measured func(Chunk)
 		// part it resolved to, because a resolved position and its vector come out of
 		// ONE record read. Asking it whether it is valid is the same question Add
 		// asks, of the same method — see IsValidForVectorSearch.
-		var chunk Chunk
+		var chunk document.Chunk
 		if measured != nil {
 			chunk = measured(it.chunk)
 		}
 		cd := Candidate{chunk: chunk, relevance: it.relevance}
 		if !chunk.Resolved() || chunk.Key() != it.Key() ||
-			!cd.IsValidForVectorSearch() || (dims != 0 && chunk.vec.Width() != dims) {
+			!cd.IsValidForVectorSearch() || (dims != 0 && chunk.Vector().Width() != dims) {
 			// The REJECTED candidate is the input, not this one: it goes back to a
 			// set that constrains nothing, so it keeps the chunk it arrived with
 			// (provisional, vector-less) rather than the one that failed to qualify
@@ -315,7 +317,7 @@ func FromLexicalSearchCandidates(l LexicalSearchCandidates, measured func(Chunk)
 			rejected = append(rejected, it)
 			continue
 		}
-		dims = chunk.vec.Width()
+		dims = chunk.Vector().Width()
 		accepted = append(accepted, cd)
 	}
 	return fromAdmitted(accepted), fromAdmittedLexical(rejected)
@@ -346,7 +348,7 @@ func fromAdmitted(items []Candidate) VectorSearchCandidates {
 	var out VectorSearchCandidates
 	out.base = baseFromAdmitted(items)
 	if len(items) > 0 {
-		out.dims = items[0].chunk.vec.Width()
+		out.dims = items[0].chunk.Vector().Width()
 	}
 	return out
 }

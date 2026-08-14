@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
@@ -318,7 +318,7 @@ func TestVector_ModelChange_DiscardsStore(t *testing.T) {
 	st2, err := vectorindex.Create(p, "ns", "proj", "old-model", 4)
 	require.NoError(t, err)
 	require.NoError(t, st2.PutFileChunks("a.md", []byte("h"),
-		[]ranking.Chunk{mustStoredChunk(t, "z.md", 0, ranking.Span{}, []float64{1, 2, 3, 4})}))
+		[]document.Chunk{mustStoredChunk(t, "z.md", 0, document.Span{}, []float64{1, 2, 3, 4})}))
 	s.registerVectorStore("ns", "proj", st2)
 
 	// Write again — the worker detects model mismatch and discards the store

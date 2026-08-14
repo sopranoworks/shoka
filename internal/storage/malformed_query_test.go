@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
@@ -60,8 +60,8 @@ func malformedQueryFixture(t *testing.T, emb llm.Embedder) *FSGitStorage {
 	st, err := s.vectorFor("ns", "proj")
 	require.NoError(t, err)
 	require.NoError(t, st.PutFileChunks("beacon.md", []byte("beacon.md"),
-		[]ranking.Chunk{mustStoredChunk(t, "beacon.md", 0,
-			ranking.Span{StartLine: 0, EndLine: 1, StartByte: 0, EndByte: 42},
+		[]document.Chunk{mustStoredChunk(t, "beacon.md", 0,
+			document.Span{StartLine: 0, EndLine: 1, StartByte: 0, EndByte: 42},
 			[]float64{1, 0, 0, 0})}))
 	s.setVectorProjectReady("ns", "proj")
 	return s

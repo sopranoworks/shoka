@@ -9,7 +9,7 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/stretchr/testify/require"
 )
 
@@ -62,7 +62,7 @@ func TestTheScanComputesNoNorm(t *testing.T) {
 				return true
 			}
 			if sel, ok := c.Fun.(*ast.SelectorExpr); ok {
-				if pkg, ok := sel.X.(*ast.Ident); ok && (pkg.Name == "ranking" || pkg.Name == "vector") {
+				if pkg, ok := sel.X.(*ast.Ident); ok && (pkg.Name == "ranking" || pkg.Name == "vector" || pkg.Name == "document") {
 					calls[pkg.Name+"."+sel.Sel.Name] = true
 				}
 			}
@@ -74,7 +74,8 @@ func TestTheScanComputesNoNorm(t *testing.T) {
 			"%s re-derives a norm the record already carries; that is the accumulation the stored norm removed", name)
 		require.False(t, calls["vector.Decoded"],
 			"%s re-materialises a vector the store already decoded", name)
-		require.False(t, calls["ranking.NewChunk"] || calls["ranking.NewStoredChunk"],
+		require.False(t, calls["ranking.NewChunk"] || calls["ranking.NewStoredChunk"] ||
+			calls["document.NewChunk"] || calls["document.NewStoredChunk"],
 			"%s builds a chunk per stored record; the store's decode already did", name)
 	}
 	for _, want := range scanLoops {
@@ -120,13 +121,13 @@ func TestTheScanReturnsWhatRecomputingTheNormWouldReturn(t *testing.T) {
 	stored := map[string][][]float64{}
 	for f := 0; f < 6; f++ {
 		path := string(rune('a'+f)) + ".md"
-		chunks := make([]ranking.Chunk, 0, 4)
+		chunks := make([]document.Chunk, 0, 4)
 		vals := make([][]float64, 0, 4)
 		for c := 0; c < 4; c++ {
 			v := spread(100+f*10+c, width)
 			vals = append(vals, v)
 			chunks = append(chunks, mustStoredChunk(t, path, c,
-				ranking.Span{StartLine: c * 10, EndLine: c*10 + 9}, v))
+				document.Span{StartLine: c * 10, EndLine: c*10 + 9}, v))
 		}
 		stored[path] = vals
 		require.NoError(t, st.PutFileChunks(path, []byte(path), chunks))

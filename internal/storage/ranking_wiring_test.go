@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/ranking"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
@@ -75,11 +76,11 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 	half := func(order []string) ranking.VectorSearchCandidates {
 		var out ranking.VectorSearchCandidates
 		for _, p := range order {
-			at, perr := ranking.NewPart(0, 0)
+			at, perr := document.NewPart(0, 0)
 			require.NoError(t, perr)
 			ev, verr := vector.New(axis(dims, idx[p]))
 			require.NoError(t, verr)
-			part, perr := ranking.NewChunk(ranking.FileRef{Path: p}, at, 0, ev)
+			part, perr := document.NewChunk(document.FileRef{Path: p}, at, 0, ev)
 			require.NoError(t, perr)
 			cd, err := ranking.CalcRelevanceBetween(query, part)
 			require.NoError(t, err)
@@ -140,7 +141,7 @@ func TestNewlyWrittenFileIsFindableBySubstringAndByBM25(t *testing.T) {
 	st, err := s.vectorFor("ns", "proj")
 	require.NoError(t, err)
 	require.NoError(t, st.PutFileChunks("indexed.md", []byte("indexed.md"),
-		[]ranking.Chunk{mustStoredChunk(t, "beacon.md", 0, ranking.Span{StartLine: 0, EndLine: 1}, []float64{1, 0, 0, 0})}))
+		[]document.Chunk{mustStoredChunk(t, "beacon.md", 0, document.Span{StartLine: 0, EndLine: 1}, []float64{1, 0, 0, 0})}))
 	// fresh-phrase.md and fresh-terms.md: deliberately never embedded.
 	s.setVectorProjectReady("ns", "proj")
 
@@ -199,7 +200,7 @@ func TestRerankJudgeIsAbsentByDefaultAndIsTheLastStage(t *testing.T) {
 		v[0] = 1 - float64(i)*0.1
 		v[1] = float64(i) * 0.1
 		require.NoError(t, st.PutFileChunks(p, []byte(p),
-			[]ranking.Chunk{mustStoredChunk(t, p, 0, ranking.Span{StartLine: 0, EndLine: 1}, v)}))
+			[]document.Chunk{mustStoredChunk(t, p, 0, document.Span{StartLine: 0, EndLine: 1}, v)}))
 	}
 	s.setVectorProjectReady("ns", "proj")
 

@@ -13,18 +13,18 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
-// storedChunk builds the ranking.Chunk a record round-trips through, for fixtures.
-func storedChunk(t *testing.T, path string, ordinal int, span ranking.Span, vals []float64) ranking.Chunk {
+// storedChunk builds the document.Chunk a record round-trips through, for fixtures.
+func storedChunk(t *testing.T, path string, ordinal int, span document.Span, vals []float64) document.Chunk {
 	t.Helper()
 	ev, err := vector.New(vals)
 	if err != nil {
 		t.Fatalf("fixture vector: %v", err)
 	}
-	ch, err := ranking.NewStoredChunk(ranking.FileRef{Path: path}, ordinal, span, ev)
+	ch, err := document.NewStoredChunk(document.FileRef{Path: path}, ordinal, span, ev)
 	if err != nil {
 		t.Fatalf("fixture chunk: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestAnOldRecordIsRefusedAndNotMisread(t *testing.T) {
 
 	// And a record this build wrote round-trips, so the refusal is about the format and
 	// not about decoding being broken.
-	want := storedChunk(t, "a.md", 7, ranking.Span{StartLine: 3, EndLine: 9, StartByte: 40, EndByte: 130}, vec)
+	want := storedChunk(t, "a.md", 7, document.Span{StartLine: 3, EndLine: 9, StartByte: 40, EndByte: 130}, vec)
 	fresh, ok := decodeChunk("a.md", ord[:], encodeChunk(want))
 	if !ok {
 		t.Fatal("a record written by this build was refused")
@@ -137,7 +137,7 @@ func TestAStoreHoldingOldRecordsYieldsNoChunks(t *testing.T) {
 	}
 
 	seen := 0
-	if err := st.ForEachChunk(func(ranking.Chunk) { seen++ }); err != nil {
+	if err := st.ForEachChunk(func(document.Chunk) { seen++ }); err != nil {
 		t.Fatalf("ForEachChunk: %v", err)
 	}
 	if seen != 0 {

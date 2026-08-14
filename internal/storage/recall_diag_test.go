@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/stretchr/testify/require"
 )
@@ -86,7 +86,7 @@ func TestRecallDiag_RankAndScore(t *testing.T) {
 
 		// FULL ranking: every file's best chunk, no floor, no truncation.
 		best := map[string]VectorSearchResult{}
-		require.NoError(t, st.ForEachChunk(func(c ranking.Chunk) {
+		require.NoError(t, st.ForEachChunk(func(c document.Chunk) {
 			sim := diagCosine(qv.Values(), c.Vector().Values())
 			if b, ok := best[c.Key()]; !ok || sim > b.Similarity {
 				best[c.Key()] = VectorSearchResult{Path: c.Key(), Similarity: sim, StartLine: c.Span().StartLine, EndLine: c.Span().EndLine}

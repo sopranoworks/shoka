@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -75,7 +75,7 @@ func TestSearchFilesHybrid(t *testing.T) {
 	// part containing any offset.
 	putVec := func(path, content string, v []float64) {
 		require.NoError(t, st.PutFileChunks(path, []byte(path),
-			[]ranking.Chunk{mustStoredChunk(t, path, 0, ranking.Span{
+			[]document.Chunk{mustStoredChunk(t, path, 0, document.Span{
 				StartLine: 0, EndLine: 1, StartByte: 0, EndByte: len(content),
 			}, v)}))
 	}

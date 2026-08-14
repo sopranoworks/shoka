@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -76,7 +76,7 @@ func chunkIndex(t *testing.T, s *FSGitStorage, e *chunkEmbedder, path string, sp
 	st, err := s.vectorFor("ns", "proj")
 	require.NoError(t, err)
 	require.NotNil(t, st, "vector store must be available")
-	chunks := make([]ranking.Chunk, 0, len(spans))
+	chunks := make([]document.Chunk, 0, len(spans))
 	for i, sp := range spans {
 		v, verr := e.raw(context.Background(), texts[i])
 		require.NoError(t, verr)
@@ -92,7 +92,7 @@ func chunkIndex(t *testing.T, s *FSGitStorage, e *chunkEmbedder, path string, sp
 		// zero made every chunk overwrite the last, so a fixture that meant to store two
 		// stored one — which is a fixture silently weaker than it reads.
 		chunks = append(chunks, mustStoredChunk(t, path, i,
-			ranking.Span{StartLine: sp[0], EndLine: sp[1]}, ev.Values()))
+			document.Span{StartLine: sp[0], EndLine: sp[1]}, ev.Values()))
 	}
 	require.NoError(t, st.PutFileChunks(path, []byte("hash"), chunks))
 }

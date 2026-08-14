@@ -7,6 +7,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/chunking"
 
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/ranking"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -102,7 +103,7 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 	st, err := s.vectorFor("ns", "proj")
 	require.NoError(t, err)
 	require.NoError(t, st.PutFileChunks("indexed.md", []byte("indexed.md"),
-		[]ranking.Chunk{mustStoredChunk(t, "indexed.md", 0, wideSpan(), []float64{1, 0, 0, 0})}))
+		[]document.Chunk{mustStoredChunk(t, "indexed.md", 0, wideSpan(), []float64{1, 0, 0, 0})}))
 	s.setVectorProjectReady("ns", "proj")
 
 	_, lexOrder, _ := s.lexicalHalf("ns", "proj", "harbour beacon", hybridCandidatePool)
@@ -118,10 +119,10 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 	require.Equal(t, len(lexOrder), half.Len(), "the lexical set refuses nothing BM25 ranked")
 
 	// 2. The conversion refuses it, and hands it back rather than dropping it.
-	found := map[string]ranking.Chunk{
+	found := map[string]document.Chunk{
 		"indexed.md": mustStoredChunk(t, "indexed.md", 0, wideSpan(), []float64{1, 0, 0, 0}),
 	}
-	ranked, unranked := ranking.FromLexicalSearchCandidates(half, func(prov ranking.Chunk) ranking.Chunk {
+	ranked, unranked := ranking.FromLexicalSearchCandidates(half, func(prov document.Chunk) document.Chunk {
 		c, ok := found[prov.Key()]
 		// The search resolves by comparing the offset against the stored BYTE span;
 		// that comparison is stood in for here, because what this test is about is what
@@ -131,7 +132,7 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 			// No stored part contains the position. The zero Chunk is what says so, and
 			// it is the value the conversion refuses — which is how "the index holds no
 			// part covering this" reaches the rejected side.
-			return ranking.Chunk{}
+			return document.Chunk{}
 		}
 		resolved, err := c.ResolvedAt(at)
 		require.NoError(t, err)
@@ -187,7 +188,7 @@ func TestSemanticHalfRelevanceIsTheScansOwnSimilarity(t *testing.T) {
 		path := fmt.Sprintf("doc%d.md", i)
 		_, werr := s.Write(ctx, "sess", "ns", "proj", path, "a beacon and some other words here", nil)
 		require.NoError(t, werr)
-		chunks := make([]ranking.Chunk, 3)
+		chunks := make([]document.Chunk, 3)
 		for c := range chunks {
 			// Awkward on purpose: components of differing magnitude and sign, so a
 			// summation order that differed anywhere would show up in the low bits.
@@ -195,7 +196,7 @@ func TestSemanticHalfRelevanceIsTheScansOwnSimilarity(t *testing.T) {
 			for d := range v {
 				v[d] = query[d]*float64(c+1)*0.37 + float64(d-i)*0.019 - 0.4
 			}
-			chunks[c] = mustStoredChunk(t, path, c, ranking.Span{StartLine: c * 10, EndLine: c*10 + 9}, v)
+			chunks[c] = mustStoredChunk(t, path, c, document.Span{StartLine: c * 10, EndLine: c*10 + 9}, v)
 		}
 		require.NoError(t, st.PutFileChunks(path, []byte(path), chunks))
 	}
@@ -242,13 +243,13 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 		require.NoError(t, werr)
 		best := i % 3
 		wantOrdinal[path] = best
-		chunks := make([]ranking.Chunk, 3)
+		chunks := make([]document.Chunk, 3)
 		for c := range chunks {
 			v := []float64{0.2, 1, 0, 0}
 			if c == best {
 				v = []float64{0.9, 0.1, 0, 0}
 			}
-			chunks[c] = mustStoredChunk(t, path, c, ranking.Span{StartLine: c * 10, EndLine: c*10 + 9}, v)
+			chunks[c] = mustStoredChunk(t, path, c, document.Span{StartLine: c * 10, EndLine: c*10 + 9}, v)
 		}
 		require.NoError(t, st.PutFileChunks(path, []byte(path), chunks))
 	}
@@ -341,14 +342,14 @@ func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 		split := chunking.SplitHeadings(body, 0)
 		require.Len(t, split, 3, "%s: the fixture is three heading sections", path)
 		parts[path] = split
-		chunks := make([]ranking.Chunk, len(split))
+		chunks := make([]document.Chunk, len(split))
 		for c, ch := range split {
 			// Distinct vectors, and the BEST one is deliberately NOT the one holding the
 			// terms: a resolution that quietly fell back to the best chunk would pass
 			// this test if they agreed.
 			v := []float64{0.1, 0, 0, 0}
 			v[(c+1)%dims] = 1
-			chunks[c] = mustStoredChunk(t, path, ch.Ordinal, ranking.Span{
+			chunks[c] = mustStoredChunk(t, path, ch.Ordinal, document.Span{
 				StartLine: ch.StartLine,
 				EndLine:   ch.EndLine,
 				StartByte: ch.StartByte,
@@ -376,7 +377,7 @@ func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 
 	// The search's own wiring: the position resolves inside the read that yields the
 	// vector, and that read opens no document.
-	chunks := make(map[string]ranking.Chunk, len(lexOrder))
+	chunks := make(map[string]document.Chunk, len(lexOrder))
 	for _, h := range lexOrder {
 		v := s.chunkVecsForPath(st, h.Path, queryEmbeddingFor(t, query), lexAt[h.Path])
 		require.True(t, v.Resolved, "%s: no stored part contains byte %d", h.Path, lexAt[h.Path])

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -22,29 +23,15 @@ func mustCosine(t *testing.T, ka string, a []float64, kb string, b []float64) fl
 // resolved part 0 of the named file, carrying the vector. Both panic rather than
 // return an error: a fixture that cannot build its own inputs is a broken fixture,
 // and every test that means to exercise a REFUSAL calls the constructors directly.
-func qv(v []float64) Chunk {
-	ch, err := NewChunk(FileRef{Path: "query"}, Part{}, 0, mustVec(v))
+func qv(v []float64) document.Chunk {
+	ch, err := document.NewChunk(document.FileRef{Path: "query"}, document.Part{}, 0, mustVec(v))
 	if err != nil {
 		panic(err)
 	}
 	return ch
 }
 
-func nv(key string, v []float64) Chunk { return chunkWithVec(key, 0, v) }
-
-// TestTheVectorIsSharedNotCopied is the promise every re-emission depends on,
-// asserted at the seam this package controls: a chunk takes the *EvaluationVector it
-// is given, and the vector's own backing array is the producer's — pkg/vector's
-// same-named test pins the constructor half, and this pins the carry.
-func TestTheVectorIsSharedNotCopied(t *testing.T) {
-	v := []float64{1, 2, 3}
-	ev := mustVec(v)
-	ch, err := NewChunk(FileRef{Path: "a.md"}, Part{}, 0, ev)
-	require.NoError(t, err)
-	require.Same(t, ev, ch.Vector(), "NewChunk takes the vector; it does not copy it")
-	require.Same(t, &v[0], &ch.Vector().Values()[0],
-		"and the values are the caller's own array, end to end")
-}
+func nv(key string, v []float64) document.Chunk { return chunkWithVec(key, 0, v) }
 
 // TestCosineJudgesSoNoCallerChecks is the wrapper-level half of §3: a missing vector
 // on either side is an error from Cosine itself — decided inside, so no call site
@@ -57,7 +44,7 @@ func TestCosineJudgesSoNoCallerChecks(t *testing.T) {
 	require.ErrorIs(t, cerr, ErrNilVector, "a chunk carrying no vector is judged, not dereferenced")
 	_, cerr = Cosine(chunkOf("b.md", 0), a)
 	require.ErrorIs(t, cerr, ErrNilVector, "on either side")
-	_, cerr = Cosine(Chunk{}, a)
+	_, cerr = Cosine(document.Chunk{}, a)
 	require.ErrorIs(t, cerr, ErrNilVector, "the zero chunk carries no vector and is the same refusal")
 
 	_, cerr = Cosine(a, nv("b.md", []float64{1, 0, 0}))

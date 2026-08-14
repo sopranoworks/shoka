@@ -33,7 +33,7 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -80,11 +80,13 @@ type Store struct {
 	path string
 }
 
-// A stored chunk is a ranking.Chunk: the file, the part's ordinal, the span in both
+// A stored chunk is a document.Chunk: the file, the part's ordinal, the span in both
 // units, and the vector WITH ITS NORM — one value, produced here by decodeChunk and
 // consumed by the search without any intermediate spelling. ChunkVec, which used to
-// stand between the record and the ranking, was a record layout counted as a type;
-// the layout is documented at encodeChunk and the type is the ranking's own.
+// stand between the record and the layers above, was a record layout counted as a
+// type; the layout is documented at encodeChunk and the type is the document
+// package's own — the substrate vocabulary, so this package no longer imports the
+// ranking stage to say what it stores.
 //
 // The two spans cover the same source range in different units, and both are
 // stored because both are asked for. The LINE span is what a result reports —
@@ -216,7 +218,7 @@ func chunkKeyPrefix(np string) []byte {
 // Every chunk must carry a vector: the index exists to hold them, and a chunk
 // without one is refused before the transaction starts rather than written as a
 // record no decode could accept.
-func (st *Store) PutFileChunks(p string, contentHash []byte, chunks []ranking.Chunk) error {
+func (st *Store) PutFileChunks(p string, contentHash []byte, chunks []document.Chunk) error {
 	np := normalizePath(p)
 	if np == "" {
 		return fmt.Errorf("vectorindex: cannot put at an empty path")
@@ -312,13 +314,13 @@ func (st *Store) FileHash(p string) ([]byte, bool, error) {
 }
 
 // FileChunks returns all chunks stored for a file, ordered by ordinal. Each is a
-// complete ranking.Chunk: file, part, span, and the vector with its stored norm.
-func (st *Store) FileChunks(p string) ([]ranking.Chunk, error) {
+// complete document.Chunk: file, part, span, and the vector with its stored norm.
+func (st *Store) FileChunks(p string) ([]document.Chunk, error) {
 	np := normalizePath(p)
 	if np == "" {
 		return nil, nil
 	}
-	var out []ranking.Chunk
+	var out []document.Chunk
 	err := st.db.View(func(tx *bolt.Tx) error {
 		cb := tx.Bucket([]byte(chunksBucket))
 		if cb == nil {
@@ -341,7 +343,7 @@ func (st *Store) FileChunks(p string) ([]ranking.Chunk, error) {
 // ForEachChunk calls fn for every stored chunk across all files. The scan order
 // is bbolt key order (grouped by path). fn must not retain the chunk's vector
 // slice beyond the call.
-func (st *Store) ForEachChunk(fn func(c ranking.Chunk)) error {
+func (st *Store) ForEachChunk(fn func(c document.Chunk)) error {
 	return st.db.View(func(tx *bolt.Tx) error {
 		cb := tx.Bucket([]byte(chunksBucket))
 		if cb == nil {
@@ -485,7 +487,7 @@ const (
 	chunkRecHeader = 24
 )
 
-func encodeChunk(c ranking.Chunk) []byte {
+func encodeChunk(c document.Chunk) []byte {
 	vals := c.Vector().Values()
 	span := c.Span()
 	buf := make([]byte, chunkRecHeader+len(vals)*8+8)
@@ -502,7 +504,7 @@ func encodeChunk(c ranking.Chunk) []byte {
 	return buf
 }
 
-// decodeChunk reads one record into a complete ranking.Chunk, or reports that it
+// decodeChunk reads one record into a complete document.Chunk, or reports that it
 // will not.
 //
 // A false is returned for anything it cannot prove is a record of this format: too
@@ -513,7 +515,7 @@ func encodeChunk(c ranking.Chunk) []byte {
 //
 // The norm is READ, not recomputed — vector.Decoded is the constructor that carries
 // a stored norm through, and this function is its one caller in the repository.
-func decodeChunk(path string, ordBytes, v []byte) (ranking.Chunk, bool) {
+func decodeChunk(path string, ordBytes, v []byte) (document.Chunk, bool) {
 	ordinal := 0
 	if len(ordBytes) >= 4 {
 		ordinal = int(binary.BigEndian.Uint32(ordBytes))
@@ -522,9 +524,9 @@ func decodeChunk(path string, ordBytes, v []byte) (ranking.Chunk, bool) {
 		binary.BigEndian.Uint32(v[0:]) != chunkRecMagic ||
 		binary.BigEndian.Uint32(v[4:]) != chunkRecLayout ||
 		(len(v)-chunkRecHeader)%8 != 0 {
-		return ranking.Chunk{}, false
+		return document.Chunk{}, false
 	}
-	span := ranking.Span{
+	span := document.Span{
 		StartLine: int(binary.BigEndian.Uint32(v[8:])),
 		EndLine:   int(binary.BigEndian.Uint32(v[12:])),
 		StartByte: int(binary.BigEndian.Uint32(v[16:])),
@@ -538,11 +540,11 @@ func decodeChunk(path string, ordBytes, v []byte) (ranking.Chunk, bool) {
 	norm := math.Float64frombits(binary.LittleEndian.Uint64(v[chunkRecHeader+n*8:]))
 	ev, err := vector.Decoded(vals, norm)
 	if err != nil {
-		return ranking.Chunk{}, false
+		return document.Chunk{}, false
 	}
-	ch, err := ranking.NewStoredChunk(ranking.FileRef{Path: path}, ordinal, span, ev)
+	ch, err := document.NewStoredChunk(document.FileRef{Path: path}, ordinal, span, ev)
 	if err != nil {
-		return ranking.Chunk{}, false
+		return document.Chunk{}, false
 	}
 	return ch, true
 }

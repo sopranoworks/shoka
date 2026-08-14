@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/ranking"
 )
 
@@ -167,7 +168,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	// comparison site takes this, which is what makes "the query is checked once,
 	// where it is named" a property of the signatures rather than a rule somebody
 	// has to keep.
-	var queryEmb ranking.Chunk
+	var queryEmb document.Chunk
 	cfg := s.currentVecConfig()
 	queryVec, embErr := cfg.Embedder.Embed(ctx, query)
 	if embErr == nil {
@@ -216,7 +217,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	// determines none of these, so the lexical half's candidates take the whole
 	// chunk from the lookup the flow already did while placing that hit's offset and
 	// snippet — no second scan, and never a re-embedding.
-	chunks := make(map[string]ranking.Chunk)
+	chunks := make(map[string]document.Chunk)
 
 	byPath := make(map[string]int, len(exact))
 	merged := make([]SearchMatch, 0, len(exact)+2*limit)
@@ -540,7 +541,7 @@ func OrderHybrid(merged []SearchMatch) []SearchMatch {
 // file without a vector by, so holding one is what made the file a candidate — and
 // every refusal is still handled, because "cannot fail" is a claim about this loop's
 // input and not a property of the type.
-func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]ranking.Chunk, query ranking.Chunk, log *slog.Logger) ranking.VectorSearchCandidates {
+func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]document.Chunk, query document.Chunk, log *slog.Logger) ranking.VectorSearchCandidates {
 	var out ranking.VectorSearchCandidates
 	for _, r := range sem {
 		ch := chunks[r.Path]
@@ -621,8 +622,8 @@ func lexicalHalfCandidates(lexOrder []lexicalHit, log *slog.Logger) ranking.Lexi
 // puts it after the ranked material. What it stops being is a document MMR pretends
 // to have computed a redundancy for. The conversion hands back exactly those files
 // as a lexical set, which is how they can be counted here without a second mechanism.
-func rankableLexicalHalf(lex ranking.LexicalSearchCandidates, chunks map[string]ranking.Chunk, log *slog.Logger) ranking.VectorSearchCandidates {
-	ranked, unranked := ranking.FromLexicalSearchCandidates(lex, func(provisional ranking.Chunk) ranking.Chunk {
+func rankableLexicalHalf(lex ranking.LexicalSearchCandidates, chunks map[string]document.Chunk, log *slog.Logger) ranking.VectorSearchCandidates {
+	ranked, unranked := ranking.FromLexicalSearchCandidates(lex, func(provisional document.Chunk) document.Chunk {
 		// The resolution happened where the record was read; this hands back what that
 		// read produced — the resolved chunk, vector included, as one value. A path
 		// with no entry yields the zero chunk, which is not resolved, which is what
@@ -868,13 +869,13 @@ func atOf(offsets map[string]int, path string) int {
 // would be LOST on the no-embedding path, where withLexical builds the lexical additions
 // from the set. That is why the conditions are ruled out at their source rather than
 // merely logged here.
-func provisionalChunk(path string, at int, log *slog.Logger) (ranking.Chunk, bool) {
-	ch, err := ranking.NewChunk(ranking.FileRef{Path: path}, ranking.Part{}, at, nil)
+func provisionalChunk(path string, at int, log *slog.Logger) (document.Chunk, bool) {
+	ch, err := document.NewChunk(document.FileRef{Path: path}, document.Part{}, at, nil)
 	if err != nil {
 		log.Debug("hybrid search: lexical position names nothing",
 			slog.String("path", path), slog.Int("byte_offset", at),
 			slog.String("reason", err.Error()))
-		return ranking.Chunk{}, false
+		return document.Chunk{}, false
 	}
 	return ch, true
 }
@@ -884,18 +885,18 @@ func provisionalChunk(path string, at int, log *slog.Logger) (ranking.Chunk, boo
 // every caller has the record in hand when it calls: resolution is a fact about a stored
 // part, so it is made where that part was read.
 //
-// The work is the chunk's own (ranking.Chunk.ResolvedAt): the span and the vector are
+// The work is the chunk's own (document.Chunk.ResolvedAt): the span and the vector are
 // carried through untouched, the within-part offset is a subtraction clamped at 0, and
 // a stored chunk that names nothing — the zero Chunk a missing map entry yields — is
 // refused there rather than papered over here. This wrapper adds only the log line,
 // because the site that read the record is the site that knows the path and the logger.
-func resolvedChunkAt(path string, c ranking.Chunk, at int, log *slog.Logger) (ranking.Chunk, bool) {
+func resolvedChunkAt(path string, c document.Chunk, at int, log *slog.Logger) (document.Chunk, bool) {
 	ch, err := c.ResolvedAt(at)
 	if err != nil {
 		log.Debug("hybrid search: stored part names nothing",
 			slog.String("path", path), slog.Int("ordinal", c.Part().Ordinal()),
 			slog.String("reason", err.Error()))
-		return ranking.Chunk{}, false
+		return document.Chunk{}, false
 	}
 	return ch, true
 }

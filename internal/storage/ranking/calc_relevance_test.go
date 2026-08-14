@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -30,7 +31,7 @@ func TestCalcRelevanceBetweenComputesTheCosine(t *testing.T) {
 			require.NoError(t, err)
 			require.InDelta(t, tc.want, cd.relevance, 1e-12)
 			require.Equal(t, "a.md", cd.Key())
-			require.Same(t, &tc.v[0], &cd.chunk.vec.Values()[0],
+			require.Same(t, &tc.v[0], &cd.chunk.Vector().Values()[0],
 				"the candidate carries the vector it was measured on, uncopied")
 		})
 	}
@@ -76,12 +77,12 @@ func TestCalcRelevanceBetweenRejects(t *testing.T) {
 	})
 
 	t.Run("a chunk that names nothing", func(t *testing.T) {
-		_, err := CalcRelevanceBetween(qv(good), Chunk{})
+		_, err := CalcRelevanceBetween(qv(good), document.Chunk{})
 		require.ErrorIs(t, err, ErrUnnamedChunk)
 	})
 
 	t.Run("a chunk with no partition", func(t *testing.T) {
-		provisionalWithVec, perr := NewChunk(FileRef{Path: "a.md"}, Part{}, 4, mustVec(good))
+		provisionalWithVec, perr := document.NewChunk(document.FileRef{Path: "a.md"}, document.Part{}, 4, mustVec(good))
 		require.NoError(t, perr)
 		_, err := CalcRelevanceBetween(qv(good), provisionalWithVec)
 		require.ErrorIs(t, err, ErrUnresolvedChunk)
@@ -93,7 +94,7 @@ func TestCalcRelevanceBetweenRejects(t *testing.T) {
 	})
 
 	t.Run("no vector on the query side", func(t *testing.T) {
-		bare, perr := NewChunk(FileRef{Path: "query"}, Part{}, 0, nil)
+		bare, perr := document.NewChunk(document.FileRef{Path: "query"}, document.Part{}, 0, nil)
 		require.NoError(t, perr)
 		_, err := CalcRelevanceBetween(bare, nv("a.md", good))
 		require.ErrorIs(t, err, ErrNilVector)
@@ -170,7 +171,7 @@ func TestRelevanceIsNeverAbsent(t *testing.T) {
 	require.NoError(t, l.Add(chunkOf("bm25.md", 0), 7.5))
 	require.Equal(t, 7.5, l.Relevance("bm25.md"), "BM25's own score, carried")
 
-	carried, _ := FromLexicalSearchCandidates(l, func(f Chunk) Chunk { return chunkWithVec(f.Key(), 0, unit(0, 1)) })
+	carried, _ := FromLexicalSearchCandidates(l, func(f document.Chunk) document.Chunk { return chunkWithVec(f.Key(), 0, unit(0, 1)) })
 	require.Equal(t, 7.5, carried.Relevance("bm25.md"),
 		"the conversion carries the score across rather than computing a second one")
 

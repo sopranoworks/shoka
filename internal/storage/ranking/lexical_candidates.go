@@ -1,6 +1,10 @@
 package ranking
 
-import "iter"
+import (
+	"iter"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
+)
 
 // LexicalSearchCandidates is a ranking with NO constraint on vectors.
 //
@@ -46,7 +50,7 @@ type LexicalSearchCandidates struct {
 //
 // So what the caller names is a position and not a part: the line its most informative
 // matched term first occurs on, in a document with no partition. Chunk calls that
-// provisional, and it is a fully named thing rather than an absence — see chunk.go.
+// provisional, and it is a fully named thing rather than an absence — see document.Chunk.
 // FromLexicalSearchCandidates resolves it, on the one path that has a partition to
 // resolve it against, and the path that never converts never pays for one.
 //
@@ -64,7 +68,7 @@ type LexicalSearchCandidates struct {
 // than swallowed for the same reason the vector set returns its own: a caller that
 // believes a candidate is in a ranking and is wrong has the one failure that produces
 // no evidence.
-func (c *LexicalSearchCandidates) Add(chunk Chunk, relevance float64) error {
+func (c *LexicalSearchCandidates) Add(chunk document.Chunk, relevance float64) error {
 	return c.base.admit(Candidate{chunk: chunk, relevance: relevance})
 }
 
