@@ -3,21 +3,21 @@ package storage
 import (
 	"testing"
 
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
-// mustStoredChunk builds the ranking.Chunk a store fixture puts, from the pieces the
+// mustStoredChunk builds the document.Chunk a store fixture puts, from the pieces the
 // old ChunkVec literals spelled out. The norm is settled here, by vector.New, exactly
 // as the embedder settles it in production — so what the fixture stores is what the
 // write path would have stored.
-func mustStoredChunk(t testing.TB, path string, ordinal int, span ranking.Span, vals []float64) ranking.Chunk {
+func mustStoredChunk(t testing.TB, path string, ordinal int, span document.Span, vals []float64) document.Chunk {
 	t.Helper()
 	ev, err := vector.New(vals)
 	if err != nil {
 		t.Fatalf("fixture vector for %s[%d]: %v", path, ordinal, err)
 	}
-	ch, err := ranking.NewStoredChunk(ranking.FileRef{Path: path}, ordinal, span, ev)
+	ch, err := document.NewStoredChunk(document.FileRef{Path: path}, ordinal, span, ev)
 	if err != nil {
 		t.Fatalf("fixture chunk for %s[%d]: %v", path, ordinal, err)
 	}
@@ -26,6 +26,6 @@ func mustStoredChunk(t testing.TB, path string, ordinal int, span ranking.Span, 
 
 // wideSpan is a span covering the whole of any small fixture document, for tests
 // whose containment answer should always be "part 0".
-func wideSpan() ranking.Span {
-	return ranking.Span{StartLine: 0, EndLine: 1, StartByte: 0, EndByte: 1 << 20}
+func wideSpan() document.Span {
+	return document.Span{StartLine: 0, EndLine: 1, StartByte: 0, EndByte: 1 << 20}
 }

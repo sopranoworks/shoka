@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
@@ -21,7 +21,7 @@ func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, i
 // benchChunkVec builds one stored chunk record for the fixture, and is the second thing
 // this shim exists for.
 //
-// The line span is the fixture's own synthetic one. The record is a ranking.Chunk
+// The line span is the fixture's own synthetic one. The record is a document.Chunk
 // carrying its vector (norm settled at construction), and the construction, and only
 // the construction, lives here. The name is a placeholder: the path a stored record
 // answers to is PutFileChunks' argument (it lives in the bbolt key, and decode reads it
@@ -32,7 +32,7 @@ func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, i
 // offset of the first source line, to one before the byte offset of the line after the
 // last. A fixture that left it zero would resolve NOTHING, and the benchmark would
 // measure a search that quietly skipped the work it is there to measure.
-func benchChunkVec(doc string, ordinal, startLine, endLine int, v []float64) ranking.Chunk {
+func benchChunkVec(doc string, ordinal, startLine, endLine int, v []float64) document.Chunk {
 	starts := benchLineStarts(doc)
 	clamp := func(n int) int {
 		if n < 0 {
@@ -55,7 +55,7 @@ func benchChunkVec(doc string, ordinal, startLine, endLine int, v []float64) ran
 	if err != nil {
 		panic(err)
 	}
-	ch, err := ranking.NewStoredChunk(ranking.FileRef{Path: "bench.md"}, ordinal, ranking.Span{
+	ch, err := document.NewStoredChunk(document.FileRef{Path: "bench.md"}, ordinal, document.Span{
 		StartLine: startLine, EndLine: endLine, StartByte: sb, EndByte: eb,
 	}, ev)
 	if err != nil {
@@ -84,7 +84,7 @@ func (e *benchEmbedder) Embed(_ context.Context, text string) (*vector.Evaluatio
 
 // benchStoredChunk is the type a fixture's stored chunk has — the ranking's own Chunk.
 // The alias keeps the bench files' fixture loops independent of it.
-type benchStoredChunk = ranking.Chunk
+type benchStoredChunk = document.Chunk
 
 // benchVecValues reads the raw values out of whatever the embedder returns.
 func benchVecValues(qv *vector.EvaluationVector) []float64 { return qv.Values() }

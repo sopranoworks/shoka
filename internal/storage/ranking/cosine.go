@@ -1,6 +1,9 @@
 package ranking
 
 import (
+	"errors"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -32,6 +35,24 @@ var (
 	ErrNotFiniteVector = vector.ErrNotFiniteVector
 )
 
+// The chunk rejections moved down a layer with the type, on the same terms: the
+// conditions under which a chunk names something are checked where a chunk comes
+// into existence (document.NewChunk, NewStoredChunk, ResolvedAt). This package
+// aliases the one it raises itself — the admission refuses the unnamed chunk — and
+// declares the one that is its own: resolution is a requirement of MEASUREMENT, not
+// of being a chunk, so the sentinel for it never moved.
+var (
+	// ErrUnnamedChunk is a chunk with no file — the zero value, which is the one
+	// Chunk another package can produce without a constructor, and the one every
+	// admission refuses.
+	ErrUnnamedChunk = document.ErrUnnamedChunk
+	// ErrUnresolvedChunk is a provisional chunk offered where a resolved one is
+	// required. It is not a malformed value — a provisional chunk is a legitimate,
+	// fully-named thing — it is one that has not yet been resolved against a
+	// partition, and a similarity is between a query and a PART.
+	ErrUnresolvedChunk = errors.New("ranking: chunk names no part of a known partition")
+)
+
 // Cosine is the similarity between what two chunks embedded to, or the one reason
 // there is not one.
 //
@@ -46,6 +67,6 @@ var (
 // has not reached), and comparing one is an ordinary refusal: an error, never a
 // number. A zero cosine is a true answer for orthogonal vectors, which is exactly
 // why "not comparable" must not share its value.
-func Cosine(a, b Chunk) (float64, error) {
-	return vector.Cosine(a.vec, b.vec)
+func Cosine(a, b document.Chunk) (float64, error) {
+	return vector.Cosine(a.Vector(), b.Vector())
 }
