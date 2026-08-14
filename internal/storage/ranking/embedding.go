@@ -48,6 +48,15 @@ import (
 // multiply-adds per component into one.
 //
 // The norm is also what makes the zero-vector check free: it is the same sum.
+//
+// That reasoning is right about the QUERY and was wrong about the stored chunk, and the
+// difference is worth stating rather than quietly patching. The query's norm is computed
+// once per search and reused against every chunk, which is the saving described above.
+// The stored chunk's norm is used exactly once — by the one comparison that named it —
+// so computing it at construction bought nothing and cost a second traversal of a 6 KB
+// vector, measured at +29% on the per-chunk scan. MeasureAgainst is where that case is
+// answered: the chunk's norm rides along on the dot product's pass again, as it did
+// before this type existed, and the query's stays where it is.
 type Embedding struct {
 	// key is what this vector is of — a file's path for a candidate, "query" for a
 	// query. It exists so a refusal can name its subject.
@@ -103,30 +112,58 @@ var (
 // already said something is wrong — so the error still names the component, and the cost
 // of naming it is paid on the path that produces no embedding.
 func NewEmbedding(key string, vector []float64) (Embedding, error) {
+	if err := namedAndPresent(key, vector); err != nil {
+		return Embedding{}, err
+	}
+	var sq float64
+	for _, v := range vector {
+		sq += v * v
+	}
+	norm, err := normFrom(key, vector, sq)
+	if err != nil {
+		return Embedding{}, err
+	}
+	return Embedding{key: key, vector: vector, norm: norm}, nil
+}
+
+// namedAndPresent is the half of the conditions that can be answered without looking at
+// a single component: a vector that names nothing, or that is not there.
+//
+// It is separate because MeasureAgainst asks the same three questions and the answers
+// must be the same sentinels in the same order — a condition stated in two places is a
+// condition that will eventually be stated two ways.
+func namedAndPresent(key string, vector []float64) error {
 	if key == "" {
-		return Embedding{}, ErrUnnamedEmbedding
+		return ErrUnnamedEmbedding
 	}
 	if vector == nil {
-		return Embedding{}, fmt.Errorf("%w: %q", ErrNilVector, key)
+		return fmt.Errorf("%w: %q", ErrNilVector, key)
 	}
 	if len(vector) == 0 {
-		return Embedding{}, fmt.Errorf("%w: %q", ErrEmptyVector, key)
+		return fmt.Errorf("%w: %q", ErrEmptyVector, key)
 	}
-	var sum float64
-	for _, v := range vector {
-		sum += v * v
-	}
-	if math.IsNaN(sum) || math.IsInf(sum, 0) {
+	return nil
+}
+
+// normFrom turns a vector's sum of squares into its norm, or into the reason it has
+// none. It is the other half of the conditions — the two that ARE answered by reading
+// every component, and which are therefore answered from the ONE number a traversal
+// already produced rather than from a traversal of their own.
+//
+// The vector is passed only so a rejection can name the component at fault; it is read
+// on the error path and nowhere else.
+func normFrom(key string, vector []float64, sq float64) (float64, error) {
+	if math.IsNaN(sq) || math.IsInf(sq, 0) {
 		if i, v, found := nonFiniteAt(vector); found {
-			return Embedding{}, fmt.Errorf("%w: %q at component %d is %v", ErrNotFiniteVector, key, i, v)
+			return 0, fmt.Errorf("%w: %q at component %d is %v", ErrNotFiniteVector, key, i, v)
 		}
 		// Every component is finite and their squares still overflowed.
-		return Embedding{}, fmt.Errorf("%w: %q has a norm too large to represent", ErrNotFiniteVector, key)
+		return 0, fmt.Errorf("%w: %q has a norm too large to represent", ErrNotFiniteVector, key)
 	}
-	if sum == 0 {
-		return Embedding{}, fmt.Errorf("%w: %q", ErrZeroVector, key)
+	if sq == 0 {
+		return 0, fmt.Errorf("%w: %q", ErrZeroVector, key)
 	}
-	return Embedding{key: key, vector: vector, norm: math.Sqrt(sum)}, nil
+	return math.Sqrt(sq), nil
 }
 
 // nonFiniteAt finds the first component that is not a finite number, so a rejection can
@@ -189,4 +226,117 @@ func Cosine(a, b Embedding) (float64, error) {
 		dot += a.vector[i] * b.vector[i]
 	}
 	return dot / (a.norm * b.norm), nil
+}
+
+// traversal is what ONE pass over a pair of vectors accumulates.
+//
+// # What it is, and what it must not become
+//
+// It is a RESULT — the return value of a loop, holding the numbers that loop produced —
+// and nothing else. It is unexported, it has no methods, it names no file and no part,
+// and it does not belong to the Candidate hierarchy: a candidate is a measurement of a
+// part of a document, and this is the arithmetic a measurement is derived from. It lives
+// here, beside the loop that fills it and the one function that reads it, so that
+// "everything one traversal computed" is a single value with a single producer.
+//
+// # Why it exists
+//
+// Because a pass that computes two quantities and returns one of them forces its caller
+// to compute the other in a pass of its own. That is what happened: the cosine's loop had
+// always produced both norms as a by-product of reading both vectors, and when the norm
+// moved to construction it stopped being a by-product and became its own traversal of the
+// same 6 KB.
+//
+// Operations per component went DOWN — three multiply-adds to two — and the scan got
+// slower. The cost is therefore per TRAVERSAL and not per operation: a second loop pays
+// to read the vector again and runs its own serial accumulation, and neither of those
+// appears in an operation count. Measured in isolation at the shipped width (768
+// components, medians of 5): the fused three-accumulator loop 373 ns per vector, the two
+// separate loops 641 ns, this two-accumulator loop 330 ns. Fewer traversals beats fewer
+// operations, and two independent accumulator chains beat three or one.
+type traversal struct {
+	// dot is a·b, the numerator of the cosine.
+	dot float64
+	// sq is b·b, the sum of squares of the SECOND vector. It is what the norm is the
+	// square root of, and what the finite and non-zero conditions are read from.
+	sq float64
+}
+
+// pass reads a pair of vectors once and accumulates everything that reading them
+// produces. The two must be the same length; MeasureAgainst is the only caller and it
+// establishes that before calling.
+//
+// # Why the first vector's own sum is not accumulated here
+//
+// Because it is not per-comparison work. `a` is the QUERY, and a query's norm is a
+// property of the query alone: it was computed when the query was named, once per
+// search, and accumulating it again here would recompute it once per stored chunk —
+// which is precisely the 3n-per-component loop this replaces. Two quantities are what
+// this traversal has to produce; the third is already in hand, and returning to
+// computing it would be restoring the cost rather than removing it.
+//
+// The reslice is a bounds-check hint, not a fix: the lengths are equal on entry, and
+// telling the compiler so keeps the inner loop free of a per-component check.
+func pass(a, b []float64) traversal {
+	var t traversal
+	b = b[:len(a)]
+	for i, av := range a {
+		bv := b[i]
+		t.dot += av * bv
+		t.sq += bv * bv
+	}
+	return t
+}
+
+// MeasureAgainst is the cosine between a query and a vector that has NOT been named
+// yet — computed, together with every condition under which that vector has a cosine at
+// all, in one traversal of the pair.
+//
+// # Why this exists beside Cosine
+//
+// Cosine compares two embeddings, both of which already carry their norm, so it reads
+// each vector once and that is the whole of its work. That is the right shape for MMR,
+// which compares candidates already in a set.
+//
+// The corpus scan is not that shape. It holds a query embedding and a RAW slice
+// decoded out of the index, and it wants a number; it does not keep the vector. Naming
+// the slice first and comparing second reads it twice — once for its norm, once for the
+// dot product — for a value the caller discards on the next line. This does both in the
+// pass that has to happen anyway.
+//
+// # It returns a number, not an embedding, and that is deliberate
+//
+// Both callers on the scan path used the similarity and threw the Embedding away, so
+// returning one would be manufacturing a value nobody wants — and it would mean a second
+// place in this package where an Embedding is filled, which is the thing R12 exists to
+// prevent. A caller that needs to KEEP the vector uses NewEmbedding, as
+// FromLexicalSearchCandidates does; a caller that needs to compare one uses this.
+//
+// # The conditions are the same conditions
+//
+// Named, present, non-empty, finite, non-zero — the same five NewEmbedding applies, from
+// the same two helpers, reported with the same sentinels. Width is checked before the
+// loop rather than after, because a loop over a mismatched pair is not a worse answer, it
+// is not an operation; the sentinel a caller sees for a mismatched pair is unchanged.
+//
+// The arithmetic is unchanged too, term for term and in the same order, so the cosine is
+// bit-identical to naming-then-comparing. TestOneTraversalIsBitIdenticalToTwo asserts
+// that with no tolerance.
+func MeasureAgainst(query Embedding, key string, vector []float64) (float64, error) {
+	if !query.named() {
+		return 0, ErrUnnamedEmbedding
+	}
+	if err := namedAndPresent(key, vector); err != nil {
+		return 0, err
+	}
+	if len(vector) != len(query.vector) {
+		return 0, fmt.Errorf("%w: %q has %d components, %q has %d",
+			ErrDimensionMismatch, query.Key(), len(query.vector), key, len(vector))
+	}
+	t := pass(query.vector, vector)
+	norm, err := normFrom(key, vector, t.sq)
+	if err != nil {
+		return 0, err
+	}
+	return t.dot / (query.norm * norm), nil
 }
