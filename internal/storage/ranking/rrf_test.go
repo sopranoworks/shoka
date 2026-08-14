@@ -47,7 +47,7 @@ func TestRRF_SharedKeyTakesTheFirstInputsVector(t *testing.T) {
 	sel, err := fused.MMR(0.5, 0)
 	require.NoError(t, err)
 	require.Equal(t, []string{"shared.md", "other.md"}, sel.Keys())
-	require.InDelta(t, 1.0, cosine(unit(1, 0), unit(1, 0)), 1e-12)
+	require.InDelta(t, 1.0, mustCosine(t, "a", unit(1, 0), "b", unit(1, 0)), 1e-12)
 }
 
 // TestRRF_OrdersByScoreThenKey. The tie-break is the key, not the input position,

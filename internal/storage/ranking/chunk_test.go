@@ -77,7 +77,7 @@ func TestTheZeroChunkIsRefusedByEverySet(t *testing.T) {
 	require.ErrorIs(t, l.Add(Chunk{}, 9.0), ErrUnnamedChunk)
 	require.Equal(t, 0, l.Len())
 
-	_, err := CalcRelevanceBetween(unit(1, 0), unit(1, 0), Chunk{})
+	_, err := CalcRelevanceBetween(qv(unit(1, 0)), nv("a.md", unit(1, 0)), Chunk{})
 	require.ErrorIs(t, err, ErrUnnamedChunk)
 
 	var v VectorSearchCandidates
@@ -93,13 +93,13 @@ func TestTheZeroChunkIsRefusedByEverySet(t *testing.T) {
 // simply not a thing that has been measured yet, and CalcRelevanceBetween says so with its
 // own sentinel rather than by pretending the chunk is broken.
 func TestAVectorCandidateNamesAResolvedPart(t *testing.T) {
-	_, err := CalcRelevanceBetween(unit(1, 0), unit(1, 0), provisionalOf("a.md", 12))
+	_, err := CalcRelevanceBetween(qv(unit(1, 0)), nv("a.md", unit(1, 0)), provisionalOf("a.md", 12))
 	require.ErrorIs(t, err, ErrUnresolvedChunk)
 
 	q := unit(1, 0, 0)
 	var v VectorSearchCandidates
 	for i, path := range []string{"a.md", "b.md", "c.md"} {
-		cd, cerr := CalcRelevanceBetween(q, unit(1, float64(i)*0.1, 0), chunkOf(path, i*2))
+		cd, cerr := CalcRelevanceBetween(qv(q), nv(path, unit(1, float64(i)*0.1, 0)), chunkOf(path, i*2))
 		require.NoError(t, cerr)
 		require.NoError(t, v.Add(cd))
 	}
@@ -217,12 +217,12 @@ func TestFuseRanksIsTheSameFusionOverKeys(t *testing.T) {
 
 	var av, bv VectorSearchCandidates
 	for i, k := range a {
-		cd, err := CalcRelevanceBetween(unit(1, 0), unit(1, float64(i)), chunkOf(k, 0))
+		cd, err := CalcRelevanceBetween(qv(unit(1, 0)), nv(k, unit(1, float64(i))), chunkOf(k, 0))
 		require.NoError(t, err)
 		require.NoError(t, av.Add(cd))
 	}
 	for i, k := range b {
-		cd, err := CalcRelevanceBetween(unit(1, 0), unit(1, float64(i)), chunkOf(k, 0))
+		cd, err := CalcRelevanceBetween(qv(unit(1, 0)), nv(k, unit(1, float64(i))), chunkOf(k, 0))
 		require.NoError(t, err)
 		require.NoError(t, bv.Add(cd))
 	}
