@@ -94,7 +94,7 @@ func TestCalcRelevanceBetweenRejects(t *testing.T) {
 	})
 
 	t.Run("no vector on the query side", func(t *testing.T) {
-		bare, perr := document.NewChunk(document.FileRef{Path: "query"}, document.Part{}, 0, nil)
+		bare, perr := document.NewQuery("the question", nil)
 		require.NoError(t, perr)
 		_, err := CalcRelevanceBetween(bare, nv("a.md", good))
 		require.ErrorIs(t, err, ErrNilVector)

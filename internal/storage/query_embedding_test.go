@@ -8,14 +8,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// queryEmbeddingFor names a test's raw query vector as the query chunk, which is what
-// the search does at hybrid_search.go the moment the embedder answers. It exists so a
-// fixture that used to pass a []float64 changes by one call rather than by a rewrite.
-func queryEmbeddingFor(t *testing.T, v []float64) document.Chunk {
+// queryEmbeddingFor names a test's raw query vector as the search's Query, which is
+// what the search does at hybrid_search.go the moment the embedder answers. It exists
+// so a fixture that used to pass a []float64 changes by one call rather than by a
+// rewrite; the text is a constant because these fixtures assert about vectors, not
+// about what was asked.
+func queryEmbeddingFor(t *testing.T, v []float64) document.Query {
 	t.Helper()
 	ev, err := vector.New(v)
 	require.NoError(t, err)
-	q, err := queryEmbedding(ev)
+	q, err := queryEmbedding("the fixture's question", ev)
 	require.NoError(t, err)
 	return q
 }

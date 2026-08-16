@@ -19,16 +19,17 @@ func mustCosine(t *testing.T, ka string, a []float64, kb string, b []float64) fl
 	return sim
 }
 
-// qv is a query chunk — a named vector at no position — and nv a measured one:
-// resolved part 0 of the named file, carrying the vector. Both panic rather than
-// return an error: a fixture that cannot build its own inputs is a broken fixture,
-// and every test that means to exercise a REFUSAL calls the constructors directly.
-func qv(v []float64) document.Chunk {
-	ch, err := document.NewChunk(document.FileRef{Path: "query"}, document.Part{}, 0, mustVec(v))
+// qv is a query — the fixture's question, embedded to the given vector — and nv a
+// measured chunk: resolved part 0 of the named file, carrying the vector. Both panic
+// rather than return an error: a fixture that cannot build its own inputs is a broken
+// fixture, and every test that means to exercise a REFUSAL calls the constructors
+// directly.
+func qv(v []float64) document.Query {
+	q, err := document.NewQuery("the question", mustVec(v))
 	if err != nil {
 		panic(err)
 	}
-	return ch
+	return q
 }
 
 func nv(key string, v []float64) document.Chunk { return chunkWithVec(key, 0, v) }
