@@ -187,7 +187,7 @@ func TestTheScanReturnsWhatRecomputingTheNormWouldReturn(t *testing.T) {
 
 	// And the per-path read agrees with the corpus scan, through the same records.
 	for path, vals := range stored {
-		v := s.chunkVecsForPath(st, path, q, -1)
+		v := s.chunkVecsForPath(st, path, q, document.Chunk{})
 		require.True(t, v.Found)
 		_, bestSim := wantBest(vals)
 		require.Equal(t, math.Float64bits(bestSim), math.Float64bits(v.Best.Similarity), "%s via chunkVecsForPath", path)
