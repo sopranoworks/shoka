@@ -77,7 +77,7 @@ func TestAChunkOutlivingItsBatchStillHoldsAUsableVector(t *testing.T) {
 	// actually performs.
 	qv, err := vector.New([]float64{1, 1, 1})
 	require.NoError(t, err)
-	q, err := document.NewChunk(document.FileRef{Path: "query"}, document.Part{}, 0, qv)
+	q, err := document.NewQuery("the survivor probe", qv)
 	require.NoError(t, err)
 	sim, err := document.Cosine(q, survivor)
 	require.NoError(t, err)

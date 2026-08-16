@@ -163,12 +163,11 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 
 	// Embed the query ONCE; reused for the semantic scan and per-exact-path scoring.
 	//
-	// queryEmb is the query as the ranking's own value: a Chunk — a named vector at
-	// no position, a chunk like any other. Nothing below takes a []float64: every
-	// comparison site takes this, which is what makes "the query is checked once,
-	// where it is named" a property of the signatures rather than a rule somebody
-	// has to keep.
-	var queryEmb document.Chunk
+	// queryEmb is the query as its own value: a Query — the question and what it
+	// embedded to, one value. Nothing below takes a []float64: every comparison
+	// site takes this, which is what makes "the query is checked once, where it is
+	// named" a property of the signatures rather than a rule somebody has to keep.
+	var queryEmb document.Query
 	cfg := s.currentVecConfig()
 	queryVec, embErr := cfg.Embedder.Embed(ctx, query)
 	if embErr == nil {
@@ -182,7 +181,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		// call, so an Embedder returning (nil, nil) — which the interface permits and
 		// neither shipped implementation does — crashed the search.
 		var qerr error
-		queryEmb, qerr = queryEmbedding(queryVec)
+		queryEmb, qerr = queryEmbedding(query, queryVec)
 		if qerr != nil {
 			embErr = qerr
 		}
@@ -541,7 +540,7 @@ func OrderHybrid(merged []SearchMatch) []SearchMatch {
 // file without a vector by, so holding one is what made the file a candidate — and
 // every refusal is still handled, because "cannot fail" is a claim about this loop's
 // input and not a property of the type.
-func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]document.Chunk, query document.Chunk, log *slog.Logger) ranking.VectorSearchCandidates {
+func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]document.Chunk, query document.Query, log *slog.Logger) ranking.VectorSearchCandidates {
 	var out ranking.VectorSearchCandidates
 	for _, r := range sem {
 		ch := chunks[r.Path]

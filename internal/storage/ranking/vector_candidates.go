@@ -169,12 +169,12 @@ func (c Candidate) vectorFault() error {
 // and ErrMismatchedEmbedding, the error only it could raise — went with the second
 // copy of the name.
 //
-// # The query is a chunk like any other
+// # The query is a Query, and the comparison does not care
 //
-// It arrives as a Chunk — a named vector at no position — so the same Cosine that
-// compares two candidates compares it to a part. A query chunk with no vector is
-// refused by that same judgement (ErrNilVector), in the same place every other
-// missing vector is.
+// It arrives as a document.Query — the question and what it embedded to — and the
+// same Cosine that compares two candidates compares it to a part, through HasVector,
+// boxing nothing. A query with no vector is refused by that same judgement
+// (ErrNilVector), in the same place every other missing vector is.
 //
 // # It takes a RESOLVED chunk, and therefore cannot be handed half a measurement
 //
@@ -190,7 +190,7 @@ func (c Candidate) vectorFault() error {
 //
 // The returned candidate carries the chunk it was measured on — vector included,
 // uncopied, on the same terms as everything else here: see Add.
-func CalcRelevanceBetween(query, measured document.Chunk) (Candidate, error) {
+func CalcRelevanceBetween(query document.Query, measured document.Chunk) (Candidate, error) {
 	if measured.Key() == "" {
 		return Candidate{}, ErrUnnamedChunk
 	}

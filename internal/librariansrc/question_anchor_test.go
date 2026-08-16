@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -27,8 +28,8 @@ type anchoringStub struct {
 	gotVecs [][]float64
 }
 
-func (a *anchoringStub) BestChunkFor(_, _, path string, vec *vector.EvaluationVector) (int, bool) {
-	a.gotVecs = append(a.gotVecs, vec.Values())
+func (a *anchoringStub) BestChunkFor(_, _, path string, q document.Query) (int, bool) {
+	a.gotVecs = append(a.gotVecs, q.Vector().Values())
 	start, ok := a.anchors[path]
 	return start, ok
 }
