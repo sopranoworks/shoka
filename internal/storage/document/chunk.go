@@ -130,7 +130,7 @@ func (p Part) Offset() int { return p.offset }
 //
 // It has exported fields and no constructor because it CLAIMS nothing: a span is
 // coordinates, not a judgement, and the zero Span is simply "no span is known" —
-// the state every provisional chunk and every query is in. What may not happen to
+// the state every provisional chunk is in. What may not happen to
 // one after admission is the same thing that may not happen to any other field of a
 // measured candidate, and R9 governs the field it lives in.
 type Span struct {
@@ -210,7 +210,7 @@ type Chunk struct {
 	byteOffset int
 	// span is where the part is, in lines and in bytes, when the chunk came from the
 	// store — the zero Span otherwise. A provisional chunk has no partition and
-	// therefore no span; a query has neither.
+	// therefore no span.
 	span Span
 	// vec is what this part embedded to, or nil for a chunk that carries no vector —
 	// which is an ORDINARY state: a lexical hit, a substring match, a file the
@@ -224,34 +224,31 @@ type Chunk struct {
 // NewChunk names a position in a document, and which part that position falls in when
 // the caller knows a partition.
 //
-// It is the ONLY constructor, for both states, which is what keeps "a provisional chunk
-// is a named thing" true rather than aspirational: there is no second entry point whose
-// checks could differ, and no way to make one of either state without passing through
-// this.
+// It is the one constructor for a POSITION — provisional or resolved — and what it
+// builds carries NO vector: nil stays the one spelling of "carries none", and the only
+// constructors that put a vector into a chunk are the store's, NewStoredChunk (which
+// requires one) and ResolvedAt (which carries it through). The 2026-08-14 wiring made
+// that true by survey — no production caller passed one — and this signature makes it
+// true by construction: a vector-carrying chunk IS a stored chunk, or a position
+// resolved into one.
 //
-//	NewChunk(f, Part{}, 812, nil)   a provisional chunk: byte 812 of the document,
-//	                                carrying no vector — the lexical half's state
-//	NewChunk(f, p, 812, v)          the same position, resolved against a partition,
-//	                                carrying what its part embedded to
-//	NewChunk(q, Part{}, 0, v)       a query: a named vector at no position — a chunk
-//	                                like any other, which is what lets one Cosine
-//	                                serve the scan, the admission and MMR
+//	NewChunk(f, Part{}, 812)   a provisional chunk: byte 812 of the document —
+//	                           the lexical half's state
+//	NewChunk(f, p, 812)        the same position, resolved against a partition
 //
 // What it can and cannot check, said plainly. It verifies that the file is named and
 // that the offset could be a position. It CANNOT verify that the document has that part
 // or is that long — that would need the store and the document, and a vocabulary
 // package that opened an index would drag persistence into every layer that speaks it
 // (see ranking.FromLexicalSearchCandidates for the same rule applied one layer up).
-// The vector needs no check here: a *vector.EvaluationVector is validated where it
-// comes into existence, and nil is the ordinary "carries none".
-func NewChunk(file FileRef, part Part, byteOffset int, vec *vector.EvaluationVector) (Chunk, error) {
+func NewChunk(file FileRef, part Part, byteOffset int) (Chunk, error) {
 	if file.Path == "" {
 		return Chunk{}, ErrUnnamedChunk
 	}
 	if byteOffset < 0 {
 		return Chunk{}, fmt.Errorf("%w: %q at byte %d", ErrNegativeOffset, file.Path, byteOffset)
 	}
-	return Chunk{file: file, part: part, byteOffset: byteOffset, vec: vec}, nil
+	return Chunk{file: file, part: part, byteOffset: byteOffset}, nil
 }
 
 // NewStoredChunk is the decoder's constructor: part `ordinal` of a document, at the
@@ -328,9 +325,8 @@ func (c Chunk) ByteOffset() int { return c.byteOffset }
 func (c Chunk) Resolved() bool { return c.part.Known() }
 
 // Vector is what this chunk's part embedded to, or nil for a chunk that carries no
-// vector — the ordinary state of a lexical hit, a substring match, or a query the
-// backend could not embed. Cosine judges nil itself, so a caller holding two chunks
-// compares them without asking this first.
+// vector — the ordinary state of a lexical hit or a substring match. Cosine judges
+// nil itself, so a caller holding two chunks compares them without asking this first.
 func (c Chunk) Vector() *vector.EvaluationVector { return c.vec }
 
 // Span is where this part is, in lines and bytes, when the chunk came from the

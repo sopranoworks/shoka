@@ -67,7 +67,7 @@ func chunkOf(path string, ordinal int) document.Chunk {
 	if err != nil {
 		panic(err)
 	}
-	ch, err := document.NewChunk(document.FileRef{Path: path}, part, 0, nil)
+	ch, err := document.NewChunk(document.FileRef{Path: path}, part, 0)
 	if err != nil {
 		panic(err)
 	}
@@ -75,13 +75,12 @@ func chunkOf(path string, ordinal int) document.Chunk {
 }
 
 // chunkWithVec is chunkOf carrying what its part embedded to — the state a stored
-// chunk and a converted lexical candidate are in.
+// chunk and a converted lexical candidate are in, built by the constructor that state
+// belongs to now that a vector-carrying chunk is a stored chunk by construction. The
+// zero Span is "no span is known", and the value is field-for-field what the old
+// four-argument NewChunk produced.
 func chunkWithVec(path string, ordinal int, v []float64) document.Chunk {
-	part, err := document.NewPart(ordinal, 0)
-	if err != nil {
-		panic(err)
-	}
-	ch, err := document.NewChunk(document.FileRef{Path: path}, part, 0, mustVec(v))
+	ch, err := document.NewStoredChunk(document.FileRef{Path: path}, ordinal, document.Span{}, mustVec(v))
 	if err != nil {
 		panic(err)
 	}
@@ -92,7 +91,7 @@ func chunkWithVec(path string, ordinal int, v []float64) document.Chunk {
 // and no vector, which is what the lexical half produces and what the conversion
 // resolves.
 func provisionalOf(path string, at int) document.Chunk {
-	ch, err := document.NewChunk(document.FileRef{Path: path}, document.Part{}, at, nil)
+	ch, err := document.NewChunk(document.FileRef{Path: path}, document.Part{}, at)
 	if err != nil {
 		panic(err)
 	}
