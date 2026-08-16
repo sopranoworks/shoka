@@ -45,3 +45,13 @@ func diagCosine(a, b []float64) float64 {
 	}
 	return sim
 }
+
+// textQuery names a test's raw query text as the search's Query — what every caller
+// of SearchFiles and lexicalHalf does at the door now. The vector is nil: these
+// fixtures exercise the string-taking halves, which never read one.
+func textQuery(tb testing.TB, text string) document.Query {
+	tb.Helper()
+	q, err := document.NewQuery(text, nil)
+	require.NoError(tb, err)
+	return q
+}

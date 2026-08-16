@@ -35,7 +35,7 @@ func TestSearchFilesHybrid_MultiWordQueryFindsWhatSubstringCannot(t *testing.T) 
 	write("answer.md", "The handler is launched by the agent. Each order carries its own settings, per order.")
 	write("other.md", "Completely unrelated prose about deployment pipelines and caching.")
 
-	exact, err := s.SearchFiles("ns", "proj", "handler agent per order", "content")
+	exact, err := s.SearchFiles("ns", "proj", textQuery(t, "handler agent per order"), "content")
 	require.NoError(t, err)
 	assert.Empty(t, exact, "the substring half finds nothing — this is the defect")
 

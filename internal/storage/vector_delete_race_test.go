@@ -125,12 +125,12 @@ func TestExactImmediacyPreserved(t *testing.T) {
 
 	_, err := s.Write(ctx, "", "ns", "proj", "imm.md", "apple immediate body", nil)
 	require.NoError(t, err)
-	ex, err := s.SearchFiles("ns", "proj", "apple", "content")
+	ex, err := s.SearchFiles("ns", "proj", textQuery(t, "apple"), "content")
 	require.NoError(t, err)
 	assert.Len(t, ex, 1, "a write is exact-searchable immediately, before any embed")
 
 	require.NoError(t, s.Delete(ctx, "", "ns", "proj", "imm.md", nil))
-	ex, err = s.SearchFiles("ns", "proj", "apple", "content")
+	ex, err = s.SearchFiles("ns", "proj", textQuery(t, "apple"), "content")
 	require.NoError(t, err)
 	assert.Len(t, ex, 0, "a delete is reflected in exact search immediately")
 
@@ -138,8 +138,8 @@ func TestExactImmediacyPreserved(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = s.Move(ctx, "", "ns", "proj", "b.md", "c.md", nil)
 	require.NoError(t, err)
-	exB, _ := s.SearchFiles("ns", "proj", "b.md", "filename")
-	exC, _ := s.SearchFiles("ns", "proj", "c.md", "filename")
+	exB, _ := s.SearchFiles("ns", "proj", textQuery(t, "b.md"), "filename")
+	exC, _ := s.SearchFiles("ns", "proj", textQuery(t, "c.md"), "filename")
 	assert.Len(t, exB, 0, "the old path is gone from exact search immediately after a move")
 	assert.Len(t, exC, 1, "the new path is exact-searchable immediately after a move")
 }

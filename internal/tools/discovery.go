@@ -6,6 +6,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/utils"
 )
 
@@ -96,7 +97,14 @@ func SearchFilesHandler(s storage.StorageService) func(context.Context, *mcp.Cal
 		case "exact":
 			// Byte-for-byte the original behavior: substring search, unbounded, walk
 			// order, NO embedding call, and none of the new output fields present.
-			matches, err := s.SearchFiles(input.Namespace, input.ProjectName, input.Query, input.SearchIn)
+			q, qerr := document.NewQuery(input.Query, nil)
+			if qerr != nil {
+				return &mcp.CallToolResult{
+					Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("search failed: %v", qerr)}},
+					IsError: true,
+				}, SearchFilesOutput{}, nil
+			}
+			matches, err := s.SearchFiles(input.Namespace, input.ProjectName, q, input.SearchIn)
 			if err != nil {
 				return &mcp.CallToolResult{
 					Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("search failed: %v", err)}},

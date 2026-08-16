@@ -83,7 +83,7 @@ func TestSearchFilesHybrid_LiveNomic(t *testing.T) {
 		600*time.Second, 100*time.Millisecond, "chunk index build must complete")
 
 	q := "how are repositories stored on disk"
-	exact, err := s.SearchFiles("harbor", "development", q, "content")
+	exact, err := s.SearchFiles("harbor", "development", textQuery(t, q), "content")
 	require.NoError(t, err)
 	res, err := s.SearchFilesHybrid(context.Background(), "harbor", "development", q, "content", 10)
 	require.NoError(t, err)

@@ -93,7 +93,7 @@ func TestSearchFiles_Content(t *testing.T) {
 	s.WriteFileVersioned("ns", "proj", "doc1.md", "hello world foo", "")
 	s.WriteFileVersioned("ns", "proj", "notes.txt", "bar baz", "")
 
-	matches, err := s.SearchFiles("ns", "proj", "world", "content")
+	matches, err := s.SearchFiles("ns", "proj", textQuery(t, "world"), "content")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestSearchFiles_FilenameCaseInsensitive(t *testing.T) {
 	s := newTestStorage(t)
 	s.WriteFileVersioned("ns", "proj", "Notes.md", "anything", "")
 
-	matches, err := s.SearchFiles("ns", "proj", "notes", "filename")
+	matches, err := s.SearchFiles("ns", "proj", textQuery(t, "notes"), "filename")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestSearchFiles_FilenameCaseInsensitive(t *testing.T) {
 func TestSearchFiles_NoMatch(t *testing.T) {
 	s := newTestStorage(t)
 	s.WriteFileVersioned("ns", "proj", "a.md", "content", "")
-	matches, err := s.SearchFiles("ns", "proj", "zzzzz", "both")
+	matches, err := s.SearchFiles("ns", "proj", textQuery(t, "zzzzz"), "both")
 	if err != nil {
 		t.Fatal(err)
 	}

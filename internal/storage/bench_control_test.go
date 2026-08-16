@@ -13,13 +13,17 @@ import (
 // A control has to be code the change does not touch. BenchmarkSubstringWalk_Control is
 // SearchFiles: the same corpus, the same read of every file, the same scan of every
 // byte. Its numbers moving means the machine moved.
+//
+// Both are written to compile and run UNCHANGED across signature changes — via the shim,
+// which absorbs them (SearchFiles takes a document.Query) so the loop below stays the
+// same.
 
 // BenchmarkSubstringWalk_Control is the reference: the exact-substring walk.
 func BenchmarkSubstringWalk_Control(b *testing.B) {
 	s := benchDegradedFixture(b)
 	b.ReportAllocs()
 	for b.Loop() {
-		ms, err := s.SearchFiles("ns", "proj", "beacon", "content")
+		ms, err := benchSearchFiles(s, "beacon", "content")
 		if err != nil {
 			b.Fatalf("search: %v", err)
 		}

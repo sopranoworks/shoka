@@ -116,7 +116,14 @@ const hybridCandidatePool = 30
 // sorts after the ranked material, which is what "no position was determined" has
 // always meant here.
 func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int) (HybridSearchResult, error) {
-	exact, err := s.SearchFiles(namespace, projectName, query, searchIn)
+	// The query becomes a Query at the door: the text checked once (NewQuery
+	// refuses an empty question), not yet embedded — both string-taking halves
+	// below receive this.
+	q, err := document.NewQuery(query, nil)
+	if err != nil {
+		return HybridSearchResult{}, err
+	}
+	exact, err := s.SearchFiles(namespace, projectName, q, searchIn)
 	if err != nil {
 		return HybridSearchResult{}, err
 	}
@@ -138,7 +145,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	if pool < hybridCandidatePool {
 		pool = hybridCandidatePool
 	}
-	lex, lexOrder, termCov := s.lexicalHalf(namespace, projectName, query, pool)
+	lex, lexOrder, termCov := s.lexicalHalf(namespace, projectName, q, pool)
 
 	// BM25 runs once and yields the lexical set. It carries the half on BOTH paths:
 	// on the two degraded ones below it IS the result, and on the live path it is what
