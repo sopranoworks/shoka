@@ -94,27 +94,25 @@ func TestTheResolutionOpensNoDocument(t *testing.T) {
 		require.NoError(t, os.Remove(filepath.Join(projectPath, path)))
 	}
 
-	_, lexOrder, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
-	require.Len(t, lexOrder, len(parts), "the lexical half scores from the index, not the tree")
-
-	lexAt := lexicalOffsets(lexOrder)
-	require.Len(t, lexAt, len(parts))
+	lexHalf, _, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
+	require.Equal(t, len(parts), lexHalf.Len(), "the lexical half scores from the index, not the tree")
 
 	query := []float64{1, 0, 0, 0}
-	for _, h := range lexOrder {
-		v := s.chunkVecsForPath(st, h.Path, queryEmbeddingFor(t, query), lexAt[h.Path])
+	for cd := range lexHalf.All() {
+		pos := cd.Chunk()
+		v := s.chunkVecsForPath(st, cd.Key(), queryEmbeddingFor(t, query), pos)
 		require.True(t, v.Resolved,
 			"%s: byte %d fell in no stored span — with the file gone there is nothing else to ask",
-			h.Path, lexAt[h.Path])
+			cd.Key(), pos.ByteOffset())
 
-		want := parts[h.Path]
-		require.Equal(t, want.Ordinal, v.At.Part().Ordinal(), "%s: the part containing the offset", h.Path)
+		want := parts[cd.Key()]
+		require.Equal(t, want.Ordinal, v.At.Part().Ordinal(), "%s: the part containing the offset", cd.Key())
 
-		ch, ok := resolvedChunkAt(h.Path, v.At, lexAt[h.Path], s.log())
+		ch, ok := resolvedChunkAt(cd.Key(), v.At, pos.ByteOffset(), s.log())
 		require.True(t, ok)
 		require.Equal(t, want.Ordinal, ch.Part().Ordinal())
-		require.Equal(t, lexAt[h.Path]-want.StartByte, ch.Part().Offset(),
-			"%s: located within the part by subtraction", h.Path)
+		require.Equal(t, pos.ByteOffset()-want.StartByte, ch.Part().Offset(),
+			"%s: located within the part by subtraction", cd.Key())
 
 		// The vector travels by reference from the record the resolution read, as it
 		// always has — resolution carries the SAME *EvaluationVector through, so the
@@ -123,9 +121,9 @@ func TestTheResolutionOpensNoDocument(t *testing.T) {
 		// is the seam that feeds them.
 		require.NotNil(t, ch.Vector())
 		require.Same(t, v.At.Vector(), ch.Vector(),
-			"%s: resolution must carry the record's vector, not copy it", h.Path)
+			"%s: resolution must carry the record's vector, not copy it", cd.Key())
 		require.Same(t, &v.At.Vector().Values()[0], &ch.Vector().Values()[0],
-			"%s: the candidate's vector must share the record's array, not copy it", h.Path)
+			"%s: the candidate's vector must share the record's array, not copy it", cd.Key())
 	}
 }
 

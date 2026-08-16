@@ -153,8 +153,8 @@ func BenchmarkLexicalHalf_Revert(b *testing.B) {
 	half := benchLexicalHalfFunc(s, st)
 	b.ReportAllocs()
 	for b.Loop() {
-		_, order, _ := half(benchQuery, hybridCandidatePool)
-		if len(order) == 0 {
+		set, _, _ := half(benchQuery, hybridCandidatePool)
+		if set.Len() == 0 {
 			b.Fatal("empty lexical ranking — the fixture is not measuring a real ranking")
 		}
 	}

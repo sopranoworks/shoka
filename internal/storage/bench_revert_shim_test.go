@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/internal/storage/ranking"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
@@ -19,12 +20,17 @@ import (
 // benchLexicalHalfFunc binds the arguments that differ between the two commits. st is
 // kept in the signature so bench_revert_test.go does not have to change; after the
 // revert nothing in the lexical half consults the vector index.
-func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, int) (map[string]float64, []lexicalHit, TermCoverage) {
+//
+// The closure's return is the half's own at this column: the candidate set first —
+// the half returns its retrieval output as a ranking.LexicalSearchCandidates now —
+// then the untruncated score map and the coverage. The one benchmark that
+// destructures it (BenchmarkLexicalHalf_Revert) is forced to differ with it.
+func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, int) (ranking.LexicalSearchCandidates, map[string]float64, TermCoverage) {
 	_ = st
-	return func(q string, limit int) (map[string]float64, []lexicalHit, TermCoverage) {
+	return func(q string, limit int) (ranking.LexicalSearchCandidates, map[string]float64, TermCoverage) {
 		qq, err := document.NewQuery(q, nil)
 		if err != nil {
-			return nil, nil, TermCoverage{}
+			return ranking.LexicalSearchCandidates{}, nil, TermCoverage{}
 		}
 		return s.lexicalHalf("ns", "proj", qq, limit)
 	}

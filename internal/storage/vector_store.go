@@ -754,12 +754,13 @@ func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, query document.
 //
 // # It also resolves positions, in the same read
 //
-// offsets carries, for the paths the LEXICAL half ranked, the byte offset its terms were
-// found at. A path that is both a semantic hit and a lexical candidate is read here and
-// would otherwise have to be read again to resolve that offset against the file's parts
-// — the records are already in hand, so the second map comes free. A nil offsets, or a
-// path absent from it, simply resolves nothing.
-func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, query document.Query, limit int, offsets map[string]int) ([]VectorSearchResult, map[string]document.Chunk, map[string]document.Chunk, error) {
+// lex is the LEXICAL half's own set; each of its candidates carries the byte offset
+// its terms were found at. A path that is both a semantic hit and a lexical
+// candidate is read here and would otherwise have to be read again to resolve that
+// candidate's offset against the file's parts — the records are already in hand, so
+// the second map comes free. An empty set, or a path the half did not rank, simply
+// resolves nothing.
+func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, query document.Query, limit int, lex ranking.LexicalSearchCandidates) ([]VectorSearchResult, map[string]document.Chunk, map[string]document.Chunk, error) {
 	results, err := s.vectorSearchChunks(st, query, limit)
 	if err != nil {
 		return nil, nil, nil, err
@@ -767,7 +768,7 @@ func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, query docum
 	chunks := make(map[string]document.Chunk, len(results))
 	at := make(map[string]document.Chunk)
 	for _, r := range results {
-		v := s.chunkVecsForPath(st, r.Path, query, atOf(offsets, r.Path))
+		v := s.chunkVecsForPath(st, r.Path, query, lexicalPositionOf(lex, r.Path))
 		if v.Found {
 			chunks[r.Path] = v.BestChunk
 		}
@@ -822,7 +823,9 @@ func (s *FSGitStorage) bestChunkForPath(st *vectorindex.Store, path string, quer
 // scored on. Nothing had to be looked up again to fix that; the value was being
 // dropped one line after it was read.
 func (s *FSGitStorage) bestChunkVecForPath(st *vectorindex.Store, path string, query document.Query) (VectorSearchResult, document.Chunk, bool) {
-	v := s.chunkVecsForPath(st, path, query, -1)
+	// The zero Chunk names nothing: there is no position to resolve here, and the
+	// caller wants the best chunk only.
+	v := s.chunkVecsForPath(st, path, query, document.Chunk{})
 	return v.Best, v.BestChunk, v.Found
 }
 
@@ -849,20 +852,25 @@ type pathChunkView struct {
 
 // chunkVecsForPath reads a path's chunk records once and answers both questions.
 //
-// at < 0 means there is no position to resolve; the caller wants the best chunk only.
-// A position is resolved by containment — StartByte <= at < EndByte — which is the span
-// the chunker recorded and the store kept, so no text is read and nothing is
-// re-partitioned.
+// pos is the position to resolve — the lexical half's own provisional chunk for this
+// path, read from its candidate — or the zero Chunk, which names nothing and means
+// there is no position to resolve: the caller wants the best chunk only. A position
+// is resolved by containment — StartByte <= at < EndByte over pos's byte offset —
+// which is the span the chunker recorded and the store kept, so no text is read and
+// nothing is re-partitioned.
 //
 // The containment test is in BYTES, and that is the whole point of storing the byte
 // span. It used to be in lines, which meant the caller had to have a line — and the only
 // way to turn the byte offset a document scan produces into a line was to open the
 // document and count newlines from zero, once per candidate, per search.
-func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, query document.Query, at int) pathChunkView {
+func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, query document.Query, pos document.Chunk) pathChunkView {
 	chunks, err := st.FileChunks(path)
 	if err != nil || len(chunks) == 0 {
 		return pathChunkView{}
 	}
+	// An empty Key IS a chunk that names nothing — the same one fact the ranking's
+	// admission reads, and the state every "no position here" caller passes.
+	resolve, at := pos.Key() != "", pos.ByteOffset()
 	out := pathChunkView{Best: VectorSearchResult{Path: path}}
 	for _, c := range chunks {
 		sim, cerr := document.Cosine(query, c)
@@ -879,7 +887,7 @@ func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, quer
 			out.BestChunk = c
 			out.Found = true
 		}
-		if at >= 0 && !out.Resolved && at >= span.StartByte && at < span.EndByte {
+		if resolve && !out.Resolved && at >= span.StartByte && at < span.EndByte {
 			out.At = c
 			out.Resolved = true
 		}

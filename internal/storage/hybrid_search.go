@@ -149,14 +149,13 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	if pool < hybridCandidatePool {
 		pool = hybridCandidatePool
 	}
-	lex, lexOrder, termCov := s.lexicalHalf(namespace, projectName, q, pool)
-
-	// BM25 runs once and yields the lexical set. It carries the half on BOTH paths:
-	// on the two degraded ones below it IS the result, and on the live path it is what
+	// BM25 runs once and yields the lexical set — the half's own return now, not an
+	// assembly performed here. It carries the half on BOTH paths: on the two degraded
+	// ones below it IS the result, and on the live path it is what
 	// FromLexicalSearchCandidates converts. Nothing that can be done with this value
 	// reads a vector, which is what makes "no vector rule is applied on the
 	// no-embedding path" a property of the type rather than a promise about the code.
-	lexHalf := lexicalHalfCandidates(lexOrder, s.log())
+	lexHalf, lex, termCov := s.lexicalHalf(namespace, projectName, q, pool)
 
 	// Degrade (never fail) when semantic search is not configured. Exact matches
 	// and term scores are still real signals, so they are still returned and still
@@ -213,12 +212,6 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	// are empty and exact matches carry a nil Similarity (the not-yet-embedded case).
 	st := s.vectorForRead(namespace, projectName)
 
-	// Where each lexical candidate's terms are, in bytes. No document is opened and
-	// nothing is converted: the half produced byte offsets, the store holds byte spans,
-	// and the two meet in the read that was already happening for the vector and the
-	// snippet.
-	lexAt := lexicalOffsets(lexOrder)
-
 	// chunks holds the RESOLVED chunk this search selected for a path: the part, the
 	// position within it, and the vector that part embedded to — one value, because
 	// the record read that resolved the position had all of it in hand. BM25
@@ -235,11 +228,16 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 			// Score the exact hit by its file's BEST chunk — NO floor: a
 			// low-similarity exact match (contains the words but is off-topic) must
 			// remain visible. nil stays nil when the file has no chunks yet.
-			if v := s.chunkVecsForPath(st, m.Path, queryEmb, atOf(lexAt, m.Path)); v.Found {
+			//
+			// pos is the position the lexical half found for this path, read from the
+			// half's own candidate — or the zero Chunk, which names nothing and
+			// resolves nothing, for a path the half did not rank.
+			pos := lexicalPositionOf(lexHalf, m.Path)
+			if v := s.chunkVecsForPath(st, m.Path, queryEmb, pos); v.Found {
 				sim := v.Best.Similarity
 				m.Similarity = &sim
 				if v.Resolved {
-					if part, ok := resolvedChunkAt(m.Path, v.At, lexAt[m.Path], s.log()); ok {
+					if part, ok := resolvedChunkAt(m.Path, v.At, pos.ByteOffset(), s.log()); ok {
 						chunks[m.Path] = part
 					}
 				}
@@ -262,12 +260,12 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	// semHalf is the SEMANTIC half's own retrieval output. It is not the merged set
 	// and must not be: a half's candidates are what THAT half retrieved, and the
 	// semantic half retrieved by cosine, so every candidate it produced holds the
-	// vector that scored it. lexOrder above is the LEXICAL half's own output,
+	// vector that scored it. lexHalf above is the LEXICAL half's own output,
 	// already ranked by BM25.
 	var semHalf ranking.VectorSearchCandidates
 
 	if st != nil {
-		sem, semChunks, semAt, serr := s.vectorSearchChunksVecs(st, queryEmb, pool, lexAt)
+		sem, semChunks, semAt, serr := s.vectorSearchChunksVecs(st, queryEmb, pool, lexHalf)
 		if serr != nil {
 			// A store read error is non-fatal here too: keep the exact matches.
 			return HybridSearchResult{
@@ -287,8 +285,12 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 
 		for _, r := range sem {
 			if c, ok := semAt[r.Path]; ok {
+				// semAt holds an entry only when a lexical position resolved into a
+				// stored part, so the half's candidate for this path exists and
+				// carries the offset that resolution used.
 				if _, have := chunks[r.Path]; !have {
-					if part, named := resolvedChunkAt(r.Path, c, lexAt[r.Path], s.log()); named {
+					pos := lexicalPositionOf(lexHalf, r.Path)
+					if part, named := resolvedChunkAt(r.Path, c, pos.ByteOffset(), s.log()); named {
 						chunks[r.Path] = part
 					}
 				}
@@ -338,16 +340,19 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	// closest to what was asked — and they are already built and stored. This is the
 	// same mechanism 1900d7b gave the semantic path, where it moved targeted reads from
 	// 0 of 9 to 6 of 6, applied to the half that was left behind.
-	for _, h := range lexOrder {
-		if _, ok := byPath[h.Path]; ok {
+	//
+	// The set is walked in its own order, which is BM25's, and each candidate carries
+	// its position — the loop reads the chunk in hand rather than a parallel map.
+	for cd := range lexHalf.All() {
+		if _, ok := byPath[cd.Key()]; ok {
 			continue
 		}
-		score := h.Score
+		score := cd.Relevance()
 		m := SearchMatch{
-			Path:    h.Path,
+			Path:    cd.Key(),
 			Match:   "lexical",
 			Lexical: &score,
-			Snippet: s.lexicalSnippet(namespace, projectName, h.Path),
+			Snippet: s.lexicalSnippet(namespace, projectName, cd.Key()),
 		}
 		// Every degrade path leaves st nil or the document unchunked, and each falls
 		// back to offset 0 and the head excerpt — today's behaviour. A position is
@@ -355,19 +360,20 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		// reached, or an unreadable store all mean "no position was determined", which
 		// is what offset 0 has always meant here.
 		if st != nil {
-			if v := s.chunkVecsForPath(st, h.Path, queryEmb, atOf(lexAt, h.Path)); v.Found {
+			pos := cd.Chunk()
+			if v := s.chunkVecsForPath(st, cd.Key(), queryEmb, pos); v.Found {
 				m.Offset = v.Best.StartLine
 				start := v.Best.StartLine
 				m.ChunkOffset = &start
-				m.Snippet = s.chunkSnippet(namespace, projectName, h.Path, v.Best.StartLine, v.Best.EndLine)
+				m.Snippet = s.chunkSnippet(namespace, projectName, cd.Key(), v.Best.StartLine, v.Best.EndLine)
 				if v.Resolved {
-					if part, ok := resolvedChunkAt(h.Path, v.At, lexAt[h.Path], s.log()); ok {
-						chunks[h.Path] = part
+					if part, ok := resolvedChunkAt(cd.Key(), v.At, pos.ByteOffset(), s.log()); ok {
+						chunks[cd.Key()] = part
 					}
 				}
 			}
 		}
-		byPath[h.Path] = len(merged)
+		byPath[cd.Key()] = len(merged)
 		merged = append(merged, m)
 	}
 
@@ -571,46 +577,6 @@ func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]document
 		if err != nil {
 			log.Debug("hybrid search: semantic candidate not ranked",
 				slog.String("path", r.Path), slog.String("reason", err.Error()))
-		}
-	}
-	return out
-}
-
-// lexicalHalfCandidates is the lexical half's own retrieval output as a ranking
-// set: the BM25 ranking, in its own order, bounded where lexicalHalf bounded it.
-//
-// It is a ranking.LexicalSearchCandidates and carries NO vectors — BM25 ranks whole
-// documents by their terms and determines none — which is not a gap to be filled
-// here but the type's definition. Nothing that can be done with this value reads a
-// vector, so there is no rule about vectors for this function to apply, and the
-// no-embedding path can carry this set to the caller untouched.
-//
-// The rejections possible are a duplicate key, which lexicalRank cannot produce (it
-// ranks a map of documents), and a part that names nothing, which lexicalHalf cannot
-// produce (termOffset returns a byte offset the scan recorded, or 0). Both are handled
-// anyway, because "cannot happen" is a claim about this loop's input and not a property
-// of the type.
-//
-// A candidate dropped here WOULD be lost on the no-embedding path, where withLexical
-// builds the lexical additions from this set. That is why the two conditions above are
-// ruled out at their sources rather than merely logged here: an unnamable part must be
-// impossible to produce, not merely rare, because this is the one place in the search
-// where dropping one would cost a result.
-func lexicalHalfCandidates(lexOrder []lexicalHit, log *slog.Logger) ranking.LexicalSearchCandidates {
-	var out ranking.LexicalSearchCandidates
-	for _, h := range lexOrder {
-		// The part and the score that ranked it. The part is the one lexicalHalf
-		// attributed the score to — where the query's terms are concentrated — and NOT a
-		// vector's chunk, because BM25 determines no vector. Where the fused ranking
-		// needs a vector, ranking.FromLexicalSearchCandidates asks for it and brings the
-		// chunk that vector is of with it.
-		part, named := provisionalChunk(h.Path, h.At, log)
-		if !named {
-			continue
-		}
-		if err := out.Add(part, h.Score); err != nil {
-			log.Debug("hybrid search: lexical candidate not ranked",
-				slog.String("path", h.Path), slog.String("reason", err.Error()))
 		}
 	}
 	return out
@@ -824,68 +790,33 @@ func rankedPaths(ms []SearchMatch, sel func(SearchMatch) (float64, bool)) []stri
 	return out
 }
 
-// lexicalOffsets is where each lexical candidate's terms are, by path: the BYTE OFFSET
-// the scan already produced, and nothing else.
+// lexicalPositionOf is where a path's lexical terms are, read from the half's own
+// candidate: the provisional chunk the half ranked the path with, carrying the BYTE
+// OFFSET the scan already produced. For a path the half did not rank it is the zero
+// Chunk, which names nothing and resolves nothing — the same absence a missing map
+// entry has always spelled here, judged where resolution is attempted
+// (chunkVecsForPath asks whether the position names anything; ResolvedAt refuses the
+// zero value) rather than encoded in a sentinel.
 //
 // # What used to be here
 //
-// resolveLexicalLines, which turned each of those offsets into a LINE by os.ReadFile of
-// the document and a newline count from byte zero — thirty documents read per search,
-// 95,689 B and 707 allocations, and the last full traversal left on the search path.
+// lexicalOffsets, a map[string]int projection of the half's ranking, and atOf, whose
+// -1 was the "nothing to resolve" argument shape. The offset already travelled
+// inside every candidate's chunk with only the map read, so the map was the position
+// carried twice; the set is now the one carrier, and this is the by-path read the
+// callers still need — an exact or semantic match consults it to find out whether
+// that path also has a lexical position to resolve, out of the half's own order.
 //
-// It read because it had nothing to compare against: vectorindex.ChunkVec carried a LINE
-// span and nothing byte-addressed, so an offset into a file could not be matched to a
-// part without recovering the file's line structure first. The store now records each
-// part's BYTE span beside its line span, so the match is a comparison
-// (chunkVecsForPath) and the position within the part is a subtraction
-// (resolvedChunkAt). There is nothing left to convert, so there is no conversion — this
-// is a projection of the ranking the half already returned.
-//
-// # Why it is still a map
-//
-// Because the callers ask by path, out of the lexical half's order: an exact or semantic
-// match consults it to find out whether that path also has a lexical position to resolve.
-// atOf answers "no" for the ones that do not.
-func lexicalOffsets(lexOrder []lexicalHit) map[string]int {
-	if len(lexOrder) == 0 {
-		return nil
+// It walks the set rather than indexing it: the set is bounded by the candidate pool
+// and the walk compares keys, so what replaced the map lookup is a short scan over
+// what the search already holds — not a rebuilt projection of it.
+func lexicalPositionOf(lex ranking.LexicalSearchCandidates, path string) document.Chunk {
+	for cd := range lex.All() {
+		if cd.Key() == path {
+			return cd.Chunk()
+		}
 	}
-	out := make(map[string]int, len(lexOrder))
-	for _, h := range lexOrder {
-		out[h.Path] = h.At
-	}
-	return out
-}
-
-// atOf is the byte offset a path's lexical terms were found at, or -1 for a path that
-// has none — one the lexical half did not rank. -1 is not a position and resolves to
-// nothing; it is the argument shape for "there is nothing to resolve here", which every
-// non-lexical caller passes.
-func atOf(offsets map[string]int, path string) int {
-	if at, ok := offsets[path]; ok {
-		return at
-	}
-	return -1
-}
-
-// provisionalChunk names where the lexical half found a document's terms: the document,
-// the byte offset, and no partition — because this side has none, and on the
-// no-embedding path there is none to have.
-//
-// It reports rather than repairs. The only way it can fail is a path that is empty or an
-// offset below zero, neither of which lexicalHalf can produce, and a candidate it refuses
-// would be LOST on the no-embedding path, where withLexical builds the lexical additions
-// from the set. That is why the conditions are ruled out at their source rather than
-// merely logged here.
-func provisionalChunk(path string, at int, log *slog.Logger) (document.Chunk, bool) {
-	ch, err := document.NewChunk(document.FileRef{Path: path}, document.Part{}, at)
-	if err != nil {
-		log.Debug("hybrid search: lexical position names nothing",
-			slog.String("path", path), slog.Int("byte_offset", at),
-			slog.String("reason", err.Error()))
-		return document.Chunk{}, false
-	}
-	return ch, true
+	return document.Chunk{}
 }
 
 // resolvedChunkAt names the part a byte offset fell in, with that offset expressed from
