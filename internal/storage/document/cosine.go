@@ -2,19 +2,7 @@ package document
 
 import "github.com/sopranoworks/shoka/pkg/vector"
 
-// HasVector is the one question a similarity evaluation asks of its operands:
-// what did this embed to. Vector returns the embedding, or nil for a value that
-// carries none — and nil is an ordinary state, judged inside vector.Cosine, so an
-// implementer does not guard it and a caller does not check it.
-//
-// Chunk satisfies it as it stands (Vector, chunk.go). The interface exists so that
-// what a query is need not be what a part of a document is for the two to be
-// comparable: either side of a cosine is anything that can answer this.
-type HasVector interface {
-	Vector() *vector.EvaluationVector
-}
-
-// Cosine is the similarity between what two operands embedded to, or the one reason
+// Cosine is the similarity between what two chunks embedded to, or the one reason
 // there is not one.
 //
 // It lives here on the placement rule: both parameters and the operation are this
@@ -33,6 +21,6 @@ type HasVector interface {
 // has not reached), and comparing one is an ordinary refusal: an error, never a
 // number. A zero cosine is a true answer for orthogonal vectors, which is exactly
 // why "not comparable" must not share its value.
-func Cosine(a, b HasVector) (float64, error) {
+func Cosine(a, b Chunk) (float64, error) {
 	return vector.Cosine(a.Vector(), b.Vector())
 }
