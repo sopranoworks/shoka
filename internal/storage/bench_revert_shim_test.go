@@ -129,7 +129,7 @@ func benchVectorScan(s *FSGitStorage, st *vectorindex.Store, qv []float64, limit
 	if err != nil {
 		return 0
 	}
-	q, err := queryEmbedding(ev)
+	q, err := queryEmbedding(benchQuery, ev)
 	if err != nil {
 		return 0
 	}

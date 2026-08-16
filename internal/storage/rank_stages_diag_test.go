@@ -102,7 +102,7 @@ func TestRankStagesDiag(t *testing.T) {
 		t.Logf("      target lexical rank: %s", rankOf(lexPaths))
 
 		// --- stage 2: the semantic half, exactly as SearchFilesHybrid calls it ---
-		qe, qerr := queryEmbedding(qv)
+		qe, qerr := queryEmbedding(q, qv)
 		if qerr != nil {
 			t.Fatalf("query embedding: %v", qerr)
 		}

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
@@ -61,13 +62,14 @@ type HybridSearcher interface {
 }
 
 // QuestionAnchorer is the optional capability behind the reranker's question-anchored
-// judged window (2026-08-10): given an embedding of the QUESTION, name the start line of
-// a file's most question-relevant stored chunk. *storage.FSGitStorage satisfies it via
-// BestChunkFor over the chunk vectors the index already holds, so the lookup costs no
-// embedding call. Absence of the capability, of the index, or of the file's chunks all
-// mean "no anchor", and the hit keeps only the anchors it already had.
+// judged window (2026-08-10): given the QUESTION — its text and its embedding, one
+// value — name the start line of a file's most question-relevant stored chunk.
+// *storage.FSGitStorage satisfies it via BestChunkFor over the chunk vectors the index
+// already holds, so the lookup costs no embedding call. Absence of the capability, of
+// the index, or of the file's chunks all mean "no anchor", and the hit keeps only the
+// anchors it already had.
 type QuestionAnchorer interface {
-	BestChunkFor(namespace, projectName, path string, vec *vector.EvaluationVector) (int, bool)
+	BestChunkFor(namespace, projectName, path string, q document.Query) (int, bool)
 }
 
 // Corpus adapts one Shoka project to librarian.Corpus.
@@ -411,8 +413,15 @@ func (c *Corpus) populateQuestionAnchors(ctx context.Context, hits []librarian.H
 	if vec == nil {
 		return
 	}
+	// The question travels as ONE value from here down: its text (guarded non-empty
+	// above) and the embedding just produced. The refusal cannot fire; it is handled
+	// because "cannot happen" is a claim about this guard, not a property of NewQuery.
+	q, qerr := document.NewQuery(c.query, vec)
+	if qerr != nil {
+		return
+	}
 	for i := range hits {
-		if start, found := anchorer.BestChunkFor(c.namespace, c.project, hits[i].Path, vec); found {
+		if start, found := anchorer.BestChunkFor(c.namespace, c.project, hits[i].Path, q); found {
 			s := start
 			hits[i].QuestionOffset = &s
 		}

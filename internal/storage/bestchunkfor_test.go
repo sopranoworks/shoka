@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -31,7 +32,7 @@ func TestBestChunkFor_NamesTheClosestStoredChunk(t *testing.T) {
 	require.NoError(t, err)
 	ev, err := vector.New(raw)
 	require.NoError(t, err)
-	start, ok := s.BestChunkFor("ns", "proj", "doc.md", ev)
+	start, ok := s.BestChunkFor("ns", "proj", "doc.md", queryFor(t, ev))
 	require.True(t, ok)
 	assert.Equal(t, 20, start, "the chunk closest to the vector, not the first or the best-for-anything-else")
 }
@@ -47,12 +48,22 @@ func TestBestChunkFor_AbsenceIsReportedNotInvented(t *testing.T) {
 	ev, err := vector.New(raw)
 	require.NoError(t, err)
 
-	_, ok := s.BestChunkFor("ns", "proj", "other.md", ev)
+	_, ok := s.BestChunkFor("ns", "proj", "other.md", queryFor(t, ev))
 	assert.False(t, ok, "a file with no stored chunks has no anchor")
 
-	_, ok = s.BestChunkFor("ns", "proj", "doc.md", nil)
+	_, ok = s.BestChunkFor("ns", "proj", "doc.md", queryFor(t, nil))
 	assert.False(t, ok, "no vector cannot rank anything")
 
-	_, ok = s.BestChunkFor("ns", "nosuch", "doc.md", ev)
+	_, ok = s.BestChunkFor("ns", "nosuch", "doc.md", queryFor(t, ev))
 	assert.False(t, ok, "a project with no vector index has no anchor")
+}
+
+// queryFor names the test's question with whatever vector the case is about —
+// including none, which is the "question with no usable embedding" case and reports
+// absence through Cosine's own judgement rather than a caller check.
+func queryFor(t *testing.T, ev *vector.EvaluationVector) document.Query {
+	t.Helper()
+	q, err := document.NewQuery("the question", ev)
+	require.NoError(t, err)
+	return q
 }
