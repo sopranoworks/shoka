@@ -147,8 +147,8 @@ func TestARewriteDropsTheTermsThatLeftTheDocument(t *testing.T) {
 		"and must still appear in the postings of the terms it kept")
 
 	// And the search agrees, which is the part a caller sees.
-	_, ranked, cov := s.lexicalHalf("ns", "proj", textQuery(t, "lighthouse"), hybridCandidatePool)
-	require.Empty(t, ranked, "nothing in the project contains the term any more")
+	ranked, _, cov := s.lexicalHalf("ns", "proj", textQuery(t, "lighthouse"), hybridCandidatePool)
+	require.Zero(t, ranked.Len(), "nothing in the project contains the term any more")
 	require.Equal(t, []string{"lighthouse"}, cov.Absent)
 
 	// The document's stored length followed its content down.
@@ -227,10 +227,10 @@ func TestSearchFallsBackToTheWalkWhenThereAreNoStatistics(t *testing.T) {
 
 	require.Nil(t, s.indexForRead("ns", "proj"), "the fixture must really have no index")
 
-	_, ranked, cov := s.lexicalHalf("ns", "proj", textQuery(t, "lighthouse"), hybridCandidatePool)
-	require.Len(t, ranked, 1, "the walk still finds it")
-	require.Equal(t, "notes.md", ranked[0].Path)
-	require.Greater(t, ranked[0].Score, 0.0)
+	ranked, _, cov := s.lexicalHalf("ns", "proj", textQuery(t, "lighthouse"), hybridCandidatePool)
+	require.Equal(t, 1, ranked.Len(), "the walk still finds it")
+	require.Equal(t, []string{"notes.md"}, ranked.Keys())
+	require.Greater(t, ranked.Relevance("notes.md"), 0.0)
 	require.Equal(t, []string{"lighthouse"}, cov.Present)
 }
 

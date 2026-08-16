@@ -5,6 +5,7 @@ package storage
 import (
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/index"
+	"github.com/sopranoworks/shoka/internal/storage/ranking"
 )
 
 // Term-level lexical scoring (BM25), the signal the 2026-08-04 C5 design measured
@@ -555,18 +557,13 @@ func (st *lexicalStats) score(qterms []string, path string) float64 {
 	return s
 }
 
-// lexicalHit is one BM25-scored document, and where in it the score's terms are.
+// lexicalHit is one BM25-scored document. Where in it the score's terms are is not
+// carried here: lexicalHalf reads that (termOffset) at the moment it names the
+// candidate, and the position travels inside the candidate's chunk — the one place
+// it travels at all.
 type lexicalHit struct {
 	Path  string
 	Score float64
-	// At is the BYTE OFFSET at which the document's most informative matched term first
-	// occurs — the position a PROVISIONAL chunk carries. It is not a part and not a
-	// line: this half has no partition, and turning a byte offset into a line means
-	// reading the document, which is work only the candidates that convert should pay.
-	//
-	// It is 0 until lexicalHalf fills it in, and lexicalHalf fills it in for every hit
-	// it returns.
-	At int
 }
 
 // termOffset is where a document's score points: the byte offset of the first occurrence
@@ -630,16 +627,48 @@ func lexicalRank(st *lexicalStats, qterms []string) []lexicalHit {
 }
 
 // lexicalHalf reads the term statistics for a query and scores it against them. It
-// returns the score per path and the ranked list of the top `limit` LEXICAL-ONLY
-// candidates the caller may add.
+// returns the lexical half's own retrieval output — the top `limit` LEXICAL-ONLY
+// candidates the caller may add, as a ranking set in BM25's order — together with
+// the score per path and the query's term coverage.
+//
+// # The set is the half's return, and the position rides inside it
+//
+// Each candidate's chunk is PROVISIONAL: the document, and the byte offset at which
+// its most informative matched term first occurs (termOffset), with no partition —
+// this half has none, and on the no-embedding path there is none to have. The
+// offset used to be projected into a parallel map (lexicalOffsets) beside chunks
+// that carried the same number unread; the candidate is now the one place the
+// position travels, and a consumer that needs it for a path asks the set
+// (lexicalPositionOf).
+//
+// The set carries NO vectors — BM25 ranks whole documents by their terms and
+// determines none — which is the type's definition rather than a gap. Nothing that
+// can be done with a LexicalSearchCandidates reads a vector, so no vector rule is
+// applied on the no-embedding path, which carries this set to the caller untouched.
+// Where the fused ranking needs a vector, ranking.FromLexicalSearchCandidates asks
+// for it and brings the chunk that vector is of with it.
+//
+// The rejections possible in the assembly are a duplicate key, which lexicalRank
+// cannot produce (it ranks a map of documents), and a part that names nothing,
+// which this function cannot produce (termOffset returns a byte offset the scan
+// recorded, or 0). Both are handled anyway, because "cannot happen" is a claim
+// about this loop's input and not a property of the type. A candidate dropped here
+// WOULD be lost on the no-embedding path, where withLexical builds the lexical
+// additions from this set — which is why the conditions are ruled out at their
+// sources, and why TestNoRankedHitIsLostBecomingACandidate holds the assembly to
+// exactly the ranking it was handed.
+//
+// The score map is built over EVERY scored document, BEFORE the truncation, and
+// must stay that way: exact and semantic matches read it for paths the truncated
+// set does not hold.
 //
 // It reads the maintained statistics and walks no files; lexicalStatsFor says when that
 // is not possible and what happens then.
 //
 // Best-effort by design: a project that cannot be resolved or statistics that cannot be
-// read leave both results empty, and hybrid search proceeds on its other signals. A
+// read leave every result empty, and hybrid search proceeds on its other signals. A
 // missing lexical half degrades recall; it must never fail a search.
-func (s *FSGitStorage) lexicalHalf(namespace, projectName string, q document.Query, limit int) (map[string]float64, []lexicalHit, TermCoverage) {
+func (s *FSGitStorage) lexicalHalf(namespace, projectName string, q document.Query, limit int) (ranking.LexicalSearchCandidates, map[string]float64, TermCoverage) {
 	// The ONE split of the query's text on the lexical side: termCoverage and
 	// lexicalRank take this slice rather than re-splitting the string they used to
 	// receive — three lexicalTokens calls per search became this one.
@@ -649,7 +678,7 @@ func (s *FSGitStorage) lexicalHalf(namespace, projectName string, q document.Que
 		// No term table means no measurement — NOT "every term is absent". Reporting
 		// the latter would make an unavailable index indistinguishable from a query
 		// whose words the corpus does not use, which is the firing condition.
-		return nil, nil, TermCoverage{}
+		return ranking.LexicalSearchCandidates{}, nil, TermCoverage{}
 	}
 	cov := stats.termCoverage(qterms)
 	ranked := lexicalRank(stats, qterms)
@@ -660,16 +689,45 @@ func (s *FSGitStorage) lexicalHalf(namespace, projectName string, q document.Que
 	if limit > 0 && len(ranked) > limit {
 		ranked = ranked[:limit]
 	}
-	// Where each surviving hit's terms are — AFTER the truncation, so the lookup is
-	// done at most `limit` times rather than once per document in the corpus. It reads
-	// the table already in hand: no file is opened and nothing is partitioned. The
-	// position is a byte offset because that is what the scan that produced it saw;
-	// converting it to a line is the conversion's job and is paid only by the candidates
-	// that convert.
-	for i := range ranked {
-		ranked[i].At = stats.termOffset(qterms, ranked[i].Path)
+	// The assembly: each surviving hit becomes a candidate carrying its position.
+	// termOffset runs AFTER the truncation, so the lookup is done at most `limit`
+	// times rather than once per document in the corpus, and it reads the table
+	// already in hand: no file is opened and nothing is partitioned. The position is
+	// a byte offset because that is what the scan that produced it saw; converting
+	// it to a line is the conversion's job and is paid only by the candidates that
+	// convert.
+	var out ranking.LexicalSearchCandidates
+	for _, h := range ranked {
+		part, named := provisionalChunk(h.Path, stats.termOffset(qterms, h.Path), s.log())
+		if !named {
+			continue
+		}
+		if err := out.Add(part, h.Score); err != nil {
+			s.log().Debug("lexical half: hit not ranked",
+				slog.String("path", h.Path), slog.String("reason", err.Error()))
+		}
 	}
-	return byPath, ranked, cov
+	return out, byPath, cov
+}
+
+// provisionalChunk names where the lexical half found a document's terms: the document,
+// the byte offset, and no partition — because this side has none, and on the
+// no-embedding path there is none to have.
+//
+// It reports rather than repairs. The only way it can fail is a path that is empty or an
+// offset below zero, neither of which lexicalHalf can produce, and a candidate it refuses
+// would be LOST on the no-embedding path, where withLexical builds the lexical additions
+// from the set. That is why the conditions are ruled out at their source rather than
+// merely logged here.
+func provisionalChunk(path string, at int, log *slog.Logger) (document.Chunk, bool) {
+	ch, err := document.NewChunk(document.FileRef{Path: path}, document.Part{}, at)
+	if err != nil {
+		log.Debug("lexical half: position names nothing",
+			slog.String("path", path), slog.Int("byte_offset", at),
+			slog.String("reason", err.Error()))
+		return document.Chunk{}, false
+	}
+	return ch, true
 }
 
 // lexicalSnippet gives a lexical-only hit something to show. It has no matched

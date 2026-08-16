@@ -85,18 +85,18 @@ func TestRankStagesDiag(t *testing.T) {
 		require.NoError(t, qerr)
 
 		// --- stage 1: the lexical half, exactly as SearchFilesHybrid calls it ---
-		lex, lexOrder, termCov := s.lexicalHalf(ns, proj, textQuery(t, q), stagesFetchWidth)
+		lexHalf, lex, termCov := s.lexicalHalf(ns, proj, textQuery(t, q), stagesFetchWidth)
 		var lexPaths []string
 		t.Logf("\n  [1] LEXICAL half (BM25) — %d hits, terms present=%v absent=%v known=%v",
-			len(lexOrder), termCov.Present, termCov.Absent, termCov.Known)
-		for i, h := range lexOrder {
-			lexPaths = append(lexPaths, h.Path)
+			lexHalf.Len(), termCov.Present, termCov.Absent, termCov.Known)
+		for i, path := range lexHalf.Keys() {
+			lexPaths = append(lexPaths, path)
 			mark := "  "
-			if h.Path == target {
+			if path == target {
 				mark = "->"
 			}
-			if i < 12 || h.Path == target {
-				t.Logf("      %s %2d  bm25=%-7.2f %s", mark, i+1, lex[h.Path], h.Path)
+			if i < 12 || path == target {
+				t.Logf("      %s %2d  bm25=%-7.2f %s", mark, i+1, lex[path], path)
 			}
 		}
 		t.Logf("      target lexical rank: %s", rankOf(lexPaths))

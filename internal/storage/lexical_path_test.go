@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/sopranoworks/shoka/internal/chunking"
 
@@ -60,13 +61,13 @@ func TestNoEmbeddingPathAppliesNoVectorRule(t *testing.T) {
 
 	// The order the caller gets is BM25's own, not a re-derivation: compare against
 	// the half's output directly rather than against another ordering helper.
-	_, lexOrder, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
-	wantLexical := make([]string, 0, len(lexOrder))
-	for _, h := range lexOrder {
-		if h.Path != "phrase.md" { // the exact hit is not a lexical-only addition
-			wantLexical = append(wantLexical, h.Path)
+	lexHalf, _, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
+	wantLexical := make([]string, 0, lexHalf.Len())
+	for _, path := range lexHalf.Keys() {
+		if path != "phrase.md" { // the exact hit is not a lexical-only addition
+			wantLexical = append(wantLexical, path)
 		}
-		require.NotNil(t, got[h.Path].Lexical, "%s was ranked by BM25 and must carry its score", h.Path)
+		require.NotNil(t, got[path].Lexical, "%s was ranked by BM25 and must carry its score", path)
 	}
 	gotLexical := make([]string, 0, len(res.Matches))
 	for _, m := range res.Matches {
@@ -106,17 +107,12 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 		[]document.Chunk{mustStoredChunk(t, "indexed.md", 0, wideSpan(), []float64{1, 0, 0, 0})}))
 	s.setVectorProjectReady("ns", "proj")
 
-	_, lexOrder, _ := s.lexicalHalf("ns", "proj", textQuery(t, "harbour beacon"), hybridCandidatePool)
-	paths := make([]string, 0, len(lexOrder))
-	for _, h := range lexOrder {
-		paths = append(paths, h.Path)
-	}
-	require.Contains(t, paths, "unindexed.md", "BM25 reads the working tree")
-
-	// 1. The half admits it. No vector, no objection.
-	half := lexicalHalfCandidates(lexOrder, s.log())
-	require.Contains(t, half.Keys(), "unindexed.md")
-	require.Equal(t, len(lexOrder), half.Len(), "the lexical set refuses nothing BM25 ranked")
+	// 1. The half admits it — its return IS the set now. No vector, no objection.
+	// (That the set refuses nothing BM25 ranked is
+	// TestNoRankedHitIsLostBecomingACandidate's claim, held against the ranking's
+	// own output.)
+	half, _, _ := s.lexicalHalf("ns", "proj", textQuery(t, "harbour beacon"), hybridCandidatePool)
+	require.Contains(t, half.Keys(), "unindexed.md", "BM25 reads the working tree")
 
 	// 2. The conversion refuses it, and hands it back rather than dropping it.
 	found := map[string]document.Chunk{
@@ -156,6 +152,84 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 	assert.Greater(t, *byPath["unindexed.md"].Lexical, 0.0)
 	require.Contains(t, byPath, "indexed.md")
 	require.NotNil(t, byPath["indexed.md"].Similarity)
+}
+
+// TestNoRankedHitIsLostBecomingACandidate holds the half's assembly to the ranking
+// it was handed: a hit that would have survived as a slice element survives as a
+// candidate, for the inputs the half actually produces.
+//
+// The assembly has two refusal points — a chunk that names nothing, and a duplicate
+// key — that the ranked slice does not, and a candidate refused there would be LOST
+// on the no-embedding path, where withLexical builds the lexical additions from the
+// set. The code argues both unreachable from this input (lexicalRank keys are the
+// term table's paths, unique; termOffset returns a recorded offset or 0); this is
+// the argument asserted rather than trusted, against the ranking's OWN output —
+// lexicalRank over the same statistics, truncated as the half truncates — key for
+// key, in order, score bit for bit, and position for position.
+//
+// The fixture includes the edge the half actually produces: a document whose only
+// matching terms are in its PATH, whose position is therefore byte 0 — the offset a
+// careless refusal (`at <= 0`) would drop first.
+func TestNoRankedHitIsLostBecomingACandidate(t *testing.T) {
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	ctx := context.Background()
+
+	write := func(path, content string) {
+		_, err := s.Write(ctx, "sess", "ns", "proj", path, content, nil)
+		require.NoError(t, err)
+	}
+	write("a.md", "the beacon and the lighthouse share a harbour signal")
+	write("b.md", "a harbour without a beacon is a harbour in the dark")
+	write("beacon-notes.md", "nothing in this body matches; the path is the only match")
+	write("c.md", "no matching words live here at all")
+	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain: the maintained statistics must hold the writes")
+
+	const query = "beacon harbour"
+	qterms := lexicalTokens(query)
+
+	// The ranking's own output, computed independently of the half: the same walk
+	// the fallback path performs, ranked and truncated exactly as lexicalHalf does.
+	projectPath, err := s.getProjectPath("ns", "proj")
+	require.NoError(t, err)
+	stats, err := buildLexicalStats(projectPath)
+	require.NoError(t, err)
+	want := lexicalRank(stats, qterms)
+	require.GreaterOrEqual(t, len(want), 3, "the fixture must rank several documents")
+	if hybridCandidatePool < len(want) {
+		want = want[:hybridCandidatePool]
+	}
+
+	set, lex, _ := s.lexicalHalf("ns", "proj", textQuery(t, query), hybridCandidatePool)
+
+	// Key for key, in the ranking's own order — nothing refused, nothing reordered.
+	wantPaths := make([]string, 0, len(want))
+	for _, h := range want {
+		wantPaths = append(wantPaths, h.Path)
+	}
+	require.Equal(t, wantPaths, set.Keys(),
+		"the set must hold exactly the hits the ranking produced, in its order")
+	require.Contains(t, wantPaths, "beacon-notes.md",
+		"the fixture must exercise the path-only match, or the byte-0 edge went unmeasured")
+
+	for _, h := range want {
+		// The score, bit for bit — the candidate's relevance is the ranking's own.
+		require.Equal(t, h.Score, set.Relevance(h.Path), "%s: the score must survive untouched", h.Path)
+		require.Equal(t, h.Score, lex[h.Path], "%s: and the score map agrees", h.Path)
+
+		// The position: the provisional chunk carries exactly what termOffset read.
+		pos := lexicalPositionOf(set, h.Path)
+		require.Equal(t, h.Path, pos.Key(), "%s: the candidate names its own document", h.Path)
+		require.Equal(t, stats.termOffset(qterms, h.Path), pos.ByteOffset(),
+			"%s: the candidate's position is the scan's own offset", h.Path)
+		require.False(t, pos.Resolved(), "%s: the half has no partition to resolve against", h.Path)
+		require.Nil(t, pos.Vector(), "%s: BM25 determines no vector and the candidate claims none", h.Path)
+	}
+
+	// The byte-0 edge, named: the path-only match's position is the document's
+	// start, and it is IN the set.
+	require.Zero(t, lexicalPositionOf(set, "beacon-notes.md").ByteOffset(),
+		"a document matched only by its path positions at byte 0 — the honest answer, not a refusal")
 }
 
 // TestSemanticHalfRelevanceIsTheScansOwnSimilarity is the assertion that licenses
@@ -202,7 +276,7 @@ func TestSemanticHalfRelevanceIsTheScansOwnSimilarity(t *testing.T) {
 	}
 	s.setVectorProjectReady("ns", "proj")
 
-	sem, semChunks, _, err := s.vectorSearchChunksVecs(st, queryEmbeddingFor(t, query), hybridCandidatePool, nil)
+	sem, semChunks, _, err := s.vectorSearchChunksVecs(st, queryEmbeddingFor(t, query), hybridCandidatePool, ranking.LexicalSearchCandidates{})
 	require.NoError(t, err)
 	require.NotEmpty(t, sem, "the fixture must produce a semantic half to compare")
 
@@ -255,7 +329,7 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 	}
 	s.setVectorProjectReady("ns", "proj")
 
-	sem, semChunks, _, err := s.vectorSearchChunksVecs(st, queryEmbeddingFor(t, query), hybridCandidatePool, nil)
+	sem, semChunks, _, err := s.vectorSearchChunksVecs(st, queryEmbeddingFor(t, query), hybridCandidatePool, ranking.LexicalSearchCandidates{})
 	require.NoError(t, err)
 	require.Len(t, sem, 6, "every file clears the floor on this fixture")
 
@@ -360,45 +434,45 @@ func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 	}
 	s.setVectorProjectReady("ns", "proj")
 
-	_, lexOrder, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
-	require.Len(t, lexOrder, 6, "every document is ranked; the fixture measures all of them")
+	lexHalf, _, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
+	require.Equal(t, 6, lexHalf.Len(), "every document is ranked; the fixture measures all of them")
 
-	// The half hands out BYTE offsets, and there is nothing between them and the
-	// resolution: the map is a projection of the ranking, not a conversion of it.
-	lexAt := lexicalOffsets(lexOrder)
-	require.Len(t, lexAt, 6)
-	for _, h := range lexOrder {
-		require.Equal(t, h.At, lexAt[h.Path], "%s: the byte offset is carried, not recomputed", h.Path)
-		want := parts[h.Path][wantOrdinal[h.Path]]
-		require.GreaterOrEqual(t, h.At, want.StartByte,
-			"%s: the offset must land inside the section holding the terms", h.Path)
-		require.Less(t, h.At, want.EndByte, "%s: and not past its end", h.Path)
+	// The half hands out BYTE offsets inside its own candidates, and there is
+	// nothing between them and the resolution: no parallel map, no conversion.
+	for cd := range lexHalf.All() {
+		at := cd.Chunk().ByteOffset()
+		want := parts[cd.Key()][wantOrdinal[cd.Key()]]
+		require.GreaterOrEqual(t, at, want.StartByte,
+			"%s: the offset must land inside the section holding the terms", cd.Key())
+		require.Less(t, at, want.EndByte, "%s: and not past its end", cd.Key())
 	}
 
 	// The search's own wiring: the position resolves inside the read that yields the
 	// vector, and that read opens no document.
-	chunks := make(map[string]document.Chunk, len(lexOrder))
-	for _, h := range lexOrder {
-		v := s.chunkVecsForPath(st, h.Path, queryEmbeddingFor(t, query), lexAt[h.Path])
-		require.True(t, v.Resolved, "%s: no stored part contains byte %d", h.Path, lexAt[h.Path])
-		part, ok := resolvedChunkAt(h.Path, v.At, lexAt[h.Path], s.log())
+	chunks := make(map[string]document.Chunk, lexHalf.Len())
+	for cd := range lexHalf.All() {
+		pos := cd.Chunk()
+		v := s.chunkVecsForPath(st, cd.Key(), queryEmbeddingFor(t, query), pos)
+		require.True(t, v.Resolved, "%s: no stored part contains byte %d", cd.Key(), pos.ByteOffset())
+		part, ok := resolvedChunkAt(cd.Key(), v.At, pos.ByteOffset(), s.log())
 		require.True(t, ok)
-		chunks[h.Path] = part
+		chunks[cd.Key()] = part
 	}
-	converted := rankableLexicalHalf(lexicalHalfCandidates(lexOrder, s.log()), chunks, s.log())
+	converted := rankableLexicalHalf(lexHalf, chunks, s.log())
 	require.Equal(t, 6, converted.Len(), "every candidate resolved")
 
 	got := map[string]int{}
 	for cd := range converted.All() {
 		require.True(t, cd.Chunk().Resolved())
+		at := lexicalPositionOf(lexHalf, cd.Key()).ByteOffset()
 		want := parts[cd.Key()][wantOrdinal[cd.Key()]]
-		require.Equal(t, lexAt[cd.Key()]-want.StartByte, cd.Chunk().Part().Offset(),
+		require.Equal(t, at-want.StartByte, cd.Chunk().Part().Offset(),
 			"%s: the offset is relative to the PART, not to the document", cd.Key())
 		if want.Ordinal > 0 {
 			require.NotEqual(t, cd.Chunk().ByteOffset(), cd.Chunk().Part().Offset(),
 				"%s: a document-relative offset would be a different number here, and is not it", cd.Key())
 		}
-		require.Equal(t, lexAt[cd.Key()], cd.Chunk().ByteOffset(),
+		require.Equal(t, at, cd.Chunk().ByteOffset(),
 			"%s: and the byte offset the scan saw survives the resolution untouched", cd.Key())
 		got[cd.Key()] = cd.Chunk().Part().Ordinal()
 	}
@@ -425,14 +499,10 @@ func TestNoEmbeddingPathReportsNoPosition(t *testing.T) {
 	}
 	require.False(t, s.VectorConfigured())
 
-	_, lexOrder, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
-	require.NotEmpty(t, lexOrder)
-	for _, h := range lexOrder {
-		require.Positive(t, h.At, "%s: the half did find a position", h.Path)
-	}
-	require.Nil(t, lexicalOffsets(nil),
-		"with nothing ranked there is no position to resolve, and no document is opened")
-	for cd := range lexicalHalfCandidates(lexOrder, s.log()).All() {
+	half, _, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
+	require.Positive(t, half.Len())
+	for cd := range half.All() {
+		require.Positive(t, cd.Chunk().ByteOffset(), "%s: the half did find a position", cd.Key())
 		require.False(t, cd.Chunk().Resolved(), "%s: there is no partition to resolve against", cd.Key())
 	}
 
