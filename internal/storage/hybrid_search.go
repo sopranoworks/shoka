@@ -869,7 +869,7 @@ func atOf(offsets map[string]int, path string) int {
 // from the set. That is why the conditions are ruled out at their source rather than
 // merely logged here.
 func provisionalChunk(path string, at int, log *slog.Logger) (document.Chunk, bool) {
-	ch, err := document.NewChunk(document.FileRef{Path: path}, document.Part{}, at, nil)
+	ch, err := document.NewChunk(document.FileRef{Path: path}, document.Part{}, at)
 	if err != nil {
 		log.Debug("hybrid search: lexical position names nothing",
 			slog.String("path", path), slog.Int("byte_offset", at),
