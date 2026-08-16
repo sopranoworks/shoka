@@ -74,6 +74,15 @@ var (
 		"NewStoredChunk":   true,
 		"Chunk.ResolvedAt": true,
 	}
+	// queryMakers may CONSTRUCT a Query. One, validating: a query that asks nothing
+	// names no question, and NewQuery is where that is refused. The rule is Chunk's
+	// R10 applied to the other operand of the same comparison — EVERY Query literal
+	// is governed, including the zero value, which is exactly the meaningless
+	// query-shaped value ("query", no fields that mean anything) this type was
+	// declared to end. The scanner walks internal/storage/document too, and
+	// typeNameOf resolves the qualified spelling, so `document.Query{}` written in
+	// THIS package is caught by the same case.
+	queryMakers = map[string]bool{"NewQuery": true}
 	// partMakers may CONSTRUCT a non-empty Part. One, for the same reason: Part{} is
 	// "no partition is known" and is legitimate everywhere, while a FILLED Part claims
 	// a partition was in hand, and NewPart is where that claim is checked. A helper
@@ -174,8 +183,8 @@ func TestAddIsTheOnlyWayIn(t *testing.T) {
 	// added THERE that assembled a chunk past its constructors is caught by the same
 	// rule that would have caught it here.
 	docViolations, docScanned := scanEntryRules(t, filepath.Join("..", "document"))
-	require.GreaterOrEqual(t, docScanned, 3,
-		"the document scan found %d source files; the package has chunk.go, cosine.go and fileref.go — the walker is broken", docScanned)
+	require.GreaterOrEqual(t, docScanned, 4,
+		"the document scan found %d source files; the package has chunk.go, cosine.go, fileref.go and query.go — the walker is broken", docScanned)
 	require.Empty(t, docViolations)
 }
 
@@ -216,6 +225,9 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 		"r11BuildsAPart",               // R11: a partition claimed where none was read
 		"r4SwapsTheVec",                // R4: the chunk's vector replaced, relevance left standing
 		"r10BuildsAQualifiedZeroChunk", // R10: the zero chunk manufactured under the moved type's qualified name
+		"r10BuildsAQuery",              // R10 for Query: a query assembled past the place "asks something" is checked
+		"r10ReturnsTheZeroQuery",       // R10 for Query: …including the zero value, which asks nothing
+		"r9WritesTheText",              // R9 for Query: the question rewritten under its embedding
 	} {
 		require.Contains(t, joined, want,
 			"the scanner did not flag %s; the rule it exercises has stopped working", want)
@@ -343,6 +355,15 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 						if len(node.Elts) > 0 && !partMakers[where] {
 							note(node.Pos(), where, "fills a Part literal; only NewPart may claim a partition was known")
 						}
+					case tn == "Query":
+						// R10, for the other operand of the comparison: a Query may only
+						// be built by NewQuery, where "a query asks something" is
+						// checked. The zero value asks nothing and is governed too — a
+						// helper returning Query{} on a miss would be manufacturing a
+						// question nobody asked.
+						if !queryMakers[where] {
+							note(node.Pos(), where, "constructs a Query; only NewQuery may, because it is where a query is checked to ask something")
+						}
 					}
 				case *ast.AssignStmt:
 					for _, lhs := range node.Lhs {
@@ -380,7 +401,7 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 								what = "writes an element of a candidate's " + field
 							}
 							note(node.Pos(), where, what+"; vectors are immutable after admission and re-emissions share them")
-						case "file", "chunk", "ordinal", "byteOffset", "part", "known", "offset", "span":
+						case "file", "chunk", "ordinal", "byteOffset", "part", "known", "offset", "span", "text":
 							// R9: NO function may rewrite what a candidate REFERS TO. It
 							// is R4's rule for the other half of the same fact: a
 							// candidate's vector and its chunk are one measurement, and a
@@ -395,6 +416,11 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 							// offset and known. Governing only the outer field would leave
 							// `c.chunk.part.ordinal = n` — the same rewrite, two levels
 							// down, on a value the constructor had already checked.
+							//
+							// `text` is the same rule for the Query: its text and its
+							// vector are one measurement (the vector is OF the text), so
+							// a text rewritten under an embedding would leave a query
+							// carrying an answer to something it no longer asks.
 							//
 							// Two of them carry the whole design. `known` is the
 							// difference between a provisional chunk and one that claims
