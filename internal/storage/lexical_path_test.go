@@ -60,7 +60,7 @@ func TestNoEmbeddingPathAppliesNoVectorRule(t *testing.T) {
 
 	// The order the caller gets is BM25's own, not a re-derivation: compare against
 	// the half's output directly rather than against another ordering helper.
-	_, lexOrder, _ := s.lexicalHalf("ns", "proj", "beacon harbour", hybridCandidatePool)
+	_, lexOrder, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
 	wantLexical := make([]string, 0, len(lexOrder))
 	for _, h := range lexOrder {
 		if h.Path != "phrase.md" { // the exact hit is not a lexical-only addition
@@ -106,7 +106,7 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 		[]document.Chunk{mustStoredChunk(t, "indexed.md", 0, wideSpan(), []float64{1, 0, 0, 0})}))
 	s.setVectorProjectReady("ns", "proj")
 
-	_, lexOrder, _ := s.lexicalHalf("ns", "proj", "harbour beacon", hybridCandidatePool)
+	_, lexOrder, _ := s.lexicalHalf("ns", "proj", textQuery(t, "harbour beacon"), hybridCandidatePool)
 	paths := make([]string, 0, len(lexOrder))
 	for _, h := range lexOrder {
 		paths = append(paths, h.Path)
@@ -360,7 +360,7 @@ func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 	}
 	s.setVectorProjectReady("ns", "proj")
 
-	_, lexOrder, _ := s.lexicalHalf("ns", "proj", "beacon harbour", hybridCandidatePool)
+	_, lexOrder, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
 	require.Len(t, lexOrder, 6, "every document is ranked; the fixture measures all of them")
 
 	// The half hands out BYTE offsets, and there is nothing between them and the
@@ -425,7 +425,7 @@ func TestNoEmbeddingPathReportsNoPosition(t *testing.T) {
 	}
 	require.False(t, s.VectorConfigured())
 
-	_, lexOrder, _ := s.lexicalHalf("ns", "proj", "beacon harbour", hybridCandidatePool)
+	_, lexOrder, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
 	require.NotEmpty(t, lexOrder)
 	for _, h := range lexOrder {
 		require.Positive(t, h.At, "%s: the half did find a position", h.Path)

@@ -24,7 +24,7 @@ import (
 // Store is the minimal slice of the storage layer the adapter needs.
 // *storage.FSGitStorage satisfies it.
 type Store interface {
-	SearchFiles(namespace, projectName, query, searchIn string) ([]storage.SearchMatch, error)
+	SearchFiles(namespace, projectName string, query document.Query, searchIn string) ([]storage.SearchMatch, error)
 	ReadFile(namespace, projectName, path string) (string, error)
 	ListFiles(namespace, projectName, path string) ([]string, map[string]time.Time, error)
 	// LastCommitTimes returns each path's last-modifying commit time — the recency
@@ -560,7 +560,11 @@ func (c *Corpus) spanSnippet(path string, startLine, endLine int) string {
 // both halves have been ranked together — truncating here, in directory walk
 // order, is C4 of the recall diagnosis.
 func (c *Corpus) fulltextSearch(query string) ([]librarian.Hit, error) {
-	matches, err := c.store.SearchFiles(c.namespace, c.project, query, "content")
+	q, qerr := document.NewQuery(query, nil)
+	if qerr != nil {
+		return nil, qerr
+	}
+	matches, err := c.store.SearchFiles(c.namespace, c.project, q, "content")
 	if err != nil {
 		return nil, err
 	}

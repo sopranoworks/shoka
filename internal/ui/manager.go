@@ -19,6 +19,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/libstatus"
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/uisettings"
 	"github.com/sopranoworks/shoka/pkg/authz"
 	"github.com/sopranoworks/shoka/pkg/uiws"
@@ -1218,7 +1219,12 @@ func (m *Manager) handleSearchFiles(client *uiws.Client, payload json.RawMessage
 		return
 	}
 
-	matches, err := m.storage.SearchFiles(p.Namespace, p.ProjectName, p.Query, p.SearchIn)
+	q, qerr := document.NewQuery(p.Query, nil)
+	if qerr != nil {
+		client.SendError(fmt.Sprintf("Failed to search files: %v", qerr))
+		return
+	}
+	matches, err := m.storage.SearchFiles(p.Namespace, p.ProjectName, q, p.SearchIn)
 	if err != nil {
 		client.SendError(fmt.Sprintf("Failed to search files: %v", err))
 		return

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"io"
 	"time"
 )
@@ -211,8 +212,9 @@ type StorageService interface {
 	// timestamp or a commit hash, exclusive), each with its change kind.
 	ListFilesSince(namespace, projectName, since string) ([]FileChange, error)
 
-	// SearchFiles returns files matching query by filename, content, or both.
-	SearchFiles(namespace, projectName, query, searchIn string) ([]SearchMatch, error)
+	// SearchFiles returns files matching the query's text by filename, content, or
+	// both. The query is a document.Query, so an empty one is unrepresentable here.
+	SearchFiles(namespace, projectName string, query document.Query, searchIn string) ([]SearchMatch, error)
 
 	// VectorConfigured reports whether semantic (vector) search is active, i.e.
 	// whether SearchFilesHybrid can run rather than degrade to exact-only.

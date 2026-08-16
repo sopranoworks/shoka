@@ -106,9 +106,9 @@ func TestStoredStatisticsScoreIdenticallyToTheWalk(t *testing.T) {
 					"term position in %q", path)
 			}
 
-			require.Equal(t, walked.termCoverage(query), stored.termCoverage(query))
+			require.Equal(t, walked.termCoverage(lexicalTokens(query)), stored.termCoverage(lexicalTokens(query)))
 			require.Equal(t, walked.rankedTerms(query), stored.rankedTerms(query))
-			require.Equal(t, lexicalRank(walked, query), lexicalRank(stored, query),
+			require.Equal(t, lexicalRank(walked, lexicalTokens(query)), lexicalRank(stored, lexicalTokens(query)),
 				"and therefore the ranking, scores and all")
 		})
 	}
@@ -147,7 +147,7 @@ func TestARewriteDropsTheTermsThatLeftTheDocument(t *testing.T) {
 		"and must still appear in the postings of the terms it kept")
 
 	// And the search agrees, which is the part a caller sees.
-	_, ranked, cov := s.lexicalHalf("ns", "proj", "lighthouse", hybridCandidatePool)
+	_, ranked, cov := s.lexicalHalf("ns", "proj", textQuery(t, "lighthouse"), hybridCandidatePool)
 	require.Empty(t, ranked, "nothing in the project contains the term any more")
 	require.Equal(t, []string{"lighthouse"}, cov.Absent)
 
@@ -227,7 +227,7 @@ func TestSearchFallsBackToTheWalkWhenThereAreNoStatistics(t *testing.T) {
 
 	require.Nil(t, s.indexForRead("ns", "proj"), "the fixture must really have no index")
 
-	_, ranked, cov := s.lexicalHalf("ns", "proj", "lighthouse", hybridCandidatePool)
+	_, ranked, cov := s.lexicalHalf("ns", "proj", textQuery(t, "lighthouse"), hybridCandidatePool)
 	require.Len(t, ranked, 1, "the walk still finds it")
 	require.Equal(t, "notes.md", ranked[0].Path)
 	require.Greater(t, ranked[0].Score, 0.0)

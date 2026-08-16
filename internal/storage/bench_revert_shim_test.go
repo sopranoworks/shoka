@@ -22,8 +22,22 @@ import (
 func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, int) (map[string]float64, []lexicalHit, TermCoverage) {
 	_ = st
 	return func(q string, limit int) (map[string]float64, []lexicalHit, TermCoverage) {
-		return s.lexicalHalf("ns", "proj", q, limit)
+		qq, err := document.NewQuery(q, nil)
+		if err != nil {
+			return nil, nil, TermCoverage{}
+		}
+		return s.lexicalHalf("ns", "proj", qq, limit)
 	}
+}
+
+// benchSearchFiles absorbs SearchFiles' signature the same way: the benchmark that
+// calls it stays byte-identical across columns while the query becomes a Query here.
+func benchSearchFiles(s *FSGitStorage, text, searchIn string) ([]SearchMatch, error) {
+	q, err := document.NewQuery(text, nil)
+	if err != nil {
+		return nil, err
+	}
+	return s.SearchFiles("ns", "proj", q, searchIn)
 }
 
 // benchChunkVec builds one stored chunk record for the fixture, and is the second thing
