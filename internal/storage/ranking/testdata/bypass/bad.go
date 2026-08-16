@@ -276,3 +276,28 @@ func r10BuildsAQualifiedZeroChunk(m map[string]document.Chunk, path string) docu
 	}
 	return document.Chunk{}
 }
+
+// Query mirrors document.Query the way Chunk mirrors document.Chunk above: a local
+// stand-in so the bypass shapes stay expressible in one fixture file.
+type Query struct {
+	text string
+	vec  *EvaluationVector
+}
+
+// r10BuildsAQuery assembles a query past the place "a query asks something" is
+// checked — the plausible helper shape: wrap a string, skip the constructor.
+func r10BuildsAQuery(text string, v *EvaluationVector) Query {
+	return Query{text: text, vec: v}
+}
+
+// r10ReturnsTheZeroQuery manufactures the query that asks nothing — the miss-case
+// helper that would put the meaningless query-shaped value back in circulation.
+func r10ReturnsTheZeroQuery() Query {
+	return Query{}
+}
+
+// r9WritesTheText rewrites the question under its embedding: the query now carries
+// an answer to something it no longer asks.
+func r9WritesTheText(q *Query, s string) {
+	q.text = s
+}
