@@ -168,7 +168,7 @@ func TestNonSpacingSearch_ExactModeUnchanged(t *testing.T) {
 	for _, q := range []string{"フィルタ", "Handler", "Handler agent per Order", "nothing here"} {
 		// SearchFiles IS mode:"exact" — the substring path, which never consulted the
 		// tokenizer and therefore cannot have changed. Asserted rather than assumed.
-		hits, err := s.SearchFiles(ns, proj, q, "both")
+		hits, err := s.SearchFiles(ns, proj, textQuery(t, q), "both")
 		require.NoError(t, err)
 		var got []string
 		for _, h := range hits {

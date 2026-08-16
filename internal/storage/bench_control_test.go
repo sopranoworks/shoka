@@ -17,14 +17,16 @@ import (
 // byte, and not one line of it in this change's diff. Its numbers moving means the
 // machine moved.
 //
-// Both are written to compile and run UNCHANGED at 9b8177b, fcc416b and the new tip.
+// Both are written to compile and run UNCHANGED across columns — via the shim, which
+// absorbs signature changes (SearchFiles takes a document.Query since the string-half
+// migration) so the loop below stays byte-identical.
 
 // BenchmarkSubstringWalk_Control is the reference: the exact-substring walk, untouched.
 func BenchmarkSubstringWalk_Control(b *testing.B) {
 	s := benchDegradedFixture(b)
 	b.ReportAllocs()
 	for b.Loop() {
-		ms, err := s.SearchFiles("ns", "proj", "beacon", "content")
+		ms, err := benchSearchFiles(s, "beacon", "content")
 		if err != nil {
 			b.Fatalf("search: %v", err)
 		}

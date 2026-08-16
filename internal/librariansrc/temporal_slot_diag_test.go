@@ -31,6 +31,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
@@ -193,7 +194,7 @@ func TestSlotConstraintDiag(t *testing.T) {
 			continue
 		}
 		exact := map[string]bool{}
-		if ms, err := s.SearchFiles(ns, proj, q, "content"); err == nil {
+		if ms, err := s.SearchFiles(ns, proj, diagQuery(t, q), "content"); err == nil {
 			for _, m := range ms {
 				exact[m.Path] = true
 			}
@@ -377,4 +378,15 @@ func TestSlotAskDiag(t *testing.T) {
 		}
 		t.Logf("ANSWER:\n%s", res.Answer)
 	}
+}
+
+// diagQuery names the diagnostic's query text as a Query, vectorless — the same door
+// every production caller of SearchFiles goes through now.
+func diagQuery(tb testing.TB, text string) document.Query {
+	tb.Helper()
+	q, err := document.NewQuery(text, nil)
+	if err != nil {
+		tb.Fatalf("diag query: %v", err)
+	}
+	return q
 }

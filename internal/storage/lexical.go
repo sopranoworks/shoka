@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/index"
 )
 
@@ -509,14 +510,15 @@ func (st *lexicalStats) rankedTerms(query string) []TermStat {
 // termCoverage splits a query's terms by whether the corpus contains them.
 //
 // The df table BM25 already builds is the source: df[t] > 0 means at least one document
-// contains t. Nothing extra is scanned. Terms are produced by lexicalTokens — the ONE
-// tokenizer, shared with indexing and with scoring — so a query cannot be split one way
-// here and another way there. Duplicates are collapsed, because "shoka shoka" asks about
-// one term.
-func (st *lexicalStats) termCoverage(query string) TermCoverage {
+// contains t. Nothing extra is scanned. qterms is the CALLER's split — the output of
+// lexicalTokens, the one tokenizer, performed once per search in lexicalHalf and handed
+// to every consumer — so a query cannot be split one way here and another way there,
+// and is no longer split here at all. Duplicates are collapsed, because "shoka shoka"
+// asks about one term.
+func (st *lexicalStats) termCoverage(qterms []string) TermCoverage {
 	cov := TermCoverage{Known: true}
 	seen := map[string]bool{}
-	for _, t := range lexicalTokens(query) {
+	for _, t := range qterms {
 		if seen[t] {
 			continue
 		}
@@ -606,9 +608,9 @@ func (st *lexicalStats) termOffset(qterms []string, path string) int {
 }
 
 // lexicalRank returns every document with a non-zero BM25 score, best first.
-// Ties break on path so the order is deterministic.
-func lexicalRank(st *lexicalStats, query string) []lexicalHit {
-	qterms := lexicalTokens(query)
+// Ties break on path so the order is deterministic. qterms is the caller's one
+// split, shared with termCoverage and the statistics read.
+func lexicalRank(st *lexicalStats, qterms []string) []lexicalHit {
 	if len(qterms) == 0 {
 		return nil
 	}
@@ -637,8 +639,11 @@ func lexicalRank(st *lexicalStats, query string) []lexicalHit {
 // Best-effort by design: a project that cannot be resolved or statistics that cannot be
 // read leave both results empty, and hybrid search proceeds on its other signals. A
 // missing lexical half degrades recall; it must never fail a search.
-func (s *FSGitStorage) lexicalHalf(namespace, projectName, query string, limit int) (map[string]float64, []lexicalHit, TermCoverage) {
-	qterms := lexicalTokens(query)
+func (s *FSGitStorage) lexicalHalf(namespace, projectName string, q document.Query, limit int) (map[string]float64, []lexicalHit, TermCoverage) {
+	// The ONE split of the query's text on the lexical side: termCoverage and
+	// lexicalRank take this slice rather than re-splitting the string they used to
+	// receive — three lexicalTokens calls per search became this one.
+	qterms := lexicalTokens(q.Text())
 	stats := s.lexicalStatsFor(namespace, projectName, qterms)
 	if stats == nil || stats.n == 0 {
 		// No term table means no measurement — NOT "every term is absent". Reporting
@@ -646,8 +651,8 @@ func (s *FSGitStorage) lexicalHalf(namespace, projectName, query string, limit i
 		// whose words the corpus does not use, which is the firing condition.
 		return nil, nil, TermCoverage{}
 	}
-	cov := stats.termCoverage(query)
-	ranked := lexicalRank(stats, query)
+	cov := stats.termCoverage(qterms)
+	ranked := lexicalRank(stats, qterms)
 	byPath := make(map[string]float64, len(ranked))
 	for _, h := range ranked {
 		byPath[h.Path] = h.Score

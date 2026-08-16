@@ -71,12 +71,12 @@ func TestI1_Inert_SearchFallbackUnchanged(t *testing.T) {
 	s.reconcileIndex("ns", "proj") // even with a fully healthy index...
 
 	// ...search still uses the truth-scan: content + filename matches both work.
-	hits, err := s.SearchFiles("ns", "proj", "brown", "content")
+	hits, err := s.SearchFiles("ns", "proj", textQuery(t, "brown"), "content")
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	assert.Equal(t, "note.md", hits[0].Path)
 
-	hits2, err := s.SearchFiles("ns", "proj", "note", "filename")
+	hits2, err := s.SearchFiles("ns", "proj", textQuery(t, "note"), "filename")
 	require.NoError(t, err)
 	require.Len(t, hits2, 1)
 }

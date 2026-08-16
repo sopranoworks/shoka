@@ -13,6 +13,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/storer"
 	"github.com/go-git/go-git/v5/utils/merkletrie"
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/index"
 )
 
@@ -190,16 +191,17 @@ func (s *FSGitStorage) ListFilesSince(namespace, projectName, since string) ([]F
 	return changes, nil
 }
 
-// SearchFiles returns files whose name and/or content contain query
+// SearchFiles returns files whose name and/or content contain the query's text
 // (case-insensitive substring). searchIn is one of "filename", "content", or
 // "both" (default). Content matches include a short context snippet.
-func (s *FSGitStorage) SearchFiles(namespace, projectName, query, searchIn string) ([]SearchMatch, error) {
+//
+// The query arrives as a document.Query, which cannot be empty — NewQuery refused
+// it where the text entered — so the "query is required" check this function used
+// to make is a state its parameter cannot express.
+func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document.Query, searchIn string) ([]SearchMatch, error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
 		return nil, err
-	}
-	if query == "" {
-		return nil, fmt.Errorf("query is required")
 	}
 	if searchIn == "" {
 		searchIn = "both"
@@ -208,7 +210,7 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName, query, searchIn strin
 		return nil, fmt.Errorf("invalid search_in: must be filename, content, or both")
 	}
 
-	q := strings.ToLower(query)
+	q := strings.ToLower(query.Text())
 	matches := []SearchMatch{}
 
 	// Full-text fast path (I2, decision A — gated-walk): when content is searched,
@@ -227,7 +229,7 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName, query, searchIn strin
 		ix           *index.Index
 	)
 	if searchesContent {
-		queryBigrams = index.Bigrams(query)
+		queryBigrams = index.Bigrams(query.Text())
 		if len(queryBigrams) > 0 && s.IndexHealthy(namespace, projectName) {
 			ix = s.indexForRead(namespace, projectName)
 		}

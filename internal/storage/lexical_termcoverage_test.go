@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -33,7 +34,7 @@ func tcOf(t *testing.T, projectPath, query string) TermCoverage {
 	st, err := buildLexicalStats(projectPath)
 	require.NoError(t, err)
 	require.NotZero(t, st.n)
-	return st.termCoverage(query)
+	return st.termCoverage(lexicalTokens(query))
 }
 
 // TestTermCoverage_PartlyAbsentQuery is the defect the change exists for. "helm shoka"
@@ -97,4 +98,44 @@ func TestTermCoverage_UsesTheSharedTokenizer(t *testing.T) {
 	cov := tcOf(t, path, "handler_agent")
 	assert.ElementsMatch(t, []string{"handler", "agent"}, cov.Present)
 	assert.Empty(t, cov.Absent)
+}
+
+// TestPreSplitTermsComputeIdenticalCoverageAndScores pins the string-half migration's
+// central identity BY VALUE: handing termCoverage and lexicalRank the one pre-split
+// qterms slice computes exactly what splitting the raw string at each consumer
+// computed — same Present/Absent coverage, same BM25 scores to the bit, same order.
+// The queries include a duplicate term, mixed case, and punctuation, because those
+// are where a second split could have quietly disagreed with the first.
+func TestPreSplitTermsComputeIdenticalCoverageAndScores(t *testing.T) {
+	_, path := tcProject(t, map[string]string{
+		"a.md": "The beacon and the lighthouse share a harbour signal.",
+		"b.md": "A harbour without a beacon is a harbour in the dark.",
+		"c.md": "Nothing here matches the query's rarer words.",
+	})
+	st, err := buildLexicalStats(path)
+	require.NoError(t, err)
+	require.NotZero(t, st.n)
+
+	for _, query := range []string{
+		"beacon harbour",
+		"harbour harbour beacon",
+		"Beacon LIGHTHOUSE, signal!",
+		"absentterm beacon",
+	} {
+		qterms := lexicalTokens(query)
+
+		// Coverage: the shared slice against a fresh split of the same text.
+		require.Equal(t, st.termCoverage(lexicalTokens(query)), st.termCoverage(qterms),
+			"coverage diverged for %q: pre-split terms are not what a fresh split computes", query)
+
+		// Scores: per document, to the bit, and the ranked output whole.
+		for p := range st.tf {
+			fresh := st.score(lexicalTokens(query), p)
+			shared := st.score(qterms, p)
+			require.Equal(t, math.Float64bits(fresh), math.Float64bits(shared),
+				"%q on %s: BM25 score diverged between fresh-split and pre-split terms", query, p)
+		}
+		require.Equal(t, lexicalRank(st, lexicalTokens(query)), lexicalRank(st, qterms),
+			"ranking diverged for %q", query)
+	}
 }

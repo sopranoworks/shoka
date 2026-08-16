@@ -112,7 +112,7 @@ func TestRecallDiag_RankAndScore(t *testing.T) {
 		}
 
 		// The exact (substring) half, in walk order — what the librarian merges FIRST.
-		ftm, ferr := s.SearchFiles(ns, proj, q, "content")
+		ftm, ferr := s.SearchFiles(ns, proj, textQuery(t, q), "content")
 		require.NoError(t, ferr)
 
 		// What production actually returns to the librarian: floored, top-5.

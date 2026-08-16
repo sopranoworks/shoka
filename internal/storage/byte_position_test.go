@@ -94,7 +94,7 @@ func TestTheResolutionOpensNoDocument(t *testing.T) {
 		require.NoError(t, os.Remove(filepath.Join(projectPath, path)))
 	}
 
-	_, lexOrder, _ := s.lexicalHalf("ns", "proj", "beacon harbour", hybridCandidatePool)
+	_, lexOrder, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
 	require.Len(t, lexOrder, len(parts), "the lexical half scores from the index, not the tree")
 
 	lexAt := lexicalOffsets(lexOrder)
