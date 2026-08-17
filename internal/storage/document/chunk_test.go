@@ -32,7 +32,7 @@ func chunkOf(path string, ordinal int) Chunk {
 	if err != nil {
 		panic(err)
 	}
-	ch, err := NewChunk(FileRef{Path: path}, part, 0)
+	ch, err := NewChunk(NewFileRef(path), part, 0)
 	if err != nil {
 		panic(err)
 	}
@@ -43,7 +43,7 @@ func chunkOf(path string, ordinal int) Chunk {
 // and no vector, which is what the lexical half produces and what the conversion
 // resolves.
 func provisionalOf(path string, at int) Chunk {
-	ch, err := NewChunk(FileRef{Path: path}, Part{}, at)
+	ch, err := NewChunk(NewFileRef(path), Part{}, at)
 	if err != nil {
 		panic(err)
 	}
@@ -57,16 +57,16 @@ func TestNewChunkIsTheOnlyWayToNameAPosition(t *testing.T) {
 	part, err := NewPart(7, 3)
 	require.NoError(t, err)
 
-	resolved, err := NewChunk(FileRef{Path: "notes/api.md"}, part, 812)
+	resolved, err := NewChunk(NewFileRef("notes/api.md"), part, 812)
 	require.NoError(t, err)
-	require.Equal(t, FileRef{Path: "notes/api.md"}, resolved.File())
+	require.Equal(t, NewFileRef("notes/api.md"), resolved.File())
 	require.True(t, resolved.Resolved())
 	require.Equal(t, 7, resolved.Part().Ordinal())
 	require.Equal(t, 3, resolved.Part().Offset(), "bytes from the PART's start — the same position, other origin")
 	require.Equal(t, 812, resolved.ByteOffset(), "and the byte offset is untouched by the conversion")
 	require.Equal(t, "notes/api.md", resolved.Key(), "the key is the path, derived and not stored twice")
 
-	provisional, err := NewChunk(FileRef{Path: "notes/api.md"}, Part{}, 812)
+	provisional, err := NewChunk(NewFileRef("notes/api.md"), Part{}, 812)
 	require.NoError(t, err)
 	require.False(t, provisional.Resolved(), "no partition was known")
 	require.False(t, provisional.Part().Known())
@@ -74,14 +74,14 @@ func TestNewChunkIsTheOnlyWayToNameAPosition(t *testing.T) {
 	require.Equal(t, 0, provisional.Part().Offset(),
 		"there is no part-relative position without a partition, and it reads 0 rather than pretending")
 
-	first, err := NewChunk(FileRef{Path: "a.md"}, part, 0)
+	first, err := NewChunk(NewFileRef("a.md"), part, 0)
 	require.NoError(t, err)
 	require.Equal(t, 0, first.ByteOffset(),
 		"byte 0 is the start of the document and a perfectly good answer; what it must not also mean is 'unset'")
 
-	_, err = NewChunk(FileRef{}, part, 3)
+	_, err = NewChunk(NewFileRef(""), part, 3)
 	require.ErrorIs(t, err, ErrUnnamedChunk, "a position in no document is not a position")
-	_, err = NewChunk(FileRef{Path: "a.md"}, part, -1)
+	_, err = NewChunk(NewFileRef("a.md"), part, -1)
 	require.ErrorIs(t, err, ErrNegativeOffset)
 	_, err = NewPart(-1, 0)
 	require.ErrorIs(t, err, ErrNegativeOrdinal, "parts are 0-based positions in document order")
@@ -120,7 +120,7 @@ func TestProvisionalIsLegibleFromTheValue(t *testing.T) {
 func TestTheVectorIsSharedNotCopied(t *testing.T) {
 	v := []float64{1, 2, 3}
 	ev := mustVec(v)
-	ch, err := NewStoredChunk(FileRef{Path: "a.md"}, 0, Span{}, ev)
+	ch, err := NewStoredChunk(NewFileRef("a.md"), 0, Span{}, ev)
 	require.NoError(t, err)
 	require.Same(t, ev, ch.Vector(), "NewStoredChunk takes the vector; it does not copy it")
 	require.Same(t, &v[0], &ch.Vector().Values()[0],

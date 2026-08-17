@@ -572,7 +572,7 @@ func decodeChunk(a *headerArena, path string, ordBytes, v []byte) (document.Chun
 	}
 	hdr := a.take()
 	*hdr = *ev
-	ch, err := document.NewStoredChunk(document.FileRef{Path: path}, ordinal, span, hdr)
+	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, span, hdr)
 	if err != nil {
 		return document.Chunk{}, false
 	}

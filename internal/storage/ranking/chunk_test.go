@@ -35,7 +35,7 @@ func TestAVectorCandidateNamesAResolvedPart(t *testing.T) {
 	// A provisional chunk cannot carry a vector any more — NewChunk no longer takes
 	// one — so the refusal is exercised on the state that exists: named, unresolved.
 	// Resolution is checked before the vector, so the sentinel is the same.
-	prov, perr := document.NewChunk(document.FileRef{Path: "a.md"}, document.Part{}, 12)
+	prov, perr := document.NewChunk(document.NewFileRef("a.md"), document.Part{}, 12)
 	require.NoError(t, perr)
 	_, err := CalcRelevanceBetween(qv(unit(1, 0)), prov)
 	require.ErrorIs(t, err, ErrUnresolvedChunk)
@@ -59,7 +59,7 @@ func TestAVectorCandidateNamesAResolvedPart(t *testing.T) {
 		require.NotZero(t, set.Len())
 		for cd := range set.All() {
 			require.True(t, cd.Chunk().Resolved(), "%s carries an unresolved position", cd.Key())
-			require.Equal(t, cd.Key(), cd.Chunk().File().Path)
+			require.Equal(t, cd.Key(), cd.Chunk().File().Path())
 			require.GreaterOrEqual(t, cd.Chunk().Part().Ordinal(), 0)
 		}
 	}
@@ -186,7 +186,7 @@ func TestFuseRanksIsTheSameFusionOverKeys(t *testing.T) {
 // derived so that resolving at `at` lands the within-part offset on `within`.
 func mustChunk(t *testing.T, path string, ordinal, within, at int, v []float64) document.Chunk {
 	t.Helper()
-	stored, err := document.NewStoredChunk(document.FileRef{Path: path}, ordinal,
+	stored, err := document.NewStoredChunk(document.NewFileRef(path), ordinal,
 		document.Span{StartByte: at - within}, mustVec(v))
 	require.NoError(t, err)
 	ch, err := stored.ResolvedAt(at)

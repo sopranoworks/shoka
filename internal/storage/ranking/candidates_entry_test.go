@@ -89,6 +89,13 @@ var (
 	// that assembled `Part{ordinal: n, known: true}` would be manufacturing exactly the
 	// difference between a provisional chunk and a resolved one.
 	partMakers = map[string]bool{"NewPart": true}
+	// fileRefMakers may CONSTRUCT a FileRef. One, and EVERY literal is governed, the
+	// zero value included, exactly as Chunk's are: a FileRef carries a fact derived
+	// from its path (the basename date, parsed at construction), so a literal anywhere
+	// else could hold a date that does not match its path — or a path whose date was
+	// never determined — and the zero literal is the manufactured names-nothing value,
+	// which NewFileRef("") already spells as a constructor call.
+	fileRefMakers = map[string]bool{"NewFileRef": true}
 	// R12's subject — a FILLED Embedding literal — no longer exists to govern: the
 	// vector-and-norm type moved to pkg/vector with unexported fields, so a filled
 	// literal of it in this package does not compile. The COMPILER now enforces what
@@ -183,8 +190,8 @@ func TestAddIsTheOnlyWayIn(t *testing.T) {
 	// added THERE that assembled a chunk past its constructors is caught by the same
 	// rule that would have caught it here.
 	docViolations, docScanned := scanEntryRules(t, filepath.Join("..", "document"))
-	require.GreaterOrEqual(t, docScanned, 4,
-		"the document scan found %d source files; the package has chunk.go, cosine.go, fileref.go and query.go — the walker is broken", docScanned)
+	require.GreaterOrEqual(t, docScanned, 5,
+		"the document scan found %d source files; the package has chunk.go, cosine.go, date.go, fileref.go and query.go — the walker is broken", docScanned)
 	require.Empty(t, docViolations)
 }
 
@@ -228,6 +235,11 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 		"r10BuildsAQuery",              // R10 for Query: a query assembled past the place "asks something" is checked
 		"r10ReturnsTheZeroQuery",       // R10 for Query: …including the zero value, which asks nothing
 		"r9WritesTheText",              // R9 for Query: the question rewritten under its embedding
+		"r10BuildsAFileRef",            // R10 for FileRef: a file assembled with a date that does not match its path
+		"r10ReturnsTheZeroFileRef",     // R10 for FileRef: …including the zero value, which names nothing
+		"r9WritesThePath",              // R9: the path rewritten under the date parsed from the old one
+		"r9WritesTheDate",              // R9: the date rewritten under the path it claims to be derived from
+		"r9ClaimsADate",                // R9: a dateless file made to claim a date nobody parsed
 	} {
 		require.Contains(t, joined, want,
 			"the scanner did not flag %s; the rule it exercises has stopped working", want)
@@ -355,6 +367,14 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 						if len(node.Elts) > 0 && !partMakers[where] {
 							note(node.Pos(), where, "fills a Part literal; only NewPart may claim a partition was known")
 						}
+					case tn == "FileRef":
+						// R10, for the fact the file carries: a FileRef's date is
+						// derived from its path by NewFileRef's one parse, so a
+						// literal built anywhere else is a FileRef whose date may
+						// not match its path — or was never determined at all.
+						if !fileRefMakers[where] {
+							note(node.Pos(), where, "constructs a FileRef; only NewFileRef may, because it is where the basename date is parsed")
+						}
 					case tn == "Query":
 						// R10, for the other operand of the comparison: a Query may only
 						// be built by NewQuery, where "a query asks something" is
@@ -401,7 +421,8 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 								what = "writes an element of a candidate's " + field
 							}
 							note(node.Pos(), where, what+"; vectors are immutable after admission and re-emissions share them")
-						case "file", "chunk", "ordinal", "byteOffset", "part", "known", "offset", "span", "text":
+						case "file", "chunk", "ordinal", "byteOffset", "part", "known", "offset", "span", "text",
+							"path", "date", "dated":
 							// R9: NO function may rewrite what a candidate REFERS TO. It
 							// is R4's rule for the other half of the same fact: a
 							// candidate's vector and its chunk are one measurement, and a

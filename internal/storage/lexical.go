@@ -720,7 +720,7 @@ func (s *FSGitStorage) lexicalHalf(namespace, projectName string, q document.Que
 // from the set. That is why the conditions are ruled out at their source rather than
 // merely logged here.
 func provisionalChunk(path string, at int, log *slog.Logger) (document.Chunk, bool) {
-	ch, err := document.NewChunk(document.FileRef{Path: path}, document.Part{}, at)
+	ch, err := document.NewChunk(document.NewFileRef(path), document.Part{}, at)
 	if err != nil {
 		log.Debug("lexical half: position names nothing",
 			slog.String("path", path), slog.Int("byte_offset", at),
