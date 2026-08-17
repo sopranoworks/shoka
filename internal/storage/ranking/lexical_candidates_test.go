@@ -39,7 +39,7 @@ func TestLexicalSetTakesEveryFileBM25Ranked(t *testing.T) {
 	// conversion exists.
 	for cd := range l.All() {
 		require.False(t, cd.IsValidForVectorSearch(), "%s", cd.Key())
-		require.Equal(t, cd.Key(), cd.Chunk().File().Path,
+		require.Equal(t, cd.Key(), cd.Chunk().File().Path(),
 			"the key is the chunk's file, derived and not stored beside it")
 	}
 

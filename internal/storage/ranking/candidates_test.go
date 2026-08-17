@@ -147,7 +147,7 @@ func TestACandidateSaysWhichFileAndWhichPart(t *testing.T) {
 	cd, err := CalcRelevanceBetween(qv(q), chunkWithVec("notes/api.md", 7, unit(1, 1, 0)))
 	require.NoError(t, err)
 
-	require.Equal(t, document.FileRef{Path: "notes/api.md"}, cd.Chunk().File())
+	require.Equal(t, document.NewFileRef("notes/api.md"), cd.Chunk().File())
 	require.Equal(t, 7, cd.Chunk().Part().Ordinal(), "the chunk the vector came from, as the store names it")
 	require.Equal(t, "notes/api.md", cd.Key(), "the key IS the file's path, derived and not stored twice")
 }

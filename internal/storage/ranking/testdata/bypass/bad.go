@@ -14,7 +14,14 @@
 // passes them.
 package bypass
 
-type FileRef struct{ Path string }
+// FileRef mirrors the real type's shape since it grew the parsed basename date: a
+// path, the date derived from it, and the discriminant that records a dateless
+// basename as an answer. The fields are what the new bypass shapes below write.
+type FileRef struct {
+	path  string
+	date  string
+	dated bool
+}
 
 type Part struct {
 	ordinal int
@@ -141,6 +148,41 @@ func r9WritesTheChunk(c *Candidate, ch Chunk) {
 // pass this, and it undoes NewChunk's check on a value that has already been admitted.
 func r9WritesTheFile(c *Candidate, f FileRef) {
 	c.chunk.file = f
+}
+
+// r9WritesThePath is the same rewrite one level further in: the candidate keeps its
+// vector, its relevance and its parsed date, and the path all three claim to describe
+// is replaced — so the date now belongs to a basename nobody parsed.
+func r9WritesThePath(c *Candidate, p string) {
+	c.chunk.file.path = p
+}
+
+// r9WritesTheDate rewrites the fact the constructor derived: the path is right, the
+// vector is right, and the date the ranking will someday order by came from nowhere.
+func r9WritesTheDate(c *Candidate, d string) {
+	c.chunk.file.date = d
+}
+
+// r9ClaimsADate is the FileRef's analogue of r9PromotesAProvisionalChunk: it does not
+// change the date, it changes whether the file CLAIMS to have one — a dateless answer
+// promoted into a date nobody parsed, with whatever was in the field standing in.
+func r9ClaimsADate(c *Candidate) {
+	c.chunk.file.dated = true
+}
+
+// r10BuildsAFileRef assembles a FileRef past the one place the basename date is
+// parsed — which is exactly how one comes to carry a date that does not match its
+// path. This is the way in the type's growth opened, and the reason FileRef literals
+// joined the governed set.
+func r10BuildsAFileRef(p, d string) FileRef {
+	return FileRef{path: p, date: d, dated: true}
+}
+
+// r10ReturnsTheZeroFileRef manufactures the file-that-names-nothing on a miss.
+// NewFileRef("") already spells that value as a constructor call; a literal helper
+// would be a second route to it, unparsed.
+func r10ReturnsTheZeroFileRef() FileRef {
+	return FileRef{}
 }
 
 // r9WritesTheOrdinal is the quietest of the three: the document is right and the part

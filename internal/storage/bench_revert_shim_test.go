@@ -84,7 +84,7 @@ func benchChunkVec(doc string, ordinal, startLine, endLine int, v []float64) doc
 	if err != nil {
 		panic(err)
 	}
-	ch, err := document.NewStoredChunk(document.FileRef{Path: "bench.md"}, ordinal, document.Span{
+	ch, err := document.NewStoredChunk(document.NewFileRef("bench.md"), ordinal, document.Span{
 		StartLine: startLine, EndLine: endLine, StartByte: sb, EndByte: eb,
 	}, ev)
 	if err != nil {
