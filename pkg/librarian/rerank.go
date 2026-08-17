@@ -310,21 +310,14 @@ func (r *reranker) passage(ctx context.Context, h Hit, read func(context.Context
 const passageJoin = " … "
 
 // passageLines returns the distinct positions a candidate is judged at, in document
-// order: the hit's own line, the document's best chunk against the QUERY when the corpus
-// determined a different one, and the best chunk against the QUESTION (2026-08-10) —
-// which is what the judge is actually asked about, and which the first two anchors can
-// both miss when the query's match is a title and the answer sits deep. Duplicates
-// collapse, so a document whose anchors agree is judged on one window exactly as before,
-// and a hit carrying no question anchor keeps the anchors it already had (§1.3: the
-// honest fallback, never a fabricated one). Ascending so the passage reads in the order
-// the document does.
+// order: the hit's own line, and the document's best chunk against the QUERY when the
+// corpus determined a different one. Duplicates collapse, so a document whose anchors
+// agree is judged on one window exactly as before. Ascending so the passage reads in
+// the order the document does.
 func passageLines(h Hit) []int {
 	lines := []int{h.Offset}
 	if h.ChunkOffset != nil {
 		lines = append(lines, *h.ChunkOffset)
-	}
-	if h.QuestionOffset != nil {
-		lines = append(lines, *h.QuestionOffset)
 	}
 	seen := map[int]bool{}
 	out := lines[:0]

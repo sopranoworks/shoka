@@ -132,20 +132,14 @@ type GenRow struct {
 	// 2026-08-10 reported a never-consulted cross-encoder's arm as the cross-encoder's.
 	RerankCalls    int `json:"rerank_calls"`
 	RerankDegraded int `json:"rerank_degraded"`
-	// QuestionAnchorTried / QuestionAnchorOK persist whether the judged window's question
-	// anchor had a question vector to work from. The product keeps that failure silent by
-	// design, so without this record a run whose judge saw anchor-less passages reads
-	// exactly like one whose judge saw anchored ones (2026-08-10).
 	// Phases is where this question's time went. Zero unless GenRunOptions.PhaseTiming was
 	// set. Its Remainder is what none of the timed seams accounts for and is reported, never
 	// distributed into a named phase.
 	Phases PhaseTimes `json:"phases,omitzero"`
 
-	QuestionAnchorTried bool   `json:"question_anchor_tried"`
-	QuestionAnchorOK    bool   `json:"question_anchor_ok"`
-	WallMS              int64  `json:"wall_ms"`
-	Excluded            bool   `json:"excluded"`
-	Error               string `json:"error"`
+	WallMS   int64  `json:"wall_ms"`
+	Excluded bool   `json:"excluded"`
+	Error    string `json:"error"`
 }
 
 // GenRunReport is one configuration's run over one generated corpus.
@@ -388,7 +382,6 @@ func askOne(
 	c := librariansrc.NewCorpus(store, ns, proj).WithLogger(discardLogger())
 	if embedder != nil {
 		c.WithVectorSearch(s)
-		c.WithChunkFilter(embedAdapter{embedder}, q.Text)
 	}
 	if rec != nil {
 		rec.Reset()
@@ -491,7 +484,6 @@ func askOne(
 	}
 	row.RerankCalls = res.Trace.RerankCalls
 	row.RerankDegraded = res.Trace.RerankDegraded
-	row.QuestionAnchorTried, row.QuestionAnchorOK = c.QuestionAnchorState()
 	for _, call := range res.Calls {
 		row.Tools = append(row.Tools, call.Tool)
 		if call.Tool == "read" && !call.Refused && call.Path != "" {

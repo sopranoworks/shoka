@@ -1,16 +1,16 @@
 // Package chunking splits document content into chunks for embedding. It is
 // deliberately dependency-free (pure string work — no storage, git, or LLM
-// imports) so BOTH the storage vector worker (which indexes chunk vectors) and
-// internal/librariansrc (which filters chunks transiently) can import it without
-// a layering cycle: the storage layer cannot import librariansrc, so the shared
-// splitter lives here, below both.
+// imports) so the storage vector worker can index chunk vectors without a
+// layering cycle: the splitter lives below the storage layer.
 //
-// Two splitters are provided:
-//   - SplitHeadings: heading-anchored chunks for the persistent chunk index. One
-//     chunk per Markdown ATX heading; this is the granularity the measurement
-//     recommended (see design/2026-07-25-embedding-and-semantic-search-findings.md).
-//   - SplitParagraphs: the original paragraph/size splitter, used transiently by
-//     the librarian's chunkFilter. Kept here so there is exactly one copy.
+// One splitter is provided: SplitHeadings, heading-anchored chunks for the
+// persistent chunk index. One chunk per Markdown ATX heading; this is the
+// granularity the measurement recommended (see
+// design/2026-07-25-embedding-and-semantic-search-findings.md). A second,
+// paragraph/size splitter (SplitParagraphs) existed for the librarian's
+// chunk filter until 2026-08; the filter's production gate had been
+// unsatisfiable since the day the filter was added, so the filter and the
+// paragraph splitter were removed together.
 package chunking
 
 import "strings"
@@ -43,8 +43,8 @@ const RuleVersion = 2
 // It is a span of the SOURCE, exactly as the line span is — not of Text. The two
 // differ for a sub-split continuation piece, which gets its section's heading
 // prefixed to Text so it keeps its topical anchor; the heading is not at that
-// place in the file and the span does not claim it is. One rule, both splitters,
-// no branch where the unit of the span depends on how the chunk was produced.
+// place in the file and the span does not claim it is. One rule, no branch
+// where the unit of the span depends on how the chunk was produced.
 //
 // # Why it is stored at all
 //
@@ -66,8 +66,8 @@ type Chunk struct {
 // entry past the end: starts[i] for i in [0,len(lines)] and starts[len(lines)] ==
 // len(content)+1.
 //
-// It reconstructs what strings.Split removed. Both splitters split on "\n" and
-// join on "\n", so a line's offset is the running sum of the preceding lines'
+// It reconstructs what strings.Split removed. The splitter splits on "\n" and
+// joins on "\n", so a line's offset is the running sum of the preceding lines'
 // lengths plus one separator each — no rescan of the content, and one int slice
 // per document rather than per chunk.
 func lineStarts(lines []string) []int {
@@ -83,11 +83,10 @@ func lineStarts(lines []string) []int {
 
 // fillByteSpans derives every chunk's byte span from its line span.
 //
-// Done once, at the end, for both splitters: the line span is the thing each
-// emit path already computes correctly (including the sub-split's line groups
-// and the paragraph splitter's merges), so deriving from it is one rule rather
-// than a rule per emit site — and there is no path that can emit a chunk with a
-// line span and forget the bytes.
+// Done once, at the end: the line span is the thing each emit path already
+// computes correctly (including the sub-split's line groups), so deriving from
+// it is one rule rather than a rule per emit site — and there is no path that
+// can emit a chunk with a line span and forget the bytes.
 //
 // EndByte is starts[EndLine]-1 because the joined text stops one byte short of
 // the following line's start: that byte is the separator. A chunk always has
@@ -271,106 +270,4 @@ func subSplit(lines []string, startLine, endLine int, heading string, maxBytes i
 		out = append(out, Chunk{Text: whole, StartLine: startLine, EndLine: endLine})
 	}
 	return out
-}
-
-// --- Paragraph splitter (moved from librariansrc/chunk.go; one shared copy) ---
-
-// SplitParagraphs splits content into paragraph/size chunks: frontmatter is a
-// separate leading chunk; the body is split on blank-line paragraph boundaries;
-// pieces smaller than minChars are merged with the next; pieces larger than
-// maxChars are split on single newlines. This is the transient chunk-filter
-// granularity used by the librarian; it is NOT the persistent-index granularity
-// (that is SplitHeadings).
-func SplitParagraphs(content string, minChars, maxChars int) []Chunk {
-	if content == "" {
-		return nil
-	}
-	lines := strings.Split(content, "\n")
-
-	var fm *Chunk
-	body := frontmatterEnd(lines)
-	if body > 0 {
-		fm = &Chunk{Text: strings.Join(lines[:body], "\n"), StartLine: 0, EndLine: body, IsFrontmatter: true}
-	}
-
-	var raw []Chunk
-	var para []string
-	paraStart := body
-	for i := body; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == "" {
-			if len(para) > 0 {
-				raw = append(raw, Chunk{Text: strings.Join(para, "\n"), StartLine: paraStart, EndLine: paraStart + len(para)})
-				para = nil
-			}
-			paraStart = i + 1
-		} else {
-			if len(para) == 0 {
-				paraStart = i
-			}
-			para = append(para, lines[i])
-		}
-	}
-	if len(para) > 0 {
-		raw = append(raw, Chunk{Text: strings.Join(para, "\n"), StartLine: paraStart, EndLine: paraStart + len(para)})
-	}
-
-	var sized []Chunk
-	for _, c := range raw {
-		if len(c.Text) > maxChars {
-			sized = append(sized, splitLargeChunk(lines[c.StartLine:c.EndLine], c.StartLine, maxChars)...)
-		} else {
-			sized = append(sized, c)
-		}
-	}
-	merged := mergeSmallChunks(sized, minChars)
-	if fm != nil {
-		merged = append([]Chunk{*fm}, merged...)
-	}
-	for i := range merged {
-		merged[i].Ordinal = i
-	}
-	fillByteSpans(merged, lineStarts(lines))
-	return merged
-}
-
-func splitLargeChunk(cLines []string, absStart, maxChars int) []Chunk {
-	var result []Chunk
-	var cur []string
-	curStart := absStart
-	curLen := 0
-	for i, line := range cLines {
-		ll := len(line)
-		if curLen > 0 && curLen+1+ll > maxChars {
-			result = append(result, Chunk{Text: strings.Join(cur, "\n"), StartLine: curStart, EndLine: absStart + i})
-			cur = nil
-			curLen = 0
-			curStart = absStart + i
-		}
-		cur = append(cur, line)
-		if curLen > 0 {
-			curLen++
-		}
-		curLen += ll
-	}
-	if len(cur) > 0 {
-		result = append(result, Chunk{Text: strings.Join(cur, "\n"), StartLine: curStart, EndLine: absStart + len(cLines)})
-	}
-	return result
-}
-
-func mergeSmallChunks(chunks []Chunk, minChars int) []Chunk {
-	if len(chunks) <= 1 {
-		return chunks
-	}
-	var result []Chunk
-	for i := 0; i < len(chunks); i++ {
-		c := chunks[i]
-		for len(c.Text) < minChars && i+1 < len(chunks) {
-			i++
-			c.Text += "\n" + chunks[i].Text
-			c.EndLine = chunks[i].EndLine
-		}
-		result = append(result, c)
-	}
-	return result
 }

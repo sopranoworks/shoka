@@ -44,7 +44,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 const (
@@ -535,33 +534,11 @@ var xrerankWindowRules = []xrerankWindowRule{
 			"document's best chunk against the QUERY when the corpus determined a different " +
 			"place, which is only an exact hit. Scored <=3 11/13 | WITHOUT 7/8 | WITH 4/5 — " +
 			"every row identical to hit-only on this corpus — at 1.08 windows per candidate " +
-			"and 4.50s per search. Superseded because both its anchors belong to the QUERY " +
-			"while the judge is asked about the QUESTION: on the generated q005 both name " +
-			"the title page and the answer sits at line 98. See " +
-			"reports/2026-08-08-judge-on-more-than-one-window-complete.md and the 2026-08-10 " +
-			"fix-the-two-losses report.",
-	},
-	{
-		name: "hit + best chunk + question chunk",
-		extra: func(h librarian.Hit) []int {
-			var out []int
-			if h.ChunkOffset != nil && *h.ChunkOffset != h.Offset {
-				out = append(out, *h.ChunkOffset)
-			}
-			if h.QuestionOffset != nil && *h.QuestionOffset != h.Offset {
-				out = append(out, *h.QuestionOffset)
-			}
-			return out
-		},
-		verdict: "SHIPPED (2026-08-10) — mirrors passageLines. Adds the document's best " +
-			"stored chunk against the QUESTION, from vectors the index already holds (one " +
-			"question embedding per Ask, no per-candidate embedding). The judge is asked " +
-			"about the question, so at least one window is anchored by it; a hit with no " +
-			"question anchor keeps the anchors it had. The probe record shows this cannot " +
-			"alone re-rank the generated q005 (the value line scores 2.33 against a " +
-			"near-miss window at 3.07, and dilution costs more) — it is the coherent " +
-			"construction, not a corpus-specific rescue. See the 2026-08-10 " +
-			"fix-the-two-losses report.",
+			"and 4.50s per search. Was superseded 2026-08-10 by a question-chunk third " +
+			"anchor, and is the shipped rule again since the 2026-08 chunk-filter removal " +
+			"took the question anchor with it (its gate was never set in production). See " +
+			"reports/2026-08-08-judge-on-more-than-one-window-complete.md and " +
+			"reports/2026-08-15-chunkfilter-removal.md.",
 	},
 	{
 		name: "hit + best chunk + opening",
@@ -619,18 +596,6 @@ func TestRerankerCompareDiag(t *testing.T) {
 	target := slotEnv("SHOKA_XRERANK_TARGET", "reports/2026-07-17-initial-vertical-slice-complete.md")
 	s, corpus, ns, proj := slotDiagCorpus(t)
 	defer s.Close()
-	// The chunk filter carries the QUESTION, and since 2026-08-10 it is also what lets
-	// Search populate each hit's QuestionOffset — the shipped rule's third anchor. The
-	// harness measures the shipped shape, so it wires the filter exactly as production
-	// does; without this the question-chunk rule would silently measure the superseded
-	// two-anchor construction.
-	if xe, xerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai",
-		BaseURL: slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1"),
-		Model:   slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")}); xerr == nil {
-		corpus.WithChunkFilter(replayEmbed{xe}, xrerankQuestion)
-	} else {
-		t.Logf("chunk-filter embedder unavailable (%v): hits carry no question anchor", xerr)
-	}
 	t.Logf("reranker=%q url=%s model=%q | corpus=%s/%s target=%s",
 		conf.label, conf.url, conf.model, ns, proj, target)
 

@@ -111,15 +111,15 @@ func TestPhases_TimingIsOffByDefault(t *testing.T) {
 
 // budgetProbe is a Corpus that records whether the capabilities the librarian type-asserts
 // reached it. It exists to pin the wrapper's forwarding, which is the failure that would make
-// the timings a measurement of a different pipeline.
+// the timings a measurement of a different pipeline. (SetReadBudget is no longer among the
+// forwarded capabilities: the corpus stopped implementing BudgetedCorpus when the chunk
+// filter — the cap's only consumer — was removed, so there is nothing to forward to.)
 type budgetProbe struct {
 	librarian.Corpus
-	budgetSet   bool
 	coverage    bool
 	coverageTop bool
 }
 
-func (b *budgetProbe) SetReadBudget(int) { b.budgetSet = true }
 func (b *budgetProbe) CoverageOfLastSearch() librarian.SearchCoverage {
 	b.coverage = true
 	return librarian.SearchCoverage{Known: true}
@@ -129,10 +129,9 @@ func (b *budgetProbe) CoverageOfLastSearchTop(int) librarian.SearchCoverage {
 	return librarian.SearchCoverage{Known: true}
 }
 
-// TestPhases_WrapperForwardsEveryAssertedCapability — SetReadBudget and the lexical-coverage
-// pair must pass through. Dropping SetReadBudget silently loses Layer 1's per-document cap;
-// dropping the coverage pair leaves the loop with Known=false on every search and changes
-// when it decides a search is exhausted.
+// TestPhases_WrapperForwardsEveryAssertedCapability — the lexical-coverage pair must pass
+// through: dropping it leaves the loop with Known=false on every search and changes when it
+// decides a search is exhausted.
 func TestPhases_WrapperForwardsEveryAssertedCapability(t *testing.T) {
 	probe := &budgetProbe{}
 	wrapped := &timedCorpus{inner: probe, rec: newPhaseRecorder()}
@@ -140,10 +139,6 @@ func TestPhases_WrapperForwardsEveryAssertedCapability(t *testing.T) {
 	// The wrapper must satisfy the interfaces at all, or the assertion in the librarian
 	// fails before forwarding is even reached.
 	var _ librarian.Corpus = wrapped
-	bc, ok := librarian.Corpus(wrapped).(librarian.BudgetedCorpus)
-	require.True(t, ok, "the timed corpus must still be a BudgetedCorpus")
-	bc.SetReadBudget(1234)
-	assert.True(t, probe.budgetSet, "SetReadBudget must reach the inner corpus")
 
 	lc, ok := librarian.Corpus(wrapped).(librarian.LexicalCoverage)
 	require.True(t, ok, "the timed corpus must still report lexical coverage")

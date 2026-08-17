@@ -205,7 +205,6 @@ type Librarian struct {
 	mu           sync.RWMutex
 	client       llm.Client
 	maxSteps     int
-	classifier   Classifier // nil when not configured
 	log          *slog.Logger
 	systemSuffix string
 
@@ -497,18 +496,6 @@ func (l *Librarian) currentWindow() windowSpec {
 		return windowSpec{tokens: l.capped, source: SourceCapped}
 	}
 	return spec
-}
-
-// WithClassifier returns the Librarian with the given classifier attached.
-// Pass nil to leave the classifier unconfigured.
-func (l *Librarian) WithClassifier(c Classifier) *Librarian {
-	l.classifier = c
-	return l
-}
-
-// Classifier returns the attached classifier, or nil if not configured.
-func (l *Librarian) Classifier() Classifier {
-	return l.classifier
 }
 
 // SetClient atomically swaps the live LLM client (e.g. after a config reload to a

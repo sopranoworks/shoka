@@ -27,7 +27,6 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
-	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // recordingClient wraps a real llm.Client and keeps the full request/response
@@ -141,13 +140,6 @@ func oneLine(s string, n int) string {
 	return s[:n] + "…"
 }
 
-// embedDiag adapts an llm.Embedder to the corpus chunk filter.
-type embedDiag struct{ e llm.Embedder }
-
-func (a embedDiag) EmbedText(ctx context.Context, text string) (*vector.EvaluationVector, error) {
-	return a.e.Embed(ctx, text)
-}
-
 func diagEnv(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -196,7 +188,6 @@ func TestDiag_WhatReadReturns(t *testing.T) {
 
 	corpus := librariansrc.NewCorpus(s, ns, proj)
 	corpus.WithVectorSearch(s)
-	corpus.WithChunkFilter(embedDiag{embedder}, question)
 
 	t.Logf("=== QUESTION === %s", question)
 	for _, p := range paths {
@@ -330,7 +321,6 @@ func TestDiag_StepBudgetExhaustion(t *testing.T) {
 
 	corpus := librariansrc.NewCorpus(s, ns, proj).WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	corpus.WithVectorSearch(s)
-	corpus.WithChunkFilter(embedDiag{embedder}, question)
 
 	inner, err := llm.NewClient(llm.LLMConfig{Provider: llm.ProviderOpenAI, BaseURL: baseURL, Model: model})
 	if err != nil {

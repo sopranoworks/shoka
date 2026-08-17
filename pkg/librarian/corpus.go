@@ -54,17 +54,6 @@ type Hit struct {
 	// discard exactly the case this field exists for. A consumer that sees nil falls
 	// back to the single window rather than inventing a second one.
 	ChunkOffset *int
-
-	// QuestionOffset is the start line of the document's best stored chunk against the
-	// QUESTION the user asked — not the search query. The reranker judges (question,
-	// passage) pairs, and ChunkOffset anchors by the query, which is a different text:
-	// on the 2026-08-10 measured failure the query's best anchor was the title page
-	// while the question's best chunks held the answer statement. Populated by the
-	// corpus from chunk vectors the index already stores (one question embedding per
-	// Ask, no per-candidate embedding); nil whenever the capability, the index, the
-	// document's chunks, or the question embedding is absent — the honest fallback is
-	// the anchors the hit already carries, never a fabricated one.
-	QuestionOffset *int
 }
 
 // DateLabel returns a hit's YYYY-MM-DD recency label, filename date FIRST (a date

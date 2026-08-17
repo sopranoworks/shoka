@@ -63,11 +63,6 @@ type SearchEvent struct {
 }
 
 // searchObserver wraps a Corpus and records every search that passes through it.
-//
-// It forwards BudgetedCorpus, which is not optional: the librarian type-asserts the
-// corpus for SetReadBudget and silently loses Layer 1's per-document cap if the
-// assertion fails. A wrapper that dropped it would change what the loop admits and the
-// measurement would be of a different system.
 type searchObserver struct {
 	inner    librarian.Corpus
 	store    *storage.FSGitStorage
@@ -196,14 +191,6 @@ func (o *searchObserver) Read(ctx context.Context, path string, offset, limit in
 
 func (o *searchObserver) List(ctx context.Context, dir string) ([]librarian.Entry, error) {
 	return o.inner.List(ctx, dir)
-}
-
-// SetReadBudget forwards Layer 1's per-document cap. See the type comment: dropping it
-// would change what the loop admits.
-func (o *searchObserver) SetReadBudget(maxChars int) {
-	if b, ok := o.inner.(librarian.BudgetedCorpus); ok {
-		b.SetReadBudget(maxChars)
-	}
 }
 
 // CoverageOfLastSearch forwards librarian.LexicalCoverage.

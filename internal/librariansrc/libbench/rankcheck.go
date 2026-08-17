@@ -234,9 +234,6 @@ func rankOne(ctx context.Context, ic *indexedCorpus, corpus *GenCorpus, q GenQue
 	c := librariansrc.NewCorpus(NewTimedStore(ic.store, corpus.Times()), genRunNS, genRunProject).
 		WithLogger(discardLogger())
 	c.WithVectorSearch(ic.store)
-	// The chunk filter is anchored on the QUESTION, as it is in a real Ask: the librarian's
-	// filter question is the Ask's question, not whatever the model typed into a search.
-	c.WithChunkFilter(embedAdapter{ic.embedder}, q.Text)
 
 	start := time.Now()
 	hits, err := c.Search(ctx, query, rankCandidates)

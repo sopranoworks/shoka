@@ -18,7 +18,6 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/librarian"
-	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // Store is the minimal slice of the storage layer the adapter needs.
@@ -61,35 +60,13 @@ type HybridSearcher interface {
 	SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int) (storage.HybridSearchResult, error)
 }
 
-// QuestionAnchorer is the optional capability behind the reranker's question-anchored
-// judged window (2026-08-10): given the QUESTION — its text and its embedding, one
-// value — name the start line of a file's most question-relevant stored chunk.
-// *storage.FSGitStorage satisfies it via BestChunkFor over the chunk vectors the index
-// already holds, so the lookup costs no embedding call. Absence of the capability, of
-// the index, or of the file's chunks all mean "no anchor", and the hit keeps only the
-// anchors it already had.
-type QuestionAnchorer interface {
-	BestChunkFor(namespace, projectName, path string, q document.Query) (int, bool)
-}
-
 // Corpus adapts one Shoka project to librarian.Corpus.
 type Corpus struct {
 	store     Store
 	vec       VectorSearcher // nil when classifier not configured
-	embedder  ChunkEmbedder  // nil when chunk filtering not available
-	query     string         // question for chunk similarity filtering
-	readCap   int            // Layer 1 per-document char cap; 0 = uncapped
 	namespace string
 	project   string
 	logger    *slog.Logger
-
-	// questionVec caches the question's embedding for QuestionAnchorer lookups: one
-	// Corpus serves one Ask, so the question is embedded at most once per Ask however
-	// many searches the loop issues. questionVecTried distinguishes "not yet embedded"
-	// from "embedding failed" so a broken embedder is not retried on every search.
-	questionMu       sync.Mutex
-	questionVec      *vector.EvaluationVector
-	questionVecTried bool
 
 	// lastCoverage is the lexical coverage of the most recent Search, for
 	// librarian.LexicalCoverage. Guarded because Search may be called from the tool
@@ -165,28 +142,10 @@ func NewCorpus(store Store, namespace, project string) *Corpus {
 	return &Corpus{store: store, namespace: namespace, project: project}
 }
 
-// SetReadBudget implements librarian.BudgetedCorpus: it tells the corpus how many
-// characters one document may occupy, so the chunk filter selects within that cap
-// (Layer 1) rather than returning everything above the similarity threshold and
-// leaving the admission point to truncate arbitrarily.
-//
-// It is advisory. The guarantee is enforced at admission in pkg/librarian's loop;
-// this only improves WHICH material survives when the cap binds.
-func (c *Corpus) SetReadBudget(maxChars int) { c.readCap = maxChars }
-
 // WithVectorSearch attaches a vector searcher for hybrid search. When set,
 // Search runs fulltext and vector in parallel, merging results.
 func (c *Corpus) WithVectorSearch(v VectorSearcher) *Corpus {
 	c.vec = v
-	return c
-}
-
-// WithChunkFilter attaches a chunk embedder and query for post-read
-// similarity filtering. When set, full-file reads split into chunks, embed
-// each against the query, and pass only relevant chunks to the LLM.
-func (c *Corpus) WithChunkFilter(embedder ChunkEmbedder, query string) *Corpus {
-	c.embedder = embedder
-	c.query = query
 	return c
 }
 
@@ -388,7 +347,6 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 	c.noteCoverage(coverageOf(res.Terms, res.Degraded))
 	hits := hitsFromMatches(res.Matches)
 	c.populateModified(hits)
-	c.populateQuestionAnchors(ctx, hits)
 	hits = recencyPreservingTruncate(hits, limit)
 	log.Debug("corpus search",
 		slog.Int("hybrid_matches", len(res.Matches)),
@@ -396,69 +354,6 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 		slog.Bool("degraded", res.Degraded),
 		slog.Int64("hybrid_ms", time.Since(start).Milliseconds()))
 	return hits, nil
-}
-
-// populateQuestionAnchors sets each hit's QuestionOffset to the start line of its most
-// question-relevant stored chunk, when that is a place no existing anchor names. It
-// needs three things at once — the chunk-filter question, an embedder for it, and a
-// vector searcher that can look chunks up — and quietly does nothing when any is
-// absent, which is the honest fallback §1.3 of the 2026-08-10 directive requires: a
-// hit with no question anchor keeps the anchors it already had, never a fabricated one.
-func (c *Corpus) populateQuestionAnchors(ctx context.Context, hits []librarian.Hit) {
-	anchorer, ok := c.vec.(QuestionAnchorer)
-	if !ok || c.embedder == nil || c.query == "" {
-		return
-	}
-	vec := c.questionVector(ctx)
-	if vec == nil {
-		return
-	}
-	// The question travels as ONE value from here down: its text (guarded non-empty
-	// above) and the embedding just produced. The refusal cannot fire; it is handled
-	// because "cannot happen" is a claim about this guard, not a property of NewQuery.
-	q, qerr := document.NewQuery(c.query, vec)
-	if qerr != nil {
-		return
-	}
-	for i := range hits {
-		if start, found := anchorer.BestChunkFor(c.namespace, c.project, hits[i].Path, q); found {
-			s := start
-			hits[i].QuestionOffset = &s
-		}
-	}
-}
-
-// questionVector embeds the Ask's question once and caches it for every later search
-// of the same Corpus. A failure is cached too — the loop issues several searches, and
-// re-embedding against a backend that just failed would add latency to every one of
-// them for the same nil.
-func (c *Corpus) questionVector(ctx context.Context) *vector.EvaluationVector {
-	c.questionMu.Lock()
-	defer c.questionMu.Unlock()
-	if c.questionVecTried {
-		return c.questionVec
-	}
-	c.questionVecTried = true
-	vec, err := c.embedder.EmbedText(ctx, c.query)
-	if err != nil {
-		c.log().Debug("question anchor: embedding failed; hits keep their existing anchors",
-			slog.String("error", err.Error()))
-		return nil
-	}
-	c.questionVec = vec
-	return vec
-}
-
-// QuestionAnchorState reports whether the question embedding behind the judged window's
-// question anchor was attempted and whether it succeeded. It exists for the measuring
-// instrument: the anchor's failure is deliberately silent in the product (an enrichment
-// must not fail a search), which means a run whose judge saw anchor-less passages is
-// otherwise indistinguishable from one whose judge saw anchored ones — and 2026-08-10's
-// investigation needed exactly that distinction to rule a mechanism in or out.
-func (c *Corpus) QuestionAnchorState() (tried, ok bool) {
-	c.questionMu.Lock()
-	defer c.questionMu.Unlock()
-	return c.questionVecTried, c.questionVec != nil
 }
 
 // hitsFromMatches maps ranked storage matches to librarian hits, preserving R1's
@@ -609,28 +504,11 @@ func recencyPreservingTruncate(all []librarian.Hit, limit int) []librarian.Hit {
 // file is loaded by storage (as any read does), but ONLY the bounded span is
 // returned, so a huge file never enters the librarian's context — the B-73
 // guarantee (design report §1.3). limit <= 0 means to end.
-//
-// When a ChunkEmbedder is configured and this is a full-file read (offset <= 0,
-// limit <= 0), the content is split into chunks, each embedded against the
-// query, and only chunks above the similarity threshold are returned. Ranged
-// reads skip chunk filtering — the LLM already targeted a specific section.
-func (c *Corpus) Read(ctx context.Context, path string, offset, limit int) ([]byte, error) {
+func (c *Corpus) Read(_ context.Context, path string, offset, limit int) ([]byte, error) {
 	content, err := c.store.ReadFile(c.namespace, c.project, path)
 	if err != nil {
 		return nil, err
 	}
-
-	if c.embedder != nil && c.query != "" && offset <= 0 && limit <= 0 {
-		filtered, ferr := chunkFilter(ctx, c.embedder, c.query, content, c.readCap, c.log())
-		if ferr != nil {
-			c.log().Debug("chunk filter failed, using full content",
-				slog.String("path", path),
-				slog.String("error", ferr.Error()))
-		} else {
-			return []byte(filtered), nil
-		}
-	}
-
 	return []byte(librarian.SliceLines(content, offset, limit)), nil
 }
 
