@@ -78,6 +78,16 @@ type FSGitStorage struct {
 	deletedLogs    map[string]*deletedlog.Store
 	dlUpdateFailed atomic.Int64
 
+	// Commit-times record (the 2026-08-15 record-the-commit-time directive):
+	// the per-live-path landed-commit instant kept in the catalog's
+	// _commit_times bucket by the commit-land funnel. ctUpdateFailed counts
+	// best-effort hook failures (the dlUpdateFailed precedent): a failure
+	// never fails the commit; the path's record stays at its previous value
+	// until the next landed commit stamps it or a catalog rebuild forces the
+	// backfill. ctBackfillMu serialises the once-per-project history backfill.
+	ctUpdateFailed atomic.Int64
+	ctBackfillMu   keyedMutex
+
 	// Deleted-log tunables (from Options.DeletedLog / config storage.deleted_log).
 	// There is deliberately NO interval: repair is lazy on two triggers (log absent;
 	// revival-hash-gone), never a background sweep. repairDepth bounds the recent-
@@ -1232,64 +1242,9 @@ func (s *FSGitStorage) GetHistory(namespace, projectName, path string, limit int
 	return history, nil
 }
 
-// LastCommitTimes returns, for each requested path, the committer time of the most
-// recent commit that CHANGED that path — i.e. its last-modified time. It walks the
-// history once in committer-time order (newest first) and records the first commit
-// touching each wanted path, stopping early once all are found; paths with no commit
-// (e.g. a write still pending in the WAL) are simply absent from the result. This is
-// the librarian's recency signal for prefix-less documents (those without a
-// YYYY-MM-DD filename prefix); the librarian prefers the filename date when present.
-func (s *FSGitStorage) LastCommitTimes(namespace, projectName string, paths []string) (map[string]time.Time, error) {
-	out := make(map[string]time.Time, len(paths))
-	if len(paths) == 0 {
-		return out, nil
-	}
-	projectPath, err := s.getProjectPath(namespace, projectName)
-	if err != nil {
-		return nil, err
-	}
-	r, err := git.PlainOpen(projectPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open git repository: %w", err)
-	}
-	if _, err := r.Head(); err != nil {
-		return out, nil // no commits yet — not an error
-	}
-	want := make(map[string]struct{}, len(paths))
-	for _, p := range paths {
-		want[filepath.ToSlash(p)] = struct{}{}
-	}
-	cIter, err := r.Log(&git.LogOptions{Order: git.LogOrderCommitterTime})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get git log: %w", err)
-	}
-	defer cIter.Close()
-	for len(out) < len(want) {
-		c, err := cIter.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("failed to get next commit: %w", err)
-		}
-		// Stats() diffs this commit against its first parent (all files, as added, for
-		// the root commit), so it reports the paths this commit actually CHANGED.
-		stats, serr := c.Stats()
-		if serr != nil {
-			continue // a commit we cannot stat is skipped, not fatal
-		}
-		for _, st := range stats {
-			p := filepath.ToSlash(st.Name)
-			if _, ok := want[p]; !ok {
-				continue
-			}
-			if _, seen := out[p]; !seen {
-				out[p] = c.Committer.When // newest-first walk ⇒ first sighting is the latest
-			}
-		}
-	}
-	return out, nil
-}
+// LastCommitTimes lives in commit_times.go: it answers from the catalog's
+// per-path commit-times record (backfilled from git once per project), with
+// the original history walk kept as the fallback.
 
 // ReadFileAtVersion reads the content of a file at a specific Git commit hash.
 // This is the "past access" API; it is git-backed and isolated from the write

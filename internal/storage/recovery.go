@@ -185,6 +185,11 @@ func (s *FSGitStorage) RepairTrackedChanges(ctx context.Context, namespace, proj
 			"namespace", namespace, "project", projectName, "err", ierr)
 	}
 
+	// The commit-times record needs no stamping here: finishRecovery rebuilds
+	// the catalog from scratch, which drops the _commit_times bucket AND its
+	// completeness marker — so the next LastCommitTimes backfills from git and
+	// derives this recovery commit's instant along with everything else. One
+	// mechanism (rebuilt when the marker is absent), the deleted-log's shape.
 	return s.finishRecovery(namespace, projectName, commitHash.String())
 }
 
