@@ -167,6 +167,12 @@ func (s *FSGitStorage) commitEntry(ctx context.Context, e wal.Entry) error {
 	// bounded repair is the net).
 	s.deletedLogApply(e, commitHash.String(), now)
 
+	// Record the landed commit's instant per live path — the same funnel, the
+	// same now, the same best-effort discipline as the deleted-log hook above.
+	// This is what lets a search read the recency signal instead of walking
+	// history for it.
+	s.commitTimesApply(e, now)
+
 	s.emit(ChangeEvent{
 		Event:      event,
 		Namespace:  e.Namespace,
