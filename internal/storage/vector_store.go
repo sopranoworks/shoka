@@ -527,7 +527,7 @@ func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, 
 		// mean reading the document, which is the read the byte-span change exists
 		// to remove. The vector arrives with its norm settled by the embedder, and
 		// the store will write both.
-		sc, scErr := document.NewStoredChunk(document.FileRef{Path: rel}, ch.Ordinal, document.Span{
+		sc, scErr := document.NewStoredChunk(document.NewFileRef(rel), ch.Ordinal, document.Span{
 			StartLine: ch.StartLine,
 			EndLine:   ch.EndLine,
 			StartByte: ch.StartByte,

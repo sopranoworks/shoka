@@ -67,7 +67,7 @@ func chunkOf(path string, ordinal int) document.Chunk {
 	if err != nil {
 		panic(err)
 	}
-	ch, err := document.NewChunk(document.FileRef{Path: path}, part, 0)
+	ch, err := document.NewChunk(document.NewFileRef(path), part, 0)
 	if err != nil {
 		panic(err)
 	}
@@ -80,7 +80,7 @@ func chunkOf(path string, ordinal int) document.Chunk {
 // zero Span is "no span is known", and the value is field-for-field what the old
 // four-argument NewChunk produced.
 func chunkWithVec(path string, ordinal int, v []float64) document.Chunk {
-	ch, err := document.NewStoredChunk(document.FileRef{Path: path}, ordinal, document.Span{}, mustVec(v))
+	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, document.Span{}, mustVec(v))
 	if err != nil {
 		panic(err)
 	}
@@ -91,7 +91,7 @@ func chunkWithVec(path string, ordinal int, v []float64) document.Chunk {
 // and no vector, which is what the lexical half produces and what the conversion
 // resolves.
 func provisionalOf(path string, at int) document.Chunk {
-	ch, err := document.NewChunk(document.FileRef{Path: path}, document.Part{}, at)
+	ch, err := document.NewChunk(document.NewFileRef(path), document.Part{}, at)
 	if err != nil {
 		panic(err)
 	}

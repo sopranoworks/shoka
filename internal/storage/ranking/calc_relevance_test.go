@@ -84,7 +84,7 @@ func TestCalcRelevanceBetweenRejects(t *testing.T) {
 	t.Run("a chunk with no partition", func(t *testing.T) {
 		// Provisional-with-vector is no longer a constructible state; the refusal
 		// fires on resolution, which is checked before the vector either way.
-		provisional, perr := document.NewChunk(document.FileRef{Path: "a.md"}, document.Part{}, 4)
+		provisional, perr := document.NewChunk(document.NewFileRef("a.md"), document.Part{}, 4)
 		require.NoError(t, perr)
 		_, err := CalcRelevanceBetween(qv(good), provisional)
 		require.ErrorIs(t, err, ErrUnresolvedChunk)
