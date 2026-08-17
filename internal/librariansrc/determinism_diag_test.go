@@ -27,7 +27,6 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
-	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 func denv(key, def string) string {
@@ -71,7 +70,6 @@ func TestDeterminismCapture(t *testing.T) {
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: embedModel, Provider: "openai", BaseURL: baseURL})
 
 	corpus := librariansrc.NewCorpus(s, ns, proj).WithVectorSearch(s)
-	corpus.WithChunkFilter(detEmbed{embedder}, question)
 
 	cc := llm.NewCapturingClient(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: model})
 	lib := librarian.New(cc, maxSteps).WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
@@ -131,10 +129,4 @@ func TestDeterminismCapture(t *testing.T) {
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(outDir, "calls.txt"), []byte(strings.Join(calls, "\n")), 0o644))
 	t.Log(summary)
-}
-
-type detEmbed struct{ e llm.Embedder }
-
-func (a detEmbed) EmbedText(ctx context.Context, text string) (*vector.EvaluationVector, error) {
-	return a.e.Embed(ctx, text)
 }

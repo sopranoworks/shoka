@@ -23,7 +23,6 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
-	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // Config is one matrix CELL and the baseline/diff key. Every field that can change
@@ -193,13 +192,6 @@ func (w *benchWriter) CommitTime(path string) (time.Time, error) {
 	return m[path], nil
 }
 
-// embedAdapter adapts an llm.Embedder to the corpus chunk-filter's ChunkEmbedder.
-type embedAdapter struct{ e llm.Embedder }
-
-func (a embedAdapter) EmbedText(ctx context.Context, text string) (*vector.EvaluationVector, error) {
-	return a.e.Embed(ctx, text)
-}
-
 // A setup/backend failure marks the
 // record Excluded rather than scoring it as a quality miss.
 //
@@ -252,10 +244,9 @@ func RunTrial(ctx context.Context, cfg Config, c Case) TrialRecord {
 	corpus := librariansrc.NewCorpus(s, ns, proj).WithLogger(discardLogger())
 	if embedder != nil {
 		corpus.WithVectorSearch(s)
-		corpus.WithChunkFilter(embedAdapter{embedder}, c.Question())
 	}
-	// Observe every search. The wrapper forwards BudgetedCorpus, so the loop admits
-	// exactly what it would have admitted unobserved.
+	// Observe every search. The wrapper forwards the corpus's capabilities, so the
+	// loop admits exactly what it would have admitted unobserved.
 	obs := newSearchObserver(corpus, s, ns, proj)
 	var askCorpus librarian.Corpus = obs
 

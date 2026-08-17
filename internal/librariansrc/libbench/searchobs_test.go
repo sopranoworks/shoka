@@ -19,9 +19,6 @@ import (
 func TestSearchObserver_ForwardsEveryOptionalCapability(t *testing.T) {
 	var o librarian.Corpus = &searchObserver{}
 
-	_, isBudgeted := o.(librarian.BudgetedCorpus)
-	require.True(t, isBudgeted, "BudgetedCorpus: dropping it loses Layer 1's per-document cap")
-
 	_, isCoverage := o.(librarian.LexicalCoverage)
 	require.True(t, isCoverage,
 		"LexicalCoverage: dropping it makes every wrapped search unmeasurable, which with a "+

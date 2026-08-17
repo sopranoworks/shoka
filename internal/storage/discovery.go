@@ -70,7 +70,7 @@ type SearchMatch struct {
 	// its outcome in, and so often the chunk that holds the answer. A zero sentinel
 	// would discard precisely the case this field exists for.
 	//
-	// Costs nothing to populate: bestChunkForPath is already called on every path that
+	// Costs nothing to populate: chunkVecsForPath is already called on every path that
 	// sets Similarity, and this keeps the StartLine that call computed and discarded.
 	ChunkOffset *int `json:"chunk_offset,omitempty"`
 }
