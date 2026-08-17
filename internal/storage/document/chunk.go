@@ -199,9 +199,10 @@ type Span struct {
 // ranking holds a position nothing named" a property of the types rather than a promise
 // about the code.
 type Chunk struct {
-	// file is which document this position is in. It is also the candidate's identity:
-	// Key is file.path.
-	file FileRef
+	// file is which document this position is in — the file's ONE shared reference
+	// (see FileRef: one per file, held by every chunk of that file), nil only in the
+	// zero Chunk. It is also the candidate's identity: Key is file.Path().
+	file *FileRef
 	// part is which part of that document the position falls in and the offset within
 	// it, or the zero Part when no partition is known. See Resolved.
 	part Part
@@ -241,12 +242,13 @@ type Chunk struct {
 // or is that long — that would need the store and the document, and a vocabulary
 // package that opened an index would drag persistence into every layer that speaks it
 // (see ranking.FromLexicalSearchCandidates for the same rule applied one layer up).
-func NewChunk(file FileRef, part Part, byteOffset int) (Chunk, error) {
-	if file.path == "" {
+func NewChunk(file *FileRef, part Part, byteOffset int) (Chunk, error) {
+	if file.Path() == "" {
+		// nil and the zero FileRef alike: no document is named.
 		return Chunk{}, ErrUnnamedChunk
 	}
 	if byteOffset < 0 {
-		return Chunk{}, fmt.Errorf("%w: %q at byte %d", ErrNegativeOffset, file.path, byteOffset)
+		return Chunk{}, fmt.Errorf("%w: %q at byte %d", ErrNegativeOffset, file.Path(), byteOffset)
 	}
 	return Chunk{file: file, part: part, byteOffset: byteOffset}, nil
 }
@@ -260,9 +262,9 @@ func NewChunk(file FileRef, part Part, byteOffset int) (Chunk, error) {
 // The vector is REQUIRED. A stored chunk is a chunk the index holds, and the index
 // exists to hold vectors: a record with no usable vector is refused at decode, so a
 // stored chunk without one is not a state this package represents.
-func NewStoredChunk(file FileRef, ordinal int, span Span, vec *vector.EvaluationVector) (Chunk, error) {
+func NewStoredChunk(file *FileRef, ordinal int, span Span, vec *vector.EvaluationVector) (Chunk, error) {
 	if vec == nil {
-		return Chunk{}, fmt.Errorf("%w: %q part %d has no vector to store", vector.ErrNilVector, file.path, ordinal)
+		return Chunk{}, fmt.Errorf("%w: %q part %d has no vector to store", vector.ErrNilVector, file.Path(), ordinal)
 	}
 	part, err := NewPart(ordinal, 0)
 	if err != nil {
@@ -270,9 +272,9 @@ func NewStoredChunk(file FileRef, ordinal int, span Span, vec *vector.Evaluation
 	}
 	if span.StartByte < 0 || span.StartLine < 0 {
 		return Chunk{}, fmt.Errorf("%w: %q part %d spans from byte %d, line %d",
-			ErrNegativeOffset, file.path, ordinal, span.StartByte, span.StartLine)
+			ErrNegativeOffset, file.Path(), ordinal, span.StartByte, span.StartLine)
 	}
-	if file.path == "" {
+	if file.Path() == "" {
 		return Chunk{}, ErrUnnamedChunk
 	}
 	return Chunk{file: file, part: part, byteOffset: span.StartByte, span: span, vec: vec}, nil
@@ -302,13 +304,16 @@ func (c Chunk) ResolvedAt(at int) (Chunk, error) {
 		return Chunk{}, err
 	}
 	if at < 0 {
-		return Chunk{}, fmt.Errorf("%w: %q at byte %d", ErrNegativeOffset, c.file.path, at)
+		return Chunk{}, fmt.Errorf("%w: %q at byte %d", ErrNegativeOffset, c.file.Path(), at)
 	}
 	return Chunk{file: c.file, part: part, byteOffset: at, span: c.span, vec: c.vec}, nil
 }
 
-// File is the document this position is in.
-func (c Chunk) File() FileRef { return c.file }
+// File is the document this position is in: the file's one shared reference — every
+// chunk of a file returns the SAME pointer, which is what makes "one reference per
+// file" checkable rather than promised. It is nil for the zero Chunk, and the
+// reference's own accessors answer the names-nothing answers for nil.
+func (c Chunk) File() *FileRef { return c.file }
 
 // Part is which part of that document the position falls in and where within it, or the
 // unknown part.
@@ -336,7 +341,7 @@ func (c Chunk) Span() Span { return c.span }
 // Key is the file's path, which is a candidate's identity in a ranking. It is derived
 // rather than stored, on the same reasoning that keeps Candidate.Key derived: a key
 // beside the thing it names is one fact written twice.
-func (c Chunk) Key() string { return c.file.path }
+func (c Chunk) Key() string { return c.file.Path() }
 
 // names reports whether this chunk names a document at all. It is the zero value's one
 // distinguishing property, and it is what the ranking's admission refuses on.
@@ -347,4 +352,4 @@ func (c Chunk) Key() string { return c.file.path }
 // (an empty Key IS a chunk that names nothing — one fact, already exported). An
 // exported predicate would be a rule anybody could apply anywhere, which is the shape
 // the ranking package spent four commits removing.
-func (c Chunk) names() bool { return c.file.path != "" }
+func (c Chunk) names() bool { return c.file.Path() != "" }

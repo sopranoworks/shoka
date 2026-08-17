@@ -518,6 +518,8 @@ func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, 
 	}
 	dims := 0
 	cvs := make([]document.Chunk, 0, len(chunks))
+	// One reference for the one file this call indexes; every chunk below shares it.
+	file := document.NewFileRef(rel)
 	for i, ch := range chunks {
 		dims = vecs[i].Width()
 		s.vecDimOnce.Do(func() { s.vecResolvedDims = vecs[i].Width() })
@@ -527,7 +529,7 @@ func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, 
 		// mean reading the document, which is the read the byte-span change exists
 		// to remove. The vector arrives with its norm settled by the embedder, and
 		// the store will write both.
-		sc, scErr := document.NewStoredChunk(document.NewFileRef(rel), ch.Ordinal, document.Span{
+		sc, scErr := document.NewStoredChunk(file, ch.Ordinal, document.Span{
 			StartLine: ch.StartLine,
 			EndLine:   ch.EndLine,
 			StartByte: ch.StartByte,

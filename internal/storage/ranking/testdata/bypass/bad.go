@@ -17,6 +17,8 @@ package bypass
 // FileRef mirrors the real type's shape since it grew the parsed basename date: a
 // path, the date derived from it, and the discriminant that records a dateless
 // basename as an answer. The fields are what the new bypass shapes below write.
+// Since fileref-is-a-reference it is held by POINTER — one shared reference per
+// file — which opens the write-through shape r9WritesThroughTheSharedFile catches.
 type FileRef struct {
 	path  string
 	date  string
@@ -43,7 +45,7 @@ type Span struct {
 }
 
 type Chunk struct {
-	file       FileRef
+	file       *FileRef
 	part       Part
 	byteOffset int
 	span       Span
@@ -146,8 +148,16 @@ func r9WritesTheChunk(c *Candidate, ch Chunk) {
 // r9WritesTheFile is the same rewrite reaching INSIDE the chunk. It matters because
 // the chunk became a type: a rule that governed only the candidate's own field would
 // pass this, and it undoes NewChunk's check on a value that has already been admitted.
-func r9WritesTheFile(c *Candidate, f FileRef) {
+func r9WritesTheFile(c *Candidate, f *FileRef) {
 	c.chunk.file = f
+}
+
+// r9WritesThroughTheSharedFile is the shape sharing opens: not re-pointing ONE
+// chunk's field but writing through the pointer every chunk of the file holds —
+// one assignment relabeling a whole file's candidates at once, with no field of
+// any candidate visibly written.
+func r9WritesThroughTheSharedFile(c *Candidate, other Candidate) {
+	*c.chunk.file = *other.chunk.file
 }
 
 // r9WritesThePath is the same rewrite one level further in: the candidate keeps its
@@ -232,7 +242,7 @@ func unknownPartIsFine() Part {
 // r10BuildsAChunk assembles a chunk past the one place a chunk is checked to name
 // something. It looks like a convenience — the fields are right there — and it is how
 // a candidate comes to refer to a part of a document that does not have one.
-func r10BuildsAChunk(f FileRef, p Part, at int) Chunk {
+func r10BuildsAChunk(f *FileRef, p Part, at int) Chunk {
 	return Chunk{file: f, part: p, byteOffset: at}
 }
 
