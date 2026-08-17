@@ -240,6 +240,7 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 		"r9WritesThePath",              // R9: the path rewritten under the date parsed from the old one
 		"r9WritesTheDate",              // R9: the date rewritten under the path it claims to be derived from
 		"r9ClaimsADate",                // R9: a dateless file made to claim a date nobody parsed
+		"r9WritesThroughTheSharedFile", // R9: the shared reference written through, reaching every chunk of the file
 	} {
 		require.Contains(t, joined, want,
 			"the scanner did not flag %s; the rule it exercises has stopped working", want)
@@ -498,8 +499,17 @@ func typeNameOf(e ast.Expr) string {
 // assignedField reports which struct field an assignment's left-hand side writes,
 // and whether it writes an ELEMENT of it (`x.f[i] = …`) rather than the field
 // itself (`x.f = …`). It returns "" for anything that is not a field write.
+//
+// A dereference is unwrapped: `*x.f = …` writes THROUGH the pointer field f, which
+// since the FileRef became a shared reference is the write that would reach every
+// chunk of a file at once — and for `vec` it is the same hazard R4 already names,
+// one star away. A bare `*p = …` (no field) still reports "".
 func assignedField(lhs ast.Expr) (field string, elem bool) {
 	switch e := lhs.(type) {
+	case *ast.StarExpr:
+		if sel, ok := e.X.(*ast.SelectorExpr); ok {
+			return sel.Sel.Name, false
+		}
 	case *ast.SelectorExpr:
 		return e.Sel.Name, false
 	case *ast.IndexExpr:

@@ -340,11 +340,15 @@ func (st *Store) FileChunks(p string) ([]document.Chunk, error) {
 		hdrs := headerArena{block: fileHeaderBlock}
 		out = make([]document.Chunk, 0, fileHeaderBlock)
 		prefix := chunkKeyPrefix(np)
+		// The file's ONE reference, shared by every chunk decoded below: the path is
+		// fixed for the whole call, so the reference — and the basename parse inside
+		// it — happens once per file here, not once per record.
+		file := document.NewFileRef(np)
 		c := cb.Cursor()
 		for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
 			// A record this build cannot prove the format of is SKIPPED, not
 			// decoded into a plausible-looking zero value. See decodeChunk.
-			if cv, ok := decodeChunk(&hdrs, np, k[len(prefix):], v); ok {
+			if cv, ok := decodeChunk(&hdrs, file, k[len(prefix):], v); ok {
 				out = append(out, cv)
 			}
 		}
@@ -368,12 +372,23 @@ func (st *Store) ForEachChunk(fn func(c document.Chunk)) error {
 			return nil
 		}
 		hdrs := headerArena{block: headerBlock}
+		// The walk is in key order, so a file's records are contiguous: one
+		// reference is built when the walk crosses into a file's key group and
+		// every chunk of that file shares it. This is also where the path STRING
+		// is made, so it too is one per file now — the walk used to allocate it
+		// per record.
+		var file *document.FileRef
+		var group []byte
 		return cb.ForEach(func(k, v []byte) error {
 			i := bytes.IndexByte(k, chunkKeySep)
 			if i < 0 || len(k) < i+1+4 {
 				return nil
 			}
-			cv, ok := decodeChunk(&hdrs, string(k[:i]), k[i+1:], v)
+			if file == nil || !bytes.Equal(k[:i], group) {
+				group = append(group[:0], k[:i]...)
+				file = document.NewFileRef(string(k[:i]))
+			}
+			cv, ok := decodeChunk(&hdrs, file, k[i+1:], v)
 			if !ok {
 				return nil
 			}
@@ -524,7 +539,9 @@ func encodeChunk(c document.Chunk) []byte {
 }
 
 // decodeChunk reads one record into a complete document.Chunk, or reports that it
-// will not.
+// will not. The file is the caller's per-file reference — a reference exists once
+// per FILE, so the per-record loops (FileChunks, ForEachChunk) build it at their
+// file boundary and every record of the file decodes into a chunk sharing it.
 //
 // A false is returned for anything it cannot prove is a record of this format: too
 // short, wrong magic, wrong layout word, a payload that is not a whole number of
@@ -543,7 +560,7 @@ func encodeChunk(c document.Chunk) []byte {
 // values slice is not copied — the header in the arena points at the very array
 // decoded above, which is what keeps "vectors are shared, never copied" true through
 // the batching.
-func decodeChunk(a *headerArena, path string, ordBytes, v []byte) (document.Chunk, bool) {
+func decodeChunk(a *headerArena, file *document.FileRef, ordBytes, v []byte) (document.Chunk, bool) {
 	ordinal := 0
 	if len(ordBytes) >= 4 {
 		ordinal = int(binary.BigEndian.Uint32(ordBytes))
@@ -572,7 +589,7 @@ func decodeChunk(a *headerArena, path string, ordBytes, v []byte) (document.Chun
 	}
 	hdr := a.take()
 	*hdr = *ev
-	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, span, hdr)
+	ch, err := document.NewStoredChunk(file, ordinal, span, hdr)
 	if err != nil {
 		return document.Chunk{}, false
 	}

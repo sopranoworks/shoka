@@ -27,6 +27,15 @@ package document
 // It is composed into Chunk (chunk.go) rather than subsumed by it: which document is a
 // question the search asks on its own, and which part of it is not.
 //
+// # It is a reference: one per file, not one per record
+//
+// A file's chunks all refer to the same file, so they hold the same *FileRef — the
+// value exists once per file, whatever the file's chunk count, and its cost (the
+// parse, the path string, the struct itself) is bounded by the corpus's file count
+// rather than its record count. NewFileRef returns the pointer; see it for what
+// builds one, and what prevents one file's reference from reaching another file's
+// chunks.
+//
 // # The date is parsed once, at construction
 //
 // The filename date is pure string work over the basename, and it used to be redone at
@@ -71,22 +80,46 @@ type FileRef struct {
 // NewFileRef names a file by its path and parses the date out of its basename — once,
 // here, for the lifetime of the value.
 //
+// It returns a POINTER, and the pointer is the point: a reference to a file is one
+// thing per file, shared by every chunk of that file, so what this returns is the
+// reference itself and holding it IS sharing it. The per-file boundaries build one —
+// FileChunks for a stored file, the scan when its walk crosses into a file's key
+// group, the embed path for the file it is indexing, the lexical half for a hit —
+// and every chunk built from that file holds the same pointer. What keeps one
+// file's reference out of another file's chunks is that each of those boundaries
+// derives the reference from the file's own path right where the file is in hand,
+// and that a FileRef cannot be re-pointed afterwards: no writer exists (unexported
+// fields, one constructor, R9 — which the entry anchor extends to writes THROUGH
+// the shared pointer).
+//
 // It cannot fail: any string is a path as far as this type is concerned (whether it
 // names a real document is the store's question, and admission's), and a basename
-// without a parseable date is an ordinary answer, not an error. NewFileRef("") is the
-// zero FileRef — names nothing, carries no date — which is the value every chunk
-// constructor refuses.
-func NewFileRef(path string) FileRef {
+// without a parseable date is an ordinary answer, not an error. *NewFileRef("") is
+// the zero FileRef — names nothing, carries no date — and a chunk refuses it exactly
+// as it refuses a nil reference.
+func NewFileRef(path string) *FileRef {
 	date, ok := basenameDate(path)
-	return FileRef{path: path, date: date, dated: ok}
+	return &FileRef{path: path, date: date, dated: ok}
 }
 
 // Path is the file's path within the project, in the same form the search and the
-// store use it.
-func (f FileRef) Path() string { return f.path }
+// store use it. On a nil reference — the zero Chunk's state — it answers "", the
+// same names-nothing answer the zero FileRef gave when chunks held it by value.
+func (f *FileRef) Path() string {
+	if f == nil {
+		return ""
+	}
+	return f.path
+}
 
 // Date is the normalized YYYY-MM-DD date written into the file's basename, and
 // whether there is one. ok=false is a parsed answer — the basename carries no date —
 // recorded when the FileRef was constructed; asking again re-reads the fields and
-// never re-parses.
-func (f FileRef) Date() (date string, ok bool) { return f.date, f.dated }
+// never re-parses. On a nil reference it answers ("", false), which is the zero
+// FileRef's own answer.
+func (f *FileRef) Date() (date string, ok bool) {
+	if f == nil {
+		return "", false
+	}
+	return f.date, f.dated
+}
