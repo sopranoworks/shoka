@@ -394,7 +394,6 @@ func TestModelComparison(t *testing.T) {
 		// evidence needed to say which mechanisms fire.
 		corpus := librariansrc.NewCorpus(s, ns, proj).WithVectorSearch(s).
 			WithLogger(slog.New(slog.NewTextHandler(logSink, &slog.HandlerOptions{Level: slog.LevelDebug})))
-		corpus.WithChunkFilter(detEmbed{embedder}, question)
 
 		start := time.Now()
 		res, askErr := lib.Ask(ctx, librarian.Request{

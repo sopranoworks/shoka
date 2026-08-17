@@ -779,56 +779,6 @@ func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, query docum
 	return results, chunks, at, nil
 }
 
-// BestChunkFor returns the start line of path's best stored chunk against the
-// QUESTION, or ok=false when the project has no vector index or the file has no
-// chunks yet. It exists for the reranker's question-anchored judged window
-// (2026-08-10): the chunk vectors are already built and stored, so anchoring a
-// passage by the question costs one embedding for the question and a map lookup per
-// candidate — never a per-candidate embedding call. Absence is reported, not papered
-// over: a caller with no anchor falls back to the anchors it already had.
-//
-// The question arrives as the caller's own Query — its text and its embedding, one
-// value, named where the caller embedded it. A question that carries no vector finds
-// nothing comparable and reports absence through the same judgement every other
-// comparison uses (vector.Cosine, inside), which is why there is no vector check
-// here or anywhere else.
-func (s *FSGitStorage) BestChunkFor(namespace, projectName, path string, q document.Query) (int, bool) {
-	st := s.vectorForRead(namespace, projectName)
-	if st == nil {
-		return 0, false
-	}
-	best, ok := s.bestChunkForPath(st, path, q)
-	if !ok {
-		return 0, false
-	}
-	return best.StartLine, true
-}
-
-// bestChunkForPath returns the best-scoring chunk of a single file against the
-// query vector, with NO floor — so a low-similarity exact hit (a file that
-// contains the query term but is off-topic) keeps its true low score, preserving
-// the two-axis principle. ok=false when the file has no stored chunks yet.
-func (s *FSGitStorage) bestChunkForPath(st *vectorindex.Store, path string, query document.Query) (VectorSearchResult, bool) {
-	best, _, found := s.bestChunkVecForPath(st, path, query)
-	return best, found
-}
-
-// bestChunkVecForPath is bestChunkForPath plus the CHUNK it selected, for the same
-// reason vectorSearchChunksVecs exists: MMR measures redundancy between the chunks the
-// search selected, and this is where that chunk is identified.
-//
-// It returns the whole ChunkVec rather than its vector. It always had the chunk in
-// hand — the loop below is choosing one — and used to hand back only the float64s,
-// which is how a candidate ended up unable to say which part of the file it had been
-// scored on. Nothing had to be looked up again to fix that; the value was being
-// dropped one line after it was read.
-func (s *FSGitStorage) bestChunkVecForPath(st *vectorindex.Store, path string, query document.Query) (VectorSearchResult, document.Chunk, bool) {
-	// The zero Chunk names nothing: there is no position to resolve here, and the
-	// caller wants the best chunk only.
-	v := s.chunkVecsForPath(st, path, query, document.Chunk{})
-	return v.Best, v.BestChunk, v.Found
-}
-
 // pathChunkView is what ONE read of a path's chunk records yields. Both questions the
 // search asks of those records are answered from the same read, because both used to
 // need one and reading them twice would decode every one of the file's vectors twice.

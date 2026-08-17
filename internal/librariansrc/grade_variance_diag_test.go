@@ -300,7 +300,6 @@ func TestGradeVarianceCapture(t *testing.T) {
 		cc := llm.NewCapturingClient(chatCfg)
 		c := librariansrc.NewCorpus(timed, ns, proj).WithLogger(slog.New(slog.DiscardHandler))
 		c.WithVectorSearch(s)
-		c.WithChunkFilter(replayEmbed{caching}, q.Text)
 		lib := librarian.New(cc, cfg.MaxSteps).WithLogger(slog.New(slog.DiscardHandler))
 		if ask.arm == "rerank" {
 			lib.SetRerank(true)

@@ -199,7 +199,7 @@ func (e *timedEmbedder) Embed(ctx context.Context, text string) (*vector.Evaluat
 
 // EmbedBatch forwards the batch interface when the inner embedder has it. Dropping it would
 // turn one request per index pass into one per chunk, which is a large and silent change to
-// what is being measured — the same class of mistake as dropping BudgetedCorpus.
+// what is being measured — the same class of mistake as dropping a forwarded capability.
 func (e *timedEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error) {
 	b, ok := e.inner.(llm.BatchEmbedder)
 	if !ok {
@@ -245,15 +245,6 @@ func (c *timedCorpus) List(ctx context.Context, dir string) ([]librarian.Entry, 
 	return e, err
 }
 
-// SetReadBudget forwards Layer 1's per-document cap. Not optional: the librarian
-// type-asserts the corpus for it and silently loses the cap if the assertion fails, which
-// would change what the loop admits and make this a measurement of a different system.
-func (c *timedCorpus) SetReadBudget(maxChars int) {
-	if b, ok := c.inner.(librarian.BudgetedCorpus); ok {
-		b.SetReadBudget(maxChars)
-	}
-}
-
 type timedCrossEncoder struct {
 	inner librarian.CrossEncoder
 	rec   *phaseRecorder
@@ -268,10 +259,10 @@ func (c *timedCrossEncoder) Rerank(ctx context.Context, query string, passages [
 
 // CoverageOfLastSearch / CoverageOfLastSearchTop forward the lexical-coverage capability.
 //
-// Same reason as SetReadBudget, and the same failure mode: the librarian type-asserts the
-// corpus for these (coverage.go), and a wrapper that dropped them would leave the loop with
-// Known=false on every search — changing when it decides a search is exhausted. A timer that
-// altered the loop's control flow would be measuring a different pipeline.
+// Not optional: the librarian type-asserts the corpus for these (coverage.go), and a
+// wrapper that dropped them would leave the loop with Known=false on every search —
+// changing when it decides a search is exhausted. A timer that altered the loop's
+// control flow would be measuring a different pipeline.
 func (c *timedCorpus) CoverageOfLastSearch() librarian.SearchCoverage {
 	if lc, ok := c.inner.(librarian.LexicalCoverage); ok {
 		return lc.CoverageOfLastSearch()

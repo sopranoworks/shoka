@@ -33,16 +33,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
-	"github.com/sopranoworks/shoka/pkg/vector"
 )
-
-// replayEmbed adapts llm.Embedder to the corpus chunk filter, mirroring the runner's
-// unexported embedAdapter.
-type replayEmbed struct{ e llm.Embedder }
-
-func (a replayEmbed) EmbedText(ctx context.Context, text string) (*vector.EvaluationVector, error) {
-	return a.e.Embed(ctx, text)
-}
 
 func TestGenReplay(t *testing.T) {
 	if os.Getenv("SHOKA_REPLAY") == "" {
@@ -137,7 +128,6 @@ func TestGenReplay(t *testing.T) {
 			for run := 0; run < runs; run++ {
 				c := librariansrc.NewCorpus(timed, ns, proj).WithLogger(slog.New(slog.DiscardHandler))
 				c.WithVectorSearch(s)
-				c.WithChunkFilter(replayEmbed{caching}, q.Text)
 				lib := librarian.New(client, cfg.MaxSteps).WithLogger(slog.New(slog.DiscardHandler))
 				lib.SetRerank(arm)
 				if arm {
@@ -168,7 +158,6 @@ func TestGenReplay(t *testing.T) {
 		for _, query := range rerankQueries {
 			c := librariansrc.NewCorpus(timed, ns, proj).WithLogger(slog.New(slog.DiscardHandler))
 			c.WithVectorSearch(s)
-			c.WithChunkFilter(replayEmbed{caching}, q.Text)
 			hits, herr := c.Search(ctx, query, 30)
 			require.NoError(t, herr)
 			passages := make([]string, len(hits))
@@ -176,10 +165,6 @@ func TestGenReplay(t *testing.T) {
 				at := []int{h.Offset}
 				if h.ChunkOffset != nil && *h.ChunkOffset != h.Offset {
 					at = append(at, *h.ChunkOffset)
-				}
-				// The question anchor, mirroring passageLines since 2026-08-10.
-				if h.QuestionOffset != nil && *h.QuestionOffset != h.Offset {
-					at = append(at, *h.QuestionOffset)
 				}
 				at = xrerankDistinctSorted(at)
 				per := 700 / len(at)

@@ -228,7 +228,6 @@ func TestSeatDiversity(t *testing.T) {
 
 		for _, rerank := range []bool{true, false} {
 			c := librariansrc.NewCorpus(s, ns, proj).WithLogger(slog.New(slog.DiscardHandler)).WithVectorSearch(s)
-			c.WithChunkFilter(replayEmbed{emb}, query)
 			seats, calls, degraded := seatRun(ctx, t, c, ce, root, query, query, rerank)
 			t.Logf("  rerank=%v: rerank_calls=%d degraded=%d, %d seats", rerank, calls, degraded, len(seats))
 			if rerank {
@@ -318,7 +317,6 @@ func TestSeatDiversity(t *testing.T) {
 				t.Logf("  %s (answer %s, superseded %s)", q.ID, q.AnswerPath, q.SupersededPath)
 				for _, rerank := range []bool{true, false} {
 					c := librariansrc.NewCorpus(timed, ns, proj).WithLogger(slog.New(slog.DiscardHandler)).WithVectorSearch(s)
-					c.WithChunkFilter(replayEmbed{emb}, q.Text)
 					seats, calls, degraded := seatRun(ctx, t, c, ce, root, q.Text, q.Text, rerank)
 					if rerank {
 						require.Positive(t, calls, "the judge must have been asked")

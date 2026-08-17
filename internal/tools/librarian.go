@@ -12,21 +12,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/utils"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
-	"github.com/sopranoworks/shoka/pkg/vector"
 )
-
-// classifierEmbedAdapter adapts librarian.Classifier to librariansrc.ChunkEmbedder.
-// It is a method rename and nothing else now: both sides speak *vector.EvaluationVector,
-// so the vector passes through untouched, norm and all.
-type classifierEmbedAdapter struct {
-	c librarian.Classifier
-}
-
-func (a classifierEmbedAdapter) EmbedText(ctx context.Context, text string) (*vector.EvaluationVector, error) {
-	return a.c.Embed(ctx, text)
-}
-
-var _ librariansrc.ChunkEmbedder = classifierEmbedAdapter{}
 
 // librarianIgnore is the visible-surface ignore set the librarian is given for a
 // Shoka project, on top of the guard's always-on ".git/". It hides Shoka's own
@@ -195,9 +181,6 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 			WithLogger(s.Logger())
 		if s.VectorConfigured() {
 			corpus.WithVectorSearch(s)
-		}
-		if cl := lib.Classifier(); cl != nil {
-			corpus.WithChunkFilter(classifierEmbedAdapter{cl}, question)
 		}
 		res, err := lib.Ask(ctx, librarian.Request{
 			Question:       question,

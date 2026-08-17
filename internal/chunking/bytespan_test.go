@@ -47,11 +47,6 @@ func TestByteSpansAreTheSourceBytes(t *testing.T) {
 	}
 	// Unbounded, so nothing sub-splits: the other side of the same branch.
 	checkSpans(t, "SplitHeadings/unbounded", goldenFixture, SplitHeadings(goldenFixture, 0))
-
-	// The paragraph splitter shares the type, so it shares the invariant. A chunk
-	// whose span meant one thing from one splitter and another from the other would be
-	// the two-meanings-one-value fault the span exists to remove.
-	checkSpans(t, "SplitParagraphs", goldenFixture, SplitParagraphs(goldenFixture, 20, 400))
 }
 
 // TestByteSpansOverAwkwardDocuments covers the shapes the running sum could get wrong at
@@ -74,7 +69,6 @@ func TestByteSpansOverAwkwardDocuments(t *testing.T) {
 				t.Skip("no chunks; nothing to assert about spans")
 			}
 			checkSpans(t, name+"/bounded", content, SplitHeadings(content, 16))
-			checkSpans(t, name+"/paragraphs", content, SplitParagraphs(content, 4, 32))
 		})
 	}
 }
