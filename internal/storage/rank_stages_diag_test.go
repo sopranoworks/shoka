@@ -84,8 +84,11 @@ func TestRankStagesDiag(t *testing.T) {
 		qv, qerr := emb.Embed(ctx, q)
 		require.NoError(t, qerr)
 
-		// --- stage 1: the lexical half, exactly as SearchFilesHybrid calls it ---
-		lexHalf, lex, termCov := s.lexicalHalf(ns, proj, textQuery(t, q), stagesFetchWidth)
+		// --- stage 1: the term derivation, exactly as the door raises it ---
+		question, corpus := askProject(t, s, ns, proj, q, stagesFetchWidth)
+		lexHalf, lerr := question.ToClex()
+		require.NoError(t, lerr)
+		termCov := corpus.coverageOfTerms()
 		var lexPaths []string
 		t.Logf("\n  [1] LEXICAL half (BM25) — %d hits, terms present=%v absent=%v known=%v",
 			lexHalf.Len(), termCov.Present, termCov.Absent, termCov.Known)
@@ -96,7 +99,7 @@ func TestRankStagesDiag(t *testing.T) {
 				mark = "->"
 			}
 			if i < 12 || path == target {
-				t.Logf("      %s %2d  bm25=%-7.2f %s", mark, i+1, lex[path], path)
+				t.Logf("      %s %2d  bm25=%-7.2f %s", mark, i+1, lexHalf.Evaluation(path), path)
 			}
 		}
 		t.Logf("      target lexical rank: %s", rankOf(lexPaths))

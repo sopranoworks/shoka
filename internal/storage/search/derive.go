@@ -1,0 +1,178 @@
+package search
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
+)
+
+// ErrNotEmbedded is a question whose phrase has no vector: no embedder is configured,
+// or the one that is could not answer. It is not a failure of the search — the
+// question is then ToClex's, which is a whole derivation and not a damaged ToCvec —
+// and it is returned so the door can say which of the two it ran.
+var ErrNotEmbedded = errors.New("search: the question's phrase was not embedded")
+
+// ErrNotRetrieved is a retrieval that could not be read at all — a store error, not an
+// empty result. It is distinct from ErrNotEmbedded because the two mean different
+// things to a caller: one says the question has no vector, the other says the corpus
+// could not answer, and a caller that reported them alike would make a broken index
+// indistinguishable from an absent embedder.
+var ErrNotRetrieved = errors.New("search: a retrieval could not be read")
+
+// The MMR parameters this path ships with.
+//
+// NEITHER IS DERIVED FROM MEASUREMENT. No sweep was run for them, no corpus was built,
+// and neither value is claimed to retrieve better than another — they are arguments to
+// MMR precisely so that measuring them later needs data, not an edit here. The values
+// are unchanged by this change; what moved is where they are written, from the
+// caller's file into the path's.
+//
+// What they preserve: lambda = 1 collapses MMR's score to the retrieval's own
+// evaluation, so each retrieval's selection is its own ranking and the fusion sees
+// exactly what it saw before this stage existed; n = 0 selects every candidate, so
+// nothing is dropped for resembling something else.
+//
+// What that costs: the redundancy this stage exists to resolve is not resolved. A
+// retrieval whose top is three documents saying the same thing still hands the fusion
+// three ranks for one piece of material. It costs nothing at runtime — at lambda = 1
+// MMR evaluates no cosine and requires no vector — so the price is entirely that the
+// mechanism is present and idle until somebody measures a better lambda.
+const (
+	mmrLambda = 1.0
+	mmrN      = 0
+)
+
+// ToClex is the question, derived from its terms.
+//
+//	ToClex : Q ⇒ C  =  BM25(Q)
+//
+// The term retrieval hands back what it found — a document, the position its scoring
+// pointed at, and the score — and the gate makes the candidates, in the retrieval's
+// own order, up to the field's seats.
+//
+// # What a candidate here holds, and what it does not
+//
+// A chunk and one evaluation. The chunk is PROVISIONAL: the document and the line its
+// most informative matched term first occurs on, with no partition — because the
+// partition is not a property of the document. chunking.SplitHeadings takes the
+// configured embedder's derived byte bound, so the same bytes partition differently
+// under different embedders, and a document that lands before any embedder is
+// configured has no bound at all. So a candidate exists, with a real position and no
+// part, before anything CAN name its part. That is what provisional IS, and
+// TestThePartitionIsNotAPropertyOfTheDocument holds it.
+//
+// # Best-effort, and what that means
+//
+// A corpus that cannot read its term statistics retrieves nothing, and this returns an
+// empty C rather than an error: a missing term retrieval degrades recall and must
+// never fail a search. What it does NOT do is swallow a refusal at the gate — a
+// candidate the gate would not hold is a candidate that is not held, and the reason is
+// returned to the caller with it.
+func (q Q) ToClex() (C, error) {
+	c := q.candidates()
+	if q.in.corpus == nil {
+		return c, ErrNoCorpus
+	}
+	for _, r := range q.in.corpus.Terms(q) {
+		if err := c.admit(r.At, r.Score); err != nil {
+			if errors.Is(err, ErrNoSeat) {
+				// The seats are the field's and the retrieval offered more than
+				// there are. Not a fault: the derivation is complete at this point.
+				break
+			}
+			return c, fmt.Errorf("search: term candidate %q: %w", r.At.Key(), err)
+		}
+	}
+	return c, nil
+}
+
+// ToCvec is the question, derived from what it means — which contains the derivation
+// from its terms.
+//
+//	ToCvec : Q ⇒ C  =  RRF( MMR( Cosine(Q', D) ), MMR( Q.ToClex ) )
+//
+// Q' is this same question carrying what its phrase embedded to. The embedding happens
+// HERE, inside the derivation that needs it, and not at the door: a vector is a
+// derivation of the one question, not a second question, and a door that embedded
+// would be a door doing something other than raising Q.
+//
+// # Both derivations return the same C
+//
+// Not the same type wrapped twice — the same type, from the same gate, in the same
+// field. That is what lets the fusion be arithmetic rather than a conversion: there is
+// no crossing between two candidate types, so there is nothing for a caller to perform
+// between the two retrievals, and RRF(∅, ToClex) = ToClex falls out of the sum (see
+// RRF) instead of out of a branch.
+//
+// # A question that could not embed
+//
+// It is ToClex's. This returns ErrNotEmbedded and an empty C, and the door runs the
+// other derivation — which is a whole derivation, not a degraded version of this one.
+// The distinction matters because it is the one 8cb435c lost: a path that performs no
+// vector arithmetic must have no vector rule applied to it, and the way to guarantee
+// that is for it not to be this function.
+//
+// # Re-ranking is inside
+//
+// The judge is the last word on the ORDER of the candidates, so it is a stage of the
+// derivation and runs here. A degrade is not an error the question sees: the fused
+// order is a perfectly good answer, so the outcome is returned beside the set for the
+// caller to log and nothing is failed.
+func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
+	if q.in.corpus == nil {
+		return C{}, RerankOutcome{}, ErrNoCorpus
+	}
+	vec, err := q.in.corpus.Embedding(ctx, q)
+	if err != nil {
+		return C{}, RerankOutcome{}, fmt.Errorf("%w: %w", ErrNotEmbedded, err)
+	}
+	if vec == nil {
+		return C{}, RerankOutcome{}, ErrNotEmbedded
+	}
+	qv := q.embedded(vec)
+
+	meanings, err := qv.in.corpus.Meanings(ctx, qv)
+	if err != nil {
+		return C{}, RerankOutcome{}, fmt.Errorf("%w: the meaning retrieval: %w", ErrNotRetrieved, err)
+	}
+	cvec := qv.candidates()
+	for _, at := range meanings {
+		// The evaluation is computed here, from the two vectors, rather than handed
+		// in by the retrieval: a candidate's number is the question's measurement of
+		// it, and there is no way to assert one. A part with no vector is not a
+		// meaning the scan could have returned, and if one arrives it is reported
+		// rather than scored.
+		sim, cerr := document.Cosine(qv, at)
+		if cerr != nil {
+			return C{}, RerankOutcome{}, fmt.Errorf("search: meaning candidate %q: %w", at.Key(), cerr)
+		}
+		if aerr := cvec.admit(at, sim); aerr != nil {
+			if errors.Is(aerr, ErrNoSeat) {
+				break
+			}
+			return C{}, RerankOutcome{}, fmt.Errorf("search: meaning candidate %q: %w", at.Key(), aerr)
+		}
+	}
+
+	clex, err := qv.ToClex()
+	if err != nil {
+		return C{}, RerankOutcome{}, err
+	}
+
+	vecPicks, err := cvec.MMR(mmrLambda, mmrN)
+	if err != nil {
+		return C{}, RerankOutcome{}, err
+	}
+	lexPicks, err := clex.MMR(mmrLambda, mmrN)
+	if err != nil {
+		return C{}, RerankOutcome{}, err
+	}
+	fused, err := vecPicks.RRF(lexPicks)
+	if err != nil {
+		return C{}, RerankOutcome{}, err
+	}
+	ranked, outcome := fused.rerank(ctx, qv.in.corpus.Judge())
+	return ranked, outcome, nil
+}

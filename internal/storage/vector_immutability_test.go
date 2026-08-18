@@ -15,7 +15,7 @@ import (
 // R5: a chunk vector is written exactly once, where it comes into existence, and
 // never again.
 //
-// # Why this rule lives here and not only in the ranking package
+// # Why this rule lives here and not only in the search path
 //
 // ranking.Add takes the caller's slice and does not copy it, so every set that holds
 // a candidate reads the array the search decoded. That is safe for one reason: an
@@ -24,7 +24,7 @@ import (
 // enforces the same thing on the OTHER side of Add — the side that owns the slice
 // before it is handed over.
 //
-// internal/storage is the whole of that side. The ranking package sits under
+// internal/storage is the whole of that side. The search path sits under
 // internal/, so Go's own visibility rule confines its importers to this module, and
 // a grep of the repository finds exactly one importing tree: this one. So a rule
 // scoped here is scoped to every caller Add can have.

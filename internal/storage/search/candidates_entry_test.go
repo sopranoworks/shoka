@@ -1,4 +1,4 @@
-package ranking
+package search
 
 import (
 	"go/ast"
@@ -25,32 +25,31 @@ import (
 // applies the vector constraint and one of which is defined by not having it, and a
 // rule that could not tell them apart would have had to permit both everywhere.
 var (
-	// itemsWriters may append to or replace the ranking itself. Both are on the
-	// base, which is the whole reason the base exists: one implementation of "a
-	// candidate joins a ranking", shared by two sets that disagree about what may
-	// join.
+	// itemsWriters may append to or replace the ranking itself. Two, and they are
+	// the whole of how a set changes:
 	//
-	//   Candidates.admit  — the append, plus the uniqueness rule both sets share.
-	//   baseFromAdmitted  — re-emission; its argument is []Candidate, whose elements
-	//                       can only have come out of a set.
-	itemsWriters = map[string]bool{"Candidates.admit": true, "baseFromAdmitted": true}
-	// dimsWriters may write the vector set's width. Only the vector set has one.
-	dimsWriters = map[string]bool{"VectorSearchCandidates.Add": true, "fromAdmitted": true}
-	// baseWriters may replace a set's whole base. This is the bypass the split
-	// creates and the language cannot see: both leaves hold a Candidates, so
-	// `v.base = l.base` type-checks and would install candidates the vector
-	// constraint never touched.
-	baseWriters = map[string]bool{"fromAdmitted": true, "fromAdmittedLexical": true}
-	// candidateMakers may CONSTRUCT a candidate. This is the narrow one, and it is
-	// what makes the enumerations above safe: a re-emitter can pass candidates on
-	// but cannot invent one. Each of the three applies the constraint of the set it
-	// builds for — the vector set's Add and the conversion both call usableVector,
-	// and the lexical set's Add has nothing to apply.
-	candidateMakers = map[string]bool{
-		"CalcRelevanceBetween":        true,
-		"LexicalSearchCandidates.Add": true,
-		"FromLexicalSearchCandidates": true,
-	}
+	//   C.admit     — THE gate: the append, the field, the uniqueness rule, the
+	//                 seat limit and the evaluation.
+	//   C.reEmitted — re-emission; its argument is []Candidate, whose elements can
+	//                 only have come out of a set.
+	//
+	// The list is shorter than it was because the shapes it guarded against are
+	// fewer: there was a base shared by two leaf types, so `dims` and `base` had
+	// rules of their own — a whole-ranking swap between the leaves type-checked and
+	// the language could not see it. There is one set now, so there is no base to
+	// swap and no width for a set to fix.
+	itemsWriters = map[string]bool{"C.admit": true, "C.reEmitted": true}
+	// candidateMakers may CONSTRUCT a candidate. One. It is what makes the
+	// enumeration above safe: a re-emitter can pass candidates on but cannot invent
+	// one, and there is no other function anywhere — exported or not — that produces
+	// a Candidate value.
+	candidateMakers = map[string]bool{"C.admit": true}
+	// questionMakers may CONSTRUCT a Q. Two: Ask, where a field is opened and the
+	// names are validated, and embedded, which is the same question carrying what its
+	// own phrase embedded to. Every Q literal is governed, the zero value included —
+	// a helper returning Q{} on a miss would be manufacturing a question nobody asked
+	// of a corpus that does not exist.
+	questionMakers = map[string]bool{"Ask": true, "Q.embedded": true}
 	// chunkMakers may CONSTRUCT a Chunk. Two, each validating, and each a distinct
 	// state of the same thing: NewChunk (a named position, provisional or resolved,
 	// with or without a vector) and NewStoredChunk (the decoder's state — a part at its
@@ -102,35 +101,21 @@ var (
 	// the rule enforced, which is stronger than a parser test, and the two rewrite
 	// shapes the rule also caught (swapping a chunk's vector, writing its norm) are
 	// covered by R4's field list, which names `vec`.
-	// vectorReEmitters may call fromAdmitted — the function that turns a bare
-	// []Candidate into a set claiming every one of them carries a usable vector.
-	// Handed a lexical set's items it would produce exactly the value the type
-	// exists to make impossible, with no assignment and no literal for the other
-	// rules to catch.
-	vectorReEmitters = map[string]bool{
-		"VectorSearchCandidates.MMR":    true,
-		"VectorSearchCandidates.Rerank": true,
-		"VectorSearchCandidates.RRF":    true,
-		"FromLexicalSearchCandidates":   true,
+	// reEmitters may call C.reEmitted — the method that installs a bare []Candidate
+	// as a ranking. It cannot invent a candidate, but it CAN change an order and a
+	// membership with no assignment and no literal for the other rules to catch, so
+	// the stages that may do it are named.
+	reEmitters = map[string]bool{
+		"C.MMR":    true,
+		"C.RRF":    true,
+		"C.rerank": true,
 	}
-	// lexicalMethods is the COMPLETE method set of LexicalSearchCandidates. Not a
-	// permission list — an enumeration: the type's definition is that it promises
-	// nothing about vectors, so a method that needed one would be a method whose
-	// input the type does not guarantee, and the way that goes wrong is a gate
-	// hoisted over a path with no vector arithmetic in it (8cb435c).
-	lexicalMethods = map[string]bool{
-		"Add": true, "Len": true, "Keys": true, "Relevance": true, "All": true,
-		// RRF reads a key's position and never a vector — see rrf.go. It is
-		// enumerated BY NAME rather than by a category ("fusion is fine"), because a
-		// category is what a later vector-aware method would arrive through.
-		"RRF": true,
-	}
-	// setTypes are the three whose composite literals must be empty.
-	setTypes = map[string]bool{
-		"Candidates":              true,
-		"VectorSearchCandidates":  true,
-		"LexicalSearchCandidates": true,
-	}
+	// setTypes are the ones whose composite literals are governed. One, now.
+	setTypes = map[string]bool{"C": true}
+	// setMakers may fill one: the opening of an empty set for a field (which is what
+	// a derivation starts from) and the re-emission. Everything else must write the
+	// zero value, which holds nothing and belongs to no field.
+	setMakers = map[string]bool{"Q.candidates": true, "C.reEmitted": true}
 )
 
 // TestAddIsTheOnlyWayIn is the mechanical half of the vector type's central claim.
@@ -181,7 +166,7 @@ var (
 func TestAddIsTheOnlyWayIn(t *testing.T) {
 	violations, scanned := scanEntryRules(t, ".")
 	require.GreaterOrEqual(t, scanned, 7,
-		"the scan found %d source files; the package has candidates.go, sentinels.go, vector_candidates.go, lexical_candidates.go, mmr.go, rrf.go and rerank.go — the walker is broken", scanned)
+		"the scan found %d source files; the package has candidates.go, derive.go, field.go, question.go, sentinels.go, mmr.go, rrf.go and rerank.go — the walker is broken", scanned)
 	require.Empty(t, violations)
 
 	// The chunk moved to internal/storage/document, and the rules that govern it —
@@ -208,39 +193,41 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 
 	joined := strings.Join(violations, "\n")
 	for _, want := range []string{
-		"r1FillsASetLiteral",           // R1: a vector set literal with fields in it
-		"r1FillsALexicalSetLiteral",    // R1: and the lexical one
-		"r2ConstructsACandidate",       // R2: a candidate built outside an admission
-		"r2ScoresACandidateItself",     // R2: a relevance nobody computed
-		"r3WritesItems",                // R3: the original bypass shape
-		"r3WritesBookkeeping",          // R3: dims and seen
-		"r3SwapsTheBase",               // R3: the whole-base swap the split makes possible
-		"r4WritesAVector",              // R4: replacing an admitted vector
-		"r4WritesAVectorElement",       // R4: writing through one
-		"r6EmbedsTheBase",              // R6: an embedded base promotes admission
-		"r7ReEmitsLexicalItems",        // R7: lexical items laundered into a vector set
-		"r8ComputesACosine",            // R8: vector arithmetic on the unconstrained type
-		"r9WritesTheFile",              // R9: a candidate re-pointed at another document
-		"r9WritesTheChunk",             // R9: …or at another part of the same one
-		"r9WritesTheOrdinal",           // R9: …or the same rewrite one level down, inside the Chunk
-		"r10BuildsAChunk",              // R10: a chunk assembled past the places "real" is checked
-		"r10ReturnsTheZeroChunk",       // R10: …including the zero value, which names nothing
-		"r9WritesTheOffset",            // R9: the position moved under a measurement
-		"r9WritesTheWithinPartOffset",  // R9: the within-part position rewritten under its part
-		"r9WritesTheSpan",              // R9: the part's coordinates moved under a stored measurement
-		"r9PromotesAProvisionalChunk",  // R9: an unresolved chunk made to claim it was resolved
-		"r11BuildsAPart",               // R11: a partition claimed where none was read
-		"r4SwapsTheVec",                // R4: the chunk's vector replaced, relevance left standing
-		"r10BuildsAQualifiedZeroChunk", // R10: the zero chunk manufactured under the moved type's qualified name
-		"r10BuildsAQuery",              // R10 for Query: a query assembled past the place "asks something" is checked
-		"r10ReturnsTheZeroQuery",       // R10 for Query: …including the zero value, which asks nothing
-		"r9WritesTheText",              // R9 for Query: the question rewritten under its embedding
-		"r10BuildsAFileRef",            // R10 for FileRef: a file assembled with a date that does not match its path
-		"r10ReturnsTheZeroFileRef",     // R10 for FileRef: …including the zero value, which names nothing
-		"r9WritesThePath",              // R9: the path rewritten under the date parsed from the old one
-		"r9WritesTheDate",              // R9: the date rewritten under the path it claims to be derived from
-		"r9ClaimsADate",                // R9: a dateless file made to claim a date nobody parsed
-		"r9WritesThroughTheSharedFile", // R9: the shared reference written through, reaching every chunk of the file
+		"r1FillsASetLiteral",                // R1: a set literal with fields in it
+		"r1FillsASetLiteralWithBookkeeping", // R1: …ranking and uniqueness map never agreed
+		"r2ConstructsACandidate",            // R2: a candidate built outside the gate
+		"r2ScoresACandidateItself",          // R2: an evaluation nobody computed
+		"r3WritesItems",                     // R3: the original bypass shape
+		"r3WritesBookkeeping",               // R3: the uniqueness map
+		"r3WritesTheField",                  // R3: another question's field under these candidates
+		"r3RemovesTheSeatLimit",             // R3: the bound removed without a trim being written
+		"r4WritesAVector",                   // R4: replacing an admitted vector
+		"r4WritesAVectorElement",            // R4: writing through one
+		"r6EmbedsTheBase",                   // R6: an embedded C promotes the gate
+		"r7ReEmitsItems",                    // R7: an order and a membership installed from outside the stages
+		"r10BuildsAQuestion",                // R10: a question assembled past Ask
+		"r10ReturnsTheZeroQuestion",         // R10: …including the one of no corpus
+		"r9WritesTheFile",                   // R9: a candidate re-pointed at another document
+		"r9WritesTheChunk",                  // R9: …or at another part of the same one
+		"r9WritesTheOrdinal",                // R9: …or the same rewrite one level down, inside the Chunk
+		"r10BuildsAChunk",                   // R10: a chunk assembled past the places "real" is checked
+		"r10ReturnsTheZeroChunk",            // R10: …including the zero value, which names nothing
+		"r9WritesTheOffset",                 // R9: the position moved under a measurement
+		"r9WritesTheWithinPartOffset",       // R9: the within-part position rewritten under its part
+		"r9WritesTheSpan",                   // R9: the part's coordinates moved under a stored measurement
+		"r9PromotesAProvisionalChunk",       // R9: an unresolved chunk made to claim it was resolved
+		"r11BuildsAPart",                    // R11: a partition claimed where none was read
+		"r4SwapsTheVec",                     // R4: the chunk's vector replaced, relevance left standing
+		"r10BuildsAQualifiedZeroChunk",      // R10: the zero chunk manufactured under the moved type's qualified name
+		"r10BuildsAQuery",                   // R10 for Query: a query assembled past the place "asks something" is checked
+		"r10ReturnsTheZeroQuery",            // R10 for Query: …including the zero value, which asks nothing
+		"r9WritesTheText",                   // R9 for Query: the question rewritten under its embedding
+		"r10BuildsAFileRef",                 // R10 for FileRef: a file assembled with a date that does not match its path
+		"r10ReturnsTheZeroFileRef",          // R10 for FileRef: …including the zero value, which names nothing
+		"r9WritesThePath",                   // R9: the path rewritten under the date parsed from the old one
+		"r9WritesTheDate",                   // R9: the date rewritten under the path it claims to be derived from
+		"r9ClaimsADate",                     // R9: a dateless file made to claim a date nobody parsed
+		"r9WritesThroughTheSharedFile",      // R9: the shared reference written through, reaching every chunk of the file
 	} {
 		require.Contains(t, joined, want,
 			"the scanner did not flag %s; the rule it exercises has stopped working", want)
@@ -253,12 +240,6 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 	// which is a constructor call and not a literal.
 	require.NotContains(t, joined, "zeroValueIsFine",
 		"the zero value is the legitimate construction and must not be flagged — a rule that flags everything catches nothing")
-	// The fixture's lexical Add constructs a candidate with a nil vector, which is
-	// the DESIGN and not a bypass. It is the case that proves the allowlists are
-	// receiver-aware: a rule keyed on the bare name "Add" would either flag this or
-	// would have had to permit the vector set's Add everywhere it permitted this one.
-	require.NotContains(t, joined, "LexicalSearchCandidates.Add",
-		"the lexical Add applying no vector rule is which set the constraint belongs to, stated in code; flagging it misreads the design")
 }
 
 // scanEntryRules parses every non-test .go file directly under dir and returns the
@@ -287,10 +268,9 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 		scanned++
 
 		for _, decl := range f.Decls {
-			// R6: no struct in this package may EMBED the base. An embedded
-			// Candidates would promote admit into the embedding type, giving it a
-			// way in that skips whatever constraint that type applies — and the call
-			// site would look exactly like a method the type declares.
+			// R6: no struct in this package may EMBED C. An embedded C would
+			// promote admit into the embedding type, giving it a way in — and the
+			// call site would look exactly like a method the type declares.
 			if gen, ok := decl.(*ast.GenDecl); ok {
 				for _, spec := range gen.Specs {
 					ts, ok := spec.(*ast.TypeSpec)
@@ -302,9 +282,9 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 						continue
 					}
 					for _, fld := range st.Fields.List {
-						if len(fld.Names) == 0 && typeNameOf(fld.Type) == "Candidates" {
+						if len(fld.Names) == 0 && setTypes[typeNameOf(fld.Type)] {
 							note(fld.Pos(), ts.Name.Name,
-								"embeds Candidates; admission would be promoted — hold it as a named field")
+								"embeds C; admission would be promoted — hold it as a named field")
 						}
 					}
 				}
@@ -321,32 +301,29 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 				where = recv + "." + fn.Name.Name
 			}
 
-			// R8: LexicalSearchCandidates' method set is enumerated, so a
-			// vector-arithmetic method cannot be added to the type that promises no
-			// vectors without this failing.
-			if recv == "LexicalSearchCandidates" && !lexicalMethods[fn.Name.Name] {
-				note(fn.Pos(), where,
-					"is a method on LexicalSearchCandidates that its method set does not name; "+
-						"an operation needing a vector goes through FromLexicalSearchCandidates")
-			}
-
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch node := n.(type) {
 				case *ast.CallExpr:
 					// R7
-					if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "fromAdmitted" && !vectorReEmitters[where] {
+					if sel, ok := node.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "reEmitted" && !reEmitters[where] {
 						note(node.Pos(), where,
-							"calls fromAdmitted; only the vector set's own operations and the conversion may, "+
-								"because its argument is not required by the language to be vector candidates")
+							"calls reEmitted; only the path's own stages may install a ranking, "+
+								"because its argument is an order and a membership nothing else checks")
+					}
+					if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "reEmitted" && !reEmitters[where] {
+						note(node.Pos(), where,
+							"calls reEmitted; only the path's own stages may install a ranking, "+
+								"because its argument is an order and a membership nothing else checks")
 					}
 				case *ast.CompositeLit:
 					switch tn := typeNameOf(node.Type); {
 					case setTypes[tn]:
-						// R1: a set literal must be EMPTY. `T{}` is the zero value
-						// and grants nothing; anything with a field in it is a set
-						// assembled past every writer.
-						if len(node.Elts) > 0 {
-							note(node.Pos(), where, "fills a "+tn+" literal; use an admission or a re-emission")
+						// R1: a set literal must be EMPTY, except in the two places a
+						// set comes into existence. `T{}` is the zero value and grants
+						// nothing; anything with a field in it elsewhere is a set
+						// assembled past the gate.
+						if len(node.Elts) > 0 && !setMakers[where] {
+							note(node.Pos(), where, "fills a "+tn+" literal; use the gate or a re-emission")
 						}
 					case tn == "Candidate":
 						// R2
@@ -376,6 +353,15 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 						if !fileRefMakers[where] {
 							note(node.Pos(), where, "constructs a FileRef; only NewFileRef may, because it is where the basename date is parsed")
 						}
+					case tn == "Q":
+						// R10, for the question: a Q may only be built by Ask, where
+						// the field is opened, the corpus resolved and the names
+						// validated. The zero value carries no field at all, and a
+						// helper returning Q{} would be manufacturing a question of no
+						// corpus that every derivation then has to refuse.
+						if !questionMakers[where] {
+							note(node.Pos(), where, "constructs a Q; only Ask may, because it is where the field is opened")
+						}
 					case tn == "Query":
 						// R10, for the other operand of the comparison: a Query may only
 						// be built by NewQuery, where "a query asks something" is
@@ -393,18 +379,19 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 						case "items", "seen":
 							// R3
 							if !itemsWriters[where] {
-								note(node.Pos(), where, "writes "+field+"; only Candidates.admit and baseFromAdmitted may")
+								note(node.Pos(), where, "writes "+field+"; only C.admit and C.reEmitted may")
 							}
-						case "dims":
-							// R3, the width half
-							if !dimsWriters[where] {
-								note(node.Pos(), where, "writes dims; only the vector set's Add and fromAdmitted may")
-							}
-						case "base":
-							// R3, and the one the split made possible: both leaves
-							// hold a Candidates, so a swap between them type-checks.
-							if !baseWriters[where] {
-								note(node.Pos(), where, "writes base; a whole ranking may only be installed by a re-emission")
+						case "q", "in", "corpus", "phrase", "seats", "limit", "searchIn", "mode":
+							// R3, for the FIELD. A set belongs to the question that
+							// selected it, and a stage that could rewrite that would
+							// make two searches' candidates meet — which is the one
+							// thing RRF refuses, defeated one level down. The field's
+							// own members are named too, because `c.q.in.seats = 0`
+							// is the seat limit removed without a trim ever being
+							// written.
+							if !questionMakers[where] {
+								note(node.Pos(), where, "writes "+field+
+									"; the field a question opened is fixed when it opens")
 							}
 						case "vec", "vector", "embedding", "norm":
 							// R4: NO function may write a vector after admission —
@@ -534,16 +521,15 @@ func TestTheInternalPathCannotInventACandidate(t *testing.T) {
 		return !strings.HasSuffix(fi.Name(), "_test.go")
 	}, 0)
 	require.NoError(t, err)
-	require.Contains(t, pkg, "ranking")
+	require.Contains(t, pkg, "search")
 
-	reEmitters := map[string]*ast.FuncDecl{}
+	emitters := map[string]*ast.FuncDecl{}
 	structs := map[string]*ast.StructType{}
-	for _, f := range pkg["ranking"].Files {
+	for _, f := range pkg["search"].Files {
 		for _, decl := range f.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
-				switch fn.Name.Name {
-				case "fromAdmitted", "fromAdmittedLexical", "baseFromAdmitted":
-					reEmitters[fn.Name.Name] = fn
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv != nil {
+				if fn.Name.Name == "reEmitted" || fn.Name.Name == "admit" {
+					emitters[fn.Name.Name] = fn
 				}
 			}
 			gen, ok := decl.(*ast.GenDecl)
@@ -562,14 +548,20 @@ func TestTheInternalPathCannotInventACandidate(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"fromAdmitted", "fromAdmittedLexical", "baseFromAdmitted"} {
-		fn := reEmitters[name]
-		require.NotNil(t, fn, "%s must exist: it is the only way a set is built from candidates already admitted", name)
-		require.False(t, ast.IsExported(name), "%s must be unexported", name)
-		require.Len(t, fn.Type.Params.List, 1)
-		require.Equal(t, "Candidate", typeNameOf(fn.Type.Params.List[0].Type),
-			"%s's argument must be []Candidate: an unexported element type is what stops another package building one", name)
-	}
+	reEmit := emitters["reEmitted"]
+	require.NotNil(t, reEmit, "reEmitted must exist: it is the only way a set is built from candidates already admitted")
+	require.False(t, ast.IsExported("reEmitted"), "reEmitted must be unexported")
+	require.Len(t, reEmit.Type.Params.List, 1)
+	require.Equal(t, "Candidate", typeNameOf(reEmit.Type.Params.List[0].Type),
+		"reEmitted's argument must be []Candidate: an unexported element type is what stops another package building one")
+
+	gate := emitters["admit"]
+	require.NotNil(t, gate, "admit must exist: it is the gate")
+	require.False(t, ast.IsExported("admit"), "admit must be unexported: nothing outside may put a candidate in a set")
+
+	require.NotNil(t, structs["field"], "field must be a struct")
+	require.False(t, ast.IsExported("field"),
+		"the field type must be unexported: a type another package cannot NAME is one it cannot construct, fill, copy or read a part of")
 
 	cand := structs["Candidate"]
 	require.NotNil(t, cand, "Candidate must be a struct")
@@ -581,7 +573,7 @@ func TestTheInternalPathCannotInventACandidate(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"VectorSearchCandidates", "LexicalSearchCandidates"} {
+	for _, name := range []string{"C", "Q", "field"} {
 		st := structs[name]
 		require.NotNil(t, st, "%s must be a struct", name)
 		for _, f := range st.Fields.List {
@@ -589,7 +581,7 @@ func TestTheInternalPathCannotInventACandidate(t *testing.T) {
 				"%s has an embedded field; an embedded type's methods are promoted and admission must not be inheritable", name)
 			for _, n := range f.Names {
 				require.False(t, ast.IsExported(n.Name),
-					"%s.%s is exported; another package could assign it a whole ranking the constraint never saw", name, n.Name)
+					"%s.%s is exported; another package could assign it a whole ranking, or a field, that nothing checked", name, n.Name)
 			}
 		}
 	}

@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -68,23 +68,27 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 	for i, m := range merged {
 		idx[m.Path] = i
 	}
-	// The halves are built the only way a package outside ranking can build a vector
-	// candidate: by having its similarity computed. The relevance those cosines produce
-	// is not what ranks anything here — RRF fuses by RANK, and the rank is the order
-	// these are added in, which is each half's own.
-	query := queryEmbeddingFor(t, axis(dims, 0))
-	half := func(order []string) ranking.VectorSearchCandidates {
-		var out ranking.VectorSearchCandidates
+	// The two rankings are built through the path's own gate, which is the only way a
+	// candidate comes to exist: a question is raised of a corpus, and the retrievals'
+	// findings are seated in their own order. The evaluation is not what ranks anything
+	// here — RRF fuses by RANK, and the rank is the order these are seated in, which is
+	// each retrieval's own.
+	corpus := &wiringCorpus{}
+	half := func(order []string) search.C {
+		found := make([]search.Retrieved, 0, len(order))
 		for _, p := range order {
 			ev, verr := vector.New(axis(dims, idx[p]))
 			require.NoError(t, verr)
 			part, perr := document.NewStoredChunk(document.NewFileRef(p), 0, document.Span{}, ev)
 			require.NoError(t, perr)
-			cd, err := ranking.CalcRelevanceBetween(query, part)
-			require.NoError(t, err)
-			require.NoError(t, out.Add(cd))
+			found = append(found, search.Retrieved{At: part, Score: float64(len(order) - len(found))})
 		}
-		return out
+		corpus.found = found
+		q, err := search.Ask(corpus, "a question", "content", search.ModeHybrid, 0)
+		require.NoError(t, err)
+		c, err := q.ToClex()
+		require.NoError(t, err)
+		return c
 	}
 	sem, lex := half(simOrder), half(lexOrder)
 
@@ -92,20 +96,39 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 	for _, m := range OrderHybrid(merged) {
 		want = append(want, m.Path)
 	}
-	require.Equal(t, want, sem.RRF(lex).Keys())
+	fused, err := sem.RRF(lex)
+	require.NoError(t, err)
+	require.Equal(t, want, fused.Keys())
 
-	// And the whole search path agrees: orderByRanking over the halves' fused ranking
+	// And the whole search path agrees: orderByRanking over the fused ranking
 	// reproduces the order OrderHybrid derives from the score columns.
 	byPath := make(map[string]int, len(merged))
 	for i, m := range merged {
 		byPath[m.Path] = i
 	}
 	got := make([]string, 0, len(merged))
-	for _, m := range orderByRanking(merged, byPath, sem.RRF(lex)) {
+	for _, m := range orderByRanking(merged, byPath, fused) {
 		got = append(got, m.Path)
 	}
 	require.Equal(t, want, got)
 }
+
+// wiringCorpus is a corpus that retrieves exactly what a test tells it to, so this
+// test's subject is the two ORDERINGS and not a store. Both halves are raised of the
+// SAME corpus value and the same phrase, which is what makes them one field — two
+// fields' candidates never meet, and RRF is where that is decided.
+type wiringCorpus struct{ found []search.Retrieved }
+
+func (c *wiringCorpus) Open() error { return nil }
+func (c *wiringCorpus) Embedding(context.Context, search.Q) (*vector.EvaluationVector, error) {
+	return nil, nil
+}
+func (c *wiringCorpus) Terms(search.Q) []search.Retrieved { return c.found }
+func (c *wiringCorpus) Meanings(context.Context, search.Q) ([]document.Chunk, error) {
+	return nil, nil
+}
+func (c *wiringCorpus) Passage(search.Q, document.Chunk) string { return "" }
+func (c *wiringCorpus) Judge() search.Judge                     { return nil }
 
 // TestNewlyWrittenFileIsFindableBySubstringAndByBM25 is the property 8cb435c broke
 // and this design must not break again, asserted rather than argued.
@@ -244,7 +267,7 @@ func TestRerankJudgeIsAbsentByDefaultAndIsTheLastStage(t *testing.T) {
 	require.Equal(t, []string{before.Matches[0].Path, before.Matches[1].Path, before.Matches[2].Path}, kept)
 }
 
-// judgeFunc adapts a function to ranking.Judge.
+// judgeFunc adapts a function to search.Judge.
 type judgeFunc func(ctx context.Context, query string, passages []string) ([]float64, error)
 
 func (f judgeFunc) Rerank(ctx context.Context, query string, passages []string) ([]float64, error) {

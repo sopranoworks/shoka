@@ -13,7 +13,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/vector"
@@ -733,54 +733,6 @@ func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, query document.
 	return results, nil
 }
 
-// vectorSearchChunksVecs is vectorSearchChunks plus the CHUNK it selected for each
-// surviving file, keyed by path. MMR measures redundancy between the chunks the search
-// selected, so a ranking candidate needs the vector that scored it — and, since
-// b2b7e72's candidate began recording which part of which file it was scored on, the
-// ordinal that names that chunk. Both come from the same ChunkVec, which is why this
-// returns the chunk rather than the bare vector it used to: they are one fact and were
-// being split apart one line after being read together.
-//
-// The vectors are fetched AFTER the truncation, not captured during the scan, and
-// that is a measured decision rather than a stylistic one. ForEachChunk's contract
-// is that the callback must not retain the slice it is given, so capturing during
-// the scan means one dims-wide copy for every path that ever holds a best-so-far —
-// every file in the corpus — of which all but `limit` are then discarded. On the
-// 2026-08-12 fixture (500 files, 3 chunks, 768 dimensions) that was 3.1 MB per
-// search against 0.55 MB for re-reading the survivors, and the survivors are
-// bounded by the pool while the corpus is not.
-//
-// What it costs instead is one FileChunks read per surviving path, re-deriving an
-// argmax the scan already computed. The two agree by construction: both take the
-// first strictly-greater chunk, and both see one path's chunks in ordinal order.
-//
-// # It also resolves positions, in the same read
-//
-// lex is the LEXICAL half's own set; each of its candidates carries the line its
-// terms were found on. A path that is both a semantic hit and a lexical
-// candidate is read here and would otherwise have to be read again to resolve that
-// candidate's offset against the file's parts — the records are already in hand, so
-// the second map comes free. An empty set, or a path the half did not rank, simply
-// resolves nothing.
-func (s *FSGitStorage) vectorSearchChunksVecs(st *vectorindex.Store, query document.Query, limit int, lex ranking.LexicalSearchCandidates) ([]VectorSearchResult, map[string]document.Chunk, map[string]document.Chunk, error) {
-	results, err := s.vectorSearchChunks(st, query, limit)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	chunks := make(map[string]document.Chunk, len(results))
-	at := make(map[string]document.Chunk)
-	for _, r := range results {
-		v := s.chunkVecsForPath(st, r.Path, query, lexicalPositionOf(lex, r.Path))
-		if v.Found {
-			chunks[r.Path] = v.BestChunk
-		}
-		if v.Resolved {
-			at[r.Path] = v.At
-		}
-	}
-	return results, chunks, at, nil
-}
-
 // pathChunkView is what ONE read of a path's chunk records yields. Both questions the
 // search asks of those records are answered from the same read, because both used to
 // need one and reading them twice would decode every one of the file's vectors twice.
@@ -865,7 +817,7 @@ func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, quer
 // actually asked.
 func queryEmbedding(text string, v *vector.EvaluationVector) (document.Query, error) {
 	if v == nil {
-		return document.Query{}, fmt.Errorf("%w: the embedder returned no vector", ranking.ErrNilVector)
+		return document.Query{}, fmt.Errorf("%w: the embedder returned no vector", vector.ErrNilVector)
 	}
 	return document.NewQuery(text, v)
 }

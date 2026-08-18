@@ -1,4 +1,4 @@
-package ranking
+package search
 
 import (
 	"errors"
@@ -50,5 +50,5 @@ var (
 	// required. It is not a malformed value — a provisional chunk is a legitimate,
 	// fully-named thing — it is one that has not yet been resolved against a
 	// partition, and a similarity is between a query and a PART.
-	ErrUnresolvedChunk = errors.New("ranking: chunk names no part of a known partition")
+	ErrUnresolvedChunk = errors.New("search: chunk names no part of a known partition")
 )

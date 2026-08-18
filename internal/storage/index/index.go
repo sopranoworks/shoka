@@ -125,7 +125,7 @@ const (
 // A version bump would have fixed that by throwing away every project's bigram records
 // too, to re-derive data that is perfectly good. The narrower trigger is to ask the index
 // the question directly — records but no statistics — which storage.reconcileIndex does,
-// and which storage.lexicalHalf covers in the meantime by answering from the corpus walk.
+// and which the term retrieval covers in the meantime by answering from the corpus walk.
 //
 // 2 is a posting's position becoming a LINE (LexTerm.Line). That one IS an incompatible
 // layout change and the narrow trigger cannot see it: a version-1 posting decodes

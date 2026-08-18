@@ -1,0 +1,164 @@
+package search
+
+import (
+	"context"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/vector"
+)
+
+// Corpus is the other side of the field: one project, bound before the question was
+// raised and resolved when the field opened.
+//
+// # No method takes a namespace, a project name or a directory
+//
+// Every one of them takes the QUESTION. What corpus a question is asked of is the
+// field's answer and was settled when it opened; an implementation knows which
+// project it is because it was made for that project, not because a stage keeps
+// telling it. That is the whole of what "no stage takes a namespace, a project name
+// or a resolved directory as an argument" means in code, and it is checkable by
+// reading this interface.
+//
+// # What it may and may not do
+//
+// It RETRIEVES. It hands back what it found — a position in a document, and the
+// number its own instrument measured — and it makes no candidate: a candidate is the
+// question's, made at the one gate, within the field. An implementation that assembled
+// a ranking of its own would be the assembly this change removes, one layer further
+// down.
+type Corpus interface {
+	// Open resolves the corpus, or says why it cannot be resolved. It is called
+	// once, by Ask, as the field opens; nothing calls it again.
+	Open() error
+	// Embedding is what the question's phrase embeds to, or the reason it could
+	// not be embedded. A nil vector with a nil error is a corpus with no embedder
+	// configured, which is ordinary and is what makes the question ToClex's.
+	Embedding(ctx context.Context, q Q) (*vector.EvaluationVector, error)
+	// Terms is what term scoring retrieved: every document whose terms the question
+	// matched, best first, each at the position its scoring pointed to, with the
+	// score that ranked it. Best-effort — a corpus that cannot read its statistics
+	// retrieves nothing rather than failing the question.
+	Terms(q Q) []Retrieved
+	// Meanings is what the cosine scan retrieved: the parts whose vectors are
+	// closest to the question's, best first, each carrying the vector it was
+	// measured by. The evaluation is not returned with them because the gate
+	// computes it — see C.admit.
+	Meanings(ctx context.Context, q Q) ([]document.Chunk, error)
+	// Passage is the text of what a candidate points at, for the judge. It is the
+	// one place the derivation needs a document's words rather than its position.
+	Passage(q Q, at document.Chunk) string
+	// Judge is the reranker this corpus has, or nil for one that has none.
+	Judge() Judge
+}
+
+// Retrieved is one thing a retrieval found: where in a document it found it, and the
+// number its own instrument measured. It is NOT a candidate — it carries no seat, no
+// rank and no place in any ranking — because making candidates is the question's.
+//
+// Its fields are exported because a retrieval is implemented outside this package and
+// has to be able to say what it found. What it cannot do with them is put anything in
+// a C: the gate is unexported, and this type has no path to one.
+type Retrieved struct {
+	// At is the position the retrieval points at: the document, and the line its
+	// instrument found. A line, because that is what the scan that produced it
+	// recorded when the document landed and what every surface that reports one
+	// reports; nothing converts it, here or after.
+	At document.Chunk
+	// Score is what that retrieval measured, on its own scale.
+	Score float64
+}
+
+// Q is the question, raised at the door, holding the field it opened.
+//
+// # Q(CTX, V)
+//
+// The vector is what the same phrase embedded to — a derivation of the one question,
+// not a second question — and nil is ordinary: a corpus with no embedder configured,
+// or one whose backend is unreachable, raises exactly the same question and derives it
+// with ToClex.
+//
+// # The zero value is not a question
+//
+// Its fields are unexported and Ask is the only way to fill them, so the only Q
+// another package can build is Q{} — no phrase, no corpus, no field — and every
+// derivation on it refuses (ErrNoCorpus). There is nothing to construct half of.
+type Q struct {
+	// in is the field this question opened. Unexported, of an unexported type: it
+	// cannot be named, built or read from outside this package.
+	in field
+	// vec is what the phrase embedded to, or nil while nothing has embedded it —
+	// the same optional-pointer spelling document.Query and document.Chunk use, for
+	// the same reason.
+	vec *vector.EvaluationVector
+}
+
+// Ask raises a question of a corpus and opens its field: the corpus resolved, the
+// defaults applied, the names validated. It is what the door does, and it is all the
+// door does.
+//
+// It does not embed. The vector is a derivation of the question and belongs to
+// ToCvec, which is where the embedder is asked and where a failure to embed means the
+// question is ToClex's rather than a damaged ToCvec's.
+func Ask(corpus Corpus, phrase, searchIn string, mode Mode, limit int) (Q, error) {
+	if phrase == "" {
+		return Q{}, ErrNoPhrase
+	}
+	if corpus == nil {
+		return Q{}, ErrNoCorpus
+	}
+	in, err := parseSearchIn(searchIn)
+	if err != nil {
+		return Q{}, err
+	}
+	if err := corpus.Open(); err != nil {
+		return Q{}, err
+	}
+	seats := limit
+	if seats < candidateSeats {
+		seats = candidateSeats
+	}
+	return Q{in: field{
+		phrase:   phrase,
+		corpus:   corpus,
+		searchIn: in,
+		mode:     mode,
+		limit:    limit,
+		seats:    seats,
+	}}, nil
+}
+
+// Text is the question as it was asked. A retrieval takes the words from here and
+// from nowhere else.
+func (q Q) Text() string { return q.in.phrase }
+
+// Vector is what the phrase embedded to, or nil while nothing has. It is what makes
+// a Q stand on either side of document.Cosine exactly as a chunk does, boxing
+// nothing.
+func (q Q) Vector() *vector.EvaluationVector { return q.vec }
+
+// SearchIn is which side of a document this question is asked of.
+func (q Q) SearchIn() SearchIn { return q.in.searchIn }
+
+// Mode is which derivation the request asked for.
+func (q Q) Mode() Mode { return q.in.mode }
+
+// Limit is how many additions the ANSWER may carry. The answer's assembly is the
+// door's, so the door reads this; no stage in the derivation does.
+func (q Q) Limit() int { return q.in.limit }
+
+// Seats is how many candidates one retrieval may seat.
+//
+// A retrieval reads it to bound its OWN work — a cosine scan is top-K and has to be
+// told a K, and term scoring would otherwise build a position for every document in
+// the corpus to have it discarded. It is not how the bound is enforced: the gate
+// applies the same number itself (C.admit), so a retrieval that ignored this could
+// not widen what is held, only waste its own time.
+func (q Q) Seats() int { return q.in.seats }
+
+// embedded is the same question carrying what its phrase embedded to. It is
+// unexported: the vector is ToCvec's to obtain, and a Q whose vector came from
+// somewhere other than this question's own phrase would be an embedding of something
+// the question does not say.
+func (q Q) embedded(v *vector.EvaluationVector) Q {
+	return Q{in: q.in, vec: v}
+}

@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
@@ -13,26 +13,43 @@ import (
 // The AFTER shim: this file is the only part of the benchmark that differs between
 // 8cb435c and the reverted tip. bench_revert_test.go is byte-identical at both.
 //
-// Two things are gone. lexicalHalf no longer takes a candidate filter, so the closure
-// below binds one argument fewer. And BenchmarkIndexedPathsScan_Revert, which lived
-// here at 8cb435c, has no subject any more — IndexedPaths does not exist.
+// Two things are gone. There is no lexicalHalf to take a candidate filter — or a
+// namespace — so the closure below raises a question the way the door does. And
+// BenchmarkIndexedPathsScan_Revert, which lived here at 8cb435c, has no subject any
+// more — IndexedPaths does not exist.
+
+// hybridCandidatePool is the pool width the fixtures scan at. At the earlier columns
+// it is storage's own production constant; the seat count moved into the path's package
+// with the rest of the field, so at THIS column the name is supplied here — in the one
+// file that is allowed to differ between columns — and the benchmark sources that use
+// it stay byte-identical rather than a second production constant being kept in storage
+// to drift from the first. The value is unchanged.
+const hybridCandidatePool = 30
 
 // benchLexicalHalfFunc binds the arguments that differ between the two commits. st is
 // kept in the signature so bench_revert_test.go does not have to change; after the
-// revert nothing in the lexical half consults the vector index.
+// revert nothing in the term derivation consults the vector index.
 //
-// The closure's return is the half's own at this column: the candidate set first —
-// the half returns its retrieval output as a ranking.LexicalSearchCandidates now —
-// then the untruncated score map and the coverage. The one benchmark that
-// destructures it (BenchmarkLexicalHalf_Revert) is forced to differ with it.
-func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, int) (ranking.LexicalSearchCandidates, map[string]float64, TermCoverage) {
+// # What it drives now
+//
+// The term derivation, through the door's own entrance: a question raised of a corpus
+// bound to the project, then Q.ToClex. There is no stage taking a namespace to bind
+// any more, which is the whole of what this shim absorbs at this column — the earlier
+// ones called s.lexicalHalf(namespace, project, query, pool) directly. The benchmark
+// that calls it (BenchmarkLexicalHalf_Revert) stays byte-identical across columns.
+func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, int) (search.C, map[string]float64, TermCoverage) {
 	_ = st
-	return func(q string, limit int) (ranking.LexicalSearchCandidates, map[string]float64, TermCoverage) {
-		qq, err := document.NewQuery(q, nil)
+	return func(q string, limit int) (search.C, map[string]float64, TermCoverage) {
+		corpus := s.corpusFor("ns", "proj")
+		question, err := search.Ask(corpus, q, "content", search.ModeHybrid, limit)
 		if err != nil {
-			return ranking.LexicalSearchCandidates{}, nil, TermCoverage{}
+			return search.C{}, nil, TermCoverage{}
 		}
-		return s.lexicalHalf("ns", "proj", qq, limit)
+		c, derr := question.ToClex()
+		if derr != nil {
+			return search.C{}, nil, TermCoverage{}
+		}
+		return c, nil, corpus.coverageOfTerms()
 	}
 }
 

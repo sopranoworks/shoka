@@ -9,20 +9,18 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// TestNoEmbeddingPathAppliesNoVectorRule is the assertion the two-type split exists
-// to make possible.
+// TestNoEmbeddingPathAppliesNoVectorRule is the assertion the path is arranged to
+// make possible.
 //
 // With no embedding model there is no vector arithmetic anywhere in the search, so
-// there is nothing for a vector rule to protect and none is applied. The lexical
-// half is a ranking.LexicalSearchCandidates, whose method set (enforced by
-// TestAddIsTheOnlyWayIn's R8 in the ranking package) contains no operation that reads
-// a vector — so this is not a promise about what the code does today, it is a
-// property of the type that carries the result.
+// there is nothing for a vector rule to protect and none is applied. The question is
+// ToClex's — a whole derivation, not a damaged ToCvec — and the gate that seats its
+// candidates has no vector rule at all, so there is nothing for a well-meaning hand to
+// hoist over the path (which is what 8cb435c did).
 //
 // What is checked here is the consequence a caller sees: every document BM25 ranked
 // reaches the caller, in BM25's order, with BM25's score, and none of them carries an
@@ -61,7 +59,7 @@ func TestNoEmbeddingPathAppliesNoVectorRule(t *testing.T) {
 
 	// The order the caller gets is BM25's own, not a re-derivation: compare against
 	// the half's output directly rather than against another ordering helper.
-	lexHalf, _, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
+	lexHalf := termsOf(t, s, "ns", "proj", "beacon harbour")
 	wantLexical := make([]string, 0, lexHalf.Len())
 	for _, path := range lexHalf.Keys() {
 		if path != "phrase.md" { // the exact hit is not a lexical-only addition
@@ -78,16 +76,24 @@ func TestNoEmbeddingPathAppliesNoVectorRule(t *testing.T) {
 	require.Equal(t, wantLexical, gotLexical, "BM25's ranking is the result on this path")
 }
 
-// TestLexicalHalfIsUnconstrainedUntilItIsConverted follows one candidate through the
-// seam the split introduced, with the vector index CONFIGURED, POPULATED and READY —
-// the exact condition under which the removed admission rule used to fire.
+// TestATermCandidateTheIndexDoesNotHoldStaysInTheRanking follows one document
+// through the whole derivation, with the vector index CONFIGURED, POPULATED and READY
+// — the exact condition under which the removed admission rule used to fire.
 //
-// The half admits a document the index does not hold, because the lexical set has no
-// vector rule to refuse it with. The conversion refuses it, because what comes after
-// the conversion is MMR and a cosine. And the search still returns it, because being
-// left out of a ranking is not being left out of a result. Three separate facts, one
-// document, asserted in the order they happen.
-func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
+// # What this test used to assert, and why it changed
+//
+// It was TestLexicalHalfIsUnconstrainedUntilItIsConverted, and it asserted three
+// things: the lexical half admits a document the index does not hold; the CONVERSION
+// to the vector-constrained set refuses it; and the search returns it anyway, ranked
+// by nothing. The conversion existed because the two derivations returned two
+// different types and one of them guaranteed a vector.
+//
+// There is one candidate set now and the vector requirement lives where the cosine is
+// computed, so the middle fact has nothing to happen to. The document is admitted, it
+// stays in the ranking through MMR and the fusion — neither of which reads a vector at
+// the shipped parameters — and it reaches the caller with no invented similarity. That
+// is strictly more than it used to get: it used to be ranked by nothing.
+func TestATermCandidateTheIndexDoesNotHoldStaysInTheRanking(t *testing.T) {
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
@@ -107,37 +113,23 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 		[]document.Chunk{mustStoredChunk(t, "indexed.md", 0, wideSpan(), []float64{1, 0, 0, 0})}))
 	s.setVectorProjectReady("ns", "proj")
 
-	// 1. The half admits it — its return IS the set now. No vector, no objection.
-	// (That the set refuses nothing BM25 ranked is
-	// TestNoRankedHitIsLostBecomingACandidate's claim, held against the ranking's
-	// own output.)
-	half, _, _ := s.lexicalHalf("ns", "proj", textQuery(t, "harbour beacon"), hybridCandidatePool)
+	// 1. The gate seats it. No vector, no objection — the gate has no vector rule.
+	q, _ := askProject(t, s, "ns", "proj", "harbour beacon", 0)
+	half, err := q.ToClex()
+	require.NoError(t, err)
 	require.Contains(t, half.Keys(), "unindexed.md", "BM25 reads the working tree")
+	require.False(t, positionOf(half, "unindexed.md").Resolved(),
+		"the term derivation has no partition, so its position names no part")
+	require.Nil(t, positionOf(half, "unindexed.md").Vector())
 
-	// 2. The conversion refuses it, and hands it back rather than dropping it.
-	found := map[string]document.Chunk{
-		"indexed.md": mustStoredChunk(t, "indexed.md", 0, wideSpan(), []float64{1, 0, 0, 0}),
-	}
-	ranked, unranked := ranking.FromLexicalSearchCandidates(half, func(prov document.Chunk) document.Chunk {
-		c, ok := found[prov.Key()]
-		// The search resolves by comparing the position against the stored LINE span;
-		// that comparison is stood in for here, because what this test is about is what
-		// the CONVERSION does with the result, not how the part is found.
-		at := prov.Span().StartLine
-		if !ok || at < c.Span().StartLine || at >= c.Span().EndLine {
-			// No stored part contains the position. The zero Chunk is what says so, and
-			// it is the value the conversion refuses — which is how "the index holds no
-			// part covering this" reaches the rejected side.
-			return document.Chunk{}
-		}
-		return c
-	})
-	require.Contains(t, ranked.Keys(), "indexed.md")
-	require.NotContains(t, ranked.Keys(), "unindexed.md")
-	require.Contains(t, unranked.Keys(), "unindexed.md",
-		"a candidate the ranking cannot measure is returned, not discarded")
+	// 2. It survives the whole derivation, vectorless, because nothing between here
+	//    and the answer takes a cosine over it.
+	fused, _, err := q.ToCvec(ctx)
+	require.NoError(t, err)
+	require.Contains(t, fused.Keys(), "unindexed.md",
+		"a file the index does not hold must still be ranked; that is what 8cb435c lost")
 
-	// 3. The search returns it anyway, ranked by nothing, with no invented similarity.
+	// 3. The search returns it, with no invented similarity.
 	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "harbour beacon", "content", 10)
 	require.NoError(t, err)
 	byPath := map[string]SearchMatch{}
@@ -156,10 +148,10 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 // it was handed: a hit that would have survived as a slice element survives as a
 // candidate, for the inputs the half actually produces.
 //
-// The assembly has two refusal points — a chunk that names nothing, and a duplicate
-// key — that the ranked slice does not, and a candidate refused there would be LOST
-// on the no-embedding path, where withLexical builds the lexical additions from the
-// set. The code argues both unreachable from this input (lexicalRank keys are the
+// The gate has three refusals the ranked slice does not — a chunk that names nothing,
+// a duplicate key, and the seats being taken — and a candidate refused for either of
+// the first two would be LOST on the no-embedding path, where the term derivation IS
+// the answer's ranking. The code argues both unreachable from this input (lexicalRank keys are the
 // term table's paths, unique; termLine returns a recorded line or 0); this is
 // the argument asserted rather than trusted, against the ranking's OWN output —
 // lexicalRank over the same statistics, truncated as the half truncates — key for
@@ -187,18 +179,19 @@ func TestNoRankedHitIsLostBecomingACandidate(t *testing.T) {
 	qterms := lexicalTokens(query)
 
 	// The ranking's own output, computed independently of the half: the same walk
-	// the fallback path performs, ranked and truncated exactly as lexicalHalf does.
+	// the fallback path performs, ranked and truncated exactly as the term retrieval does.
 	projectPath, err := s.getProjectPath("ns", "proj")
 	require.NoError(t, err)
 	stats, err := buildLexicalStats(projectPath)
 	require.NoError(t, err)
 	want := lexicalRank(stats, qterms)
 	require.GreaterOrEqual(t, len(want), 3, "the fixture must rank several documents")
-	if hybridCandidatePool < len(want) {
-		want = want[:hybridCandidatePool]
+	seats := searchSeats(t, s, "ns", "proj")
+	if seats < len(want) {
+		want = want[:seats]
 	}
 
-	set, lex, _ := s.lexicalHalf("ns", "proj", textQuery(t, query), hybridCandidatePool)
+	set := termsOf(t, s, "ns", "proj", query)
 
 	// Key for key, in the ranking's own order — nothing refused, nothing reordered.
 	wantPaths := make([]string, 0, len(want))
@@ -212,11 +205,11 @@ func TestNoRankedHitIsLostBecomingACandidate(t *testing.T) {
 
 	for _, h := range want {
 		// The score, bit for bit — the candidate's relevance is the ranking's own.
-		require.Equal(t, h.Score, set.Relevance(h.Path), "%s: the score must survive untouched", h.Path)
-		require.Equal(t, h.Score, lex[h.Path], "%s: and the score map agrees", h.Path)
+		require.Equal(t, h.Score, set.Evaluation(h.Path), "%s: the score must survive untouched", h.Path)
+		require.True(t, set.Holds(h.Path), "%s: and the derivation seated it", h.Path)
 
 		// The position: the provisional chunk carries exactly what termLine read.
-		pos := lexicalPositionOf(set, h.Path)
+		pos := positionOf(set, h.Path)
 		require.Equal(t, h.Path, pos.Key(), "%s: the candidate names its own document", h.Path)
 		require.Equal(t, stats.termLine(qterms, h.Path), pos.Span().StartLine,
 			"%s: the candidate's position is the scan's own line", h.Path)
@@ -226,17 +219,18 @@ func TestNoRankedHitIsLostBecomingACandidate(t *testing.T) {
 
 	// The line-0 edge, named: the path-only match's position is the document's
 	// start, and it is IN the set.
-	require.Zero(t, lexicalPositionOf(set, "beacon-notes.md").Span().StartLine,
+	require.Zero(t, positionOf(set, "beacon-notes.md").Span().StartLine,
 		"a document matched only by its path positions at line 0 — the honest answer, not a refusal")
 }
 
-// TestSemanticHalfRelevanceIsTheScansOwnSimilarity is the assertion that licenses
-// recomputing the cosine in semanticHalfCandidates.
+// TestSemanticHalfRelevanceIsTheScansOwnSimilarity is the assertion that licenses the
+// gate computing the cosine rather than being handed one.
 //
-// The half is now built through ranking.CalcRelevanceBetween, so the ranking's
-// relevance is a value the ranking computed rather than a number the search asserted.
-// That is only a restructuring if the two numbers are the same number — and they are,
-// exactly: vectorSearchChunksVecs returns a path's best-chunk similarity together with
+// The meaning retrieval hands the gate a CHUNK and no number; the evaluation is
+// computed there, from the question and that chunk, so there is no way for a retrieval
+// to assert a similarity nothing measured. That is only a restructuring if the two
+// numbers are the same number — and they are, exactly: the scan returns a path's
+// best-chunk similarity and the retrieval hands over
 // that same chunk's vector, and the two cosine loops accumulate the same products in
 // the same order over the same operands.
 //
@@ -274,15 +268,20 @@ func TestSemanticHalfRelevanceIsTheScansOwnSimilarity(t *testing.T) {
 	}
 	s.setVectorProjectReady("ns", "proj")
 
-	sem, semChunks, _, err := s.vectorSearchChunksVecs(st, queryEmbeddingFor(t, query), hybridCandidatePool, ranking.LexicalSearchCandidates{})
+	seats := searchSeats(t, s, "ns", "proj")
+	sem, err := s.vectorSearchChunks(st, queryEmbeddingFor(t, query), seats)
 	require.NoError(t, err)
-	require.NotEmpty(t, sem, "the fixture must produce a semantic half to compare")
+	require.NotEmpty(t, sem, "the fixture must produce a meaning retrieval to compare")
 
-	half := semanticHalfCandidates(sem, semChunks, queryEmbeddingFor(t, query), s.log())
-	require.Equal(t, len(sem), half.Len(), "every scan hit is ranked; none is refused")
 	for _, r := range sem {
-		require.Equal(t, r.Similarity, half.Relevance(r.Path),
-			"%s: the recomputed cosine must be the scan's own, bit for bit", r.Path)
+		// What the retrieval hands the gate for this path, and what the gate would
+		// compute from it.
+		v := s.chunkVecsForPath(st, r.Path, queryEmbeddingFor(t, query), document.Chunk{})
+		require.True(t, v.Found, "%s", r.Path)
+		got, cerr := document.Cosine(queryEmbeddingFor(t, query), v.BestChunk)
+		require.NoError(t, cerr)
+		require.Equal(t, r.Similarity, got,
+			"%s: the cosine the gate computes must be the scan's own, bit for bit", r.Path)
 	}
 }
 
@@ -327,34 +326,43 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 	}
 	s.setVectorProjectReady("ns", "proj")
 
-	sem, semChunks, _, err := s.vectorSearchChunksVecs(st, queryEmbeddingFor(t, query), hybridCandidatePool, ranking.LexicalSearchCandidates{})
+	// The retrieval, driven through the derivation that runs it: ToCvec embeds the
+	// question and asks the corpus for its meanings, and the corpus remembers what it
+	// retrieved.
+	q, corpus := askProject(t, s, "ns", "proj", "beacon", 0)
+	fused, _, err := q.ToCvec(ctx)
 	require.NoError(t, err)
-	require.Len(t, sem, 6, "every file clears the floor on this fixture")
+	require.Len(t, corpus.meaning, 6, "every file clears the floor on this fixture")
+	require.Equal(t, 6, fused.Len())
 
-	half := semanticHalfCandidates(sem, semChunks, queryEmbeddingFor(t, query), s.log())
-	require.Equal(t, 6, half.Len())
 	got := map[string]int{}
-	for cd := range half.All() {
+	for cd := range fused.All() {
 		got[cd.Key()] = cd.Chunk().Part().Ordinal()
 	}
 	require.Equal(t, wantOrdinal, got,
 		"each candidate must name the chunk whose vector scored its file")
 
-	// And the ordinal agrees with the span the result reports, which is the other
+	// And the ordinal agrees with the span the retrieval recorded, which is the other
 	// thing that would silently disagree if the chunk were taken from anywhere else.
-	for _, r := range sem {
-		require.Equal(t, wantOrdinal[r.Path]*10, r.StartLine, "%s", r.Path)
+	for path, r := range corpus.meaning {
+		require.Equal(t, wantOrdinal[path]*10, r.StartLine, "%s", path)
 	}
 }
 
-// TestConvertedLexicalCandidateNamesThePartItsTermsAreIn is what
-// TestLexicalCandidateNamesThePartItsTermsAreIn became.
+// TestATermCandidatesPositionIsInThePartItsTermsAreIn is what
+// TestConvertedLexicalCandidateNamesThePartItsTermsAreIn became.
 //
-// That test pinned an attribution the lexical half computed for itself, by partitioning
-// each document a second time. The half no longer does that: it names a POSITION, and
-// the resolution matches that position against the partition the index already holds.
-// So the claim moves to where the part is now decided, and it is the same claim — the
-// part must be the RIGHT one.
+// The claim it pinned was that the CONVERSION resolved a term candidate's position
+// against the stored partition and named the right part. There is no conversion — one
+// candidate set, and the vector requirement moved to the one loop that takes a cosine
+// — so the resolution it performed has no caller.
+//
+// What survives is the claim that mattered and is still checkable: the position the
+// term derivation hands out lands inside the section holding the query terms, and the
+// stored part that CONTAINS that position is that section. The second half is asserted
+// against chunkVecsForPath, which is where containment is still decided (it is what the
+// answer uses to point a reader at a passage), so the property is pinned where it is
+// used rather than through a stage that no longer exists.
 //
 // Engineered as TestSemanticCandidateNamesTheChunkThatScoredIt is: each document puts the
 // query's terms in a different, known section, so a candidate reporting a fixed part, the
@@ -373,7 +381,7 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 // is what the embedder stores in production. Hand-written spans would have been a second
 // opinion about where the sections are, and the point of the test is that there is only
 // one.
-func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
+func TestATermCandidatesPositionIsInThePartItsTermsAreIn(t *testing.T) {
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
@@ -433,11 +441,11 @@ func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 	}
 	s.setVectorProjectReady("ns", "proj")
 
-	lexHalf, _, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
+	lexHalf := termsOf(t, s, "ns", "proj", "beacon harbour")
 	require.Equal(t, 6, lexHalf.Len(), "every document is ranked; the fixture measures all of them")
 
-	// The half hands out LINES inside its own candidates, and there is nothing between
-	// them and the resolution: no parallel map, no conversion.
+	// The derivation hands out LINES inside its own candidates, and there is nothing
+	// between them and the containment test: no parallel map, no conversion.
 	for cd := range lexHalf.All() {
 		at := cd.Chunk().Span().StartLine
 		want := parts[cd.Key()][wantOrdinal[cd.Key()]]
@@ -446,34 +454,28 @@ func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 		require.Less(t, at, want.EndLine, "%s: and not past its end", cd.Key())
 	}
 
-	// The search's own wiring: the position resolves inside the read that yields the
-	// vector, and that read opens no document.
-	chunks := make(map[string]document.Chunk, lexHalf.Len())
+	// Containment, where it is still decided: the stored part holding that line is the
+	// section the terms are in, and the read that decides it opens no document.
+	got := map[string]int{}
 	for cd := range lexHalf.All() {
 		pos := cd.Chunk()
 		v := s.chunkVecsForPath(st, cd.Key(), queryEmbeddingFor(t, query), pos)
 		require.True(t, v.Resolved, "%s: no stored part contains line %d", cd.Key(), pos.Span().StartLine)
-		part, ok := storedPart(cd.Key(), v.At, s.log())
-		require.True(t, ok)
-		chunks[cd.Key()] = part
-	}
-	converted := rankableLexicalHalf(lexHalf, chunks, s.log())
-	require.Equal(t, 6, converted.Len(), "every candidate resolved")
-
-	got := map[string]int{}
-	for cd := range converted.All() {
-		require.True(t, cd.Chunk().Resolved())
-		at := lexicalPositionOf(lexHalf, cd.Key()).Span().StartLine
 		want := parts[cd.Key()][wantOrdinal[cd.Key()]]
-		require.GreaterOrEqual(t, at, want.StartLine,
-			"%s: the position the conversion was given is inside the section holding the terms", cd.Key())
-		require.Less(t, at, want.EndLine, "%s: and not past its end", cd.Key())
-		require.Equal(t, want.StartLine, cd.Chunk().Span().StartLine,
-			"%s: and the resolved candidate's position is that part's own start", cd.Key())
-		got[cd.Key()] = cd.Chunk().Part().Ordinal()
+		require.Equal(t, want.StartLine, v.At.Span().StartLine,
+			"%s: the containing part is the section holding the terms", cd.Key())
+		got[cd.Key()] = v.At.Part().Ordinal()
 	}
 	require.Equal(t, wantOrdinal, got,
-		"each converted candidate must name the part its query terms are in")
+		"the part containing each candidate's position must be the one its query terms are in")
+
+	// The candidate itself stays provisional. Nothing resolved it, because nothing
+	// downstream needs it resolved: MMR at the shipped lambda takes no cosine, the
+	// fusion reads positions, and the answer points the reader at a passage through
+	// the read above.
+	for cd := range lexHalf.All() {
+		require.False(t, cd.Chunk().Resolved(), "%s", cd.Key())
+	}
 }
 
 // TestNoEmbeddingPathReportsNoPosition is §5's other half: a provisional chunk carries a
@@ -495,7 +497,7 @@ func TestNoEmbeddingPathReportsNoPosition(t *testing.T) {
 	}
 	require.False(t, s.VectorConfigured())
 
-	half, _, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
+	half := termsOf(t, s, "ns", "proj", "beacon harbour")
 	require.Positive(t, half.Len())
 	for cd := range half.All() {
 		require.Positive(t, cd.Chunk().Span().StartLine, "%s: the half did find a position", cd.Key())
