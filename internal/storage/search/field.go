@@ -87,6 +87,38 @@ const (
 // the one gate, so a retrieval that ignores it cannot widen what is held.
 const candidateSeats = 30
 
+// Identity is WHICH corpus a field is: the namespace, the project, and the directory
+// the corpus resolved to when the field opened.
+//
+// # It is a value, and it is compared by value
+//
+// Every member is a string and the type is comparable, so `a == b` is the whole of
+// "the same corpus" — which is what sameField asks. Nothing here is a handle, a
+// reader or a pointer: an identity outlives the implementation it was taken from, and
+// a log line, a diagnostic or an error that needs to say which corpus was searched
+// reads it from the field rather than type-asserting the port.
+//
+// # Its fields are exported, and that is not a way in
+//
+// A corpus is implemented outside this package and has to be able to say which project
+// it is (Corpus.Open returns one), so the members must be writable there. What that
+// does not give anyone is a field: `field` is unexported, Ask is the only thing that
+// puts an Identity into one, and it takes it from Open rather than from a caller.
+type Identity struct {
+	// Namespace is the project's namespace.
+	Namespace string
+	// Project is the project's name within it.
+	Project string
+	// Dir is where the corpus resolved to on disk. It is part of the identity
+	// because two projects of the same name in two roots are two corpora, and
+	// because "resolved from the root" is what opening the field DID.
+	Dir string
+}
+
+// String is the identity as a log line spells it: namespace/project, which is this
+// system's own name for a project everywhere else.
+func (i Identity) String() string { return i.Namespace + "/" + i.Project }
+
 // field is CTX: what a question opens, and what tells one question's world from
 // another's.
 //
@@ -109,8 +141,22 @@ const candidateSeats = 30
 type field struct {
 	// phrase is the question as it was asked. Every retrieval takes it from here.
 	phrase string
+	// id is WHICH corpus this is: the namespace, the project and the directory the
+	// corpus resolved to, taken from the corpus when the field opened and held here
+	// as the field's own.
+	//
+	// It is held rather than borrowed because a field has to be able to say what
+	// field it is out of its own contents. One that could only answer "ask the
+	// corpus" would have no answer at all once the referent was gone, and identity
+	// is not a thing to keep by reference to a live implementation: sameField
+	// compares THIS, so two questions of one corpus asked through two
+	// implementations are one field and two questions of different corpora are not,
+	// whatever implementation each holds.
+	id Identity
 	// corpus is what the question was raised of, bound before it was raised and
-	// resolved when the field opened.
+	// resolved when the field opened. It is the WAY TO the corpus — what a retrieval
+	// reaches through when it needs what may have changed — and not what the corpus
+	// IS, which is id.
 	corpus Corpus
 	// searchIn is which side of a document the question is asked of.
 	searchIn SearchIn

@@ -40,12 +40,23 @@ type projectCorpus struct {
 
 	// terms is the term retrieval's output, computed once. Both derivations ask for
 	// it — ToCvec contains ToClex — and the retrieval is a corpus scan, so it is
-	// remembered here rather than run twice. It is NOT a score map beside the
-	// candidates: nothing outside this type reads it, and what the answer reports as
-	// a document's term score it reads from the term derivation's own candidates.
+	// remembered here rather than run twice.
 	terms    []search.Retrieved
 	termsRun bool
 	coverage TermCoverage
+	// byTerms is what the term retrieval measured, by path. It is the number the
+	// answer reports as a document's `lexical` score, and it lives here for the same
+	// reason `meaning` does: what a retrieval measured is the RETRIEVAL's business,
+	// so the answer asks the retrieval rather than looking the path up in a candidate
+	// set. A candidate holds one evaluation and there are two columns to report, so
+	// the alternative is a candidate that grows a field per retrieval — the shape the
+	// path was reorganised to remove.
+	byTerms map[string]float64
+
+	// phrase is what the substring walk retrieved, by path: the row it produced,
+	// which is where the answer's provenance for a document comes from. Same reason
+	// again — the walk remembers what it walked.
+	phrase map[string]SearchMatch
 
 	// vec is what the question's phrase embedded to, kept from the one call the
 	// derivation made. The ANSWER needs it — a substring match's reported similarity
@@ -75,15 +86,20 @@ func (s *FSGitStorage) corpusFor(namespace, projectName string) *projectCorpus {
 // Open resolves the corpus. A project that cannot be resolved is the one failure a
 // question can have before it has retrieved anything, and it is reported here rather
 // than as an empty result.
-func (c *projectCorpus) Open() error {
+func (c *projectCorpus) Open() (search.Identity, error) {
 	dir, err := c.s.getProjectPath(c.namespace, c.project)
 	if err != nil {
-		return err
+		return search.Identity{}, err
 	}
 	c.dir = dir
 	c.st = c.s.vectorForRead(c.namespace, c.project)
 	c.meaning = make(map[string]VectorSearchResult)
-	return nil
+	c.byTerms = make(map[string]float64)
+	c.phrase = make(map[string]SearchMatch)
+	// What the field then holds as its own. The corpus is asked once, here, because
+	// this is the moment the project was resolved; afterwards the field can say which
+	// corpus it is without this value existing at all.
+	return search.Identity{Namespace: c.namespace, Project: c.project, Dir: dir}, nil
 }
 
 // Embedding is what the question's phrase embeds to.
@@ -111,22 +127,28 @@ func (c *projectCorpus) Embedding(ctx context.Context, q search.Q) (*vector.Eval
 }
 
 // Terms is the term retrieval: every document whose terms the question matched, best
-// first, each at the line its most informative matched term first occurs on.
+// first, each pointing at the part of that document which best answers the question,
+// and carrying that part's words.
 //
-// # The position is a line, and it is read rather than counted
+// # Where it points, and why not at the term
 //
-// It comes from the term table the write-side scan recorded when the document landed
-// (index.LexTerm.Line). No file is opened here, nothing is partitioned, and nothing
-// converts a byte offset into a line — see TestNoPlaceConvertsAByteOffsetToALine.
+// At the part the document's OWN chunk vectors say is closest to what was asked — not
+// at the line the matched term is on. A term's position is where the WORD is, not where
+// the ANSWER is: 1820fec measured a judgement being shown a document's title and tags
+// while the sentence it answered with sat at line 36. The document is scored whole by
+// BM25 and determines no passage, so the passage is asked of the one thing that
+// measures passages.
 //
-// # The part is absent, and that is a property of the part
+// A document whose parts cannot be measured — no embedder, a backend that would not
+// answer, a document the indexer has not reached — points at NO position: line 0, the
+// head of the file, and a chunk with no part. 0 is this path's one spelling of "no
+// position was determined" and it is never a claim that the answer is on line 0.
 //
-// A document's line boundaries are a function of its bytes. Its PARTITION is not:
-// chunking.SplitHeadings takes the configured embedder's derived byte bound, so the
-// same bytes partition differently under different embedders, and a document that
-// landed before any embedder was configured has no bound at all. So what this
-// retrieves is a position in a document with no partition, which is what a provisional
-// chunk is. TestThePartitionIsNotAPropertyOfTheDocument holds all three of those.
+// # It reads the documents it points at
+//
+// One read per document it retrieves, at most the field's seats of them, and it is the
+// same read the answer used to make afterwards for the same documents. The words go on
+// the chunk, so nothing reads them again: not the judge, not the answer.
 //
 // # Best-effort
 //
@@ -158,10 +180,7 @@ func (c *projectCorpus) Terms(q search.Q) []search.Retrieved {
 	}
 	out := make([]search.Retrieved, 0, len(ranked))
 	for _, h := range ranked {
-		// termLine runs AFTER the truncation, so the lookup is done at most `seats`
-		// times rather than once per document in the corpus, and it reads the table
-		// already in hand.
-		at, err := document.NewChunk(document.NewFileRef(h.Path), document.Part{}, stats.termLine(qterms, h.Path))
+		at, err := c.answeringPart(q, h.Path)
 		if err != nil {
 			// The only ways this can fail are an empty path and a line below zero,
 			// neither of which the scoring can produce. Reported rather than repaired.
@@ -169,10 +188,28 @@ func (c *projectCorpus) Terms(q search.Q) []search.Retrieved {
 				slog.String("path", h.Path), slog.String("reason", err.Error()))
 			continue
 		}
+		c.byTerms[h.Path] = h.Score
 		out = append(out, search.Retrieved{At: at, Score: h.Score})
 	}
 	c.terms = out
 	return out
+}
+
+// answeringPart is the part of a document that best answers the question, with its
+// words — or the document with no part and no position when nothing can measure it.
+//
+// It is where the term retrieval turns a document into something that points at a
+// passage. The measurement is the store's own (chunkVecsForPath), the read is the one
+// read this candidate costs, and both states are ordinary.
+func (c *projectCorpus) answeringPart(q search.Q, path string) (document.Chunk, error) {
+	file := document.NewFileRef(path)
+	v := c.bestChunkFor(q, path)
+	if !v.Found {
+		return document.NewChunk(file, document.Part{}, 0, c.headText(path))
+	}
+	best := v.BestChunk
+	return document.NewStoredChunk(file, best.Part().Ordinal(), best.Span(), best.Vector(),
+		c.chunkText(path, v.Best.StartLine, v.Best.EndLine))
 }
 
 // Meanings is the cosine retrieval: the part of each file whose vector is closest to
@@ -201,41 +238,70 @@ func (c *projectCorpus) Meanings(_ context.Context, q search.Q) ([]document.Chun
 		if !v.Found {
 			continue
 		}
+		// The record holds a span and a vector and no words, so the part is built
+		// again with the words it spans. This is the one read a meaning candidate
+		// costs, and it is the read the answer used to make for the same part after
+		// the ranking was over.
+		best := v.BestChunk
+		at, cerr := document.NewStoredChunk(best.File(), best.Part().Ordinal(), best.Span(),
+			best.Vector(), c.chunkText(r.Path, r.StartLine, r.EndLine))
+		if cerr != nil {
+			c.s.log().Debug("meaning retrieval: part names nothing",
+				slog.String("path", r.Path), slog.String("reason", cerr.Error()))
+			continue
+		}
 		c.meaning[r.Path] = r
-		out = append(out, v.BestChunk)
+		out = append(out, at)
 	}
 	return out, nil
 }
 
-// Passage is the text of what a candidate points at, for the judge.
+// Phrase is the substring walk: every document that contains the question's words, in
+// walk order, each at the line those words are on, carrying them in their context.
 //
-// A resolved candidate names a part, so the passage is that part's lines; a
-// provisional one names a document and a position, so it is the document's head —
-// which is what the term retrieval has always had to show, because BM25 scores a
-// whole document and determines no passage.
-func (c *projectCorpus) Passage(_ search.Q, at document.Chunk) string {
-	if at.Resolved() {
-		span := at.Span()
-		return c.chunkText(at.Key(), span.StartLine, span.EndLine)
+// # It reads nothing extra
+//
+// The walk opened every document it matched — that is how it decided they match — and
+// it produced the line and the excerpt while it had them open. So what this returns is
+// what the walk already made, turned into positions; the walk's rows are remembered
+// beside it because the ANSWER asks which documents it retrieved, and that is the
+// retrieval's business rather than a candidate's.
+//
+// # A filename-only match names no position in the document
+//
+// Its words are in the name and not in the text, so there is no line and no excerpt:
+// line 0, no words. The contract says exactly this (docs/contracts/mcp-v1.md:486-488),
+// and it is why the phrase instrument's one value is containment rather than a
+// measurement of anything.
+func (c *projectCorpus) Phrase(q search.Q) ([]search.Retrieved, error) {
+	dq, err := document.NewQuery(q.Text(), nil)
+	if err != nil {
+		return nil, err
 	}
-	return c.headText(at.Key())
+	found, err := c.s.SearchFiles(c.namespace, c.project, dq, q.SearchIn().String())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]search.Retrieved, 0, len(found))
+	for _, m := range found {
+		at, cerr := document.NewChunk(document.NewFileRef(m.Path), document.Part{}, m.Offset, m.Snippet)
+		if cerr != nil {
+			c.s.log().Debug("phrase retrieval: position names nothing",
+				slog.String("path", m.Path), slog.String("reason", cerr.Error()))
+			continue
+		}
+		c.phrase[m.Path] = m
+		// Containment is not a measurement: the walk answers yes, and 1 is the whole
+		// of what it measured. Nothing reads it — see Q.ToCexact.
+		out = append(out, search.Retrieved{At: at, Score: 1})
+	}
+	return out, nil
 }
 
 // Judge is the reranker this deployment has, or nil for one that has none.
 func (c *projectCorpus) Judge() search.Judge { return c.s.rerankJudge() }
 
 // -- what the ANSWER asks, which is not part of the path --------------------------
-
-// substrings is the exact retrieval: the walk, unchanged byte for byte. It is the
-// answer's material rather than the derivation's — the two derivations are BM25 and
-// the cosine — and it is here so the door needs no namespace either.
-func (c *projectCorpus) substrings(q search.Q) ([]SearchMatch, error) {
-	dq, err := document.NewQuery(q.Text(), nil)
-	if err != nil {
-		return nil, err
-	}
-	return c.s.SearchFiles(c.namespace, c.project, dq, q.SearchIn().String())
-}
 
 // coverageOfTerms is which of the question's terms exist in the corpus at all. It is
 // a property of the QUESTION and the corpus, so it does not vary with the limit or the
@@ -249,8 +315,31 @@ func (c *projectCorpus) retrievedByMeaning(path string) (VectorSearchResult, boo
 	return r, ok
 }
 
+// retrievedByTerms is what the term retrieval measured for a path, and whether it
+// retrieved it at all. It is the `lexical` column of the answer.
+//
+// The two facts are separate on purpose: a document the retrieval did not reach and a
+// document it scored at zero are different things about a search, and reporting them
+// alike would put a number on a document nothing measured.
+func (c *projectCorpus) retrievedByTerms(path string) (float64, bool) {
+	v, ok := c.byTerms[path]
+	return v, ok
+}
+
+// retrievedByPhrase is the row the substring walk produced for a path, and whether it
+// walked to it at all. It is the answer's `exact` provenance.
+func (c *projectCorpus) retrievedByPhrase(path string) (SearchMatch, bool) {
+	m, ok := c.phrase[path]
+	return m, ok
+}
+
 // bestChunkFor is the file's highest-scoring part against the question — the
 // similarity the answer reports for a substring match, and the chunk span beside it.
+//
+// What it measures against is what the question's phrase embedded to, kept from the
+// one call the derivation made — not whatever the passed question happens to carry,
+// because the question the door holds is the unembedded one. A corpus with nothing
+// embedded, or one whose question was never embedded, measures nothing and says so.
 func (c *projectCorpus) bestChunkFor(q search.Q, path string) pathChunkView {
 	if c.st == nil {
 		return pathChunkView{}
@@ -261,9 +350,6 @@ func (c *projectCorpus) bestChunkFor(q search.Q, path string) pathChunkView {
 	}
 	return c.s.chunkVecsForPath(c.st, path, dq, document.Chunk{})
 }
-
-// hasChunkIndex reports whether the project has anything embedded at all.
-func (c *projectCorpus) hasChunkIndex() bool { return c.st != nil }
 
 // chunkText reads a file's [startLine,endLine) lines and returns a trimmed,
 // length-capped excerpt. Best-effort: "" on any read error.

@@ -27,9 +27,15 @@ import (
 // a ranking of its own would be the assembly this change removes, one layer further
 // down.
 type Corpus interface {
-	// Open resolves the corpus, or says why it cannot be resolved. It is called
-	// once, by Ask, as the field opens; nothing calls it again.
-	Open() error
+	// Open resolves the corpus and says which corpus it is, or says why it cannot be
+	// resolved. It is called once, by Ask, as the field opens; nothing calls it
+	// again, and the identity it returns is what the field then holds as its own.
+	Open() (Identity, error)
+	// Phrase is what the substring walk retrieved: every document that contains the
+	// question's words, in walk order, each at the line the words are on and
+	// carrying the words in their context. Its instrument is containment, so its
+	// scale has one value on it — see Q.ToCexact.
+	Phrase(q Q) ([]Retrieved, error)
 	// Embedding is what the question's phrase embeds to, or the reason it could
 	// not be embedded. A nil vector with a nil error is a corpus with no embedder
 	// configured, which is ordinary and is what makes the question ToClex's.
@@ -41,12 +47,9 @@ type Corpus interface {
 	Terms(q Q) []Retrieved
 	// Meanings is what the cosine scan retrieved: the parts whose vectors are
 	// closest to the question's, best first, each carrying the vector it was
-	// measured by. The evaluation is not returned with them because the gate
-	// computes it — see C.admit.
+	// measured by and the words of the part it measured. The evaluation is not
+	// returned with them because the derivation computes it — see Q.ToCvec.
 	Meanings(ctx context.Context, q Q) ([]document.Chunk, error)
-	// Passage is the text of what a candidate points at, for the judge. It is the
-	// one place the derivation needs a document's words rather than its position.
-	Passage(q Q, at document.Chunk) string
 	// Judge is the reranker this corpus has, or nil for one that has none.
 	Judge() Judge
 }
@@ -59,10 +62,11 @@ type Corpus interface {
 // has to be able to say what it found. What it cannot do with them is put anything in
 // a C: the gate is unexported, and this type has no path to one.
 type Retrieved struct {
-	// At is the position the retrieval points at: the document, and the line its
-	// instrument found. A line, because that is what the scan that produced it
-	// recorded when the document landed and what every surface that reports one
-	// reports; nothing converts it, here or after.
+	// At is what the retrieval points at: the document, the line its instrument
+	// found, and the WORDS there. A line, because that is the unit every surface
+	// reporting a position reports and nothing converts it, here or after; the
+	// words, because a retrieval that found something had the document open to find
+	// it, and taking them then is one read rather than a second one later.
 	At document.Chunk
 	// Score is what that retrieval measured, on its own scale.
 	Score float64
@@ -110,7 +114,8 @@ func Ask(corpus Corpus, phrase, searchIn string, mode Mode, limit int) (Q, error
 	if err != nil {
 		return Q{}, err
 	}
-	if err := corpus.Open(); err != nil {
+	id, err := corpus.Open()
+	if err != nil {
 		return Q{}, err
 	}
 	seats := limit
@@ -119,6 +124,7 @@ func Ask(corpus Corpus, phrase, searchIn string, mode Mode, limit int) (Q, error
 	}
 	return Q{in: field{
 		phrase:   phrase,
+		id:       id,
 		corpus:   corpus,
 		searchIn: in,
 		mode:     mode,
@@ -135,6 +141,11 @@ func (q Q) Text() string { return q.in.phrase }
 // a Q stand on either side of document.Cosine exactly as a chunk does, boxing
 // nothing.
 func (q Q) Vector() *vector.EvaluationVector { return q.vec }
+
+// Corpus is WHICH corpus this question was raised of — the field's own identity, not
+// the implementation it reaches through. It is what a log line, a diagnostic or an
+// error says about a search, and it is the whole of what sameField compares.
+func (q Q) Corpus() Identity { return q.in.id }
 
 // SearchIn is which side of a document this question is asked of.
 func (q Q) SearchIn() SearchIn { return q.in.searchIn }

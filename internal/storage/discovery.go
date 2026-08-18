@@ -212,13 +212,6 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document
 
 	q := strings.ToLower(query.Text())
 	matches := []SearchMatch{}
-	// The content matches whose line is still to be named, and where each of them sits
-	// in matches. Parallel slices rather than a struct: they are consumed together,
-	// once, immediately after the walk.
-	var (
-		asked     []index.LineQuery
-		positions []int
-	)
 
 	// Full-text fast path (I2, decision A — gated-walk): when content is searched,
 	// the query has at least one bigram, and the project's derivative index is
@@ -237,12 +230,6 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document
 		// gate is whether the index may narrow which files are READ. It is the
 		// project-wide health check, because skipping a read on a stale record
 		// would be a false negative for the whole search.
-		//
-		// Asking a MATCHED file where its lines begin is not gated the same way, and
-		// must not be: it is not a decision about which files are searched, it is a
-		// fact about one file, and it is checked against that file's own bytes (the
-		// stored etag) rather than against the project's commit. Under the stronger
-		// condition, every position an unswept project reported would be 0.
 		gate bool
 	)
 	if searchesContent {
@@ -285,10 +272,12 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document
 
 		contentMatch := false
 		snippet := ""
-		// Where the match is, and in which bytes: held until the walk is done, then
-		// turned into a line for every match at once. A match is appended with the
-		// zero offset, which is what it keeps if nothing usable is stored for it.
-		matchAt, matchEtag := 0, ""
+		// The line the match is on, found where the match was found. This walk has the
+		// document open — it read it to decide whether it matches at all — so the line
+		// is the line the words were seen on, and there is nothing to look up, nothing
+		// to check the bytes against, and no window in which a record could describe
+		// other bytes.
+		matchLine := 0
 		if searchesContent {
 			// Gate the content read on the index: skip only when it definitively
 			// knows this file cannot contain the query (record present AND its
@@ -305,20 +294,14 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document
 				data, readErr := os.ReadFile(p)
 				if readErr == nil && strings.Contains(strings.ToLower(string(data)), q) {
 					contentMatch = true
-					snippet, matchAt = makeSnippet(string(data), q)
-					// The walk holds a byte position and the store holds where this
-					// document's lines begin, so naming the line is a lookup in the
-					// second with the first — but only if what is stored describes
-					// THESE bytes, which the etag beside them says exactly. The
-					// question is asked after the walk, for every match at once
-					// (LinesAt): one read transaction per search rather than one per
-					// matching file.
-					matchEtag = sha256Hex(data)
+					snippet, matchLine = makeSnippet(string(data), q)
 				}
 			}
 		}
 
-		before := len(matches)
+		// A filename-only match names no position in the document — the query's words
+		// are not in it — so its offset stays 0, which is this path's one spelling of
+		// "no position was determined".
 		switch searchIn {
 		case "filename":
 			if nameMatch {
@@ -326,30 +309,21 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document
 			}
 		case "content":
 			if contentMatch {
-				matches = append(matches, SearchMatch{Path: rel, Snippet: snippet})
+				matches = append(matches, SearchMatch{Path: rel, Snippet: snippet, Offset: matchLine})
 			}
 		default: // both
 			if nameMatch || contentMatch {
-				matches = append(matches, SearchMatch{Path: rel, Snippet: snippet})
+				m := SearchMatch{Path: rel, Snippet: snippet}
+				if contentMatch {
+					m.Offset = matchLine
+				}
+				matches = append(matches, m)
 			}
-		}
-		if contentMatch && ix != nil && len(matches) > before {
-			positions = append(positions, len(matches)-1)
-			asked = append(asked, index.LineQuery{Path: rel, Etag: matchEtag, Offset: matchAt})
 		}
 		return nil
 	})
 	if walkErr != nil {
 		return nil, fmt.Errorf("failed to search files: %w", walkErr)
-	}
-
-	// One transaction, every content match's line at once. A match whose document has
-	// no stored boundaries, or whose boundaries were taken from other bytes, keeps the
-	// 0 it was appended with.
-	if ix != nil {
-		for i, line := range ix.LinesAt(asked) {
-			matches[positions[i]].Offset = line
-		}
 	}
 
 	return matches, nil
@@ -364,32 +338,103 @@ func (s *FSGitStorage) SearchFastpathStats() (fastpath, fallback int64) {
 	return s.searchFastpath.Load(), s.searchFallback.Load()
 }
 
-// makeSnippet returns up to snippetRunes runes of context on each side of the
-// first (case-insensitive) occurrence of queryLower in content, plus the BYTE
-// OFFSET of that occurrence. It is rune-aware so multibyte content (e.g.
-// Japanese) is never split mid-rune. A non-match returns ("", 0).
+// makeSnippet returns up to snippetRunes runes of context on each side of the first
+// (case-insensitive) occurrence of queryLower in content, plus the 0-BASED LINE that
+// occurrence starts on. It is rune-aware so multibyte content (e.g. Japanese) is never
+// split mid-rune. A non-match returns ("", 0).
 //
-// The offset is a byte offset and not a line because this is the one place a
-// position is FOUND rather than reported: the caller turns it into a line by
-// looking it up in the line starts recorded when the document landed. Counting
-// the newlines before it here would be a second answer to a question already
-// settled, and settled where the document was already in hand.
+// # The line is where the match was found, not something the offset was turned into
+//
+// Nothing here converts a byte position into a line, and nothing counts newlines:
+// phraseAt looks for the query IN THE LINES, so the line is the index of the line it
+// found it on, and the position within that line is a position within a line. The
+// window is then taken from the lines around it. There is no byte offset into the
+// document at any point, so there is nothing to convert — see
+// TestNoPlaceConvertsAByteOffsetToALine.
+//
+// This used to hold a byte offset and hand it to the store, which named the line from
+// the boundaries it recorded when the document landed, verified against a hash of the
+// bytes the walk had just read. The walk already has the document — it read it to
+// decide whether it matches — so the store was being asked a question the caller could
+// answer, at the price of hashing every matching file (15.4 MB per search for one
+// common term on the live corpus) and a window in which the recorded boundaries
+// described other bytes and the position degraded to 0.
 func makeSnippet(content, queryLower string) (string, int) {
-	bidx := strings.Index(strings.ToLower(content), queryLower)
-	if bidx < 0 {
+	lines := strings.Split(content, "\n")
+	startLine, startAt, endLine, endAt := phraseAt(lines, queryLower)
+	if startLine < 0 {
 		return "", 0
 	}
-	ridx := len([]rune(content[:bidx]))
-	qLen := len([]rune(content[bidx : bidx+len(queryLower)]))
 
-	runes := []rune(content)
-	start := ridx - snippetRunes
-	if start < 0 {
-		start = 0
+	// The matched text itself, which is always in the window whatever it costs.
+	mid := lines[startLine][startAt:]
+	if startLine == endLine {
+		mid = lines[startLine][startAt:endAt]
+	} else {
+		mid = strings.Join(append(append([]string{mid}, lines[startLine+1:endLine]...),
+			lines[endLine][:endAt]), "\n")
 	}
-	end := ridx + qLen + snippetRunes
-	if end > len(runes) {
-		end = len(runes)
+
+	// Up to snippetRunes runes before it, taken from its own line and then from the
+	// lines above until there are enough or the document begins.
+	head := []rune(lines[startLine][:startAt])
+	for i := startLine - 1; i >= 0 && len(head) < snippetRunes; i-- {
+		head = append([]rune(lines[i]+"\n"), head...)
 	}
-	return strings.TrimSpace(string(runes[start:end])), bidx
+	if len(head) > snippetRunes {
+		head = head[len(head)-snippetRunes:]
+	}
+
+	// And up to snippetRunes after it, the same way, downwards.
+	tail := []rune(lines[endLine][endAt:])
+	for i := endLine + 1; i < len(lines) && len(tail) < snippetRunes; i++ {
+		tail = append(tail, []rune("\n"+lines[i])...)
+	}
+	if len(tail) > snippetRunes {
+		tail = tail[:snippetRunes]
+	}
+
+	return strings.TrimSpace(string(head) + mid + string(tail)), startLine
+}
+
+// phraseAt finds the first occurrence of q (already lower-cased) in lines, and returns
+// where it starts and ends: the line and the byte offset within that line, for each
+// end. A query with no newline in it ends on the line it starts on. It returns a
+// negative start line for no occurrence.
+//
+// It is written over lines rather than over the document's bytes because a line found
+// is a line, and a byte offset found is something that has to be converted into one.
+// The two agree exactly: strings.Split on the newline yields the same lines the
+// document has, in order, so the first line holding the query holds the document's
+// first occurrence of it.
+//
+// A query that spans a line break is handled here rather than excluded: it is rare and
+// it is legal, the walk's own containment test admits it, and a match the walk admits
+// must get a position from the same place every other match gets one.
+func phraseAt(lines []string, q string) (startLine, startAt, endLine, endAt int) {
+	parts := strings.Split(q, "\n")
+	last := len(parts) - 1
+	for i := range lines {
+		low := strings.ToLower(lines[i])
+		if last == 0 {
+			if at := strings.Index(low, q); at >= 0 {
+				return i, at, i, at + len(q)
+			}
+			continue
+		}
+		if i+last >= len(lines) || !strings.HasSuffix(low, parts[0]) {
+			continue
+		}
+		matched := true
+		for k := 1; k < last; k++ {
+			if strings.ToLower(lines[i+k]) != parts[k] {
+				matched = false
+				break
+			}
+		}
+		if matched && strings.HasPrefix(strings.ToLower(lines[i+last]), parts[last]) {
+			return i, len(low) - len(parts[0]), i + last, len(parts[last])
+		}
+	}
+	return -1, 0, 0, 0
 }

@@ -135,18 +135,28 @@ const (
 // every file and the lexical half answers from the corpus walk — both correct, both
 // slower, both already the "no index yet" path.
 //
-// 3 is the file_lines bucket (lines.go): where each document's lines begin, which a
-// search looks a byte position up in instead of counting. A version-2 store has no such
-// bucket, which is not wrong — every position it reports is 0, the absence of a position
-// — but it is silently WORSE, and it stays worse for as long as the file is not
-// rewritten, because no narrow trigger can ask "are these boundaries missing or is this
-// project's every match on line 0?". The bump is what makes the sweep re-derive them.
-// Same walk, same absence of embedding, same degraded-but-correct window as 2.
+// 3 was the file_lines bucket: where each document's lines begin, which the substring
+// walk looked a byte position up in instead of counting. It is GONE — the walk reads the
+// document to decide whether it matches at all, so it has the line where it has the
+// match, and there was never a second party to ask. Nothing else read those boundaries,
+// so nothing replaces them.
+//
+// The version is NOT rolled back and is NOT bumped again. A store written at 3 is read
+// by this build exactly as a store written after it is: every bucket this build reads is
+// present and holds the same bytes, and the file_lines bucket it also holds is simply not
+// opened. Bumping would throw away every project's bigram records and postings to
+// re-derive data that is perfectly good; rolling back would make two different layouts
+// share one number. What a version-3 store keeps is one bucket of dead bytes, until the
+// next wholesale rebuild, which drops it (ReplaceAll).
 const CurrentSchemaVersion = "3"
 
 const (
 	metaBucket  = "_meta"
 	filesBucket = "files"
+	// deadLinesBucket is the file_lines bucket a store written at schema 3 may still
+	// hold. Nothing reads it; ReplaceAll drops it. It is named here so the one place
+	// that knows the name is the one place that deletes it.
+	deadLinesBucket = "file_lines"
 )
 
 // Errors returned by the package, mirroring the catalog's disposition ladder so
@@ -261,15 +271,14 @@ func (idx *Index) Close() error {
 func (idx *Index) Path() string { return idx.path }
 
 // PutRecord inserts or updates the record at a within-project path, together with the
-// document's BM25 statistics and its line boundaries. The path is normalised to
-// forward-slash form (no leading "/").
+// document's BM25 statistics. The path is normalised to forward-slash form (no leading
+// "/").
 //
-// One transaction for all three. The bigram record, the lexical statistics and the line
-// starts are derived from the same bytes at the same moment, and a crash that left one
-// written and another not would leave a document findable by substring and unfindable by
-// term, or matched at a position belonging to other bytes — so they commit together or
-// not at all.
-func (idx *Index) PutRecord(p string, rec IndexRecord, lex LexDoc, lines LineIndex) error {
+// One transaction for both. The bigram record and the lexical statistics are derived
+// from the same bytes at the same moment, and a crash that left one written and another
+// not would leave a document findable by substring and unfindable by term — so they
+// commit together or not at all.
+func (idx *Index) PutRecord(p string, rec IndexRecord, lex LexDoc) error {
 	np := normalizePath(p)
 	if np == "" {
 		return fmt.Errorf("index: cannot put a record at an empty path")
@@ -286,10 +295,7 @@ func (idx *Index) PutRecord(p string, rec IndexRecord, lex LexDoc, lines LineInd
 		if perr := b.Put([]byte(np), val); perr != nil {
 			return perr
 		}
-		if lerr := putLex(tx, np, lex); lerr != nil {
-			return lerr
-		}
-		return putLines(tx, np, lines)
+		return putLex(tx, np, lex)
 	})
 }
 
@@ -309,12 +315,8 @@ func (idx *Index) DeleteRecord(p string) error {
 		// The document's postings go with it. A posting left behind would keep the
 		// document scoring for terms it no longer has anywhere — and would keep
 		// inflating those terms' df, which is a corpus-wide error from a single-file
-		// operation. Its line boundaries go too: they describe bytes that are gone,
-		// and a path that comes back is a different document.
-		if lerr := deleteLex(tx, np); lerr != nil {
-			return lerr
-		}
-		return deleteLines(tx, np)
+		// operation.
+		return deleteLex(tx, np)
 	})
 }
 
@@ -349,7 +351,7 @@ func (idx *Index) GetRecord(p string) (IndexRecord, bool, error) {
 // rebuild the repair sweep performs from working-tree bytes (I1 build order §3.3,
 // decision 4): the files bucket is dropped and recreated so stale paths cannot
 // survive, then every record is written and the marker advanced — all-or-nothing.
-func (idx *Index) ReplaceAll(records map[string]IndexRecord, lex map[string]LexDoc, lines map[string]LineIndex, commit string) error {
+func (idx *Index) ReplaceAll(records map[string]IndexRecord, lex map[string]LexDoc, commit string) error {
 	return idx.db.Update(func(tx *bolt.Tx) error {
 		if b := tx.Bucket([]byte(filesBucket)); b != nil {
 			if err := tx.DeleteBucket([]byte(filesBucket)); err != nil {
@@ -379,8 +381,13 @@ func (idx *Index) ReplaceAll(records map[string]IndexRecord, lex map[string]LexD
 		if lerr := replaceAllLex(tx, lex); lerr != nil {
 			return lerr
 		}
-		if lerr := replaceAllLines(tx, lines); lerr != nil {
-			return lerr
+		// A store written before the boundaries went holds a file_lines bucket nothing
+		// opens. A wholesale rebuild is the moment to reclaim it: dropped here, never
+		// created again, and absent from every store this build writes.
+		if tx.Bucket([]byte(deadLinesBucket)) != nil {
+			if derr := tx.DeleteBucket([]byte(deadLinesBucket)); derr != nil {
+				return derr
+			}
 		}
 		meta, err := tx.CreateBucketIfNotExists([]byte(metaBucket))
 		if err != nil {

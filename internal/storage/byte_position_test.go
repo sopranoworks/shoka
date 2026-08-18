@@ -45,26 +45,39 @@ import (
 //
 // # What it asserts now
 //
-// A line is made in ONE place, and that place is the write-side scan, which walks a
-// document once when it lands and records where its lines begin. No function in
-// internal/storage may
+// The prohibition is what it has always been — nothing turns a byte position into a line
+// — and no function in internal/storage may
 //
 //   - count newlines — Count(…, "\n") — or take the length of a newline Split, which is
 //     the same count spelled differently; or
 //   - advance anything under a newline comparison, which is the count written by hand.
 //
-// The second rule is the one that needs an exception, and lexicalScan is it: that IS the
-// write-side scan, and the exception is the anchor's subject rather than a hole in it. It
-// never receives a byte offset — it is handed a document's text — so the test's name stays
-// literally true of it.
+// The one exception is lexicalScan, which IS the write-side scan: it is handed a
+// document's text, never a byte offset from a search, and the line it counts is the line
+// a term begins on, recorded when the document lands.
+//
+// # What changed under it
+//
+// Its MESSAGE did, because the arrangement it described is gone. It used to say that a
+// search names a line by looking a byte position up in what the write-side scan
+// recorded. There is no such lookup: the substring walk reads the document to decide
+// whether it matches at all, so it looks for the query IN THE LINES (phraseAt), and the
+// line it reports is the index of the line it found the words on. That is not a
+// conversion — there is no byte position into the document at any point in it — and it is
+// why removing the recorded boundaries, the per-search hash that validated them and the
+// degradation to position 0 when they described other bytes took nothing away.
 //
 // # What it does not catch
 //
 // A conversion could still be written as a loop over a slice with a switch instead of an
-// if, or by a helper in another package. Syntax anchors are floors. The ceiling is
-// behavioural and is TestTheWalkNamesItsLineFromTheRecord, which poisons the recorded line
-// boundaries and requires the walk to report the poisoned line: anything that counted for
-// itself would report the true one and fail.
+// if, or by a helper in another package. Nor does it distinguish a line found by looking
+// in lines from one derived from a byte offset by accumulating line lengths — the second
+// mentions no newline literal and would pass. Syntax anchors are floors.
+//
+// The ceiling is behavioural and is TestTheWalkNamesItsLineFromTheDocumentItRead, which
+// makes the index describe a document that does not exist and requires the walk to report
+// the truth anyway, and TestASubstringMatchNeedsNoIndexForItsPosition, which moves a file
+// under the index and requires the position to move with the file.
 func TestNoPlaceConvertsAByteOffsetToALine(t *testing.T) {
 	// The single function permitted to advance a position under a newline comparison.
 	const makesTheLines = "lexicalScan"
@@ -128,9 +141,9 @@ func TestNoPlaceConvertsAByteOffsetToALine(t *testing.T) {
 	require.GreaterOrEqual(t, scanned, 40,
 		"the scan found %d source files under internal/storage; the walker is broken", scanned)
 	require.Empty(t, found,
-		"a line is made where a document lands, in "+makesTheLines+", and nowhere else: "+
-			"a search names a line by looking up a byte position in what that scan recorded, "+
-			"and counts nothing")
+		"nothing turns a byte position into a line: a search that reads a document finds its "+
+			"match in that document's lines and reports the line it found it on, and the only "+
+			"line ever counted is counted in "+makesTheLines+", where a document lands")
 }
 
 // calleeName returns the called function's own name — Count for both strings.Count and
@@ -165,15 +178,17 @@ func mentionsNewline(exprs ...ast.Expr) bool {
 	return false
 }
 
-// TestTheResolutionOpensNoDocument is the behavioural half, and it is not an argument
+// TestTheResolutionNeedsNoDocument is the behavioural half, and it is not an argument
 // about which functions are called — it removes the documents from the working tree and
-// resolves anyway.
+// derives anyway.
 //
-// Both halves of the search's position handling survive that: the lexical half scores
-// from the maintained BM25 statistics (361045d) and the resolution compares the position
-// against the stored line spans. If either still read the file, every assertion below
-// would fail on a missing file rather than pass on a wrong number.
-func TestTheResolutionOpensNoDocument(t *testing.T) {
+// Everything that DECIDES survives that: the term derivation scores from the maintained
+// BM25 statistics (361045d) and names its part from the stored spans and vectors. The one
+// thing that does not survive is the candidate's WORDS, and that is the point of carrying
+// them — words come from the document, so a document that is gone has none to give, and
+// the candidate says so by carrying nothing rather than by pointing at a file nobody can
+// open.
+func TestTheResolutionNeedsNoDocument(t *testing.T) {
 	s, st, parts := bytePositionFixture(t)
 
 	projectPath, err := s.getProjectPath("ns", "proj")
@@ -185,34 +200,28 @@ func TestTheResolutionOpensNoDocument(t *testing.T) {
 	lexHalf := termsOf(t, s, "ns", "proj", "beacon harbour")
 	require.Equal(t, len(parts), lexHalf.Len(), "the term derivation scores from the index, not the tree")
 
-	query := []float64{1, 0, 0, 0}
 	for cd := range lexHalf.All() {
-		pos := cd.Chunk()
-		v := s.chunkVecsForPath(st, cd.Key(), queryEmbeddingFor(t, query), pos)
-		require.True(t, v.Resolved,
-			"%s: line %d fell in no stored span — with the file gone there is nothing else to ask",
-			cd.Key(), pos.Span().StartLine)
+		at := cd.Chunk()
+		require.True(t, at.Resolved(),
+			"%s: the part comes from the store, which still holds it", cd.Key())
+		require.NotNil(t, at.Vector(), "%s: and the part's own vector with it", cd.Key())
+		require.Empty(t, at.Text(),
+			"%s: the words come from the document, and the document is gone", cd.Key())
 
-		want := parts[cd.Key()]
-		require.Equal(t, want.Ordinal, v.At.Part().Ordinal(), "%s: the part containing the position", cd.Key())
-
-		ch := v.At
-		require.NotEmpty(t, ch.Key(), "%s: the containing part names its document", cd.Key())
-		require.True(t, ch.Resolved(), "%s: and it names a part", cd.Key())
-		require.Equal(t, want.Ordinal, ch.Part().Ordinal())
-		require.Equal(t, want.StartLine, ch.Span().StartLine,
-			"%s: and the resolved chunk's position is that part's own start", cd.Key())
-
-		// The vector travels by reference from the record the resolution read, as it
-		// always has — resolution carries the SAME *EvaluationVector through, so the
-		// candidate and the record name one array. Checked rather than assumed: the
-		// path's own re-emissions are covered by search/aliasing_test.go, and this is
-		// the seam that feeds them.
-		require.NotNil(t, ch.Vector())
-		require.Same(t, v.At.Vector(), ch.Vector(),
-			"%s: resolution must carry the record's vector, not copy it", cd.Key())
-		require.Same(t, &v.At.Vector().Values()[0], &ch.Vector().Values()[0],
-			"%s: the candidate's vector must share the record's array, not copy it", cd.Key())
+		// The span is a stored part's own, not something derived from a document
+		// nobody can read.
+		stored, ferr := st.FileChunks(cd.Key())
+		require.NoError(t, ferr)
+		var found bool
+		for _, c := range stored {
+			if c.Part().Ordinal() == at.Part().Ordinal() {
+				require.Equal(t, c.Span(), at.Span(), "%s: the part's own span", cd.Key())
+				require.Equal(t, c.Vector().Values(), at.Vector().Values(),
+					"%s: and the part's own vector", cd.Key())
+				found = true
+			}
+		}
+		require.True(t, found, "%s: the part the candidate names is one the store holds", cd.Key())
 	}
 }
 
@@ -301,79 +310,80 @@ func bytePositionFixture(t *testing.T) (*FSGitStorage, *vectorindex.Store, map[s
 	return s, st, parts
 }
 
-// TestTheWalkNamesItsLineFromTheRecord is the behavioural half of the anchor above, and
-// it is not an argument about which functions are called: it POISONS the recorded line
-// boundaries and requires the walk to report the poisoned line.
+// TestTheWalkNamesItsLineFromTheDocumentItRead is the behavioural half of the anchor
+// above, and it is not an argument about which functions are called: it makes the index
+// say something else and requires the walk to report the truth anyway.
 //
-// A walk that counted for itself would report the true one — line 4 here — and fail. So
-// this holds for any implementation, including one that spells the count in a way the
-// parser anchor cannot see.
-func TestTheWalkNamesItsLineFromTheRecord(t *testing.T) {
+// The predecessor asserted the opposite — it poisoned recorded line boundaries and
+// required the walk to report the POISONED line, because the line came from a record.
+// There is no record any more. The walk reads the document to decide whether it matches
+// at all, so the line it reports is the line it saw the words on, and no stored thing can
+// move it. What survives from the predecessor is its method: an implementation that got
+// its line from somewhere else fails this, whatever the parser anchor can or cannot see.
+func TestTheWalkNamesItsLineFromTheDocumentItRead(t *testing.T) {
 	const body = "# title\n\nfiller line\nanother filler\nthe beacon was rebuilt\nand more filler\n"
 
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	nsWrite(t, s, "ns", "proj", "doc.md", body)
 
-	// Where the query actually is, so the poisoned answer cannot coincide with it.
+	// The fixture's own arithmetic, so nothing below is compared against a number the
+	// implementation produced.
 	require.Equal(t, 4, strings.Count(body[:strings.Index(body, "beacon")], "\n"),
-		"the fixture's own arithmetic: the match is on line 4")
+		"the match is on line 4")
 
 	ix := s.indexForRead("ns", "proj")
 	require.NotNil(t, ix)
 	rec, found, err := ix.GetRecord("doc.md")
 	require.NoError(t, err)
 	require.True(t, found, "the write recorded the file")
-	lines, err := ix.Lines("doc.md")
-	require.NoError(t, err)
-	require.Equal(t, []int{0, 8, 9, 21, 36, 59, 75}, lines.Starts,
-		"the write-side scan recorded where every line begins, in bytes")
-	require.Equal(t, rec.Etag, lines.Etag, "and recorded them against the bytes it read")
 
-	lex, _ := lexicalDoc("doc.md", []byte(body))
-	// Every byte from 1 on is now "line 1", against the same etag — so the record is
-	// still authoritative for these bytes and the walk has no reason to distrust it.
-	lines.Starts = []int{0, 1}
-	require.NoError(t, ix.PutRecord("doc.md", rec, lex, lines))
+	// The record now describes a document that does not exist: a different etag, and
+	// bigrams that still admit the query so the gate does not skip the read. Anything
+	// that took a position from the index would have to take it from this.
+	rec.Etag = "0000000000000000000000000000000000000000000000000000000000000000"
+	require.NoError(t, ix.PutRecord("doc.md", rec, lexicalDoc("doc.md", []byte(body))))
 
 	res, err := s.SearchFiles("ns", "proj", textQuery(t, "beacon"), "content")
 	require.NoError(t, err)
 	require.Len(t, res, 1)
 	require.Contains(t, res[0].Snippet, "beacon", "the match itself is unaffected")
-	require.Equal(t, 1, res[0].Offset,
-		"the walk reports the line the record names; anything that counted would say 4")
+	require.Equal(t, 4, res[0].Offset,
+		"the walk reports the line it read the words on; nothing else has a say")
 }
 
-// TestASubstringMatchWithNoUsableRecordIsStillReturned is the other half of the same
-// seam: the exact path requires no index, and does not acquire one here.
+// TestASubstringMatchNeedsNoIndexForItsPosition is the other half of the same seam: the
+// exact path requires no index, does not acquire one here, and reports a real position
+// in every state the index can be in.
 //
-// Three ways the record cannot answer — absent, written for other bytes, and present but
-// pre-dating line starts — and in all three the document is still found, the snippet is
-// still the match's own text, and the position reported is 0. That is the absence of a
-// position, the same one a filename-only match reports; it is not a claim about line 0.
-func TestASubstringMatchWithNoUsableRecordIsStillReturned(t *testing.T) {
+// The predecessor asserted position 0 in all three of these — the absence of a position —
+// because the boundaries the walk looked its byte offset up in were absent, stale or
+// pre-dating the bucket. The second case is the one that mattered: a file whose bytes
+// changed outside the write path reported NO position until a sweep re-derived its
+// boundaries. That window is closed by the walk reading the file it is reporting on.
+func TestASubstringMatchNeedsNoIndexForItsPosition(t *testing.T) {
 	const body = "# title\n\nfiller line\nanother filler\nthe beacon was rebuilt\n"
 
 	for _, tc := range []struct {
 		name   string
 		break_ func(t *testing.T, s *FSGitStorage, projectPath string)
+		want   int
 	}{
 		{"nothing recorded at all", func(t *testing.T, s *FSGitStorage, _ string) {
 			require.NoError(t, s.indexForRead("ns", "proj").DeleteRecord("doc.md"))
-		}},
-		{"boundaries of other bytes", func(t *testing.T, s *FSGitStorage, projectPath string) {
-			// The file changes without the write path: the stored boundaries are now
-			// a document that no longer exists, and the etag beside them says so.
+		}, 4},
+		{"the file changed outside the write path", func(t *testing.T, s *FSGitStorage, projectPath string) {
+			// Two lines are inserted above the match, and no index is told. The walk
+			// reads what is there, so the position moves with the document.
 			require.NoError(t, os.WriteFile(filepath.Join(projectPath, "doc.md"),
 				[]byte("# title\n\n"+body), 0o644))
-		}},
-		{"an index written before boundaries existed", func(t *testing.T, s *FSGitStorage, _ string) {
+		}, 6},
+		{"an index that knows nothing of positions", func(t *testing.T, s *FSGitStorage, _ string) {
 			ix := s.indexForRead("ns", "proj")
 			rec, _, err := ix.GetRecord("doc.md")
 			require.NoError(t, err)
-			lex, _ := lexicalDoc("doc.md", []byte(body))
-			require.NoError(t, ix.PutRecord("doc.md", rec, lex, index.LineIndex{}))
-		}},
+			require.NoError(t, ix.PutRecord("doc.md", rec, index.LexDoc{}))
+		}, 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := newStore(t, Options{})
@@ -387,7 +397,7 @@ func TestASubstringMatchWithNoUsableRecordIsStillReturned(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, res, 1, "a substring match is never dropped")
 			require.Contains(t, res[0].Snippet, "beacon")
-			require.Equal(t, 0, res[0].Offset, "no record of these lines, so no position")
+			require.Equal(t, tc.want, res[0].Offset, "the line the walk read the words on")
 		})
 	}
 }

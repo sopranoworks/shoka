@@ -17,18 +17,29 @@ import (
 type testCorpus struct {
 	name      string
 	openErr   error
+	phrase    []Retrieved
+	phraseErr error
 	vec       *vector.EvaluationVector
 	embedErr  error
 	terms     []Retrieved
 	meanings  []document.Chunk
 	meanErr   error
 	judge     Judge
-	passages  map[string]string
 	termCalls int
 	seatsSeen int
 }
 
-func (c *testCorpus) Open() error { return c.openErr }
+func (c *testCorpus) Open() (Identity, error) {
+	if c.openErr != nil {
+		return Identity{}, c.openErr
+	}
+	// The name IS the identity here: two testCorpus values with the same name are
+	// one corpus, which is what lets a test raise the same field through two
+	// implementations.
+	return Identity{Namespace: "ns", Project: c.name, Dir: "/corpus/" + c.name}, nil
+}
+
+func (c *testCorpus) Phrase(Q) ([]Retrieved, error) { return c.phrase, c.phraseErr }
 
 func (c *testCorpus) Embedding(context.Context, Q) (*vector.EvaluationVector, error) {
 	return c.vec, c.embedErr
@@ -43,8 +54,6 @@ func (c *testCorpus) Terms(q Q) []Retrieved {
 func (c *testCorpus) Meanings(context.Context, Q) ([]document.Chunk, error) {
 	return c.meanings, c.meanErr
 }
-
-func (c *testCorpus) Passage(_ Q, at document.Chunk) string { return c.passages[at.Key()] }
 
 func (c *testCorpus) Judge() Judge { return c.judge }
 
@@ -62,6 +71,11 @@ func anyQ(t *testing.T) Q {
 	t.Helper()
 	return askOf(t, &testCorpus{name: "any"}, "a question", 0)
 }
+
+// seatedSet opens a set under the field's own seat count, which is what the two
+// ranked derivations do. A test whose subject is the seat limit says the number it
+// means instead.
+func seatedSet(q Q) C { return q.candidates(q.Seats()) }
 
 // unit normalises so a test can write the cosine it means rather than a vector it
 // has to trust. Every vector below is unit length, so a component IS the cosine
@@ -102,7 +116,7 @@ func chunkOf(path string, ordinal int) document.Chunk {
 	if err != nil {
 		panic(err)
 	}
-	ch, err := document.NewChunk(document.NewFileRef(path), part, 0)
+	ch, err := document.NewChunk(document.NewFileRef(path), part, 0, "")
 	if err != nil {
 		panic(err)
 	}
@@ -112,7 +126,7 @@ func chunkOf(path string, ordinal int) document.Chunk {
 // chunkWithVec is chunkOf carrying what its part embedded to — the state a stored
 // chunk is in, built by the constructor that state belongs to.
 func chunkWithVec(path string, ordinal int, v []float64) document.Chunk {
-	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, document.Span{}, mustVec(v))
+	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, document.Span{}, mustVec(v), "")
 	if err != nil {
 		panic(err)
 	}
@@ -122,7 +136,7 @@ func chunkWithVec(path string, ordinal int, v []float64) document.Chunk {
 // provisionalOf is the other state: a LINE in a document with no partition and no
 // vector, which is what the term retrieval produces.
 func provisionalOf(path string, at int) document.Chunk {
-	ch, err := document.NewChunk(document.NewFileRef(path), document.Part{}, at)
+	ch, err := document.NewChunk(document.NewFileRef(path), document.Part{}, at, "")
 	if err != nil {
 		panic(err)
 	}
@@ -134,7 +148,7 @@ func provisionalOf(path string, at int) document.Chunk {
 // set some other way would be testing something production cannot produce.
 func seatedWith(t *testing.T, q Q, entries ...Retrieved) C {
 	t.Helper()
-	c := q.candidates()
+	c := seatedSet(q)
 	for _, e := range entries {
 		require.NoError(t, c.admit(e.At, e.Score))
 	}

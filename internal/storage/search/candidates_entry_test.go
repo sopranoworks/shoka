@@ -201,6 +201,7 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 		"r3WritesBookkeeping",               // R3: the uniqueness map
 		"r3WritesTheField",                  // R3: another question's field under these candidates
 		"r3RemovesTheSeatLimit",             // R3: the bound removed without a trim being written
+		"r3WritesTheIdentity",               // R3: the field made to claim it is another corpus
 		"r4WritesAVector",                   // R4: replacing an admitted vector
 		"r4WritesAVectorElement",            // R4: writing through one
 		"r6EmbedsTheBase",                   // R6: an embedded C promotes the gate
@@ -222,6 +223,7 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 		"r10BuildsAQuery",                   // R10 for Query: a query assembled past the place "asks something" is checked
 		"r10ReturnsTheZeroQuery",            // R10 for Query: …including the zero value, which asks nothing
 		"r9WritesTheText",                   // R9 for Query: the question rewritten under its embedding
+		"r9WritesTheChunkText",              // R9: what a candidate SAYS rewritten under its measurement
 		"r10BuildsAFileRef",                 // R10 for FileRef: a file assembled with a date that does not match its path
 		"r10ReturnsTheZeroFileRef",          // R10 for FileRef: …including the zero value, which names nothing
 		"r9WritesThePath",                   // R9: the path rewritten under the date parsed from the old one
@@ -381,14 +383,14 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 							if !itemsWriters[where] {
 								note(node.Pos(), where, "writes "+field+"; only C.admit and C.reEmitted may")
 							}
-						case "q", "in", "corpus", "phrase", "seats", "limit", "searchIn", "mode":
+						case "q", "in", "corpus", "id", "phrase", "seats", "limit", "searchIn", "mode":
 							// R3, for the FIELD. A set belongs to the question that
 							// selected it, and a stage that could rewrite that would
 							// make two searches' candidates meet — which is the one
 							// thing RRF refuses, defeated one level down. The field's
-							// own members are named too, because `c.q.in.seats = 0`
-							// is the seat limit removed without a trim ever being
-							// written.
+							// own members are named too, and `seats` with them — a
+							// set's seat count is the seat limit, and `c.seats = 0`
+							// removes it without a trim ever being written.
 							if !questionMakers[where] {
 								note(node.Pos(), where, "writes "+field+
 									"; the field a question opened is fixed when it opens")

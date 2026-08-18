@@ -168,14 +168,15 @@ type Span struct {
 //     search asks on its own (the result set is keyed by path, and Key is that path),
 //     and which part of it is not;
 //   - the part — the store's own name for a part, or the absence of a partition;
-//   - the span — where it is, whose StartLine is the position, always.
+//   - the span — where it is, whose StartLine is the position, always;
+//   - the text — what it SAYS, taken by whatever produced it at the moment it produced
+//     it, because everything that names a position had the document open to name it.
 //
 // What is deliberately NOT here: any second spelling of the position (a byte offset into
 // the document and the same offset measured from the part both lived here and neither
-// had a reader outside a test), the chunk's text (the ranking never reads it; the
-// reranker is handed the result's excerpt, which is provenance), and any "whole
-// document" alternative to a part — that is what provisional IS, and giving it a second
-// spelling would put a reader back to guessing.
+// had a reader outside a test), and any "whole document" alternative to a part — that is
+// what provisional IS, and giving it a second spelling would put a reader back to
+// guessing.
 //
 // # The zero value is not a chunk
 //
@@ -206,21 +207,37 @@ type Chunk struct {
 	// the other is not. It is SHARED, never copied — every holder reads the same
 	// array; see vector.EvaluationVector.Values on what a caller owes.
 	vec *vector.EvaluationVector
+	// text is what this chunk SAYS: the words at the position it names, taken by
+	// whatever produced it, at the moment it produced it.
+	//
+	// It is a constructor parameter and not a field filled later, because every
+	// producer already has the document open when it names a position — the phrase
+	// walk read it to find the match, the term retrieval reads it to show the part
+	// its postings pointed at, the meaning retrieval reads the part it measured. A
+	// field filled afterwards would need a second pass over documents that were
+	// already in hand, and it would give the type a state ("named but not yet read")
+	// that no producer is ever in.
+	//
+	// The one place it is legitimately empty is the store's decoder: an index record
+	// holds a span and a vector and no words, so a chunk decoded from one carries
+	// none. Such a chunk is a RECORD, not a candidate — a retrieval that offers it as
+	// one builds it again through this constructor, with the text it read.
+	text string
 }
 
 // NewChunk names a position in a document, and which part that position falls in when
 // the caller knows a partition.
 //
 // It is the one constructor for a POSITION — provisional or resolved — and what it
-// builds carries NO vector: nil stays the one spelling of "carries none", and the only
+// builds carries the words at that position and NO vector: nil stays the one spelling of "carries none", and the only
 // constructor that puts a vector into a chunk is the store's, NewStoredChunk (which
 // requires one). The 2026-08-14 wiring made that true by survey — no production caller
 // passed one — and this signature makes it true by construction: a vector-carrying
 // chunk IS a stored chunk.
 //
-//	NewChunk(f, Part{}, 36)   a provisional chunk: line 36 of the document —
-//	                          the lexical half's state
-//	NewChunk(f, p, 36)        the same position, against a named part
+//	NewChunk(f, Part{}, 36, text)   a provisional chunk: line 36 of the document —
+//	                                the lexical half's state
+//	NewChunk(f, p, 36, text)        the same position, against a named part
 //
 // What it can and cannot check, said plainly. It verifies that the file is named and
 // that the line could be a position. It CANNOT verify that the document has that part
@@ -228,7 +245,7 @@ type Chunk struct {
 // package that opened an index would drag persistence into every layer that speaks it
 // (see search.Corpus for the same rule applied one layer up: a retrieval opens the
 // store, the vocabulary does not).
-func NewChunk(file *FileRef, part Part, line int) (Chunk, error) {
+func NewChunk(file *FileRef, part Part, line int, text string) (Chunk, error) {
 	if file.Path() == "" {
 		// nil and the zero FileRef alike: no document is named.
 		return Chunk{}, ErrUnnamedChunk
@@ -236,7 +253,7 @@ func NewChunk(file *FileRef, part Part, line int) (Chunk, error) {
 	if line < 0 {
 		return Chunk{}, fmt.Errorf("%w: %q at line %d", ErrNegativeOffset, file.Path(), line)
 	}
-	return Chunk{file: file, part: part, span: Span{StartLine: line}}, nil
+	return Chunk{file: file, part: part, span: Span{StartLine: line}, text: text}, nil
 }
 
 // NewStoredChunk is the decoder's constructor: part `ordinal` of a document, at the
@@ -248,7 +265,7 @@ func NewChunk(file *FileRef, part Part, line int) (Chunk, error) {
 // The vector is REQUIRED. A stored chunk is a chunk the index holds, and the index
 // exists to hold vectors: a record with no usable vector is refused at decode, so a
 // stored chunk without one is not a state this package represents.
-func NewStoredChunk(file *FileRef, ordinal int, span Span, vec *vector.EvaluationVector) (Chunk, error) {
+func NewStoredChunk(file *FileRef, ordinal int, span Span, vec *vector.EvaluationVector, text string) (Chunk, error) {
 	if vec == nil {
 		return Chunk{}, fmt.Errorf("%w: %q part %d has no vector to store", vector.ErrNilVector, file.Path(), ordinal)
 	}
@@ -263,7 +280,7 @@ func NewStoredChunk(file *FileRef, ordinal int, span Span, vec *vector.Evaluatio
 	if file.Path() == "" {
 		return Chunk{}, ErrUnnamedChunk
 	}
-	return Chunk{file: file, part: part, span: span, vec: vec}, nil
+	return Chunk{file: file, part: part, span: span, vec: vec, text: text}, nil
 }
 
 // File is the document this position is in: the file's one shared reference — every
@@ -290,6 +307,11 @@ func (c Chunk) Vector() *vector.EvaluationVector { return c.vec }
 // and a StartLine with no extent when it is provisional. Its StartLine is THE position
 // in both states. Coordinates, not a judgement — see the type.
 func (c Chunk) Span() Span { return c.span }
+
+// Text is what this chunk says: the words at the position it names, taken by whatever
+// produced it. It is empty for a chunk decoded from an index record, which holds no
+// words — see the field.
+func (c Chunk) Text() string { return c.text }
 
 // Key is the file's path, which is a candidate's identity in a ranking. It is derived
 // rather than stored, on the same reasoning that keeps Candidate.Key derived: a key

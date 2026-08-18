@@ -136,12 +136,17 @@ func (c Candidate) Key() string { return c.chunk.Key() }
 
 // Evaluation is the one number that ranks this candidate.
 //
-// It is exported because the ANSWER reports it — a result carries the score that
-// placed it — and the answer is assembled outside this package. That is also the one
-// thing a package boundary does not stop being done with it: a caller holding a C can
-// read every candidate's evaluation and sort its own slice by it. Nothing in this
-// repository does, the order a C is in is the ranking, and this is stated plainly
-// rather than defended by a test that scans for a name.
+// It stays exported, and the reason changed. The ANSWER no longer reads it — a row's
+// two numbers are what the term retrieval and the meaning retrieval measured, asked of
+// them — so no production caller outside this package reads a candidate's evaluation at
+// all. What reads it is the tests, in internal/storage, asserting which candidates a
+// derivation seated and with what; that is a fact about a ranking and there is nothing
+// else to ask.
+//
+// A package boundary does not stop a caller reading every candidate's evaluation and
+// sorting its own slice by it. Nothing in this repository does, the order a C is in is
+// the ranking, and this is stated plainly rather than defended by a test that scans for
+// a name.
 func (c Candidate) Evaluation() float64 { return c.eval }
 
 // C is the candidates a question selected within its field.
@@ -172,11 +177,27 @@ type C struct {
 	// here sorts, because the retrieval's order is a decision the gate must not
 	// overwrite — see MMR for what that buys at lambda = 1.
 	items []Candidate
+	// seats is how many candidates this set may hold, 0 for a set that is bounded by
+	// nothing.
+	//
+	// It is the SET's and not the field's because the field has two bounds in it and
+	// they bound different things. The field's seat count (Q.Seats) is the pool a
+	// FUSION needs to see, and it bounds the two ranked derivations. The substring
+	// walk is bounded by nothing at all — the contract says so twice, and says it
+	// about what reaches the answer (docs/contracts/mcp-v1.md:484-485, :509-510) —
+	// so the set it fills is opened with no seats. A single number on the field
+	// could express one of those two facts, never both.
+	//
+	// Only this package opens a set (Q.candidates is unexported and is the only
+	// caller of nothing else), so this is not a dial a caller reaches: it is which
+	// of the two bounds the derivation that opened the set is under.
+	seats int
 }
 
-// candidates opens an empty set belonging to this question's field. It is unexported
+// candidates opens an empty set belonging to this question's field, holding at most
+// `seats` candidates — 0 for a set the contract bounds by nothing. It is unexported
 // and is the only way a C comes to exist with a field in it.
-func (q Q) candidates() C { return C{q: q} }
+func (q Q) candidates(seats int) C { return C{q: q, seats: seats} }
 
 // admit is THE gate, and it decides.
 //
@@ -210,8 +231,8 @@ func (c *C) admit(chunk document.Chunk, eval float64) error {
 	if _, dup := c.seen[chunk.Key()]; dup {
 		return fmt.Errorf("%w: %q", ErrDuplicateKey, chunk.Key())
 	}
-	if c.q.in.seats > 0 && len(c.items) >= c.q.in.seats {
-		return fmt.Errorf("%w: %d taken, %q not held", ErrNoSeat, c.q.in.seats, chunk.Key())
+	if c.seats > 0 && len(c.items) >= c.seats {
+		return fmt.Errorf("%w: %d taken, %q not held", ErrNoSeat, c.seats, chunk.Key())
 	}
 	if c.seen == nil {
 		c.seen = make(map[string]struct{})
@@ -231,7 +252,7 @@ func (c *C) admit(chunk document.Chunk, eval float64) error {
 // admitted. It is unexported and its parameter type cannot be named outside this
 // package.
 func (c C) reEmitted(items []Candidate) C {
-	out := C{q: c.q}
+	out := C{q: c.q, seats: c.seats}
 	out.items = make([]Candidate, len(items))
 	copy(out.items, items)
 	out.seen = make(map[string]struct{}, len(items))
@@ -275,22 +296,75 @@ func (c C) All() iter.Seq[Candidate] {
 	}
 }
 
-// Holds reports whether a key is in the ranking.
+// Then is this set's candidates, followed by every candidate of b that this set does
+// not already hold.
 //
-// It is the question Evaluation cannot answer, and it exists because something now
-// asks it: the answer reports a document's term score only when the term derivation
-// SEATED that document, and "no entry" and "an entry scoring zero" are different
-// facts about a search. Evaluation used to return a bool for this and the bool went
-// unread at every call site, which is why it is a method named for the question
-// instead.
-func (c C) Holds(key string) bool {
+// It is how the ANSWER comes to be one set rather than two joined by path. The door
+// derives twice — the ranking, and the substring walk the contract will not let it
+// bound — and the answer is every document either one holds; the door used to walk one
+// list, build a map of its paths, walk the other and look each path up in that map,
+// which is the join this removes.
+//
+// # It is the gate that decides, again
+//
+// Every candidate of b goes through admit, so the duplicate rule IS the dedup, the
+// seat rule is this set's, and neither is written twice. A candidate b holds that this
+// set already holds is refused as a duplicate and skipped — that is the whole of the
+// merge. Nothing else can refuse: both sets came from this package's gate, so their
+// chunks name documents and belong to this field, and any other refusal is returned.
+//
+// # What comes back is bounded by nothing
+//
+// Neither side is a ranking to be fused any more — the fusion already happened — and
+// one of them is the substring walk, which the contract bounds by nothing. So the set
+// this opens has no seats: it holds every candidate both sides hold, and what bounds
+// the ANSWER is the caller's limit applied to the additions, which is where the
+// contract puts it.
+//
+// # Neither side is changed
+//
+// Both are read and a third set is opened, so a set that is combined is the same set
+// afterwards. What comes back holds the receiver's order first, which is what makes
+// the ranking's order the answer's order without anything re-sorting it.
+func (c C) Then(b C) (C, error) {
+	if !c.sameField(b) {
+		return C{}, fmt.Errorf("%w: %q and %q", ErrDifferentField, c.q.in.phrase, b.q.in.phrase)
+	}
+	out := c.q.candidates(0)
+	take := func(items []Candidate) error {
+		for _, it := range items {
+			if err := out.admit(it.chunk, it.eval); err != nil {
+				if errors.Is(err, ErrDuplicateKey) {
+					continue
+				}
+				return err
+			}
+		}
+		return nil
+	}
+	if err := take(c.items); err != nil {
+		return C{}, err
+	}
+	if err := take(b.items); err != nil {
+		return C{}, err
+	}
+	return out, nil
+}
+
+// holds reports whether a key is in the ranking, and evaluation is what it was held
+// with — 0 for a key the ranking does not hold.
+//
+// Both are UNEXPORTED, and that is the change. They were exported because the answer
+// looked a result row's path up in the term derivation's set to report its score; a row
+// is now made from a candidate and the two numbers it reports are asked of the
+// retrievals that measured them, so the last path-keyed join into a C is gone and with
+// it the only reason either was reachable from outside.
+func (c C) holds(key string) bool {
 	_, ok := c.seen[key]
 	return ok
 }
 
-// Evaluation is a key's evaluation, or 0 for a key the ranking does not hold. See
-// Candidate.Evaluation for what the number is and is not.
-func (c C) Evaluation(key string) float64 {
+func (c C) evaluation(key string) float64 {
 	for _, it := range c.items {
 		if it.Key() == key {
 			return it.eval
@@ -313,6 +387,16 @@ func (c C) head(n int) []Candidate {
 // sameField reports whether two sets belong to one question's field. Two searches'
 // candidates have no fusion between them, and this is where that is decided rather
 // than assumed.
+//
+// It compares the field's IDENTITY — which corpus, by name and by resolved directory —
+// and the phrase, and it compares no implementation. Two questions of one corpus
+// raised through two Corpus values are one field and fuse; two questions of different
+// corpora do not, whichever implementation each was raised through. Comparing the port
+// value instead answered both of those wrongly, and it made the answer depend on a
+// thing outside the field.
+//
+// A field with no corpus is no field: the zero C has an empty identity, and an empty
+// identity is the one thing that never equals another.
 func (c C) sameField(b C) bool {
-	return c.q.in.corpus != nil && c.q.in.corpus == b.q.in.corpus && c.q.in.phrase == b.q.in.phrase
+	return c.q.in.id != (Identity{}) && c.q.in.id == b.q.in.id && c.q.in.phrase == b.q.in.phrase
 }
