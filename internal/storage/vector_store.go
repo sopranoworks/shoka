@@ -670,9 +670,18 @@ func (s *FSGitStorage) VectorSearch(ctx context.Context, namespace, projectName,
 		log.Debug("vector search: query vector unusable", slog.String("error", qerr.Error()))
 		return nil, fmt.Errorf("vector search: %w", qerr)
 	}
-	out, serr := s.vectorSearchChunks(st, q, limit)
+	out, serr := s.vectorSearchChunks(st, q)
 	if serr != nil {
 		return nil, serr
+	}
+	// VectorSearch is the standalone tool, whose contract is a top-N. The ranking has
+	// no bound of its own any more (see vectorSearchChunks), so the caller's is applied
+	// here, where the caller's number is.
+	if limit <= 0 {
+		limit = 10
+	}
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	topSim := 0.0
 	if len(out) > 0 {
@@ -687,13 +696,14 @@ func (s *FSGitStorage) VectorSearch(ctx context.Context, namespace, projectName,
 
 // vectorSearchChunks scans every chunk in a store against an already-computed
 // query vector and collapses to one result per file (its best-scoring chunk),
-// keeping files whose best score is >= the configured floor, sorted descending
-// and truncated to limit. No embedding — the query vector is reused across the
-// per-exact-path scoring in hybrid search too.
-func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, query document.Query, limit int) ([]VectorSearchResult, error) {
-	if limit <= 0 {
-		limit = 10
-	}
+// keeping files whose best score is >= the configured floor, sorted descending.
+// No embedding — the query vector is reused across the per-exact-path scoring in
+// hybrid search too.
+//
+// It takes no limit. "Closest" is an order over every stored part, so the scan is the
+// whole store whatever a consumer wants; what a consumer wants is applied where the
+// consumer is.
+func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, query document.Query) ([]VectorSearchResult, error) {
 	best := make(map[string]VectorSearchResult)
 	err := st.ForEachChunk(func(c document.Chunk) {
 		// A stored chunk arrives COMPLETE — its vector and the norm that was settled
@@ -727,9 +737,9 @@ func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, query document.
 		}
 		return results[i].Path < results[j].Path // stable tiebreak
 	})
-	if len(results) > limit {
-		results = results[:limit]
-	}
+	// No limit and no truncation. What "closest" means is an order over every stored
+	// part, so the order exists once the scan is done; how many of it are wanted is the
+	// consumer's business and is not asked here (see projectCorpus.Meanings).
 	return results, nil
 }
 

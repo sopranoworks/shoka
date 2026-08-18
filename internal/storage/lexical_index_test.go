@@ -34,17 +34,36 @@ func lexIndexFixture(t *testing.T, docs map[string]string) *FSGitStorage {
 	return s
 }
 
-// storedStats reads the statistics a query would score against, and fails if the index
+// storedStats opens the term source a query would score against, and fails if the index
 // cannot answer — so a test that means to exercise the stored path cannot silently
 // measure the fallback walk instead.
-func storedStats(t *testing.T, s *FSGitStorage, qterms []string) *lexicalStats {
+func storedStats(t *testing.T, s *FSGitStorage, qterms []string) termSource {
 	t.Helper()
 	ix := s.indexForRead("ns", "proj")
 	require.NotNil(t, ix, "no index handle: this test would be measuring the fallback walk")
-	st, err := indexedLexicalStats(ix, qterms)
+	src, err := indexedTermSource(ix, qterms)
 	require.NoError(t, err)
-	require.NotNil(t, st, "the index holds no statistics: this test would be measuring the fallback walk")
-	return st
+	require.NotNil(t, src, "the index holds no statistics: this test would be measuring the fallback walk")
+	return src
+}
+
+// docCount and holdsTerm are what a test asks a term source, now that the source is an
+// interface and not a struct a test can reach into.
+func docCount(src termSource) int { n, _ := src.corpus(); return n }
+
+func holdsTerm(src termSource, term, path string) bool {
+	p, ok := src.at(term, path)
+	return ok && p.count > 0
+}
+
+// streamOf drains a term source's retrieval, which is what a ranking is now: the query's
+// terms most informative first, each term's documents newest first.
+func streamOf(src termSource, qterms []string) []lexicalHit {
+	var out []lexicalHit
+	for h := range termStream(src, qterms) {
+		out = append(out, h)
+	}
+	return out
 }
 
 // TestStoredStatisticsScoreIdenticallyToTheWalk is §3's requirement asserted the way it
@@ -86,13 +105,15 @@ func TestStoredStatisticsScoreIdenticallyToTheWalk(t *testing.T) {
 			qterms := lexicalTokens(query)
 			stored := storedStats(t, s, qterms)
 
-			require.Equal(t, walked.n, stored.n, "document count")
-			require.Equal(t, walked.avgdl, stored.avgdl,
+			wn, wavg := walked.corpus()
+			sn, savg := stored.corpus()
+			require.Equal(t, wn, sn, "document count")
+			require.Equal(t, wavg, savg,
 				"average document length: total/n over the same integers, so exactly equal")
 
 			for _, term := range qterms {
-				require.Equal(t, walked.df[term], stored.df[term], "df of %q", term)
-				require.Equal(t, walked.idf(term), stored.idf(term), "idf of %q", term)
+				require.Equal(t, walked.df(term), stored.df(term), "df of %q", term)
+				require.Equal(t, idfOf(walked, term), idfOf(stored, term), "idf of %q", term)
 			}
 
 			// Every document the walk knows about, including the ones that score
@@ -100,14 +121,17 @@ func TestStoredStatisticsScoreIdenticallyToTheWalk(t *testing.T) {
 			// pass by being absent from both sides of a ranking comparison.
 			require.NotEmpty(t, walked.tf)
 			for path := range walked.tf {
-				require.Equal(t, walked.score(qterms, path), stored.score(qterms, path),
+				require.Equal(t, scoreOf(walked, qterms, path), scoreOf(stored, qterms, path),
 					"BM25 of %q for %q", query, path)
 			}
 
-			require.Equal(t, walked.termCoverage(lexicalTokens(query)), stored.termCoverage(lexicalTokens(query)))
-			require.Equal(t, walked.rankedTerms(query), stored.rankedTerms(query))
-			require.Equal(t, lexicalRank(walked, lexicalTokens(query)), lexicalRank(stored, lexicalTokens(query)),
-				"and therefore the ranking, scores and all")
+			require.Equal(t, coverageOf(walked, qterms), coverageOf(stored, qterms))
+			require.Equal(t, rankedTermsOf(walked, qterms), rankedTermsOf(stored, qterms))
+			// And therefore the retrieval, document for document, in order, scores
+			// and all — the walked source reproduces the postings' own order rather
+			// than a second opinion about it.
+			require.Equal(t, streamOf(walked, qterms), streamOf(stored, qterms),
+				"the two sources must stream the same documents in the same order")
 		})
 	}
 }
@@ -126,22 +150,22 @@ func TestARewriteDropsTheTermsThatLeftTheDocument(t *testing.T) {
 	})
 
 	before := storedStats(t, s, lexicalTokens("lighthouse keeper"))
-	require.Equal(t, 1, before.df["lighthouse"])
-	require.Equal(t, 2, before.df["keeper"])
-	require.Equal(t, 2, before.n)
+	require.Equal(t, 1, before.df("lighthouse"))
+	require.Equal(t, 2, before.df("keeper"))
+	require.Equal(t, 2, docCount(before))
 
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "notes.md",
 		"the keeper trims the lamp at dusk", nil)
 	require.NoError(t, err)
 
 	after := storedStats(t, s, lexicalTokens("lighthouse keeper"))
-	require.Equal(t, 0, after.df["lighthouse"],
+	require.Equal(t, 0, after.df("lighthouse"),
 		"the term left the only document that had it; its df must be 0, not 1")
-	require.Equal(t, 2, after.df["keeper"], "a term that stayed is unaffected")
-	require.Equal(t, 2, after.n, "a rewrite is not a new document")
-	require.NotContains(t, after.tf["notes.md"], "lighthouse",
+	require.Equal(t, 2, after.df("keeper"), "a term that stayed is unaffected")
+	require.Equal(t, 2, docCount(after), "a rewrite is not a new document")
+	require.False(t, holdsTerm(after, "lighthouse", "notes.md"),
 		"the rewritten document must no longer appear in the departed term's postings")
-	require.Contains(t, after.tf["notes.md"], "keeper",
+	require.True(t, holdsTerm(after, "keeper", "notes.md"),
 		"and must still appear in the postings of the terms it kept")
 
 	// And the search agrees, which is the part a caller sees.
@@ -170,10 +194,10 @@ func TestDeleteRemovesADocumentFromTheStatistics(t *testing.T) {
 	require.NoError(t, s.DeleteFile("ns", "proj", "notes.md"))
 
 	after := storedStats(t, s, lexicalTokens("lighthouse keeper"))
-	require.Equal(t, 1, after.n)
-	require.Equal(t, 0, after.df["lighthouse"], "the only document holding it is gone")
-	require.Equal(t, 1, after.df["keeper"])
-	require.NotContains(t, after.tf, "notes.md")
+	require.Equal(t, 1, docCount(after))
+	require.Equal(t, 0, after.df("lighthouse"), "the only document holding it is gone")
+	require.Equal(t, 1, after.df("keeper"))
+	require.False(t, holdsTerm(after, "keeper", "notes.md"), "the deleted document is gone from every term")
 
 	ix := s.indexForRead("ns", "proj")
 	require.NotNil(t, ix)
@@ -184,7 +208,8 @@ func TestDeleteRemovesADocumentFromTheStatistics(t *testing.T) {
 	// avgdl is now the surviving document's own length, which is the check that the
 	// total followed the count.
 	other := lexicalLength("other.md") + lexicalLength("the keeper of the tide tables writes at dawn")
-	require.Equal(t, float64(other), after.avgdl)
+	_, avgdl := after.corpus()
+	require.Equal(t, float64(other), avgdl)
 }
 
 // TestMoveRedirectsTheStatisticsIncludingTheFilenamesTerms covers the move path, using the
@@ -204,12 +229,12 @@ func TestMoveRedirectsTheStatisticsIncludingTheFilenamesTerms(t *testing.T) {
 	require.NoError(t, err)
 
 	after := storedStats(t, s, lexicalTokens("lighthouse harbour keeper"))
-	require.Equal(t, 1, after.n, "a move is one document before and one after")
-	require.Equal(t, 0, after.df["lighthouse"], "the source name's term left the corpus with the source path")
-	require.Equal(t, 1, after.df["harbour"], "the destination name's term entered it")
-	require.Equal(t, 1, after.df["keeper"], "the body is unchanged and is counted once, not twice")
-	require.NotContains(t, after.tf, "lighthouse-notes.md")
-	require.Contains(t, after.tf, "harbour-notes.md")
+	require.Equal(t, 1, docCount(after), "a move is one document before and one after")
+	require.Equal(t, 0, after.df("lighthouse"), "the source name's term left the corpus with the source path")
+	require.Equal(t, 1, after.df("harbour"), "the destination name's term entered it")
+	require.Equal(t, 1, after.df("keeper"), "the body is unchanged and is counted once, not twice")
+	require.False(t, holdsTerm(after, "keeper", "lighthouse-notes.md"), "the source path is gone")
+	require.True(t, holdsTerm(after, "keeper", "harbour-notes.md"), "the destination path is there")
 }
 
 // TestSearchFallsBackToTheWalkWhenThereAreNoStatistics is §4's ladder asserted at its
@@ -272,8 +297,8 @@ func TestTheSweepRebuildsStatisticsThatAreMissingAtHEAD(t *testing.T) {
 
 	require.False(t, lexStatisticsMissing(ix), "the sweep rebuilt what was missing")
 	after := storedStats(t, s, lexicalTokens("lighthouse"))
-	require.Equal(t, 1, after.n)
-	require.Equal(t, 1, after.df["lighthouse"])
+	require.Equal(t, 1, docCount(after))
+	require.Equal(t, 1, after.df("lighthouse"))
 }
 
 // TestASearchWalksNoFilesForItsTermStatistics is the structural half of "a search reads
@@ -288,7 +313,7 @@ func TestTheSweepRebuildsStatisticsThatAreMissingAtHEAD(t *testing.T) {
 func TestASearchWalksNoFilesForItsTermStatistics(t *testing.T) {
 	const (
 		theWalk    = "buildLexicalStats"
-		soleCaller = "lexicalStatsFor"
+		soleCaller = "termSourceFor"
 	)
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(".")

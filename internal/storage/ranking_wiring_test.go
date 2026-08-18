@@ -2,6 +2,8 @@ package storage
 
 import (
 	"context"
+	"iter"
+	"slices"
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
@@ -129,13 +131,15 @@ type wiringCorpus struct{ found []search.Retrieved }
 func (c *wiringCorpus) Open() (search.Identity, error) {
 	return search.Identity{Namespace: "ns", Project: "wiring", Dir: "/wiring"}, nil
 }
-func (c *wiringCorpus) Phrase(search.Q) ([]search.Retrieved, error) { return nil, nil }
+func (c *wiringCorpus) Phrase(search.Q) (iter.Seq[search.Retrieved], error) {
+	return func(func(search.Retrieved) bool) {}, nil
+}
 func (c *wiringCorpus) Embedding(context.Context, search.Q) (*vector.EvaluationVector, error) {
 	return nil, nil
 }
-func (c *wiringCorpus) Terms(search.Q) []search.Retrieved { return c.found }
-func (c *wiringCorpus) Meanings(context.Context, search.Q) ([]document.Chunk, error) {
-	return nil, nil
+func (c *wiringCorpus) Terms(search.Q) iter.Seq[search.Retrieved] { return slices.Values(c.found) }
+func (c *wiringCorpus) Meanings(context.Context, search.Q) (iter.Seq[document.Chunk], error) {
+	return func(func(document.Chunk) bool) {}, nil
 }
 func (c *wiringCorpus) Judge() search.Judge { return nil }
 

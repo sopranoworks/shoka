@@ -33,8 +33,8 @@ func tcOf(t *testing.T, projectPath, query string) TermCoverage {
 	t.Helper()
 	st, err := buildLexicalStats(projectPath)
 	require.NoError(t, err)
-	require.NotZero(t, st.n)
-	return st.termCoverage(lexicalTokens(query))
+	require.NotZero(t, docCount(st))
+	return coverageOf(st, lexicalTokens(query))
 }
 
 // TestTermCoverage_PartlyAbsentQuery is the defect the change exists for. "helm shoka"
@@ -125,17 +125,17 @@ func TestPreSplitTermsComputeIdenticalCoverageAndScores(t *testing.T) {
 		qterms := lexicalTokens(query)
 
 		// Coverage: the shared slice against a fresh split of the same text.
-		require.Equal(t, st.termCoverage(lexicalTokens(query)), st.termCoverage(qterms),
+		require.Equal(t, coverageOf(st, lexicalTokens(query)), coverageOf(st, qterms),
 			"coverage diverged for %q: pre-split terms are not what a fresh split computes", query)
 
 		// Scores: per document, to the bit, and the ranked output whole.
 		for p := range st.tf {
-			fresh := st.score(lexicalTokens(query), p)
-			shared := st.score(qterms, p)
+			fresh := scoreOf(st, lexicalTokens(query), p)
+			shared := scoreOf(st, qterms, p)
 			require.Equal(t, math.Float64bits(fresh), math.Float64bits(shared),
 				"%q on %s: BM25 score diverged between fresh-split and pre-split terms", query, p)
 		}
-		require.Equal(t, lexicalRank(st, lexicalTokens(query)), lexicalRank(st, qterms),
-			"ranking diverged for %q", query)
+		require.Equal(t, streamOf(st, lexicalTokens(query)), streamOf(st, qterms),
+			"the retrieval diverged for %q", query)
 	}
 }

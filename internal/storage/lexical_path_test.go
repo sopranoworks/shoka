@@ -178,18 +178,22 @@ func TestNoRankedHitIsLostBecomingACandidate(t *testing.T) {
 	const query = "beacon harbour"
 	qterms := lexicalTokens(query)
 
-	// The ranking's own output, computed independently of the half: the same walk
-	// the fallback path performs, ranked and truncated exactly as the term retrieval does.
+	// The retrieval's own output, computed independently of the half: the same walk
+	// the fallback path performs, streamed in the same order and taken to the same
+	// seats the term derivation takes.
 	projectPath, err := s.getProjectPath("ns", "proj")
 	require.NoError(t, err)
 	stats, err := buildLexicalStats(projectPath)
 	require.NoError(t, err)
-	want := lexicalRank(stats, qterms)
-	require.GreaterOrEqual(t, len(want), 3, "the fixture must rank several documents")
 	seats := searchSeats(t, s, "ns", "proj")
-	if seats < len(want) {
-		want = want[:seats]
+	var want []lexicalHit
+	for h := range termStream(stats, qterms) {
+		if len(want) >= seats {
+			break
+		}
+		want = append(want, h)
 	}
+	require.GreaterOrEqual(t, len(want), 3, "the fixture must retrieve several documents")
 
 	set := termsOf(t, s, "ns", "proj", query)
 
@@ -270,8 +274,11 @@ func TestSemanticHalfRelevanceIsTheScansOwnSimilarity(t *testing.T) {
 	s.setVectorProjectReady("ns", "proj")
 
 	seats := searchSeats(t, s, "ns", "proj")
-	sem, err := s.vectorSearchChunks(st, queryEmbeddingFor(t, query), seats)
+	sem, err := s.vectorSearchChunks(st, queryEmbeddingFor(t, query))
 	require.NoError(t, err)
+	if len(sem) > seats {
+		sem = sem[:seats]
+	}
 	require.NotEmpty(t, sem, "the fixture must produce a meaning retrieval to compare")
 
 	for _, r := range sem {
