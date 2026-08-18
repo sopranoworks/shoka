@@ -163,13 +163,13 @@ const (
 // (the shared derivativeWalkSkip* predicates) and SearchFiles, so the rebuilt index
 // reflects exactly the set the fast path's fallback would scan.
 func (s *FSGitStorage) rebuildIndexInto(namespace, projectName, projectPath, head string, ix *index.Index, reason indexRebuildReason) {
-	records, lex, werr := workingTreeIndexRecords(projectPath)
+	records, lex, lines, werr := workingTreeIndexRecords(projectPath)
 	if werr != nil {
 		s.log().Error("index reconcile: walk working tree failed",
 			"project", projectKey(namespace, projectName), "error", werr)
 		return
 	}
-	if rerr := ix.ReplaceAll(records, lex, head); rerr != nil {
+	if rerr := ix.ReplaceAll(records, lex, lines, head); rerr != nil {
 		s.log().Error("index reconcile: rebuild failed",
 			"project", projectKey(namespace, projectName), "error", rerr)
 		return
@@ -190,9 +190,10 @@ func (s *FSGitStorage) rebuildIndexInto(namespace, projectName, projectPath, hea
 // the index corpus is identical to the fallback's scan corpus by construction.
 // Unlike drift's workingTreeContentHashes (which keeps only the hash), this keeps
 // the bytes long enough to derive bigrams, then drops them.
-func workingTreeIndexRecords(projectPath string) (map[string]index.IndexRecord, map[string]index.LexDoc, error) {
+func workingTreeIndexRecords(projectPath string) (map[string]index.IndexRecord, map[string]index.LexDoc, map[string]index.LineIndex, error) {
 	records := map[string]index.IndexRecord{}
 	lex := map[string]index.LexDoc{}
+	lines := map[string]index.LineIndex{}
 	err := filepath.WalkDir(projectPath, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -215,21 +216,26 @@ func workingTreeIndexRecords(projectPath string) (map[string]index.IndexRecord, 
 			return nil
 		}
 		relSlash := filepath.ToSlash(rel)
+		// The BM25 statistics come off the same read, by the same derivation the write
+		// path uses. This is the repair for every way they can go stale: a failed
+		// incremental update, a write that bypassed indexPut, a schema bump. The line
+		// starts come off it too, and for the same reason — a store rebuilt without
+		// them would answer 0 for every position.
+		etag := sha256Hex(data)
+		doc, lineStarts := lexicalDoc(relSlash, data)
 		records[relSlash] = index.IndexRecord{
-			Etag:          sha256Hex(data),
+			Etag:          etag,
 			Bigrams:       index.Bigrams(string(data)),
 			OutboundLinks: derivedOutboundLinks(relSlash, data),
 		}
-		// The BM25 statistics come off the same read, by the same derivation the write
-		// path uses. This is the repair for every way they can go stale: a failed
-		// incremental update, a write that bypassed indexPut, a schema bump.
-		lex[relSlash] = lexicalDoc(relSlash, data)
+		lex[relSlash] = doc
+		lines[relSlash] = index.LineIndex{Etag: etag, Starts: lineStarts}
 		return nil
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("index: walk working tree: %w", err)
+		return nil, nil, nil, fmt.Errorf("index: walk working tree: %w", err)
 	}
-	return records, lex, nil
+	return records, lex, lines, nil
 }
 
 // headCommit returns the project's HEAD commit hash and whether the repo could be

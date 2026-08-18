@@ -12,17 +12,24 @@ import (
 // tokenizer now yields each term's line, and the term table carries where each term was
 // first seen. So that benchmark is a SUBJECT now and is named for what it measures.
 //
-// A control has to be code the change does not touch. BenchmarkSubstringWalk_Control is
-// SearchFiles: the same corpus, the same read of every file, the same scan of every
-// byte, and not one line of it in this change's diff. Its numbers moving means the
-// machine moved.
+// A control has to be code the change does not touch, and the same thing has now happened
+// to SearchFiles: the 2026-08-18 change ("one place makes a line") moved the walk's
+// position from a count of the newlines before the match to a lookup in the line starts
+// recorded when the document landed, and added the etag check that decides whether that
+// record is a record of these bytes. So BenchmarkSubstringWalk is a SUBJECT too, and is
+// named for what it measures rather than for a role it no longer has.
+//
+// The control for that change is BenchmarkLastCommitTimes_AllCommitted (bench_committimes
+// _test.go): git commit times for a project's files, with not one line of it in the diff.
+// Its numbers moving means the machine moved.
 //
 // Both are written to compile and run UNCHANGED across columns — via the shim, which
 // absorbs signature changes (SearchFiles takes a document.Query since the string-half
 // migration) so the loop below stays byte-identical.
 
-// BenchmarkSubstringWalk_Control is the reference: the exact-substring walk, untouched.
-func BenchmarkSubstringWalk_Control(b *testing.B) {
+// BenchmarkSubstringWalk is the exact-substring walk: read every file, scan every byte,
+// and name the line of the first match.
+func BenchmarkSubstringWalk(b *testing.B) {
 	s := benchDegradedFixture(b)
 	b.ReportAllocs()
 	for b.Loop() {
@@ -31,7 +38,7 @@ func BenchmarkSubstringWalk_Control(b *testing.B) {
 			b.Fatalf("search: %v", err)
 		}
 		if len(ms) == 0 {
-			b.Fatal("no matches — the control is not walking a corpus that matches")
+			b.Fatal("no matches — the walk is not walking a corpus that matches")
 		}
 	}
 }

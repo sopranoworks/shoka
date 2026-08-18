@@ -134,7 +134,15 @@ const (
 // it, which is a walk of the project and no embedding; while it runs, exact search reads
 // every file and the lexical half answers from the corpus walk — both correct, both
 // slower, both already the "no index yet" path.
-const CurrentSchemaVersion = "2"
+//
+// 3 is the file_lines bucket (lines.go): where each document's lines begin, which a
+// search looks a byte position up in instead of counting. A version-2 store has no such
+// bucket, which is not wrong — every position it reports is 0, the absence of a position
+// — but it is silently WORSE, and it stays worse for as long as the file is not
+// rewritten, because no narrow trigger can ask "are these boundaries missing or is this
+// project's every match on line 0?". The bump is what makes the sweep re-derive them.
+// Same walk, same absence of embedding, same degraded-but-correct window as 2.
+const CurrentSchemaVersion = "3"
 
 const (
 	metaBucket  = "_meta"
@@ -253,14 +261,15 @@ func (idx *Index) Close() error {
 func (idx *Index) Path() string { return idx.path }
 
 // PutRecord inserts or updates the record at a within-project path, together with the
-// document's BM25 statistics. The path is normalised to forward-slash form (no leading
-// "/").
+// document's BM25 statistics and its line boundaries. The path is normalised to
+// forward-slash form (no leading "/").
 //
-// One transaction for both. The bigram record and the lexical statistics are derived from
-// the same bytes at the same moment, and a crash that left one written and the other not
-// would leave a document findable by substring and unfindable by term, or the reverse —
-// so they commit together or not at all.
-func (idx *Index) PutRecord(p string, rec IndexRecord, lex LexDoc) error {
+// One transaction for all three. The bigram record, the lexical statistics and the line
+// starts are derived from the same bytes at the same moment, and a crash that left one
+// written and another not would leave a document findable by substring and unfindable by
+// term, or matched at a position belonging to other bytes — so they commit together or
+// not at all.
+func (idx *Index) PutRecord(p string, rec IndexRecord, lex LexDoc, lines LineIndex) error {
 	np := normalizePath(p)
 	if np == "" {
 		return fmt.Errorf("index: cannot put a record at an empty path")
@@ -277,7 +286,10 @@ func (idx *Index) PutRecord(p string, rec IndexRecord, lex LexDoc) error {
 		if perr := b.Put([]byte(np), val); perr != nil {
 			return perr
 		}
-		return putLex(tx, np, lex)
+		if lerr := putLex(tx, np, lex); lerr != nil {
+			return lerr
+		}
+		return putLines(tx, np, lines)
 	})
 }
 
@@ -297,8 +309,12 @@ func (idx *Index) DeleteRecord(p string) error {
 		// The document's postings go with it. A posting left behind would keep the
 		// document scoring for terms it no longer has anywhere — and would keep
 		// inflating those terms' df, which is a corpus-wide error from a single-file
-		// operation.
-		return deleteLex(tx, np)
+		// operation. Its line boundaries go too: they describe bytes that are gone,
+		// and a path that comes back is a different document.
+		if lerr := deleteLex(tx, np); lerr != nil {
+			return lerr
+		}
+		return deleteLines(tx, np)
 	})
 }
 
@@ -333,7 +349,7 @@ func (idx *Index) GetRecord(p string) (IndexRecord, bool, error) {
 // rebuild the repair sweep performs from working-tree bytes (I1 build order §3.3,
 // decision 4): the files bucket is dropped and recreated so stale paths cannot
 // survive, then every record is written and the marker advanced — all-or-nothing.
-func (idx *Index) ReplaceAll(records map[string]IndexRecord, lex map[string]LexDoc, commit string) error {
+func (idx *Index) ReplaceAll(records map[string]IndexRecord, lex map[string]LexDoc, lines map[string]LineIndex, commit string) error {
 	return idx.db.Update(func(tx *bolt.Tx) error {
 		if b := tx.Bucket([]byte(filesBucket)); b != nil {
 			if err := tx.DeleteBucket([]byte(filesBucket)); err != nil {
@@ -361,6 +377,9 @@ func (idx *Index) ReplaceAll(records map[string]IndexRecord, lex map[string]LexD
 		// terms: both buckets dropped, so no stale posting can survive a rebuild, and
 		// the counters recomputed from the records rather than adjusted.
 		if lerr := replaceAllLex(tx, lex); lerr != nil {
+			return lerr
+		}
+		if lerr := replaceAllLines(tx, lines); lerr != nil {
 			return lerr
 		}
 		meta, err := tx.CreateBucketIfNotExists([]byte(metaBucket))

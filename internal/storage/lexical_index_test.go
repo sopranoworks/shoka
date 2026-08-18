@@ -259,7 +259,7 @@ func TestTheSweepRebuildsStatisticsThatAreMissingAtHEAD(t *testing.T) {
 	// Put the index into exactly the pre-change state: records, a current marker, no
 	// statistics.
 	records := map[string]index.IndexRecord{"notes.md": {Etag: "x", Bigrams: index.Bigrams("the lighthouse")}}
-	require.NoError(t, ix.ReplaceAll(records, nil, head))
+	require.NoError(t, ix.ReplaceAll(records, nil, nil, head))
 	require.True(t, lexStatisticsMissing(ix), "the fixture must really be in the state under test")
 	require.True(t, s.IndexHealthy("ns", "proj"),
 		"and the marker must really be current, or the marker check alone would have caught it")

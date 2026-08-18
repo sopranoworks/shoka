@@ -105,11 +105,16 @@ func (s *FSGitStorage) indexPut(namespace, projectName, rel string, content []by
 		s.idxUpdateFailedWrite.Add(1)
 		return
 	}
+	// One derivation, two homes: the scan that produces the statistics also settles
+	// where the document's lines begin, and those are stored beside the record — with
+	// the same etag — so a search that holds a byte position can name its line without
+	// a second opinion about it and without decoding the record to reach it.
+	lex, lineStarts := lexicalDoc(rel, content)
 	if perr := ix.PutRecord(rel, index.IndexRecord{
 		Etag:          etag,
 		Bigrams:       index.Bigrams(string(content)),
 		OutboundLinks: derivedOutboundLinks(rel, content),
-	}, lexicalDoc(rel, content)); perr != nil {
+	}, lex, index.LineIndex{Etag: etag, Starts: lineStarts}); perr != nil {
 		s.log().Warn("index update failed for write",
 			"namespace", namespace, "project", projectName, "path", rel, "err", perr)
 		s.idxUpdateFailedWrite.Add(1)

@@ -99,7 +99,7 @@ func TestPutGetDeleteRecord(t *testing.T) {
 	}
 	defer idx.Close()
 
-	if err := idx.PutRecord("dir/file.md", IndexRecord{Etag: "abc"}, LexDoc{}); err != nil {
+	if err := idx.PutRecord("dir/file.md", IndexRecord{Etag: "abc"}, LexDoc{}, LineIndex{}); err != nil {
 		t.Fatalf("PutRecord: %v", err)
 	}
 	rec, ok, err := idx.GetRecord("dir/file.md")
@@ -116,7 +116,7 @@ func TestPutGetDeleteRecord(t *testing.T) {
 	}
 
 	// Upsert replaces.
-	if err := idx.PutRecord("dir/file.md", IndexRecord{Etag: "def"}, LexDoc{}); err != nil {
+	if err := idx.PutRecord("dir/file.md", IndexRecord{Etag: "def"}, LexDoc{}, LineIndex{}); err != nil {
 		t.Fatal(err)
 	}
 	if rec3, _, _ := idx.GetRecord("dir/file.md"); rec3.Etag != "def" {
@@ -143,14 +143,14 @@ func TestReplaceAllRebuildsWholesaleAndAdvancesMarker(t *testing.T) {
 	defer idx.Close()
 
 	// Seed a stale record that must NOT survive a wholesale rebuild.
-	_ = idx.PutRecord("stale.md", IndexRecord{Etag: "old"}, LexDoc{})
+	_ = idx.PutRecord("stale.md", IndexRecord{Etag: "old"}, LexDoc{}, LineIndex{})
 
 	records := map[string]IndexRecord{
 		"a.md":       {Etag: "h1"},
 		"sub/b.md":   {Etag: "h2"},
 		"sub/c/d.md": {Etag: "h3"},
 	}
-	if err := idx.ReplaceAll(records, nil, "commitHEAD"); err != nil {
+	if err := idx.ReplaceAll(records, nil, nil, "commitHEAD"); err != nil {
 		t.Fatalf("ReplaceAll: %v", err)
 	}
 
@@ -194,7 +194,7 @@ func TestRecordForwardCompatibleDecode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer idx.Close()
-	if err := idx.PutRecord("f.md", IndexRecord{Etag: "x"}, LexDoc{}); err != nil {
+	if err := idx.PutRecord("f.md", IndexRecord{Etag: "x"}, LexDoc{}, LineIndex{}); err != nil {
 		t.Fatal(err)
 	}
 	rec, ok, err := idx.GetRecord("f.md")
