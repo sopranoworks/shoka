@@ -182,8 +182,8 @@ func TestTheResolutionOpensNoDocument(t *testing.T) {
 		require.NoError(t, os.Remove(filepath.Join(projectPath, path)))
 	}
 
-	lexHalf, _, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
-	require.Equal(t, len(parts), lexHalf.Len(), "the lexical half scores from the index, not the tree")
+	lexHalf := termsOf(t, s, "ns", "proj", "beacon harbour")
+	require.Equal(t, len(parts), lexHalf.Len(), "the term derivation scores from the index, not the tree")
 
 	query := []float64{1, 0, 0, 0}
 	for cd := range lexHalf.All() {
@@ -196,8 +196,9 @@ func TestTheResolutionOpensNoDocument(t *testing.T) {
 		want := parts[cd.Key()]
 		require.Equal(t, want.Ordinal, v.At.Part().Ordinal(), "%s: the part containing the position", cd.Key())
 
-		ch, ok := storedPart(cd.Key(), v.At, s.log())
-		require.True(t, ok)
+		ch := v.At
+		require.NotEmpty(t, ch.Key(), "%s: the containing part names its document", cd.Key())
+		require.True(t, ch.Resolved(), "%s: and it names a part", cd.Key())
 		require.Equal(t, want.Ordinal, ch.Part().Ordinal())
 		require.Equal(t, want.StartLine, ch.Span().StartLine,
 			"%s: and the resolved chunk's position is that part's own start", cd.Key())
@@ -205,8 +206,8 @@ func TestTheResolutionOpensNoDocument(t *testing.T) {
 		// The vector travels by reference from the record the resolution read, as it
 		// always has — resolution carries the SAME *EvaluationVector through, so the
 		// candidate and the record name one array. Checked rather than assumed: the
-		// ranking's own re-emissions are covered by ranking/aliasing_test.go, and this
-		// is the seam that feeds them.
+		// path's own re-emissions are covered by search/aliasing_test.go, and this is
+		// the seam that feeds them.
 		require.NotNil(t, ch.Vector())
 		require.Same(t, v.At.Vector(), ch.Vector(),
 			"%s: resolution must carry the record's vector, not copy it", cd.Key())

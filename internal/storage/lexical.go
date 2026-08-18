@@ -5,17 +5,13 @@ package storage
 import (
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"unicode"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/index"
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
 )
 
 // Term-level lexical scoring (BM25), the signal the 2026-08-04 C5 design measured
@@ -546,7 +542,7 @@ func (st *lexicalStats) rankedTerms(query string) []TermStat {
 //
 // The df table BM25 already builds is the source: df[t] > 0 means at least one document
 // contains t. Nothing extra is scanned. qterms is the CALLER's split — the output of
-// lexicalTokens, the one tokenizer, performed once per search in lexicalHalf and handed
+// lexicalTokens, the one tokenizer, performed once per search in the term retrieval and handed
 // to every consumer — so a query cannot be split one way here and another way there,
 // and is no longer split here at all. Duplicates are collapsed, because "shoka shoka"
 // asks about one term.
@@ -591,9 +587,9 @@ func (st *lexicalStats) score(qterms []string, path string) float64 {
 }
 
 // lexicalHit is one BM25-scored document. Where in it the score's terms are is not
-// carried here: lexicalHalf reads that (termLine) at the moment it names the
-// candidate, and the position travels inside the candidate's chunk — the one place
-// it travels at all.
+// carried here: the term retrieval reads that (termLine) at the moment it names the
+// position it found, and the position travels inside the candidate's chunk — the one
+// place it travels at all.
 type lexicalHit struct {
 	Path  string
 	Score float64
@@ -657,146 +653,4 @@ func lexicalRank(st *lexicalStats, qterms []string) []lexicalHit {
 		return out[i].Path < out[j].Path
 	})
 	return out
-}
-
-// lexicalHalf reads the term statistics for a query and scores it against them. It
-// returns the lexical half's own retrieval output — the top `limit` LEXICAL-ONLY
-// candidates the caller may add, as a ranking set in BM25's order — together with
-// the score per path and the query's term coverage.
-//
-// # The set is the half's return, and the position rides inside it
-//
-// Each candidate's chunk is PROVISIONAL: the document, and the line on which its
-// most informative matched term first occurs (termLine), with no partition — this
-// half has none, and on the no-embedding path there is none to have. The position
-// used to be projected into a parallel map (lexicalOffsets) beside chunks that
-// carried the same number unread; the candidate is now the one place the position
-// travels, and a consumer that needs it for a path asks the set
-// (lexicalPositionOf).
-//
-// The set carries NO vectors — BM25 ranks whole documents by their terms and
-// determines none — which is the type's definition rather than a gap. Nothing that
-// can be done with a LexicalSearchCandidates reads a vector, so no vector rule is
-// applied on the no-embedding path, which carries this set to the caller untouched.
-// Where the fused ranking needs a vector, ranking.FromLexicalSearchCandidates asks
-// for it and brings the chunk that vector is of with it.
-//
-// The rejections possible in the assembly are a duplicate key, which lexicalRank
-// cannot produce (it ranks a map of documents), and a part that names nothing,
-// which this function cannot produce (termLine returns a line the scan recorded,
-// or 0). Both are handled anyway, because "cannot happen" is a claim
-// about this loop's input and not a property of the type. A candidate dropped here
-// WOULD be lost on the no-embedding path, where withLexical builds the lexical
-// additions from this set — which is why the conditions are ruled out at their
-// sources, and why TestNoRankedHitIsLostBecomingACandidate holds the assembly to
-// exactly the ranking it was handed.
-//
-// The score map is built over EVERY scored document, BEFORE the truncation, and
-// must stay that way: exact and semantic matches read it for paths the truncated
-// set does not hold.
-//
-// It reads the maintained statistics and walks no files; lexicalStatsFor says when that
-// is not possible and what happens then.
-//
-// Best-effort by design: a project that cannot be resolved or statistics that cannot be
-// read leave every result empty, and hybrid search proceeds on its other signals. A
-// missing lexical half degrades recall; it must never fail a search.
-func (s *FSGitStorage) lexicalHalf(namespace, projectName string, q document.Query, limit int) (ranking.LexicalSearchCandidates, map[string]float64, TermCoverage) {
-	// The ONE split of the query's text on the lexical side: termCoverage and
-	// lexicalRank take this slice rather than re-splitting the string they used to
-	// receive — three lexicalTokens calls per search became this one.
-	qterms := lexicalTokens(q.Text())
-	stats := s.lexicalStatsFor(namespace, projectName, qterms)
-	if stats == nil || stats.n == 0 {
-		// No term table means no measurement — NOT "every term is absent". Reporting
-		// the latter would make an unavailable index indistinguishable from a query
-		// whose words the corpus does not use, which is the firing condition.
-		return ranking.LexicalSearchCandidates{}, nil, TermCoverage{}
-	}
-	cov := stats.termCoverage(qterms)
-	ranked := lexicalRank(stats, qterms)
-	byPath := make(map[string]float64, len(ranked))
-	for _, h := range ranked {
-		byPath[h.Path] = h.Score
-	}
-	if limit > 0 && len(ranked) > limit {
-		ranked = ranked[:limit]
-	}
-	// The assembly: each surviving hit becomes a candidate carrying its position.
-	// termLine runs AFTER the truncation, so the lookup is done at most `limit`
-	// times rather than once per document in the corpus, and it reads the table
-	// already in hand: no file is opened and nothing is partitioned. The position is
-	// a line because that is what the scan that produced it recorded, at land, and
-	// what every surface that reports one reports — so nothing converts it, here or
-	// anywhere after.
-	var out ranking.LexicalSearchCandidates
-	for _, h := range ranked {
-		part, named := provisionalChunk(h.Path, stats.termLine(qterms, h.Path), s.log())
-		if !named {
-			continue
-		}
-		if err := out.Add(part, h.Score); err != nil {
-			s.log().Debug("lexical half: hit not ranked",
-				slog.String("path", h.Path), slog.String("reason", err.Error()))
-		}
-	}
-	return out, byPath, cov
-}
-
-// provisionalChunk names where the lexical half found a document's terms: the document,
-// the line, and no partition.
-//
-// # Why the provisional state survives the line landing at write time
-//
-// Not because of where the code sits. The line could be recorded when the document lands
-// and is (index.IndexRecord.LineStarts, index.LexTerm.Line); the part could not, and the
-// reason is a property of the part rather than of this package.
-//
-// A document's line boundaries are a function of its bytes and of nothing else. Its
-// PARTITION is not: chunking.SplitHeadings takes the configured embedder's derived byte
-// bound, so the same bytes partition differently under different embedders, and a
-// document that lands before any embedder is configured has no bound at all — there is
-// nothing to partition by at the moment of landing. The partition that matters is the one
-// the vector worker used, because a part's vector is what a cosine is measured against; a
-// part recorded at land under some other bound would name a part that has no vector.
-// TestThePartitionIsNotAPropertyOfTheDocument holds all three of those.
-//
-// So a candidate exists, with a real position and no part, before anything CAN name its
-// part — not before anything happens to. That is what provisional IS.
-//
-// It reports rather than repairs. The only way it can fail is a path that is empty or a
-// line below zero, neither of which lexicalHalf can produce, and a candidate it refuses
-// would be LOST on the no-embedding path, where withLexical builds the lexical additions
-// from the set. That is why the conditions are ruled out at their source rather than
-// merely logged here.
-func provisionalChunk(path string, line int, log *slog.Logger) (document.Chunk, bool) {
-	ch, err := document.NewChunk(document.NewFileRef(path), document.Part{}, line)
-	if err != nil {
-		log.Debug("lexical half: position names nothing",
-			slog.String("path", path), slog.Int("line", line),
-			slog.String("reason", err.Error()))
-		return document.Chunk{}, false
-	}
-	return ch, true
-}
-
-// lexicalSnippet gives a lexical-only hit something to show. It has no matched
-// span to point at — BM25 scores a whole document, not a passage — so it shows the
-// document's head, and the offset stays 0, which is truthful: no position was
-// determined. Never invent a position the signal did not supply.
-func (s *FSGitStorage) lexicalSnippet(namespace, projectName, rel string) string {
-	projectPath, err := s.getProjectPath(namespace, projectName)
-	if err != nil {
-		return ""
-	}
-	data, err := os.ReadFile(filepath.Join(projectPath, filepath.FromSlash(rel)))
-	if err != nil {
-		return ""
-	}
-	text := strings.TrimSpace(string(data))
-	const maxRunes = 200
-	if r := []rune(text); len(r) > maxRunes {
-		text = string(r[:maxRunes]) + "…"
-	}
-	return text
 }

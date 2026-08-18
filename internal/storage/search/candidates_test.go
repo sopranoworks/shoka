@@ -1,0 +1,151 @@
+package search
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// TestTheGateRejects covers every rejection the gate makes, one case each, asserting
+// the SENTINEL rather than a message.
+//
+// # It is a different list than it was
+//
+// The old vector set's Add rejected a candidate with no vector and a width the set had
+// fixed. Neither is here, and not because they stopped mattering: they are conditions
+// under which a COSINE exists, so they are required where a cosine is computed (MMR,
+// and the evaluation inside ToCvec) rather than of everything that is held. What is
+// left is what the gate alone can know: the field, that the chunk names a document,
+// that the key is new, and that there is a seat.
+func TestTheGateRejects(t *testing.T) {
+	t.Run("no field at all", func(t *testing.T) {
+		var c C
+		require.ErrorIs(t, c.admit(chunkOf("a.md", 0), 1), ErrNoCorpus)
+		require.Equal(t, 0, c.Len(), "a rejected candidate must not be half in")
+	})
+
+	t.Run("a chunk that names nothing", func(t *testing.T) {
+		c := anyQ(t).candidates()
+		require.ErrorIs(t, c.admit(zeroChunk(), 1), ErrUnnamedChunk)
+		require.Equal(t, 0, c.Len())
+	})
+
+	t.Run("a duplicate key", func(t *testing.T) {
+		c := anyQ(t).candidates()
+		require.NoError(t, c.admit(chunkOf("a.md", 0), 1))
+		require.ErrorIs(t, c.admit(chunkOf("a.md", 1), 9), ErrDuplicateKey)
+		require.Equal(t, 1, c.Len(), "the set keeps the first entry and does not update it")
+		require.Equal(t, 1.0, c.Evaluation("a.md"))
+	})
+
+	t.Run("the seats are taken", func(t *testing.T) {
+		q := askOf(t, &testCorpus{}, "a question", 0)
+		c := q.candidates()
+		for i := 0; i < q.Seats(); i++ {
+			require.NoError(t, c.admit(chunkOf(string(rune('a'+i))+".md", 0), 1))
+		}
+		require.Equal(t, candidateSeats, c.Len())
+		require.ErrorIs(t, c.admit(chunkOf("one-too-many.md", 0), 1), ErrNoSeat)
+		require.Equal(t, candidateSeats, c.Len(),
+			"the seat limit is the gate's, not a trim performed afterwards")
+	})
+}
+
+// TestTheZeroChunkIsRefused pins the one value another package can construct: the
+// zero Chunk names no document, and the gate is where that is refused.
+func TestTheZeroChunkIsRefused(t *testing.T) {
+	c := anyQ(t).candidates()
+	require.ErrorIs(t, c.admit(zeroChunk(), 1), ErrUnnamedChunk)
+	require.Equal(t, 0, c.Len())
+}
+
+// TestAdmissionOrderIsTheRanking is the positive case: the retrieval's order is the
+// ranking, and nothing sorts.
+func TestAdmissionOrderIsTheRanking(t *testing.T) {
+	c := seated(t, at("low.md", 0.1, vec(1, 0)), at("high.md", 0.9, vec(0, 1)))
+	require.Equal(t, []string{"low.md", "high.md"}, c.Keys(),
+		"the retrieval's order is the ranking; the gate does not second-guess it")
+}
+
+// TestTheSeatLimitIsTheFieldsAndNotTheCallers pins where the bound lives. A caller
+// asking for more than the pool moves the seats; a caller asking for fewer does not
+// narrow them, because the fusion needs the pool.
+func TestTheSeatLimitIsTheFieldsAndNotTheCallers(t *testing.T) {
+	require.Equal(t, candidateSeats, askOf(t, &testCorpus{}, "q", 0).Seats())
+	require.Equal(t, candidateSeats, askOf(t, &testCorpus{}, "q", 3).Seats())
+	require.Equal(t, 500, askOf(t, &testCorpus{}, "q", 500).Seats())
+}
+
+// TestACandidateSaysWhichFileAndWhichPart. A candidate refers to a chunk, and the
+// chunk answers both halves of "what did this rank".
+func TestACandidateSaysWhichFileAndWhichPart(t *testing.T) {
+	c := seated(t, Retrieved{At: chunkWithVec("notes/a.md", 3, vec(1, 0)), Score: 0.5})
+	var got Candidate
+	for cd := range c.All() {
+		got = cd
+	}
+	require.Equal(t, "notes/a.md", got.Key())
+	require.Equal(t, "notes/a.md", got.Chunk().File().Path())
+	require.True(t, got.Chunk().Part().Known())
+	require.Equal(t, 3, got.Chunk().Part().Ordinal())
+	require.Equal(t, 0.5, got.Evaluation())
+}
+
+// TestWhatACandidateRefersToSurvivesEveryStage. MMR, RRF and the reranker re-emit
+// candidates; none of them may replace what one refers to.
+func TestWhatACandidateRefersToSurvivesEveryStage(t *testing.T) {
+	q := anyQ(t)
+	a := seatedWith(t, q, at("a.md", 0.9, unit(1, 0)), at("b.md", 0.4, unit(0, 1)))
+	b := seatedWith(t, q, at("b.md", 0.8, unit(0, 1)), at("c.md", 0.3, unit(1, 1)))
+
+	picked, err := a.MMR(0.5, 0)
+	require.NoError(t, err)
+	fused, err := picked.RRF(b)
+	require.NoError(t, err)
+
+	for cd := range fused.All() {
+		require.Equal(t, cd.Key(), cd.Chunk().File().Path(),
+			"a stage that changed what a candidate refers to would report one document's score under another's name")
+		require.True(t, cd.Chunk().Resolved())
+	}
+}
+
+// TestTheEvaluationIsTakenAtTheGate pins that a candidate's number is the one the
+// gate was given, and that a later stage replaces it only by producing a new set.
+func TestTheEvaluationIsTakenAtTheGate(t *testing.T) {
+	c := seated(t, at("a.md", 4.25, vec(1, 0)))
+	require.Equal(t, 4.25, c.Evaluation("a.md"))
+	require.Equal(t, 0.0, c.Evaluation("absent.md"),
+		"a key the ranking does not hold evaluates to zero, which is not a score it earned")
+}
+
+// TestCandidatesOfTwoFieldsNeverMeet. RRF is the one place two sets meet, so it is
+// the one place that has to decide, and it refuses.
+func TestCandidatesOfTwoFieldsNeverMeet(t *testing.T) {
+	one := seatedWith(t, askOf(t, &testCorpus{name: "one"}, "a question", 0), at("a.md", 1, vec(1, 0)))
+	two := seatedWith(t, askOf(t, &testCorpus{name: "two"}, "a question", 0), at("b.md", 1, vec(0, 1)))
+
+	fused, err := one.RRF(two)
+	require.ErrorIs(t, err, ErrDifferentField)
+	require.Equal(t, []string{"a.md"}, fused.Keys(), "the receiver comes back unchanged")
+
+	sameCorpus := &testCorpus{name: "one"}
+	otherPhrase := seatedWith(t, askOf(t, sameCorpus, "another question", 0), at("b.md", 1, vec(0, 1)))
+	sameCorpusSameQ := seatedWith(t, askOf(t, sameCorpus, "a question", 0), at("a.md", 1, vec(1, 0)))
+	_, err = sameCorpusSameQ.RRF(otherPhrase)
+	require.ErrorIs(t, err, ErrDifferentField,
+		"the same corpus asked a different question is a different field")
+}
+
+// TestNothingOutsideCanAddToASet is the compile-time half of the boundary, asserted
+// at runtime for the part a test can reach: the zero C is empty and stays empty.
+// The other half — that admit is unexported and Candidate's fields are unexported —
+// is enforced by the compiler and by TestAddIsTheOnlyWayIn.
+func TestNothingOutsideCanAddToASet(t *testing.T) {
+	var c C
+	require.Equal(t, 0, c.Len())
+	require.Empty(t, c.Keys())
+	for range c.All() {
+		t.Fatal("the zero set holds nothing")
+	}
+}

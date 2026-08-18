@@ -2,37 +2,11 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"sort"
-	"strings"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
-)
-
-// The MMR parameters this search ships with.
-//
-// NEITHER IS DERIVED FROM MEASUREMENT. No sweep was run for them, no corpus was
-// built, and neither value is claimed to retrieve better than another — they are
-// arguments to ranking.MMR precisely so that measuring them later needs data, not
-// an edit here.
-//
-// What they preserve: lambda = 1 collapses MMR's score to the half's own relevance,
-// so each half's selection is its own ranking and the fusion sees exactly what it
-// saw before this stage existed; n = 0 selects every candidate, so nothing is
-// dropped for resembling something else. The pipeline changes shape and the
-// ordering does not.
-//
-// What that costs: the redundancy this stage exists to resolve is not resolved. A
-// half whose top is three documents saying the same thing still hands the fusion
-// three ranks for one piece of material. It costs nothing at runtime — ranking.MMR
-// does not evaluate a penalty term multiplied by zero — so the price is entirely
-// that the mechanism is present and idle until somebody measures a better lambda.
-const (
-	hybridMMRLambda = 1.0
-	hybridMMRN      = 0
+	"github.com/sopranoworks/shoka/internal/storage/search"
 )
 
 // HybridSearchResult is the result of a hybrid (lexical + semantic) search_files
@@ -56,401 +30,207 @@ type HybridSearchResult struct {
 // full (unbounded), so hybrid recall is a strict superset of exact recall.
 const hybridSemanticDefaultLimit = 10
 
-// hybridCandidatePool is how many entries EACH half contributes to the ranking
-// before the result is trimmed to the caller's limit. It is not the result size.
+// SearchFilesHybrid is the DOOR. It receives a request and raises a question; that is
+// all the door does.
 //
-// Fusing has to see a wide pool or it cannot do its job: the answering document in
-// the 2026-08-04 measurement sat at cosine rank 13-29 and BM25 rank 3-5 for the
-// same query, so a pool of 10 per half admitted it on one axis only and threw away
-// the other axis's evidence for it. Ranking over 30 per half and trimming
-// afterwards is what reproduces the measured effect, and 30 is the number the
-// design measured with.
-const hybridCandidatePool = 30
-
-// SearchFilesHybrid runs the exact substring search (unbounded, byte-identical to
-// SearchFiles) and augments it with semantically similar files from the existing
-// per-project vector index — no second embedding mechanism.
+// Everything after the question is raised takes the question. No stage below takes a
+// namespace, a project name or a resolved directory: the field the question opened
+// holds the corpus, the corpus was bound to this project before the question existed,
+// and search.Corpus is the interface that says so — read it and every method takes a Q.
 //
-// It embeds the query EXACTLY ONCE and reuses that vector for both (a) the semantic
-// top-K scan (via vectorSearchVec) and (b) scoring each exact-hit path
-// (vectorindex.Get + the shared cosine helper). Every returned result therefore
-// carries two orthogonal signals:
-//   - Match provenance: "exact" (contained the substring), "semantic" (surfaced
-//     only by vector similarity), or "both".
-//   - Similarity: the file's REAL cosine to the query, attached to EVERY result
-//     including exact matches — never a fake 1.0. It is nil when the file has no
-//     stored vector yet (e.g. just written, not yet embedded), so "no vector"
-//     is never confused with a genuine 0.0. Exact matches are scored with NO
-//     similarity floor, so a low-similarity exact hit (contains the words but is
-//     off-topic) stays visible — the whole point of the two-axis design.
+// # The order things happen in
 //
-// limit bounds the semantic-only additions (0 → hybridSemanticDefaultLimit); exact
-// matches are never dropped. Ordering: results with a similarity, descending; then
-// any exact hits without a stored vector, in their original walk order.
+//	the door raises Q  →  Q opens its field  →  Q, within that field, selects and
+//	                                            makes the candidates
 //
-// It DEGRADES, never fails: when the vector index is not configured or the query
-// embed errors, it returns the exact matches with Degraded=true and a Notice,
-// omitting all Similarity.
+// # What the answer is made of, and why that is not the same question
 //
-// # The shape of the ranking
+// The candidates are search.C. The ANSWER is a []SearchMatch, and assembling one is
+// this function's business rather than the path's: the contract's fields — the
+// provenance, the two reported scores, the excerpt, the trim to the caller's limit —
+// are the answer's shape and not a candidate's. What changed is where each of them
+// comes from. A result's term score is the TERM DERIVATION's evaluation of that
+// document, read from its candidates; its provenance is what the retrieval remembers
+// retrieving, asked of the retrieval; and the order is the derivation's, walked.
 //
-//	cos  → semantic half ─────────────────→ MMR → ┐
-//	                                              ├→ RRF → Rerank → order the merged set
-//	BM25 → lexical half → FromLexicalSearch… → MMR ┘
+// Nothing is accumulated on the side to make any of it. The untruncated BM25 score map
+// (`lex`), the position projected into a second map (`lexAt`), the provisional chunk
+// the caller built and the conversion it applied afterwards are gone — see the report
+// for what each of them cost and what it is replaced by.
 //
-// The semantic half is a ranking.VectorSearchCandidates from the start: a cosine scan
-// cannot return a file it has no vector for, so holding one is what made the file a
-// candidate. The lexical half is a ranking.LexicalSearchCandidates, which promises
-// nothing about vectors because BM25 determines none, and it is CONVERTED — once, in
-// rankableLexicalHalf — because what comes next is MMR, RRF and a reranker.
+// # The two derivations
 //
-// MMR, RRF and Rerank each take and return the vector type, so the guarantee is
-// established at exactly two places — the semantic half's Add loop and that one
-// conversion — and no later stage re-checks it.
+//	ToClex : Q ⇒ C  =  BM25(Q)
+//	ToCvec : Q ⇒ C  =  RRF( MMR( Cosine(Q', D) ), MMR( Q.ToClex ) )
 //
-// When no embedding model is configured the search returns before any of this, on
-// the lexical ranking alone. There is no vector arithmetic on that path, so no vector
-// rule is applied to it anywhere — which is the distinction 8cb435c lost.
+// Both return the same C. A question whose phrase could not be embedded — no embedder
+// configured, or a backend that would not answer — is ToClex's, which is a whole
+// derivation and not a damaged ToCvec; that distinction is the one 8cb435c lost, and
+// it is now the difference between calling one function and calling the other.
 //
-// Add's refusals are NOT an admission rule over the search. The substring and BM25
-// halves still read the working tree, so a file written seconds ago is still found
-// by both, and it still reaches the caller — it is simply ranked by nothing and
-// sorts after the ranked material, which is what "no position was determined" has
-// always meant here.
+// It DEGRADES, never fails: an absent embedder, an unreachable one and an unreadable
+// index each return the term derivation's answer with Degraded=true and a Notice.
 func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int) (HybridSearchResult, error) {
-	// The query becomes a Query at the door: the text checked once (NewQuery
-	// refuses an empty question), not yet embedded — both string-taking halves
-	// below receive this. The embedded Query is named later, where the embedder
-	// answers; the two boundaries that can never take one (the embedder and the
-	// judge, behind Anchor 4) take the text.
-	q, err := document.NewQuery(query, nil)
+	// The corpus is bound here and resolved when Ask opens the field. This is the
+	// last line that names a project.
+	corpus := s.corpusFor(namespace, projectName)
+	q, err := search.Ask(corpus, query, searchIn, search.ModeHybrid, limit)
 	if err != nil {
 		return HybridSearchResult{}, err
 	}
-	exact, err := s.SearchFiles(namespace, projectName, q, searchIn)
+
+	// The substring walk. It is the ANSWER's material, not a derivation: the two
+	// derivations are BM25 and the cosine, and the contract promises that a substring
+	// match reaches the answer whatever the ranking does with it.
+	exact, err := corpus.substrings(q)
 	if err != nil {
 		return HybridSearchResult{}, err
 	}
-	if limit <= 0 {
-		limit = hybridSemanticDefaultLimit
-	}
 
-	// Term-level lexical scoring. The substring half above answers "does this file
-	// contain the query as one literal phrase", which for a multi-word query is
-	// almost always no; BM25 answers "how well do this file's terms match", which is
-	// the signal the C5 design measured as missing.
-	//
-	// It runs BEFORE the semantic checks and independently of them, because it needs
-	// no backend at all. When the embedder is down, degrading to substring-only would
-	// mean multi-word queries find nothing; degrading to term scoring means they
-	// still find what they should. Best-effort: a walk error leaves the lexical half
-	// empty and the search proceeds on whatever other signals it has.
-	pool := limit
-	if pool < hybridCandidatePool {
-		pool = hybridCandidatePool
-	}
-	// BM25 runs once and yields the lexical set — the half's own return now, not an
-	// assembly performed here. It carries the half on BOTH paths: on the two degraded
-	// ones below it IS the result, and on the live path it is what
-	// FromLexicalSearchCandidates converts. Nothing that can be done with this value
-	// reads a vector, which is what makes "no vector rule is applied on the
-	// no-embedding path" a property of the type rather than a promise about the code.
-	lexHalf, lex, termCov := s.lexicalHalf(namespace, projectName, q, pool)
-
-	// Degrade (never fail) when semantic search is not configured. Exact matches
-	// and term scores are still real signals, so they are still returned and still
-	// ranked against each other.
-	if !s.VectorConfigured() {
-		return HybridSearchResult{
-			Matches:  trimAdditions(OrderHybrid(withLexical(exact, lex, lexHalf)), limit),
-			Degraded: true,
-			Terms:    termCov,
-			Notice:   "Semantic search is not configured; returning exact and term matches only.",
-		}, nil
-	}
-
-	// Embed the query ONCE; reused for the semantic scan and per-exact-path scoring.
-	//
-	// queryEmb is the query as its own value: a Query — the question and what it
-	// embedded to, one value. Nothing below takes a []float64: every comparison
-	// site takes this, which is what makes "the query is checked once, where it is
-	// named" a property of the signatures rather than a rule somebody has to keep.
-	var queryEmb document.Query
-	cfg := s.currentVecConfig()
-	queryVec, embErr := cfg.Embedder.Embed(ctx, query)
-	if embErr == nil {
-		// And NAME it once, which is where it is validated. A vector that has no
-		// cosine — absent, empty, non-finite, without a norm — cannot become an
-		// Embedding, so it cannot reach a comparison at all; every site below takes
-		// the named value and none takes a slice.
-		//
-		// This is also where a nil *EmbeddingVector stops being a panic. The value used
-		// to be dereferenced at the first use with nothing between it and the embed
-		// call, so an Embedder returning (nil, nil) — which the interface permits and
-		// neither shipped implementation does — crashed the search.
-		var qerr error
-		queryEmb, qerr = queryEmbedding(query, queryVec)
-		if qerr != nil {
-			embErr = qerr
-		}
-	}
-	if embErr != nil {
-		// A query with no usable vector degrades exactly as an unreachable backend
-		// does: exact and term matches, ranked, and NO similarity anywhere — rather
-		// than a fabricated 0.0 on every exact hit, which is what a raw cosine over an
-		// incomparable pair used to produce.
-		return HybridSearchResult{
-			Matches:  trimAdditions(OrderHybrid(withLexical(exact, lex, lexHalf)), limit),
-			Degraded: true,
-			Terms:    termCov,
-			Notice:   "Semantic search backend is unavailable; returning exact and term matches only.",
-		}, nil
-	}
-
-	// st == nil means the project simply has no vector index yet (nothing embedded).
-	// The backend IS available, so this is NOT a degradation — semantic additions
-	// are empty and exact matches carry a nil Similarity (the not-yet-embedded case).
-	st := s.vectorForRead(namespace, projectName)
-
-	// chunks holds the RESOLVED chunk this search selected for a path: the part, the
-	// position within it, and the vector that part embedded to — one value, because
-	// the record read that resolved the position had all of it in hand. BM25
-	// determines none of these, so the lexical half's candidates take the whole
-	// chunk from the lookup the flow already did while placing that hit's offset and
-	// snippet — no second scan, and never a re-embedding.
-	chunks := make(map[string]document.Chunk)
-
-	byPath := make(map[string]int, len(exact))
-	merged := make([]SearchMatch, 0, len(exact)+2*limit)
-	for _, m := range exact {
-		m.Match = "exact"
-		if st != nil {
-			// Score the exact hit by its file's BEST chunk — NO floor: a
-			// low-similarity exact match (contains the words but is off-topic) must
-			// remain visible. nil stays nil when the file has no chunks yet.
-			//
-			// pos is the position the lexical half found for this path, read from the
-			// half's own candidate — or the zero Chunk, which names nothing and
-			// resolves nothing, for a path the half did not rank.
-			pos := lexicalPositionOf(lexHalf, m.Path)
-			if v := s.chunkVecsForPath(st, m.Path, queryEmb, pos); v.Found {
-				sim := v.Best.Similarity
-				m.Similarity = &sim
-				if v.Resolved {
-					if part, ok := storedPart(m.Path, v.At, s.log()); ok {
-						chunks[m.Path] = part
-					}
-				}
-				// Offset stays the literal substring's line — that is a real matched
-				// span and nothing here moves it. The best chunk's line is kept
-				// BESIDE it, because for an exact hit the two are different places
-				// and a judge needs the second one (125681f §1.3).
-				start := v.Best.StartLine
-				m.ChunkOffset = &start
-			}
-		}
-		if l, ok := lex[m.Path]; ok {
-			score := l
-			m.Lexical = &score
-		}
-		byPath[m.Path] = len(merged)
-		merged = append(merged, m)
-	}
-
-	// semHalf is the SEMANTIC half's own retrieval output. It is not the merged set
-	// and must not be: a half's candidates are what THAT half retrieved, and the
-	// semantic half retrieved by cosine, so every candidate it produced holds the
-	// vector that scored it. lexHalf above is the LEXICAL half's own output,
-	// already ranked by BM25.
-	var semHalf ranking.VectorSearchCandidates
-
-	if st != nil {
-		sem, semChunks, semAt, serr := s.vectorSearchChunksVecs(st, queryEmb, pool, lexHalf)
-		if serr != nil {
-			// A store read error is non-fatal here too: keep the exact matches.
-			return HybridSearchResult{
-				Matches:  OrderHybrid(merged),
-				Degraded: true,
-				Terms:    termCov,
-				Notice:   "Semantic search index could not be read; returning exact matches.",
-			}, nil
-		}
-		// The semantic half's candidate list IS its retrieval output, in the order it
-		// produced: floored, best-chunk-per-file, truncated to the pool, each entry
-		// carrying the vector that scored it. Every Add here succeeds — a cosine
-		// search has nothing to rank a file without a vector by, so holding one is
-		// what made the file a candidate — and the error is still handled, because
-		// "cannot happen" is a claim about this loop's input, not a property of Add.
-		semHalf = semanticHalfCandidates(sem, semChunks, queryEmb, s.log())
-
-		for _, r := range sem {
-			if c, ok := semAt[r.Path]; ok {
-				// semAt holds an entry only when a lexical position resolved into a
-				// stored part, and what it holds IS that part — so there is nothing
-				// left to look the half's own candidate up for.
-				if _, have := chunks[r.Path]; !have {
-					if part, named := storedPart(r.Path, c, s.log()); named {
-						chunks[r.Path] = part
-					}
-				}
-			}
-			if idx, ok := byPath[r.Path]; ok {
-				merged[idx].Match = "both" // exact AND a top semantic hit
-				continue
-			}
-			sim := r.Similarity
-			m := SearchMatch{
-				Path:       r.Path,
-				Match:      "semantic",
-				Similarity: &sim,
-				// Show WHICH section matched: the best chunk's span (offset) and an
-				// excerpt (snippet). Reuses the existing fields, empty until now for
-				// semantic hits.
-				Snippet:     s.chunkSnippet(namespace, projectName, r.Path, r.StartLine, r.EndLine),
-				Offset:      r.StartLine,
-				ChunkOffset: chunkStart(r.StartLine),
-			}
-			if l, ok := lex[r.Path]; ok {
-				score := l
-				m.Lexical = &score
-			}
-			byPath[r.Path] = len(merged)
-			merged = append(merged, m)
-		}
-	}
-
-	// Lexical-only additions: a file whose TERMS match well but which contains
-	// neither the literal phrase nor a top-scoring chunk. This is the recall the
-	// substring half could never produce.
-	//
-	// # Where the excerpt comes from
-	//
-	// BM25 ranks whole documents and determines no span, so until 2026-08-08 a lexical
-	// hit carried offset 0 and the head of the file — which for this corpus is the YAML
-	// frontmatter, i.e. title, summary and tags. That was honest (no position had been
-	// determined) and useless: 1820fec measured the model being handed a document's
-	// title where its answer sat at line 36, and the read tool's description tells the
-	// model to use the offset, so the lexical half was making a promise it did not keep.
-	//
-	// The position is NOT found by looking for where the query's terms occur. A term's
-	// position is where the WORD is, not where the answer is, and a document that
-	// mentions Order-ID ten times has one place that settles it. The document's own
-	// chunk vectors already answer the right question — which part of this file is
-	// closest to what was asked — and they are already built and stored. This is the
-	// same mechanism 1900d7b gave the semantic path, where it moved targeted reads from
-	// 0 of 9 to 6 of 6, applied to the half that was left behind.
-	//
-	// The set is walked in its own order, which is BM25's, and each candidate carries
-	// its position — the loop reads the chunk in hand rather than a parallel map.
-	for cd := range lexHalf.All() {
-		if _, ok := byPath[cd.Key()]; ok {
-			continue
-		}
-		score := cd.Relevance()
-		m := SearchMatch{
-			Path:    cd.Key(),
-			Match:   "lexical",
-			Lexical: &score,
-			Snippet: s.lexicalSnippet(namespace, projectName, cd.Key()),
-		}
-		// Every degrade path leaves st nil or the document unchunked, and each falls
-		// back to offset 0 and the head excerpt — today's behaviour. A position is
-		// never invented: no vector half, no index yet, a document the worker has not
-		// reached, or an unreadable store all mean "no position was determined", which
-		// is what offset 0 has always meant here.
-		if st != nil {
-			pos := cd.Chunk()
-			if v := s.chunkVecsForPath(st, cd.Key(), queryEmb, pos); v.Found {
-				m.Offset = v.Best.StartLine
-				start := v.Best.StartLine
-				m.ChunkOffset = &start
-				m.Snippet = s.chunkSnippet(namespace, projectName, cd.Key(), v.Best.StartLine, v.Best.EndLine)
-				if v.Resolved {
-					if part, ok := storedPart(cd.Key(), v.At, s.log()); ok {
-						chunks[cd.Key()] = part
-					}
-				}
-			}
-		}
-		byPath[cd.Key()] = len(merged)
-		merged = append(merged, m)
-	}
-
-	// Each half de-duplicates itself on its OWN scale, then RRF combines two rankings
-	// of distinct material, then the judge — if one is configured — gets the last
-	// word. Neither half was handed the merged set, so neither ranks an entry it did
-	// not retrieve, and no stage between here and the result asks whether a candidate
-	// has a vector.
-	semPicks, err := semHalf.MMR(hybridMMRLambda, hybridMMRN)
+	// The term derivation, run once. Its evaluation is what the answer reports as a
+	// document's `lexical` score, and on every degraded path it IS the answer's
+	// ranking. ToCvec contains it; the retrieval behind it is computed once per search
+	// (projectCorpus.Terms), so naming it here costs the admission loop and no scan.
+	cLex, err := q.ToClex()
 	if err != nil {
 		return HybridSearchResult{}, err
 	}
-	lexPicks, err := rankableLexicalHalf(lexHalf, chunks, s.log()).MMR(hybridMMRLambda, hybridMMRN)
-	if err != nil {
-		return HybridSearchResult{}, err
-	}
-	ranked, rr := semPicks.RRF(lexPicks).Rerank(ctx, s.rerankJudge(), query,
-		func(cd ranking.Candidate) string {
-			// The judge is shown the RESULT's excerpt for this file, which is
-			// provenance and not ranking: for an exact hit it is the substring that
-			// matched, which is a different span from the chunk that scored it. The
-			// candidate says which file that is; what the reader would have seen for
-			// that file is the result set's to answer.
-			if i, ok := byPath[cd.Key()]; ok {
-				return merged[i].Snippet
-			}
-			return ""
-		})
-	if rr.Degraded > 0 {
-		// Not an error the query sees: the retrieval order is a perfectly good answer
-		// and is what the caller had a moment ago. It is counted where it can be seen,
-		// because a configured judge that silently stopped answering must not look
-		// identical to one that was never configured.
-		s.log().Debug("hybrid search: reranker degraded, keeping the fused order",
-			slog.String("query", query), slog.String("error", rr.Err.Error()))
+
+	ranked, outcome, derr := q.ToCvec(ctx)
+	degraded, notice := false, ""
+	switch {
+	case derr == nil:
+		if outcome.Degraded > 0 {
+			// Not an error the query sees: the fused order is a perfectly good answer
+			// and is what the caller had a moment ago. It is logged where it can be
+			// seen, because a configured judge that silently stopped answering must
+			// not look identical to one that was never configured.
+			s.log().Debug("hybrid search: reranker degraded, keeping the fused order",
+				slog.String("query", query), slog.String("error", outcome.Err.Error()))
+		}
+	case errors.Is(derr, search.ErrNotEmbedded):
+		ranked, degraded = cLex, true
+		notice = "Semantic search backend is unavailable; returning exact and term matches only."
+		if !s.VectorConfigured() {
+			notice = "Semantic search is not configured; returning exact and term matches only."
+		}
+	case errors.Is(derr, search.ErrNotRetrieved):
+		ranked, degraded = cLex, true
+		notice = "Semantic search index could not be read; returning exact and term matches only."
+	default:
+		return HybridSearchResult{}, derr
 	}
 
-	res := HybridSearchResult{Matches: trimAdditions(orderByRanking(merged, byPath, ranked), limit), Terms: termCov}
-	// During migration a project's chunk index may be incomplete: results are
-	// partial (whatever is built so far). Flag it so the caller knows recall is
-	// reduced; mode:"exact" is unaffected and the exact matches are always full.
-	if !s.vectorProjectReady(namespace, projectName) {
+	merged, byPath := s.answerFrom(q, corpus, exact, ranked, cLex)
+
+	res := HybridSearchResult{
+		Matches:  trimAdditions(orderByRanking(merged, byPath, ranked), limit),
+		Terms:    corpus.coverageOfTerms(),
+		Degraded: degraded,
+		Notice:   notice,
+	}
+	// During migration a project's chunk index may be incomplete: results are partial
+	// (whatever is built so far). Flag it so the caller knows recall is reduced;
+	// mode:"exact" is unaffected and the exact matches are always full.
+	if !res.Degraded && !s.vectorProjectReady(namespace, projectName) {
 		res.Degraded = true
 		res.Notice = "Semantic index is still building; results are partial."
 	}
 	return res, nil
 }
 
-// chunkSnippet reads a file's [startLine,endLine) lines and returns a trimmed,
-// length-capped excerpt for display alongside a semantic hit. Best-effort: returns
-// "" on any read error.
-func (s *FSGitStorage) chunkSnippet(namespace, projectName, rel string, startLine, endLine int) string {
-	projectPath, err := s.getProjectPath(namespace, projectName)
-	if err != nil {
-		return ""
+// answerFrom assembles the answer: the substring matches in walk order, then every
+// candidate the derivation held that is not already among them.
+//
+// It reads the candidates and changes none of them. Nothing here trims, sorts or
+// re-ranks the set — the trim that happens is over the ANSWER's rows, against the
+// caller's limit, and the order comes from walking the derivation's own output.
+//
+// # Where each reported field comes from
+//
+//   - match — the provenance, asked of the retrieval that remembers what it
+//     retrieved (projectCorpus.retrievedByMeaning). A candidate names no retrieval,
+//     which is what keeps adding one from changing its declaration.
+//   - similarity — the file's own cosine, from the cosine retrieval for a document it
+//     returned, and from the file's best chunk for a substring match, which is a
+//     different question and always was.
+//   - lexical — the TERM derivation's evaluation of the document. It is therefore
+//     present for exactly the documents that derivation seated, which is the change
+//     the seat limit makes visible: see the report.
+//   - offset, chunk_offset, snippet — the part the answer points the reader at.
+func (s *FSGitStorage) answerFrom(q search.Q, corpus *projectCorpus, exact []SearchMatch, ranked, cLex search.C) ([]SearchMatch, map[string]int) {
+	byPath := make(map[string]int, len(exact))
+	merged := make([]SearchMatch, 0, len(exact)+ranked.Len())
+
+	for _, m := range exact {
+		m.Match = "exact"
+		if _, byMeaning := corpus.retrievedByMeaning(m.Path); byMeaning {
+			m.Match = "both" // substring AND a top cosine hit
+		}
+		// Score the substring hit by its file's BEST chunk — NO floor: a
+		// low-similarity exact match (contains the words but is off-topic) must remain
+		// visible. nil stays nil when the file has no chunks yet.
+		if v := corpus.bestChunkFor(q, m.Path); v.Found {
+			sim := v.Best.Similarity
+			m.Similarity = &sim
+			// Offset stays the literal substring's line — that is a real matched span
+			// and nothing here moves it. The best chunk's line is kept BESIDE it,
+			// because for a substring hit the two are different places and a judge
+			// needs the second one (125681f §1.3).
+			start := v.Best.StartLine
+			m.ChunkOffset = &start
+		}
+		if cLex.Holds(m.Path) {
+			score := cLex.Evaluation(m.Path)
+			m.Lexical = &score
+		}
+		byPath[m.Path] = len(merged)
+		merged = append(merged, m)
 	}
-	data, err := os.ReadFile(filepath.Join(projectPath, filepath.FromSlash(rel)))
-	if err != nil {
-		return ""
+
+	// The additions, walked in the derivation's own order. Each candidate carries the
+	// document and the position, so the loop reads what it holds rather than a
+	// parallel map.
+	for cd := range ranked.All() {
+		path := cd.Key()
+		if _, ok := byPath[path]; ok {
+			continue
+		}
+		m := SearchMatch{Path: path, Match: "lexical"}
+		if cLex.Holds(path) {
+			score := cLex.Evaluation(path)
+			m.Lexical = &score
+		}
+		if r, byMeaning := corpus.retrievedByMeaning(path); byMeaning {
+			// Show WHICH section matched: the best chunk's span (offset) and an
+			// excerpt (snippet).
+			sim := r.Similarity
+			m.Match, m.Similarity = "semantic", &sim
+			m.Offset = r.StartLine
+			m.ChunkOffset = chunkStart(r.StartLine)
+			m.Snippet = corpus.chunkText(path, r.StartLine, r.EndLine)
+		} else if v := corpus.bestChunkFor(q, path); v.Found {
+			// A term-only hit has no matched span — BM25 scores a whole document, not
+			// a passage — so the document's own chunk vectors answer the right
+			// question: which part of this file is closest to what was asked. This is
+			// the mechanism 1900d7b gave the cosine path, applied to the derivation
+			// that was left behind (1820fec measured the model being handed a
+			// document's title where its answer sat at line 36).
+			m.Offset = v.Best.StartLine
+			start := v.Best.StartLine
+			m.ChunkOffset = &start
+			m.Snippet = corpus.chunkText(path, v.Best.StartLine, v.Best.EndLine)
+		} else {
+			// No cosine retrieval, no index yet, a document the worker has not
+			// reached, or an unreadable store: offset 0 and the head excerpt. A
+			// position is never invented — offset 0 has always meant "no position was
+			// determined" here.
+			m.Snippet = corpus.headText(path)
+		}
+		byPath[path] = len(merged)
+		merged = append(merged, m)
 	}
-	lines := strings.Split(string(data), "\n")
-	if startLine < 0 {
-		startLine = 0
-	}
-	if endLine > len(lines) {
-		endLine = len(lines)
-	}
-	if startLine >= endLine {
-		return ""
-	}
-	text := strings.TrimSpace(strings.Join(lines[startLine:endLine], "\n"))
-	// Rune-aware: this corpus holds Japanese documents, and a byte slice at 300
-	// would cut one in half. makeSnippet is rune-aware for the same reason.
-	const maxRunes = 300
-	if r := []rune(text); len(r) > maxRunes {
-		text = string(r[:maxRunes]) + "…"
-	}
-	return text
+	return merged, byPath
 }
 
 // OrderHybrid orders a merged hybrid result set: entries carrying a score first,
@@ -501,16 +281,16 @@ func OrderHybrid(merged []SearchMatch) []SearchMatch {
 		}
 		return *m.Lexical, true
 	})
-	// One fusion, and it is the ranking package's. What this has is two ORDERS OVER
+	// One fusion, and it is the path's. What this has is two ORDERS OVER
 	// PATHS, derived from the merged set's two score columns — not two rankings of
 	// candidates: nothing here retrieved anything, and a path in a result set names no
-	// part of a document. It used to build two LexicalSearchCandidates out of these
+	// part of a document. It used to build two candidate sets out of these
 	// paths, with a relevance written only to keep the set self-consistent and
 	// documented as never read; that stopped being possible when a candidate had to name
 	// which part of a document it refers to, and the honest reading is that this caller
-	// never had candidates. ranking.FuseRanks is the same arithmetic — same constant,
+	// never had candidates. search.FuseRanks is the same arithmetic — same constant,
 	// same weight, same order — over what this actually holds.
-	fused := ranking.FuseRanks(simOrder, lexOrder)
+	fused := search.FuseRanks(simOrder, lexOrder)
 	// The fused output IS fused score descending, then key ascending — exactly the
 	// comparison this used to make against a score map — so ordering by its position is
 	// the same ordering, without asking for each score again.
@@ -530,85 +310,6 @@ func OrderHybrid(merged []SearchMatch) []SearchMatch {
 		return scored[i].Path < scored[j].Path
 	})
 	return append(scored, unscored...)
-}
-
-// semanticHalfCandidates is the semantic half's own retrieval output as a ranking
-// set: one entry per file the cosine scan returned, in the order it returned them,
-// each carrying the vector of the chunk that scored it.
-//
-// # Each candidate is the result of its own computation
-//
-// ranking.CalcRelevanceBetween recomputes the cosine between the query vector and the
-// chunk vector that scored this path, rather than the set being handed r.Similarity to
-// hold. The number is the same one — vectorSearchChunksVecs returns the best chunk's
-// similarity and that same chunk's vector, and the two cosine loops are the same
-// arithmetic in the same order — so this changes no ordering and no similarity the
-// caller sees. What it changes is that the ranking's relevance is a value the ranking
-// computed from the two vectors it holds, instead of a number a caller asserted, and
-// there is no longer a way to build a vector candidate that asserts one.
-//
-// r.Similarity remains what the RESULT reports (merged[i].Similarity), because that is
-// the scan's own measurement of the file and is what the caller asked about.
-//
-// No candidate here is expected to be refused — a cosine search has nothing to rank a
-// file without a vector by, so holding one is what made the file a candidate — and
-// every refusal is still handled, because "cannot fail" is a claim about this loop's
-// input and not a property of the type.
-func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]document.Chunk, query document.Query, log *slog.Logger) ranking.VectorSearchCandidates {
-	var out ranking.VectorSearchCandidates
-	for _, r := range sem {
-		ch := chunks[r.Path]
-		// The chunk that scored the file, and no finer position than it: the cosine
-		// was computed over the whole part, so the part's start is where the
-		// measurement is. The chunk arrived from the record read COMPLETE — part,
-		// span and vector as one value — so the mismatch that used to be
-		// constructible here (a part naming ordinal 0 of the right file, beside a
-		// vector belonging to nothing) has no seam left to happen in: a path missing
-		// from chunks yields the zero Chunk, which names nothing and is refused.
-		part, named := storedPart(r.Path, ch, log)
-		if !named {
-			continue
-		}
-		cd, err := ranking.CalcRelevanceBetween(query, part)
-		if err == nil {
-			err = out.Add(cd)
-		}
-		if err != nil {
-			log.Debug("hybrid search: semantic candidate not ranked",
-				slog.String("path", r.Path), slog.String("reason", err.Error()))
-		}
-	}
-	return out
-}
-
-// rankableLexicalHalf converts the lexical half for the fused ranking, and is the
-// ONLY place in the search where the vector constraint meets a lexical candidate.
-//
-// Redundancy is measured between chunk vectors, so a candidate MMR and RRF are going
-// to rank has to have one; vecs supplies the vector the flow already looked up for
-// the path while placing that hit's offset and snippet, which is why the lookup is
-// a closure over what the search already holds rather than a second index scan.
-//
-// THIS is where a file the vector index does not hold leaves the RANKING, and it is
-// the only place in the search where that happens. The file is not removed from the
-// search — it is already in `merged`, it still reaches the caller, and orderByRanking
-// puts it after the ranked material. What it stops being is a document MMR pretends
-// to have computed a redundancy for. The conversion hands back exactly those files
-// as a lexical set, which is how they can be counted here without a second mechanism.
-func rankableLexicalHalf(lex ranking.LexicalSearchCandidates, chunks map[string]document.Chunk, log *slog.Logger) ranking.VectorSearchCandidates {
-	ranked, unranked := ranking.FromLexicalSearchCandidates(lex, func(provisional document.Chunk) document.Chunk {
-		// The resolution happened where the record was read; this hands back what that
-		// read produced — the resolved chunk, vector included, as one value. A path
-		// with no entry yields the zero chunk, which is not resolved, which is what
-		// the conversion refuses.
-		return chunks[provisional.Key()]
-	})
-	if n := unranked.Len(); n > 0 {
-		log.Debug("hybrid search: lexical candidates not ranked",
-			slog.Int("count", n), slog.Any("paths", unranked.Keys()),
-			slog.String("reason", "no usable vector for the path"))
-	}
-	return ranked
 }
 
 // orderByRanking orders the merged result set by ONE ranking — the fused, reranked
@@ -642,7 +343,7 @@ func rankableLexicalHalf(lex ranking.LexicalSearchCandidates, chunks map[string]
 // The no-lexical-signal case is delegated to the ordering OrderHybrid has always had
 // for it: with only one axis there are no two rankings to fuse, and every caller that
 // predates term scoring must keep seeing similarity order.
-func orderByRanking(merged []SearchMatch, byPath map[string]int, ranked ranking.VectorSearchCandidates) []SearchMatch {
+func orderByRanking(merged []SearchMatch, byPath map[string]int, ranked search.C) []SearchMatch {
 	// Indices into merged rather than copies of it, so the ordering below can be
 	// decided by integer comparison and the result assembled once at the end.
 	scored := make([]int, 0, len(merged))
@@ -702,42 +403,14 @@ func orderByRanking(merged []SearchMatch, byPath map[string]int, ranked ranking.
 	return out
 }
 
-// withLexical is the degraded-path merge: exact matches carrying their term score,
-// plus the lexical-only additions. It is what a search still returns when the
-// embedding backend is absent.
-func withLexical(exact []SearchMatch, lex map[string]float64, lexHalf ranking.LexicalSearchCandidates) []SearchMatch {
-	seen := make(map[string]bool, len(exact))
-	out := make([]SearchMatch, 0, len(exact)+lexHalf.Len())
-	for _, m := range exact {
-		m.Match = "exact"
-		if l, ok := lex[m.Path]; ok {
-			score := l
-			m.Lexical = &score
-		}
-		seen[m.Path] = true
-		out = append(out, m)
-	}
-	// The lexical SET is what this path carries, in its own order, which is BM25's:
-	// the set preserves admission order and admission order is the order lexicalHalf
-	// ranked them in. Nothing here asks a candidate about a vector, and the type it is
-	// holding has nothing that could.
-	for cd := range lexHalf.All() {
-		if seen[cd.Key()] {
-			continue
-		}
-		score := cd.Relevance()
-		out = append(out, SearchMatch{Path: cd.Key(), Match: "lexical", Lexical: &score})
-	}
-	return out
-}
-
 // trimAdditions keeps every exact match — the documented promise that hybrid
 // recall is a strict superset of exact recall — and at most `limit` of the
 // additions the semantic and lexical halves contributed, in ranked order.
 //
-// The ranking above deliberately runs over a wider pool than the caller asked for
-// (hybridCandidatePool), because fusing needs both halves' evidence for a document
-// before deciding where it goes. This is where the pool becomes the answer.
+// The derivation deliberately seats a wider pool than the caller asked for (the
+// field's seat count, search.candidateSeats), because fusing needs both retrievals'
+// evidence for a document before deciding where it goes. This is where the pool
+// becomes the answer.
 func trimAdditions(ordered []SearchMatch, limit int) []SearchMatch {
 	if limit <= 0 {
 		limit = hybridSemanticDefaultLimit
@@ -787,55 +460,6 @@ func rankedPaths(ms []SearchMatch, sel func(SearchMatch) (float64, bool)) []stri
 		out[i] = r.path
 	}
 	return out
-}
-
-// lexicalPositionOf is where a path's lexical terms are, read from the half's own
-// candidate: the provisional chunk the half ranked the path with, carrying the LINE the
-// write-side scan recorded. For a path the half did not rank it is the zero Chunk, which
-// names nothing and resolves nothing — the same absence a missing map entry has always
-// spelled here, judged where resolution is attempted (chunkVecsForPath asks whether the
-// position names anything; storedPart refuses the zero value) rather than encoded in a
-// sentinel.
-//
-// # What used to be here
-//
-// lexicalOffsets, a map[string]int projection of the half's ranking, and atOf, whose
-// -1 was the "nothing to resolve" argument shape. The offset already travelled
-// inside every candidate's chunk with only the map read, so the map was the position
-// carried twice; the set is now the one carrier, and this is the by-path read the
-// callers still need — an exact or semantic match consults it to find out whether
-// that path also has a lexical position to resolve, out of the half's own order.
-//
-// It walks the set rather than indexing it: the set is bounded by the candidate pool
-// and the walk compares keys, so what replaced the map lookup is a short scan over
-// what the search already holds — not a rebuilt projection of it.
-func lexicalPositionOf(lex ranking.LexicalSearchCandidates, path string) document.Chunk {
-	for cd := range lex.All() {
-		if cd.Key() == path {
-			return cd.Chunk()
-		}
-	}
-	return document.Chunk{}
-}
-
-// storedPart admits a chunk that came out of a record read: it must name a document and
-// it must name a part.
-//
-// It used to do arithmetic — the part a byte offset fell in, with that offset re-expressed
-// from the part's own start — and there is none left to do. A position is a line, the
-// record's span is in lines, and containment is decided in chunkVecsForPath while the
-// record is in hand; what comes back IS the part, whole, with its span and its vector.
-// So the only thing left at this seam is the refusal, and it is not decoration: a path
-// missing from the chunks map yields the zero Chunk, which names nothing, and admitting
-// it would put a candidate with no document into a ranking.
-func storedPart(path string, c document.Chunk, log *slog.Logger) (document.Chunk, bool) {
-	if c.Key() == "" || !c.Resolved() {
-		log.Debug("hybrid search: stored part names nothing",
-			slog.String("path", path),
-			slog.Bool("named", c.Key() != ""), slog.Bool("resolved", c.Resolved()))
-		return document.Chunk{}, false
-	}
-	return c, true
 }
 
 // chunkStart boxes a chunk's start line. A helper rather than an inline address-of so a

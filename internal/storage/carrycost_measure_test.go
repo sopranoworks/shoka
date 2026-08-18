@@ -15,7 +15,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -77,7 +77,7 @@ func queriesFor(corpus string) []carryCostShape {
 		}
 	}
 	return []carryCostShape{
-		{"rare-term", "provisionalChunk"},
+		{"rare-term", "reEmitted"},
 		{"common-term", "directive"},
 		{"multi-term-question", "how is the lexical half ranked against the semantic half"},
 		{"literal-phrase", "substring matches are never dropped"},
@@ -97,87 +97,57 @@ type pathLine struct {
 	line int
 }
 
-// carryCostStages runs the halves exactly as SearchFilesHybrid runs them and returns
-// each stage's population. It mirrors hybrid_search.go:120-380; the mirror is checked
-// against the real search at the answer stage by the caller.
+// carryCostStages runs the derivations exactly as SearchFilesHybrid runs them and
+// returns each stage's population. It mirrors hybrid_search.go's door; the mirror is
+// checked against the real search at the answer stage by the caller.
+//
+// # It was rewritten when the path was
+//
+// The harness at 2e92697 mirrored a pipeline that no longer exists: two half-sets of
+// two different types, a conversion between them, and a caller assembling the
+// candidates. The stages it measured do still exist — what is admitted, what survives
+// the fusion, what reaches the answer — so it measures the same three, through the
+// path's own entrance. Every figure taken with the old harness is in the report it was
+// written for and is not restated here.
 func carryCostStages(t *testing.T, s *FSGitStorage, ns, proj, query string, limit int) []stageSample {
 	t.Helper()
-	q, err := document.NewQuery(query, nil)
+	q, corpus := askProject(t, s, ns, proj, query, limit)
+
+	exact, err := corpus.substrings(q)
 	require.NoError(t, err)
 
-	exact, err := s.SearchFiles(ns, proj, q, "both")
+	cLex, err := q.ToClex()
 	require.NoError(t, err)
 
-	pool := limit
-	if pool < hybridCandidatePool {
-		pool = hybridCandidatePool
-	}
-	lexHalf, _, _ := s.lexicalHalf(ns, proj, q, pool)
-
-	cfg := s.currentVecConfig()
-	require.NotNil(t, cfg)
-	qv, err := cfg.Embedder.Embed(context.Background(), query)
-	require.NoError(t, err)
-	queryEmb, err := queryEmbedding(query, qv)
+	// The fused derivation is run first, because the cosine retrieval's population is
+	// what the RETRIEVAL remembers retrieving — the path embeds inside ToCvec and
+	// hands the embedded question to the retrieval, so there is no way, and no reason,
+	// to ask the retrieval from outside the derivation.
+	fused, _, err := q.ToCvec(context.Background())
 	require.NoError(t, err)
 
-	st := s.vectorForRead(ns, proj)
-	require.NotNil(t, st)
-
-	chunks := make(map[string]document.Chunk)
 	byPath := map[string]struct{}{}
 	var samples []stageSample
 
 	exactAt := make([]pathLine, 0, len(exact))
 	for _, m := range exact {
-		pos := lexicalPositionOf(lexHalf, m.Path)
-		if v := s.chunkVecsForPath(st, m.Path, queryEmb, pos); v.Found && v.Resolved {
-			if part, ok := storedPart(m.Path, v.At, s.log()); ok {
-				chunks[m.Path] = part
-			}
-		}
 		byPath[m.Path] = struct{}{}
 		exactAt = append(exactAt, pathLine{m.Path, m.Offset})
 	}
 
-	sem, semChunks, semAt, err := s.vectorSearchChunksVecs(st, queryEmb, pool, lexHalf)
-	require.NoError(t, err)
-	semHalf := semanticHalfCandidates(sem, semChunks, queryEmb, s.log())
-	semSample := make([]pathLine, 0, len(sem))
-	for _, r := range sem {
-		if c, ok := semAt[r.Path]; ok {
-			if _, have := chunks[r.Path]; !have {
-				if part, named := storedPart(r.Path, c, s.log()); named {
-					chunks[r.Path] = part
-				}
-			}
-		}
-		semSample = append(semSample, pathLine{r.Path, r.StartLine})
-		byPath[r.Path] = struct{}{}
+	semSample := make([]pathLine, 0, len(corpus.meaning))
+	for path, r := range corpus.meaning {
+		semSample = append(semSample, pathLine{path, r.StartLine})
+		byPath[path] = struct{}{}
 	}
+	sort.Slice(semSample, func(i, j int) bool { return semSample[i].path < semSample[j].path })
 
-	lexSample := make([]pathLine, 0, lexHalf.Len())
-	for cd := range lexHalf.All() {
-		line := cd.Chunk().Span().StartLine
-		if v := s.chunkVecsForPath(st, cd.Key(), queryEmb, cd.Chunk()); v.Found {
-			line = v.Best.StartLine
-			if v.Resolved {
-				if part, ok := storedPart(cd.Key(), v.At, s.log()); ok {
-					if _, have := chunks[cd.Key()]; !have {
-						chunks[cd.Key()] = part
-					}
-				}
-			}
-		}
-		lexSample = append(lexSample, pathLine{cd.Key(), line})
+	lexSample := make([]pathLine, 0, cLex.Len())
+	for cd := range cLex.All() {
+		lexSample = append(lexSample, pathLine{cd.Key(), cd.Chunk().Span().StartLine})
 		byPath[cd.Key()] = struct{}{}
 	}
 
-	semPicks, err := semHalf.MMR(hybridMMRLambda, hybridMMRN)
-	require.NoError(t, err)
-	lexPicks, err := rankableLexicalHalf(lexHalf, chunks, s.log()).MMR(hybridMMRLambda, hybridMMRN)
-	require.NoError(t, err)
-	fused := semPicks.RRF(lexPicks)
 	fusedSample := make([]pathLine, 0, fused.Len())
 	for cd := range fused.All() {
 		fusedSample = append(fusedSample, pathLine{cd.Key(), cd.Chunk().Span().StartLine})
@@ -465,4 +435,4 @@ func sum(xs []int) int {
 	return t
 }
 
-var _ = ranking.Candidate{}
+var _ = search.Candidate{}

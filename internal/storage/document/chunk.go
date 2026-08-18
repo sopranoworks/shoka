@@ -32,7 +32,7 @@ import (
 // errors.Is rather than reading a string, and each means a different thing — no
 // document, no such part, no such position.
 //
-// The wording is the ranking package's, where these sentinels lived while the type
+// The wording is the search path's, where these sentinels lived while the type
 // did: every existing errors.Is caller reads the same object through either name
 // (ranking aliases ErrUnnamedChunk, the one it raises itself), and the strings a log
 // reader has learned did not change because a declaration moved.
@@ -226,7 +226,8 @@ type Chunk struct {
 // that the line could be a position. It CANNOT verify that the document has that part
 // or is that long — that would need the store and the document, and a vocabulary
 // package that opened an index would drag persistence into every layer that speaks it
-// (see ranking.FromLexicalSearchCandidates for the same rule applied one layer up).
+// (see search.Corpus for the same rule applied one layer up: a retrieval opens the
+// store, the vocabulary does not).
 func NewChunk(file *FileRef, part Part, line int) (Chunk, error) {
 	if file.Path() == "" {
 		// nil and the zero FileRef alike: no document is named.
@@ -275,8 +276,9 @@ func (c Chunk) File() *FileRef { return c.file }
 func (c Chunk) Part() Part { return c.part }
 
 // Resolved reports whether this chunk names a part of a known partition. A false means
-// the chunk is provisional — the whole document, offset from its start — and is the one
-// thing FromLexicalSearchCandidates is there to change.
+// the chunk is provisional — the whole document, offset from its start — which is the
+// ordinary state of a candidate the term retrieval produced, because the partition is
+// not a property of the document (see search.Corpus.Terms).
 func (c Chunk) Resolved() bool { return c.part.Known() }
 
 // Vector is what this chunk's part embedded to, or nil for a chunk that carries no
@@ -302,5 +304,5 @@ func (c Chunk) Key() string { return c.file.Path() }
 // the same question through the Key it reads anyway
 // (an empty Key IS a chunk that names nothing — one fact, already exported). An
 // exported predicate would be a rule anybody could apply anywhere, which is the shape
-// the ranking package spent four commits removing.
+// the search path spent four commits removing.
 func (c Chunk) names() bool { return c.file.Path() != "" }

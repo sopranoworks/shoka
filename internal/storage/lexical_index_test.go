@@ -147,9 +147,11 @@ func TestARewriteDropsTheTermsThatLeftTheDocument(t *testing.T) {
 		"and must still appear in the postings of the terms it kept")
 
 	// And the search agrees, which is the part a caller sees.
-	ranked, _, cov := s.lexicalHalf("ns", "proj", textQuery(t, "lighthouse"), hybridCandidatePool)
+	q, corpus := askProject(t, s, "ns", "proj", "lighthouse", 0)
+	ranked, derr := q.ToClex()
+	require.NoError(t, derr)
 	require.Zero(t, ranked.Len(), "nothing in the project contains the term any more")
-	require.Equal(t, []string{"lighthouse"}, cov.Absent)
+	require.Equal(t, []string{"lighthouse"}, corpus.coverageOfTerms().Absent)
 
 	// The document's stored length followed its content down.
 	ix := s.indexForRead("ns", "proj")
@@ -227,11 +229,13 @@ func TestSearchFallsBackToTheWalkWhenThereAreNoStatistics(t *testing.T) {
 
 	require.Nil(t, s.indexForRead("ns", "proj"), "the fixture must really have no index")
 
-	ranked, _, cov := s.lexicalHalf("ns", "proj", textQuery(t, "lighthouse"), hybridCandidatePool)
+	q, corpus := askProject(t, s, "ns", "proj", "lighthouse", 0)
+	ranked, derr := q.ToClex()
+	require.NoError(t, derr)
 	require.Equal(t, 1, ranked.Len(), "the walk still finds it")
 	require.Equal(t, []string{"notes.md"}, ranked.Keys())
-	require.Greater(t, ranked.Relevance("notes.md"), 0.0)
-	require.Equal(t, []string{"lighthouse"}, cov.Present)
+	require.Greater(t, ranked.Evaluation("notes.md"), 0.0)
+	require.Equal(t, []string{"lighthouse"}, corpus.coverageOfTerms().Present)
 }
 
 // TestTheSweepRebuildsStatisticsThatAreMissingAtHEAD is the upgrade path, asserted.

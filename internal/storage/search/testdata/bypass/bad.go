@@ -7,11 +7,10 @@
 // this directory and fails if any of them slips through — because a rule whose
 // detector has quietly stopped working looks exactly like a rule that is passing.
 //
-// Two of them are the shapes the two-type split created, and they are the reason the
-// fixture grew: a whole base swapped between the leaves, and a lexical set's items
-// handed to the vector re-emitter. Both type-check. Neither writes a vector, fills a
-// literal or constructs a candidate, so every rule that existed before the split
-// passes them.
+// Two of them are the shapes a set that belongs to a FIELD creates: a ranking
+// re-emitted by something that is not one of the path's stages, and the field itself
+// rewritten under the candidates it selected. Both type-check. Neither writes a
+// vector, fills a governed literal or constructs a candidate.
 package bypass
 
 // FileRef mirrors the real type's shape since it grew the parsed basename date: a
@@ -62,32 +61,42 @@ type Candidate struct {
 	vector    []float64
 }
 
-type Candidates struct {
+// field mirrors the real CTX: what a question opens, held by the set the question
+// selected. Its members are named by R3 so `c.q.in.seats = 0` — the seat limit
+// removed with no trim ever written — is caught.
+type field struct {
+	phrase   string
+	corpus   Corpus
+	searchIn int
+	mode     int
+	limit    int
+	seats    int
+}
+
+// Corpus mirrors the port. The fixture only needs the name.
+type Corpus interface{}
+
+type Q struct {
+	in  field
+	vec *EvaluationVector
+}
+
+type C struct {
+	q     Q
 	seen  map[string]struct{}
 	items []Candidate
 }
 
-type VectorSearchCandidates struct {
-	base Candidates
-	dims int
+// r1FillsASetLiteral assembles a set past the gate. The zero value C{} is fine and
+// must stay fine; this is not the zero value.
+func r1FillsASetLiteral(items []Candidate, q Q) C {
+	return C{q: q, items: items}
 }
 
-type LexicalSearchCandidates struct {
-	base Candidates
-}
-
-// r1FillsASetLiteral assembles a set past every writer. The zero value
-// VectorSearchCandidates{} is fine and must stay fine; this is not the zero value.
-func r1FillsASetLiteral(base Candidates) VectorSearchCandidates {
-	return VectorSearchCandidates{base: base, dims: 3}
-}
-
-// r1FillsALexicalSetLiteral is the same shape on the other leaf. It matters even
-// though the lexical type constrains nothing: a set assembled here is one whose
-// uniqueness map and ranking were never agreed with each other, and it is one
-// conversion away from the vector side.
-func r1FillsALexicalSetLiteral(base Candidates) LexicalSearchCandidates {
-	return LexicalSearchCandidates{base: base}
+// r1FillsASetLiteralWithBookkeeping is the same shape with the uniqueness map written
+// too — a set whose ranking and whose map were never agreed with each other.
+func r1FillsASetLiteralWithBookkeeping(items []Candidate, seen map[string]struct{}) C {
+	return C{items: items, seen: seen}
 }
 
 // r2ConstructsACandidate is the shape that matters most: a helper that makes a
@@ -106,23 +115,28 @@ func r2ScoresACandidateItself(ch Chunk, vec []float64) Candidate {
 }
 
 // r3WritesItems is the original bypass shape — a helper that appends to the ranking
-// without going through the one permitted writer.
-func r3WritesItems(c *Candidates, extra []Candidate) {
+// without going through the gate.
+func r3WritesItems(c *C, extra []Candidate) {
 	c.items = append(c.items, extra...)
 }
 
 // r3WritesBookkeeping widens a set's own description of itself.
-func r3WritesBookkeeping(c *VectorSearchCandidates, b *Candidates, n int) {
-	c.dims = n
+func r3WritesBookkeeping(b *C) {
 	b.seen = make(map[string]struct{})
 }
 
-// r3SwapsTheBase is the first bypass the split created. Both leaves hold a
-// Candidates, so this type-checks, writes no vector, constructs no candidate and
-// fills no literal — and it installs a ranking the vector constraint never saw into
-// the type whose entire promise is that it did.
-func r3SwapsTheBase(v *VectorSearchCandidates, l LexicalSearchCandidates) {
-	v.base = l.base
+// r3WritesTheField installs another question's field under candidates this one
+// selected. It type-checks, writes no vector, constructs no candidate and fills no
+// governed literal — and it is exactly the "candidates of two fields meet" that RRF
+// refuses, defeated one level down.
+func r3WritesTheField(c *C, other Q) {
+	c.q = other
+}
+
+// r3RemovesTheSeatLimit is the same rule one level further in. No trim is written
+// anywhere; the bound simply stops existing, and every later admission succeeds.
+func r3RemovesTheSeatLimit(c *C) {
+	c.q.in.seats = 0
 }
 
 // r4WritesAVector replaces an admitted vector. Sets derived through a re-emission
@@ -257,44 +271,39 @@ func r10ReturnsTheZeroChunk(m map[string]Chunk, path string) Chunk {
 	return Chunk{}
 }
 
-// r6EmbedsTheBase is the bypass the SHAPE would have created. Embedding promotes
-// Candidates.admit into this type, so `x.admit(cd)` compiles and reads exactly like
-// a method the type declares — and it appends a candidate without anything having
-// applied that type's constraint. Nothing here has to be written wrong; the
-// declaration is the bypass.
+// r6EmbedsTheBase is the bypass the SHAPE would create. Embedding promotes C.admit
+// into this type, so `x.admit(ch, e)` compiles and reads exactly like a method the
+// type declares — and it appends a candidate without the gate having decided.
+// Nothing here has to be written wrong; the declaration is the bypass.
 type r6EmbedsTheBase struct {
-	Candidates
-	dims int
+	C
+	tag int
 }
 
-// r7ReEmitsLexicalItems is the second bypass the split created, and the quietest.
-// fromAdmitted's parameter is []Candidate, which a lexical set's items satisfy, so
-// this produces a VectorSearchCandidates every one of whose members may have a nil
-// vector — with no assignment, no literal and no construction for the other rules to
-// notice.
-func r7ReEmitsLexicalItems(l LexicalSearchCandidates) VectorSearchCandidates {
-	return fromAdmitted(l.base.items)
-}
-
-// r8ComputesACosine puts vector arithmetic on the type that promises no vectors.
-// This is 8cb435c in miniature: once the operation exists, something has to guarantee
-// its input, and the only place left to put that guarantee is a gate over a path that
-// never needed one.
-func (c LexicalSearchCandidates) r8ComputesACosine(v []float64) float64 {
-	return cosine(c.base.items[0].vector, v)
-}
-
-// lexicalAddIsAllowedToSkipTheVectorRule is the DESIGN, not a bypass, and must NOT be
-// flagged: the lexical set constrains nothing, so its Add constructing a candidate
-// with no vector at all is the whole point of there being two types.
-func (c *LexicalSearchCandidates) Add(ch Chunk, relevance float64) error {
-	return c.base.admit(Candidate{chunk: ch, relevance: relevance})
+// r7ReEmitsItems is the quietest one. reEmitted takes []Candidate and installs it as
+// the ranking, so a helper outside the path's own stages can replace an order and a
+// membership with no assignment, no literal and no construction for the other rules
+// to notice — including putting back candidates a stage had dropped.
+func r7ReEmitsItems(c C, items []Candidate) C {
+	return c.reEmitted(items)
 }
 
 // zeroValueIsFine exists so the fixture also proves the rule is not simply flagging
 // everything: this is the legitimate construction and must NOT be flagged.
-func zeroValueIsFine() VectorSearchCandidates {
-	return VectorSearchCandidates{}
+func zeroValueIsFine() C {
+	return C{}
+}
+
+// r10BuildsAQuestion assembles a question past Ask, where the field is opened, the
+// corpus resolved and the names validated.
+func r10BuildsAQuestion(in field, v *EvaluationVector) Q {
+	return Q{in: in, vec: v}
+}
+
+// r10ReturnsTheZeroQuestion manufactures the question of no corpus — the miss-case
+// helper every derivation then has to refuse.
+func r10ReturnsTheZeroQuestion() Q {
+	return Q{}
 }
 
 // r4SwapsTheVec is the rewrite that survived the layer moving down: the candidate

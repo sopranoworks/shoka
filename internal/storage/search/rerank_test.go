@@ -1,4 +1,4 @@
-package ranking
+package search
 
 import (
 	"context"
@@ -27,21 +27,23 @@ func (f *fakeJudge) Rerank(_ context.Context, query string, passages []string) (
 	return f.scores, nil
 }
 
-func rerankFixture(t *testing.T, keys ...string) VectorSearchCandidates {
+// rerankFixture opens a field wide enough for the keys it is given and seats them,
+// best first. The corpus it opens onto answers for the passages, which is where the
+// judge's text comes from now: it used to be a function the caller supplied.
+func rerankFixture(t *testing.T, keys ...string) C {
 	t.Helper()
-	var c VectorSearchCandidates
+	corpus := &testCorpus{name: "rerank", passages: map[string]string{}}
+	for _, k := range keys {
+		corpus.passages[k] = "passage of " + k
+	}
+	c := askOf(t, corpus, "q", len(keys)).candidates()
 	for i, k := range keys {
 		v := make([]float64, len(keys))
 		v[i] = 1
-		mustAdd(t, &c, k, float64(len(keys)-i), v)
+		mustSeat(t, &c, k, float64(len(keys)-i), v)
 	}
 	return c
 }
-
-// passageOf reads what a candidate says it refers to, which is now all a caller needs
-// to fetch the text being judged. It used to take a bare key, because that was all the
-// candidate could hand out.
-func passageOf(c Candidate) string { return "passage of " + c.Key() }
 
 // TestRerank_PromotesTheJudgesPicksAndKeepsTheRest. A reranker modifies a candidate
 // list, it does not select one: the whole set comes back, picks first.
@@ -50,7 +52,7 @@ func TestRerank_PromotesTheJudgesPicksAndKeepsTheRest(t *testing.T) {
 	// The judge likes the tail. Only the top rerankPicks are promoted.
 	j := &fakeJudge{scores: []float64{1, 2, 3, 4, 5, 6, 7}}
 
-	out, res := c.Rerank(context.Background(), j, "q", passageOf)
+	out, res := c.rerank(context.Background(), j)
 	require.Equal(t, 1, res.Calls)
 	require.Equal(t, 0, res.Degraded)
 	require.NoError(t, res.Err)
@@ -74,7 +76,7 @@ func TestRerank_EqualScoresReproduceTheInputRanking(t *testing.T) {
 	c := rerankFixture(t, "a.md", "b.md", "c.md", "d.md")
 	j := &fakeJudge{scores: []float64{0.5, 0.5, 0.5, 0.5}}
 
-	out, res := c.Rerank(context.Background(), j, "q", passageOf)
+	out, res := c.rerank(context.Background(), j)
 	require.Equal(t, 0, res.Degraded)
 	require.Equal(t, c.Keys(), out.Keys())
 }
@@ -90,7 +92,7 @@ func TestRerank_AJudgeThatRefusesKeepsTheCallersOrder(t *testing.T) {
 	t.Run("the judge errors", func(t *testing.T) {
 		c := rerankFixture(t, "a.md", "b.md", "c.md")
 		j := &fakeJudge{err: boom}
-		out, res := c.Rerank(context.Background(), j, "q", passageOf)
+		out, res := c.rerank(context.Background(), j)
 		require.Equal(t, c.Keys(), out.Keys())
 		require.Equal(t, 1, res.Calls)
 		require.Equal(t, 1, res.Degraded)
@@ -100,7 +102,7 @@ func TestRerank_AJudgeThatRefusesKeepsTheCallersOrder(t *testing.T) {
 	t.Run("the judge scores the wrong number of passages", func(t *testing.T) {
 		c := rerankFixture(t, "a.md", "b.md", "c.md")
 		j := &fakeJudge{scores: []float64{1, 2}}
-		out, res := c.Rerank(context.Background(), j, "q", passageOf)
+		out, res := c.rerank(context.Background(), j)
 		require.Equal(t, c.Keys(), out.Keys())
 		require.Equal(t, 1, res.Calls)
 		require.Equal(t, 1, res.Degraded)
@@ -121,7 +123,7 @@ func TestRerank_JudgeNotReproducibleIsADegradeAndNotAnOrdering(t *testing.T) {
 	c := rerankFixture(t, "a.md", "b.md", "c.md")
 	j := &fakeJudge{err: errNotReproducible}
 
-	out, res := c.Rerank(context.Background(), j, "q", passageOf)
+	out, res := c.rerank(context.Background(), j)
 	require.Equal(t, c.Keys(), out.Keys(), "the retrieval order stands")
 	require.Equal(t, 1, res.Degraded)
 	require.ErrorIs(t, res.Err, errNotReproducible)
@@ -133,19 +135,22 @@ func TestRerank_JudgeNotReproducibleIsADegradeAndNotAnOrdering(t *testing.T) {
 func TestRerank_NothingToRank(t *testing.T) {
 	c := rerankFixture(t, "a.md", "b.md", "c.md")
 
-	out, res := c.Rerank(context.Background(), nil, "q", passageOf)
+	out, res := c.rerank(context.Background(), nil)
 	require.Equal(t, c.Keys(), out.Keys())
 	require.Equal(t, RerankOutcome{}, res)
 
 	one := rerankFixture(t, "a.md")
 	j := &fakeJudge{scores: []float64{1}}
-	out, res = one.Rerank(context.Background(), j, "q", passageOf)
+	out, res = one.rerank(context.Background(), j)
 	require.Equal(t, one.Keys(), out.Keys())
 	require.Equal(t, RerankOutcome{}, res)
 	require.Equal(t, 0, j.calls)
 
-	out, res = c.Rerank(context.Background(), j, "q", nil)
-	require.Equal(t, c.Keys(), out.Keys())
+	// A set with no field has no corpus to ask for a passage, so it is not an
+	// attempt either — the same shape as a nil judge, and the state a zero C is in.
+	var none C
+	out, res = none.rerank(context.Background(), j)
+	require.Equal(t, 0, out.Len())
 	require.Equal(t, RerankOutcome{}, res)
 	require.Equal(t, 0, j.calls)
 }
@@ -162,7 +167,7 @@ func TestRerank_OffersAtMostRerankCandidates(t *testing.T) {
 
 	scores := make([]float64, rerankCandidates)
 	j := &fakeJudge{scores: scores}
-	out, res := c.Rerank(context.Background(), j, "q", passageOf)
+	out, res := c.rerank(context.Background(), j)
 	require.Equal(t, 0, res.Degraded, "the pool and the score list must agree in length")
 	require.Len(t, j.gotPass, rerankCandidates)
 	require.Equal(t, c.Len(), out.Len())
@@ -174,7 +179,7 @@ func TestRerank_ResultCarriesTheGuarantee(t *testing.T) {
 	c := rerankFixture(t, "a.md", "b.md", "c.md")
 	j := &fakeJudge{scores: []float64{1, 3, 2}}
 
-	out, _ := c.Rerank(context.Background(), j, "q", passageOf)
+	out, _ := c.rerank(context.Background(), j)
 	require.Equal(t, []string{"b.md", "c.md", "a.md"}, out.Keys())
 
 	sel, err := out.MMR(1.0, 0)
