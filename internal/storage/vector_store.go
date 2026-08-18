@@ -756,8 +756,8 @@ func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, query document.
 //
 // # It also resolves positions, in the same read
 //
-// lex is the LEXICAL half's own set; each of its candidates carries the byte offset
-// its terms were found at. A path that is both a semantic hit and a lexical
+// lex is the LEXICAL half's own set; each of its candidates carries the line its
+// terms were found on. A path that is both a semantic hit and a lexical
 // candidate is read here and would otherwise have to be read again to resolve that
 // candidate's offset against the file's parts — the records are already in hand, so
 // the second map comes free. An empty set, or a path the half did not rank, simply
@@ -807,14 +807,15 @@ type pathChunkView struct {
 // pos is the position to resolve — the lexical half's own provisional chunk for this
 // path, read from its candidate — or the zero Chunk, which names nothing and means
 // there is no position to resolve: the caller wants the best chunk only. A position
-// is resolved by containment — StartByte <= at < EndByte over pos's byte offset —
-// which is the span the chunker recorded and the store kept, so no text is read and
-// nothing is re-partitioned.
+// is resolved by containment — StartLine <= at < EndLine over pos's line — which is
+// the span the chunker recorded and the store kept, so no text is read and nothing is
+// re-partitioned.
 //
-// The containment test is in BYTES, and that is the whole point of storing the byte
-// span. It used to be in lines, which meant the caller had to have a line — and the only
-// way to turn the byte offset a document scan produces into a line was to open the
-// document and count newlines from zero, once per candidate, per search.
+// The containment test is in LINES because the position is a line, on both sides and
+// everywhere else: the write-side scan records the line a term first occurs on and the
+// record holds each part's line span. Nothing converts anything, and nothing opens a
+// document to find out — which is the property the byte span was introduced to buy, kept
+// by making the two sides speak the same unit instead of by storing a second one.
 func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, query document.Query, pos document.Chunk) pathChunkView {
 	chunks, err := st.FileChunks(path)
 	if err != nil || len(chunks) == 0 {
@@ -822,7 +823,7 @@ func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, quer
 	}
 	// An empty Key IS a chunk that names nothing — the same one fact the ranking's
 	// admission reads, and the state every "no position here" caller passes.
-	resolve, at := pos.Key() != "", pos.ByteOffset()
+	resolve, at := pos.Key() != "", pos.Span().StartLine
 	out := pathChunkView{Best: VectorSearchResult{Path: path}}
 	for _, c := range chunks {
 		sim, cerr := document.Cosine(query, c)
@@ -839,7 +840,7 @@ func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, quer
 			out.BestChunk = c
 			out.Found = true
 		}
-		if resolve && !out.Resolved && at >= span.StartByte && at < span.EndByte {
+		if resolve && !out.Resolved && at >= span.StartLine && at < span.EndLine {
 			out.At = c
 			out.Resolved = true
 		}

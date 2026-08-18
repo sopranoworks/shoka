@@ -119,14 +119,22 @@ const (
 // bump this; a bump is reserved for an incompatible on-disk layout change, which
 // — because the store is disposable — simply triggers a rebuild.
 //
-// The BM25 statistics (lexical.go) do NOT bump it either, though they are not an
-// additive field that reads as its zero value: an index written before them holds no
+// The BM25 statistics (lexical.go) did NOT bump it when they landed, though they are not
+// an additive field that reads as its zero value: an index written before them holds no
 // postings, and a search trusting that would find nothing where it used to find matches.
-// A version bump would fix that by throwing away every project's bigram records too, to
-// re-derive data that is perfectly good. The narrower trigger is to ask the index the
-// question directly — records but no statistics — which storage.reconcileIndex does, and
-// which storage.lexicalHalf covers in the meantime by answering from the corpus walk.
-const CurrentSchemaVersion = "1"
+// A version bump would have fixed that by throwing away every project's bigram records
+// too, to re-derive data that is perfectly good. The narrower trigger is to ask the index
+// the question directly — records but no statistics — which storage.reconcileIndex does,
+// and which storage.lexicalHalf covers in the meantime by answering from the corpus walk.
+//
+// 2 is a posting's position becoming a LINE (LexTerm.Line). That one IS an incompatible
+// layout change and the narrow trigger cannot see it: a version-1 posting decodes
+// perfectly and yields a byte offset where a line is expected, which resolves against no
+// part and is silently wrong rather than absent. The bigram records are re-derived with
+// it, which is a walk of the project and no embedding; while it runs, exact search reads
+// every file and the lexical half answers from the corpus walk — both correct, both
+// slower, both already the "no index yet" path.
+const CurrentSchemaVersion = "2"
 
 const (
 	metaBucket  = "_meta"

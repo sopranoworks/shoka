@@ -37,7 +37,7 @@ var (
 
 // The chunk rejections moved down a layer with the type, on the same terms: the
 // conditions under which a chunk names something are checked where a chunk comes
-// into existence (document.NewChunk, NewStoredChunk, ResolvedAt). This package
+// into existence (document.NewChunk, NewStoredChunk). This package
 // aliases the one it raises itself — the admission refuses the unnamed chunk — and
 // declares the one that is its own: resolution is a requirement of MEASUREMENT, not
 // of being a chunk, so the sentinel for it never moved.

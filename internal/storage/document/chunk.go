@@ -44,14 +44,13 @@ var (
 	// ErrNegativeOrdinal is a part index below zero. Parts are 0-based positions in
 	// document order (chunking.Chunk.Ordinal), so a negative one names no part.
 	ErrNegativeOrdinal = errors.New("ranking: part's ordinal is negative")
-	// ErrNegativeOffset is a position before the start of what it is measured from —
-	// either a chunk's byte offset in its document or a position's offset within its
-	// part.
+	// ErrNegativeOffset is a position before the start of the document it is measured
+	// in: a line below zero names no line of anything.
 	ErrNegativeOffset = errors.New("ranking: offset is negative")
 )
 
-// Part is WHICH part of a document a position falls in AND WHERE within that part, when a
-// partition is known — or the absence of one.
+// Part is WHICH part of a document a position falls in, when a partition is known — or
+// the absence of one.
 //
 // # Why this is a type and not an int
 //
@@ -67,46 +66,32 @@ var (
 //
 // The zero value is meaningful and is not an error: a provisional chunk holds one.
 //
-// # It carries the position RELATIVE to the part, in the same unit
+// # It names the part, and nothing else
 //
-// A chunk's own offset is a BYTE offset, which is what a scan of a document produces.
-// This is the same quantity measured from the part's start instead of the document's, so
-// it is a subtraction — offset minus the part's own StartByte — and not a conversion.
+// It used to carry the position within the part as well — the same offset measured from
+// the part's start instead of the document's, in bytes. That was a SECOND spelling of a
+// position the chunk already held, in a unit no consumer speaks, and nothing outside a
+// test ever read it.
 //
-// It used to be a LINE, which was a different quantity in a different unit, obtainable
-// only by opening the document and counting newlines from byte zero. That read was the
-// last full traversal on the search path and it is gone: the store now records each
-// part's byte span beside its line span (Span, on every stored chunk), so which part an
-// offset falls in is a comparison, and where in that part it lands is arithmetic.
-//
-// Nothing reports this number. A result's offset comes from the stored part's StartLine,
-// which is still a line and still stored — so removing the line from HERE changed no
-// output. What it removed is the only reason the ranking path had to read a file.
+// A chunk has one position and it is a line (Chunk.span). This names which part that
+// line falls in. Which part and where are two questions, and only the first one is
+// this type's.
 type Part struct {
 	// ordinal is the part's 0-based position in document order — the store's own name
 	// for it, and what the index's chunk key is built from.
 	ordinal int
-	// offset is where in THIS part the position is: bytes from the part's start. Same
-	// unit as the chunk's own offset, measured from a different origin.
-	offset int
 	// known distinguishes "part 0" from "no partition". It is a discriminant and not a
 	// convenience: both states occur, both are legitimate, and the alternative is a
 	// sentinel ordinal, which is the convention this type exists to avoid.
 	known bool
 }
 
-// NewPart names part `ordinal` of some document's partition, and the offset within it.
-//
-// The two are one argument list on purpose: a part whose within-part offset was filled
-// in later would be mutable state, which R9 forbids mechanically.
-func NewPart(ordinal, offset int) (Part, error) {
+// NewPart names part `ordinal` of some document's partition.
+func NewPart(ordinal int) (Part, error) {
 	if ordinal < 0 {
 		return Part{}, fmt.Errorf("%w: %d", ErrNegativeOrdinal, ordinal)
 	}
-	if offset < 0 {
-		return Part{}, fmt.Errorf("%w: byte %d in part %d", ErrNegativeOffset, offset, ordinal)
-	}
-	return Part{ordinal: ordinal, offset: offset, known: true}, nil
+	return Part{ordinal: ordinal, known: true}, nil
 }
 
 // Known reports whether a partition is known at all. It is the question a reader and the
@@ -118,15 +103,15 @@ func (p Part) Known() bool { return p.known }
 // branches on Ordinal without it.
 func (p Part) Ordinal() int { return p.ordinal }
 
-// Offset is where in this part the position is, in bytes from the part's start. Like
-// Ordinal it reads 0 for an unknown part, and for the same reason: it is measured from a
-// part, and there is no part without a partition.
-func (p Part) Offset() int { return p.offset }
-
 // Span is where a part of a document is, in both units the store keeps: the 0-based
-// line span (EndLine exclusive) a result reports, and the byte span (EndByte
-// exclusive) a search resolves positions against. The two cover the same source
-// range — chunking.Chunk states the invariant they share.
+// line span (EndLine exclusive) a result reports and a search resolves positions
+// against, and the byte span (EndByte exclusive) the record has held since the
+// per-chunk spans landed. The two cover the same source range — chunking.Chunk states
+// the invariant they share.
+//
+// Nothing on the search path reads the byte half any more: a position is a line, so
+// containment is a line comparison. It stays in the record because the record's layout
+// is what an existing index is written in.
 //
 // It has exported fields and no constructor because it CLAIMS nothing: a span is
 // coordinates, not a judgement, and the zero Span is simply "no span is known" —
@@ -148,15 +133,16 @@ type Span struct {
 //
 // # Resolved and provisional
 //
-// A chunk is RESOLVED when its part is known: the index holds that part, and the part
-// carries the same position measured from the part's own start. It is PROVISIONAL when
-// the part is not known: the whole document is the part, and all that is known is where
-// in its bytes the position is.
+// A chunk is RESOLVED when its part is known: the index holds that part, and the span is
+// that part's own. It is PROVISIONAL when the part is not known: the whole document is
+// the part, and all that is known is the line the position is on.
 //
-// The byte offset means the same thing in both states — bytes from the document's start
-// — and is never rewritten. What resolution ADDS is the part and the offset within it.
-// An earlier shape had one offset field whose unit depended on the state, which is the
-// same two-meanings-one-value fault this series has been removing everywhere else.
+// The POSITION means the same thing in both states — span.StartLine, a 0-based line of
+// the document — and is never rewritten. What resolution ADDS is the part, and with it
+// the part's extent. An earlier shape had three spellings of the position (a byte offset
+// from the document, the same offset from the part, and the span) of which two had no
+// reader at all, and the state decided which was meaningful — the same
+// two-meanings-one-value fault this series has been removing everywhere else.
 //
 // Provisional is legible from the value — Resolved() — and not from a convention. There
 // is no sentinel ordinal to remember, no negative to test for, and no doc comment a
@@ -167,28 +153,29 @@ type Span struct {
 // Both states are named things. Neither is Chunk{}, which names no document at all and
 // which the ranking's admission refuses (ranking.Candidates.admit).
 //
-// # Both halves are bytes, and that is the point
+// # One position, and it is a line
 //
-// A scan of a document produces byte offsets. The store now records each part's byte
-// span (Span, decoded with the vector), so which part an offset is in is a comparison
-// against records the search already reads, and where in that part it is is a
-// subtraction. No unit changes anywhere along the path, and nothing opens a file to
-// find out.
+// Every position on this path is a 0-based line of the document, and it is one the
+// scan that produced it already knew: the write-side scan records the line each term
+// first occurs on, and the store records each part's line span with the vector. So which
+// part a position falls in is a comparison against records the search already reads, no
+// unit changes anywhere along the path, and nothing opens a file to find out — which is
+// also what every consumer reports, so nothing converts at the far end either.
 //
 // # What it holds, and why only that
 //
 //   - the file — FileRef composed in, not subsumed: which document is a question the
 //     search asks on its own (the result set is keyed by path, and Key is that path),
 //     and which part of it is not;
-//   - the part — the store's own name for a part and the offset within it, or the
-//     absence of a partition;
-//   - the byte offset — where in the document, in its own bytes, always.
+//   - the part — the store's own name for a part, or the absence of a partition;
+//   - the span — where it is, whose StartLine is the position, always.
 //
-// What is deliberately NOT here: the line SPAN (a span is where a part is, not which
-// part it is, and it is renumbered by a re-index while the ordinal is stable), the
-// chunk's text (the ranking never reads it; the reranker is handed the result's excerpt,
-// which is provenance), and any "whole document" alternative to a part — that is what
-// provisional IS, and giving it a second spelling would put a reader back to guessing.
+// What is deliberately NOT here: any second spelling of the position (a byte offset into
+// the document and the same offset measured from the part both lived here and neither
+// had a reader outside a test), the chunk's text (the ranking never reads it; the
+// reranker is handed the result's excerpt, which is provenance), and any "whole
+// document" alternative to a part — that is what provisional IS, and giving it a second
+// spelling would put a reader back to guessing.
 //
 // # The zero value is not a chunk
 //
@@ -203,15 +190,14 @@ type Chunk struct {
 	// (see FileRef: one per file, held by every chunk of that file), nil only in the
 	// zero Chunk. It is also the candidate's identity: Key is file.Path().
 	file *FileRef
-	// part is which part of that document the position falls in and the offset within
-	// it, or the zero Part when no partition is known. See Resolved.
+	// part is which part of that document the position falls in, or the zero Part when
+	// no partition is known. See Resolved.
 	part Part
-	// byteOffset is where in the document, in bytes from its start. It means the same
-	// thing in both states and is never rewritten.
-	byteOffset int
-	// span is where the part is, in lines and in bytes, when the chunk came from the
-	// store — the zero Span otherwise. A provisional chunk has no partition and
-	// therefore no span.
+	// span is where this chunk is, and its StartLine IS the position — the one number
+	// this whole path speaks, in both states. For a stored chunk it is the part's own
+	// span, recorded with the part at land. For a provisional one only StartLine is
+	// known: the line a scan named, with no extent to go with it, because this side
+	// has no partition to take one from.
 	span Span
 	// vec is what this part embedded to, or nil for a chunk that carries no vector —
 	// which is an ORDINARY state: a lexical hit, a substring match, a file the
@@ -227,37 +213,36 @@ type Chunk struct {
 //
 // It is the one constructor for a POSITION — provisional or resolved — and what it
 // builds carries NO vector: nil stays the one spelling of "carries none", and the only
-// constructors that put a vector into a chunk are the store's, NewStoredChunk (which
-// requires one) and ResolvedAt (which carries it through). The 2026-08-14 wiring made
-// that true by survey — no production caller passed one — and this signature makes it
-// true by construction: a vector-carrying chunk IS a stored chunk, or a position
-// resolved into one.
+// constructor that puts a vector into a chunk is the store's, NewStoredChunk (which
+// requires one). The 2026-08-14 wiring made that true by survey — no production caller
+// passed one — and this signature makes it true by construction: a vector-carrying
+// chunk IS a stored chunk.
 //
-//	NewChunk(f, Part{}, 812)   a provisional chunk: byte 812 of the document —
-//	                           the lexical half's state
-//	NewChunk(f, p, 812)        the same position, resolved against a partition
+//	NewChunk(f, Part{}, 36)   a provisional chunk: line 36 of the document —
+//	                          the lexical half's state
+//	NewChunk(f, p, 36)        the same position, against a named part
 //
 // What it can and cannot check, said plainly. It verifies that the file is named and
-// that the offset could be a position. It CANNOT verify that the document has that part
+// that the line could be a position. It CANNOT verify that the document has that part
 // or is that long — that would need the store and the document, and a vocabulary
 // package that opened an index would drag persistence into every layer that speaks it
 // (see ranking.FromLexicalSearchCandidates for the same rule applied one layer up).
-func NewChunk(file *FileRef, part Part, byteOffset int) (Chunk, error) {
+func NewChunk(file *FileRef, part Part, line int) (Chunk, error) {
 	if file.Path() == "" {
 		// nil and the zero FileRef alike: no document is named.
 		return Chunk{}, ErrUnnamedChunk
 	}
-	if byteOffset < 0 {
-		return Chunk{}, fmt.Errorf("%w: %q at byte %d", ErrNegativeOffset, file.Path(), byteOffset)
+	if line < 0 {
+		return Chunk{}, fmt.Errorf("%w: %q at line %d", ErrNegativeOffset, file.Path(), line)
 	}
-	return Chunk{file: file, part: part, byteOffset: byteOffset}, nil
+	return Chunk{file: file, part: part, span: Span{StartLine: line}}, nil
 }
 
 // NewStoredChunk is the decoder's constructor: part `ordinal` of a document, at the
-// span the store recorded for it, carrying the vector the record holds. The
-// within-part offset is 0 — "somewhere in this part" — and the byte offset is the
-// span's own start, because a decoded chunk's position IS its part until a search
-// resolves a finer one (ResolvedAt).
+// span the store recorded for it, carrying the vector the record holds. Its position is
+// the span's own StartLine, because a stored chunk's position IS its part: the cosine
+// that scores it is computed over the whole part, so the part's start is where the
+// measurement is.
 //
 // The vector is REQUIRED. A stored chunk is a chunk the index holds, and the index
 // exists to hold vectors: a record with no usable vector is refused at decode, so a
@@ -266,7 +251,7 @@ func NewStoredChunk(file *FileRef, ordinal int, span Span, vec *vector.Evaluatio
 	if vec == nil {
 		return Chunk{}, fmt.Errorf("%w: %q part %d has no vector to store", vector.ErrNilVector, file.Path(), ordinal)
 	}
-	part, err := NewPart(ordinal, 0)
+	part, err := NewPart(ordinal)
 	if err != nil {
 		return Chunk{}, err
 	}
@@ -277,36 +262,7 @@ func NewStoredChunk(file *FileRef, ordinal int, span Span, vec *vector.Evaluatio
 	if file.Path() == "" {
 		return Chunk{}, ErrUnnamedChunk
 	}
-	return Chunk{file: file, part: part, byteOffset: span.StartByte, span: span, vec: vec}, nil
-}
-
-// ResolvedAt is this stored chunk with a position resolved INTO it: the byte offset a
-// scan produced, expressed also from the part's own start. It is how a provisional
-// position becomes a resolved one — the caller has established containment against
-// this chunk's span (that is why it chose this chunk), and the within-part offset is
-// a subtraction, clamped at 0 for a caller whose finest position is the part itself.
-//
-// The span and the vector are carried through untouched: resolution adds a position,
-// it does not move the part or re-measure anything.
-func (c Chunk) ResolvedAt(at int) (Chunk, error) {
-	if !c.names() {
-		// The zero Chunk — what a missing map entry yields. Refused here, where the
-		// resolution is attempted, so no caller can promote "nothing was read" into
-		// a resolved position.
-		return Chunk{}, ErrUnnamedChunk
-	}
-	within := at - c.span.StartByte
-	if within < 0 {
-		within = 0
-	}
-	part, err := NewPart(c.part.ordinal, within)
-	if err != nil {
-		return Chunk{}, err
-	}
-	if at < 0 {
-		return Chunk{}, fmt.Errorf("%w: %q at byte %d", ErrNegativeOffset, c.file.Path(), at)
-	}
-	return Chunk{file: c.file, part: part, byteOffset: at, span: c.span, vec: c.vec}, nil
+	return Chunk{file: file, part: part, span: span, vec: vec}, nil
 }
 
 // File is the document this position is in: the file's one shared reference — every
@@ -315,14 +271,8 @@ func (c Chunk) ResolvedAt(at int) (Chunk, error) {
 // reference's own accessors answer the names-nothing answers for nil.
 func (c Chunk) File() *FileRef { return c.file }
 
-// Part is which part of that document the position falls in and where within it, or the
-// unknown part.
+// Part is which part of that document the position falls in, or the unknown part.
 func (c Chunk) Part() Part { return c.part }
-
-// ByteOffset is where in the document, in bytes from its start. It is what the scan saw
-// and is the same number in both states; the same position measured from the part, when
-// there is a part, is Part().Offset().
-func (c Chunk) ByteOffset() int { return c.byteOffset }
 
 // Resolved reports whether this chunk names a part of a known partition. A false means
 // the chunk is provisional — the whole document, offset from its start — and is the one
@@ -334,8 +284,9 @@ func (c Chunk) Resolved() bool { return c.part.Known() }
 // nil itself, so a caller holding two chunks compares them without asking this first.
 func (c Chunk) Vector() *vector.EvaluationVector { return c.vec }
 
-// Span is where this part is, in lines and bytes, when the chunk came from the
-// store; the zero Span otherwise. Coordinates, not a judgement — see the type.
+// Span is where this chunk is: the part's own span when the chunk came from the store,
+// and a StartLine with no extent when it is provisional. Its StartLine is THE position
+// in both states. Coordinates, not a judgement — see the type.
 func (c Chunk) Span() Span { return c.span }
 
 // Key is the file's path, which is a candidate's identity in a ranking. It is derived
@@ -347,8 +298,8 @@ func (c Chunk) Key() string { return c.file.Path() }
 // distinguishing property, and it is what the ranking's admission refuses on.
 //
 // It is unexported and returns a bool rather than an error because its callers supply
-// the error themselves with the key they already have: ResolvedAt here, and the
-// admission one layer up, which asks the same question through the Key it reads anyway
+// the error themselves with the key they already have: the admission one layer up asks
+// the same question through the Key it reads anyway
 // (an empty Key IS a chunk that names nothing — one fact, already exported). An
 // exported predicate would be a rule anybody could apply anywhere, which is the shape
 // the ranking package spent four commits removing.

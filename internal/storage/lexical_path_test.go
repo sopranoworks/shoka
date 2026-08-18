@@ -120,19 +120,17 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 	}
 	ranked, unranked := ranking.FromLexicalSearchCandidates(half, func(prov document.Chunk) document.Chunk {
 		c, ok := found[prov.Key()]
-		// The search resolves by comparing the offset against the stored BYTE span;
+		// The search resolves by comparing the position against the stored LINE span;
 		// that comparison is stood in for here, because what this test is about is what
 		// the CONVERSION does with the result, not how the part is found.
-		at := prov.ByteOffset()
-		if !ok || at < c.Span().StartByte || at >= c.Span().EndByte {
+		at := prov.Span().StartLine
+		if !ok || at < c.Span().StartLine || at >= c.Span().EndLine {
 			// No stored part contains the position. The zero Chunk is what says so, and
 			// it is the value the conversion refuses — which is how "the index holds no
 			// part covering this" reaches the rejected side.
 			return document.Chunk{}
 		}
-		resolved, err := c.ResolvedAt(at)
-		require.NoError(t, err)
-		return resolved
+		return c
 	})
 	require.Contains(t, ranked.Keys(), "indexed.md")
 	require.NotContains(t, ranked.Keys(), "unindexed.md")
@@ -162,13 +160,13 @@ func TestLexicalHalfIsUnconstrainedUntilItIsConverted(t *testing.T) {
 // key — that the ranked slice does not, and a candidate refused there would be LOST
 // on the no-embedding path, where withLexical builds the lexical additions from the
 // set. The code argues both unreachable from this input (lexicalRank keys are the
-// term table's paths, unique; termOffset returns a recorded offset or 0); this is
+// term table's paths, unique; termLine returns a recorded line or 0); this is
 // the argument asserted rather than trusted, against the ranking's OWN output —
 // lexicalRank over the same statistics, truncated as the half truncates — key for
 // key, in order, score bit for bit, and position for position.
 //
 // The fixture includes the edge the half actually produces: a document whose only
-// matching terms are in its PATH, whose position is therefore byte 0 — the offset a
+// matching terms are in its PATH, whose position is therefore line 0 — the position a
 // careless refusal (`at <= 0`) would drop first.
 func TestNoRankedHitIsLostBecomingACandidate(t *testing.T) {
 	s, _ := newStore(t, Options{})
@@ -210,26 +208,26 @@ func TestNoRankedHitIsLostBecomingACandidate(t *testing.T) {
 	require.Equal(t, wantPaths, set.Keys(),
 		"the set must hold exactly the hits the ranking produced, in its order")
 	require.Contains(t, wantPaths, "beacon-notes.md",
-		"the fixture must exercise the path-only match, or the byte-0 edge went unmeasured")
+		"the fixture must exercise the path-only match, or the line-0 edge went unmeasured")
 
 	for _, h := range want {
 		// The score, bit for bit — the candidate's relevance is the ranking's own.
 		require.Equal(t, h.Score, set.Relevance(h.Path), "%s: the score must survive untouched", h.Path)
 		require.Equal(t, h.Score, lex[h.Path], "%s: and the score map agrees", h.Path)
 
-		// The position: the provisional chunk carries exactly what termOffset read.
+		// The position: the provisional chunk carries exactly what termLine read.
 		pos := lexicalPositionOf(set, h.Path)
 		require.Equal(t, h.Path, pos.Key(), "%s: the candidate names its own document", h.Path)
-		require.Equal(t, stats.termOffset(qterms, h.Path), pos.ByteOffset(),
-			"%s: the candidate's position is the scan's own offset", h.Path)
+		require.Equal(t, stats.termLine(qterms, h.Path), pos.Span().StartLine,
+			"%s: the candidate's position is the scan's own line", h.Path)
 		require.False(t, pos.Resolved(), "%s: the half has no partition to resolve against", h.Path)
 		require.Nil(t, pos.Vector(), "%s: BM25 determines no vector and the candidate claims none", h.Path)
 	}
 
-	// The byte-0 edge, named: the path-only match's position is the document's
+	// The line-0 edge, named: the path-only match's position is the document's
 	// start, and it is IN the set.
-	require.Zero(t, lexicalPositionOf(set, "beacon-notes.md").ByteOffset(),
-		"a document matched only by its path positions at byte 0 — the honest answer, not a refusal")
+	require.Zero(t, lexicalPositionOf(set, "beacon-notes.md").Span().StartLine,
+		"a document matched only by its path positions at line 0 — the honest answer, not a refusal")
 }
 
 // TestSemanticHalfRelevanceIsTheScansOwnSimilarity is the assertion that licenses
@@ -363,12 +361,13 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 // first, or the last fails. The offset is checked too, because it is part-relative and a
 // document-relative one would still look plausible.
 //
-// # What changed when the byte span landed
+// # What changed when the position became a line
 //
-// The claim did not; the unit did. The half hands out a byte offset, the store holds a
-// byte span, and the part is the span that CONTAINS the offset — no line, and no document
-// opened to find one. So the assertions that used to go through a converted line now go
-// through the offset directly, and the part-relative offset they check is in bytes.
+// The claim did not; the unit did, twice. The half hands out a LINE — recorded when the
+// document landed — the store holds a line span, and the part is the span that CONTAINS
+// that line, with no document opened to find out. What the converted candidate then
+// carries is that part: one position, the part's own start, because a candidate has one
+// position and there is no finer one to keep.
 //
 // The spans come from chunking.SplitHeadings over the same body the fixture wrote, which
 // is what the embedder stores in production. Hand-written spans would have been a second
@@ -437,14 +436,14 @@ func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 	lexHalf, _, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
 	require.Equal(t, 6, lexHalf.Len(), "every document is ranked; the fixture measures all of them")
 
-	// The half hands out BYTE offsets inside its own candidates, and there is
-	// nothing between them and the resolution: no parallel map, no conversion.
+	// The half hands out LINES inside its own candidates, and there is nothing between
+	// them and the resolution: no parallel map, no conversion.
 	for cd := range lexHalf.All() {
-		at := cd.Chunk().ByteOffset()
+		at := cd.Chunk().Span().StartLine
 		want := parts[cd.Key()][wantOrdinal[cd.Key()]]
-		require.GreaterOrEqual(t, at, want.StartByte,
-			"%s: the offset must land inside the section holding the terms", cd.Key())
-		require.Less(t, at, want.EndByte, "%s: and not past its end", cd.Key())
+		require.GreaterOrEqual(t, at, want.StartLine,
+			"%s: the position must land inside the section holding the terms", cd.Key())
+		require.Less(t, at, want.EndLine, "%s: and not past its end", cd.Key())
 	}
 
 	// The search's own wiring: the position resolves inside the read that yields the
@@ -453,8 +452,8 @@ func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 	for cd := range lexHalf.All() {
 		pos := cd.Chunk()
 		v := s.chunkVecsForPath(st, cd.Key(), queryEmbeddingFor(t, query), pos)
-		require.True(t, v.Resolved, "%s: no stored part contains byte %d", cd.Key(), pos.ByteOffset())
-		part, ok := resolvedChunkAt(cd.Key(), v.At, pos.ByteOffset(), s.log())
+		require.True(t, v.Resolved, "%s: no stored part contains line %d", cd.Key(), pos.Span().StartLine)
+		part, ok := storedPart(cd.Key(), v.At, s.log())
 		require.True(t, ok)
 		chunks[cd.Key()] = part
 	}
@@ -464,16 +463,13 @@ func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 	got := map[string]int{}
 	for cd := range converted.All() {
 		require.True(t, cd.Chunk().Resolved())
-		at := lexicalPositionOf(lexHalf, cd.Key()).ByteOffset()
+		at := lexicalPositionOf(lexHalf, cd.Key()).Span().StartLine
 		want := parts[cd.Key()][wantOrdinal[cd.Key()]]
-		require.Equal(t, at-want.StartByte, cd.Chunk().Part().Offset(),
-			"%s: the offset is relative to the PART, not to the document", cd.Key())
-		if want.Ordinal > 0 {
-			require.NotEqual(t, cd.Chunk().ByteOffset(), cd.Chunk().Part().Offset(),
-				"%s: a document-relative offset would be a different number here, and is not it", cd.Key())
-		}
-		require.Equal(t, at, cd.Chunk().ByteOffset(),
-			"%s: and the byte offset the scan saw survives the resolution untouched", cd.Key())
+		require.GreaterOrEqual(t, at, want.StartLine,
+			"%s: the position the conversion was given is inside the section holding the terms", cd.Key())
+		require.Less(t, at, want.EndLine, "%s: and not past its end", cd.Key())
+		require.Equal(t, want.StartLine, cd.Chunk().Span().StartLine,
+			"%s: and the resolved candidate's position is that part's own start", cd.Key())
 		got[cd.Key()] = cd.Chunk().Part().Ordinal()
 	}
 	require.Equal(t, wantOrdinal, got,
@@ -481,7 +477,7 @@ func TestConvertedLexicalCandidateNamesThePartItsTermsAreIn(t *testing.T) {
 }
 
 // TestNoEmbeddingPathReportsNoPosition is §5's other half: a provisional chunk carries a
-// real byte offset, nothing converts it, and none of it reaches the caller.
+// real line, nothing converts it, and none of it reaches the caller.
 //
 // With no embedder there is no partition, so there is nothing to resolve the position
 // against — the search has already returned before any part is looked at — and nothing
@@ -502,7 +498,7 @@ func TestNoEmbeddingPathReportsNoPosition(t *testing.T) {
 	half, _, _ := s.lexicalHalf("ns", "proj", textQuery(t, "beacon harbour"), hybridCandidatePool)
 	require.Positive(t, half.Len())
 	for cd := range half.All() {
-		require.Positive(t, cd.Chunk().ByteOffset(), "%s: the half did find a position", cd.Key())
+		require.Positive(t, cd.Chunk().Span().StartLine, "%s: the half did find a position", cd.Key())
 		require.False(t, cd.Chunk().Resolved(), "%s: there is no partition to resolve against", cd.Key())
 	}
 
