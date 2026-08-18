@@ -1,119 +1,24 @@
-package ranking
+package search
 
 import (
 	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/pkg/vector"
 )
-
-// unit normalises so a test can write the cosine it means rather than a vector it
-// has to trust. Every vector below is unit length, so a component IS the cosine
-// against the corresponding axis.
-func unit(xs ...float64) []float64 {
-	var n float64
-	for _, x := range xs {
-		n += x * x
-	}
-	n = math.Sqrt(n)
-	out := make([]float64, len(xs))
-	for i, x := range xs {
-		out[i] = x / n
-	}
-	return out
-}
-
-// cand builds a candidate directly rather than through CalcRelevanceBetween. That is
-// a liberty only a test inside this package has, and it is the right one here: these
-// tests choose a relevance and a vector INDEPENDENTLY — a high score on a
-// near-duplicate vector is the exact shape MMR's lambda trades against — and a
-// relevance computed from the vector could not express it. Production code cannot do
-// this: Candidate's fields are unexported, and R2 names the functions inside the
-// package that may construct one.
-func cand(key string, rel float64, v []float64) Candidate {
-	return Candidate{chunk: chunkWithVec(key, 0, v), relevance: rel}
-}
-
-// candNoVector is a candidate carrying NO vector — the one state a candidate can be in
-// that IsValidForVectorSearch refuses, and now the only one. It is what BM25 produces and
-// what the conversion refuses, expressed directly.
-//
-// It exists because cand cannot express a bad vector: one that fails a condition
-// yields no EvaluationVector at all, so there is no "candidate holding a bad vector"
-// to build. That collapse is the point of the layer.
-func candNoVector(key string, rel float64) Candidate {
-	return Candidate{chunk: chunkOf(key, 0), relevance: rel}
-}
-
-// mustVec settles a test vector's norm, panicking on a fixture that cannot build its
-// own inputs; a test that means to exercise a REFUSAL calls vector.New directly.
-func mustVec(v []float64) *vector.EvaluationVector {
-	e, err := vector.New(v)
-	if err != nil {
-		panic(err)
-	}
-	return e
-}
-
-// chunkOf is a RESOLVED chunk — part `ordinal`, at its start — carrying NO vector,
-// with the errors turned into a panic, for tests that supply literal paths and
-// literal ordinals. A genuine rejection here would be a bug in the fixture, and a
-// panic is the right report for one.
-func chunkOf(path string, ordinal int) document.Chunk {
-	part, err := document.NewPart(ordinal)
-	if err != nil {
-		panic(err)
-	}
-	ch, err := document.NewChunk(document.NewFileRef(path), part, 0)
-	if err != nil {
-		panic(err)
-	}
-	return ch
-}
-
-// chunkWithVec is chunkOf carrying what its part embedded to — the state a stored
-// chunk and a converted lexical candidate are in, built by the constructor that state
-// belongs to now that a vector-carrying chunk is a stored chunk by construction. The
-// zero Span is "no span is known", and the value is field-for-field what the old
-// four-argument NewChunk produced.
-func chunkWithVec(path string, ordinal int, v []float64) document.Chunk {
-	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, document.Span{}, mustVec(v))
-	if err != nil {
-		panic(err)
-	}
-	return ch
-}
-
-// provisionalOf is the other state: a LINE in a document with no partition and no
-// vector, which is what the lexical half produces and what the conversion resolves.
-func provisionalOf(path string, at int) document.Chunk {
-	ch, err := document.NewChunk(document.NewFileRef(path), document.Part{}, at)
-	if err != nil {
-		panic(err)
-	}
-	return ch
-}
-
-func mustAdd(t *testing.T, c *VectorSearchCandidates, key string, rel float64, v []float64) {
-	t.Helper()
-	require.NoError(t, c.Add(cand(key, rel, v)))
-}
 
 // TestMMR_FirstPickIsTheTopRankedAtEveryLambda. The first pick has an empty
 // selected set, so its penalty term has nothing to measure. That is not a special
 // case bolted on for lambda = 0 — it falls out of the definition — and it is what
 // makes the top of a half's ranking survive every lambda.
 func TestMMR_FirstPickIsTheTopRankedAtEveryLambda(t *testing.T) {
-	var c VectorSearchCandidates
+	c := anyQ(t).candidates()
 	// "top.md" leads and is a near-duplicate of the next two, so at a low lambda
 	// everything about it except its rank argues against picking it.
-	mustAdd(t, &c, "top.md", 1.0, unit(1, 0, 0))
-	mustAdd(t, &c, "dup1.md", 0.9, unit(1, 0.01, 0))
-	mustAdd(t, &c, "dup2.md", 0.8, unit(1, 0, 0.01))
-	mustAdd(t, &c, "other.md", 0.2, unit(0, 0, 1))
+	mustSeat(t, &c, "top.md", 1.0, unit(1, 0, 0))
+	mustSeat(t, &c, "dup1.md", 0.9, unit(1, 0.01, 0))
+	mustSeat(t, &c, "dup2.md", 0.8, unit(1, 0, 0.01))
+	mustSeat(t, &c, "other.md", 0.2, unit(0, 0, 1))
 
 	for _, lambda := range []float64{0, 0.25, 0.5, 0.75, 1} {
 		sel, err := c.MMR(lambda, 0)
@@ -131,11 +36,11 @@ func TestMMR_FirstPickIsTheTopRankedAtEveryLambda(t *testing.T) {
 // Under a mean, clone's 0.5 would beat spread's 0.6 and the order would reverse —
 // so this test fails if the penalty is ever softened to an average.
 func TestMMR_PenaltyIsMaxNotMean(t *testing.T) {
-	var c VectorSearchCandidates
-	mustAdd(t, &c, "a.md", 1.0, unit(1, 0, 0))
-	mustAdd(t, &c, "b.md", 0.9, unit(0, 1, 0))
-	mustAdd(t, &c, "clone.md", 0.5, unit(1, 0, 0))
-	mustAdd(t, &c, "spread.md", 0.5, unit(0.6, 0.6, math.Sqrt(0.28)))
+	c := anyQ(t).candidates()
+	mustSeat(t, &c, "a.md", 1.0, unit(1, 0, 0))
+	mustSeat(t, &c, "b.md", 0.9, unit(0, 1, 0))
+	mustSeat(t, &c, "clone.md", 0.5, unit(1, 0, 0))
+	mustSeat(t, &c, "spread.md", 0.5, unit(0.6, 0.6, math.Sqrt(0.28)))
 
 	sel, err := c.MMR(0.5, 0)
 	require.NoError(t, err)
@@ -151,11 +56,11 @@ func TestMMR_PenaltyIsMaxNotMean(t *testing.T) {
 // p.md redundant (cos 0.9) while leaving q.md alone (cos 0), and round 3 reverses
 // them. If losers were dropped, or scored once, q.md could never overtake p.md.
 func TestMMR_ALoserIsRescoredAndCanWinALaterRound(t *testing.T) {
-	var c VectorSearchCandidates
-	mustAdd(t, &c, "a.md", 1.00, unit(1, 0, 0, 0))
-	mustAdd(t, &c, "w.md", 0.80, unit(0, 1, 0, 0))
-	mustAdd(t, &c, "p.md", 0.60, unit(0, 0.9, math.Sqrt(0.19), 0)) // 0.9 from w.md, 0 from a.md
-	mustAdd(t, &c, "q.md", 0.55, unit(0.2, 0, 0, math.Sqrt(0.96))) // 0.2 from a.md, 0 from w.md
+	c := anyQ(t).candidates()
+	mustSeat(t, &c, "a.md", 1.00, unit(1, 0, 0, 0))
+	mustSeat(t, &c, "w.md", 0.80, unit(0, 1, 0, 0))
+	mustSeat(t, &c, "p.md", 0.60, unit(0, 0.9, math.Sqrt(0.19), 0)) // 0.9 from w.md, 0 from a.md
+	mustSeat(t, &c, "q.md", 0.55, unit(0.2, 0, 0, math.Sqrt(0.96))) // 0.2 from a.md, 0 from w.md
 
 	// Round 2 on its own: with only a.md selected, p.md scores 0.30 and q.md 0.175,
 	// so p.md is ahead of q.md at the moment it loses to w.md.
@@ -173,10 +78,10 @@ func TestMMR_ALoserIsRescoredAndCanWinALaterRound(t *testing.T) {
 // absent from the returned set — the caller decides what to do with a document its
 // half did not rank, and this type does not decide it for them.
 func TestMMR_SelectionStopsAtN(t *testing.T) {
-	var c VectorSearchCandidates
-	mustAdd(t, &c, "a.md", 1.0, unit(1, 0, 0))
-	mustAdd(t, &c, "b.md", 0.9, unit(0, 1, 0))
-	mustAdd(t, &c, "c.md", 0.8, unit(0, 0, 1))
+	c := anyQ(t).candidates()
+	mustSeat(t, &c, "a.md", 1.0, unit(1, 0, 0))
+	mustSeat(t, &c, "b.md", 0.9, unit(0, 1, 0))
+	mustSeat(t, &c, "c.md", 0.8, unit(0, 0, 1))
 
 	sel, err := c.MMR(0.5, 2)
 	require.NoError(t, err)
@@ -193,9 +98,9 @@ func TestMMR_SelectionStopsAtN(t *testing.T) {
 // different question than the one asked is how a later sweep reports a curve it
 // never measured.
 func TestMMR_ValidatesLambdaAndN(t *testing.T) {
-	var c VectorSearchCandidates
-	mustAdd(t, &c, "a.md", 1.0, unit(1, 0))
-	mustAdd(t, &c, "b.md", 0.5, unit(0, 1))
+	c := anyQ(t).candidates()
+	mustSeat(t, &c, "a.md", 1.0, unit(1, 0))
+	mustSeat(t, &c, "b.md", 0.5, unit(0, 1))
 
 	for _, lambda := range []float64{-0.0001, 1.0001, -1, 2, math.NaN()} {
 		_, err := c.MMR(lambda, 0)
@@ -218,11 +123,11 @@ func TestMMR_ValidatesLambdaAndN(t *testing.T) {
 // they would be reordered, so this asserts the identity rather than an accident of
 // the fixture.
 func TestMMR_LambdaOneReproducesTheReceiversOrder(t *testing.T) {
-	var c VectorSearchCandidates
-	mustAdd(t, &c, "first.md", 0.90, unit(1, 0, 0))
-	mustAdd(t, &c, "second.md", 0.89, unit(1, 0.01, 0))
-	mustAdd(t, &c, "third.md", 0.88, unit(1, 0, 0.01))
-	mustAdd(t, &c, "fourth.md", 0.80, unit(0, 0, 1))
+	c := anyQ(t).candidates()
+	mustSeat(t, &c, "first.md", 0.90, unit(1, 0, 0))
+	mustSeat(t, &c, "second.md", 0.89, unit(1, 0.01, 0))
+	mustSeat(t, &c, "third.md", 0.88, unit(1, 0, 0.01))
+	mustSeat(t, &c, "fourth.md", 0.80, unit(0, 0, 1))
 
 	sel, err := c.MMR(1.0, 0)
 	require.NoError(t, err)
@@ -246,16 +151,15 @@ func TestMMR_LambdaOneReproducesTheReceiversOrder(t *testing.T) {
 // TestMMR_ResultCarriesTheGuarantee is the point of returning the type: a selection
 // can be fed back into MMR, or into RRF or Rerank, without anything revalidating it.
 func TestMMR_ResultCarriesTheGuarantee(t *testing.T) {
-	var c VectorSearchCandidates
-	mustAdd(t, &c, "a.md", 1.0, unit(1, 0))
-	mustAdd(t, &c, "b.md", 0.5, unit(0, 1))
+	c := anyQ(t).candidates()
+	mustSeat(t, &c, "a.md", 1.0, unit(1, 0))
+	mustSeat(t, &c, "b.md", 0.5, unit(0, 1))
 
 	once, err := c.MMR(0.5, 0)
 	require.NoError(t, err)
 	twice, err := once.MMR(0.5, 0)
 	require.NoError(t, err)
 	require.Equal(t, once.Keys(), twice.Keys())
-	require.Equal(t, 2, twice.Dims())
 }
 
 // BenchmarkMMR_Lambda1 and BenchmarkMMR_LambdaBelow1 measure the claim that the
@@ -270,13 +174,18 @@ func benchmarkMMR(b *testing.B, lambda float64) {
 		candidates = 30
 		dims       = 768
 	)
-	var c VectorSearchCandidates
+	q, err := Ask(&testCorpus{name: "bench"}, "a question", "content", ModeHybrid, candidates)
+	if err != nil {
+		b.Fatal(err)
+	}
+	c := q.candidates()
 	for i := 0; i < candidates; i++ {
 		v := make([]float64, dims)
 		for d := range v {
 			v[d] = math.Sin(float64(i*dims+d)) + 1.5
 		}
-		if err := c.Add(cand(string(rune('a'+i%26))+string(rune('a'+i/26)), float64(candidates-i), v)); err != nil {
+		key := string(rune('a'+i%26)) + string(rune('a'+i/26))
+		if err := c.admit(chunkWithVec(key, 0, v), float64(candidates-i)); err != nil {
 			b.Fatal(err)
 		}
 	}

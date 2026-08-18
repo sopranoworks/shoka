@@ -5,26 +5,40 @@ import (
 	"strings"
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/ranking"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
-// benchLexicalHalfFunc binds lexicalHalf's arguments. st is kept in the signature
-// for bench_revert_test.go; nothing in the lexical half consults the vector index.
+// Two things are gone.
+
+// hybridCandidatePool is the pool width the fixtures scan at. The seat count lives in
+// the path's package, so the name is supplied here, in the shim, rather than a second
+// production constant being kept in storage to drift from the first.
+const hybridCandidatePool = 30
+
+// benchLexicalHalfFunc binds the arguments of the term derivation. st is kept in the
+// signature for bench_revert_test.go; nothing in the term derivation consults the
+// vector index.
 //
-// The closure's return is the half's own: the candidate set first — the half
-// returns its retrieval output as a ranking.LexicalSearchCandidates — then the
-// untruncated score map and the coverage. BenchmarkLexicalHalf_Revert
-// destructures it.
-func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, int) (ranking.LexicalSearchCandidates, map[string]float64, TermCoverage) {
+// # What it drives now
+//
+// The term derivation, through the door's own entrance: a question raised of a corpus
+// bound to the project, then Q.ToClex. No stage takes a namespace to bind. The
+// benchmark that calls it is BenchmarkLexicalHalf_Revert.
+func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, int) (search.C, map[string]float64, TermCoverage) {
 	_ = st
-	return func(q string, limit int) (ranking.LexicalSearchCandidates, map[string]float64, TermCoverage) {
-		qq, err := document.NewQuery(q, nil)
+	return func(q string, limit int) (search.C, map[string]float64, TermCoverage) {
+		corpus := s.corpusFor("ns", "proj")
+		question, err := search.Ask(corpus, q, "content", search.ModeHybrid, limit)
 		if err != nil {
-			return ranking.LexicalSearchCandidates{}, nil, TermCoverage{}
+			return search.C{}, nil, TermCoverage{}
 		}
-		return s.lexicalHalf("ns", "proj", qq, limit)
+		c, derr := question.ToClex()
+		if derr != nil {
+			return search.C{}, nil, TermCoverage{}
+		}
+		return c, nil, corpus.coverageOfTerms()
 	}
 }
 
