@@ -154,9 +154,15 @@ func benchVectorScan(s *FSGitStorage, st *vectorindex.Store, qv []float64, limit
 	if err != nil {
 		return 0
 	}
-	out, serr := s.vectorSearchChunks(st, q, limit)
+	out, serr := s.vectorSearchChunks(st, q)
 	if serr != nil {
 		return 0
+	}
+	// The scan has no bound of its own — "closest" is an order over every stored
+	// part — so the limit is applied here, in the file that absorbs signature
+	// differences.
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
 	}
 	return len(out)
 }

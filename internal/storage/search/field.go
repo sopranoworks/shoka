@@ -84,6 +84,41 @@ const (
 // retrieval that ignores it cannot widen what is held.
 const candidateSeats = 30
 
+// PhraseSeats is how many candidates the SUBSTRING derivation may seat, and it is a
+// different kind of number from candidateSeats.
+//
+// A ranked half's seats bound a POOL: the fusion has to see both axes' evidence for a
+// document before deciding where it goes, and thirty is what that needs.
+// Every candidate of the substring derivation, by contrast, reaches the caller as a
+// match — it is fused with nothing and the caller's `limit` is contractually forbidden
+// from bounding it (docs/contracts/mcp-v1.md:484-485) — so this number bounds the ANSWER,
+// and an answer holds more rows than a fusion needs evidence.
+//
+// It is EXPORTED, and it is the only seat count that is. The exact mode's walk
+// (storage.SearchFiles) is the same walk this derivation streams from, and it has to stop
+// at the same place: hybrid recall is a strict superset of exact recall
+// (docs/contracts/mcp-v1.md:509-510), and two different ceilings on one walk would make
+// that true only by luck.
+//
+// Two thousand, because a substring set on a real project corpus can reach nearly
+// every document of well over a thousand, for one common term. A bound below that
+// would silently shorten a real answer; this one does not, and it still makes the work
+// of a search a function of the seats rather than of the corpus — a thousand documents
+// or a million, no search holds more than this.
+//
+// What it costs when it DOES bite: at 2,000 matching documents the walk stops reading,
+// the answer holds 2,000 substring matches, and the rest are not returned.
+const PhraseSeats = 2000
+
+// answerSeats is how many candidates the ANSWER's set may hold: everything the substring
+// derivation could seat, plus everything the fusion could — which is both ranked halves,
+// because RRF's output is their union.
+//
+// It is arithmetic and not a fourth judgement. C.Then merges two sets that are already
+// bounded, so a number smaller than their sum would refuse a candidate one of them held,
+// and a number larger would bound nothing the sides do not bound already.
+const answerSeats = PhraseSeats + 2*candidateSeats
+
 // Identity is WHICH corpus a field is: the namespace, the project, and the directory
 // the corpus resolved to when the field opened.
 //
