@@ -63,7 +63,7 @@ func mustVec(v []float64) *vector.EvaluationVector {
 // literal ordinals. A genuine rejection here would be a bug in the fixture, and a
 // panic is the right report for one.
 func chunkOf(path string, ordinal int) document.Chunk {
-	part, err := document.NewPart(ordinal, 0)
+	part, err := document.NewPart(ordinal)
 	if err != nil {
 		panic(err)
 	}
@@ -87,9 +87,8 @@ func chunkWithVec(path string, ordinal int, v []float64) document.Chunk {
 	return ch
 }
 
-// provisionalOf is the other state: a BYTE position in a document with no partition
-// and no vector, which is what the lexical half produces and what the conversion
-// resolves.
+// provisionalOf is the other state: a LINE in a document with no partition and no
+// vector, which is what the lexical half produces and what the conversion resolves.
 func provisionalOf(path string, at int) document.Chunk {
 	ch, err := document.NewChunk(document.NewFileRef(path), document.Part{}, at)
 	if err != nil {

@@ -81,8 +81,8 @@ func TestNoPlaceConvertsAByteOffsetToALine(t *testing.T) {
 // about which functions are called — it removes the documents from the working tree and
 // resolves anyway.
 //
-// If either still read the file, every assertion below would fail on
-// a missing file rather than pass on a wrong number.
+// If either still read the file, every assertion below
+// would fail on a missing file rather than pass on a wrong number.
 func TestTheResolutionOpensNoDocument(t *testing.T) {
 	s, st, parts := bytePositionFixture(t)
 
@@ -100,17 +100,17 @@ func TestTheResolutionOpensNoDocument(t *testing.T) {
 		pos := cd.Chunk()
 		v := s.chunkVecsForPath(st, cd.Key(), queryEmbeddingFor(t, query), pos)
 		require.True(t, v.Resolved,
-			"%s: byte %d fell in no stored span — with the file gone there is nothing else to ask",
-			cd.Key(), pos.ByteOffset())
+			"%s: line %d fell in no stored span — with the file gone there is nothing else to ask",
+			cd.Key(), pos.Span().StartLine)
 
 		want := parts[cd.Key()]
-		require.Equal(t, want.Ordinal, v.At.Part().Ordinal(), "%s: the part containing the offset", cd.Key())
+		require.Equal(t, want.Ordinal, v.At.Part().Ordinal(), "%s: the part containing the position", cd.Key())
 
-		ch, ok := resolvedChunkAt(cd.Key(), v.At, pos.ByteOffset(), s.log())
+		ch, ok := storedPart(cd.Key(), v.At, s.log())
 		require.True(t, ok)
 		require.Equal(t, want.Ordinal, ch.Part().Ordinal())
-		require.Equal(t, pos.ByteOffset()-want.StartByte, ch.Part().Offset(),
-			"%s: located within the part by subtraction", cd.Key())
+		require.Equal(t, want.StartLine, ch.Span().StartLine,
+			"%s: and the resolved chunk's position is that part's own start", cd.Key())
 
 		// The vector travels by reference from the record the resolution read, as it
 		// always has — resolution carries the SAME *EvaluationVector through, so the

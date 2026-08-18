@@ -70,12 +70,18 @@ const (
 // neither can contain a NUL.
 const lexSep = 0x00
 
-// LexTerm is one term's statistics within one document: how often it occurs, and the byte
-// offset at which it FIRST occurs. First and not best — see storage.termStat.
+// LexTerm is one term's statistics within one document: how often it occurs, and the
+// 0-based LINE on which it FIRST occurs. First and not best — see storage.termStat.
+//
+// A line and not a byte offset, and settled here rather than per search: a candidate's
+// position is a line on every surface that reports one, and the write-side scan that
+// counts the terms is already walking the document, so the line is one increment on a
+// pass that happens once when the document lands. A byte offset recorded here would
+// have to become a line somewhere, and the only somewhere is a search.
 type LexTerm struct {
 	Term  string
 	Count int
-	At    int
+	Line  int
 }
 
 // LexDoc is everything the statistics need to know about one document. It is derived by
@@ -84,7 +90,7 @@ type LexTerm struct {
 type LexDoc struct {
 	// DL is the document's length for BM25's length normalisation.
 	DL int
-	// Terms is the document's distinct terms with their counts and first offsets, in
+	// Terms is the document's distinct terms with their counts and first lines, in
 	// any order.
 	Terms []LexTerm
 }
@@ -93,7 +99,7 @@ type LexDoc struct {
 type LexPosting struct {
 	Path  string
 	Count int
-	At    int
+	Line  int
 	DL    int
 }
 
@@ -122,7 +128,7 @@ func (idx *Index) LexCorpus() (LexCorpus, error) {
 }
 
 // LexPostings returns, for each of the given terms, every document containing it with
-// that document's count, first offset and length.
+// that document's count, first line and length.
 //
 // One read transaction, one cursor, one prefix seek per DISTINCT term: the cost is the
 // number of postings actually returned — Σ df(t) — and nothing else. A term present in
@@ -151,14 +157,14 @@ func (idx *Index) LexPostings(terms []string) (map[string][]LexPosting, error) {
 			prefix := append([]byte(t), lexSep)
 			var ps []LexPosting
 			for k, v := cur.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = cur.Next() {
-				count, at, dl, ok := decodePosting(v)
+				count, line, dl, ok := decodePosting(v)
 				if !ok {
 					continue // an undecodable posting is skipped, not fatal
 				}
 				ps = append(ps, LexPosting{
 					Path:  string(k[len(prefix):]),
 					Count: count,
-					At:    at,
+					Line:  line,
 					DL:    dl,
 				})
 			}
@@ -204,7 +210,7 @@ func putLex(tx *bolt.Tx, np string, lex LexDoc) error {
 		}
 	}
 	for _, t := range lex.Terms {
-		if perr := post.Put(postingKey(t.Term, np), encodePosting(t.Count, t.At, lex.DL)); perr != nil {
+		if perr := post.Put(postingKey(t.Term, np), encodePosting(t.Count, t.Line, lex.DL)); perr != nil {
 			return perr
 		}
 	}
@@ -270,7 +276,7 @@ func replaceAllLex(tx *bolt.Tx, lex map[string]LexDoc) error {
 			continue
 		}
 		for _, t := range ld.Terms {
-			if perr := post.Put(postingKey(t.Term, np), encodePosting(t.Count, t.At, ld.DL)); perr != nil {
+			if perr := post.Put(postingKey(t.Term, np), encodePosting(t.Count, t.Line, ld.DL)); perr != nil {
 				return perr
 			}
 		}
@@ -337,14 +343,14 @@ func postingKey(term, path string) []byte {
 	return append(k, path...)
 }
 
-func encodePosting(count, at, dl int) []byte {
+func encodePosting(count, line, dl int) []byte {
 	b := make([]byte, 0, 12)
 	b = binary.AppendUvarint(b, uint64(count))
-	b = binary.AppendUvarint(b, uint64(at))
+	b = binary.AppendUvarint(b, uint64(line))
 	return binary.AppendUvarint(b, uint64(dl))
 }
 
-func decodePosting(v []byte) (count, at, dl int, ok bool) {
+func decodePosting(v []byte) (count, line, dl int, ok bool) {
 	c, n1 := binary.Uvarint(v)
 	if n1 <= 0 {
 		return 0, 0, 0, false

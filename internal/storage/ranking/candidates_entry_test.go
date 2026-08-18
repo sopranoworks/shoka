@@ -51,11 +51,12 @@ var (
 		"LexicalSearchCandidates.Add": true,
 		"FromLexicalSearchCandidates": true,
 	}
-	// chunkMakers may CONSTRUCT a Chunk. Three, each validating, and each a distinct
+	// chunkMakers may CONSTRUCT a Chunk. Two, each validating, and each a distinct
 	// state of the same thing: NewChunk (a named position, provisional or resolved,
-	// with or without a vector), NewStoredChunk (the decoder's state — a part at its
-	// stored span, vector required), and Chunk.ResolvedAt (a stored chunk with a
-	// position resolved into it, span and vector carried through). A literal anywhere
+	// with or without a vector) and NewStoredChunk (the decoder's state — a part at its
+	// stored span, vector required). Chunk.ResolvedAt was the third and is gone with the
+	// within-part offset it existed to write: a resolved chunk IS the stored chunk the
+	// record read produced, so there is nothing to construct. A literal anywhere
 	// else would be a chunk assembled past those checks — including the zero value,
 	// which is the one thing admission refuses, so a helper returning `Chunk{}` on a
 	// miss would be manufacturing the value the type exists to keep out of a ranking
@@ -70,9 +71,8 @@ var (
 	// literal (the fields are unexported), and the qualified ZERO value is exactly
 	// the manufactured miss the rule exists to catch.
 	chunkMakers = map[string]bool{
-		"NewChunk":         true,
-		"NewStoredChunk":   true,
-		"Chunk.ResolvedAt": true,
+		"NewChunk":       true,
+		"NewStoredChunk": true,
 	}
 	// queryMakers may CONSTRUCT a Query. One, validating: a query that asks nothing
 	// names no question, and NewQuery is where that is refused. The rule is Chunk's

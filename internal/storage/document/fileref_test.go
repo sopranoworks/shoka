@@ -97,19 +97,19 @@ func TestDatelessIsAnAnswerAndTheZeroValueIsIt(t *testing.T) {
 
 // TestTheConstructorsCarryTheReferenceNotACopy pins the document-level half of "one
 // reference per file": what a chunk holds is the *FileRef it was constructed with —
-// pointer identity, not a copy — and resolution carries the same pointer through. The
-// decode-path half (that the per-record loops hand every record of a file the same
-// reference) is vectorindex's TestAFilesChunksHoldOneReference.
+// pointer identity, not a copy. The decode-path half (that the per-record loops hand
+// every record of a file the same reference) is vectorindex's
+// TestAFilesChunksHoldOneReference.
+//
+// The resolution leg is gone with Chunk.ResolvedAt: there is no third constructor to
+// carry a reference through, because a resolved chunk IS the stored chunk the record
+// read produced.
 func TestTheConstructorsCarryTheReferenceNotACopy(t *testing.T) {
 	f := NewFileRef("2026-08-15-a.md")
 	v := mustVec([]float64{1, 2})
 	stored, err := NewStoredChunk(f, 0, Span{EndLine: 1, EndByte: 8}, v)
 	require.NoError(t, err)
 	require.Same(t, f, stored.File(), "a stored chunk holds the reference it was handed")
-
-	resolved, err := stored.ResolvedAt(4)
-	require.NoError(t, err)
-	require.Same(t, f, resolved.File(), "resolution carries the reference through, it does not copy it")
 
 	prov, err := NewChunk(f, Part{}, 3)
 	require.NoError(t, err)

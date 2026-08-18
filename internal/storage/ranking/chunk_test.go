@@ -65,13 +65,13 @@ func TestAVectorCandidateNamesAResolvedPart(t *testing.T) {
 	}
 	for cd := range l.All() {
 		require.False(t, cd.Chunk().Resolved(), "the lexical set is where provisional positions live")
-		require.Equal(t, 9, cd.Chunk().ByteOffset(), "the byte offset its terms were found at, carried")
+		require.Equal(t, 9, cd.Chunk().Span().StartLine, "the line its terms were found on, carried")
 	}
 }
 
 // TestConversionResolvesThePositionItIsGiven is the seam this design turns on: the lookup
-// is handed the PROVISIONAL chunk — not a file — and hands back the resolved one with the
-// vector of the part it resolved to, from what is meant to be one read.
+// is handed the PROVISIONAL chunk — not a file — and hands back the stored part that
+// position fell in, with that part's vector, from what is meant to be one read.
 func TestConversionResolvesThePositionItIsGiven(t *testing.T) {
 	var l LexicalSearchCandidates
 	require.NoError(t, l.Add(provisionalOf("a.md", 37), 5))
@@ -81,12 +81,12 @@ func TestConversionResolvesThePositionItIsGiven(t *testing.T) {
 	// of b.md spans 0-9.
 	seen := map[string]int{}
 	accepted, rejected := FromLexicalSearchCandidates(l, func(prov document.Chunk) document.Chunk {
-		seen[prov.Key()] = prov.ByteOffset()
+		seen[prov.Key()] = prov.Span().StartLine
 		switch prov.Key() {
 		case "a.md":
-			return mustChunk(t, "a.md", 2, 7, prov.ByteOffset(), unit(1, 0))
+			return mustChunk(t, "a.md", 2, document.Span{StartLine: 30, EndLine: 50}, unit(1, 0))
 		case "b.md":
-			return mustChunk(t, "b.md", 0, 4, prov.ByteOffset(), unit(0, 1))
+			return mustChunk(t, "b.md", 0, document.Span{StartLine: 0, EndLine: 10}, unit(0, 1))
 		}
 		return document.Chunk{}
 	})
@@ -94,13 +94,13 @@ func TestConversionResolvesThePositionItIsGiven(t *testing.T) {
 		"the lookup is given the position to resolve, which is the whole reason it takes a Chunk")
 	require.Equal(t, 0, rejected.Len())
 
-	got := map[string][3]int{}
+	got := map[string][2]int{}
 	for cd := range accepted.All() {
 		ch := cd.Chunk()
-		got[cd.Key()] = [3]int{ch.Part().Ordinal(), ch.Part().Offset(), ch.ByteOffset()}
+		got[cd.Key()] = [2]int{ch.Part().Ordinal(), ch.Span().StartLine}
 	}
-	require.Equal(t, map[string][3]int{"a.md": {2, 7, 37}, "b.md": {0, 4, 4}}, got,
-		"the part, the offset INSIDE it, and the byte offset the scan saw, unchanged")
+	require.Equal(t, map[string][2]int{"a.md": {2, 30}, "b.md": {0, 0}}, got,
+		"the part the position fell in, and that part's own start — the one position a resolved chunk has")
 	require.Equal(t, 5.0, accepted.Relevance("a.md"), "BM25's score still survives the conversion")
 }
 
@@ -143,7 +143,7 @@ func TestConversionRefusesWhatDidNotResolve(t *testing.T) {
 			for cd := range rejected.All() {
 				require.False(t, cd.Chunk().Resolved(),
 					"the rejected side comes back as it went in: unresolved")
-				require.Equal(t, 12, cd.Chunk().ByteOffset())
+				require.Equal(t, 12, cd.Chunk().Span().StartLine)
 			}
 		})
 	}
@@ -180,16 +180,12 @@ func TestFuseRanksIsTheSameFusionOverKeys(t *testing.T) {
 	require.Empty(t, FuseRanks(nil, nil))
 }
 
-// mustChunk is chunkOf with a caller-chosen offset inside the part, a caller-chosen
-// byte offset in the document, and the vector the part embedded to — built the way a
-// vector-carrying chunk is built now: stored, then resolved. The span's StartByte is
-// derived so that resolving at `at` lands the within-part offset on `within`.
-func mustChunk(t *testing.T, path string, ordinal, within, at int, v []float64) document.Chunk {
+// mustChunk is a stored chunk: part `ordinal` at the span the store recorded for it,
+// carrying the vector that part embedded to. It is what a record read hands back, and
+// what the conversion's lookup returns.
+func mustChunk(t *testing.T, path string, ordinal int, span document.Span, v []float64) document.Chunk {
 	t.Helper()
-	stored, err := document.NewStoredChunk(document.NewFileRef(path), ordinal,
-		document.Span{StartByte: at - within}, mustVec(v))
-	require.NoError(t, err)
-	ch, err := stored.ResolvedAt(at)
+	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, span, mustVec(v))
 	require.NoError(t, err)
 	return ch
 }
