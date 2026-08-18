@@ -82,18 +82,15 @@ func lexicalTokens(text string) []string {
 }
 
 // lexicalScan is the tokenizer itself: it yields every term with the 0-based LINE on
-// which it begins, in the document's own text, and returns the byte offset at which each
-// of that text's lines begins. lexicalTokens is this, with both dropped.
+// which it begins, in the document's own text. lexicalTokens is this, with the line
+// dropped.
 //
-// # One place makes a line
+// # It is the one place a line is counted
 //
-// The two products are one traversal because they are one fact. The line a term begins on
-// and the line a byte offset falls on are the same question asked from different ends, and
-// a second pass answering the second one could disagree with this one about what a line
-// is. So this pass answers both: the terms' lines go to the postings (index.LexTerm.Line),
-// the line starts go to the file's record (index.IndexRecord.LineStarts), and a search
-// that holds a byte position — the exact walk, which has just found a substring — names
-// its line by looking it up there (index.IndexRecord.LineAt) rather than counting.
+// The counter here is the only one in this package, and it runs on the WRITE side, over a
+// document that has just landed. Nothing on the search path counts: the substring walk
+// finds its match in the document's lines and reports the line it found it on, and every
+// other position a search reports is a part's own recorded span.
 //
 // # Why the line, and where the counter is affordable
 //
@@ -132,14 +129,13 @@ func lexicalTokens(text string) []string {
 // runs — can count terms without materialising a []string of every token in the corpus
 // first. That slice was the walk's largest single allocation and nothing but the counting
 // loop ever looked at it.
-func lexicalScan(text string, yield func(term string, at int)) []int {
+func lexicalScan(text string, yield func(term string, at int)) {
 	var word, run []rune
-	// starts holds the byte offset at which each line begins; line 0 begins at 0, so
-	// the line the scan is on is always len(starts)-1. wordAt and runAt are the line a
-	// term BEGAN on, which is not always the current one — a token cannot span a line
-	// break (a newline is neither a letter nor a digit, so it ends every token), but
-	// the flush happens after the break has been seen.
-	starts := []int{0}
+	// line is the line the scan is on. wordAt and runAt are the line a term BEGAN on,
+	// which is not always the current one — a token cannot span a line break (a
+	// newline is neither a letter nor a digit, so it ends every token), but the flush
+	// happens after the break has been seen.
+	line := 0
 	wordAt, runAt := 0, 0
 
 	flushWord := func() {
@@ -156,35 +152,31 @@ func lexicalScan(text string, yield func(term string, at int)) []int {
 			run = run[:0]
 		}
 	}
-	for i, r := range text {
+	for _, r := range text {
 		r = unicode.ToLower(r)
 		switch {
 		case unicode.Is(nonSpacingScript, r):
 			flushWord()
 			if len(run) == 0 {
-				runAt = len(starts) - 1
+				runAt = line
 			}
 			run = append(run, r)
 		case unicode.IsLetter(r) || unicode.IsDigit(r):
 			flushRun()
 			if len(word) == 0 {
-				wordAt = len(starts) - 1
+				wordAt = line
 			}
 			word = append(word, r)
 		default:
 			flushWord()
 			flushRun()
 			if r == '\n' {
-				// i is the newline's own byte offset in the ORIGINAL text (range
-				// over a string yields byte indices, and ToLower does not touch
-				// '\n'), so the next line begins one byte later.
-				starts = append(starts, i+1)
+				line++
 			}
 		}
 	}
 	flushWord()
 	flushRun()
-	return starts
 }
 
 // lexicalLength is a document's length for BM25's length normalisation, counted as the
@@ -251,8 +243,14 @@ func lexicalNGrams(run []rune) []string {
 //
 // First occurrence and not best occurrence. "Best" would be a judgement about where a
 // document answers a question, which BM25 does not make and this table cannot support;
-// first is a fact the scan observed. Which of a query's terms to take the position of is
-// a separate decision, made once per candidate, in termLine.
+// first is a fact the scan observed.
+//
+// NOTHING READS IT ANY MORE. The term retrieval used to take one of these lines as a
+// candidate's position, and it stopped when the position a candidate carries became the
+// one the ANSWER reports: that is where the document answers, which the document's own
+// part vectors decide, and a term's line is where the word is. The field stays because
+// it is written into every posting a store already holds (index.LexTerm.Line, schema
+// version 2) and taking it out is a change to the record's layout, not to this path.
 type termStat struct {
 	count int
 	line  int
@@ -287,7 +285,7 @@ type lexicalStats struct {
 // the honest answer for a term that is in its name. It is also the one spelling of "no
 // position was determined" that this path already has, everywhere it has one, and a
 // second convention for the same absence would be a second thing to read.
-func lexicalDoc(rel string, data []byte) (index.LexDoc, []int) {
+func lexicalDoc(rel string, data []byte) index.LexDoc {
 	// One conversion, not two: this used to be string(data) for the scan and again for
 	// the length, which copied every document twice on a path that runs for every file
 	// written and (on the fallback) for every file in the corpus.
@@ -303,16 +301,13 @@ func lexicalDoc(rel string, data []byte) (index.LexDoc, []int) {
 		counts[t] = ts
 	}
 	lexicalScan(rel, func(t string, _ int) { add(t, 0) })
-	// The document's own scan is also where its line boundaries are settled; they are
-	// returned beside the statistics rather than derived again, because a second
-	// derivation is a second thing that can disagree about what a line is.
-	starts := lexicalScan(text, add)
+	lexicalScan(text, add)
 
 	terms := make([]index.LexTerm, 0, len(counts))
 	for t, ts := range counts {
 		terms = append(terms, index.LexTerm{Term: t, Count: ts.count, Line: ts.line})
 	}
-	return index.LexDoc{DL: lexicalLength(rel) + lexicalLength(text), Terms: terms}, starts
+	return index.LexDoc{DL: lexicalLength(rel) + lexicalLength(text), Terms: terms}
 }
 
 // indexedLexicalStats builds the statistics a query needs from the stored ones, reading
@@ -321,9 +316,9 @@ func lexicalDoc(rel string, data []byte) (index.LexDoc, []int) {
 // # Why it fills the same struct
 //
 // Because §3's "identical scores" is then not a coincidence to be tested for but a
-// property of there being one implementation: score, idf, termLine, termCoverage and
-// rankedTerms are the same functions over the same fields, and the only thing that
-// changes is where the numbers came from. A second BM25 written against the postings
+// property of there being one implementation: score, idf, termCoverage and rankedTerms
+// are the same functions over the same fields, and the only thing that changes is where
+// the numbers came from. A second BM25 written against the postings
 // would be a second thing to keep in step, which is exactly how storage's deleted fuseRRF
 // drifted from ranking's.
 //
@@ -445,7 +440,7 @@ func buildLexicalStats(projectPath string) (*lexicalStats, error) {
 		}
 		// The same derivation the write path stores, so the walk and the index can
 		// never disagree about what a document's terms are.
-		doc, _ := lexicalDoc(rel, data)
+		doc := lexicalDoc(rel, data)
 		counts := make(map[string]termStat, len(doc.Terms))
 		for _, t := range doc.Terms {
 			counts[t.Term] = termStat{count: t.Count, line: t.Line}
@@ -587,50 +582,13 @@ func (st *lexicalStats) score(qterms []string, path string) float64 {
 }
 
 // lexicalHit is one BM25-scored document. Where in it the score's terms are is not
-// carried here: the term retrieval reads that (termLine) at the moment it names the
-// position it found, and the position travels inside the candidate's chunk — the one
-// place it travels at all.
+// carried here and is not carried anywhere: BM25 scores a whole document and determines
+// no passage, so the position a candidate gets is the part its document's own vectors
+// say answers the question, named by the retrieval and travelling inside the candidate's
+// chunk — the one place it travels at all.
 type lexicalHit struct {
 	Path  string
 	Score float64
-}
-
-// termLine is where a document's score points: the line of the first occurrence of the
-// most informative of the query's terms that the document actually contains, ties
-// resolving to the earlier line.
-//
-// # Why the most informative term and not the earliest
-//
-// Because the earliest occurrence of ANY term systematically lands at the top of the
-// document, which in this corpus is the YAML frontmatter — the exact failure 1820fec
-// measured, where the model was handed a document's title while its answer sat at line
-// 36. Idf is the scorer's own notion of informative, so no second one is introduced.
-//
-// # What it does and does not claim
-//
-// It names an occurrence the scan actually saw. It does NOT claim to be where the
-// document answers the query: a term's position is where the WORD is, and a document
-// that mentions Order-ID ten times has one place that settles it. That is why the chunk
-// it goes into is provisional, and why nothing reports it to a caller.
-//
-// A document whose score comes only from terms in its PATH lands on line 0 — the terms
-// are in its name and not in its text, and the start of the document is the honest
-// answer. So does a document for which nothing matched at all, which lexicalRank cannot
-// produce (it returns only non-zero scores).
-func (st *lexicalStats) termLine(qterms []string, path string) int {
-	counts := st.tf[path]
-	at, best := 0, -1.0
-	for _, t := range qterms {
-		ts, ok := counts[t]
-		if !ok || ts.count == 0 {
-			continue
-		}
-		idf := st.idf(t)
-		if idf > best || (idf == best && ts.line < at) {
-			at, best = ts.line, idf
-		}
-	}
-	return at
 }
 
 // lexicalRank returns every document with a non-zero BM25 score, best first.

@@ -43,25 +43,28 @@ const hybridSemanticDefaultLimit = 10
 //	the door raises Q  →  Q opens its field  →  Q, within that field, selects and
 //	                                            makes the candidates
 //
-// # What the answer is made of, and why that is not the same question
+// # The answer is made of candidates
 //
-// The candidates are search.C. The ANSWER is a []SearchMatch, and assembling one is
-// this function's business rather than the path's: the contract's fields — the
-// provenance, the two reported scores, the excerpt, the trim to the caller's limit —
-// are the answer's shape and not a candidate's. What changed is where each of them
-// comes from. A result's term score is the TERM DERIVATION's evaluation of that
-// document, read from its candidates; its provenance is what the retrieval remembers
-// retrieving, asked of the retrieval; and the order is the derivation's, walked.
+// One set — the ranking, then every document only the substring walk found (C.Then) —
+// walked once, one row per candidate. Each row's document, position and excerpt are the
+// candidate's own, because a candidate carries the words at the position it names; each
+// row's two numbers and its provenance are asked of the retrievals that measured them,
+// because what a retrieval measured is the retrieval's business and a candidate holds
+// one evaluation.
 //
-// Nothing is accumulated on the side to make any of it. The untruncated BM25 score map
-// (`lex`), the position projected into a second map (`lexAt`), the provisional chunk
-// the caller built and the conversion it applied afterwards are gone — see the report
-// for what each of them cost and what it is replaced by.
+// Nothing is joined and nothing is accumulated on the side. The untruncated BM25 score
+// map (`lex`), the position projected into a second map (`lexAt`), the walk's rows
+// looked up in the term derivation's set by path (Holds, then Evaluation), and the map
+// from path to row that the ordering consulted per comparison are all gone.
 //
-// # The two derivations
+// # The three derivations
 //
-//	ToClex : Q ⇒ C  =  BM25(Q)
-//	ToCvec : Q ⇒ C  =  RRF( MMR( Cosine(Q', D) ), MMR( Q.ToClex ) )
+//	ToCexact : Q ⇒ C  =  Phrase(Q)
+//	ToClex   : Q ⇒ C  =  BM25(Q)
+//	ToCvec   : Q ⇒ C  =  RRF( MMR( Cosine(Q', D) ), MMR( Q.ToClex ) )
+//
+// The first is bounded by nothing, because the contract bounds it by nothing. The other
+// two are seated, because a fusion needs a pool.
 //
 // Both return the same C. A question whose phrase could not be embedded — no embedder
 // configured, or a backend that would not answer — is ToClex's, which is a whole
@@ -79,23 +82,8 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		return HybridSearchResult{}, err
 	}
 
-	// The substring walk. It is the ANSWER's material, not a derivation: the two
-	// derivations are BM25 and the cosine, and the contract promises that a substring
-	// match reaches the answer whatever the ranking does with it.
-	exact, err := corpus.substrings(q)
-	if err != nil {
-		return HybridSearchResult{}, err
-	}
-
-	// The term derivation, run once. Its evaluation is what the answer reports as a
-	// document's `lexical` score, and on every degraded path it IS the answer's
-	// ranking. ToCvec contains it; the retrieval behind it is computed once per search
-	// (projectCorpus.Terms), so naming it here costs the admission loop and no scan.
-	cLex, err := q.ToClex()
-	if err != nil {
-		return HybridSearchResult{}, err
-	}
-
+	// The derivation. ToCvec contains ToClex, so on the ordinary path the term
+	// retrieval runs inside it, with the question that carries its embedding.
 	ranked, outcome, derr := q.ToCvec(ctx)
 	degraded, notice := false, ""
 	switch {
@@ -106,25 +94,47 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 			// seen, because a configured judge that silently stopped answering must
 			// not look identical to one that was never configured.
 			s.log().Debug("hybrid search: reranker degraded, keeping the fused order",
-				slog.String("query", query), slog.String("error", outcome.Err.Error()))
+				slog.String("query", query), slog.String("corpus", q.Corpus().String()),
+				slog.String("error", outcome.Err.Error()))
 		}
-	case errors.Is(derr, search.ErrNotEmbedded):
-		ranked, degraded = cLex, true
-		notice = "Semantic search backend is unavailable; returning exact and term matches only."
-		if !s.VectorConfigured() {
+	case errors.Is(derr, search.ErrNotEmbedded), errors.Is(derr, search.ErrNotRetrieved):
+		// The question is the term derivation's, which is a whole derivation and not
+		// a damaged ToCvec. Running it here is running the other one, not repairing
+		// this one.
+		ranked, err = q.ToClex()
+		if err != nil {
+			return HybridSearchResult{}, err
+		}
+		degraded = true
+		switch {
+		case errors.Is(derr, search.ErrNotRetrieved):
+			notice = "Semantic search index could not be read; returning exact and term matches only."
+		case !s.VectorConfigured():
 			notice = "Semantic search is not configured; returning exact and term matches only."
+		default:
+			notice = "Semantic search backend is unavailable; returning exact and term matches only."
 		}
-	case errors.Is(derr, search.ErrNotRetrieved):
-		ranked, degraded = cLex, true
-		notice = "Semantic search index could not be read; returning exact and term matches only."
 	default:
 		return HybridSearchResult{}, derr
 	}
 
-	merged, byPath := s.answerFrom(q, corpus, exact, ranked, cLex)
+	// The substring walk, which is a derivation like the other two and whose candidates
+	// the contract bounds by nothing.
+	exact, err := q.ToCexact()
+	if err != nil {
+		return HybridSearchResult{}, err
+	}
+
+	// One set: the ranking, then every document the walk found that it does not
+	// already hold. The gate's duplicate rule is the merge, so nothing here joins two
+	// lists by path — which is what the door used to do, twice, with a map of its own.
+	held, err := ranked.Then(exact)
+	if err != nil {
+		return HybridSearchResult{}, err
+	}
 
 	res := HybridSearchResult{
-		Matches:  trimAdditions(orderByRanking(merged, byPath, ranked), limit),
+		Matches:  trimAdditions(orderByRanking(s.answerFrom(q, corpus, held), ranked.Len()), limit),
 		Terms:    corpus.coverageOfTerms(),
 		Degraded: degraded,
 		Notice:   notice,
@@ -139,98 +149,77 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	return res, nil
 }
 
-// answerFrom assembles the answer: the substring matches in walk order, then every
-// candidate the derivation held that is not already among them.
+// answerFrom makes the answer's rows, one per candidate, in the set's own order.
 //
-// It reads the candidates and changes none of them. Nothing here trims, sorts or
-// re-ranks the set — the trim that happens is over the ANSWER's rows, against the
-// caller's limit, and the order comes from walking the derivation's own output.
+// There is no join. Every row is MADE FROM a candidate — its document, its position,
+// its words — and the two numbers a row reports are asked of the retrievals that
+// measured them. What used to be here was a walk over the substring matches that
+// looked each path up in the term derivation's set (Holds, then Evaluation), a second
+// walk over the ranking that looked each path up in a map of the first walk, and a
+// third structure joining the ranking back to the rows for the ordering.
 //
 // # Where each reported field comes from
 //
-//   - match — the provenance, asked of the retrieval that remembers what it
-//     retrieved (projectCorpus.retrievedByMeaning). A candidate names no retrieval,
-//     which is what keeps adding one from changing its declaration.
-//   - similarity — the file's own cosine, from the cosine retrieval for a document it
-//     returned, and from the file's best chunk for a substring match, which is a
-//     different question and always was.
-//   - lexical — the TERM derivation's evaluation of the document. It is therefore
-//     present for exactly the documents that derivation seated, which is the change
-//     the seat limit makes visible: see the report.
-//   - offset, chunk_offset, snippet — the part the answer points the reader at.
-func (s *FSGitStorage) answerFrom(q search.Q, corpus *projectCorpus, exact []SearchMatch, ranked, cLex search.C) ([]SearchMatch, map[string]int) {
-	byPath := make(map[string]int, len(exact))
-	merged := make([]SearchMatch, 0, len(exact)+ranked.Len())
-
-	for _, m := range exact {
-		m.Match = "exact"
-		if _, byMeaning := corpus.retrievedByMeaning(m.Path); byMeaning {
-			m.Match = "both" // substring AND a top cosine hit
+//   - path, offset, snippet — the candidate. Its chunk names the document, its
+//     position is the chunk's line, and its words are the chunk's own, taken by the
+//     retrieval that found it from the document it had open.
+//   - match — the provenance, asked of the retrievals that remember what they
+//     retrieved. A candidate names no retrieval, which is what keeps adding one from
+//     changing its declaration.
+//   - lexical — what the TERM retrieval measured, asked of it. Present for exactly the
+//     documents it retrieved; absent is "not measured", which is not zero.
+//   - similarity — the cosine. For a document the meaning retrieval returned it is
+//     that retrieval's own number; for a substring match it is the file's best part
+//     against the question, which is a different question and always was.
+//   - chunk_offset — where the part that best answers sits, which for a substring match
+//     is a different place from the matched span (125681f §1.3).
+func (s *FSGitStorage) answerFrom(q search.Q, corpus *projectCorpus, held search.C) []SearchMatch {
+	out := make([]SearchMatch, 0, held.Len())
+	for cd := range held.All() {
+		at := cd.Chunk()
+		m := SearchMatch{
+			Path:    at.Key(),
+			Offset:  at.Span().StartLine,
+			Snippet: at.Text(),
+			Match:   "lexical",
 		}
-		// Score the substring hit by its file's BEST chunk — NO floor: a
-		// low-similarity exact match (contains the words but is off-topic) must remain
-		// visible. nil stays nil when the file has no chunks yet.
-		if v := corpus.bestChunkFor(q, m.Path); v.Found {
-			sim := v.Best.Similarity
-			m.Similarity = &sim
-			// Offset stays the literal substring's line — that is a real matched span
-			// and nothing here moves it. The best chunk's line is kept BESIDE it,
-			// because for a substring hit the two are different places and a judge
-			// needs the second one (125681f §1.3).
-			start := v.Best.StartLine
-			m.ChunkOffset = &start
-		}
-		if cLex.Holds(m.Path) {
-			score := cLex.Evaluation(m.Path)
+		if score, byTerms := corpus.retrievedByTerms(m.Path); byTerms {
 			m.Lexical = &score
 		}
-		byPath[m.Path] = len(merged)
-		merged = append(merged, m)
-	}
-
-	// The additions, walked in the derivation's own order. Each candidate carries the
-	// document and the position, so the loop reads what it holds rather than a
-	// parallel map.
-	for cd := range ranked.All() {
-		path := cd.Key()
-		if _, ok := byPath[path]; ok {
-			continue
-		}
-		m := SearchMatch{Path: path, Match: "lexical"}
-		if cLex.Holds(path) {
-			score := cLex.Evaluation(path)
-			m.Lexical = &score
-		}
-		if r, byMeaning := corpus.retrievedByMeaning(path); byMeaning {
-			// Show WHICH section matched: the best chunk's span (offset) and an
-			// excerpt (snippet).
+		r, byMeaning := corpus.retrievedByMeaning(m.Path)
+		if byMeaning {
 			sim := r.Similarity
 			m.Match, m.Similarity = "semantic", &sim
-			m.Offset = r.StartLine
 			m.ChunkOffset = chunkStart(r.StartLine)
-			m.Snippet = corpus.chunkText(path, r.StartLine, r.EndLine)
-		} else if v := corpus.bestChunkFor(q, path); v.Found {
-			// A term-only hit has no matched span — BM25 scores a whole document, not
-			// a passage — so the document's own chunk vectors answer the right
-			// question: which part of this file is closest to what was asked. This is
-			// the mechanism 1900d7b gave the cosine path, applied to the derivation
-			// that was left behind (1820fec measured the model being handed a
-			// document's title where its answer sat at line 36).
-			m.Offset = v.Best.StartLine
-			start := v.Best.StartLine
-			m.ChunkOffset = &start
-			m.Snippet = corpus.chunkText(path, v.Best.StartLine, v.Best.EndLine)
-		} else {
-			// No cosine retrieval, no index yet, a document the worker has not
-			// reached, or an unreadable store: offset 0 and the head excerpt. A
-			// position is never invented — offset 0 has always meant "no position was
-			// determined" here.
-			m.Snippet = corpus.headText(path)
 		}
-		byPath[path] = len(merged)
-		merged = append(merged, m)
+		if walked, byPhrase := corpus.retrievedByPhrase(m.Path); byPhrase {
+			m.Match = "exact"
+			if byMeaning {
+				m.Match = "both" // substring AND a top cosine hit
+			}
+			// The candidate here may be the RANKING's — the same document retrieved
+			// two ways is one candidate — so the substring's own span and excerpt are
+			// taken from the walk that found them. Offset stays the literal's line:
+			// that is a real matched span and nothing moves it.
+			m.Offset, m.Snippet = walked.Offset, walked.Snippet
+			// Score the substring hit by its file's BEST chunk — NO floor: a
+			// low-similarity exact match (contains the words but is off-topic) must
+			// remain visible. nil stays nil when the file has no chunks yet.
+			if v := corpus.bestChunkFor(q, m.Path); v.Found {
+				sim := v.Best.Similarity
+				m.Similarity = &sim
+				start := v.Best.StartLine
+				m.ChunkOffset = &start
+			}
+		} else if at.Resolved() {
+			// A term-only hit points at the part its document's own vectors say
+			// answers the question, so the part's start is both the position and the
+			// chunk's.
+			m.ChunkOffset = chunkStart(at.Span().StartLine)
+		}
+		out = append(out, m)
 	}
-	return merged, byPath
+	return out
 }
 
 // OrderHybrid orders a merged hybrid result set: entries carrying a score first,
@@ -312,44 +301,39 @@ func OrderHybrid(merged []SearchMatch) []SearchMatch {
 	return append(scored, unscored...)
 }
 
-// orderByRanking orders the merged result set by ONE ranking — the fused, reranked
-// output of the two halves — rather than by re-deriving two rankings from the merged
-// set's score columns the way OrderHybrid does.
+// orderByRanking orders the answer's rows by ONE ranking — the fused, reranked output
+// of the two ranked derivations — rather than by re-deriving two rankings from the
+// rows' score columns the way OrderHybrid does.
 //
-// The difference is not cosmetic. A merged entry can carry a cosine the semantic scan
-// never returned it for: an exact match is scored with no floor precisely so a
-// low-similarity exact hit stays visible, and that score is not a rank the semantic
-// half produced. Ranking by the halves' own output is what keeps a half from being
-// asked about material it never retrieved.
+// The difference is not cosmetic. A row can carry a cosine the meaning retrieval never
+// returned it for: a substring match is scored with no floor precisely so a
+// low-similarity exact hit stays visible, and that score is not a rank any retrieval
+// produced. Ranking by the derivations' own output is what keeps one from being asked
+// about material it never retrieved.
 //
-// # It walks the ranking rather than reconciling with it
+// # The ranking is the first `ranked` rows, and nothing looks anything up
 //
-// It used to take ranked.Keys() — a fresh []string — build pos := map[string]int from
-// it, and sort the results by looking each path up in that map. Two structures per
-// search whose only job was to join a ranking back to a result set by string.
+// The rows were made by walking one set, and that set is the ranking followed by the
+// documents only the substring walk found (C.Then). So a row's rank IS its index while
+// that index is below `ranked`, and the ordering is decided by comparing integers the
+// loop already has. What used to be here was ranked.Keys() into a map[string]int, a
+// second map from path to row, and a lookup per comparison.
 //
-// Now the candidates say which file they refer to, so the ranking is WALKED, once:
-// each candidate names its file, byPath (which exists anyway, to build the merged set)
-// gives that file's position in the result set, and an []int records the rank. The
-// sort then compares integers. The join happens len(ranking) times instead of twice
-// per comparison, and the structure it needs is an int per result rather than a string
-// map of them.
-//
-// The order is unchanged, tier for tier. An entry named by the ranking sorts first, in
-// ranking order. An entry that carries a score but is in no half's output sorts after
-// them, by path — present, ranked by nothing, never dropped. An entry carrying no
-// score at all stays last in walk order.
+// The order is unchanged, tier for tier. A row the ranking named sorts first, in
+// ranking order. A row that carries a score but that no derivation ranked sorts after
+// them, by path — present, ranked by nothing, never dropped. A row carrying no score at
+// all stays last in walk order.
 //
 // The no-lexical-signal case is delegated to the ordering OrderHybrid has always had
 // for it: with only one axis there are no two rankings to fuse, and every caller that
 // predates term scoring must keep seeing similarity order.
-func orderByRanking(merged []SearchMatch, byPath map[string]int, ranked search.C) []SearchMatch {
-	// Indices into merged rather than copies of it, so the ordering below can be
+func orderByRanking(rows []SearchMatch, ranked int) []SearchMatch {
+	// Indices into rows rather than copies of them, so the ordering below can be
 	// decided by integer comparison and the result assembled once at the end.
-	scored := make([]int, 0, len(merged))
+	scored := make([]int, 0, len(rows))
 	unscored := make([]int, 0)
 	anyLexical := false
-	for i, m := range merged {
+	for i, m := range rows {
 		if m.Similarity != nil || m.Lexical != nil {
 			scored = append(scored, i)
 			if m.Lexical != nil {
@@ -362,43 +346,28 @@ func orderByRanking(merged []SearchMatch, byPath map[string]int, ranked search.C
 
 	if !anyLexical {
 		sort.SliceStable(scored, func(a, b int) bool {
-			return sim(merged[scored[a]]) > sim(merged[scored[b]])
+			return sim(rows[scored[a]]) > sim(rows[scored[b]])
 		})
 	} else {
-		// The join, done ONCE, by walking the ranking: each candidate says which file
-		// it is, byPath — which exists anyway, to build the merged set — says where
-		// that file's result is, and rank records the position. What used to be here
-		// was ranked.Keys() into a second map[string]int, consulted again for every
-		// comparison the sort made.
-		rank := make([]int, len(merged))
-		for i := range rank {
-			rank[i] = -1
-		}
-		next := 0
-		for cd := range ranked.All() {
-			if i, ok := byPath[cd.Key()]; ok && rank[i] < 0 {
-				rank[i] = next
-				next++
-			}
-		}
 		sort.SliceStable(scored, func(a, b int) bool {
-			ra, rb := rank[scored[a]], rank[scored[b]]
-			if (ra >= 0) != (rb >= 0) {
-				return ra >= 0
+			ia, ib := scored[a], scored[b]
+			ra, rb := ia < ranked, ib < ranked
+			if ra != rb {
+				return ra
 			}
-			if ra >= 0 && ra != rb {
-				return ra < rb
+			if ra {
+				return ia < ib
 			}
-			return merged[scored[a]].Path < merged[scored[b]].Path
+			return rows[ia].Path < rows[ib].Path
 		})
 	}
 
-	out := make([]SearchMatch, 0, len(merged))
+	out := make([]SearchMatch, 0, len(rows))
 	for _, i := range scored {
-		out = append(out, merged[i])
+		out = append(out, rows[i])
 	}
 	for _, i := range unscored {
-		out = append(out, merged[i])
+		out = append(out, rows[i])
 	}
 	return out
 }

@@ -79,7 +79,7 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 		for _, p := range order {
 			ev, verr := vector.New(axis(dims, idx[p]))
 			require.NoError(t, verr)
-			part, perr := document.NewStoredChunk(document.NewFileRef(p), 0, document.Span{}, ev)
+			part, perr := document.NewStoredChunk(document.NewFileRef(p), 0, document.Span{}, ev, "")
 			require.NoError(t, perr)
 			found = append(found, search.Retrieved{At: part, Score: float64(len(order) - len(found))})
 		}
@@ -100,14 +100,21 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, fused.Keys())
 
-	// And the whole search path agrees: orderByRanking over the fused ranking
-	// reproduces the order OrderHybrid derives from the score columns.
-	byPath := make(map[string]int, len(merged))
-	for i, m := range merged {
-		byPath[m.Path] = i
+	// And the whole search path agrees: orderByRanking over rows in the fused
+	// ranking's own order reproduces the order OrderHybrid derives from the score
+	// columns. The rows are put in that order because that is how the answer is built
+	// — one walk over one set, the ranking first — and the ordering reads the count
+	// rather than joining anything back.
+	rows := make([]SearchMatch, 0, len(merged))
+	at := make(map[string]SearchMatch, len(merged))
+	for _, m := range merged {
+		at[m.Path] = m
+	}
+	for _, k := range fused.Keys() {
+		rows = append(rows, at[k])
 	}
 	got := make([]string, 0, len(merged))
-	for _, m := range orderByRanking(merged, byPath, fused) {
+	for _, m := range orderByRanking(rows, fused.Len()) {
 		got = append(got, m.Path)
 	}
 	require.Equal(t, want, got)
@@ -119,7 +126,10 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 // fields' candidates never meet, and RRF is where that is decided.
 type wiringCorpus struct{ found []search.Retrieved }
 
-func (c *wiringCorpus) Open() error { return nil }
+func (c *wiringCorpus) Open() (search.Identity, error) {
+	return search.Identity{Namespace: "ns", Project: "wiring", Dir: "/wiring"}, nil
+}
+func (c *wiringCorpus) Phrase(search.Q) ([]search.Retrieved, error) { return nil, nil }
 func (c *wiringCorpus) Embedding(context.Context, search.Q) (*vector.EvaluationVector, error) {
 	return nil, nil
 }
@@ -127,8 +137,7 @@ func (c *wiringCorpus) Terms(search.Q) []search.Retrieved { return c.found }
 func (c *wiringCorpus) Meanings(context.Context, search.Q) ([]document.Chunk, error) {
 	return nil, nil
 }
-func (c *wiringCorpus) Passage(search.Q, document.Chunk) string { return "" }
-func (c *wiringCorpus) Judge() search.Judge                     { return nil }
+func (c *wiringCorpus) Judge() search.Judge { return nil }
 
 // TestNewlyWrittenFileIsFindableBySubstringAndByBM25 is the property 8cb435c broke
 // and this design must not break again, asserted rather than argued.

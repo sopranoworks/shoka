@@ -99,7 +99,7 @@ func TestRankStagesDiag(t *testing.T) {
 				mark = "->"
 			}
 			if i < 12 || path == target {
-				t.Logf("      %s %2d  bm25=%-7.2f %s", mark, i+1, lexHalf.Evaluation(path), path)
+				t.Logf("      %s %2d  bm25=%-7.2f %s", mark, i+1, evaluationOf(lexHalf, path), path)
 			}
 		}
 		t.Logf("      target lexical rank: %s", rankOf(lexPaths))

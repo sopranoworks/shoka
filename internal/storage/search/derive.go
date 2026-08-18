@@ -44,6 +44,50 @@ const (
 	mmrN      = 0
 )
 
+// ToCexact is the question, derived from its words appearing literally.
+//
+//	ToCexact : Q ⇒ C  =  Phrase(Q)
+//
+// It is a derivation like the other two and its output is candidates like theirs, and
+// it was neither before this: the walk's matches were the door's material, assembled
+// into result rows beside the ranking and joined back to it by path. What made that
+// necessary was a candidate that could not carry what a row needs; a candidate now
+// carries the words at the position it names, so a row is made FROM one.
+//
+// # The instrument's scale has one value on it
+//
+// A substring match is not a measurement. The phrase walk asks whether a document
+// contains the words and the answer is yes or no, so every candidate here is admitted
+// with 1 — the whole of what containment measures. Nothing reads it: the answer reports
+// what the TERM and MEANING retrievals measured, and a document that is only a
+// substring match carries neither of those numbers, which is exactly what the contract
+// says it carries.
+//
+// # It is bounded by nothing
+//
+// The set is opened with no seats. The contract says so twice — `limit` "bounds the
+// non-substring additions, never the substring matches"
+// (docs/contracts/mcp-v1.md:484-485) and "substring matches are never dropped"
+// (:509-510) — and it says it about what reaches the answer, so a bound applied here
+// would be a bound applied there. The two ranked derivations are seated because a
+// FUSION needs a pool; this is not fused with anything.
+func (q Q) ToCexact() (C, error) {
+	c := q.candidates(0)
+	if q.in.corpus == nil {
+		return c, ErrNoCorpus
+	}
+	found, err := q.in.corpus.Phrase(q)
+	if err != nil {
+		return c, err
+	}
+	for _, r := range found {
+		if aerr := c.admit(r.At, r.Score); aerr != nil {
+			return c, fmt.Errorf("search: phrase candidate %q: %w", r.At.Key(), aerr)
+		}
+	}
+	return c, nil
+}
+
 // ToClex is the question, derived from its terms.
 //
 //	ToClex : Q ⇒ C  =  BM25(Q)
@@ -71,7 +115,7 @@ const (
 // candidate the gate would not hold is a candidate that is not held, and the reason is
 // returned to the caller with it.
 func (q Q) ToClex() (C, error) {
-	c := q.candidates()
+	c := q.candidates(q.in.seats)
 	if q.in.corpus == nil {
 		return c, ErrNoCorpus
 	}
@@ -137,7 +181,7 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 	if err != nil {
 		return C{}, RerankOutcome{}, fmt.Errorf("%w: the meaning retrieval: %w", ErrNotRetrieved, err)
 	}
-	cvec := qv.candidates()
+	cvec := qv.candidates(qv.in.seats)
 	for _, at := range meanings {
 		// The evaluation is computed here, from the two vectors, rather than handed
 		// in by the retrieval: a candidate's number is the question's measurement of

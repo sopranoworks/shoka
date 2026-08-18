@@ -61,11 +61,15 @@ type RerankOutcome struct {
 //
 // # Where the passages come from
 //
-// From the field's own corpus, asked for the text of what each candidate points at.
+// From the candidates. Each one carries the words at the position it names — taken by
+// the retrieval that found it, from the document it had open — so the judge is shown
+// the passage the candidate IS, and nothing is read, resolved or asked for here.
+//
 // It used to be a function the caller supplied, which in practice reached into the
 // result set the caller was assembling on the side: the judge was shown the ANSWER's
-// excerpt for a file rather than the excerpt of the part the candidate names. That was
-// the caller building part of the derivation, and it is gone with the rest of it.
+// excerpt for a file rather than the excerpt of the part the candidate names. Then it
+// was a method on the corpus, which re-opened the document to answer a question the
+// candidate had already been read for.
 //
 // # The gate this preserves
 //
@@ -94,7 +98,7 @@ func (c C) rerank(ctx context.Context, j Judge) (C, RerankOutcome) {
 	pool := c.head(rerankCandidates)
 	passages := make([]string, 0, len(pool))
 	for _, it := range pool {
-		passages = append(passages, c.q.in.corpus.Passage(c.q, it.chunk))
+		passages = append(passages, it.chunk.Text())
 	}
 
 	out := RerankOutcome{Calls: 1}

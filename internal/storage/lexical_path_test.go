@@ -205,20 +205,21 @@ func TestNoRankedHitIsLostBecomingACandidate(t *testing.T) {
 
 	for _, h := range want {
 		// The score, bit for bit — the candidate's relevance is the ranking's own.
-		require.Equal(t, h.Score, set.Evaluation(h.Path), "%s: the score must survive untouched", h.Path)
-		require.True(t, set.Holds(h.Path), "%s: and the derivation seated it", h.Path)
+		require.Equal(t, h.Score, evaluationOf(set, h.Path), "%s: the score must survive untouched", h.Path)
 
-		// The position: the provisional chunk carries exactly what termLine read.
+		// The position: nothing here can measure a document's parts, so the candidate
+		// claims none — line 0, no partition, no vector — and carries the head.
 		pos := positionOf(set, h.Path)
 		require.Equal(t, h.Path, pos.Key(), "%s: the candidate names its own document", h.Path)
-		require.Equal(t, stats.termLine(qterms, h.Path), pos.Span().StartLine,
-			"%s: the candidate's position is the scan's own line", h.Path)
+		require.Zero(t, pos.Span().StartLine,
+			"%s: no embedder, so no part answers and no position is claimed", h.Path)
 		require.False(t, pos.Resolved(), "%s: the half has no partition to resolve against", h.Path)
 		require.Nil(t, pos.Vector(), "%s: BM25 determines no vector and the candidate claims none", h.Path)
+		require.NotEmpty(t, pos.Text(), "%s: the candidate carries the words it points at", h.Path)
 	}
 
-	// The line-0 edge, named: the path-only match's position is the document's
-	// start, and it is IN the set.
+	// The path-only match is IN the set, at line 0 like the rest, and it is the case a
+	// careless refusal would drop.
 	require.Zero(t, positionOf(set, "beacon-notes.md").Span().StartLine,
 		"a document matched only by its path positions at line 0 — the honest answer, not a refusal")
 }
@@ -349,39 +350,25 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 	}
 }
 
-// TestATermCandidatesPositionIsInThePartItsTermsAreIn is what
-// TestConvertedLexicalCandidateNamesThePartItsTermsAreIn became.
+// TestATermCandidatePointsAtThePartThatAnswers is what
+// TestATermCandidatesPositionIsInThePartItsTermsAreIn became.
 //
-// The claim it pinned was that the CONVERSION resolved a term candidate's position
-// against the stored partition and named the right part. There is no conversion — one
-// candidate set, and the vector requirement moved to the one loop that takes a cosine
-// — so the resolution it performed has no caller.
+// The claim it pinned was that a term candidate's position lands in the section holding
+// the query's terms, and that the stored part containing that position is that section.
+// The first half is now FALSE ON PURPOSE, and it is the 2026-08-08 decision made visible
+// at the candidate rather than applied to it afterwards: a term's position is where the
+// WORD is, not where the ANSWER is (1820fec measured a judgement being shown a
+// document's title while the sentence it answered with sat at line 36). So the term
+// retrieval points at the part the document's own vectors say is closest to the
+// question, and the term's own line has no reader left.
 //
-// What survives is the claim that mattered and is still checkable: the position the
-// term derivation hands out lands inside the section holding the query terms, and the
-// stored part that CONTAINS that position is that section. The second half is asserted
-// against chunkVecsForPath, which is where containment is still decided (it is what the
-// answer uses to point a reader at a passage), so the property is pinned where it is
-// used rather than through a stage that no longer exists.
-//
-// Engineered as TestSemanticCandidateNamesTheChunkThatScoredIt is: each document puts the
-// query's terms in a different, known section, so a candidate reporting a fixed part, the
-// first, or the last fails. The offset is checked too, because it is part-relative and a
-// document-relative one would still look plausible.
-//
-// # What changed when the position became a line
-//
-// The claim did not; the unit did, twice. The half hands out a LINE — recorded when the
-// document landed — the store holds a line span, and the part is the span that CONTAINS
-// that line, with no document opened to find out. What the converted candidate then
-// carries is that part: one position, the part's own start, because a candidate has one
-// position and there is no finer one to keep.
-//
-// The spans come from chunking.SplitHeadings over the same body the fixture wrote, which
-// is what the embedder stores in production. Hand-written spans would have been a second
-// opinion about where the sections are, and the point of the test is that there is only
-// one.
-func TestATermCandidatesPositionIsInThePartItsTermsAreIn(t *testing.T) {
+// The fixture makes the two disagree deliberately. Each document puts the query's terms
+// in a different, known section, and the BEST-scoring part is a different, known section
+// again — so a candidate that pointed at the terms' section, at a fixed part, at the
+// first or at the last all fail. The spans come from chunking.SplitHeadings over the
+// same body the fixture wrote, which is what the embedder stores in production;
+// hand-written spans would have been a second opinion about where the sections are.
+func TestATermCandidatePointsAtThePartThatAnswers(t *testing.T) {
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
@@ -400,6 +387,7 @@ func TestATermCandidatesPositionIsInThePartItsTermsAreIn(t *testing.T) {
 		return body
 	}
 
+	termsOrdinal := map[string]int{}
 	wantOrdinal := map[string]int{}
 	bodies := map[string]string{}
 	for i := 0; i < 6; i++ {
@@ -408,7 +396,9 @@ func TestATermCandidatesPositionIsInThePartItsTermsAreIn(t *testing.T) {
 		bodies[path] = bodyOf(where)
 		_, err := s.Write(ctx, "sess", "ns", "proj", path, bodies[path], nil)
 		require.NoError(t, err)
-		wantOrdinal[path] = where
+		termsOrdinal[path] = where
+		// The part that ANSWERS is never the part the terms are in.
+		wantOrdinal[path] = (where + 1) % 3
 	}
 
 	const dims = 4
@@ -425,11 +415,13 @@ func TestATermCandidatesPositionIsInThePartItsTermsAreIn(t *testing.T) {
 		parts[path] = split
 		chunks := make([]document.Chunk, len(split))
 		for c, ch := range split {
-			// Distinct vectors, and the BEST one is deliberately NOT the one holding the
-			// terms: a resolution that quietly fell back to the best chunk would pass
-			// this test if they agreed.
-			v := []float64{0.1, 0, 0, 0}
-			v[(c+1)%dims] = 1
+			// Every part points the same way as the query; what separates them is how
+			// far off-axis they lean, so exactly one has the highest cosine and it is
+			// the section the terms are NOT in.
+			v := []float64{1, 1, 0, 0}
+			if c == wantOrdinal[path] {
+				v[1] = 0
+			}
 			chunks[c] = mustStoredChunk(t, path, ch.Ordinal, document.Span{
 				StartLine: ch.StartLine,
 				EndLine:   ch.EndLine,
@@ -444,48 +436,33 @@ func TestATermCandidatesPositionIsInThePartItsTermsAreIn(t *testing.T) {
 	lexHalf := termsOf(t, s, "ns", "proj", "beacon harbour")
 	require.Equal(t, 6, lexHalf.Len(), "every document is ranked; the fixture measures all of them")
 
-	// The derivation hands out LINES inside its own candidates, and there is nothing
-	// between them and the containment test: no parallel map, no conversion.
-	for cd := range lexHalf.All() {
-		at := cd.Chunk().Span().StartLine
-		want := parts[cd.Key()][wantOrdinal[cd.Key()]]
-		require.GreaterOrEqual(t, at, want.StartLine,
-			"%s: the position must land inside the section holding the terms", cd.Key())
-		require.Less(t, at, want.EndLine, "%s: and not past its end", cd.Key())
-	}
-
-	// Containment, where it is still decided: the stored part holding that line is the
-	// section the terms are in, and the read that decides it opens no document.
 	got := map[string]int{}
 	for cd := range lexHalf.All() {
-		pos := cd.Chunk()
-		v := s.chunkVecsForPath(st, cd.Key(), queryEmbeddingFor(t, query), pos)
-		require.True(t, v.Resolved, "%s: no stored part contains line %d", cd.Key(), pos.Span().StartLine)
+		at := cd.Chunk()
+		require.True(t, at.Resolved(), "%s: the retrieval named a part", cd.Key())
 		want := parts[cd.Key()][wantOrdinal[cd.Key()]]
-		require.Equal(t, want.StartLine, v.At.Span().StartLine,
-			"%s: the containing part is the section holding the terms", cd.Key())
-		got[cd.Key()] = v.At.Part().Ordinal()
+		require.Equal(t, want.StartLine, at.Span().StartLine,
+			"%s: the candidate's position is the answering part's own start", cd.Key())
+		require.NotEqual(t, parts[cd.Key()][termsOrdinal[cd.Key()]].StartLine, at.Span().StartLine,
+			"%s: and deliberately not the section the terms are in", cd.Key())
+		require.Contains(t, at.Text(), filler,
+			"%s: the candidate carries the words of the part it points at", cd.Key())
+		got[cd.Key()] = at.Part().Ordinal()
 	}
 	require.Equal(t, wantOrdinal, got,
-		"the part containing each candidate's position must be the one its query terms are in")
-
-	// The candidate itself stays provisional. Nothing resolved it, because nothing
-	// downstream needs it resolved: MMR at the shipped lambda takes no cosine, the
-	// fusion reads positions, and the answer points the reader at a passage through
-	// the read above.
-	for cd := range lexHalf.All() {
-		require.False(t, cd.Chunk().Resolved(), "%s", cd.Key())
-	}
+		"each candidate must name the part its document's own vectors say answers the question")
 }
 
-// TestNoEmbeddingPathReportsNoPosition is §5's other half: a provisional chunk carries a
-// real line, nothing converts it, and none of it reaches the caller.
+// TestNoEmbeddingPathClaimsNoPosition is the other half: with no embedder there is no
+// partition, so nothing can say which part of a document answers, and the candidate
+// claims no position at all.
 //
-// With no embedder there is no partition, so there is nothing to resolve the position
-// against — the search has already returned before any part is looked at — and nothing
-// to report. The offset a lexical hit reports stays 0 with a nil
-// ChunkOffset, which is what "no position was determined" has always meant here.
-func TestNoEmbeddingPathReportsNoPosition(t *testing.T) {
+// It carries the document's HEAD, which is what a document with no determined passage
+// has to show, and the offset a lexical hit reports stays 0 with a nil ChunkOffset —
+// what "no position was determined" has always meant here. What it does NOT do is
+// report the line the query's terms are on: that is where the word is, not where the
+// answer is, and inventing a position out of it would be a claim nothing measured.
+func TestNoEmbeddingPathClaimsNoPosition(t *testing.T) {
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
@@ -500,8 +477,9 @@ func TestNoEmbeddingPathReportsNoPosition(t *testing.T) {
 	half := termsOf(t, s, "ns", "proj", "beacon harbour")
 	require.Positive(t, half.Len())
 	for cd := range half.All() {
-		require.Positive(t, cd.Chunk().Span().StartLine, "%s: the half did find a position", cd.Key())
-		require.False(t, cd.Chunk().Resolved(), "%s: there is no partition to resolve against", cd.Key())
+		require.Zero(t, cd.Chunk().Span().StartLine, "%s: no part answers, so no position", cd.Key())
+		require.False(t, cd.Chunk().Resolved(), "%s: there is no partition at all", cd.Key())
+		require.Contains(t, cd.Chunk().Text(), "# title", "%s: it carries the head", cd.Key())
 	}
 
 	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10)

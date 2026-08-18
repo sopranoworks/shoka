@@ -113,7 +113,7 @@ func carryCostStages(t *testing.T, s *FSGitStorage, ns, proj, query string, limi
 	t.Helper()
 	q, corpus := askProject(t, s, ns, proj, query, limit)
 
-	exact, err := corpus.substrings(q)
+	exact, err := q.ToCexact()
 	require.NoError(t, err)
 
 	cLex, err := q.ToClex()
@@ -129,10 +129,10 @@ func carryCostStages(t *testing.T, s *FSGitStorage, ns, proj, query string, limi
 	byPath := map[string]struct{}{}
 	var samples []stageSample
 
-	exactAt := make([]pathLine, 0, len(exact))
-	for _, m := range exact {
-		byPath[m.Path] = struct{}{}
-		exactAt = append(exactAt, pathLine{m.Path, m.Offset})
+	exactAt := make([]pathLine, 0, exact.Len())
+	for cd := range exact.All() {
+		byPath[cd.Key()] = struct{}{}
+		exactAt = append(exactAt, pathLine{cd.Key(), cd.Chunk().Span().StartLine})
 	}
 
 	semSample := make([]pathLine, 0, len(corpus.meaning))
@@ -308,15 +308,12 @@ func measureCorpus(t *testing.T, corpus string) {
 
 	docBytes := make([]int, 0, len(content))
 	docLines := 0
-	fileLinesBytes := 0
 	for _, body := range content {
 		docBytes = append(docBytes, len(body))
-		n := strings.Count(body, "\n") + 1
-		docLines += n
-		fileLinesBytes += fileLinesRecordBytes(body)
+		docLines += strings.Count(body, "\n") + 1
 	}
-	fmt.Printf("CORPUS\t%s\tdocs=%d\tbytes=%d\tlines=%d\tfile_lines_bytes=%d\n",
-		corpus, len(content), sum(docBytes), docLines, fileLinesBytes)
+	fmt.Printf("CORPUS\t%s\tdocs=%d\tbytes=%d\tlines=%d\n",
+		corpus, len(content), sum(docBytes), docLines)
 	summarize(t, corpus+"/document-size", docBytes)
 
 	// Part-size distribution over the WHOLE corpus, per swept bound. This is a
@@ -349,8 +346,11 @@ func measureCorpus(t *testing.T, corpus string) {
 		for _, smp := range samples {
 			fmt.Printf("STAGE\t%s\t%s\t%s\tcount=%d\n", corpus, shape.name, smp.stage, len(smp.at))
 		}
-		// Bytes the freshness check hashes for this query: every file the exact walk
-		// read AND matched, in full.
+		// Bytes the freshness check WOULD hash for this query: every file the exact
+		// walk read and matched, in full. There is no freshness check any more — the
+		// walk names its line from the document it read — so this column is what the
+		// removed apparatus cost, measured the same way, against a current figure of
+		// zero.
 		hashed := 0
 		for _, s := range samples {
 			if s.stage != "admission-exact" {
@@ -379,10 +379,8 @@ func measureCorpus(t *testing.T, corpus string) {
 				summarize(t, fmt.Sprintf("%s/%s/%s/B=%s(%dB)/doc-max-part", corpus, shape.name, smp.stage, b.name, bb), maxes)
 			}
 		}
-		// What the current apparatus costs on this query: the exact walk's whole
-		// allocation count, which includes the batched line lookup (one bbolt read
-		// transaction, one point lookup per matching file) and sha256Hex over every
-		// matching file's full content.
+		// What the exact walk costs on this query, whole: no line lookup, no read
+		// transaction and no hashing are in it any more.
 		qq, qerr := document.NewQuery(shape.query, nil)
 		require.NoError(t, qerr)
 		allocs := testing.AllocsPerRun(3, func() {
@@ -400,31 +398,6 @@ func measureCorpus(t *testing.T, corpus string) {
 		}
 		summarize(t, fmt.Sprintf("%s/%s/answer/today-snippet-bytes", corpus, shape.name), snip)
 	}
-}
-
-// fileLinesRecordBytes is the encoded size of one document's file_lines entry:
-// uvarint(len(etag)) + etag + uvarint(nlines) + one delta uvarint per line
-// (internal/storage/index/lines.go). Computed rather than read out of bbolt so it is
-// the record's own size, without page overhead.
-func fileLinesRecordBytes(body string) int {
-	n := 1 + 64 + 1 // uvarint(64) + hex etag + uvarint(count), count < 128 corrected below
-	count := 1
-	prev := 0
-	for i, r := range body {
-		if r == '\n' {
-			count++
-			n += uvarintLen(i + 1 - prev)
-			prev = i + 1
-		}
-	}
-	n += uvarintLen(0) // line 0's delta
-	n += uvarintLen(count) - 1
-	return n
-}
-
-func uvarintLen(v int) int {
-	var buf [binary.MaxVarintLen64]byte
-	return binary.PutUvarint(buf[:], uint64(v))
 }
 
 func sum(xs []int) int {

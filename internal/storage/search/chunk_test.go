@@ -17,11 +17,11 @@ import (
 // lambda takes no cosine, the fusion reads positions, and the reranker reads text.
 func TestAProvisionalCandidateSurvivesEveryStage(t *testing.T) {
 	q := anyQ(t)
-	lex := q.candidates()
+	lex := seatedSet(q)
 	mustSeatNoVector(t, &lex, "just-written.md", 12.0)
 	mustSeatNoVector(t, &lex, "also-unindexed.md", 4.0)
 
-	sem := q.candidates()
+	sem := seatedSet(q)
 	mustSeat(t, &sem, "indexed.md", 0.9, unit(1, 0))
 
 	picks, err := lex.MMR(mmrLambda, mmrN)
@@ -52,7 +52,7 @@ func TestAProvisionalCandidateSurvivesEveryStage(t *testing.T) {
 // that reports having happened.
 func TestMMRSaysWhatItCannotMeasure(t *testing.T) {
 	q := anyQ(t)
-	c := q.candidates()
+	c := seatedSet(q)
 	mustSeat(t, &c, "has.md", 0.9, unit(1, 0))
 	mustSeatNoVector(t, &c, "has-not.md", 0.8)
 
@@ -76,7 +76,7 @@ func TestFuseRanksIsTheSameFusionOverKeys(t *testing.T) {
 	b := []string{"z.md", "w.md", "x.md"}
 
 	q := anyQ(t)
-	av, bv := q.candidates(), q.candidates()
+	av, bv := seatedSet(q), seatedSet(q)
 	for i, k := range a {
 		mustSeat(t, &av, k, float64(len(a)-i), unit(1, float64(i)))
 	}

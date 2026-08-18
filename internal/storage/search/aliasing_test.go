@@ -24,13 +24,13 @@ import (
 // vector untouched; running MMR at a lambda below 1 would not, because that is the
 // path that reads every vector through cosine.
 func TestDerivedSetIsNotDisturbedByItsSource(t *testing.T) {
-	q := askOf(t, &testCorpus{name: "aliasing", passages: map[string]string{}}, "q", 0)
-	src := q.candidates()
+	q := askOf(t, &testCorpus{name: "aliasing"}, "q", 0)
+	src := seatedSet(q)
 	mustSeat(t, &src, "a.md", 1.00, unit(1, 0, 0))
 	mustSeat(t, &src, "b.md", 0.90, unit(1, 0.02, 0)) // near-duplicate of a.md
 	mustSeat(t, &src, "c.md", 0.80, unit(0, 0, 1))
 
-	other := q.candidates()
+	other := seatedSet(q)
 	mustSeat(t, &other, "c.md", 5.0, unit(0, 0, 1))
 	mustSeat(t, &other, "d.md", 4.0, unit(0, 1, 0))
 
@@ -75,7 +75,7 @@ func TestDerivedSetIsNotDisturbedByItsSource(t *testing.T) {
 // reallocates instead of writing into whatever the source still owns past its own
 // length.
 func TestSourceSetIsNotDisturbedByItsDerivative(t *testing.T) {
-	src := anyQ(t).candidates()
+	src := seatedSet(anyQ(t))
 	mustSeat(t, &src, "a.md", 1.0, unit(1, 0))
 	mustSeat(t, &src, "b.md", 0.9, unit(0, 1))
 	mustSeat(t, &src, "c.md", 0.8, unit(1, 1))
@@ -97,14 +97,14 @@ func TestSourceSetIsNotDisturbedByItsDerivative(t *testing.T) {
 	// And the source can still take an Add of its own with the same key the
 	// derivative used, which is only true if the two sets keep separate maps.
 	mustSeat(t, &src, "z.md", 0.2, unit(-1, 1))
-	require.Equal(t, 0.2, src.Evaluation("z.md"), "each set holds its own entry for the key")
+	require.Equal(t, 0.2, src.evaluation("z.md"), "each set holds its own entry for the key")
 }
 
 // TestDerivedSetsShareNothingWritable states the aliasing decision as an assertion
 // rather than a comment: what IS shared is the vector data, and what is not shared
 // is everything a later operation could write — the items slice and the seen map.
 func TestDerivedSetsShareNothingWritable(t *testing.T) {
-	src := anyQ(t).candidates()
+	src := seatedSet(anyQ(t))
 	mustSeat(t, &src, "a.md", 1.0, unit(1, 0))
 	mustSeat(t, &src, "b.md", 0.5, unit(0, 1))
 
@@ -135,7 +135,7 @@ func TestDerivedSetsShareNothingWritable(t *testing.T) {
 // and a ratchet.
 func TestADerivativeDoesNotPinWhatItDidNotSelect(t *testing.T) {
 	kept, dropped := unit(1, 0, 0), unit(0, 0, 1)
-	src := anyQ(t).candidates()
+	src := seatedSet(anyQ(t))
 	mustSeat(t, &src, "kept.md", 1.0, kept)
 	mustSeat(t, &src, "middle.md", 0.9, unit(0, 1, 0))
 	mustSeat(t, &src, "dropped.md", 0.8, dropped)

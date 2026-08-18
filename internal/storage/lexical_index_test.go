@@ -102,8 +102,6 @@ func TestStoredStatisticsScoreIdenticallyToTheWalk(t *testing.T) {
 			for path := range walked.tf {
 				require.Equal(t, walked.score(qterms, path), stored.score(qterms, path),
 					"BM25 of %q for %q", query, path)
-				require.Equal(t, walked.termLine(qterms, path), stored.termLine(qterms, path),
-					"term position in %q", path)
 			}
 
 			require.Equal(t, walked.termCoverage(lexicalTokens(query)), stored.termCoverage(lexicalTokens(query)))
@@ -234,7 +232,9 @@ func TestSearchFallsBackToTheWalkWhenThereAreNoStatistics(t *testing.T) {
 	require.NoError(t, derr)
 	require.Equal(t, 1, ranked.Len(), "the walk still finds it")
 	require.Equal(t, []string{"notes.md"}, ranked.Keys())
-	require.Greater(t, ranked.Evaluation("notes.md"), 0.0)
+	for cd := range ranked.All() {
+		require.Greater(t, cd.Evaluation(), 0.0, "%s", cd.Key())
+	}
 	require.Equal(t, []string{"lighthouse"}, corpus.coverageOfTerms().Present)
 }
 
@@ -263,7 +263,7 @@ func TestTheSweepRebuildsStatisticsThatAreMissingAtHEAD(t *testing.T) {
 	// Put the index into exactly the pre-change state: records, a current marker, no
 	// statistics.
 	records := map[string]index.IndexRecord{"notes.md": {Etag: "x", Bigrams: index.Bigrams("the lighthouse")}}
-	require.NoError(t, ix.ReplaceAll(records, nil, nil, head))
+	require.NoError(t, ix.ReplaceAll(records, nil, head))
 	require.True(t, lexStatisticsMissing(ix), "the fixture must really be in the state under test")
 	require.True(t, s.IndexHealthy("ns", "proj"),
 		"and the marker must really be current, or the marker check alone would have caught it")

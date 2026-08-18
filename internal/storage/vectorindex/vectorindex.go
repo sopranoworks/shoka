@@ -589,7 +589,10 @@ func decodeChunk(a *headerArena, file *document.FileRef, ordBytes, v []byte) (do
 	}
 	hdr := a.take()
 	*hdr = *ev
-	ch, err := document.NewStoredChunk(file, ordinal, span, hdr)
+	// No text: a record holds a span and a vector and no words. What comes out of
+	// here is a RECORD, and a retrieval that offers one as a candidate builds it again
+	// with the text it read (see document.Chunk's text field).
+	ch, err := document.NewStoredChunk(file, ordinal, span, hdr, "")
 	if err != nil {
 		return document.Chunk{}, false
 	}
