@@ -237,7 +237,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 				sim := v.Best.Similarity
 				m.Similarity = &sim
 				if v.Resolved {
-					if part, ok := resolvedChunkAt(m.Path, v.At, pos.ByteOffset(), s.log()); ok {
+					if part, ok := storedPart(m.Path, v.At, s.log()); ok {
 						chunks[m.Path] = part
 					}
 				}
@@ -286,11 +286,10 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 		for _, r := range sem {
 			if c, ok := semAt[r.Path]; ok {
 				// semAt holds an entry only when a lexical position resolved into a
-				// stored part, so the half's candidate for this path exists and
-				// carries the offset that resolution used.
+				// stored part, and what it holds IS that part — so there is nothing
+				// left to look the half's own candidate up for.
 				if _, have := chunks[r.Path]; !have {
-					pos := lexicalPositionOf(lexHalf, r.Path)
-					if part, named := resolvedChunkAt(r.Path, c, pos.ByteOffset(), s.log()); named {
+					if part, named := storedPart(r.Path, c, s.log()); named {
 						chunks[r.Path] = part
 					}
 				}
@@ -367,7 +366,7 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 				m.ChunkOffset = &start
 				m.Snippet = s.chunkSnippet(namespace, projectName, cd.Key(), v.Best.StartLine, v.Best.EndLine)
 				if v.Resolved {
-					if part, ok := resolvedChunkAt(cd.Key(), v.At, pos.ByteOffset(), s.log()); ok {
+					if part, ok := storedPart(cd.Key(), v.At, s.log()); ok {
 						chunks[cd.Key()] = part
 					}
 				}
@@ -566,7 +565,7 @@ func semanticHalfCandidates(sem []VectorSearchResult, chunks map[string]document
 		// constructible here (a part naming ordinal 0 of the right file, beside a
 		// vector belonging to nothing) has no seam left to happen in: a path missing
 		// from chunks yields the zero Chunk, which names nothing and is refused.
-		part, named := resolvedChunkAt(r.Path, ch, ch.Span().StartByte, log)
+		part, named := storedPart(r.Path, ch, log)
 		if !named {
 			continue
 		}
@@ -791,12 +790,12 @@ func rankedPaths(ms []SearchMatch, sel func(SearchMatch) (float64, bool)) []stri
 }
 
 // lexicalPositionOf is where a path's lexical terms are, read from the half's own
-// candidate: the provisional chunk the half ranked the path with, carrying the BYTE
-// OFFSET the scan already produced. For a path the half did not rank it is the zero
-// Chunk, which names nothing and resolves nothing — the same absence a missing map
-// entry has always spelled here, judged where resolution is attempted
-// (chunkVecsForPath asks whether the position names anything; ResolvedAt refuses the
-// zero value) rather than encoded in a sentinel.
+// candidate: the provisional chunk the half ranked the path with, carrying the LINE the
+// write-side scan recorded. For a path the half did not rank it is the zero Chunk, which
+// names nothing and resolves nothing — the same absence a missing map entry has always
+// spelled here, judged where resolution is attempted (chunkVecsForPath asks whether the
+// position names anything; storedPart refuses the zero value) rather than encoded in a
+// sentinel.
 //
 // # What used to be here
 //
@@ -819,25 +818,24 @@ func lexicalPositionOf(lex ranking.LexicalSearchCandidates, path string) documen
 	return document.Chunk{}
 }
 
-// resolvedChunkAt names the part a byte offset fell in, with that offset expressed from
-// the part's own start. It is the search's one way of producing a resolved chunk, and
-// every caller has the record in hand when it calls: resolution is a fact about a stored
-// part, so it is made where that part was read.
+// storedPart admits a chunk that came out of a record read: it must name a document and
+// it must name a part.
 //
-// The work is the chunk's own (document.Chunk.ResolvedAt): the span and the vector are
-// carried through untouched, the within-part offset is a subtraction clamped at 0, and
-// a stored chunk that names nothing — the zero Chunk a missing map entry yields — is
-// refused there rather than papered over here. This wrapper adds only the log line,
-// because the site that read the record is the site that knows the path and the logger.
-func resolvedChunkAt(path string, c document.Chunk, at int, log *slog.Logger) (document.Chunk, bool) {
-	ch, err := c.ResolvedAt(at)
-	if err != nil {
+// It used to do arithmetic — the part a byte offset fell in, with that offset re-expressed
+// from the part's own start — and there is none left to do. A position is a line, the
+// record's span is in lines, and containment is decided in chunkVecsForPath while the
+// record is in hand; what comes back IS the part, whole, with its span and its vector.
+// So the only thing left at this seam is the refusal, and it is not decoration: a path
+// missing from the chunks map yields the zero Chunk, which names nothing, and admitting
+// it would put a candidate with no document into a ranking.
+func storedPart(path string, c document.Chunk, log *slog.Logger) (document.Chunk, bool) {
+	if c.Key() == "" || !c.Resolved() {
 		log.Debug("hybrid search: stored part names nothing",
-			slog.String("path", path), slog.Int("ordinal", c.Part().Ordinal()),
-			slog.String("reason", err.Error()))
+			slog.String("path", path),
+			slog.Bool("named", c.Key() != ""), slog.Bool("resolved", c.Resolved()))
 		return document.Chunk{}, false
 	}
-	return ch, true
+	return c, true
 }
 
 // chunkStart boxes a chunk's start line. A helper rather than an inline address-of so a

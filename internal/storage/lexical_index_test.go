@@ -102,7 +102,7 @@ func TestStoredStatisticsScoreIdenticallyToTheWalk(t *testing.T) {
 			for path := range walked.tf {
 				require.Equal(t, walked.score(qterms, path), stored.score(qterms, path),
 					"BM25 of %q for %q", query, path)
-				require.Equal(t, walked.termOffset(qterms, path), stored.termOffset(qterms, path),
+				require.Equal(t, walked.termLine(qterms, path), stored.termLine(qterms, path),
 					"term position in %q", path)
 			}
 

@@ -18,7 +18,7 @@ func lexIndex(t *testing.T) *Index {
 func doc(dl int, terms ...string) LexDoc {
 	ld := LexDoc{DL: dl}
 	for i, t := range terms {
-		ld.Terms = append(ld.Terms, LexTerm{Term: t, Count: i + 1, At: i * 10})
+		ld.Terms = append(ld.Terms, LexTerm{Term: t, Count: i + 1, Line: i * 10})
 	}
 	return ld
 }
