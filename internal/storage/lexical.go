@@ -86,8 +86,18 @@ func lexicalTokens(text string) []string {
 }
 
 // lexicalScan is the tokenizer itself: it yields every term with the 0-based LINE on
-// which it begins, in the document's own text. lexicalTokens is this, with the lines
-// dropped.
+// which it begins, in the document's own text, and returns the byte offset at which each
+// of that text's lines begins. lexicalTokens is this, with both dropped.
+//
+// # One place makes a line
+//
+// The two products are one traversal because they are one fact. The line a term begins on
+// and the line a byte offset falls on are the same question asked from different ends, and
+// a second pass answering the second one could disagree with this one about what a line
+// is. So this pass answers both: the terms' lines go to the postings (index.LexTerm.Line),
+// the line starts go to the file's record (index.IndexRecord.LineStarts), and a search
+// that holds a byte position — the exact walk, which has just found a substring — names
+// its line by looking it up there (index.IndexRecord.LineAt) rather than counting.
 //
 // # Why the line, and where the counter is affordable
 //
@@ -126,13 +136,15 @@ func lexicalTokens(text string) []string {
 // runs — can count terms without materialising a []string of every token in the corpus
 // first. That slice was the walk's largest single allocation and nothing but the counting
 // loop ever looked at it.
-func lexicalScan(text string, yield func(term string, at int)) {
+func lexicalScan(text string, yield func(term string, at int)) []int {
 	var word, run []rune
-	// line is the 0-based line the scan is on; wordAt and runAt are the line a term
-	// BEGAN on, which is not always the current one — a token cannot span a line break
-	// (a newline is neither a letter nor a digit, so it ends every token), but the
-	// flush happens after the break has been seen.
-	line, wordAt, runAt := 0, 0, 0
+	// starts holds the byte offset at which each line begins; line 0 begins at 0, so
+	// the line the scan is on is always len(starts)-1. wordAt and runAt are the line a
+	// term BEGAN on, which is not always the current one — a token cannot span a line
+	// break (a newline is neither a letter nor a digit, so it ends every token), but
+	// the flush happens after the break has been seen.
+	starts := []int{0}
+	wordAt, runAt := 0, 0
 
 	flushWord := func() {
 		if len(word) > 0 {
@@ -148,31 +160,35 @@ func lexicalScan(text string, yield func(term string, at int)) {
 			run = run[:0]
 		}
 	}
-	for _, r := range text {
+	for i, r := range text {
 		r = unicode.ToLower(r)
 		switch {
 		case unicode.Is(nonSpacingScript, r):
 			flushWord()
 			if len(run) == 0 {
-				runAt = line
+				runAt = len(starts) - 1
 			}
 			run = append(run, r)
 		case unicode.IsLetter(r) || unicode.IsDigit(r):
 			flushRun()
 			if len(word) == 0 {
-				wordAt = line
+				wordAt = len(starts) - 1
 			}
 			word = append(word, r)
 		default:
 			flushWord()
 			flushRun()
 			if r == '\n' {
-				line++
+				// i is the newline's own byte offset in the ORIGINAL text (range
+				// over a string yields byte indices, and ToLower does not touch
+				// '\n'), so the next line begins one byte later.
+				starts = append(starts, i+1)
 			}
 		}
 	}
 	flushWord()
 	flushRun()
+	return starts
 }
 
 // lexicalLength is a document's length for BM25's length normalisation, counted as the
@@ -275,7 +291,7 @@ type lexicalStats struct {
 // the honest answer for a term that is in its name. It is also the one spelling of "no
 // position was determined" that this path already has, everywhere it has one, and a
 // second convention for the same absence would be a second thing to read.
-func lexicalDoc(rel string, data []byte) index.LexDoc {
+func lexicalDoc(rel string, data []byte) (index.LexDoc, []int) {
 	// One conversion, not two: this used to be string(data) for the scan and again for
 	// the length, which copied every document twice on a path that runs for every file
 	// written and (on the fallback) for every file in the corpus.
@@ -291,13 +307,16 @@ func lexicalDoc(rel string, data []byte) index.LexDoc {
 		counts[t] = ts
 	}
 	lexicalScan(rel, func(t string, _ int) { add(t, 0) })
-	lexicalScan(text, add)
+	// The document's own scan is also where its line boundaries are settled; they are
+	// returned beside the statistics rather than derived again, because a second
+	// derivation is a second thing that can disagree about what a line is.
+	starts := lexicalScan(text, add)
 
 	terms := make([]index.LexTerm, 0, len(counts))
 	for t, ts := range counts {
 		terms = append(terms, index.LexTerm{Term: t, Count: ts.count, Line: ts.line})
 	}
-	return index.LexDoc{DL: lexicalLength(rel) + lexicalLength(text), Terms: terms}
+	return index.LexDoc{DL: lexicalLength(rel) + lexicalLength(text), Terms: terms}, starts
 }
 
 // indexedLexicalStats builds the statistics a query needs from the stored ones, reading
@@ -430,7 +449,7 @@ func buildLexicalStats(projectPath string) (*lexicalStats, error) {
 		}
 		// The same derivation the write path stores, so the walk and the index can
 		// never disagree about what a document's terms are.
-		doc := lexicalDoc(rel, data)
+		doc, _ := lexicalDoc(rel, data)
 		counts := make(map[string]termStat, len(doc.Terms))
 		for _, t := range doc.Terms {
 			counts[t.Term] = termStat{count: t.Count, line: t.Line}
@@ -729,13 +748,21 @@ func (s *FSGitStorage) lexicalHalf(namespace, projectName string, q document.Que
 //
 // # Why the provisional state survives the line landing at write time
 //
-// Because the partition does not live where the terms do. The postings say WHERE in a
-// document its terms are; WHICH part that is, is in the vector index, and the lexical
-// half never reads it — on the no-embedding path there is no vector index to read, and
-// on the hybrid path the record is read later, by the flow that needs the vector anyway.
-// So a candidate exists, with a real position and no part, before anything can name its
-// part. That is what provisional IS, and it is a state of this search rather than a
-// shortcoming of the record.
+// Not because of where the code sits. The line could be recorded when the document lands
+// and is (index.IndexRecord.LineStarts, index.LexTerm.Line); the part could not, and the
+// reason is a property of the part rather than of this package.
+//
+// A document's line boundaries are a function of its bytes and of nothing else. Its
+// PARTITION is not: chunking.SplitHeadings takes the configured embedder's derived byte
+// bound, so the same bytes partition differently under different embedders, and a
+// document that lands before any embedder is configured has no bound at all — there is
+// nothing to partition by at the moment of landing. The partition that matters is the one
+// the vector worker used, because a part's vector is what a cosine is measured against; a
+// part recorded at land under some other bound would name a part that has no vector.
+// TestThePartitionIsNotAPropertyOfTheDocument holds all three of those.
+//
+// So a candidate exists, with a real position and no part, before anything CAN name its
+// part — not before anything happens to. That is what provisional IS.
 //
 // It reports rather than repairs. The only way it can fail is a path that is empty or a
 // line below zero, neither of which lexicalHalf can produce, and a candidate it refuses

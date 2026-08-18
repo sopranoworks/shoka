@@ -212,6 +212,13 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document
 
 	q := strings.ToLower(query.Text())
 	matches := []SearchMatch{}
+	// The content matches whose line is still to be named, and where each of them sits
+	// in matches. Parallel slices rather than a struct: they are consumed together,
+	// once, immediately after the walk.
+	var (
+		asked     []index.LineQuery
+		positions []int
+	)
 
 	// Full-text fast path (I2, decision A — gated-walk): when content is searched,
 	// the query has at least one bigram, and the project's derivative index is
@@ -227,18 +234,27 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document
 	var (
 		queryBigrams []string
 		ix           *index.Index
+		// gate is whether the index may narrow which files are READ. It is the
+		// project-wide health check, because skipping a read on a stale record
+		// would be a false negative for the whole search.
+		//
+		// Asking a MATCHED file where its lines begin is not gated the same way, and
+		// must not be: it is not a decision about which files are searched, it is a
+		// fact about one file, and it is checked against that file's own bytes (the
+		// stored etag) rather than against the project's commit. Under the stronger
+		// condition, every position an unswept project reported would be 0.
+		gate bool
 	)
 	if searchesContent {
 		queryBigrams = index.Bigrams(query.Text())
-		if len(queryBigrams) > 0 && s.IndexHealthy(namespace, projectName) {
-			ix = s.indexForRead(namespace, projectName)
-		}
+		ix = s.indexForRead(namespace, projectName)
+		gate = ix != nil && len(queryBigrams) > 0 && s.IndexHealthy(namespace, projectName)
 		// One atomic add per content query (M2): fastpath when the index engaged
 		// (narrowing reads), fallback when no query bigram or an unhealthy/absent
 		// index means every file is read. Filename-only searches never reach here,
 		// so they are counted in neither bucket. This is the only metric touch on
 		// the search path and it is once per query, never per file.
-		if ix != nil {
+		if gate {
 			s.searchFastpath.Add(1)
 		} else {
 			s.searchFallback.Add(1)
@@ -269,7 +285,10 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document
 
 		contentMatch := false
 		snippet := ""
-		matchLine := 0
+		// Where the match is, and in which bytes: held until the walk is done, then
+		// turned into a line for every match at once. A match is appended with the
+		// zero offset, which is what it keeps if nothing usable is stored for it.
+		matchAt, matchEtag := 0, ""
 		if searchesContent {
 			// Gate the content read on the index: skip only when it definitively
 			// knows this file cannot contain the query (record present AND its
@@ -277,7 +296,7 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document
 			// read (safe). This is the only place the fast path diverges from the
 			// fallback's work, never from its result.
 			read := true
-			if ix != nil {
+			if gate {
 				if rec, found, gerr := ix.GetRecord(rel); gerr == nil && found && !rec.ContainsAllBigrams(queryBigrams) {
 					read = false
 				}
@@ -286,11 +305,20 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document
 				data, readErr := os.ReadFile(p)
 				if readErr == nil && strings.Contains(strings.ToLower(string(data)), q) {
 					contentMatch = true
-					snippet, matchLine = makeSnippet(string(data), q)
+					snippet, matchAt = makeSnippet(string(data), q)
+					// The walk holds a byte position and the store holds where this
+					// document's lines begin, so naming the line is a lookup in the
+					// second with the first — but only if what is stored describes
+					// THESE bytes, which the etag beside them says exactly. The
+					// question is asked after the walk, for every match at once
+					// (LinesAt): one read transaction per search rather than one per
+					// matching file.
+					matchEtag = sha256Hex(data)
 				}
 			}
 		}
 
+		before := len(matches)
 		switch searchIn {
 		case "filename":
 			if nameMatch {
@@ -298,17 +326,30 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document
 			}
 		case "content":
 			if contentMatch {
-				matches = append(matches, SearchMatch{Path: rel, Snippet: snippet, Offset: matchLine})
+				matches = append(matches, SearchMatch{Path: rel, Snippet: snippet})
 			}
 		default: // both
 			if nameMatch || contentMatch {
-				matches = append(matches, SearchMatch{Path: rel, Snippet: snippet, Offset: matchLine})
+				matches = append(matches, SearchMatch{Path: rel, Snippet: snippet})
 			}
+		}
+		if contentMatch && ix != nil && len(matches) > before {
+			positions = append(positions, len(matches)-1)
+			asked = append(asked, index.LineQuery{Path: rel, Etag: matchEtag, Offset: matchAt})
 		}
 		return nil
 	})
 	if walkErr != nil {
 		return nil, fmt.Errorf("failed to search files: %w", walkErr)
+	}
+
+	// One transaction, every content match's line at once. A match whose document has
+	// no stored boundaries, or whose boundaries were taken from other bytes, keeps the
+	// 0 it was appended with.
+	if ix != nil {
+		for i, line := range ix.LinesAt(asked) {
+			matches[positions[i]].Offset = line
+		}
 	}
 
 	return matches, nil
@@ -324,15 +365,20 @@ func (s *FSGitStorage) SearchFastpathStats() (fastpath, fallback int64) {
 }
 
 // makeSnippet returns up to snippetRunes runes of context on each side of the
-// first (case-insensitive) occurrence of queryLower in content, plus the 0-based
-// line number of that occurrence. It is rune-aware so multibyte content (e.g.
+// first (case-insensitive) occurrence of queryLower in content, plus the BYTE
+// OFFSET of that occurrence. It is rune-aware so multibyte content (e.g.
 // Japanese) is never split mid-rune. A non-match returns ("", 0).
+//
+// The offset is a byte offset and not a line because this is the one place a
+// position is FOUND rather than reported: the caller turns it into a line by
+// looking it up in the line starts recorded when the document landed. Counting
+// the newlines before it here would be a second answer to a question already
+// settled, and settled where the document was already in hand.
 func makeSnippet(content, queryLower string) (string, int) {
 	bidx := strings.Index(strings.ToLower(content), queryLower)
 	if bidx < 0 {
 		return "", 0
 	}
-	line := strings.Count(content[:bidx], "\n")
 	ridx := len([]rune(content[:bidx]))
 	qLen := len([]rune(content[bidx : bidx+len(queryLower)]))
 
@@ -345,5 +391,5 @@ func makeSnippet(content, queryLower string) (string, int) {
 	if end > len(runes) {
 		end = len(runes)
 	}
-	return strings.TrimSpace(string(runes[start:end])), line
+	return strings.TrimSpace(string(runes[start:end])), bidx
 }

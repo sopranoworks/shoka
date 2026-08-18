@@ -12,6 +12,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/internal/storage/index"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/stretchr/testify/require"
 )
@@ -29,19 +30,45 @@ import (
 // predecessors: not "exactly one site" but NONE, and not "one read per document" but no
 // read at all.
 
-// TestNoPlaceConvertsAByteOffsetToALine is the parser anchor's successor.
+// TestNoPlaceConvertsAByteOffsetToALine is the parser anchor, restated.
 //
-// The predecessor allowed the identifier `newline` in exactly one function in one file.
-// This allows it nowhere: a conversion reintroduced later would look like a helpful
-// little helper and would silently put a document read back on every search, which is a
-// PERFORMANCE property, and those decay without a test.
+// # What it asserted before, and why that was not an anchor
 //
-// It is keyed on the identifier and not on os.ReadFile, deliberately. Documents are still
-// read on the search path for things that genuinely need their text — chunkSnippet and
-// lexicalSnippet build excerpts, SearchFiles walks for substrings — so an anchor on
-// reading would be false. What must not come back is counting lines to place a candidate.
+// It allowed the identifier `newline` nowhere in internal/storage. That is a check on a
+// NAME, and the operation it exists to forbid does not need that name: makeSnippet held
+//
+//	line := strings.Count(content[:bidx], "\n")
+//
+// on the search path for the whole life of the anchor, and the anchor was green. Moving
+// the same count into a helper called lineOf left it green too. The prohibition it
+// carries has not changed; its premise has, from a word to the operation.
+//
+// # What it asserts now
+//
+// A line is made in ONE place, and that place is the write-side scan, which walks a
+// document once when it lands and records where its lines begin. No function in
+// internal/storage may
+//
+//   - count newlines — Count(…, "\n") — or take the length of a newline Split, which is
+//     the same count spelled differently; or
+//   - advance anything under a newline comparison, which is the count written by hand.
+//
+// The second rule is the one that needs an exception, and lexicalScan is it: that IS the
+// write-side scan, and the exception is the anchor's subject rather than a hole in it. It
+// never receives a byte offset — it is handed a document's text — so the test's name stays
+// literally true of it.
+//
+// # What it does not catch
+//
+// A conversion could still be written as a loop over a slice with a switch instead of an
+// if, or by a helper in another package. Syntax anchors are floors. The ceiling is
+// behavioural and is TestTheWalkNamesItsLineFromTheRecord, which poisons the recorded line
+// boundaries and requires the walk to report the poisoned line: anything that counted for
+// itself would report the true one and fail.
 func TestNoPlaceConvertsAByteOffsetToALine(t *testing.T) {
-	const banned = "newline"
+	// The single function permitted to advance a position under a newline comparison.
+	const makesTheLines = "lexicalScan"
+
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(".")
 	require.NoError(t, err)
@@ -62,19 +89,80 @@ func TestNoPlaceConvertsAByteOffsetToALine(t *testing.T) {
 			if !ok || fn.Body == nil {
 				continue
 			}
+			flag := func(n ast.Node, what string) {
+				found = append(found, fset.Position(n.Pos()).String()+" in "+fn.Name.Name+": "+what)
+			}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if id, ok := n.(*ast.Ident); ok && id.Name == banned {
-					found = append(found, fset.Position(id.Pos()).String()+" in "+fn.Name.Name)
+				switch node := n.(type) {
+				case *ast.CallExpr:
+					switch calleeName(node) {
+					case "Count":
+						if mentionsNewline(node.Args...) {
+							flag(node, "counts newlines")
+						}
+					case "len":
+						if len(node.Args) != 1 {
+							return true
+						}
+						inner, ok := node.Args[0].(*ast.CallExpr)
+						if ok && strings.HasPrefix(calleeName(inner), "Split") && mentionsNewline(inner.Args...) {
+							flag(node, "counts the pieces of a newline split")
+						}
+					}
+				case *ast.IfStmt:
+					if fn.Name.Name == makesTheLines || !mentionsNewline(node.Cond) {
+						return true
+					}
+					for _, stmt := range node.Body.List {
+						switch stmt.(type) {
+						case *ast.IncDecStmt, *ast.AssignStmt:
+							flag(stmt, "advances a position under a newline comparison")
+						}
+					}
 				}
 				return true
 			})
 		}
 	}
+
 	require.GreaterOrEqual(t, scanned, 40,
 		"the scan found %d source files under internal/storage; the walker is broken", scanned)
 	require.Empty(t, found,
-		"nothing may count newlines to place a candidate: a part is found by comparing byte spans, "+
-			"and the document is not opened at all")
+		"a line is made where a document lands, in "+makesTheLines+", and nowhere else: "+
+			"a search names a line by looking up a byte position in what that scan recorded, "+
+			"and counts nothing")
+}
+
+// calleeName returns the called function's own name — Count for both strings.Count and
+// bytes.Count — so the rule is about the operation and not about which package spells it.
+func calleeName(c *ast.CallExpr) string {
+	switch fun := c.Fun.(type) {
+	case *ast.Ident:
+		return fun.Name
+	case *ast.SelectorExpr:
+		return fun.Sel.Name
+	}
+	return ""
+}
+
+// mentionsNewline reports whether a newline literal occurs anywhere in exprs, at any
+// depth: []byte("\n") and '\n' are the same argument as "\n" for this purpose.
+func mentionsNewline(exprs ...ast.Expr) bool {
+	for _, e := range exprs {
+		hit := false
+		ast.Inspect(e, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if ok && (lit.Kind == token.STRING || lit.Kind == token.CHAR) &&
+				(lit.Value == `"\n"` || lit.Value == `'\n'`) {
+				hit = true
+			}
+			return !hit
+		})
+		if hit {
+			return true
+		}
+	}
+	return false
 }
 
 // TestTheResolutionOpensNoDocument is the behavioural half, and it is not an argument
@@ -210,4 +298,95 @@ func bytePositionFixture(t *testing.T) (*FSGitStorage, *vectorindex.Store, map[s
 	}
 	s.setVectorProjectReady("ns", "proj")
 	return s, st, parts
+}
+
+// TestTheWalkNamesItsLineFromTheRecord is the behavioural half of the anchor above, and
+// it is not an argument about which functions are called: it POISONS the recorded line
+// boundaries and requires the walk to report the poisoned line.
+//
+// A walk that counted for itself would report the true one — line 4 here — and fail. So
+// this holds for any implementation, including one that spells the count in a way the
+// parser anchor cannot see.
+func TestTheWalkNamesItsLineFromTheRecord(t *testing.T) {
+	const body = "# title\n\nfiller line\nanother filler\nthe beacon was rebuilt\nand more filler\n"
+
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	nsWrite(t, s, "ns", "proj", "doc.md", body)
+
+	// Where the query actually is, so the poisoned answer cannot coincide with it.
+	require.Equal(t, 4, strings.Count(body[:strings.Index(body, "beacon")], "\n"),
+		"the fixture's own arithmetic: the match is on line 4")
+
+	ix := s.indexForRead("ns", "proj")
+	require.NotNil(t, ix)
+	rec, found, err := ix.GetRecord("doc.md")
+	require.NoError(t, err)
+	require.True(t, found, "the write recorded the file")
+	lines, err := ix.Lines("doc.md")
+	require.NoError(t, err)
+	require.Equal(t, []int{0, 8, 9, 21, 36, 59, 75}, lines.Starts,
+		"the write-side scan recorded where every line begins, in bytes")
+	require.Equal(t, rec.Etag, lines.Etag, "and recorded them against the bytes it read")
+
+	lex, _ := lexicalDoc("doc.md", []byte(body))
+	// Every byte from 1 on is now "line 1", against the same etag — so the record is
+	// still authoritative for these bytes and the walk has no reason to distrust it.
+	lines.Starts = []int{0, 1}
+	require.NoError(t, ix.PutRecord("doc.md", rec, lex, lines))
+
+	res, err := s.SearchFiles("ns", "proj", textQuery(t, "beacon"), "content")
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+	require.Contains(t, res[0].Snippet, "beacon", "the match itself is unaffected")
+	require.Equal(t, 1, res[0].Offset,
+		"the walk reports the line the record names; anything that counted would say 4")
+}
+
+// TestASubstringMatchWithNoUsableRecordIsStillReturned is the other half of the same
+// seam: the exact path requires no index, and does not acquire one here.
+//
+// Three ways the record cannot answer — absent, written for other bytes, and present but
+// pre-dating line starts — and in all three the document is still found, the snippet is
+// still the match's own text, and the position reported is 0. That is the absence of a
+// position, the same one a filename-only match reports; it is not a claim about line 0.
+func TestASubstringMatchWithNoUsableRecordIsStillReturned(t *testing.T) {
+	const body = "# title\n\nfiller line\nanother filler\nthe beacon was rebuilt\n"
+
+	for _, tc := range []struct {
+		name   string
+		break_ func(t *testing.T, s *FSGitStorage, projectPath string)
+	}{
+		{"nothing recorded at all", func(t *testing.T, s *FSGitStorage, _ string) {
+			require.NoError(t, s.indexForRead("ns", "proj").DeleteRecord("doc.md"))
+		}},
+		{"boundaries of other bytes", func(t *testing.T, s *FSGitStorage, projectPath string) {
+			// The file changes without the write path: the stored boundaries are now
+			// a document that no longer exists, and the etag beside them says so.
+			require.NoError(t, os.WriteFile(filepath.Join(projectPath, "doc.md"),
+				[]byte("# title\n\n"+body), 0o644))
+		}},
+		{"an index written before boundaries existed", func(t *testing.T, s *FSGitStorage, _ string) {
+			ix := s.indexForRead("ns", "proj")
+			rec, _, err := ix.GetRecord("doc.md")
+			require.NoError(t, err)
+			lex, _ := lexicalDoc("doc.md", []byte(body))
+			require.NoError(t, ix.PutRecord("doc.md", rec, lex, index.LineIndex{}))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newStore(t, Options{})
+			require.NoError(t, s.CreateProject("ns", "proj"))
+			nsWrite(t, s, "ns", "proj", "doc.md", body)
+			projectPath, err := s.getProjectPath("ns", "proj")
+			require.NoError(t, err)
+			tc.break_(t, s, projectPath)
+
+			res, err := s.SearchFiles("ns", "proj", textQuery(t, "beacon"), "content")
+			require.NoError(t, err)
+			require.Len(t, res, 1, "a substring match is never dropped")
+			require.Contains(t, res[0].Snippet, "beacon")
+			require.Equal(t, 0, res[0].Offset, "no record of these lines, so no position")
+		})
+	}
 }
