@@ -14,7 +14,7 @@ func rr(i int) float64 { return 1.0 / float64(rrfK+i+1) }
 // reranker.
 func TestRRF_FusesByRank(t *testing.T) {
 	q := anyQ(t)
-	sem, lex := q.candidates(), q.candidates()
+	sem, lex := seatedSet(q), seatedSet(q)
 	mustSeat(t, &sem, "a.md", 0.90, unit(1, 0))
 	mustSeat(t, &sem, "b.md", 0.80, unit(0, 1))
 	mustSeat(t, &lex, "b.md", 12.5, unit(0, 1))
@@ -25,8 +25,8 @@ func TestRRF_FusesByRank(t *testing.T) {
 	require.Equal(t, []string{"b.md", "a.md", "c.md"}, fused.Keys(),
 		"b.md is the only key both retrievals rank, so it leads despite being second in each")
 
-	require.InDelta(t, rr(1)+rr(0), fused.Evaluation("b.md"), 1e-15)
-	require.InDelta(t, rr(0), fused.Evaluation("a.md"), 1e-15)
+	require.InDelta(t, rr(1)+rr(0), fused.evaluation("b.md"), 1e-15)
+	require.InDelta(t, rr(0), fused.evaluation("a.md"), 1e-15)
 }
 
 // TestRRF_SharedKeyTakesTheFirstInputsCandidate pins the merge rule as a rule rather
@@ -34,7 +34,7 @@ func TestRRF_FusesByRank(t *testing.T) {
 // contents never depend on which retrieval measured a document better.
 func TestRRF_SharedKeyTakesTheFirstInputsCandidate(t *testing.T) {
 	q := anyQ(t)
-	a, b := q.candidates(), q.candidates()
+	a, b := seatedSet(q), seatedSet(q)
 	mustSeat(t, &a, "shared.md", 0.9, unit(1, 0))
 	mustSeat(t, &b, "shared.md", 5.0, unit(0, 1))
 	mustSeat(t, &b, "other.md", 4.0, unit(1, 0))
@@ -55,7 +55,7 @@ func TestRRF_SharedKeyTakesTheFirstInputsCandidate(t *testing.T) {
 // so a.RRF(b) and b.RRF(a) agree wherever their scores do.
 func TestRRF_OrdersByScoreThenKey(t *testing.T) {
 	q := anyQ(t)
-	a, b := q.candidates(), q.candidates()
+	a, b := seatedSet(q), seatedSet(q)
 	mustSeat(t, &a, "z.md", 0.9, unit(1, 0))
 	mustSeat(t, &b, "y.md", 9.0, unit(0, 1))
 
@@ -77,7 +77,7 @@ func TestRRF_OrdersByScoreThenKey(t *testing.T) {
 // the fused order is therefore the input's order, member for member.
 func TestRRFOfNothingWithSomethingIsThatSomething(t *testing.T) {
 	q := anyQ(t)
-	lex, empty := q.candidates(), q.candidates()
+	lex, empty := seatedSet(q), seatedSet(q)
 	mustSeatNoVector(t, &lex, "a.md", 12.0)
 	mustSeatNoVector(t, &lex, "b.md", 8.0)
 	mustSeatNoVector(t, &lex, "c.md", 3.0)
@@ -91,7 +91,7 @@ func TestRRFOfNothingWithSomethingIsThatSomething(t *testing.T) {
 	// weight of its own position, which is what makes the order identical rather than
 	// merely similar.
 	for i, k := range fromEmpty.Keys() {
-		require.InDelta(t, rr(i), fromEmpty.Evaluation(k), 1e-15,
+		require.InDelta(t, rr(i), fromEmpty.evaluation(k), 1e-15,
 			"position %d of the surviving input", i)
 	}
 
@@ -102,7 +102,7 @@ func TestRRFOfNothingWithSomethingIsThatSomething(t *testing.T) {
 	toEmpty, err := lex.RRF(empty)
 	require.NoError(t, err)
 	require.Equal(t, lex.Keys(), toEmpty.Keys())
-	require.InDelta(t, rr(0), toEmpty.Evaluation("a.md"), 1e-15)
+	require.InDelta(t, rr(0), toEmpty.evaluation("a.md"), 1e-15)
 
 	both, err := empty.RRF(empty)
 	require.NoError(t, err)
@@ -113,7 +113,7 @@ func TestRRFOfNothingWithSomethingIsThatSomething(t *testing.T) {
 // and the fusion is unaffected. It is what lets one C serve both derivations.
 func TestRRFNeedsNoVector(t *testing.T) {
 	q := anyQ(t)
-	a, b := q.candidates(), q.candidates()
+	a, b := seatedSet(q), seatedSet(q)
 	mustSeatNoVector(t, &a, "a.md", 5)
 	mustSeatNoVector(t, &b, "a.md", 4)
 	mustSeatNoVector(t, &b, "b.md", 3)
@@ -121,5 +121,5 @@ func TestRRFNeedsNoVector(t *testing.T) {
 	fused, err := a.RRF(b)
 	require.NoError(t, err)
 	require.Equal(t, []string{"a.md", "b.md"}, fused.Keys())
-	require.InDelta(t, rr(0)+rr(0), fused.Evaluation("a.md"), 1e-15)
+	require.InDelta(t, rr(0)+rr(0), fused.evaluation("a.md"), 1e-15)
 }

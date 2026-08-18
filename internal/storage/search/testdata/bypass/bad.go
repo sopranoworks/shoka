@@ -136,7 +136,15 @@ func r3WritesTheField(c *C, other Q) {
 // r3RemovesTheSeatLimit is the same rule one level further in. No trim is written
 // anywhere; the bound simply stops existing, and every later admission succeeds.
 func r3RemovesTheSeatLimit(c *C) {
-	c.q.in.seats = 0
+	c.seats = 0
+}
+
+// r3WritesTheIdentity rewrites WHICH CORPUS a field is. The port under it is
+// untouched, so every retrieval keeps answering from the same project while the
+// field claims to be another one — and sameField, which compares this, would let two
+// searches' candidates meet.
+func r3WritesTheIdentity(c *C, id Identity) {
+	c.q.in.id = id
 }
 
 // r4WritesAVector replaces an admitted vector. Sets derived through a re-emission
@@ -355,6 +363,13 @@ func r10BuildsAQuery(text string, v *EvaluationVector) Query {
 // helper that would put the meaningless query-shaped value back in circulation.
 func r10ReturnsTheZeroQuery() Query {
 	return Query{}
+}
+
+// r9WritesTheChunkText rewrites what a candidate SAYS. The document, the part and the
+// vector are untouched, so the candidate still claims to have been measured where it
+// was, while the words the judge and the answer read are somebody else's.
+func r9WritesTheChunkText(c *Candidate, s string) {
+	c.chunk.text = s
 }
 
 // r9WritesTheText rewrites the question under its embedding: the query now carries

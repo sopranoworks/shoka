@@ -37,10 +37,10 @@ func df(t *testing.T, idx *Index, term string) int {
 // asserts it by asking for the postings.
 func TestDocumentFrequencyIsTheSizeOfThePostingRange(t *testing.T) {
 	idx := lexIndex(t)
-	if err := idx.PutRecord("a.md", IndexRecord{Etag: "1"}, doc(10, "beacon", "lamp"), LineIndex{}); err != nil {
+	if err := idx.PutRecord("a.md", IndexRecord{Etag: "1"}, doc(10, "beacon", "lamp")); err != nil {
 		t.Fatalf("put a: %v", err)
 	}
-	if err := idx.PutRecord("b.md", IndexRecord{Etag: "1"}, doc(20, "beacon"), LineIndex{}); err != nil {
+	if err := idx.PutRecord("b.md", IndexRecord{Etag: "1"}, doc(20, "beacon")); err != nil {
 		t.Fatalf("put b: %v", err)
 	}
 
@@ -84,10 +84,10 @@ func TestDocumentFrequencyIsTheSizeOfThePostingRange(t *testing.T) {
 // posting, or it goes on being findable and goes on inflating its own df.
 func TestARewriteDeletesThePostingsOfDepartedTerms(t *testing.T) {
 	idx := lexIndex(t)
-	if err := idx.PutRecord("a.md", IndexRecord{Etag: "1"}, doc(10, "beacon", "lamp"), LineIndex{}); err != nil {
+	if err := idx.PutRecord("a.md", IndexRecord{Etag: "1"}, doc(10, "beacon", "lamp")); err != nil {
 		t.Fatalf("put: %v", err)
 	}
-	if err := idx.PutRecord("a.md", IndexRecord{Etag: "2"}, doc(7, "beacon"), LineIndex{}); err != nil {
+	if err := idx.PutRecord("a.md", IndexRecord{Etag: "2"}, doc(7, "beacon")); err != nil {
 		t.Fatalf("rewrite: %v", err)
 	}
 
@@ -106,7 +106,7 @@ func TestARewriteDeletesThePostingsOfDepartedTerms(t *testing.T) {
 // TestDeleteTakesThePostingsWithIt covers the delete path and its idempotence.
 func TestDeleteTakesThePostingsWithIt(t *testing.T) {
 	idx := lexIndex(t)
-	if err := idx.PutRecord("a.md", IndexRecord{Etag: "1"}, doc(10, "beacon", "lamp"), LineIndex{}); err != nil {
+	if err := idx.PutRecord("a.md", IndexRecord{Etag: "1"}, doc(10, "beacon", "lamp")); err != nil {
 		t.Fatalf("put: %v", err)
 	}
 	if err := idx.DeleteRecord("a.md"); err != nil {
@@ -129,13 +129,12 @@ func TestDeleteTakesThePostingsWithIt(t *testing.T) {
 // merge: a posting written by a since-corrected incremental update must not survive it.
 func TestReplaceAllDropsEveryStalePosting(t *testing.T) {
 	idx := lexIndex(t)
-	if err := idx.PutRecord("stale.md", IndexRecord{Etag: "1"}, doc(99, "ghost"), LineIndex{}); err != nil {
+	if err := idx.PutRecord("stale.md", IndexRecord{Etag: "1"}, doc(99, "ghost")); err != nil {
 		t.Fatalf("put: %v", err)
 	}
 	err := idx.ReplaceAll(
 		map[string]IndexRecord{"real.md": {Etag: "2"}},
 		map[string]LexDoc{"real.md": doc(5, "beacon")},
-		nil,
 		"commitHEAD")
 	if err != nil {
 		t.Fatalf("replace: %v", err)
@@ -178,7 +177,7 @@ func TestAnIndexWrittenBeforeTheStatisticsIsDistinguishable(t *testing.T) {
 	// The old shape: file records present, no statistics beside them at all.
 	old := lexIndex(t)
 	if err := old.ReplaceAll(
-		map[string]IndexRecord{"a.md": {Etag: "1", Bigrams: []string{"ab"}}}, nil, nil, "head"); err != nil {
+		map[string]IndexRecord{"a.md": {Etag: "1", Bigrams: []string{"ab"}}}, nil, "head"); err != nil {
 		t.Fatalf("replace: %v", err)
 	}
 	c, err = old.LexCorpus()

@@ -534,7 +534,7 @@ func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, 
 			EndLine:   ch.EndLine,
 			StartByte: ch.StartByte,
 			EndByte:   ch.EndByte,
-		}, vecs[i])
+		}, vecs[i], "")
 		if scErr != nil {
 			s.vecFailedEmbed.Add(1)
 			return dims, fmt.Errorf("vectorindex: chunk %d of %q: %w", ch.Ordinal, rel, scErr)

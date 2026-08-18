@@ -25,22 +25,22 @@ func TestTheGateRejects(t *testing.T) {
 	})
 
 	t.Run("a chunk that names nothing", func(t *testing.T) {
-		c := anyQ(t).candidates()
+		c := seatedSet(anyQ(t))
 		require.ErrorIs(t, c.admit(zeroChunk(), 1), ErrUnnamedChunk)
 		require.Equal(t, 0, c.Len())
 	})
 
 	t.Run("a duplicate key", func(t *testing.T) {
-		c := anyQ(t).candidates()
+		c := seatedSet(anyQ(t))
 		require.NoError(t, c.admit(chunkOf("a.md", 0), 1))
 		require.ErrorIs(t, c.admit(chunkOf("a.md", 1), 9), ErrDuplicateKey)
 		require.Equal(t, 1, c.Len(), "the set keeps the first entry and does not update it")
-		require.Equal(t, 1.0, c.Evaluation("a.md"))
+		require.Equal(t, 1.0, c.evaluation("a.md"))
 	})
 
 	t.Run("the seats are taken", func(t *testing.T) {
 		q := askOf(t, &testCorpus{}, "a question", 0)
-		c := q.candidates()
+		c := seatedSet(q)
 		for i := 0; i < q.Seats(); i++ {
 			require.NoError(t, c.admit(chunkOf(string(rune('a'+i))+".md", 0), 1))
 		}
@@ -54,7 +54,7 @@ func TestTheGateRejects(t *testing.T) {
 // TestTheZeroChunkIsRefused pins the one value another package can construct: the
 // zero Chunk names no document, and the gate is where that is refused.
 func TestTheZeroChunkIsRefused(t *testing.T) {
-	c := anyQ(t).candidates()
+	c := seatedSet(anyQ(t))
 	require.ErrorIs(t, c.admit(zeroChunk(), 1), ErrUnnamedChunk)
 	require.Equal(t, 0, c.Len())
 }
@@ -114,8 +114,8 @@ func TestWhatACandidateRefersToSurvivesEveryStage(t *testing.T) {
 // gate was given, and that a later stage replaces it only by producing a new set.
 func TestTheEvaluationIsTakenAtTheGate(t *testing.T) {
 	c := seated(t, at("a.md", 4.25, vec(1, 0)))
-	require.Equal(t, 4.25, c.Evaluation("a.md"))
-	require.Equal(t, 0.0, c.Evaluation("absent.md"),
+	require.Equal(t, 4.25, c.evaluation("a.md"))
+	require.Equal(t, 0.0, c.evaluation("absent.md"),
 		"a key the ranking does not hold evaluates to zero, which is not a score it earned")
 }
 
@@ -135,6 +135,25 @@ func TestCandidatesOfTwoFieldsNeverMeet(t *testing.T) {
 	_, err = sameCorpusSameQ.RRF(otherPhrase)
 	require.ErrorIs(t, err, ErrDifferentField,
 		"the same corpus asked a different question is a different field")
+
+	// The case that distinguishes comparing the FIELD from comparing the port. These
+	// are two different Corpus values — different pointers, so a comparison of the
+	// implementation refuses them — naming one corpus. They are one field.
+	first := &testCorpus{name: "twice"}
+	second := &testCorpus{name: "twice"}
+	require.NotSame(t, first, second, "the fixture must really be two implementations")
+	a := seatedWith(t, askOf(t, first, "a question", 0), at("a.md", 1, vec(1, 0)))
+	b := seatedWith(t, askOf(t, second, "a question", 0), at("b.md", 1, vec(0, 1)))
+	fused, err = a.RRF(b)
+	require.NoError(t, err,
+		"one corpus asked one question through two implementations is one field")
+	require.ElementsMatch(t, []string{"a.md", "b.md"}, fused.Keys())
+
+	// And the converse, which the port comparison would also get wrong if two corpora
+	// were ever reached through one value: identity decides, not the implementation.
+	require.False(t, a.sameField(two), "different corpora are different fields")
+	require.Equal(t, Identity{Namespace: "ns", Project: "twice", Dir: "/corpus/twice"},
+		a.Q().Corpus(), "and the field can say which corpus it is out of its own contents")
 }
 
 // TestNothingOutsideCanAddToASet is the compile-time half of the boundary, asserted

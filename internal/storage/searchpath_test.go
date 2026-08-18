@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -30,9 +31,17 @@ func askProject(t testing.TB, s *FSGitStorage, namespace, projectName, phrase st
 
 // termsOf is the term derivation for a project, which is what lexicalHalf's candidate
 // return became.
+//
+// It runs ToCvec first and throws its answer away, because that is the ORDER the door
+// runs them in and the order decides what a term candidate can point at: the phrase is
+// embedded inside ToCvec, the term retrieval is contained in it, and a retrieval that
+// runs before anything embedded has no way to ask which part of a document answers.
+// A project with no embedder returns ErrNotEmbedded here, which is the ordinary
+// no-embedder state and not a failure — so the error is deliberately not checked.
 func termsOf(t testing.TB, s *FSGitStorage, namespace, projectName, phrase string) search.C {
 	t.Helper()
 	q, _ := askProject(t, s, namespace, projectName, phrase, 0)
+	_, _, _ = q.ToCvec(context.Background())
 	c, err := q.ToClex()
 	require.NoError(t, err)
 	return c
@@ -48,6 +57,18 @@ func positionOf(c search.C, path string) document.Chunk {
 		}
 	}
 	return document.Chunk{}
+}
+
+// evaluationOf is what the derivation held a document with, read out of its own
+// candidate. The set no longer answers a keyed lookup — that was the join the answer
+// used to make — so a test that wants one number walks to it, as everything else does.
+func evaluationOf(c search.C, path string) float64 {
+	for cd := range c.All() {
+		if cd.Key() == path {
+			return cd.Evaluation()
+		}
+	}
+	return 0
 }
 
 // searchSeats is how many candidates one retrieval may seat for a question with no

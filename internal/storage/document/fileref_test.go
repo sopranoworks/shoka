@@ -91,7 +91,7 @@ func TestDatelessIsAnAnswerAndTheZeroValueIsIt(t *testing.T) {
 	require.Zero(t, *NewFileRef(""), "*NewFileRef(\"\") must be the zero value: the empty basename's datelessness is a parsed answer, so the zero FileRef is not an unexamined state")
 
 	// And the zero value stays refused where it always was: it names no file.
-	_, err := NewChunk(NewFileRef(""), Part{}, 0)
+	_, err := NewChunk(NewFileRef(""), Part{}, 0, "")
 	require.ErrorIs(t, err, ErrUnnamedChunk)
 }
 
@@ -107,19 +107,19 @@ func TestDatelessIsAnAnswerAndTheZeroValueIsIt(t *testing.T) {
 func TestTheConstructorsCarryTheReferenceNotACopy(t *testing.T) {
 	f := NewFileRef("2026-08-15-a.md")
 	v := mustVec([]float64{1, 2})
-	stored, err := NewStoredChunk(f, 0, Span{EndLine: 1, EndByte: 8}, v)
+	stored, err := NewStoredChunk(f, 0, Span{EndLine: 1, EndByte: 8}, v, "")
 	require.NoError(t, err)
 	require.Same(t, f, stored.File(), "a stored chunk holds the reference it was handed")
 
-	prov, err := NewChunk(f, Part{}, 3)
+	prov, err := NewChunk(f, Part{}, 3, "")
 	require.NoError(t, err)
 	require.Same(t, f, prov.File())
 
 	// A nil reference names nothing and is refused exactly as the empty path is —
 	// and the zero Chunk's accessors answer, they do not panic.
-	_, err = NewChunk(nil, Part{}, 0)
+	_, err = NewChunk(nil, Part{}, 0, "")
 	require.ErrorIs(t, err, ErrUnnamedChunk)
-	_, err = NewStoredChunk(nil, 0, Span{}, v)
+	_, err = NewStoredChunk(nil, 0, Span{}, v, "")
 	require.ErrorIs(t, err, ErrUnnamedChunk)
 	var zero Chunk
 	require.Empty(t, zero.Key())

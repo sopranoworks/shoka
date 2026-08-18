@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
 )
 
 // fakeJudge stands in for a cross-encoder. It records what it was asked so the
@@ -28,19 +30,20 @@ func (f *fakeJudge) Rerank(_ context.Context, query string, passages []string) (
 }
 
 // rerankFixture opens a field wide enough for the keys it is given and seats them,
-// best first. The corpus it opens onto answers for the passages, which is where the
-// judge's text comes from now: it used to be a function the caller supplied.
+// best first. Each candidate carries its own passage, which is where the judge's text
+// comes from now: it used to be a function the caller supplied, then a method on the
+// corpus, and it is the candidate's own words.
 func rerankFixture(t *testing.T, keys ...string) C {
 	t.Helper()
-	corpus := &testCorpus{name: "rerank", passages: map[string]string{}}
-	for _, k := range keys {
-		corpus.passages[k] = "passage of " + k
-	}
-	c := askOf(t, corpus, "q", len(keys)).candidates()
+	q := askOf(t, &testCorpus{name: "rerank"}, "q", len(keys))
+	c := q.candidates(q.Seats())
 	for i, k := range keys {
 		v := make([]float64, len(keys))
 		v[i] = 1
-		mustSeat(t, &c, k, float64(len(keys)-i), v)
+		ch, err := document.NewStoredChunk(document.NewFileRef(k), 0, document.Span{},
+			mustVec(v), "passage of "+k)
+		require.NoError(t, err)
+		require.NoError(t, c.admit(ch, float64(len(keys)-i)))
 	}
 	return c
 }

@@ -24,7 +24,7 @@ func storedChunk(t *testing.T, path string, ordinal int, span document.Span, val
 	if err != nil {
 		t.Fatalf("fixture vector: %v", err)
 	}
-	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, span, ev)
+	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, span, ev, "")
 	if err != nil {
 		t.Fatalf("fixture chunk: %v", err)
 	}
