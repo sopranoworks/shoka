@@ -14,7 +14,7 @@ func TestOutboundLinksRoundTrip(t *testing.T) {
 	defer idx.Close()
 
 	want := IndexRecord{Etag: "e1", OutboundLinks: []string{"a.md", "docs/b.md"}}
-	if err := idx.PutRecord("ref.md", want, LexDoc{}); err != nil {
+	if err := idx.PutRecord("ref.md", want, LexDoc{}, LineIndex{}); err != nil {
 		t.Fatalf("PutRecord: %v", err)
 	}
 	got, found, err := idx.GetRecord("ref.md")
@@ -36,7 +36,7 @@ func TestReferrers(t *testing.T) {
 	defer idx.Close()
 
 	put := func(path string, outbound ...string) {
-		if err := idx.PutRecord(path, IndexRecord{Etag: "x", OutboundLinks: outbound}, LexDoc{}); err != nil {
+		if err := idx.PutRecord(path, IndexRecord{Etag: "x", OutboundLinks: outbound}, LexDoc{}, LineIndex{}); err != nil {
 			t.Fatalf("PutRecord %s: %v", path, err)
 		}
 	}
@@ -71,7 +71,7 @@ func TestReferrersNormalisesQuery(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	defer idx.Close()
-	if err := idx.PutRecord("a.md", IndexRecord{Etag: "x", OutboundLinks: []string{"sub/t.md"}}, LexDoc{}); err != nil {
+	if err := idx.PutRecord("a.md", IndexRecord{Etag: "x", OutboundLinks: []string{"sub/t.md"}}, LexDoc{}, LineIndex{}); err != nil {
 		t.Fatalf("PutRecord: %v", err)
 	}
 	for _, q := range []string{"sub/t.md", "/sub/t.md", "./sub/t.md"} {
