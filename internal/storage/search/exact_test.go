@@ -1,6 +1,8 @@
 package search
 
 import (
+	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -17,27 +19,56 @@ func phraseFound(t *testing.T, path string, line int, text string) Retrieved {
 	return Retrieved{At: at, Score: 1}
 }
 
-// TestToCexactIsBoundedByNothing is the contract's clause, held by the shape rather
-// than by a rule somebody applies afterwards.
+// TestToCexactSeatsFarMoreThanAHalfAndStillStops. Two numbers, and neither is infinity.
 //
-// `limit` "bounds the non-substring additions, never the substring matches"
-// (docs/contracts/mcp-v1.md:484-485). The two ranked derivations are seated because a
-// fusion needs a pool; this one is fused with nothing, so its set is opened with no
-// seats and a walk that found more documents than there are seats loses none of them.
-func TestToCexactIsBoundedByNothing(t *testing.T) {
+// A ranked half's seats bound a POOL — the evidence a fusion needs — and the substring
+// derivation's bound an ANSWER, because every candidate it holds reaches the caller as a
+// match and the caller's `limit` is contractually forbidden from bounding it
+// (docs/contracts/mcp-v1.md:484-485). So one is far larger than the other, and both are
+// finite: a walk that found more documents than there are seats stops at the seats.
+func TestToCexactSeatsFarMoreThanAHalfAndStillStops(t *testing.T) {
 	corpus := &testCorpus{name: "walk"}
-	for i := 0; i < candidateSeats*3; i++ {
+	for i := 0; i < PhraseSeats+50; i++ {
 		corpus.phrase = append(corpus.phrase,
-			phraseFound(t, string(rune('a'+i%26))+string(rune('a'+i/26))+".md", i, "the words"))
+			phraseFound(t, fmt.Sprintf("doc%05d.md", i), i, "the words"))
 	}
 
 	q := askOf(t, corpus, "the words", 0)
-	require.Equal(t, candidateSeats, q.Seats(), "the ranked derivations are seated")
+	require.Equal(t, candidateSeats, q.Seats(), "the ranked derivations' pool")
+	require.Greater(t, PhraseSeats, candidateSeats, "the answer's half seats far more")
 
 	c, err := q.ToCexact()
 	require.NoError(t, err)
-	require.Equal(t, candidateSeats*3, c.Len(),
-		"every document the walk found is held; the seats bound the fusion's pool, not this")
+	require.Equal(t, PhraseSeats, c.Len(), "and it stops there; no set is unbounded")
+}
+
+// TestNoSetIsOpenedUnbounded walks every set a search opens and requires each to refuse
+// past its own number. It is the property §1 exists for: what a search holds is a
+// function of the seats and never of the corpus.
+func TestNoSetIsOpenedUnbounded(t *testing.T) {
+	corpus := &testCorpus{name: "everything"}
+	for i := 0; i < candidateSeats+20; i++ {
+		corpus.terms = append(corpus.terms, atNoVector(fmt.Sprintf("t%05d.md", i), float64(1000-i)))
+	}
+	for i := 0; i < PhraseSeats+20; i++ {
+		corpus.phrase = append(corpus.phrase, phraseFound(t, fmt.Sprintf("p%05d.md", i), i, "words"))
+	}
+	q := askOf(t, corpus, "words", 0)
+
+	lex, err := q.ToClex()
+	require.NoError(t, err)
+	require.Equal(t, candidateSeats, lex.Len(), "the ranked half stops at its pool")
+
+	exact, err := q.ToCexact()
+	require.NoError(t, err)
+	require.Equal(t, PhraseSeats, exact.Len(), "the substring half stops at the answer's bound")
+
+	held, err := lex.Then(exact)
+	require.NoError(t, err)
+	require.Equal(t, candidateSeats+PhraseSeats, held.Len(),
+		"the merge refuses nothing either side held, and is itself bounded")
+	require.Equal(t, answerSeats, held.q.candidates(answerSeats).seats,
+		"and the number it is bounded by is the sum of what its sides could bring")
 }
 
 // TestAPhraseCandidateCarriesTheWordsAtItsPosition. The walk had the document open —
@@ -102,4 +133,44 @@ func TestThenIsTheGatesOwnMerge(t *testing.T) {
 	require.NoError(t, err)
 	_, err = held.Then(other)
 	require.ErrorIs(t, err, ErrDifferentField)
+}
+
+// TestARetrievalIsNeverPulledPastTheSeats is §2's property at this seam: the source
+// streams, the sink counts, and what the source is asked for is what the sink had room
+// for. A retrieval that offered ten times the seats is pulled exactly seats+1 times —
+// the one extra being the candidate the gate refuses, which is how the derivation learns
+// the seats are full.
+func TestARetrievalIsNeverPulledPastTheSeats(t *testing.T) {
+	corpus := &testCorpus{name: "wide"}
+	for i := 0; i < candidateSeats*10; i++ {
+		corpus.terms = append(corpus.terms, atNoVector(fmt.Sprintf("t%05d.md", i), float64(1000-i)))
+	}
+	q := askOf(t, corpus, "words", 0)
+
+	c, err := q.ToClex()
+	require.NoError(t, err)
+	require.Equal(t, candidateSeats, c.Len())
+	require.Equal(t, candidateSeats+1, corpus.termsPulled,
+		"the stream is pulled once per seat, plus the one that finds them full")
+
+	// And the source was never told the number. It reads Q.Seats only because this
+	// fixture records what it saw; production sources read nothing.
+	require.Equal(t, candidateSeats, corpus.seatsSeen,
+		"the fixture observes the field's number; nothing in it acts on it")
+}
+
+// TestTheMeaningStreamIsNotPulledPastTheSeats is the same property for the retrieval
+// whose order has to be computed rather than stored.
+func TestTheMeaningStreamIsNotPulledPastTheSeats(t *testing.T) {
+	corpus := &testCorpus{name: "meanings", vec: mustVec(unit(1, 0))}
+	for i := 0; i < candidateSeats*4; i++ {
+		corpus.meanings = append(corpus.meanings, chunkWithVec(fmt.Sprintf("m%05d.md", i), 0, unit(1, 0)))
+	}
+	q := askOf(t, corpus, "words", 0)
+
+	c, _, err := q.ToCvec(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, candidateSeats, c.Len(), "the fused set is the one half that had anything")
+	require.Equal(t, candidateSeats+1, corpus.meaningsPulled,
+		"the cosine stream is pulled once per seat, plus the one that finds them full")
 }

@@ -163,7 +163,7 @@ func TestTheScanReturnsWhatRecomputingTheNormWouldReturn(t *testing.T) {
 	}
 
 	q := queryEmbeddingFor(t, query)
-	got, serr := s.vectorSearchChunks(st, q, 100)
+	got, serr := s.vectorSearchChunks(st, q)
 	require.NoError(t, serr)
 	require.Len(t, got, len(stored), "every file must clear the floor, or the comparison is partial")
 

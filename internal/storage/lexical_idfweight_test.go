@@ -43,9 +43,9 @@ import (
 // spot-checked, because the claim is about every term a corpus can contain.
 func TestIDFWeight_IsStrictlyPositiveForEveryDocumentFrequency(t *testing.T) {
 	for _, n := range []int{1, 2, 3, 10, 100, 1000, 10000} {
-		st := &lexicalStats{n: n, df: map[string]int{}}
+		st := &lexicalStats{n: n, dfs: map[string]int{}}
 		for df := 0; df <= n; df++ {
-			st.df["t"] = df
+			st.dfs["t"] = df
 			got := st.idf("t")
 			require.Greater(t, got, 0.0,
 				"idf must be > 0 for df=%d of N=%d; a zero weight would let a PRESENT term "+
@@ -60,7 +60,7 @@ func TestIDFWeight_IsStrictlyPositiveForEveryDocumentFrequency(t *testing.T) {
 // beside the shipped rule, on the shapes that would separate them if anything could.
 func TestIDFWeight_ChangesNoRefusalTheUnweightedCountWouldNotMake(t *testing.T) {
 	const n = 500
-	st := &lexicalStats{n: n, df: map[string]int{
+	st := &lexicalStats{n: n, dfs: map[string]int{
 		"ubiquitous": n,   // in EVERY document: the lowest possible weight, still > 0
 		"common":     250, // half
 		"rare":       1,   // the highest weight a present term can carry
@@ -75,7 +75,7 @@ func TestIDFWeight_ChangesNoRefusalTheUnweightedCountWouldNotMake(t *testing.T) 
 		for _, t := range terms {
 			w := st.idf(t)
 			den += w
-			if st.df[t] > 0 {
+			if st.dfs[t] > 0 {
 				num += w
 			}
 		}
@@ -89,7 +89,7 @@ func TestIDFWeight_ChangesNoRefusalTheUnweightedCountWouldNotMake(t *testing.T) 
 		present, total := 0, 0
 		for _, t := range terms {
 			total++
-			if st.df[t] > 0 {
+			if st.dfs[t] > 0 {
 				present++
 			}
 		}

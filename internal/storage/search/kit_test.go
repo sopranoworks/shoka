@@ -2,7 +2,9 @@ package search
 
 import (
 	"context"
+	"iter"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,18 +17,20 @@ import (
 // these tests tests OF THE PATH rather than of a store: the field opens onto this,
 // the derivations ask it, and nothing here reads a file.
 type testCorpus struct {
-	name      string
-	openErr   error
-	phrase    []Retrieved
-	phraseErr error
-	vec       *vector.EvaluationVector
-	embedErr  error
-	terms     []Retrieved
-	meanings  []document.Chunk
-	meanErr   error
-	judge     Judge
-	termCalls int
-	seatsSeen int
+	name           string
+	openErr        error
+	phrase         []Retrieved
+	phraseErr      error
+	vec            *vector.EvaluationVector
+	embedErr       error
+	terms          []Retrieved
+	meanings       []document.Chunk
+	meanErr        error
+	judge          Judge
+	termCalls      int
+	seatsSeen      int
+	termsPulled    int
+	meaningsPulled int
 }
 
 func (c *testCorpus) Open() (Identity, error) {
@@ -39,20 +43,42 @@ func (c *testCorpus) Open() (Identity, error) {
 	return Identity{Namespace: "ns", Project: c.name, Dir: "/corpus/" + c.name}, nil
 }
 
-func (c *testCorpus) Phrase(Q) ([]Retrieved, error) { return c.phrase, c.phraseErr }
+func (c *testCorpus) Phrase(Q) (iter.Seq[Retrieved], error) {
+	if c.phraseErr != nil {
+		return nil, c.phraseErr
+	}
+	return slices.Values(c.phrase), nil
+}
 
 func (c *testCorpus) Embedding(context.Context, Q) (*vector.EvaluationVector, error) {
 	return c.vec, c.embedErr
 }
 
-func (c *testCorpus) Terms(q Q) []Retrieved {
+func (c *testCorpus) Terms(q Q) iter.Seq[Retrieved] {
 	c.termCalls++
 	c.seatsSeen = q.Seats()
-	return c.terms
+	return func(yield func(Retrieved) bool) {
+		for _, r := range c.terms {
+			c.termsPulled++
+			if !yield(r) {
+				return
+			}
+		}
+	}
 }
 
-func (c *testCorpus) Meanings(context.Context, Q) ([]document.Chunk, error) {
-	return c.meanings, c.meanErr
+func (c *testCorpus) Meanings(context.Context, Q) (iter.Seq[document.Chunk], error) {
+	if c.meanErr != nil {
+		return nil, c.meanErr
+	}
+	return func(yield func(document.Chunk) bool) {
+		for _, m := range c.meanings {
+			c.meaningsPulled++
+			if !yield(m) {
+				return
+			}
+		}
+	}, nil
 }
 
 func (c *testCorpus) Judge() Judge { return c.judge }

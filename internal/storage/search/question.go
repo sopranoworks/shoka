@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"iter"
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
@@ -26,30 +27,39 @@ import (
 // question's, made at the one gate, within the field. An implementation that assembled
 // a ranking of its own would be the assembly this change removes, one layer further
 // down.
+//
+// # It streams, and it is never told how many are wanted
+//
+// Every retrieval that can find more documents than a set has seats hands them over one
+// at a time. None of them reads Q.Seats, none truncates, and none sorts by anything a
+// consumer asked for: a retrieval guarantees an ORDER and the set counts. That split is
+// the whole mechanism — a term in one document ends because its stream ends, a term in
+// every document ends because the seats fill, and there is no threshold, no stop-word
+// list and no third case between them.
 type Corpus interface {
 	// Open resolves the corpus and says which corpus it is, or says why it cannot be
 	// resolved. It is called once, by Ask, as the field opens; nothing calls it
 	// again, and the identity it returns is what the field then holds as its own.
 	Open() (Identity, error)
-	// Phrase is what the substring walk retrieved: every document that contains the
-	// question's words, in walk order, each at the line the words are on and
-	// carrying the words in their context. Its instrument is containment, so its
+	// Phrase is what the substring walk retrieves, as a STREAM: every document that
+	// contains the question's words, in walk order, each at the line the words are on
+	// and carrying the words in their context. Its instrument is containment, so its
 	// scale has one value on it — see Q.ToCexact.
-	Phrase(q Q) ([]Retrieved, error)
+	Phrase(q Q) (iter.Seq[Retrieved], error)
 	// Embedding is what the question's phrase embeds to, or the reason it could
 	// not be embedded. A nil vector with a nil error is a corpus with no embedder
 	// configured, which is ordinary and is what makes the question ToClex's.
 	Embedding(ctx context.Context, q Q) (*vector.EvaluationVector, error)
-	// Terms is what term scoring retrieved: every document whose terms the question
-	// matched, best first, each at the position its scoring pointed to, with the
-	// score that ranked it. Best-effort — a corpus that cannot read its statistics
-	// retrieves nothing rather than failing the question.
-	Terms(q Q) []Retrieved
-	// Meanings is what the cosine scan retrieved: the parts whose vectors are
-	// closest to the question's, best first, each carrying the vector it was
-	// measured by and the words of the part it measured. The evaluation is not
+	// Terms is what term scoring retrieves, as a STREAM: the documents the question's
+	// terms name, each at the position its scoring pointed to, with the score that
+	// ranked it. Best-effort — a corpus that cannot read its statistics retrieves
+	// nothing rather than failing the question.
+	Terms(q Q) iter.Seq[Retrieved]
+	// Meanings is what the cosine scan retrieves, as a STREAM: the parts whose
+	// vectors are closest to the question's, best first, each carrying the vector it
+	// was measured by and the words of the part it measured. The evaluation is not
 	// returned with them because the derivation computes it — see Q.ToCvec.
-	Meanings(ctx context.Context, q Q) ([]document.Chunk, error)
+	Meanings(ctx context.Context, q Q) (iter.Seq[document.Chunk], error)
 	// Judge is the reranker this corpus has, or nil for one that has none.
 	Judge() Judge
 }
@@ -157,13 +167,14 @@ func (q Q) Mode() Mode { return q.in.mode }
 // door's, so the door reads this; no stage in the derivation does.
 func (q Q) Limit() int { return q.in.limit }
 
-// Seats is how many candidates one retrieval may seat.
+// Seats is how many candidates a RANKED derivation's set may hold — the pool a fusion
+// needs to see.
 //
-// A retrieval reads it to bound its OWN work — a cosine scan is top-K and has to be
-// told a K, and term scoring would otherwise build a position for every document in
-// the corpus to have it discarded. It is not how the bound is enforced: the gate
-// applies the same number itself (C.admit), so a retrieval that ignored this could
-// not widen what is held, only waste its own time.
+// No retrieval reads it. It used to be read by two of them, to bound their own work
+// before handing over a population the gate would then bound again; they stream now, so
+// the bound is applied in exactly one place and the source cannot know it. What is left
+// here is a reader inside this package (ToClex and ToCvec, opening their sets) and the
+// tests that assert the numbers.
 func (q Q) Seats() int { return q.in.seats }
 
 // embedded is the same question carrying what its phrase embedded to. It is

@@ -63,16 +63,21 @@ const (
 // substring match carries neither of those numbers, which is exactly what the contract
 // says it carries.
 //
-// # It is bounded by nothing
+// # It has seats, and they are wider than a half's
 //
-// The set is opened with no seats. The contract says so twice — `limit` "bounds the
-// non-substring additions, never the substring matches"
-// (docs/contracts/mcp-v1.md:484-485) and "substring matches are never dropped"
-// (:509-510) — and it says it about what reaches the answer, so a bound applied here
-// would be a bound applied there. The two ranked derivations are seated because a
-// FUSION needs a pool; this is not fused with anything.
+// `PhraseSeats`, not `candidateSeats`. The two numbers bound different things: the ranked
+// halves' seats are the POOL a fusion needs to see both axes' evidence for a document,
+// and this set's are a bound on the ANSWER — every candidate here reaches the caller as a
+// match, none of them is fused with anything, and the contract exempts them from the
+// caller's `limit`. So the number that bounds them is a different kind of number and it
+// is larger.
+//
+// What it is NOT is unbounded. An earlier reading of the contract put no seats here at
+// all; the clause governs what reaches the ANSWER, and a derivation that retains a
+// document per matching file in the corpus is a derivation whose work follows the corpus.
+// What that costs at the boundary is stated in the report, not smoothed over.
 func (q Q) ToCexact() (C, error) {
-	c := q.candidates(0)
+	c := q.candidates(PhraseSeats)
 	if q.in.corpus == nil {
 		return c, ErrNoCorpus
 	}
@@ -80,10 +85,18 @@ func (q Q) ToCexact() (C, error) {
 	if err != nil {
 		return c, err
 	}
-	for _, r := range found {
+	var failed error
+	for r := range found {
 		if aerr := c.admit(r.At, r.Score); aerr != nil {
-			return c, fmt.Errorf("search: phrase candidate %q: %w", r.At.Key(), aerr)
+			if errors.Is(aerr, ErrNoSeat) {
+				break
+			}
+			failed = fmt.Errorf("search: phrase candidate %q: %w", r.At.Key(), aerr)
+			break
 		}
+	}
+	if failed != nil {
+		return c, failed
 	}
 	return c, nil
 }
@@ -119,15 +132,21 @@ func (q Q) ToClex() (C, error) {
 	if q.in.corpus == nil {
 		return c, ErrNoCorpus
 	}
-	for _, r := range q.in.corpus.Terms(q) {
+	var failed error
+	for r := range q.in.corpus.Terms(q) {
 		if err := c.admit(r.At, r.Score); err != nil {
 			if errors.Is(err, ErrNoSeat) {
-				// The seats are the field's and the retrieval offered more than
-				// there are. Not a fault: the derivation is complete at this point.
+				// The seats are full. Not a fault: the derivation is complete, and
+				// stopping the range is what stops the retrieval — nothing tells it
+				// to stop, it simply is not asked for another.
 				break
 			}
-			return c, fmt.Errorf("search: term candidate %q: %w", r.At.Key(), err)
+			failed = fmt.Errorf("search: term candidate %q: %w", r.At.Key(), err)
+			break
 		}
+	}
+	if failed != nil {
+		return c, failed
 	}
 	return c, nil
 }
@@ -182,7 +201,8 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 		return C{}, RerankOutcome{}, fmt.Errorf("%w: the meaning retrieval: %w", ErrNotRetrieved, err)
 	}
 	cvec := qv.candidates(qv.in.seats)
-	for _, at := range meanings {
+	var failed error
+	for at := range meanings {
 		// The evaluation is computed here, from the two vectors, rather than handed
 		// in by the retrieval: a candidate's number is the question's measurement of
 		// it, and there is no way to assert one. A part with no vector is not a
@@ -190,14 +210,19 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 		// rather than scored.
 		sim, cerr := document.Cosine(qv, at)
 		if cerr != nil {
-			return C{}, RerankOutcome{}, fmt.Errorf("search: meaning candidate %q: %w", at.Key(), cerr)
+			failed = fmt.Errorf("search: meaning candidate %q: %w", at.Key(), cerr)
+			break
 		}
 		if aerr := cvec.admit(at, sim); aerr != nil {
 			if errors.Is(aerr, ErrNoSeat) {
 				break
 			}
-			return C{}, RerankOutcome{}, fmt.Errorf("search: meaning candidate %q: %w", at.Key(), aerr)
+			failed = fmt.Errorf("search: meaning candidate %q: %w", at.Key(), aerr)
+			break
 		}
+	}
+	if failed != nil {
+		return C{}, RerankOutcome{}, failed
 	}
 
 	clex, err := qv.ToClex()

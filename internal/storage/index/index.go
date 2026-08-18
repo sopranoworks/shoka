@@ -135,20 +135,27 @@ const (
 // every file and the lexical half answers from the corpus walk — both correct, both
 // slower, both already the "no index yet" path.
 //
+// 4 is the ordering key inside every posting key (lexical.go): `term \x00 order path`
+// instead of `term \x00 path`, so that a term's documents arrive newest first. A
+// version-3 posting decodes perfectly and yields a PATH with eight bytes of ordering key
+// glued to its front, which resolves to no document and is silently wrong rather than
+// absent — exactly the shape version 2 was bumped for. The bump makes the sweep recreate
+// and rebuild: a walk of the project and a retokenisation, with NO embedding of any kind
+// (reconcileIndex touches the lexical and bigram buckets only; the vector store is a
+// different database and is not opened). While it runs, exact search reads every file and
+// the term retrieval answers from the corpus walk — both correct, both slower, both
+// already the "no index yet" path.
+//
 // 3 was the file_lines bucket: where each document's lines begin, which the substring
 // walk looked a byte position up in instead of counting. It is GONE — the walk reads the
 // document to decide whether it matches at all, so it has the line where it has the
 // match, and there was never a second party to ask. Nothing else read those boundaries,
 // so nothing replaces them.
 //
-// The version is NOT rolled back and is NOT bumped again. A store written at 3 is read
-// by this build exactly as a store written after it is: every bucket this build reads is
-// present and holds the same bytes, and the file_lines bucket it also holds is simply not
-// opened. Bumping would throw away every project's bigram records and postings to
-// re-derive data that is perfectly good; rolling back would make two different layouts
-// share one number. What a version-3 store keeps is one bucket of dead bytes, until the
-// next wholesale rebuild, which drops it (ReplaceAll).
-const CurrentSchemaVersion = "3"
+// Its removal alone did not need a bump — a version-3 store's file_lines bucket is simply
+// never opened — and it did not get one. What DOES need one is the posting key below, and
+// the rebuild that triggers drops the dead bucket with everything else (ReplaceAll).
+const CurrentSchemaVersion = "4"
 
 const (
 	metaBucket  = "_meta"

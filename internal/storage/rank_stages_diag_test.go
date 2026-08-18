@@ -109,7 +109,7 @@ func TestRankStagesDiag(t *testing.T) {
 		if qerr != nil {
 			t.Fatalf("query embedding: %v", qerr)
 		}
-		sem, serr := s.vectorSearchChunks(st, qe, stagesFetchWidth)
+		sem, serr := s.vectorSearchChunks(st, qe)
 		require.NoError(t, serr)
 		var semPaths []string
 		t.Logf("\n  [2] SEMANTIC half (best chunk per file) — %d hits", len(sem))

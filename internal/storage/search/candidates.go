@@ -177,26 +177,30 @@ type C struct {
 	// here sorts, because the retrieval's order is a decision the gate must not
 	// overwrite — see MMR for what that buys at lambda = 1.
 	items []Candidate
-	// seats is how many candidates this set may hold, 0 for a set that is bounded by
-	// nothing.
+	// seats is how many candidates this set may hold. EVERY set has some: there is no
+	// value of this that means "unbounded", and nothing in this package opens a set
+	// without saying a number.
 	//
-	// It is the SET's and not the field's because the field has two bounds in it and
-	// they bound different things. The field's seat count (Q.Seats) is the pool a
-	// FUSION needs to see, and it bounds the two ranked derivations. The substring
-	// walk is bounded by nothing at all — the contract says so twice, and says it
-	// about what reaches the answer (docs/contracts/mcp-v1.md:484-485, :509-510) —
-	// so the set it fills is opened with no seats. A single number on the field
-	// could express one of those two facts, never both.
+	// It is the SET's and not the field's because a search has three bounds in it and
+	// they bound different things: the pool a fusion needs (candidateSeats, the two
+	// ranked derivations), the answer's substring half (phraseSeats), and the answer
+	// itself (answerSeats, what C.Then opens). A single number on the field could
+	// express one of those, never three.
 	//
-	// Only this package opens a set (Q.candidates is unexported and is the only
-	// caller of nothing else), so this is not a dial a caller reaches: it is which
-	// of the two bounds the derivation that opened the set is under.
+	// Only this package opens a set (Q.candidates is unexported), so this is not a
+	// dial a caller reaches: it is which of the three bounds the derivation that
+	// opened the set is under.
 	seats int
 }
 
 // candidates opens an empty set belonging to this question's field, holding at most
-// `seats` candidates — 0 for a set the contract bounds by nothing. It is unexported
-// and is the only way a C comes to exist with a field in it.
+// `seats` candidates. It is unexported and is the only way a C comes to exist with a
+// field in it.
+//
+// A seat count of zero or less is not "unbounded": there is no unbounded set, and the
+// gate reads this number for every admission. The three numbers a derivation may open
+// with are candidateSeats, phraseSeats and answerSeats, and each says where it is
+// written.
 func (q Q) candidates(seats int) C { return C{q: q, seats: seats} }
 
 // admit is THE gate, and it decides.
@@ -231,7 +235,7 @@ func (c *C) admit(chunk document.Chunk, eval float64) error {
 	if _, dup := c.seen[chunk.Key()]; dup {
 		return fmt.Errorf("%w: %q", ErrDuplicateKey, chunk.Key())
 	}
-	if c.seats > 0 && len(c.items) >= c.seats {
+	if len(c.items) >= c.seats {
 		return fmt.Errorf("%w: %d taken, %q not held", ErrNoSeat, c.seats, chunk.Key())
 	}
 	if c.seen == nil {
@@ -313,13 +317,13 @@ func (c C) All() iter.Seq[Candidate] {
 // merge. Nothing else can refuse: both sets came from this package's gate, so their
 // chunks name documents and belong to this field, and any other refusal is returned.
 //
-// # What comes back is bounded by nothing
+// # What comes back has seats of its own
 //
-// Neither side is a ranking to be fused any more — the fusion already happened — and
-// one of them is the substring walk, which the contract bounds by nothing. So the set
-// this opens has no seats: it holds every candidate both sides hold, and what bounds
-// the ANSWER is the caller's limit applied to the additions, which is where the
-// contract puts it.
+// `answerSeats`, which is every seat the two sides could bring: the substring
+// derivation's, plus the fused ranking's two halves'. So the merge never refuses a
+// candidate either side held — the arithmetic says it cannot — and it is still a bounded
+// set, which is the property that matters: nothing in this path holds a number of
+// documents that follows the corpus.
 //
 // # Neither side is changed
 //
@@ -330,7 +334,7 @@ func (c C) Then(b C) (C, error) {
 	if !c.sameField(b) {
 		return C{}, fmt.Errorf("%w: %q and %q", ErrDifferentField, c.q.in.phrase, b.q.in.phrase)
 	}
-	out := c.q.candidates(0)
+	out := c.q.candidates(answerSeats)
 	take := func(items []Candidate) error {
 		for _, it := range items {
 			if err := out.admit(it.chunk, it.eval); err != nil {

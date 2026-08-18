@@ -5,6 +5,7 @@ package storage
 import (
 	"fmt"
 	"io/fs"
+	"iter"
 	"math"
 	"os"
 	"path/filepath"
@@ -256,11 +257,21 @@ type termStat struct {
 	line  int
 }
 
-// lexicalStats is one project's term statistics, built by a single walk.
+// lexicalStats is one project's term statistics, built by a single walk. It is the
+// FALLBACK term source: a project with no readable postings.
+//
+// # It materialises, and that is stated rather than hidden
+//
+// Its stream sorts the documents holding a term and yields them, so the population does
+// exist here before anything pulls from it. There is nothing to be done about that at
+// this seam: this source's whole existence is a walk that has already read and tokenised
+// every file in the project, so the documents were materialised before a stream could
+// have avoided it. What it does guarantee is the same ORDER the postings give — newest
+// first, by the same key — so the two sources answer alike.
 type lexicalStats struct {
 	tf    map[string]map[string]termStat // path -> term -> frequency and first line
 	dl    map[string]int                 // path -> length in tokens
-	df    map[string]int                 // term -> document frequency
+	dfs   map[string]int                 // term -> document frequency
 	n     int                            // document count
 	avgdl float64
 }
@@ -307,70 +318,107 @@ func lexicalDoc(rel string, data []byte) index.LexDoc {
 	for t, ts := range counts {
 		terms = append(terms, index.LexTerm{Term: t, Count: ts.count, Line: ts.line})
 	}
-	return index.LexDoc{DL: lexicalLength(rel) + lexicalLength(text), Terms: terms}
+	return index.LexDoc{
+		DL: lexicalLength(rel) + lexicalLength(text),
+		// Where this document's postings sit in each of its terms' ranges. Derived
+		// here, with the length and the terms, from the same path the terms were
+		// tokenised out of — one derivation, one writer.
+		Order: recencyKey(rel),
+		Terms: terms,
+	}
 }
 
-// indexedLexicalStats builds the statistics a query needs from the stored ones, reading
-// no file at all.
+// termPosting is one document's statistics for one query term, as the retrieval reads
+// them: which document, how often the term occurs in it, and the document's length.
+type termPosting struct {
+	path  string
+	count int
+	dl    int
+}
+
+// termSource is where the term retrieval gets its documents. Two things implement it —
+// the maintained postings and the fallback walk — and the retrieval cannot tell them
+// apart, which is what makes the indexed and the walked answers the same answer rather
+// than two answers that agree.
 //
-// # Why it fills the same struct
+// # It streams, and it is not asked how many are wanted
 //
-// Because §3's "identical scores" is then not a coincidence to be tested for but a
-// property of there being one implementation: score, idf, termCoverage and rankedTerms
-// are the same functions over the same fields, and the only thing that changes is where
-// the numbers came from. A second BM25 written against the postings
-// would be a second thing to keep in step, which is exactly how storage's deleted fuseRRF
-// drifted from ranking's.
+// stream yields; nothing here takes a count, a limit or a seat number, and nothing
+// truncates. What ends a stream is the stream: the documents of that term run out. What
+// ends the CONSUMER is its seats, and the two facts never meet — see termStream.
+type termSource interface {
+	// corpus is the document count and the average document length BM25 normalises by.
+	corpus() (n int, avgdl float64)
+	// df is a term's document frequency. It is counted from the postings so it cannot
+	// drift from them.
+	df(term string) int
+	// stream is the documents containing a term, NEWEST FIRST.
+	stream(term string) iter.Seq[termPosting]
+	// at is one (term, document) posting, for scoring a document the stream yielded
+	// against the query's other terms.
+	at(term, path string) (termPosting, bool)
+}
+
+// indexTerms is the maintained postings as a term source. It holds the index handle, the
+// corpus counters and the query's document frequencies — three numbers and a small map,
+// read once when the retrieval opens and none of them growing with the corpus.
+type indexTerms struct {
+	ix    *index.Index
+	n     int
+	avgdl float64
+	dfs   map[string]int
+}
+
+func (t *indexTerms) corpus() (int, float64) { return t.n, t.avgdl }
+func (t *indexTerms) df(term string) int     { return t.dfs[term] }
+
+func (t *indexTerms) stream(term string) iter.Seq[termPosting] {
+	return func(yield func(termPosting) bool) {
+		for p := range t.ix.LexStream(term) {
+			if !yield(termPosting{path: p.Path, count: p.Count, dl: p.DL}) {
+				return
+			}
+		}
+	}
+}
+
+func (t *indexTerms) at(term, path string) (termPosting, bool) {
+	p, ok := t.ix.LexPostingAt(term, recencyKey(path), path)
+	if !ok {
+		return termPosting{}, false
+	}
+	return termPosting{path: p.Path, count: p.Count, dl: p.DL}, true
+}
+
+// indexedTermSource opens the maintained statistics for one query, or reports that there
+// are none to open.
 //
-// # Why tf holds only the query's documents
-//
-// A document scores non-zero exactly when it contains at least one query term, and
-// lexicalRank returns only non-zero scores — so the documents in the postings of the
-// query's terms ARE the result set. Holding the whole corpus in tf would be holding the
-// documents the ranking is about to discard.
-//
-// avgdl is total/n, the same division buildLexicalStats does over the same integer sums,
-// so the two agree bit for bit rather than approximately.
-func indexedLexicalStats(ix *index.Index, qterms []string) (*lexicalStats, error) {
+// It reads the two corpus counters and counts each query term's postings — a walk of
+// KEYS, no posting decoded — and nothing else. The documents themselves are not touched
+// until something pulls them.
+func indexedTermSource(ix *index.Index, qterms []string) (*indexTerms, error) {
 	corp, err := ix.LexCorpus()
 	if err != nil {
 		return nil, err
 	}
 	if corp.N == 0 {
 		// No statistics — NOT an empty corpus. The caller answers this with the walk;
-		// see lexicalStatsFor.
+		// see termSourceFor.
 		return nil, nil
 	}
-	postings, err := ix.LexPostings(qterms)
+	dfs, err := ix.LexDF(qterms)
 	if err != nil {
 		return nil, err
 	}
-	st := &lexicalStats{
-		tf:    make(map[string]map[string]termStat, len(postings)),
-		dl:    map[string]int{},
-		df:    make(map[string]int, len(qterms)),
+	return &indexTerms{
+		ix:    ix,
 		n:     corp.N,
 		avgdl: float64(corp.TotalDL) / float64(corp.N),
-	}
-	for term, ps := range postings {
-		// df is the number of documents in the term's posting range. It is counted
-		// here rather than stored, so it cannot disagree with the postings it
-		// describes.
-		st.df[term] = len(ps)
-		for _, p := range ps {
-			counts, ok := st.tf[p.Path]
-			if !ok {
-				counts = map[string]termStat{}
-				st.tf[p.Path] = counts
-			}
-			counts[term] = termStat{count: p.Count, line: p.Line}
-			st.dl[p.Path] = p.DL
-		}
-	}
-	return st, nil
+		dfs:   dfs,
+	}, nil
 }
 
-// lexicalStatsFor answers a query's statistics from the index, and falls back to the walk
+// termSourceFor answers a query's statistics from the index, and falls back to the walk
 // when there are none.
 //
 // # Exactly when the walk runs
@@ -387,14 +435,14 @@ func indexedLexicalStats(ix *index.Index, qterms []string) (*lexicalStats, error
 //
 // A project whose index has never been built therefore gets correct, slow answers until
 // the next sweep pass rebuilds it, rather than wrong fast ones.
-func (s *FSGitStorage) lexicalStatsFor(namespace, projectName string, qterms []string) *lexicalStats {
+func (s *FSGitStorage) termSourceFor(namespace, projectName string, qterms []string) termSource {
 	if ix := s.indexForRead(namespace, projectName); ix != nil {
-		st, err := indexedLexicalStats(ix, qterms)
+		src, err := indexedTermSource(ix, qterms)
 		if err != nil {
 			s.log().Warn("lexical statistics unreadable; falling back to the corpus walk",
 				"namespace", namespace, "project", projectName, "err", err)
-		} else if st != nil {
-			return st
+		} else if src != nil {
+			return src
 		}
 	}
 	projectPath, err := s.getProjectPath(namespace, projectName)
@@ -402,7 +450,7 @@ func (s *FSGitStorage) lexicalStatsFor(namespace, projectName string, qterms []s
 		return nil
 	}
 	st, err := buildLexicalStats(projectPath)
-	if err != nil {
+	if err != nil || st == nil || st.n == 0 {
 		return nil
 	}
 	return st
@@ -415,7 +463,7 @@ func (s *FSGitStorage) lexicalStatsFor(namespace, projectName string, qterms []s
 // there are none to read — see lexicalStatsFor for the exact conditions — and when the
 // repair sweep rebuilds them.
 func buildLexicalStats(projectPath string) (*lexicalStats, error) {
-	st := &lexicalStats{tf: map[string]map[string]termStat{}, dl: map[string]int{}, df: map[string]int{}}
+	st := &lexicalStats{tf: map[string]map[string]termStat{}, dl: map[string]int{}, dfs: map[string]int{}}
 	err := filepath.WalkDir(projectPath, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -444,7 +492,7 @@ func buildLexicalStats(projectPath string) (*lexicalStats, error) {
 		counts := make(map[string]termStat, len(doc.Terms))
 		for _, t := range doc.Terms {
 			counts[t.Term] = termStat{count: t.Count, line: t.Line}
-			st.df[t.Term]++
+			st.dfs[t.Term]++
 		}
 		st.tf[rel] = counts
 		st.dl[rel] = doc.DL
@@ -502,11 +550,11 @@ type TermStat struct {
 // is scanned and there is no second splitter.
 func (s *FSGitStorage) QueryTermStats(namespace, projectName, query string) ([]TermStat, error) {
 	qterms := lexicalTokens(query)
-	st := s.lexicalStatsFor(namespace, projectName, qterms)
-	if st == nil {
+	src := s.termSourceFor(namespace, projectName, qterms)
+	if src == nil {
 		return nil, fmt.Errorf("lexical statistics unavailable for %s", projectKey(namespace, projectName))
 	}
-	return st.rankedTerms(query), nil
+	return rankedTermsOf(src, qterms), nil
 }
 
 // rankedTerms orders a query's distinct terms by idf, most informative first.
@@ -514,15 +562,21 @@ func (s *FSGitStorage) QueryTermStats(namespace, projectName, query string) ([]T
 // Ties break on the term text so the order is deterministic: a refusal that depended on map
 // iteration order would be unreproducible from its own trace.
 func (st *lexicalStats) rankedTerms(query string) []TermStat {
+	return rankedTermsOf(st, lexicalTokens(query))
+}
+
+// rankedTermsOf orders a query's distinct terms by idf, most informative first, over
+// whichever source answered. It is the order the term retrieval streams them in.
+func rankedTermsOf(src termSource, qterms []string) []TermStat {
 	seen := map[string]bool{}
 	var out []TermStat
-	for _, t := range lexicalTokens(query) {
+	for _, t := range qterms {
 		if seen[t] {
 			continue
 		}
 		seen[t] = true
-		df := st.df[t]
-		out = append(out, TermStat{Term: t, DF: df, IDF: st.idf(t), Present: df > 0})
+		df := src.df(t)
+		out = append(out, TermStat{Term: t, DF: df, IDF: idfOf(src, t), Present: df > 0})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].IDF != out[j].IDF {
@@ -542,6 +596,12 @@ func (st *lexicalStats) rankedTerms(query string) []TermStat {
 // and is no longer split here at all. Duplicates are collapsed, because "shoka shoka"
 // asks about one term.
 func (st *lexicalStats) termCoverage(qterms []string) TermCoverage {
+	return coverageOf(st, qterms)
+}
+
+// coverageOf splits a query's terms by whether the corpus contains them, over whichever
+// source answered.
+func coverageOf(src termSource, qterms []string) TermCoverage {
 	cov := TermCoverage{Known: true}
 	seen := map[string]bool{}
 	for _, t := range qterms {
@@ -549,7 +609,7 @@ func (st *lexicalStats) termCoverage(qterms []string) TermCoverage {
 			continue
 		}
 		seen[t] = true
-		if st.df[t] > 0 {
+		if src.df(t) > 0 {
 			cov.Present = append(cov.Present, t)
 		} else {
 			cov.Absent = append(cov.Absent, t)
@@ -558,27 +618,85 @@ func (st *lexicalStats) termCoverage(qterms []string) TermCoverage {
 	return cov
 }
 
-func (st *lexicalStats) idf(term string) float64 {
-	n := float64(st.df[term])
-	return math.Log(1 + (float64(st.n)-n+0.5)/(n+0.5))
+func (st *lexicalStats) corpus() (int, float64) { return st.n, st.avgdl }
+
+func (st *lexicalStats) df(term string) int { return st.dfs[term] }
+
+func (st *lexicalStats) at(term, path string) (termPosting, bool) {
+	counts, ok := st.tf[path]
+	if !ok {
+		return termPosting{}, false
+	}
+	c, ok := counts[term]
+	if !ok || c.count == 0 {
+		return termPosting{}, false
+	}
+	return termPosting{path: path, count: c.count, dl: st.dl[path]}, true
+}
+
+func (st *lexicalStats) stream(term string) iter.Seq[termPosting] {
+	return func(yield func(termPosting) bool) {
+		paths := make([]string, 0, len(st.tf))
+		for path, counts := range st.tf {
+			if counts[term].count > 0 {
+				paths = append(paths, path)
+			}
+		}
+		// The postings' order, reproduced: the ordering key ascending, then the path,
+		// which is exactly what a cursor over the term's key range walks.
+		sort.Slice(paths, func(i, j int) bool {
+			ki, kj := recencyKey(paths[i]), recencyKey(paths[j])
+			if ki != kj {
+				return ki < kj
+			}
+			return paths[i] < paths[j]
+		})
+		for _, path := range paths {
+			if !yield(termPosting{path: path, count: st.tf[path][term].count, dl: st.dl[path]}) {
+				return
+			}
+		}
+	}
+}
+
+func (st *lexicalStats) idf(term string) float64 { return idfOf(st, term) }
+
+// idfOf is BM25's inverse document frequency, over whichever source answered.
+func idfOf(src termSource, term string) float64 {
+	n, _ := src.corpus()
+	d := float64(src.df(term))
+	return math.Log(1 + (float64(n)-d+0.5)/(d+0.5))
 }
 
 // score returns a document's BM25 score for the query terms; 0 means no term matched.
 func (st *lexicalStats) score(qterms []string, path string) float64 {
-	counts, ok := st.tf[path]
-	if !ok || st.avgdl == 0 {
+	return scoreOf(st, qterms, path)
+}
+
+// scoreOf is BM25 for one document, over whichever source answered.
+//
+// It asks the source for each query term's posting in that document. For the term whose
+// stream yielded the document that lookup is already paid for; for the others it is one
+// point lookup each — performed for documents that were PULLED, which is at most the
+// consumer's seats, never the corpus.
+func scoreOf(src termSource, qterms []string, path string) float64 {
+	_, avgdl := src.corpus()
+	if avgdl == 0 {
 		return 0
 	}
-	dl := float64(st.dl[path])
-	var s float64
+	var s, dl float64
+	var out float64
 	for _, t := range qterms {
-		f := float64(counts[t].count)
-		if f == 0 {
+		p, ok := src.at(t, path)
+		if !ok || p.count == 0 {
 			continue
 		}
-		s += st.idf(t) * (f * (bm25K1 + 1)) / (f + bm25K1*(1-bm25B+bm25B*dl/st.avgdl))
+		dl = float64(p.dl)
+		f := float64(p.count)
+		s += idfOf(src, t) * (f * (bm25K1 + 1)) / (f + bm25K1*(1-bm25B+bm25B*dl/avgdl))
 	}
-	return s
+	out = s
+	return out
 }
 
 // lexicalHit is one BM25-scored document. Where in it the score's terms are is not
@@ -591,24 +709,57 @@ type lexicalHit struct {
 	Score float64
 }
 
-// lexicalRank returns every document with a non-zero BM25 score, best first.
-// Ties break on path so the order is deterministic. qterms is the caller's one
-// split, shared with termCoverage and the statistics read.
-func lexicalRank(st *lexicalStats, qterms []string) []lexicalHit {
-	if len(qterms) == 0 {
-		return nil
-	}
-	out := make([]lexicalHit, 0, st.n)
-	for path := range st.tf {
-		if s := st.score(qterms, path); s > 0 {
-			out = append(out, lexicalHit{Path: path, Score: s})
+// termStream is the term retrieval: the documents a query's terms name, yielded one at a
+// time, with the BM25 score of each.
+//
+// # The order, and why it is this one
+//
+// The query's terms, MOST INFORMATIVE FIRST — idf descending, ties on the term text so a
+// trace is reproducible — and within each term, its documents NEWEST FIRST, which is the
+// order the postings' keys impose and not something sorted here. A document already
+// yielded under an earlier term is skipped.
+//
+// The two halves answer two different questions and neither is a fallback for the other.
+// Taking the terms in idf order is what keeps a rare term's documents from being crowded
+// out: they arrive before a term that occurs everywhere gets to offer anything. Taking a
+// term's documents newest first is what decides the case idf cannot — a term that carries
+// no information scores its documents alike, so the order IS the result, and the answer
+// "the newest ones" is one a reader can name. It used to be "the ones whose paths sort
+// first", which is not.
+//
+// # It does not know how many are wanted
+//
+// No seat count reaches here, nothing is truncated and nothing is sorted by anything a
+// consumer asked for. A consumer that has what it needs stops ranging; the streams close
+// behind it. Both worst cases end by the same mechanism and there is no third: a term in
+// one document ends because its stream ends, and a term in every document ends because
+// the consumer stopped pulling. No threshold on df, no stop-word list, no special case.
+func termStream(src termSource, qterms []string) iter.Seq[lexicalHit] {
+	return func(yield func(lexicalHit) bool) {
+		if src == nil || len(qterms) == 0 {
+			return
+		}
+		if n, avgdl := src.corpus(); n == 0 || avgdl == 0 {
+			return
+		}
+		seen := make(map[string]struct{})
+		for _, ts := range rankedTermsOf(src, qterms) {
+			if !ts.Present {
+				continue
+			}
+			for p := range src.stream(ts.Term) {
+				if _, dup := seen[p.path]; dup {
+					continue
+				}
+				seen[p.path] = struct{}{}
+				score := scoreOf(src, qterms, p.path)
+				if score <= 0 {
+					continue
+				}
+				if !yield(lexicalHit{Path: p.path, Score: score}) {
+					return
+				}
+			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Score != out[j].Score {
-			return out[i].Score > out[j].Score
-		}
-		return out[i].Path < out[j].Path
-	})
-	return out
 }

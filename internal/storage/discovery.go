@@ -3,6 +3,7 @@ package storage
 import (
 	"fmt"
 	"io/fs"
+	"iter"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/go-git/go-git/v5/utils/merkletrie"
 	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/index"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 )
 
 // FileChange describes a file modified since a point in time/history.
@@ -195,10 +197,44 @@ func (s *FSGitStorage) ListFilesSince(namespace, projectName, since string) ([]F
 // (case-insensitive substring). searchIn is one of "filename", "content", or
 // "both" (default). Content matches include a short context snippet.
 //
+// It is the walk's SINK for exact mode: it takes what the walk yields until it has
+// search.PhraseSeats of them and stops. The same walk is streamed by the hybrid path's
+// substring derivation, seated at the same number, which is what makes hybrid recall a
+// strict superset of exact recall rather than something that happens to hold — one walk,
+// one ceiling, two consumers.
+//
 // The query arrives as a document.Query, which cannot be empty — NewQuery refused
 // it where the text entered — so the "query is required" check this function used
 // to make is a state its parameter cannot express.
 func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document.Query, searchIn string) ([]SearchMatch, error) {
+	found, err := s.walkMatches(namespace, projectName, query, searchIn)
+	if err != nil {
+		return nil, err
+	}
+	matches := []SearchMatch{}
+	for m := range found {
+		if len(matches) >= search.PhraseSeats {
+			break
+		}
+		matches = append(matches, m)
+	}
+	return matches, nil
+}
+
+// walkMatches is the substring walk, as a STREAM: every managed file whose name and/or
+// content contains the query, in walk order, yielded as it is found.
+//
+// # It reads no further than it is pulled
+//
+// The read that decides whether a file matches is inside the walk, so a consumer that
+// stops taking stops the reading with it: the walk is abandoned at the file after the
+// last one taken. That is the whole reason this is a stream — a walk that built the
+// population first would read every matching file in the corpus to hand back a bounded
+// slice, which is work following the corpus.
+//
+// It is told nothing about how many are wanted. The two consumers — exact mode and the
+// hybrid path's substring derivation — each apply their own ceiling by letting go.
+func (s *FSGitStorage) walkMatches(namespace, projectName string, query document.Query, searchIn string) (iter.Seq[SearchMatch], error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
 		return nil, err
@@ -211,7 +247,6 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document
 	}
 
 	q := strings.ToLower(query.Text())
-	matches := []SearchMatch{}
 
 	// Full-text fast path (I2, decision A — gated-walk): when content is searched,
 	// the query has at least one bigram, and the project's derivative index is
@@ -248,85 +283,101 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document
 		}
 	}
 
-	walkErr := filepath.WalkDir(projectPath, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if p != projectPath && derivativeWalkSkipDir(d.Name()) {
-				return filepath.SkipDir
+	return func(yield func(SearchMatch) bool) {
+		// errStopWalk ends the walk when the consumer has what it wants. WalkDir has
+		// no other way to be told, and SkipAll would be indistinguishable from a real
+		// early exit in the error it returns.
+		stopped := false
+		walkErr := filepath.WalkDir(projectPath, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
 			}
-			return nil
-		}
-		if derivativeWalkSkipFile(d.Name()) {
-			return nil
-		}
+			if d.IsDir() {
+				if p != projectPath && derivativeWalkSkipDir(d.Name()) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if derivativeWalkSkipFile(d.Name()) {
+				return nil
+			}
 
-		rel, relErr := filepath.Rel(projectPath, p)
-		if relErr != nil {
-			return nil
-		}
-		rel = filepath.ToSlash(rel)
+			rel, relErr := filepath.Rel(projectPath, p)
+			if relErr != nil {
+				return nil
+			}
+			rel = filepath.ToSlash(rel)
 
-		nameMatch := strings.Contains(strings.ToLower(rel), q)
+			nameMatch := strings.Contains(strings.ToLower(rel), q)
 
-		contentMatch := false
-		snippet := ""
-		// The line the match is on, found where the match was found. This walk has the
-		// document open — it read it to decide whether it matches at all — so the line
-		// is the line the words were seen on, and there is nothing to look up, nothing
-		// to check the bytes against, and no window in which a record could describe
-		// other bytes.
-		matchLine := 0
-		if searchesContent {
-			// Gate the content read on the index: skip only when it definitively
-			// knows this file cannot contain the query (record present AND its
-			// bigram set lacks one of the query's). Absent record / read error →
-			// read (safe). This is the only place the fast path diverges from the
-			// fallback's work, never from its result.
-			read := true
-			if gate {
-				if rec, found, gerr := ix.GetRecord(rel); gerr == nil && found && !rec.ContainsAllBigrams(queryBigrams) {
-					read = false
+			contentMatch := false
+			snippet := ""
+			// The line the match is on, found where the match was found. This walk has
+			// the document open — it read it to decide whether it matches at all — so
+			// the line is the line the words were seen on, and there is nothing to look
+			// up, nothing to check the bytes against, and no window in which a record
+			// could describe other bytes.
+			matchLine := 0
+			if searchesContent {
+				// Gate the content read on the index: skip only when it definitively
+				// knows this file cannot contain the query (record present AND its
+				// bigram set lacks one of the query's). Absent record / read error →
+				// read (safe). This is the only place the fast path diverges from the
+				// fallback's work, never from its result.
+				read := true
+				if gate {
+					if rec, found, gerr := ix.GetRecord(rel); gerr == nil && found && !rec.ContainsAllBigrams(queryBigrams) {
+						read = false
+					}
+				}
+				if read {
+					data, readErr := os.ReadFile(p)
+					if readErr == nil && strings.Contains(strings.ToLower(string(data)), q) {
+						contentMatch = true
+						snippet, matchLine = makeSnippet(string(data), q)
+					}
 				}
 			}
-			if read {
-				data, readErr := os.ReadFile(p)
-				if readErr == nil && strings.Contains(strings.ToLower(string(data)), q) {
-					contentMatch = true
-					snippet, matchLine = makeSnippet(string(data), q)
-				}
-			}
-		}
 
-		// A filename-only match names no position in the document — the query's words
-		// are not in it — so its offset stays 0, which is this path's one spelling of
-		// "no position was determined".
-		switch searchIn {
-		case "filename":
-			if nameMatch {
-				matches = append(matches, SearchMatch{Path: rel})
-			}
-		case "content":
-			if contentMatch {
-				matches = append(matches, SearchMatch{Path: rel, Snippet: snippet, Offset: matchLine})
-			}
-		default: // both
-			if nameMatch || contentMatch {
-				m := SearchMatch{Path: rel, Snippet: snippet}
+			// A filename-only match names no position in the document — the query's
+			// words are not in it — so its offset stays 0, which is this path's one
+			// spelling of "no position was determined".
+			var m SearchMatch
+			switch searchIn {
+			case "filename":
+				if !nameMatch {
+					return nil
+				}
+				m = SearchMatch{Path: rel}
+			case "content":
+				if !contentMatch {
+					return nil
+				}
+				m = SearchMatch{Path: rel, Snippet: snippet, Offset: matchLine}
+			default: // both
+				if !nameMatch && !contentMatch {
+					return nil
+				}
+				m = SearchMatch{Path: rel, Snippet: snippet}
 				if contentMatch {
 					m.Offset = matchLine
 				}
-				matches = append(matches, m)
 			}
+			if !yield(m) {
+				stopped = true
+				return filepath.SkipAll
+			}
+			return nil
+		})
+		if walkErr != nil && !stopped {
+			// A walk that failed yields what it found and stops. The signature has no
+			// error to carry here — a stream ends, it does not report — and the two
+			// consumers both treat a short substring set the way they treat a small
+			// corpus. It is logged where it can be seen.
+			s.log().Warn("substring walk failed",
+				"namespace", namespace, "project", projectName, "err", walkErr)
 		}
-		return nil
-	})
-	if walkErr != nil {
-		return nil, fmt.Errorf("failed to search files: %w", walkErr)
-	}
-
-	return matches, nil
+	}, nil
 }
 
 // SearchFastpathStats returns the cumulative count of content-searching queries

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"iter"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -126,73 +127,64 @@ func (c *projectCorpus) Embedding(ctx context.Context, q search.Q) (*vector.Eval
 	return v, nil
 }
 
-// Terms is the term retrieval: every document whose terms the question matched, best
-// first, each pointing at the part of that document which best answers the question,
-// and carrying that part's words.
+// Terms is the term retrieval, as a STREAM: the documents the query's terms name, most
+// informative term first and within each term newest first, each pointing at the part of
+// that document which best answers the question and carrying that part's words.
+//
+// # It is not told how many are wanted
+//
+// It reads no seat count, truncates nothing and sorts nothing by anything a consumer
+// asked for. What it yields, it yields because the postings hold it; what stops it is the
+// consumer letting go. The work a document costs — its remaining terms' postings, the
+// read that finds its answering part, the words of that part — is paid at the moment it
+// is yielded and therefore only for documents something took.
 //
 // # Where it points, and why not at the term
 //
-// At the part the document's OWN chunk vectors say is closest to what was asked — not
-// at the line the matched term is on. A term's position is where the WORD is, not where
-// the ANSWER is: 1820fec measured a judgement being shown a document's title and tags
-// while the sentence it answered with sat at line 36. The document is scored whole by
-// BM25 and determines no passage, so the passage is asked of the one thing that
-// measures passages.
+// At the part the document's OWN chunk vectors say is closest to what was asked — not at
+// the line the matched term is on. A term's position is where the WORD is, not where the
+// ANSWER is: 1820fec measured a judgement being shown a document's title and tags while
+// the sentence it answered with sat at line 36. The document is scored whole by BM25 and
+// determines no passage, so the passage is asked of the one thing that measures passages.
 //
 // A document whose parts cannot be measured — no embedder, a backend that would not
 // answer, a document the indexer has not reached — points at NO position: line 0, the
 // head of the file, and a chunk with no part. 0 is this path's one spelling of "no
 // position was determined" and it is never a claim that the answer is on line 0.
 //
-// # It reads the documents it points at
-//
-// One read per document it retrieves, at most the field's seats of them, and it is the
-// same read the answer used to make afterwards for the same documents. The words go on
-// the chunk, so nothing reads them again: not the judge, not the answer.
-//
 // # Best-effort
 //
-// A project whose statistics cannot be read retrieves nothing. A missing term
-// retrieval degrades recall; it must never fail a search.
-func (c *projectCorpus) Terms(q search.Q) []search.Retrieved {
-	if c.termsRun {
-		return c.terms
-	}
-	c.termsRun = true
-
-	// The ONE split of the question's text on the term side: termCoverage and
-	// lexicalRank take this slice rather than re-splitting the string.
-	qterms := lexicalTokens(q.Text())
-	stats := c.s.lexicalStatsFor(c.namespace, c.project, qterms)
-	if stats == nil || stats.n == 0 {
-		// No term table means no measurement — NOT "every term is absent". Reporting
-		// the latter would make an unavailable index indistinguishable from a query
-		// whose words the corpus does not use.
-		return nil
-	}
-	c.coverage = stats.termCoverage(qterms)
-	ranked := lexicalRank(stats, qterms)
-	// The retrieval bounds its own work at the field's seats. It is not how the bound
-	// is enforced — the gate applies it too — so a retrieval that got this wrong would
-	// waste its own time and could not widen what is held.
-	if n := q.Seats(); n > 0 && len(ranked) > n {
-		ranked = ranked[:n]
-	}
-	out := make([]search.Retrieved, 0, len(ranked))
-	for _, h := range ranked {
-		at, err := c.answeringPart(q, h.Path)
-		if err != nil {
-			// The only ways this can fail are an empty path and a line below zero,
-			// neither of which the scoring can produce. Reported rather than repaired.
-			c.s.log().Debug("term retrieval: position names nothing",
-				slog.String("path", h.Path), slog.String("reason", err.Error()))
-			continue
+// A project whose statistics cannot be read yields nothing. A missing term retrieval
+// degrades recall; it must never fail a search.
+func (c *projectCorpus) Terms(q search.Q) iter.Seq[search.Retrieved] {
+	return func(yield func(search.Retrieved) bool) {
+		// The ONE split of the question's text on the term side: the coverage and the
+		// stream take this slice rather than re-splitting the string.
+		qterms := lexicalTokens(q.Text())
+		src := c.s.termSourceFor(c.namespace, c.project, qterms)
+		if src == nil {
+			// No term table means no measurement — NOT "every term is absent".
+			// Reporting the latter would make an unavailable index indistinguishable
+			// from a query whose words the corpus does not use.
+			return
 		}
-		c.byTerms[h.Path] = h.Score
-		out = append(out, search.Retrieved{At: at, Score: h.Score})
+		c.coverage = coverageOf(src, qterms)
+		for h := range termStream(src, qterms) {
+			at, err := c.answeringPart(q, h.Path)
+			if err != nil {
+				// The only ways this can fail are an empty path and a line below
+				// zero, neither of which the scoring can produce. Reported rather
+				// than repaired.
+				c.s.log().Debug("term retrieval: position names nothing",
+					slog.String("path", h.Path), slog.String("reason", err.Error()))
+				continue
+			}
+			c.byTerms[h.Path] = h.Score
+			if !yield(search.Retrieved{At: at, Score: h.Score}) {
+				return
+			}
+		}
 	}
-	c.terms = out
-	return out
 }
 
 // answeringPart is the part of a document that best answers the question, with its
@@ -212,58 +204,72 @@ func (c *projectCorpus) answeringPart(q search.Q, path string) (document.Chunk, 
 		c.chunkText(path, v.Best.StartLine, v.Best.EndLine))
 }
 
-// Meanings is the cosine retrieval: the part of each file whose vector is closest to
-// the question's, best first, carrying the vector it was measured by.
+// Meanings is the cosine retrieval, as a STREAM: the part of each file whose vector is
+// closest to the question's, best first, carrying the vector it was measured by and the
+// words of the part it measured.
 //
-// It returns the chunk and not a number. The evaluation is the QUESTION's, computed
-// where the candidate is made, so there is no way for a retrieval to assert a
-// similarity nothing measured.
-func (c *projectCorpus) Meanings(_ context.Context, q search.Q) ([]document.Chunk, error) {
+// # What streaming does and does not save here
+//
+// It saves the per-document work after the seats fill: the record rebuilt through the
+// stored-chunk constructor, and the read that takes the part's words. It does NOT save
+// the scan. A cosine ranking has no first element until every stored part has been
+// scored — vectorSearchChunks walks the whole store (st.ForEachChunk) because that is
+// what "closest" means — so the ordering exists before the stream does. That is a
+// property of the measurement and not of this seam, and it is stated rather than dressed
+// up: the stream here yields an order that was computed, where the term stream yields an
+// order that was stored.
+//
+// It returns the chunk and not a number. The evaluation is the QUESTION's, computed where
+// the candidate is made, so there is no way for a retrieval to assert a similarity
+// nothing measured.
+func (c *projectCorpus) Meanings(_ context.Context, q search.Q) (iter.Seq[document.Chunk], error) {
 	if c.st == nil {
 		// The project has nothing embedded yet. The backend is available, so this is
 		// not a degradation — there is simply nothing to retrieve.
-		return nil, nil
+		return func(func(document.Chunk) bool) {}, nil
 	}
 	dq, err := document.NewQuery(q.Text(), q.Vector())
 	if err != nil {
 		return nil, err
 	}
-	results, err := c.s.vectorSearchChunks(c.st, dq, q.Seats())
+	results, err := c.s.vectorSearchChunks(c.st, dq)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]document.Chunk, 0, len(results))
-	for _, r := range results {
-		v := c.s.chunkVecsForPath(c.st, r.Path, dq, document.Chunk{})
-		if !v.Found {
-			continue
+	return func(yield func(document.Chunk) bool) {
+		for _, r := range results {
+			v := c.s.chunkVecsForPath(c.st, r.Path, dq, document.Chunk{})
+			if !v.Found {
+				continue
+			}
+			// The record holds a span and a vector and no words, so the part is built
+			// again with the words it spans. This is the one read a meaning candidate
+			// costs, and it is paid when the candidate is yielded.
+			best := v.BestChunk
+			at, cerr := document.NewStoredChunk(best.File(), best.Part().Ordinal(), best.Span(),
+				best.Vector(), c.chunkText(r.Path, r.StartLine, r.EndLine))
+			if cerr != nil {
+				c.s.log().Debug("meaning retrieval: part names nothing",
+					slog.String("path", r.Path), slog.String("reason", cerr.Error()))
+				continue
+			}
+			c.meaning[r.Path] = r
+			if !yield(at) {
+				return
+			}
 		}
-		// The record holds a span and a vector and no words, so the part is built
-		// again with the words it spans. This is the one read a meaning candidate
-		// costs, and it is the read the answer used to make for the same part after
-		// the ranking was over.
-		best := v.BestChunk
-		at, cerr := document.NewStoredChunk(best.File(), best.Part().Ordinal(), best.Span(),
-			best.Vector(), c.chunkText(r.Path, r.StartLine, r.EndLine))
-		if cerr != nil {
-			c.s.log().Debug("meaning retrieval: part names nothing",
-				slog.String("path", r.Path), slog.String("reason", cerr.Error()))
-			continue
-		}
-		c.meaning[r.Path] = r
-		out = append(out, at)
-	}
-	return out, nil
+	}, nil
 }
 
-// Phrase is the substring walk: every document that contains the question's words, in
-// walk order, each at the line those words are on, carrying them in their context.
+// Phrase is the substring walk, as a STREAM: every document that contains the question's
+// words, in walk order, each at the line those words are on, carrying them in context.
 //
-// # It reads nothing extra
+// # It reads nothing extra, and it reads no further than it is pulled
 //
-// The walk opened every document it matched — that is how it decided they match — and
-// it produced the line and the excerpt while it had them open. So what this returns is
-// what the walk already made, turned into positions; the walk's rows are remembered
+// The walk opens a document to decide whether it matches — that is what matching means
+// here — and produces the line and the excerpt while it has it open. So what this yields
+// is what the walk already made, turned into positions; and because the walk is itself a
+// stream, a consumer that stops taking stops the reading. The walk's rows are remembered
 // beside it because the ANSWER asks which documents it retrieved, and that is the
 // retrieval's business rather than a candidate's.
 //
@@ -273,29 +279,31 @@ func (c *projectCorpus) Meanings(_ context.Context, q search.Q) ([]document.Chun
 // line 0, no words. The contract says exactly this (docs/contracts/mcp-v1.md:486-488),
 // and it is why the phrase instrument's one value is containment rather than a
 // measurement of anything.
-func (c *projectCorpus) Phrase(q search.Q) ([]search.Retrieved, error) {
+func (c *projectCorpus) Phrase(q search.Q) (iter.Seq[search.Retrieved], error) {
 	dq, err := document.NewQuery(q.Text(), nil)
 	if err != nil {
 		return nil, err
 	}
-	found, err := c.s.SearchFiles(c.namespace, c.project, dq, q.SearchIn().String())
+	found, err := c.s.walkMatches(c.namespace, c.project, dq, q.SearchIn().String())
 	if err != nil {
 		return nil, err
 	}
-	out := make([]search.Retrieved, 0, len(found))
-	for _, m := range found {
-		at, cerr := document.NewChunk(document.NewFileRef(m.Path), document.Part{}, m.Offset, m.Snippet)
-		if cerr != nil {
-			c.s.log().Debug("phrase retrieval: position names nothing",
-				slog.String("path", m.Path), slog.String("reason", cerr.Error()))
-			continue
+	return func(yield func(search.Retrieved) bool) {
+		for m := range found {
+			at, cerr := document.NewChunk(document.NewFileRef(m.Path), document.Part{}, m.Offset, m.Snippet)
+			if cerr != nil {
+				c.s.log().Debug("phrase retrieval: position names nothing",
+					slog.String("path", m.Path), slog.String("reason", cerr.Error()))
+				continue
+			}
+			c.phrase[m.Path] = m
+			// Containment is not a measurement: the walk answers yes, and 1 is the
+			// whole of what it measured. Nothing reads it — see Q.ToCexact.
+			if !yield(search.Retrieved{At: at, Score: 1}) {
+				return
+			}
 		}
-		c.phrase[m.Path] = m
-		// Containment is not a measurement: the walk answers yes, and 1 is the whole
-		// of what it measured. Nothing reads it — see Q.ToCexact.
-		out = append(out, search.Retrieved{At: at, Score: 1})
-	}
-	return out, nil
+	}, nil
 }
 
 // Judge is the reranker this deployment has, or nil for one that has none.

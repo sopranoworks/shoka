@@ -16,7 +16,14 @@ func lexIndex(t *testing.T) *Index {
 }
 
 func doc(dl int, terms ...string) LexDoc {
-	ld := LexDoc{DL: dl}
+	return dated("99999999", dl, terms...)
+}
+
+// dated is doc with an explicit ordering key, for the tests whose subject is the order a
+// term's documents arrive in. The key is opaque here — this package neither derives nor
+// interprets it — so a test that wants "newer" writes a smaller one.
+func dated(order string, dl int, terms ...string) LexDoc {
+	ld := LexDoc{DL: dl, Order: order}
 	for i, t := range terms {
 		ld.Terms = append(ld.Terms, LexTerm{Term: t, Count: i + 1, Line: i * 10})
 	}
@@ -25,11 +32,20 @@ func doc(dl int, terms ...string) LexDoc {
 
 func df(t *testing.T, idx *Index, term string) int {
 	t.Helper()
-	got, err := idx.LexPostings([]string{term})
+	got, err := idx.LexDF([]string{term})
 	if err != nil {
-		t.Fatalf("postings: %v", err)
+		t.Fatalf("df: %v", err)
 	}
-	return len(got[term])
+	return got[term]
+}
+
+// postingsOf drains a term's stream, for the tests that want the whole range.
+func postingsOf(idx *Index, term string) []LexPosting {
+	var out []LexPosting
+	for p := range idx.LexStream(term) {
+		out = append(out, p)
+	}
+	return out
 }
 
 // TestDocumentFrequencyIsTheSizeOfThePostingRange is the property the whole design rests
@@ -64,11 +80,7 @@ func TestDocumentFrequencyIsTheSizeOfThePostingRange(t *testing.T) {
 
 	// The posting carries the document's own length, so one range scan answers
 	// everything BM25 asks about the pair.
-	ps, err := idx.LexPostings([]string{"beacon"})
-	if err != nil {
-		t.Fatalf("postings: %v", err)
-	}
-	for _, p := range ps["beacon"] {
+	for _, p := range postingsOf(idx, "beacon") {
 		want := 10
 		if p.Path == "b.md" {
 			want = 20
@@ -196,5 +208,99 @@ func TestAnIndexWrittenBeforeTheStatisticsIsDistinguishable(t *testing.T) {
 	}
 	if got := df(t, old, "anything"); got != 0 {
 		t.Fatalf("df = %d over an index with no postings, want 0", got)
+	}
+}
+
+// TestATermsDocumentsArriveInOrderingKeyOrder is §3's property at the layer that holds
+// it: the stream's order is the KEY's, not the path's, and nothing sorts.
+//
+// The keys here are opaque eight-byte strings — this package derives none and interprets
+// none — so the fixture writes them directly, smallest meaning "arrives first". Written in
+// path order and in a scrambled key order, so a stream that fell back to the path fails.
+func TestATermsDocumentsArriveInOrderingKeyOrder(t *testing.T) {
+	idx := lexIndex(t)
+	// path order:  a.md  b.md  c.md  d.md
+	// key order:   c.md  a.md  d.md  b.md
+	for _, w := range []struct{ path, order string }{
+		{"a.md", "20000000"},
+		{"b.md", "40000000"},
+		{"c.md", "10000000"},
+		{"d.md", "30000000"},
+	} {
+		if err := idx.PutRecord(w.path, IndexRecord{Etag: "1"}, dated(w.order, 10, "beacon")); err != nil {
+			t.Fatalf("put %s: %v", w.path, err)
+		}
+	}
+
+	var got []string
+	for p := range idx.LexStream("beacon") {
+		got = append(got, p.Path)
+	}
+	want := []string{"c.md", "a.md", "d.md", "b.md"}
+	if len(got) != len(want) {
+		t.Fatalf("stream = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("stream = %v, want %v — the key decides, not the path", got, want)
+		}
+	}
+
+	// And the path comes back whole: the ordering key sits in front of it in the key
+	// and must not leak into it.
+	if p, ok := idx.LexPostingAt("beacon", "10000000", "c.md"); !ok || p.Path != "c.md" || p.DL != 10 {
+		t.Fatalf("point lookup = %+v, %v", p, ok)
+	}
+	if _, ok := idx.LexPostingAt("beacon", "99999999", "c.md"); ok {
+		t.Fatalf("a lookup under the wrong ordering key must find nothing")
+	}
+}
+
+// TestAStreamStopsWhereTheConsumerStops. The source is never told how many are wanted;
+// what decides is the consumer letting go, and what is decoded is what was pulled.
+func TestAStreamStopsWhereTheConsumerStops(t *testing.T) {
+	idx := lexIndex(t)
+	for i := 0; i < 50; i++ {
+		path := string(rune('a'+i/26)) + string(rune('a'+i%26)) + ".md"
+		if err := idx.PutRecord(path, IndexRecord{Etag: "1"}, dated("50000000", 10, "everywhere")); err != nil {
+			t.Fatalf("put: %v", err)
+		}
+	}
+	if got := df(t, idx, "everywhere"); got != 50 {
+		t.Fatalf("df = %d, want 50", got)
+	}
+
+	pulled := 0
+	for range idx.LexStream("everywhere") {
+		pulled++
+		if pulled == 7 {
+			break
+		}
+	}
+	if pulled != 7 {
+		t.Fatalf("pulled %d, want 7 — the stream yields until the consumer stops", pulled)
+	}
+}
+
+// TestARewriteMovesEveryPostingWhenTheOrderChanges. The ordering key is part of the key,
+// so a document whose key changed has its postings somewhere else — and the old ones must
+// go, or the term's range holds it twice and df counts it twice.
+func TestARewriteMovesEveryPostingWhenTheOrderChanges(t *testing.T) {
+	idx := lexIndex(t)
+	if err := idx.PutRecord("a.md", IndexRecord{Etag: "1"}, dated("50000000", 10, "beacon")); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if err := idx.PutRecord("a.md", IndexRecord{Etag: "2"}, dated("10000000", 12, "beacon")); err != nil {
+		t.Fatalf("rewrite: %v", err)
+	}
+	if got := df(t, idx, "beacon"); got != 1 {
+		t.Fatalf("df = %d, want 1 — the posting moved, it was not duplicated", got)
+	}
+	ps := postingsOf(idx, "beacon")
+	if len(ps) != 1 || ps[0].Path != "a.md" || ps[0].DL != 12 {
+		t.Fatalf("postings = %+v", ps)
+	}
+	if _, ok := idx.LexPostingAt("beacon", "50000000", "a.md"); ok {
+		t.Fatalf("the posting under the old ordering key must be gone")
 	}
 }
