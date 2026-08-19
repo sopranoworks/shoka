@@ -2,13 +2,13 @@ package librarian
 
 import (
 	"context"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sopranoworks/shoka/pkg/doctime"
 )
 
 // Hit is one search result. Offset is the 0-based line of the first match,
@@ -56,180 +56,71 @@ type Hit struct {
 	ChunkOffset *int
 }
 
-// DateLabel returns a hit's YYYY-MM-DD recency label, filename date FIRST (a date
-// written into the filename is the meaningful, stable signal) and the git commit
-// time (Hit.Modified, set by the product adapter) as the fallback for files that
-// carry no filename date. "" when neither is known. This is the single date source
-// used by BOTH the search annotation (Phase A) and the recency-slot selection
-// (Phase 2), so they never disagree. Commit-time is the fallback, not the primary,
-// because a freshly-ingested dated document is committed "now" — its filename date,
-// not its commit time, is what a reader means by its date.
+// recordOf is how a Hit's half of the rule's step 2 reaches the rule: the commit time
+// the product-side adapter filled in, and whether it filled one in at all. The zero
+// value means the adapter could not supply one (populateModified's best-effort miss,
+// or a corpus with no store behind it), which is exactly "the record cannot place this
+// document" — the rule's own condition, not a sentinel invented here.
+func recordOf(h Hit) func() (time.Time, bool) {
+	return func() (time.Time, bool) { return h.Modified, !h.Modified.IsZero() }
+}
+
+// DateLabel returns a hit's YYYY-MM-DD recency label: the date written into its name
+// FIRST (a date written into the filename is the meaningful, stable signal), the
+// commit time (Hit.Modified, set by the product adapter) as the fallback for files
+// that carry no such date, and "" when neither can place it. This is the single date
+// source used by BOTH the search annotation (Phase A) and the recency-slot selection
+// (Phase 2), so they never disagree.
+//
+// The rule itself is not here. It is doctime.Of — the same function the store derives
+// its ordering key with (internal/storage/recency.go) — so "filename first, commit
+// time as the fallback, neither is an answer" is one derivation with two callers
+// rather than two implementations kept in step by a parity test. What is here is what
+// this caller DOES with the answer: renders it as a day. The store renders the same
+// answer as an ordering key, which is the whole of the difference between them.
 func DateLabel(h Hit) string {
-	if d := filenameDate(h.Path); d != "" {
+	day, named := doctime.Parse(h.Path)
+	when := doctime.Of(day, named, doctime.FromTheName, recordOf(h))
+	if d, ok := when.Named(); ok {
 		return d
 	}
-	if !h.Modified.IsZero() {
-		return h.Modified.Format("2006-01-02")
+	if at, ok := when.Landed(); ok {
+		return at.Format("2006-01-02")
 	}
 	return ""
 }
 
-// HitLater reports whether a is temporally later than b: the filename-date DAY
-// (DateLabel) FIRST — the meaningful, stable signal — then the git commit time
-// (Hit.Modified) as the SAME-DAY tie-break. Strict: equal day AND equal/zero commit
-// time ⇒ false (no ordering). Commit time NEVER overrides the day, so a freshly
-// ingested old-dated document (old filename prefix, new commit time) still loses on
-// the day comparison before commit time is ever consulted — the design's reason for
-// filename-day primacy is preserved. Used by both selection call sites (the recency
-// slot and the truncation guarantee) so they order same-day documents identically.
+// HitLater reports whether a is temporally later than b: the DAY (DateLabel) FIRST —
+// the meaningful, stable signal — then the commit time as the SAME-DAY tie-break.
+// Strict: equal day AND equal/zero commit time ⇒ false (no ordering). Commit time
+// NEVER overrides the day, so a freshly ingested old-dated document (old filename
+// prefix, new commit time) still loses on the day comparison before commit time is
+// ever consulted — the design's reason for filename-day primacy is preserved. Used by
+// both selection call sites (the recency slot and the truncation guarantee) so they
+// order same-day documents identically.
+//
+// Both steps go through the rule, and the second one deliberately: the tie-break asks
+// doctime for the instant at ToTheInstant depth rather than reading Hit.Modified, so
+// there is no second place that decides when the record is consulted. A hit the record
+// cannot place answers the zero instant there, which is what Modified held before —
+// the comparison is unchanged, and it is now the rule making it.
 func HitLater(a, b Hit) bool {
 	da, db := DateLabel(a), DateLabel(b)
 	if da != db {
 		return da > db
 	}
-	return a.Modified.After(b.Modified)
+	return instantOf(a).After(instantOf(b))
 }
 
-// Date-plausibility bounds for a filename date label: a sane document-era year and
-// in-range month/day. The year bound is the real safety lever for the compact form
-// (a bare 8-digit run) — it trims most non-date digit runs; month/day do the rest.
-const (
-	dateMinYear = 1900
-	dateMaxYear = 2999
-)
-
-// filenameDate extracts a normalized YYYY-MM-DD date written into the basename of
-// path, or "" if the basename carries no parseable date. It generalizes beyond the
-// original leading-`YYYY-MM-DD`-only rule to the date forms a general-purpose
-// document system should read, judged on parse-safety (see the design report), not
-// on any one operator's naming convention.
-//
-// Resolution order — a LEADING anchor takes precedence, then a bounded embedded date:
-//  1. Leading separated  YYYY<sep>MM<sep>DD  with sep the same char in {- _ .}
-//     (ISO 8601 extended is the '-' case; '_'/'.' are the alt-separator forms).
-//  2. Leading compact     YYYYMMDD           (ISO 8601 basic), digit-bounded.
-//  3. The first bounded hyphenated  YYYY-MM-DD  occurring later in the basename
-//     (e.g. report-2026-07-22-foo.md). Only the self-identifying hyphenated form is
-//     scanned non-leading; an embedded compact 8-digit run or _/. group is far more
-//     likely a non-date token (id, hash, version) than a date, so those are not.
-//
-// Every accepted form is validated for plausibility (dateMinYear..dateMaxYear,
-// month 01-12, day 01-31), so a non-date digit run (12345678-, an out-of-range
-// 2026-77-99) is rejected and falls through to the commit-time fallback. The
-// leading '-' case is a strict subset of the original behavior, so existing
-// `YYYY-MM-DD-slug` filenames parse bit-for-bit as before. Pure string work — no
-// storage or git dependency, so it stays inside pkg/librarian.
-func filenameDate(path string) string {
-	base := path
-	if i := strings.LastIndexByte(base, '/'); i >= 0 {
-		base = base[i+1:]
-	}
-	if d, ok := leadingSeparatedDate(base); ok {
-		return d
-	}
-	if d, ok := leadingCompactDate(base); ok {
-		return d
-	}
-	if d, ok := embeddedHyphenatedDate(base); ok {
-		return d
-	}
-	return ""
+// instantOf is step 2 asked for outright: the instant the record places this hit at,
+// or the zero time when it cannot place it (because the record has nothing, or because
+// the name is what placed the document and a day is not an instant). It is HitLater's
+// tie-break and nothing else calls it.
+func instantOf(h Hit) time.Time {
+	day, named := doctime.Parse(h.Path)
+	at, _ := doctime.Of(day, named, doctime.ToTheInstant, recordOf(h)).Landed()
+	return at
 }
-
-// leadingSeparatedDate parses a leading YYYY<sep>MM<sep>DD where sep is the SAME
-// character at both positions and one of {- _ .}. Requires zero-padded fields, a
-// right boundary (non-digit or end) after the day so a longer run is not misread,
-// and a plausible date. Normalizes the separator to '-'.
-func leadingSeparatedDate(base string) (string, bool) {
-	if len(base) < 10 {
-		return "", false
-	}
-	sep := base[4]
-	if !isDateSep(sep) || base[7] != sep {
-		return "", false
-	}
-	if !allDigits(base[0:4]) || !allDigits(base[5:7]) || !allDigits(base[8:10]) {
-		return "", false
-	}
-	if !rightBoundary(base, 10) {
-		return "", false
-	}
-	return normalizedDate(base[0:4], base[5:7], base[8:10])
-}
-
-// leadingCompactDate parses a leading YYYYMMDD (ISO 8601 basic): exactly 8 leading
-// digits with a right boundary (non-digit or end) — so 123456789- is not truncated
-// to an 8-digit "date" — and a plausible date. This form has the most
-// false-positive exposure (a bare digit run), so the plausibility check is what
-// makes it safe.
-func leadingCompactDate(base string) (string, bool) {
-	if len(base) < 8 || !allDigits(base[0:8]) {
-		return "", false
-	}
-	if !rightBoundary(base, 8) {
-		return "", false
-	}
-	return normalizedDate(base[0:4], base[4:6], base[6:8])
-}
-
-// embeddedHyphenatedDate scans for the first bounded YYYY-MM-DD (hyphenated ISO
-// extended only) occurring within base — e.g. report-2026-07-22-foo.md. Both sides
-// must be non-digit boundaries so an adjacent digit cannot shift a field, and the
-// date must be plausible. Deliberately restricted to the hyphenated form: an
-// embedded compact run or _/. group is too ambiguous to read mid-name.
-func embeddedHyphenatedDate(base string) (string, bool) {
-	for i := 0; i+10 <= len(base); i++ {
-		if i > 0 && isDigit(base[i-1]) {
-			continue // left boundary: year must not be preceded by a digit
-		}
-		if base[i+4] != '-' || base[i+7] != '-' {
-			continue
-		}
-		if !allDigits(base[i:i+4]) || !allDigits(base[i+5:i+7]) || !allDigits(base[i+8:i+10]) {
-			continue
-		}
-		if !rightBoundary(base, i+10) {
-			continue
-		}
-		if d, ok := normalizedDate(base[i:i+4], base[i+5:i+7], base[i+8:i+10]); ok {
-			return d, true
-		}
-	}
-	return "", false
-}
-
-// normalizedDate validates the (already all-digit) year/month/day fields against
-// the plausibility bounds and returns the canonical YYYY-MM-DD string, or ok=false
-// if the date is out of range.
-func normalizedDate(yStr, mStr, dStr string) (string, bool) {
-	y, _ := strconv.Atoi(yStr)
-	m, _ := strconv.Atoi(mStr)
-	d, _ := strconv.Atoi(dStr)
-	if y < dateMinYear || y > dateMaxYear || m < 1 || m > 12 || d < 1 || d > 31 {
-		return "", false
-	}
-	return fmt.Sprintf("%04d-%02d-%02d", y, m, d), true
-}
-
-func isDigit(c byte) bool   { return c >= '0' && c <= '9' }
-func isDateSep(c byte) bool { return c == '-' || c == '_' || c == '.' }
-
-// allDigits reports whether s is non-empty and every byte is an ASCII digit.
-func allDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if !isDigit(s[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-// rightBoundary reports whether index i is a right edge for a date token: the end of
-// s or a non-digit, so a longer digit run is never truncated into a spurious date.
-func rightBoundary(s string, i int) bool { return i >= len(s) || !isDigit(s[i]) }
 
 // Entry is one directory entry from a List.
 type Entry struct {

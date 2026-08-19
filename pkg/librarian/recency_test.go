@@ -42,64 +42,10 @@ func TestHitLater(t *testing.T) {
 	}
 }
 
-// TestFilenameDateForms pins the generalized filename date parser: which written
-// date forms are accepted (each normalized to YYYY-MM-DD), which are deliberately
-// rejected (→ "", so the caller falls back to git commit time), and the
-// false-positive cases the safety checks must reject.
-func TestFilenameDateForms(t *testing.T) {
-	cases := []struct {
-		name string
-		path string
-		want string
-	}{
-		// --- Accepted: leading separated (ISO extended + alt separators) ---
-		{"leading extended", "reports/2026-07-22-note.md", "2026-07-22"},
-		{"leading extended, no trailing slug", "reports/2026-07-22.md", "2026-07-22"},
-		{"leading extended, bare (whole basename)", "2026-07-22", "2026-07-22"},
-		{"leading underscore separator", "reports/2026_07_22-note.md", "2026-07-22"},
-		{"leading dot separator", "reports/2026.07.22-note.md", "2026-07-22"},
-		// --- Accepted: leading compact (ISO basic) ---
-		{"leading compact, hyphen delim", "reports/20260722-note.md", "2026-07-22"},
-		{"leading compact, underscore delim", "reports/20260722_note.md", "2026-07-22"},
-		{"leading compact, whole basename", "20260722.md", "2026-07-22"},
-		// --- Accepted: embedded hyphenated ---
-		{"embedded hyphenated after prefix", "reports/report-2026-07-22-foo.md", "2026-07-22"},
-		{"embedded hyphenated at end", "reports/notes-2026-07-22.md", "2026-07-22"},
-		// --- Precedence: leading anchor wins over a later date ---
-		{"leading beats embedded", "reports/2026-07-22-supersedes-2020-01-01.md", "2026-07-22"},
-
-		// --- Rejected: out-of-range (plausibility) → falls back to commit time ---
-		{"leading extended, month 77", "reports/2026-77-99-note.md", ""},
-		{"leading extended, month 13", "reports/2026-13-01-note.md", ""},
-		{"leading extended, day 32", "reports/2026-07-32-note.md", ""},
-		{"leading extended, day 00", "reports/2026-07-00-note.md", ""},
-		{"compact, month 56 (a plain 8-digit id)", "reports/12345678-note.md", ""},
-		{"compact, month 13", "reports/20261301-note.md", ""},
-		{"compact, day 32", "reports/20260732-note.md", ""},
-		{"compact, year below range", "reports/18991231-note.md", ""},
-		// --- Rejected: boundary (a longer digit run is not truncated) ---
-		{"nine digits, not an 8-digit date", "reports/123456789-note.md", ""},
-		// --- Rejected: embedded compact / embedded alt-separator (ambiguous) ---
-		{"embedded compact not scanned", "reports/report-20260722-foo.md", ""},
-		{"leading compact blocked by non-digit prefix", "reports/v20260722-note.md", ""},
-		{"embedded underscore not scanned", "reports/report-2026_07_22-foo.md", ""},
-		// --- Rejected: locale-ambiguous / non-ISO forms ---
-		{"day-first DD-MM-YYYY", "reports/22-07-2026-note.md", ""},
-		{"two-digit year", "reports/26-07-22-note.md", ""},
-		{"month name", "reports/2026-jul-22-note.md", ""},
-		{"non-zero-padded", "reports/2026-7-5-note.md", ""},
-		// --- Rejected: no date at all ---
-		{"no date", "reports/journal.md", ""},
-		{"version token, not a date", "reports/release-v1.2.3-notes.md", ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := filenameDate(tc.path); got != tc.want {
-				t.Errorf("filenameDate(%q) = %q, want %q", tc.path, got, tc.want)
-			}
-		})
-	}
-}
+// The parse's own table has moved to pkg/doctime (TestTheNameIsReadInEveryFormTheRuleAccepts)
+// along with the parse: this package no longer implements the rule, it calls it. What
+// stays here is what this package DOES with the rule's answer — TestDateLabel below,
+// and TestHitLater above.
 
 func TestDateLabel(t *testing.T) {
 	// Filename prefix wins over the commit time (a freshly-ingested dated doc is
@@ -113,9 +59,18 @@ func TestDateLabel(t *testing.T) {
 	if got := DateLabel(h2); got != "2026-03-04" {
 		t.Errorf("commit-time fallback: got %q, want 2026-03-04", got)
 	}
-	// Neither → "".
+	// Neither → "": a name with no date AND a record that cannot place it. This is
+	// the rule's third state reaching the label, and it is not the same as a zero
+	// day — nothing is rendered at all, which is what every caller branches on
+	// (recencySlotSwap's "no fire on unknown dates", the annotation's blank).
 	if got := DateLabel(Hit{Path: "docs/stack.md"}); got != "" {
 		t.Errorf("unknown date: got %q, want empty", got)
+	}
+	// And a name the parse REJECTS is dateless for this purpose too, so the record
+	// still answers: an implausible date is step 2's cue, not a label.
+	h3 := Hit{Path: "reports/2026-77-99-note.md", Modified: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC)}
+	if got := DateLabel(h3); got != "2026-03-04" {
+		t.Errorf("implausible filename date must fall through to the record: got %q, want 2026-03-04", got)
 	}
 }
 
