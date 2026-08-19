@@ -203,32 +203,27 @@ func (idx *Index) LexDF(terms []string) (map[string]int, error) {
 	return out, nil
 }
 
-// LexRow is one document in a term's range, with that document's postings for every term
-// the walk was asked about — all of it decoded inside ONE read transaction.
-type LexRow struct {
-	// Path and Order are the document and the ordering key it was found under.
-	Path  string
-	Order string
-	// Terms is that document's posting for each requested term it actually has one
-	// for. A term the document does not contain is simply absent.
-	Terms map[string]LexPosting
-}
-
 // LexStream yields the documents containing one term, NEWEST FIRST, decoding each
 // document as it is yielded and not before.
 //
-// # It reads the whole query's postings for each document, in ONE transaction
+// # The rest of the query comes with it, and only when it is asked for
 //
-// `alsoFor` is the query's other terms. Their postings for the document being yielded are
-// read here, inside the walk's own read transaction, and handed over with it.
+// Each posting is yielded with a function that returns that document's postings for
+// `alsoFor` — the query's other terms — read INSIDE this walk's own read transaction.
 //
-// That is not an optimisation, it is the correctness of the whole seam. A consumer that
-// took a document from this stream and then opened a SECOND read transaction to look its
-// other terms up would be nesting read transactions on one bbolt database — and bbolt's
-// mmap lock is a sync.RWMutex, so a writer waiting between the two (the commit-land
-// funnel re-keying some other document, say) blocks the inner reader behind it while the
-// outer one is still open, and neither ever finishes. That deadlock was real and observed;
-// see the report. One transaction cannot deadlock against itself.
+// That the read happens inside the transaction is the correctness of the whole seam. A
+// consumer that took a document from this stream and then opened a SECOND read
+// transaction to look its other terms up would be nesting read transactions on one bbolt
+// database — and bbolt's mmap lock is a sync.RWMutex, so a writer waiting between the two
+// (the commit-land funnel re-keying some other document, say) blocks the inner reader
+// behind it while the outer one is still open, and neither ever finishes. That deadlock
+// was real and observed; see the report. One transaction cannot deadlock against itself.
+//
+// That it is a FUNCTION rather than a value is what keeps it from costing anything for a
+// document the consumer does not want. A term walk offers documents another of the
+// query's terms has already offered, and the consumer skips those before scoring them; a
+// row that arrived with its postings already built would have built them for every one of
+// those skips.
 //
 // # It knows nothing of how many are wanted
 //
@@ -257,8 +252,8 @@ type LexRow struct {
 // A term with no postings yields nothing, which is df = 0 and is what TermCoverage
 // reports as "occurs nowhere in the corpus". A read error yields nothing too: a term
 // retrieval degrades recall, it must never fail a search.
-func (idx *Index) LexStream(term string, alsoFor []string, lo, hi string) iter.Seq[LexRow] {
-	return func(yield func(LexRow) bool) {
+func (idx *Index) LexStream(term string, alsoFor []string, lo, hi string) iter.Seq2[LexPosting, func() map[string]LexPosting] {
+	return func(yield func(LexPosting, func() map[string]LexPosting) bool) {
 		if term == "" {
 			return
 		}
@@ -289,11 +284,13 @@ func (idx *Index) LexStream(term string, alsoFor []string, lo, hi string) iter.S
 					continue // an undecodable posting is skipped, not fatal
 				}
 				order, path := string(rest[:width]), string(rest[width:])
-				row := LexRow{Path: path, Order: order, Terms: map[string]LexPosting{
-					term: {Path: path, Order: order, Count: count, Line: line, DL: dl},
-				}}
-				readPostings(b, alsoFor, order, path, row.Terms)
-				if !yield(row) {
+				p := LexPosting{Path: path, Order: order, Count: count, Line: line, DL: dl}
+				if !yield(p, func() map[string]LexPosting {
+					out := make(map[string]LexPosting, len(alsoFor)+1)
+					out[term] = p
+					readPostings(b, alsoFor, order, path, out)
+					return out
+				}) {
 					return nil
 				}
 			}

@@ -53,8 +53,8 @@ func df(t *testing.T, idx *Index, term string) int {
 // postingsOf drains a term's stream, for the tests that want the whole range.
 func postingsOf(idx *Index, term string) []LexPosting {
 	var out []LexPosting
-	for row := range idx.LexStream(term, nil, "", "") {
-		out = append(out, row.Terms[term])
+	for p := range idx.LexStream(term, nil, "", "") {
+		out = append(out, p)
 	}
 	return out
 }
@@ -365,7 +365,7 @@ func TestTheKeyRangeBoundsWhatIsWalked(t *testing.T) {
 		"a range past every posting yields nothing")
 }
 
-func postingPaths(seq iter.Seq[LexRow]) []string {
+func postingPaths(seq iter.Seq2[LexPosting, func() map[string]LexPosting]) []string {
 	var out []string
 	for p := range seq {
 		out = append(out, p.Path)

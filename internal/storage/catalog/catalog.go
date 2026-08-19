@@ -442,6 +442,51 @@ func (c *Catalog) CommitTimes(paths []string) (map[string]time.Time, error) {
 	return out, nil
 }
 
+// CommitTimeIfComplete is ONE path's recorded instant, read in ONE transaction, and only
+// when the record is known to cover the whole project.
+//
+// It is CommitTimes for a caller that wants a single path and cannot afford three
+// transactions to get it (the marker, then the value) — the search's tie-break asks this
+// once per document whose NAME cannot place it, so its fixed cost is paid per document
+// rather than per project. The marker and the value are read under the same read
+// transaction, so the pair cannot be seen half-updated.
+//
+// complete=false means the record is not known to cover everything and the caller must
+// take the slow route (backfill, or the history walk); it is NOT "this path has no
+// commit". Under complete=true a bucket miss IS that answer, exactly as it is for
+// CommitTimes.
+func (c *Catalog) CommitTimeIfComplete(p string) (t time.Time, found, complete bool, err error) {
+	np := normalizePath(p)
+	if np == "" {
+		return time.Time{}, false, false, nil
+	}
+	err = c.db.View(func(tx *bolt.Tx) error {
+		meta := tx.Bucket([]byte(metaBucket))
+		if meta == nil || len(meta.Get([]byte(MetaCommitTimesComplete))) == 0 {
+			return nil
+		}
+		complete = true
+		b := tx.Bucket([]byte(commitTimesBucket))
+		if b == nil {
+			return nil
+		}
+		v := b.Get([]byte(np))
+		if v == nil {
+			return nil
+		}
+		parsed, perr := time.Parse(commitTimeFormat, string(v))
+		if perr != nil {
+			return fmt.Errorf("catalog: corrupt commit time for %q: %w", np, perr)
+		}
+		t, found = parsed, true
+		return nil
+	})
+	if err != nil {
+		return time.Time{}, false, false, err
+	}
+	return t, found, complete, nil
+}
+
 // CommitTimesComplete reports whether the completeness marker is present.
 func (c *Catalog) CommitTimesComplete() (bool, error) {
 	v, err := c.Meta(MetaCommitTimesComplete)
