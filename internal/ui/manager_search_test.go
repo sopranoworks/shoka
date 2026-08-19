@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
@@ -90,22 +91,39 @@ func mustField(t *testing.T, payload json.RawMessage, field string) json.RawMess
 	return m[field]
 }
 
-// TestWSUI_SearchWithinADateRange is §4 at the web payload: the range reaches the door
-// from the UI's own request, and a document whose name carries no date is outside it.
+// TestWSUI_SearchWithinADateRange is the range at the web payload: it reaches the door
+// from the UI's own request, and it bounds the search by WHEN THE DOCUMENT LANDED.
 //
-// The fixture's one file is "f.md", which carries no date — so any range at all excludes
-// it, and that is the statement rather than an accident of the fixture.
+// The fixture's one file is "f.md", written by this test moments ago, so it landed today.
+// A range over a year it did not land in excludes it — and the file's NAME carries no
+// date at all, which under the old rule was the reason it was excluded from every range
+// and is now no reason for anything.
 func TestWSUI_SearchWithinADateRange(t *testing.T) {
-	conn, _, _, _ := versioningFixture(t)
-
-	resp := roundTrip(t, conn, MsgSearchFiles,
-		`{"namespace":"ns","projectName":"proj","query":"v1","search_in":"content","from":"2026-01-01","to":"2026-12-31"}`)
-	out := decodeSearch(t, resp)
-	if len(out.Matches) != 0 {
-		t.Fatalf("matches = %+v, want none: f.md carries no date and is outside every range", out.Matches)
+	conn, s, _, _ := versioningFixture(t)
+	// The range is over the LANDED instant, and the fixture's write lands
+	// asynchronously — so the drain is part of the fixture this test needs, not a
+	// convenience. Without it the document is unlanded, which is inside no range, and
+	// the test would be asserting the unlanded rule by accident.
+	if !s.WaitForWAL(60 * time.Second) {
+		t.Fatal("WAL did not drain")
 	}
 
-	// Without a range it is found, so the range is what excluded it.
+	resp := roundTrip(t, conn, MsgSearchFiles,
+		`{"namespace":"ns","projectName":"proj","query":"v1","search_in":"content","from":"2001-01-01","to":"2001-12-31"}`)
+	out := decodeSearch(t, resp)
+	if len(out.Matches) != 0 {
+		t.Fatalf("matches = %+v, want none: f.md did not land in 2001", out.Matches)
+	}
+
+	// A range that DOES contain the landing finds it, so the range is what decided.
+	today := time.Now().UTC().Format("2006-01-02")
+	resp = roundTrip(t, conn, MsgSearchFiles,
+		`{"namespace":"ns","projectName":"proj","query":"v1","search_in":"content","from":"`+today+`","to":"`+today+`"}`)
+	if out = decodeSearch(t, resp); len(out.Matches) != 1 {
+		t.Fatalf("matches = %+v, want one: it landed today", out.Matches)
+	}
+
+	// And without a range it is found, as it always was.
 	resp = roundTrip(t, conn, MsgSearchFiles,
 		`{"namespace":"ns","projectName":"proj","query":"v1","search_in":"content"}`)
 	if out = decodeSearch(t, resp); len(out.Matches) != 1 {

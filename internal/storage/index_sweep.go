@@ -11,6 +11,7 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/sopranoworks/shoka/internal/storage/index"
+	"github.com/sopranoworks/shoka/internal/storage/recency"
 )
 
 // The index repair worker (the 2026-06-04 I1 directive): the fourth periodic
@@ -107,7 +108,7 @@ func (s *FSGitStorage) reconcileIndex(namespace, projectName string) {
 	// indexForRead returns nil for both missing and corrupt, so these collapse to
 	// the single "recreated" reason — the index code cannot tell them apart today.
 	s.removeIndexFile(namespace, projectName)
-	ix, cerr := index.Create(s.indexPath(namespace, projectName), namespace, projectName)
+	ix, cerr := index.Create(s.indexPath(namespace, projectName), namespace, projectName, recency.KeyLen)
 	if cerr != nil {
 		s.log().Error("index reconcile: create failed",
 			"project", projectKey(namespace, projectName), "error", cerr)
@@ -163,7 +164,9 @@ const (
 // (the shared derivativeWalkSkip* predicates) and SearchFiles, so the rebuilt index
 // reflects exactly the set the fast path's fallback would scan.
 func (s *FSGitStorage) rebuildIndexInto(namespace, projectName, projectPath, head string, ix *index.Index, reason indexRebuildReason) {
-	records, lex, werr := workingTreeIndexRecords(projectPath)
+	records, lex, werr := workingTreeIndexRecords(projectPath, func(rel string) recency.Order {
+		return s.orderOf(namespace, projectName, rel)
+	})
 	if werr != nil {
 		s.log().Error("index reconcile: walk working tree failed",
 			"project", projectKey(namespace, projectName), "error", werr)
@@ -190,7 +193,7 @@ func (s *FSGitStorage) rebuildIndexInto(namespace, projectName, projectPath, hea
 // the index corpus is identical to the fallback's scan corpus by construction.
 // Unlike drift's workingTreeContentHashes (which keeps only the hash), this keeps
 // the bytes long enough to derive bigrams, then drops them.
-func workingTreeIndexRecords(projectPath string) (map[string]index.IndexRecord, map[string]index.LexDoc, error) {
+func workingTreeIndexRecords(projectPath string, orderOf func(rel string) recency.Order) (map[string]index.IndexRecord, map[string]index.LexDoc, error) {
 	records := map[string]index.IndexRecord{}
 	lex := map[string]index.LexDoc{}
 	err := filepath.WalkDir(projectPath, func(p string, d fs.DirEntry, err error) error {
@@ -216,9 +219,11 @@ func workingTreeIndexRecords(projectPath string) (map[string]index.IndexRecord, 
 		}
 		relSlash := filepath.ToSlash(rel)
 		// The BM25 statistics come off the same read, by the same derivation the write
-		// path uses. This is the repair for every way they can go stale: a failed
-		// incremental update, a write that bypassed indexPut, a schema bump.
-		doc := lexicalDoc(relSlash, data)
+		// path uses, and the ordering key comes from the same record through the same
+		// module. This is the repair for every way they can go stale: a failed
+		// incremental update, a write that bypassed indexPut, a schema bump — and it
+		// is what a schema-5 rebuild of a schema-4 store runs.
+		doc := lexicalDoc(relSlash, data, orderOf(relSlash))
 		records[relSlash] = index.IndexRecord{
 			Etag:          sha256Hex(data),
 			Bigrams:       index.Bigrams(string(data)),

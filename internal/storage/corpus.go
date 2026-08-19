@@ -156,8 +156,9 @@ func (c *projectCorpus) Embedding(ctx context.Context, q search.Q) (*vector.Eval
 //
 // # The range bounds the walk
 //
-// Q.Within reaches the posting cursor as a key range (recencyBounds), so a document
-// outside it is not traversed, not decoded and not scored. Nothing filters afterwards.
+// Q.Within reaches the posting cursor as a key range (recency.Range.Bounds), so a
+// document outside it is not traversed, not decoded and not scored. Nothing filters
+// afterwards.
 //
 // # Best-effort
 //
@@ -177,7 +178,7 @@ func (c *projectCorpus) Terms(q search.Q) iter.Seq[search.Retrieved] {
 		}
 		c.coverage = coverageOf(src, qterms)
 		c.termSrc, c.qterms = src, qterms
-		for h := range termStream(src, qterms, q.Within()) {
+		for h := range termStream(src, qterms, rangeOf(q.Within())) {
 			at, err := document.NewChunk(document.NewFileRef(h.Path), document.Part{}, 0, "")
 			if err != nil {
 				// The only way this can fail is an empty path, which the scoring
@@ -259,14 +260,16 @@ func (c *projectCorpus) Meanings(_ context.Context, q search.Q) (iter.Seq[docume
 	if err != nil {
 		return nil, err
 	}
-	within := q.Within()
+	within := rangeOf(q.Within())
 	return func(yield func(document.Chunk) bool) {
 		for _, r := range results {
 			// Outside the field's range is outside the field. The cosine scan has no
-			// key order a date can bound, so this is where the range applies to it —
+			// key order a range can bound, so this is where the range applies to it —
 			// before the part is rebuilt and before its words are read, which is the
-			// work a document costs here.
-			if !within.HoldsFile(document.NewFileRef(r.Path)) {
+			// work a document costs here. It is the same comparison the posting
+			// cursor makes, against the same two bounds, so the two halves of a
+			// narrowed search are over the same documents.
+			if within.Set() && !within.Holds(c.s.orderOf(c.namespace, c.project, r.Path)) {
 				continue
 			}
 			v := c.s.chunkVecsForPath(c.st, r.Path, dq, document.Chunk{})

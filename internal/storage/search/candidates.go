@@ -263,10 +263,27 @@ func (q Q) best(seats int) C { return C{q: q, seats: seats, keep: keepBest} }
 // reader can NAME for that case — "the newest of the ones that carry it alike" — where
 // the alternative is "the one whose path sorts first", which is not.
 //
-// A document with no date in its name sorts after every dated one, which is the same
-// position it occupies in the postings (storage.recencyKey) and the same statement
-// Within.Holds makes about it. There is one rule about a dateless document in this
-// system and this is consistent with it, not a second one.
+// # The date here is the document's OWN, and that is a boundary, stated
+//
+// This reads the date in the basename — what the document CALLS itself. The corpus's
+// newest-first ORDER, and the range that bounds it, read something else since the
+// one-module-decides-when directive: the instant the document's commit landed
+// (storage/recency). The two agree in the ordinary case and can disagree, and this is
+// where they may.
+//
+// It is not moved, and the reason is the reason the term retrieval points at no position:
+// an instant is a property of the RECORD, not of a document.Chunk, so reading it here
+// would put a record lookup on every candidate OFFERED — which is per-document work
+// following a term's document frequency, exactly what Terms/Locate was split to remove.
+// What this compares is two candidates already in hand, at the one point where the score
+// has stopped ordering them. A tie-break that reads a document's own claim is a defensible
+// answer to "which of these two alike documents first"; a record read per offer is not a
+// defensible price for it.
+//
+// So: a document whose name carries no date sorts after every dated one HERE, and that is
+// this comparison's rule and no other's. It is not a statement about where the document
+// sits in the postings, and it is not the rule about a document with no landed commit
+// (recency.Unlanded, which sorts FIRST and is inside no range).
 //
 // It compares a candidate's parts rather than a candidate, so the gate can ask the
 // question before it has built anything — building is the gate's last act, once the

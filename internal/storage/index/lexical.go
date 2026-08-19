@@ -25,16 +25,17 @@ import (
 //
 // # The order in the key
 //
-// `order` is a fixed-width 8-byte ORDERING KEY, and it is what makes a term's documents
-// arrive NEWEST FIRST. bbolt is a B+tree and a cursor walks a key range ascending, so the
-// order a retrieval sees is the order the key imposes; before this it was the path, and a
-// document was kept because of its name.
+// `order` is a fixed-width ORDERING KEY, and it is what makes a term's documents arrive
+// NEWEST FIRST. bbolt is a B+tree and a cursor walks a key range ascending, so the order a
+// retrieval sees is the order the key imposes; before this it was the path, and a document
+// was kept because of its name.
 //
-// The key is derived from the document's date by whoever writes the record
-// (storage.recencyKey) and is opaque here: this package neither parses a date nor knows
-// what makes one document newer than another. It is fixed-width so that the path begins
-// at a known offset, and it is carried in lex_docs as well so a DELETE can reconstruct
-// the keys of the terms that left a document without re-deriving anything.
+// The key is derived by whoever writes the record (storage/recency) and is opaque here:
+// this package neither parses an instant nor knows what makes one document newer than
+// another, and it does not even declare how WIDE such a key is — the width arrives with
+// the handle (Index.orderLen). It is fixed-width so that the path begins at a known
+// offset, and it is carried in lex_docs as well so a DELETE can reconstruct the keys of
+// the terms that left a document without re-deriving anything.
 //
 // # Document frequency is not stored
 //
@@ -105,9 +106,9 @@ type LexTerm struct {
 type LexDoc struct {
 	// DL is the document's length for BM25's length normalisation.
 	DL int
-	// Order is the document's ordering key, OrderKeyLen bytes, which decides where its
-	// postings sit in each of its terms' key ranges. It is the caller's to derive; this
-	// package only places it.
+	// Order is the document's ordering key, the handle's width in bytes, which decides
+	// where its postings sit in each of its terms' key ranges. It is the caller's to
+	// derive; this package only places it.
 	Order string
 	// Terms is the document's distinct terms with their counts and first lines, in
 	// any order.
@@ -127,15 +128,18 @@ type LexPosting struct {
 	DL    int
 }
 
-// OrderKeyLen is the fixed width of a posting key's ordering component. A writer supplies
-// exactly this many bytes; anything else is refused rather than silently padded, because a
-// short key would put the path at the wrong offset for every reader.
-const OrderKeyLen = 8
-
-// ErrOrderKey is an ordering key that is not OrderKeyLen bytes on a document that has
+// ErrOrderKey is an ordering key that is not the handle's width on a document that has
 // terms to place. A document with no terms writes no posting and needs no key.
-var ErrOrderKey = errors.New("index: a posting's ordering key must be " +
-	strconv.Itoa(OrderKeyLen) + " bytes")
+//
+// The width is not a constant of this package: a writer supplies exactly the number of
+// bytes it opened the index with, and anything else is refused rather than silently
+// padded, because a short key would put the path at the wrong offset for every reader.
+var ErrOrderKey = errors.New("index: a posting's ordering key must be the width the index was opened with")
+
+// OrderKeyLen is the width this handle was opened with — the number of bytes a caller
+// must supply as a posting's ordering key. It is READ from the handle rather than
+// declared here; see Index.orderLen.
+func (idx *Index) OrderKeyLen() int { return idx.orderLen }
 
 // LexCorpus is the corpus-wide half: the document count and the total length. A search
 // needs both, and needs them exactly once.
@@ -216,7 +220,7 @@ func (idx *Index) LexDF(terms []string) (map[string]int, error) {
 //
 // # lo and hi bound the WALK
 //
-// They are ordering keys, OrderKeyLen bytes each, or empty for an open end, and they
+// They are ordering keys, the handle's width each, or empty for an open end, and they
 // bound the cursor: the seek starts at lo and the loop ends at the first key past hi. A
 // posting outside them is never reached, never decoded and never handed to anyone —
 // which is what makes a narrowed search cheaper rather than merely smaller.
@@ -224,7 +228,7 @@ func (idx *Index) LexDF(terms []string) (map[string]int, error) {
 // They are OPAQUE here, exactly as a written key is. This package does not know that
 // they came from a date, that a smaller key is a newer document, or that a range of them
 // is a range of anything: the caller derives them from the same rule it derives a written
-// key from (storage.recencyKey), and there is one such rule.
+// key from (storage/recency), and there is one such rule.
 //
 // A term with no postings yields nothing, which is df = 0 and is what TermCoverage
 // reports as "occurs nowhere in the corpus". A read error yields nothing too: a term
@@ -234,9 +238,10 @@ func (idx *Index) LexStream(term, lo, hi string) iter.Seq[LexPosting] {
 		if term == "" {
 			return
 		}
+		width := idx.orderLen
 		prefix := append([]byte(term), lexSep)
 		seek := prefix
-		if len(lo) == OrderKeyLen {
+		if len(lo) == width {
 			seek = append(append([]byte{}, prefix...), lo...)
 		}
 		_ = idx.db.View(func(tx *bolt.Tx) error {
@@ -247,10 +252,10 @@ func (idx *Index) LexStream(term, lo, hi string) iter.Seq[LexPosting] {
 			cur := b.Cursor()
 			for k, v := cur.Seek(seek); k != nil && bytes.HasPrefix(k, prefix); k, v = cur.Next() {
 				rest := k[len(prefix):]
-				if len(rest) < OrderKeyLen {
+				if len(rest) < width {
 					continue // not a key this build wrote
 				}
-				if len(hi) == OrderKeyLen && string(rest[:OrderKeyLen]) > hi {
+				if len(hi) == width && string(rest[:width]) > hi {
 					// Past the end of the range. The keys ascend, so there is nothing
 					// after this one that is inside it.
 					return nil
@@ -260,8 +265,8 @@ func (idx *Index) LexStream(term, lo, hi string) iter.Seq[LexPosting] {
 					continue // an undecodable posting is skipped, not fatal
 				}
 				if !yield(LexPosting{
-					Path:  string(rest[OrderKeyLen:]),
-					Order: string(rest[:OrderKeyLen]),
+					Path:  string(rest[width:]),
+					Order: string(rest[:width]),
 					Count: count,
 					Line:  line,
 					DL:    dl,
@@ -286,7 +291,7 @@ func (idx *Index) LexStream(term, lo, hi string) iter.Seq[LexPosting] {
 // this package places it and does not derive it. It is the same key for every term of one
 // document, which is why one is passed and not one per term.
 func (idx *Index) LexPostingsAt(terms []string, order, path string) map[string]LexPosting {
-	if len(terms) == 0 || len(order) != OrderKeyLen || path == "" {
+	if len(terms) == 0 || len(order) != idx.orderLen || path == "" {
 		return nil
 	}
 	out := make(map[string]LexPosting, len(terms))
@@ -322,7 +327,7 @@ func (idx *Index) LexPostingsAt(terms []string, order, path string) map[string]L
 // The order matters: the postings of terms that LEFT are deleted before the survivors are
 // rewritten, so a term whose count merely changed is never briefly absent, and a term
 // that is gone is gone.
-func putLex(tx *bolt.Tx, np string, lex LexDoc) error {
+func putLex(tx *bolt.Tx, orderLen int, np string, lex LexDoc) error {
 	post, err := tx.CreateBucketIfNotExists([]byte(lexPostingsBucket))
 	if err != nil {
 		return err
@@ -335,11 +340,11 @@ func putLex(tx *bolt.Tx, np string, lex LexDoc) error {
 	// range and is not required to name one. Anything else is refused rather than
 	// silently padded: a short key would put the path at the wrong offset in every key
 	// it was written into.
-	if len(lex.Terms) > 0 && len(lex.Order) != OrderKeyLen {
-		return fmt.Errorf("%w: %q has %d", ErrOrderKey, np, len(lex.Order))
+	if len(lex.Terms) > 0 && len(lex.Order) != orderLen {
+		return fmt.Errorf("%w: %q has %d, want %d", ErrOrderKey, np, len(lex.Order), orderLen)
 	}
 	key := []byte(np)
-	oldDL, oldOrder, oldTerms, had := decodeLexDoc(docs.Get(key))
+	oldDL, oldOrder, oldTerms, had := decodeLexDoc(orderLen, docs.Get(key))
 
 	fresh := make(map[string]struct{}, len(lex.Terms))
 	for _, t := range lex.Terms {
@@ -370,15 +375,111 @@ func putLex(tx *bolt.Tx, np string, lex LexDoc) error {
 	return bumpLexCorpus(tx, dn, lex.DL-oldDL)
 }
 
+// LexSetOrder moves one document's postings to a new ordering key, keeping every stored
+// value exactly as it was.
+//
+// # Why a document's postings move at all
+//
+// The ordering key rides in the posting KEY, so it is fixed when the postings are
+// written — and the postings are written at the write API, before the commit that gives
+// the document its instant has landed. This is what the commit-land funnel calls once the
+// record exists (storage.indexOrderApply), and it is the second of the two writes that
+// §3 of the directive asks to be stated: the first wrote the record's value as it stood,
+// this writes the record's new value.
+//
+// # It moves keys and nothing else
+//
+// The counts, the lines and the length are read from the old keys and put back under the
+// new ones unchanged. Nothing is recomputed, no document is read, and the corpus counters
+// do not move — the document is the same document in the same place in the corpus; only
+// its position in each of its terms' ranges changed.
+//
+// An order equal to the stored one is a no-op, which is what an identical rewrite gets:
+// no commit landed, so the record did not move, so no posting does either. A document
+// with no statistics is not an error — the write hook is best-effort and may have left
+// nothing to move.
+func (idx *Index) LexSetOrder(p, order string) error {
+	np := normalizePath(p)
+	if np == "" {
+		return nil
+	}
+	if len(order) != idx.orderLen {
+		return fmt.Errorf("%w: %q has %d, want %d", ErrOrderKey, np, len(order), idx.orderLen)
+	}
+	return idx.db.Update(func(tx *bolt.Tx) error {
+		docs := tx.Bucket([]byte(lexDocsBucket))
+		if docs == nil {
+			return nil
+		}
+		key := []byte(np)
+		dl, oldOrder, terms, had := decodeLexDoc(idx.orderLen, docs.Get(key))
+		if !had || oldOrder == order {
+			return nil
+		}
+		post := tx.Bucket([]byte(lexPostingsBucket))
+		if post != nil {
+			for _, t := range terms {
+				from := postingKey(t, oldOrder, np)
+				v := post.Get(from)
+				if v == nil {
+					continue
+				}
+				// Copied out of the page before the delete: bbolt hands back a view
+				// into the transaction's memory, and it must not be read after the
+				// key it belongs to is gone.
+				val := append([]byte(nil), v...)
+				if derr := post.Delete(from); derr != nil {
+					return derr
+				}
+				if perr := post.Put(postingKey(t, order, np), val); perr != nil {
+					return perr
+				}
+			}
+		}
+		lex := LexDoc{DL: dl, Order: order, Terms: make([]LexTerm, 0, len(terms))}
+		for _, t := range terms {
+			lex.Terms = append(lex.Terms, LexTerm{Term: t})
+		}
+		return docs.Put(key, encodeLexDoc(lex))
+	})
+}
+
+// LexOrderOf is the ordering key a document's postings are stored under, and whether it
+// has statistics at all.
+//
+// It exists for the one caller that has a document in hand and no posting to read the key
+// off: the ANSWER asking a source for a row's `lexical` score, which needs the key to
+// point-look-up that document's postings. The retrieval never calls it — a streamed
+// posting hands its own key back (LexPosting.Order).
+func (idx *Index) LexOrderOf(p string) (string, bool) {
+	np := normalizePath(p)
+	if np == "" {
+		return "", false
+	}
+	var (
+		order string
+		had   bool
+	)
+	_ = idx.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(lexDocsBucket))
+		if b == nil {
+			return nil
+		}
+		_, order, _, had = decodeLexDoc(idx.orderLen, b.Get([]byte(np)))
+		return nil
+	})
+	return order, had
+}
+
 // deleteLex removes one document's statistics, inside the caller's transaction. Absent is
 // not an error: the delete path is idempotent, and so is this.
-func deleteLex(tx *bolt.Tx, np string) error {
+func deleteLex(tx *bolt.Tx, orderLen int, np string) error {
 	docs := tx.Bucket([]byte(lexDocsBucket))
 	if docs == nil {
 		return nil
 	}
 	key := []byte(np)
-	dl, order, terms, had := decodeLexDoc(docs.Get(key))
+	dl, order, terms, had := decodeLexDoc(orderLen, docs.Get(key))
 	if !had {
 		return nil
 	}
@@ -399,7 +500,7 @@ func deleteLex(tx *bolt.Tx, np string) error {
 // caller's transaction — the wholesale repair, on the same all-or-nothing terms as the
 // forward map it accompanies. Dropping the buckets is what makes a stale posting
 // impossible to survive a rebuild.
-func replaceAllLex(tx *bolt.Tx, lex map[string]LexDoc) error {
+func replaceAllLex(tx *bolt.Tx, orderLen int, lex map[string]LexDoc) error {
 	for _, name := range []string{lexPostingsBucket, lexDocsBucket} {
 		if b := tx.Bucket([]byte(name)); b != nil {
 			if err := tx.DeleteBucket([]byte(name)); err != nil {
@@ -408,8 +509,8 @@ func replaceAllLex(tx *bolt.Tx, lex map[string]LexDoc) error {
 		}
 	}
 	for _, ld := range lex {
-		if len(ld.Terms) > 0 && len(ld.Order) != OrderKeyLen {
-			return fmt.Errorf("%w: %d", ErrOrderKey, len(ld.Order))
+		if len(ld.Terms) > 0 && len(ld.Order) != orderLen {
+			return fmt.Errorf("%w: %d, want %d", ErrOrderKey, len(ld.Order), orderLen)
 		}
 	}
 	post, err := tx.CreateBucket([]byte(lexPostingsBucket))
@@ -495,7 +596,7 @@ func metaInt(b *bolt.Bucket, key string) int {
 // (term, path) is still unique: nothing here can put one document in a term's range
 // twice.
 func postingKey(term, order, path string) []byte {
-	k := make([]byte, 0, len(term)+1+OrderKeyLen+len(path))
+	k := make([]byte, 0, len(term)+1+len(order)+len(path))
 	k = append(k, term...)
 	k = append(k, lexSep)
 	k = append(k, order...)
@@ -529,7 +630,7 @@ func decodePosting(v []byte) (count, line, dl int, ok bool) {
 // NOT repeated here: this value's one job is to tell a rewrite which postings to remove,
 // and a second copy of a number is a second thing that can disagree.
 func encodeLexDoc(lex LexDoc) []byte {
-	size := 10 + OrderKeyLen
+	size := 10 + len(lex.Order)
 	for _, t := range lex.Terms {
 		size += len(t.Term) + 1
 	}
@@ -553,7 +654,7 @@ func encodeLexDoc(lex LexDoc) []byte {
 //
 // The terms are copied out of bbolt's page memory (string conversion), because they
 // outlive the transaction's read in the caller's map.
-func decodeLexDoc(v []byte) (dl int, order string, terms []string, had bool) {
+func decodeLexDoc(orderLen int, v []byte) (dl int, order string, terms []string, had bool) {
 	if v == nil {
 		return 0, "", nil, false
 	}
@@ -562,11 +663,11 @@ func decodeLexDoc(v []byte) (dl int, order string, terms []string, had bool) {
 		return 0, "", nil, true // present but unreadable: no terms to remove, still a rewrite
 	}
 	rest := v[n:]
-	if len(rest) < OrderKeyLen {
+	if len(rest) < orderLen {
 		return int(d), "", nil, true
 	}
-	order = string(rest[:OrderKeyLen])
-	rest = rest[OrderKeyLen:]
+	order = string(rest[:orderLen])
+	rest = rest[orderLen:]
 	if len(rest) == 0 {
 		return int(d), order, nil, true
 	}
@@ -593,7 +694,7 @@ func (idx *Index) LexDocLength(p string) (int, bool, error) {
 		if b == nil {
 			return nil
 		}
-		dl, _, _, had = decodeLexDoc(b.Get([]byte(np)))
+		dl, _, _, had = decodeLexDoc(idx.orderLen, b.Get([]byte(np)))
 		return nil
 	})
 	if err != nil {

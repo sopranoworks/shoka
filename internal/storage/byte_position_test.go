@@ -13,6 +13,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/index"
+	"github.com/sopranoworks/shoka/internal/storage/recency"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/stretchr/testify/require"
 )
@@ -342,7 +343,7 @@ func TestTheWalkNamesItsLineFromTheDocumentItRead(t *testing.T) {
 	// bigrams that still admit the query so the gate does not skip the read. Anything
 	// that took a position from the index would have to take it from this.
 	rec.Etag = "0000000000000000000000000000000000000000000000000000000000000000"
-	require.NoError(t, ix.PutRecord("doc.md", rec, lexicalDoc("doc.md", []byte(body))))
+	require.NoError(t, ix.PutRecord("doc.md", rec, lexicalDoc("doc.md", []byte(body), recency.Unlanded())))
 
 	res, err := exactSearch(s, "ns", "proj", textQuery(t, "beacon"), "content")
 	require.NoError(t, err)

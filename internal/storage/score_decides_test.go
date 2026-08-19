@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/internal/storage/recency"
 )
 
 // The pins for "the score decides, the date breaks ties".
@@ -150,7 +150,7 @@ func TestTheTermRetrievalDecodesTheTermsPostingsAndReadsOnlyItsSeats(t *testing.
 
 	counted := &countingSource{inner: src}
 	taken := 0
-	for range termStream(counted, qterms, search.Within{}) {
+	for range termStream(counted, qterms, recency.Range{}) {
 		taken++
 	}
 

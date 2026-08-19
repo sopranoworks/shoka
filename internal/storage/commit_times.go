@@ -81,6 +81,40 @@ func (s *FSGitStorage) commitTimesApply(e wal.Entry, ts time.Time) {
 	}
 }
 
+// indexOrderApply moves a landed document's postings to the ordering key its record now
+// carries. It is the second of the two writes of that key, and it runs at commit-land
+// strictly after commitTimesApply, because what it writes is what commitTimesApply just
+// recorded — read back through the one hand-off (orderOf -> LastCommitTimes), so the key
+// in the postings is the record's value and not a value computed beside it.
+//
+// Per op: a WRITE re-keys the path; a MOVE re-keys the DESTINATION (the source's postings
+// were deleted outright by indexDelete, and its record was dropped a moment ago); a
+// DELETE has no postings left to move. An identical rewrite never reaches here at all —
+// commitEntry returns early when the tree does not change — which is exactly why its
+// postings do not move.
+//
+// Best-effort, like every other hook at this funnel: a failure is logged and counted, and
+// leaves the document at the key indexPut wrote (its previous landed instant, or
+// unlanded) until the next landed commit or a repair sweep. It never fails the commit.
+func (s *FSGitStorage) indexOrderApply(e wal.Entry) {
+	if e.Op == "delete" {
+		return
+	}
+	ix, err := s.indexFor(e.Namespace, e.Project)
+	if err != nil {
+		s.log().Warn("index unavailable for ordering key at commit-land",
+			"namespace", e.Namespace, "project", e.Project, "path", e.Path, "err", err)
+		s.idxUpdateFailedWrite.Add(1)
+		return
+	}
+	ord := s.orderAsRecorded(e.Namespace, e.Project, e.Path)
+	if oerr := ix.LexSetOrder(e.Path, ord.Key()); oerr != nil {
+		s.log().Warn("ordering key update failed at commit-land",
+			"namespace", e.Namespace, "project", e.Project, "path", e.Path, "err", oerr)
+		s.idxUpdateFailedWrite.Add(1)
+	}
+}
+
 // The recovery commit — the second of the two commit funnels — needs no hook
 // of its own: finishRecovery rebuilds the catalog, which drops the
 // _commit_times bucket and its completeness marker, so the next

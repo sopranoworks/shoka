@@ -31,7 +31,7 @@ func tcProject(t *testing.T, docs map[string]string) (*FSGitStorage, string) {
 
 func tcOf(t *testing.T, projectPath, query string) TermCoverage {
 	t.Helper()
-	st, err := buildLexicalStats(projectPath)
+	st, err := buildLexicalStats(projectPath, unlandedOrders)
 	require.NoError(t, err)
 	require.NotZero(t, docCount(st))
 	return coverageOf(st, lexicalTokens(query))
@@ -112,7 +112,7 @@ func TestPreSplitTermsComputeIdenticalCoverageAndScores(t *testing.T) {
 		"b.md": "A harbour without a beacon is a harbour in the dark.",
 		"c.md": "Nothing here matches the query's rarer words.",
 	})
-	st, err := buildLexicalStats(path)
+	st, err := buildLexicalStats(path, unlandedOrders)
 	require.NoError(t, err)
 	require.NotZero(t, st.n)
 

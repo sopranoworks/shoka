@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"fmt"
-	"github.com/sopranoworks/shoka/internal/storage/search"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage/index"
+	"github.com/sopranoworks/shoka/internal/storage/recency"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,6 +32,11 @@ func lexIndexFixture(t *testing.T, docs map[string]string) *FSGitStorage {
 		_, err := s.Write(context.Background(), "sess", "ns", "proj", path, body, nil)
 		require.NoError(t, err)
 	}
+	// Drained, because the ordering key in the postings is written twice — once at the
+	// write API from the record as it stands, and again at commit-land from the record
+	// the commit produced. A fixture that read between the two would be reading a
+	// provisional key.
+	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 	return s
 }
 
@@ -53,7 +58,7 @@ func storedStats(t *testing.T, s *FSGitStorage, qterms []string) termSource {
 func docCount(src termSource) int { n, _ := src.corpus(); return n }
 
 func holdsTerm(src termSource, term, path string) bool {
-	p, ok := src.postings([]string{term}, recencyKey(path), path)[term]
+	p, ok := src.postings([]string{term}, "", path)[term]
 	return ok && p.count > 0
 }
 
@@ -61,7 +66,7 @@ func holdsTerm(src termSource, term, path string) bool {
 // terms most informative first, each term's documents newest first.
 func streamOf(src termSource, qterms []string) []lexicalHit {
 	var out []lexicalHit
-	for h := range termStream(src, qterms, search.Within{}) {
+	for h := range termStream(src, qterms, recency.Range{}) {
 		out = append(out, h)
 	}
 	return out
@@ -92,7 +97,12 @@ func TestStoredStatisticsScoreIdenticallyToTheWalk(t *testing.T) {
 
 	projectPath, err := s.getProjectPath("ns", "proj")
 	require.NoError(t, err)
-	walked, err := buildLexicalStats(projectPath)
+	// The SAME record the postings were keyed from — the walk reproduces the postings'
+	// order rather than holding a second opinion about it, and it can only do that by
+	// asking the same module the same question.
+	walked, err := buildLexicalStats(projectPath, func(rel string) recency.Order {
+		return s.orderOf("ns", "proj", rel)
+	})
 	require.NoError(t, err)
 
 	for _, query := range []string{

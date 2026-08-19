@@ -73,6 +73,16 @@ func benchHybrid(s *FSGitStorage, ctx context.Context, query string, limit int) 
 	return s.SearchFilesHybrid(ctx, "ns", "proj", query, "content", limit, "", "")
 }
 
+// benchBuildLexicalStats absorbs the fallback walk's signature: it takes the ordering-key
+// lookup at this column and did not at the earlier ones. The lookup treats every document
+// as not yet landed, which costs nothing and orders nothing — the benchmark that calls
+// this (BenchmarkLexicalStats_Walk) measures the read-and-tokenise walk, not the order —
+// so the work measured is the same work at every column and the benchmark's own source
+// stays byte-identical.
+func benchBuildLexicalStats(projectPath string) (*lexicalStats, error) {
+	return buildLexicalStats(projectPath, unlandedOrders)
+}
+
 // benchChunkVec builds one stored chunk record for the fixture, and is the second thing
 // this shim exists for.
 //

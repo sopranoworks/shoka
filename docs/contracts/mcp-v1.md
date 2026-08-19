@@ -483,18 +483,22 @@ Apply to every tool unless noted:
   default `both`), `mode` (string, opt — `exact` (default) | `hybrid`), `limit`
   (int, opt — hybrid only; default 10; bounds the non-substring **additions**,
   never the substring matches), `from` / `to` (string, opt — `YYYY-MM-DD`).
-- **`from` / `to` — the date range.** They narrow the search to the documents whose
-  **filename** carries a date in `[from, to]`, inclusive, using the same filename-date
-  rule the librarian's recency ordering uses (a leading `YYYY-MM-DD`, `YYYY_MM_DD`,
-  `YYYY.MM.DD` or `YYYYMMDD`, or the first bounded hyphenated date later in the
-  basename; years 1900–2999). Either may be omitted, which leaves that end open;
-  omitting both searches the whole project. Both modes accept them, and every part of
-  a `hybrid` answer is narrowed alike — substring, term and semantic.
-  - **A document whose filename carries no date is outside every range.** A range asks
-    for the documents of a period and such a document names none. With no range given
-    it is searched as it always was.
+- **`from` / `to` — the date range.** They narrow the search to the documents that
+  **landed** in `[from, to]`, inclusive — the UTC day of the last commit that changed
+  the document, which is the same instant `list_files`' history and the librarian's
+  recency ordering fall back to, recorded per file when the commit lands. It is **not**
+  the date written into the filename: a document called `2026-08-19-note.md` that was
+  last committed in 2027 is in a 2027 range and not in a 2026 one. Either end may be
+  omitted, which leaves that end open; omitting both searches the whole project. Both
+  modes accept them, and every part of a `hybrid` answer is narrowed alike — substring,
+  term and semantic.
+  - **A document with no landed commit is outside every range.** A file written
+    milliseconds ago whose commit has not landed yet, or one whose record was lost, has
+    no instant to place in a period. With no range given it is searched as it always
+    was — and it is retrieved FIRST, because a document that has just arrived is the
+    newest thing in the project.
   - A malformed date (not `YYYY-MM-DD`, an impossible month/day, a year outside
-    1900–2999) or a `from` later than `to` is an **error**, never silently ignored.
+    0001–9999) or a `from` later than `to` is an **error**, never silently ignored.
   - The range bounds what is **walked**, not what is returned: documents outside it are
     never read (`exact`) and their postings are never decoded (`hybrid`).
 - **Output (`mode: "exact"`):** `matches` — array of `{path, snippet}` (`snippet`

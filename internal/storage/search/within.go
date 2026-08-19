@@ -3,9 +3,8 @@ package search
 import (
 	"errors"
 	"fmt"
-	"strconv"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/internal/storage/recency"
 )
 
 // ErrDateRange is a date that is not a date, or a range whose ends are the wrong way
@@ -13,8 +12,8 @@ import (
 // downstream must never be handed a bound nothing validated.
 var ErrDateRange = errors.New("search: from/to must be YYYY-MM-DD, with from no later than to")
 
-// Within is WHICH PART OF THE CORPUS is being looked at: the range of dates a
-// document's own name may carry for the question to be asked of it.
+// Within is WHICH PART OF THE CORPUS is being looked at: the range of dates within which
+// a document must have LANDED for the question to be asked of it.
 //
 // # It belongs to the field, not to the question
 //
@@ -26,16 +25,16 @@ var ErrDateRange = errors.New("search: from/to must be YYYY-MM-DD, with from no 
 // # Both ends are always dates once it is set
 //
 // An absent end is not a sentinel and not a special case downstream: it is filled, at
-// the door, with the corresponding end of what a filename date can BE
-// (document.DateBounds). So a set range is always a closed interval of labels, every
-// consumer compares two dates rather than branching on absence, and the ONE place that
-// knows how open an open end is is this constructor.
+// the door, with the corresponding end of what the ordering can express
+// (recency.EarliestLabel / recency.LatestLabel). So a set range is always a closed
+// interval of labels, every consumer compares two bounds rather than branching on
+// absence, and the ONE place that knows how open an open end is is this constructor.
 //
 // # The zero value is the whole corpus
 //
 // Not "an empty range that holds nothing" — the absent range, which is what a question
-// asked of everything opens with. Holds answers true for every document on it, and a
-// walk given it is bounded by nothing.
+// asked of everything opens with. Every document is inside it, and a walk given it is
+// bounded by nothing.
 //
 // # It is comparable
 //
@@ -58,12 +57,11 @@ func ParseWithin(from, to string) (Within, error) {
 	if from == "" && to == "" {
 		return Within{}, nil
 	}
-	earliest, latest := document.DateBounds()
 	if from == "" {
-		from = earliest
+		from = recency.EarliestLabel
 	}
 	if to == "" {
-		to = latest
+		to = recency.LatestLabel
 	}
 	if !plausibleDate(from) {
 		return Within{}, fmt.Errorf("%w: from=%q", ErrDateRange, from)
@@ -95,59 +93,9 @@ func (w Within) String() string {
 	return w.from + ".." + w.to
 }
 
-// Holds reports whether a document whose name carries `date` (or carries none, dated =
-// false) is inside the range.
-//
-// # A document with no date is inside no range
-//
-// This is a DECISION and it is the whole of the rule for such a document. A range asks
-// for the documents of a period; a document that names no period is not known to be in
-// one, and admitting it would put a document nothing dated into an answer the reader
-// narrowed precisely to exclude what it could not place. The alternative — treating
-// dateless as "always inside" — makes a narrowed search unable to narrow, because the
-// dateless documents of a corpus are exactly the ones a date cannot separate.
-//
-// It agrees with where such a document already sits: 5502afb put it LAST in every
-// term's postings, after every dated one, and the key it sits at is outside the key
-// range any date maps to. So the walk never reaches it, and this statement and that
-// walk are the same statement.
-func (w Within) Holds(date string, dated bool) bool {
-	if !w.Set() {
-		return true
-	}
-	if !dated {
-		return false
-	}
-	return date >= w.from && date <= w.to
-}
-
-// HoldsFile is Holds, asked of the one thing that parses a date out of a name. It is
-// here so that no consumer has to remember to ask for the pair.
-func (w Within) HoldsFile(f *document.FileRef) bool {
-	return w.Holds(f.Date())
-}
-
-// plausibleDate is the label check, and it is only a check: the parse that DECIDES what
-// a date is lives in document (basenameDate, one implementation, one caller). This
-// validates the shape a caller typed and the bounds that parse would accept, so a range
-// end can never name a date no document could carry.
-func plausibleDate(s string) bool {
-	if len(s) != 10 || s[4] != '-' || s[7] != '-' {
-		return false
-	}
-	for i, r := range s {
-		if i == 4 || i == 7 {
-			continue
-		}
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	earliest, latest := document.DateBounds()
-	if s < earliest || s > latest {
-		return false
-	}
-	m, _ := strconv.Atoi(s[5:7])
-	d, _ := strconv.Atoi(s[8:10])
-	return m >= 1 && m <= 12 && d >= 1 && d <= 31
-}
+// plausibleDate is the label check at the door, and it is only the door: what a label
+// MEANS — which instants it bounds, and therefore which labels can be bounds at all —
+// belongs to recency, and this asks it rather than restating it. A range end that the
+// ordering could not place is refused here so that no stage downstream is handed a bound
+// nothing validated.
+func plausibleDate(s string) bool { return recency.ValidLabel(s) }

@@ -16,7 +16,7 @@ func tmpIndexPath(t *testing.T) string {
 
 func TestCreateOpenClose(t *testing.T) {
 	p := tmpIndexPath(t)
-	idx, err := Create(p, "ns", "proj")
+	idx, err := Create(p, "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -35,7 +35,7 @@ func TestCreateOpenClose(t *testing.T) {
 	}
 
 	// Reopen succeeds and preserves meta.
-	idx2, err := Open(p)
+	idx2, err := Open(p, testOrderLen)
 	if err != nil {
 		t.Fatalf("Open after create: %v", err)
 	}
@@ -47,18 +47,18 @@ func TestCreateOpenClose(t *testing.T) {
 
 func TestCreateRejectsExisting(t *testing.T) {
 	p := tmpIndexPath(t)
-	idx, err := Create(p, "ns", "proj")
+	idx, err := Create(p, "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	idx.Close()
-	if _, err := Create(p, "ns", "proj"); err == nil {
+	if _, err := Create(p, "ns", "proj", testOrderLen); err == nil {
 		t.Fatal("Create over an existing file must fail")
 	}
 }
 
 func TestOpenMissingIsErrNotFound(t *testing.T) {
-	_, err := Open(filepath.Join(t.TempDir(), "absent.index.db"))
+	_, err := Open(filepath.Join(t.TempDir(), "absent.index.db"), testOrderLen)
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Open(missing) = %v, want ErrNotFound", err)
 	}
@@ -69,7 +69,7 @@ func TestOpenGarbageIsErrCorrupt(t *testing.T) {
 	if err := os.WriteFile(p, []byte("this is not a bbolt database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Open(p)
+	_, err := Open(p, testOrderLen)
 	if !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("Open(garbage) = %v, want ErrCorrupt", err)
 	}
@@ -77,7 +77,7 @@ func TestOpenGarbageIsErrCorrupt(t *testing.T) {
 
 func TestOpenSchemaMismatch(t *testing.T) {
 	p := tmpIndexPath(t)
-	idx, err := Create(p, "ns", "proj")
+	idx, err := Create(p, "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,14 +86,14 @@ func TestOpenSchemaMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	idx.Close()
-	_, err = Open(p)
+	_, err = Open(p, testOrderLen)
 	if !errors.Is(err, ErrSchemaMismatch) {
 		t.Fatalf("Open(schema mismatch) = %v, want ErrSchemaMismatch", err)
 	}
 }
 
 func TestPutGetDeleteRecord(t *testing.T) {
-	idx, err := Create(tmpIndexPath(t), "ns", "proj")
+	idx, err := Create(tmpIndexPath(t), "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestPutGetDeleteRecord(t *testing.T) {
 }
 
 func TestReplaceAllRebuildsWholesaleAndAdvancesMarker(t *testing.T) {
-	idx, err := Create(tmpIndexPath(t), "ns", "proj")
+	idx, err := Create(tmpIndexPath(t), "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestReplaceAllRebuildsWholesaleAndAdvancesMarker(t *testing.T) {
 }
 
 func TestMarkerRoundTrip(t *testing.T) {
-	idx, err := Create(tmpIndexPath(t), "ns", "proj")
+	idx, err := Create(tmpIndexPath(t), "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestMarkerRoundTrip(t *testing.T) {
 // cleanly — the property that lets I2/I3 add fields without a migration. After I2
 // added Bigrams, an I1-era record must still decode with Bigrams nil.
 func TestRecordForwardCompatibleDecode(t *testing.T) {
-	idx, err := Create(tmpIndexPath(t), "ns", "proj")
+	idx, err := Create(tmpIndexPath(t), "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,5 +292,27 @@ func TestBigrams_NoFalseNegativeOverCorpus(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestAVersionFourStoreIsRefused is the schema bump named, at the layer that enforces it.
+//
+// Version 4's ordering key was eight bytes of nine's-complemented BASENAME date; version
+// 5's is fourteen of nine's-complemented LANDED INSTANT. A version-4 posting decodes
+// perfectly and hands back a path with six stray bytes on its front, which resolves to no
+// document — silently wrong rather than absent. Open refuses it, the caller treats that as
+// "absent", and the sweep rebuilds.
+func TestAVersionFourStoreIsRefused(t *testing.T) {
+	p := tmpIndexPath(t)
+	idx, err := Create(p, "ns", "proj", testOrderLen)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := idx.SetMeta(MetaSchemaVersion, "4"); err != nil {
+		t.Fatalf("set schema: %v", err)
+	}
+	_ = idx.Close()
+	if _, err := Open(p, testOrderLen); err != ErrSchemaMismatch {
+		t.Fatalf("Open(schema 4) = %v, want ErrSchemaMismatch", err)
 	}
 }
