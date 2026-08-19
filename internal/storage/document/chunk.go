@@ -16,8 +16,11 @@
 // producers live there — publishing this type would widen that module's API for no
 // consumer, and it stays in the root module, beside the packages that speak it.
 //
-// It imports pkg/vector and the standard library, and must keep importing nothing
-// else: anything more would be a layer's business smuggled into the vocabulary.
+// It imports pkg/vector, pkg/doctime and the standard library, and must keep importing
+// nothing else: anything more would be a layer's business smuggled into the vocabulary.
+// Both of those are vocabulary in the same sense — a measurement's operand and a
+// document's time — and both are in pkg/ because a consumer outside this module derives
+// the same facts from the same rules (see date.go).
 package document
 
 import (
