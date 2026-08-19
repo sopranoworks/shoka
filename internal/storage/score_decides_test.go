@@ -100,8 +100,9 @@ func TestAddingATermRaisesADocumentsRank(t *testing.T) {
 		"adding a term the document contains and its rivals do not must raise its rank")
 }
 
-// TestTheDateBreaksATieAndOnlyATie holds the other half of §1: where the score cannot
-// separate two documents, the newer one takes the seat, and a reader can name why.
+// TestTheDateBreaksATieAndOnlyATie holds the other half of the score rule: where the
+// score cannot separate two documents, the newer one takes the seat, and a reader can
+// name why.
 //
 // The lantern documents are identical but for their dates, so BM25 scores them alike to
 // the bit. The seats go to the newest of them, in date order.
@@ -122,6 +123,45 @@ func TestTheDateBreaksATieAndOnlyATie(t *testing.T) {
 		}
 		prev = d
 	}
+}
+
+// TestTheDateBreaksATieBetweenTwoNamesThatSayTheSameDay is the case the tie-break could
+// not make until the rule's second step reached it.
+//
+// Two documents carry the SAME day in their names and score identically. A filename date
+// has no time of day, so step 1 has nothing left to say about them — and until this the
+// comparison fell through to a path comparison, which ordered a same-day pair by what it
+// is called. The record can separate them, to the second, and now does.
+//
+// It fails without the fix in the only way that matters. The two documents share an
+// ordering key (the same day in both names), so the postings' cursor hands them over in
+// PATH order — a.md, then b.md — and the tie-break is the only thing that can reorder
+// them. b.md landed later, so the answer is b.md first, and a comparison that fell
+// through to the path leaves them exactly as they arrived.
+func TestTheDateBreaksATieBetweenTwoNamesThatSayTheSameDay(t *testing.T) {
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	const text = "this document mentions the lantern and says nothing further"
+	for _, p := range []string{"2026-08-19-a.md", "2026-08-19-b.md"} {
+		_, err := s.Write(context.Background(), "sess", "ns", "proj", p, text, nil)
+		require.NoError(t, err)
+	}
+	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	markComplete(t, s)
+	// The one that sorts LAST by path landed LATEST, so "newest first" and "by path"
+	// give opposite answers and the assertion can only pass one way.
+	landedAt(t, s, "2026-08-19-a.md", time.Date(2026, 8, 19, 9, 0, 0, 0, time.UTC))
+	landedAt(t, s, "2026-08-19-b.md", time.Date(2026, 8, 19, 17, 0, 0, 0, time.UTC))
+
+	c := termsOf(t, s, "ns", "proj", "lantern")
+	keys := c.Keys()
+	require.Len(t, keys, 2)
+	require.Equal(t, evaluationOf(c, keys[0]), evaluationOf(c, keys[1]),
+		"the two documents must score alike, or this is not a tie")
+	require.Equal(t, []string{"2026-08-19-b.md", "2026-08-19-a.md"}, keys,
+		"the same day in both names, so the RECORD orders them: b.md landed at 17:00 and "+
+			"a.md at 09:00. A tie-break that fell through to the path would leave them in "+
+			"the order the postings handed them over, which is a.md first.")
 }
 
 // TestTheTermRetrievalDecodesTheTermsPostingsAndReadsOnlyItsSeats is §2's statement, as

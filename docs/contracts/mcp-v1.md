@@ -483,20 +483,26 @@ Apply to every tool unless noted:
   default `both`), `mode` (string, opt — `exact` (default) | `hybrid`), `limit`
   (int, opt — hybrid only; default 10; bounds the non-substring **additions**,
   never the substring matches), `from` / `to` (string, opt — `YYYY-MM-DD`).
-- **`from` / `to` — the date range.** They narrow the search to the documents that
-  **landed** in `[from, to]`, inclusive — the UTC day of the last commit that changed
-  the document, which is the same instant `list_files`' history and the librarian's
-  recency ordering fall back to, recorded per file when the commit lands. It is **not**
-  the date written into the filename: a document called `2026-08-19-note.md` that was
-  last committed in 2027 is in a 2027 range and not in a 2026 one. Either end may be
-  omitted, which leaves that end open; omitting both searches the whole project. Both
-  modes accept them, and every part of a `hybrid` answer is narrowed alike — substring,
-  term and semantic.
-  - **A document with no landed commit is outside every range.** A file written
-    milliseconds ago whose commit has not landed yet, or one whose record was lost, has
-    no instant to place in a period. With no range given it is searched as it always
-    was — and it is retrieved FIRST, because a document that has just arrived is the
-    newest thing in the project.
+- **`from` / `to` — the date range.** They narrow the search to the documents whose
+  **time** falls in `[from, to]`, inclusive, and a document's time is resolved in two
+  steps:
+  1. **the date in its filename**, when the name carries one (a leading `YYYY-MM-DD`,
+     `YYYY_MM_DD`, `YYYY.MM.DD` or `YYYYMMDD`, or the first bounded hyphenated date later
+     in the basename) — what the document says it is about;
+  2. **the day its last commit landed** (UTC), when the name carries no date.
+
+  So `2026-08-19-note.md` is in a 2026-08-19 range whenever it was committed, and
+  `notes.md` is in the range its last commit landed in. Either end may be omitted, which
+  leaves that end open; omitting both searches the whole project. Both modes accept them,
+  and every part of a `hybrid` answer is narrowed alike — substring, term and semantic.
+  - **A document with neither is outside every range** — no date in its name and no
+    landed commit, which in practice is a file written milliseconds ago whose commit has
+    not landed yet. With no range given it is searched as it always was, and it is
+    retrieved FIRST, because a document that has just arrived is the newest thing in the
+    project.
+  - Where results are ordered by recency and two documents cannot be separated by step 1
+    — the same day in both names, or no date in either — the **landed instant** breaks
+    the tie, to the second.
   - A malformed date (not `YYYY-MM-DD`, an impossible month/day, a year outside
     0001–9999) or a `from` later than `to` is an **error**, never silently ignored.
   - The range bounds what is **walked**, not what is returned: documents outside it are

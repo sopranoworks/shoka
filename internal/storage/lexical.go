@@ -331,6 +331,14 @@ func lexicalDoc(rel string, data []byte, ord recency.Order) index.LexDoc {
 	}
 }
 
+// termDoc is one document the term walk reached, with its postings for every query term
+// it has one for — read in the walk's own transaction, and the unit the scoring works on.
+type termDoc struct {
+	path  string
+	order string
+	terms map[string]termPosting
+}
+
 // termPosting is one document's statistics for one query term, as the retrieval reads
 // them: which document, how often the term occurs in it, and the document's length.
 type termPosting struct {
@@ -361,14 +369,20 @@ type termSource interface {
 	// drift from them.
 	df(term string) int
 	// stream is the documents containing a term, NEWEST FIRST, bounded by the field's
-	// date range AS KEYS. The range bounds the WALK — a document outside it is not
-	// reached, not decoded and not scored — which is what makes narrowing cheaper and
-	// not merely smaller.
-	stream(term string, within recency.Range) iter.Seq[termPosting]
-	// postings is ONE document's postings for a set of terms — what scoring a document
-	// the stream yielded costs. They are asked for together because a source that
-	// answered one term at a time would pay a lookup's fixed cost per term per
-	// document, and the number of documents scored follows a term's document frequency.
+	// date range AS KEYS — each one carrying its postings for ALL of qterms. The range
+	// bounds the WALK: a document outside it is not reached, not decoded and not
+	// scored, which is what makes narrowing cheaper and not merely smaller.
+	//
+	// The whole query's postings come WITH the document rather than being fetched
+	// after it, and that is not batching for speed. A consumer that took a document
+	// from a stream and then went back to the source for its other terms would be
+	// opening a second read transaction inside the first — and a bbolt reader nested
+	// inside another deadlocks against any writer that arrives between them. One
+	// transaction cannot deadlock against itself; see index.LexStream.
+	stream(term string, qterms []string, within recency.Range) iter.Seq[termDoc]
+	// postings is ONE document's postings for a set of terms, for a caller that has a
+	// document in hand and no walk behind it — the ANSWER asking for a row's `lexical`
+	// score. The retrieval does not use it: a streamed document arrives with them.
 	postings(terms []string, order, path string) map[string]termPosting
 }
 
@@ -385,11 +399,16 @@ type indexTerms struct {
 func (t *indexTerms) corpus() (int, float64) { return t.n, t.avgdl }
 func (t *indexTerms) df(term string) int     { return t.dfs[term] }
 
-func (t *indexTerms) stream(term string, within recency.Range) iter.Seq[termPosting] {
+func (t *indexTerms) stream(term string, qterms []string, within recency.Range) iter.Seq[termDoc] {
 	lo, hi := within.Bounds()
-	return func(yield func(termPosting) bool) {
-		for p := range t.ix.LexStream(term, lo, hi) {
-			if !yield(termPosting{path: p.Path, order: p.Order, count: p.Count, dl: p.DL}) {
+	return func(yield func(termDoc) bool) {
+		for row := range t.ix.LexStream(term, qterms, lo, hi) {
+			d := termDoc{path: row.Path, order: row.Order,
+				terms: make(map[string]termPosting, len(row.Terms))}
+			for term, p := range row.Terms {
+				d.terms[term] = termPosting{path: p.Path, order: p.Order, count: p.Count, dl: p.DL}
+			}
+			if !yield(d) {
 				return
 			}
 		}
@@ -671,8 +690,8 @@ func (st *lexicalStats) postings(terms []string, _ string, path string) map[stri
 	return out
 }
 
-func (st *lexicalStats) stream(term string, within recency.Range) iter.Seq[termPosting] {
-	return func(yield func(termPosting) bool) {
+func (st *lexicalStats) stream(term string, qterms []string, within recency.Range) iter.Seq[termDoc] {
+	return func(yield func(termDoc) bool) {
 		paths := make([]string, 0, len(st.tf))
 		for path, counts := range st.tf {
 			if counts[term].count == 0 {
@@ -696,8 +715,12 @@ func (st *lexicalStats) stream(term string, within recency.Range) iter.Seq[termP
 			return paths[i] < paths[j]
 		})
 		for _, path := range paths {
-			if !yield(termPosting{path: path, order: st.order[path].Key(),
-				count: st.tf[path][term].count, dl: st.dl[path]}) {
+			d := termDoc{path: path, order: st.order[path].Key(),
+				terms: st.postings(qterms, "", path)}
+			if d.terms == nil {
+				d.terms = map[string]termPosting{}
+			}
+			if !yield(d) {
 				return
 			}
 		}
@@ -759,8 +782,14 @@ func scoreWith(src termSource, qterms []string, idfs map[string]float64, order, 
 	if avgdl == 0 {
 		return 0
 	}
-	ps := src.postings(qterms, order, path)
-	if len(ps) == 0 {
+	return scoreOver(avgdl, qterms, idfs, src.postings(qterms, order, path))
+}
+
+// scoreOver is BM25 over postings a caller already holds — which is what the retrieval
+// holds, because a streamed document arrives with them (termDoc). It is the same
+// arithmetic scoreWith performs; the difference is only where the postings came from.
+func scoreOver(avgdl float64, qterms []string, idfs map[string]float64, ps map[string]termPosting) float64 {
+	if avgdl == 0 || len(ps) == 0 {
 		return 0
 	}
 	// Over the QUERY's terms, in the query's own order — every one of them, repeats
@@ -821,7 +850,8 @@ func termStream(src termSource, qterms []string, within recency.Range) iter.Seq[
 		if src == nil || len(qterms) == 0 {
 			return
 		}
-		if n, avgdl := src.corpus(); n == 0 || avgdl == 0 {
+		n, avgdl := src.corpus()
+		if n == 0 || avgdl == 0 {
 			return
 		}
 		seen := make(map[string]struct{})
@@ -831,16 +861,16 @@ func termStream(src termSource, qterms []string, within recency.Range) iter.Seq[
 			if !ts.Present {
 				continue
 			}
-			for p := range src.stream(ts.Term, within) {
-				if _, dup := seen[p.path]; dup {
+			for d := range src.stream(ts.Term, qterms, within) {
+				if _, dup := seen[d.path]; dup {
 					continue
 				}
-				seen[p.path] = struct{}{}
-				score := scoreWith(src, qterms, idfs, p.order, p.path)
+				seen[d.path] = struct{}{}
+				score := scoreOver(avgdl, qterms, idfs, d.terms)
 				if score <= 0 {
 					continue
 				}
-				if !yield(lexicalHit{Path: p.path, Score: score}) {
+				if !yield(lexicalHit{Path: d.path, Score: score}) {
 					return
 				}
 			}

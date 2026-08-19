@@ -146,6 +146,17 @@ func (c *wiringCorpus) Locate(_ search.Q, at document.Chunk) (document.Chunk, er
 	return at, nil
 }
 func (c *wiringCorpus) Judge() search.Judge { return nil }
+func (c *wiringCorpus) Compare(a, b *document.FileRef) int {
+	ad, _ := a.Date()
+	bd, _ := b.Date()
+	if ad == bd {
+		return 0
+	}
+	if ad > bd {
+		return -1
+	}
+	return 1
+}
 
 // TestNewlyWrittenFileIsFindableBySubstringAndByBM25 is the property 8cb435c broke
 // and this design must not break again, asserted rather than argued.

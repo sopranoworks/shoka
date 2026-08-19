@@ -228,6 +228,18 @@ func (c *projectCorpus) Locate(q search.Q, at document.Chunk) (document.Chunk, e
 		c.chunkText(path, v.Best.StartLine, v.Best.EndLine))
 }
 
+// Compare is the corpus's own order over two documents, newest first — the port's side
+// of the rule that decides when a document is.
+//
+// It is the ranking's tie-break asking the one function (storage.resolve) rather than
+// reading a field it happens to be able to see. The gate calls it only where two
+// candidates SCORED alike, and the rule itself only reaches the record where the two
+// documents' names carry the same day or carry none — so what this costs follows genuine
+// ties, not the corpus and not a term's document frequency.
+func (c *projectCorpus) Compare(a, b *document.FileRef) int {
+	return c.s.compare(c.namespace, c.project, a, b)
+}
+
 // Meanings is the cosine retrieval, as a STREAM: the part of each file whose vector is
 // closest to the question's, best first, carrying the vector it was measured by and the
 // words of the part it measured.

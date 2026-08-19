@@ -107,7 +107,11 @@ func (s *FSGitStorage) indexOrderApply(e wal.Entry) {
 		s.idxUpdateFailedWrite.Add(1)
 		return
 	}
-	ord := s.orderAsRecorded(e.Namespace, e.Project, e.Path)
+	// The rule, at the depth a KEY needs: a document whose name carries a date got its
+	// key from the name and this changes nothing for it — LexSetOrder sees the same key
+	// and moves nothing. Only a document the name cannot place is re-keyed here, from
+	// the record commitTimesApply stamped a moment ago.
+	ord := s.resolveAsRecorded(e.Namespace, e.Project, e.Path)
 	if oerr := ix.LexSetOrder(e.Path, ord.Key()); oerr != nil {
 		s.log().Warn("ordering key update failed at commit-land",
 			"namespace", e.Namespace, "project", e.Project, "path", e.Path, "err", oerr)

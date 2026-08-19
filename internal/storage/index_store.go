@@ -117,7 +117,7 @@ func (s *FSGitStorage) indexPut(namespace, projectName, rel string, content []by
 	//
 	// An identical rewrite lands no commit, so the record does not move, so this write
 	// puts the postings back exactly where they were and nothing moves either.
-	lex := lexicalDoc(rel, content, s.orderAsRecorded(namespace, projectName, rel))
+	lex := lexicalDoc(rel, content, s.resolveAsRecorded(namespace, projectName, rel))
 	if perr := ix.PutRecord(rel, index.IndexRecord{
 		Etag:          etag,
 		Bigrams:       index.Bigrams(string(content)),
