@@ -86,7 +86,13 @@ type FSGitStorage struct {
 	// until the next landed commit stamps it or a catalog rebuild forces the
 	// backfill. ctBackfillMu serialises the once-per-project history backfill.
 	ctUpdateFailed atomic.Int64
-	ctBackfillMu   keyedMutex
+	// ctRecordReads counts step 2 of the rule for a document's time: every read of
+	// the commit-time record made because a document's NAME could not answer. A
+	// corpus whose documents all carry distinct dates in their names searches with
+	// this unmoved; one whose names say nothing pays one read per document per
+	// search, and no more, because a reference carries what was resolved for it.
+	ctRecordReads atomic.Int64
+	ctBackfillMu  keyedMutex
 
 	// Deleted-log tunables (from Options.DeletedLog / config storage.deleted_log).
 	// There is deliberately NO interval: repair is lazy on two triggers (log absent;

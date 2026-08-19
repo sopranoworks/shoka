@@ -203,8 +203,32 @@ func (idx *Index) LexDF(terms []string) (map[string]int, error) {
 	return out, nil
 }
 
+// LexRow is one document in a term's range, with that document's postings for every term
+// the walk was asked about — all of it decoded inside ONE read transaction.
+type LexRow struct {
+	// Path and Order are the document and the ordering key it was found under.
+	Path  string
+	Order string
+	// Terms is that document's posting for each requested term it actually has one
+	// for. A term the document does not contain is simply absent.
+	Terms map[string]LexPosting
+}
+
 // LexStream yields the documents containing one term, NEWEST FIRST, decoding each
-// posting as it is yielded and not before.
+// document as it is yielded and not before.
+//
+// # It reads the whole query's postings for each document, in ONE transaction
+//
+// `alsoFor` is the query's other terms. Their postings for the document being yielded are
+// read here, inside the walk's own read transaction, and handed over with it.
+//
+// That is not an optimisation, it is the correctness of the whole seam. A consumer that
+// took a document from this stream and then opened a SECOND read transaction to look its
+// other terms up would be nesting read transactions on one bbolt database — and bbolt's
+// mmap lock is a sync.RWMutex, so a writer waiting between the two (the commit-land
+// funnel re-keying some other document, say) blocks the inner reader behind it while the
+// outer one is still open, and neither ever finishes. That deadlock was real and observed;
+// see the report. One transaction cannot deadlock against itself.
 //
 // # It knows nothing of how many are wanted
 //
@@ -233,8 +257,8 @@ func (idx *Index) LexDF(terms []string) (map[string]int, error) {
 // A term with no postings yields nothing, which is df = 0 and is what TermCoverage
 // reports as "occurs nowhere in the corpus". A read error yields nothing too: a term
 // retrieval degrades recall, it must never fail a search.
-func (idx *Index) LexStream(term, lo, hi string) iter.Seq[LexPosting] {
-	return func(yield func(LexPosting) bool) {
+func (idx *Index) LexStream(term string, alsoFor []string, lo, hi string) iter.Seq[LexRow] {
+	return func(yield func(LexRow) bool) {
 		if term == "" {
 			return
 		}
@@ -264,18 +288,40 @@ func (idx *Index) LexStream(term, lo, hi string) iter.Seq[LexPosting] {
 				if !ok {
 					continue // an undecodable posting is skipped, not fatal
 				}
-				if !yield(LexPosting{
-					Path:  string(rest[width:]),
-					Order: string(rest[:width]),
-					Count: count,
-					Line:  line,
-					DL:    dl,
-				}) {
+				order, path := string(rest[:width]), string(rest[width:])
+				row := LexRow{Path: path, Order: order, Terms: map[string]LexPosting{
+					term: {Path: path, Order: order, Count: count, Line: line, DL: dl},
+				}}
+				readPostings(b, alsoFor, order, path, row.Terms)
+				if !yield(row) {
 					return nil
 				}
 			}
 			return nil
 		})
+	}
+}
+
+// readPostings fills in one document's postings for `terms`, by point lookup inside the
+// caller's already-open transaction. It is the shared body of the walk's per-document read
+// and the standalone one (LexPostingsAt).
+func readPostings(b *bolt.Bucket, terms []string, order, path string, out map[string]LexPosting) {
+	for _, term := range terms {
+		if term == "" {
+			continue
+		}
+		if _, done := out[term]; done {
+			continue
+		}
+		v := b.Get(postingKey(term, order, path))
+		if v == nil {
+			continue
+		}
+		count, line, dl, ok := decodePosting(v)
+		if !ok {
+			continue
+		}
+		out[term] = LexPosting{Path: path, Order: order, Count: count, Line: line, DL: dl}
 	}
 }
 
@@ -314,27 +360,8 @@ func (idx *Index) LexPostingsAt(terms []string, order, path string) map[string]L
 		if b == nil {
 			return nil
 		}
-		read := func(at string) {
-			for _, term := range terms {
-				if term == "" {
-					continue
-				}
-				if _, done := out[term]; done {
-					continue
-				}
-				v := b.Get(postingKey(term, at, path))
-				if v == nil {
-					continue
-				}
-				count, line, dl, ok := decodePosting(v)
-				if !ok {
-					continue
-				}
-				out[term] = LexPosting{Path: path, Order: at, Count: count, Line: line, DL: dl}
-			}
-		}
 		if len(order) == idx.orderLen {
-			read(order)
+			readPostings(b, terms, order, path, out)
 			if len(out) > 0 {
 				return nil
 			}
@@ -347,7 +374,7 @@ func (idx *Index) LexPostingsAt(terms []string, order, path string) map[string]L
 		if !had || current == order || len(current) != idx.orderLen {
 			return nil
 		}
-		read(current)
+		readPostings(b, terms, current, path, out)
 		return nil
 	})
 	if len(out) == 0 {

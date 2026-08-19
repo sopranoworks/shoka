@@ -75,6 +75,21 @@ type Corpus interface {
 	// located chunks, so every candidate any consumer sees carries the words at the
 	// position it names, exactly as one that was located when it was found does.
 	Locate(q Q, at document.Chunk) (document.Chunk, error)
+	// Compare orders two documents by the corpus's own rule for a document's time,
+	// newest first: -1 when a is newer than b, +1 when it is older, and 0 when the
+	// rule cannot separate them.
+	//
+	// It is a COMPARISON and not a value, and that is the point: this package must not
+	// know that a document has a name, that a name may carry a date, that a commit
+	// lands, or which of those answers first. It knows there is an order over documents
+	// and that the corpus is what holds it. Everything the rule is — the two steps,
+	// which one is free, when the second runs, what it does with what it finds — is on
+	// the other side of this line, written once (storage.resolve).
+	//
+	// 0 is an answer, not a failure: two documents the rule cannot tell apart. What
+	// breaks a genuine tie is the CALLER's business — see ranksAbove, which finishes
+	// with the key so that a ranking is reproducible.
+	Compare(a, b *document.FileRef) int
 	// Meanings is what the cosine scan retrieves, as a STREAM: the parts whose
 	// vectors are closest to the question's, best first, each carrying the vector it
 	// was measured by and the words of the part it measured. The evaluation is not

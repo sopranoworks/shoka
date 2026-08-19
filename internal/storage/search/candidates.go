@@ -253,7 +253,7 @@ func (q Q) best(seats int) C { return C{q: q, seats: seats, keep: keepBest} }
 // outranks the candidate `other` — the whole of the order a keepBest set holds.
 //
 //	the evaluation, descending          — the SCORE decides
-//	then the document's date, newest    — the date breaks a tie, and only a tie
+//	then the corpus's own order, newest — the date breaks a tie, and only a tie
 //	then the key, ascending             — so the result is total and reproducible
 //
 // # The score first, and the date only where the score cannot separate
@@ -263,42 +263,30 @@ func (q Q) best(seats int) C { return C{q: q, seats: seats, keep: keepBest} }
 // reader can NAME for that case — "the newest of the ones that carry it alike" — where
 // the alternative is "the one whose path sorts first", which is not.
 //
-// # The date here is the document's OWN, and that is a boundary, stated
+// # What "newest" means is the corpus's, not this package's
 //
-// This reads the date in the basename — what the document CALLS itself. The corpus's
-// newest-first ORDER, and the range that bounds it, read something else since the
-// one-module-decides-when directive: the instant the document's commit landed
-// (storage/recency). The two agree in the ordinary case and can disagree, and this is
-// where they may.
+// It is asked, through the port, of the thing that holds the rule (Corpus.Compare). This
+// package does not know that a document has a name, that a name may carry a date, that a
+// commit lands, or which of those answers first — and it must not, because it is the same
+// rule the postings' ordering key is written from, and a second statement of it here is a
+// second thing to keep in step. It used to read the filename date directly, which made
+// the tie-break and the postings' order two rules that had to be explained to each other;
+// there is nothing to explain now.
 //
-// It is not moved, and the reason is the reason the term retrieval points at no position:
-// an instant is a property of the RECORD, not of a document.Chunk, so reading it here
-// would put a record lookup on every candidate OFFERED — which is per-document work
-// following a term's document frequency, exactly what Terms/Locate was split to remove.
-// What this compares is two candidates already in hand, at the one point where the score
-// has stopped ordering them. A tie-break that reads a document's own claim is a defensible
-// answer to "which of these two alike documents first"; a record read per offer is not a
-// defensible price for it.
-//
-// So: a document whose name carries no date sorts after every dated one HERE, and that is
-// this comparison's rule and no other's. It is not a statement about where the document
-// sits in the postings, and it is not the rule about a document with no landed commit
-// (recency.Unlanded, which sorts FIRST and is inside no range).
+// The key finishes it. A pair the corpus cannot separate still has to come out in the same
+// order twice, and the key is the one thing every candidate has that no two share.
 //
 // It compares a candidate's parts rather than a candidate, so the gate can ask the
 // question before it has built anything — building is the gate's last act, once the
 // answer is yes.
-func ranksAbove(eval float64, chunk document.Chunk, other Candidate) bool {
+func (c *C) ranksAbove(eval float64, chunk document.Chunk, other Candidate) bool {
 	if eval != other.eval {
 		return eval > other.eval
 	}
-	ad, aok := chunk.File().Date()
-	bd, bok := other.chunk.File().Date()
-	if aok != bok {
-		return aok // a dated document outranks a dateless one
-	}
-	if aok && ad != bd {
-		return ad > bd // the later date first
+	if c.q.in.corpus != nil {
+		if cmp := c.q.in.corpus.Compare(chunk.File(), other.chunk.File()); cmp != 0 {
+			return cmp < 0
+		}
 	}
 	return chunk.Key() < other.Key()
 }
@@ -343,7 +331,7 @@ func (c *C) admit(chunk document.Chunk, eval float64) error {
 		if c.keep != keepBest {
 			return fmt.Errorf("%w: %d taken, %q not held", ErrNoSeat, c.seats, chunk.Key())
 		}
-		if !ranksAbove(eval, chunk, c.items[len(c.items)-1]) {
+		if !c.ranksAbove(eval, chunk, c.items[len(c.items)-1]) {
 			// Not an error being formatted per document: a keepBest set is offered
 			// everything its retrieval can reach and most of it loses, so the ordinary
 			// outcome allocates nothing and says only what it is.
@@ -365,7 +353,7 @@ func (c *C) admit(chunk document.Chunk, eval float64) error {
 	// could not beat the worst never got here.
 	if c.keep == keepBest {
 		for i := len(c.items) - 1; i > 0; i-- {
-			if !ranksAbove(c.items[i].eval, c.items[i].chunk, c.items[i-1]) {
+			if !c.ranksAbove(c.items[i].eval, c.items[i].chunk, c.items[i-1]) {
 				break
 			}
 			c.items[i], c.items[i-1] = c.items[i-1], c.items[i]

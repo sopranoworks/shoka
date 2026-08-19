@@ -10,6 +10,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"time"
 )
 
 // scriptedEmbedder returns a caller-specified vector per exact input text (default
@@ -86,6 +87,16 @@ func TestSearchFilesHybrid(t *testing.T) {
 	// notembedded.md: intentionally no chunks.
 	s.setVectorProjectReady("ns", "proj") // vectors populated directly; mark ready
 
+	// semantic.md and notembedded.md tie on the fused score, and NEITHER carries a date
+	// in its name — so the rule's second step decides between them, from the record.
+	// The fixture settles that rather than letting the walworker's timing settle it:
+	// without this the two would be ordered by whichever landed in the later second,
+	// which is not a property of anything this test is about.
+	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	markComplete(t, s)
+	landedAt(t, s, "notembedded.md", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	landedAt(t, s, "semantic.md", time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC))
+
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded)
@@ -133,7 +144,9 @@ func TestSearchFilesHybrid(t *testing.T) {
 	paths := []string{res.Matches[0].Path, res.Matches[1].Path, res.Matches[2].Path, res.Matches[3].Path}
 	assert.Equal(t, []string{"high.md", "lowexact.md", "semantic.md", "notembedded.md"}, paths,
 		"high.md leads on both signals; lowexact.md scores on both (a 0.0 cosine is "+
-			"still a rank) and so precedes the single-signal entries; nothing is dropped")
+			"still a rank) and so precedes the single-signal entries; the last two tie on "+
+			"the fused score and neither names a date, so the RECORD orders them and "+
+			"semantic.md landed later; nothing is dropped")
 }
 
 // TestSearchFilesHybrid_DegradesWhenNotConfigured: no classifier → exact-only,

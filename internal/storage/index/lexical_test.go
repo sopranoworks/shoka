@@ -53,8 +53,8 @@ func df(t *testing.T, idx *Index, term string) int {
 // postingsOf drains a term's stream, for the tests that want the whole range.
 func postingsOf(idx *Index, term string) []LexPosting {
 	var out []LexPosting
-	for p := range idx.LexStream(term, "", "") {
-		out = append(out, p)
+	for row := range idx.LexStream(term, nil, "", "") {
+		out = append(out, row.Terms[term])
 	}
 	return out
 }
@@ -244,7 +244,7 @@ func TestATermsDocumentsArriveInOrderingKeyOrder(t *testing.T) {
 	}
 
 	var got []string
-	for p := range idx.LexStream("beacon", "", "") {
+	for p := range idx.LexStream("beacon", nil, "", "") {
 		got = append(got, p.Path)
 	}
 	want := []string{"c.md", "a.md", "d.md", "b.md"}
@@ -286,7 +286,7 @@ func TestAStreamStopsWhereTheConsumerStops(t *testing.T) {
 	}
 
 	pulled := 0
-	for range idx.LexStream("everywhere", "", "") {
+	for range idx.LexStream("everywhere", nil, "", "") {
 		pulled++
 		if pulled == 7 {
 			break
@@ -349,23 +349,23 @@ func TestTheKeyRangeBoundsWhatIsWalked(t *testing.T) {
 		}
 	}
 
-	all := postingPaths(idx.LexStream("beacon", "", ""))
+	all := postingPaths(idx.LexStream("beacon", nil, "", ""))
 	require.Equal(t, []string{"d0.md", "d1.md", "d2.md", "d3.md", "d4.md"}, all)
 
 	require.Equal(t, []string{"d1.md", "d2.md", "d3.md"},
-		postingPaths(idx.LexStream("beacon", "20000000", "40000000")),
+		postingPaths(idx.LexStream("beacon", nil, "20000000", "40000000")),
 		"the walk starts at lo and ends at hi, both inclusive")
 	require.Equal(t, []string{"d0.md", "d1.md"},
-		postingPaths(idx.LexStream("beacon", "", "20000000")),
+		postingPaths(idx.LexStream("beacon", nil, "", "20000000")),
 		"an open lower end starts at the term's first posting")
 	require.Equal(t, []string{"d3.md", "d4.md"},
-		postingPaths(idx.LexStream("beacon", "40000000", "")),
+		postingPaths(idx.LexStream("beacon", nil, "40000000", "")),
 		"an open upper end runs to the term's last")
-	require.Empty(t, postingPaths(idx.LexStream("beacon", "60000000", "70000000")),
+	require.Empty(t, postingPaths(idx.LexStream("beacon", nil, "60000000", "70000000")),
 		"a range past every posting yields nothing")
 }
 
-func postingPaths(seq iter.Seq[LexPosting]) []string {
+func postingPaths(seq iter.Seq[LexRow]) []string {
 	var out []string
 	for p := range seq {
 		out = append(out, p.Path)
