@@ -204,16 +204,6 @@ func (r Range) Holds(o Order) bool {
 	return k >= r.lo && k <= r.hi
 }
 
-// String is what a log line and a field identity spell for a range. It is the KEYS,
-// because that is what the range is here; the labels a caller typed are the field's
-// (search.Within.String).
-func (r Range) String() string {
-	if !r.Set() {
-		return ""
-	}
-	return r.lo + ".." + r.hi
-}
-
 // ValidLabel reports whether s is a YYYY-MM-DD label this module can turn into a bound:
 // the shape, the calendar's own limits on the month and day fields, and the widest years
 // the key can express.

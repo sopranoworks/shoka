@@ -97,11 +97,18 @@ func TestAPostingIsWrittenUnlandedAndReKeyedAtLand(t *testing.T) {
 	require.NotEqual(t, before, after, "landing moved it")
 
 	// And every one of the document's postings moved with it, not just the lex_docs
-	// header: the old key answers nothing and the new one answers everything.
+	// header. It is read off the KEY SPACE, because a lookup resolves a stale key
+	// forward on purpose (index.TestAStaleOrderingKeyStillFindsTheDocument) and so
+	// would answer under either.
 	ix := s.indexForRead("ns", "proj")
 	require.NotNil(t, ix)
-	require.Empty(t, ix.LexPostingsAt([]string{"beacon"}, before, "a.md"))
-	require.NotEmpty(t, ix.LexPostingsAt([]string{"beacon"}, after, "a.md"))
+	require.Equal(t, after, ix.LexPostingsAt([]string{"beacon"}, before, "a.md")["beacon"].Order,
+		"the stale key resolves forward")
+	var keys []string
+	for p := range ix.LexStream("beacon", "", "") {
+		keys = append(keys, p.Order)
+	}
+	require.Equal(t, []string{after}, keys, "nothing is stored under the old key any more")
 }
 
 // TestAnIdenticalRewriteMovesNoPosting: an identical rewrite lands NO commit (commitEntry
