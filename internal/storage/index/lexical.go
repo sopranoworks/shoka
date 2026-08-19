@@ -287,11 +287,25 @@ func (idx *Index) LexStream(term, lo, hi string) iter.Seq[LexPosting] {
 // lookup call per term — opens a transaction per term per document, and the number of
 // documents scored follows a term's document frequency rather than the seats.
 //
-// The ordering key is the caller's, for the same reason it is the caller's at write time:
-// this package places it and does not derive it. It is the same key for every term of one
-// document, which is why one is passed and not one per term.
+// # The ordering key is a HINT, not an address
+//
+// It is the caller's, for the same reason it is the caller's at write time: this package
+// places it and does not derive it. But it can be STALE, and that is new. The key used to
+// be a function of the path, so a key read while walking a term's range could not stop
+// being that document's key; it is now written twice — at the write API and again when
+// the document's commit lands — so a commit landing between the walk and this lookup
+// moves it.
+//
+// A lookup that answered "no postings" there would make a search DROP a document it had
+// just retrieved, and drop it silently: the caller gets a shorter answer, not an error.
+// So when the hint finds nothing, the document's current key is read from lex_docs — in
+// the SAME read transaction, so what is retried against is the same snapshot — and the
+// lookup is made again. An empty hint means "find it", which is what a caller with a
+// document in hand and no walk behind it passes.
+//
+// A document with no statistics at all answers nothing, at any key.
 func (idx *Index) LexPostingsAt(terms []string, order, path string) map[string]LexPosting {
-	if len(terms) == 0 || len(order) != idx.orderLen || path == "" {
+	if len(terms) == 0 || path == "" {
 		return nil
 	}
 	out := make(map[string]LexPosting, len(terms))
@@ -300,25 +314,45 @@ func (idx *Index) LexPostingsAt(terms []string, order, path string) map[string]L
 		if b == nil {
 			return nil
 		}
-		for _, term := range terms {
-			if term == "" {
-				continue
+		read := func(at string) {
+			for _, term := range terms {
+				if term == "" {
+					continue
+				}
+				if _, done := out[term]; done {
+					continue
+				}
+				v := b.Get(postingKey(term, at, path))
+				if v == nil {
+					continue
+				}
+				count, line, dl, ok := decodePosting(v)
+				if !ok {
+					continue
+				}
+				out[term] = LexPosting{Path: path, Order: at, Count: count, Line: line, DL: dl}
 			}
-			if _, done := out[term]; done {
-				continue
-			}
-			v := b.Get(postingKey(term, order, path))
-			if v == nil {
-				continue
-			}
-			count, line, dl, ok := decodePosting(v)
-			if !ok {
-				continue
-			}
-			out[term] = LexPosting{Path: path, Order: order, Count: count, Line: line, DL: dl}
 		}
+		if len(order) == idx.orderLen {
+			read(order)
+			if len(out) > 0 {
+				return nil
+			}
+		}
+		docs := tx.Bucket([]byte(lexDocsBucket))
+		if docs == nil {
+			return nil
+		}
+		_, current, _, had := decodeLexDoc(idx.orderLen, docs.Get([]byte(normalizePath(path))))
+		if !had || current == order || len(current) != idx.orderLen {
+			return nil
+		}
+		read(current)
 		return nil
 	})
+	if len(out) == 0 {
+		return nil
+	}
 	return out
 }
 
