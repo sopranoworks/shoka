@@ -11,6 +11,14 @@ import "testing"
 // corpus, differing only in the filename, so the gap between them IS what step 2 costs on
 // the write path.
 //
+// The two paths are the same length and tokenise identically — four tokens, the same
+// lengths — because the filename is part of the document: it is tokenised into the
+// document's terms and counted in its length, so a shorter or differently-shaped name
+// would change how many postings the write moves and the pair would be measuring that
+// instead. They differ in one thing only: 9999-99-99 is not a date any rule accepts
+// (the year is past the parse's bound and the month and day are impossible), so the
+// second name carries no date while looking exactly like one.
+//
 // Both rewrite an existing path, which is the expensive case (the previous term set must
 // be read and the postings of every departed term deleted), and both call indexPut rather
 // than Write for the reason BenchmarkIndexPut_Rewrite gives: Write also wakes a committer,
@@ -24,7 +32,7 @@ const benchWriteEtag = "00000000000000000000000000000000000000000000000000000000
 func BenchmarkIndexPut_RewriteNamed(b *testing.B) {
 	s := benchDegradedFixture(b)
 	content := []byte(benchDoc(benchFiles))
-	const path = "2026-08-19-named.md"
+	const path = "2026-08-19-note.md"
 	s.indexPut("ns", "proj", path, content, benchWriteEtag)
 
 	b.ReportAllocs()
@@ -38,7 +46,7 @@ func BenchmarkIndexPut_RewriteNamed(b *testing.B) {
 func BenchmarkIndexPut_RewriteUnnamed(b *testing.B) {
 	s := benchDegradedFixture(b)
 	content := []byte(benchDoc(benchFiles))
-	const path = "unnamed.md"
+	const path = "9999-99-99-note.md"
 	s.indexPut("ns", "proj", path, content, benchWriteEtag)
 
 	b.ReportAllocs()

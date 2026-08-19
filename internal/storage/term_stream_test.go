@@ -34,11 +34,11 @@ func (c *countingSource) postings(terms []string, order, path string) map[string
 	return c.inner.postings(terms, order, path)
 }
 
-func (c *countingSource) stream(term string, qterms []string, within recency.Range) iter.Seq[termDoc] {
-	return func(yield func(termDoc) bool) {
-		for p := range c.inner.stream(term, qterms, within) {
+func (c *countingSource) stream(term string, qterms []string, within recency.Range) iter.Seq2[termPosting, func() map[string]termPosting] {
+	return func(yield func(termPosting, func() map[string]termPosting) bool) {
+		for p, rest := range c.inner.stream(term, qterms, within) {
 			c.pulled++
-			if !yield(p) {
+			if !yield(p, rest) {
 				return
 			}
 		}

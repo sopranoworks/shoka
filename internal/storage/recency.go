@@ -168,6 +168,16 @@ func orderCmp(a, b recency.Order) int {
 // name's day or into unlanded.
 func (s *FSGitStorage) landedAt(namespace, projectName, rel string) (time.Time, bool) {
 	s.ctRecordReads.Add(1)
+	// The fast path, and it is the ordinary one: a complete record answers a single
+	// path in a single read transaction, with no map and no project-path resolution.
+	// It is the same record and the same marker LastCommitTimes reads — one hand-off,
+	// with the batched form for the callers that hold a list — and the slow route
+	// below is what a record that is not known to be complete still needs.
+	if cat := s.catalogForRead(namespace, projectName); cat != nil {
+		if t, found, complete, err := cat.CommitTimeIfComplete(rel); err == nil && complete {
+			return t, found
+		}
+	}
 	times, err := s.LastCommitTimes(namespace, projectName, []string{rel})
 	if err != nil {
 		s.log().Debug("recency: no landed instant for path",
