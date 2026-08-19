@@ -7,7 +7,7 @@ import (
 
 // OutboundLinks rides the record like Bigrams: additive, no migration.
 func TestOutboundLinksRoundTrip(t *testing.T) {
-	idx, err := Create(tmpIndexPath(t), "ns", "proj")
+	idx, err := Create(tmpIndexPath(t), "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -29,7 +29,7 @@ func TestOutboundLinksRoundTrip(t *testing.T) {
 // Referrers inverts the forward outbound-link map: "who links to P" is every
 // record whose OutboundLinks contains P, returned sorted.
 func TestReferrers(t *testing.T) {
-	idx, err := Create(tmpIndexPath(t), "ns", "proj")
+	idx, err := Create(tmpIndexPath(t), "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestReferrers(t *testing.T) {
 // Referrers normalises its query the same way records are keyed/stored, so a
 // leading slash or "./" prefix on the queried target resolves identically.
 func TestReferrersNormalisesQuery(t *testing.T) {
-	idx, err := Create(tmpIndexPath(t), "ns", "proj")
+	idx, err := Create(tmpIndexPath(t), "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}

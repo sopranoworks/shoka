@@ -184,9 +184,10 @@ type SearchFilesPayload struct {
 	ProjectName string `json:"projectName"`
 	Query       string `json:"query"`
 	SearchIn    string `json:"search_in,omitempty"`
-	// From and To narrow the search to the documents whose FILENAME date falls in
-	// [from, to], as YYYY-MM-DD. Either may be absent, which leaves that end open; a
-	// document whose name carries no date is outside every range. An unparseable or
+	// From and To narrow the search to the documents that LANDED in [from, to], as
+	// YYYY-MM-DD UTC days — the instant of the last commit that changed the document,
+	// not the date written into its name. Either may be absent, which leaves that end
+	// open; a document with no landed commit is outside every range. An unparseable or
 	// crossed range is refused rather than ignored.
 	From string `json:"from,omitempty"`
 	To   string `json:"to,omitempty"`

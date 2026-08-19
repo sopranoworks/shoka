@@ -49,7 +49,7 @@ func BenchmarkLexicalStats_Walk(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		st, serr := buildLexicalStats(projectPath)
+		st, serr := benchBuildLexicalStats(projectPath)
 		if serr != nil {
 			b.Fatalf("stats: %v", serr)
 		}

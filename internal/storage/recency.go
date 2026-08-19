@@ -1,98 +1,105 @@
 package storage
 
 import (
-	"strings"
-
-	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/index"
+	"github.com/sopranoworks/shoka/internal/storage/recency"
 	"github.com/sopranoworks/shoka/internal/storage/search"
 )
 
-// recencyKey is the ordering key a document's postings are written under: the eight
-// bytes that decide where that document sits in each of its terms' key ranges.
+// The hand-off: from the record to the module that decides what an order is.
 //
-// # Why an inverted date, and why fixed width
+// internal/storage/recency holds the whole of the ordering — what a document's order is
+// given the instant it landed, the key that order becomes, the bounds a date range maps
+// to, and what a document with no landed commit does. It is handed an instant and it
+// does not go looking for one, because the record lives in the catalog and the catalog
+// is this package's.
 //
-// bbolt is a B+tree and a cursor walks a range ASCENDING, so "newest first" has to be an
-// ascending order over something. It is the date's nine's-complement: 2026-08-18 becomes
-// "79739181", 2025-01-01 becomes "79749898", and the later date sorts first because every
-// digit is smaller. Eight bytes, always, so the path that follows it in the key begins at
-// a known offset for every reader (index.OrderKeyLen).
+// This file is that hand-off, and there is one of it. Everything in this package that
+// needs a document's order asks here; nothing derives an order, complements a digit, or
+// knows how wide a key is.
+
+// orderOf is one document's position in the corpus's newest-first order.
 //
-// # A document with no date in its name
+// The instant comes from LastCommitTimes — the record written at commit-land, read as a
+// point read under the completeness marker, backfilled once per project when the marker
+// is absent, and derived by a history walk if both routes fail. A path the record does
+// not cover is UNLANDED, which is a position and not an error: see recency.Unlanded.
 //
-// It gets datelessKey — the complement of 00000000, which is the largest key and
-// therefore the last position. That is a decision and it is stated: a dateless document
-// is treated as the oldest, so a corpus that dates its documents is never crowded out by
-// one that does not. It is not a sentinel anything reads; it is a position in an order,
-// and it is the position that puts such a document outside every date range.
-//
-// # The date comes from one parse
-//
-// document.NewFileRef is the only thing in this repository that parses a date out of a
-// basename, and this calls it. There is no second parser here, and the index package —
-// which places this key — has none either: it takes eight opaque bytes and neither knows
-// nor asks what makes one document newer than another.
-func recencyKey(rel string) string {
-	date, ok := document.NewFileRef(rel).Date()
-	if !ok {
-		return datelessKey
+// It is a lookup per document, deliberately. The batched form exists (LastCommitTimes
+// takes a slice) and the callers that know their paths up front use it through
+// ordersOf; the callers that discover paths as they walk take this one, because the
+// alternative is reading the whole record set into a map before the walk starts, which
+// is a population built and then mostly discarded.
+func (s *FSGitStorage) orderOf(namespace, projectName, rel string) recency.Order {
+	times, err := s.LastCommitTimes(namespace, projectName, []string{rel})
+	if err != nil {
+		s.log().Debug("recency: no landed instant for path",
+			"namespace", namespace, "project", projectName, "path", rel, "err", err)
+		return recency.Unlanded()
 	}
-	k, ok := orderKeyOf(date)
+	t, ok := times[rel]
 	if !ok {
-		return datelessKey
+		return recency.Unlanded()
 	}
-	return k
+	return recency.At(t)
 }
 
-// datelessKey is where a document with no date in its name sits: after every dated one.
+// orderAsRecorded is orderOf without the repair: a point read of the record, and nothing
+// else — no completeness check, no backfill, no git.
 //
-// It is the complement of 00000000, and no dated document can reach it — document's own
-// parse accepts years 1900..2999 only (document.DateBounds), so every dated key begins
-// with '7' or '8'. That gap is not decoration: it is what makes "a dateless document is
-// outside every date range" a property of the KEY rather than a check somebody has to
-// remember, because the widest bounds a range can produce still stop short of here.
-const datelessKey = "99999999"
+// It is for the two writers, and only for them. Neither can afford the repair and neither
+// needs it:
+//
+//   - indexPut runs under the per-file write lock, and the key it writes is provisional
+//     anyway (the commit has not landed); a full history walk there would put a
+//     once-per-project repair inside a lock held by a user's write.
+//   - indexOrderApply runs immediately after commitTimesApply put THIS path's record, so
+//     the read it makes is a read of what was just written; a miss means that put failed,
+//     which is exactly the unlanded case.
+//
+// It is the same record and the same bucket, so this is one hand-off with two dispositions
+// toward repairing it, not two routes to the fact.
+func (s *FSGitStorage) orderAsRecorded(namespace, projectName, rel string) recency.Order {
+	cat := s.catalogForRead(namespace, projectName)
+	if cat == nil {
+		return recency.Unlanded()
+	}
+	times, err := cat.CommitTimes([]string{rel})
+	if err != nil {
+		s.log().Debug("recency: record unreadable for path",
+			"namespace", namespace, "project", projectName, "path", rel, "err", err)
+		return recency.Unlanded()
+	}
+	t, ok := times[rel]
+	if !ok {
+		return recency.Unlanded()
+	}
+	return recency.At(t)
+}
 
-// orderKeyOf is the ordering key for a normalized YYYY-MM-DD label: its eight digits,
-// nine's-complemented, so a later date sorts first.
-//
-// It is the one derivation, and both callers of it are here — the key a document's
-// postings are WRITTEN under, and the bounds a narrowed search READS between. Two
-// derivations of this would be two ways for a written key and a searched range to
-// disagree about the same date.
-func orderKeyOf(date string) (string, bool) {
-	var b strings.Builder
-	b.Grow(index.OrderKeyLen)
-	for _, r := range date {
-		if r < '0' || r > '9' {
-			continue // the separators; the eight digits are the key
+// ordersOf is orderOf for a set of paths a caller already has: one read transaction for
+// all of them rather than one each. The full-project rebuilds (the repair sweep, the
+// fallback walk) take this form.
+func (s *FSGitStorage) ordersOf(namespace, projectName string, paths []string) map[string]recency.Order {
+	out := make(map[string]recency.Order, len(paths))
+	if len(paths) == 0 {
+		return out
+	}
+	times, err := s.LastCommitTimes(namespace, projectName, paths)
+	if err != nil {
+		s.log().Debug("recency: no landed instants for project",
+			"namespace", namespace, "project", projectName, "err", err)
+		times = nil
+	}
+	for _, p := range paths {
+		if t, ok := times[p]; ok {
+			out[p] = recency.At(t)
+			continue
 		}
-		b.WriteByte(byte('9' - (r - '0')))
+		out[p] = recency.Unlanded()
 	}
-	if b.Len() != index.OrderKeyLen {
-		// A label that is not eight digits is not a date this rule can order by.
-		return "", false
-	}
-	return b.String(), true
+	return out
 }
 
-// recencyBounds is the ordering-key range a date range maps to: the pair that bounds a
-// term's posting walk to the documents inside it.
-//
-// The keys descend as the dates ascend, so the ends SWAP — the range's LATEST date gives
-// the smallest key and therefore the walk's start, and its earliest date gives the
-// largest and therefore its end. An unset range gives two empty strings, which is an
-// unbounded walk and not a range that holds nothing.
-//
-// A dateless document is outside every set range, and this is where that is true by
-// construction: both ends come from real labels within document.DateBounds, so the widest
-// possible hi is the key of 1900-01-01 and datelessKey is past it.
-func recencyBounds(w search.Within) (lo, hi string) {
-	if !w.Set() {
-		return "", ""
-	}
-	lo, _ = orderKeyOf(w.To())
-	hi, _ = orderKeyOf(w.From())
-	return lo, hi
-}
+// rangeOf is the field's date range as ordering keys. It is the one conversion from what
+// a caller typed (search.Within, validated at the door) to what the walks compare.
+func rangeOf(w search.Within) recency.Range { return recency.RangeOf(w.From(), w.To()) }

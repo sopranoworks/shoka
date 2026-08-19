@@ -152,10 +152,21 @@ const (
 // match, and there was never a second party to ask. Nothing else read those boundaries,
 // so nothing replaces them.
 //
+// 5 is what the ordering key MEANS, and how wide it is. Until now it was the nine's
+// complement of the date in the document's BASENAME, eight bytes; it is now the nine's
+// complement of the instant the document's commit LANDED, fourteen. A version-4 posting
+// decodes perfectly and yields a path with six stray bytes glued to its front, which
+// resolves to no document — silently wrong rather than absent, exactly the shape versions
+// 2 and 4 were bumped for, and here the width alone guarantees it. The rebuild is the
+// same one those bumps triggered: recreate, walk the project, retokenise, with NO
+// embedding of any kind (reconcileIndex touches the lexical and bigram buckets only; the
+// vector store is a different database and is not opened). While it runs, exact search
+// reads every file and the term retrieval answers from the corpus walk.
+//
 // Its removal alone did not need a bump — a version-3 store's file_lines bucket is simply
 // never opened — and it did not get one. What DOES need one is the posting key below, and
 // the rebuild that triggers drops the dead bucket with everything else (ReplaceAll).
-const CurrentSchemaVersion = "4"
+const CurrentSchemaVersion = "5"
 
 const (
 	metaBucket  = "_meta"
@@ -180,13 +191,19 @@ var (
 type Index struct {
 	db   *bolt.DB
 	path string
+	// orderLen is the width of a posting key's ordering component, RECEIVED from the
+	// caller that derives those keys (storage/recency.KeyLen). This package places
+	// them and is told how many bytes there are; it declares no width of its own,
+	// because a second declaration of the width is a second thing the written key and
+	// the read key can disagree about.
+	orderLen int
 }
 
 // Open opens the index at path. Returns ErrNotFound if the file does not exist,
 // ErrCorrupt if it is not a valid bbolt database, and ErrSchemaMismatch if its
 // schema_version is not CurrentSchemaVersion. The caller treats all three as
 // "absent" and rebuilds.
-func Open(path string) (*Index, error) {
+func Open(path string, orderLen int) (*Index, error) {
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, ErrNotFound
@@ -204,7 +221,7 @@ func Open(path string) (*Index, error) {
 		}
 		return nil, fmt.Errorf("index: open %s: %w", path, err)
 	}
-	idx := &Index{db: db, path: path}
+	idx := &Index{db: db, path: path, orderLen: orderLen}
 	sv, err := idx.Meta(MetaSchemaVersion)
 	if err != nil {
 		_ = db.Close()
@@ -221,7 +238,7 @@ func Open(path string) (*Index, error) {
 // caller removes (or renames) the existing file first. namespace and projectName
 // populate the meta bucket; created_at is time.Now().UTC(); last_indexed_commit
 // starts "" (nothing indexed yet).
-func Create(path, namespace, projectName string) (*Index, error) {
+func Create(path, namespace, projectName string, orderLen int) (*Index, error) {
 	if _, err := os.Stat(path); err == nil {
 		return nil, fmt.Errorf("index: file already exists: %s", path)
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -234,7 +251,7 @@ func Create(path, namespace, projectName string) (*Index, error) {
 	if err != nil {
 		return nil, fmt.Errorf("index: create %s: %w", path, err)
 	}
-	idx := &Index{db: db, path: path}
+	idx := &Index{db: db, path: path, orderLen: orderLen}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	err = db.Update(func(tx *bolt.Tx) error {
 		if _, err := tx.CreateBucketIfNotExists([]byte(filesBucket)); err != nil {
@@ -302,7 +319,7 @@ func (idx *Index) PutRecord(p string, rec IndexRecord, lex LexDoc) error {
 		if perr := b.Put([]byte(np), val); perr != nil {
 			return perr
 		}
-		return putLex(tx, np, lex)
+		return putLex(tx, idx.orderLen, np, lex)
 	})
 }
 
@@ -323,7 +340,7 @@ func (idx *Index) DeleteRecord(p string) error {
 		// document scoring for terms it no longer has anywhere — and would keep
 		// inflating those terms' df, which is a corpus-wide error from a single-file
 		// operation.
-		return deleteLex(tx, np)
+		return deleteLex(tx, idx.orderLen, np)
 	})
 }
 
@@ -385,7 +402,7 @@ func (idx *Index) ReplaceAll(records map[string]IndexRecord, lex map[string]LexD
 		// The lexical statistics are rebuilt in the same transaction and on the same
 		// terms: both buckets dropped, so no stale posting can survive a rebuild, and
 		// the counters recomputed from the records rather than adjusted.
-		if lerr := replaceAllLex(tx, lex); lerr != nil {
+		if lerr := replaceAllLex(tx, idx.orderLen, lex); lerr != nil {
 			return lerr
 		}
 		// A store written before the boundaries went holds a file_lines bucket nothing
