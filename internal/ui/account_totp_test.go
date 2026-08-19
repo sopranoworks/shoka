@@ -144,8 +144,8 @@ func testTOTPCode(t *testing.T, secret string) string {
 	t.Helper()
 	code, err := totp.GenerateCodeCustom(secret, time.Now(), totp.ValidateOpts{
 		Period:    30,
-		Skew:     1,
-		Digits:   otp.DigitsSix,
+		Skew:      1,
+		Digits:    otp.DigitsSix,
 		Algorithm: otp.AlgorithmSHA1,
 	})
 	if err != nil {

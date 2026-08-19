@@ -206,19 +206,41 @@ func (s *FSGitStorage) ListFilesSince(namespace, projectName, since string) ([]F
 // The query arrives as a document.Query, which cannot be empty — NewQuery refused
 // it where the text entered — so the "query is required" check this function used
 // to make is a state its parameter cannot express.
-func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document.Query, searchIn string) ([]SearchMatch, error) {
-	found, err := s.walkMatches(namespace, projectName, query, searchIn)
+func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document.Query, searchIn string, within search.Within) (ExactSearchResult, error) {
+	found, err := s.walkMatches(namespace, projectName, query, searchIn, within)
 	if err != nil {
-		return nil, err
+		return ExactSearchResult{}, err
 	}
-	matches := []SearchMatch{}
+	out := ExactSearchResult{Matches: []SearchMatch{}}
 	for m := range found {
-		if len(matches) >= search.PhraseSeats {
+		if len(out.Matches) >= search.PhraseSeats {
+			// The seats are taken and the walk had more. Saying so is the whole
+			// difference between an answer that is complete and one that stopped, and
+			// it is the one thing that can be recorded here for free: counting what
+			// was passed over would mean walking exactly what the seats exist to avoid
+			// walking.
+			out.Truncated = true
 			break
 		}
-		matches = append(matches, m)
+		out.Matches = append(out.Matches, m)
 	}
-	return matches, nil
+	return out, nil
+}
+
+// ExactSearchResult is what mode:"exact" answers: the matches, and whether the walk had
+// more to give than the answer has room for.
+//
+// Truncated is a BOOLEAN and not a count, deliberately. A count of what was passed over
+// is a walk of every remaining matching file — the work search.PhraseSeats exists to
+// bound — so the honest choice is the fact that costs nothing to know. What a reader
+// does with it is theirs; what they could not do before is know it at all.
+type ExactSearchResult struct {
+	// Matches is the substring matches, in walk order, at most search.PhraseSeats of
+	// them. Never nil, so the wire shape is always a list.
+	Matches []SearchMatch
+	// Truncated is true when the walk found more than the answer holds. False is the
+	// ordinary case and means the answer is every match there is.
+	Truncated bool
 }
 
 // walkMatches is the substring walk, as a STREAM: every managed file whose name and/or
@@ -234,7 +256,7 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document
 //
 // It is told nothing about how many are wanted. The two consumers — exact mode and the
 // hybrid path's substring derivation — each apply their own ceiling by letting go.
-func (s *FSGitStorage) walkMatches(namespace, projectName string, query document.Query, searchIn string) (iter.Seq[SearchMatch], error) {
+func (s *FSGitStorage) walkMatches(namespace, projectName string, query document.Query, searchIn string, within search.Within) (iter.Seq[SearchMatch], error) {
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
 		return nil, err
@@ -307,6 +329,15 @@ func (s *FSGitStorage) walkMatches(namespace, projectName string, query document
 				return nil
 			}
 			rel = filepath.ToSlash(rel)
+
+			// The field's range, applied where it costs nothing: the date is in the
+			// NAME, so a document outside the range is decided against before it is
+			// opened. That is the walk being bounded rather than its output filtered —
+			// there is no key order here for a cursor to stop at, and the read is the
+			// work.
+			if !within.HoldsFile(document.NewFileRef(rel)) {
+				return nil
+			}
 
 			nameMatch := strings.Contains(strings.ToLower(rel), q)
 

@@ -20,6 +20,7 @@ package librariansrc_test
 
 import (
 	"context"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"os"
 	"sort"
 	"strconv"
@@ -194,7 +195,8 @@ func TestSlotConstraintDiag(t *testing.T) {
 			continue
 		}
 		exact := map[string]bool{}
-		if ms, err := s.SearchFiles(ns, proj, diagQuery(t, q), "content"); err == nil {
+		if res, err := s.SearchFiles(ns, proj, diagQuery(t, q), "content", search.Within{}); err == nil {
+			ms := res.Matches
 			for _, m := range ms {
 				exact[m.Path] = true
 			}

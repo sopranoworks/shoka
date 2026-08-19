@@ -51,10 +51,30 @@ type Corpus interface {
 	// configured, which is ordinary and is what makes the question ToClex's.
 	Embedding(ctx context.Context, q Q) (*vector.EvaluationVector, error)
 	// Terms is what term scoring retrieves, as a STREAM: the documents the question's
-	// terms name, each at the position its scoring pointed to, with the score that
-	// ranked it. Best-effort — a corpus that cannot read its statistics retrieves
-	// nothing rather than failing the question.
+	// terms name, with the score that ranked each. Best-effort — a corpus that cannot
+	// read its statistics retrieves nothing rather than failing the question.
+	//
+	// It points at NO POSITION, and that is BM25 being honest about its own
+	// instrument: a term score is a statement about a whole document and determines no
+	// passage in it. Where in such a document the question is answered is a different
+	// measurement, made by a different instrument, and it is asked — of Locate — for
+	// the documents this retrieval's score SELECTED rather than for every document it
+	// offered. That split is why this method may be pulled to exhaustion without the
+	// search reading a file per document of a common term.
 	Terms(q Q) iter.Seq[Retrieved]
+	// Locate is where in a document this question is answered, and the words there.
+	//
+	// It is asked of a document a derivation has already SELECTED, never of one it is
+	// considering, so the number of times it runs is the seats and never the corpus.
+	// The answer is the part the document's own vectors say is closest to what was
+	// asked; a document nothing can measure comes back at no position — its head, line
+	// 0 — which is this path's one spelling of "no position was determined".
+	//
+	// It is NOT a candidate filling itself in later. Nothing leaves the derivation
+	// unlocated: the set this is applied to is re-admitted through the gate with the
+	// located chunks, so every candidate any consumer sees carries the words at the
+	// position it names, exactly as one that was located when it was found does.
+	Locate(q Q, at document.Chunk) (document.Chunk, error)
 	// Meanings is what the cosine scan retrieves, as a STREAM: the parts whose
 	// vectors are closest to the question's, best first, each carrying the vector it
 	// was measured by and the words of the part it measured. The evaluation is not
@@ -113,7 +133,7 @@ type Q struct {
 // It does not embed. The vector is a derivation of the question and belongs to
 // ToCvec, which is where the embedder is asked and where a failure to embed means the
 // question is ToClex's rather than a damaged ToCvec's.
-func Ask(corpus Corpus, phrase, searchIn string, mode Mode, limit int) (Q, error) {
+func Ask(corpus Corpus, phrase, searchIn string, mode Mode, limit int, from, to string) (Q, error) {
 	if phrase == "" {
 		return Q{}, ErrNoPhrase
 	}
@@ -121,6 +141,14 @@ func Ask(corpus Corpus, phrase, searchIn string, mode Mode, limit int) (Q, error
 		return Q{}, ErrNoCorpus
 	}
 	in, err := parseSearchIn(searchIn)
+	if err != nil {
+		return Q{}, err
+	}
+	// The range is validated HERE, with the rest of the field's members, and for the
+	// same reason: a bound nothing checked must not reach a walk. An open end is filled
+	// with the corresponding end of what a date can be, so nothing downstream branches
+	// on absence.
+	within, err := ParseWithin(from, to)
 	if err != nil {
 		return Q{}, err
 	}
@@ -140,6 +168,7 @@ func Ask(corpus Corpus, phrase, searchIn string, mode Mode, limit int) (Q, error
 		mode:     mode,
 		limit:    limit,
 		seats:    seats,
+		within:   within,
 	}}, nil
 }
 
@@ -159,6 +188,11 @@ func (q Q) Corpus() Identity { return q.in.id }
 
 // SearchIn is which side of a document this question is asked of.
 func (q Q) SearchIn() SearchIn { return q.in.searchIn }
+
+// Within is which part of the corpus this question is asked of. Every retrieval reads
+// it and bounds ITS OWN walk by it — that is what "the range bounds the walk, it does
+// not filter after it" means in code, and it is why this is readable at all.
+func (q Q) Within() Within { return q.in.within }
 
 // Mode is which derivation the request asked for.
 func (q Q) Mode() Mode { return q.in.mode }

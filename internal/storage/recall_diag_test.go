@@ -112,7 +112,7 @@ func TestRecallDiag_RankAndScore(t *testing.T) {
 		}
 
 		// The exact (substring) half, in walk order — what the librarian merges FIRST.
-		ftm, ferr := s.SearchFiles(ns, proj, textQuery(t, q), "content")
+		ftm, ferr := exactSearch(s, ns, proj, textQuery(t, q), "content")
 		require.NoError(t, ferr)
 
 		// What production actually returns to the librarian: floored, top-5.
@@ -193,7 +193,7 @@ func TestRecallDiag_HybridComparison(t *testing.T) {
 		if q == "" {
 			continue
 		}
-		res, herr := s.SearchFilesHybrid(ctx, ns, proj, q, "content", 10)
+		res, herr := s.SearchFilesHybrid(ctx, ns, proj, q, "content", 10, "", "")
 		require.NoError(t, herr)
 		t.Logf("")
 		t.Logf("=== HYBRID %q (degraded=%v) -> %d matches", q, res.Degraded, len(res.Matches))

@@ -136,7 +136,7 @@ func BenchmarkSearchFilesHybrid_Revert(b *testing.B) {
 	ctx := context.Background()
 	b.ReportAllocs()
 	for b.Loop() {
-		res, err := s.SearchFilesHybrid(ctx, "ns", "proj", benchQuery, "content", 10)
+		res, err := benchHybrid(s, ctx, benchQuery, 10)
 		if err != nil {
 			b.Fatalf("search: %v", err)
 		}

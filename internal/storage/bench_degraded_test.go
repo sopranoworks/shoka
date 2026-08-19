@@ -54,7 +54,7 @@ func BenchmarkSearchFilesHybrid_NoEmbedder(b *testing.B) {
 
 	// Guard the fixture rather than trusting it: if this ever stopped degrading, the
 	// benchmark would silently become a second copy of _Revert.
-	probe, err := s.SearchFilesHybrid(ctx, "ns", "proj", benchQuery, "content", 10)
+	probe, err := benchHybrid(s, ctx, benchQuery, 10)
 	if err != nil {
 		b.Fatalf("probe: %v", err)
 	}
@@ -73,7 +73,7 @@ func BenchmarkSearchFilesHybrid_NoEmbedder(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		res, serr := s.SearchFilesHybrid(ctx, "ns", "proj", benchQuery, "content", 10)
+		res, serr := benchHybrid(s, ctx, benchQuery, 10)
 		if serr != nil {
 			b.Fatalf("search: %v", serr)
 		}

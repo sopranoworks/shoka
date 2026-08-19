@@ -3,12 +3,14 @@ package storage
 import (
 	"context"
 	"fmt"
+	"sort"
 	"testing"
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/chunking"
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -41,7 +43,7 @@ func TestNoEmbeddingPathAppliesNoVectorRule(t *testing.T) {
 
 	require.False(t, s.VectorConfigured(), "the fixture is the no-embedding path")
 
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10)
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10, "", "")
 	require.NoError(t, err)
 	require.True(t, res.Degraded)
 	require.Equal(t, "Semantic search is not configured; returning exact and term matches only.", res.Notice)
@@ -130,7 +132,7 @@ func TestATermCandidateTheIndexDoesNotHoldStaysInTheRanking(t *testing.T) {
 		"a file the index does not hold must still be ranked; that is what 8cb435c lost")
 
 	// 3. The search returns it, with no invented similarity.
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "harbour beacon", "content", 10)
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "harbour beacon", "content", 10, "", "")
 	require.NoError(t, err)
 	byPath := map[string]SearchMatch{}
 	for _, m := range res.Matches {
@@ -179,19 +181,38 @@ func TestNoRankedHitIsLostBecomingACandidate(t *testing.T) {
 	qterms := lexicalTokens(query)
 
 	// The retrieval's own output, computed independently of the half: the same walk
-	// the fallback path performs, streamed in the same order and taken to the same
-	// seats the term derivation takes.
+	// the fallback path performs, streamed whole and then put in the order the SET
+	// holds — the score descending, the date breaking a tie, the path last.
+	//
+	// The stream's arrival order is not that order and is not meant to be: it arrives
+	// most-informative-term first, and the gate keeps the best of everything it is
+	// offered rather than the first it is offered (search's keepBest). Asserting the
+	// arrival order here is what this test did before the score decided the seats.
 	projectPath, err := s.getProjectPath("ns", "proj")
 	require.NoError(t, err)
 	stats, err := buildLexicalStats(projectPath)
 	require.NoError(t, err)
 	seats := searchSeats(t, s, "ns", "proj")
 	var want []lexicalHit
-	for h := range termStream(stats, qterms) {
-		if len(want) >= seats {
-			break
-		}
+	for h := range termStream(stats, qterms, search.Within{}) {
 		want = append(want, h)
+	}
+	sort.SliceStable(want, func(i, j int) bool {
+		if want[i].Score != want[j].Score {
+			return want[i].Score > want[j].Score
+		}
+		di, oki := document.NewFileRef(want[i].Path).Date()
+		dj, okj := document.NewFileRef(want[j].Path).Date()
+		if oki != okj {
+			return oki
+		}
+		if oki && di != dj {
+			return di > dj
+		}
+		return want[i].Path < want[j].Path
+	})
+	if len(want) > seats {
+		want = want[:seats]
 	}
 	require.GreaterOrEqual(t, len(want), 3, "the fixture must retrieve several documents")
 
@@ -489,7 +510,7 @@ func TestNoEmbeddingPathClaimsNoPosition(t *testing.T) {
 		require.Contains(t, cd.Chunk().Text(), "# title", "%s: it carries the head", cd.Key())
 	}
 
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10)
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10, "", "")
 	require.NoError(t, err)
 	lexical := 0
 	for _, m := range res.Matches {

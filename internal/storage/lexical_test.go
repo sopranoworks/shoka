@@ -35,11 +35,11 @@ func TestSearchFilesHybrid_MultiWordQueryFindsWhatSubstringCannot(t *testing.T) 
 	write("answer.md", "The handler is launched by the agent. Each order carries its own settings, per order.")
 	write("other.md", "Completely unrelated prose about deployment pipelines and caching.")
 
-	exact, err := s.SearchFiles("ns", "proj", textQuery(t, "handler agent per order"), "content")
+	exact, err := exactSearch(s, "ns", "proj", textQuery(t, "handler agent per order"), "content")
 	require.NoError(t, err)
 	assert.Empty(t, exact, "the substring half finds nothing — this is the defect")
 
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "handler agent per order", "content", 10)
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "handler agent per order", "content", 10, "", "")
 	require.NoError(t, err)
 	var found *SearchMatch
 	for i := range res.Matches {
@@ -102,7 +102,7 @@ func TestSearchFilesHybrid_ExactMatchesSurviveTheTrim(t *testing.T) {
 		_, err := s.Write(ctx, "sess", "ns", "proj", p+".md", "beacon appears here", nil)
 		require.NoError(t, err)
 	}
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon", "content", 3)
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon", "content", 3, "", "")
 	require.NoError(t, err)
 	assert.Len(t, res.Matches, 12, "every exact match survives a limit of 3")
 }

@@ -24,7 +24,7 @@ import (
 func askProject(t testing.TB, s *FSGitStorage, namespace, projectName, phrase string, limit int) (search.Q, *projectCorpus) {
 	t.Helper()
 	corpus := s.corpusFor(namespace, projectName)
-	q, err := search.Ask(corpus, phrase, "content", search.ModeHybrid, limit)
+	q, err := search.Ask(corpus, phrase, "content", search.ModeHybrid, limit, "", "")
 	require.NoError(t, err)
 	return q, corpus
 }
@@ -78,4 +78,12 @@ func searchSeats(t testing.TB, s *FSGitStorage, namespace, projectName string) i
 	t.Helper()
 	q, _ := askProject(t, s, namespace, projectName, "seats", 0)
 	return q.Seats()
+}
+
+// exactSearch is mode:"exact"'s MATCHES alone, of the whole corpus. It exists because
+// most tests here have the matches as their subject and not whether the answer stopped
+// short; a test whose subject IS the ceiling calls SearchFiles and reads Truncated.
+func exactSearch(s *FSGitStorage, ns, proj string, q document.Query, in string) ([]SearchMatch, error) {
+	res, err := s.SearchFiles(ns, proj, q, in, search.Within{})
+	return res.Matches, err
 }

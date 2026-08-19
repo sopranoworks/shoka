@@ -221,4 +221,3 @@ func TestSearch_SemanticMatch_Integration(t *testing.T) {
 	}
 	assert.True(t, foundCooking, "semantic search should find cooking.md for dessert query; hits: %+v", hits)
 }
-

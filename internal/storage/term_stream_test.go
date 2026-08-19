@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"iter"
 	"testing"
 	"time"
@@ -33,9 +34,9 @@ func (c *countingSource) at(term, path string) (termPosting, bool) {
 	return c.inner.at(term, path)
 }
 
-func (c *countingSource) stream(term string) iter.Seq[termPosting] {
+func (c *countingSource) stream(term string, within search.Within) iter.Seq[termPosting] {
 	return func(yield func(termPosting) bool) {
-		for p := range c.inner.stream(term) {
+		for p := range c.inner.stream(term, within) {
 			c.pulled++
 			if !yield(p) {
 				return
@@ -83,7 +84,7 @@ func TestTheTermStreamDecodesOnlyWhatIsSeated(t *testing.T) {
 	seats := searchSeats(t, s, "ns", "proj")
 
 	taken := 0
-	for range termStream(counted, qterms) {
+	for range termStream(counted, qterms, search.Within{}) {
 		taken++
 		if taken == seats {
 			break
@@ -126,7 +127,7 @@ func TestARareTermIsStillRetrievedUnderTheSeats(t *testing.T) {
 	seats := searchSeats(t, s, "ns", "proj")
 	got := map[string]bool{}
 	taken := 0
-	for h := range termStream(src, qterms) {
+	for h := range termStream(src, qterms, search.Within{}) {
 		got[h.Path] = true
 		taken++
 		if taken == seats {
@@ -159,7 +160,7 @@ func TestATermsDocumentsArriveNewestFirst(t *testing.T) {
 	require.NotNil(t, src)
 
 	var got []string
-	for h := range termStream(src, qterms) {
+	for h := range termStream(src, qterms, search.Within{}) {
 		got = append(got, h.Path)
 	}
 	require.Equal(t, []string{
@@ -176,7 +177,7 @@ func TestATermsDocumentsArriveNewestFirst(t *testing.T) {
 	walked, err := buildLexicalStats(projectPath)
 	require.NoError(t, err)
 	var walkedOrder []string
-	for h := range termStream(walked, qterms) {
+	for h := range termStream(walked, qterms, search.Within{}) {
 		walkedOrder = append(walkedOrder, h.Path)
 	}
 	require.Equal(t, got, walkedOrder)
@@ -195,7 +196,7 @@ func TestADatelessDocumentSortsLast(t *testing.T) {
 	require.NotNil(t, src)
 
 	var got []string
-	for h := range termStream(src, qterms) {
+	for h := range termStream(src, qterms, search.Within{}) {
 		got = append(got, h.Path)
 	}
 	require.Equal(t, []string{"2026-01-01-new.md", "2020-01-01-old.md", "aaa-undated.md"}, got,

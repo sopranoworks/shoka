@@ -344,7 +344,7 @@ func TestTheWalkNamesItsLineFromTheDocumentItRead(t *testing.T) {
 	rec.Etag = "0000000000000000000000000000000000000000000000000000000000000000"
 	require.NoError(t, ix.PutRecord("doc.md", rec, lexicalDoc("doc.md", []byte(body))))
 
-	res, err := s.SearchFiles("ns", "proj", textQuery(t, "beacon"), "content")
+	res, err := exactSearch(s, "ns", "proj", textQuery(t, "beacon"), "content")
 	require.NoError(t, err)
 	require.Len(t, res, 1)
 	require.Contains(t, res[0].Snippet, "beacon", "the match itself is unaffected")
@@ -393,7 +393,7 @@ func TestASubstringMatchNeedsNoIndexForItsPosition(t *testing.T) {
 			require.NoError(t, err)
 			tc.break_(t, s, projectPath)
 
-			res, err := s.SearchFiles("ns", "proj", textQuery(t, "beacon"), "content")
+			res, err := exactSearch(s, "ns", "proj", textQuery(t, "beacon"), "content")
 			require.NoError(t, err)
 			require.Len(t, res, 1, "a substring match is never dropped")
 			require.Contains(t, res[0].Snippet, "beacon")

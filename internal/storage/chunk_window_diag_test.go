@@ -77,7 +77,7 @@ func TestChunkWindowDiag(t *testing.T) {
 	for _, q := range queries {
 		qv, qerr := emb.Embed(ctx, q)
 		require.NoError(t, qerr)
-		res, serr := s.SearchFilesHybrid(ctx, ns, proj, q, "both", 10)
+		res, serr := s.SearchFilesHybrid(ctx, ns, proj, q, "both", 10, "", "")
 		require.NoError(t, serr)
 		t.Logf("\n================ query %q — %d matches ================", q, len(res.Matches))
 		for i, m := range res.Matches {

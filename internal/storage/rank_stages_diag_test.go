@@ -127,7 +127,7 @@ func TestRankStagesDiag(t *testing.T) {
 
 		// --- stage 3/4: RRF fusion, at both widths the librarian uses ---
 		for _, width := range []int{stagesFetchWidth, stagesResultWidth} {
-			res, herr := s.SearchFilesHybrid(ctx, ns, proj, q, "both", width)
+			res, herr := s.SearchFilesHybrid(ctx, ns, proj, q, "both", width, "", "")
 			require.NoError(t, herr)
 			var paths []string
 			t.Logf("\n  [3] FUSED (RRF) at width %d — %d matches%s", width, len(res.Matches),

@@ -348,7 +348,7 @@ func populate(rec *TrialRecord, res librarian.Result) {
 func waitVectorReady(s *storage.FSGitStorage, ns, proj string, timeout time.Duration) {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		res, err := s.SearchFilesHybrid(context.Background(), ns, proj, "readiness probe", "content", 1)
+		res, err := s.SearchFilesHybrid(context.Background(), ns, proj, "readiness probe", "content", 1, "", "")
 		if err == nil && !res.Degraded {
 			return
 		}

@@ -39,20 +39,23 @@ type projectCorpus struct {
 	// ask for it.
 	st *vectorindex.Store
 
-	// terms is the term retrieval's output, computed once. Both derivations ask for
-	// it — ToCvec contains ToClex — and the retrieval is a corpus scan, so it is
-	// remembered here rather than run twice.
-	terms    []search.Retrieved
-	termsRun bool
 	coverage TermCoverage
-	// byTerms is what the term retrieval measured, by path. It is the number the
-	// answer reports as a document's `lexical` score, and it lives here for the same
-	// reason `meaning` does: what a retrieval measured is the RETRIEVAL's business,
-	// so the answer asks the retrieval rather than looking the path up in a candidate
-	// set. A candidate holds one evaluation and there are two columns to report, so
-	// the alternative is a candidate that grows a field per retrieval — the shape the
-	// path was reorganised to remove.
-	byTerms map[string]float64
+	// termSrc and qterms are the INSTRUMENT the term retrieval measured with, kept
+	// from the one call that opened it. They are what the answer asks for a document's
+	// `lexical` score.
+	//
+	// It is the instrument and not a table of results, and that is the difference that
+	// matters: the retrieval now offers every document its terms name, so a map of
+	// what it measured would grow with a term's document frequency — the materialised
+	// population the whole shape exists to avoid. What is kept here is three numbers
+	// and a df map of the query's own terms, and the score is asked for the documents
+	// that reached the ANSWER, which the seats bound.
+	//
+	// The number is identical either way: scoreOf is a function of the query, the
+	// document and the corpus statistics, and it is the same function that ranked the
+	// candidate.
+	termSrc termSource
+	qterms  []string
 
 	// phrase is what the substring walk retrieved, by path: the row it produced,
 	// which is where the answer's provenance for a document comes from. Same reason
@@ -95,7 +98,6 @@ func (c *projectCorpus) Open() (search.Identity, error) {
 	c.dir = dir
 	c.st = c.s.vectorForRead(c.namespace, c.project)
 	c.meaning = make(map[string]VectorSearchResult)
-	c.byTerms = make(map[string]float64)
 	c.phrase = make(map[string]SearchMatch)
 	// What the field then holds as its own. The corpus is asked once, here, because
 	// this is the moment the project was resolved; afterwards the field can say which
@@ -128,29 +130,34 @@ func (c *projectCorpus) Embedding(ctx context.Context, q search.Q) (*vector.Eval
 }
 
 // Terms is the term retrieval, as a STREAM: the documents the query's terms name, most
-// informative term first and within each term newest first, each pointing at the part of
-// that document which best answers the question and carrying that part's words.
+// informative term first and within each term newest first, each with what BM25
+// measured for it.
 //
 // # It is not told how many are wanted
 //
 // It reads no seat count, truncates nothing and sorts nothing by anything a consumer
-// asked for. What it yields, it yields because the postings hold it; what stops it is the
-// consumer letting go. The work a document costs — its remaining terms' postings, the
-// read that finds its answering part, the words of that part — is paid at the moment it
-// is yielded and therefore only for documents something took.
+// asked for. What it yields, it yields because the postings hold it; what stops it is
+// the consumer letting go — and since 5502afb's consumer keeps the BEST it is offered
+// rather than the first, the consumer lets go only when the postings run out.
 //
-// # Where it points, and why not at the term
+// # It points at NO POSITION, and that is BM25 being honest
 //
-// At the part the document's OWN chunk vectors say is closest to what was asked — not at
-// the line the matched term is on. A term's position is where the WORD is, not where the
-// ANSWER is: 1820fec measured a judgement being shown a document's title and tags while
-// the sentence it answered with sat at line 36. The document is scored whole by BM25 and
-// determines no passage, so the passage is asked of the one thing that measures passages.
+// A term score is a statement about a WHOLE DOCUMENT. It determines no passage in it —
+// this file has said so since the scoring landed — so what this retrieval hands over is
+// the document and the number, at line 0, with no part and no words. Where the question
+// is answered inside such a document is a different measurement made by a different
+// instrument, and it is asked of Locate, for the documents this retrieval's score
+// SELECTED.
 //
-// A document whose parts cannot be measured — no embedder, a backend that would not
-// answer, a document the indexer has not reached — points at NO position: line 0, the
-// head of the file, and a chunk with no part. 0 is this path's one spelling of "no
-// position was determined" and it is never a claim that the answer is on line 0.
+// That split is not bookkeeping. Resolving a passage costs a read of the document and
+// of its stored parts; doing it here, where every document of a common term is offered,
+// would make a search read a file per document of that term — the corpus walk the
+// maintained postings exist to remove. Doing it in Locate costs one read per seat.
+//
+// # The range bounds the walk
+//
+// Q.Within reaches the posting cursor as a key range (recencyBounds), so a document
+// outside it is not traversed, not decoded and not scored. Nothing filters afterwards.
 //
 // # Best-effort
 //
@@ -169,17 +176,16 @@ func (c *projectCorpus) Terms(q search.Q) iter.Seq[search.Retrieved] {
 			return
 		}
 		c.coverage = coverageOf(src, qterms)
-		for h := range termStream(src, qterms) {
-			at, err := c.answeringPart(q, h.Path)
+		c.termSrc, c.qterms = src, qterms
+		for h := range termStream(src, qterms, q.Within()) {
+			at, err := document.NewChunk(document.NewFileRef(h.Path), document.Part{}, 0, "")
 			if err != nil {
-				// The only ways this can fail are an empty path and a line below
-				// zero, neither of which the scoring can produce. Reported rather
-				// than repaired.
-				c.s.log().Debug("term retrieval: position names nothing",
+				// The only way this can fail is an empty path, which the scoring
+				// cannot produce. Reported rather than repaired.
+				c.s.log().Debug("term retrieval: names nothing",
 					slog.String("path", h.Path), slog.String("reason", err.Error()))
 				continue
 			}
-			c.byTerms[h.Path] = h.Score
 			if !yield(search.Retrieved{At: at, Score: h.Score}) {
 				return
 			}
@@ -187,13 +193,30 @@ func (c *projectCorpus) Terms(q search.Q) iter.Seq[search.Retrieved] {
 	}
 }
 
-// answeringPart is the part of a document that best answers the question, with its
-// words — or the document with no part and no position when nothing can measure it.
+// Locate is where in a document this question is answered, and the words there.
 //
-// It is where the term retrieval turns a document into something that points at a
-// passage. The measurement is the store's own (chunkVecsForPath), the read is the one
-// read this candidate costs, and both states are ordinary.
-func (c *projectCorpus) answeringPart(q search.Q, path string) (document.Chunk, error) {
+// # Which instrument answers, and why not the terms
+//
+// The part the document's OWN chunk vectors say is closest to what was asked — not the
+// line a matched term is on. A term's position is where the WORD is, not where the
+// ANSWER is: 1820fec measured a judgement being shown a document's title and tags while
+// the sentence it answered with sat at line 36. So the passage is asked of the one thing
+// that measures passages.
+//
+// # A document nothing can measure
+//
+// No embedder, a backend that would not answer, a document the indexer has not reached:
+// it comes back at NO position — line 0, the head of the file, no part. 0 is this path's
+// one spelling of "no position was determined" and it is never a claim that the answer is
+// on line 0. It is never dropped, because a derivation that removed a document BM25
+// ranked for want of a vector is 8cb435c.
+//
+// # It is bounded by the seats, not by the corpus
+//
+// The derivation asks this of the candidates it SEATED (search.C.located), which is at
+// most the field's seats however many documents the term stream offered.
+func (c *projectCorpus) Locate(q search.Q, at document.Chunk) (document.Chunk, error) {
+	path := at.Key()
 	file := document.NewFileRef(path)
 	v := c.bestChunkFor(q, path)
 	if !v.Found {
@@ -236,8 +259,16 @@ func (c *projectCorpus) Meanings(_ context.Context, q search.Q) (iter.Seq[docume
 	if err != nil {
 		return nil, err
 	}
+	within := q.Within()
 	return func(yield func(document.Chunk) bool) {
 		for _, r := range results {
+			// Outside the field's range is outside the field. The cosine scan has no
+			// key order a date can bound, so this is where the range applies to it —
+			// before the part is rebuilt and before its words are read, which is the
+			// work a document costs here.
+			if !within.HoldsFile(document.NewFileRef(r.Path)) {
+				continue
+			}
 			v := c.s.chunkVecsForPath(c.st, r.Path, dq, document.Chunk{})
 			if !v.Found {
 				continue
@@ -284,7 +315,7 @@ func (c *projectCorpus) Phrase(q search.Q) (iter.Seq[search.Retrieved], error) {
 	if err != nil {
 		return nil, err
 	}
-	found, err := c.s.walkMatches(c.namespace, c.project, dq, q.SearchIn().String())
+	found, err := c.s.walkMatches(c.namespace, c.project, dq, q.SearchIn().String(), q.Within())
 	if err != nil {
 		return nil, err
 	}
@@ -323,15 +354,27 @@ func (c *projectCorpus) retrievedByMeaning(path string) (VectorSearchResult, boo
 	return r, ok
 }
 
-// retrievedByTerms is what the term retrieval measured for a path, and whether it
-// retrieved it at all. It is the `lexical` column of the answer.
+// retrievedByTerms is what the term retrieval's instrument measures for a path, and
+// whether it measures anything at all. It is the `lexical` column of the answer.
 //
-// The two facts are separate on purpose: a document the retrieval did not reach and a
-// document it scored at zero are different things about a search, and reporting them
-// alike would put a number on a document nothing measured.
+// The two facts are separate on purpose: a document no query term occurs in and a
+// document scored at zero are different things about a search, and reporting them alike
+// would put a number on a document nothing measured. A corpus whose statistics could not
+// be read measures nothing, for every path.
+//
+// It is asked for the documents in the ANSWER, so the point lookups it costs are bounded
+// by the answer's rows and by the query's terms — never by the corpus. Asking the
+// instrument rather than reading a table is what lets the retrieval offer every document
+// of a common term without remembering any of them.
 func (c *projectCorpus) retrievedByTerms(path string) (float64, bool) {
-	v, ok := c.byTerms[path]
-	return v, ok
+	if c.termSrc == nil {
+		return 0, false
+	}
+	v := scoreOf(c.termSrc, c.qterms, path)
+	if v <= 0 {
+		return 0, false
+	}
+	return v, true
 }
 
 // retrievedByPhrase is the row the substring walk produced for a path, and whether it

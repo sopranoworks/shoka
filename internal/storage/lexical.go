@@ -12,7 +12,9 @@ import (
 	"sort"
 	"unicode"
 
+	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/index"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 )
 
 // Term-level lexical scoring (BM25), the signal the 2026-08-04 C5 design measured
@@ -352,8 +354,11 @@ type termSource interface {
 	// df is a term's document frequency. It is counted from the postings so it cannot
 	// drift from them.
 	df(term string) int
-	// stream is the documents containing a term, NEWEST FIRST.
-	stream(term string) iter.Seq[termPosting]
+	// stream is the documents containing a term, NEWEST FIRST, bounded by the field's
+	// date range. The range bounds the WALK — a document outside it is not reached,
+	// not decoded and not scored — which is what makes narrowing cheaper and not
+	// merely smaller.
+	stream(term string, within search.Within) iter.Seq[termPosting]
 	// at is one (term, document) posting, for scoring a document the stream yielded
 	// against the query's other terms.
 	at(term, path string) (termPosting, bool)
@@ -372,9 +377,10 @@ type indexTerms struct {
 func (t *indexTerms) corpus() (int, float64) { return t.n, t.avgdl }
 func (t *indexTerms) df(term string) int     { return t.dfs[term] }
 
-func (t *indexTerms) stream(term string) iter.Seq[termPosting] {
+func (t *indexTerms) stream(term string, within search.Within) iter.Seq[termPosting] {
+	lo, hi := recencyBounds(within)
 	return func(yield func(termPosting) bool) {
-		for p := range t.ix.LexStream(term) {
+		for p := range t.ix.LexStream(term, lo, hi) {
 			if !yield(termPosting{path: p.Path, count: p.Count, dl: p.DL}) {
 				return
 			}
@@ -634,13 +640,20 @@ func (st *lexicalStats) at(term, path string) (termPosting, bool) {
 	return termPosting{path: path, count: c.count, dl: st.dl[path]}, true
 }
 
-func (st *lexicalStats) stream(term string) iter.Seq[termPosting] {
+func (st *lexicalStats) stream(term string, within search.Within) iter.Seq[termPosting] {
 	return func(yield func(termPosting) bool) {
 		paths := make([]string, 0, len(st.tf))
 		for path, counts := range st.tf {
-			if counts[term].count > 0 {
-				paths = append(paths, path)
+			if counts[term].count == 0 {
+				continue
 			}
+			// The same bound the postings apply, applied to the same documents: a walk
+			// that answered a narrowed search with documents outside the range would
+			// make the two sources two answers.
+			if !within.HoldsFile(document.NewFileRef(path)) {
+				continue
+			}
+			paths = append(paths, path)
 		}
 		// The postings' order, reproduced: the ordering key ascending, then the path,
 		// which is exactly what a cursor over the term's key range walks.
@@ -734,7 +747,7 @@ type lexicalHit struct {
 // behind it. Both worst cases end by the same mechanism and there is no third: a term in
 // one document ends because its stream ends, and a term in every document ends because
 // the consumer stopped pulling. No threshold on df, no stop-word list, no special case.
-func termStream(src termSource, qterms []string) iter.Seq[lexicalHit] {
+func termStream(src termSource, qterms []string, within search.Within) iter.Seq[lexicalHit] {
 	return func(yield func(lexicalHit) bool) {
 		if src == nil || len(qterms) == 0 {
 			return
@@ -747,7 +760,7 @@ func termStream(src termSource, qterms []string) iter.Seq[lexicalHit] {
 			if !ts.Present {
 				continue
 			}
-			for p := range src.stream(ts.Term) {
+			for p := range src.stream(ts.Term, within) {
 				if _, dup := seen[p.path]; dup {
 					continue
 				}

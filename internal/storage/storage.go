@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"io"
 	"time"
 )
@@ -214,7 +215,7 @@ type StorageService interface {
 
 	// SearchFiles returns files matching the query's text by filename, content, or
 	// both. The query is a document.Query, so an empty one is unrepresentable here.
-	SearchFiles(namespace, projectName string, query document.Query, searchIn string) ([]SearchMatch, error)
+	SearchFiles(namespace, projectName string, query document.Query, searchIn string, within search.Within) (ExactSearchResult, error)
 
 	// VectorConfigured reports whether semantic (vector) search is active, i.e.
 	// whether SearchFilesHybrid can run rather than degrade to exact-only.
@@ -223,5 +224,5 @@ type StorageService interface {
 	// SearchFilesHybrid augments SearchFiles with semantically similar files from
 	// the vector index (see the method doc). It degrades to exact-only (never
 	// errors) when the embedding backend / classifier is unavailable.
-	SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int) (HybridSearchResult, error)
+	SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (HybridSearchResult, error)
 }
