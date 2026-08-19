@@ -53,7 +53,7 @@ func storedStats(t *testing.T, s *FSGitStorage, qterms []string) termSource {
 func docCount(src termSource) int { n, _ := src.corpus(); return n }
 
 func holdsTerm(src termSource, term, path string) bool {
-	p, ok := src.at(term, path)
+	p, ok := src.postings([]string{term}, recencyKey(path), path)[term]
 	return ok && p.count > 0
 }
 

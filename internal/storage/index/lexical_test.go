@@ -252,11 +252,11 @@ func TestATermsDocumentsArriveInOrderingKeyOrder(t *testing.T) {
 
 	// And the path comes back whole: the ordering key sits in front of it in the key
 	// and must not leak into it.
-	if p, ok := idx.LexPostingAt("beacon", "10000000", "c.md"); !ok || p.Path != "c.md" || p.DL != 10 {
-		t.Fatalf("point lookup = %+v, %v", p, ok)
+	if got := idx.LexPostingsAt([]string{"beacon"}, "10000000", "c.md"); got["beacon"].Path != "c.md" || got["beacon"].DL != 10 {
+		t.Fatalf("point lookup = %+v", got)
 	}
-	if _, ok := idx.LexPostingAt("beacon", "99999999", "c.md"); ok {
-		t.Fatalf("a lookup under the wrong ordering key must find nothing")
+	if got := idx.LexPostingsAt([]string{"beacon"}, "99999999", "c.md"); len(got) != 0 {
+		t.Fatalf("a lookup under the wrong ordering key must find nothing: %+v", got)
 	}
 }
 
@@ -304,8 +304,8 @@ func TestARewriteMovesEveryPostingWhenTheOrderChanges(t *testing.T) {
 	if len(ps) != 1 || ps[0].Path != "a.md" || ps[0].DL != 12 {
 		t.Fatalf("postings = %+v", ps)
 	}
-	if _, ok := idx.LexPostingAt("beacon", "50000000", "a.md"); ok {
-		t.Fatalf("the posting under the old ordering key must be gone")
+	if got := idx.LexPostingsAt([]string{"beacon"}, "50000000", "a.md"); len(got) != 0 {
+		t.Fatalf("the posting under the old ordering key must be gone: %+v", got)
 	}
 }
 
