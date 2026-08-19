@@ -10,6 +10,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/recency"
+	"github.com/sopranoworks/shoka/pkg/doctime"
 )
 
 // How often step 2 runs, counted rather than claimed.
@@ -142,13 +143,13 @@ func TestTheRuleAnswersTheNameFirst(t *testing.T) {
 
 	named := document.NewFileRef("2026-01-01-doc000.md")
 	require.Equal(t, recency.AtDay("2026-01-01"),
-		s.resolveIn("ns", "proj", named, fromTheName),
+		s.resolveIn("ns", "proj", named, doctime.FromTheName),
 		"step 1 answers, and the record — which says 2011 — is not read")
 	_, _, ran := named.Resolved()
 	require.False(t, ran, "nothing was resolved, so nothing was recorded on the reference")
 
 	require.Equal(t, recency.At(time.Date(2011, 5, 6, 7, 8, 9, 0, time.UTC)),
-		s.resolveIn("ns", "proj", named, toTheInstant),
+		s.resolveIn("ns", "proj", named, doctime.ToTheInstant),
 		"asked for the instant, the record answers")
 	_, found, ran := named.Resolved()
 	require.True(t, ran)
@@ -159,10 +160,10 @@ func TestTheRuleAnswersTheNameFirst(t *testing.T) {
 	landedAt(t, s2, "doc000.md", time.Date(2012, 3, 4, 5, 6, 7, 0, time.UTC))
 	plain := document.NewFileRef("doc000.md")
 	require.Equal(t, recency.At(time.Date(2012, 3, 4, 5, 6, 7, 0, time.UTC)),
-		s2.resolveIn("ns", "proj", plain, fromTheName))
+		s2.resolveIn("ns", "proj", plain, doctime.FromTheName))
 
 	// And one nothing can place is unlanded.
 	neverLanded(t, s2, "doc000.md")
 	require.Equal(t, recency.Unlanded(),
-		s2.resolveIn("ns", "proj", document.NewFileRef("doc000.md"), fromTheName))
+		s2.resolveIn("ns", "proj", document.NewFileRef("doc000.md"), doctime.FromTheName))
 }
