@@ -83,6 +83,15 @@ func benchBuildLexicalStats(projectPath string) (*lexicalStats, error) {
 	return buildLexicalStats(projectPath, unlandedOrders)
 }
 
+// benchResolveKey absorbs the name of the write path's key derivation. At THIS column it
+// is the rule (storage.resolveAsRecorded: the name first, the record only when the name
+// cannot answer); at the earlier one it is orderAsRecorded, which always read the record.
+// That difference is the subject, which is why the benchmark's own source is
+// byte-identical at both.
+func benchResolveKey(s *FSGitStorage, rel string) string {
+	return s.resolveAsRecorded("ns", "proj", rel).Key()
+}
+
 // benchChunkVec builds one stored chunk record for the fixture, and is the second thing
 // this shim exists for.
 //
