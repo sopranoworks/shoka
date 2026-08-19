@@ -29,9 +29,9 @@ type countingSource struct {
 func (c *countingSource) corpus() (int, float64) { return c.inner.corpus() }
 func (c *countingSource) df(term string) int     { return c.inner.df(term) }
 
-func (c *countingSource) at(term, path string) (termPosting, bool) {
+func (c *countingSource) postings(terms []string, order, path string) map[string]termPosting {
 	c.lookups++
-	return c.inner.at(term, path)
+	return c.inner.postings(terms, order, path)
 }
 
 func (c *countingSource) stream(term string, within search.Within) iter.Seq[termPosting] {

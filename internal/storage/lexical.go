@@ -333,7 +333,12 @@ func lexicalDoc(rel string, data []byte) index.LexDoc {
 // termPosting is one document's statistics for one query term, as the retrieval reads
 // them: which document, how often the term occurs in it, and the document's length.
 type termPosting struct {
-	path  string
+	path string
+	// order is the document's ordering key, as the walk that yielded it read it. It
+	// travels with the posting so that scoring the SAME document for the query's other
+	// terms does not have to derive it again — the key is a function of the path, and
+	// deriving it means parsing a date per term per document.
+	order string
 	count int
 	dl    int
 }
@@ -359,9 +364,11 @@ type termSource interface {
 	// not decoded and not scored — which is what makes narrowing cheaper and not
 	// merely smaller.
 	stream(term string, within search.Within) iter.Seq[termPosting]
-	// at is one (term, document) posting, for scoring a document the stream yielded
-	// against the query's other terms.
-	at(term, path string) (termPosting, bool)
+	// postings is ONE document's postings for a set of terms — what scoring a document
+	// the stream yielded costs. They are asked for together because a source that
+	// answered one term at a time would pay a lookup's fixed cost per term per
+	// document, and the number of documents scored follows a term's document frequency.
+	postings(terms []string, order, path string) map[string]termPosting
 }
 
 // indexTerms is the maintained postings as a term source. It holds the index handle, the
@@ -381,19 +388,26 @@ func (t *indexTerms) stream(term string, within search.Within) iter.Seq[termPost
 	lo, hi := recencyBounds(within)
 	return func(yield func(termPosting) bool) {
 		for p := range t.ix.LexStream(term, lo, hi) {
-			if !yield(termPosting{path: p.Path, count: p.Count, dl: p.DL}) {
+			if !yield(termPosting{path: p.Path, order: p.Order, count: p.Count, dl: p.DL}) {
 				return
 			}
 		}
 	}
 }
 
-func (t *indexTerms) at(term, path string) (termPosting, bool) {
-	p, ok := t.ix.LexPostingAt(term, recencyKey(path), path)
-	if !ok {
-		return termPosting{}, false
+func (t *indexTerms) postings(terms []string, order, path string) map[string]termPosting {
+	if order == "" {
+		order = recencyKey(path)
 	}
-	return termPosting{path: p.Path, count: p.Count, dl: p.DL}, true
+	found := t.ix.LexPostingsAt(terms, order, path)
+	if len(found) == 0 {
+		return nil
+	}
+	out := make(map[string]termPosting, len(found))
+	for term, p := range found {
+		out[term] = termPosting{path: p.Path, order: order, count: p.Count, dl: p.DL}
+	}
+	return out
 }
 
 // indexedTermSource opens the maintained statistics for one query, or reports that there
@@ -628,16 +642,23 @@ func (st *lexicalStats) corpus() (int, float64) { return st.n, st.avgdl }
 
 func (st *lexicalStats) df(term string) int { return st.dfs[term] }
 
-func (st *lexicalStats) at(term, path string) (termPosting, bool) {
+func (st *lexicalStats) postings(terms []string, _ string, path string) map[string]termPosting {
 	counts, ok := st.tf[path]
 	if !ok {
-		return termPosting{}, false
+		return nil
 	}
-	c, ok := counts[term]
-	if !ok || c.count == 0 {
-		return termPosting{}, false
+	out := make(map[string]termPosting, len(terms))
+	for _, term := range terms {
+		c, has := counts[term]
+		if !has || c.count == 0 {
+			continue
+		}
+		out[term] = termPosting{path: path, count: c.count, dl: st.dl[path]}
 	}
-	return termPosting{path: path, count: c.count, dl: st.dl[path]}, true
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func (st *lexicalStats) stream(term string, within search.Within) iter.Seq[termPosting] {
@@ -665,7 +686,8 @@ func (st *lexicalStats) stream(term string, within search.Within) iter.Seq[termP
 			return paths[i] < paths[j]
 		})
 		for _, path := range paths {
-			if !yield(termPosting{path: path, count: st.tf[path][term].count, dl: st.dl[path]}) {
+			if !yield(termPosting{path: path, order: recencyKey(path),
+				count: st.tf[path][term].count, dl: st.dl[path]}) {
 				return
 			}
 		}
@@ -686,30 +708,66 @@ func (st *lexicalStats) score(qterms []string, path string) float64 {
 	return scoreOf(st, qterms, path)
 }
 
-// scoreOf is BM25 for one document, over whichever source answered.
+// idfsOf is each distinct query term's inverse document frequency, computed ONCE.
 //
-// It asks the source for each query term's posting in that document. For the term whose
-// stream yielded the document that lookup is already paid for; for the others it is one
-// point lookup each — performed for documents that were PULLED, which is at most the
-// consumer's seats, never the corpus.
+// It is a map and not a call per (term, document) because idf is a property of the term
+// and the corpus, identical for every document scored: a logarithm evaluated inside the
+// per-document loop is one logarithm per term per document, and the number of documents
+// scored follows a term's document frequency.
+func idfsOf(src termSource, qterms []string) map[string]float64 {
+	out := make(map[string]float64, len(qterms))
+	for _, t := range qterms {
+		if _, done := out[t]; done {
+			continue
+		}
+		out[t] = idfOf(src, t)
+	}
+	return out
+}
+
+// scoreOf is BM25 for one document, over whichever source answered, deriving the
+// document's ordering key and the query's idfs itself.
+//
+// It is the convenience form, for a caller with one document in hand — the ANSWER asking
+// for a row's `lexical` column, and the tests. The retrieval uses scoreWith, which is
+// handed both.
 func scoreOf(src termSource, qterms []string, path string) float64 {
+	return scoreWith(src, qterms, idfsOf(src, qterms), recencyKey(path), path)
+}
+
+// scoreWith is BM25 for one document, given the query's idfs and the document's ordering
+// key.
+//
+// It asks the source for the query's terms in that document, TOGETHER — one lookup for
+// the document rather than one per term — and multiplies by an idf that was computed once
+// for the whole search. Both matter because the number of documents scored follows the
+// query terms' document frequencies: a keepBest set is offered every document its terms
+// name, so anything paid per (term, document) is paid df times.
+func scoreWith(src termSource, qterms []string, idfs map[string]float64, order, path string) float64 {
 	_, avgdl := src.corpus()
 	if avgdl == 0 {
 		return 0
 	}
-	var s, dl float64
-	var out float64
+	ps := src.postings(qterms, order, path)
+	if len(ps) == 0 {
+		return 0
+	}
+	// Over the QUERY's terms, in the query's own order — every one of them, repeats
+	// included, exactly as this loop always ran — and never over the map: a sum of
+	// floats depends on the order it is added in, and a ranking whose scores came out
+	// of a map's iteration order would differ from itself between two runs of the same
+	// search. The map is the lookup; the loop is the query.
+	var s float64
 	for _, t := range qterms {
-		p, ok := src.at(t, path)
+		p, ok := ps[t]
 		if !ok || p.count == 0 {
 			continue
 		}
-		dl = float64(p.dl)
+		dl := float64(p.dl)
 		f := float64(p.count)
-		s += idfOf(src, t) * (f * (bm25K1 + 1)) / (f + bm25K1*(1-bm25B+bm25B*dl/avgdl))
+		s += idfs[t] * (f * (bm25K1 + 1)) / (f + bm25K1*(1-bm25B+bm25B*dl/avgdl))
 	}
-	out = s
-	return out
+	return s
 }
 
 // lexicalHit is one BM25-scored document. Where in it the score's terms are is not
@@ -756,6 +814,8 @@ func termStream(src termSource, qterms []string, within search.Within) iter.Seq[
 			return
 		}
 		seen := make(map[string]struct{})
+		// Once for the whole search, not once per document: see idfsOf.
+		idfs := idfsOf(src, qterms)
 		for _, ts := range rankedTermsOf(src, qterms) {
 			if !ts.Present {
 				continue
@@ -765,7 +825,7 @@ func termStream(src termSource, qterms []string, within search.Within) iter.Seq[
 					continue
 				}
 				seen[p.path] = struct{}{}
-				score := scoreOf(src, qterms, p.path)
+				score := scoreWith(src, qterms, idfs, p.order, p.path)
 				if score <= 0 {
 					continue
 				}
