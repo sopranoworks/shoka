@@ -66,7 +66,7 @@ func BenchmarkResolveKey_Named(b *testing.B) {
 	s := benchDegradedFixture(b)
 	b.ReportAllocs()
 	for b.Loop() {
-		if s.resolveAsRecorded("ns", "proj", "2026-08-19-note.md").Key() == "" {
+		if benchResolveKey(s, "2026-08-19-note.md") == "" {
 			b.Fatal("no key")
 		}
 	}
@@ -78,7 +78,7 @@ func BenchmarkResolveKey_Unnamed(b *testing.B) {
 	// miss: a miss would skip the parse of the stored value and understate it.
 	b.ReportAllocs()
 	for b.Loop() {
-		if s.resolveAsRecorded("ns", "proj", "doc001.md").Key() == "" {
+		if benchResolveKey(s, "doc001.md") == "" {
 			b.Fatal("no key")
 		}
 	}

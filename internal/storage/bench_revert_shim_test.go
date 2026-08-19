@@ -69,6 +69,13 @@ func benchBuildLexicalStats(projectPath string) (*lexicalStats, error) {
 	return buildLexicalStats(projectPath, unlandedOrders)
 }
 
+// benchResolveKey absorbs the name of the write path's key derivation
+// (storage.resolveAsRecorded: the name first, the record only when the name cannot
+// answer).
+func benchResolveKey(s *FSGitStorage, rel string) string {
+	return s.resolveAsRecorded("ns", "proj", rel).Key()
+}
+
 // benchChunkVec builds one stored chunk record for the fixture, and is the second thing
 // this shim exists for.
 //
