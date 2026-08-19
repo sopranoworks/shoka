@@ -49,7 +49,7 @@ func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, i
 		if derr != nil {
 			return search.C{}, nil, TermCoverage{}
 		}
-		return c, nil, corpus.coverageOfTerms()
+		return c, nil, corpus.Coverage()
 	}
 }
 

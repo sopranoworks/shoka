@@ -140,10 +140,10 @@ func TestSearch_PrefersTheSharedHybridRanker(t *testing.T) {
 	write(t, s, "ns", "proj", "doc.md", "beacon here")
 	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
 
-	hs := &hybridStub{res: storage.HybridSearchResult{Matches: []storage.SearchMatch{
+	hs := &hybridStub{res: storage.HybridSearchResult{Answer: storage.Answer{Matches: []storage.SearchMatch{
 		{Path: "semantic.md", Match: "semantic", Similarity: sim(0.9), Offset: 42, Snippet: "the matched\nspan"},
 		{Path: "doc.md", Match: "exact", Similarity: sim(0.5), Offset: 7, Snippet: "beacon here"},
-	}}}
+	}}}}
 	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(hs)
 
 	hits, err := corpus.Search(context.Background(), "beacon", 6)
@@ -174,9 +174,9 @@ func TestSearch_HybridSemanticHitWithNoSpan_KeepsTheHonestZero(t *testing.T) {
 	write(t, s, "ns", "proj", "doc.md", "content")
 	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
 
-	hs := &hybridStub{res: storage.HybridSearchResult{Matches: []storage.SearchMatch{
+	hs := &hybridStub{res: storage.HybridSearchResult{Answer: storage.Answer{Matches: []storage.SearchMatch{
 		{Path: "unreadable.md", Match: "semantic", Similarity: sim(0.8), Offset: 99, Snippet: ""},
-	}}}
+	}}}}
 	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(hs)
 
 	hits, err := corpus.Search(context.Background(), "anything", 10)

@@ -28,6 +28,13 @@ import (
 // a ranking of its own would be the assembly this change removes, one layer further
 // down.
 //
+// It also REMEMBERS what it retrieved, which is what the four Retrieved* / BestPart
+// methods answer. That is not a second job: provenance is the retrieval's own business —
+// a candidate names no retrieval, deliberately — and an answer asks the retrievals what
+// they found rather than carrying a field per retrieval beside every candidate. The
+// questions are asked for the documents that reached the ANSWER, which the seats bound,
+// so what they cost follows the answer and never the corpus.
+//
 // # It streams, and it is never told how many are wanted
 //
 // Every retrieval that can find more documents than a set has seats hands them over one
@@ -90,6 +97,33 @@ type Corpus interface {
 	// breaks a genuine tie is the CALLER's business — see ranksAbove, which finishes
 	// with the key so that a ranking is reproducible.
 	Compare(a, b *document.FileRef) int
+	// Coverage is which of the question's terms exist in the corpus at all — the one
+	// thing the ANSWER reports that is a property of the question and the corpus
+	// rather than of any document. It is asked once, when the answer is made.
+	Coverage() Coverage
+	// RetrievedByTerms is what the term retrieval's instrument measures for a
+	// document, and whether it measures anything at all. It is the `lexical` column
+	// of an answer.
+	//
+	// The two facts are separate on purpose: a document no query term occurs in and a
+	// document scored at zero are different things about a search, and reporting them
+	// alike would put a number on a document nothing measured.
+	RetrievedByTerms(path string) (score float64, measured bool)
+	// RetrievedByMeaning is what the cosine retrieval returned for a document, and
+	// whether it returned it at all: the part it scored and that part's cosine. It is
+	// an answer's `semantic` provenance and its similarity.
+	RetrievedByMeaning(path string) (Retrieved, bool)
+	// RetrievedByPhrase is what the substring walk found in a document, and whether
+	// it walked to it at all: the line the words are on and the words in context. It
+	// is an answer's `exact` provenance.
+	RetrievedByPhrase(path string) (Retrieved, bool)
+	// BestPart is the document's highest-scoring part against THIS question, and
+	// whether the document has parts to score. It is what an answer reports as a
+	// substring match's similarity — a different question from anything the
+	// retrievals asked, which is why it takes the question and the three above do
+	// not: those ask a retrieval what it already retrieved, and the question is
+	// implied by which retrieval is being asked.
+	BestPart(q Q, path string) (Retrieved, bool)
 	// Meanings is what the cosine scan retrieves, as a STREAM: the parts whose
 	// vectors are closest to the question's, best first, each carrying the vector it
 	// was measured by and the words of the part it measured. The evaluation is not

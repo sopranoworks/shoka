@@ -57,10 +57,14 @@ type projectCorpus struct {
 	termSrc termSource
 	qterms  []string
 
-	// phrase is what the substring walk retrieved, by path: the row it produced,
-	// which is where the answer's provenance for a document comes from. Same reason
-	// again — the walk remembers what it walked.
-	phrase map[string]SearchMatch
+	// phrase is what the substring walk retrieved, by path: the position it found and
+	// the words there, exactly as it handed them to the gate. Same reason again — the
+	// walk remembers what it walked.
+	//
+	// It holds what the walk YIELDED and not a result row: a row is the answer's and is
+	// made from a candidate, and keeping one here would be the answer assembled on the
+	// side, one retrieval at a time.
+	phrase map[string]search.Retrieved
 
 	// vec is what the question's phrase embedded to, kept from the one call the
 	// derivation made. The ANSWER needs it — a substring match's reported similarity
@@ -78,7 +82,7 @@ type projectCorpus struct {
 	// retrieval found it would grow a field per retrieval, which is exactly the shape
 	// the path was reorganised to remove; asking the retrieval what it retrieved adds
 	// nothing to a candidate and nothing travels beside the set.
-	meaning map[string]VectorSearchResult
+	meaning map[string]search.Retrieved
 }
 
 // corpusFor binds a corpus to one project for one search. It is the door's, and the
@@ -97,8 +101,8 @@ func (c *projectCorpus) Open() (search.Identity, error) {
 	}
 	c.dir = dir
 	c.st = c.s.vectorForRead(c.namespace, c.project)
-	c.meaning = make(map[string]VectorSearchResult)
-	c.phrase = make(map[string]SearchMatch)
+	c.meaning = make(map[string]search.Retrieved)
+	c.phrase = make(map[string]search.Retrieved)
 	// What the field then holds as its own. The corpus is asked once, here, because
 	// this is the moment the project was resolved; afterwards the field can say which
 	// corpus it is without this value existing at all.
@@ -299,7 +303,12 @@ func (c *projectCorpus) Meanings(_ context.Context, q search.Q) (iter.Seq[docume
 					slog.String("path", r.Path), slog.String("reason", cerr.Error()))
 				continue
 			}
-			c.meaning[r.Path] = r
+			// What the retrieval RETURNED, kept as it handed it over: the part it
+			// scored and the cosine it measured. The part is `at` — the same value
+			// yielded to the gate — so the position the answer reports as this
+			// document's best part is the position of the part the candidate refers
+			// to, by construction rather than by two computations agreeing.
+			c.meaning[r.Path] = search.Retrieved{At: at, Score: r.Similarity}
 			if !yield(at) {
 				return
 			}
@@ -342,10 +351,13 @@ func (c *projectCorpus) Phrase(q search.Q) (iter.Seq[search.Retrieved], error) {
 					slog.String("path", m.Path), slog.String("reason", cerr.Error()))
 				continue
 			}
-			c.phrase[m.Path] = m
 			// Containment is not a measurement: the walk answers yes, and 1 is the
-			// whole of what it measured. Nothing reads it — see Q.ToCexact.
-			if !yield(search.Retrieved{At: at, Score: 1}) {
+			// whole of what it measured. Nothing reads the number — see Q.ToCexact —
+			// but WHERE the walk found the words is what the answer reports for a
+			// substring match, so what is remembered is what was handed over.
+			found := search.Retrieved{At: at, Score: 1}
+			c.phrase[m.Path] = found
+			if !yield(found) {
 				return
 			}
 		}
@@ -355,21 +367,27 @@ func (c *projectCorpus) Phrase(q search.Q) (iter.Seq[search.Retrieved], error) {
 // Judge is the reranker this deployment has, or nil for one that has none.
 func (c *projectCorpus) Judge() search.Judge { return c.s.rerankJudge() }
 
-// -- what the ANSWER asks, which is not part of the path --------------------------
+// -- what the ANSWER asks: the port's other half ----------------------------------
+//
+// A candidate names no retrieval. What found a document, and what each instrument
+// measured for it, is the RETRIEVAL's business, so the answer asks the retrievals — and
+// this value is per search, which is what lets them remember. Each of these is asked for
+// the documents that reached the answer, so what they cost follows the answer's rows and
+// never the corpus.
 
-// coverageOfTerms is which of the question's terms exist in the corpus at all. It is
-// a property of the QUESTION and the corpus, so it does not vary with the limit or the
-// ordering, and it belongs to no candidate.
-func (c *projectCorpus) coverageOfTerms() TermCoverage { return c.coverage }
+// Coverage is which of the question's terms exist in the corpus at all. It is a property
+// of the QUESTION and the corpus, so it does not vary with the limit or the ordering, and
+// it belongs to no candidate.
+func (c *projectCorpus) Coverage() search.Coverage { return c.coverage }
 
-// retrievedByMeaning is what the cosine retrieval returned for a path, and whether it
-// returned it at all. It is the provenance the answer reports.
-func (c *projectCorpus) retrievedByMeaning(path string) (VectorSearchResult, bool) {
+// RetrievedByMeaning is what the cosine retrieval returned for a path, and whether it
+// returned it at all: the part it scored, and that part's cosine as the score.
+func (c *projectCorpus) RetrievedByMeaning(path string) (search.Retrieved, bool) {
 	r, ok := c.meaning[path]
 	return r, ok
 }
 
-// retrievedByTerms is what the term retrieval's instrument measures for a path, and
+// RetrievedByTerms is what the term retrieval's instrument measures for a path, and
 // whether it measures anything at all. It is the `lexical` column of the answer.
 //
 // The two facts are separate on purpose: a document no query term occurs in and a
@@ -377,11 +395,9 @@ func (c *projectCorpus) retrievedByMeaning(path string) (VectorSearchResult, boo
 // would put a number on a document nothing measured. A corpus whose statistics could not
 // be read measures nothing, for every path.
 //
-// It is asked for the documents in the ANSWER, so the point lookups it costs are bounded
-// by the answer's rows and by the query's terms — never by the corpus. Asking the
-// instrument rather than reading a table is what lets the retrieval offer every document
-// of a common term without remembering any of them.
-func (c *projectCorpus) retrievedByTerms(path string) (float64, bool) {
+// Asking the instrument rather than reading a table is what lets the retrieval offer every
+// document of a common term without remembering any of them.
+func (c *projectCorpus) RetrievedByTerms(path string) (float64, bool) {
 	if c.termSrc == nil {
 		return 0, false
 	}
@@ -392,20 +408,33 @@ func (c *projectCorpus) retrievedByTerms(path string) (float64, bool) {
 	return v, true
 }
 
-// retrievedByPhrase is the row the substring walk produced for a path, and whether it
-// walked to it at all. It is the answer's `exact` provenance.
-func (c *projectCorpus) retrievedByPhrase(path string) (SearchMatch, bool) {
-	m, ok := c.phrase[path]
-	return m, ok
+// RetrievedByPhrase is what the substring walk found in a path, and whether it walked to
+// it at all: the line the words are on, and the words in their context. It is the answer's
+// `exact` provenance.
+func (c *projectCorpus) RetrievedByPhrase(path string) (search.Retrieved, bool) {
+	r, ok := c.phrase[path]
+	return r, ok
 }
 
-// bestChunkFor is the file's highest-scoring part against the question — the
-// similarity the answer reports for a substring match, and the chunk span beside it.
+// BestPart is the file's highest-scoring part against the question — the similarity the
+// answer reports for a substring match, and the part's own position beside it.
 //
-// What it measures against is what the question's phrase embedded to, kept from the
-// one call the derivation made — not whatever the passed question happens to carry,
-// because the question the door holds is the unembedded one. A corpus with nothing
-// embedded, or one whose question was never embedded, measures nothing and says so.
+// What it measures against is what the question's phrase embedded to, kept from the one
+// call the derivation made — not whatever the passed question happens to carry, because
+// the question the door holds is the unembedded one. A corpus with nothing embedded, or
+// one whose question was never embedded, measures nothing and says so.
+func (c *projectCorpus) BestPart(q search.Q, path string) (search.Retrieved, bool) {
+	v := c.bestChunkFor(q, path)
+	if !v.Found {
+		return search.Retrieved{}, false
+	}
+	return search.Retrieved{At: v.BestChunk, Score: v.Best.Similarity}, true
+}
+
+// bestChunkFor is the one read behind BestPart and behind Locate, which need different
+// parts of the same answer: BestPart reports the part and its score, Locate rebuilds the
+// part with the words its span covers. Reading a path's records twice would decode every
+// one of its vectors twice.
 func (c *projectCorpus) bestChunkFor(q search.Q, path string) pathChunkView {
 	if c.st == nil {
 		return pathChunkView{}

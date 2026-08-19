@@ -14,6 +14,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage/index"
 	"github.com/sopranoworks/shoka/internal/storage/recency"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 )
 
 // Term-level lexical scoring (BM25), the signal the 2026-08-04 C5 design measured
@@ -575,11 +576,11 @@ func buildLexicalStats(projectPath string, orderOf func(rel string) recency.Orde
 // Asking which TERMS exist is a different question with a different answer: "helm shoka"
 // is 1 of 2. It is also independent of how many results were requested and of how they
 // were ordered, which the document-level statistic was not.
-type TermCoverage struct {
-	Present []string // query terms that occur somewhere in the corpus
-	Absent  []string // query terms that occur nowhere in it
-	Known   bool     // false ⇒ no measurement was possible; the slices mean nothing
-}
+//
+// It is an ALIAS for search.Coverage: the fact is the ANSWER's, so it lives where the
+// answer is made, and every caller here and in the librarian's adapter keeps naming it
+// storage.TermCoverage.
+type TermCoverage = search.Coverage
 
 // TermStat is one query term with what the corpus knows about it.
 //
