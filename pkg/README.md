@@ -114,6 +114,7 @@ row is how you tell them apart.
 |---|---|---|---|
 | `reposcaffold` | Shared namespace/project git-repository scaffolding and enumeration | **The one go-git home outside Shoka's `internal/storage`**, allowlisted in `internal/archlint`. Confined to repository CONSTRUCTION; runtime ref writes stay banned | Shoka 5, GitCote 1 |
 | `librarian` | The constraint-bearing LLM query module behind Shoka's `ask_the_librarian` tool | **The one Shoka-specific package here** — see below | Shoka 11 |
+| `doctime` | WHEN a document is: the date written into its name, the instant its commit landed, and the rule that says which of the two answers | **The one derivation of a document's time.** A stdlib-only leaf both modules share, like `vector`: `vector` holds a measurement's operand, this holds a document's time. It PARSES a name and ORDERS the two steps; it never reads a record (the caller hands it a lookup) and never renders the answer as a key or a label (the caller does) | Shoka (storage + librarian) |
 | `vector` | `EvaluationVector` — a vector and its norm, settled at creation — and the one `Cosine` | **The one vector type.** A stdlib-only leaf both modules share; the norm is computed by whatever produced the vector (the embedder's answer, the store's decode) and never recomputed. Not-comparable is an error, never a number | Shoka (storage + librarian) |
 
 ## `librarian` is Shoka-specific, and costs other consumers nothing
