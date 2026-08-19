@@ -6,9 +6,11 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/recency"
 	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/pkg/doctime"
 )
 
-// THE RULE for a document's time, and the one function that is it.
+// THE RULE for a document's time is doctime.Of, and this is what this package does
+// with it.
 //
 // A document's time is resolved in two steps, and the order of them is the whole point:
 //
@@ -25,85 +27,72 @@ import (
 // reference (document.FileRef.Resolve, write-once), and every later reader takes it from
 // there.
 //
-// # Why the rule lives HERE
+// # None of that is written here any more
 //
-// It needs both halves and neither package has both. The name is document's — it is
-// parsed by document's own unexported parser, once, when a FileRef is built — and the
-// record is this package's, in the catalog beside the file entries. document cannot read
-// the record without acquiring a store, which the type's whole shape refuses; recency
-// cannot read either, and must not: it is handed an instant and turns it into an order,
-// and giving it a lookup would be giving the ordering a dependency on where the ordering's
-// input is kept. So the rule sits in the one package that already holds the record and
-// can ask document what a name says.
+// The three sentences above are pkg/doctime's, and this package CALLS them. The same
+// rule is derived by pkg/librarian, which shows a document's date beside a hit and
+// orders its recency slot by it; it used to derive it with its own copy of the parse and
+// its own fallback to the commit time, kept in step with this one by a parity test that
+// could only say the two agreed on the cases it listed. One rule with two callers
+// replaces that, and the parity test with it.
 //
-// # What it does NOT do
+// # What is left here, and why it is here and not there
 //
-// It does not parse a name (document does, once, at construction) and it does not store
-// an instant (the catalog does, once, at commit-land). It reads two facts that exist and
-// says which of them answers.
+// What differs between the two callers is not the rule — it is what they DO with the
+// answer, and where the answer's second step comes from:
+//
+//   - the record. doctime is handed a FUNCTION, because WHERE the instant is kept and
+//     what may be paid to read it are this package's business: _commit_times lives in
+//     the catalog beside the file entries, and the two dispositions toward an INCOMPLETE
+//     record differ by caller (a search may pay the once-per-project repair, a write
+//     under a user's lock may not). That is the only thing the callers are allowed to
+//     differ about, and it is why the lookup is a parameter rather than a call;
+//   - the memo. The lookup this package supplies reads the reference's own write-once
+//     resolved time first, so "resolved once per document" is a property of the type
+//     (document.FileRef.Resolve) rather than a discipline. doctime guarantees it asks
+//     at most once per derivation; the memo carries that across derivations;
+//   - the answer. A day or an instant becomes a recency.Order — an ordering key — here.
+//     The librarian turns the same answer into a label. Neither conversion belongs in
+//     the rule, because neither is the rule.
+//
+// It does not parse a name (document does, once, at construction, through doctime) and
+// it does not store an instant (the catalog does, once, at commit-land).
 
-// depth is how far a caller needs the rule to go, and there are exactly two answers.
-//
-// It is not an optimisation switch. It is the second half of §1's condition — "when the
-// name cannot answer" — made explicit at the call site, because only the caller knows
-// whether a day is enough for what it is about to do. A key that will be compared with
-// other keys is fine with a day; a comparison that has just found two days equal is not.
-type depth int
-
-const (
-	// fromTheName is step 1: the name's day when the name carries one, and step 2 only
-	// when it does not. This is what a WRITE and a WALK ask for, and it is why most
-	// documents in a dated corpus cost no record read at all.
-	fromTheName depth = iota
-	// toTheInstant is step 2 asked for outright: the name's day has already failed to
-	// decide something, so the record is read. Only the tie-break asks for this, and
-	// only after two days have compared equal.
-	toTheInstant
-)
-
-// resolve is THE rule. Every caller calls this; no caller implements a step of it.
+// resolve asks the rule for one reference and answers in this package's own terms.
 //
 // The answer is a recency.Order — the ordering module's own value, which is what makes
 // "the key" and "the tie-break" comparable by construction rather than by two functions
 // agreeing. Nothing here complements a digit or knows how wide a key is.
 //
-// `landed` is how the record reaches the rule. It is a parameter and not a call, because
-// the two dispositions toward an INCOMPLETE record are the callers' — a search may pay
-// the once-per-project repair, a write under a user's lock may not — and that is the only
-// thing they are allowed to differ about. The rule itself is this one body.
-func (s *FSGitStorage) resolve(f *document.FileRef, d depth, landed func(rel string) (time.Time, bool)) recency.Order {
-	day, named := f.Date()
-	if named && d == fromTheName {
-		// Step 1 answers, and it answers for free.
+// The three-way answer below is not a third step: doctime has already decided WHICH
+// fact places this document, and each arm is only the rendering of that fact as an
+// order. An unplaced document is recency's unlanded case, which is a position — first,
+// and inside no range — and not a missing value.
+func (s *FSGitStorage) resolve(f *document.FileRef, d doctime.Depth, landed func(rel string) (time.Time, bool)) recency.Order {
+	named, dated := f.Date()
+	when := doctime.Of(named, dated, d, func() (time.Time, bool) {
+		// The one read, for this reference, ever. A miss is recorded as well as a
+		// hit, so a document the record cannot place is not looked up again by
+		// every comparison it takes part in.
+		t, found, ran := f.Resolved()
+		if !ran {
+			t, found = landed(f.Path())
+			f.Resolve(t, found)
+		}
+		return t, found
+	})
+	if day, ok := when.Named(); ok {
 		return recency.AtDay(day)
 	}
-	// Step 2. Either the name is silent, or the caller has already found a day is not
-	// enough.
-	t, found, ran := f.Resolved()
-	if !ran {
-		// The one read, for this reference, ever. A miss is recorded as well as a
-		// hit, so a document the record cannot place is not looked up again by every
-		// comparison it takes part in.
-		t, found = landed(f.Path())
-		f.Resolve(t, found)
-	}
-	if found {
+	if t, ok := when.Landed(); ok {
 		return recency.At(t)
 	}
-	if named {
-		// The record cannot answer either — the commit has not landed, or the record
-		// was lost. The name is what is left, and it is a real answer: this document
-		// says which day it is about.
-		return recency.AtDay(day)
-	}
-	// Nothing names a time for this document. That is recency's unlanded case, and it
-	// is a position (first, and inside no range), not a missing value.
 	return recency.Unlanded()
 }
 
 // resolveIn is the rule for a search, a walk or a rebuild: the record read through
 // landedAt, which repairs an incomplete record once per project.
-func (s *FSGitStorage) resolveIn(namespace, projectName string, f *document.FileRef, d depth) recency.Order {
+func (s *FSGitStorage) resolveIn(namespace, projectName string, f *document.FileRef, d doctime.Depth) recency.Order {
 	return s.resolve(f, d, func(rel string) (time.Time, bool) {
 		return s.landedAt(namespace, projectName, rel)
 	})
@@ -114,7 +103,7 @@ func (s *FSGitStorage) resolveIn(namespace, projectName string, f *document.File
 // repair. A document whose name carries a date never reaches the record here either,
 // which is why a write to a dated document pays nothing for its key.
 func (s *FSGitStorage) resolveAsRecorded(namespace, projectName, rel string) recency.Order {
-	return s.resolve(document.NewFileRef(rel), fromTheName, func(p string) (time.Time, bool) {
+	return s.resolve(document.NewFileRef(rel), doctime.FromTheName, func(p string) (time.Time, bool) {
 		return s.landedAsRecorded(namespace, projectName, p)
 	})
 }
@@ -124,20 +113,20 @@ func (s *FSGitStorage) resolveAsRecorded(namespace, projectName, rel string) rec
 //
 // It is where §1's two steps meet: the days first, because that is free, and the instants
 // only for a pair the days could not separate. It is the ONLY thing that asks for
-// toTheInstant, which is what bounds how often step 2 runs (see the report's §4).
+// doctime.ToTheInstant, which is what bounds how often step 2 runs (see the report's §4).
 //
 // 0 is the honest answer for two documents the rule cannot tell apart. It does NOT fall
 // through to a path comparison here: what breaks a genuine tie is the caller's business —
 // the gate wants a reproducible total order and uses the key — and a comparator that
 // smuggled a name into its answer would be a third step nobody wrote down.
 func (s *FSGitStorage) compare(namespace, projectName string, a, b *document.FileRef) int {
-	ao, bo := s.resolveIn(namespace, projectName, a, fromTheName),
-		s.resolveIn(namespace, projectName, b, fromTheName)
+	ao, bo := s.resolveIn(namespace, projectName, a, doctime.FromTheName),
+		s.resolveIn(namespace, projectName, b, doctime.FromTheName)
 	if ao != bo {
 		return orderCmp(ao, bo)
 	}
-	ai, bi := s.resolveIn(namespace, projectName, a, toTheInstant),
-		s.resolveIn(namespace, projectName, b, toTheInstant)
+	ai, bi := s.resolveIn(namespace, projectName, a, doctime.ToTheInstant),
+		s.resolveIn(namespace, projectName, b, doctime.ToTheInstant)
 	if ai != bi {
 		return orderCmp(ai, bi)
 	}
@@ -217,10 +206,10 @@ func (s *FSGitStorage) landedAsRecorded(namespace, projectName, rel string) (tim
 // reference: the ordering key a document's postings are written under, and the key a walk
 // compares against a range's bounds.
 //
-// It asks at fromTheName, so a document whose name carries a date costs no record read
+// It asks at doctime.FromTheName, so a document whose name carries a date costs no read
 // here at all — which is the rule's first step being the point rather than a shortcut.
 func (s *FSGitStorage) orderOf(namespace, projectName, rel string) recency.Order {
-	return s.resolveIn(namespace, projectName, document.NewFileRef(rel), fromTheName)
+	return s.resolveIn(namespace, projectName, document.NewFileRef(rel), doctime.FromTheName)
 }
 
 // rangeOf is the field's date range as ordering keys. It is the one conversion from what
