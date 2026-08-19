@@ -54,3 +54,33 @@ func BenchmarkIndexPut_RewriteUnnamed(b *testing.B) {
 		s.indexPut("ns", "proj", path, content, benchWriteEtag)
 	}
 }
+
+// BenchmarkResolveKey_Named and _Unnamed isolate the part of a write that the rule
+// actually changes: deriving the ordering key the postings go under.
+//
+// The two indexPut benchmarks above measure it inside a bbolt write, where a few
+// microseconds of key derivation sit under a millisecond of B+tree work — and where the
+// two documents' keys land in different parts of every term's range, which moves the page
+// behaviour and swamps the difference. These call the derivation and nothing else, so what
+// separates them is step 1 answering versus step 2 reading the record.
+func BenchmarkResolveKey_Named(b *testing.B) {
+	s := benchDegradedFixture(b)
+	b.ReportAllocs()
+	for b.Loop() {
+		if s.resolveAsRecorded("ns", "proj", "2026-08-19-note.md").Key() == "" {
+			b.Fatal("no key")
+		}
+	}
+}
+
+func BenchmarkResolveKey_Unnamed(b *testing.B) {
+	s := benchDegradedFixture(b)
+	// A path the record actually covers, so the undated case measures a HIT and not a
+	// miss: a miss would skip the parse of the stored value and understate it.
+	b.ReportAllocs()
+	for b.Loop() {
+		if s.resolveAsRecorded("ns", "proj", "doc001.md").Key() == "" {
+			b.Fatal("no key")
+		}
+	}
+}
