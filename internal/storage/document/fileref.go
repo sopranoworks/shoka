@@ -1,5 +1,7 @@
 package document
 
+import "fmt"
+
 // FileRef identifies the file a chunk — and through it, a candidate — refers to.
 //
 // # What it holds, and why only that
@@ -122,4 +124,26 @@ func (f *FileRef) Date() (date string, ok bool) {
 		return "", false
 	}
 	return f.date, f.dated
+}
+
+// DateBounds is the whole of what a filename date can be: the earliest and the latest
+// label basenameDate will accept, as normalized YYYY-MM-DD.
+//
+// It exists so that a caller with an OPEN-ENDED date range does not have to invent a
+// bound of its own. "Everything up to 2026-08-19" is a range whose lower end is not
+// absent — it is the earliest date this rule recognises — and a caller that wrote its
+// own "0000-01-01" would be writing a second, disagreeing statement of the same rule.
+//
+// The two labels are inside the range the parse accepts, which is what makes them
+// usable as bounds: a document dated outside 1900..2999 is dateless as far as
+// everything here is concerned, so no document can fall below the first or above the
+// second.
+//
+// It lives HERE and not in date.go because date.go exports nothing — an exported
+// function there would be a second route to the parse, and the anchor
+// (TestTheParseHappensOnlyAtConstruction) enforces that. This exports no parse: it reads
+// two constants and formats them, which is a statement about what a FileRef's date can
+// be, and that is this file's subject.
+func DateBounds() (earliest, latest string) {
+	return fmt.Sprintf("%04d-01-01", dateMinYear), fmt.Sprintf("%04d-12-31", dateMaxYear)
 }

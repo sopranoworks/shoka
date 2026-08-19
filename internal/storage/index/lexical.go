@@ -201,8 +201,7 @@ func (idx *Index) LexDF(terms []string) (map[string]int, error) {
 //
 // There is no limit parameter and there is no truncation. It yields; a consumer that has
 // what it needs stops ranging, the loop returns, and the read transaction closes. What is
-// decoded is therefore exactly what was pulled — which is the property the whole shape
-// exists for, and it is measurable (storage's TestTheTermStreamDecodesOnlyWhatIsSeated).
+// decoded is therefore exactly what was pulled.
 //
 // # The order is the key's
 //
@@ -210,25 +209,46 @@ func (idx *Index) LexDF(terms []string) (map[string]int, error) {
 // which is newest first — see the package doc. Nothing sorts here and nothing compares a
 // date; the order is a property of how the record was written.
 //
+// # lo and hi bound the WALK
+//
+// They are ordering keys, OrderKeyLen bytes each, or empty for an open end, and they
+// bound the cursor: the seek starts at lo and the loop ends at the first key past hi. A
+// posting outside them is never reached, never decoded and never handed to anyone —
+// which is what makes a narrowed search cheaper rather than merely smaller.
+//
+// They are OPAQUE here, exactly as a written key is. This package does not know that
+// they came from a date, that a smaller key is a newer document, or that a range of them
+// is a range of anything: the caller derives them from the same rule it derives a written
+// key from (storage.recencyKey), and there is one such rule.
+//
 // A term with no postings yields nothing, which is df = 0 and is what TermCoverage
 // reports as "occurs nowhere in the corpus". A read error yields nothing too: a term
 // retrieval degrades recall, it must never fail a search.
-func (idx *Index) LexStream(term string) iter.Seq[LexPosting] {
+func (idx *Index) LexStream(term, lo, hi string) iter.Seq[LexPosting] {
 	return func(yield func(LexPosting) bool) {
 		if term == "" {
 			return
 		}
 		prefix := append([]byte(term), lexSep)
+		seek := prefix
+		if len(lo) == OrderKeyLen {
+			seek = append(append([]byte{}, prefix...), lo...)
+		}
 		_ = idx.db.View(func(tx *bolt.Tx) error {
 			b := tx.Bucket([]byte(lexPostingsBucket))
 			if b == nil {
 				return nil
 			}
 			cur := b.Cursor()
-			for k, v := cur.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = cur.Next() {
+			for k, v := cur.Seek(seek); k != nil && bytes.HasPrefix(k, prefix); k, v = cur.Next() {
 				rest := k[len(prefix):]
 				if len(rest) < OrderKeyLen {
 					continue // not a key this build wrote
+				}
+				if len(hi) == OrderKeyLen && string(rest[:OrderKeyLen]) > hi {
+					// Past the end of the range. The keys ascend, so there is nothing
+					// after this one that is inside it.
+					return nil
 				}
 				count, line, dl, ok := decodePosting(v)
 				if !ok {

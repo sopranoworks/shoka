@@ -91,7 +91,7 @@ func TestAMalformedQueryReportsAbsenceNotZero(t *testing.T) {
 			s := malformedQueryFixture(t, tc.emb)
 
 			res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj",
-				"beacon harbour", "content", 10)
+				"beacon harbour", "content", 10, "", "")
 			require.NoError(t, err, "a malformed query must not fail the search")
 
 			byPath := map[string]SearchMatch{}
@@ -130,7 +130,7 @@ func TestAComparableQueryStillReportsAGenuineZero(t *testing.T) {
 	s := malformedQueryFixture(t, &brokenEmbedder{values: []float64{0, 1, 0, 0}})
 
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj",
-		"beacon harbour", "content", 10)
+		"beacon harbour", "content", 10, "", "")
 	require.NoError(t, err)
 
 	var found bool
@@ -158,7 +158,7 @@ func TestANilEmbeddingVectorDoesNotPanic(t *testing.T) {
 
 	require.NotPanics(t, func() {
 		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj",
-			"beacon harbour", "content", 10)
+			"beacon harbour", "content", 10, "", "")
 		require.NoError(t, err)
 		require.True(t, res.Degraded)
 		require.NotEmpty(t, res.Matches, "the halves that need no vector still answer")

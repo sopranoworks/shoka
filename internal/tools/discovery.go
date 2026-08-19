@@ -7,6 +7,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/internal/utils"
 )
 
@@ -57,6 +58,8 @@ type SearchFilesInput struct {
 	SearchIn    string `json:"search_in,omitempty" jsonschema:"optional, one of 'filename', 'content', or 'both' (default 'both')"`
 	Mode        string `json:"mode,omitempty" jsonschema:"optional, 'exact' (default; substring search only, no embedding call) or 'hybrid' (also returns semantically similar files, each result labeled match: exact/semantic/both with a cosine similarity score)"`
 	Limit       int    `json:"limit,omitempty" jsonschema:"optional, max number of semantic-only additions in hybrid mode (default 10); exact substring matches are always returned in full"`
+	From        string `json:"from,omitempty" jsonschema:"optional, YYYY-MM-DD; only documents whose filename date is on or after this day are searched. Absent means no lower bound. A document whose filename carries no date is outside every range."`
+	To          string `json:"to,omitempty" jsonschema:"optional, YYYY-MM-DD; only documents whose filename date is on or before this day are searched. Absent means no upper bound."`
 }
 
 // SearchFilesOutput carries the matches and, for hybrid mode, two optional
@@ -69,6 +72,16 @@ type SearchFilesOutput struct {
 	Matches  []storage.SearchMatch `json:"matches"`
 	Degraded bool                  `json:"degraded,omitempty"`
 	Notice   string                `json:"notice,omitempty"`
+	// Truncated is true when the search STOPPED rather than ENDED: more documents
+	// matched than the answer holds. Absent (false) means the answer is every match
+	// there is, which is the ordinary case and the reason it is omitempty — a response
+	// that is complete serializes exactly as it did before this field existed.
+	//
+	// It is a boolean and not a count: counting what was passed over means walking
+	// everything the ceiling exists to avoid walking. What a reader does with it is
+	// theirs — the two moves that shrink an answer are adding a term and narrowing
+	// from/to.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 func SearchFilesHandler(s storage.StorageService) func(context.Context, *mcp.CallToolRequest, SearchFilesInput) (*mcp.CallToolResult, SearchFilesOutput, error) {
@@ -104,14 +117,22 @@ func SearchFilesHandler(s storage.StorageService) func(context.Context, *mcp.Cal
 					IsError: true,
 				}, SearchFilesOutput{}, nil
 			}
-			matches, err := s.SearchFiles(input.Namespace, input.ProjectName, q, input.SearchIn)
+			within, werr := search.ParseWithin(input.From, input.To)
+			if werr != nil {
+				return &mcp.CallToolResult{
+					Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("search failed: %v", werr)}},
+					IsError: true,
+				}, SearchFilesOutput{}, nil
+			}
+			res, err := s.SearchFiles(input.Namespace, input.ProjectName, q, input.SearchIn, within)
 			if err != nil {
 				return &mcp.CallToolResult{
 					Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("search failed: %v", err)}},
 					IsError: true,
 				}, SearchFilesOutput{}, nil
 			}
-			out := SearchFilesOutput{Matches: matches}
+			matches := res.Matches
+			out := SearchFilesOutput{Matches: matches, Truncated: res.Truncated}
 			// Discoverability: only when exact found NOTHING and semantic search is
 			// configured, hint at hybrid — surfacing the capability exactly at the
 			// silent-empty failure it fixes. "Available" is read as "configured" so
@@ -122,14 +143,19 @@ func SearchFilesHandler(s storage.StorageService) func(context.Context, *mcp.Cal
 			}
 			return nil, out, nil
 		case "hybrid":
-			res, err := s.SearchFilesHybrid(ctx, input.Namespace, input.ProjectName, input.Query, input.SearchIn, input.Limit)
+			res, err := s.SearchFilesHybrid(ctx, input.Namespace, input.ProjectName, input.Query, input.SearchIn, input.Limit, input.From, input.To)
 			if err != nil {
 				return &mcp.CallToolResult{
 					Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("search failed: %v", err)}},
 					IsError: true,
 				}, SearchFilesOutput{}, nil
 			}
-			return nil, SearchFilesOutput{Matches: res.Matches, Degraded: res.Degraded, Notice: res.Notice}, nil
+			return nil, SearchFilesOutput{
+				Matches:   res.Matches,
+				Degraded:  res.Degraded,
+				Notice:    res.Notice,
+				Truncated: res.Truncated,
+			}, nil
 		default:
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: "invalid mode: must be 'exact' or 'hybrid'"}},

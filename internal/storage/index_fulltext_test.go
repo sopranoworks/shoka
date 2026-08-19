@@ -74,7 +74,7 @@ func TestSearchFiles_FastPathIdenticalToFallback(t *testing.T) {
 	// Pass 1: healthy index → fast path.
 	healthy := make(map[string][]SearchMatch, len(fulltextQueries))
 	for _, qq := range fulltextQueries {
-		got, err := s.SearchFiles("ns", "proj", textQuery(t, qq.q), qq.in)
+		got, err := exactSearch(s, "ns", "proj", textQuery(t, qq.q), qq.in)
 		require.NoError(t, err, "healthy search %q/%s", qq.q, qq.in)
 		healthy[qq.q+"/"+qq.in] = got
 	}
@@ -85,7 +85,7 @@ func TestSearchFiles_FastPathIdenticalToFallback(t *testing.T) {
 
 	// Pass 2: fallback → must match pass 1 exactly.
 	for _, qq := range fulltextQueries {
-		fallback, err := s.SearchFiles("ns", "proj", textQuery(t, qq.q), qq.in)
+		fallback, err := exactSearch(s, "ns", "proj", textQuery(t, qq.q), qq.in)
 		require.NoError(t, err, "fallback search %q/%s", qq.q, qq.in)
 		assert.Equal(t, healthy[qq.q+"/"+qq.in], fallback,
 			"fast path and fallback must be identical for %q/%s", qq.q, qq.in)
@@ -110,7 +110,7 @@ func TestSearchFiles_FastPathFindsUnindexedFile(t *testing.T) {
 	require.NoError(t, ix.DeleteRecord("ghost.md"))
 	require.True(t, s.IndexHealthy("ns", "proj"), "deleting a record does not change marker/HEAD → still healthy")
 
-	got, err := s.SearchFiles("ns", "proj", textQuery(t, "needle"), "content")
+	got, err := exactSearch(s, "ns", "proj", textQuery(t, "needle"), "content")
 	require.NoError(t, err)
 	paths := map[string]bool{}
 	for _, m := range got {
@@ -133,7 +133,7 @@ func TestSearchFiles_DegradesToFallbackWhenIndexCorrupt(t *testing.T) {
 	require.NoError(t, os.WriteFile(s.indexPath("ns", "proj"), []byte("not a bbolt db"), 0o600))
 	require.False(t, s.IndexHealthy("ns", "proj"), "corrupt store → not healthy")
 
-	got, err := s.SearchFiles("ns", "proj", textQuery(t, "findme"), "content")
+	got, err := exactSearch(s, "ns", "proj", textQuery(t, "findme"), "content")
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "a.md", got[0].Path)
@@ -152,7 +152,7 @@ func TestSearchFiles_SkipsTransientStagingFiles(t *testing.T) {
 	staging := filepath.Join(dir, "ns", "proj", ".tmp-write-12345")
 	require.NoError(t, os.WriteFile(staging, []byte("the keyword leaked"), 0o600))
 
-	got, err := s.SearchFiles("ns", "proj", textQuery(t, "keyword"), "content")
+	got, err := exactSearch(s, "ns", "proj", textQuery(t, "keyword"), "content")
 	require.NoError(t, err)
 	for _, m := range got {
 		assert.NotContains(t, m.Path, ".tmp-write-", "a transient staging file must never be a search hit")

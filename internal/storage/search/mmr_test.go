@@ -174,7 +174,7 @@ func benchmarkMMR(b *testing.B, lambda float64) {
 		candidates = 30
 		dims       = 768
 	)
-	q, err := Ask(&testCorpus{name: "bench"}, "a question", "content", ModeHybrid, candidates)
+	q, err := Ask(&testCorpus{name: "bench"}, "a question", "content", ModeHybrid, candidates, "", "")
 	if err != nil {
 		b.Fatal(err)
 	}

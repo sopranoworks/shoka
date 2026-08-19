@@ -91,8 +91,7 @@ const candidateSeats = 30
 // document before deciding where it goes, and thirty is what that needs.
 // Every candidate of the substring derivation, by contrast, reaches the caller as a
 // match — it is fused with nothing and the caller's `limit` is contractually forbidden
-// from bounding it (docs/contracts/mcp-v1.md:484-485) — so this number bounds the ANSWER,
-// and an answer holds more rows than a fusion needs evidence.
+// from bounding it (docs/contracts/mcp-v1.md:484-485) — so this number bounds the ANSWER.
 //
 // It is EXPORTED, and it is the only seat count that is. The exact mode's walk
 // (storage.SearchFiles) is the same walk this derivation streams from, and it has to stop
@@ -100,15 +99,26 @@ const candidateSeats = 30
 // (docs/contracts/mcp-v1.md:509-510), and two different ceilings on one walk would make
 // that true only by luck.
 //
-// Two thousand, because a substring set on a real project corpus can reach nearly
-// every document of well over a thousand, for one common term. A bound below that
-// would silently shorten a real answer; this one does not, and it still makes the work
-// of a search a function of the seats rather than of the corpus — a thousand documents
-// or a million, no search holds more than this.
+// # Two hundred, and the reason is what an answer is FOR
 //
-// What it costs when it DOES bite: at 2,000 matching documents the walk stops reading,
-// the answer holds 2,000 substring matches, and the rest are not returned.
-const PhraseSeats = 2000
+// A figure such as 2000, taken as the largest number of matches a corpus produces
+// and rounded up so the ceiling
+// is never felt, is the wrong one. A ceiling chosen so as not to be felt is a ceiling that cannot be
+// acted on: nobody reads two thousand rows, and an answer that size is not an answer.
+//
+// An answer is for a reader to find what they are looking for, or to learn that they must
+// ask more precisely. Both of those are settled long before two hundred rows: the reader
+// who scans two hundred paths and has not found it is not going to find it at row 900,
+// and what they need is not more rows but one of two moves — add a
+// term (BM25 lifts the document that carries both) or narrow the dates (Within
+// bounds the walk). So the ceiling sits where the answer stops being readable rather than
+// where a corpus stops producing matches, the reader is TOLD when it bites (C.Cut, the
+// `truncated` field), and being told is what turns a ceiling from a silent loss into the
+// prompt to narrow.
+//
+// What it costs is stated rather than hidden: a query matching more than two hundred
+// documents now returns two hundred of them, in walk order, in BOTH modes — and says so.
+const PhraseSeats = 200
 
 // answerSeats is how many candidates the ANSWER's set may hold: everything the substring
 // derivation could seat, plus everything the fusion could — which is both ranked halves,
@@ -199,4 +209,14 @@ type field struct {
 	// seats is how many candidates one retrieval may seat, which is the caller's
 	// limit when that is wider than the pool the fusion needs.
 	seats int
+	// within is which part of the corpus is being looked at: the range of dates a
+	// document's name may carry for this question to be asked of it.
+	//
+	// It is here, beside searchIn and mode, because it is the same kind of statement
+	// they are — a property of the FIELD and not of the question. What is being asked
+	// does not change when a reader narrows to a fortnight; what changes is the corpus
+	// the asking is over, which is what CTX is. Being here is also what makes a
+	// narrowed search a different field: sameField compares it, so the candidates of
+	// two differently-narrowed searches never meet.
+	within Within
 }

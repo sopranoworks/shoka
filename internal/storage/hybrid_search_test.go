@@ -86,7 +86,7 @@ func TestSearchFilesHybrid(t *testing.T) {
 	// notembedded.md: intentionally no chunks.
 	s.setVectorProjectReady("ns", "proj") // vectors populated directly; mark ready
 
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10)
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded)
 	assert.Equal(t, 1, emb.callCount(), "the query must be embedded exactly once")
@@ -144,7 +144,7 @@ func TestSearchFilesHybrid_DegradesWhenNotConfigured(t *testing.T) {
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "beacon here", nil)
 	require.NoError(t, err)
 
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10)
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
 	require.NoError(t, err)
 	assert.True(t, res.Degraded)
 	assert.NotEmpty(t, res.Notice)
@@ -165,7 +165,7 @@ func TestSearchFilesHybrid_DegradesWhenEmbedFails(t *testing.T) {
 	emb.failAll = true
 	s.SetVectorConfig(&VectorIndexConfig{Embedder: emb, Model: "test-model", Dimensions: 4})
 
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10)
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
 	require.NoError(t, err)
 	assert.True(t, res.Degraded)
 	assert.NotEmpty(t, res.Notice)

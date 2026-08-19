@@ -72,7 +72,7 @@ func genIndexOnce(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, mode
 		time.Sleep(200 * time.Millisecond)
 	}
 	for time.Now().Before(deadline) {
-		res, serr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1)
+		res, serr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1, "", "")
 		if serr == nil && !res.Degraded {
 			break
 		}

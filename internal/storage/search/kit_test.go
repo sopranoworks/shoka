@@ -21,12 +21,16 @@ type testCorpus struct {
 	openErr        error
 	phrase         []Retrieved
 	phraseErr      error
+	phrasePulled   *int
 	vec            *vector.EvaluationVector
 	embedErr       error
 	terms          []Retrieved
 	meanings       []document.Chunk
 	meanErr        error
 	judge          Judge
+	located        map[string]document.Chunk
+	locateErr      error
+	locateCalls    int
 	termCalls      int
 	seatsSeen      int
 	termsPulled    int
@@ -47,7 +51,17 @@ func (c *testCorpus) Phrase(Q) (iter.Seq[Retrieved], error) {
 	if c.phraseErr != nil {
 		return nil, c.phraseErr
 	}
-	return slices.Values(c.phrase), nil
+	if c.phrasePulled == nil {
+		return slices.Values(c.phrase), nil
+	}
+	return func(yield func(Retrieved) bool) {
+		for _, r := range c.phrase {
+			*c.phrasePulled++
+			if !yield(r) {
+				return
+			}
+		}
+	}, nil
 }
 
 func (c *testCorpus) Embedding(context.Context, Q) (*vector.EvaluationVector, error) {
@@ -83,10 +97,25 @@ func (c *testCorpus) Meanings(context.Context, Q) (iter.Seq[document.Chunk], err
 
 func (c *testCorpus) Judge() Judge { return c.judge }
 
+// Locate is where the question is answered inside a document a derivation SELECTED.
+// The default is the identity — a test whose subject is the selection does not have to
+// say anything about locating — and `located` replaces the answer where the subject IS
+// the locating stage.
+func (c *testCorpus) Locate(_ Q, at document.Chunk) (document.Chunk, error) {
+	c.locateCalls++
+	if c.locateErr != nil {
+		return document.Chunk{}, c.locateErr
+	}
+	if to, ok := c.located[at.Key()]; ok {
+		return to, nil
+	}
+	return at, nil
+}
+
 // askOf raises a question of a corpus, which is the only way a field opens.
 func askOf(t *testing.T, corpus Corpus, phrase string, limit int) Q {
 	t.Helper()
-	q, err := Ask(corpus, phrase, "content", ModeHybrid, limit)
+	q, err := Ask(corpus, phrase, "content", ModeHybrid, limit, "", "")
 	require.NoError(t, err)
 	return q
 }
@@ -102,6 +131,15 @@ func anyQ(t *testing.T) Q {
 // ranked derivations do. A test whose subject is the seat limit says the number it
 // means instead.
 func seatedSet(q Q) C { return q.candidates(q.Seats()) }
+
+// askWithin raises a question narrowed to a date range, which is a different field
+// from the same question asked of everything.
+func askWithin(t *testing.T, corpus Corpus, phrase, from, to string) Q {
+	t.Helper()
+	q, err := Ask(corpus, phrase, "content", ModeHybrid, 0, from, to)
+	require.NoError(t, err)
+	return q
+}
 
 // unit normalises so a test can write the cosine it means rather than a vector it
 // has to trust. Every vector below is unit length, so a component IS the cosine

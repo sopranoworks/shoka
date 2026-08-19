@@ -116,7 +116,7 @@ func TestGeneratedCorpusCost(t *testing.T) {
 	readyDeadline := time.Now().Add(10 * time.Minute)
 	ready := false
 	for time.Now().Before(readyDeadline) {
-		res, serr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1)
+		res, serr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1, "", "")
 		if serr == nil && !res.Degraded {
 			ready = true
 			break

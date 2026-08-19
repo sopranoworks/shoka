@@ -1,8 +1,12 @@
 package index
 
 import (
+	"fmt"
+	"iter"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func lexIndex(t *testing.T) *Index {
@@ -42,7 +46,7 @@ func df(t *testing.T, idx *Index, term string) int {
 // postingsOf drains a term's stream, for the tests that want the whole range.
 func postingsOf(idx *Index, term string) []LexPosting {
 	var out []LexPosting
-	for p := range idx.LexStream(term) {
+	for p := range idx.LexStream(term, "", "") {
 		out = append(out, p)
 	}
 	return out
@@ -233,7 +237,7 @@ func TestATermsDocumentsArriveInOrderingKeyOrder(t *testing.T) {
 	}
 
 	var got []string
-	for p := range idx.LexStream("beacon") {
+	for p := range idx.LexStream("beacon", "", "") {
 		got = append(got, p.Path)
 	}
 	want := []string{"c.md", "a.md", "d.md", "b.md"}
@@ -271,7 +275,7 @@ func TestAStreamStopsWhereTheConsumerStops(t *testing.T) {
 	}
 
 	pulled := 0
-	for range idx.LexStream("everywhere") {
+	for range idx.LexStream("everywhere", "", "") {
 		pulled++
 		if pulled == 7 {
 			break
@@ -303,4 +307,47 @@ func TestARewriteMovesEveryPostingWhenTheOrderChanges(t *testing.T) {
 	if _, ok := idx.LexPostingAt("beacon", "50000000", "a.md"); ok {
 		t.Fatalf("the posting under the old ordering key must be gone")
 	}
+}
+
+// TestTheKeyRangeBoundsWhatIsWalked is the other half of the ordering key: it does not
+// only decide the ORDER, it decides WHERE A WALK STARTS AND ENDS.
+//
+// A consumer that wants one slice of a term's range passes the two keys that bound it,
+// and the cursor seeks to the first and stops at the last — so the postings outside are
+// not reached and not decoded. The bounds are opaque bytes here: this package neither
+// derives them nor knows they came from a date.
+func TestTheKeyRangeBoundsWhatIsWalked(t *testing.T) {
+	idx := lexIndex(t)
+
+	// Five documents at five ordering keys, ascending — which is the order a cursor
+	// walks them in and therefore the order they are yielded in.
+	keys := []string{"10000000", "20000000", "30000000", "40000000", "50000000"}
+	for i, k := range keys {
+		if err := idx.PutRecord(fmt.Sprintf("d%d.md", i), IndexRecord{Etag: "1"}, dated(k, 4, "beacon")); err != nil {
+			t.Fatalf("put %d: %v", i, err)
+		}
+	}
+
+	all := postingPaths(idx.LexStream("beacon", "", ""))
+	require.Equal(t, []string{"d0.md", "d1.md", "d2.md", "d3.md", "d4.md"}, all)
+
+	require.Equal(t, []string{"d1.md", "d2.md", "d3.md"},
+		postingPaths(idx.LexStream("beacon", "20000000", "40000000")),
+		"the walk starts at lo and ends at hi, both inclusive")
+	require.Equal(t, []string{"d0.md", "d1.md"},
+		postingPaths(idx.LexStream("beacon", "", "20000000")),
+		"an open lower end starts at the term's first posting")
+	require.Equal(t, []string{"d3.md", "d4.md"},
+		postingPaths(idx.LexStream("beacon", "40000000", "")),
+		"an open upper end runs to the term's last")
+	require.Empty(t, postingPaths(idx.LexStream("beacon", "60000000", "70000000")),
+		"a range past every posting yields nothing")
+}
+
+func postingPaths(seq iter.Seq[LexPosting]) []string {
+	var out []string
+	for p := range seq {
+		out = append(out, p.Path)
+	}
+	return out
 }

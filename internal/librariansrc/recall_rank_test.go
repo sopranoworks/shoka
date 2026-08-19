@@ -23,7 +23,7 @@ type hybridStub struct {
 	gotLimit    int
 }
 
-func (h *hybridStub) SearchFilesHybrid(_ context.Context, _, _, _, _ string, limit int) (storage.HybridSearchResult, error) {
+func (h *hybridStub) SearchFilesHybrid(_ context.Context, _, _, _, _ string, limit int, _, _ string) (storage.HybridSearchResult, error) {
 	h.hybridCalls++
 	h.gotLimit = limit
 	return h.res, h.err
