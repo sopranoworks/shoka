@@ -174,6 +174,13 @@ func (s *FSGitStorage) commitEntry(ctx context.Context, e wal.Entry) error {
 	// lets a search read the recency signal instead of walking history for it.
 	s.commitTimesApply(e, now)
 
+	// Move the document's postings to the ordering key the record now carries — the
+	// SECOND of the two writes of that key (the first was indexPut's, at the write
+	// API, before this commit existed). It runs strictly after commitTimesApply
+	// because it reads what commitTimesApply wrote: the key is the record's value,
+	// and nothing here derives an instant of its own.
+	s.indexOrderApply(e)
+
 	s.emit(ChangeEvent{
 		Event:      event,
 		Namespace:  e.Namespace,

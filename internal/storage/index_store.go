@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/sopranoworks/shoka/internal/storage/index"
+	"github.com/sopranoworks/shoka/internal/storage/recency"
 )
 
 // The storage-side accessors for the per-project derivative index (the
@@ -54,9 +55,9 @@ func (s *FSGitStorage) indexFor(namespace, projectName string) (*index.Index, er
 		return ix, nil
 	}
 	p := s.indexPath(namespace, projectName)
-	ix, err := index.Open(p)
+	ix, err := index.Open(p, recency.KeyLen)
 	if errors.Is(err, index.ErrNotFound) {
-		ix, err = index.Create(p, namespace, projectName)
+		ix, err = index.Create(p, namespace, projectName, recency.KeyLen)
 	}
 	if err != nil {
 		return nil, err
@@ -75,7 +76,7 @@ func (s *FSGitStorage) indexForRead(namespace, projectName string) *index.Index 
 	if ix, ok := s.indexes[key]; ok && ix != nil {
 		return ix
 	}
-	ix, err := index.Open(s.indexPath(namespace, projectName))
+	ix, err := index.Open(s.indexPath(namespace, projectName), recency.KeyLen)
 	if err != nil {
 		return nil
 	}
@@ -105,7 +106,18 @@ func (s *FSGitStorage) indexPut(namespace, projectName, rel string, content []by
 		s.idxUpdateFailedWrite.Add(1)
 		return
 	}
-	lex := lexicalDoc(rel, content)
+	// The ordering key the postings are written under is the RECORD's value as it
+	// stands — the instant of the document's last landed commit, or unlanded for one
+	// that has never landed. It cannot be this write's instant: the commit has not
+	// landed yet (the WAL entry was appended a few lines ago and the walworker commits
+	// it asynchronously), and inventing an instant beside the record is exactly the
+	// second spelling the record exists to prevent. The land funnel re-keys from the
+	// record's new value once it has one — see indexOrderApply, which is the second of
+	// the two writes.
+	//
+	// An identical rewrite lands no commit, so the record does not move, so this write
+	// puts the postings back exactly where they were and nothing moves either.
+	lex := lexicalDoc(rel, content, s.orderAsRecorded(namespace, projectName, rel))
 	if perr := ix.PutRecord(rel, index.IndexRecord{
 		Etag:          etag,
 		Bigrams:       index.Bigrams(string(content)),

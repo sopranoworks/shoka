@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"fmt"
-	"github.com/sopranoworks/shoka/internal/storage/search"
 	"iter"
 	"testing"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/internal/storage/recency"
 )
 
 // countingSource wraps a term source and records what was pulled out of it. It changes
@@ -34,7 +34,7 @@ func (c *countingSource) postings(terms []string, order, path string) map[string
 	return c.inner.postings(terms, order, path)
 }
 
-func (c *countingSource) stream(term string, within search.Within) iter.Seq[termPosting] {
+func (c *countingSource) stream(term string, within recency.Range) iter.Seq[termPosting] {
 	return func(yield func(termPosting) bool) {
 		for p := range c.inner.stream(term, within) {
 			c.pulled++
@@ -84,7 +84,7 @@ func TestTheTermStreamDecodesOnlyWhatIsSeated(t *testing.T) {
 	seats := searchSeats(t, s, "ns", "proj")
 
 	taken := 0
-	for range termStream(counted, qterms, search.Within{}) {
+	for range termStream(counted, qterms, recency.Range{}) {
 		taken++
 		if taken == seats {
 			break
@@ -127,7 +127,7 @@ func TestARareTermIsStillRetrievedUnderTheSeats(t *testing.T) {
 	seats := searchSeats(t, s, "ns", "proj")
 	got := map[string]bool{}
 	taken := 0
-	for h := range termStream(src, qterms, search.Within{}) {
+	for h := range termStream(src, qterms, recency.Range{}) {
 		got[h.Path] = true
 		taken++
 		if taken == seats {
@@ -141,67 +141,77 @@ func TestARareTermIsStillRetrievedUnderTheSeats(t *testing.T) {
 	require.True(t, got["2026-08-03-doc002.md"])
 }
 
-// TestATermsDocumentsArriveNewestFirst is §3 at the seam that decides an answer: under a
-// term that carries no information the scores are flat, so the ORDER is the result, and
-// the order is the date in the name — not the path.
+// TestATermsDocumentsArriveNewestFirst is the property at the seam that decides an
+// answer: under a term that carries no information the scores are flat, so the ORDER is
+// the result, and the order is WHEN THE DOCUMENT LANDED — not the path, and not the date
+// the document writes into its own name.
 //
-// The fixture makes the two disagree: the newest document sorts LAST by path and the
-// oldest sorts first, so a retrieval that kept documents because of their names fails.
+// The fixture makes all three disagree. The path order ascends a…d; the filename dates
+// ascend with it; the landed instants descend against both. A retrieval that kept
+// documents because of their names — either their sort order or the date parsed out of
+// them — fails on this fixture, and the old spelling of this test (which read the
+// basename) is exactly what it fails as.
 func TestATermsDocumentsArriveNewestFirst(t *testing.T) {
 	s := termFixture(t, 4, func(i int) (string, string) {
-		// path order:  2020-01-01-a … 2026-01-01-d, reversed by date
 		dates := []string{"2020-01-01", "2022-01-01", "2024-01-01", "2026-01-01"}
 		names := []string{"a", "b", "c", "d"}
 		return dates[i] + "-" + names[i] + ".md", "the beacon and nothing else"
 	})
+	markComplete(t, s)
+	// Landed newest-to-oldest in path order, so the answer is the path order and the
+	// reverse of the filename dates.
+	landings := []struct {
+		path string
+		when time.Time
+	}{
+		{"2020-01-01-a.md", time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{"2022-01-01-b.md", time.Date(2029, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{"2024-01-01-c.md", time.Date(2028, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{"2026-01-01-d.md", time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)},
+	}
+	for _, l := range landings {
+		landedAt(t, s, l.path, l.when)
+	}
 
 	qterms := lexicalTokens("beacon")
 	src := s.termSourceFor("ns", "proj", qterms)
 	require.NotNil(t, src)
 
 	var got []string
-	for h := range termStream(src, qterms, search.Within{}) {
+	for h := range termStream(src, qterms, recency.Range{}) {
 		got = append(got, h.Path)
 	}
 	require.Equal(t, []string{
-		"2026-01-01-d.md",
-		"2024-01-01-c.md",
-		"2022-01-01-b.md",
 		"2020-01-01-a.md",
-	}, got, "newest first; the path order is the exact reverse of this")
+		"2022-01-01-b.md",
+		"2024-01-01-c.md",
+		"2026-01-01-d.md",
+	}, got, "newest LANDING first; the filename dates are the exact reverse of this")
 
 	// And the fallback walk reproduces the postings' order rather than holding a second
-	// opinion about it.
+	// opinion about it — it asks the same module the same question about the same
+	// record.
 	projectPath, err := s.getProjectPath("ns", "proj")
 	require.NoError(t, err)
-	walked, err := buildLexicalStats(projectPath)
+	walked, err := buildLexicalStats(projectPath, func(rel string) recency.Order {
+		return s.orderOf("ns", "proj", rel)
+	})
 	require.NoError(t, err)
 	var walkedOrder []string
-	for h := range termStream(walked, qterms, search.Within{}) {
+	for h := range termStream(walked, qterms, recency.Range{}) {
 		walkedOrder = append(walkedOrder, h.Path)
 	}
 	require.Equal(t, got, walkedOrder)
 }
 
-// TestADatelessDocumentSortsLast states the rule for a name with no date in it, because a
-// corpus that dates its documents must not be crowded out by one that does not.
-func TestADatelessDocumentSortsLast(t *testing.T) {
-	s := termFixture(t, 3, func(i int) (string, string) {
-		names := []string{"aaa-undated.md", "2020-01-01-old.md", "2026-01-01-new.md"}
-		return names[i], "the beacon and nothing else"
-	})
-
-	qterms := lexicalTokens("beacon")
-	src := s.termSourceFor("ns", "proj", qterms)
-	require.NotNil(t, src)
-
-	var got []string
-	for h := range termStream(src, qterms, search.Within{}) {
-		got = append(got, h.Path)
-	}
-	require.Equal(t, []string{"2026-01-01-new.md", "2020-01-01-old.md", "aaa-undated.md"}, got,
-		"a dateless document is the oldest, whatever its name sorts like")
-}
+// The rule for a document whose NAME carries no date used to live here
+// (TestADatelessDocumentSortsLast: such a document was the oldest, so a corpus that dates
+// its documents was not crowded out by one that does not). There is no such rule any
+// more, because the order does not read a name: a document with no date in its name has a
+// landed instant like any other and sits where that instant puts it. The case that
+// replaced it — a document with no landed COMMIT — is pinned by
+// TestAnUnlandedDocumentSortsFirst and TestAnUnlandedDocumentIsOutsideEveryRange
+// (within_test.go), and it sorts FIRST.
 
 // TestThePostingsRebuildRecomputesNoVector is §3's claim about the upgrade, shown rather
 // than asserted in prose: the schema bump that the new posting key forces makes the sweep
@@ -236,7 +246,7 @@ func TestThePostingsRebuildRecomputesNoVector(t *testing.T) {
 	embedsBefore := e.calls
 	require.Positive(t, embedsBefore, "the fixture must really have embedded")
 
-	// The state a version-3 store is in after the bump: no index at all, which is what
+	// The state a version-4 store is in after the bump: no index at all, which is what
 	// Open reports for a schema mismatch and what reconcileIndex repairs.
 	s.removeIndexFile("ns", "proj")
 	require.Nil(t, s.indexForRead("ns", "proj"))

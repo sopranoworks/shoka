@@ -10,7 +10,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/internal/storage/recency"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -190,11 +190,11 @@ func TestNoRankedHitIsLostBecomingACandidate(t *testing.T) {
 	// arrival order here is what this test did before the score decided the seats.
 	projectPath, err := s.getProjectPath("ns", "proj")
 	require.NoError(t, err)
-	stats, err := buildLexicalStats(projectPath)
+	stats, err := buildLexicalStats(projectPath, unlandedOrders)
 	require.NoError(t, err)
 	seats := searchSeats(t, s, "ns", "proj")
 	var want []lexicalHit
-	for h := range termStream(stats, qterms, search.Within{}) {
+	for h := range termStream(stats, qterms, recency.Range{}) {
 		want = append(want, h)
 	}
 	sort.SliceStable(want, func(i, j int) bool {

@@ -9,9 +9,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// testOrderLen is the ordering-key width these tests open an index with. It is EIGHT and
+// production's is fourteen (recency.KeyLen), deliberately: this package does not derive
+// an ordering key, does not know what one means, and does not declare how wide one is —
+// it is told, per handle. A test that can pick its own width is what "the index still
+// knows nothing" looks like from the inside.
+const testOrderLen = 8
+
 func lexIndex(t *testing.T) *Index {
 	t.Helper()
-	idx, err := Create(filepath.Join(t.TempDir(), "i.db"), "ns", "proj")
+	idx, err := Create(filepath.Join(t.TempDir(), "i.db"), "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}

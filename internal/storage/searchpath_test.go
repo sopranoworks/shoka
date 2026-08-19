@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/internal/storage/recency"
 	"github.com/sopranoworks/shoka/internal/storage/search"
 )
 
@@ -87,3 +88,8 @@ func exactSearch(s *FSGitStorage, ns, proj string, q document.Query, in string) 
 	res, err := s.SearchFiles(ns, proj, q, in, search.Within{})
 	return res.Matches, err
 }
+
+// unlandedOrders is the ordering-key lookup for a fixture whose subject is NOT the order:
+// every document is treated as not yet landed, which is a position (recency.Unlanded) and
+// not a missing value. A test that is about the order supplies its own.
+func unlandedOrders(string) recency.Order { return recency.Unlanded() }

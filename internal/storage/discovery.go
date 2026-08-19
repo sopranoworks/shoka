@@ -256,7 +256,9 @@ type ExactSearchResult struct {
 //
 // It is told nothing about how many are wanted. The two consumers — exact mode and the
 // hybrid path's substring derivation — each apply their own ceiling by letting go.
-func (s *FSGitStorage) walkMatches(namespace, projectName string, query document.Query, searchIn string, within search.Within) (iter.Seq[SearchMatch], error) {
+func (s *FSGitStorage) walkMatches(namespace, projectName string, query document.Query, searchIn string, w search.Within) (iter.Seq[SearchMatch], error) {
+	within := rangeOf(w)
+	bounded := within.Set()
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
 		return nil, err
@@ -330,12 +332,14 @@ func (s *FSGitStorage) walkMatches(namespace, projectName string, query document
 			}
 			rel = filepath.ToSlash(rel)
 
-			// The field's range, applied where it costs nothing: the date is in the
-			// NAME, so a document outside the range is decided against before it is
-			// opened. That is the walk being bounded rather than its output filtered —
-			// there is no key order here for a cursor to stop at, and the read is the
-			// work.
-			if !within.HoldsFile(document.NewFileRef(rel)) {
+			// The field's range, applied before the document is opened: this walk has
+			// no key order for a cursor to stop at, and the READ is the work, so
+			// deciding here is the walk being bounded rather than its output
+			// filtered. It costs a point read of the document's landed instant, and
+			// it is paid only when a range was asked for — an unnarrowed walk asks
+			// nothing. The comparison is the one the posting cursor makes, against
+			// the same two bounds.
+			if bounded && !within.Holds(s.orderOf(namespace, projectName, rel)) {
 				return nil
 			}
 

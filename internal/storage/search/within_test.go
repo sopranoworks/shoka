@@ -3,6 +3,7 @@ package search
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/internal/storage/recency"
 	"github.com/stretchr/testify/require"
 )
 
@@ -36,26 +37,24 @@ func TestANarrowedSearchIsADifferentField(t *testing.T) {
 }
 
 // TestAnOpenEndIsFilledAtTheDoor: an absent end is not a sentinel downstream. It becomes
-// the corresponding end of what a filename date can be, so every consumer compares two
-// dates and none branches on absence.
+// the corresponding end of what the ordering can express, so every consumer compares two
+// bounds and none branches on absence.
 func TestAnOpenEndIsFilledAtTheDoor(t *testing.T) {
 	w, err := ParseWithin("", "2026-08-19")
 	require.NoError(t, err)
 	require.True(t, w.Set())
-	require.Equal(t, "1900-01-01", w.From())
+	require.Equal(t, recency.EarliestLabel, w.From())
 	require.Equal(t, "2026-08-19", w.To())
 
 	w, err = ParseWithin("2026-08-19", "")
 	require.NoError(t, err)
-	require.Equal(t, "2999-12-31", w.To())
+	require.Equal(t, recency.LatestLabel, w.To())
 
 	// Two empty strings are the whole corpus, and that is not an error.
 	w, err = ParseWithin("", "")
 	require.NoError(t, err)
 	require.False(t, w.Set())
 	require.Equal(t, "", w.String())
-	require.True(t, w.Holds("2026-08-19", true), "the unset range holds everything")
-	require.True(t, w.Holds("", false), "including a document with no date")
 }
 
 // TestARangeRefusesWhatItCannotMean: a mistyped date is refused rather than ignored.
@@ -64,8 +63,7 @@ func TestARangeRefusesWhatItCannotMean(t *testing.T) {
 		{"2026-13-01", ""},
 		{"2026-08-32", ""},
 		{"", "20260819"},
-		{"1899-12-31", ""},
-		{"3000-01-01", ""},
+		{"0000-12-31", ""},
 		{"2026-08-19", "2026-08-18"},
 	} {
 		_, err := ParseWithin(c.from, c.to)
@@ -73,10 +71,15 @@ func TestARangeRefusesWhatItCannotMean(t *testing.T) {
 	}
 }
 
-// TestADatelessDocumentIsInsideNoRange is the decision, stated where it is implemented.
-func TestADatelessDocumentIsInsideNoRange(t *testing.T) {
-	w, err := ParseWithin("1900-01-01", "2999-12-31")
-	require.NoError(t, err)
-	require.False(t, w.Holds("", false), "the widest range a caller can name still excludes it")
-	require.True(t, w.Holds("2026-08-19", true))
+// TestTheDoorRefusesWhatTheOrderingCouldNotPlace: the label check at the door is the
+// module's, not a second statement of it, so a range end that recency could not turn into
+// a bound never reaches a stage that would have to guess.
+func TestTheDoorRefusesWhatTheOrderingCouldNotPlace(t *testing.T) {
+	require.True(t, recency.ValidLabel(recency.EarliestLabel))
+	require.True(t, recency.ValidLabel(recency.LatestLabel))
+	for _, bad := range []string{"0000-01-01", "2026-13-01", "2026-08-32", "20260819"} {
+		require.False(t, recency.ValidLabel(bad), bad)
+		_, err := ParseWithin(bad, "")
+		require.ErrorIs(t, err, ErrDateRange, bad)
+	}
 }

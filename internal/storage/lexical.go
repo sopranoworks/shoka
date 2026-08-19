@@ -12,9 +12,8 @@ import (
 	"sort"
 	"unicode"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/index"
-	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/internal/storage/recency"
 )
 
 // Term-level lexical scoring (BM25), the signal the 2026-08-04 C5 design measured
@@ -274,6 +273,7 @@ type lexicalStats struct {
 	tf    map[string]map[string]termStat // path -> term -> frequency and first line
 	dl    map[string]int                 // path -> length in tokens
 	dfs   map[string]int                 // term -> document frequency
+	order map[string]recency.Order       // path -> where it sits in the newest-first order
 	n     int                            // document count
 	avgdl float64
 }
@@ -298,7 +298,7 @@ type lexicalStats struct {
 // the honest answer for a term that is in its name. It is also the one spelling of "no
 // position was determined" that this path already has, everywhere it has one, and a
 // second convention for the same absence would be a second thing to read.
-func lexicalDoc(rel string, data []byte) index.LexDoc {
+func lexicalDoc(rel string, data []byte, ord recency.Order) index.LexDoc {
 	// One conversion, not two: this used to be string(data) for the scan and again for
 	// the length, which copied every document twice on a path that runs for every file
 	// written and (on the fallback) for every file in the corpus.
@@ -322,10 +322,11 @@ func lexicalDoc(rel string, data []byte) index.LexDoc {
 	}
 	return index.LexDoc{
 		DL: lexicalLength(rel) + lexicalLength(text),
-		// Where this document's postings sit in each of its terms' ranges. Derived
-		// here, with the length and the terms, from the same path the terms were
-		// tokenised out of — one derivation, one writer.
-		Order: recencyKey(rel),
+		// Where this document's postings sit in each of its terms' ranges. It is
+		// HANDED here, not derived: the order belongs to the module that decides what
+		// an order is, and its input is the instant the document's commit landed —
+		// which this function, looking at a path and some bytes, has no way to know.
+		Order: ord.Key(),
 		Terms: terms,
 	}
 }
@@ -360,10 +361,10 @@ type termSource interface {
 	// drift from them.
 	df(term string) int
 	// stream is the documents containing a term, NEWEST FIRST, bounded by the field's
-	// date range. The range bounds the WALK — a document outside it is not reached,
-	// not decoded and not scored — which is what makes narrowing cheaper and not
-	// merely smaller.
-	stream(term string, within search.Within) iter.Seq[termPosting]
+	// date range AS KEYS. The range bounds the WALK — a document outside it is not
+	// reached, not decoded and not scored — which is what makes narrowing cheaper and
+	// not merely smaller.
+	stream(term string, within recency.Range) iter.Seq[termPosting]
 	// postings is ONE document's postings for a set of terms — what scoring a document
 	// the stream yielded costs. They are asked for together because a source that
 	// answered one term at a time would pay a lookup's fixed cost per term per
@@ -384,8 +385,8 @@ type indexTerms struct {
 func (t *indexTerms) corpus() (int, float64) { return t.n, t.avgdl }
 func (t *indexTerms) df(term string) int     { return t.dfs[term] }
 
-func (t *indexTerms) stream(term string, within search.Within) iter.Seq[termPosting] {
-	lo, hi := recencyBounds(within)
+func (t *indexTerms) stream(term string, within recency.Range) iter.Seq[termPosting] {
+	lo, hi := within.Bounds()
 	return func(yield func(termPosting) bool) {
 		for p := range t.ix.LexStream(term, lo, hi) {
 			if !yield(termPosting{path: p.Path, order: p.Order, count: p.Count, dl: p.DL}) {
@@ -397,7 +398,14 @@ func (t *indexTerms) stream(term string, within search.Within) iter.Seq[termPost
 
 func (t *indexTerms) postings(terms []string, order, path string) map[string]termPosting {
 	if order == "" {
-		order = recencyKey(path)
+		// A caller with a document and no posting to read the key off — the answer
+		// asking for a row's `lexical` score. The key is where the postings say it
+		// is; nothing here derives one.
+		k, ok := t.ix.LexOrderOf(path)
+		if !ok {
+			return nil
+		}
+		order = k
 	}
 	found := t.ix.LexPostingsAt(terms, order, path)
 	if len(found) == 0 {
@@ -469,7 +477,9 @@ func (s *FSGitStorage) termSourceFor(namespace, projectName string, qterms []str
 	if err != nil {
 		return nil
 	}
-	st, err := buildLexicalStats(projectPath)
+	st, err := buildLexicalStats(projectPath, func(rel string) recency.Order {
+		return s.orderOf(namespace, projectName, rel)
+	})
 	if err != nil || st == nil || st.n == 0 {
 		return nil
 	}
@@ -482,8 +492,9 @@ func (s *FSGitStorage) termSourceFor(namespace, projectName string, qterms []str
 // time (internal/storage/index/lexical.go) and a search reads them. This runs only when
 // there are none to read — see lexicalStatsFor for the exact conditions — and when the
 // repair sweep rebuilds them.
-func buildLexicalStats(projectPath string) (*lexicalStats, error) {
-	st := &lexicalStats{tf: map[string]map[string]termStat{}, dl: map[string]int{}, dfs: map[string]int{}}
+func buildLexicalStats(projectPath string, orderOf func(rel string) recency.Order) (*lexicalStats, error) {
+	st := &lexicalStats{tf: map[string]map[string]termStat{}, dl: map[string]int{},
+		dfs: map[string]int{}, order: map[string]recency.Order{}}
 	err := filepath.WalkDir(projectPath, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -507,8 +518,11 @@ func buildLexicalStats(projectPath string) (*lexicalStats, error) {
 			return nil // unreadable file is not a scoring error
 		}
 		// The same derivation the write path stores, so the walk and the index can
-		// never disagree about what a document's terms are.
-		doc := lexicalDoc(rel, data)
+		// never disagree about what a document's terms are — including the ordering
+		// key, which both take from the same record through the same module.
+		ord := orderOf(rel)
+		doc := lexicalDoc(rel, data, ord)
+		st.order[rel] = ord
 		counts := make(map[string]termStat, len(doc.Terms))
 		for _, t := range doc.Terms {
 			counts[t.Term] = termStat{count: t.Count, line: t.Line}
@@ -661,17 +675,17 @@ func (st *lexicalStats) postings(terms []string, _ string, path string) map[stri
 	return out
 }
 
-func (st *lexicalStats) stream(term string, within search.Within) iter.Seq[termPosting] {
+func (st *lexicalStats) stream(term string, within recency.Range) iter.Seq[termPosting] {
 	return func(yield func(termPosting) bool) {
 		paths := make([]string, 0, len(st.tf))
 		for path, counts := range st.tf {
 			if counts[term].count == 0 {
 				continue
 			}
-			// The same bound the postings apply, applied to the same documents: a walk
-			// that answered a narrowed search with documents outside the range would
-			// make the two sources two answers.
-			if !within.HoldsFile(document.NewFileRef(path)) {
+			// The same bound the postings apply, applied to the same documents by the
+			// same comparison: a walk that answered a narrowed search with documents
+			// outside the range would make the two sources two answers.
+			if !within.Holds(st.order[path]) {
 				continue
 			}
 			paths = append(paths, path)
@@ -679,14 +693,14 @@ func (st *lexicalStats) stream(term string, within search.Within) iter.Seq[termP
 		// The postings' order, reproduced: the ordering key ascending, then the path,
 		// which is exactly what a cursor over the term's key range walks.
 		sort.Slice(paths, func(i, j int) bool {
-			ki, kj := recencyKey(paths[i]), recencyKey(paths[j])
+			ki, kj := st.order[paths[i]].Key(), st.order[paths[j]].Key()
 			if ki != kj {
 				return ki < kj
 			}
 			return paths[i] < paths[j]
 		})
 		for _, path := range paths {
-			if !yield(termPosting{path: path, order: recencyKey(path),
+			if !yield(termPosting{path: path, order: st.order[path].Key(),
 				count: st.tf[path][term].count, dl: st.dl[path]}) {
 				return
 			}
@@ -725,14 +739,15 @@ func idfsOf(src termSource, qterms []string) map[string]float64 {
 	return out
 }
 
-// scoreOf is BM25 for one document, over whichever source answered, deriving the
-// document's ordering key and the query's idfs itself.
+// scoreOf is BM25 for one document, over whichever source answered, computing the
+// query's idfs itself and letting the source find the document's ordering key.
 //
 // It is the convenience form, for a caller with one document in hand — the ANSWER asking
 // for a row's `lexical` column, and the tests. The retrieval uses scoreWith, which is
-// handed both.
+// handed both. The empty order is what "look it up" spells: the key is a property of the
+// stored postings now, not of the path, so nothing here can reproduce one.
 func scoreOf(src termSource, qterms []string, path string) float64 {
-	return scoreWith(src, qterms, idfsOf(src, qterms), recencyKey(path), path)
+	return scoreWith(src, qterms, idfsOf(src, qterms), "", path)
 }
 
 // scoreWith is BM25 for one document, given the query's idfs and the document's ordering
@@ -805,7 +820,7 @@ type lexicalHit struct {
 // behind it. Both worst cases end by the same mechanism and there is no third: a term in
 // one document ends because its stream ends, and a term in every document ends because
 // the consumer stopped pulling. No threshold on df, no stop-word list, no special case.
-func termStream(src termSource, qterms []string, within search.Within) iter.Seq[lexicalHit] {
+func termStream(src termSource, qterms []string, within recency.Range) iter.Seq[lexicalHit] {
 	return func(yield func(lexicalHit) bool) {
 		if src == nil || len(qterms) == 0 {
 			return
