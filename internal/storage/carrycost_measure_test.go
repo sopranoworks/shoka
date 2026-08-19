@@ -137,7 +137,9 @@ func carryCostStages(t *testing.T, s *FSGitStorage, ns, proj, query string, limi
 
 	semSample := make([]pathLine, 0, len(corpus.meaning))
 	for path, r := range corpus.meaning {
-		semSample = append(semSample, pathLine{path, r.StartLine})
+		// The meaning retrieval remembers the PART it scored (search.Retrieved), so
+		// the line comes off that part rather than off a per-path result row.
+		semSample = append(semSample, pathLine{path, r.At.Span().StartLine})
 		byPath[path] = struct{}{}
 	}
 	sort.Slice(semSample, func(i, j int) bool { return semSample[i].path < semSample[j].path })
@@ -342,7 +344,7 @@ func measureCorpus(t *testing.T, corpus string) {
 		1800*time.Second, 200*time.Millisecond, "vector index build")
 
 	for _, shape := range queriesFor(corpus) {
-		samples := carryCostStages(t, s, "ns", "proj", shape.query, hybridSemanticDefaultLimit)
+		samples := carryCostStages(t, s, "ns", "proj", shape.query, search.DefaultAdditions)
 		for _, smp := range samples {
 			fmt.Printf("STAGE\t%s\t%s\t%s\tcount=%d\n", corpus, shape.name, smp.stage, len(smp.at))
 		}
@@ -390,7 +392,7 @@ func measureCorpus(t *testing.T, corpus string) {
 		fmt.Printf("ALLOCS\t%s\t%s\texact-search=%.0f\n", corpus, shape.name, allocs)
 
 		// What the stages carry TODAY: the display excerpt, capped by constants.
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", shape.query, "both", hybridSemanticDefaultLimit, "", "")
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", shape.query, "both", search.DefaultAdditions, "", "")
 		require.NoError(t, err)
 		var snip []int
 		for _, m := range res.Matches {

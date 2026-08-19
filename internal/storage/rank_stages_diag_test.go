@@ -88,7 +88,7 @@ func TestRankStagesDiag(t *testing.T) {
 		question, corpus := askProject(t, s, ns, proj, q, stagesFetchWidth)
 		lexHalf, lerr := question.ToClex()
 		require.NoError(t, lerr)
-		termCov := corpus.coverageOfTerms()
+		termCov := corpus.Coverage()
 		var lexPaths []string
 		t.Logf("\n  [1] LEXICAL half (BM25) — %d hits, terms present=%v absent=%v known=%v",
 			lexHalf.Len(), termCov.Present, termCov.Absent, termCov.Known)

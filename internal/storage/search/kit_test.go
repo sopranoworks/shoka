@@ -37,6 +37,42 @@ type testCorpus struct {
 	seatsSeen      int
 	termsPulled    int
 	meaningsPulled int
+
+	// What the ANSWER asks of the retrievals. A test whose subject is the answer
+	// writes these; one whose subject is the selection leaves them empty, and the
+	// answer then reports what an unmeasured corpus reports.
+	coverage      Coverage
+	byTerms       map[string]float64
+	byMeaning     map[string]Retrieved
+	byPhrase      map[string]Retrieved
+	bestPart      map[string]Retrieved
+	bestPartCalls int
+}
+
+// Coverage, RetrievedByTerms, RetrievedByMeaning, RetrievedByPhrase and BestPart are
+// what an answer asks of the retrievals — the provenance and the two numbers a row
+// reports, which no candidate carries. Here they are whatever the test wrote.
+func (c *testCorpus) Coverage() Coverage { return c.coverage }
+
+func (c *testCorpus) RetrievedByTerms(path string) (float64, bool) {
+	v, ok := c.byTerms[path]
+	return v, ok
+}
+
+func (c *testCorpus) RetrievedByMeaning(path string) (Retrieved, bool) {
+	r, ok := c.byMeaning[path]
+	return r, ok
+}
+
+func (c *testCorpus) RetrievedByPhrase(path string) (Retrieved, bool) {
+	r, ok := c.byPhrase[path]
+	return r, ok
+}
+
+func (c *testCorpus) BestPart(_ Q, path string) (Retrieved, bool) {
+	c.bestPartCalls++
+	r, ok := c.bestPart[path]
+	return r, ok
 }
 
 func (c *testCorpus) Open() (Identity, error) {
@@ -163,7 +199,7 @@ func anyQ(t *testing.T) Q {
 // seatedSet opens a set under the field's own seat count, which is what the two
 // ranked derivations do. A test whose subject is the seat limit says the number it
 // means instead.
-func seatedSet(q Q) C { return q.candidates(q.Seats()) }
+func seatedSet(q Q) C { return q.candidates(q.Seats(), aPool) }
 
 // askWithin raises a question narrowed to a date range, which is a different field
 // from the same question asked of everything.

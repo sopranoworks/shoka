@@ -184,7 +184,7 @@ func TestARewriteDropsTheTermsThatLeftTheDocument(t *testing.T) {
 	ranked, derr := q.ToClex()
 	require.NoError(t, derr)
 	require.Zero(t, ranked.Len(), "nothing in the project contains the term any more")
-	require.Equal(t, []string{"lighthouse"}, corpus.coverageOfTerms().Absent)
+	require.Equal(t, []string{"lighthouse"}, corpus.Coverage().Absent)
 
 	// The document's stored length followed its content down.
 	ix := s.indexForRead("ns", "proj")
@@ -271,7 +271,7 @@ func TestSearchFallsBackToTheWalkWhenThereAreNoStatistics(t *testing.T) {
 	for cd := range ranked.All() {
 		require.Greater(t, cd.Evaluation(), 0.0, "%s", cd.Key())
 	}
-	require.Equal(t, []string{"lighthouse"}, corpus.coverageOfTerms().Present)
+	require.Equal(t, []string{"lighthouse"}, corpus.Coverage().Present)
 }
 
 // TestTheSweepRebuildsStatisticsThatAreMissingAtHEAD is the upgrade path, asserted.

@@ -374,7 +374,7 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 	// And the ordinal agrees with the span the retrieval recorded, which is the other
 	// thing that would silently disagree if the chunk were taken from anywhere else.
 	for path, r := range corpus.meaning {
-		require.Equal(t, wantOrdinal[path]*10, r.StartLine, "%s", path)
+		require.Equal(t, wantOrdinal[path]*10, r.At.Span().StartLine, "%s", path)
 	}
 }
 

@@ -67,7 +67,7 @@ func TestNoSetIsOpenedUnbounded(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, candidateSeats+PhraseSeats, held.Len(),
 		"the merge refuses nothing either side held, and is itself bounded")
-	require.Equal(t, answerSeats, held.q.candidates(answerSeats).seats,
+	require.Equal(t, answerSeats, held.q.candidates(answerSeats, theAnswer).seats,
 		"and the number it is bounded by is the sum of what its sides could bring")
 }
 

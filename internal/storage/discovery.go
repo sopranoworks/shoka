@@ -26,60 +26,20 @@ type FileChange struct {
 	Kind string `json:"kind"` // added | modified | deleted
 }
 
-// SearchMatch is a file matching a query, with an optional context snippet.
-// Offset is the 0-based line of the first content match (0 for filename-only
-// matches); it lets a passage-oriented reader (e.g. the librarian's ranged read,
-// B-73) seek to the hit instead of reading the whole file.
+// SearchMatch is one row of a search answer: a file matching a query, with an optional
+// context snippet, a position, a provenance and the numbers the two instruments
+// measured.
 //
-// Match and Similarity are populated only by the hybrid (semantic) search path
-// (SearchFilesHybrid) and carry TWO orthogonal signals — see that method's doc:
-//   - Match: lexical provenance, "exact" | "semantic" | "both". Empty (omitted)
-//     for a plain exact SearchFiles result, so exact-mode JSON is unchanged.
-//   - Similarity: the file's REAL cosine to the query (raw, ~0..1), computed for
-//     EVERY hybrid result including exact matches — an exact match is NEVER given
-//     a fake 1.0; its true (possibly low) on-topic-ness lives here, separate from
-//     the lexical certainty carried by Match. A *float64 (not a bare float) so a
-//     file with no stored vector yet serializes as absent/null, never a genuine
-//     0.0 cosine.
-type SearchMatch struct {
-	Path       string   `json:"path"`
-	Snippet    string   `json:"snippet,omitempty"`
-	Offset     int      `json:"offset,omitempty"`
-	Match      string   `json:"match,omitempty"`
-	Similarity *float64 `json:"similarity,omitempty"`
-	// Lexical is the file's BM25 score for the query's terms — a THIRD signal,
-	// orthogonal to both of the others. Match says whether the file contained the
-	// query as one literal phrase; Similarity says how close its best passage is in
-	// meaning; Lexical says how well its terms match, which is what neither of the
-	// others can express for a multi-word query. Unbounded (not a 0..1 score), so it
-	// is comparable only against other Lexical values for the same query. nil means
-	// no query term occurs in the file, which is different from a score of 0.
-	// Populated only by SearchFilesHybrid.
-	Lexical *float64 `json:"lexical,omitempty"`
-	// ChunkOffset is the start line of the file's BEST chunk against the query — the
-	// same chunk whose cosine is reported in Similarity. It is not a second position
-	// for the reader: for a semantic or lexical hit it equals Offset, and only an
-	// EXACT hit makes the two differ, because there Offset is the literal substring's
-	// own line and the best chunk was never consulted.
-	//
-	// It exists because those two answer different questions, and 125681f measured a
-	// case where the difference decides an answer: on `GitCote bare` the corrective's
-	// literal match is at line 179 while the passage stating the current value is at
-	// line 11, inside chunk 0 — the document's highest-cosine chunk. A judge shown only
-	// the substring's window is judging the wrong page.
-	//
-	// A POINTER, and for the same reason Similarity and Lexical are: nil means "no
-	// chunk position was determined" (no vector half, nothing embedded yet, an
-	// unreadable store), and that is not the same as line 0. Line 0 is a perfectly
-	// ordinary chunk start — it is the OPENING chunk, the one a report states its
-	// outcome in, and on the measured document it is exactly the chunk that holds the
-	// answer. A zero sentinel would have discarded precisely the case this field exists
-	// for; it did, in the first version of this change, and the measurement caught it.
-	//
-	// Costs nothing to populate: chunkVecsForPath is already called on every path that
-	// sets Similarity, and this keeps the StartLine that call computed and discarded.
-	ChunkOffset *int `json:"chunk_offset,omitempty"`
-}
+// It is an ALIAS for search.Match, and the alias is the point. The type moved to the
+// package that MAKES an answer (C.MakeResult) when the last stage of the path stopped
+// being a function beside the path; every consumer of a search result — the MCP tool
+// layer, the web payload, the librarian's adapter, this package's own exact-mode walk —
+// keeps naming it storage.SearchMatch and keeps compiling, because an alias is the same
+// type and not a conversion.
+//
+// See search.Match for what a row is that a candidate is not, and for the json tags,
+// which are the contract's wire shape and are unchanged.
+type SearchMatch = search.Match
 
 const snippetRunes = 100
 

@@ -191,6 +191,23 @@ type C struct {
 	// and an answer that stopped, which is what a reader needs to know to narrow;
 	// C.Cut is where it is read, and the door carries it out.
 	cut bool
+	// bound is what this set's seats BOUND: the pool a fusion needs to see, or the
+	// answer's own readable size. It is what decides whether filling them is worth
+	// reporting — see Cut and Then.
+	bound seating
+	// ranked is how many of the LEADING candidates a RANKING placed, and it is
+	// meaningful only when combined is true.
+	//
+	// Every set this package opens IS a ranking: its order is the order the retrieval
+	// or the fusion put it in, so every candidate in it was ranked. Then is the one
+	// place that stops being true — what it returns is a ranking followed by the
+	// documents only the other side found — and it is the one place this is written.
+	ranked int
+	// combined says ranked was written. The zero value of ranked is a real answer (a
+	// ranking that placed nothing, followed by substring matches), so it cannot double
+	// as "unset" — the same discriminant-with-one-writer shape document.FileRef.dated
+	// and document.Part.known have.
+	combined bool
 	// seats is how many candidates this set may hold. EVERY set has some: there is no
 	// value of this that means "unbounded", and nothing in this package opens a set
 	// without saying a number.
@@ -206,6 +223,26 @@ type C struct {
 	// opened the set is under.
 	seats int
 }
+
+// seating is what a set's seats bound, and there are two kinds of bound in this path.
+//
+// It is not a second seat count. It says what REACHING the count means, which is a
+// different fact from the count itself and is the only thing that makes C.Cut readable:
+// a pool that fills is a pool doing its job, and an answer that fills has lost material a
+// reader would have been shown.
+type seating uint8
+
+const (
+	// aPool is the bound on what a fusion may SEE — candidateSeats, the two ranked
+	// derivations. Reaching it is ordinary and says nothing a reader can act on: the
+	// pool is deliberately wider than the answer and is meant to fill.
+	aPool seating = iota
+	// theAnswer is the bound on what a reader may be SHOWN — PhraseSeats for the
+	// substring derivation, answerSeats for the merged set. Reaching it means
+	// documents that would have been in the answer are not, which is the fact
+	// `truncated` carries.
+	theAnswer
+)
 
 // keepRule is what a set does when a candidate arrives and every seat is taken. It is
 // a property of the SET, chosen where the set is opened, because which one is right
@@ -243,11 +280,13 @@ const (
 // gate reads this number for every admission. The three numbers a derivation may open
 // with are candidateSeats, PhraseSeats and answerSeats, and each says where it is
 // written.
-func (q Q) candidates(seats int) C { return C{q: q, seats: seats} }
+func (q Q) candidates(seats int, bound seating) C { return C{q: q, seats: seats, bound: bound} }
 
 // best opens an empty set that keeps the `seats` highest-ranked candidates offered to
 // it, rather than the first `seats` offered. See keepBest.
-func (q Q) best(seats int) C { return C{q: q, seats: seats, keep: keepBest} }
+func (q Q) best(seats int, bound seating) C {
+	return C{q: q, seats: seats, bound: bound, keep: keepBest}
+}
 
 // ranksAbove reports whether a candidate evaluated at `eval`, referring to `chunk`,
 // outranks the candidate `other` — the whole of the order a keepBest set holds.
@@ -364,10 +403,29 @@ func (c *C) admit(chunk document.Chunk, eval float64) error {
 
 // Cut reports that this set was offered more candidates than it had seats for.
 //
-// It is EXPORTED because the door carries it to the caller: an answer that stopped
-// short must say so, or a reader cannot tell a complete answer of PhraseSeats matches
-// from a corpus with thousands more. What it is not is a count — see C.cut.
+// It is the RAW fact, for the set it is asked of: a pool that filled answers true, and so
+// does a substring walk that stopped short. What those two mean to a reader is not the
+// same thing — a pool filling is the design working, a walk stopping short is material
+// the reader lost — and that judgement is made where the two meet, in Then, from each
+// side's `bound`. Asking a set whether it filled must not quietly answer a different
+// question.
+//
+// It is EXPORTED because an answer that stopped short must say so, or a reader cannot
+// tell a complete answer of PhraseSeats matches from a corpus with thousands more. What
+// it is not is a count — see C.cut.
 func (c C) Cut() bool { return c.cut }
+
+// rankedLen is how many of the leading candidates a RANKING placed — the prefix an answer
+// orders by rank rather than by path (see orderByRanking).
+//
+// For every set this package opens it is the whole set, because a set's order IS its
+// ranking. For what Then returns it is the receiver's length, which Then wrote.
+func (c C) rankedLen() int {
+	if c.combined {
+		return c.ranked
+	}
+	return len(c.items)
+}
 
 // reEmitted is a set holding candidates this package already admitted, in a new
 // order, belonging to the same field. It is where "a derived set shares nothing
@@ -379,7 +437,8 @@ func (c C) Cut() bool { return c.cut }
 // admitted. It is unexported and its parameter type cannot be named outside this
 // package.
 func (c C) reEmitted(items []Candidate) C {
-	out := C{q: c.q, seats: c.seats, keep: c.keep, cut: c.cut}
+	out := C{q: c.q, seats: c.seats, keep: c.keep, cut: c.cut,
+		bound: c.bound, ranked: c.ranked, combined: c.combined}
 	out.items = make([]Candidate, len(items))
 	copy(out.items, items)
 	out.seen = make(map[string]struct{}, len(items))
@@ -457,12 +516,20 @@ func (c C) Then(b C) (C, error) {
 	if !c.sameField(b) {
 		return C{}, fmt.Errorf("%w: %q and %q", ErrDifferentField, c.q.in.phrase, b.q.in.phrase)
 	}
-	out := c.q.candidates(answerSeats)
-	// The answer inherits what either side was cut by. answerSeats is their sum, so
-	// this set refuses nothing either of them held and can never set the mark itself;
-	// what it carries is the fact that a SIDE stopped short, which is the fact a
-	// reader needs.
-	out.cut = c.cut || b.cut
+	out := c.q.candidates(answerSeats, theAnswer)
+	// The answer inherits what a side was cut by — but only from a side whose seats
+	// bound an ANSWER. answerSeats is the sum of both sides', so this set refuses
+	// nothing either of them held and can never set the mark itself; what it carries
+	// is the fact that a reader lost material, and a ranked half filling its POOL is
+	// not that. Reporting a full pool as a cut answer would make the marker mean
+	// nothing, which is why the door used to read the substring side's mark directly
+	// and ignore this one.
+	out.cut = (c.bound == theAnswer && c.cut) || (b.bound == theAnswer && b.cut)
+	// The receiver's candidates come first and every one of them is admitted (the
+	// merged set's seats are the sum), so the ranking is exactly this long. This is
+	// the one place a set holds candidates from more than one derivation, and the one
+	// place that length is written.
+	out.ranked, out.combined = len(c.items), true
 	take := func(items []Candidate) error {
 		for _, it := range items {
 			if err := out.admit(it.chunk, it.eval); err != nil {
