@@ -36,7 +36,7 @@ func (f *fakeJudge) Rerank(_ context.Context, query string, passages []string) (
 func rerankFixture(t *testing.T, keys ...string) C {
 	t.Helper()
 	q := askOf(t, &testCorpus{name: "rerank"}, "q", len(keys))
-	c := q.candidates(q.Seats())
+	c := q.candidates(q.Seats(), aPool)
 	for i, k := range keys {
 		v := make([]float64, len(keys))
 		v[i] = 1

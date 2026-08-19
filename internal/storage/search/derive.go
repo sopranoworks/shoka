@@ -74,7 +74,7 @@ const (
 // clause governs what reaches the ANSWER, and a derivation that retains a
 // document per matching file in the corpus is a derivation whose work follows the corpus.
 func (q Q) ToCexact() (C, error) {
-	c := q.candidates(PhraseSeats)
+	c := q.candidates(PhraseSeats, theAnswer)
 	if q.in.corpus == nil {
 		return c, ErrNoCorpus
 	}
@@ -146,7 +146,7 @@ func (q Q) ToCexact() (C, error) {
 // candidate the gate would not hold is a candidate that is not held, and the reason is
 // returned to the caller with it.
 func (q Q) ToClex() (C, error) {
-	c := q.best(q.in.seats)
+	c := q.best(q.in.seats, aPool)
 	if q.in.corpus == nil {
 		return c, ErrNoCorpus
 	}
@@ -193,7 +193,7 @@ func (c C) located() (C, error) {
 	if c.q.in.corpus == nil {
 		return c, ErrNoCorpus
 	}
-	out := c.q.candidates(c.seats)
+	out := c.q.candidates(c.seats, c.bound)
 	out.cut = c.cut
 	for _, it := range c.items {
 		at, err := c.q.in.corpus.Locate(c.q, it.chunk)
@@ -253,7 +253,7 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 	if err != nil {
 		return C{}, RerankOutcome{}, fmt.Errorf("%w: the meaning retrieval: %w", ErrNotRetrieved, err)
 	}
-	cvec := qv.candidates(qv.in.seats)
+	cvec := qv.candidates(qv.in.seats, aPool)
 	var failed error
 	for at := range meanings {
 		// The evaluation is computed here, from the two vectors, rather than handed
