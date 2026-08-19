@@ -8,71 +8,45 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/stretchr/testify/require"
 )
 
-// TestFileRefDateMatchesTheLibrariansRule is the parity assertion the second
-// implementation exists under: basenameDate (date.go) duplicates pkg/librarian's
-// filenameDate rule for rule, because the one rule cannot be shared across the module
-// boundary (filenameDate is unexported in the published module, pkg never imports the
-// root module, and this package imports nothing beyond pkg/vector and the standard
-// library). So every shape the rule distinguishes is asserted equal against the
-// librarian's own output — a later divergence fails here rather than drifting.
+// The parity assertion that used to open this file is GONE, and its going is the point
+// of the change that removed it.
 //
-// The librarian's parse is reached through its exported composition: DateLabel over a
-// Hit with the ZERO Modified time is exactly filenameDate(path) — the commit-time
-// fallback only fires for a non-zero Modified (pkg/librarian/corpus.go:67-75) — so the
-// comparison is against the rule's own output, not a re-statement of it.
-func TestFileRefDateMatchesTheLibrariansRule(t *testing.T) {
-	cases := []string{
-		// Leading separated, all three separators, and the '-' case's slug form.
-		"2026-08-15-fileref.md",
-		"2026-08-15.md",
-		"2026_08_15_notes.md",
-		"2026.08.15.notes.md",
-		// Mixed separators are not a leading separated date, and the '_' at the
-		// second position keeps the embedded (hyphen-only) scan from reading it.
-		"2026-08_15.md",
-		// Leading compact, bounded right by end, by a non-digit, and NOT bounded.
-		"20260815.md",
-		"20260815-notes.md",
-		"20260815x.md",
-		"123456789-x.md",
-		// Compact form saved only by plausibility: a 1234 year is not a date.
-		"12345678-x.md",
-		// Embedded hyphenated: mid-name, at the end, at the start after a letter,
-		// and rejected when the year is preceded by a digit.
-		"report-2026-07-22-foo.md",
-		"report-2026-07-22.md",
-		"x2026-08-15.md",
-		"42026-08-15.md",
-		// The FIRST PLAUSIBLE embedded date wins; an implausible earlier one is
-		// passed over, not fatal.
-		"a-1111-11-11-b-2026-08-15.md",
-		// Plausibility bounds, both edges, both sides.
-		"1900-01-01-x.md",
-		"1899-12-31.md",
-		"2999-12-31.md",
-		"3000-01-01.md",
-		"2026-77-99-bad.md",
-		// Right boundary: a longer digit run is not truncated into a date.
-		"2026-08-155.md",
-		// The BASENAME is what is parsed: a dated directory does not date the file,
-		// and a dated basename is found under any directory.
-		"dir/2026-08-15-x.md",
-		"2026-08-15-dir/notes.md",
-		// Dateless, short, and empty.
-		"notes.md",
-		"a.md",
-		"",
-	}
-	for _, path := range cases {
-		want := librarian.DateLabel(librarian.Hit{Path: path})
-		got, ok := NewFileRef(path).Date()
-		require.Equal(t, want, got, "path %q: the two implementations of the one rule disagree", path)
-		require.Equal(t, want != "", ok, "path %q: dated must be exactly 'the rule produced a label'", path)
-	}
+// TestFileRefDateMatchesTheLibrariansRule compared this package's basename parse against
+// pkg/librarian's DateLabel over every shape the rule distinguishes, because the two were
+// two implementations of one rule and nothing but that table kept them in step. There is
+// one implementation now (pkg/doctime.Parse, which both call), so the assertion says only
+// that a function equals itself — it would pass whatever the rule did, including whatever
+// it did wrongly, which is the exact opposite of what it was written to catch.
+//
+// What it was really pinning — WHICH NAMES CARRY A DATE — moved with the rule, to
+// pkg/doctime's TestTheNameIsReadInEveryFormTheRuleAccepts, where its table is asserted
+// against written-down expectations rather than against a sibling implementation. What
+// stays here is this package's own business: that the parse runs once, at construction,
+// through one unexported entry point — TestTheParseHappensOnlyAtConstruction below, which
+// gained the pin that the entry point is a CALL into the shared rule and not a copy of it.
+
+// TestAReferenceCostsNothingWhereItDoesNotEscape is the other half of "parsed once,
+// here": the constructor is small enough to INLINE, so a reference that does not outlive
+// its caller is built on the stack and the parse costs the corpus nothing per file.
+//
+// It is a real bound and it is easy to lose. The parse's entry point (date.go) is one
+// call into pkg/doctime; letting that one line inline into NewFileRef drags the rule's
+// own call into the constructor's inline budget, pushes it over, and every FileRef in
+// every walk goes to the heap — 80 bytes a file, silently. The entry point is marked
+// noinline for exactly this, and this test is what says so out loud.
+//
+// The path is dateless on purpose: a date would allocate its normalized label, which is
+// the parse's own product and not the reference's cost.
+func TestAReferenceCostsNothingWhereItDoesNotEscape(t *testing.T) {
+	got := testing.AllocsPerRun(200, func() {
+		if NewFileRef("notes.md").Path() == "" {
+			t.Fatal("the reference names nothing")
+		}
+	})
+	require.Zero(t, got, "a reference that does not escape its caller must not reach the heap")
 }
 
 // TestDatelessIsAnAnswerAndTheZeroValueIsIt pins the absence semantics: a dateless
@@ -174,6 +148,33 @@ func TestTheParseHappensOnlyAtConstruction(t *testing.T) {
 		}
 	}
 	require.True(t, dateFuncs["basenameDate"], "the parse entry point moved or was renamed; move this rule with it")
+
+	// And date.go declares NOTHING BUT that entry point, whose body is one call into
+	// the shared rule. This is what stops the copy coming back: a second
+	// implementation of the parse would have to appear as a helper here (which this
+	// refuses) or inside basenameDate itself (which the single call statement
+	// refuses). It is mechanism, not a comment asking nicely — the parity test that
+	// used to guard the copy is gone because there is no copy to guard.
+	require.Len(t, dateFuncs, 1, "date.go declares more than the entry point; the parse is pkg/doctime's, not this package's")
+	var entry *ast.FuncDecl
+	for _, decl := range files["date.go"].Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "basenameDate" {
+			entry = fn
+		}
+	}
+	require.NotNil(t, entry)
+	require.Len(t, entry.Body.List, 1, "basenameDate does more than call the rule")
+	ret, ok := entry.Body.List[0].(*ast.ReturnStmt)
+	require.True(t, ok, "basenameDate's one statement is not a return")
+	require.Len(t, ret.Results, 1)
+	call, ok := ret.Results[0].(*ast.CallExpr)
+	require.True(t, ok, "basenameDate returns something other than a call")
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	require.True(t, ok, "basenameDate calls an unqualified function; the rule is in another package")
+	pkg, ok := sel.X.(*ast.Ident)
+	require.True(t, ok)
+	require.Equal(t, "doctime", pkg.Name, "the parse must be the shared rule's")
+	require.Equal(t, "Parse", sel.Sel.Name, "the parse must be the shared rule's step 1")
 
 	// Every call to a date.go function from OUTSIDE date.go must be NewFileRef
 	// calling the entry point. Inside date.go the helpers may call each other.

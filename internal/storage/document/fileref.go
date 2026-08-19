@@ -69,9 +69,9 @@ type FileRef struct {
 	path string
 	// date is the normalized YYYY-MM-DD written into the basename, when there is
 	// one. It is meaningful only when dated is true; read the pair through Date.
-	// It is the label string and not a time: the librarian's rule (filenameDate)
-	// produces and compares labels, and storing the same domain is what keeps
-	// parity with that rule comparable bit for bit, with no conversion to drift.
+	// It is the label string and not a time: step 1 of the rule (doctime.Parse)
+	// produces a DAY and a day is not an instant, so storing the label is storing
+	// exactly what was derived, with no conversion to drift.
 	date string
 	// dated distinguishes "this basename carries no date" from nothing at all. It
 	// is a discriminant with one writer, exactly as Part.known is: NewFileRef sets
@@ -137,8 +137,8 @@ func (f *FileRef) Resolved() (landed time.Time, found, ran bool) {
 // mechanism: the method is exported because the resolution is in another package, and
 // an exported setter can be called by anyone who can name a *FileRef. What is mechanism
 // is that it can only be called once and that a *name* cannot end up here by accident —
-// the parse (basenameDate) is unexported, its one caller is NewFileRef, and NewFileRef
-// writes date and dated, never these two.
+// the parse (basenameDate, one line into doctime.Parse) is unexported, its one caller is
+// NewFileRef, and NewFileRef writes date and dated, never these two.
 func (f *FileRef) Resolve(landed time.Time, found bool) {
 	if f == nil || f.resolved {
 		return
