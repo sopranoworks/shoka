@@ -35,7 +35,7 @@ var ErrEmptyQuery = errors.New("document: query has no text")
 // operand types of one comparison across two packages while the comparison and
 // its constraint sit in a third. This package's charter widens by exactly one
 // noun: the positions documents were split into, and the question asked of them.
-// It still imports pkg/vector and the standard library, and nothing else.
+// It still imports pkg/vector, pkg/doctime and the standard library, and nothing else.
 //
 // # What it holds, and why only that
 //
