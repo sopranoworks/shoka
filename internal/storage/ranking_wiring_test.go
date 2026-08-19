@@ -146,6 +146,17 @@ func (c *wiringCorpus) Locate(_ search.Q, at document.Chunk) (document.Chunk, er
 	return at, nil
 }
 func (c *wiringCorpus) Judge() search.Judge { return nil }
+func (c *wiringCorpus) Compare(a, b *document.FileRef) int {
+	ad, _ := a.Date()
+	bd, _ := b.Date()
+	if ad == bd {
+		return 0
+	}
+	if ad > bd {
+		return -1
+	}
+	return 1
+}
 
 // The vector index is CONFIGURED, POPULATED and READY — the exact condition under
 // which the removed admission rule used to fire — and two files are written and

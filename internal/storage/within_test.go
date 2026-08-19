@@ -50,16 +50,20 @@ func neverLanded(t *testing.T, s *FSGitStorage, path string) {
 	s.indexOrderApply(wal.Entry{Namespace: "ns", Project: "proj", Path: path, Op: "write"})
 }
 
-// rangeFixture writes 31 documents containing the same term. Thirty of them landed across
-// three years, ten per year; one has no landed commit at all.
+// rangeFixture writes 32 documents containing the same term, one per case of the rule.
 //
-// # The filenames disagree with the instants, deliberately
+// Thirty carry a date in their NAME, and every one of them is named for a year the record
+// says it did NOT land in — a 2024 landing is called 2026-…, and so on round the cycle.
+// They are the rule's FIRST step: the name answers, for free, and the record is never
+// read for them. That the names disagree with the landings is what makes the assertions
+// below statements about which step ran rather than coincidences.
 //
-// Every document is NAMED for a year the record says it did not land in — a 2024 landing
-// is called 2026-…, and so on round the cycle. Before this, the order and the range read
-// the basename, so a fixture whose names agreed with its instants could not tell the two
-// rules apart. These names are the control: every assertion below is about the RECORD,
-// and every one of them would fail if a filename date were being read.
+// One carries no date in its name and DID land: undatedLandedDoc, in a fourth year no
+// name mentions. It is the rule's second step, case one — the name cannot answer, so the
+// record does.
+//
+// One carries no date in its name and has no record at all: neverLandedDoc. Nothing can
+// place it, which is recency's unlanded case.
 func rangeFixture(t *testing.T) *FSGitStorage {
 	t.Helper()
 	s, _ := newStore(t, Options{})
@@ -84,6 +88,7 @@ func rangeFixture(t *testing.T) *FSGitStorage {
 				time.Date(year, 6, i, 12, 0, 0, 0, time.UTC)})
 		}
 	}
+	write(undatedLandedDoc, text)
 	write(neverLandedDoc, text)
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 
@@ -91,49 +96,60 @@ func rangeFixture(t *testing.T) *FSGitStorage {
 	for _, l := range landings {
 		landedAt(t, s, l.path, l.when)
 	}
+	landedAt(t, s, undatedLandedDoc, time.Date(2027, 3, 4, 5, 6, 7, 0, time.UTC))
 	neverLanded(t, s, neverLandedDoc)
 	return s
 }
 
-// neverLandedDoc is named for a date inside every range the fixture asks for, so that
-// "it is outside the range" can only be a statement about its missing record.
-const neverLandedDoc = "2025-06-15-no-landed-commit.md"
+// undatedLandedDoc names no date and landed in a year no NAME in the fixture mentions, so
+// a range over that year can only have found it through the record.
+const undatedLandedDoc = "undated-but-landed.md"
+
+// neverLandedDoc names no date and has no record: nothing can place it.
+const neverLandedDoc = "no-landed-commit.md"
 
 // TestTheRangeBoundsThePostingsWalk is the range's central claim, as a measurement: a
-// document outside it is not traversed, not decoded and not scored.
-//
-// The count is the whole point. A range that FILTERED would decode all thirty-one
-// postings and hand back ten; this one decodes ten.
+// document outside it is not traversed, not decoded and not scored — and it is also where
+// the rule's two steps are visible side by side, because the fixture's names and landings
+// deliberately disagree.
 func TestTheRangeBoundsThePostingsWalk(t *testing.T) {
 	s := rangeFixture(t)
 	qterms := lexicalTokens("beacon")
 	src := s.termSourceFor("ns", "proj", qterms)
 	require.NotNil(t, src)
 	require.IsType(t, &indexTerms{}, src, "this test must measure the postings, not the fallback walk")
-	require.Equal(t, 31, src.df("beacon"), "thirty landed documents and one that never landed")
+	require.Equal(t, 32, src.df("beacon"), "thirty named, one undated that landed, one that did not")
 
 	whole := &countingSource{inner: src}
 	for range termStream(whole, qterms, recency.Range{}) {
 	}
-	require.Equal(t, 31, whole.pulled, "unnarrowed: every posting of the term")
+	require.Equal(t, 32, whole.pulled, "unnarrowed: every posting of the term")
 
-	within, err := search.ParseWithin("2025-01-01", "2025-12-31")
-	require.NoError(t, err)
+	// Step 1. A year that ten documents NAME — and that none of them landed in.
 	narrowed := &countingSource{inner: src}
 	var got []string
-	for h := range termStream(narrowed, qterms, rangeOf(within)) {
+	for h := range termStream(narrowed, qterms, rangeOf(mustWithin(t, "2025-01-01", "2025-12-31"))) {
 		got = append(got, h.Path)
 	}
-	require.Len(t, got, 10, "the ten documents that LANDED in 2025")
+	require.Len(t, got, 10, "the ten documents NAMED 2025")
 	require.Equal(t, 10, narrowed.pulled,
 		"and only their postings were decoded: the range is a key range, not a filter")
-	// They are the ten NAMED 2024 — the record decides, and the name is wrong on
-	// purpose.
 	for _, p := range got {
 		d, ok := document.NewFileRef(p).Date()
 		require.True(t, ok)
-		require.Equal(t, "2024", d[:4], "%s: the name says 2024 and the record says 2025", p)
+		require.Equal(t, "2025", d[:4], "%s: the name decides, and it landed in 2026", p)
 	}
+
+	// Step 2. A year no NAME mentions, in which exactly one document landed — and it
+	// is the one whose name cannot answer.
+	deep := &countingSource{inner: src}
+	var byRecord []string
+	for h := range termStream(deep, qterms, rangeOf(mustWithin(t, "2027-01-01", "2027-12-31"))) {
+		byRecord = append(byRecord, h.Path)
+	}
+	require.Equal(t, []string{undatedLandedDoc}, byRecord,
+		"a document whose name says nothing is placed by the record")
+	require.Equal(t, 1, deep.pulled)
 }
 
 // TestAnUnlandedDocumentIsOutsideEveryRange is the decision about a document with no
@@ -155,11 +171,12 @@ func TestAnUnlandedDocumentIsOutsideEveryRange(t *testing.T) {
 		unnarrowed[h.Path] = true
 	}
 	require.True(t, unnarrowed[neverLandedDoc], "unnarrowed, it is an ordinary document")
+	require.True(t, unnarrowed[undatedLandedDoc])
 
 	// Every range, including the widest a caller can name and ones with an open end.
 	for _, w := range []struct{ from, to string }{
-		{"2024-01-01", "2026-12-31"},
-		{"", "2026-12-31"},
+		{"2024-01-01", "2027-12-31"},
+		{"", "2027-12-31"},
 		{"2024-01-01", ""},
 		{recency.EarliestLabel, recency.LatestLabel},
 		{"", ""},
@@ -182,20 +199,20 @@ func TestAnUnlandedDocumentIsOutsideEveryRange(t *testing.T) {
 	// a second rule.
 	q, qerr := document.NewQuery("beacon", nil)
 	require.NoError(t, qerr)
-	within, err := search.ParseWithin("2024-01-01", "2026-12-31")
+	within, err := search.ParseWithin("2024-01-01", "2027-12-31")
 	require.NoError(t, err)
 	res, err := s.SearchFiles("ns", "proj", q, "content", within)
 	require.NoError(t, err)
 	for _, m := range res.Matches {
 		require.NotEqual(t, neverLandedDoc, m.Path)
 	}
-	require.Len(t, res.Matches, 30)
+	require.Len(t, res.Matches, 31, "the thirty named documents and the undated one that landed")
 }
 
 // TestAnUnlandedDocumentSortsFirst is the other half of that decision: where such a
-// document SITS. It replaces TestADatelessDocumentSortsLast, and it inverts it, because
-// the fact inverted — "this document does not name a date" is not "this document has not
-// arrived yet".
+// document SITS. Nothing can place it, and a document nothing can place is the newest
+// thing in the corpus, because in a healthy store the only way to be in that state is to
+// have just been written.
 func TestAnUnlandedDocumentSortsFirst(t *testing.T) {
 	s := rangeFixture(t)
 	qterms := lexicalTokens("beacon")
@@ -206,12 +223,14 @@ func TestAnUnlandedDocumentSortsFirst(t *testing.T) {
 	for h := range termStream(src, qterms, recency.Range{}) {
 		order = append(order, h.Path)
 	}
-	require.Len(t, order, 31)
+	require.Len(t, order, 32)
 	require.Equal(t, neverLandedDoc, order[0],
-		"a document whose commit has not landed is the newest thing in the corpus")
-	// And the rest descend by LANDED instant, which the names contradict.
-	require.Equal(t, "2025-06-10-note10.md", order[1], "the newest landing is named 2025")
-	require.Equal(t, "2026-06-01-note01.md", order[len(order)-1], "the oldest landing is named 2026")
+		"a document nothing can place is the newest thing in the corpus")
+	require.Equal(t, undatedLandedDoc, order[1],
+		"then the one the RECORD places in 2027, ahead of every document NAMED 2026")
+	require.Equal(t, "2026-06-10-note10.md", order[2],
+		"and the named documents descend by the date in their NAME, not by their landing")
+	require.Equal(t, "2024-06-01-note01.md", order[len(order)-1])
 }
 
 // TestANarrowedSearchNarrowsTheWholeAnswer is the range at the door: every derivation
@@ -224,10 +243,18 @@ func TestANarrowedSearchNarrowsTheWholeAnswer(t *testing.T) {
 	require.NotEmpty(t, res.Matches)
 	for _, m := range res.Matches {
 		d, ok := document.NewFileRef(m.Path).Date()
-		require.True(t, ok)
-		require.Equal(t, "2025", d[:4], "%s: the documents that LANDED in 2026 are named 2025", m.Path)
+		require.True(t, ok, "%s", m.Path)
+		require.Equal(t, "2026", d[:4], "%s: the name decides for a document that has one", m.Path)
 	}
 	require.Len(t, res.Matches, 10)
+
+	// And the undated document is reachable only through the record: a range over the
+	// year it LANDED in finds it, and no name in the corpus mentions that year.
+	byRecord, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 50,
+		"2027-01-01", "2027-12-31")
+	require.NoError(t, err)
+	require.Len(t, byRecord.Matches, 1)
+	require.Equal(t, undatedLandedDoc, byRecord.Matches[0].Path)
 }
 
 // TestAnInvalidRangeIsRefused: a mistyped date is REFUSED and not ignored. A caller that
@@ -262,13 +289,6 @@ func TestACutAnswerSaysItWasCut(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
-	// A handful land on one distant day, so a narrowed search has something to find and
-	// room to find it in.
-	markComplete(t, s)
-	for i := 0; i < 3; i++ {
-		landedAt(t, s, fmt.Sprintf("2026-08-%02d-doc%04d.md", i%28+1, i),
-			time.Date(2001, 3, 4, 5, 6, 7, 0, time.UTC))
-	}
 
 	q, qerr := document.NewQuery("beacon", nil)
 	require.NoError(t, qerr)
@@ -282,14 +302,17 @@ func TestACutAnswerSaysItWasCut(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, hy.Truncated, "hybrid: the same walk, the same ceiling, the same fact")
 
-	// And an answer that ENDED says nothing, which is what makes the mark worth reading.
-	whole, err := s.SearchFiles("ns", "proj", q, "content", mustWithin(t, "2001-03-01", "2001-03-31"))
+	// And an answer that ENDED says nothing, which is what makes the mark worth
+	// reading. One day of the twenty-eight the names spread over is a small enough
+	// slice to fit.
+	whole, err := s.SearchFiles("ns", "proj", q, "content", mustWithin(t, "2026-08-01", "2026-08-01"))
 	require.NoError(t, err)
-	require.Len(t, whole.Matches, 3)
+	require.NotEmpty(t, whole.Matches)
+	require.Less(t, len(whole.Matches), search.PhraseSeats)
 	require.False(t, whole.Truncated, "a narrowed search that fits is not cut")
 
 	hyNarrow, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10,
-		"2001-03-01", "2001-03-31")
+		"2026-08-01", "2026-08-01")
 	require.NoError(t, err)
 	require.False(t, hyNarrow.Truncated, "and narrowing is the move the mark exists to prompt")
 }

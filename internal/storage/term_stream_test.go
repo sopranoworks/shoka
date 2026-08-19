@@ -34,9 +34,9 @@ func (c *countingSource) postings(terms []string, order, path string) map[string
 	return c.inner.postings(terms, order, path)
 }
 
-func (c *countingSource) stream(term string, within recency.Range) iter.Seq[termPosting] {
-	return func(yield func(termPosting) bool) {
-		for p := range c.inner.stream(term, within) {
+func (c *countingSource) stream(term string, qterms []string, within recency.Range) iter.Seq[termDoc] {
+	return func(yield func(termDoc) bool) {
+		for p := range c.inner.stream(term, qterms, within) {
 			c.pulled++
 			if !yield(p) {
 				return
@@ -143,14 +143,13 @@ func TestARareTermIsStillRetrievedUnderTheSeats(t *testing.T) {
 
 // TestATermsDocumentsArriveNewestFirst is the property at the seam that decides an
 // answer: under a term that carries no information the scores are flat, so the ORDER is
-// the result, and the order is WHEN THE DOCUMENT LANDED — not the path, and not the date
-// the document writes into its own name.
+// the result, and the order is the rule's — the date in the name when the name carries
+// one, and the landed instant only when it does not.
 //
-// The fixture makes all three disagree. The path order ascends a…d; the filename dates
-// ascend with it; the landed instants descend against both. A retrieval that kept
-// documents because of their names — either their sort order or the date parsed out of
-// them — fails on this fixture, and the old spelling of this test (which read the
-// basename) is exactly what it fails as.
+// The fixture makes the name and the landing disagree, and the NAME must win: every
+// document here carries a date, so step 1 answers and the record is never read. The path
+// order ascends a…d with the names; the landings descend against them. A retrieval that
+// ordered by the record would come back in exactly the reverse of what this asserts.
 func TestATermsDocumentsArriveNewestFirst(t *testing.T) {
 	s := termFixture(t, 4, func(i int) (string, string) {
 		dates := []string{"2020-01-01", "2022-01-01", "2024-01-01", "2026-01-01"}
@@ -158,8 +157,7 @@ func TestATermsDocumentsArriveNewestFirst(t *testing.T) {
 		return dates[i] + "-" + names[i] + ".md", "the beacon and nothing else"
 	})
 	markComplete(t, s)
-	// Landed newest-to-oldest in path order, so the answer is the path order and the
-	// reverse of the filename dates.
+	// Landed newest-to-oldest in path order — the exact reverse of the names.
 	landings := []struct {
 		path string
 		when time.Time
@@ -182,15 +180,14 @@ func TestATermsDocumentsArriveNewestFirst(t *testing.T) {
 		got = append(got, h.Path)
 	}
 	require.Equal(t, []string{
-		"2020-01-01-a.md",
-		"2022-01-01-b.md",
-		"2024-01-01-c.md",
 		"2026-01-01-d.md",
-	}, got, "newest LANDING first; the filename dates are the exact reverse of this")
+		"2024-01-01-c.md",
+		"2022-01-01-b.md",
+		"2020-01-01-a.md",
+	}, got, "newest NAME first; the landings are the exact reverse of this")
 
 	// And the fallback walk reproduces the postings' order rather than holding a second
-	// opinion about it — it asks the same module the same question about the same
-	// record.
+	// opinion about it — it asks the same rule the same question.
 	projectPath, err := s.getProjectPath("ns", "proj")
 	require.NoError(t, err)
 	walked, err := buildLexicalStats(projectPath, func(rel string) recency.Order {
@@ -202,6 +199,32 @@ func TestATermsDocumentsArriveNewestFirst(t *testing.T) {
 		walkedOrder = append(walkedOrder, h.Path)
 	}
 	require.Equal(t, got, walkedOrder)
+}
+
+// TestADocumentTheNameCannotPlaceIsOrderedByItsLanding is the rule's second step at the
+// same seam: the documents whose names say nothing are ordered among themselves, and
+// against the named ones, by when they landed.
+func TestADocumentTheNameCannotPlaceIsOrderedByItsLanding(t *testing.T) {
+	s := termFixture(t, 3, func(i int) (string, string) {
+		names := []string{"alpha.md", "bravo.md", "2025-01-01-named.md"}
+		return names[i], "the beacon and nothing else"
+	})
+	markComplete(t, s)
+	// bravo landed after alpha, and both after the day the named document claims.
+	landedAt(t, s, "alpha.md", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	landedAt(t, s, "bravo.md", time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
+	landedAt(t, s, "2025-01-01-named.md", time.Date(2028, 1, 1, 0, 0, 0, 0, time.UTC))
+
+	qterms := lexicalTokens("beacon")
+	src := s.termSourceFor("ns", "proj", qterms)
+	require.NotNil(t, src)
+	var got []string
+	for h := range termStream(src, qterms, recency.Range{}) {
+		got = append(got, h.Path)
+	}
+	require.Equal(t, []string{"bravo.md", "alpha.md", "2025-01-01-named.md"}, got,
+		"the two the name cannot place are ordered by the record; the named one by its name, "+
+			"which is why the newest LANDING of the three is last")
 }
 
 // The rule for a document whose NAME carries no date used to live here

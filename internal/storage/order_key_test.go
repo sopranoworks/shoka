@@ -105,7 +105,7 @@ func TestAPostingIsWrittenUnlandedAndReKeyedAtLand(t *testing.T) {
 	require.Equal(t, after, ix.LexPostingsAt([]string{"beacon"}, before, "a.md")["beacon"].Order,
 		"the stale key resolves forward")
 	var keys []string
-	for p := range ix.LexStream("beacon", "", "") {
+	for p := range ix.LexStream("beacon", nil, "", "") {
 		keys = append(keys, p.Order)
 	}
 	require.Equal(t, []string{after}, keys, "nothing is stored under the old key any more")

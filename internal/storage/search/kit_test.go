@@ -31,6 +31,8 @@ type testCorpus struct {
 	located        map[string]document.Chunk
 	locateErr      error
 	locateCalls    int
+	compareCalls   int
+	compare        map[string]int
 	termCalls      int
 	seatsSeen      int
 	termsPulled    int
@@ -110,6 +112,37 @@ func (c *testCorpus) Locate(_ Q, at document.Chunk) (document.Chunk, error) {
 		return to, nil
 	}
 	return at, nil
+}
+
+// Compare is the fixture's stand-in for the corpus's rule about a document's time. It
+// answers from the NAME only — a test corpus has no record and no store — and it counts
+// its calls, so a test can measure how often the gate reaches for the rule at all.
+//
+// `compare` overrides it where the subject IS the rule: a fixture that wants two
+// documents ordered by something a name cannot say writes the answer here, which is
+// exactly what a corpus with a record does for a same-day pair.
+func (c *testCorpus) Compare(a, b *document.FileRef) int {
+	c.compareCalls++
+	if c.compare != nil {
+		if cmp, ok := c.compare[a.Path()+"|"+b.Path()]; ok {
+			return cmp
+		}
+	}
+	ad, aok := a.Date()
+	bd, bok := b.Date()
+	if aok != bok {
+		if aok {
+			return -1
+		}
+		return 1
+	}
+	if aok && ad != bd {
+		if ad > bd {
+			return -1
+		}
+		return 1
+	}
+	return 0
 }
 
 // askOf raises a question of a corpus, which is the only way a field opens.

@@ -58,8 +58,8 @@ type SearchFilesInput struct {
 	SearchIn    string `json:"search_in,omitempty" jsonschema:"optional, one of 'filename', 'content', or 'both' (default 'both')"`
 	Mode        string `json:"mode,omitempty" jsonschema:"optional, 'exact' (default; substring search only, no embedding call) or 'hybrid' (also returns semantically similar files, each result labeled match: exact/semantic/both with a cosine similarity score)"`
 	Limit       int    `json:"limit,omitempty" jsonschema:"optional, max number of semantic-only additions in hybrid mode (default 10); exact substring matches are always returned in full"`
-	From        string `json:"from,omitempty" jsonschema:"optional, YYYY-MM-DD; only documents whose last commit LANDED on or after this day (UTC) are searched. This is not the date in the filename. Absent means no lower bound. A document with no landed commit is outside every range."`
-	To          string `json:"to,omitempty" jsonschema:"optional, YYYY-MM-DD; only documents whose last commit LANDED on or before this day (UTC) are searched. This is not the date in the filename. Absent means no upper bound."`
+	From        string `json:"from,omitempty" jsonschema:"optional, YYYY-MM-DD; only documents on or after this day are searched, where a document's day is the date in its FILENAME when it has one and the day its last commit landed (UTC) when it does not. Absent means no lower bound. A document with neither is outside every range."`
+	To          string `json:"to,omitempty" jsonschema:"optional, YYYY-MM-DD; only documents on or before this day are searched, where a document's day is the date in its FILENAME when it has one and the day its last commit landed (UTC) when it does not. Absent means no upper bound."`
 }
 
 // SearchFilesOutput carries the matches and, for hybrid mode, two optional

@@ -118,6 +118,24 @@ func At(t time.Time) Order {
 	return Order{key: complement(u.Format(instantLayout))}
 }
 
+// AtDay is the order of a document whose time is a DAY and not an instant — the date it
+// writes into its own name, which carries no time of day.
+//
+// It is the day's first second, and that is a decision. A bare date read as an instant is
+// conventionally its midnight; it puts such a document at the OLDEST end of its own day,
+// so an instant recorded within that day sorts newer, which is what more precision ought
+// to buy; and it agrees with the range, whose lower bound is exactly this (RangeOf takes
+// `from` at 00:00:00), so a document dated D is inside a range that begins at D.
+//
+// A label this module would not accept is unlanded. It cannot arrive — the only producer
+// of one is document's own parse — and a defined answer beats a key of the wrong width.
+func AtDay(label string) Order {
+	if !ValidLabel(label) {
+		return Unlanded()
+	}
+	return Order{key: complement(digitsOf(label) + "000000")}
+}
+
 // Unlanded is the order of a document with no landed commit: the write-API window before
 // its commit lands, a best-effort record write that failed, or a path the record does not
 // cover. See unlandedKey for what that position is and why.

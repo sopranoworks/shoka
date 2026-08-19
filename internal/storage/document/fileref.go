@@ -1,5 +1,7 @@
 package document
 
+import "time"
+
 // FileRef identifies the file a chunk — and through it, a candidate — refers to.
 //
 // # What it holds, and why only that
@@ -75,6 +77,73 @@ type FileRef struct {
 	// is a discriminant with one writer, exactly as Part.known is: NewFileRef sets
 	// it from the same parse that produced date, which is what makes the two agree.
 	dated bool
+	// landed is the instant the resolution found for this reference. It is NOT set
+	// at construction and it is NOT derived from anything here — see Resolve.
+	landed time.Time
+	// found says the resolution came back with an instant. It is meaningful only
+	// when resolved is true.
+	found bool
+	// resolved distinguishes "the resolution has not run for this reference" from
+	// "it ran". Three states and no sentinel: not run, ran and found nothing, ran
+	// and found this. A reference whose NAME carries a date is still unresolved,
+	// because carrying a name date says nothing about this field.
+	resolved bool
+}
+
+// Resolved is the instant the resolution found for this reference, and whether it has
+// run at all.
+//
+// # The two facts do not share a field
+//
+// Date is what the document CALLS itself: a day, with no time of day, parsed from the
+// basename at construction. This is what the record said: the instant its commit
+// landed, to the second. They answer different questions and a reader that wanted one
+// must never be handed the other, so they are two fields with two accessors.
+//
+// There are three states and none of them is a sentinel. `ran` false is NOT RESOLVED —
+// nobody has asked. `ran` true with `found` false is "the resolution ran and came back
+// with nothing", which is what stops it running a second time. Neither means "this
+// document has no time": that fact has its own spelling elsewhere (storage/recency's
+// unlanded key) and is not this type's business.
+func (f *FileRef) Resolved() (landed time.Time, found, ran bool) {
+	if f == nil {
+		return time.Time{}, false, false
+	}
+	return f.landed, f.found, f.resolved
+}
+
+// Resolve records on this reference what the resolution found for it. It is the ONE
+// mutation this type has, and it is deliberately not a construction-time value: the
+// instant costs a record read, the rule only pays for it when the name cannot answer,
+// and by then the reference exists.
+//
+// # It is write-once, and a miss counts
+//
+// The second call is ignored. That is not politeness — it is "do not resolve twice for
+// the same document" made a property of the type rather than a discipline every caller
+// has to keep: once a reference carries what was resolved, the value it carries cannot
+// change under a reader that already read it.
+//
+// A resolution that found NOTHING is recorded too (found=false), for the same reason: a
+// reference whose record has no answer would otherwise be looked up again by every
+// comparison it took part in, which is exactly the per-comparison work the rule exists
+// to avoid.
+//
+// # It cannot invent a time
+//
+// Nothing in this package calls it, and this type has no store, no reader and no handle
+// with which to look an instant up. Whatever goes in came from the caller, and the one
+// caller is the resolution (storage.resolve). That last part is CONVENTION, not
+// mechanism: the method is exported because the resolution is in another package, and
+// an exported setter can be called by anyone who can name a *FileRef. What is mechanism
+// is that it can only be called once and that a *name* cannot end up here by accident —
+// the parse (basenameDate) is unexported, its one caller is NewFileRef, and NewFileRef
+// writes date and dated, never these two.
+func (f *FileRef) Resolve(landed time.Time, found bool) {
+	if f == nil || f.resolved {
+		return
+	}
+	f.landed, f.found, f.resolved = landed, found, true
 }
 
 // NewFileRef names a file by its path and parses the date out of its basename — once,
