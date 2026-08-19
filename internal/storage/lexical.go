@@ -397,23 +397,19 @@ func (t *indexTerms) stream(term string, within recency.Range) iter.Seq[termPost
 }
 
 func (t *indexTerms) postings(terms []string, order, path string) map[string]termPosting {
-	if order == "" {
-		// A caller with a document and no posting to read the key off — the answer
-		// asking for a row's `lexical` score. The key is where the postings say it
-		// is; nothing here derives one.
-		k, ok := t.ix.LexOrderOf(path)
-		if !ok {
-			return nil
-		}
-		order = k
-	}
+	// order may be empty (a caller with a document in hand and no walk behind it) or
+	// stale (a commit landed between the walk and this call and moved the key). Both
+	// are the lookup's business, resolved inside its own read transaction — nothing
+	// here derives a key, and nothing here can lose a document because one moved.
 	found := t.ix.LexPostingsAt(terms, order, path)
 	if len(found) == 0 {
 		return nil
 	}
 	out := make(map[string]termPosting, len(found))
 	for term, p := range found {
-		out[term] = termPosting{path: p.Path, order: order, count: p.Count, dl: p.DL}
+		// p.Order and not the argument: the lookup reports the key it actually read
+		// the posting under, which is the current one whether or not the hint was.
+		out[term] = termPosting{path: p.Path, order: p.Order, count: p.Count, dl: p.DL}
 	}
 	return out
 }

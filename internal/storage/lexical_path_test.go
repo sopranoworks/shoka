@@ -520,5 +520,27 @@ func TestNoEmbeddingPathClaimsNoPosition(t *testing.T) {
 			assert.Nil(t, m.ChunkOffset, "%s", m.Path)
 		}
 	}
+	// The fixture does NOT drain the WAL, deliberately: this search runs in the window
+	// between the writes and their commits landing, which is where a document's
+	// ordering key moves under the retrieval. If a document goes missing here it is
+	// that window, and the evidence is captured rather than left to be guessed at —
+	// this is how the stale-key drop was found (index.LexPostingsAt).
+	if lexical != 3 {
+		ix := s.indexForRead("ns", "proj")
+		for i := 0; i < 3; i++ {
+			path := fmt.Sprintf("doc%d.md", i)
+			ord, had := ix.LexOrderOf(path)
+			t.Logf("EVIDENCE %s storedOrder=%q had=%v", path, ord, had)
+		}
+		for _, m := range res.Matches {
+			t.Logf("EVIDENCE answer path=%s match=%s lexical=%v", m.Path, m.Match, m.Lexical)
+		}
+		t.Logf("EVIDENCE seated=%d keys=%v", half.Len(), half.Keys())
+		if src := s.termSourceFor("ns", "proj", lexicalTokens("beacon harbour")); src != nil {
+			for h := range termStream(src, lexicalTokens("beacon harbour"), recency.Range{}) {
+				t.Logf("EVIDENCE stream %s %f", h.Path, h.Score)
+			}
+		}
+	}
 	require.Equal(t, 3, lexical, "all three reach the caller as lexical additions")
 }

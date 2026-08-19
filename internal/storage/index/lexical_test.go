@@ -262,8 +262,12 @@ func TestATermsDocumentsArriveInOrderingKeyOrder(t *testing.T) {
 	if got := idx.LexPostingsAt([]string{"beacon"}, "10000000", "c.md"); got["beacon"].Path != "c.md" || got["beacon"].DL != 10 {
 		t.Fatalf("point lookup = %+v", got)
 	}
-	if got := idx.LexPostingsAt([]string{"beacon"}, "99999999", "c.md"); len(got) != 0 {
-		t.Fatalf("a lookup under the wrong ordering key must find nothing: %+v", got)
+	// A key that is not this document's resolves forward to the one that is — the hint
+	// is a hint (TestAStaleOrderingKeyStillFindsTheDocument) — and what comes back is
+	// still c.md's own posting under c.md's own key, not some other document's.
+	if got := idx.LexPostingsAt([]string{"beacon"}, "99999999", "c.md"); got["beacon"].Path != "c.md" ||
+		got["beacon"].Order != "10000000" || got["beacon"].DL != 10 {
+		t.Fatalf("a wrong ordering key must resolve to this document's own: %+v", got)
 	}
 }
 
@@ -311,8 +315,18 @@ func TestARewriteMovesEveryPostingWhenTheOrderChanges(t *testing.T) {
 	if len(ps) != 1 || ps[0].Path != "a.md" || ps[0].DL != 12 {
 		t.Fatalf("postings = %+v", ps)
 	}
-	if got := idx.LexPostingsAt([]string{"beacon"}, "50000000", "a.md"); len(got) != 0 {
-		t.Fatalf("the posting under the old ordering key must be gone: %+v", got)
+	// Nothing is STORED at the old key any more — which is the claim, and it has to be
+	// read off the key space rather than off a lookup: a lookup resolves a stale hint
+	// forward on purpose (TestAStaleOrderingKeyStillFindsTheDocument), so it would
+	// answer here even if the old posting were gone, and would answer identically if it
+	// were not. postingsOf walks the term's range and reports what is actually there.
+	if got := idx.LexPostingsAt([]string{"beacon"}, "50000000", "a.md"); got["beacon"].Order != "10000000" {
+		t.Fatalf("a stale key must resolve forward to the current one: %+v", got)
+	}
+	for _, p := range ps {
+		if p.Order == "50000000" {
+			t.Fatalf("a posting is still stored under the old ordering key: %+v", p)
+		}
 	}
 }
 
@@ -357,4 +371,48 @@ func postingPaths(seq iter.Seq[LexPosting]) []string {
 		out = append(out, p.Path)
 	}
 	return out
+}
+
+// TestAStaleOrderingKeyStillFindsTheDocument is the hazard the ordering key acquired when
+// it stopped being a function of the path.
+//
+// A search reads a document's key while walking a term's range and then looks that
+// document's other terms up by it. The key used to be derived from the path, so it could
+// not go stale; it is now written twice — at the write API and again when the commit
+// lands — so a commit landing between the walk and the lookup MOVES it. A lookup that
+// answered "no postings" there would make the search drop a document it had just
+// retrieved, silently: the caller sees a shorter answer, not an error.
+//
+// So a lookup resolves the document's current key when the one it was given finds
+// nothing, in the same read transaction, and the hint stays a hint.
+func TestAStaleOrderingKeyStillFindsTheDocument(t *testing.T) {
+	idx := lexIndex(t)
+	if err := idx.PutRecord("a.md", IndexRecord{Etag: "1"}, dated("50000000", 10, "beacon", "harbour")); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	stale := "50000000"
+	if err := idx.LexSetOrder("a.md", "10000000"); err != nil {
+		t.Fatalf("set order: %v", err)
+	}
+
+	got := idx.LexPostingsAt([]string{"beacon", "harbour"}, stale, "a.md")
+	if len(got) != 2 {
+		t.Fatalf("a stale key found %d postings, want 2 — the document would be dropped", len(got))
+	}
+	if got["beacon"].Order != "10000000" {
+		t.Fatalf("Order = %q, want the CURRENT key", got["beacon"].Order)
+	}
+	// The current key answers directly, and a key belonging to no document answers
+	// nothing rather than falling through to some other document's postings.
+	if got := idx.LexPostingsAt([]string{"beacon"}, "10000000", "a.md"); len(got) != 1 {
+		t.Fatalf("current key found %d, want 1", len(got))
+	}
+	if got := idx.LexPostingsAt([]string{"beacon"}, "30000000", "absent.md"); len(got) != 0 {
+		t.Fatalf("a document with no statistics answered %d postings, want 0", len(got))
+	}
+	// An empty hint means "find it": what the answer's own scoring passes, having a
+	// document in hand and no walk to have read a key from.
+	if got := idx.LexPostingsAt([]string{"beacon", "harbour"}, "", "a.md"); len(got) != 2 {
+		t.Fatalf("empty hint found %d, want 2", len(got))
+	}
 }

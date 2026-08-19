@@ -24,11 +24,13 @@ import (
 // is absent, and derived by a history walk if both routes fail. A path the record does
 // not cover is UNLANDED, which is a position and not an error: see recency.Unlanded.
 //
-// It is a lookup per document, deliberately. The batched form exists (LastCommitTimes
-// takes a slice) and the callers that know their paths up front use it through
-// ordersOf; the callers that discover paths as they walk take this one, because the
-// alternative is reading the whole record set into a map before the walk starts, which
-// is a population built and then mostly discarded.
+// It is a lookup per document, and every caller takes it that way even though the record
+// answers a slice in one transaction. The callers that could batch are the walks, and a
+// walk DISCOVERS its paths — the substring walk and the sweep learn a path when they
+// reach it, and the posting stream is bounded by a key range rather than by a list. The
+// batched form would therefore have to read the whole record set before the walk began,
+// which is a population built and then mostly discarded, and it would make a narrowed
+// search pay for the documents it exists to avoid reading.
 func (s *FSGitStorage) orderOf(namespace, projectName, rel string) recency.Order {
 	times, err := s.LastCommitTimes(namespace, projectName, []string{rel})
 	if err != nil {
@@ -74,30 +76,6 @@ func (s *FSGitStorage) orderAsRecorded(namespace, projectName, rel string) recen
 		return recency.Unlanded()
 	}
 	return recency.At(t)
-}
-
-// ordersOf is orderOf for a set of paths a caller already has: one read transaction for
-// all of them rather than one each. The full-project rebuilds (the repair sweep, the
-// fallback walk) take this form.
-func (s *FSGitStorage) ordersOf(namespace, projectName string, paths []string) map[string]recency.Order {
-	out := make(map[string]recency.Order, len(paths))
-	if len(paths) == 0 {
-		return out
-	}
-	times, err := s.LastCommitTimes(namespace, projectName, paths)
-	if err != nil {
-		s.log().Debug("recency: no landed instants for project",
-			"namespace", namespace, "project", projectName, "err", err)
-		times = nil
-	}
-	for _, p := range paths {
-		if t, ok := times[p]; ok {
-			out[p] = recency.At(t)
-			continue
-		}
-		out[p] = recency.Unlanded()
-	}
-	return out
 }
 
 // rangeOf is the field's date range as ordering keys. It is the one conversion from what

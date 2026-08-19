@@ -11,6 +11,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"time"
 )
 
 // axis returns a unit vector along one axis, so every path in these tests has a
@@ -227,6 +228,13 @@ func TestRerankJudgeIsAbsentByDefaultAndIsTheLastStage(t *testing.T) {
 	write("a.md", "beacon beacon beacon and more beacon")
 	write("b.md", "beacon appears here once")
 	write("c.md", "beacon shows up in this one too")
+	// Drained, and it has to be. This test asserts an EXACT order twice over, and a
+	// document's position in the postings is its landed instant since the
+	// one-module-decides-when directive — so between the write and the commit landing
+	// a document sits at the unlanded key (the front of every range) and afterwards at
+	// its own. A fixture that searched during that window would be asserting an order
+	// that depends on how far the walworker had got.
+	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 
 	emb := &scriptedEmbedder{dims: 4, vec: map[string][]float64{"beacon": {1, 0, 0, 0}}}
 	s.SetVectorConfig(&VectorIndexConfig{Embedder: emb, Model: "test-model", Dimensions: 4})
