@@ -23,11 +23,21 @@ type HybridSearchResult struct {
 	// unlike the per-document count it replaced, which varied with both.
 	Terms  TermCoverage
 	Notice string
+	// Truncated is true when a derivation had more to give than the answer has room
+	// for — in practice the substring walk reaching search.PhraseSeats.
+	//
+	// It is what tells a reader that an answer STOPPED rather than ENDED, which is
+	// what turns a ceiling from a silent loss into the prompt to narrow: add a term,
+	// or narrow the dates. It is a boolean and not a count for the reason
+	// ExactSearchResult.Truncated gives — counting what was passed over is the walk
+	// the seats exist to avoid.
+	Truncated bool
 }
 
 // hybridSemanticDefaultLimit bounds the number of semantic-ONLY additions when the
-// caller does not specify a limit. Exact substring matches are always returned in
-// full (unbounded), so hybrid recall is a strict superset of exact recall.
+// caller does not specify a limit. Exact substring matches are never dropped by it, and
+// the substring half of a hybrid answer is the same walk with the same ceiling exact
+// mode has (search.PhraseSeats), so hybrid recall is a strict superset of exact recall.
 const hybridSemanticDefaultLimit = 10
 
 // SearchFilesHybrid is the DOOR. It receives a request and raises a question; that is
@@ -63,8 +73,10 @@ const hybridSemanticDefaultLimit = 10
 //	ToClex   : Q ⇒ C  =  BM25(Q)
 //	ToCvec   : Q ⇒ C  =  RRF( MMR( Cosine(Q', D) ), MMR( Q.ToClex ) )
 //
-// The first is bounded by nothing, because the contract bounds it by nothing. The other
-// two are seated, because a fusion needs a pool.
+// All three are seated, and the numbers say different things: the first bounds the
+// ANSWER (search.PhraseSeats — the caller's `limit` may not touch it, so the ceiling is
+// the answer's own readable size, and reaching it is REPORTED), the other two bound a
+// POOL, because a fusion needs to see both axes' evidence before deciding.
 //
 // Both return the same C. A question whose phrase could not be embedded — no embedder
 // configured, or a backend that would not answer — is ToClex's, which is a whole
@@ -73,11 +85,11 @@ const hybridSemanticDefaultLimit = 10
 //
 // It DEGRADES, never fails: an absent embedder, an unreachable one and an unreadable
 // index each return the term derivation's answer with Degraded=true and a Notice.
-func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int) (HybridSearchResult, error) {
+func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (HybridSearchResult, error) {
 	// The corpus is bound here and resolved when Ask opens the field. This is the
 	// last line that names a project.
 	corpus := s.corpusFor(namespace, projectName)
-	q, err := search.Ask(corpus, query, searchIn, search.ModeHybrid, limit)
+	q, err := search.Ask(corpus, query, searchIn, search.ModeHybrid, limit, from, to)
 	if err != nil {
 		return HybridSearchResult{}, err
 	}
@@ -134,10 +146,15 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	}
 
 	res := HybridSearchResult{
-		Matches:  trimAdditions(orderByRanking(s.answerFrom(q, corpus, held), ranked.Len()), limit),
-		Terms:    corpus.coverageOfTerms(),
-		Degraded: degraded,
-		Notice:   notice,
+		Matches: trimAdditions(orderByRanking(s.answerFrom(q, corpus, held), ranked.Len()), limit),
+		Terms:   corpus.coverageOfTerms(),
+		// The substring derivation's own mark, not the merged set's: a ranked half
+		// filling its pool is what a pool is for, and reporting that as a cut answer
+		// would make the marker mean nothing. exact.Cut() is true exactly when the
+		// walk had more matching documents than PhraseSeats.
+		Truncated: exact.Cut(),
+		Degraded:  degraded,
+		Notice:    notice,
 	}
 	// During migration a project's chunk index may be incomplete: results are partial
 	// (whatever is built so far). Flag it so the caller knows recall is reduced;

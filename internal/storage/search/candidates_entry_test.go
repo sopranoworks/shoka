@@ -112,10 +112,15 @@ var (
 	}
 	// setTypes are the ones whose composite literals are governed. One, now.
 	setTypes = map[string]bool{"C": true}
+	// Q.best is the third and it is a second OPENING, not a second gate: it differs
+	// from Q.candidates in one field — which of the two keepRules the set holds by —
+	// and it adds no way for a candidate to get in. Both are unexported, so the set of
+	// callers is this package, and admit is still the only append.
+	//
 	// setMakers may fill one: the opening of an empty set for a field (which is what
 	// a derivation starts from) and the re-emission. Everything else must write the
 	// zero value, which holds nothing and belongs to no field.
-	setMakers = map[string]bool{"Q.candidates": true, "C.reEmitted": true}
+	setMakers = map[string]bool{"Q.candidates": true, "Q.best": true, "C.reEmitted": true}
 )
 
 // TestAddIsTheOnlyWayIn is the mechanical half of the vector type's central claim.

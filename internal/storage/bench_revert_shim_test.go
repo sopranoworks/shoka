@@ -41,7 +41,7 @@ func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, i
 	_ = st
 	return func(q string, limit int) (search.C, map[string]float64, TermCoverage) {
 		corpus := s.corpusFor("ns", "proj")
-		question, err := search.Ask(corpus, q, "content", search.ModeHybrid, limit)
+		question, err := search.Ask(corpus, q, "content", search.ModeHybrid, limit, "", "")
 		if err != nil {
 			return search.C{}, nil, TermCoverage{}
 		}
@@ -54,13 +54,23 @@ func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, i
 }
 
 // benchSearchFiles absorbs SearchFiles' signature the same way: the benchmark that
-// calls it stays byte-identical across columns while the query becomes a Query here.
+// calls it stays byte-identical across columns while the query becomes a Query, the
+// field's date range becomes an argument, and the result becomes a struct here.
 func benchSearchFiles(s *FSGitStorage, text, searchIn string) ([]SearchMatch, error) {
 	q, err := document.NewQuery(text, nil)
 	if err != nil {
 		return nil, err
 	}
-	return s.SearchFiles("ns", "proj", q, searchIn)
+	res, serr := s.SearchFiles("ns", "proj", q, searchIn, search.Within{})
+	return res.Matches, serr
+}
+
+// benchHybrid absorbs SearchFilesHybrid's signature: the date range arrived as two
+// arguments at the door, and an unnarrowed search is two empty strings. Every benchmark
+// that drives the door goes through this, so those benchmarks' sources stay
+// byte-identical across columns.
+func benchHybrid(s *FSGitStorage, ctx context.Context, query string, limit int) (HybridSearchResult, error) {
+	return s.SearchFilesHybrid(ctx, "ns", "proj", query, "content", limit, "", "")
 }
 
 // benchChunkVec builds one stored chunk record for the fixture, and is the second thing

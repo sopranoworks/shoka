@@ -135,14 +135,21 @@ func TestThenIsTheGatesOwnMerge(t *testing.T) {
 	require.ErrorIs(t, err, ErrDifferentField)
 }
 
-// TestARetrievalIsNeverPulledPastTheSeats is §2's property at this seam: the source
-// streams, the sink counts, and what the source is asked for is what the sink had room
-// for. A retrieval that offered ten times the seats is pulled exactly seats+1 times —
-// the one extra being the candidate the gate refuses, which is how the derivation learns
-// the seats are full.
-func TestARetrievalIsNeverPulledPastTheSeats(t *testing.T) {
+// TestTheTermStreamIsPulledToExhaustionAndStillSeatsTheSeats is what selecting by SCORE
+// costs and what it does not.
+//
+// It costs the early stop: a set that keeps the BEST it is offered cannot stop pulling,
+// because a document that loses to the current worst says nothing about the next one. So
+// the stream is pulled once per document the retrieval can reach.
+//
+// What it does not cost is what is HELD, and what is READ. The set holds the seats, and
+// Locate — the read a document costs — runs once per SEATED candidate and not once per
+// offered one. That is the split the whole shape exists for, and this measures both
+// halves of it against a retrieval offering ten times the seats.
+func TestTheTermStreamIsPulledToExhaustionAndStillSeatsTheSeats(t *testing.T) {
 	corpus := &testCorpus{name: "wide"}
-	for i := 0; i < candidateSeats*10; i++ {
+	const offered = candidateSeats * 10
+	for i := 0; i < offered; i++ {
 		corpus.terms = append(corpus.terms, atNoVector(fmt.Sprintf("t%05d.md", i), float64(1000-i)))
 	}
 	q := askOf(t, corpus, "words", 0)
@@ -150,13 +157,36 @@ func TestARetrievalIsNeverPulledPastTheSeats(t *testing.T) {
 	c, err := q.ToClex()
 	require.NoError(t, err)
 	require.Equal(t, candidateSeats, c.Len())
-	require.Equal(t, candidateSeats+1, corpus.termsPulled,
-		"the stream is pulled once per seat, plus the one that finds them full")
+	require.Equal(t, offered, corpus.termsPulled,
+		"a keepBest set cannot stop early: every document offered is scored against the worst held")
+	require.Equal(t, candidateSeats, corpus.locateCalls,
+		"but the READ is one per seat, never one per document offered")
 
 	// And the source was never told the number. It reads Q.Seats only because this
 	// fixture records what it saw; production sources read nothing.
 	require.Equal(t, candidateSeats, corpus.seatsSeen,
 		"the fixture observes the field's number; nothing in it acts on it")
+}
+
+// TestTheSubstringWalkIsNeverPulledPastTheSeats is the property that DOES still hold
+// where the retrieval's order is already the answer's: the phrase walk's instrument has
+// one value on it, so walk order is the only order there is, the set keeps arrivals, and
+// the walk is abandoned the moment they run out.
+func TestTheSubstringWalkIsNeverPulledPastTheSeats(t *testing.T) {
+	corpus := &testCorpus{name: "wide-walk"}
+	pulled := 0
+	for i := 0; i < PhraseSeats+50; i++ {
+		corpus.phrase = append(corpus.phrase, atNoVector(fmt.Sprintf("p%05d.md", i), 1))
+	}
+	corpus.phrasePulled = &pulled
+	q := askOf(t, corpus, "words", 0)
+
+	c, err := q.ToCexact()
+	require.NoError(t, err)
+	require.Equal(t, PhraseSeats, c.Len())
+	require.Equal(t, PhraseSeats+1, pulled,
+		"the walk is pulled once per seat, plus the one that finds them full")
+	require.True(t, c.Cut(), "and the answer knows it stopped rather than ended")
 }
 
 // TestTheMeaningStreamIsNotPulledPastTheSeats is the same property for the retrieval

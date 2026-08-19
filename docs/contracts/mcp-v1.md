@@ -482,12 +482,28 @@ Apply to every tool unless noted:
   **required**), `search_in` (string, opt — `filename` | `content` | `both`;
   default `both`), `mode` (string, opt — `exact` (default) | `hybrid`), `limit`
   (int, opt — hybrid only; default 10; bounds the non-substring **additions**,
-  never the substring matches).
+  never the substring matches), `from` / `to` (string, opt — `YYYY-MM-DD`).
+- **`from` / `to` — the date range.** They narrow the search to the documents whose
+  **filename** carries a date in `[from, to]`, inclusive, using the same filename-date
+  rule the librarian's recency ordering uses (a leading `YYYY-MM-DD`, `YYYY_MM_DD`,
+  `YYYY.MM.DD` or `YYYYMMDD`, or the first bounded hyphenated date later in the
+  basename; years 1900–2999). Either may be omitted, which leaves that end open;
+  omitting both searches the whole project. Both modes accept them, and every part of
+  a `hybrid` answer is narrowed alike — substring, term and semantic.
+  - **A document whose filename carries no date is outside every range.** A range asks
+    for the documents of a period and such a document names none. With no range given
+    it is searched as it always was.
+  - A malformed date (not `YYYY-MM-DD`, an impossible month/day, a year outside
+    1900–2999) or a `from` later than `to` is an **error**, never silently ignored.
+  - The range bounds what is **walked**, not what is returned: documents outside it are
+    never read (`exact`) and their postings are never decoded (`hybrid`).
 - **Output (`mode: "exact"`):** `matches` — array of `{path, snippet}` (`snippet`
   omitted for filename-only matches; content snippets are bounded, ≤100
-  runes/side). **Unchanged, byte for byte, since v1**: the substring semantics,
-  the walk order, and the absence of every field below are all part of this
-  contract. No embedding call is made.
+  runes/side), plus `truncated` when the answer stopped short (see below). The
+  substring semantics and the walk order are **unchanged, byte for byte, since v1**,
+  and no embedding call is made; `truncated` is the only field added to this mode
+  since v1 and it is omitted whenever it is false, so a complete answer serializes
+  exactly as it always did.
 - **Output (`mode: "hybrid"`):** the same `matches`, each additionally carrying up
   to three orthogonal signals, plus `degraded` and `notice`:
   - `match` — provenance: `"exact"` (contained the query as a substring),
@@ -506,12 +522,25 @@ Apply to every tool unless noted:
     signals agreeing outranks one signal alone, and a raw BM25 score never
     dominates a cosine merely by being a larger number — they are combined by
     rank, not by value.
-  - **Substring matches are never dropped**, so hybrid recall is a strict superset
-    of exact recall.
+  - **Substring matches are never dropped by `limit`**, so hybrid recall is a strict
+    superset of exact recall: `limit` bounds the non-substring additions only, and the
+    substring half of a `hybrid` answer is the same walk with the same ceiling
+    `mode: "exact"` has. What both modes now have is that ceiling — see `truncated`.
   - `degraded: true` + `notice` when the embedding backend is unconfigured or
     unreachable, or the index is still building. **Term scoring still runs** — a
     degraded hybrid search returns substring and term matches, ranked, rather than
     failing or falling back to substring alone.
+- **`truncated` (both modes).** A boolean, **absent when false**. `true` means more
+  documents matched than the answer holds: the search **stopped** rather than **ended**.
+  An answer carries at most 200 substring matches in either mode; past that the walk
+  stops and the rest are not returned.
+  - It is deliberately a boolean and not a count. Counting what was passed over means
+    walking exactly what the ceiling exists to avoid walking, so the field carries the
+    one fact that costs nothing to know.
+  - Absent/`false` is the strong statement: the answer holds **every** match there is.
+  - The two moves that shrink an answer are **adding a query term** (`hybrid` ranks by
+    BM25, so a document carrying every term outranks documents carrying one) and
+    **narrowing `from`/`to`**.
   (Source: `internal/tools/discovery.go`; `internal/storage/discovery.go`,
   `hybrid_search.go`, `lexical.go`.)
 - **Side effects:** none. `hybrid` embeds the query **once**; `exact` never

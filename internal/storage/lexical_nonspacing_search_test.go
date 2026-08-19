@@ -36,7 +36,7 @@ func nsWrite(t *testing.T, s *FSGitStorage, ns, proj, path, body string) {
 // whether the path was scored at all.
 func nsScore(t *testing.T, s *FSGitStorage, ns, proj, query, path string) (float64, bool) {
 	t.Helper()
-	res, err := s.SearchFilesHybrid(context.Background(), ns, proj, query, "both", 20)
+	res, err := s.SearchFilesHybrid(context.Background(), ns, proj, query, "both", 20, "", "")
 	require.NoError(t, err)
 	for _, m := range res.Matches {
 		if m.Path == path && m.Lexical != nil {
@@ -168,7 +168,7 @@ func TestNonSpacingSearch_ExactModeUnchanged(t *testing.T) {
 	for _, q := range []string{"フィルタ", "Handler", "Handler agent per Order", "nothing here"} {
 		// SearchFiles IS mode:"exact" — the substring path, which never consulted the
 		// tokenizer and therefore cannot have changed. Asserted rather than assumed.
-		hits, err := s.SearchFiles(ns, proj, textQuery(t, q), "both")
+		hits, err := exactSearch(s, ns, proj, textQuery(t, q), "both")
 		require.NoError(t, err)
 		var got []string
 		for _, h := range hits {

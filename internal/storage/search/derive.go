@@ -105,19 +105,41 @@ func (q Q) ToCexact() (C, error) {
 //
 //	ToClex : Q ⇒ C  =  BM25(Q)
 //
-// The term retrieval hands back what it found — a document, the position its scoring
-// pointed at, and the score — and the gate makes the candidates, in the retrieval's
-// own order, up to the field's seats.
+// The term retrieval hands back the documents its terms name and what BM25 measured
+// for each; the gate keeps the `seats` best of them, and the derivation then asks the
+// corpus where in each of those the question is answered (located).
+//
+// # The SCORE decides the seats, and the date only breaks a tie
+//
+// The set is a keepBest one, so what is held is the highest-ranked of everything the
+// retrieval offered rather than the first the retrieval happened to offer. That is the
+// difference between an ordering a reader can act on and one they cannot: under
+// arrival order a document carrying every query term but sitting behind `seats` newer
+// documents carrying one of them was never held, so ADDING A TERM could not raise its
+// rank — and adding a term is the move a reader makes when an answer is too broad.
+//
+// The retrieval's order still decides what the score cannot. Two documents BM25 scores
+// alike are separated by their date, newest first (ranksAbove), which is a decider a
+// reader can name where "whichever path sorts first" is not.
+//
+// # It is pulled to exhaustion, and what that costs
+//
+// A keepBest set cannot stop early: a document that loses to the current worst says
+// nothing about the next one. So the term stream is consumed whole, and the postings
+// DECODED per search follow the query terms' document frequencies rather than the
+// seats. What does not follow them is what is held (the seats), what is read (one
+// document per seat, in located) or what is scored past a point-lookup. The report
+// states the numbers rather than hiding them behind the seats, and Q.Within is what
+// bounds the walk when a reader narrows.
 //
 // # What a candidate here holds, and what it does not
 //
-// A chunk and one evaluation. The chunk is PROVISIONAL: the document and the line its
-// most informative matched term first occurs on, with no partition — because the
-// partition is not a property of the document. chunking.SplitHeadings takes the
-// configured embedder's derived byte bound, so the same bytes partition differently
-// under different embedders, and a document that lands before any embedder is
-// configured has no bound at all. So a candidate exists, with a real position and no
-// part, before anything CAN name its part. That is what provisional IS, and
+// A chunk and one evaluation. The chunk may be PROVISIONAL — the document with no
+// partition — because the partition is not a property of the document.
+// chunking.SplitHeadings takes the configured embedder's derived byte bound, so the
+// same bytes partition differently under different embedders, and a document that
+// lands before any embedder is configured has no bound at all. So a candidate exists,
+// with no part, before anything CAN name its part. That is what provisional IS, and
 // TestThePartitionIsNotAPropertyOfTheDocument holds it.
 //
 // # Best-effort, and what that means
@@ -128,7 +150,7 @@ func (q Q) ToCexact() (C, error) {
 // candidate the gate would not hold is a candidate that is not held, and the reason is
 // returned to the caller with it.
 func (q Q) ToClex() (C, error) {
-	c := q.candidates(q.in.seats)
+	c := q.best(q.in.seats)
 	if q.in.corpus == nil {
 		return c, ErrNoCorpus
 	}
@@ -136,10 +158,12 @@ func (q Q) ToClex() (C, error) {
 	for r := range q.in.corpus.Terms(q) {
 		if err := c.admit(r.At, r.Score); err != nil {
 			if errors.Is(err, ErrNoSeat) {
-				// The seats are full. Not a fault: the derivation is complete, and
-				// stopping the range is what stops the retrieval — nothing tells it
-				// to stop, it simply is not asked for another.
-				break
+				// Not a fault, and NOT a reason to stop. The set keeps the best it has
+				// been offered (keepBest), so a document that loses to the current
+				// worst says nothing about the next one: the derivation is complete
+				// when the retrieval is exhausted, and that is the only thing that
+				// ends it.
+				continue
 			}
 			failed = fmt.Errorf("search: term candidate %q: %w", r.At.Key(), err)
 			break
@@ -148,7 +172,47 @@ func (q Q) ToClex() (C, error) {
 	if failed != nil {
 		return c, failed
 	}
-	return c, nil
+	return c.located()
+}
+
+// located is this set with every candidate pointing at the part of its document that
+// answers the question, carrying that part's words.
+//
+// # Why it is a stage and not something the retrieval did
+//
+// Because the term retrieval offers every document its terms name and the set holds the
+// best `seats` of them. Resolving a passage costs a read of the document and of its
+// stored parts, so doing it where the documents are OFFERED makes a search read a file
+// per document of a common term — the corpus walk this whole path exists to avoid.
+// Doing it where they are SELECTED costs one read per seat, whatever the corpus.
+//
+// # It is not a candidate filling itself in later
+//
+// Nothing half-built leaves this function. The located chunks go back through the gate
+// — a fresh set of the same size, admitted in the order this one holds — so every
+// candidate any consumer sees was made at the gate from a chunk that carries the words
+// at the position it names, exactly like a meaning or a phrase candidate. There is no
+// method on a candidate that fills one in, and no consumer that could call one.
+//
+// A document the corpus cannot locate anything in is kept, at no position: that is what
+// Corpus.Locate answers for a document nothing can measure, and dropping it instead
+// would let an unbuilt vector index remove a document BM25 ranked — which is 8cb435c.
+func (c C) located() (C, error) {
+	if c.q.in.corpus == nil {
+		return c, ErrNoCorpus
+	}
+	out := c.q.candidates(c.seats)
+	out.cut = c.cut
+	for _, it := range c.items {
+		at, err := c.q.in.corpus.Locate(c.q, it.chunk)
+		if err != nil {
+			return C{}, fmt.Errorf("search: term candidate %q: %w", it.Key(), err)
+		}
+		if aerr := out.admit(at, it.eval); aerr != nil {
+			return C{}, fmt.Errorf("search: term candidate %q: %w", it.Key(), aerr)
+		}
+	}
+	return out, nil
 }
 
 // ToCvec is the question, derived from what it means — which contains the derivation

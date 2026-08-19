@@ -513,7 +513,7 @@ func waitIndexed(ctx context.Context, s *storage.FSGitStorage, ns, proj string, 
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		res, err := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1)
+		res, err := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1, "", "")
 		if err == nil && !res.Degraded {
 			return nil
 		}

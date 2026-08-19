@@ -177,6 +177,20 @@ type C struct {
 	// here sorts, because the retrieval's order is a decision the gate must not
 	// overwrite — see MMR for what that buys at lambda = 1.
 	items []Candidate
+	// keep is what this set does when a candidate arrives and every seat is taken.
+	// See keepArrival and keepBest — it is the "something new" score-ordered
+	// selection needed, and it is here, in the SET, rather than in a retrieval.
+	keep keepRule
+	// cut records that the set was OFFERED more than it could hold. It is not a
+	// fault and it is not a count: a count of what was passed over is a walk of
+	// everything the seats exist to avoid walking, so what is recorded is the one
+	// bit that can be recorded for free.
+	//
+	// For a ranked half it is uninteresting — a pool is meant to fill. For the
+	// substring derivation it is the difference between an answer that is complete
+	// and an answer that stopped, which is what a reader needs to know to narrow;
+	// C.Cut is where it is read, and the door carries it out.
+	cut bool
 	// seats is how many candidates this set may hold. EVERY set has some: there is no
 	// value of this that means "unbounded", and nothing in this package opens a set
 	// without saying a number.
@@ -193,15 +207,84 @@ type C struct {
 	seats int
 }
 
+// keepRule is what a set does when a candidate arrives and every seat is taken. It is
+// a property of the SET, chosen where the set is opened, because which one is right
+// depends on what the retrieval feeding it guarantees.
+type keepRule uint8
+
+const (
+	// keepArrival holds the first `seats` offered and refuses the rest. It is right
+	// for a retrieval whose ORDER is already the ranking — the cosine scan, which has
+	// no first element until every part is scored, and the substring walk, whose
+	// instrument has one value on it so walk order is the only order there is.
+	keepArrival keepRule = iota
+	// keepBest holds the `seats` highest-ranked of everything offered, whenever it is
+	// offered. It is right for a retrieval that guarantees an order which is NOT the
+	// ranking — the term stream, which arrives most-informative-term first and, within
+	// a term, newest first.
+	//
+	// It is what makes BM25 decide the seats again. Under keepArrival a document
+	// carrying every query term but sitting behind thirty newer documents carrying one
+	// of them never reached the gate at all, so adding a term could not raise its rank
+	// — and narrowing a broad search by adding words, which is the move a reader makes
+	// when an answer is too large, did not work.
+	//
+	// It is the SET that knows this and not the retrieval: nothing here is a seat count
+	// the source can read, and a source is still never told how many are wanted. What
+	// changes is only what happens at the gate when they run out.
+	keepBest
+)
+
 // candidates opens an empty set belonging to this question's field, holding at most
-// `seats` candidates. It is unexported and is the only way a C comes to exist with a
-// field in it.
+// `seats` candidates, in ARRIVAL order. It is unexported and is the only way a C comes
+// to exist with a field in it.
 //
 // A seat count of zero or less is not "unbounded": there is no unbounded set, and the
 // gate reads this number for every admission. The three numbers a derivation may open
-// with are candidateSeats, phraseSeats and answerSeats, and each says where it is
+// with are candidateSeats, PhraseSeats and answerSeats, and each says where it is
 // written.
 func (q Q) candidates(seats int) C { return C{q: q, seats: seats} }
+
+// best opens an empty set that keeps the `seats` highest-ranked candidates offered to
+// it, rather than the first `seats` offered. See keepBest.
+func (q Q) best(seats int) C { return C{q: q, seats: seats, keep: keepBest} }
+
+// ranksAbove reports whether a candidate evaluated at `eval`, referring to `chunk`,
+// outranks the candidate `other` — the whole of the order a keepBest set holds.
+//
+//	the evaluation, descending          — the SCORE decides
+//	then the document's date, newest    — the date breaks a tie, and only a tie
+//	then the key, ascending             — so the result is total and reproducible
+//
+// # The score first, and the date only where the score cannot separate
+//
+// BM25 states how a document carries the query's terms, and that is an ordering; it
+// ceases to order only where two documents score the same. The date is the decider a
+// reader can NAME for that case — "the newest of the ones that carry it alike" — where
+// the alternative is "the one whose path sorts first", which is not.
+//
+// A document with no date in its name sorts after every dated one, which is the same
+// position it occupies in the postings (storage.recencyKey) and the same statement
+// Within.Holds makes about it. There is one rule about a dateless document in this
+// system and this is consistent with it, not a second one.
+//
+// It compares a candidate's parts rather than a candidate, so the gate can ask the
+// question before it has built anything — building is the gate's last act, once the
+// answer is yes.
+func ranksAbove(eval float64, chunk document.Chunk, other Candidate) bool {
+	if eval != other.eval {
+		return eval > other.eval
+	}
+	ad, aok := chunk.File().Date()
+	bd, bok := other.chunk.File().Date()
+	if aok != bok {
+		return aok // a dated document outranks a dateless one
+	}
+	if aok && ad != bd {
+		return ad > bd // the later date first
+	}
+	return chunk.Key() < other.Key()
+}
 
 // admit is THE gate, and it decides.
 //
@@ -236,15 +319,50 @@ func (c *C) admit(chunk document.Chunk, eval float64) error {
 		return fmt.Errorf("%w: %q", ErrDuplicateKey, chunk.Key())
 	}
 	if len(c.items) >= c.seats {
-		return fmt.Errorf("%w: %d taken, %q not held", ErrNoSeat, c.seats, chunk.Key())
+		// The seats are taken. What happens next is the SET's rule, and there are two
+		// of them — see keepRule. Either way one thing is recorded: more was offered
+		// than could be held.
+		c.cut = true
+		if c.keep != keepBest {
+			return fmt.Errorf("%w: %d taken, %q not held", ErrNoSeat, c.seats, chunk.Key())
+		}
+		if !ranksAbove(eval, chunk, c.items[len(c.items)-1]) {
+			// Not an error being formatted per document: a keepBest set is offered
+			// everything its retrieval can reach and most of it loses, so the ordinary
+			// outcome allocates nothing and says only what it is.
+			return ErrNoSeat
+		}
+		dropped := c.items[len(c.items)-1]
+		delete(c.seen, dropped.Key())
+		c.items = c.items[:len(c.items)-1]
 	}
 	if c.seen == nil {
 		c.seen = make(map[string]struct{})
 	}
 	c.seen[chunk.Key()] = struct{}{}
 	c.items = append(c.items, Candidate{chunk: chunk, eval: eval})
+	// An arrival-ordered set is already in its order: the retrieval's order IS the
+	// ranking and nothing here may overwrite it. A keepBest set holds its own order, so
+	// the newcomer is moved back to where it ranks — an insertion into a slice of at
+	// most `seats`, and one comparison in the common case, because a candidate that
+	// could not beat the worst never got here.
+	if c.keep == keepBest {
+		for i := len(c.items) - 1; i > 0; i-- {
+			if !ranksAbove(c.items[i].eval, c.items[i].chunk, c.items[i-1]) {
+				break
+			}
+			c.items[i], c.items[i-1] = c.items[i-1], c.items[i]
+		}
+	}
 	return nil
 }
+
+// Cut reports that this set was offered more candidates than it had seats for.
+//
+// It is EXPORTED because the door carries it to the caller: an answer that stopped
+// short must say so, or a reader cannot tell a complete answer of PhraseSeats matches
+// from a corpus with thousands more. What it is not is a count — see C.cut.
+func (c C) Cut() bool { return c.cut }
 
 // reEmitted is a set holding candidates this package already admitted, in a new
 // order, belonging to the same field. It is where "a derived set shares nothing
@@ -256,7 +374,7 @@ func (c *C) admit(chunk document.Chunk, eval float64) error {
 // admitted. It is unexported and its parameter type cannot be named outside this
 // package.
 func (c C) reEmitted(items []Candidate) C {
-	out := C{q: c.q, seats: c.seats}
+	out := C{q: c.q, seats: c.seats, keep: c.keep, cut: c.cut}
 	out.items = make([]Candidate, len(items))
 	copy(out.items, items)
 	out.seen = make(map[string]struct{}, len(items))
@@ -335,6 +453,11 @@ func (c C) Then(b C) (C, error) {
 		return C{}, fmt.Errorf("%w: %q and %q", ErrDifferentField, c.q.in.phrase, b.q.in.phrase)
 	}
 	out := c.q.candidates(answerSeats)
+	// The answer inherits what either side was cut by. answerSeats is their sum, so
+	// this set refuses nothing either of them held and can never set the mark itself;
+	// what it carries is the fact that a SIDE stopped short, which is the fact a
+	// reader needs.
+	out.cut = c.cut || b.cut
 	take := func(items []Candidate) error {
 		for _, it := range items {
 			if err := out.admit(it.chunk, it.eval); err != nil {
@@ -402,5 +525,6 @@ func (c C) head(n int) []Candidate {
 // A field with no corpus is no field: the zero C has an empty identity, and an empty
 // identity is the one thing that never equals another.
 func (c C) sameField(b C) bool {
-	return c.q.in.id != (Identity{}) && c.q.in.id == b.q.in.id && c.q.in.phrase == b.q.in.phrase
+	return c.q.in.id != (Identity{}) && c.q.in.id == b.q.in.id &&
+		c.q.in.phrase == b.q.in.phrase && c.q.in.within == b.q.in.within
 }

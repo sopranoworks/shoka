@@ -86,7 +86,7 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 			found = append(found, search.Retrieved{At: part, Score: float64(len(order) - len(found))})
 		}
 		corpus.found = found
-		q, err := search.Ask(corpus, "a question", "content", search.ModeHybrid, 0)
+		q, err := search.Ask(corpus, "a question", "content", search.ModeHybrid, 0, "", "")
 		require.NoError(t, err)
 		c, err := q.ToClex()
 		require.NoError(t, err)
@@ -141,6 +141,9 @@ func (c *wiringCorpus) Terms(search.Q) iter.Seq[search.Retrieved] { return slice
 func (c *wiringCorpus) Meanings(context.Context, search.Q) (iter.Seq[document.Chunk], error) {
 	return func(func(document.Chunk) bool) {}, nil
 }
+func (c *wiringCorpus) Locate(_ search.Q, at document.Chunk) (document.Chunk, error) {
+	return at, nil
+}
 func (c *wiringCorpus) Judge() search.Judge { return nil }
 
 // TestNewlyWrittenFileIsFindableBySubstringAndByBM25 is the property 8cb435c broke
@@ -179,7 +182,7 @@ func TestNewlyWrittenFileIsFindableBySubstringAndByBM25(t *testing.T) {
 	// fresh-phrase.md and fresh-terms.md: deliberately never embedded.
 	s.setVectorProjectReady("ns", "proj")
 
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10)
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10, "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded)
 
@@ -239,7 +242,7 @@ func TestRerankJudgeIsAbsentByDefaultAndIsTheLastStage(t *testing.T) {
 	s.setVectorProjectReady("ns", "proj")
 
 	require.Nil(t, s.rerankJudge(), "absent by default")
-	before, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon", "content", 10)
+	before, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon", "content", 10, "", "")
 	require.NoError(t, err)
 	require.Len(t, before.Matches, 3)
 
@@ -252,7 +255,7 @@ func TestRerankJudgeIsAbsentByDefaultAndIsTheLastStage(t *testing.T) {
 		}
 		return out, nil
 	}))
-	after, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon", "content", 10)
+	after, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon", "content", 10, "", "")
 	require.NoError(t, err)
 	require.Len(t, after.Matches, 3)
 
@@ -271,7 +274,7 @@ func TestRerankJudgeIsAbsentByDefaultAndIsTheLastStage(t *testing.T) {
 	s.SetRerankJudge(judgeFunc(func(context.Context, string, []string) ([]float64, error) {
 		return nil, assert.AnError
 	}))
-	degraded, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon", "content", 10)
+	degraded, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon", "content", 10, "", "")
 	require.NoError(t, err)
 	kept := make([]string, 0, 3)
 	for _, m := range degraded.Matches {

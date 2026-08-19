@@ -17,13 +17,14 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
 // Store is the minimal slice of the storage layer the adapter needs.
 // *storage.FSGitStorage satisfies it.
 type Store interface {
-	SearchFiles(namespace, projectName string, query document.Query, searchIn string) ([]storage.SearchMatch, error)
+	SearchFiles(namespace, projectName string, query document.Query, searchIn string, within search.Within) (storage.ExactSearchResult, error)
 	ReadFile(namespace, projectName, path string) (string, error)
 	ListFiles(namespace, projectName, path string) ([]string, map[string]time.Time, error)
 	// LastCommitTimes returns each path's last-modifying commit time — the recency
@@ -57,7 +58,7 @@ type VectorSearcher interface {
 // semantic scan returned — which the production path leaves ranked by nothing rather
 // than granting it a position on an axis it was never retrieved on.
 type HybridSearcher interface {
-	SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int) (storage.HybridSearchResult, error)
+	SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (storage.HybridSearchResult, error)
 }
 
 // Corpus adapts one Shoka project to librarian.Corpus.
@@ -74,6 +75,9 @@ type Corpus struct {
 	// this on the corpus at all is acceptable only while one corpus serves one Ask.
 	covMu        sync.Mutex
 	lastCoverage librarian.SearchCoverage
+	// lastTruncated is whether the most recent search stopped at the answer's ceiling
+	// rather than at the end of what matched. Same lock, same lifetime, same reason.
+	lastTruncated bool
 }
 
 // CoverageOfLastSearch implements librarian.LexicalCoverage — observing-only. Nothing in
@@ -83,6 +87,27 @@ func (c *Corpus) CoverageOfLastSearch() librarian.SearchCoverage {
 	c.covMu.Lock()
 	defer c.covMu.Unlock()
 	return c.lastCoverage
+}
+
+// TruncatedLastSearch reports whether the last search this corpus ran STOPPED rather
+// than ENDED: the substring walk had more matching documents than the answer had room
+// for (storage.ExactSearchResult.Truncated, HybridSearchResult.Truncated).
+//
+// It is recorded here rather than added to librarian.SearchCoverage because that type is
+// in the published pkg/librarian module and this is an internal fact about one adapter's
+// last call. Nothing in the loop acts on it yet — what this change requires is that the
+// fact is not lost at the boundary, which is what recording and exposing it is.
+func (c *Corpus) TruncatedLastSearch() bool {
+	c.covMu.Lock()
+	defer c.covMu.Unlock()
+	return c.lastTruncated
+}
+
+// noteTruncated records whether one search stopped short.
+func (c *Corpus) noteTruncated(cut bool) {
+	c.covMu.Lock()
+	c.lastTruncated = cut
+	c.covMu.Unlock()
 }
 
 // noteCoverage records one search's coverage. UNKNOWN is the default and the important
@@ -204,6 +229,7 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 	// PREVIOUS search's coverage — a stale positive is worse than no signal, and this
 	// is the one place it could happen.
 	c.noteCoverage(librarian.SearchCoverage{})
+	c.noteTruncated(false)
 
 	if c.vec == nil {
 		log.Debug("corpus search", slog.String("methods", "fulltext"))
@@ -340,11 +366,14 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 	log := c.log()
 	log.Debug("corpus search", slog.String("methods", "hybrid"))
 	start := time.Now()
-	res, err := hs.SearchFilesHybrid(ctx, c.namespace, c.project, query, "content", limit)
+	// The librarian asks of the whole corpus: it is answering a question, not showing a
+	// reader a window they chose, so there are no dates to narrow to.
+	res, err := hs.SearchFilesHybrid(ctx, c.namespace, c.project, query, "content", limit, "", "")
 	if err != nil {
 		return nil, err
 	}
 	c.noteCoverage(coverageOf(res.Terms, res.Degraded))
+	c.noteTruncated(res.Truncated)
 	hits := hitsFromMatches(res.Matches)
 	c.populateModified(hits)
 	hits = recencyPreservingTruncate(hits, limit)
@@ -352,6 +381,7 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 		slog.Int("hybrid_matches", len(res.Matches)),
 		slog.Int("merged", len(hits)),
 		slog.Bool("degraded", res.Degraded),
+		slog.Bool("truncated", res.Truncated),
 		slog.Int64("hybrid_ms", time.Since(start).Milliseconds()))
 	return hits, nil
 }
@@ -459,10 +489,12 @@ func (c *Corpus) fulltextSearch(query string) ([]librarian.Hit, error) {
 	if qerr != nil {
 		return nil, qerr
 	}
-	matches, err := c.store.SearchFiles(c.namespace, c.project, q, "content")
+	res, err := c.store.SearchFiles(c.namespace, c.project, q, "content", search.Within{})
 	if err != nil {
 		return nil, err
 	}
+	c.noteTruncated(res.Truncated)
+	matches := res.Matches
 	all := make([]librarian.Hit, 0, len(matches))
 	for _, m := range matches {
 		all = append(all, librarian.Hit{Path: m.Path, Snippet: m.Snippet, Offset: m.Offset})

@@ -267,7 +267,7 @@ func TestGradeVarianceCapture(t *testing.T) {
 		require.NoError(t, ctx.Err())
 		_, _, embedded, failed, _, _ := s.VectorCounters()
 		if int(embedded+failed) >= len(corpus.Docs) {
-			if res, herr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1); herr == nil && !res.Degraded {
+			if res, herr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1, "", ""); herr == nil && !res.Degraded {
 				break
 			}
 		}

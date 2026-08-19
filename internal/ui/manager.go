@@ -20,6 +20,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/internal/uisettings"
 	"github.com/sopranoworks/shoka/pkg/authz"
 	"github.com/sopranoworks/shoka/pkg/uiws"
@@ -107,9 +108,9 @@ const (
 	// runtime state, so it is super-user-gated (stricter than the admin reads
 	// above). Returns a LibrarianStatus payload: the new snapshot on success, or
 	// the attempted config + the typed failure detail (old client kept) on failure.
-	MsgReloadLibrarianConfig    MessageType = "RELOAD_LIBRARIAN_CONFIG"
-	MsgSetLibrarianMaxSteps    MessageType = "SET_LIBRARIAN_MAX_STEPS"
-	MsgSetLibrarianBaseURL     MessageType = "SET_LIBRARIAN_BASE_URL"
+	MsgReloadLibrarianConfig MessageType = "RELOAD_LIBRARIAN_CONFIG"
+	MsgSetLibrarianMaxSteps  MessageType = "SET_LIBRARIAN_MAX_STEPS"
+	MsgSetLibrarianBaseURL   MessageType = "SET_LIBRARIAN_BASE_URL"
 	// MsgServerNetworkInfo returns the server's network endpoints (listen addresses,
 	// external URLs, protocols, status). Read-level, global — any authenticated user
 	// may see how to connect.
@@ -183,6 +184,12 @@ type SearchFilesPayload struct {
 	ProjectName string `json:"projectName"`
 	Query       string `json:"query"`
 	SearchIn    string `json:"search_in,omitempty"`
+	// From and To narrow the search to the documents whose FILENAME date falls in
+	// [from, to], as YYYY-MM-DD. Either may be absent, which leaves that end open; a
+	// document whose name carries no date is outside every range. An unparseable or
+	// crossed range is refused rather than ignored.
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
 }
 
 // MoveFilePayload is the MOVE_FILE request body. IfMatch validates the target's etag
@@ -239,6 +246,10 @@ type RecoverAckPayload struct {
 // {path, snippet}. The slice is always non-nil so the client receives [] on no match.
 type SearchResultPayload struct {
 	Matches []storage.SearchMatch `json:"matches"`
+	// Truncated is true when more documents matched than the answer holds — the
+	// search STOPPED rather than ENDED. Omitted when false, so a complete result
+	// serializes exactly as it did before this field existed.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 type FileNode struct {
@@ -274,17 +285,17 @@ type Manager struct {
 	// snapshot. nil when the librarian was not registered at startup (the MCP tool
 	// cannot be added live, so a reload cannot enable a never-configured librarian).
 	// Wired at cmd/shoka so internal/config never crosses into internal/ui.
-	librarianReload  func(context.Context) libstatus.Snapshot
+	librarianReload func(context.Context) libstatus.Snapshot
 	// classifierStatusFn returns the current classifier status for the UI. nil when
 	// the classifier was never configured. Wired at cmd/shoka.
 	classifierStatusFn  func() *libstatus.ClassifierStatus
-	maxStepsGetSet       MaxStepsGetSet
-	uiSettings           *uisettings.Store
-	librarianSetBaseURL  func(context.Context, string) libstatus.Snapshot
-	networkInfoProvider  func() []NetworkElement
-	originChecker    func(*http.Request) bool
-	upgrader        websocket.Upgrader
-	notifyDrops     atomic.Int64
+	maxStepsGetSet      MaxStepsGetSet
+	uiSettings          *uisettings.Store
+	librarianSetBaseURL func(context.Context, string) libstatus.Snapshot
+	networkInfoProvider func() []NetworkElement
+	originChecker       func(*http.Request) bool
+	upgrader            websocket.Upgrader
+	notifyDrops         atomic.Int64
 	// connSeq assigns each connection a unique sender id ("ws-<seq>"). Atomic so
 	// concurrent upgrades never collide on an id.
 	connSeq atomic.Uint64
@@ -404,9 +415,9 @@ var wsLevels = map[MessageType]uiws.Op{
 	// the handler exposes no secret). Refresh makes one real API call, so it is
 	// gated the same as the read.
 	MsgLibrarianStatus:        {Level: authz.LevelAdmin, Global: true},
-	MsgRefreshLibrarianStatus:  {Level: authz.LevelAdmin, Global: true},
-	MsgSetLibrarianMaxSteps:    {Level: authz.LevelAdmin, Global: true},
-	MsgSetLibrarianBaseURL:     {Level: authz.LevelAdmin, Global: true},
+	MsgRefreshLibrarianStatus: {Level: authz.LevelAdmin, Global: true},
+	MsgSetLibrarianMaxSteps:   {Level: authz.LevelAdmin, Global: true},
+	MsgSetLibrarianBaseURL:    {Level: authz.LevelAdmin, Global: true},
 
 	MsgServerNetworkInfo: {Level: authz.LevelRead, Global: true},
 }
@@ -1224,16 +1235,22 @@ func (m *Manager) handleSearchFiles(client *uiws.Client, payload json.RawMessage
 		client.SendError(fmt.Sprintf("Failed to search files: %v", qerr))
 		return
 	}
-	matches, err := m.storage.SearchFiles(p.Namespace, p.ProjectName, q, p.SearchIn)
+	within, werr := search.ParseWithin(p.From, p.To)
+	if werr != nil {
+		client.SendError(fmt.Sprintf("Failed to search files: %v", werr))
+		return
+	}
+	res, err := m.storage.SearchFiles(p.Namespace, p.ProjectName, q, p.SearchIn, within)
 	if err != nil {
 		client.SendError(fmt.Sprintf("Failed to search files: %v", err))
 		return
 	}
+	matches := res.Matches
 	if matches == nil {
 		matches = []storage.SearchMatch{}
 	}
 
-	client.SendResponse(MsgSearchResult, SearchResultPayload{Matches: matches})
+	client.SendResponse(MsgSearchResult, SearchResultPayload{Matches: matches, Truncated: res.Truncated})
 }
 
 // handleMoveFile renames/moves a file via storage.Move. Like SAVE_FILE it is the

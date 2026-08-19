@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -60,7 +61,7 @@ func holdsTerm(src termSource, term, path string) bool {
 // terms most informative first, each term's documents newest first.
 func streamOf(src termSource, qterms []string) []lexicalHit {
 	var out []lexicalHit
-	for h := range termStream(src, qterms) {
+	for h := range termStream(src, qterms, search.Within{}) {
 		out = append(out, h)
 	}
 	return out
