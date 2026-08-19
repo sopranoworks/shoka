@@ -195,6 +195,12 @@ type C struct {
 	// answer's own readable size. It is what decides whether filling them is worth
 	// reporting — see Cut and Then.
 	bound seating
+	// combined says ranked was written. The zero value of ranked is a real answer (a
+	// ranking that placed nothing, followed by substring matches), so it cannot double
+	// as "unset" — the same discriminant-with-one-writer shape document.FileRef.dated
+	// and document.Part.known have. It sits here, beside the other one-byte members,
+	// so the three of them share a word rather than each claiming one.
+	combined bool
 	// ranked is how many of the LEADING candidates a RANKING placed, and it is
 	// meaningful only when combined is true.
 	//
@@ -203,11 +209,6 @@ type C struct {
 	// place that stops being true — what it returns is a ranking followed by the
 	// documents only the other side found — and it is the one place this is written.
 	ranked int
-	// combined says ranked was written. The zero value of ranked is a real answer (a
-	// ranking that placed nothing, followed by substring matches), so it cannot double
-	// as "unset" — the same discriminant-with-one-writer shape document.FileRef.dated
-	// and document.Part.known have.
-	combined bool
 	// seats is how many candidates this set may hold. EVERY set has some: there is no
 	// value of this that means "unbounded", and nothing in this package opens a set
 	// without saying a number.
