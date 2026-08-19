@@ -116,7 +116,12 @@ type LexDoc struct {
 
 // LexPosting is one document's statistics for one term, as a search reads them back.
 type LexPosting struct {
-	Path  string
+	Path string
+	// Order is the ordering key the posting was found under, handed back as it was
+	// read. A caller that wants the SAME document's postings for the query's other
+	// terms needs it, and taking it from the key that was just walked is one fewer
+	// derivation than asking the caller to reproduce it.
+	Order string
 	Count int
 	Line  int
 	DL    int
@@ -256,6 +261,7 @@ func (idx *Index) LexStream(term, lo, hi string) iter.Seq[LexPosting] {
 				}
 				if !yield(LexPosting{
 					Path:  string(rest[OrderKeyLen:]),
+					Order: string(rest[:OrderKeyLen]),
 					Count: count,
 					Line:  line,
 					DL:    dl,
@@ -268,40 +274,47 @@ func (idx *Index) LexStream(term, lo, hi string) iter.Seq[LexPosting] {
 	}
 }
 
-// LexPostingAt is one (term, document) posting, by point lookup.
+// LexPostingsAt is ONE DOCUMENT's postings for a set of terms, by point lookup.
 //
-// It is what scoring a document the stream yielded needs for the query's OTHER terms:
-// BM25 asks for every query term's frequency in the document, and the stream is a walk of
-// one term's range. One lookup per remaining term per document actually pulled — bounded
-// by the seats, not by the corpus.
+// It is what scoring a document the stream yielded needs: BM25 asks for every query
+// term's frequency in that document, and the stream is a walk of one term's range. The
+// terms are asked for TOGETHER, in one read transaction, because the alternative — a
+// lookup call per term — opens a transaction per term per document, and the number of
+// documents scored follows a term's document frequency rather than the seats.
 //
 // The ordering key is the caller's, for the same reason it is the caller's at write time:
-// this package places it and does not derive it.
-func (idx *Index) LexPostingAt(term, order, path string) (LexPosting, bool) {
-	if term == "" || len(order) != OrderKeyLen || path == "" {
-		return LexPosting{}, false
+// this package places it and does not derive it. It is the same key for every term of one
+// document, which is why one is passed and not one per term.
+func (idx *Index) LexPostingsAt(terms []string, order, path string) map[string]LexPosting {
+	if len(terms) == 0 || len(order) != OrderKeyLen || path == "" {
+		return nil
 	}
-	var (
-		p     LexPosting
-		found bool
-	)
+	out := make(map[string]LexPosting, len(terms))
 	_ = idx.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(lexPostingsBucket))
 		if b == nil {
 			return nil
 		}
-		v := b.Get(postingKey(term, order, path))
-		if v == nil {
-			return nil
+		for _, term := range terms {
+			if term == "" {
+				continue
+			}
+			if _, done := out[term]; done {
+				continue
+			}
+			v := b.Get(postingKey(term, order, path))
+			if v == nil {
+				continue
+			}
+			count, line, dl, ok := decodePosting(v)
+			if !ok {
+				continue
+			}
+			out[term] = LexPosting{Path: path, Order: order, Count: count, Line: line, DL: dl}
 		}
-		count, line, dl, ok := decodePosting(v)
-		if !ok {
-			return nil
-		}
-		p, found = LexPosting{Path: path, Count: count, Line: line, DL: dl}, true
 		return nil
 	})
-	return p, found
+	return out
 }
 
 // putLex writes one document's statistics, inside the caller's transaction.
