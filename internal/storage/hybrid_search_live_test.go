@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/stretchr/testify/require"
 )
@@ -18,18 +20,40 @@ import (
 // surface the document about converting to bare repositories — a document whose
 // whole-file score buries it, but whose best heading section scores well.
 //
-// Gated behind SHOKA_HYBRID_LIVE=1 (real ollama nomic-embed-text), so the hermetic
-// -race gate stays LLM-free. Run explicitly:
+// Gated behind SHOKA_HYBRID_LIVE=1, so the hermetic -race gate stays LLM-free. The
+// embedder is the one the DEPLOYMENT configures under librarian.classifier, read
+// from the server's own config file, so nothing is written down here that could
+// stop matching. Run explicitly:
 //
-//	SHOKA_HYBRID_LIVE=1 SHOKA_HYBRID_LIVE_CORPUS=<corpus dir> OPENAI_API_KEY=ollama \
+//	SHOKA_HYBRID_LIVE=1 SHOKA_HYBRID_LIVE_CORPUS=<corpus dir> SHOKA_CONFIG=<the server's config> OPENAI_API_KEY=… \
 //	  go test ./internal/storage/ -run TestSearchFilesHybrid_LiveNomic -v -count=1 -timeout 900s
 func TestSearchFilesHybrid_LiveNomic(t *testing.T) {
 	if os.Getenv("SHOKA_HYBRID_LIVE") != "1" {
-		t.Skip("set SHOKA_HYBRID_LIVE=1 (and OPENAI_API_KEY=ollama) to run the live embedding demo")
+		t.Skip("set SHOKA_HYBRID_LIVE=1 to run the live embedding demo")
 	}
-	if os.Getenv("OPENAI_API_KEY") == "" {
-		t.Setenv("OPENAI_API_KEY", "ollama")
+	backend, cerr := livecfg.Resolve()
+	if cerr != nil {
+		t.Skipf("no configured librarian backend: %v", cerr)
 	}
+	emb := backend.Classifier
+	if emb.Model == "" || emb.BaseURL == "" {
+		t.Skipf("%s configures no classifier embedding model/endpoint", backend.Source)
+	}
+	if present, names := (livecfg.Backend{Provider: emb.Provider}).KeyPresent(); !present {
+		t.Skipf("no credential in the environment for provider %q (the SDK reads %s)", emb.Provider, strings.Join(names, " or "))
+	}
+	{
+		rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		loaded, known, perr := livecfg.Resident(rctx, emb.BaseURL, emb.Model)
+		rcancel()
+		if perr != nil {
+			t.Skipf("configured embedder endpoint %s not reachable: %v", livecfg.Origin(emb.BaseURL), perr)
+		}
+		if known && !loaded {
+			t.Skipf("configured embedder %q is not resident at %s; this test does not load a model", emb.Model, livecfg.Origin(emb.BaseURL))
+		}
+	}
+
 	srcDir := os.Getenv("SHOKA_HYBRID_LIVE_CORPUS")
 	if srcDir == "" {
 		t.Skip("set SHOKA_HYBRID_LIVE_CORPUS to the corpus directory to run the live embedding demo")
@@ -37,7 +61,7 @@ func TestSearchFilesHybrid_LiveNomic(t *testing.T) {
 	const target = "reports/2026-07-22-sample-00081.md"
 
 	embedder, err := llm.NewEmbedder(llm.LLMConfig{
-		Provider: "openai", BaseURL: "http://localhost:11434/v1", Model: "nomic-embed-text:latest",
+		Provider: emb.Provider, BaseURL: emb.BaseURL, Model: emb.Model,
 	})
 	require.NoError(t, err)
 
@@ -73,8 +97,8 @@ func TestSearchFilesHybrid_LiveNomic(t *testing.T) {
 	t.Logf("indexed %d docs (target + %d distractors)", n+1, n)
 
 	s.SetVectorConfig(&VectorIndexConfig{
-		Embedder: embedder, Model: "nomic-embed-text:latest",
-		Provider: "openai", BaseURL: "http://localhost:11434/v1",
+		Embedder: embedder, Model: emb.Model,
+		Provider: emb.Provider, BaseURL: emb.BaseURL,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

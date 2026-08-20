@@ -25,9 +25,9 @@ func TestSameDayTraceDiag(t *testing.T) {
 		t.Skip("SHOKA_SAMEDAY unset — diagnostic, not part of the gate")
 	}
 	caseName := slotEnv("SHOKA_SAMEDAY_CASE", "temporal-same-day")
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	model := slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	model := slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	diagKey(t)
 
 	cfg := libbench.Config{Name: caseName + "-diag", Provider: llm.ProviderOpenAI,
 		BaseURL: baseURL, Model: model, MaxSteps: 12}

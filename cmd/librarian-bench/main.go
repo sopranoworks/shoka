@@ -60,17 +60,26 @@ func run() int {
 		return 1
 	}
 
-	// Local backends read a bearer token from the env; supply a placeholder so the
-	// SDK request is well-formed (never a real secret in the bench path).
-	if os.Getenv("OPENAI_API_KEY") == "" {
-		_ = os.Setenv("OPENAI_API_KEY", "bench")
-	}
-
 	ctx := context.Background()
 
 	// Refusal 2: model-presence preflight — never pulls.
 	if code := preflight(ctx, configs); code != 0 {
 		return code
+	}
+
+	// Refusal 3: no bearer token. The SDK reads it from the environment, Shoka
+	// never handles one, and this bench no longer INVENTS one — it used to set
+	// OPENAI_API_KEY="bench" over whatever the operator had exported, which is a
+	// value written into source that reaches a live request.
+	//
+	// It sits AFTER the presence preflight deliberately: the preflight only lists a
+	// backend's models, which needs no token, and the absent-model refusal (exit 3)
+	// is the more specific answer when both are true. Exit 4 is its own code so a
+	// caller can tell the two apart.
+	if os.Getenv("OPENAI_API_KEY") == "" {
+		fmt.Fprintln(os.Stderr, "refusing to run: OPENAI_API_KEY is unset.")
+		fmt.Fprintln(os.Stderr, "the SDK reads the key from the environment; export a real key, or the placeholder your local backend ignores.")
+		return 4
 	}
 
 	// Probe the effective context window once per distinct model, and stamp it onto

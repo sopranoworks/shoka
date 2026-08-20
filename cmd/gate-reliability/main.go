@@ -9,20 +9,29 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
 const (
-	lmsBaseURL = "http://localhost:1234"
 	repsPerRun = 5
 	rounds     = 10
 )
+
+// lmsBaseURL addresses the LM Studio server this program DRIVES. It is a flag
+// rather than a constant, but it is deliberately NOT read from the deployment's
+// librarian config: livecfg names the ONE backend the product uses, and this
+// program's whole purpose is to point the gates at a series of OTHER models,
+// loading and unloading each. The address here is the address of the tool being
+// driven, not a claim about what the deployment runs.
+var lmsBaseURL = flag.String("lms", "http://localhost:1234", "LM Studio REST address (this program drives its load/unload API)")
 
 type testSpec struct {
 	Name    string
@@ -63,6 +72,7 @@ type runResult struct {
 }
 
 func main() {
+	flag.Parse()
 	models, err := listModels()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to query LM Studio: %v\n", err)
@@ -158,6 +168,24 @@ func main() {
 	printSummary(allResults, candidates)
 }
 
+// writeSweepConfig writes a throwaway Shoka config naming the model this round is
+// sweeping, and returns its path. It is the only place in this program that
+// composes a librarian block, and it composes it in the config file's own shape so
+// the subprocess resolves it exactly as the server would.
+func writeSweepConfig(model string) (string, error) {
+	dir, err := os.MkdirTemp("", "gate-reliability-")
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "config.yaml")
+	body := fmt.Sprintf("librarian:\n  provider: openai\n  base_url: %q\n  model: %q\n  max_steps: 12\n", *lmsBaseURL+"/v1", model)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	return path, nil
+}
+
 func runTest(round, rep int, model string, t testSpec) runResult {
 	r := runResult{
 		Round: round,
@@ -168,13 +196,25 @@ func runTest(round, rep int, model string, t testSpec) runResult {
 
 	start := time.Now()
 
+	// The gates read provider, endpoint and model out of a config FILE, so the
+	// sweep hands each subprocess a config file naming the model of this round
+	// rather than a pair of per-field environment variables. That is the same one
+	// knob the deployment uses; there is no second way in.
+	//
+	// The API key still comes from the inherited environment: Shoka never handles a
+	// key, so neither does this.
+	cfgPath, cerr := writeSweepConfig(model)
+	if cerr != nil {
+		r.Passed = false
+		r.Detail = "write sweep config: " + cerr.Error()
+		return r
+	}
+	defer func() { _ = os.RemoveAll(filepath.Dir(cfgPath)) }()
+
 	cmd := exec.Command("go", "test", t.Package,
 		"-run", "^"+t.Name+"$",
 		"-v", "-count=1", "-timeout=600s")
-	cmd.Env = append(os.Environ(),
-		"LIBRARIAN_LMSTUDIO_MODEL="+model,
-		"LIBRARIAN_LMSTUDIO_BASE_URL=http://localhost:1234/v1",
-	)
+	cmd.Env = append(os.Environ(), "SHOKA_CONFIG="+cfgPath)
 
 	out, err := cmd.CombinedOutput()
 	r.Duration = time.Since(start)
@@ -342,7 +382,7 @@ func printSummary(results []runResult, models []lmsModel) {
 // --- LM Studio API ---
 
 func listModels() ([]lmsModel, error) {
-	resp, err := http.Get(lmsBaseURL + "/api/v1/models")
+	resp, err := http.Get(*lmsBaseURL + "/api/v1/models")
 	if err != nil {
 		return nil, err
 	}
@@ -365,7 +405,7 @@ func warmupModel(key string) error {
 		"max_completion_tokens": 16,
 	})
 	client := &http.Client{Timeout: 60 * time.Second}
-	resp, err := client.Post(lmsBaseURL+"/v1/chat/completions", "application/json", bytes.NewReader(payload))
+	resp, err := client.Post(*lmsBaseURL+"/v1/chat/completions", "application/json", bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -379,7 +419,7 @@ func warmupModel(key string) error {
 
 func loadModel(key string) error {
 	payload, _ := json.Marshal(map[string]string{"model": key})
-	resp, err := http.Post(lmsBaseURL+"/api/v1/models/load", "application/json", bytes.NewReader(payload))
+	resp, err := http.Post(*lmsBaseURL+"/api/v1/models/load", "application/json", bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -402,7 +442,7 @@ func loadModel(key string) error {
 
 func unloadModel(key string) error {
 	payload, _ := json.Marshal(map[string]string{"instance_id": key})
-	resp, err := http.Post(lmsBaseURL+"/api/v1/models/unload", "application/json", bytes.NewReader(payload))
+	resp, err := http.Post(*lmsBaseURL+"/api/v1/models/unload", "application/json", bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
