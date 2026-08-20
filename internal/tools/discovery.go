@@ -6,8 +6,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/internal/utils"
 )
 
@@ -108,30 +106,21 @@ func SearchFilesHandler(s storage.StorageService) func(context.Context, *mcp.Cal
 		}
 		switch mode {
 		case "exact":
-			// Byte-for-byte the original behavior: substring search, unbounded, walk
-			// order, NO embedding call, and none of the new output fields present.
-			q, qerr := document.NewQuery(input.Query, nil)
-			if qerr != nil {
-				return &mcp.CallToolResult{
-					Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("search failed: %v", qerr)}},
-					IsError: true,
-				}, SearchFilesOutput{}, nil
-			}
-			within, werr := search.ParseWithin(input.From, input.To)
-			if werr != nil {
-				return &mcp.CallToolResult{
-					Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("search failed: %v", werr)}},
-					IsError: true,
-				}, SearchFilesOutput{}, nil
-			}
-			res, err := s.SearchFiles(input.Namespace, input.ProjectName, q, input.SearchIn, within)
+			// Byte-for-byte the original behavior: substring search, walk order, NO
+			// embedding call, and none of the new output fields present. It is the
+			// PATH that derives it now — one question, one derivation, one answer —
+			// and this is where the answer becomes THIS mode's response.
+			res, err := s.SearchFiles(input.Namespace, input.ProjectName, input.Query, input.SearchIn, input.From, input.To)
 			if err != nil {
 				return &mcp.CallToolResult{
 					Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("search failed: %v", err)}},
 					IsError: true,
 				}, SearchFilesOutput{}, nil
 			}
-			matches := res.Matches
+			// The one place mode:"exact" drops the provenance its rows carry. The
+			// clause it keeps is docs/contracts/mcp-v1.md:512-516, and what holds it
+			// is TestExactModeJSONIsUnchanged, which compares the bytes.
+			matches := storage.ExactRows(res.Matches)
 			out := SearchFilesOutput{Matches: matches, Truncated: res.Truncated}
 			// Discoverability: only when exact found NOTHING and semantic search is
 			// configured, hint at hybrid — surfacing the capability exactly at the

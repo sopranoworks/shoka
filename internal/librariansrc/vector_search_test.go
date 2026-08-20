@@ -2,7 +2,6 @@ package librariansrc
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -13,16 +12,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeVectorSearcher returns pre-configured results for testing.
-type fakeVectorSearcher struct {
-	results []storage.VectorSearchResult
-	err     error
-	called  bool
+// fakeAnswerer is a searcher that ANSWERS, which is the only kind this adapter has:
+// it hands back a whole storage.HybridSearchResult, exactly as the path does.
+//
+// It replaced a fake that returned a semantic HALF, for which the adapter used to run
+// the lexical half and merge the two itself. That merge is gone, so a fake of a half
+// has nothing to be a half OF — and a test injecting one would be exercising a route no
+// deployment ever took.
+type fakeAnswerer struct {
+	res      storage.HybridSearchResult
+	err      error
+	calls    int
+	gotLimit int
 }
 
-func (f *fakeVectorSearcher) VectorSearch(_ context.Context, _, _, _ string, _ int) ([]storage.VectorSearchResult, error) {
-	f.called = true
-	return f.results, f.err
+func (f *fakeAnswerer) SearchFilesHybrid(_ context.Context, _, _, _, _ string, limit int, _, _ string) (storage.HybridSearchResult, error) {
+	f.calls++
+	f.gotLimit = limit
+	return f.res, f.err
+}
+
+// answered is a path's answer, as the rows it holds. The rows are given in the order the
+// path ranked them, because that IS the answer's order and the adapter must not have one
+// of its own.
+func answered(ms ...storage.SearchMatch) storage.HybridSearchResult {
+	return storage.HybridSearchResult{Answer: storage.Answer{Matches: ms}}
 }
 
 func TestSearch_WithoutVector_FulltextOnly(t *testing.T) {
@@ -42,7 +56,15 @@ func TestSearch_WithoutVector_FulltextOnly(t *testing.T) {
 	assert.Equal(t, "readme.md", hits[0].Path)
 }
 
-func TestSearch_WithVector_BothRun_ResultsMerged(t *testing.T) {
+// TestSearch_ReadsWhatThePathAnswered: with a searcher attached, ONE call answers the
+// whole search and every row of it reaches the librarian. There is no second half run
+// here and nothing to merge — a document no substring walk could have found reaches the
+// model because the ANSWER holds it, not because this adapter put it there.
+//
+// The dedup this test's predecessor also covered (a file found by both halves appearing
+// once) is the gate's and is pinned where the merge happens:
+// internal/storage/search/exact_test.go's TestThenIsTheGatesOwnMerge.
+func TestSearch_ReadsWhatThePathAnswered(t *testing.T) {
 	s := newStore(t)
 	project(t, s, "ns", "proj")
 	write(t, s, "ns", "proj", "a.md", "hello world exact match")
@@ -51,56 +73,29 @@ func TestSearch_WithVector_BothRun_ResultsMerged(t *testing.T) {
 		t.Fatal("WAL drain")
 	}
 
-	vec := &fakeVectorSearcher{
-		results: []storage.VectorSearchResult{
-			{Path: "b.md", Similarity: 0.85},
-			{Path: "a.md", Similarity: 0.70},
-		},
-	}
+	hs := &fakeAnswerer{res: answered(
+		storage.SearchMatch{Path: "b.md", Match: "semantic", Similarity: sim(0.85), Snippet: "no overlap"},
+		storage.SearchMatch{Path: "a.md", Match: "both", Similarity: sim(0.70), Snippet: "hello world exact match"},
+	)}
 
-	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(vec)
+	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(hs)
 	hits, err := corpus.Search(context.Background(), "hello world", 10)
 	require.NoError(t, err)
-	assert.True(t, vec.called)
+	assert.Equal(t, 1, hs.calls, "one call answers the search")
 
-	// a.md found by fulltext (exact match), b.md found by vector only
-	paths := make([]string, len(hits))
-	for i, h := range hits {
-		paths[i] = h.Path
-	}
-	assert.Contains(t, paths, "a.md")
-	assert.Contains(t, paths, "b.md")
+	assert.Equal(t, []string{"b.md", "a.md"}, paths(hits),
+		"the answer's order is the answer's; nothing here re-ranks it")
 }
 
-func TestSearch_Dedup_SameFileFromBoth(t *testing.T) {
-	s := newStore(t)
-	project(t, s, "ns", "proj")
-	write(t, s, "ns", "proj", "doc.md", "important information about widgets")
-	if !s.WaitForWAL(10 * time.Second) {
-		t.Fatal("WAL drain")
-	}
-
-	vec := &fakeVectorSearcher{
-		results: []storage.VectorSearchResult{
-			{Path: "doc.md", Similarity: 0.95},
-		},
-	}
-
-	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(vec)
-	hits, err := corpus.Search(context.Background(), "important information", 10)
-	require.NoError(t, err)
-
-	// doc.md appears once, not twice
-	count := 0
-	for _, h := range hits {
-		if h.Path == "doc.md" {
-			count++
-		}
-	}
-	assert.Equal(t, 1, count, "doc.md should appear exactly once (deduped)")
-}
-
-func TestSearch_VectorFailure_FallsBackToFulltext(t *testing.T) {
+// TestSearch_ADegradedAnswerIsStillAnAnswer: the semantic backend being unavailable
+// must not make the librarian's search fail or return nothing. The path degrades rather
+// than failing — the answer is the exact and term matches, with Degraded set — and this
+// adapter reads it like any other answer.
+//
+// Its predecessor asserted the same guarantee against the deleted route, where an
+// unavailable vector searcher was caught here and the lexical half returned alone. The
+// guarantee is the path's now, and this is what it looks like from the reader's side.
+func TestSearch_ADegradedAnswerIsStillAnAnswer(t *testing.T) {
 	s := newStore(t)
 	project(t, s, "ns", "proj")
 	write(t, s, "ns", "proj", "x.md", "findable content here")
@@ -108,17 +103,27 @@ func TestSearch_VectorFailure_FallsBackToFulltext(t *testing.T) {
 		t.Fatal("WAL drain")
 	}
 
-	vec := &fakeVectorSearcher{
-		err: errors.New("embed API timeout"),
-	}
+	hs := &fakeAnswerer{res: storage.HybridSearchResult{
+		Answer: storage.Answer{
+			Matches: []storage.SearchMatch{{Path: "x.md", Match: "exact", Snippet: "findable content here"}},
+			Terms:   storage.TermCoverage{Present: []string{"findable"}, Known: true},
+		},
+		Degraded: true,
+		Notice:   "Semantic search backend is unavailable; returning exact and term matches only.",
+	}}
 
-	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(vec)
+	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(hs)
 	hits, err := corpus.Search(context.Background(), "findable content", 10)
-	require.NoError(t, err, "vector failure must not propagate")
+	require.NoError(t, err, "a degraded search must not propagate as a failure")
 	require.Len(t, hits, 1)
 	assert.Equal(t, "x.md", hits[0].Path)
+	assert.False(t, corpus.CoverageOfLastSearch().Known,
+		"a degraded search reports UNKNOWN coverage whatever its answer's Terms say — "+
+			"the refusal must never fire on a measurement the degradation invalidated")
 }
 
+// TestSearch_ResultLimit: the librarian's own bound, which is the one thing this adapter
+// still applies to an answer — it has a context window to fit and the path does not.
 func TestSearch_ResultLimit(t *testing.T) {
 	s := newStore(t)
 	project(t, s, "ns", "proj")
@@ -129,17 +134,19 @@ func TestSearch_ResultLimit(t *testing.T) {
 		t.Fatal("WAL drain")
 	}
 
-	vec := &fakeVectorSearcher{
-		results: []storage.VectorSearchResult{
-			{Path: "extra1.md", Similarity: 0.8},
-			{Path: "extra2.md", Similarity: 0.7},
-		},
+	rows := make([]storage.SearchMatch, 0, 5)
+	for i := 0; i < 5; i++ {
+		rows = append(rows, storage.SearchMatch{
+			Path: fmt.Sprintf("file%d.md", i), Match: "exact", Snippet: "common keyword",
+		})
 	}
+	hs := &fakeAnswerer{res: answered(rows...)}
 
-	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(vec)
+	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(hs)
 	hits, err := corpus.Search(context.Background(), "common keyword", 3)
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(hits), 3, "should not exceed limit")
+	assert.Equal(t, 3, hs.gotLimit, "and the caller's limit reaches the path unchanged")
 }
 
 // TestSearch_SemanticMatch_Integration tests with a real embedding service.

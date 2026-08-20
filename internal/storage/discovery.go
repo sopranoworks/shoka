@@ -153,54 +153,77 @@ func (s *FSGitStorage) ListFilesSince(namespace, projectName, since string) ([]F
 	return changes, nil
 }
 
-// SearchFiles returns files whose name and/or content contain the query's text
-// (case-insensitive substring). searchIn is one of "filename", "content", or
-// "both" (default). Content matches include a short context snippet.
+// SearchFiles is mode:"exact": the files whose name and/or content contain the query's
+// text, case-insensitively, as a substring. searchIn is one of "filename", "content" or
+// "both" (default); from/to narrow which part of the corpus is asked.
 //
-// It is the walk's SINK for exact mode: it takes what the walk yields until it has
-// search.PhraseSeats of them and stops. The same walk is streamed by the hybrid path's
-// substring derivation, seated at the same number, which is what makes hybrid recall a
-// strict superset of exact recall rather than something that happens to hold — one walk,
-// one ceiling, two consumers.
+// # It is a DOOR, and the derivation is the path's
 //
-// The query arrives as a document.Query, which cannot be empty — NewQuery refused
-// it where the text entered — so the "query is required" check this function used
-// to make is a state its parameter cannot express.
-func (s *FSGitStorage) SearchFiles(namespace, projectName string, query document.Query, searchIn string, within search.Within) (ExactSearchResult, error) {
-	found, err := s.walkMatches(namespace, projectName, query, searchIn, within)
+// It raises the same question SearchFilesHybrid raises, of the same corpus, and derives
+// it once — ToCexact — then asks the set for its answer. There is no second assembly
+// here: no row is built, nothing is joined by path, nothing is re-sorted, counted or
+// trimmed. What used to be here was a sink that took the walk's matches until it had
+// PhraseSeats of them and built the result around them, which is the answer being made
+// in two places for two modes.
+//
+// # The contract clause the old arrangement was defended by
+//
+// docs/contracts/mcp-v1.md:512-516 says exact-mode JSON omits `match` and is unchanged
+// byte for byte since v1. That clause governs the OUTPUT and not the ROUTE. Where a
+// field is omitted is the boundary's business — the same division HybridSearchResult
+// already makes for Degraded and Notice — so the rows this returns carry the provenance
+// the walk gave them ("exact"), and the exact-mode serializers do not emit it. See
+// ExactRows, which is where that omission is written, and TestExactModeJSONIsUnchanged,
+// which compares the bytes.
+//
+// # What its answer says, and what it cannot say
+//
+// Matches and Truncated are exactly what they were: the substring matches in walk order,
+// at most search.PhraseSeats of them, and whether the walk had more to give than the
+// answer had room for. Terms — the third field of an answer — is Known=false here and
+// always will be: no term retrieval runs on this route, and reporting "no term of yours
+// is in this corpus" for a measurement nobody made is the one thing Coverage.Known
+// exists to prevent.
+func (s *FSGitStorage) SearchFiles(namespace, projectName, query, searchIn, from, to string) (Answer, error) {
+	// The corpus is bound here and resolved when Ask opens the field. As on the
+	// hybrid door, this is the last line that names a project.
+	corpus := s.corpusFor(namespace, projectName)
+	q, err := search.Ask(corpus, query, searchIn, search.ModeExact, 0, from, to)
 	if err != nil {
-		return ExactSearchResult{}, err
+		return Answer{}, err
 	}
-	out := ExactSearchResult{Matches: []SearchMatch{}}
-	for m := range found {
-		if len(out.Matches) >= search.PhraseSeats {
-			// The seats are taken and the walk had more. Saying so is the whole
-			// difference between an answer that is complete and one that stopped, and
-			// it is the one thing that can be recorded here for free: counting what
-			// was passed over would mean walking exactly what the seats exist to avoid
-			// walking.
-			out.Truncated = true
-			break
-		}
-		out.Matches = append(out.Matches, m)
+	found, err := q.ToCexact()
+	if err != nil {
+		return Answer{}, err
 	}
-	return out, nil
+	return found.MakeResult(), nil
 }
 
-// ExactSearchResult is what mode:"exact" answers: the matches, and whether the walk had
-// more to give than the answer has room for.
+// ExactRows is an exact-mode answer's rows as a BOUNDARY reports them.
 //
-// Truncated is a BOOLEAN and not a count, deliberately. A count of what was passed over
-// is a walk of every remaining matching file — the work search.PhraseSeats exists to
-// bound — so the honest choice is the fact that costs nothing to know. What a reader
-// does with it is theirs; what they could not do before is know it at all.
-type ExactSearchResult struct {
-	// Matches is the substring matches, in walk order, at most search.PhraseSeats of
-	// them. Never nil, so the wire shape is always a list.
-	Matches []SearchMatch
-	// Truncated is true when the walk found more than the answer holds. False is the
-	// ordinary case and means the answer is every match there is.
-	Truncated bool
+// mode:"exact" has carried three fields since v1 — path, snippet, offset — and
+// docs/contracts/mcp-v1.md:512-516 promises that has not changed. The derivation is the
+// substring walk and its rows say so ("exact"), which is true and is the answer's
+// business; emitting it is not, because a response that gained a field would not be the
+// response the clause names. So the provenance is cleared here, once, and both surfaces
+// that answer mode:"exact" — the MCP tool and the web UI's SEARCH_RESULT frame — clear
+// it through this.
+//
+// # What stops a future caller emitting `match` in exact mode
+//
+// Nothing structural, and that is stated rather than implied: SearchMatch has the field,
+// this returns the same type, and a caller that serialized an exact answer's Matches
+// directly would emit it. What guards it is a test that compares the response BYTES
+// before and after (TestExactModeJSONIsUnchanged, internal/tools) — which is the only
+// thing that can guard a promise about bytes anyway, since a type with the field
+// removed would still be serialized by somebody.
+func ExactRows(matches []SearchMatch) []SearchMatch {
+	out := make([]SearchMatch, len(matches))
+	for i, m := range matches {
+		m.Match = ""
+		out[i] = m
+	}
+	return out
 }
 
 // walkMatches is the substring walk, as a STREAM: every managed file whose name and/or

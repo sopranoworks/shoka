@@ -13,8 +13,8 @@ package libbench
 // that one method from the table, and pass everything else through untouched.
 //
 // WHY NOT REPLACE THE STORE. librariansrc.Corpus reaches the search machinery through
-// VectorSearcher/HybridSearcher — SearchFilesHybrid, VectorSearch, OrderHybrid, the chunk
-// index, BM25. A store without git would have to reimplement all of it, and a
+// HybridSearcher — SearchFilesHybrid, and behind it the whole path: the substring walk,
+// BM25, the chunk index, the fusion and the answer. A store without git would have to reimplement all of it, and a
 // reimplementation is by definition a change in what the librarian sees. The git write loop
 // is also 2.7s of a 675s build, so removing it is not a performance argument. The defect
 // was never that git is slow; it is that a thousand commits in 2.7 seconds land inside the

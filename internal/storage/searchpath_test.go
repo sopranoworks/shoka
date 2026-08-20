@@ -85,7 +85,7 @@ func searchSeats(t testing.TB, s *FSGitStorage, namespace, projectName string) i
 // most tests here have the matches as their subject and not whether the answer stopped
 // short; a test whose subject IS the ceiling calls SearchFiles and reads Truncated.
 func exactSearch(s *FSGitStorage, ns, proj string, q document.Query, in string) ([]SearchMatch, error) {
-	res, err := s.SearchFiles(ns, proj, q, in, search.Within{})
+	res, err := s.SearchFiles(ns, proj, q.Text(), in, "", "")
 	return res.Matches, err
 }
 

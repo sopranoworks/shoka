@@ -15,8 +15,8 @@ import (
 // them and not of the search.
 //
 // So this fixture configures NO embedder. SearchFilesHybrid then returns on its first
-// degrade, and what it measures is the substring walk, the BM25 half, withLexical and
-// OrderHybrid — which is where the degraded path's fusion runs.
+// degrade, and what it measures is the substring walk, the BM25 half and the answer the
+// merged set makes — which is where the degraded path's fusion runs.
 //
 // Same corpus, same size, same query as the other two, and the same absence of any
 // embedder, LLM, reranker or network call.
