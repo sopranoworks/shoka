@@ -428,16 +428,124 @@ func (c *C) admit(chunk document.Chunk, eval float64) error {
 // it is not is a count — see C.cut.
 func (c C) Cut() bool { return c.cut }
 
-// offered is which of this set's candidates the ANSWER holds: the ones themselves, how
-// many of them the RANKING placed, and whether any were left out for want of room.
+// place is one candidate as the ORDERING sees it.
 //
-// # It is the limit as a boundary condition of C -> R
+// Every field is a fact about the CANDIDATE — where the set holds it, whether a ranking
+// placed it, what the instruments measured for it, which retrieval found it. Nothing here
+// is a row's: no snippet, no matched span, no chunk position, no provenance string. That
+// is the whole reason the ordering can run over the whole population while a row is still
+// made only for a candidate the answer offers, and it is the answer to "does the ordering
+// need anything a candidate does not hold" — it does not.
+type place struct {
+	// key is the document's path. It is the middle tier's ordering key and nothing
+	// else's.
+	key string
+	// ranked is whether a RANKING placed this candidate — whether it sits inside the
+	// set's ranked prefix (C.rankedLen). It is settled over the whole set, so it is
+	// the same fact whatever the caller's limit is.
+	ranked bool
+	// exempt is whether the substring walk found the document. Such a candidate is
+	// offered whatever the limit is (docs/contracts/mcp-v1.md:535-538).
+	exempt bool
+	// scored is whether ANY instrument measured a number for the document. It is what
+	// separates the two outer tiers: a candidate nothing measured is present, last, and
+	// never sorted against a number it does not have.
+	scored bool
+	// lexical is whether the TERM instrument measured one. One of these anywhere in the
+	// population is what makes the search a two-axis search, which is the switch.
+	lexical bool
+	// sim is the cosine, and it is read only where it is the whole comparator — the
+	// no-lexical-signal case. See C.places for why a candidate carrying a term score is
+	// never asked for it.
+	sim float64
+}
+
+// places is every candidate of this set, as the ordering sees it. The WHOLE set: the
+// switch below, the tier a candidate falls in and the comparator within a tier are all
+// judgements about the search, and a judgement made over a survivor list is a judgement
+// made on part of its own evidence.
+//
+// # Every candidate is placed; not every instrument is asked
+//
+// Two of the four questions are free — what the meaning retrieval returned and what the
+// substring walk found are what those retrievals REMEMBER, a map lookup each. The other
+// two are reads: the term instrument takes a posting lookup for a path, and a document's
+// cosine, where no retrieval returned one, takes a read of its stored parts.
+//
+// So a candidate that the free two have already placed is not asked the other two. It is
+// placed when the search is already known to have a lexical axis (the comparator is then
+// rank and path, and no cosine is compared) AND the candidate is already known to be
+// scored (its tier is settled). Nothing either read could return can move it, and taking
+// one to reach a conclusion already in hand is the expense in the wrong place — which is
+// what measuring the whole-population ordering found.
+//
+// This is not the limit narrowing the evidence, and it is not evidence narrowing itself.
+// Every candidate is placed, by the whole of what places it. `anyLexical` only ever goes
+// false to true, so the one-axis case — where the cosine IS the order — skips nothing at
+// all: if the search turns out to have no lexical axis, every candidate went the long way.
+//
+// The rule for which number a document's cosine IS — the meaning retrieval's own for a
+// document it returned, the file's best part for any other — is C.rows's rule, applied
+// here to the same candidate, so no candidate is ever ordered by a number different from
+// the one its row reports.
+func (c C) places() []place {
+	corpus := c.q.in.corpus
+	ranking := c.rankedLen()
+	ps := make([]place, len(c.items))
+	anyLexical := false
+	for i, cd := range c.items {
+		key := cd.Key()
+		p := place{key: key, ranked: i < ranking}
+		// The two free ones first: what the retrievals remember, which is a map each
+		// and no read.
+		if meant, byMeaning := corpus.RetrievedByMeaning(key); byMeaning {
+			p.scored, p.sim = true, meant.Score
+		}
+		_, p.exempt = corpus.RetrievedByPhrase(key)
+		if anyLexical && p.scored {
+			// Placed, and by the whole of what places it. The search is already known
+			// to have a lexical axis, so the comparator is rank and path; and this
+			// candidate is already known to be scored, so its tier is settled. Neither
+			// number below can move it, and asking for one would be a read taken to
+			// reach a conclusion these two lines already hold.
+			//
+			// `anyLexical` only ever goes false to true, so a candidate reached by this
+			// line was reached while it was true and it is true at the end. Which is
+			// why the one-axis case skips nothing: if the search turns out to have no
+			// lexical axis, every candidate went the long way.
+			ps[i] = p
+			continue
+		}
+		if _, measured := corpus.RetrievedByTerms(key); measured {
+			p.scored, p.lexical, anyLexical = true, true, true
+		} else if p.exempt || cd.chunk.Resolved() {
+			if best, measured := corpus.BestPart(c.q, key); measured {
+				p.scored, p.sim = true, best.Score
+			}
+		}
+		ps[i] = p
+	}
+	return ps
+}
+
+// arranged is the answer's candidates: every one of this set's, in the order the answer
+// offers them, with the ones past the caller's limit left out.
+//
+// # The limit is the LAST step
+//
+// The ordering runs first and over everything (C.places, orderByRanking); this walks what
+// it produced and stops taking additions once there are `limit` of them. A cut removes
+// what an answer offers — it does not change what the answer's ordering is a ranking OF —
+// so nothing the ordering decided was decided on a population this had already shaped.
+// The arrangement before it ran the other way round, and the ordering's switch changed
+// meaning as a result (see TestTheOrderingsSwitchIsSettledByEveryCandidate).
+//
+// # `limit` is not a seat count and nothing here is one
 //
 // `limit` is the caller's number and it is the ANSWER's: how many documents the reader is
-// offered that the substring walk did not find. It is not a seat count and nothing here
-// touches one — the three seat counts bound what a SET holds and are fixed where the set
-// is opened, so no set is ever opened with a number a request supplied. This runs after
-// every set is closed and it only removes.
+// offered that the substring walk did not find. The three seat counts bound what a SET
+// holds and are fixed where the set is opened, so no set is ever opened with a number a
+// request supplied. This runs after every set is closed and it only removes.
 //
 // # It returns candidates and not a set, and that is the point
 //
@@ -445,25 +553,14 @@ func (c C) Cut() bool { return c.cut }
 // made from these candidates and then they are gone. A set built here would be a second
 // installation of an order and a membership, which is precisely what the entry rule's
 // reEmitters allowlist exists to keep to the three stages that reorder (C.MMR, C.RRF,
-// C.rerank) — and this reorders nothing.
+// C.rerank).
 //
 // # The exemption is a rule about what is RECEIVED
 //
 // A document the substring walk found is offered whatever the limit is
 // (docs/contracts/mcp-v1.md:535-538), so hybrid recall is a strict superset of exact
 // recall. That is written here, where the answer decides what it holds, rather than as a
-// condition inside a loop that builds every row and then removes some of them. Which
-// documents the walk found is asked of the walk (Corpus.RetrievedByPhrase) — the same
-// question a row asks for its provenance, and for the same reason: a candidate names no
-// retrieval.
-//
-// # Why the set's order is the order the additions are counted in
-//
-// The additions are exactly the candidates no phrase retrieval found, and every one of
-// them is in the RANKING — C.Then puts the ranked side first and appends only what the
-// substring walk found that the ranking did not. So the additions occupy the leading
-// prefix, in the order the fusion put them in, which is the order "the first `limit`
-// additions" names.
+// condition inside a loop that builds every row and then removes some of them.
 //
 // # And the last return value is the whole of the reporting
 //
@@ -471,41 +568,48 @@ func (c C) Cut() bool { return c.cut }
 // the answer holds. The two sources stay separate until MakeResult adds them, which is why
 // a full POOL still does not reach a reader as `truncated` — a pool's seats are not this
 // number and filling them removes nothing from an answer.
-func (c C) offered(limit int) ([]Candidate, int, bool) {
+func (c C) arranged(limit int) ([]Candidate, bool) {
 	if limit <= 0 {
 		limit = DefaultAdditions
 	}
-	corpus := c.q.in.corpus
-	ranking := c.rankedLen()
-	held := make([]Candidate, 0, len(c.items))
-	ranked, additions, past := 0, 0, false
-	for i, cd := range c.items {
-		if _, byPhrase := corpus.RetrievedByPhrase(cd.Key()); !byPhrase {
-			if additions >= limit {
+	ps := c.places()
+	order := orderByRanking(ps)
+
+	// Whether there is anything to do, decided before anything is allocated. If the
+	// ordering placed every candidate where the set already held it and the additions
+	// fit, the answer's candidates ARE the set's, and building a second slice would be
+	// a copy of the whole set made to hand back the order it already had. That is every
+	// mode:"exact" answer — a substring walk retrieves one way, so nothing is scored,
+	// nothing sorts and every candidate is exempt — and d3961a8 measured what such a
+	// copy costs on exactly that path.
+	moved, additions := false, 0
+	for at, i := range order {
+		if i != at {
+			moved = true
+		}
+		if !ps[i].exempt {
+			additions++
+		}
+	}
+	if !moved && additions <= limit {
+		return c.items, false
+	}
+
+	held := make([]Candidate, 0, len(order))
+	kept, past := 0, false
+	for _, i := range order {
+		if !ps[i].exempt {
+			if kept >= limit {
 				// Not a fault and not a stop: the walk continues because a substring
 				// match may sit behind this one, and one of those is never left out.
 				past = true
 				continue
 			}
-			additions++
+			kept++
 		}
-		if i < ranking {
-			// The survivors of the ranked prefix are still a prefix — nothing is
-			// reordered here, only dropped — so counting them is the whole of what
-			// the ordering needs to know.
-			ranked++
-		}
-		held = append(held, cd)
+		held = append(held, c.items[i])
 	}
-	if !past {
-		// Nothing was left out, so nothing was decided: the answer's candidates ARE
-		// the set's, and the copy above is a copy of the whole ranking made to hand
-		// back the same order it already had. This is the ordinary case — every
-		// mode:"exact" answer and every hybrid answer whose additions fit — and the
-		// slice is read by one caller (C.rows) and discarded.
-		return c.items, ranking, false
-	}
-	return held, ranked, past
+	return held, past
 }
 
 // rankedLen is how many of the leading candidates a RANKING placed — the prefix an answer

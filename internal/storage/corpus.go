@@ -55,6 +55,32 @@ type projectCorpus struct {
 	// candidate.
 	termSrc termSource
 	qterms  []string
+	// qidfs is the inverse document frequency of each query term, which is a property
+	// of the QUESTION and the corpus and of no document. It is built once, where the
+	// instrument is opened, because scoring a path used to build it again — one map per
+	// ask, for a map whose contents cannot change while this corpus lives.
+	qidfs map[string]float64
+
+	// term is what the instrument above measures for a path, by path, kept from the
+	// first time anything asked.
+	//
+	// Same shape and the same reason as `best`. The comment above says a TABLE of what
+	// the retrieval measured would grow with a term's document frequency, and that is
+	// true of the STREAM, which offers every document its terms name. It is not true of
+	// this: what is asked for is the documents that reached the ANSWER, which the seats
+	// bound, and each of them is now asked for at least twice — once where the ordering
+	// places the whole population and once more where a row it offers reports the
+	// number.
+	//
+	// What one ask costs is a posting lookup in the term index, which is a read. Paying
+	// it per ask made ordering the whole population cost a read per candidate per
+	// judgement; paying it per path makes it a read per candidate, once.
+	//
+	// A zero is remembered as a zero, and it is the map's presence and not the value
+	// that says the question was asked: a document at score 0 and a document no query
+	// term occurs in are the same to a reader (both report no measurement) and different
+	// here (only the second is free to recompute).
+	term map[string]float64
 
 	// phrase is what the substring walk retrieved, by path: the position it found and
 	// the words there, exactly as it handed them to the gate. Same reason again — the
@@ -121,6 +147,7 @@ func (c *projectCorpus) Open() (search.Identity, error) {
 	c.meaning = make(map[string]search.Retrieved)
 	c.phrase = make(map[string]search.Retrieved)
 	c.best = make(map[string]pathChunkView)
+	c.term = make(map[string]float64)
 	// What the field then holds as its own. The corpus is asked once, here, because
 	// this is the moment the project was resolved; afterwards the field can say which
 	// corpus it is without this value existing at all.
@@ -200,6 +227,9 @@ func (c *projectCorpus) Terms(q search.Q) (iter.Seq[search.Retrieved], search.Co
 		return func(func(search.Retrieved) bool) {}, search.Coverage{}
 	}
 	c.termSrc, c.qterms = src, qterms
+	// The idfs, built once, here: they are a function of the query terms and the
+	// corpus, both settled at this line, and scoring a path rebuilt them per ask.
+	c.qidfs = idfsOf(src, qterms)
 	// Read off the same df map the stream is about to be pulled from — no second
 	// traversal, and nothing walked that the retrieval was not going to walk.
 	cov := coverageOf(src, qterms)
@@ -415,10 +445,22 @@ func (c *projectCorpus) RetrievedByMeaning(path string) (search.Retrieved, bool)
 // Asking the instrument rather than reading a table is what lets the retrieval offer every
 // document of a common term without remembering any of them.
 func (c *projectCorpus) RetrievedByTerms(path string) (float64, bool) {
+	// No instrument means no measurement, for every path — a property of the SEARCH,
+	// settled before the first ask and unable to change while this corpus lives. It is
+	// answered ahead of the memo for the same reason bestChunkFor answers its two ahead
+	// of `best`: a memo of "nothing to measure" is a map insert per ask to reach a
+	// conclusion this line states for free, and mode:"exact" is the route where that is
+	// the whole population.
 	if c.termSrc == nil {
 		return 0, false
 	}
-	v := scoreOf(c.termSrc, c.qterms, path)
+	v, asked := c.term[path]
+	if !asked {
+		v = scoreWith(c.termSrc, c.qterms, c.qidfs, "", path)
+		if c.term != nil {
+			c.term[path] = v
+		}
+	}
 	if v <= 0 {
 		return 0, false
 	}
