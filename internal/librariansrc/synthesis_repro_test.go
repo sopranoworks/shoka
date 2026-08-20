@@ -22,7 +22,8 @@ func TestReproSynthesisFiller(t *testing.T) {
 	if os.Getenv("SHOKA_REPRO") != "1" {
 		t.Skip("set SHOKA_REPRO=1 to run the live synthesis-filler reproduction")
 	}
-	backend := configuredBackend(t, false)
+	backend := configuredBackend(t, "the synthesis-6doc reproduction: whether a broad multi-part "+
+		"question over six design documents still returns a content-free greeting")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
 	defer cancel()
