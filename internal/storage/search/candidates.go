@@ -497,6 +497,14 @@ func (c C) offered(limit int) ([]Candidate, int, bool) {
 		}
 		held = append(held, cd)
 	}
+	if !past {
+		// Nothing was left out, so nothing was decided: the answer's candidates ARE
+		// the set's, and the copy above is a copy of the whole ranking made to hand
+		// back the same order it already had. This is the ordinary case — every
+		// mode:"exact" answer and every hybrid answer whose additions fit — and the
+		// slice is read by one caller (C.rows) and discarded.
+		return c.items, ranking, false
+	}
 	return held, ranked, past
 }
 
