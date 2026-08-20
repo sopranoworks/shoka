@@ -251,13 +251,16 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 	return c.hybridSearch(ctx, c.vec, query, limit)
 }
 
-// hybridSearch is the production path: one call that runs both halves, scores
-// EVERY lexical hit with a real cosine (no floor, so a low-similarity exact match
-// stays visible and distinguishable rather than being assumed relevant), and
-// returns them already ranked — each half de-duplicated on its own scale, the two
-// fused, and a judge given the last word where one is installed. The librarian and
-// the search_files tool get that ordering from the same function, so the two tools
-// cannot rank a corpus differently.
+// hybridSearch is what a search WITH a searcher is: one call that runs every
+// derivation, scores EVERY lexical hit with a real cosine (no floor, so a
+// low-similarity exact match stays visible and distinguishable rather than being
+// assumed relevant), and hands back one ranked answer — each half de-duplicated on its
+// own scale, the two fused, and a judge given the last word where one is installed.
+// The librarian and the search_files tool get that ordering from the same function, so
+// the two tools cannot rank a corpus differently.
+//
+// It was called "the production path" while there was another one to be it instead of;
+// there is not.
 //
 // The librarian differs from the search_files tool surface in one way, and it is
 // deliberate: the tool never drops a lexical hit, whereas the librarian must fit a
