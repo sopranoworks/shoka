@@ -23,13 +23,36 @@ type Config struct {
 }
 
 // Event is the JSON payload POSTed to subscribed webhooks.
+//
+// # OldNamespace / OldProject, and what their absence means
+//
+// Three of the events this carries are RELOCATIONS — project_moved, project_renamed and
+// namespace_renamed — and for those, Namespace/Project name where the thing is NOW. Where
+// it was before is the one question such an event exists to answer, and without these
+// fields the delivered body could not: a subscriber saw a project appear at a new address
+// and had no way to learn which project it had been.
+//
+// Absent means the event carries no origin, and that is the whole of it. Five of the eight
+// events are not relocations and never set them, so their bodies are unchanged. The sixth
+// case is namespace_renamed, which relocates a NAMESPACE: it sets OldNamespace and leaves
+// OldProject absent, because no project changed name and naming one would be an origin
+// nothing moved from.
+//
+// Both are omitempty, so this is an added field under the contract's stability rules
+// (docs/contracts/mcp-v1.md:35-43) — non-breaking — and nothing is renamed. A body that
+// gains a field signs to a different HMAC than the same event would have signed to before,
+// which is correct: the signature covers the exact bytes delivered (§ 6's recipe), so a
+// verifier that recomputes over what it received is unaffected, and one that had cached a
+// signature for a body it no longer receives was never doing verification.
 type Event struct {
-	Event      string    `json:"event"`
-	Namespace  string    `json:"namespace"`
-	Project    string    `json:"project"`
-	Path       string    `json:"path,omitempty"`
-	CommitHash string    `json:"commit_hash,omitempty"`
-	Timestamp  time.Time `json:"timestamp"`
+	Event        string    `json:"event"`
+	Namespace    string    `json:"namespace"`
+	Project      string    `json:"project"`
+	Path         string    `json:"path,omitempty"`
+	CommitHash   string    `json:"commit_hash,omitempty"`
+	Timestamp    time.Time `json:"timestamp"`
+	OldNamespace string    `json:"old_namespace,omitempty"`
+	OldProject   string    `json:"old_project,omitempty"`
 }
 
 type hook struct {

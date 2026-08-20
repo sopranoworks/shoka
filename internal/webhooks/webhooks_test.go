@@ -108,3 +108,50 @@ func TestEmit_FailureDoesNotBlockOrPanic(t *testing.T) {
 		t.Fatal("Emit/Wait blocked on a failing webhook")
 	}
 }
+
+// TestEmit_ARelocationDeliversItsOrigin is the delivered BODY, over the wire, for the two
+// halves of the rule: a relocation names where it came from, and an event that relocates
+// nothing serializes exactly as it did before the fields existed.
+//
+// The bytes are compared and not unmarshalled into a struct: a subscriber parses bytes,
+// and "the key is absent" is a fact about them that a round-trip through this package's
+// own type cannot express.
+func TestEmit_ARelocationDeliversItsOrigin(t *testing.T) {
+	bodies := make(chan []byte, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies <- b
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	at := time.Date(2026, 8, 20, 11, 22, 33, 44, time.UTC)
+	n := New([]Config{{Name: "t", URL: srv.URL, Events: []string{"project_moved", "project_created"}}})
+
+	n.Emit(Event{Event: "project_moved", Namespace: "newns", Project: "proj",
+		OldNamespace: "oldns", OldProject: "proj", Timestamp: at})
+	n.Wait()
+	select {
+	case got := <-bodies:
+		want := `{"event":"project_moved","namespace":"newns","project":"proj","timestamp":"2026-08-20T11:22:33.000000044Z","old_namespace":"oldns","old_project":"proj"}`
+		if string(got) != want {
+			t.Fatalf("project_moved body:\n got %s\nwant %s", got, want)
+		}
+	default:
+		t.Fatal("project_moved was not delivered")
+	}
+
+	n.Emit(Event{Event: "project_created", Namespace: "ns", Project: "proj", Timestamp: at})
+	n.Wait()
+	select {
+	case got := <-bodies:
+		// Byte for byte what the six-field body produced: an event that relocates
+		// nothing carries no origin, and the two keys are absent rather than empty.
+		want := `{"event":"project_created","namespace":"ns","project":"proj","timestamp":"2026-08-20T11:22:33.000000044Z"}`
+		if string(got) != want {
+			t.Fatalf("project_created body:\n got %s\nwant %s", got, want)
+		}
+	default:
+		t.Fatal("project_created was not delivered")
+	}
+}
