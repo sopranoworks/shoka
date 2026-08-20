@@ -42,8 +42,8 @@ func TestChunkWindowDiag(t *testing.T) {
 	require.NotEmpty(t, dataDir, "SHOKA_DIAG_DATA must point at a COPY of a data directory")
 	ns := chunkEnv("SHOKA_CHUNKWIN_NS", "gitcote")
 	proj := chunkEnv("SHOKA_CHUNKWIN_PROJ", "development")
-	baseURL := chunkEnv("SHOKA_CHUNKWIN_BASE", "http://localhost:11434/v1")
-	embedModel := chunkEnv("SHOKA_CHUNKWIN_EMBED", "nomic-embed-text")
+	baseURL := chunkEnv("SHOKA_CHUNKWIN_BASE", diagBase())
+	embedModel := chunkEnv("SHOKA_CHUNKWIN_EMBED", diagEmbed())
 	queries := strings.Split(chunkEnv("SHOKA_CHUNKWIN_QUERY", "GitCote bare|CreateRepo bare"), "|")
 	// Passages whose position matters: the statement of the current value, and the
 	// superseded one. Given as substrings so nothing about this corpus is compiled in.
@@ -57,7 +57,7 @@ func TestChunkWindowDiag(t *testing.T) {
 			detail[p] = true
 		}
 	}
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()

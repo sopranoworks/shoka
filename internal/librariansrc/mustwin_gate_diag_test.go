@@ -38,17 +38,17 @@ const mustWinGate3Questions = 4
 
 func mustWinConfig(t *testing.T) libbench.Config {
 	t.Helper()
-	cfg := libbench.DefaultConfig
+	cfg := defaultBenchConfig(t)
 	cfg.Name = "mustwin"
 	cfg.Vector = true
-	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
-	cfg.Model = slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
+	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
+	cfg.Model = slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", diagBase())
 	cfg.Rerank = true
 	cfg.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", "http://localhost:11444/v1/rerank")
 	cfg.RerankModel = slotEnv("SHOKA_DIAG_RERANK_MODEL", "")
 	cfg.CanonicalizeState = true
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 	return cfg
 }
 

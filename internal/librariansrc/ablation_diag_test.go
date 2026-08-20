@@ -117,7 +117,7 @@ func TestAblationLive(t *testing.T) {
 	spec.Seed = seed
 
 	if os.Getenv("OPENAI_API_KEY") == "" {
-		t.Setenv("OPENAI_API_KEY", "ablate")
+		diagKey(t)
 	}
 	// Shared across every arm: identical chunk text embeds once, and the arms after the
 	// first pay inference only.
@@ -125,9 +125,9 @@ func TestAblationLive(t *testing.T) {
 	outDir := ablStr("SHOKA_ABLATE_OUT", "")
 
 	for _, arm := range arms {
-		cfg := libbench.DefaultConfig
+		cfg := defaultBenchConfig(t)
 		cfg.Vector = true
-		cfg.EmbedModel = ablStr("SHOKA_ABLATE_EMBED", "nomic-embed-text")
+		cfg.EmbedModel = ablStr("SHOKA_ABLATE_EMBED", diagEmbed())
 		arm.mutate(&cfg)
 		cfg.Name = arm.name
 		// Every arm asks from the same canonical backend state. Without this, a

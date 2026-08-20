@@ -61,8 +61,8 @@ func TestEmbedBatchIdentity(t *testing.T) {
 	require.NoError(t, err)
 	t.Logf("corpus seed %016x — %d documents", corpus.Seed, len(corpus.Docs))
 
-	base := embreakEnv("SHOKA_EMBIDENT_BASE", "http://localhost:11434/v1")
-	model := embreakEnv("SHOKA_EMBIDENT_EMBED", "nomic-embed-text")
+	base := embreakEnv("SHOKA_EMBIDENT_BASE", diagBase())
+	model := embreakEnv("SHOKA_EMBIDENT_EMBED", diagEmbed())
 	real, rerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: base, Model: model})
 	require.NoError(t, rerr)
 	batcher, ok := real.(llm.BatchEmbedder)

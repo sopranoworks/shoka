@@ -87,9 +87,9 @@ func corrCorpus(t *testing.T, ctx context.Context) (*storage.FSGitStorage, *libr
 	require.NotEmpty(t, dataDir, "SHOKA_DIAG_DATA must point at a COPY of a data directory")
 	ns := slotEnv("SHOKA_DIAG_NS", "gitcote")
 	proj := slotEnv("SHOKA_DIAG_PROJ", "development")
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
+	diagKey(t)
 
 	s, err := storage.NewFSGitStorage(dataDir)
 	require.NoError(t, err)
@@ -377,8 +377,8 @@ func TestCorrectiveSynthesis(t *testing.T) {
 
 	question := slotEnv("SHOKA_DIAG_QUESTION", theBareQuestion)
 	target := slotEnv("SHOKA_DIAG_TARGET", theBareCorrective)
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	model := slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	model := slotEnv("SHOKA_DIAG_MODEL", diagModel())
 	rerankURL := slotEnv("SHOKA_DIAG_RERANK_URL", "http://localhost:11444/v1/rerank")
 	rerankModel := slotEnv("SHOKA_DIAG_RERANK_MODEL", "")
 	outDir := slotEnv("SHOKA_DIAG_OUT", t.TempDir())

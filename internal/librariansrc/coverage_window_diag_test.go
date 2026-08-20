@@ -40,9 +40,9 @@ func TestCoverageWindowDiag(t *testing.T) {
 	require.NotEmpty(t, dataDir, "SHOKA_DIAG_DATA must point at a COPY of a data directory")
 	ns := slotEnv("SHOKA_DIAG_NS", "rohrpost")
 	proj := slotEnv("SHOKA_DIAG_PROJ", "rohrpost-dev")
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
+	diagKey(t)
 
 	s, err := storage.NewFSGitStorage(dataDir)
 	require.NoError(t, err)

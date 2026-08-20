@@ -87,8 +87,8 @@ func TestGeneratedCorpusCost(t *testing.T) {
 	}
 
 	// 3. Embedding. The model must already be resident — this never pulls or loads one.
-	base := gencostEnv("SHOKA_GENCOST_BASE", "http://localhost:11434/v1")
-	model := gencostEnv("SHOKA_GENCOST_EMBED", "nomic-embed-text")
+	base := gencostEnv("SHOKA_GENCOST_BASE", diagBase())
+	model := gencostEnv("SHOKA_GENCOST_EMBED", diagEmbed())
 	e, err := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: base, Model: model})
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Minute)

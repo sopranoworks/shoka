@@ -3,10 +3,12 @@ package librariansrc
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -149,25 +151,53 @@ func TestSearch_ResultLimit(t *testing.T) {
 	assert.Equal(t, 3, hs.gotLimit, "and the caller's limit reaches the path unchanged")
 }
 
-// TestSearch_SemanticMatch_Integration tests with a real embedding service.
-// Requires LM Studio running at localhost:1234 with an embedding model.
-// Skipped when unavailable.
+// TestSearch_SemanticMatch_Integration tests with a REAL embedding service: the
+// one the deployment configures under librarian.classifier, read from the
+// server's own config file. It named LM Studio's
+// `text-embedding-nomic-embed-text-v1.5` at localhost:1234 until 2026-08-20 — a
+// backend this deployment does not run, which meant the test had been skipping
+// silently for as long as the environment has used ollama.
+//
+// Skipped when nothing is configured, when the endpoint is unreachable, or when
+// the configured embedder is not resident: like every live test here, it must not
+// be the thing that loads a model.
 func TestSearch_SemanticMatch_Integration(t *testing.T) {
+	backend, cerr := livecfg.Resolve()
+	if cerr != nil {
+		t.Skipf("no configured librarian backend: %v", cerr)
+	}
+	emb := backend.Classifier
+	if emb.Model == "" {
+		t.Skipf("%s configures no classifier embedding_model", backend.Source)
+	}
+	if strings.TrimSpace(emb.BaseURL) == "" {
+		t.Skipf("%s configures no endpoint for the embedder; this test calls local endpoints only", backend.Source)
+	}
+	if present, names := (livecfg.Backend{Provider: emb.Provider}).KeyPresent(); !present {
+		t.Skipf("no credential in the environment for provider %q (the SDK reads %s)", emb.Provider, strings.Join(names, " or "))
+	}
+
+	ctx := context.Background()
+	loaded, known, perr := livecfg.Resident(ctx, emb.BaseURL, emb.Model)
+	if perr != nil {
+		t.Skipf("configured embedder endpoint %s not reachable: %v", livecfg.Origin(emb.BaseURL), perr)
+	}
+	if known && !loaded {
+		t.Skipf("configured embedder %q is not resident at %s (holding %v); this test does not load a model",
+			emb.Model, livecfg.Origin(emb.BaseURL), livecfg.ResidentNames(ctx, emb.BaseURL))
+	}
+
 	embedCfg := llm.LLMConfig{
-		Provider: "openai",
-		BaseURL:  "http://localhost:1234/v1",
-		Model:    "text-embedding-nomic-embed-text-v1.5",
+		Provider: emb.Provider,
+		BaseURL:  emb.BaseURL,
+		Model:    emb.Model,
 	}
 	embedder, err := llm.NewEmbedder(embedCfg)
 	if err != nil {
 		t.Skipf("cannot create embedder: %v", err)
 	}
-
-	// Test connectivity
-	ctx := context.Background()
-	_, embedErr := embedder.Embed(ctx, "test")
-	if embedErr != nil {
-		t.Skipf("LM Studio not available at localhost:1234: %v", embedErr)
+	if _, embedErr := embedder.Embed(ctx, "test"); embedErr != nil {
+		t.Skipf("configured embedder %q at %s did not answer: %v", emb.Model, emb.BaseURL, embedErr)
 	}
 
 	// Set up storage with vector config
@@ -185,7 +215,7 @@ func TestSearch_SemanticMatch_Integration(t *testing.T) {
 	// Configure vector index and embed all files
 	s.SetVectorConfig(&storage.VectorIndexConfig{
 		Embedder: embedder,
-		Model:    "text-embedding-nomic-embed-text-v1.5",
+		Model:    emb.Model,
 	})
 	s.StartVectorWorker(ctx, 0)
 

@@ -119,8 +119,8 @@ func TestNotFoundMatrix(t *testing.T) {
 		t.Skip("SHOKA_NF_OUT unset — planted-case matrix, not part of the gate")
 	}
 	require.NoError(t, os.MkdirAll(out, 0o755))
-	model := denv("SHOKA_NF_MODEL", "gpt-oss:20b")
-	base := denv("SHOKA_NF_BASE", "http://localhost:11434/v1")
+	model := denv("SHOKA_NF_MODEL", diagModel())
+	base := denv("SHOKA_NF_BASE", diagBase())
 	trials := 2
 	if v := os.Getenv("SHOKA_NF_TRIALS"); v != "" {
 		_, _ = fmt.Sscanf(v, "%d", &trials)
@@ -129,7 +129,7 @@ func TestNotFoundMatrix(t *testing.T) {
 
 	cfg := libbench.Config{
 		Name: "nf", Provider: "openai", BaseURL: base, Model: model,
-		EmbedModel: "nomic-embed-text", MaxSteps: 8, Vector: true,
+		EmbedModel: diagEmbed(), MaxSteps: 8, Vector: true,
 	}
 	// The planted matrix must behave the same with a reranker configured as without one.
 	// Absent, this is the harness that recorded the reference numbers.

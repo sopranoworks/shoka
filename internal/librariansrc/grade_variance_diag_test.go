@@ -247,11 +247,11 @@ func TestGradeVarianceCapture(t *testing.T) {
 	require.True(t, s.WaitForWAL(20*time.Minute))
 
 	if os.Getenv("OPENAI_API_KEY") == "" {
-		t.Setenv("OPENAI_API_KEY", "gvar")
+		diagKey(t)
 	}
-	cfg := libbench.DefaultConfig
+	cfg := defaultBenchConfig(t)
 	cfg.Vector = true
-	cfg.EmbedModel = slotEnv("SHOKA_GVAR_EMBED", "nomic-embed-text")
+	cfg.EmbedModel = slotEnv("SHOKA_GVAR_EMBED", diagEmbed())
 
 	raw, err := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
 	require.NoError(t, err)

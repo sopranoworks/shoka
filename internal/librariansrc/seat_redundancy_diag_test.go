@@ -60,9 +60,9 @@ func TestSeatRedundancy(t *testing.T) {
 	if os.Getenv("SHOKA_REDUND") == "" {
 		t.Skip("SHOKA_REDUND unset — retrieval measurement, not part of the gate")
 	}
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
-	t.Setenv("OPENAI_API_KEY", "redund")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Minute)
 	defer cancel()

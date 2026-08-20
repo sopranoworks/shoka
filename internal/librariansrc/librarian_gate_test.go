@@ -2,21 +2,25 @@ package librariansrc_test
 
 import (
 	"context"
-	"net"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
-// These TestLibrarianGate_* tests are an OPT-IN model-evaluation harness targeting
-// LM Studio (localhost:1234) with a controlled model + embedder over an MMLU/
-// QuALITY/legalbench haystack downloaded from HuggingFace. They are deliberately
-// allowed to SKIP when LM Studio is absent (they are NOT the live-tool health gate,
-// which is TestLibrarianGate_LiveBackend), and they cannot run 30× under
-// -race -count=30 (HuggingFace + minutes of inference).
+// These TestLibrarianGate_* tests are an OPT-IN model-evaluation harness running a
+// controlled model + embedder over an MMLU/QuALITY/legalbench haystack downloaded
+// from HuggingFace. They are deliberately allowed to SKIP when the backend is
+// absent (they are NOT the live-tool health gate, which is
+// TestLibrarianGate_LiveBackend), and they cannot run 30× under -race -count=30
+// (HuggingFace + minutes of inference).
+//
+// They used to target LM Studio at localhost:1234 with `qwen3-1.7b` and an
+// embedder name, all three written into this file — a backend this deployment has
+// never run, kept alive only by the fact that an absent endpoint skips quietly.
+// They now evaluate whatever the deployment configures, so a run of them measures
+// the model the product actually uses.
 //
 // Post-fold-in they are thin callers of libbench.RunTrial with the mmlu-* bench
 // cases — the corpus builders, dataset loaders, and scorers now live in libbench
@@ -29,44 +33,38 @@ var (
 	gateSynthesisRan  atomic.Bool
 )
 
-// gateLMStudioConfig resolves the LM Studio bench config from the same env knobs
-// the historical gate used, dials it, and returns whether it is reachable.
-func gateLMStudioConfig(t *testing.T) (libbench.Config, bool) {
+// gateBenchConfig builds the eval config from the CONFIGURED backend, applying the
+// same preconditions every live test here applies (see configuredBackend): a
+// configured model, a local endpoint, a credential in the environment,
+// reachability, and residency. The vector arm needs the classifier's embedding
+// model, which the same config file states; without one there is nothing to build
+// the production corpus with and the case skips.
+func gateBenchConfig(t *testing.T) libbench.Config {
 	t.Helper()
-	baseURL := envOrLive("LIBRARIAN_LMSTUDIO_BASE_URL", "http://localhost:1234/v1")
-	model := envOrLive("LIBRARIAN_LMSTUDIO_MODEL", "qwen3-1.7b")
-	embed := envOrLive("LIBRARIAN_EMBED_MODEL", "text-embedding-nomic-embed-text-v1.5")
-
-	conn, err := net.DialTimeout("tcp", hostPort(baseURL), 500*time.Millisecond)
-	if err != nil {
-		return libbench.Config{}, false
+	backend := configuredBackend(t, false)
+	if backend.Classifier.Model == "" {
+		t.Skipf("%s configures no classifier embedding_model; these cases need the production vector corpus", backend.Source)
 	}
-	_ = conn.Close()
-	t.Setenv("OPENAI_API_KEY", "lm-studio")
-
 	return libbench.Config{
-		Name:       "lmstudio/" + model,
-		Provider:   llm.ProviderOpenAI,
-		BaseURL:    baseURL,
-		Model:      model,
-		EmbedModel: embed,
+		Name:       backend.Provider + "/" + backend.Model,
+		Provider:   backend.Provider,
+		BaseURL:    backend.BaseURL,
+		Model:      backend.Model,
+		EmbedModel: backend.Classifier.Model,
 		Vector:     true,
 		MaxSteps:   0, // librarian's own default
-	}, true
+	}
 }
 
 func runGateCase(t *testing.T, caseName string) {
 	t.Helper()
-	cfg, ok := gateLMStudioConfig(t)
-	if !ok {
-		t.Skipf("LM Studio not reachable at %s", cfg.BaseURL)
-	}
+	cfg := gateBenchConfig(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Second)
 	defer cancel()
 
 	rec := libbench.RunTrial(ctx, cfg, libbench.Cases[caseName])
 	if rec.Excluded {
-		t.Skipf("LM Studio trial did not complete (env): %s", rec.Error)
+		t.Skipf("trial did not complete (env): %s", rec.Error)
 	}
 	t.Logf("case=%s correct=%v score=%.2f details=%v", caseName, rec.Grade.Correct, rec.Grade.Score, rec.Grade.Details)
 	t.Logf("answer(raw): %q", truncateLive(rec.RawAnswer, 400))

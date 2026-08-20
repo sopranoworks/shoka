@@ -38,12 +38,12 @@ func TestColdStartDiag(t *testing.T) {
 
 	ns := slotEnv("SHOKA_DIAG_NS", "rohrpost")
 	proj := slotEnv("SHOKA_DIAG_PROJ", "rohrpost-dev")
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	model := slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	model := slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	question := slotEnv("SHOKA_DIAG_QUESTION",
 		"What format does a rohrpost Order ID have, and does the minter handle collisions?")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()

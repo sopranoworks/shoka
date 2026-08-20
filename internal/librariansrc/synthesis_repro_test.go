@@ -2,12 +2,11 @@ package librariansrc_test
 
 import (
 	"context"
-	"net"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 // TestReproSynthesisFiller reproduces the generation-stage failure the
@@ -20,29 +19,19 @@ import (
 // Gated behind SHOKA_REPRO=1 (needs the local LLM); a diagnostic harness, not part
 // of the normal gate.
 func TestReproSynthesisFiller(t *testing.T) {
-	if envOrLive("SHOKA_REPRO", "") != "1" {
+	if os.Getenv("SHOKA_REPRO") != "1" {
 		t.Skip("set SHOKA_REPRO=1 to run the live synthesis-filler reproduction")
 	}
-
-	baseURL := envOrLive("SHOKA_GATE_BASE_URL", "http://localhost:11434/v1")
-	model := envOrLive("SHOKA_GATE_MODEL", "gpt-oss:20b")
-
-	host := hostPort(baseURL)
-	conn, err := net.DialTimeout("tcp", host, 1*time.Second)
-	if err != nil {
-		t.Fatalf("backend unreachable at %s: %v", host, err)
-	}
-	_ = conn.Close()
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	backend := configuredBackend(t, false)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
 	defer cancel()
 
 	cfg := libbench.Config{
 		Name:     "synthesis-repro",
-		Provider: llm.ProviderOpenAI,
-		BaseURL:  baseURL,
-		Model:    model,
+		Provider: backend.Provider,
+		BaseURL:  backend.BaseURL,
+		Model:    backend.Model,
 		MaxSteps: 12, // production default (config.go: Librarian.MaxSteps unset => 12)
 	}
 	rec := libbench.RunTrial(ctx, cfg, libbench.Cases["synthesis-6doc"])

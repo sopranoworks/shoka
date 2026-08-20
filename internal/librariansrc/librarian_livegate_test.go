@@ -5,21 +5,146 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
+
+// configuredBackend resolves the backend THE DEPLOYMENT IS CONFIGURED WITH and
+// applies every precondition that must hold before a live generation is issued.
+// Provider, endpoint and model are read from the server's own config file (see
+// livecfg); none of the three is written down in this file, because two
+// declarations of the same fact drift and on 2026-08-20 they had.
+//
+// loudIfUnreachable keeps the property the 2026-07-24 directive put here: for
+// the liveness gate an unreachable backend is a FAILURE, not a silent skip,
+// with SHOKA_GATE_ALLOW_SKIP=1 the one escape hatch. What changed is its
+// subject — it is now "the CONFIGURED backend is unreachable" rather than "a
+// localhost address compiled into this file is unreachable". An unconfigured
+// deployment skips: there is no backend to declare down.
+//
+// Residency is checked before any generation and is never satisfied BY one: a
+// gate that loads a model has evicted whatever the deployment was serving, and
+// that is a cost this suite must not impose on the running system.
+func configuredBackend(t *testing.T, loudIfUnreachable bool) livecfg.Backend {
+	t.Helper()
+	backend, err := livecfg.Resolve()
+	if err != nil {
+		t.Skipf("no configured librarian backend: %v", err)
+	}
+	if strings.TrimSpace(backend.BaseURL) == "" {
+		t.Skipf("%s configures no base_url, so the provider would be called at its own hosted endpoint; these gates call local endpoints only", backend.Source)
+	}
+	if present, names := backend.KeyPresent(); !present {
+		t.Skipf("no credential in the environment for provider %q (the SDK reads %s; Shoka never handles a key)",
+			backend.Provider, strings.Join(names, " or "))
+	}
+
+	host := livecfg.HostPort(backend.BaseURL)
+	conn, derr := net.DialTimeout("tcp", host, 1*time.Second)
+	if derr != nil {
+		if loudIfUnreachable && os.Getenv("SHOKA_GATE_ALLOW_SKIP") != "1" {
+			t.Fatalf("configured LLM backend unreachable at %s (from %s): %v\n"+
+				"This gate treats an unreachable CONFIGURED backend as a FAILURE, not a skip: "+
+				"ask_the_librarian cannot work without it. Start the backend, or set "+
+				"SHOKA_GATE_ALLOW_SKIP=1 to opt out on a host with no local LLM.", host, backend.Source, derr)
+		}
+		t.Skipf("configured backend unreachable at %s (from %s): %v", host, backend.Source, derr)
+	}
+	_ = conn.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	loaded, known, perr := livecfg.Resident(ctx, backend.BaseURL, backend.Model)
+	if perr != nil {
+		t.Skipf("could not read residency at %s: %v", livecfg.Origin(backend.BaseURL), perr)
+	}
+	if known && !loaded {
+		t.Skipf("configured model %q is not resident at %s (holding %v); a gate must not be the thing that loads a model",
+			backend.Model, livecfg.Origin(backend.BaseURL), livecfg.ResidentNames(ctx, backend.BaseURL))
+	}
+	return backend
+}
+
+// defaultBenchConfig is the bench's default arm — the CONFIGURED backend — for the
+// opt-in diagnostics that build on it. It applies only the resolution, not the
+// residency precondition the gates apply: a diagnostic is entered deliberately,
+// with its own env flag, and some of them exist precisely to measure a model other
+// than the resident one.
+func defaultBenchConfig(t *testing.T) libbench.Config {
+	t.Helper()
+	cfg, err := libbench.DefaultConfig()
+	if err != nil {
+		t.Skipf("no configured librarian backend for the bench's default arm: %v", err)
+	}
+	return cfg
+}
+
+// --- The diagnostics' backend comes from configuration too -------------------
+//
+// Every opt-in harness in this package used to carry its own copy of
+// "gpt-oss:20b", "nomic-embed-text" and "http://localhost:11434/v1" as the
+// fallback of a per-field environment variable. That is the live gate's defect
+// one scope down: a hundred independent declarations of which backend this
+// machine runs, none of which anything kept true. They read the deployment's
+// config file now.
+//
+// The per-field environment variables went with the literals. There is one knob —
+// SHOKA_CONFIG, the config FILE — so an operator who wants a diagnostic pointed at
+// a different model writes a config naming it, which is also how the deployment
+// says it. A diagnostic entered with nothing configured resolves an empty endpoint
+// and fails on its first call, which is louder than measuring a backend nobody
+// chose.
+//
+// Resolution is memoised: these run inside loops and the file does not change
+// mid-run.
+var diagBackendOnce = sync.OnceValue(func() livecfg.Backend {
+	b, _ := livecfg.Resolve()
+	return b
+})
+
+func diagModel() string  { return diagBackendOnce().Model }
+func diagBase() string   { return diagBackendOnce().BaseURL }
+func diagEmbed() string  { return diagBackendOnce().Classifier.Model }
+func diagOrigin() string { return livecfg.Origin(diagBackendOnce().BaseURL) }
+
+// The reranker is a THIRD endpoint with its own address in the config; a
+// diagnostic that compares rerankers reads it from there rather than from a port
+// number typed into a test file. (The one that was typed in — 127.0.0.1:18123 —
+// is not the port this deployment configures, which is the same class of drift
+// this whole change is about, in a place nobody had looked.)
+func diagRerankURL() string   { return diagBackendOnce().RerankURL }
+func diagRerankModel() string { return diagBackendOnce().RerankModel }
+
+// diagKey supplies the bearer token a diagnostic's SDK client needs.
+//
+// The diagnostics used to STAMP a literal ("ollama", "ablate", "seats", …) over
+// whatever the operator had exported. That is a value written into source that
+// reaches a live request, and it silently broke any run pointed at an endpoint
+// that checks the token. This never overwrites an exported key; it supplies an
+// inert placeholder only when there is none, which is what a local endpoint
+// ignores. It is not a credential and grants nothing.
+func diagKey(t *testing.T) {
+	t.Helper()
+	if os.Getenv("OPENAI_API_KEY") == "" {
+		t.Setenv("OPENAI_API_KEY", "local-endpoint-placeholder")
+	}
+}
 
 var liveGateRan atomic.Bool
 
 // TestLibrarianGate_LiveBackend is the AUTHORITATIVE live-tool health gate. It
 // exercises ask_the_librarian's real code path against the SAME backend the live
-// server uses (openai provider at ollama's /v1, model gpt-oss:20b by default),
-// over a tiny in-repo corpus (no HuggingFace, no embeddings) so it stays fast and
-// deterministic enough to run once per `go test ./...`.
+// server uses — literally the same, now: provider, endpoint and model come from
+// the server's own config file via configuredBackend, so the gate's subject and
+// the deployment's subject cannot be two different models again. It runs over a
+// tiny in-repo corpus (no HuggingFace, no embeddings) so it stays fast and
+// deterministic enough to run once per package test run.
 //
 // It shares CODE with the config-bench — it runs the bench's `smoke` case through
 // libbench.RunTrial — but its PURPOSE and GATING are unchanged: an unreachable
@@ -34,46 +159,20 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 		t.Skip("live-backend gate already exercised once in this process")
 	}
 
-	// Resolve the backend from the same knobs the live tool is configured with,
-	// defaulting to this environment's real Ollama endpoint/model so the test and
-	// the live tool cannot drift onto different backends.
-	provider := envOrLive("SHOKA_GATE_PROVIDER", llm.ProviderOpenAI)
-	baseURL := envOrLive("SHOKA_GATE_BASE_URL", "http://localhost:11434/v1")
-	model := envOrLive("SHOKA_GATE_MODEL", "gpt-oss:20b")
-	allowSkip := os.Getenv("SHOKA_GATE_ALLOW_SKIP") == "1"
-
-	// Reachability: dial the backend host. Unreachable => LOUD failure by default.
-	host := hostPort(baseURL)
-	conn, err := net.DialTimeout("tcp", host, 1*time.Second)
-	if err != nil {
-		if allowSkip {
-			t.Skipf("SHOKA_GATE_ALLOW_SKIP=1 and backend unreachable at %s: %v", host, err)
-		}
-		t.Fatalf("live LLM backend unreachable at %s: %v\n"+
-			"This gate treats an unreachable backend as a FAILURE, not a skip: "+
-			"ask_the_librarian cannot work without it. Start the local LLM, or set "+
-			"SHOKA_GATE_ALLOW_SKIP=1 to opt out on a host with no local LLM.", host, err)
-	}
-	_ = conn.Close()
-
-	// The SDKs read the key from the environment; ollama accepts the placeholder.
-	switch provider {
-	case llm.ProviderAnthropic:
-		t.Setenv("ANTHROPIC_API_KEY", "ollama")
-	default:
-		t.Setenv("OPENAI_API_KEY", "ollama")
-	}
+	backend := configuredBackend(t, true)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 
 	cfg := libbench.Config{
 		Name:     "live-gate",
-		Provider: provider,
-		BaseURL:  baseURL,
-		Model:    model,
+		Provider: backend.Provider,
+		BaseURL:  backend.BaseURL,
+		Model:    backend.Model,
 		MaxSteps: 6,
 	}
+	t.Logf("configured backend: provider=%s model=%s endpoint=%s (from %s)",
+		backend.Provider, backend.Model, backend.BaseURL, backend.Source)
 	rec := libbench.RunTrial(ctx, cfg, libbench.Cases["smoke"])
 
 	t.Logf("Answer (stripped): %q", truncateLive(rec.Answer, 400))
@@ -94,22 +193,6 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 	if !rec.StrippedClean {
 		t.Errorf("LIVE GATE FAIL: control tokens / harmony markup leaked in caller-facing answer: %q", truncateLive(rec.Answer, 200))
 	}
-}
-
-func envOrLive(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
-}
-
-// hostPort extracts host:port from an http(s) base URL, trimming scheme and path.
-func hostPort(baseURL string) string {
-	h := strings.TrimPrefix(strings.TrimPrefix(baseURL, "http://"), "https://")
-	if i := strings.IndexByte(h, '/'); i >= 0 {
-		h = h[:i]
-	}
-	return h
 }
 
 func truncateLive(s string, n int) string {
@@ -138,17 +221,9 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 	if !ran.CompareAndSwap(false, true) {
 		t.Skipf("%s gate already exercised once in this process", caseName)
 	}
-	baseURL := envOrLive("SHOKA_GATE_BASE_URL", "http://localhost:11434/v1")
-	model := envOrLive("SHOKA_GATE_MODEL", "gpt-oss:20b")
+	backend := configuredBackend(t, false)
 
-	conn, err := net.DialTimeout("tcp", hostPort(baseURL), 1*time.Second)
-	if err != nil {
-		t.Skipf("%s gate: backend unreachable at %s: %v", caseName, hostPort(baseURL), err)
-	}
-	_ = conn.Close()
-	t.Setenv("OPENAI_API_KEY", "ollama")
-
-	cfg := libbench.Config{Name: caseName + "-gate", Provider: llm.ProviderOpenAI, BaseURL: baseURL, Model: model, MaxSteps: 12}
+	cfg := libbench.Config{Name: caseName + "-gate", Provider: backend.Provider, BaseURL: backend.BaseURL, Model: backend.Model, MaxSteps: 12}
 	// The gate runs UNRERANKED unless an operator points it at a rerank endpoint. That
 	// keeps the shipped gate exactly as it was while making the reranked arm runnable
 	// against the same case, which is what a two-arm comparison of this case needs.
@@ -163,7 +238,7 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 	// under, and that a graded outcome can flip between such states on a near-tie). A
 	// code regression in the tie-break fails every draw; a near-tie state flip does not
 	// — so the gate fails only when every draw fails, and each draw is logged.
-	displace, cerr := llm.NewClient(llm.LLMConfig{Provider: llm.ProviderOpenAI, BaseURL: baseURL, Model: model})
+	displace, cerr := llm.NewClient(llm.LLMConfig{Provider: backend.Provider, BaseURL: backend.BaseURL, Model: backend.Model})
 	if cerr != nil {
 		t.Skipf("%s gate: cannot build displacement client (env): %v", caseName, cerr)
 	}

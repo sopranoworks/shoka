@@ -197,8 +197,8 @@ func TestEmbedBreakdown(t *testing.T) {
 	t.Logf("corpus seed %016x — %d documents, %.2f MiB",
 		corpus.Seed, len(corpus.Docs), float64(corpus.Bytes)/(1<<20))
 
-	base := embreakEnv("SHOKA_EMBREAK_BASE", "http://localhost:11434/v1")
-	model := embreakEnv("SHOKA_EMBREAK_EMBED", "nomic-embed-text")
+	base := embreakEnv("SHOKA_EMBREAK_BASE", diagBase())
+	model := embreakEnv("SHOKA_EMBREAK_EMBED", diagEmbed())
 
 	// --- 1. Everything that is NOT the backend -------------------------------------
 	nullWall, _, closeNull := embreakRun(t, corpus, nullEmbedder{dims: 768}, model)

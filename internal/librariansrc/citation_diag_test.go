@@ -68,9 +68,9 @@ func TestCitationLiveDiag(t *testing.T) {
 
 	ns := slotEnv("SHOKA_DIAG_NS", "shoka")
 	proj := slotEnv("SHOKA_DIAG_PROJ", "maintenance")
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	model := slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	model := slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	question := slotEnv("SHOKA_DIAG_QUESTION",
 		"When the verbatim HTTP debug output is turned on, are secrets like tokens "+
 			"hidden before they are written to the log?")
@@ -81,7 +81,7 @@ func TestCitationLiveDiag(t *testing.T) {
 		}
 	}
 	requireBackend(t, baseURL, model)
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Minute)
 	defer cancel()

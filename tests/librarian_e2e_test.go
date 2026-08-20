@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +16,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -24,7 +24,12 @@ var librarianE2ERan atomic.Bool
 
 // TestLibrarianE2E_MCP exercises the complete MCP round-trip for
 // ask_the_librarian: real HTTP transport, real tool handler, real
-// librariansrc.Corpus over FSGitStorage, real LLM calls to LM Studio.
+// librariansrc.Corpus over FSGitStorage, and real LLM calls to THE BACKEND THE
+// DEPLOYMENT IS CONFIGURED WITH — provider, endpoint and model read from the
+// server's own config file (livecfg), not written down here. It named
+// `qwen3-1.7b` at LM Studio's localhost:1234 until 2026-08-20, which this
+// deployment has never run, so the whole MCP round-trip had been skipping
+// silently.
 //
 // This test uses an in-process MCP server (httptest) with the production
 // AskTheLibrarianHandler wired in — the same handler the real Shoka server
@@ -32,30 +37,39 @@ var librarianE2ERan atomic.Bool
 // and read. The only difference from a full server is config loading /
 // process lifecycle, which the existing live_http_* suite already covers.
 //
-// Skip: LM Studio not reachable, already ran in this process.
+// Skips when nothing is configured, when the configured endpoint is unreachable,
+// or when the configured model is not resident — this test does not load a model.
 func TestLibrarianE2E_MCP(t *testing.T) {
 	if !librarianE2ERan.CompareAndSwap(false, true) {
 		t.Skip("librarian E2E already exercised once in this process")
 	}
 
-	baseURL := "http://localhost:1234/v1"
-	if v := os.Getenv("LIBRARIAN_LMSTUDIO_BASE_URL"); v != "" {
-		baseURL = v
+	backend, cerr := livecfg.Resolve()
+	if cerr != nil {
+		t.Skipf("no configured librarian backend: %v", cerr)
 	}
-	model := "qwen3-1.7b"
-	if v := os.Getenv("LIBRARIAN_LMSTUDIO_MODEL"); v != "" {
-		model = v
+	if strings.TrimSpace(backend.BaseURL) == "" {
+		t.Skipf("%s configures no base_url, so the provider would be called at its own hosted endpoint; this test calls local endpoints only", backend.Source)
 	}
-
-	host := strings.TrimPrefix(strings.TrimPrefix(baseURL, "http://"), "https://")
-	if i := strings.LastIndex(host, "/"); i > 0 {
-		host = host[:i]
+	if present, names := backend.KeyPresent(); !present {
+		t.Skipf("no credential in the environment for provider %q (the SDK reads %s)", backend.Provider, strings.Join(names, " or "))
 	}
-	conn, err := net.DialTimeout("tcp", host, 500*time.Millisecond)
+	conn, err := net.DialTimeout("tcp", livecfg.HostPort(backend.BaseURL), 500*time.Millisecond)
 	if err != nil {
-		t.Skipf("LM Studio not reachable at %s: %v", baseURL, err)
+		t.Skipf("configured backend not reachable at %s: %v", backend.BaseURL, err)
 	}
 	_ = conn.Close()
+	{
+		rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		loaded, known, perr := livecfg.Resident(rctx, backend.BaseURL, backend.Model)
+		rcancel()
+		if perr != nil {
+			t.Skipf("could not read residency at %s: %v", livecfg.Origin(backend.BaseURL), perr)
+		}
+		if known && !loaded {
+			t.Skipf("configured model %q is not resident at %s; this test does not load a model", backend.Model, livecfg.Origin(backend.BaseURL))
+		}
+	}
 
 	// --- Storage + corpus ---
 	s, err := storage.NewFSGitStorage(t.TempDir())
@@ -91,11 +105,10 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 	}
 
 	// --- LLM + librarian ---
-	t.Setenv("OPENAI_API_KEY", "lm-studio")
 	client, err := llm.NewClient(llm.LLMConfig{
-		Provider: llm.ProviderOpenAI,
-		BaseURL:  baseURL,
-		Model:    model,
+		Provider: backend.Provider,
+		BaseURL:  backend.BaseURL,
+		Model:    backend.Model,
 	})
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
@@ -132,7 +145,7 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 	})
 	if err != nil {
 		if strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), "connect:") {
-			t.Skipf("LM Studio went away: %v", err)
+			t.Skipf("configured backend went away: %v", err)
 		}
 		t.Fatalf("CallTool ask_the_librarian: %v", err)
 	}
@@ -143,7 +156,7 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 
 	if res.IsError {
 		if strings.Contains(text, "connection refused") || strings.Contains(text, "connect:") {
-			t.Skipf("LM Studio went away mid-call: %s", text)
+			t.Skipf("configured backend went away mid-call: %s", text)
 		}
 		t.Fatalf("E2E FAIL: ask_the_librarian returned error: %s", text)
 	}

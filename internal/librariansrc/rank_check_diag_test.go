@@ -178,16 +178,16 @@ func TestRankCheck(t *testing.T) {
 	outDir := slotEnv("SHOKA_RANKCHECK_OUT", t.TempDir())
 	require.NoError(t, os.MkdirAll(outDir, 0o755))
 
-	cfg := libbench.DefaultConfig
+	cfg := defaultBenchConfig(t)
 	cfg.Name = "rank-check"
 	cfg.Vector = true
-	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
-	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
+	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
+	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", diagBase())
 	// No Model, no Rerank, no RerankURL: this run has no use for either and naming them
 	// would suggest it might.
 	cfg.Model = ""
 	cfg.Rerank = false
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	seed := uint64(0x2A11C4)
 	t.Logf("rank check: seat cut %d, candidate set %d, pass at %.0f%% of questions below the cut and still in the set",

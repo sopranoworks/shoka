@@ -56,7 +56,7 @@ func genIndexOnce(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, mode
 	start := time.Now()
 	s.SetVectorConfig(&storage.VectorIndexConfig{
 		Embedder: e, Model: model, Provider: "openai",
-		BaseURL: embreakEnv("SHOKA_GENCACHE_BASE", "http://localhost:11434/v1"),
+		BaseURL: embreakEnv("SHOKA_GENCACHE_BASE", diagBase()),
 	})
 	if setter, ok := e.(*libbench.CachingEmbedder); ok && identity == "" {
 		setter.SetIdentity(s.VectorStatus().ModelIdentity)
@@ -98,8 +98,8 @@ func TestGenVectorCacheLive(t *testing.T) {
 	require.NoError(t, err)
 	t.Logf("corpus seed %016x — %d documents", corpus.Seed, len(corpus.Docs))
 
-	base := embreakEnv("SHOKA_GENCACHE_BASE", "http://localhost:11434/v1")
-	model := embreakEnv("SHOKA_GENCACHE_EMBED", "nomic-embed-text")
+	base := embreakEnv("SHOKA_GENCACHE_BASE", diagBase())
+	model := embreakEnv("SHOKA_GENCACHE_EMBED", diagEmbed())
 	real, rerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: base, Model: model})
 	require.NoError(t, rerr)
 
@@ -168,11 +168,11 @@ func TestGenMatrixCostLive(t *testing.T) {
 		spec.Seed = n
 	}
 
-	cfg := libbench.DefaultConfig
+	cfg := defaultBenchConfig(t)
 	cfg.Vector = true
-	cfg.EmbedModel = embreakEnv("SHOKA_GENMATRIX_EMBED", "nomic-embed-text")
+	cfg.EmbedModel = embreakEnv("SHOKA_GENMATRIX_EMBED", diagEmbed())
 	if os.Getenv("OPENAI_API_KEY") == "" {
-		t.Setenv("OPENAI_API_KEY", "genmatrix")
+		diagKey(t)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Hour)

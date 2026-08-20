@@ -167,9 +167,9 @@ func TestDiag_WhatReadReturns(t *testing.T) {
 	}
 	ns := diagEnv("SHOKA_DIAG_NS", "rohrpost")
 	proj := diagEnv("SHOKA_DIAG_PROJECT", "rohrpost-dev")
-	baseURL := diagEnv("SHOKA_DIAG_BASE_URL", "http://localhost:11434/v1")
-	embedModel := diagEnv("SHOKA_DIAG_EMBED_MODEL", "nomic-embed-text")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	baseURL := diagEnv("SHOKA_DIAG_BASE_URL", diagBase())
+	embedModel := diagEnv("SHOKA_DIAG_EMBED_MODEL", diagEmbed())
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -235,9 +235,9 @@ func TestDiag_SearchOrder(t *testing.T) {
 	}
 	ns := diagEnv("SHOKA_DIAG_NS", "rohrpost")
 	proj := diagEnv("SHOKA_DIAG_PROJECT", "rohrpost-dev")
-	baseURL := diagEnv("SHOKA_DIAG_BASE_URL", "http://localhost:11434/v1")
-	embedModel := diagEnv("SHOKA_DIAG_EMBED_MODEL", "nomic-embed-text")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	baseURL := diagEnv("SHOKA_DIAG_BASE_URL", diagBase())
+	embedModel := diagEnv("SHOKA_DIAG_EMBED_MODEL", diagEmbed())
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -286,9 +286,9 @@ func TestDiag_StepBudgetExhaustion(t *testing.T) {
 	}
 	ns := diagEnv("SHOKA_DIAG_NS", "rohrpost")
 	proj := diagEnv("SHOKA_DIAG_PROJECT", "rohrpost-dev")
-	baseURL := diagEnv("SHOKA_DIAG_BASE_URL", "http://localhost:11434/v1")
-	model := diagEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	embedModel := diagEnv("SHOKA_DIAG_EMBED_MODEL", "nomic-embed-text")
+	baseURL := diagEnv("SHOKA_DIAG_BASE_URL", diagBase())
+	model := diagEnv("SHOKA_DIAG_MODEL", diagModel())
+	embedModel := diagEnv("SHOKA_DIAG_EMBED_MODEL", diagEmbed())
 	question := os.Getenv("SHOKA_DIAG_QUESTION")
 	if question == "" {
 		t.Fatal("SHOKA_DIAG_QUESTION is required")
@@ -299,7 +299,7 @@ func TestDiag_StepBudgetExhaustion(t *testing.T) {
 			t.Fatalf("bad SHOKA_DIAG_MAX_STEPS: %v", err)
 		}
 	}
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()

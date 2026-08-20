@@ -329,9 +329,9 @@ func TestRerankDistribution(t *testing.T) {
 	}
 	upstream := slotEnv("SHOKA_RDIST_UPSTREAM", "http://localhost:11444/v1/rerank")
 	model := os.Getenv("SHOKA_RDIST_MODEL")
-	base := slotEnv("SHOKA_RDIST_BASE", "http://localhost:11434/v1")
-	synth := slotEnv("SHOKA_RDIST_SYNTH", "gpt-oss:20b")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	base := slotEnv("SHOKA_RDIST_BASE", diagBase())
+	synth := slotEnv("SHOKA_RDIST_SYNTH", diagModel())
+	diagKey(t)
 
 	p := newRdistProxy(t, upstream)
 	// Prove the operator's reranker answers through the proxy BEFORE anything runs, and
@@ -347,7 +347,7 @@ func TestRerankDistribution(t *testing.T) {
 	// --- the planted cases, both sides ---
 	cfg := libbench.Config{
 		Name: "rdist", Provider: "openai", BaseURL: base, Model: synth,
-		EmbedModel: "nomic-embed-text", MaxSteps: 8, Vector: true,
+		EmbedModel: diagEmbed(), MaxSteps: 8, Vector: true,
 		RerankURL: p.srv.URL, RerankModel: model,
 	}
 	for _, c := range libbench.NotFoundCases() {
@@ -391,9 +391,9 @@ func rdistRealCorpus(t *testing.T, p *rdistProxy, dataDir, base, synth, model st
 	s, err := storage.NewFSGitStorage(dataDir)
 	require.NoError(t, err)
 	defer s.Close()
-	emb, eerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: base, Model: "nomic-embed-text"})
+	emb, eerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: base, Model: diagEmbed()})
 	require.NoError(t, eerr)
-	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: emb, Model: "nomic-embed-text",
+	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: emb, Model: diagEmbed(),
 		Provider: "openai", BaseURL: base})
 
 	warm, cancelWarm := context.WithTimeout(context.Background(), 60*time.Minute)
@@ -584,9 +584,9 @@ func TestRerankAnchor(t *testing.T) {
 	}
 	upstream := slotEnv("SHOKA_RDIST_UPSTREAM", "http://localhost:11444/v1/rerank")
 	model := os.Getenv("SHOKA_RDIST_MODEL")
-	base := slotEnv("SHOKA_RDIST_BASE", "http://localhost:11434/v1")
-	synth := slotEnv("SHOKA_RDIST_SYNTH", "gpt-oss:20b")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	base := slotEnv("SHOKA_RDIST_BASE", diagBase())
+	synth := slotEnv("SHOKA_RDIST_SYNTH", diagModel())
+	diagKey(t)
 
 	p := newRdistProxy(t, upstream)
 	p.anchor = true
@@ -602,7 +602,7 @@ func TestRerankAnchor(t *testing.T) {
 
 	cfg := libbench.Config{
 		Name: "ranchor", Provider: "openai", BaseURL: base, Model: synth,
-		EmbedModel: "nomic-embed-text", MaxSteps: 8, Vector: true,
+		EmbedModel: diagEmbed(), MaxSteps: 8, Vector: true,
 		RerankURL: p.srv.URL, RerankModel: model,
 	}
 	for _, c := range libbench.NotFoundCases() {
