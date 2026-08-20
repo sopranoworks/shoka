@@ -397,14 +397,22 @@ func deletedLogDefaults(o DeletedLogOptions) (enabled bool, repairDepth, maxEntr
 // ChangeEvent describes a successful mutation, delivered to a registered handler
 // after the background git commit lands.
 type ChangeEvent struct {
-	Event      string // file_written | file_deleted | project_created | project_deleted | project_moved
+	// Event is one of eight, and the list is the webhook contract's event types:
+	// file_written | file_deleted | file_moved | project_created | project_deleted |
+	// project_moved | project_renamed | namespace_renamed.
+	Event      string
 	Namespace  string
 	Project    string
 	Path       string
 	CommitHash string
 	Timestamp  time.Time
-	// OldNamespace/OldProject are set only for project_moved (B-28 project move): the
-	// source the project moved FROM (Namespace/Project hold the new location).
+	// OldNamespace/OldProject are where the thing was BEFORE, for the three events that
+	// relocate one: project_moved sets both, project_renamed sets both (the namespace
+	// is unchanged and stated anyway, because "from" is an address and not a delta),
+	// and namespace_renamed sets OldNamespace alone. Namespace/Project hold the new
+	// location in every case. They reach the delivered webhook body — see
+	// webhookEventFor in cmd/shoka — because where something was is the one question
+	// a relocation event exists to answer.
 	OldNamespace string
 	OldProject   string
 }

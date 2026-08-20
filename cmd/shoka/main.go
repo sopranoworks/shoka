@@ -248,14 +248,7 @@ func main() {
 	notifier := webhooks.New(toWebhookConfigs(cfg.Webhooks))
 	notifier.SetLogger(logger)
 	s.SetChangeHandler(func(ev storage.ChangeEvent) {
-		notifier.Emit(webhooks.Event{
-			Event:      ev.Event,
-			Namespace:  ev.Namespace,
-			Project:    ev.Project,
-			Path:       ev.Path,
-			CommitHash: ev.CommitHash,
-			Timestamp:  ev.Timestamp,
-		})
+		notifier.Emit(webhookEventFor(ev))
 	})
 
 	dm, err := drafts.NewManager(cfg.Storage.BaseDir)
