@@ -49,19 +49,22 @@ func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, i
 		if derr != nil {
 			return search.C{}, nil, TermCoverage{}
 		}
-		return c, nil, corpus.Coverage()
+		// At this column the coverage is no longer asked of the corpus: the term
+		// retrieval reports it beside its stream and the SET carries it (search.C.cov),
+		// reaching a reader only through MakeResult. The benchmark discards this value
+		// (`set, _, _ :=`), and the WORK is unchanged either way — coverageOf still runs
+		// inside the term retrieval that ToClex pulls — so the shim absorbs the change
+		// by returning the zero rather than making an answer to read one field of it.
+		return c, nil, TermCoverage{}
 	}
 }
 
 // benchSearchFiles absorbs SearchFiles' signature the same way: the benchmark that
-// calls it stays byte-identical across columns while the query becomes a Query, the
-// field's date range becomes an argument, and the result becomes a struct here.
+// calls it stays byte-identical across columns while the query became a Query and back
+// to a string, the field's date range became two arguments, and the result became the
+// path's own answer.
 func benchSearchFiles(s *FSGitStorage, text, searchIn string) ([]SearchMatch, error) {
-	q, err := document.NewQuery(text, nil)
-	if err != nil {
-		return nil, err
-	}
-	res, serr := s.SearchFiles("ns", "proj", q, searchIn, search.Within{})
+	res, serr := s.SearchFiles("ns", "proj", text, searchIn, "", "")
 	return res.Matches, serr
 }
 

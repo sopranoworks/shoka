@@ -49,10 +49,10 @@ type testCorpus struct {
 	bestPartCalls int
 }
 
-// Coverage, RetrievedByTerms, RetrievedByMeaning, RetrievedByPhrase and BestPart are
-// what an answer asks of the retrievals — the provenance and the two numbers a row
-// reports, which no candidate carries. Here they are whatever the test wrote.
-func (c *testCorpus) Coverage() Coverage { return c.coverage }
+// RetrievedByTerms, RetrievedByMeaning, RetrievedByPhrase and BestPart are what an
+// answer asks of the retrievals — the provenance and the two numbers a row reports,
+// which no candidate carries. Here they are whatever the test wrote. The coverage is
+// not among them: it comes back with the term retrieval (Terms) and rides the set.
 
 func (c *testCorpus) RetrievedByTerms(path string) (float64, bool) {
 	v, ok := c.byTerms[path]
@@ -106,7 +106,7 @@ func (c *testCorpus) Embedding(context.Context, Q) (*vector.EvaluationVector, er
 	return c.vec, c.embedErr
 }
 
-func (c *testCorpus) Terms(q Q) iter.Seq[Retrieved] {
+func (c *testCorpus) Terms(q Q) (iter.Seq[Retrieved], Coverage) {
 	c.termCalls++
 	c.seatsSeen = q.Seats()
 	return func(yield func(Retrieved) bool) {
@@ -116,7 +116,7 @@ func (c *testCorpus) Terms(q Q) iter.Seq[Retrieved] {
 				return
 			}
 		}
-	}
+	}, c.coverage
 }
 
 func (c *testCorpus) Meanings(context.Context, Q) (iter.Seq[document.Chunk], error) {

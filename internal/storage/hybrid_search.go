@@ -167,14 +167,3 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	}
 	return res, nil
 }
-
-// OrderHybrid is search.OrderHybrid under the name this package has always exported it
-// by: the librarian's corpus adapter ranks the same two halves and must not order them
-// differently (internal/librariansrc/corpus.go:339), and concatenating
-// lexical-then-semantic and truncating is what discarded a semantic hit the ranker had
-// already placed 4th (2026-08-04 recall diagnosis, C2/C4).
-//
-// It moved with the row type it orders. The path does not call it — the path has the
-// derivations' own output and orders by that — so what is left here is one line for the
-// one caller outside this package.
-func OrderHybrid(merged []SearchMatch) []SearchMatch { return search.OrderHybrid(merged) }

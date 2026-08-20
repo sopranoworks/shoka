@@ -6,13 +6,15 @@ import "sort"
 const rrfK = 60
 
 // rrfWeight is what one input contributes for a key it ranks at position i. It is the
-// whole of the arithmetic, in one place, so the two fusions below cannot drift: the
-// candidate fusion, and FuseRanks, which carries nothing but an order.
+// whole of the arithmetic, and there is now exactly one fusion in this repository that
+// reads it — C.RRF, over candidates. FuseRanks, which fused two orderings of KEYS for
+// the merged-set ordering outside this package, went with that ordering: nothing joins
+// two result sets by path any more, so nothing has two score columns to fuse.
 func rrfWeight(i int) float64 { return 1.0 / float64(rrfK+i+1) }
 
-// rrfBefore is the fused ORDER: score descending, then key ascending. Also one place,
-// for the same reason — and the tie-break is by key rather than by input position so
-// that fusing a with b and b with a agree wherever the scores do.
+// rrfBefore is the fused ORDER: score descending, then key ascending. The tie-break is
+// by key rather than by input position so that fusing a with b and b with a agree
+// wherever the scores do.
 func rrfBefore(si, sj float64, ki, kj string) bool {
 	if si != sj {
 		return si > sj
@@ -105,42 +107,10 @@ func (c C) RRF(b C) (C, error) {
 		f.eval = scores[it.Key()]
 		fused = append(fused, f)
 	}
-	return in.reEmitted(fused), nil
-}
-
-// FuseRanks fuses two ORDERINGS OF KEYS and returns the fused order.
-//
-// # Why this exists rather than a set
-//
-// Its caller — the answer's ordering, outside this package — has no candidates and
-// never had any. It has a merged result set and two of its score columns, and what it
-// needs is the order those two columns agree on. An ordering of paths names no part of
-// a document and cannot be made to, so it is not candidates and this does not pretend
-// otherwise.
-//
-// # What is shared with the candidate fusion, and what is not
-//
-// Shared: rrfK, rrfWeight and rrfBefore — the constant, the arithmetic and the order.
-// Those are the three things that can silently disagree.
-//
-// Not shared: the merge itself, because the elements are not the same thing. The
-// candidate fusion has to decide WHICH copy of a key survives and re-emit a candidate
-// with the fused score. Here there is only a key, so a key present in both inputs is
-// one entry and there is nothing to choose.
-func FuseRanks(a, b []string) []string {
-	scores := make(map[string]float64, len(a)+len(b))
-	for i, k := range a {
-		scores[k] += rrfWeight(i)
-	}
-	for i, k := range b {
-		scores[k] += rrfWeight(i)
-	}
-	out := make([]string, 0, len(scores))
-	for k := range scores {
-		out = append(out, k)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		return rrfBefore(scores[out[i]], scores[out[j]], out[i], out[j])
-	})
-	return out
+	out := in.reEmitted(fused)
+	// The fusion's coverage is whichever input MEASURED one. It is the term half in
+	// every case this path builds — the meaning half runs no term instrument — and
+	// `in` is the meaning half, so taking the re-emission's own would drop it.
+	out.cov = c.cov.or(b.cov)
+	return out, nil
 }

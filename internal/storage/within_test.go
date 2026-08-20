@@ -197,11 +197,7 @@ func TestAnUnlandedDocumentIsOutsideEveryRange(t *testing.T) {
 
 	// The substring walk says the same thing, and it is the same comparison rather than
 	// a second rule.
-	q, qerr := document.NewQuery("beacon", nil)
-	require.NoError(t, qerr)
-	within, err := search.ParseWithin("2024-01-01", "2027-12-31")
-	require.NoError(t, err)
-	res, err := s.SearchFiles("ns", "proj", q, "content", within)
+	res, err := s.SearchFiles("ns", "proj", "beacon", "content", "2024-01-01", "2027-12-31")
 	require.NoError(t, err)
 	for _, m := range res.Matches {
 		require.NotEqual(t, neverLandedDoc, m.Path)
@@ -290,10 +286,7 @@ func TestACutAnswerSaysItWasCut(t *testing.T) {
 	}
 	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
 
-	q, qerr := document.NewQuery("beacon", nil)
-	require.NoError(t, qerr)
-
-	cut, err := s.SearchFiles("ns", "proj", q, "content", search.Within{})
+	cut, err := s.SearchFiles("ns", "proj", "beacon", "content", "", "")
 	require.NoError(t, err)
 	require.Len(t, cut.Matches, search.PhraseSeats)
 	require.True(t, cut.Truncated, "exact mode: the walk had more than the answer holds")
@@ -305,7 +298,7 @@ func TestACutAnswerSaysItWasCut(t *testing.T) {
 	// And an answer that ENDED says nothing, which is what makes the mark worth
 	// reading. One day of the twenty-eight the names spread over is a small enough
 	// slice to fit.
-	whole, err := s.SearchFiles("ns", "proj", q, "content", mustWithin(t, "2026-08-01", "2026-08-01"))
+	whole, err := s.SearchFiles("ns", "proj", "beacon", "content", "2026-08-01", "2026-08-01")
 	require.NoError(t, err)
 	require.NotEmpty(t, whole.Matches)
 	require.Less(t, len(whole.Matches), search.PhraseSeats)

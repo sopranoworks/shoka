@@ -35,6 +35,12 @@ import (
 // questions are asked for the documents that reached the ANSWER, which the seats bound,
 // so what they cost follows the answer and never the corpus.
 //
+// Every one of those four asks about ONE DOCUMENT, and now without exception: each takes
+// a path and answers what a retrieval found in that document. Coverage used to sit among
+// them and asked something else entirely — the QUESTION against the FIELD, a fact that is
+// true of a search which found nothing at all. It is the term retrieval's second return
+// value now, and it reaches the answer on the set (C.cov).
+//
 // # It streams, and it is never told how many are wanted
 //
 // Every retrieval that can find more documents than a set has seats hands them over one
@@ -58,8 +64,19 @@ type Corpus interface {
 	// configured, which is ordinary and is what makes the question ToClex's.
 	Embedding(ctx context.Context, q Q) (*vector.EvaluationVector, error)
 	// Terms is what term scoring retrieves, as a STREAM: the documents the question's
-	// terms name, with the score that ranked each. Best-effort — a corpus that cannot
-	// read its statistics retrieves nothing rather than failing the question.
+	// terms name, with the score that ranked each — and, beside it, WHICH of the
+	// question's terms the corpus holds at all.
+	//
+	// The two come back together because they are one reading. Splitting the phrase
+	// into terms and opening the corpus's statistics for them is what both need, and
+	// it happens once: the coverage is read off the same term table the stream is
+	// then pulled from, so nothing traverses anything twice to know it. A coverage
+	// asked for separately would be a second opening of the same instrument, and it
+	// would be askable of a search whose terms were never retrieved — which is a
+	// fact about a derivation that did not run.
+	//
+	// A corpus that cannot read its statistics reports Coverage{} — no measurement,
+	// which is NOT "every term is absent".
 	//
 	// It points at NO POSITION, and that is BM25 being honest about its own
 	// instrument: a term score is a statement about a whole document and determines no
@@ -68,7 +85,7 @@ type Corpus interface {
 	// the documents this retrieval's score SELECTED rather than for every document it
 	// offered. That split is why this method may be pulled to exhaustion without the
 	// search reading a file per document of a common term.
-	Terms(q Q) iter.Seq[Retrieved]
+	Terms(q Q) (iter.Seq[Retrieved], Coverage)
 	// Locate is where in a document this question is answered, and the words there.
 	//
 	// It is asked of a document a derivation has already SELECTED, never of one it is
@@ -97,10 +114,6 @@ type Corpus interface {
 	// breaks a genuine tie is the CALLER's business — see ranksAbove, which finishes
 	// with the key so that a ranking is reproducible.
 	Compare(a, b *document.FileRef) int
-	// Coverage is which of the question's terms exist in the corpus at all — the one
-	// thing the ANSWER reports that is a property of the question and the corpus
-	// rather than of any document. It is asked once, when the answer is made.
-	Coverage() Coverage
 	// RetrievedByTerms is what the term retrieval's instrument measures for a
 	// document, and whether it measures anything at all. It is the `lexical` column
 	// of an answer.

@@ -11,11 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The two orderings, in the package that now holds both of them.
+// The ordering, in the package that holds it — and it is now the only one.
 //
-// This test lived in internal/storage while OrderHybrid and orderByRanking did. They
-// moved here with the row type they order, and it followed: the subject is two ORDERINGS
-// over one fusion, and neither of them is a store's business.
+// This test lived in internal/storage while OrderHybrid and orderByRanking both did, and
+// its subject was the two of them agreeing. OrderHybrid went with the last caller that
+// needed it (the librarian adapter's own merge of two halves), so what is left is the
+// live ordering alone and the two things the deleted one used to pin beside it.
 
 // axis returns a unit vector along one axis, so every path in these tests has a
 // distinct, valid vector and nothing is rejected for a reason the test is not about.
@@ -27,26 +28,23 @@ func axis(dims, i int) []float64 {
 
 func f64(v float64) *float64 { return &v }
 
-// TestTheTwoOrderingsAgreeOnTheSameRankings is what the old equivalence assertion
-// became.
+// TestTheOrderIsTheRankingsOwnOutput is what the old equivalence assertion became, twice
+// reduced.
 //
-// It used to compare two IMPLEMENTATIONS of reciprocal-rank fusion — ranking.RRF over
-// candidate sets, and storage's own fuseRRF over path lists — because there were two,
-// and a damping constant or a tie-break drifting apart in one of them would have made
-// the live path and the degraded path order the same evidence differently. There is
-// one implementation now (Candidates.rrf), so that comparison would be a thing
-// asserted against itself, and it is gone.
+// It first compared two IMPLEMENTATIONS of reciprocal-rank fusion — the candidate fusion
+// and storage's own fuseRRF over path lists — because a damping constant or a tie-break
+// drifting apart in one of them would have made the live path and the degraded path order
+// the same evidence differently. One implementation survived, so that comparison went.
 //
-// What is left is not tautological and is worth more: the two ORDERINGS still exist.
-// OrderHybrid derives two rankings from a merged set's score columns; the live path
-// orders by the halves' own fused output through orderByRanking. Those are different
-// functions over different inputs, sharing only the fusion, and they must agree on the
-// same evidence — otherwise a search and its degraded counterpart would disagree about
-// what outranks what.
+// It then compared two ORDERINGS: OrderHybrid, which derived two rankings from a merged
+// set's score COLUMNS, against orderByRanking, which orders by the halves' own fused
+// output. One ordering survives — the merged set that needed the other one is gone — so
+// what this holds now is the surviving one's own promise: rows walked in the ranking's
+// order come out in the ranking's order, whatever their score columns say, including a
+// pair that ties on the fused score and an entry ranked by one axis only.
 //
-// The fixture is deliberately awkward: entries ranked by one axis only, entries ranked
-// by both, and a pair that ties on the fused score so the path tie-break has to decide.
-func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
+// The fixture is deliberately awkward for exactly that reason.
+func TestTheOrderIsTheRankingsOwnOutput(t *testing.T) {
 	merged := []Match{
 		{Path: "both-high.md", Similarity: f64(0.90), Lexical: f64(3.0)},
 		{Path: "sem-only.md", Similarity: f64(0.95)},
@@ -56,18 +54,12 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 		{Path: "lex-mid.md", Lexical: f64(4.0)},
 	}
 
-	simOrder := rankedPaths(merged, func(m Match) (float64, bool) {
-		if m.Similarity == nil {
-			return 0, false
-		}
-		return *m.Similarity, true
-	})
-	lexOrder := rankedPaths(merged, func(m Match) (float64, bool) {
-		if m.Lexical == nil {
-			return 0, false
-		}
-		return *m.Lexical, true
-	})
+	// The two per-axis rankings, written out rather than derived from the rows. They
+	// are what each retrieval would have HANDED BACK, and deriving them from the score
+	// columns is precisely the move the deleted ordering made — reading them off the
+	// rows here would smuggle it back into the test.
+	simOrder := []string{"sem-only.md", "both-high.md", "sem-mid.md", "both-low.md"}
+	lexOrder := []string{"lex-only.md", "lex-mid.md", "both-high.md", "both-low.md"}
 
 	const dims = 8
 	idx := map[string]int{}
@@ -98,25 +90,22 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 	}
 	sem, lex := half(simOrder), half(lexOrder)
 
-	want := make([]string, 0, len(merged))
-	for _, m := range OrderHybrid(merged) {
-		want = append(want, m.Path)
-	}
 	fused, err := sem.RRF(lex)
 	require.NoError(t, err)
-	require.Equal(t, want, fused.Keys())
+	want := fused.Keys()
 
-	// And the whole search path agrees: orderByRanking over rows in the fused
-	// ranking's own order reproduces the order OrderHybrid derives from the score
-	// columns. The rows are put in that order because that is how the answer is built
-	// — one walk over one set, the ranking first — and the ordering reads the count
-	// rather than joining anything back.
+	// The whole point: the rows are put in the fused ranking's order because that is
+	// how the answer is built — one walk over one set, the ranking first — and the
+	// ordering reads the COUNT rather than joining anything back or re-reading a
+	// score. A row's rank is its index, and a row carrying a cosine no retrieval
+	// ranked it for (an exact hit is scored with no floor) cannot borrow a position
+	// on that axis, because no axis is consulted here at all.
 	rows := make([]Match, 0, len(merged))
 	at := make(map[string]Match, len(merged))
 	for _, m := range merged {
 		at[m.Path] = m
 	}
-	for _, k := range fused.Keys() {
+	for _, k := range want {
 		rows = append(rows, at[k])
 	}
 	got := make([]string, 0, len(merged))
@@ -124,6 +113,28 @@ func TestTheTwoOrderingsAgreeOnTheSameRankings(t *testing.T) {
 		got = append(got, m.Path)
 	}
 	require.Equal(t, want, got)
+}
+
+// TestWithNoLexicalSignalTheOrderIsSimilarityAlone is the promise every caller that
+// predates term scoring depends on, and it is asserted here because the function that
+// used to carry it (storage.OrderHybrid) is gone: with only one axis there are no two
+// rankings to fuse, so the rows are ordered by similarity, best first, and a row with no
+// score at all stays behind them in walk order rather than being dropped or sorted to 0.
+func TestWithNoLexicalSignalTheOrderIsSimilarityAlone(t *testing.T) {
+	rows := []Match{
+		{Path: "c.md", Similarity: f64(0.1)},
+		{Path: "a.md", Similarity: f64(0.9)},
+		{Path: "nil.md"},
+		{Path: "b.md", Similarity: f64(0.5)},
+	}
+	got := make([]string, 0, len(rows))
+	// `ranked` is every row: the halves' own output is what an answer walks, and the
+	// ranked-prefix branch is not what decides here — no row carries a lexical score,
+	// so the similarity ordering is taken whatever the count says.
+	for _, m := range orderByRanking(rows, len(rows)) {
+		got = append(got, m.Path)
+	}
+	require.Equal(t, []string{"a.md", "b.md", "c.md", "nil.md"}, got)
 }
 
 // wiringCorpus is a corpus that retrieves exactly what a test tells it to, so this
@@ -141,7 +152,9 @@ func (c *wiringCorpus) Phrase(Q) (iter.Seq[Retrieved], error) {
 func (c *wiringCorpus) Embedding(context.Context, Q) (*vector.EvaluationVector, error) {
 	return nil, nil
 }
-func (c *wiringCorpus) Terms(Q) iter.Seq[Retrieved] { return slices.Values(c.found) }
+func (c *wiringCorpus) Terms(Q) (iter.Seq[Retrieved], Coverage) {
+	return slices.Values(c.found), Coverage{}
+}
 func (c *wiringCorpus) Meanings(context.Context, Q) (iter.Seq[document.Chunk], error) {
 	return func(func(document.Chunk) bool) {}, nil
 }
@@ -152,7 +165,6 @@ func (c *wiringCorpus) Judge() Judge { return nil }
 
 // What an answer would ask. This test's subject is the two ORDERINGS over rows a test
 // wrote by hand, so nothing here is retrieved and nothing is remembered.
-func (c *wiringCorpus) Coverage() Coverage                          { return Coverage{} }
 func (c *wiringCorpus) RetrievedByTerms(string) (float64, bool)     { return 0, false }
 func (c *wiringCorpus) RetrievedByMeaning(string) (Retrieved, bool) { return Retrieved{}, false }
 func (c *wiringCorpus) RetrievedByPhrase(string) (Retrieved, bool)  { return Retrieved{}, false }
@@ -189,8 +201,15 @@ func TestTheAnswerIsTheSetsAndTakesNothing(t *testing.T) {
 	require.NoError(t, c.admit(namedChunk(t, "2026-01-02-b.md", 0, "nothing here"), 1.0))
 
 	got := c.MakeResult()
-	require.Equal(t, Coverage{Present: []string{"beacon"}, Known: true}, got.Terms,
-		"the coverage comes from the field's corpus, not from a walk over the rows")
+	require.Equal(t, Coverage{}, got.Terms,
+		"this set ran no term retrieval, so it measured no coverage and claims none")
+	// The coverage is the TERM retrieval's second reading, and it reaches the answer
+	// ON THE SET — never by walking the rows, and never by asking the corpus a
+	// question about the whole search after the fact.
+	lex, err := q.ToClex()
+	require.NoError(t, err)
+	require.Equal(t, Coverage{Present: []string{"beacon"}, Known: true}, lex.MakeResult().Terms,
+		"a set that pulled the term retrieval carries what it reported")
 	require.Len(t, got.Matches, 2)
 	require.Equal(t, "2026-01-01-a.md", got.Matches[0].Path)
 	require.Equal(t, 3, got.Matches[0].Offset, "the row's position is the candidate's")

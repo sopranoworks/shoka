@@ -19,8 +19,6 @@ import (
 	"github.com/sopranoworks/shoka/internal/libstatus"
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/internal/uisettings"
 	"github.com/sopranoworks/shoka/pkg/authz"
 	"github.com/sopranoworks/shoka/pkg/uiws"
@@ -1231,25 +1229,18 @@ func (m *Manager) handleSearchFiles(client *uiws.Client, payload json.RawMessage
 		return
 	}
 
-	q, qerr := document.NewQuery(p.Query, nil)
-	if qerr != nil {
-		client.SendError(fmt.Sprintf("Failed to search files: %v", qerr))
-		return
-	}
-	within, werr := search.ParseWithin(p.From, p.To)
-	if werr != nil {
-		client.SendError(fmt.Sprintf("Failed to search files: %v", werr))
-		return
-	}
-	res, err := m.storage.SearchFiles(p.Namespace, p.ProjectName, q, p.SearchIn, within)
+	// The request's own strings go to the door, which is where a request becomes a
+	// question: the phrase, the side of the document and the range are all validated
+	// by search.Ask, in one place, rather than half here and half there.
+	res, err := m.storage.SearchFiles(p.Namespace, p.ProjectName, p.Query, p.SearchIn, p.From, p.To)
 	if err != nil {
 		client.SendError(fmt.Sprintf("Failed to search files: %v", err))
 		return
 	}
-	matches := res.Matches
-	if matches == nil {
-		matches = []storage.SearchMatch{}
-	}
+	// This frame is mode:"exact", so it carries what exact mode has always carried:
+	// storage.ExactRows is where the provenance the derivation attached is dropped,
+	// and it is also what makes the wire shape a list rather than a null.
+	matches := storage.ExactRows(res.Matches)
 
 	client.SendResponse(MsgSearchResult, SearchResultPayload{Matches: matches, Truncated: res.Truncated})
 }
