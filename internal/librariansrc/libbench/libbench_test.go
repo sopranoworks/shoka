@@ -1,9 +1,12 @@
 package libbench
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 )
 
 // --- Case grading rubrics (hermetic: canned answers, no backend) ---
@@ -175,9 +178,33 @@ func TestNormalizeSpaces(t *testing.T) {
 	}
 }
 
-func TestLoadConfigsDefault(t *testing.T) {
+// TestLoadConfigsDefaultIsTheDeploymentsBackend REPLACES TestLoadConfigsDefault.
+//
+// The old assertion was `got[0].Model != DefaultConfig.Model` against a package
+// var holding "gpt-oss:20b" at localhost:11434. It could be satisfied by nothing
+// except a model name living in this package's source, so it pinned the defect
+// rather than the rule: it stayed green for as long as the name was there and had
+// nothing to say about whether the name was the deployment's. What is pinned now
+// is the rule — "default" is whatever the config file names, and NO configuration
+// is an error, never a name nobody checked.
+func TestLoadConfigsDefaultIsTheDeploymentsBackend(t *testing.T) {
+	t.Setenv(livecfg.PathEnv, "")
+	if got, err := LoadConfigs("default"); err == nil {
+		t.Fatalf("with nothing configured, LoadConfigs(default) = %+v, want an error", got)
+	}
+
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(
+		"librarian:\n  provider: openai\n  model: a-model:20b\n  base_url: http://127.0.0.1:65500/v1\n  max_steps: 7\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	t.Setenv(livecfg.PathEnv, path)
+
 	got, err := LoadConfigs("default")
-	if err != nil || len(got) != 1 || got[0].Model != DefaultConfig.Model {
-		t.Fatalf("LoadConfigs(default) = (%+v, %v), want the single default config", got, err)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("LoadConfigs(default) = (%+v, %v), want one config", got, err)
+	}
+	if got[0].Model != "a-model:20b" || got[0].BaseURL != "http://127.0.0.1:65500/v1" || got[0].Provider != "openai" || got[0].MaxSteps != 7 {
+		t.Errorf("the default arm did not come from the config file: %+v", got[0])
 	}
 }

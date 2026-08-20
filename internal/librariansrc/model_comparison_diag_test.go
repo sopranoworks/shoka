@@ -243,8 +243,8 @@ func TestModelComparison(t *testing.T) {
 		t.Skip("SHOKA_CMP_CORPUS / SHOKA_CMP_OUT unset — diagnostic harness, not part of the gate")
 	}
 	provider := denv("SHOKA_CMP_PROVIDER", "openai")
-	model := denv("SHOKA_CMP_MODEL", "gpt-oss:20b")
-	upstream := denv("SHOKA_CMP_UPSTREAM", "http://localhost:11434")
+	model := denv("SHOKA_CMP_MODEL", diagModel())
+	upstream := denv("SHOKA_CMP_UPSTREAM", diagOrigin())
 	style := denv("SHOKA_CMP_STYLE", "/v1") // appended to the proxy URL to form base_url
 	if style == "none" {
 		// denv treats an empty value as unset, so an explicit sentinel is needed for
@@ -267,10 +267,10 @@ func TestModelComparison(t *testing.T) {
 	}
 	require.NoError(t, os.MkdirAll(outRoot, 0o755))
 
-	// The EMBEDDER is held constant across every model: nomic-embed-text on the local
-	// ollama, addressed directly rather than through the proxy, so retrieval is
+	// The EMBEDDER is held constant across every model: the deployment's configured
+	// embedder, addressed directly rather than through the proxy, so retrieval is
 	// byte-identical whatever the synthesis model is.
-	const embedBase = "http://localhost:11434/v1"
+	embedBase := diagBase()
 	t.Setenv("OPENAI_API_KEY", denv("SHOKA_CMP_OPENAI_KEY", os.Getenv("OPENAI_API_KEY")))
 
 	// The warm-up gets its OWN deadline. It used to share the run context, so a long
@@ -283,9 +283,9 @@ func TestModelComparison(t *testing.T) {
 	s, err := storage.NewFSGitStorage(base)
 	require.NoError(t, err)
 	defer s.Close()
-	embedder, err := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: embedBase, Model: "nomic-embed-text"})
+	embedder, err := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: embedBase, Model: diagEmbed()})
 	require.NoError(t, err)
-	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: "nomic-embed-text",
+	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: diagEmbed(),
 		Provider: "openai", BaseURL: embedBase})
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)

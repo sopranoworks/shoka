@@ -125,11 +125,11 @@ func slotDiagCorpus(t *testing.T) (*storage.FSGitStorage, *librariansrc.Corpus, 
 
 	if os.Getenv("SHOKA_DIAG_NOVEC") == "" {
 		e, eerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai",
-			BaseURL: slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1"),
-			Model:   slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")})
+			BaseURL: slotEnv("SHOKA_DIAG_BASE", diagBase()),
+			Model:   slotEnv("SHOKA_DIAG_EMBED", diagEmbed())})
 		if eerr == nil {
 			s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e,
-				Model: slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")})
+				Model: slotEnv("SHOKA_DIAG_EMBED", diagEmbed())})
 		} else {
 			t.Logf("embedder unavailable: %v", eerr)
 		}
@@ -331,12 +331,12 @@ func TestSlotAskDiag(t *testing.T) {
 	require.NotEmpty(t, dataDir)
 	ns := slotEnv("SHOKA_DIAG_NS", "rohrpost")
 	proj := slotEnv("SHOKA_DIAG_PROJ", "rohrpost-dev")
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	model := slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	model := slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	question := slotEnv("SHOKA_DIAG_QUESTION",
 		"What format does a rohrpost Order ID have, and does the minter handle collisions?")
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Minute)
 	defer cancel()

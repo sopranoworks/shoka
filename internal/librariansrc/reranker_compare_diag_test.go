@@ -150,12 +150,19 @@ type xrerankConfig struct {
 const xrerankStyleQwen3 = "qwen3"
 
 func xrerankConf() xrerankConfig {
+	// Both arms address a configured endpoint. The /v1/rerank arm is the reranker
+	// the DEPLOYMENT configures (librarian.rerank_url / rerank_model). The qwen3
+	// arm drives a completion endpoint on the chat backend's own host, and the
+	// model it drives is deliberately NOT the deployment's — it is the subject of
+	// the comparison — so it is named by SHOKA_XRERANK_MODEL and has no compiled
+	// default: an unset one yields an empty model and the arm fails on its first
+	// call rather than silently measuring a tag that happened to be typed here.
 	style := slotEnv("SHOKA_XRERANK_STYLE", "rerank")
-	url := "http://127.0.0.1:18123/v1/rerank"
-	model := ""
+	url := diagRerankURL()
+	model := diagRerankModel()
 	if style == xrerankStyleQwen3 {
-		url = "http://localhost:11434/api/generate"
-		model = "dengcao/Qwen3-Reranker-4B:Q4_K_M"
+		url = diagOrigin() + "/api/generate"
+		model = ""
 	}
 	return xrerankConfig{
 		url:   slotEnv("SHOKA_XRERANK_URL", url),

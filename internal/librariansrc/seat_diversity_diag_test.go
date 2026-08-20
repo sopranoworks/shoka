@@ -160,11 +160,11 @@ func TestSeatDiversity(t *testing.T) {
 	if os.Getenv("SHOKA_SEATS") == "" {
 		t.Skip("SHOKA_SEATS unset — retrieval measurement, not part of the gate")
 	}
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	rerankURL := slotEnv("SHOKA_SEATS_RERANK_URL", "http://localhost:11444/v1/rerank")
 	if os.Getenv("OPENAI_API_KEY") == "" {
-		t.Setenv("OPENAI_API_KEY", "seats")
+		diagKey(t)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Minute)

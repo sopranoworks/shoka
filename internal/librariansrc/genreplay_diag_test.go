@@ -68,11 +68,11 @@ func TestGenReplay(t *testing.T) {
 	require.True(t, s.WaitForWAL(20*time.Minute))
 
 	if os.Getenv("OPENAI_API_KEY") == "" {
-		t.Setenv("OPENAI_API_KEY", "replay")
+		diagKey(t)
 	}
-	cfg := libbench.DefaultConfig
+	cfg := defaultBenchConfig(t)
 	cfg.Vector = true
-	cfg.EmbedModel = slotEnv("SHOKA_REPLAY_EMBED", "nomic-embed-text")
+	cfg.EmbedModel = slotEnv("SHOKA_REPLAY_EMBED", diagEmbed())
 
 	emb, err := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
 	require.NoError(t, err)

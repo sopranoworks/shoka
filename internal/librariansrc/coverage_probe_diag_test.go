@@ -135,10 +135,10 @@ func TestCoverageProbe(t *testing.T) {
 		vector := false
 		if os.Getenv("SHOKA_COV_VECTOR") != "" {
 			e, eerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai",
-				BaseURL: denv("SHOKA_COV_BASE", "http://localhost:11434/v1"), Model: "nomic-embed-text"})
+				BaseURL: denv("SHOKA_COV_BASE", diagBase()), Model: diagEmbed()})
 			if eerr == nil {
 				if _, perr := e.Embed(context.Background(), "probe"); perr == nil {
-					s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: "nomic-embed-text"})
+					s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: diagEmbed()})
 					s.StartVectorWorker(context.Background(), 0)
 					deadline := time.Now().Add(5 * time.Minute)
 					for time.Now().Before(deadline) {

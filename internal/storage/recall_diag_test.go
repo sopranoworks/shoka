@@ -42,13 +42,13 @@ func TestRecallDiag_RankAndScore(t *testing.T) {
 	ns := recallEnv("SHOKA_RECALL_NS", "rohrpost")
 	proj := recallEnv("SHOKA_RECALL_PROJECT", "rohrpost-dev")
 	target := recallEnv("SHOKA_RECALL_TARGET", "reports/2026-07-17-initial-vertical-slice-complete.md")
-	baseURL := recallEnv("SHOKA_RECALL_BASE_URL", "http://localhost:11434/v1")
-	embedModel := recallEnv("SHOKA_RECALL_EMBED_MODEL", "nomic-embed-text")
+	baseURL := recallEnv("SHOKA_RECALL_BASE_URL", diagBase())
+	embedModel := recallEnv("SHOKA_RECALL_EMBED_MODEL", diagEmbed())
 	queries := strings.Split(os.Getenv("SHOKA_RECALL_QUERIES"), "|")
 	if len(queries) == 0 || queries[0] == "" {
 		t.Skip("SHOKA_RECALL_QUERIES unset")
 	}
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	s, err := NewFSGitStorage(base)
 	require.NoError(t, err)
@@ -172,13 +172,13 @@ func TestRecallDiag_HybridComparison(t *testing.T) {
 	ns := recallEnv("SHOKA_RECALL_NS", "rohrpost")
 	proj := recallEnv("SHOKA_RECALL_PROJECT", "rohrpost-dev")
 	target := recallEnv("SHOKA_RECALL_TARGET", "reports/2026-07-17-initial-vertical-slice-complete.md")
-	baseURL := recallEnv("SHOKA_RECALL_BASE_URL", "http://localhost:11434/v1")
-	embedModel := recallEnv("SHOKA_RECALL_EMBED_MODEL", "nomic-embed-text")
+	baseURL := recallEnv("SHOKA_RECALL_BASE_URL", diagBase())
+	embedModel := recallEnv("SHOKA_RECALL_EMBED_MODEL", diagEmbed())
 	queries := strings.Split(os.Getenv("SHOKA_RECALL_QUERIES"), "|")
 	if len(queries) == 0 || queries[0] == "" {
 		t.Skip("SHOKA_RECALL_QUERIES unset")
 	}
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	s, err := NewFSGitStorage(base)
 	require.NoError(t, err)

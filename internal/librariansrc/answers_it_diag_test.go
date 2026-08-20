@@ -84,8 +84,8 @@ type ansJudge struct {
 
 func newAnsJudge() *ansJudge {
 	return &ansJudge{
-		url:   slotEnv("SHOKA_ANSJUDGE_BASE", "http://localhost:11434/v1/chat/completions"),
-		model: slotEnv("SHOKA_ANSJUDGE_MODEL", "gpt-oss:20b"),
+		url:   slotEnv("SHOKA_ANSJUDGE_BASE", diagBase()+"/chat/completions"),
+		model: slotEnv("SHOKA_ANSJUDGE_MODEL", diagModel()),
 	}
 }
 
@@ -345,13 +345,13 @@ func TestAnswersItDiag(t *testing.T) {
 	// not the ones production would select — which would measure the candidate set rather
 	// than the judgement.
 	emb, eerr := llm.NewEmbedder(llm.LLMConfig{Provider: "openai",
-		BaseURL: slotEnv("SHOKA_ANSJUDGE_EMBED_BASE", "http://localhost:11434/v1"),
-		Model:   slotEnv("SHOKA_ANSJUDGE_EMBED", "nomic-embed-text")})
+		BaseURL: slotEnv("SHOKA_ANSJUDGE_EMBED_BASE", diagBase()),
+		Model:   slotEnv("SHOKA_ANSJUDGE_EMBED", diagEmbed())})
 	require.NoError(t, eerr)
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: emb,
-		Model:    slotEnv("SHOKA_ANSJUDGE_EMBED", "nomic-embed-text"),
+		Model:    slotEnv("SHOKA_ANSJUDGE_EMBED", diagEmbed()),
 		Provider: "openai",
-		BaseURL:  slotEnv("SHOKA_ANSJUDGE_EMBED_BASE", "http://localhost:11434/v1")})
+		BaseURL:  slotEnv("SHOKA_ANSJUDGE_EMBED_BASE", diagBase())})
 	warm, warmCancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer warmCancel()
 	s.StartVectorWorker(warm, 30*time.Second)

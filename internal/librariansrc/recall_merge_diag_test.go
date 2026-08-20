@@ -37,13 +37,13 @@ func TestRecallMergeDiag(t *testing.T) {
 	ns := renv("SHOKA_RECALL_NS", "rohrpost")
 	proj := renv("SHOKA_RECALL_PROJECT", "rohrpost-dev")
 	target := renv("SHOKA_RECALL_TARGET", "reports/2026-07-17-initial-vertical-slice-complete.md")
-	baseURL := renv("SHOKA_RECALL_BASE_URL", "http://localhost:11434/v1")
-	embedModel := renv("SHOKA_RECALL_EMBED_MODEL", "nomic-embed-text")
+	baseURL := renv("SHOKA_RECALL_BASE_URL", diagBase())
+	embedModel := renv("SHOKA_RECALL_EMBED_MODEL", diagEmbed())
 	queries := strings.Split(os.Getenv("SHOKA_RECALL_QUERIES"), "|")
 	if len(queries) == 0 || queries[0] == "" {
 		t.Skip("SHOKA_RECALL_QUERIES unset")
 	}
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	s, err := storage.NewFSGitStorage(base)
 	require.NoError(t, err)

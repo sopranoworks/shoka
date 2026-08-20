@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -25,11 +26,15 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
-const (
-	lmsBaseURL   = "http://localhost:1234"
-	openaiBase   = lmsBaseURL + "/v1"
-	gateQuestion = "When was the build tool's setup procedure added to the project documentation?"
-)
+const gateQuestion = "When was the build tool's setup procedure added to the project documentation?"
+
+// lmsBaseURL addresses the LM Studio server this program DRIVES. As in
+// gate-reliability it is a flag and is deliberately not read from the deployment's
+// librarian config: this program exists to load and sweep models OTHER than the
+// configured one, so the deployment's backend is not its subject.
+var lmsBaseURL = flag.String("lms", "http://localhost:1234", "LM Studio REST address (this program drives its load/unload API)")
+
+func openaiBase() string { return *lmsBaseURL + "/v1" }
 
 var controlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
 
@@ -68,6 +73,12 @@ func (r gateResult) pass() bool {
 }
 
 func main() {
+	flag.Parse()
+	if os.Getenv("OPENAI_API_KEY") == "" {
+		fmt.Fprintln(os.Stderr, "refusing to run: OPENAI_API_KEY is unset.")
+		fmt.Fprintln(os.Stderr, "the SDK reads the key from the environment; export a real key, or the placeholder your local backend ignores.")
+		os.Exit(2)
+	}
 	models, err := listModels()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to query LM Studio: %v\n", err)
@@ -189,11 +200,9 @@ func runGate(root, modelKey, displayName string) gateResult {
 		DisplayName: displayName,
 	}
 
-	os.Setenv("OPENAI_API_KEY", "lm-studio")
-
 	client, err := llm.NewClient(llm.LLMConfig{
 		Provider: llm.ProviderOpenAI,
-		BaseURL:  openaiBase,
+		BaseURL:  openaiBase(),
 		Model:    modelKey,
 	})
 	if err != nil {
@@ -319,7 +328,7 @@ func boolMark(val bool, isErr bool) string {
 // --- LM Studio API ---
 
 func listModels() ([]lmsModel, error) {
-	resp, err := http.Get(lmsBaseURL + "/api/v1/models")
+	resp, err := http.Get(*lmsBaseURL + "/api/v1/models")
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +348,7 @@ func listModels() ([]lmsModel, error) {
 
 func loadModel(key string) error {
 	payload, _ := json.Marshal(map[string]string{"model": key})
-	resp, err := http.Post(lmsBaseURL+"/api/v1/models/load", "application/json", bytes.NewReader(payload))
+	resp, err := http.Post(*lmsBaseURL+"/api/v1/models/load", "application/json", bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -364,7 +373,7 @@ func loadModel(key string) error {
 
 func unloadModel(key string) error {
 	payload, _ := json.Marshal(map[string]string{"instance_id": key})
-	resp, err := http.Post(lmsBaseURL+"/api/v1/models/unload", "application/json", bytes.NewReader(payload))
+	resp, err := http.Post(*lmsBaseURL+"/api/v1/models/unload", "application/json", bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}

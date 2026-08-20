@@ -96,14 +96,14 @@ func TestSupersessionContextDiag(t *testing.T) {
 
 	ns := slotEnv("SHOKA_DIAG_NS", "gitcote")
 	proj := slotEnv("SHOKA_DIAG_PROJ", "development")
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	model := slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	model := slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	question := slotEnv("SHOKA_DIAG_QUESTION", theBareQuestion)
 	rerankURL := os.Getenv("SHOKA_DIAG_RERANK_URL")
 	rerankModel := slotEnv("SHOKA_DIAG_RERANK_MODEL", "Felladrin/bge-reranker-v2-m3-Q8_0-GGUF")
 	runs := supersessionRuns()
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 85*time.Minute)
 	defer cancel()
@@ -243,9 +243,9 @@ func TestSupersessionSynthesisDiag(t *testing.T) {
 
 	ns := slotEnv("SHOKA_DIAG_NS", "gitcote")
 	proj := slotEnv("SHOKA_DIAG_PROJ", "development")
-	baseURL := slotEnv("SHOKA_DIAG_BASE", "http://localhost:11434/v1")
-	model := slotEnv("SHOKA_DIAG_MODEL", "gpt-oss:20b")
-	embedModel := slotEnv("SHOKA_DIAG_EMBED", "nomic-embed-text")
+	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
+	model := slotEnv("SHOKA_DIAG_MODEL", diagModel())
+	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	question := slotEnv("SHOKA_DIAG_QUESTION", theBareQuestion)
 	// The query the free-running loop actually issued on this question, so the pinned
 	// set is the set the product retrieves rather than one chosen to make a point.
@@ -264,7 +264,7 @@ func TestSupersessionSynthesisDiag(t *testing.T) {
 		}
 	}
 	runs := supersessionRuns()
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 85*time.Minute)
 	defer cancel()

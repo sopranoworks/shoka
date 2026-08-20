@@ -44,9 +44,9 @@ func TestDeterminismCapture(t *testing.T) {
 	}
 	ns := denv("SHOKA_DET_NS", "rohrpost")
 	proj := denv("SHOKA_DET_PROJECT", "rohrpost-dev")
-	baseURL := denv("SHOKA_DET_BASE_URL", "http://localhost:11434/v1")
-	model := denv("SHOKA_DET_MODEL", "gpt-oss:20b")
-	embedModel := denv("SHOKA_DET_EMBED_MODEL", "nomic-embed-text")
+	baseURL := denv("SHOKA_DET_BASE_URL", diagBase())
+	model := denv("SHOKA_DET_MODEL", diagModel())
+	embedModel := denv("SHOKA_DET_EMBED_MODEL", diagEmbed())
 	question := denv("SHOKA_DET_QUESTION",
 		"Is the Handler agent selectable per Order, or is it a single fixed configuration?")
 	maxSteps := 8
@@ -54,7 +54,7 @@ func TestDeterminismCapture(t *testing.T) {
 		_, _ = fmt.Sscanf(v, "%d", &maxSteps)
 	}
 	require.NoError(t, os.MkdirAll(outDir, 0o755))
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()

@@ -38,8 +38,8 @@ func TestOverflowConvergence(t *testing.T) {
 		t.Skip("SHOKA_CONV_CORPUS / SHOKA_CONV_OUT unset — diagnostic harness, not part of the gate")
 	}
 	ns, proj := "rohrpost", "rohrpost-dev"
-	baseURL := "http://localhost:11434/v1"
-	model := denv("SHOKA_CONV_MODEL", "gpt-oss:20b")
+	baseURL := diagBase()
+	model := denv("SHOKA_CONV_MODEL", diagModel())
 	question := denv("SHOKA_CONV_QUESTION",
 		"Summarise everything the corpus records about the Handler: how it is launched, "+
 			"which model it runs, how Orders reach it, and every change made to it.")
@@ -48,7 +48,7 @@ func TestOverflowConvergence(t *testing.T) {
 		_, _ = fmt.Sscanf(v, "%d", &firstSteps)
 	}
 	require.NoError(t, os.MkdirAll(outDir, 0o755))
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Minute)
 	defer cancel()
@@ -56,9 +56,9 @@ func TestOverflowConvergence(t *testing.T) {
 	s, err := storage.NewFSGitStorage(base)
 	require.NoError(t, err)
 	defer s.Close()
-	embedder, err := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: "nomic-embed-text"})
+	embedder, err := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: diagEmbed()})
 	require.NoError(t, err)
-	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: "nomic-embed-text", Provider: "openai", BaseURL: baseURL})
+	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: diagEmbed(), Provider: "openai", BaseURL: baseURL})
 
 	cc := llm.NewCapturingClient(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: model})
 	lib := librarian.New(cc, firstSteps).WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
@@ -138,8 +138,8 @@ func TestBlindCorrectionOnThisHost(t *testing.T) {
 		t.Skip("SHOKA_BLIND_CORPUS unset — diagnostic harness, not part of the gate")
 	}
 	ns, proj := denv("SHOKA_BLIND_NS", "rohrpost"), denv("SHOKA_BLIND_PROJECT", "rohrpost-dev")
-	baseURL := denv("SHOKA_BLIND_BASE_URL", "http://localhost:11434/v1")
-	model := denv("SHOKA_BLIND_MODEL", "gpt-oss:20b")
+	baseURL := denv("SHOKA_BLIND_BASE_URL", diagBase())
+	model := denv("SHOKA_BLIND_MODEL", diagModel())
 	steps := 40
 	if v := os.Getenv("SHOKA_BLIND_STEPS"); v != "" {
 		_, _ = fmt.Sscanf(v, "%d", &steps)
@@ -148,7 +148,7 @@ func TestBlindCorrectionOnThisHost(t *testing.T) {
 	if v := os.Getenv("SHOKA_BLIND_PAD"); v != "" {
 		_, _ = fmt.Sscanf(v, "%d", &padChars)
 	}
-	t.Setenv("OPENAI_API_KEY", "ollama")
+	diagKey(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Minute)
 	defer cancel()
@@ -156,9 +156,9 @@ func TestBlindCorrectionOnThisHost(t *testing.T) {
 	s, err := storage.NewFSGitStorage(base)
 	require.NoError(t, err)
 	defer s.Close()
-	embedder, err := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: "nomic-embed-text"})
+	embedder, err := llm.NewEmbedder(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: diagEmbed()})
 	require.NoError(t, err)
-	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: "nomic-embed-text", Provider: "openai", BaseURL: baseURL})
+	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: embedder, Model: diagEmbed(), Provider: "openai", BaseURL: baseURL})
 
 	c, err := llm.NewClient(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: model})
 	require.NoError(t, err)
