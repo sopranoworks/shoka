@@ -11,8 +11,10 @@ import (
 
 // TestExactModeJSONIsUnchanged compares the BYTES of a mode:"exact" response.
 //
-// docs/contracts/mcp-v1.md:512-516 promises that this response omits `match` and is
-// unchanged since v1. The derivation moved — exact mode is now the path's own
+// docs/contracts/mcp-v1.md#clause-search-exact-output documents that this response
+// omits `match`. The golden below is a CHANGE DETECTOR authored 2026-08-19, not a
+// record of the v1 bytes — the clause was corrected on 2026-08-20 to say so. The
+// derivation moved — exact mode is now the path's own
 // ToCexact().MakeResult(), so its rows carry the provenance the substring walk gave them
 // — and where that provenance is dropped is here, at the boundary (storage.ExactRows).
 //
@@ -23,7 +25,7 @@ import (
 //
 // The fixture is deliberately a corpus and not one file: a content match with a non-zero
 // offset, a match on the FILENAME only (no words in the text, so no snippet and no
-// position — docs/contracts/mcp-v1.md:486-488), and a file that matches neither.
+// position — docs/contracts/mcp-v1.md#clause-search-exact-output), and a file that matches neither.
 func TestExactModeJSONIsUnchanged(t *testing.T) {
 	s, emb := newSearchStorage(t)
 	ctx := context.Background()

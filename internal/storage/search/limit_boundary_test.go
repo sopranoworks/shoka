@@ -50,7 +50,7 @@ func TestTheAnswerNeverMakesARowItWillNotOffer(t *testing.T) {
 }
 
 // TestALimitedAnswerStillHoldsEverySubstringMatch is the exemption at the boundary rather
-// than in a cutting loop (docs/contracts/mcp-v1.md:535-538). Substring matches past the
+// than in a cutting loop (docs/contracts/mcp-v1.md#clause-search-superset). Substring matches past the
 // limit are received; additions past it are not; and the mark reports only the second.
 func TestALimitedAnswerStillHoldsEverySubstringMatch(t *testing.T) {
 	corpus := &testCorpus{name: "exempt", byPhrase: map[string]Retrieved{}, byTerms: map[string]float64{}}

@@ -94,13 +94,13 @@ const candidateSeats = 30
 // document before deciding where it goes, and thirty is what that was measured to need.
 // Every candidate of the substring derivation, by contrast, reaches the caller as a
 // match — it is fused with nothing and the caller's `limit` is contractually forbidden
-// from bounding it (docs/contracts/mcp-v1.md:484-485) — so this number bounds the ANSWER.
+// from bounding it (docs/contracts/mcp-v1.md#clause-search-limit) — so this number bounds the ANSWER.
 //
 // It is EXPORTED, and it is the only seat count that is. There is now exactly one
 // ceiling on the substring walk because there is exactly one consumer of it: mode:"exact"
 // is this same derivation (storage.SearchFiles raises the question and calls ToCexact),
 // so hybrid recall being a strict superset of exact recall
-// (docs/contracts/mcp-v1.md:509-510) is a consequence rather than two numbers agreeing.
+// (docs/contracts/mcp-v1.md#clause-search-superset) is a consequence rather than two numbers agreeing.
 // What the export is for is the tests that have to name the number.
 //
 // # Two hundred, and the reason is what an answer is FOR

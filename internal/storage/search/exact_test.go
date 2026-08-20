@@ -24,7 +24,7 @@ func phraseFound(t *testing.T, path string, line int, text string) Retrieved {
 // A ranked half's seats bound a POOL — the evidence a fusion needs — and the substring
 // derivation's bound an ANSWER, because every candidate it holds reaches the caller as a
 // match and the caller's `limit` is contractually forbidden from bounding it
-// (docs/contracts/mcp-v1.md:484-485). So one is far larger than the other, and both are
+// (docs/contracts/mcp-v1.md#clause-search-limit). So one is far larger than the other, and both are
 // finite: a walk that found more documents than there are seats stops at the seats.
 func TestToCexactSeatsFarMoreThanAHalfAndStillStops(t *testing.T) {
 	corpus := &testCorpus{name: "walk"}

@@ -17,7 +17,7 @@ import (
 // which the removed admission rule used to fire — and two files are written and
 // never embedded. One contains the query as a literal phrase; the other contains its
 // terms but not the phrase. Both must reach the caller: the substring half and the
-// BM25 half read the working tree, and docs/contracts/mcp-v1.md:509-510 says a
+// BM25 half read the working tree, and docs/contracts/mcp-v1.md#clause-search-superset says a
 // substring match is never dropped.
 //
 // What Add refuses is what enters the RANKING. Neither fresh file carries a vector,
