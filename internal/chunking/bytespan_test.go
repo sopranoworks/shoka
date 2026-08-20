@@ -65,10 +65,19 @@ func TestByteSpansOverAwkwardDocuments(t *testing.T) {
 		"frontmatter only":    "---\ntitle: x\n---\n",
 	} {
 		t.Run(name, func(t *testing.T) {
+			// A shape that splits to no chunks asserts nothing about spans, so the
+			// run confirms nothing about it — and it is a failure in its own right:
+			// a document that chunks to nothing is indexed as nothing and can never
+			// be retrieved. checkSpans returns its count precisely so the caller can
+			// refuse such a fixture.
 			if n := checkSpans(t, name, content, SplitHeadings(content, 0)); n == 0 {
-				t.Skip("no chunks; nothing to assert about spans")
+				t.Fatalf("SplitHeadings(%q, 0) produced no chunks: no span was checked for this shape, "+
+					"and a document that splits to nothing is indexed as nothing", content)
 			}
-			checkSpans(t, name+"/bounded", content, SplitHeadings(content, 16))
+			if n := checkSpans(t, name+"/bounded", content, SplitHeadings(content, 16)); n == 0 {
+				t.Fatalf("SplitHeadings(%q, 16) produced no chunks: the bounded split checked no span "+
+					"for this shape", content)
+			}
 		})
 	}
 }
