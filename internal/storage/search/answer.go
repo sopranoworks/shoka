@@ -149,18 +149,27 @@ const DefaultAdditions = 10
 //
 // # What it does, in order
 //
-//	the candidates the answer may HOLD        — the caller's limit decides how many
-//	                                            additions; the set decides the rest
-//	one row per candidate, in the set's order — the set decides which documents
-//	ordered by the RANKING, not by the rows   — the derivations decide the order
+//	every candidate placed, then ordered      — the derivations decide the order, and
+//	                                            they decide it over the whole set
+//	`limit` of them kept, the rest left out    — the caller decides how many additions
+//	one row per candidate that is left         — in the order the ordering produced
 //
-// The limit is applied FIRST and to the candidates, which is what makes it a boundary
-// rather than a cut. A row that will not be offered is never made: making it costs a BM25
-// scoring pass, a read of the document's stored parts and a read of its words, and the
-// answer used to pay all three for every addition past the limit before dropping it. What
-// the contract exempts — a substring match is never bounded by `limit` — is a rule about
-// what the answer RECEIVES and is written where the receiving happens (C.offered), not as
-// a condition inside a loop that removes.
+// The limit is the LAST step. A cut removes what an answer OFFERS; it does not change what
+// the answer's ordering is a ranking OF, so every judgement the ordering makes — the tier a
+// candidate falls in, whether the search has a lexical axis at all, the comparator inside a
+// tier — is made over every candidate the set holds. The arrangement before it ran the
+// other way round, to save the read a row pays for, and the switch between the two
+// orderings changed meaning as a result. Nothing the ordering needs is a ROW's: the
+// evaluation, the provenance and the rank are the candidate's, which is what makes this
+// order of steps possible rather than a trade against that read.
+//
+// What the contract exempts — a substring match is never bounded by `limit` — is a rule
+// about what the answer RECEIVES and is written where the receiving happens (C.arranged),
+// not as a condition inside a loop that removes.
+//
+// A row that will not be offered is still never made, and now as a consequence rather than
+// as the reason: rows come last, so they are made from what is left. Making one costs a
+// BM25 scoring pass, a read of the document's stored parts and a read of its words.
 //
 // None of the three re-derives anything: the rows carry no ordering of their own, the
 // ranking is the set's leading prefix (see C.rankedLen), and the limit is the field's.
@@ -172,20 +181,24 @@ func (c C) MakeResult() R {
 	if c.q.in.corpus == nil {
 		return R{}
 	}
-	held, ranked, past := c.offered(c.q.in.limit)
+	held, past := c.arranged(c.q.in.limit)
 	return R{
-		Matches:   orderByRanking(c.rows(held), ranked),
+		Matches:   c.rows(held),
 		Terms:     c.cov,
 		Truncated: c.cut || past,
 	}
 }
 
-// rows makes the answer's rows, one per candidate, in the set's own order.
+// rows makes the answer's rows, one per candidate, in the order they were handed over.
 //
-// It is given the candidates rather than reading c.items, because which of them the
-// answer holds was decided a line earlier (C.offered) and a row that will not be offered
-// must not be made: making one costs a BM25 scoring pass, a read of the document's stored
-// parts and a read of its words.
+// It is given the candidates rather than reading c.items, because both which of them the
+// answer holds and what order they are in were decided a line earlier (C.arranged). The
+// rows carry no ordering of their own and nothing sorts them afterwards: a row is made,
+// appended, and read where it was appended.
+//
+// A row that will not be offered is never made, which matters because making one costs a
+// BM25 scoring pass, a read of the document's stored parts and a read of its words. That
+// is now a consequence of rows coming last rather than the reason the limit came first.
 //
 // There is no join. Every row is MADE FROM a candidate — its document, its position, its
 // words — and the two numbers a row reports are asked of the retrievals that measured
@@ -272,43 +285,53 @@ func (c C) rows(items []Candidate) []Match {
 	return out
 }
 
-// orderByRanking orders the answer's rows by ONE ranking — the fused, reranked output of
-// the two ranked derivations.
+// orderByRanking orders the answer's candidates by ONE ranking — the fused, reranked
+// output of the two ranked derivations — and returns their places' indices in that order.
 //
 // It is now the only ordering in this repository. There was a second, OrderHybrid, which
 // re-derived two rankings from a merged result set's score COLUMNS; it existed for the
 // librarian adapter's own merge of two halves, that merge is gone, and it went with its
-// caller. The difference between them was not cosmetic. A row can carry a cosine the
+// caller. The difference between them was not cosmetic. A candidate can carry a cosine the
 // meaning retrieval never returned it for — a substring match is scored with no floor
 // precisely so a low-similarity exact hit stays visible, and that score is not a rank any
 // retrieval produced — and ranking by the derivations' own output is what keeps one from
 // being asked about material it never retrieved.
 //
-// # The ranking is the first `ranked` rows, and nothing looks anything up
+// # It orders CANDIDATES, and it is given all of them
 //
-// The rows were made by walking one set, and that set is the ranking followed by the
-// documents only the substring walk found (C.Then). So a row's rank IS its index while
-// that index is below `ranked`, and the ordering is decided by comparing integers the
-// loop already has.
+// It used to order rows, after the limit had removed some of them, and `anyLexical` — the
+// switch below — was therefore read off the answer's survivors rather than off the search.
+// Nothing it needs is a row's: `ranked` is where the set holds the candidate, `key` is its
+// document, and the two score facts are what the instruments measured FOR the candidate.
+// So it runs before any row exists, over the whole population, and C.arranged applies the
+// limit to what it produced.
 //
-// The order is unchanged, tier for tier. A row the ranking named sorts first, in ranking
-// order. A row that carries a score but that no derivation ranked sorts after them, by
-// path — present, ranked by nothing, never dropped. A row carrying no score at all stays
+// # The ranking is the places the set ranked, and nothing looks anything up
+//
+// The places were made by walking one set, and that set is the ranking followed by the
+// documents only the substring walk found (C.Then). So a candidate's rank IS its index
+// while `ranked` holds, and the ordering is decided by comparing integers the loop
+// already has.
+//
+// The order is unchanged, tier for tier. A candidate the ranking named sorts first, in
+// ranking order. One that carries a score but that no derivation ranked sorts after them,
+// by path — present, ranked by nothing, never dropped. One carrying no score at all stays
 // last in walk order.
 //
 // The no-lexical-signal case keeps the ordering it has always had: with only one axis
-// there are no two rankings to fuse, so the rows are ordered by similarity alone, and
-// every caller that predates term scoring sees what it saw.
-func orderByRanking(rows []Match, ranked int) []Match {
-	// Indices into rows rather than copies of them, so the ordering below can be
-	// decided by integer comparison and the result assembled once at the end.
-	scored := make([]int, 0, len(rows))
+// there are no two rankings to fuse, so the candidates are ordered by similarity alone,
+// and every caller that predates term scoring sees what it saw. A candidate carrying a
+// term score is never compared by its cosine, which is why C.places does not ask for one.
+func orderByRanking(ps []place) []int {
+	// Indices into ps rather than copies of it, so the ordering below can be decided by
+	// integer comparison and the result assembled once at the end.
+	scored := make([]int, 0, len(ps))
 	unscored := make([]int, 0)
 	anyLexical := false
-	for i, m := range rows {
-		if m.Similarity != nil || m.Lexical != nil {
+	for i, p := range ps {
+		if p.scored {
 			scored = append(scored, i)
-			if m.Lexical != nil {
+			if p.lexical {
 				anyLexical = true
 			}
 		} else {
@@ -318,37 +341,23 @@ func orderByRanking(rows []Match, ranked int) []Match {
 
 	if !anyLexical {
 		sort.SliceStable(scored, func(a, b int) bool {
-			return simOf(rows[scored[a]]) > simOf(rows[scored[b]])
+			return ps[scored[a]].sim > ps[scored[b]].sim
 		})
 	} else {
 		sort.SliceStable(scored, func(a, b int) bool {
 			ia, ib := scored[a], scored[b]
-			ra, rb := ia < ranked, ib < ranked
+			ra, rb := ps[ia].ranked, ps[ib].ranked
 			if ra != rb {
 				return ra
 			}
 			if ra {
 				return ia < ib
 			}
-			return rows[ia].Path < rows[ib].Path
+			return ps[ia].key < ps[ib].key
 		})
 	}
 
-	out := make([]Match, 0, len(rows))
-	for _, i := range scored {
-		out = append(out, rows[i])
-	}
-	for _, i := range unscored {
-		out = append(out, rows[i])
-	}
-	return out
-}
-
-func simOf(m Match) float64 {
-	if m.Similarity == nil {
-		return 0
-	}
-	return *m.Similarity
+	return append(scored, unscored...)
 }
 
 // lineOfChunk boxes a part's start line. A helper rather than an inline address-of so a
