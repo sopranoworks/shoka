@@ -82,6 +82,24 @@ type projectCorpus struct {
 	// the path was reorganised to remove; asking the retrieval what it retrieved adds
 	// nothing to a candidate and nothing travels beside the set.
 	meaning map[string]search.Retrieved
+
+	// best is what measuring a path's parts against THIS question found, by path,
+	// kept from the first time anything asked.
+	//
+	// It is a memo of one read and not a fourth retrieval. Two things ask for the same
+	// measurement and they ask at different moments: Locate, when the term derivation
+	// resolves a candidate's position, and BestPart, when the answer wants the number
+	// that measurement produced. Reading the path's stored records twice would decode
+	// every one of its vectors twice for one answer — which is what asking a second
+	// time used to cost, and is why the term-only row's cosine was measured, dropped,
+	// and reported as absent.
+	//
+	// It is sound to memo by path alone because a corpus is one search: the question's
+	// text is fixed when the field opens and `vec` is written once, by the one embed
+	// the derivation makes, so what a path measures cannot change while this value
+	// lives. A path measured before the embedding lands is remembered as not measured,
+	// which is what mode:"exact" is and what it must stay.
+	best map[string]pathChunkView
 }
 
 // corpusFor binds a corpus to one project for one search. It is the door's, and the
@@ -102,6 +120,7 @@ func (c *projectCorpus) Open() (search.Identity, error) {
 	c.st = c.s.vectorForRead(c.namespace, c.project)
 	c.meaning = make(map[string]search.Retrieved)
 	c.phrase = make(map[string]search.Retrieved)
+	c.best = make(map[string]pathChunkView)
 	// What the field then holds as its own. The corpus is asked once, here, because
 	// this is the moment the project was resolved; afterwards the field can say which
 	// corpus it is without this value existing at all.
@@ -433,7 +452,30 @@ func (c *projectCorpus) BestPart(q search.Q, path string) (search.Retrieved, boo
 // parts of the same answer: BestPart reports the part and its score, Locate rebuilds the
 // part with the words its span covers. Reading a path's records twice would decode every
 // one of its vectors twice.
+//
+// The two callers ask at different moments — Locate while the term derivation resolves a
+// candidate, BestPart while the answer makes that candidate's row — so "one read" is a
+// property of the memo (c.best) and not of the call graph. Without it the second ask
+// re-decoded the path's vectors; with it the number the first ask measured is the number
+// the row reports, which is the whole of §1's defect.
 func (c *projectCorpus) bestChunkFor(q search.Q, path string) pathChunkView {
+	if v, asked := c.best[path]; asked {
+		return v
+	}
+	return c.measureBestChunk(q, path)
+}
+
+// measureBestChunk is the read itself, and it records what it found — including finding
+// nothing, which is a measurement and must not be taken again.
+func (c *projectCorpus) measureBestChunk(q search.Q, path string) pathChunkView {
+	v := c.readBestChunk(q, path)
+	if c.best != nil {
+		c.best[path] = v
+	}
+	return v
+}
+
+func (c *projectCorpus) readBestChunk(q search.Q, path string) pathChunkView {
 	if c.st == nil {
 		return pathChunkView{}
 	}

@@ -1,0 +1,146 @@
+package storage
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// TestATermOnlyRowCarriesTheCosineMeasuredForIt is the contract clause at
+// docs/contracts/mcp-v1.md:522-524, held for the row the code used to drop it on.
+//
+// `similarity` is the file's real cosine to the query, computed for EVERY result, and its
+// absence means the file has no stored vector. A term-only row broke both halves: the
+// resolution of its position already measured the file's best part — Corpus.Locate reads
+// the same pathChunkView BestPart reads — and the answer kept the span and threw the
+// number away. So a document with a stored vector and a measured cosine reported none,
+// which is the one thing a nil similarity is not allowed to mean.
+func TestATermOnlyRowCarriesTheCosineMeasuredForIt(t *testing.T) {
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	write := func(path, content string) {
+		_, err := s.Write(context.Background(), "sess", "ns", "proj", path, content, nil)
+		require.NoError(t, err)
+	}
+	// "beacon lantern" is nobody's substring, so neither document is a phrase match:
+	// high.md is the meaning retrieval's and lamp.md is the term retrieval's alone.
+	write("high.md", "beacon is the very topic here")
+	write("lamp.md", "the lantern hangs quietly here")
+
+	emb := &scriptedEmbedder{dims: 4, vec: map[string][]float64{"beacon lantern": {1, 0, 0, 0}}}
+	s.SetVectorConfig(&VectorIndexConfig{Embedder: emb, Model: "test-model", Dimensions: 4})
+
+	st, err := s.vectorFor("ns", "proj")
+	require.NoError(t, err)
+	putVec := func(path, content string, v []float64) {
+		require.NoError(t, st.PutFileChunks(path, []byte(path),
+			[]document.Chunk{mustStoredChunk(t, path, 0, document.Span{
+				StartLine: 0, EndLine: 1, StartByte: 0, EndByte: len(content),
+			}, v)}))
+	}
+	putVec("high.md", "beacon is the very topic here", []float64{1, 0, 0, 0})
+	// Orthogonal to the question, so the meaning retrieval does not return it — and
+	// STORED, which is what makes its missing similarity a defect rather than an
+	// honest absence.
+	putVec("lamp.md", "the lantern hangs quietly here", []float64{0, 0, 0, 1})
+	s.setVectorProjectReady("ns", "proj")
+	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	markComplete(t, s)
+
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon lantern", "content", 10, "", "")
+	require.NoError(t, err)
+	require.False(t, res.Degraded)
+
+	byPath := map[string]SearchMatch{}
+	for _, m := range res.Matches {
+		byPath[m.Path] = m
+	}
+	require.Contains(t, byPath, "lamp.md", "guard: the term retrieval reached it")
+	lamp := byPath["lamp.md"]
+	require.Equal(t, "lexical", lamp.Match,
+		"guard: the term retrieval alone found it, which is what makes it this row")
+
+	chunks, err := st.FileChunks("lamp.md")
+	require.NoError(t, err)
+	require.Len(t, chunks, 1, "guard: the file HAS a stored vector")
+
+	require.NotNil(t, lamp.Similarity,
+		"a stored vector was measured against the question; the row must carry what was measured")
+	assert.InDelta(t, 0.0, *lamp.Similarity, 1e-9,
+		"and it is the real cosine — orthogonal is 0.0, which is not the same as absent")
+
+	// The other half of the clause is unchanged: the meaning retrieval's own row keeps
+	// its own number, and the provenance of neither row moved.
+	require.NotNil(t, byPath["high.md"].Similarity)
+	assert.InDelta(t, 1.0, *byPath["high.md"].Similarity, 1e-9)
+	assert.Equal(t, "semantic", byPath["high.md"].Match)
+}
+
+// TestAnAnswerThatStoppedAtItsLimitSaysSo is docs/contracts/mcp-v1.md:543-545 held on the
+// shortfall it did not report.
+//
+// `truncated` means more documents matched than the answer holds. The answer used to
+// build every row, order them, drop the additions past `limit`, and mark nothing — so
+// forty documents matched, three were offered, and the answer said it was complete. The
+// mark is one bit with two sources now: the gate refusing a seat, and the boundary
+// refusing a row.
+func TestAnAnswerThatStoppedAtItsLimitSaysSo(t *testing.T) {
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	for i := 0; i < 40; i++ {
+		_, err := s.Write(context.Background(), "sess", "ns", "proj",
+			fmt.Sprintf("2026-08-%02d-doc%02d.md", i%28+1, i),
+			"the lantern hangs quietly in the hall", nil)
+		require.NoError(t, err)
+	}
+	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	markComplete(t, s)
+
+	// Two words, and no document carries them as a phrase — so every row is an ADDITION
+	// and `limit` is the only thing bounding the answer.
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon lantern", "content", 3, "", "")
+	require.NoError(t, err)
+	require.Len(t, res.Matches, 3, "the caller asked for three additions")
+	for _, m := range res.Matches {
+		require.Equal(t, "lexical", m.Match, "%s: guard — every row here is an addition", m.Path)
+	}
+	require.True(t, res.Truncated,
+		"forty documents carry a query term and three are offered: the answer STOPPED")
+}
+
+// TestTheLimitDoesNotBoundTheSubstringHalf is the exemption as a rule about what the
+// answer RECEIVES rather than a condition inside a cutting loop
+// (docs/contracts/mcp-v1.md:535-538). A substring match past `limit` is still offered,
+// and an answer that offered every match still reports nothing.
+func TestTheLimitDoesNotBoundTheSubstringHalf(t *testing.T) {
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	const substringMatches = 12
+	for i := 0; i < substringMatches; i++ {
+		_, err := s.Write(context.Background(), "sess", "ns", "proj",
+			fmt.Sprintf("2026-08-%02d-has%02d.md", i%28+1, i),
+			"the lantern hangs quietly in the hall", nil)
+		require.NoError(t, err)
+	}
+	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	markComplete(t, s)
+
+	// A one-word query every document contains: every row is a substring match, so
+	// `limit` may bound none of them.
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "lantern", "content", 2, "", "")
+	require.NoError(t, err)
+	require.Len(t, res.Matches, substringMatches,
+		"limit bounds the non-substring additions, never the substring matches")
+	for _, m := range res.Matches {
+		require.Contains(t, []string{"exact", "both"}, m.Match, m.Path)
+	}
+	require.False(t, res.Truncated,
+		"every match there is reached the answer, so the answer says nothing")
+	require.Less(t, substringMatches, search.PhraseSeats, "guard: the walk's own ceiling never bit")
+}
