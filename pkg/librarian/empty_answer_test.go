@@ -130,8 +130,17 @@ func TestAsk_StrippedToNothingIsAlsoAnError(t *testing.T) {
 
 	res, err := New(c, 8).Ask(context.Background(),
 		Request{Question: "q", Root: root, IgnorePatterns: ignore})
+	// If the fixture no longer strips to nothing, the harmony-only answer this case
+	// exists for now reaches the caller as text — and NEITHER half of this test ran:
+	// not the strip, and not the empty-synthesis handling below it. That is the
+	// regression, not a reason to stand down. It was a t.Skipf from 2026-08-03 to
+	// 2026-08-21. The pattern that must reduce it is harmonyArtifactRes[0]
+	// ("angle-channel", loop.go:983); the handling it gates is librarian.go:881.
 	if res.Answer != "" {
-		t.Skipf("the strip patterns no longer reduce %q to nothing; this case needs a new fixture", "<|channel|>…")
+		t.Fatalf("the strip no longer reduces the harmony-only fixture to nothing: Answer = %q.\n"+
+			"harmonyArtifactRes[0] (angle-channel, loop.go:983) is what must remove it; until it does, "+
+			"a commentary-channel leak reaches the caller as the answer, and this test checked neither "+
+			"the strip nor the ErrEmptySynthesis handling at librarian.go:881", res.Answer)
 	}
 	if err == nil {
 		t.Fatalf("an answer stripped to nothing returned err == nil")

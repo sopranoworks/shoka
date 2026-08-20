@@ -134,8 +134,17 @@ func TestClassifyError_AuthErrorType(t *testing.T) {
 	if err := ae.UnmarshalJSON([]byte(`{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`)); err != nil {
 		t.Fatalf("unmarshal synthetic anthropic error: %v", err)
 	}
+	// If the SDK stops surfacing the body error-type, the override at health.go:165
+	// stops firing IN PRODUCTION — a key rejected in the body without a clean 401
+	// would then be reported to the startup probe (cmd/shoka/startup_probe.go:192)
+	// and the status card (internal/libstatus/status.go:86) as something other than
+	// auth_failed. That is a live regression in the classifier, so an SDK that no
+	// longer cooperates fails this test rather than excusing it. It was a t.Skipf
+	// from 2026-06-23 to 2026-08-21; anthropic-sdk-go v1.51.0 does surface it.
 	if ae.Type() != "authentication_error" {
-		t.Skipf("SDK did not surface the body error-type (got %q); override path untestable here", ae.Type())
+		t.Fatalf("the SDK no longer surfaces the body error-type (Type() = %q from a body that declares "+
+			"authentication_error): the override at health.go:165 cannot fire, so a body-level auth "+
+			"failure is now misclassified wherever CheckHealth is used", ae.Type())
 	}
 	if got := classifyError(&ae); got.Kind != HealthAuthFailed {
 		t.Errorf("body authentication_error = %v, want auth_failed", got.Kind)
