@@ -459,15 +459,23 @@ func (c *projectCorpus) BestPart(q search.Q, path string) (search.Retrieved, boo
 // re-decoded the path's vectors; with it the number the first ask measured is the number
 // the row reports, which is the whole of §1's defect.
 func (c *projectCorpus) bestChunkFor(q search.Q, path string) pathChunkView {
+	// The two states in which NOTHING is measurable, and they are properties of the
+	// SEARCH rather than of a path: a project with nothing embedded, and a question
+	// that embedded to nothing. Both are settled before the first row and neither can
+	// change while this corpus lives, so they are answered here — ahead of the memo,
+	// which would otherwise hold one entry per row recording an absence these two
+	// lines state for free.
+	//
+	// mode:"exact" never embeds, which is the route where that is the whole
+	// population: its answer asks this per row, and a memo of two hundred "nothing to
+	// measure"s is two hundred map inserts to reach the same answer. Measuring caught
+	// it — the substring walk allocated 3.6% more with the entries in place.
+	if c.st == nil || c.vec == nil {
+		return pathChunkView{}
+	}
 	if v, asked := c.best[path]; asked {
 		return v
 	}
-	return c.measureBestChunk(q, path)
-}
-
-// measureBestChunk is the read itself, and it records what it found — including finding
-// nothing, which is a measurement and must not be taken again.
-func (c *projectCorpus) measureBestChunk(q search.Q, path string) pathChunkView {
 	v := c.readBestChunk(q, path)
 	if c.best != nil {
 		c.best[path] = v
@@ -475,18 +483,9 @@ func (c *projectCorpus) measureBestChunk(q search.Q, path string) pathChunkView 
 	return v
 }
 
+// readBestChunk is the read itself: decode the path's stored parts and score each against
+// the question. Its caller has already established that there is something to measure.
 func (c *projectCorpus) readBestChunk(q search.Q, path string) pathChunkView {
-	if c.st == nil {
-		return pathChunkView{}
-	}
-	// A question that embedded to nothing measures nothing. Every cosine below would
-	// be refused for a query of no width and Found would stay false, so this is the
-	// same answer — reached without reading and decoding the path's stored vectors to
-	// arrive at it. mode:"exact" never embeds, which is the route that makes the
-	// difference visible: its answer asks this per row and there is nothing to ask.
-	if c.vec == nil {
-		return pathChunkView{}
-	}
 	dq, err := document.NewQuery(q.Text(), c.vec)
 	if err != nil {
 		return pathChunkView{}
