@@ -86,15 +86,17 @@ func TestALimitedAnswerStillHoldsEverySubstringMatch(t *testing.T) {
 	require.NotContains(t, held, "2026-01-01-add2.md", "and the second is the one held back")
 }
 
-// TestTheOrderingsTiersAreWhatTheAnswerHolds pins what applying the limit at the
-// boundary means for the ORDER.
+// TestTheOrderingsSwitchIsSettledByEveryCandidate is the rule the limit's placement used
+// to break: whether the answer fuses two rankings or orders by similarity alone is a
+// property of the SEARCH, and it is settled by the candidates the set holds.
 //
-// orderByRanking's tiers and comparators are untouched. What moved is the POPULATION it
-// sees: `anyLexical` — the switch between fusing two rankings and ordering by similarity
-// alone — is now read off the rows the answer OFFERS rather than off every row the set
-// could have produced. The two differ only when every offered row lacks a term score while
-// some held-back candidate had one, which is the shape below.
-func TestTheOrderingsTiersAreWhatTheAnswerHolds(t *testing.T) {
+// It replaces TestTheOrderingsTiersAreWhatTheAnswerHolds, which pinned the same fixture's
+// answer as `high, low` — the similarity-alone ordering — because the limit was applied
+// before the ordering and `late`, the one candidate carrying a term score, was cut before
+// the switch was read. That assertion was the defect's shape written down: an answer whose
+// ordering was chosen on part of its own evidence. `late` is a term match either way, so
+// this search HAS a lexical axis, and the answer it produces is the fused one.
+func TestTheOrderingsSwitchIsSettledByEveryCandidate(t *testing.T) {
 	corpus := &testCorpus{
 		name:     "tiers",
 		byTerms:  map[string]float64{"2026-01-01-late.md": 4},
@@ -114,7 +116,7 @@ func TestTheOrderingsTiersAreWhatTheAnswerHolds(t *testing.T) {
 	res := set.MakeResult()
 	require.Len(t, res.Matches, 2)
 	require.True(t, res.Truncated)
-	require.Equal(t, []string{"2026-01-01-high.md", "2026-01-01-low.md"},
+	require.Equal(t, []string{"2026-01-01-low.md", "2026-01-01-high.md"},
 		[]string{res.Matches[0].Path, res.Matches[1].Path},
-		"no offered row carries a term score, so the one-axis ordering applies: similarity alone")
+		"a candidate carries a term score, so the ranking is fused and the ranked prefix keeps its own order")
 }

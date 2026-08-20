@@ -45,13 +45,17 @@ func f64(v float64) *float64 { return &v }
 //
 // The fixture is deliberately awkward for exactly that reason.
 func TestTheOrderIsTheRankingsOwnOutput(t *testing.T) {
-	merged := []Match{
-		{Path: "both-high.md", Similarity: f64(0.90), Lexical: f64(3.0)},
-		{Path: "sem-only.md", Similarity: f64(0.95)},
-		{Path: "lex-only.md", Lexical: f64(9.0)},
-		{Path: "both-low.md", Similarity: f64(0.10), Lexical: f64(0.5)},
-		{Path: "sem-mid.md", Similarity: f64(0.50)},
-		{Path: "lex-mid.md", Lexical: f64(4.0)},
+	// The fixture is places and not rows because the ordering's subject is the
+	// CANDIDATE: it runs before any row is made, over every candidate the set holds.
+	// What each entry says is what the two instruments measured for that document,
+	// which is exactly what the Similarity and Lexical columns used to say here.
+	merged := []place{
+		{key: "both-high.md", scored: true, sim: 0.90, lexical: true},
+		{key: "sem-only.md", scored: true, sim: 0.95},
+		{key: "lex-only.md", scored: true, lexical: true},
+		{key: "both-low.md", scored: true, sim: 0.10, lexical: true},
+		{key: "sem-mid.md", scored: true, sim: 0.50},
+		{key: "lex-mid.md", scored: true, lexical: true},
 	}
 
 	// The two per-axis rankings, written out rather than derived from the rows. They
@@ -63,8 +67,8 @@ func TestTheOrderIsTheRankingsOwnOutput(t *testing.T) {
 
 	const dims = 8
 	idx := map[string]int{}
-	for i, m := range merged {
-		idx[m.Path] = i
+	for i, p := range merged {
+		idx[p.key] = i
 	}
 	// The two rankings are built through the path's own gate, which is the only way a
 	// candidate comes to exist: a question is raised of a corpus, and the retrievals'
@@ -94,23 +98,25 @@ func TestTheOrderIsTheRankingsOwnOutput(t *testing.T) {
 	require.NoError(t, err)
 	want := fused.Keys()
 
-	// The whole point: the rows are put in the fused ranking's order because that is
+	// The whole point: the places are put in the fused ranking's order because that is
 	// how the answer is built — one walk over one set, the ranking first — and the
-	// ordering reads the COUNT rather than joining anything back or re-reading a
-	// score. A row's rank is its index, and a row carrying a cosine no retrieval
+	// ordering reads the RANKED flag rather than joining anything back or re-reading a
+	// score. A candidate's rank is its index, and one carrying a cosine no retrieval
 	// ranked it for (an exact hit is scored with no floor) cannot borrow a position
 	// on that axis, because no axis is consulted here at all.
-	rows := make([]Match, 0, len(merged))
-	at := make(map[string]Match, len(merged))
-	for _, m := range merged {
-		at[m.Path] = m
+	at := make(map[string]place, len(merged))
+	for _, p := range merged {
+		at[p.key] = p
 	}
-	for _, k := range want {
-		rows = append(rows, at[k])
+	ps := make([]place, 0, len(merged))
+	for i, k := range want {
+		p := at[k]
+		p.ranked = i < fused.Len()
+		ps = append(ps, p)
 	}
 	got := make([]string, 0, len(merged))
-	for _, m := range orderByRanking(rows, fused.Len()) {
-		got = append(got, m.Path)
+	for _, i := range orderByRanking(ps) {
+		got = append(got, ps[i].key)
 	}
 	require.Equal(t, want, got)
 }
@@ -121,18 +127,18 @@ func TestTheOrderIsTheRankingsOwnOutput(t *testing.T) {
 // rankings to fuse, so the rows are ordered by similarity, best first, and a row with no
 // score at all stays behind them in walk order rather than being dropped or sorted to 0.
 func TestWithNoLexicalSignalTheOrderIsSimilarityAlone(t *testing.T) {
-	rows := []Match{
-		{Path: "c.md", Similarity: f64(0.1)},
-		{Path: "a.md", Similarity: f64(0.9)},
-		{Path: "nil.md"},
-		{Path: "b.md", Similarity: f64(0.5)},
+	// Every candidate is RANKED: the halves' own output is what an answer walks, and
+	// the ranked-prefix branch is not what decides here — no candidate carries a term
+	// score, so the similarity ordering is taken whatever the flag says.
+	ps := []place{
+		{key: "c.md", ranked: true, scored: true, sim: 0.1},
+		{key: "a.md", ranked: true, scored: true, sim: 0.9},
+		{key: "nil.md", ranked: true},
+		{key: "b.md", ranked: true, scored: true, sim: 0.5},
 	}
-	got := make([]string, 0, len(rows))
-	// `ranked` is every row: the halves' own output is what an answer walks, and the
-	// ranked-prefix branch is not what decides here — no row carries a lexical score,
-	// so the similarity ordering is taken whatever the count says.
-	for _, m := range orderByRanking(rows, len(rows)) {
-		got = append(got, m.Path)
+	got := make([]string, 0, len(ps))
+	for _, i := range orderByRanking(ps) {
+		got = append(got, ps[i].key)
 	}
 	require.Equal(t, []string{"a.md", "b.md", "c.md", "nil.md"}, got)
 }
