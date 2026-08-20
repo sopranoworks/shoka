@@ -33,9 +33,12 @@ type FileChange struct {
 // It is an ALIAS for search.Match, and the alias is the point. The type moved to the
 // package that MAKES an answer (C.MakeResult) when the last stage of the path stopped
 // being a function beside the path; every consumer of a search result — the MCP tool
-// layer, the web payload, the librarian's adapter, this package's own exact-mode walk —
-// keeps naming it storage.SearchMatch and keeps compiling, because an alias is the same
-// type and not a conversion.
+// layer, the web payload, the librarian's adapter — keeps naming it storage.SearchMatch
+// and keeps compiling, because an alias is the same type and not a conversion.
+//
+// This package's own exact-mode walk is no longer among them as a MAKER of rows: it is a
+// retrieval now (projectCorpus.Phrase), and the rows mode:"exact" answers with are the
+// path's, made at the one place rows are made.
 //
 // See search.Match for what a row is that a candidate is not, and for the json tags,
 // which are the contract's wire shape and are unchanged.
