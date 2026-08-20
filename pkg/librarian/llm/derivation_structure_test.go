@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -254,20 +255,35 @@ func TestContextWindow_NoKeyMeansTheLadderIsTheOnlyRead(t *testing.T) {
 // /v1/messages with OpenAI-shaped models metadata, so it is the compatible server
 // this change exists for, present and running.
 //
-// INERT unless SHOKA_LIVE_OLLAMA is set — it needs a backend, so it is not part of
-// the gate. Run:
+// INERT unless SHOKA_LIVE_OLLAMA=1 is declared — it needs a backend, so it is not
+// part of the gate. The ADDRESS and the MODEL are not part of that declaration:
+// they come from the deployment's own config file, like every other live path in
+// this tree, because a test that names its own model is a second declaration of a
+// fact the config already states and two declarations drift. (This one had drifted
+// to a compiled-in "gpt-oss:20b" with a SHOKA_LIVE_MODEL per-field override — the
+// exact shape 34e5c42 removed everywhere it looked, in a file it did not look at.)
+// Run:
 //
-//	SHOKA_LIVE_OLLAMA=http://localhost:11434 \
+//	SHOKA_CONFIG=/path/to/config.yaml SHOKA_LIVE_OLLAMA=1 \
 //	  go test ./pkg/librarian/llm/ -run TestContextWindow_LiveOllamaAnthropicStyle -v -count=1
 func TestContextWindow_LiveOllamaAnthropicStyle(t *testing.T) {
-	base := os.Getenv("SHOKA_LIVE_OLLAMA")
-	if base == "" {
+	declared := os.Getenv("SHOKA_LIVE_OLLAMA")
+	if declared == "" {
 		t.Skip("SHOKA_LIVE_OLLAMA unset — needs a running ollama, not part of the gate")
 	}
-	model := "gpt-oss:20b"
-	if v := os.Getenv("SHOKA_LIVE_MODEL"); v != "" {
-		model = v
+	if declared != "1" {
+		t.Fatalf("SHOKA_LIVE_OLLAMA is the opt-in switch and takes 1, not an address (%q). The endpoint "+
+			"and model come from the config file %s names.", declared, livecfg.PathEnv)
 	}
+	backend, cerr := livecfg.Resolve()
+	if cerr != nil {
+		t.Fatalf("SHOKA_LIVE_OLLAMA=1 was declared but no backend is configured: %v", cerr)
+	}
+	base, model := livecfg.Origin(backend.BaseURL), backend.Model
+	if base == "" {
+		t.Fatalf("%s names no usable base_url (%q)", backend.Source, backend.BaseURL)
+	}
+	t.Logf("configured backend: endpoint=%s model=%s (from %s)", base, model, backend.Source)
 	t.Setenv("ANTHROPIC_API_KEY", "ollama")
 
 	an := newAnthropicClient(LLMConfig{Provider: "anthropic", BaseURL: base, Model: model})

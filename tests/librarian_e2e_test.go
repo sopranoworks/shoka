@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,7 +15,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/librarian"
-	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
+	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -37,39 +36,19 @@ var librarianE2ERan atomic.Bool
 // and read. The only difference from a full server is config loading /
 // process lifecycle, which the existing live_http_* suite already covers.
 //
-// Skips when nothing is configured, when the configured endpoint is unreachable,
-// or when the configured model is not resident — this test does not load a model.
+// A precondition it needs and does not have — no config, no model, no local
+// base_url, no credential, an unreachable endpoint, a non-resident model — is a
+// FAILURE, via livegate, not a skip. cmd/gate-reliability drives this test as one
+// of three rows of its sweep, and a skip there is counted as a pass; that is the
+// exact accounting this rule exists to stop. Residency is read before any
+// generation: this test does not load a model.
 func TestLibrarianE2E_MCP(t *testing.T) {
 	if !librarianE2ERan.CompareAndSwap(false, true) {
 		t.Skip("librarian E2E already exercised once in this process")
 	}
 
-	backend, cerr := livecfg.Resolve()
-	if cerr != nil {
-		t.Skipf("no configured librarian backend: %v", cerr)
-	}
-	if strings.TrimSpace(backend.BaseURL) == "" {
-		t.Skipf("%s configures no base_url, so the provider would be called at its own hosted endpoint; this test calls local endpoints only", backend.Source)
-	}
-	if present, names := backend.KeyPresent(); !present {
-		t.Skipf("no credential in the environment for provider %q (the SDK reads %s)", backend.Provider, strings.Join(names, " or "))
-	}
-	conn, err := net.DialTimeout("tcp", livecfg.HostPort(backend.BaseURL), 500*time.Millisecond)
-	if err != nil {
-		t.Skipf("configured backend not reachable at %s: %v", backend.BaseURL, err)
-	}
-	_ = conn.Close()
-	{
-		rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
-		loaded, known, perr := livecfg.Resident(rctx, backend.BaseURL, backend.Model)
-		rcancel()
-		if perr != nil {
-			t.Skipf("could not read residency at %s: %v", livecfg.Origin(backend.BaseURL), perr)
-		}
-		if known && !loaded {
-			t.Skipf("configured model %q is not resident at %s; this test does not load a model", backend.Model, livecfg.Origin(backend.BaseURL))
-		}
-	}
+	backend := livegate.Backend(t, "the complete MCP round-trip for ask_the_librarian: HTTP transport, "+
+		"the production tool handler, librariansrc.Corpus over FSGitStorage, and a real LLM call")
 
 	// --- Storage + corpus ---
 	s, err := storage.NewFSGitStorage(t.TempDir())
@@ -144,10 +123,11 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 		},
 	})
 	if err != nil {
-		if strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), "connect:") {
-			t.Skipf("configured backend went away: %v", err)
-		}
-		t.Fatalf("CallTool ask_the_librarian: %v", err)
+		// The endpoint was reachable and the model resident before the call. A
+		// backend that disappears during it is the round-trip failing, and this is
+		// the test whose whole subject is that round-trip.
+		t.Fatalf("E2E FAIL: CallTool ask_the_librarian against the configured backend %q (from %s): %v",
+			backend.Model, backend.Source, err)
 	}
 
 	text := wireText(res)
@@ -155,9 +135,6 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 	t.Logf("GATE_RAW_LEAK=%v", strings.Contains(text, "<|"))
 
 	if res.IsError {
-		if strings.Contains(text, "connection refused") || strings.Contains(text, "connect:") {
-			t.Skipf("configured backend went away mid-call: %s", text)
-		}
 		t.Fatalf("E2E FAIL: ask_the_librarian returned error: %s", text)
 	}
 

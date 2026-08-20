@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
+	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -33,46 +33,45 @@ var wireCaptureRan atomic.Bool
 // message-shape check, which are worth having against whatever backend is
 // actually configured — and worth nothing against one that is not running.
 //
-// The capturing client wraps the OpenAI SDK, so a deployment on another provider
-// skips: capture is not implemented for it, and saying so is better than
-// silently exercising a different client than the one configured.
+// # Could-not-run is a failure; inapplicable is not
+//
+// Every precondition this test needs from outside — a config file, a model, a
+// local base_url, a credential, a reachable endpoint, a resident model — is a
+// FAILURE when absent, via livegate, because a run that lacked one confirmed
+// nothing and must not be counted beside runs that did.
+//
+// The provider check is the one thing here that is genuinely different. It is not
+// a precondition that is MISSING; it is one that does not APPLY. The capturing
+// client wraps the OpenAI SDK, so against a deployment configured for another
+// provider there is no OpenAI wire to capture — the subject of the test does not
+// exist rather than being unavailable. That stays a skip, and the message still
+// says what consequently goes unchecked, because an inapplicable test is still a
+// gap in what the suite confirms.
 func TestAsk_ConfiguredBackendWireCapture(t *testing.T) {
 	if !wireCaptureRan.CompareAndSwap(false, true) {
 		t.Skip("wire capture already exercised once in this process")
 	}
 
-	backend, err := livecfg.Resolve()
-	if err != nil {
-		t.Skipf("no configured librarian backend: %v", err)
+	const unchecked = "the raw HTTP request/response of every LLM call in the loop, and that the " +
+		"message shapes Shoka sends are the ones the configured backend accepts"
+
+	// Resolution is read directly here, before livegate's ladder, for one reason:
+	// the provider decides whether this test APPLIES at all, and an inapplicable
+	// test must not be reported as a gate that could not run. Everything after the
+	// applicability question goes through the same ladder as every other gate.
+	backend, rerr := livecfg.Resolve()
+	if rerr != nil {
+		livegate.Unmet(t, fmt.Sprintf("no configured librarian backend (%v)", rerr), unchecked)
 	}
 	if backend.Provider != llm.ProviderOpenAI {
-		t.Skipf("configured provider is %q; the capturing client wraps the OpenAI SDK only", backend.Provider)
+		t.Skipf("INAPPLICABLE: the deployment is configured for provider %q (from %s) and the capturing "+
+			"client wraps the OpenAI SDK only, so there is no OpenAI wire to capture.\n"+
+			"  NOT CHECKED: %s", backend.Provider, backend.Source, unchecked)
 	}
-	if strings.TrimSpace(backend.BaseURL) == "" {
-		t.Skipf("%s configures no base_url, so this would capture against a hosted API; this test calls local endpoints only", backend.Source)
-	}
-	if present, names := backend.KeyPresent(); !present {
-		t.Skipf("no credential in the environment for provider %q (the SDK reads %s)", backend.Provider, strings.Join(names, " or "))
-	}
-
-	conn, err := net.DialTimeout("tcp", livecfg.HostPort(backend.BaseURL), 500*time.Millisecond)
-	if err != nil {
-		t.Skipf("configured backend not reachable at %s (%v); skipping", backend.BaseURL, err)
-	}
-	_ = conn.Close()
+	backend = livegate.Backend(t, unchecked)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
-
-	// Residency, before any generation: this test does not load a model either.
-	loaded, known, perr := livecfg.Resident(ctx, backend.BaseURL, backend.Model)
-	if perr != nil {
-		t.Skipf("could not read residency at %s: %v", livecfg.Origin(backend.BaseURL), perr)
-	}
-	if known && !loaded {
-		t.Skipf("configured model %q is not resident at %s (holding %v); this test does not load a model",
-			backend.Model, livecfg.Origin(backend.BaseURL), livecfg.ResidentNames(ctx, backend.BaseURL))
-	}
 
 	// Build corpus with known content.
 	root := t.TempDir()
@@ -97,10 +96,12 @@ func TestAsk_ConfiguredBackendWireCapture(t *testing.T) {
 	})
 	if err != nil {
 		dumpExchanges(t, client)
-		if strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), "connect:") {
-			t.Skipf("configured backend went away mid-test: %v", err)
-		}
-		t.Fatalf("Ask failed: %v", err)
+		// The endpoint was reachable and the model resident when the preconditions
+		// ran. A backend that goes away mid-call is a live gate FAILING, not one
+		// that could not run — and "connection refused" is precisely what a broken
+		// deployment looks like, so excusing it was excusing the finding.
+		t.Fatalf("LIVE GATE FAIL: Ask against the configured backend %q (from %s) failed: %v",
+			backend.Model, backend.Source, err)
 	}
 
 	// Always dump raw HTTP traffic so we can inspect it.

@@ -2,9 +2,8 @@ package librariansrc_test
 
 import (
 	"context"
-	"net"
+	"fmt"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
+	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -21,66 +21,39 @@ import (
 // livecfg); none of the three is written down in this file, because two
 // declarations of the same fact drift and on 2026-08-20 they had.
 //
-// loudIfUnreachable keeps the property the 2026-07-24 directive put here: for
-// the liveness gate an unreachable backend is a FAILURE, not a silent skip,
-// with SHOKA_GATE_ALLOW_SKIP=1 the one escape hatch. What changed is its
-// subject — it is now "the CONFIGURED backend is unreachable" rather than "a
-// localhost address compiled into this file is unreachable". An unconfigured
-// deployment skips: there is no backend to declare down.
+// Every one of those preconditions is a FAILURE when it does not hold. That is
+// livegate's rule and it is the same rule in both modules: a gate that could not
+// run is not a gate that passed. The 2026-07-24 directive had already made an
+// unreachable backend fatal HERE, with SHOKA_GATE_ALLOW_SKIP as the one escape;
+// 2026-08-20 then added skips beside it for an unset config, an absent
+// credential and a non-resident model, which made that declaration pointless —
+// nobody needs to opt out of something that quietly excuses itself. There is now
+// one rule, one declaration, and no loudIfUnreachable parameter: a caller cannot
+// ask for the quiet version.
 //
 // Residency is checked before any generation and is never satisfied BY one: a
 // gate that loads a model has evicted whatever the deployment was serving, and
 // that is a cost this suite must not impose on the running system.
-func configuredBackend(t *testing.T, loudIfUnreachable bool) livecfg.Backend {
+func configuredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	t.Helper()
-	backend, err := livecfg.Resolve()
-	if err != nil {
-		t.Skipf("no configured librarian backend: %v", err)
-	}
-	if strings.TrimSpace(backend.BaseURL) == "" {
-		t.Skipf("%s configures no base_url, so the provider would be called at its own hosted endpoint; these gates call local endpoints only", backend.Source)
-	}
-	if present, names := backend.KeyPresent(); !present {
-		t.Skipf("no credential in the environment for provider %q (the SDK reads %s; Shoka never handles a key)",
-			backend.Provider, strings.Join(names, " or "))
-	}
-
-	host := livecfg.HostPort(backend.BaseURL)
-	conn, derr := net.DialTimeout("tcp", host, 1*time.Second)
-	if derr != nil {
-		if loudIfUnreachable && os.Getenv("SHOKA_GATE_ALLOW_SKIP") != "1" {
-			t.Fatalf("configured LLM backend unreachable at %s (from %s): %v\n"+
-				"This gate treats an unreachable CONFIGURED backend as a FAILURE, not a skip: "+
-				"ask_the_librarian cannot work without it. Start the backend, or set "+
-				"SHOKA_GATE_ALLOW_SKIP=1 to opt out on a host with no local LLM.", host, backend.Source, derr)
-		}
-		t.Skipf("configured backend unreachable at %s (from %s): %v", host, backend.Source, derr)
-	}
-	_ = conn.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	loaded, known, perr := livecfg.Resident(ctx, backend.BaseURL, backend.Model)
-	if perr != nil {
-		t.Skipf("could not read residency at %s: %v", livecfg.Origin(backend.BaseURL), perr)
-	}
-	if known && !loaded {
-		t.Skipf("configured model %q is not resident at %s (holding %v); a gate must not be the thing that loads a model",
-			backend.Model, livecfg.Origin(backend.BaseURL), livecfg.ResidentNames(ctx, backend.BaseURL))
-	}
-	return backend
+	return livegate.Backend(t, unchecked)
 }
 
 // defaultBenchConfig is the bench's default arm — the CONFIGURED backend — for the
 // opt-in diagnostics that build on it. It applies only the resolution, not the
 // residency precondition the gates apply: a diagnostic is entered deliberately,
 // with its own env flag, and some of them exist precisely to measure a model other
-// than the resident one.
+// than the resident one. Resolution itself is still a precondition, so its absence
+// is a failure under the same declaration.
 func defaultBenchConfig(t *testing.T) libbench.Config {
 	t.Helper()
 	cfg, err := libbench.DefaultConfig()
 	if err != nil {
-		t.Skipf("no configured librarian backend for the bench's default arm: %v", err)
+		// A diagnostic reaches this only after the operator turned it on with its
+		// own switch. Having asked for a measurement and got no backend to measure,
+		// a quiet skip reports the absence of the answer as if it were the answer.
+		livegate.Unmet(t, fmt.Sprintf("no configured librarian backend for the bench's default arm (%v)", err),
+			"this diagnostic's measurement of the deployment's configured backend")
 	}
 	return cfg
 }
@@ -159,7 +132,8 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 		t.Skip("live-backend gate already exercised once in this process")
 	}
 
-	backend := configuredBackend(t, true)
+	backend := configuredBackend(t, "that ask_the_librarian's real code path returns a non-empty, "+
+		"control-token-free, harmony-free answer against the model the deployment is configured with")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
@@ -214,14 +188,17 @@ var (
 // first makes it disappear, and it recurs only on the very first call of a fresh
 // process) — distinct from a tie-break failure. A NON-EMPTY wrong answer (e.g. still
 // non-bare) is a hard failure and is NEVER retried, so a real selection regression is
-// caught. Skips when the backend is unreachable (heavier eval, not the liveness gate);
-// runs once per process via the atomic guard so -race -count=30 triggers a single pass.
+// caught. It applies the same preconditions as the liveness gate and FAILS on each of
+// them: this is a heavier eval, but "heavier" is not a reason for its absence to read as
+// a pass. Runs once per process via the atomic guard so -race -count=30 triggers a single
+// pass.
 func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 	t.Helper()
 	if !ran.CompareAndSwap(false, true) {
 		t.Skipf("%s gate already exercised once in this process", caseName)
 	}
-	backend := configuredBackend(t, false)
+	backend := configuredBackend(t, "that the bounded recency slot and the commit-time tie-break surface "+
+		"the corrective document for case "+caseName)
 
 	cfg := libbench.Config{Name: caseName + "-gate", Provider: backend.Provider, BaseURL: backend.BaseURL, Model: backend.Model, MaxSteps: 12}
 	// The gate runs UNRERANKED unless an operator points it at a rerank endpoint. That
@@ -240,7 +217,8 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 	// — so the gate fails only when every draw fails, and each draw is logged.
 	displace, cerr := llm.NewClient(llm.LLMConfig{Provider: backend.Provider, BaseURL: backend.BaseURL, Model: backend.Model})
 	if cerr != nil {
-		t.Skipf("%s gate: cannot build displacement client (env): %v", caseName, cerr)
+		t.Fatalf("%s GATE: cannot build the displacement client for the configured backend %q: %v",
+			caseName, backend.Model, cerr)
 	}
 	var rec libbench.TrialRecord
 	const attempts = 3
@@ -248,12 +226,12 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
 		if derr := libbench.CanonicalizeBackendState(ctx, displace); derr != nil {
 			cancel()
-			t.Skipf("%s gate: state displacement failed (env): %v", caseName, derr)
+			t.Fatalf("%s GATE: state displacement failed against the configured backend: %v", caseName, derr)
 		}
 		rec = libbench.RunTrial(ctx, cfg, libbench.Cases[caseName])
 		cancel()
 		if rec.Excluded {
-			t.Skipf("%s trial did not complete (env): %s", caseName, rec.Error)
+			t.Fatalf("%s GATE: trial did not complete: %s", caseName, rec.Error)
 		}
 		if rec.Empty {
 			t.Logf("%s draw %d/%d returned an empty answer (transient cold-start); redrawing", caseName, i+1, attempts)
