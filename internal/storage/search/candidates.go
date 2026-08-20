@@ -445,7 +445,7 @@ type place struct {
 	// the same fact whatever the caller's limit is.
 	ranked bool
 	// exempt is whether the substring walk found the document. Such a candidate is
-	// offered whatever the limit is (docs/contracts/mcp-v1.md:535-538).
+	// offered whatever the limit is (docs/contracts/mcp-v1.md#clause-search-superset).
 	exempt bool
 	// scored is whether ANY instrument measured a number for the document. It is what
 	// separates the two outer tiers: a candidate nothing measured is present, last, and
@@ -558,7 +558,7 @@ func (c C) places() []place {
 // # The exemption is a rule about what is RECEIVED
 //
 // A document the substring walk found is offered whatever the limit is
-// (docs/contracts/mcp-v1.md:535-538), so hybrid recall is a strict superset of exact
+// (docs/contracts/mcp-v1.md#clause-search-superset), so hybrid recall is a strict superset of exact
 // recall. That is written here, where the answer decides what it holds, rather than as a
 // condition inside a loop that builds every row and then removes some of them.
 //

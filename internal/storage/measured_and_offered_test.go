@@ -13,7 +13,7 @@ import (
 )
 
 // TestATermOnlyRowCarriesTheCosineMeasuredForIt is the contract clause at
-// docs/contracts/mcp-v1.md:522-524, held for the row the code used to drop it on.
+// docs/contracts/mcp-v1.md#clause-search-similarity, held for the row the code used to drop it on.
 //
 // `similarity` is the file's real cosine to the query, computed for EVERY result, and its
 // absence means the file has no stored vector. A term-only row broke both halves: the
@@ -82,7 +82,7 @@ func TestATermOnlyRowCarriesTheCosineMeasuredForIt(t *testing.T) {
 	assert.Equal(t, "semantic", byPath["high.md"].Match)
 }
 
-// TestAnAnswerThatStoppedAtItsLimitSaysSo is docs/contracts/mcp-v1.md:543-545 held on the
+// TestAnAnswerThatStoppedAtItsLimitSaysSo is docs/contracts/mcp-v1.md#clause-search-truncated held on the
 // shortfall it did not report.
 //
 // `truncated` means more documents matched than the answer holds. The answer used to
@@ -116,7 +116,7 @@ func TestAnAnswerThatStoppedAtItsLimitSaysSo(t *testing.T) {
 
 // TestTheLimitDoesNotBoundTheSubstringHalf is the exemption as a rule about what the
 // answer RECEIVES rather than a condition inside a cutting loop
-// (docs/contracts/mcp-v1.md:535-538). A substring match past `limit` is still offered,
+// (docs/contracts/mcp-v1.md#clause-search-superset). A substring match past `limit` is still offered,
 // and an answer that offered every match still reports nothing.
 func TestTheLimitDoesNotBoundTheSubstringHalf(t *testing.T) {
 	s, _ := newStore(t, Options{})

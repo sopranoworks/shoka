@@ -171,8 +171,11 @@ func (s *FSGitStorage) ListFilesSince(namespace, projectName, since string) ([]F
 //
 // # The contract clause the old arrangement was defended by
 //
-// docs/contracts/mcp-v1.md:512-516 says exact-mode JSON omits `match` and is unchanged
-// byte for byte since v1. That clause governs the OUTPUT and not the ROUTE. Where a
+// docs/contracts/mcp-v1.md#clause-search-exact-output says exact-mode JSON omits
+// `match`. (It used to add "and is unchanged byte for byte since v1"; that half was
+// retired on 2026-08-20 — this mode gained offset in 2026-06 and notice in 2026-07,
+// so what is unchanged is the substring semantics and the walk order, not the
+// bytes.) That clause governs the OUTPUT and not the ROUTE. Where a
 // field is omitted is the boundary's business — the same division HybridSearchResult
 // already makes for Degraded and Notice — so the rows this returns carry the provenance
 // the walk gave them ("exact"), and the exact-mode serializers do not emit it. See
@@ -204,8 +207,9 @@ func (s *FSGitStorage) SearchFiles(namespace, projectName, query, searchIn, from
 
 // ExactRows is an exact-mode answer's rows as a BOUNDARY reports them.
 //
-// mode:"exact" has carried three fields since v1 — path, snippet, offset — and
-// docs/contracts/mcp-v1.md:512-516 promises that has not changed. The derivation is the
+// mode:"exact" carries three fields — path, snippet, offset — which
+// docs/contracts/mcp-v1.md#clause-search-exact-output documents. (`offset` arrived in
+// 2026-06, not at v1; the clause no longer claims this shape is unchanged since v1.) The derivation is the
 // substring walk and its rows say so ("exact"), which is true and is the answer's
 // business; emitting it is not, because a response that gained a field would not be the
 // response the clause names. So the provenance is cleared here, once, and both surfaces

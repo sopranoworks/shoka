@@ -383,7 +383,7 @@ func (c *projectCorpus) Meanings(_ context.Context, q search.Q) (iter.Seq[docume
 // # A filename-only match names no position in the document
 //
 // Its words are in the name and not in the text, so there is no line and no excerpt:
-// line 0, no words. The contract says exactly this (docs/contracts/mcp-v1.md:486-488),
+// line 0, no words. The contract says exactly this (docs/contracts/mcp-v1.md#clause-search-exact-output),
 // and it is why the phrase instrument's one value is containment rather than a
 // measurement of anything.
 func (c *projectCorpus) Phrase(q search.Q) (iter.Seq[search.Retrieved], error) {

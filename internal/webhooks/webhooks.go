@@ -39,7 +39,7 @@ type Config struct {
 // nothing moved from.
 //
 // Both are omitempty, so this is an added field under the contract's stability rules
-// (docs/contracts/mcp-v1.md:35-43) — non-breaking — and nothing is renamed. A body that
+// (docs/contracts/mcp-v1.md#clause-stability) — non-breaking — and nothing is renamed. A body that
 // gains a field signs to a different HMAC than the same event would have signed to before,
 // which is correct: the signature covers the exact bytes delivered (§ 6's recipe), so a
 // verifier that recomputes over what it received is unaffected, and one that had cached a
