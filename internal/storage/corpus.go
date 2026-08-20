@@ -39,7 +39,6 @@ type projectCorpus struct {
 	// ask for it.
 	st *vectorindex.Store
 
-	coverage TermCoverage
 	// termSrc and qterms are the INSTRUMENT the term retrieval measured with, kept
 	// from the one call that opened it. They are what the answer asks for a document's
 	// `lexical` score.
@@ -168,20 +167,24 @@ func (c *projectCorpus) Embedding(ctx context.Context, q search.Q) (*vector.Eval
 //
 // A project whose statistics cannot be read yields nothing. A missing term retrieval
 // degrades recall; it must never fail a search.
-func (c *projectCorpus) Terms(q search.Q) iter.Seq[search.Retrieved] {
+func (c *projectCorpus) Terms(q search.Q) (iter.Seq[search.Retrieved], search.Coverage) {
+	// The ONE split of the question's text on the term side, and the ONE opening of
+	// the term table: the coverage and the stream are two readings of that one
+	// instrument, taken here, before either is pulled.
+	qterms := lexicalTokens(q.Text())
+	src := c.s.termSourceFor(c.namespace, c.project, qterms)
+	if src == nil {
+		// No term table means no measurement — NOT "every term is absent". Reporting
+		// the latter would make an unavailable index indistinguishable from a query
+		// whose words the corpus does not use. An empty stream, and a coverage that
+		// says it measured nothing.
+		return func(func(search.Retrieved) bool) {}, search.Coverage{}
+	}
+	c.termSrc, c.qterms = src, qterms
+	// Read off the same df map the stream is about to be pulled from — no second
+	// traversal, and nothing walked that the retrieval was not going to walk.
+	cov := coverageOf(src, qterms)
 	return func(yield func(search.Retrieved) bool) {
-		// The ONE split of the question's text on the term side: the coverage and the
-		// stream take this slice rather than re-splitting the string.
-		qterms := lexicalTokens(q.Text())
-		src := c.s.termSourceFor(c.namespace, c.project, qterms)
-		if src == nil {
-			// No term table means no measurement — NOT "every term is absent".
-			// Reporting the latter would make an unavailable index indistinguishable
-			// from a query whose words the corpus does not use.
-			return
-		}
-		c.coverage = coverageOf(src, qterms)
-		c.termSrc, c.qterms = src, qterms
 		for h := range termStream(src, qterms, rangeOf(q.Within())) {
 			at, err := document.NewChunk(document.NewFileRef(h.Path), document.Part{}, 0, "")
 			if err != nil {
@@ -195,7 +198,7 @@ func (c *projectCorpus) Terms(q search.Q) iter.Seq[search.Retrieved] {
 				return
 			}
 		}
-	}
+	}, cov
 }
 
 // Locate is where in a document this question is answered, and the words there.
@@ -375,11 +378,6 @@ func (c *projectCorpus) Judge() search.Judge { return c.s.rerankJudge() }
 // the documents that reached the answer, so what they cost follows the answer's rows and
 // never the corpus.
 
-// Coverage is which of the question's terms exist in the corpus at all. It is a property
-// of the QUESTION and the corpus, so it does not vary with the limit or the ordering, and
-// it belongs to no candidate.
-func (c *projectCorpus) Coverage() search.Coverage { return c.coverage }
-
 // RetrievedByMeaning is what the cosine retrieval returned for a path, and whether it
 // returned it at all: the part it scored, and that part's cosine as the score.
 func (c *projectCorpus) RetrievedByMeaning(path string) (search.Retrieved, bool) {
@@ -437,6 +435,14 @@ func (c *projectCorpus) BestPart(q search.Q, path string) (search.Retrieved, boo
 // one of its vectors twice.
 func (c *projectCorpus) bestChunkFor(q search.Q, path string) pathChunkView {
 	if c.st == nil {
+		return pathChunkView{}
+	}
+	// A question that embedded to nothing measures nothing. Every cosine below would
+	// be refused for a query of no width and Found would stay false, so this is the
+	// same answer — reached without reading and decoding the path's stored vectors to
+	// arrive at it. mode:"exact" never embeds, which is the route that makes the
+	// difference visible: its answer asks this per row and there is nothing to ask.
+	if c.vec == nil {
 		return pathChunkView{}
 	}
 	dq, err := document.NewQuery(q.Text(), c.vec)

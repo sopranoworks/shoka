@@ -286,8 +286,8 @@ func rankOne(ctx context.Context, ic *indexedCorpus, corpus *GenCorpus, q GenQue
 // signal get no rank at all (0), because "absent from this half" and "last in this half" are
 // different facts and the whole point of the breakdown is to tell them apart.
 //
-// Ties break on path, which is the tie-break OrderHybrid itself uses, so identical copies are
-// numbered the same way here as they are there.
+// Ties break on path, which is the tie-break the path's own fusion uses (search.rrfBefore),
+// so identical copies are numbered the same way here as they are there.
 func halfRanks(hits []librarian.Hit, sel func(librarian.Hit) *float64) map[string]int {
 	type row struct {
 		path string

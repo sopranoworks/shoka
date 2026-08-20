@@ -209,6 +209,18 @@ type C struct {
 	// place that stops being true — what it returns is a ranking followed by the
 	// documents only the other side found — and it is the one place this is written.
 	ranked int
+	// cov is which of the question's terms the corpus holds at all, as the TERM
+	// retrieval reported it when this set — or the set this one was derived from —
+	// pulled that retrieval.
+	//
+	// It is on the SET and not on the field because it is a fact about a derivation
+	// having RUN. A field is open before anything is retrieved, so a coverage held
+	// there would be answerable for a search whose term half never ran, and "no term
+	// half" and "no term of yours is in this corpus" are the two things
+	// Coverage.Known exists to keep apart (internal/librariansrc/corpus.go:375, the
+	// librarian's refusal). Nothing else in this package reads it: it is carried, and
+	// MakeResult reports it.
+	cov Coverage
 	// seats is how many candidates this set may hold. EVERY set has some: there is no
 	// value of this that means "unbounded", and nothing in this package opens a set
 	// without saying a number.
@@ -439,7 +451,7 @@ func (c C) rankedLen() int {
 // package.
 func (c C) reEmitted(items []Candidate) C {
 	out := C{q: c.q, seats: c.seats, keep: c.keep, cut: c.cut,
-		bound: c.bound, ranked: c.ranked, combined: c.combined}
+		bound: c.bound, ranked: c.ranked, combined: c.combined, cov: c.cov}
 	out.items = make([]Candidate, len(items))
 	copy(out.items, items)
 	out.seen = make(map[string]struct{}, len(items))
@@ -531,6 +543,11 @@ func (c C) Then(b C) (C, error) {
 	// the one place a set holds candidates from more than one derivation, and the one
 	// place that length is written.
 	out.ranked, out.combined = len(c.items), true
+	// The coverage of a merged set is whichever side MEASURED one. Only the term
+	// retrieval measures it, only one side of this merge ever ran one, and a side
+	// that ran none reports Known=false — so there is no case where two measurements
+	// meet and none where a measurement is dropped.
+	out.cov = c.cov.or(b.cov)
 	take := func(items []Candidate) error {
 		for _, it := range items {
 			if err := out.admit(it.chunk, it.eval); err != nil {

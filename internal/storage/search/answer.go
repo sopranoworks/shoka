@@ -81,14 +81,28 @@ type Coverage struct {
 	Known   bool     // false ⇒ no measurement was possible; the slices mean nothing
 }
 
+// or is this coverage, or the other one when this is no measurement.
+//
+// It is what a set derived from two sets carries (C.Then, C.RRF). There is no
+// arithmetic to do and no pair of measurements to reconcile: one retrieval measures
+// coverage, at most one side of any merge in this path ever ran it, and a side that ran
+// none reports Known=false. So the rule is "keep the measurement", and its whole content
+// is that an unmeasured side must not overwrite a measured one.
+func (cv Coverage) or(other Coverage) Coverage {
+	if cv.Known {
+		return cv
+	}
+	return other
+}
+
 // R is what an answer IS.
 //
 // # Three fields, and why only three
 //
 // Each is something the SET or its FIELD holds, which is what lets MakeResult take no
 // arguments: the rows are made from the set's candidates in the set's own order, the
-// terms are the field's corpus's answer about the field's question, and the truncation
-// is the set's own mark.
+// terms are what the term retrieval reported when the derivation pulled it and the set
+// has carried since (C.cov), and the truncation is the set's own mark.
 //
 // What is NOT here is the pair the door adds — whether the search DEGRADED and the notice
 // that says why. Those are not facts about the answer's content; they are facts about
@@ -98,7 +112,12 @@ type R struct {
 	// Matches is the answer's rows, ordered and trimmed. It is the whole of what a
 	// reader reads.
 	Matches []Match
-	// Terms is which of the query's terms exist in the corpus at all.
+	// Terms is which of the query's terms exist in the corpus at all — the answer's
+	// one field that is a property of the QUESTION and the FIELD rather than of any
+	// document it names. It survives an empty Matches, which is exactly when its
+	// reader needs it: a search that returned nothing because the corpus uses none of
+	// these words is a different answer from one that returned nothing while holding
+	// every one of them.
 	Terms Coverage
 	// Truncated is true when a derivation had more to give than the answer has room
 	// for — in practice the substring walk reaching PhraseSeats.
@@ -146,7 +165,7 @@ func (c C) MakeResult() R {
 	}
 	return R{
 		Matches:   trimAdditions(orderByRanking(c.rows(), c.rankedLen()), c.q.in.limit),
-		Terms:     c.q.in.corpus.Coverage(),
+		Terms:     c.cov,
 		Truncated: c.cut,
 	}
 }
@@ -223,14 +242,16 @@ func (c C) rows() []Match {
 }
 
 // orderByRanking orders the answer's rows by ONE ranking — the fused, reranked output of
-// the two ranked derivations — rather than by re-deriving two rankings from the rows'
-// score columns the way OrderHybrid does.
+// the two ranked derivations.
 //
-// The difference is not cosmetic. A row can carry a cosine the meaning retrieval never
-// returned it for: a substring match is scored with no floor precisely so a
-// low-similarity exact hit stays visible, and that score is not a rank any retrieval
-// produced. Ranking by the derivations' own output is what keeps one from being asked
-// about material it never retrieved.
+// It is now the only ordering in this repository. There was a second, OrderHybrid, which
+// re-derived two rankings from a merged result set's score COLUMNS; it existed for the
+// librarian adapter's own merge of two halves, that merge is gone, and it went with its
+// caller. The difference between them was not cosmetic. A row can carry a cosine the
+// meaning retrieval never returned it for — a substring match is scored with no floor
+// precisely so a low-similarity exact hit stays visible, and that score is not a rank any
+// retrieval produced — and ranking by the derivations' own output is what keeps one from
+// being asked about material it never retrieved.
 //
 // # The ranking is the first `ranked` rows, and nothing looks anything up
 //
@@ -244,9 +265,9 @@ func (c C) rows() []Match {
 // path — present, ranked by nothing, never dropped. A row carrying no score at all stays
 // last in walk order.
 //
-// The no-lexical-signal case is delegated to the ordering OrderHybrid has always had for
-// it: with only one axis there are no two rankings to fuse, and every caller that
-// predates term scoring must keep seeing similarity order.
+// The no-lexical-signal case keeps the ordering it has always had: with only one axis
+// there are no two rankings to fuse, so the rows are ordered by similarity alone, and
+// every caller that predates term scoring sees what it saw.
 func orderByRanking(rows []Match, ranked int) []Match {
 	// Indices into rows rather than copies of them, so the ordering below can be
 	// decided by integer comparison and the result assembled once at the end.
@@ -318,114 +339,11 @@ func trimAdditions(ordered []Match, limit int) []Match {
 	return out
 }
 
-// OrderHybrid orders a merged hybrid result set: entries carrying a score first, best
-// first; then entries with no score at all (exact hits whose file has no stored vector
-// and no matching term) last, in their original walk order.
-//
-// When any entry carries a Lexical score the ordering is RECIPROCAL-RANK FUSION over the
-// similarity ranking and the lexical ranking. The two are not on a comparable scale — a
-// cosine lives in [0,1] and BM25 is unbounded — so they are combined by RANK, which is
-// what RRF is for. When no entry carries a Lexical score the ordering is similarity
-// alone, byte-identical to before, which keeps every caller that predates term scoring
-// unchanged.
-//
-// It is exported because the librarian's corpus adapter ranks the same halves and must
-// not order them differently: concatenating lexical-then-semantic and truncating is what
-// discarded a semantic hit the ranker had already placed 4th (2026-08-04 recall
-// diagnosis, C2/C4). One ranker, two callers.
-//
-// It is NOT what the path uses. This derives two rankings from a merged set's score
-// COLUMNS; the path has the derivations' own output and orders by that (orderByRanking).
-func OrderHybrid(merged []Match) []Match {
-	scored := make([]Match, 0, len(merged))
-	unscored := make([]Match, 0)
-	anyLexical := false
-	for _, m := range merged {
-		if m.Similarity != nil || m.Lexical != nil {
-			scored = append(scored, m)
-			if m.Lexical != nil {
-				anyLexical = true
-			}
-		} else {
-			unscored = append(unscored, m)
-		}
-	}
-	if !anyLexical {
-		sort.SliceStable(scored, func(i, j int) bool {
-			return simOf(scored[i]) > simOf(scored[j])
-		})
-		return append(scored, unscored...)
-	}
-
-	simOrder := rankedPaths(scored, func(m Match) (float64, bool) {
-		if m.Similarity == nil {
-			return 0, false
-		}
-		return *m.Similarity, true
-	})
-	lexOrder := rankedPaths(scored, func(m Match) (float64, bool) {
-		if m.Lexical == nil {
-			return 0, false
-		}
-		return *m.Lexical, true
-	})
-	// One fusion, and it is the path's. What this has is two ORDERS OVER PATHS, derived
-	// from the merged set's two score columns — not two rankings of candidates: nothing
-	// here retrieved anything, and a path in a result set names no part of a document.
-	// FuseRanks is the same arithmetic — same constant, same weight, same order — over
-	// what this actually holds.
-	fused := FuseRanks(simOrder, lexOrder)
-	// The fused output IS fused score descending, then key ascending — exactly the
-	// comparison this used to make against a score map — so ordering by its position is
-	// the same ordering, without asking for each score again.
-	at := make(map[string]int, len(fused))
-	for i, k := range fused {
-		at[k] = i
-	}
-	sort.SliceStable(scored, func(i, j int) bool {
-		pi, oki := at[scored[i].Path]
-		pj, okj := at[scored[j].Path]
-		if oki != okj {
-			return oki
-		}
-		if oki && pi != pj {
-			return pi < pj
-		}
-		return scored[i].Path < scored[j].Path
-	})
-	return append(scored, unscored...)
-}
-
 func simOf(m Match) float64 {
 	if m.Similarity == nil {
 		return 0
 	}
 	return *m.Similarity
-}
-
-// rankedPaths returns the paths that have a score under sel, best first.
-func rankedPaths(ms []Match, sel func(Match) (float64, bool)) []string {
-	type row struct {
-		path string
-		s    float64
-	}
-	rows := make([]row, 0, len(ms))
-	for _, m := range ms {
-		if s, ok := sel(m); ok {
-			rows = append(rows, row{m.Path, s})
-		}
-	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].s != rows[j].s {
-			return rows[i].s > rows[j].s
-		}
-		return rows[i].path < rows[j].path
-	})
-	out := make([]string, len(rows))
-	for i, r := range rows {
-		out[i] = r.path
-	}
-	return out
 }
 
 // lineOfChunk boxes a part's start line. A helper rather than an inline address-of so a

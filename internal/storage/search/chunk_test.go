@@ -65,32 +65,3 @@ func TestMMRSaysWhatItCannotMeasure(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, c.Keys(), out.Keys())
 }
-
-// TestFuseRanksIsTheSameFusionOverKeys. FuseRanks and the candidate fusion must
-// produce ONE order. They share rrfK, rrfWeight and rrfBefore, and this asserts the
-// consequence by AGREEMENT rather than by re-deriving the arithmetic here — because
-// re-deriving it in a test is what let storage's deleted fuseRRF drift from this
-// package in the first place.
-func TestFuseRanksIsTheSameFusionOverKeys(t *testing.T) {
-	a := []string{"x.md", "y.md", "z.md"}
-	b := []string{"z.md", "w.md", "x.md"}
-
-	q := anyQ(t)
-	av, bv := seatedSet(q), seatedSet(q)
-	for i, k := range a {
-		mustSeat(t, &av, k, float64(len(a)-i), unit(1, float64(i)))
-	}
-	for i, k := range b {
-		mustSeat(t, &bv, k, float64(len(b)-i), unit(1, float64(i)))
-	}
-
-	fused, err := av.RRF(bv)
-	require.NoError(t, err)
-	require.Equal(t, fused.Keys(), FuseRanks(a, b),
-		"the two fusions must produce one order; they share rrfK, rrfWeight and rrfBefore")
-
-	// A key in both inputs appears once, and an empty input leaves the other's order.
-	require.Equal(t, []string{"x.md", "y.md", "z.md"}, FuseRanks(a, nil))
-	require.Equal(t, []string{"x.md", "y.md", "z.md"}, FuseRanks(nil, a))
-	require.Empty(t, FuseRanks(nil, nil))
-}

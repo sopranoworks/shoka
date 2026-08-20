@@ -154,8 +154,14 @@ func (q Q) ToClex() (C, error) {
 	if q.in.corpus == nil {
 		return c, ErrNoCorpus
 	}
+	// One reading of the term instrument: the stream this pulls, and which of the
+	// question's terms the corpus holds at all. The coverage is not asked for and not
+	// re-derived — it comes back with the retrieval that read it, and the set carries
+	// it from here to the answer.
+	stream, cov := q.in.corpus.Terms(q)
+	c.cov = cov
 	var failed error
-	for r := range q.in.corpus.Terms(q) {
+	for r := range stream {
 		if err := c.admit(r.At, r.Score); err != nil {
 			if errors.Is(err, ErrNoSeat) {
 				// Not a fault, and NOT a reason to stop. The set keeps the best it has
@@ -202,7 +208,7 @@ func (c C) located() (C, error) {
 		return c, ErrNoCorpus
 	}
 	out := c.q.candidates(c.seats, c.bound)
-	out.cut = c.cut
+	out.cut, out.cov = c.cut, c.cov
 	for _, it := range c.items {
 		at, err := c.q.in.corpus.Locate(c.q, it.chunk)
 		if err != nil {

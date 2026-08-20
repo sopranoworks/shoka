@@ -16,15 +16,13 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
 // Store is the minimal slice of the storage layer the adapter needs.
 // *storage.FSGitStorage satisfies it.
 type Store interface {
-	SearchFiles(namespace, projectName string, query document.Query, searchIn string, within search.Within) (storage.ExactSearchResult, error)
+	SearchFiles(namespace, projectName, query, searchIn, from, to string) (storage.Answer, error)
 	ReadFile(namespace, projectName, path string) (string, error)
 	ListFiles(namespace, projectName, path string) ([]string, map[string]time.Time, error)
 	// LastCommitTimes returns each path's last-modifying commit time — the recency
@@ -33,30 +31,27 @@ type Store interface {
 	LastCommitTimes(namespace, projectName string, paths []string) (map[string]time.Time, error)
 }
 
-// VectorSearcher performs vector similarity search for a project.
-// *storage.FSGitStorage satisfies it via VectorSearch.
-type VectorSearcher interface {
-	VectorSearch(ctx context.Context, namespace, projectName, query string, limit int) ([]storage.VectorSearchResult, error)
-}
-
-// HybridSearcher is the optional capability that runs BOTH halves of a search and
-// returns them already ranked on one scale — lexical hits carrying a real cosine
-// alongside the semantic ones. *storage.FSGitStorage satisfies it via
-// SearchFilesHybrid, so this is the production path.
+// HybridSearcher is what ANSWERS a semantic search: one call that raises the question,
+// runs every derivation it has and hands back the answer, already one ranked set.
+// *storage.FSGitStorage satisfies it via SearchFilesHybrid, and it is the only thing
+// this adapter ever attaches.
 //
-// A searcher that offers only VectorSearch (the test fakes, which inject synthetic
-// semantic results) still works: Search falls back to running the two halves
-// itself.
+// # There is no half-searcher any more
 //
-// The two paths fuse the same way — reciprocal-rank fusion at the same damping
-// constant, with the same path tie-break — but they do not fuse the same rankings,
-// and that is deliberate rather than an oversight. The production path fuses each
-// half's OWN retrieval output; the fallback has no halves to hand, so it fuses the
-// two rankings storage.OrderHybrid derives from the merged set's score columns. The
-// difference shows on an entry carrying a score its half never ranked it for — an
-// exact match is scored with no similarity floor, and that cosine is not a rank the
-// semantic scan returned — which the production path leaves ranked by nothing rather
-// than granting it a position on an axis it was never retrieved on.
+// There was: a VectorSearcher offering the cosine scan alone, for which this adapter
+// ran the lexical half itself, merged the two by path, ranked the merged set with
+// storage.OrderHybrid and truncated. That was a SECOND assembly of the answer — the
+// thing search.C.MakeResult exists to be — and it did not even fuse the same rankings:
+// the path fuses each half's own retrieval output, while the merged-set ordering
+// derived two rankings from the result rows' score COLUMNS, which grants an exact
+// match a position on the cosine axis it was never retrieved on (an exact hit is
+// scored with no similarity floor, and that number is nobody's rank).
+//
+// Nothing in production ever took that route — *storage.FSGitStorage has always
+// satisfied this interface — so what the fallback served was test fakes injecting
+// synthetic semantic results, and what it cost was a second ordering implementation
+// that had to be kept in step with the path's by hand. Requiring THIS interface is
+// what makes "the adapter assembles nothing" a compile-time fact rather than a rule.
 type HybridSearcher interface {
 	SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (storage.HybridSearchResult, error)
 }
@@ -64,7 +59,7 @@ type HybridSearcher interface {
 // Corpus adapts one Shoka project to librarian.Corpus.
 type Corpus struct {
 	store     Store
-	vec       VectorSearcher // nil when classifier not configured
+	vec       HybridSearcher // nil when semantic search is not configured
 	namespace string
 	project   string
 	logger    *slog.Logger
@@ -167,9 +162,10 @@ func NewCorpus(store Store, namespace, project string) *Corpus {
 	return &Corpus{store: store, namespace: namespace, project: project}
 }
 
-// WithVectorSearch attaches a vector searcher for hybrid search. When set,
-// Search runs fulltext and vector in parallel, merging results.
-func (c *Corpus) WithVectorSearch(v VectorSearcher) *Corpus {
+// WithVectorSearch attaches the searcher that answers a semantic search. When it is
+// set, Search asks it for an answer; when it is not, Search is the substring walk
+// alone. Nothing between those two exists — see HybridSearcher.
+func (c *Corpus) WithVectorSearch(v HybridSearcher) *Corpus {
 	c.vec = v
 	return c
 }
@@ -192,25 +188,31 @@ var _ librarian.Corpus = (*Corpus)(nil)
 // Search returns the project's best matches for a query, ranked across BOTH the
 // lexical and the semantic half on one scale.
 //
-// It used to CONCATENATE the halves — every lexical hit first, in directory walk
-// order, then whatever semantic hits were left, then a truncation to limit. That
-// discarded documents the system had already found: for the query "Handler" over
-// the diagnosis corpus, 71 lexical matches filled the list and all five semantic
-// hits were dropped, including the answering document at semantic rank 4 (0.6141);
-// the same document was in the lexical set too, at position 39 of 71, cut because
-// reports/ sorts after design/ (2026-08-04 recall diagnosis, C1-C4).
+// # It reads an answer; it does not make one
 //
-// Now: the lexical half is not truncated before ranking, the semantic bound is
-// applied to the merged list rather than to the semantic half alone, and ordering
-// is storage.OrderHybrid — the same function search_files uses, so the two tools
-// cannot rank the same corpus differently. The auto-read set, which is the first
-// three entries, therefore becomes the top three by score.
+// There are two routes and they differ in WHO IS ASKED, never in what this function
+// then does with what comes back. With a searcher attached, the path is asked for an
+// answer (hybridSearch); with none, the substring walk is asked for its matches
+// (fulltextSearch). Either way this function joins nothing, orders nothing and
+// re-scores nothing: the rows arrive in the order the answer put them in, and what
+// happens here afterwards is the librarian's own two facts — the modified times its
+// recency slot needs, and the bound its context window needs.
+//
+// It used to have a third route, and that route ASSEMBLED. It ran the lexical half
+// and the cosine scan in parallel, built a result row per hit, joined the two by
+// path through a score map and a seen map, ordered the merged set with
+// storage.OrderHybrid and truncated. Every one of those steps had a counterpart
+// inside the path, and keeping two of them in step is what the 2026-08-04 recall
+// diagnosis was about: concatenating lexical-then-semantic and truncating discarded
+// the answering document at semantic rank 4 (C2/C4), and for the query "Handler" over
+// the diagnosis corpus 71 lexical matches filled the list while all five semantic hits
+// were dropped. The route is gone rather than repaired — see HybridSearcher — and with
+// it the last caller of an exported ordering function outside the search package.
 //
 // This does NOT fix recall in general. The ranking underneath is flat for the
 // phrasings a model tends to produce (0.0246 between rank 1 and rank 12 on the
 // measured question), and no ordering change reaches that — see the diagnosis's C5.
 //
-// Vector/semantic failure is non-fatal: the lexical half is returned alone.
 // defaultSearchLimit is how many results a search returns when the caller names no
 // limit. It is a named constant because the not-found detector's observation window has
 // to be the same number — a limit-less search must be observed over the same window
@@ -246,108 +248,7 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 		return hits, nil
 	}
 
-	if hs, ok := c.vec.(HybridSearcher); ok {
-		return c.hybridSearch(ctx, hs, query, limit)
-	}
-
-	log.Debug("corpus search", slog.String("methods", "fulltext+vector"))
-
-	// Run fulltext and vector search in parallel.
-	type ftResult struct {
-		hits []librarian.Hit
-		err  error
-		ms   int64
-	}
-	type vecResult struct {
-		results []storage.VectorSearchResult
-		err     error
-		ms      int64
-	}
-
-	var wg sync.WaitGroup
-	var ft ftResult
-	var vr vecResult
-
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		start := time.Now()
-		ft.hits, ft.err = c.fulltextSearch(query)
-		ft.ms = time.Since(start).Milliseconds()
-	}()
-	go func() {
-		defer wg.Done()
-		start := time.Now()
-		// C1: ask for limit, not a fixed 5. The bound belongs on the MERGED list —
-		// capping the semantic half first is what put a rank-4 hit outside the
-		// result set before anything had been compared.
-		vr.results, vr.err = c.vec.VectorSearch(ctx, c.namespace, c.project, query, limit)
-		vr.ms = time.Since(start).Milliseconds()
-	}()
-	wg.Wait()
-
-	// Fulltext error is fatal (same as before).
-	if ft.err != nil {
-		log.Debug("corpus search: fulltext failed", slog.String("error", ft.err.Error()))
-		return nil, ft.err
-	}
-
-	// Vector error is non-fatal — just use fulltext results.
-	if vr.err != nil {
-		log.Debug("corpus search: vector failed, falling back to fulltext",
-			slog.String("error", vr.err.Error()),
-			slog.Int("fulltext_hits", len(ft.hits)),
-			slog.Int64("fulltext_ms", ft.ms))
-		c.populateModified(ft.hits)
-		return recencyPreservingTruncate(ft.hits, limit), nil
-	}
-
-	// Rank both halves on one scale. A lexical hit that the semantic scan ALSO
-	// returned carries that score; one it did not carries none, and OrderHybrid
-	// places unscored hits after scored ones rather than dropping them. (The
-	// production path scores every lexical hit — see hybridSearch — but an injected
-	// VectorSearcher can only supply what it returned.)
-	score := make(map[string]float64, len(vr.results))
-	for _, r := range vr.results {
-		score[r.Path] = r.Similarity
-	}
-	seen := make(map[string]bool, len(ft.hits))
-	matches := make([]storage.SearchMatch, 0, len(ft.hits)+len(vr.results))
-	for _, h := range ft.hits {
-		seen[h.Path] = true
-		m := storage.SearchMatch{Path: h.Path, Snippet: h.Snippet, Offset: h.Offset, Match: "exact"}
-		if s, ok := score[h.Path]; ok {
-			sim := s
-			m.Similarity = &sim
-			m.Match = "both"
-		}
-		matches = append(matches, m)
-	}
-	for _, r := range vr.results {
-		if seen[r.Path] {
-			continue
-		}
-		seen[r.Path] = true
-		h := c.vectorHit(r) // R1: the matched chunk's line and an excerpt of its span
-		sim := r.Similarity
-		matches = append(matches, storage.SearchMatch{
-			Path: h.Path, Snippet: h.Snippet, Offset: h.Offset,
-			Match: "semantic", Similarity: &sim,
-		})
-	}
-
-	merged := hitsFromMatches(storage.OrderHybrid(matches))
-	c.populateModified(merged)
-	merged = recencyPreservingTruncate(merged, limit)
-
-	log.Debug("corpus search",
-		slog.Int("fulltext_hits", len(ft.hits)),
-		slog.Int64("fulltext_ms", ft.ms),
-		slog.Int("vector_hits", len(vr.results)),
-		slog.Int64("vector_ms", vr.ms),
-		slog.Int("merged", len(merged)))
-
-	return merged, nil
+	return c.hybridSearch(ctx, c.vec, query, limit)
 }
 
 // hybridSearch is the production path: one call that runs both halves, scores
@@ -419,77 +320,14 @@ func hitsFromMatches(ms []storage.SearchMatch) []librarian.Hit {
 	return hits
 }
 
-// vectorSnippetMaxChars bounds the excerpt carried for a semantic hit. It matches
-// the bound hybrid search already applies to the same span, so the two callers that
-// fill VectorSearchResult.Snippet from a span agree on how much they show.
-const vectorSnippetMaxChars = 300
-
-// vectorHit builds the librarian hit for a vector-only search result, carrying the
-// matched chunk's POSITION through instead of discarding it.
-//
-// The vector index scores per chunk and reports the winning chunk's line span, but
-// this adapter used to build every semantic hit as {Offset: 0, Snippet: "(semantic
-// match)"}. That made three pieces of model-facing text false: the search tool's
-// description, the read tool's description, and the system prompt all tell the model
-// to pass a hit's offset to read in order to reach the matching passage of a large
-// file. With offset pinned to 0 the model was steered to the top of the document —
-// for an 82KB design log, its title page — and never received the material that
-// answered the question (2026-08-01 diagnosis §2.3/§3.2).
-//
-// Units line up with no conversion, and that is checked by test rather than assumed:
-// chunking.Chunk.StartLine is 0-based inclusive, storage.SearchMatch.Offset (the
-// fulltext path) is documented as the 0-based line of the match, and SliceLines —
-// which is what the read tool ultimately calls — skips exactly that many leading
-// lines. So both hit paths give Offset one meaning: the 0-based line to read from.
-//
-// A result with no usable span keeps the honest zero and the old label. Never
-// produce a number the source did not supply: an offset one line off the answer on
-// every hit would be worse than a zero the model can recognise as no information.
-func (c *Corpus) vectorHit(r storage.VectorSearchResult) librarian.Hit {
-	h := librarian.Hit{Path: r.Path, Snippet: "(semantic match)"}
-	if r.StartLine < 0 || r.EndLine <= r.StartLine {
-		return h
-	}
-	h.Offset = r.StartLine
-	if s := c.spanSnippet(r.Path, r.StartLine, r.EndLine); s != "" {
-		h.Snippet = s
-	}
-	return h
-}
-
-// spanSnippet returns a one-line excerpt of a document's [startLine, endLine) span,
-// or "" when the span cannot be read.
-//
-// It slices with SliceLines — the very function the read tool uses — so the snippet
-// is literally the head of what read(path, offset, limit) returns for the offset
-// alongside it. Whitespace is collapsed because the caller renders one hit per line
-// in the "Other results" list, where an embedded newline would split a single hit
-// across two lines and read as two.
-func (c *Corpus) spanSnippet(path string, startLine, endLine int) string {
-	content, err := c.store.ReadFile(c.namespace, c.project, path)
-	if err != nil {
-		return ""
-	}
-	text := strings.Join(strings.Fields(librarian.SliceLines(content, startLine, endLine-startLine)), " ")
-	if text == "" {
-		return ""
-	}
-	if trimmed, dropped := librarian.TruncateToChars(text, vectorSnippetMaxChars); dropped > 0 {
-		return trimmed + "…"
-	}
-	return text
-}
-
 // fulltextSearch returns ALL substring matches, unranked and untruncated (the walk
 // already visited every file). Bounding is the caller's job and happens only after
 // both halves have been ranked together — truncating here, in directory walk
 // order, is C4 of the recall diagnosis.
 func (c *Corpus) fulltextSearch(query string) ([]librarian.Hit, error) {
-	q, qerr := document.NewQuery(query, nil)
-	if qerr != nil {
-		return nil, qerr
-	}
-	res, err := c.store.SearchFiles(c.namespace, c.project, q, "content", search.Within{})
+	// The librarian asks of the whole corpus: it is answering a question, not showing
+	// a reader a window they chose, so both ends of the range are empty.
+	res, err := c.store.SearchFiles(c.namespace, c.project, query, "content", "", "")
 	if err != nil {
 		return nil, err
 	}

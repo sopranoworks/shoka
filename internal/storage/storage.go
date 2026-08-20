@@ -2,8 +2,6 @@ package storage
 
 import (
 	"context"
-	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/search"
 	"io"
 	"time"
 )
@@ -213,9 +211,11 @@ type StorageService interface {
 	// timestamp or a commit hash, exclusive), each with its change kind.
 	ListFilesSince(namespace, projectName, since string) ([]FileChange, error)
 
-	// SearchFiles returns files matching the query's text by filename, content, or
-	// both. The query is a document.Query, so an empty one is unrepresentable here.
-	SearchFiles(namespace, projectName string, query document.Query, searchIn string, within search.Within) (ExactSearchResult, error)
+	// SearchFiles is mode:"exact" — the substring derivation, raised and derived by
+	// the same path the hybrid door uses. It takes the request's own strings, as
+	// SearchFilesHybrid does, because the door is where a request becomes a question
+	// and both doors raise it through search.Ask.
+	SearchFiles(namespace, projectName, query, searchIn, from, to string) (Answer, error)
 
 	// VectorConfigured reports whether semantic (vector) search is active, i.e.
 	// whether SearchFilesHybrid can run rather than degrade to exact-only.

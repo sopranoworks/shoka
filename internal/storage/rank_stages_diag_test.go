@@ -85,10 +85,10 @@ func TestRankStagesDiag(t *testing.T) {
 		require.NoError(t, qerr)
 
 		// --- stage 1: the term derivation, exactly as the door raises it ---
-		question, corpus := askProject(t, s, ns, proj, q, stagesFetchWidth)
+		question, _ := askProject(t, s, ns, proj, q, stagesFetchWidth)
 		lexHalf, lerr := question.ToClex()
 		require.NoError(t, lerr)
-		termCov := corpus.Coverage()
+		termCov := lexHalf.MakeResult().Terms
 		var lexPaths []string
 		t.Logf("\n  [1] LEXICAL half (BM25) — %d hits, terms present=%v absent=%v known=%v",
 			lexHalf.Len(), termCov.Present, termCov.Absent, termCov.Known)
