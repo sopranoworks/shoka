@@ -130,7 +130,7 @@ type R struct {
 }
 
 // DefaultAdditions bounds the number of ranked additions when the caller asked for no
-// limit. Substring matches are never bounded by it (docs/contracts/mcp-v1.md:484-485), so
+// limit. Substring matches are never bounded by it (docs/contracts/mcp-v1.md#clause-search-limit), so
 // hybrid recall stays a strict superset of exact recall whatever this is.
 //
 // It is exported for the same reason PhraseSeats is: it is a number a test has to be able

@@ -201,7 +201,7 @@ func TestTheTermRetrievalDecodesTheTermsPostingsAndReadsOnlyItsSeats(t *testing.
 }
 
 // TestLexicalIsPresentForExactlyTheDocumentsAQueryTermOccursIn is the contract clause at
-// docs/contracts/mcp-v1.md:515-517, held as written for the first time.
+// docs/contracts/mcp-v1.md#clause-search-lexical, held as written for the first time.
 //
 // It says "absent when no query term occurs in the file". A number taken from a table
 // of what the term retrieval had YIELDED would be absent for a good deal more than

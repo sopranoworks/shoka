@@ -118,7 +118,7 @@ func SearchFilesHandler(s storage.StorageService) func(context.Context, *mcp.Cal
 				}, SearchFilesOutput{}, nil
 			}
 			// The one place mode:"exact" drops the provenance its rows carry. The
-			// clause it keeps is docs/contracts/mcp-v1.md:512-516, and what holds it
+			// clause it keeps is docs/contracts/mcp-v1.md#clause-search-exact-output, and what holds it
 			// is TestExactModeJSONIsUnchanged, which compares the bytes.
 			matches := storage.ExactRows(res.Matches)
 			out := SearchFilesOutput{Matches: matches, Truncated: res.Truncated}
