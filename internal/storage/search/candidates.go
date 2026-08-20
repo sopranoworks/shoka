@@ -428,6 +428,78 @@ func (c *C) admit(chunk document.Chunk, eval float64) error {
 // it is not is a count — see C.cut.
 func (c C) Cut() bool { return c.cut }
 
+// offered is which of this set's candidates the ANSWER holds: the ones themselves, how
+// many of them the RANKING placed, and whether any were left out for want of room.
+//
+// # It is the limit as a boundary condition of C -> R
+//
+// `limit` is the caller's number and it is the ANSWER's: how many documents the reader is
+// offered that the substring walk did not find. It is not a seat count and nothing here
+// touches one — the three seat counts bound what a SET holds and are fixed where the set
+// is opened, so no set is ever opened with a number a request supplied. This runs after
+// every set is closed and it only removes.
+//
+// # It returns candidates and not a set, and that is the point
+//
+// Nothing here opens a set, re-emits one or admits anything: the answer is about to be
+// made from these candidates and then they are gone. A set built here would be a second
+// installation of an order and a membership, which is precisely what the entry rule's
+// reEmitters allowlist exists to keep to the three stages that reorder (C.MMR, C.RRF,
+// C.rerank) — and this reorders nothing.
+//
+// # The exemption is a rule about what is RECEIVED
+//
+// A document the substring walk found is offered whatever the limit is
+// (docs/contracts/mcp-v1.md:535-538), so hybrid recall is a strict superset of exact
+// recall. That is written here, where the answer decides what it holds, rather than as a
+// condition inside a loop that builds every row and then removes some of them. Which
+// documents the walk found is asked of the walk (Corpus.RetrievedByPhrase) — the same
+// question a row asks for its provenance, and for the same reason: a candidate names no
+// retrieval.
+//
+// # Why the set's order is the order the additions are counted in
+//
+// The additions are exactly the candidates no phrase retrieval found, and every one of
+// them is in the RANKING — C.Then puts the ranked side first and appends only what the
+// substring walk found that the ranking did not. So the additions occupy the leading
+// prefix, in the order the fusion put them in, which is the order "the first `limit`
+// additions" names.
+//
+// # And the last return value is the whole of the reporting
+//
+// A shortfall here is the same fact `cut` carries at the gate: more documents matched than
+// the answer holds. The two sources stay separate until MakeResult adds them, which is why
+// a full POOL still does not reach a reader as `truncated` — a pool's seats are not this
+// number and filling them removes nothing from an answer.
+func (c C) offered(limit int) ([]Candidate, int, bool) {
+	if limit <= 0 {
+		limit = DefaultAdditions
+	}
+	corpus := c.q.in.corpus
+	ranking := c.rankedLen()
+	held := make([]Candidate, 0, len(c.items))
+	ranked, additions, past := 0, 0, false
+	for i, cd := range c.items {
+		if _, byPhrase := corpus.RetrievedByPhrase(cd.Key()); !byPhrase {
+			if additions >= limit {
+				// Not a fault and not a stop: the walk continues because a substring
+				// match may sit behind this one, and one of those is never left out.
+				past = true
+				continue
+			}
+			additions++
+		}
+		if i < ranking {
+			// The survivors of the ranked prefix are still a prefix — nothing is
+			// reordered here, only dropped — so counting them is the whole of what
+			// the ordering needs to know.
+			ranked++
+		}
+		held = append(held, cd)
+	}
+	return held, ranked, past
+}
+
 // rankedLen is how many of the leading candidates a RANKING placed — the prefix an answer
 // orders by rank rather than by path (see orderByRanking).
 //

@@ -149,9 +149,18 @@ const DefaultAdditions = 10
 //
 // # What it does, in order
 //
-//	one row per candidate, in the set's order   — the set decides which documents
-//	ordered by the RANKING, not by the rows     — the derivations decide the order
-//	trimmed to the field's limit                — the caller decides how many additions
+//	the candidates the answer may HOLD        — the caller's limit decides how many
+//	                                            additions; the set decides the rest
+//	one row per candidate, in the set's order — the set decides which documents
+//	ordered by the RANKING, not by the rows   — the derivations decide the order
+//
+// The limit is applied FIRST and to the candidates, which is what makes it a boundary
+// rather than a cut. A row that will not be offered is never made: making it costs a BM25
+// scoring pass, a read of the document's stored parts and a read of its words, and the
+// answer used to pay all three for every addition past the limit before dropping it. What
+// the contract exempts — a substring match is never bounded by `limit` — is a rule about
+// what the answer RECEIVES and is written where the receiving happens (C.offered), not as
+// a condition inside a loop that removes.
 //
 // None of the three re-derives anything: the rows carry no ordering of their own, the
 // ranking is the set's leading prefix (see C.rankedLen), and the limit is the field's.
@@ -163,14 +172,20 @@ func (c C) MakeResult() R {
 	if c.q.in.corpus == nil {
 		return R{}
 	}
+	held, ranked, past := c.offered(c.q.in.limit)
 	return R{
-		Matches:   trimAdditions(orderByRanking(c.rows(), c.rankedLen()), c.q.in.limit),
+		Matches:   orderByRanking(c.rows(held), ranked),
 		Terms:     c.cov,
-		Truncated: c.cut,
+		Truncated: c.cut || past,
 	}
 }
 
 // rows makes the answer's rows, one per candidate, in the set's own order.
+//
+// It is given the candidates rather than reading c.items, because which of them the
+// answer holds was decided a line earlier (C.offered) and a row that will not be offered
+// must not be made: making one costs a BM25 scoring pass, a read of the document's stored
+// parts and a read of its words.
 //
 // There is no join. Every row is MADE FROM a candidate — its document, its position, its
 // words — and the two numbers a row reports are asked of the retrievals that measured
@@ -187,15 +202,18 @@ func (c C) MakeResult() R {
 //   - lexical — what the TERM retrieval's instrument measures, asked of it. Present for
 //     exactly the documents a query term occurs in; absent is "not measured", which is
 //     not zero.
-//   - similarity — the cosine. For a document the meaning retrieval returned it is that
-//     retrieval's own number; for a substring match it is the file's best part against
-//     the question, which is a different question and always was.
+//   - similarity — the cosine, for every document one could be measured for. For a
+//     document the meaning retrieval returned it is that retrieval's own number; for
+//     any other row it is the file's best part against the question, which is a
+//     different question and always was. Absent means no cosine was measurable — the
+//     file has no stored part, or the question embedded to nothing — and never that one
+//     was measured and dropped.
 //   - chunk_offset — where the part that best answers sits, which for a substring match
 //     is a different place from the matched span.
-func (c C) rows() []Match {
+func (c C) rows(items []Candidate) []Match {
 	corpus := c.q.in.corpus
-	out := make([]Match, 0, len(c.items))
-	for _, cd := range c.items {
+	out := make([]Match, 0, len(items))
+	for _, cd := range items {
 		at := cd.chunk
 		m := Match{
 			Path:    at.Key(),
@@ -235,6 +253,19 @@ func (c C) rows() []Match {
 			// answers the question, so the part's start is both the position and the
 			// chunk's.
 			m.ChunkOffset = lineOfChunk(at.Span().StartLine)
+			// And the cosine that CHOSE that part is the number this row reports.
+			// Resolving the position is what measured it — the corpus reads a path's
+			// stored parts once and both answers come out of that one read — so this
+			// asks the retrieval for what it measured rather than measuring again.
+			//
+			// The row's provenance does not move. `match` says which retrieval FOUND
+			// the document and the term retrieval found this one; carrying a cosine
+			// is a fact about which numbers were measurable for it, and the two were
+			// never the same statement.
+			if best, measured := corpus.BestPart(c.q, m.Path); measured {
+				sim := best.Score
+				m.Similarity = &sim
+			}
 		}
 		out = append(out, m)
 	}
@@ -309,32 +340,6 @@ func orderByRanking(rows []Match, ranked int) []Match {
 	}
 	for _, i := range unscored {
 		out = append(out, rows[i])
-	}
-	return out
-}
-
-// trimAdditions keeps every exact match — the documented promise that hybrid recall is a
-// strict superset of exact recall — and at most `limit` of the additions the semantic and
-// lexical halves contributed, in ranked order.
-//
-// The derivation deliberately seats a wider pool than the caller asked for (the field's
-// seat count, candidateSeats), because fusing needs both retrievals' evidence for a
-// document before deciding where it goes. This is where the pool becomes the answer.
-func trimAdditions(ordered []Match, limit int) []Match {
-	if limit <= 0 {
-		limit = DefaultAdditions
-	}
-	out := make([]Match, 0, len(ordered))
-	added := 0
-	for _, m := range ordered {
-		if m.Match == "exact" || m.Match == "both" || m.Match == "" {
-			out = append(out, m)
-			continue
-		}
-		if added < limit {
-			out = append(out, m)
-			added++
-		}
 	}
 	return out
 }
