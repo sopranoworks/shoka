@@ -38,10 +38,25 @@ type testSpec struct {
 	Package string
 }
 
+// tests is the sweep's table. Every name in it MUST exist: preflight refuses to
+// start otherwise, and each individual run must additionally produce evidence
+// that the named test executed (see readRun).
+//
+// A third row stood here until 2026-08-20: TestLibrarianGate_Scale, the 820-file
+// MMLU-scale production-path gate added in 28454ab (2026-07-08) and DELETED in
+// 4f8e585 (2026-07-25) when the three harnesses were folded into libbench — its
+// corpus became bench cases driven by cmd/librarian-bench, not a Go test. The row
+// was never updated. `go test -run` on a pattern that matches nothing exits 0, and
+// this driver read any zero exit as a pass, so a third of every sweep since
+// 2026-07-25 was recorded as PASSED having executed nothing.
+//
+// The row is removed rather than repointed: no test at that scale exists, and
+// inventing one to match a name is how a table gets to lie in the other direction.
+// (The 41-category corpus it used survives, unreferenced, at
+// internal/librariansrc/libbench/corpus.go:29 — the only trace left.)
 var tests = []testSpec{
 	{"TestLibrarianGate_ProductionPath", "./internal/librariansrc/"},
 	{"TestLibrarianE2E_MCP", "./tests/"},
-	{"TestLibrarianGate_Scale", "./internal/librariansrc/"},
 }
 
 type lmsModel struct {
@@ -66,6 +81,7 @@ type runResult struct {
 	Test     string
 	Passed   bool
 	Skipped  bool
+	NoRun    bool
 	RawLeak  bool
 	Duration time.Duration
 	Detail   string
@@ -73,6 +89,16 @@ type runResult struct {
 
 func main() {
 	flag.Parse()
+
+	// Preflight: every name in the table must exist. This is the structural half
+	// of the 2026-08-20 defect — a row naming a deleted test — and it is caught
+	// once, before the sweep, rather than 3000 invocations later in a summary that
+	// looked green.
+	if err := preflightTests(tests); err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(5)
+	}
+
 	models, err := listModels()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to query LM Studio: %v\n", err)
@@ -142,9 +168,12 @@ func main() {
 					allResults = append(allResults, r)
 
 					mark := "✓"
-					if r.Skipped {
+					switch {
+					case r.NoRun:
+						mark = "‼"
+					case r.Skipped:
 						mark = "⊘"
-					} else if !r.Passed {
+					case !r.Passed:
 						mark = "✗"
 					}
 					leak := ""
@@ -224,29 +253,136 @@ func runTest(round, rep int, model string, t testSpec) runResult {
 		r.RawLeak = true
 	}
 
-	if strings.Contains(output, "--- SKIP:") {
-		r.Skipped = true
-		r.Passed = true
-		return r
-	}
+	v := readRun(t.Name, output, err == nil)
+	r.Passed, r.Skipped, r.NoRun, r.Detail = v.Passed, v.Skipped, v.NoRun, v.Detail
+	return r
+}
 
-	if err != nil {
-		r.Passed = false
-		lines := strings.Split(strings.TrimSpace(output), "\n")
-		for _, line := range lines {
-			if strings.Contains(line, "GATE FAIL") || strings.Contains(line, "FAIL") {
-				r.Detail = strings.TrimSpace(line)
-				break
+// runVerdict is the reading of ONE `go test -v -run ^Name$ pkg` invocation.
+//
+// Exactly one of Passed / Skipped / NoRun / (none of them = failed) holds.
+type runVerdict struct {
+	Passed  bool
+	Skipped bool
+	// NoRun means the process exited 0 and the named test never executed. This is
+	// not a pass and it is not a skip: it is the absence of a measurement, and
+	// before 2026-08-20 it was silently the first of those.
+	NoRun  bool
+	Detail string
+}
+
+// readRun interprets a `go test -v` run of a single named test.
+//
+// # Why an exit code is not enough
+//
+// `go test -run` on a pattern that matches nothing prints "no tests to run" and
+// exits 0. Every zero exit therefore has two meanings — "the test passed" and
+// "there was no test" — and this driver spent from 2026-07-25 to 2026-08-20
+// reading the second as the first for one of its three rows. Under -v the
+// distinction is deterministic: the testing package emits a "--- PASS/FAIL/SKIP:
+// <Name>" line at column 0 for the top-level test it ran, and emits nothing at
+// all when it ran nothing. That line IS the evidence, and its absence with a zero
+// exit is NoRun.
+//
+// A SKIP is reported as a skip, never folded into Passed: this whole program
+// exists to count what was confirmed, and a skip confirms nothing.
+func readRun(name, output string, exitOK bool) runVerdict {
+	// Top-level result lines are at column 0; subtests are indented, so a prefix
+	// match on a line start distinguishes "--- PASS: TestX" from
+	// "    --- PASS: TestX/Sub".
+	result := ""
+	for _, line := range strings.Split(output, "\n") {
+		for _, kind := range []string{"PASS", "FAIL", "SKIP"} {
+			if strings.HasPrefix(line, "--- "+kind+": "+name+" ") || line == "--- "+kind+": "+name {
+				result = kind
 			}
 		}
-		if r.Detail == "" && len(lines) > 0 {
-			r.Detail = lines[len(lines)-1]
-		}
-		return r
 	}
 
-	r.Passed = true
-	return r
+	switch {
+	case result == "SKIP":
+		return runVerdict{Skipped: true, Detail: firstLineContaining(output, "--- SKIP: "+name)}
+	case result == "PASS" && exitOK:
+		return runVerdict{Passed: true}
+	case result == "":
+		if exitOK {
+			return runVerdict{NoRun: true, Detail: "NO EVIDENCE THE TEST RAN: `go test -v -run ^" + name +
+				"$` exited 0 without emitting a result line for it (unmatched -run pattern, or a test that " +
+				"no longer exists)"}
+		}
+		return runVerdict{Detail: failDetail(output)}
+	default:
+		return runVerdict{Detail: failDetail(output)}
+	}
+}
+
+func failDetail(output string) string {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	for _, line := range lines {
+		if strings.Contains(line, "GATE FAIL") || strings.Contains(line, "FAIL") {
+			return strings.TrimSpace(line)
+		}
+	}
+	if len(lines) > 0 {
+		return lines[len(lines)-1]
+	}
+	return ""
+}
+
+func firstLineContaining(output, needle string) string {
+	for _, line := range strings.Split(output, "\n") {
+		if strings.Contains(line, needle) {
+			return strings.TrimSpace(line)
+		}
+	}
+	return ""
+}
+
+// preflightTests refuses to start a sweep whose table names a test that does not
+// exist. `go test -list` compiles the package's test binary and prints the test
+// names it contains, running none of them.
+func preflightTests(specs []testSpec) error {
+	byPkg := map[string][]string{}
+	for _, s := range specs {
+		byPkg[s.Package] = append(byPkg[s.Package], s.Name)
+	}
+	for pkg, want := range byPkg {
+		out, err := exec.Command("go", "test", pkg, "-list", ".*").CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("preflight: go test %s -list: %v\n%s", pkg, err, out)
+		}
+		have := map[string]bool{}
+		for _, n := range namesFromList(string(out)) {
+			have[n] = true
+		}
+		for _, n := range want {
+			if !have[n] {
+				return fmt.Errorf("preflight: %s names %s, which does not exist in %s.\n"+
+					"A `go test -run` pattern that matches nothing exits 0, so this row would be recorded as "+
+					"PASSED having executed nothing. Point the row at a real test or remove it; do not add a "+
+					"test to match the name.", "the sweep table", n, pkg)
+			}
+		}
+	}
+	return nil
+}
+
+// namesFromList extracts test names from `go test -list` output, which prints one
+// name per line followed by the usual "ok <pkg> <time>" summary.
+func namesFromList(output string) []string {
+	var names []string
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "ok ") || strings.HasPrefix(line, "?") ||
+			strings.HasPrefix(line, "FAIL") || strings.HasPrefix(line, "---") {
+			continue
+		}
+		if strings.HasPrefix(line, "Test") || strings.HasPrefix(line, "Benchmark") ||
+			strings.HasPrefix(line, "Example") || strings.HasPrefix(line, "Fuzz") {
+			names = append(names, line)
+		}
+	}
+	return names
 }
 
 func printSummary(results []runResult, models []lmsModel) {
@@ -259,7 +395,7 @@ func printSummary(results []runResult, models []lmsModel) {
 		Model, Test string
 	}
 	type stats struct {
-		Total, Passed, Failed, Skipped, Leaked int
+		Total, Passed, Failed, Skipped, NoRun, Leaked int
 	}
 
 	byModelTest := make(map[modelTestKey]*stats)
@@ -277,13 +413,21 @@ func printSummary(results []runResult, models []lmsModel) {
 		ms := byModel[r.Model]
 		s.Total++
 		ms.Total++
-		if r.Skipped {
+		switch {
+		case r.NoRun:
+			// Counted as a failure of the ROUND, and counted separately as well: a
+			// sweep that measured nothing must not be able to report a percentage.
+			s.NoRun++
+			ms.NoRun++
+			s.Failed++
+			ms.Failed++
+		case r.Skipped:
 			s.Skipped++
 			ms.Skipped++
-		} else if r.Passed {
+		case r.Passed:
 			s.Passed++
 			ms.Passed++
-		} else {
+		default:
 			s.Failed++
 			ms.Failed++
 		}
@@ -344,6 +488,27 @@ func printSummary(results []runResult, models []lmsModel) {
 	}
 	fmt.Println("└──────────────────────────────────────────────┴───────┴──────┴──────┴──────┴──────┴──────────┘")
 
+	// Runs that measured nothing. This is printed BEFORE the failures and with its
+	// own banner because it is a defect in the sweep rather than in a model: a row
+	// that produces these is not testing what its name says.
+	var norun []runResult
+	for _, r := range results {
+		if r.NoRun {
+			norun = append(norun, r)
+		}
+	}
+	if len(norun) > 0 {
+		fmt.Printf("\n‼ RUNS THAT EXECUTED NOTHING (%d) — these are NOT passes:\n", len(norun))
+		seen := map[string]bool{}
+		for _, r := range norun {
+			if seen[r.Test] {
+				continue
+			}
+			seen[r.Test] = true
+			fmt.Printf("  %-34s %s\n", r.Test, r.Detail)
+		}
+	}
+
 	// Failures detail
 	var failures []runResult
 	for _, r := range results {
@@ -352,7 +517,7 @@ func printSummary(results []runResult, models []lmsModel) {
 		}
 	}
 	if len(failures) > 0 {
-		fmt.Printf("\nFailures (%d):\n", len(failures))
+		fmt.Printf("\nFailures (%d, including the %d that executed nothing):\n", len(failures), len(norun))
 		for _, f := range failures {
 			detail := f.Detail
 			if len(detail) > 100 {

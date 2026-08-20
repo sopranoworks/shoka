@@ -2,23 +2,28 @@ package librariansrc_test
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 )
 
-// These TestLibrarianGate_* tests are an OPT-IN model-evaluation harness running a
-// controlled model + embedder over an MMLU/QuALITY/legalbench haystack downloaded
-// from HuggingFace. They are deliberately allowed to SKIP when the backend is
-// absent (they are NOT the live-tool health gate, which is
-// TestLibrarianGate_LiveBackend), and they cannot run 30× under -race -count=30
-// (HuggingFace + minutes of inference).
+// These TestLibrarianGate_* tests run a controlled model + embedder over an
+// MMLU/QuALITY/legalbench haystack downloaded from HuggingFace. They are not the
+// live-tool health gate (that is TestLibrarianGate_LiveBackend) but they are named
+// gates, cmd/gate-reliability drives TestLibrarianGate_ProductionPath as one, and
+// they carry the same rule: a precondition they needed and did not have is a
+// FAILURE, not a skip. They were "deliberately allowed to SKIP when the backend is
+// absent" until 2026-08-20, which is exactly how a sweep of them could report
+// green on a host where nothing ran. They cannot run 30x under -race -count=30
+// (HuggingFace + minutes of inference), which is what the run-once guards are for.
 //
 // They used to target LM Studio at localhost:1234 with `qwen3-1.7b` and an
 // embedder name, all three written into this file — a backend this deployment has
-// never run, kept alive only by the fact that an absent endpoint skips quietly.
+// never run, kept alive only by the fact that an absent endpoint skipped quietly.
 // They now evaluate whatever the deployment configures, so a run of them measures
 // the model the product actually uses.
 //
@@ -41,9 +46,12 @@ var (
 // the production corpus with and the case skips.
 func gateBenchConfig(t *testing.T) libbench.Config {
 	t.Helper()
-	backend := configuredBackend(t, false)
+	const unchecked = "single-fact recall and the three synthesis failure modes over the PRODUCTION " +
+		"corpus (vector index + chunk filter) at MMLU haystack scale"
+	backend := configuredBackend(t, unchecked)
 	if backend.Classifier.Model == "" {
-		t.Skipf("%s configures no classifier embedding_model; these cases need the production vector corpus", backend.Source)
+		livegate.Unmet(t, fmt.Sprintf("%s configures no classifier embedding_model, and these cases need "+
+			"the production vector corpus", backend.Source), unchecked)
 	}
 	return libbench.Config{
 		Name:       backend.Provider + "/" + backend.Model,
@@ -64,7 +72,9 @@ func runGateCase(t *testing.T, caseName string) {
 
 	rec := libbench.RunTrial(ctx, cfg, libbench.Cases[caseName])
 	if rec.Excluded {
-		t.Skipf("trial did not complete (env): %s", rec.Error)
+		// Corpus download, index build or backend call did not complete. Every one
+		// of those is something this case needed; none of them is a result.
+		t.Fatalf("GATE FAIL %s: trial did not complete: %s", caseName, rec.Error)
 	}
 	t.Logf("case=%s correct=%v score=%.2f details=%v", caseName, rec.Grade.Correct, rec.Grade.Score, rec.Grade.Details)
 	t.Logf("answer(raw): %q", truncateLive(rec.RawAnswer, 400))
