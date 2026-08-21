@@ -93,6 +93,13 @@ test('truncated: the server sends it, the client reads it, the UI says something
 
   const parsed = JSON.parse(searchResult!)
   const payload = parsed.payload ?? parsed
+  // The frame is 200 rows long and the flag is at its end, so a head-slice of it
+  // shows the rows and hides the one field this spec is about. Print the envelope
+  // without them, so what is claimed is what is on the record.
+  console.log(
+    'SEARCH_RESULT envelope (rows elided):',
+    JSON.stringify({ ...payload, matches: `<${payload.matches.length} rows>` }),
+  )
   expect(
     payload.truncated,
     'precondition: more documents match than the substring derivation has seats, so the ' +
@@ -149,6 +156,14 @@ test('date range: the UI can send from/to, and the server narrows', async ({ pag
 
   await searchInput.fill(TERM)
   await expect(page.getByTestId('sidebar-search-results')).toBeVisible({ timeout: 10_000 })
+
+  // The same question with no range on it, kept for comparison: the narrowed shot
+  // below is only evidence that the range did something if there is a picture of
+  // what the search looked like before it was applied.
+  await page.screenshot({
+    path: `${SCREENSHOT_DIR}/search-unnarrowed.png`,
+    fullPage: true,
+  })
 
   // --- Narrowing to a range these documents are outside of ------------------
   //

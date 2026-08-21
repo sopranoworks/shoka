@@ -51,9 +51,16 @@ func listToolNames(t *testing.T, cfg *config.Config) map[string]bool {
 
 // TestAskTheLibrarian_ConditionalRegistration: the tool is ABSENT when the LLM is
 // not configured and PRESENT when it is (the translate_file/OAuth conditional
-// pattern, B-73 Stage 5). The on-config uses the local-ollama placeholder, so no
-// real key or network is involved — registration builds the client but never
-// calls it.
+// pattern, B-73 Stage 5).
+//
+// The on-config points at unroutableBackend rather than at a plausible local
+// endpoint. "Registration builds the client but never calls it" was not quite true:
+// setupMCPServer also calls DeriveWindow, which ASKS the backend for its context
+// window, so a placeholder aimed at the port a local Ollama listens on made this
+// test send a request to whatever was running on the machine. Nothing about
+// registration depends on the answer — the derivation falls back and logs — so the
+// address is now one nothing can be listening on, and the test is the same test
+// without the network.
 func TestAskTheLibrarian_ConditionalRegistration(t *testing.T) {
 	// Off: no llm block.
 	off := &config.Config{}
@@ -61,12 +68,12 @@ func TestAskTheLibrarian_ConditionalRegistration(t *testing.T) {
 		t.Error("ask_the_librarian must be ABSENT when the LLM is not configured")
 	}
 
-	// On: a configured (ollama placeholder) LLM.
+	// On: a configured LLM, at an address nothing listens on.
 	on := &config.Config{}
 	on.Librarian = config.LLMConfig{
 		Provider: "anthropic",
-		BaseURL:  "http://localhost:11434",
-		Model:    "Qwen3:1.7b-q4_K_M",
+		BaseURL:  unroutableBackend,
+		Model:    "placeholder-not-a-deployment-model",
 		MaxSteps: 4,
 	}
 	names := listToolNames(t, on)
