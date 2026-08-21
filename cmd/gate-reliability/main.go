@@ -41,7 +41,6 @@ type testSpec struct {
 // tests is the sweep's table. Every name in it MUST exist: preflight refuses to
 // start otherwise, and each individual run must additionally produce evidence
 // that the named test executed (see readRun).
-//
 var tests = []testSpec{
 	{"TestLibrarianGate_ProductionPath", "./internal/librariansrc/"},
 	{"TestLibrarianE2E_MCP", "./tests/"},
@@ -549,8 +548,8 @@ func listModels() ([]lmsModel, error) {
 
 func warmupModel(key string) error {
 	payload, _ := json.Marshal(map[string]any{
-		"model":    key,
-		"messages": []map[string]string{{"role": "user", "content": "Say hello."}},
+		"model":                 key,
+		"messages":              []map[string]string{{"role": "user", "content": "Say hello."}},
 		"max_completion_tokens": 16,
 	})
 	client := &http.Client{Timeout: 60 * time.Second}

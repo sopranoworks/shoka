@@ -15,7 +15,7 @@ import {
 } from '@shoka/web-core'
 import {
   type RailView,
-  useRailSelect,
+  useRailControls,
   useResetRailToExplorerOnProjectChange,
 } from './useRailSelect'
 
@@ -32,7 +32,7 @@ function testShellConfig(
   return {
     railItems: TEST_RAIL_ITEMS,
     renderSidebar: () => null,
-    useRailControls: useRailSelect,
+    useRailControls,
     useResetRailOnProjectChange: useNoopRailReset,
     ...overrides,
   }
@@ -43,7 +43,10 @@ function setup(
   opts: {
     rail?: RailView
     sidebarOpen?: boolean
-    setRail?: (v: RailView) => void
+    // (v: string), because the harness goes through useRailControls — the adapter the
+    // shell holds — and that is the type the shell hands back. The assertions still
+    // read as rail names; only the declaration widens.
+    setRail?: (v: string) => void
     setSidebarOpen?: (open: boolean) => void
   } = {},
 ) {
@@ -52,7 +55,9 @@ function setup(
   const setRail = opts.setRail ?? (() => {})
   const setSidebarOpen = opts.setSidebarOpen ?? (() => {})
   function Harness() {
-    const { onSelect, disabledItems } = useRailSelect(
+    // Through the adapter the shell actually uses, so the harness exercises the same
+    // path the app does rather than a differently-typed shortcut to the same hook.
+    const { onSelect, disabledItems } = useRailControls(
       rail,
       sidebarOpen,
       setRail,
