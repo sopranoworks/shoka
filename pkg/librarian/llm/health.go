@@ -21,6 +21,25 @@ const (
 	HealthAuthFailed    HealthKind = "auth_failed"     // missing/invalid env API key
 	HealthUnreachable   HealthKind = "unreachable"     // endpoint down / network / 5xx
 	HealthMisconfigured HealthKind = "misconfigured"   // provider/model unset or other bad request
+
+	// HealthCancelled is the one value in this type that is NOT a verdict about the
+	// backend. The caller's own context was cancelled — an agent gave up, an MCP
+	// client disconnected, a UI's user navigated away — and the call ended before
+	// anything was learned. See IsBackendVerdict.
+	//
+	// It is separated from HealthUnreachable because those two say opposite things
+	// about the evidence. "unreachable" is a measurement: something was tried and the
+	// endpoint did not serve it, so retrying is sound advice and the status card is
+	// entitled to record it. A cancellation measures nothing. Reporting it as
+	// unreachable told the party that had just decided to stop that the backend was
+	// down and it should try again, and wrote that verdict onto a status card for a
+	// backend nothing had shown to be unwell.
+	//
+	// A DEADLINE is deliberately not this kind. A deadline that expired is consistent
+	// with a backend too slow to serve the request in the time it was given — the work
+	// may well succeed with more of it — so it stays a measurement, stays
+	// "unreachable", and stays retryable.
+	HealthCancelled HealthKind = "cancelled"
 )
 
 // HealthResult is the outcome of a one-call health-check. Detail is a short,
@@ -29,6 +48,17 @@ type HealthResult struct {
 	Kind   HealthKind
 	Detail string
 }
+
+// IsBackendVerdict reports whether this result is evidence ABOUT THE BACKEND, and
+// so whether it may be recorded as the backend's health.
+//
+// Every kind but HealthCancelled is such evidence: a call was made and the endpoint
+// answered, refused, mis-answered or did not answer in the time allowed. A
+// cancellation is the caller's decision and carries no information about the
+// backend at all, so a health card that recorded it would be stating a fact it does
+// not have. Callers that report call outcomes to a status snapshot must consult
+// this first; see internal/tools/librarian.go (`backendErrResult`).
+func (r HealthResult) IsBackendVerdict() bool { return r.Kind != HealthCancelled }
 
 // CheckHealth makes ONE minimal LLM call (no tools) to verify the config end to
 // end: provider + model + the env API key + endpoint reachability. It catches
@@ -157,6 +187,18 @@ func missingKeyDetail(envs []string) string {
 // included: it lives only in the Authorization header, which none of these fields
 // expose. result() guarantees Detail is never empty on a non-ready kind.
 func classifyError(err error) HealthResult {
+	// The caller's own cancellation is answered BEFORE any SDK error is unwrapped,
+	// because it is not a classification of a response — there is no response. It is
+	// checked with errors.Is so it is found however deep the SDK, the http transport
+	// and the librarian's loop wrapped it (the loop wraps with %w, and net/http
+	// returns a *url.Error whose Err is the context error).
+	//
+	// context.Canceled ONLY. context.DeadlineExceeded falls through to the transport
+	// arm below and stays HealthUnreachable: see HealthCancelled for why the two are
+	// not the same case.
+	if errors.Is(err, context.Canceled) {
+		return result(HealthCancelled, clip(err.Error()))
+	}
 	var aerr *anthropic.Error
 	if errors.As(err, &aerr) {
 		kind := classifyStatus(aerr.StatusCode, aerr.RawJSON())

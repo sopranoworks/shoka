@@ -36,7 +36,7 @@
     "react-resizable-panels": "^2.1.7",
     "rehype-highlight": "^7.0.2",
     "remark-gfm": "^4.0.0",
-    "@shoka/web-core": "github:sopranoworks/web-core#23c03fc31c51cf4378a8f5cf855c82990ec72813"
+    "@shoka/web-core": "github:sopranoworks/web-core#59f01176c64b25b45ec12a3cc36968dad2cbacb0"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.0",

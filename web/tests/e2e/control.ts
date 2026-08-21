@@ -73,6 +73,10 @@ export function backendCreateProject(
 }
 
 // Search over the control socket, optionally narrowed by a date range.
+//
+// It is a CROSS-CHECK rather than a way round the client, which can send
+// `from`/`to` itself — a second, independent answer to the same question, from a
+// connection the page's own client code has no part in.
 export function backendSearch(
   namespace: string,
   project: string,

@@ -421,6 +421,7 @@ a hard load error (the guardrail against committing a secret).
 | `librarian.base_url` | string | no | `""` | Omit for production (the SDK's default endpoint). Set only for a proxy. |
 | `librarian.max_steps` | int | no | `12` | Tool-call loop budget (model round-trips). Broad, multi-document synthesis needs enough steps to search, read every relevant source, and then synthesize; `12` leaves room for several reads plus a final answer. |
 | `librarian.startup_probe_timeout` | duration | no | `90s` | How long a **declared** capability whose backend is merely *unreachable* is retried before startup aborts. A one-shot startup wait, never a recurring health poll. It covers a backend that is **present but slow to become ready** (a model server still loading); it is **not** the remedy for a backend that starts *after* Shoka — that is unit ordering, see *Starting Shoka after a local backend*. |
+| `librarian.request_timeout` | duration | no | `10m` | **Ceiling on one model round-trip** of the librarian's tool-call loop — the generation itself. A caller whose own deadline is sooner keeps it: this can only ever cut a call short, never extend one. It applies **per request**, so a loop of eight round-trips gets the ceiling eight times rather than sharing one. An absent, zero or negative value resolves to `10m`; there is deliberately no way to spell *unbounded*, so the generation always has a bound of its own, as the cross-encoder (5m) and window derivation (3s) do. |
 
 A minimal production config:
 
