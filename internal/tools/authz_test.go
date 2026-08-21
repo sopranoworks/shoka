@@ -15,22 +15,33 @@ import (
 // /ws/ui gate calls). The decision logic itself is tested in internal/authz; here we
 // test the registry + the middleware behaviour.
 
+// TestToolLevel_Registry pins the level of EVERY tool in the registry, one entry
+// per tool, and then checks that the table and the registry are the same set.
+//
+// It used to pin ten of them. A partial table is worse than it looks: the ten it
+// held were the ones somebody had already thought about, and the twenty-odd it did
+// not hold could be raised, lowered or deleted without a red — which is how
+// search_files came to be unasserted until 2026-08-21, the tool an agent reaches for
+// most, with nothing holding it at read. The completeness check at the end is what
+// keeps this from decaying back into a sample: a tool added to the registry without
+// a line here fails, and the failure says which.
+//
+// Registration is a separate question from classification and is held separately, by
+// cmd/shoka's mcp_surface_test.go, which walks a real tools/list.
 func TestToolLevel_Registry(t *testing.T) {
 	cases := map[string]authz.Level{
-		"read_file":       authz.LevelRead,
-		"list_projects":   authz.LevelRead,
-		"write_file":      authz.LevelWrite,
-		"move_file":       authz.LevelWrite,
-		"recover_project": authz.LevelAdmin, // the formerly-unclassified gap
-		// B-28 ns/proj management part 1: project create/delete = admin on the target
-		// namespace (create RAISED from write); namespace create/delete carry admin in the
-		// registry and their handlers tighten to super-user.
-		"create_project":   authz.LevelAdmin,
-		"delete_project":   authz.LevelAdmin,
-		"create_namespace": authz.LevelAdmin,
-		"delete_namespace": authz.LevelAdmin,
-		// B-73: ask_the_librarian is a read-only consultation.
-		"ask_the_librarian": authz.LevelRead,
+		// --- read: reads a project, writes nothing -------------------------------
+		"read_file":            authz.LevelRead,
+		"read_summary":         authz.LevelRead,
+		"read_file_at_version": authz.LevelRead,
+		"list_files":           authz.LevelRead,
+		"list_files_since":     authz.LevelRead,
+		"list_projects":        authz.LevelRead, // global (no target namespace)
+		"get_history":          authz.LevelRead,
+		"get_diff":             authz.LevelRead,
+		"get_server_info":      authz.LevelRead, // global
+		"subscribe":            authz.LevelRead,
+		"unsubscribe":          authz.LevelRead,
 		// search_files reads a project and writes nothing; it rides the same gate at
 		// read level. It was missing from this table until 2026-08-21 — not
 		// unregistered (internal/tools/authz.go has carried it), just unasserted, so
@@ -38,12 +49,66 @@ func TestToolLevel_Registry(t *testing.T) {
 		// place. A tool dropped from the registry fails CLOSED to admin, which is safe
 		// and silent: every read-scoped caller starts being denied and nothing says why.
 		"search_files": authz.LevelRead,
+		// B-73: ask_the_librarian is a read-only consultation.
+		"ask_the_librarian": authz.LevelRead,
+
+		// --- write: changes a file's content -------------------------------------
+		"write_file":     authz.LevelWrite,
+		"patch_file":     authz.LevelWrite,
+		"append_to_file": authz.LevelWrite,
+		"move_file":      authz.LevelWrite,
+		"copy_file":      authz.LevelWrite,
+		"delete_file":    authz.LevelWrite,
+		// A forward commit of a past version: a write, not a history rewrite — and
+		// deliberately NOT admin like revive_file, which recovers a deleted file.
+		"restore_file_at_version": authz.LevelWrite,
+
+		// --- admin ----------------------------------------------------------------
+		"recover_project": authz.LevelAdmin, // the formerly-unclassified gap
+		// The deleted-file overlay: reviving is near-destructive-adjacent, and listing
+		// is admin-gated too so the enumeration surface stays admin-only.
+		"list_deleted": authz.LevelAdmin,
+		"revive_file":  authz.LevelAdmin,
+		// B-28 ns/proj management part 1: project create/delete = admin on the target
+		// namespace (create RAISED from write); namespace create/delete carry admin in the
+		// registry and their handlers tighten to super-user.
+		"create_project":   authz.LevelAdmin,
+		"delete_project":   authz.LevelAdmin,
+		"create_namespace": authz.LevelAdmin,
+		"delete_namespace": authz.LevelAdmin,
+		// Whole-namespace diagnostics and recovery; the handlers filter or tighten further.
+		"namespace_health":  authz.LevelAdmin,
+		"namespace_recover": authz.LevelAdmin,
+		// Moves and renames: the gate floor is admin, and the handlers of the
+		// namespace-wide ones tighten to super-user.
+		"move_project":     authz.LevelAdmin,
+		"rename_project":   authz.LevelAdmin,
+		"rename_namespace": authz.LevelAdmin,
 	}
 	for tool, want := range cases {
 		if got := toolLevel(tool); got != want {
 			t.Errorf("toolLevel(%q) = %v, want %v", tool, got, want)
 		}
 	}
+
+	// The table and the registry must be the same set, in both directions: a tool
+	// classified but unasserted is an unpinned level, and a tool asserted but absent
+	// from the registry is an assertion about the fail-closed default rather than
+	// about a decision anyone made.
+	declared := DeclaredLevels()
+	for name := range declared {
+		if _, ok := cases[name]; !ok {
+			t.Errorf("%q is in toolLevels but has no line in this table: its level is unpinned "+
+				"and can be changed without a red", name)
+		}
+	}
+	for name := range cases {
+		if _, ok := declared[name]; !ok {
+			t.Errorf("%q is asserted here but is not in toolLevels: this line is pinning the "+
+				"fail-closed default, not a classification", name)
+		}
+	}
+
 	// Fail-closed: an unregistered tool requires admin.
 	if got := toolLevel("some_future_tool"); got != authz.LevelAdmin {
 		t.Errorf("unregistered tool must fail closed to admin, got %v", got)

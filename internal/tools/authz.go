@@ -138,3 +138,25 @@ func toolLevel(name string) authz.Level {
 	}
 	return authz.LevelAdmin
 }
+
+// DeclaredLevels returns a copy of the classification registry: which tools were
+// classified, and at what level. It answers the question [toolLevel] deliberately
+// cannot, because at the choke point an unclassified tool and an admin tool must
+// behave identically — was this tool classified ON PURPOSE?
+//
+// That distinction matters exactly once, outside the request path: a test that walks
+// the tools a server actually registers and compares the two sets. Fail-closed is the
+// right BEHAVIOUR and a poor RECORD — a tool nobody classified reads, from every call
+// site, as a tool someone decided should be admin-only, and on the day a read-scoped
+// principal starts being refused there is nothing to say why. The registry may also
+// hold a name nothing registers, which is the same drift pointing the other way. See
+// cmd/shoka's mcp_surface_test.go, which holds both directions.
+//
+// A copy, so a caller cannot reclassify a tool by writing to the map it was handed.
+func DeclaredLevels() map[string]authz.Level {
+	out := make(map[string]authz.Level, len(toolLevels))
+	for k, v := range toolLevels {
+		out[k] = v
+	}
+	return out
+}

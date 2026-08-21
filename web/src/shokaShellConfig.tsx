@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { DndProvider, useDrop } from 'react-dnd'
 import { HTML5Backend } from 'react-dnd-html5-backend'
-import { titleBarStyles, type ShellConfig } from '@shoka/web-core'
+import type { ShellConfig } from '@shoka/web-core'
 import { Sidebar, ContentProvider } from '@shoka/web-core/repo-screens'
 import { useShokaContentConfig } from './shokaContentConfig'
 import { SidebarTrash } from './components/SidebarTrash'
@@ -12,7 +12,7 @@ import { NotifyBridge } from './components/NotifyBridge'
 import { MoveProvider } from './lib/moveController'
 import { TrashProvider, useTrashController } from './lib/trashController'
 import {
-  useRailSelect,
+  useRailControls,
   useResetRailToExplorerOnProjectChange,
   isSettingsPath,
 } from './lib/useRailSelect'
@@ -231,7 +231,13 @@ function TrashRailButton({ styles }: { styles: Record<string, string> }) {
   )
   return (
     <button
-      ref={dropRef}
+      // The connector, not the ref, is what useDrop returns: calling it inside a
+      // callback ref is the shape React accepts (a ref callback must return void or a
+      // cleanup, and the connector returns an element). Same idiom as
+      // components/FileDropzone.tsx.
+      ref={(node) => {
+        dropRef(node)
+      }}
       type="button"
       className={styles.trash}
       data-active={paneOpen}
@@ -279,7 +285,7 @@ export const shokaShellConfig: ShellConfig = {
   renderToaster: () => <Toaster />,
   renderNotifyBridge: () => <NotifyBridge />,
   shellWrapper: ShokaShellWrapper,
-  useRailControls: useRailSelect,
+  useRailControls,
   useResetRailOnProjectChange: useResetRailToExplorerOnProjectChange,
   deriveActiveRail,
   layoutAutoSaveId: 'shoka-proto-layout',
