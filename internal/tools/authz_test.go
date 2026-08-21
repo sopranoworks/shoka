@@ -31,6 +31,13 @@ func TestToolLevel_Registry(t *testing.T) {
 		"delete_namespace": authz.LevelAdmin,
 		// B-73: ask_the_librarian is a read-only consultation.
 		"ask_the_librarian": authz.LevelRead,
+		// search_files reads a project and writes nothing; it rides the same gate at
+		// read level. It was missing from this table until 2026-08-21 — not
+		// unregistered (internal/tools/authz.go has carried it), just unasserted, so
+		// the one tool an agent reaches for most had nothing holding its level in
+		// place. A tool dropped from the registry fails CLOSED to admin, which is safe
+		// and silent: every read-scoped caller starts being denied and nothing says why.
+		"search_files": authz.LevelRead,
 	}
 	for tool, want := range cases {
 		if got := toolLevel(tool); got != want {

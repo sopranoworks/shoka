@@ -117,8 +117,9 @@ func TestAsk_ConfiguredBackendWireCapture(t *testing.T) {
 		t.Logf("  call[%d]: tool=%s path=%s refused=%v detail=%s", i, c.Tool, c.Path, c.Refused, c.Detail)
 	}
 
-	// Check message format issues in the captured exchanges.
-	checkMessageFormat(t, client)
+	// The message shapes Shoka SENT are asserted, not narrated. Every failure here
+	// is Shoka's own bug: these are the bytes this process produced.
+	checkMessageFormat(t, client.Exchanges)
 
 	if strings.TrimSpace(res.Answer) == "" {
 		t.Errorf("WIRING: empty answer with %d tool calls — see the raw HTTP traffic above", len(res.Calls))
@@ -157,76 +158,152 @@ func formatExchangeHeader(i int, ex llm.CapturedExchange) string {
 	return fmt.Sprintf("=== Exchange %d === %s %s → %d", i, ex.Method, ex.URL, ex.StatusCode)
 }
 
-func checkMessageFormat(t *testing.T, cc *llm.CapturingClient) {
+// wireReporter is the part of *testing.T checkMessageFormat needs.
+//
+// It is an interface for the same reason livegate.Reporter is: the checker's own
+// behaviour has to be testable, and testing.TB cannot be implemented outside the
+// testing package. A checker that can only be exercised by a LIVE gate is a checker
+// whose correctness is confirmed by nothing schedulable — which is how this one
+// spent its whole life printing the defect it was written to catch.
+type wireReporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+	Logf(format string, args ...any)
+}
+
+// checkMessageFormat asserts the shape of every REQUEST Shoka sent, and narrates
+// every response it received.
+//
+// # Why the two halves are treated differently
+//
+// A request body is bytes THIS PROCESS produced: if it is malformed, that is
+// Shoka's bug and a test that observes it and passes is a test that has found a bug
+// and swallowed it. A response body is the backend's, and a live gate has no
+// standing to fail because some model server phrased its answer unexpectedly — the
+// loop already handles what it can and the rest is diagnostic. So requests are
+// asserted and responses are logged.
+//
+// # What it was
+//
+// Until 2026-08-21 every finding here was a t.Logf, including the one this function
+// was written after: a null `content` on an assistant turn, which made
+// OpenAI-compatible endpoints reject the whole request with 400 "invalid message
+// content type: <nil>" (see llm/openai.go, toOpenAIMessages, and the offline
+// regression in llm/empty_message_test.go). The check printed it and the gate
+// passed. Nothing in the suite's green said the request had been malformed.
+func checkMessageFormat(t wireReporter, exchanges []llm.CapturedExchange) {
 	t.Helper()
-	for i, ex := range cc.Exchanges {
+	for i, ex := range exchanges {
 		if len(ex.RequestBody) == 0 {
 			continue
 		}
 		var body map[string]any
 		if err := json.Unmarshal(ex.RequestBody, &body); err != nil {
-			t.Logf("Exchange %d: request body is not valid JSON: %v", i, err)
+			// Shoka's own SDK produced these bytes. Unparseable is not a curiosity.
+			t.Errorf("exchange %d: the request body Shoka sent is not valid JSON: %v", i, err)
 			continue
 		}
 
-		msgs, ok := body["messages"].([]any)
+		rawMsgs, present := body["messages"]
+		if !present {
+			t.Errorf("exchange %d: the request carries no \"messages\"", i)
+			continue
+		}
+		msgs, ok := rawMsgs.([]any)
 		if !ok {
+			t.Errorf("exchange %d: \"messages\" is %T, not an array", i, rawMsgs)
+			continue
+		}
+		if len(msgs) == 0 {
+			t.Errorf("exchange %d: the request carries an empty message list", i)
 			continue
 		}
 
-		// Check role ordering: system → user → assistant → user (tool results) → ...
 		var roles []string
-		for _, m := range msgs {
+		issued := map[string]bool{}
+		for j, m := range msgs {
 			mm, ok := m.(map[string]any)
 			if !ok {
+				t.Errorf("exchange %d msg[%d] is %T, not an object", i, j, m)
 				continue
 			}
 			role, _ := mm["role"].(string)
 			roles = append(roles, role)
-		}
-		t.Logf("Exchange %d role sequence: %s", i, strings.Join(roles, " → "))
+			switch role {
+			case "system", "user", "assistant", "tool":
+			default:
+				t.Errorf("exchange %d msg[%d]: role %q is not one this API defines", i, j, role)
+			}
 
-		// Check for empty content in any message.
-		for j, m := range msgs {
-			mm, ok := m.(map[string]any)
-			if !ok {
-				continue
-			}
-			content := mm["content"]
-			if content == nil {
-				t.Logf("Exchange %d msg[%d] (role=%s): content is null", i, j, mm["role"])
-			}
-			if s, ok := content.(string); ok && s == "" {
-				t.Logf("Exchange %d msg[%d] (role=%s): content is empty string", i, j, mm["role"])
-			}
-		}
-
-		// Check tool_calls in assistant messages.
-		for j, m := range msgs {
-			mm, ok := m.(map[string]any)
-			if !ok {
-				continue
-			}
-			role, _ := mm["role"].(string)
+			// THE defect, stated as the rule llm/openai.go's own regression guard states
+			// it (TestToOpenAIMessages_EmptyAssistantTurnHasContent): a serialized
+			// assistant message must carry a content field OR tool_calls. A bare
+			// {"role":"assistant"} — no text and no calls, which is what a block-less
+			// reply used to become — makes an OpenAI-compatible endpoint reject the WHOLE
+			// request with 400 "invalid message content type: <nil>", so the conversation
+			// dies with an error that names no message.
+			//
+			// A null content BESIDE tool_calls is the ordinary, legal shape of a turn that
+			// only called a tool; it is what this product sends on every tool-calling step
+			// and it must not be reported. That distinction was got wrong on the way to
+			// writing this and the live gate is what caught it.
+			content, hasContent := mm["content"]
+			nullContent := !hasContent || content == nil
 			if role == "assistant" {
-				tc, hasTc := mm["tool_calls"]
-				content := mm["content"]
-				t.Logf("Exchange %d msg[%d] (assistant): has_tool_calls=%v content_type=%T content_preview=%s",
-					i, j, hasTc, content, truncateStr(prettyJSON(marshalAny(content)), 200))
+				calls, _ := mm["tool_calls"].([]any)
+				if nullContent && len(calls) == 0 {
+					t.Errorf("exchange %d msg[%d]: an assistant turn with neither content nor "+
+						"tool_calls. An OpenAI-compatible endpoint rejects the whole request with "+
+						"400 \"invalid message content type: <nil>\" — an empty string is the "+
+						"correct serialization of a turn that said nothing (llm/openai.go, "+
+						"toOpenAIMessages)", i, j)
+				}
+			} else if nullContent {
+				t.Errorf("exchange %d msg[%d] (role=%s): content is null. Only an assistant turn "+
+					"may omit it, and only when it carries tool_calls instead", i, j, role)
+			}
+
+			switch role {
+			case "assistant":
+				calls, hasTc := mm["tool_calls"]
 				if hasTc {
-					t.Logf("Exchange %d msg[%d] tool_calls: %s", i, j,
-						truncateStr(prettyJSON(marshalAny(tc)), 500))
+					list, ok := calls.([]any)
+					if !ok || len(list) == 0 {
+						t.Errorf("exchange %d msg[%d]: tool_calls is present but is %T with no entries; "+
+							"an assistant turn either calls tools or omits the field", i, j, calls)
+						break
+					}
+					for k, c := range list {
+						call, _ := c.(map[string]any)
+						id, _ := call["id"].(string)
+						if id == "" {
+							t.Errorf("exchange %d msg[%d] tool_calls[%d]: no id, so no result can ever "+
+								"be attributed to this call", i, j, k)
+							continue
+						}
+						issued[id] = true
+						fn, _ := call["function"].(map[string]any)
+						if name, _ := fn["name"].(string); name == "" {
+							t.Errorf("exchange %d msg[%d] tool_calls[%d] (id=%s): no function name", i, j, k, id)
+						}
+					}
+				}
+			case "tool":
+				id, _ := mm["tool_call_id"].(string)
+				if id == "" {
+					t.Errorf("exchange %d msg[%d]: a tool result with no tool_call_id answers nothing", i, j)
+					break
+				}
+				if !issued[id] {
+					t.Errorf("exchange %d msg[%d]: a tool result for %q appears before any assistant "+
+						"turn that called it — the transcript is out of causal order", i, j, id)
 				}
 			}
-			if role == "tool" {
-				toolCallID, _ := mm["tool_call_id"].(string)
-				content, _ := mm["content"].(string)
-				t.Logf("Exchange %d msg[%d] (tool): tool_call_id=%s content_len=%d preview=%s",
-					i, j, toolCallID, len(content), truncateStr(content, 200))
-			}
 		}
+		t.Logf("exchange %d role sequence: %s", i, strings.Join(roles, " → "))
 
-		// Check response for finish_reason and choices.
+		// The RESPONSE half stays narration: these bytes are the backend's, and a
+		// live gate must not fail because a model server phrased its reply oddly.
 		if len(ex.ResponseBody) > 0 {
 			var resp map[string]any
 			if err := json.Unmarshal(ex.ResponseBody, &resp); err == nil {
@@ -237,13 +314,13 @@ func checkMessageFormat(t *testing.T, cc *llm.CapturingClient) {
 					msg, _ := choice["message"].(map[string]any)
 					content := msg["content"]
 					tc := msg["tool_calls"]
-					t.Logf("Exchange %d response choice[%d]: finish_reason=%s content_type=%T has_tool_calls=%v",
+					t.Logf("exchange %d response choice[%d]: finish_reason=%s content_type=%T has_tool_calls=%v",
 						i, ci, fr, content, tc != nil)
 					if content != nil {
-						t.Logf("Exchange %d response content: %s", i, truncateStr(prettyJSON(marshalAny(content)), 500))
+						t.Logf("exchange %d response content: %s", i, truncateStr(prettyJSON(marshalAny(content)), 500))
 					}
 					if tc != nil {
-						t.Logf("Exchange %d response tool_calls: %s", i, truncateStr(prettyJSON(marshalAny(tc)), 500))
+						t.Logf("exchange %d response tool_calls: %s", i, truncateStr(prettyJSON(marshalAny(tc)), 500))
 					}
 				}
 			}

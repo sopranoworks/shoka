@@ -72,12 +72,13 @@ export function backendCreateProject(
   })
 }
 
-// Search over the control socket, optionally narrowed by a date range. The web UI
-// cannot issue this: @shoka/web-core's searchFiles sends four fixed keys and has
-// no parameter for `from`/`to`, while internal/ui/manager.go
-// (`SearchFilesPayload`) accepts both. This helper reaches the capability the UI
-// cannot, so a test can show that the server half works and the gap is the
-// client's.
+// Search over the control socket, optionally narrowed by a date range.
+//
+// It was written on 2026-08-20 to reach a capability the UI could not: the server
+// accepted `from`/`to` and @shoka/web-core's searchFiles sent four fixed keys. The
+// UI can send them now (web-core 1.2.0), so this is a CROSS-CHECK rather than a way
+// round the client — a second, independent answer to the same question, from a
+// connection the page's own client code has no part in.
 export function backendSearch(
   namespace: string,
   project: string,

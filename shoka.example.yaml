@@ -368,6 +368,13 @@ catalog: {}
 #   startup_probe_timeout: "90s"       # how long an UNREACHABLE declared backend is
 #                                      # retried before startup aborts; default 90s.
 #                                      # A one-shot startup wait, never a health poll.
+#   request_timeout: "10m"             # CEILING on ONE model round-trip of the
+#                                      # tool-call loop. A caller's own shorter
+#                                      # deadline still wins; this only ever cuts a
+#                                      # call short. Per REQUEST, not per question.
+#                                      # Absent/0/negative => 10m. There is no way to
+#                                      # spell "unbounded" — that was the state this
+#                                      # key was added to end.
 #
 # OpenAI instead:
 # librarian:

@@ -2,6 +2,7 @@ package config
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -86,4 +87,66 @@ func TestLLM_AbsentIsNotConfigured(t *testing.T) {
 	cfg, err := loadYAML(t, llmBaseYAML)
 	require.NoError(t, err)
 	assert.False(t, cfg.Librarian.IsConfigured())
+}
+
+// TestTheGenerationsCeilingHasADefaultNobodyHasToChoose pins what an ABSENT
+// `librarian.request_timeout` does.
+//
+// It exists because "absent" was, until 2026-08-21, the state in which the
+// librarian's generation had no bound at all: the longest and least predictable
+// request on the path ran for as long as its caller allowed, and an MCP caller that
+// set no deadline allowed forever. The fix is only a fix if the default is what an
+// unconfigured deployment gets, so the default is asserted rather than left as a
+// value in applyDefaults that nothing states.
+//
+// Zero and negative resolve to the same place as absent. There is deliberately no
+// spelling of "unbounded": that is the state the key was added to end, and an
+// operator whose model genuinely needs longer writes a longer duration.
+func TestTheGenerationsCeilingHasADefaultNobodyHasToChoose(t *testing.T) {
+	const want = 10 * time.Minute
+
+	t.Run("absent", func(t *testing.T) {
+		cfg, err := loadYAML(t, llmBaseYAML+`
+librarian:
+  provider: anthropic
+  model: claude-3-5-haiku-latest
+`)
+		require.NoError(t, err)
+		assert.Equal(t, want, cfg.Librarian.RequestTimeout.Std(),
+			"a config that says nothing about the ceiling still gets one")
+	})
+
+	t.Run("explicitly zero", func(t *testing.T) {
+		cfg, err := loadYAML(t, llmBaseYAML+`
+librarian:
+  provider: anthropic
+  model: claude-3-5-haiku-latest
+  request_timeout: 0
+`)
+		require.NoError(t, err)
+		assert.Equal(t, want, cfg.Librarian.RequestTimeout.Std(),
+			"0 is not a way to ask for an unbounded generation")
+	})
+
+	t.Run("declared", func(t *testing.T) {
+		cfg, err := loadYAML(t, llmBaseYAML+`
+librarian:
+  provider: anthropic
+  model: claude-3-5-haiku-latest
+  request_timeout: "45s"
+`)
+		require.NoError(t, err)
+		assert.Equal(t, 45*time.Second, cfg.Librarian.RequestTimeout.Std(),
+			"a declared value is used exactly as written")
+	})
+
+	t.Run("the classifier and the librarian are not the same block", func(t *testing.T) {
+		// A config with NO librarian block at all still resolves the ceiling, because
+		// applyDefaults runs before anything asks whether the librarian is active. This
+		// is asserted so the default cannot quietly become conditional on a block whose
+		// absence is exactly when nobody is watching.
+		cfg, err := loadYAML(t, llmBaseYAML)
+		require.NoError(t, err)
+		assert.Equal(t, want, cfg.Librarian.RequestTimeout.Std())
+	})
 }

@@ -81,7 +81,13 @@ type AskTheLibrarianOutput struct {
 	// this field because the field's purpose is to let an agent branch, and this is
 	// a distinct branch — but it must never be fed to the health card, since the
 	// backend is healthy in that case.
-	Kind      string `json:"kind,omitempty"`      // ready|model_not_found|auth_failed|unreachable|misconfigured|empty_answer
+	//
+	// One value IS from the taxonomy and is still not a verdict about the backend:
+	// "cancelled" (2026-08-21), for a call whose own CALLER gave up. It is
+	// non-retryable — the caller that stopped is the one being advised — and it is
+	// withheld from the health card by the same rule, for the same reason. See
+	// pkg/librarian/llm/health.go (`HealthCancelled`).
+	Kind      string `json:"kind,omitempty"`      // ready|model_not_found|auth_failed|unreachable|misconfigured|cancelled|empty_answer
 	Detail    string `json:"detail,omitempty"`    // short, secret-free explanation (never the API key)
 	Retryable bool   `json:"retryable,omitempty"` // true only for a transient (unreachable) failure
 
@@ -113,6 +119,11 @@ type CallHealthReporter interface {
 // unreachable backend is transient; a wrong model, a bad key or a malformed
 // request will fail identically on every retry, so those are reported as
 // non-retryable and the agent should fall back or abort instead of spinning.
+//
+// A cancellation is not retryable, and that is a statement about WHO is being
+// advised rather than about whether the work could succeed: the caller chose to
+// stop, and telling it to try again answers a question it did not ask, on evidence
+// nothing gathered.
 func retryableKind(k llm.HealthKind) bool { return k == llm.HealthUnreachable }
 
 // AskTheLibrarianHandler answers a natural-language question over a Shoka project
@@ -136,7 +147,12 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 		// compatibility; the structured fields let an agent decide what to do.
 		backendErrResult := func(err error) (*mcp.CallToolResult, AskTheLibrarianOutput, error) {
 			res := llm.ClassifyError(err)
-			if health != nil {
+			// A result that is not a verdict about the backend never reaches the health
+			// card. The one such result is a caller's own cancellation: the party that
+			// stopped is this call's caller, and nothing was learned about the endpoint,
+			// so recording it would mark a backend unwell on no evidence. See
+			// pkg/librarian/llm/health.go (`HealthCancelled`, `IsBackendVerdict`).
+			if health != nil && res.IsBackendVerdict() {
 				health.ReportCallHealth(res)
 			}
 			// A runtime backend failure was previously logged NOWHERE — only the

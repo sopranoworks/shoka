@@ -1,6 +1,8 @@
 package llm
 
 import (
+	"time"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -28,6 +30,9 @@ type openaiClient struct {
 	// local runtime whose name is not a stable identifier and which must be asked
 	// directly. The SDK bakes the URL into its own client, so it is kept here too.
 	baseURL string
+	// requestTimeout is the per-round-trip ceiling from LLMConfig.RequestTimeout.
+	// Zero means none; see requestBound.
+	requestTimeout time.Duration
 }
 
 // newOpenAIClient builds a Client over the OpenAI SDK. A non-empty BaseURL
@@ -40,11 +45,12 @@ func newOpenAIClient(cfg LLMConfig) Client {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
 	}
 	return &openaiClient{
-		client:      openai.NewClient(opts...),
-		model:       cfg.Model,
-		maxTokens:   defaultMaxTokens,
-		temperature: cfg.Temperature,
-		baseURL:     cfg.BaseURL,
+		client:         openai.NewClient(opts...),
+		model:          cfg.Model,
+		maxTokens:      defaultMaxTokens,
+		temperature:    cfg.Temperature,
+		baseURL:        cfg.BaseURL,
+		requestTimeout: cfg.RequestTimeout,
 	}
 }
 
@@ -52,6 +58,8 @@ func newOpenAIClient(cfg LLMConfig) Client {
 // neutral params in and the SDK reply out. It does NOT set tool_choice — ollama
 // does not support it; the loop lets the model choose to call a tool or answer.
 func (o *openaiClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
+	ctx, cancel := requestBound(ctx, o.requestTimeout)
+	defer cancel()
 	body := openai.ChatCompletionNewParams{
 		Model:               o.model,
 		MaxCompletionTokens: openai.Int(o.maxTokens),
