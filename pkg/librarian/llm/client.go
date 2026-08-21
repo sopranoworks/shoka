@@ -246,6 +246,14 @@ type LLMConfig struct {
 	// `windowHTTPTimeout`), while a generation ran for as long as its caller allowed
 	// — and an MCP caller that set no deadline allowed forever.
 	//
+	// "For as long as its caller allowed" turned out to be stronger than it sounded.
+	// Measured the same day (pkg/mcpserve/disconnect_test.go): a caller that hangs up,
+	// or that abandons the connection without hanging up, does NOT close the tool
+	// handler's context, and the MCP session reap waits for an active request rather
+	// than cutting it. So "the caller allowed forever" is the ordinary case for any
+	// client that gives up without sending MCP's cancellation notification, and this
+	// ceiling is the only thing that ends such a call.
+	//
 	// # A ceiling, never a floor
 	//
 	// It is applied with context.WithTimeout, which takes the EARLIER of the caller's

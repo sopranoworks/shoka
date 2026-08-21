@@ -521,7 +521,7 @@ func TestTransport_TheDeploymentsCeilingBoundsAGeneration(t *testing.T) {
 // context, so the earlier of the two deadlines is the one that fires.
 //
 // This matters because the alternative — a bound that replaces the caller's — would
-// have made every ask_the_librarian call wait the deployment's ten minutes no
+// have made every ask_the_librarian call wait the deployment's whole ceiling no
 // matter what deadline the agent set, which is a worse behaviour than the unbounded
 // one it was meant to fix.
 func TestTransport_TheCallersShorterDeadlineStillWins(t *testing.T) {
@@ -575,8 +575,8 @@ func TestTransport_TheCeilingIsPerRequestNotPerAsk(t *testing.T) {
 // Zero is "no ceiling of the client's own", and it is what every offline test and
 // every non-server caller of llm.NewClient gets. It is NOT what a deployment runs:
 // internal/config's applyDefaults resolves an absent, zero or negative
-// `librarian.request_timeout` to 10m before cmd/shoka ever builds this config, so
-// the unbounded path is unreachable from a config file.
+// `librarian.request_timeout` to defaultLibrarianRequestTimeout before cmd/shoka
+// ever builds this config, so the unbounded path is unreachable from a config file.
 // TestTheGenerationsCeilingHasADefaultNobodyHasToChoose in internal/config pins
 // that half; this pins this one, so neither half can be changed while believing
 // the other still holds.
