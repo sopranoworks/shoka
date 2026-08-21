@@ -72,6 +72,30 @@ export function backendCreateProject(
   })
 }
 
+// Search over the control socket, optionally narrowed by a date range. The web UI
+// cannot issue this: @shoka/web-core's searchFiles sends four fixed keys and has
+// no parameter for `from`/`to`, while internal/ui/manager.go
+// (`SearchFilesPayload`) accepts both. This helper reaches the capability the UI
+// cannot, so a test can show that the server half works and the gap is the
+// client's.
+export function backendSearch(
+  namespace: string,
+  project: string,
+  query: string,
+  range?: { from?: string; to?: string },
+): Promise<{ matches: { path: string }[]; truncated?: boolean }> {
+  return withWs(async (ws) => {
+    return (await rpc(ws, 'SEARCH_FILES', {
+      namespace,
+      projectName: project,
+      query,
+      search_in: 'both',
+      ...(range?.from ? { from: range.from } : {}),
+      ...(range?.to ? { to: range.to } : {}),
+    })) as { matches: { path: string }[]; truncated?: boolean }
+  })
+}
+
 // Delete a file over the control socket (a git-tracked hard remove), so it lands
 // in the project's deleted-file log. Used to seed a deleted file for the
 // deleted-view / revive E2E.
