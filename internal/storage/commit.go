@@ -108,7 +108,10 @@ func (s *FSGitStorage) commitEntry(ctx context.Context, e wal.Entry) error {
 		return nil
 	}
 
-	now := time.Now()
+	// Not time.Now directly: this instant becomes the document's ordering key, and a
+	// harness that needs its fixture's recency structure determined installs a clock
+	// (SetCommitClock). Production leaves it nil and this IS time.Now.
+	now := s.commitNow()
 	// Intentional commit author (the 2026-06-01 identity-config directive):
 	// agent-as-author, owning user as committer, all three layers (user/agent/
 	// worker) in canonical Shoka-* trailers. Older entries (no identity) fall back

@@ -3,6 +3,7 @@ package libbench
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -24,13 +25,48 @@ var Cases = map[string]Case{
 	temporalSameDay{}.Name(): temporalSameDay{},
 }
 
-// CaseNames returns the registry keys (for CLI help / validation).
+// CaseNames returns the registry keys (for CLI help / validation), sorted.
+//
+// Sorted because it is walked out of a map: an unsorted list would print the cases in
+// a different order every time it was asked, which is a small thing on a help screen
+// and not a small thing in a report that quotes it.
 func CaseNames() []string {
 	names := make([]string, 0, len(Cases))
 	for n := range Cases {
 		names = append(names, n)
 	}
+	sort.Strings(names)
 	return names
+}
+
+// writeAll writes a document set in PATH ORDER, and it is the only way a case writes
+// one (the 2026-08-21 "zero or one hundred" directive, § 1).
+//
+// Every case that held its corpus in a map used to write it by ranging over that map,
+// so the order documents entered the store was Go's per-range map randomisation. That
+// order is not cosmetic: a document's ordering key is the second its commit landed
+// (storage.commitTimesApply -> recency.At), so the write order decides which documents
+// are "newer" than which, and that reaches the librarian twice — as the recency
+// tie-break between same-day candidates (librarian.HitLater), and as the order the
+// term postings are walked in. A fixture whose recency structure is drawn fresh on
+// every run is not a fixture, and a measurement taken on it is a measurement of a
+// different corpus each time.
+//
+// Path order rather than any other: it is the one order the corpus itself already
+// carries, it needs nothing recorded beside the map, and it is the order a reader can
+// reconstruct from the source.
+func writeAll(w CorpusWriter, files map[string]string) error {
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		if err := w.Write(p, files[p]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // grade is a small helper: build a Details map, decide Correct from required
@@ -73,12 +109,7 @@ func (smokeCase) Build(_ context.Context, w CorpusWriter) error {
 		"docs/backend-stack.md": "# Backend Stack\n\nThe backend server is written in Go (version 1.26.2).\n",
 		"docs/unrelated.md":     "# Meeting Notes\n\nThe team discussed scheduling for the next sprint.\n",
 	}
-	for path, content := range files {
-		if err := w.Write(path, content); err != nil {
-			return err
-		}
-	}
-	return nil
+	return writeAll(w, files)
 }
 func (smokeCase) Grade(res librarian.Result) Grade {
 	norm := strings.ToLower(NormalizeSpaces(res.Answer))
@@ -130,12 +161,7 @@ var synthesisDocs = map[string]string{
 }
 
 func (synthesis6Doc) Build(_ context.Context, w CorpusWriter) error {
-	for path, content := range synthesisDocs {
-		if err := w.Write(path, content); err != nil {
-			return err
-		}
-	}
-	return nil
+	return writeAll(w, synthesisDocs)
 }
 func (synthesis6Doc) Grade(res librarian.Result) Grade {
 	norm := strings.ToLower(NormalizeSpaces(res.Answer))
@@ -176,12 +202,7 @@ func (harmonyExercise) Build(_ context.Context, w CorpusWriter) error {
 		"docs/architecture.md": "# Architecture\n\nThe system is a filesystem-backed document server with a git audit trail.\n",
 		"docs/glossary.md":     "# Glossary\n\nRollback: reverting to a previously-known-good deployment.\n",
 	}
-	for path, content := range files {
-		if err := w.Write(path, content); err != nil {
-			return err
-		}
-	}
-	return nil
+	return writeAll(w, files)
 }
 func (harmonyExercise) Grade(res librarian.Result) Grade {
 	norm := strings.ToLower(NormalizeSpaces(res.Answer))
@@ -311,12 +332,7 @@ func writeSynthesisCorpus(w CorpusWriter) error {
 	if err := writeMixedCorpus(w); err != nil {
 		return err
 	}
-	for path, content := range synthesisTargets {
-		if err := w.Write(path, content); err != nil {
-			return err
-		}
-	}
-	return nil
+	return writeAll(w, synthesisTargets)
 }
 
 type mmluMultiFact struct{}

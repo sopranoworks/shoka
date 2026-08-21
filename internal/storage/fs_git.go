@@ -300,6 +300,25 @@ type FSGitStorage struct {
 	moving   map[string]bool
 	movingNs map[string]bool
 
+	// commitClock is what the commit funnel reads for the instant it stamps on a
+	// commit and records as the document's ordering key. Nil — the only value
+	// production ever has — means time.Now.
+	//
+	// It exists because that instant REACHES A RANKING DECISION and nothing else can
+	// pin it (the 2026-08-21 "zero or one hundred" directive, § 1). A document's
+	// ordering key is this value truncated to the second (recency.At), and the
+	// librarian's same-day tie-break compares the same record, so which of two
+	// documents is "newer" is decided by where a second boundary happened to fall
+	// while the corpus was being written. For the product that is correct and is the
+	// feature: a document's recency IS when its commit landed. For a FIXTURE it means
+	// the corpus's recency structure is drawn fresh on every build, and a bench that
+	// cannot fix its fixture's document times cannot be compared with itself.
+	//
+	// Read under clockMu because the funnel runs on the WAL worker's goroutines while
+	// a harness installs the clock from the test's.
+	clockMu     sync.RWMutex
+	commitClock func() time.Time
+
 	// identityDefaults is the configured single-user identity + agent fallback
 	// used to author commits (the 2026-06-01 identity-config directive). The
 	// per-request agent declaration arrives on the write's context; this is the

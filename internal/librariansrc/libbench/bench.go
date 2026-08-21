@@ -13,10 +13,15 @@ package libbench
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc"
@@ -111,6 +116,10 @@ type TrialRecord struct {
 	RawAnswer string `json:"raw_answer"`
 	Grade     Grade  `json:"grade"`
 
+	// Corpus is the fixture this trial ran on, stated per trial rather than assumed
+	// from the case name.
+	Corpus TrialCorpus `json:"corpus"`
+
 	RawControlTokenLeak bool     `json:"raw_control_token_leak"`
 	RawHarmonyLeak      bool     `json:"raw_harmony_leak"`
 	StrippedClean       bool     `json:"stripped_clean"`
@@ -161,26 +170,126 @@ type discardWriter struct{}
 
 func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
 
+// benchNS and benchProject are where every trial's corpus is written. One
+// declaration: two of them drifting apart is how a probe ends up searching a project
+// the trial never wrote.
+const (
+	benchNS      = "bench"
+	benchProject = "corpus"
+)
+
+// TrialCorpus states the fixture a trial ran on: how many documents were written and
+// a hash over their contents.
+//
+// It exists because a result whose corpus is not stated is not interpretable. The
+// mixed corpus is assembled from three downloaded datasets, and until this directive
+// two of the three could come back empty and leave the trial running on 121 documents
+// instead of 141 while reporting nothing. That failure is now loud (see corpus.go),
+// and this is the other half of the same repair: every trial SAYS what it ran on, so
+// a reader never has to trust that it was what they think.
+//
+// The hash is over the sorted (path, content) pairs, so it is a statement about the
+// corpus and not about the order it happened to be written in.
+type TrialCorpus struct {
+	Docs int    `json:"docs"`
+	Hash string `json:"hash"`
+}
+
+// String renders the manifest for a per-trial line. The hash is abbreviated because a
+// table quotes it and the full value is in the JSON.
+func (m TrialCorpus) String() string {
+	if m.Docs == 0 && m.Hash == "" {
+		return "corpus=unstated"
+	}
+	h := m.Hash
+	if len(h) > 12 {
+		h = h[:12]
+	}
+	return fmt.Sprintf("corpus=%d/%s", m.Docs, h)
+}
+
+// benchClock is the fixture's clock: one instant, advanced only when a case asks.
+//
+// A case asks by calling Sync, which is what the two temporal cases already do before
+// writing the document whose commit must be strictly later. Nothing else advances it, so
+// every other document in a corpus shares one instant and the recency comparison between
+// any two of them is decided by their paths.
+type benchClock struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+func (c *benchClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.at
+}
+
+// Advance moves the clock past the next second boundary. Two seconds and not one because
+// the key is the instant truncated to the second, and a one-second step from an instant
+// that is itself truncated is the smallest gap that can be lost to nothing — this is the
+// same reason temporal-same-day's own commitGap is 1.2s and not 1s.
+func (c *benchClock) Advance() {
+	c.mu.Lock()
+	c.at = c.at.Add(2 * time.Second)
+	c.mu.Unlock()
+}
+
 // benchWriter is the CorpusWriter backed by an FSGitStorage project.
 type benchWriter struct {
 	s        *storage.FSGitStorage
 	ns, proj string
 	n        int
+	clock    *benchClock
+	// sums is each written path's content digest, for the manifest. A path written
+	// twice keeps the LAST content, which is what the store holds.
+	sums map[string]string
 }
 
 func (w *benchWriter) Write(path, content string) error {
 	if _, err := w.s.WriteFileVersioned(w.ns, w.proj, path, content, ""); err != nil {
 		return err
 	}
+	if w.sums == nil {
+		w.sums = make(map[string]string)
+	}
+	sum := sha256.Sum256([]byte(content))
+	w.sums[path] = hex.EncodeToString(sum[:])
 	w.n++
 	return nil
 }
 
+// Manifest is what this writer wrote: the distinct paths and a hash over them.
+func (w *benchWriter) Manifest() TrialCorpus {
+	paths := make([]string, 0, len(w.sums))
+	for p := range w.sums {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	h := sha256.New()
+	for _, p := range paths {
+		fmt.Fprintf(h, "%s\x00%s\n", p, w.sums[p])
+	}
+	return TrialCorpus{Docs: len(paths), Hash: hex.EncodeToString(h.Sum(nil))}
+}
+
 func (w *benchWriter) Count() int { return w.n }
 
-// Sync drains the WAL so pending writes are committed (their commit timestamps
-// become observable). Used by Cases that need to control commit-time ordering.
-func (w *benchWriter) Sync() bool { return w.s.WaitForWAL(120 * time.Second) }
+// Sync drains the WAL so pending writes are committed (their commit timestamps become
+// observable), and then advances the fixture's clock.
+//
+// The advance is here because this is already the signal a case gives when it needs the
+// documents it writes NEXT to be strictly later than the ones it has written so far —
+// both temporal cases call it for exactly that, and no other case calls it at all. It
+// happens after the drain, so everything written before this call keeps the instant it
+// was written under.
+func (w *benchWriter) Sync() bool {
+	drained := w.s.WaitForWAL(120 * time.Second)
+	if w.clock != nil {
+		w.clock.Advance()
+	}
+	return drained
+}
 
 // CommitTime returns a path's last-commit time (after a Sync). Used by the
 // same-day tie-break Case to assert its stale/corrective docs got distinct commit
@@ -204,65 +313,192 @@ func (w *benchWriter) CommitTime(path string) (time.Time, error) {
 // for the openai provider; local backends accept a placeholder). RunTrial never
 // mutates the process environment.
 func RunTrial(ctx context.Context, cfg Config, c Case) TrialRecord {
-	rec := TrialRecord{Config: cfg, Case: c.Name()}
+	return runTrial(ctx, cfg, c, nil)
+}
 
+// RunTrialWithClient is RunTrial with the chat client supplied by the caller.
+//
+// It exists for ONE thing: the wire-capture diagnostic, which has to see the
+// requests THIS trial path sends and not the requests a second, hand-assembled
+// copy of it would send. A capture that re-implemented the trial would be evidence
+// about the copy. The client is the only injection point; everything else — the
+// corpus, the index, the observer, the librarian's own wiring — is the same code
+// RunTrial runs, because it IS RunTrial.
+//
+// A nil client means "build one from cfg", which is what RunTrial passes.
+func RunTrialWithClient(ctx context.Context, cfg Config, c Case, client llm.Client) TrialRecord {
+	return runTrial(ctx, cfg, c, client)
+}
+
+// trialEnv is the fixture ONE trial runs on: the temp store, the corpus port the
+// librarian is handed, and the statement of what was actually written.
+//
+// It is separated from the ask so that a probe can run a search over the SAME
+// construction the trial uses. A probe that built its own corpus would be measuring
+// its own copy, and a copy is exactly what this directive exists to stop being
+// confused for the thing.
+type trialEnv struct {
+	dir      string
+	s        *storage.FSGitStorage
+	corpus   *librariansrc.Corpus
+	manifest TrialCorpus
+}
+
+func (e *trialEnv) close() {
+	if e == nil {
+		return
+	}
+	if e.s != nil {
+		e.s.Close()
+	}
+	if e.dir != "" {
+		os.RemoveAll(e.dir)
+	}
+}
+
+// buildTrialEnv writes the case's corpus into a fresh store and, when the config asks
+// for it and the embedder answers, builds the vector index over it.
+func buildTrialEnv(ctx context.Context, cfg Config, c Case) (*trialEnv, error) {
 	dir, err := os.MkdirTemp("", "libbench-*")
 	if err != nil {
-		return excluded(rec, "mkdtemp: "+err.Error())
+		return nil, fmt.Errorf("mkdtemp: %w", err)
 	}
-	defer os.RemoveAll(dir)
+	env := &trialEnv{dir: dir}
 
 	s, err := storage.NewFSGitStorage(dir)
 	if err != nil {
-		return excluded(rec, "new storage: "+err.Error())
+		env.close()
+		return nil, fmt.Errorf("new storage: %w", err)
 	}
-	defer s.Close()
+	env.s = s
 
-	const ns, proj = "bench", "corpus"
-	if err := s.CreateProject(ns, proj); err != nil {
-		return excluded(rec, "create project: "+err.Error())
+	if err := s.CreateProject(benchNS, benchProject); err != nil {
+		env.close()
+		return nil, fmt.Errorf("create project: %w", err)
 	}
 
-	w := &benchWriter{s: s, ns: ns, proj: proj}
+	// Determine the fixture's document times before a single document is written.
+	//
+	// The corpus is written in a burst of a few seconds, and a commit's instant is
+	// what the ordering key and the librarian's same-day tie-break are derived from —
+	// so without this, which of two documents is "newer" depends on where a second
+	// boundary happened to fall, and two builds of the same case disagree. A single
+	// fixed instant makes every document tie on recency and the tie-break fall to the
+	// path, which is total. It is also what the burst ALREADY produces for almost
+	// every pair (see the note in gentime.go): this makes the common case universal
+	// rather than nearly universal.
+	//
+	// The base is the real now, truncated to the second, and not a literal date: the
+	// day is what reaches the model, as "dated YYYY-MM-DD" beside every undated
+	// document, and a fixed literal would silently re-age the whole corpus relative to
+	// the documents whose names carry dates.
+	clk := &benchClock{at: time.Now().Truncate(time.Second)}
+	s.SetCommitClock(clk.Now)
+
+	w := &benchWriter{s: s, ns: benchNS, proj: benchProject, clock: clk}
 	if err := c.Build(ctx, w); err != nil {
-		return excluded(rec, "build corpus: "+err.Error())
+		env.close()
+		return nil, fmt.Errorf("build corpus: %w", err)
 	}
 	if !s.WaitForWAL(120 * time.Second) {
-		return excluded(rec, "WAL drain timeout")
+		env.close()
+		return nil, fmt.Errorf("WAL drain timeout")
 	}
+	env.manifest = w.Manifest()
 
-	// Optional vector index (best-effort; a probe failure falls back to fulltext).
+	// The vector index. A config that asks for one and does not get one is a FAILURE,
+	// not a trial on the lexical half (the 2026-08-21 directive, § 2).
+	//
+	// Every step of this used to fail quietly. An embedder that would not construct, a
+	// probe the backend refused, an embedding pass that ran out of its 180 seconds, a
+	// search still reporting itself degraded after 120 — each of those left `embedder`
+	// nil or the index partial, and the trial ran anyway and was recorded, graded and
+	// compared as though it had the index its config named. That is the same defect as
+	// the short corpus one directory over: the measurement silently changes subject.
 	var embedder llm.Embedder
-	if cfg.Vector && cfg.EmbedModel != "" {
-		e, eErr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
-		if eErr == nil {
-			if _, probeErr := e.Embed(ctx, "probe"); probeErr == nil {
-				s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: cfg.EmbedModel})
-				s.StartVectorWorker(ctx, 0)
-				waitEmbeddings(s, w.Count(), 180*time.Second)
-				waitVectorReady(s, ns, proj, 120*time.Second)
-				embedder = e
-			}
+	if cfg.Vector {
+		if cfg.EmbedModel == "" {
+			env.close()
+			return nil, fmt.Errorf("vector index: config asks for vectors and names no embed model")
 		}
+		e, eErr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
+		if eErr != nil {
+			env.close()
+			return nil, fmt.Errorf("vector index: embedder %q: %w", cfg.EmbedModel, eErr)
+		}
+		if _, probeErr := e.Embed(ctx, "probe"); probeErr != nil {
+			env.close()
+			return nil, fmt.Errorf("vector index: embedder %q would not answer a probe: %w", cfg.EmbedModel, probeErr)
+		}
+		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: cfg.EmbedModel})
+		s.StartVectorWorker(ctx, 0)
+		if err := waitEmbeddings(s, w.Count(), 180*time.Second); err != nil {
+			env.close()
+			return nil, err
+		}
+		if err := waitVectorReady(s, benchNS, benchProject, 120*time.Second); err != nil {
+			env.close()
+			return nil, err
+		}
+		embedder = e
 	}
 
-	corpus := librariansrc.NewCorpus(s, ns, proj).WithLogger(discardLogger())
+	env.corpus = librariansrc.NewCorpus(s, benchNS, benchProject).WithLogger(discardLogger())
 	if embedder != nil {
-		corpus.WithVectorSearch(s)
+		env.corpus.WithVectorSearch(s)
 	}
+	return env, nil
+}
+
+// SearchProbe builds the case's corpus exactly as a trial does and issues ONE search
+// through the corpus port the librarian searches through, returning the hits in the
+// order the loop would have seen them.
+//
+// It answers the only version of "is our side determined" that a live model cannot
+// confound: the query is FIXED by the caller, so two probes differ only where the
+// corpus, the index or the ranking differ. The trial path's own answer to the same
+// question is not available — the model chooses its own queries, and it does not
+// choose the same ones twice.
+//
+// It also returns the corpus manifest, because a comparison of two orderings over two
+// different corpora is not a comparison.
+func SearchProbe(ctx context.Context, cfg Config, c Case, query string, limit int) ([]librarian.Hit, TrialCorpus, error) {
+	env, err := buildTrialEnv(ctx, cfg, c)
+	if err != nil {
+		return nil, TrialCorpus{}, err
+	}
+	defer env.close()
+	hits, err := env.corpus.Search(ctx, query, limit)
+	return hits, env.manifest, err
+}
+
+func runTrial(ctx context.Context, cfg Config, c Case, client llm.Client) TrialRecord {
+	rec := TrialRecord{Config: cfg, Case: c.Name()}
+
+	env, err := buildTrialEnv(ctx, cfg, c)
+	if err != nil {
+		return excluded(rec, err.Error())
+	}
+	defer env.close()
+	s, corpus := env.s, env.corpus
+	rec.Corpus = env.manifest
+
 	// Observe every search. The wrapper forwards the corpus's capabilities, so the
 	// loop admits exactly what it would have admitted unobserved.
-	obs := newSearchObserver(corpus, s, ns, proj)
+	obs := newSearchObserver(corpus, s, benchNS, benchProject)
 	var askCorpus librarian.Corpus = obs
 
-	client, err := llm.NewClient(llm.LLMConfig{
-		Provider:    cfg.Provider,
-		BaseURL:     cfg.BaseURL,
-		Model:       cfg.Model,
-		Temperature: cfg.Temperature,
-	})
-	if err != nil {
-		return excluded(rec, "new client: "+err.Error())
+	if client == nil {
+		c, err := llm.NewClient(llm.LLMConfig{
+			Provider:    cfg.Provider,
+			BaseURL:     cfg.BaseURL,
+			Model:       cfg.Model,
+			Temperature: cfg.Temperature,
+		})
+		if err != nil {
+			return excluded(rec, "new client: "+err.Error())
+		}
+		client = c
 	}
 
 	maxSteps := cfg.MaxSteps
@@ -273,7 +509,7 @@ func RunTrial(ctx context.Context, cfg Config, c Case) TrialRecord {
 		lib.WithSystemSuffix(cfg.SystemSuffix)
 	}
 
-	root, err := s.ProjectPath(ns, proj)
+	root, err := s.ProjectPath(benchNS, benchProject)
 	if err != nil {
 		return excluded(rec, "project path: "+err.Error())
 	}
@@ -300,6 +536,26 @@ func RunTrial(ctx context.Context, cfg Config, c Case) TrialRecord {
 	rec.Searches = obs.Events()
 	rec.Grade = c.Grade(res)
 	return rec
+}
+
+// Fabrications is every path the answer cited that the citation checker could not find
+// in the project (the 2026-08-21 "zero or one hundred" directive, § 4).
+//
+// It exists so the gates can assert on it. The checker has always DETECTED this — an
+// absent citation is marked inline in the caller-facing answer as
+// "[unverified: no such document in this project]" — and until this directive nothing
+// asserted on the verdict, so a gate could pass on an answer that named a document that
+// does not exist. A fabrication reaching a caller is the thing the checker exists to
+// catch; a gate that passes on it is not a gate.
+func (r TrialRecord) Fabrications() []string {
+	var out []string
+	for _, c := range r.Citations {
+		if c.Status == librarian.CitationAbsent {
+			out = append(out, c.Path)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func excluded(rec TrialRecord, why string) TrialRecord {
@@ -345,23 +601,48 @@ func populate(rec *TrialRecord, res librarian.Result) {
 // Searching in that window returns Degraded=true, which the lexical-coverage capability
 // correctly reports as UNMEASURABLE — so every planted trial recorded "?" and measured
 // nothing. The gap was in the harness, not in the signal.
-func waitVectorReady(s *storage.FSGitStorage, ns, proj string, timeout time.Duration) {
+// waitVectorReady blocks until a search over the project reports itself undegraded, or
+// fails saying it never did. It used to return silently on the timeout, which handed
+// the trial a search that was still announcing it could not do the thing the config
+// asked for.
+func waitVectorReady(s *storage.FSGitStorage, ns, proj string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
+	var lastErr error
 	for time.Now().Before(deadline) {
 		res, err := s.SearchFilesHybrid(context.Background(), ns, proj, "readiness probe", "content", 1, "", "")
 		if err == nil && !res.Degraded {
-			return
+			return nil
 		}
+		lastErr = err
 		time.Sleep(200 * time.Millisecond)
 	}
+	return fmt.Errorf("vector index: search still degraded after %s (last error: %v)", timeout, lastErr)
 }
 
-func waitEmbeddings(s *storage.FSGitStorage, target int, timeout time.Duration) {
+// waitEmbeddings blocks until every document written has been embedded, or fails saying
+// how many were not.
+//
+// A FAILED embedding is a failure here, and that is the substantive change. The old
+// condition — embedded+failed >= target — treated "the backend refused this document"
+// as "this document is done", so a corpus could reach the ranking with documents that
+// carry no vector at all, silently and in whatever number. That is the shape of
+// 8cb435c: a file with no vector index, present in the corpus and absent from the
+// measurement. It is not a degraded trial; it is a different corpus.
+func waitEmbeddings(s *storage.FSGitStorage, target int, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	for {
 		_, _, embedded, failed, _, _ := s.VectorCounters()
-		if int(embedded) >= target || int(embedded+failed) >= target {
-			return
+		if failed > 0 {
+			return fmt.Errorf("vector index: %d of %d document(s) failed to embed — "+
+				"a corpus whose documents have no vectors is not the corpus this trial names",
+				failed, target)
+		}
+		if int(embedded) >= target {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("vector index: %d of %d document(s) embedded after %s",
+				embedded, target, timeout)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}

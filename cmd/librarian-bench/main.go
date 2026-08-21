@@ -94,6 +94,12 @@ func run() int {
 				fmt.Fprintf(os.Stderr, "run: %s × %s trial %d/%d\n", cfg.Name, c.Name(), i+1, *trials)
 				rec := libbench.RunTrial(ctx, cfg, c)
 				rec.Trial = i
+				// State the fixture this trial actually ran on, per trial: how many
+				// documents were written and a hash over their contents. A result whose
+				// corpus is not stated is not interpretable, and until the 2026-08-21
+				// directive the mixed corpus could come back 20 documents short without
+				// anything saying so.
+				fmt.Fprintf(os.Stderr, "    %s excluded=%v\n", rec.Corpus, rec.Excluded)
 				records = append(records, rec)
 			}
 		}
