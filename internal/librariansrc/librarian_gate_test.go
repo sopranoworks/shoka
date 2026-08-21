@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 )
 
@@ -73,6 +74,10 @@ func runGateCase(t *testing.T, caseName string) {
 		// of those is something this case needed; none of them is a result.
 		t.Fatalf("GATE FAIL %s: trial did not complete: %s", caseName, rec.Error)
 	}
+	// The fixture, stated. A gate that reports a grade and not the corpus it graded
+	// leaves the reader to assume the corpus was the one they have in mind, which is
+	// exactly what the mixed corpus's silent 20-document shortfall relied on.
+	t.Logf("case=%s %s", caseName, rec.Corpus)
 	t.Logf("case=%s correct=%v score=%.2f details=%v", caseName, rec.Grade.Correct, rec.Grade.Score, rec.Grade.Details)
 	t.Logf("answer(raw): %q", truncateLive(rec.RawAnswer, 400))
 	if rec.RawControlTokenLeak {
@@ -80,6 +85,25 @@ func runGateCase(t *testing.T, caseName string) {
 	}
 	if !rec.Grade.Correct {
 		t.Errorf("GATE FAIL %s: grade not correct (details=%v)\nanswer: %q", caseName, rec.Grade.Details, truncateLive(rec.RawAnswer, 600))
+	}
+	assertNoFabricatedCitation(t, caseName, rec)
+}
+
+// assertNoFabricatedCitation fails the gate on an answer that cited a document the
+// citation checker could not find.
+//
+// The checker marks such a path inline in the answer as
+// "[unverified: no such document in this project]", and a gate has to assert on that
+// verdict: the marker alone does not fail it. A fabricated
+// citation is the failure the checker exists to name, and a gate that reads it and
+// passes is measuring something else.
+func assertNoFabricatedCitation(t *testing.T, caseName string, rec libbench.TrialRecord) {
+	t.Helper()
+	if fabricated := rec.Fabrications(); len(fabricated) > 0 {
+		t.Errorf("GATE FAIL %s: the answer cited %d document(s) that do not exist in the project: %v\n"+
+			"citations: %s\nanswer: %q",
+			caseName, len(fabricated), fabricated,
+			librarian.CitationSummary(rec.Citations), truncateLive(rec.Answer, 600))
 	}
 }
 
