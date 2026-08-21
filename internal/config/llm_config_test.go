@@ -102,8 +102,12 @@ func TestLLM_AbsentIsNotConfigured(t *testing.T) {
 // Zero and negative resolve to the same place as absent. There is deliberately no
 // spelling of "unbounded": that is the state the key was added to end, and an
 // operator whose model genuinely needs longer writes a longer duration.
+//
+// The NUMBER moved from 10m to 90s on 2026-08-21, after the ceiling's job was
+// measured rather than assumed; TestTheCeilingIsSizedByTheCallersPatience holds the
+// reasoning, and this test holds only "the default is applied".
 func TestTheGenerationsCeilingHasADefaultNobodyHasToChoose(t *testing.T) {
-	const want = 10 * time.Minute
+	const want = 90 * time.Second
 
 	t.Run("absent", func(t *testing.T) {
 		cfg, err := loadYAML(t, llmBaseYAML+`
@@ -149,4 +153,37 @@ librarian:
 		require.NoError(t, err)
 		assert.Equal(t, want, cfg.Librarian.RequestTimeout.Std())
 	})
+}
+
+// TestTheCeilingIsSizedByTheCallersPatience pins the DERIVATION of
+// defaultLibrarianRequestTimeout, not its digits.
+//
+// A test that asserted `90s == 90s` would be a tautology and would let the number be
+// changed to anything by changing both sides. What is actually load-bearing is the
+// band the number has to sit in, and both edges of that band are real failures:
+//
+//   - BELOW the window a client waits, Shoka gives up FIRST. Its own answer becomes
+//     the fault, and it is reported as an unreachable backend rather than as a
+//     configuration that is too tight. That is the worse of the two.
+//   - Far ABOVE it, the ceiling stops doing the job it exists for: past the client's
+//     window nobody is left to receive the answer, and every further minute is a
+//     process-wide rerank gate and a share of the backend held for nothing
+//     (measured: pkg/librarian/abandoned_test.go).
+//
+// The window itself is the client's, not Shoka's — see callerFirstByteTimeout, and
+// pkg/mcpserve's TestHandler_NothingReachesTheClientUntilTheToolAnswers for why it is
+// the FIRST-BYTE timer and not the longer idle window that binds. When either
+// changes, this test is where the change has to be argued.
+func TestTheCeilingIsSizedByTheCallersPatience(t *testing.T) {
+	got := defaultLibrarianRequestTimeout.Std()
+
+	assert.GreaterOrEqual(t, got, callerFirstByteTimeout,
+		"the default ceiling (%v) is SHORTER than the window a client waits (%v). Shoka "+
+			"would give up before the client does, on calls whose caller is still there, "+
+			"and report its own ceiling as an unreachable backend", got, callerFirstByteTimeout)
+
+	assert.LessOrEqual(t, got, 2*callerFirstByteTimeout,
+		"the default ceiling (%v) is more than twice the window a client waits (%v). "+
+			"Everything past that window is work for a caller who has already gone, and "+
+			"an abandoned generation holds the process-wide rerank gate while it runs", got, callerFirstByteTimeout)
 }

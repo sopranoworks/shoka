@@ -538,10 +538,18 @@ type LLMConfig struct {
 	// tool-call loop — the generation itself, which is the longest request on the
 	// path and the only one whose duration is unpredictable.
 	//
-	// Until 2026-08-21 it had no bound at all while every auxiliary call beside it
-	// did (the cross-encoder 5 minutes, window derivation 3 seconds), so an
-	// ask_the_librarian call from a client that set no deadline could wait forever on
-	// a backend that had stopped answering.
+	// **What it is for.** It releases what an agent that has GONE is still
+	// occupying. That job was assumed when the key was added on 2026-08-21 and
+	// measured on the same day: an agent's disconnect does not reach this server.
+	// Neither closing the TCP connection nor abandoning it closes the tool handler's
+	// context (measured over 30 seconds in pkg/mcpserve/disconnect_test.go), and the
+	// idle-session reap cannot help because session.Close WAITS for an active request
+	// rather than cutting it. Only MCP's own cancellation notification reaches a
+	// handler, and only a client that sends one. Without this ceiling, a generation
+	// whose agent gave up runs to completion — holding the process-wide rerank gate
+	// (pkg/librarian/crossencoder.go, rerankGate) and a share of the backend's
+	// throughput — and, against a backend that accepted the request and then stopped
+	// answering, runs forever.
 	//
 	// It is a CEILING, not a budget: a caller whose own deadline is sooner keeps it,
 	// and it can only ever cut a call short. It applies PER REQUEST — a loop of eight
@@ -550,9 +558,10 @@ type LLMConfig struct {
 	// model time.
 	//
 	// **An absent, zero or negative value resolves to defaultLibrarianRequestTimeout
-	// (10m).** There is deliberately no way to spell "unbounded": that was the state
-	// this field was added to end. An operator whose model genuinely needs longer
-	// writes a longer value.
+	// (90s).** There is deliberately no way to spell "unbounded": that was the state
+	// this field was added to end. An operator whose CLIENT waits longer than the
+	// default must raise this with it — see defaultLibrarianRequestTimeout, which
+	// takes its number from how long a client waits, not from how fast a model is.
 	RequestTimeout Duration `yaml:"request_timeout"`
 	// Temperature is the sampling temperature for the librarian's LLM. The zero
 	// value (0, the default when the key is absent) keeps the deterministic,
@@ -762,18 +771,45 @@ const defaultStartupProbeTimeout = Duration(90 * time.Second)
 // defaultLibrarianRequestTimeout is the ceiling one librarian model round-trip
 // gets when `librarian.request_timeout` is absent, zero or negative.
 //
-// Ten minutes is chosen to be far above any generation this product has been
-// measured to make and far below "forever". The reference points are Shoka's own:
-// the cross-encoder allows one rerank 5 minutes (pkg/librarian/crossencoder.go,
-// `crossEncoderTimeout`), and the slowest recorded local generation in the
-// 2026-08-05 four-model comparison was minutes rather than tens of minutes. A
-// ceiling that a healthy call can reach is a fault injector, so this is set where
-// only a stopped backend finds it.
+// **The number comes from how long a CLIENT waits, not from how fast a model is.**
+// That is the correction of 2026-08-21: the first value (10m) was reasoned from
+// Shoka's own cross-encoder bound and a four-model speed comparison, and neither is
+// about the case the ceiling exists for — an answer nobody is left to receive.
 //
-// It is a DEFAULT and not a fallback nobody chose: TestRequestTimeoutDefaults pins
-// it, so changing what an unconfigured deployment does requires changing a test
-// that says so.
-const defaultLibrarianRequestTimeout = Duration(10 * time.Minute)
+// Shoka's clients reach it over Streamable HTTP, and a Claude Code MCP tool call to
+// an HTTP server carries three limits: a wall-clock limit (~28h by default), an idle
+// window with no response and no progress notification (5 minutes), and a
+// per-request timer covering everything up to the server's FIRST RESPONSE BYTE
+// (60 seconds unless a per-server `timeout` or MCP_TOOL_TIMEOUT raises it).
+//
+// The first-byte timer is the one that binds, and that is measured rather than
+// assumed: pkg/mcpserve's TestHandler_NothingReachesTheClientUntilTheToolAnswers
+// records that ZERO bytes reach the client while a tool is still running. The SDK
+// writes a priming event only when an event store is configured and the protocol
+// predates 2026-07-28, and Shoka configures none; ask_the_librarian sends no
+// progress notifications either. So a call that has not answered has sent nothing,
+// and the client abandons it at sixty seconds.
+//
+// Ninety seconds is that sixty plus half again. The margin is deliberate and small:
+// Shoka should never be the FIRST of the two to give up — a server-side cut is
+// reported as an unreachable backend (see the HealthKind table), so beating the
+// client's own timeout would turn Shoka's configuration into the apparent fault —
+// while everything past the client's window is work for a caller who has gone.
+// TestTheCeilingIsSizedByTheCallersPatience pins that band rather than the bare
+// number, so a future change has to argue with the reason and not just the constant.
+//
+// An operator who RAISES the client's timeout (a per-server `timeout` in .mcp.json,
+// or MCP_TOOL_TIMEOUT) must raise `librarian.request_timeout` with it, or Shoka will
+// cut calls that client is still waiting on.
+const defaultLibrarianRequestTimeout = Duration(90 * time.Second)
+
+// callerFirstByteTimeout is the documented default of the per-request timer a Claude
+// Code MCP tool call to an HTTP server runs: the client abandons the call if the
+// server has sent no byte of a response within this long. It is not Shoka's setting
+// and Shoka cannot read it; it is recorded here because it is what
+// defaultLibrarianRequestTimeout is derived FROM, and a derivation that lives only in
+// prose drifts. See defaultLibrarianRequestTimeout.
+const callerFirstByteTimeout = 60 * time.Second
 
 // defaultMCPSessionTimeout is the idle-reap timeout for MCP sessions when
 // server.mcp.session_timeout is unset (see MCPConfig.SessionTimeout). 72h clears
