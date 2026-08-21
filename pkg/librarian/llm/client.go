@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
@@ -229,6 +230,49 @@ type LLMConfig struct {
 	// a higher value deliberately (e.g. for a bench sweep); leave it unset for the
 	// deterministic default.
 	Temperature float64
+
+	// RequestTimeout is the CEILING on one model round-trip. Zero means no ceiling
+	// of its own, which is what every caller that does not set it gets and what the
+	// offline tests in this package rely on; the SERVER always sets it, from the
+	// config file (internal/config, `librarian.request_timeout`), so a deployment
+	// never runs unbounded.
+	//
+	// # Why the generation needed one at all
+	//
+	// It is the longest request on the path and the only one whose duration is
+	// unpredictable, and until 2026-08-21 it was the only one with no bound: the
+	// cross-encoder bounds itself at 5 minutes (crossencoder.go,
+	// `crossEncoderTimeout`) and window derivation at 3 seconds (window.go,
+	// `windowHTTPTimeout`), while a generation ran for as long as its caller allowed
+	// — and an MCP caller that set no deadline allowed forever.
+	//
+	// # A ceiling, never a floor
+	//
+	// It is applied with context.WithTimeout, which takes the EARLIER of the caller's
+	// deadline and this one. A caller that asked for 200ms still gets 200ms; this can
+	// only ever cut a call short, never extend one.
+	//
+	// # Per request, not per Ask
+	//
+	// It is applied inside CreateMessage, so a tool-call loop of eight round-trips
+	// gets the ceiling eight times rather than sharing one. That is the right unit
+	// because the thing being bounded is a backend that stopped answering, which is a
+	// property of one request; a loop that legitimately needs nine minutes of model
+	// time across nine calls is not a hung backend.
+	RequestTimeout time.Duration
+}
+
+// requestBound applies a per-request ceiling to ctx. A non-positive duration
+// leaves the context exactly as it came, and the returned cancel is always safe to
+// defer.
+//
+// context.WithTimeout is what makes the ceiling a ceiling: it derives from the
+// parent, so a caller whose own deadline is sooner keeps it.
+func requestBound(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	if d <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, d)
 }
 
 // IsConfigured reports whether the librarian should be enabled: a provider and a

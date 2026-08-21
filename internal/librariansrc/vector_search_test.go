@@ -9,6 +9,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
+	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -158,33 +159,72 @@ func TestSearch_ResultLimit(t *testing.T) {
 // backend this deployment does not run, which meant the test had been skipping
 // silently for as long as the environment has used ollama.
 //
-// Skipped when nothing is configured, when the endpoint is unreachable, or when
-// the configured embedder is not resident: like every live test here, it must not
-// be the thing that loads a model.
+// # It is on the ladder (2026-08-21)
+//
+// It had EIGHT t.Skipf preconditions and not one of them was a declared opt-out:
+// an unresolvable config, no embedding model, no endpoint, no credential, an
+// unreadable endpoint, a non-resident model, a constructor error, and an embedder
+// that did not answer. Any one of them and the test reported nothing — beside
+// passes, in a green run, indistinguishable from a confirmation. The other five
+// live tests in this package were converted on 2026-08-20; this was the one left,
+// and the gap it left is the whole of semantic search: whether the deployment's
+// embedder makes a document reachable from a query sharing none of its words.
+//
+// The preconditions now route through livegate. A missing one FAILS, naming what
+// was missing and what consequently went unchecked; an operator who declares
+// SHOKA_GATE_ALLOW_SKIP=1 in the invocation gets a skip that still says what it did
+// not check. Nothing here sets that variable.
+//
+// # Two rungs are failures rather than unmet preconditions
+//
+// A constructor that errors and an embedder that does not answer are reached only
+// AFTER the endpoint was found reachable and the model found resident. They are not
+// preconditions the run lacked; they are the subject failing, which is what a live
+// gate exists to find. They fail outright, and an opt-out does not rescue them —
+// the same distinction pkg/librarian's wire-capture gate draws when a backend goes
+// away mid-call.
+//
+// Residency is read before any embedding and is never satisfied by one: a gate that
+// loads a model has evicted whatever the deployment was serving.
 func TestSearch_SemanticMatch_Integration(t *testing.T) {
+	const unchecked = "that the deployment's configured embedder makes a semantically related " +
+		"document reachable from a query that shares none of its words — the whole path from " +
+		"the embedding call through the vector index to the librarian's corpus adapter"
+
 	backend, cerr := livecfg.Resolve()
 	if cerr != nil {
-		t.Skipf("no configured librarian backend: %v", cerr)
+		livegate.Unmet(t, fmt.Sprintf("no configured librarian backend (%v)", cerr), unchecked)
 	}
 	emb := backend.Classifier
 	if emb.Model == "" {
-		t.Skipf("%s configures no classifier embedding_model", backend.Source)
+		livegate.Unmet(t, fmt.Sprintf("%s configures no classifier embedding_model", backend.Source), unchecked)
 	}
 	if strings.TrimSpace(emb.BaseURL) == "" {
-		t.Skipf("%s configures no endpoint for the embedder; this test calls local endpoints only", backend.Source)
+		livegate.Unmet(t, fmt.Sprintf(
+			"%s configures no endpoint for the embedder, so provider %q would be called at ITS OWN "+
+				"hosted endpoint; this gate calls local endpoints only, and issued no request",
+			backend.Source, emb.Provider), unchecked)
 	}
 	if present, names := (livecfg.Backend{Provider: emb.Provider}).KeyPresent(); !present {
-		t.Skipf("no credential in the environment for provider %q (the SDK reads %s)", emb.Provider, strings.Join(names, " or "))
+		livegate.Unmet(t, fmt.Sprintf(
+			"no credential in the environment for provider %q (the SDK reads %s; Shoka never handles "+
+				"a key, so the environment IS the key's configuration)",
+			emb.Provider, strings.Join(names, " or ")), unchecked)
 	}
 
 	ctx := context.Background()
 	loaded, known, perr := livecfg.Resident(ctx, emb.BaseURL, emb.Model)
 	if perr != nil {
-		t.Skipf("configured embedder endpoint %s not reachable: %v", livecfg.Origin(emb.BaseURL), perr)
+		livegate.Unmet(t, fmt.Sprintf(
+			"residency at %s could not be read: %v — so whether a run would LOAD the deployment's "+
+				"embedder is unknown, and a gate must not find that out by loading one",
+			livecfg.Origin(emb.BaseURL), perr), unchecked)
 	}
 	if known && !loaded {
-		t.Skipf("configured embedder %q is not resident at %s (holding %v); this test does not load a model",
-			emb.Model, livecfg.Origin(emb.BaseURL), livecfg.ResidentNames(ctx, emb.BaseURL))
+		livegate.Unmet(t, fmt.Sprintf(
+			"the configured embedder %q is not resident at %s (it holds %v); a gate must not be the "+
+				"thing that loads a model — a run of it must not evict what the deployment is serving",
+			emb.Model, livecfg.Origin(emb.BaseURL), livecfg.ResidentNames(ctx, emb.BaseURL)), unchecked)
 	}
 
 	embedCfg := llm.LLMConfig{
@@ -192,12 +232,17 @@ func TestSearch_SemanticMatch_Integration(t *testing.T) {
 		BaseURL:  emb.BaseURL,
 		Model:    emb.Model,
 	}
+	// Past this line every precondition held. What follows is the subject, and the
+	// subject failing is a FAILING GATE — not a run that could not happen.
 	embedder, err := llm.NewEmbedder(embedCfg)
 	if err != nil {
-		t.Skipf("cannot create embedder: %v", err)
+		t.Fatalf("LIVE GATE FAIL: the configured embedder (provider=%q model=%q from %s) could not "+
+			"be constructed: %v", emb.Provider, emb.Model, backend.Source, err)
 	}
 	if _, embedErr := embedder.Embed(ctx, "test"); embedErr != nil {
-		t.Skipf("configured embedder %q at %s did not answer: %v", emb.Model, emb.BaseURL, embedErr)
+		t.Fatalf("LIVE GATE FAIL: the configured embedder %q at %s was reachable and resident and "+
+			"then did not answer a one-word embedding: %v — the classifier cannot work without it",
+			emb.Model, livecfg.Origin(emb.BaseURL), embedErr)
 	}
 
 	// Set up storage with vector config

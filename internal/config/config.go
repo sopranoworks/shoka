@@ -534,6 +534,26 @@ type LLMConfig struct {
 	// model_not_found / auth_failed / misconfigured abort immediately, since they
 	// never self-heal. 0/unset resolves to defaultStartupProbeTimeout (90s).
 	StartupProbeTimeout Duration `yaml:"startup_probe_timeout"`
+	// RequestTimeout is the CEILING on ONE model round-trip of the librarian's
+	// tool-call loop — the generation itself, which is the longest request on the
+	// path and the only one whose duration is unpredictable.
+	//
+	// Until 2026-08-21 it had no bound at all while every auxiliary call beside it
+	// did (the cross-encoder 5 minutes, window derivation 3 seconds), so an
+	// ask_the_librarian call from a client that set no deadline could wait forever on
+	// a backend that had stopped answering.
+	//
+	// It is a CEILING, not a budget: a caller whose own deadline is sooner keeps it,
+	// and it can only ever cut a call short. It applies PER REQUEST — a loop of eight
+	// round-trips gets it eight times — because what it exists to catch is one
+	// request that stopped, not a question that legitimately needs several minutes of
+	// model time.
+	//
+	// **An absent, zero or negative value resolves to defaultLibrarianRequestTimeout
+	// (10m).** There is deliberately no way to spell "unbounded": that was the state
+	// this field was added to end. An operator whose model genuinely needs longer
+	// writes a longer value.
+	RequestTimeout Duration `yaml:"request_timeout"`
 	// Temperature is the sampling temperature for the librarian's LLM. The zero
 	// value (0, the default when the key is absent) keeps the deterministic,
 	// greedy behavior every existing deployment already has; set it deliberately
@@ -739,6 +759,22 @@ const (
 // process supervisor.
 const defaultStartupProbeTimeout = Duration(90 * time.Second)
 
+// defaultLibrarianRequestTimeout is the ceiling one librarian model round-trip
+// gets when `librarian.request_timeout` is absent, zero or negative.
+//
+// Ten minutes is chosen to be far above any generation this product has been
+// measured to make and far below "forever". The reference points are Shoka's own:
+// the cross-encoder allows one rerank 5 minutes (pkg/librarian/crossencoder.go,
+// `crossEncoderTimeout`), and the slowest recorded local generation in the
+// 2026-08-05 four-model comparison was minutes rather than tens of minutes. A
+// ceiling that a healthy call can reach is a fault injector, so this is set where
+// only a stopped backend finds it.
+//
+// It is a DEFAULT and not a fallback nobody chose: TestRequestTimeoutDefaults pins
+// it, so changing what an unconfigured deployment does requires changing a test
+// that says so.
+const defaultLibrarianRequestTimeout = Duration(10 * time.Minute)
+
 // defaultMCPSessionTimeout is the idle-reap timeout for MCP sessions when
 // server.mcp.session_timeout is unset (see MCPConfig.SessionTimeout). 72h clears
 // the longest realistic idle gap in Shoka's single-operator workflow — a coder
@@ -844,6 +880,12 @@ func (c *Config) applyDefaults() {
 	// an "unreachable" backend is always waited for a bounded, non-zero time.
 	if c.Librarian.StartupProbeTimeout <= 0 {
 		c.Librarian.StartupProbeTimeout = defaultStartupProbeTimeout
+	}
+	// The librarian generation's per-request ceiling (2026-08-21). Absent, zero and
+	// negative all resolve to the finite default, so no deployment runs a generation
+	// with nothing bounding it but its caller.
+	if c.Librarian.RequestTimeout <= 0 {
+		c.Librarian.RequestTimeout = defaultLibrarianRequestTimeout
 	}
 	// Backup scheduler (B-70): default a 24h cadence and whole-store scope.
 	// Enabled defaults to FALSE (BackupConfig.IsEnabled); retention_count defaults

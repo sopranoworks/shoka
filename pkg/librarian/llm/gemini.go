@@ -64,6 +64,8 @@ func (g *geminiClient) ensure(ctx context.Context) (*genai.Client, error) {
 // neutral params in and the SDK reply out. It does NOT constrain tool choice; the
 // loop lets the model choose to call a tool or answer.
 func (g *geminiClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
+	ctx, cancel := requestBound(ctx, g.cfg.RequestTimeout)
+	defer cancel()
 	client, err := g.ensure(ctx)
 	if err != nil {
 		return Message{}, err

@@ -894,6 +894,11 @@ func llmConfig(cfg *config.Config) llm.LLMConfig {
 		Model:       cfg.Librarian.Model,
 		MaxSteps:    cfg.Librarian.MaxSteps,
 		Temperature: cfg.Librarian.Temperature,
+		// The generation's ceiling. applyDefaults has already resolved an absent,
+		// zero or negative key to defaultLibrarianRequestTimeout, so this is never
+		// zero on the server path — the seam's "zero means unbounded" is for offline
+		// callers, not for a deployment.
+		RequestTimeout: cfg.Librarian.RequestTimeout.Std(),
 	}
 }
 

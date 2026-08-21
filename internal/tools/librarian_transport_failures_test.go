@@ -61,6 +61,9 @@ type standIn struct {
 //	"answer" — a well-formed final answer, after delay
 //	"hang"   — never answers; blocks until the client gives up
 //	"cut"    — 200 OK, half a JSON body, then the connection dies mid-response
+//	"two"    — a tool call first, then a final answer: TWO round-trips, each
+//	           delayed, so a per-REQUEST ceiling and a per-ASK one behave
+//	           differently and a test can tell which is in force
 func newStandIn(t *testing.T, mode string, delay time.Duration) *standIn {
 	t.Helper()
 	s := &standIn{delay: delay}
@@ -83,6 +86,35 @@ func newStandIn(t *testing.T, mode string, delay time.Duration) *standIn {
 		_, _ = io.Copy(io.Discard, r.Body)
 
 		switch mode {
+		case "two":
+			// Round-trip 1 asks for a tool; round-trip 2 answers. Each waits `delay`,
+			// so the ASK takes at least 2*delay while no single REQUEST takes more
+			// than delay.
+			if s.delay > 0 {
+				select {
+				case <-time.After(s.delay):
+				case <-r.Context().Done():
+					return
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			s.mu.Lock()
+			first := s.calls == 1
+			s.mu.Unlock()
+			if first {
+				_, _ = w.Write([]byte(`{"id":"chatcmpl-tool","object":"chat.completion","model":"stand-in",` +
+					`"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant",` +
+					`"content":null,"tool_calls":[{"id":"c1","type":"function","function":` +
+					`{"name":"list","arguments":"{\"dir\":\".\"}"}}]}}]}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "chatcmpl-ok2", "object": "chat.completion", "model": "stand-in",
+				"choices": []any{map[string]any{
+					"index": 0, "finish_reason": "stop",
+					"message": map[string]any{"role": "assistant", "content": "the answer is 42"},
+				}},
+			})
 		case "hang":
 			// The request is accepted and then nothing comes back. The only thing
 			// that ends this is the client's own context.
@@ -130,11 +162,31 @@ func (s *standIn) seen() (int, []string) {
 	return s.calls, append([]string(nil), s.timeout...)
 }
 
+// askOpts are the two things a case may vary about the wiring under test: the
+// ceiling the DEPLOYMENT puts on one round-trip (internal/config,
+// `librarian.request_timeout`, carried on llm.LLMConfig.RequestTimeout) and the
+// health card the handler reports to.
+//
+// Both default to the zero value, which is the offline default: no ceiling of the
+// client's own, and no card. A case that cares sets one.
+type askOpts struct {
+	requestTimeout time.Duration
+	health         CallHealthReporter
+	maxSteps       int
+}
+
 // askAgainst wires the PRODUCTION handler over a real project and asks one
 // question through it, returning exactly what an MCP caller would receive.
-func askAgainst(t *testing.T, ctx context.Context, baseURL string) (AskTheLibrarianOutput, bool) {
+func askAgainst(t *testing.T, ctx context.Context, baseURL string, opts ...askOpts) (AskTheLibrarianOutput, bool) {
 	t.Helper()
 	t.Setenv("OPENAI_API_KEY", "stand-in-placeholder")
+	var o askOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	if o.maxSteps == 0 {
+		o.maxSteps = 4
+	}
 
 	s, err := storage.NewFSGitStorageWithOptions(t.TempDir(), storage.Options{})
 	require.NoError(t, err)
@@ -144,10 +196,13 @@ func askAgainst(t *testing.T, ctx context.Context, baseURL string) (AskTheLibrar
 	require.NoError(t, err)
 	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
 
-	client, err := llm.NewClient(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: "stand-in"})
+	client, err := llm.NewClient(llm.LLMConfig{
+		Provider: "openai", BaseURL: baseURL, Model: "stand-in",
+		RequestTimeout: o.requestTimeout,
+	})
 	require.NoError(t, err)
 
-	h := AskTheLibrarianHandler(s, librarian.New(client, 4), nil)
+	h := AskTheLibrarianHandler(s, librarian.New(client, o.maxSteps), o.health)
 	res, out, err := h(ctx, nil, AskTheLibrarianInput{
 		Namespace: "default", ProjectName: "transport", Question: "What is the answer?",
 	})
@@ -288,29 +343,29 @@ func TestTransport_ConnectionRefused(t *testing.T) {
 
 // --- 5. The backend answers, past the caller's cancellation ------------------
 
-// TestTransport_AnswerArrivesPastTheCallersCancellation is the finding of this
-// group.
+// TestTransport_AnswerArrivesPastTheCallersCancellation is the case the other
+// four are not.
 //
 // A caller that CANCELLED — an agent that gave up, an MCP client that
-// disconnected, a UI whose user navigated away — is told `retryable: true`,
-// exactly as if the backend were down. Nothing distinguishes context.Canceled
-// from context.DeadlineExceeded or from a refused dial: all three arrive at
-// ClassifyError with no HTTP status and take the same fallthrough to
-// HealthUnreachable (pkg/librarian/llm/health.go, `classifyError`), and
-// `retryableKind` then reports the transient kind as retryable.
+// disconnected, a UI whose user navigated away — produced, until 2026-08-21, the
+// same answer as a dead backend: `kind:"unreachable", retryable:true`, and a call
+// to ReportCallHealth that wrote that verdict onto the status card. Nothing
+// distinguished context.Canceled from a refused dial, because both arrive at
+// ClassifyError with no HTTP status and both took the transport fallthrough.
 //
-// For a deadline that is arguably right — the work may well succeed with more
-// time. For a cancellation it is a statement about the backend that the evidence
-// does not support: the backend was never shown to be unhealthy, and the party
-// being advised to retry is the one that just decided to stop. It also reaches
-// the health card: backendErrResult calls ReportCallHealth with this result, so a
-// cancelled call marks a perfectly healthy backend `unreachable`.
+// Two things were wrong with that and they are different things. The
+// CLASSIFICATION was a statement about the backend that no evidence supported —
+// the call was stopped by its own caller before anything was learned. The REPORT
+// was that unsupported statement being recorded as the deployment's health, so one
+// abandoned request marked a healthy backend unreachable for every later reader of
+// the card.
 //
-// This test PINS the behaviour rather than correcting it — the directive that
-// asked for it does not change behaviour. It fails if the classification changes,
-// which is what makes the finding visible to whoever changes it.
+// Both are fixed, and this pins both. See pkg/librarian/llm/health.go
+// (`HealthCancelled`, `IsBackendVerdict`) and internal/tools/librarian.go
+// (`backendErrResult`).
 func TestTransport_AnswerArrivesPastTheCallersCancellation(t *testing.T) {
 	b := newStandIn(t, "answer", 2*time.Second)
+	card := &countingReporter{}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		time.Sleep(150 * time.Millisecond)
@@ -318,52 +373,234 @@ func TestTransport_AnswerArrivesPastTheCallersCancellation(t *testing.T) {
 	}()
 	defer cancel()
 
-	out, isErr := askAgainst(t, ctx, b.baseURL())
+	out, isErr := askAgainst(t, ctx, b.baseURL(), askOpts{health: card})
 
-	assert.True(t, isErr)
-	assert.Equal(t, string(llm.HealthUnreachable), out.Kind,
-		"FINDING: a caller's own cancellation is reported as an unhealthy BACKEND")
-	assert.True(t, out.Retryable,
-		"FINDING: the caller that just gave up is advised to retry, on evidence that says "+
-			"nothing about the backend")
+	assert.True(t, isErr, "the caller still gets a failure — it just gets an honest one")
+	assert.Equal(t, string(llm.HealthCancelled), out.Kind,
+		"a caller's own cancellation is classified as what it is, not as an unhealthy backend")
+	assert.False(t, out.Retryable,
+		"the party being advised is the one that just decided to stop; there is nothing to "+
+			"advise it to retry, and no evidence that a retry would differ")
 	assert.Contains(t, out.Detail, "context canceled",
-		"the detail is the one place the true cause survives; the kind has already lost it")
+		"the detail names the true cause, and now so does the kind")
+
+	// The health card is the second half, and it is the half a caller cannot see.
+	assert.Empty(t, card.results,
+		"a cancellation must not reach the status card: it is not a verdict about the "+
+			"backend, and the backend was never shown to be unwell")
+}
+
+// TestTransport_ADeadlineIsNotACancellation decides the pair the fix had to
+// separate, and pins BOTH sides of it in one place.
+//
+// They look identical at the seam — two context errors, neither carrying an HTTP
+// status — and they are not the same case:
+//
+//   - A DEADLINE that expired is a measurement. Something was asked for, a bound
+//     was given, and the endpoint did not serve inside it. That is consistent with
+//     a backend too slow to serve this request, the work may well succeed with more
+//     time, and the status card is entitled to record it. It stays `unreachable`,
+//     stays retryable, and still reaches the card.
+//   - A CANCELLATION measures nothing. It is the caller's decision, taken for the
+//     caller's own reasons, and the backend may have been about to answer perfectly.
+//
+// The two are asserted side by side against the SAME stand-in and the same delay,
+// so the only difference between the runs is which context error ends them.
+func TestTransport_ADeadlineIsNotACancellation(t *testing.T) {
+	t.Run("deadline: a measurement, and it reaches the card", func(t *testing.T) {
+		b := newStandIn(t, "answer", 2*time.Second)
+		card := &countingReporter{}
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+
+		out, isErr := askAgainst(t, ctx, b.baseURL(), askOpts{health: card})
+		assert.True(t, isErr)
+		assert.Equal(t, string(llm.HealthUnreachable), out.Kind)
+		assert.True(t, out.Retryable)
+		require.Len(t, card.results, 1, "a deadline IS evidence about the backend")
+		assert.Equal(t, llm.HealthUnreachable, card.results[0].Kind)
+	})
+
+	t.Run("cancellation: no measurement, and it does not", func(t *testing.T) {
+		b := newStandIn(t, "answer", 2*time.Second)
+		card := &countingReporter{}
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() { time.Sleep(150 * time.Millisecond); cancel() }()
+		defer cancel()
+
+		out, isErr := askAgainst(t, ctx, b.baseURL(), askOpts{health: card})
+		assert.True(t, isErr)
+		assert.Equal(t, string(llm.HealthCancelled), out.Kind)
+		assert.False(t, out.Retryable)
+		assert.Empty(t, card.results)
+	})
+}
+
+// TestCancelledIsNotABackendVerdict pins the rule at the seam that enforces it,
+// without a socket: every kind the health taxonomy has IS a verdict about the
+// backend except the one that was added because it is not.
+//
+// It is here rather than in pkg/librarian/llm because the rule's one PRODUCTION
+// reader is backendErrResult, three files up the call path from this line.
+func TestCancelledIsNotABackendVerdict(t *testing.T) {
+	for _, k := range []llm.HealthKind{
+		llm.HealthReady, llm.HealthModelNotFound, llm.HealthAuthFailed,
+		llm.HealthUnreachable, llm.HealthMisconfigured,
+	} {
+		assert.True(t, llm.HealthResult{Kind: k}.IsBackendVerdict(),
+			"%s is something a call learned about the endpoint", k)
+	}
+	assert.False(t, llm.HealthResult{Kind: llm.HealthCancelled}.IsBackendVerdict(),
+		"a cancellation is the caller's decision and says nothing about the endpoint")
+	assert.False(t, retryableKind(llm.HealthCancelled),
+		"and there is nothing to advise a caller that stopped to retry")
 }
 
 // --- What bounds a generation -------------------------------------------------
 
-// TestTransport_NothingBoundsAGenerationExceptItsCaller records where the
-// deadline on a generation comes from, because the answer is "from the caller,
-// and from nowhere else".
+// TestTransport_TheDeploymentsCeilingBoundsAGeneration replaces
+// TestTransport_NothingBoundsAGenerationExceptItsCaller, which pinned the absence
+// this group's own finding named.
 //
-// Shoka sets no deadline on the tool-call loop: AskTheLibrarianHandler passes its
-// caller's ctx through untouched (internal/tools/librarian.go,
-// `AskTheLibrarianHandler`), pkg/librarian's loop adds none, and llm.NewClient
-// builds the SDK client with no option.WithRequestTimeout — so the SDK's
-// RequestTimeout stays zero and it strips the X-Stainless-Timeout header it would
-// otherwise send.
+// Until 2026-08-21 the generation was the ONE model call on the librarian's path
+// with no bound of its own — the cross-encoder allowed itself 5 minutes
+// (pkg/librarian/crossencoder.go, `crossEncoderTimeout`) and window derivation 3
+// seconds (pkg/librarian/llm/window.go, `windowHTTPTimeout`), while the longest and
+// least predictable request took whatever its caller allowed, and an MCP caller
+// that set no deadline allowed forever.
 //
-// That is a deliberate NON-fix: the directive naming it asks for the finding, not
-// a timeout. Note what makes it a finding rather than an observation — the
-// auxiliary model calls on the same path DO bound themselves: the cross-encoder
-// reranker uses 5 minutes (pkg/librarian/crossencoder.go, `crossEncoderTimeout`)
-// and window derivation 3 seconds (pkg/librarian/llm/window.go,
-// `windowHTTPTimeout`). The one request with no bound of its own is the
-// generation, which is also the longest.
-func TestTransport_NothingBoundsAGenerationExceptItsCaller(t *testing.T) {
-	b := newStandIn(t, "answer", 400*time.Millisecond)
+// It now takes a ceiling from the config file (internal/config,
+// `librarian.request_timeout`, carried to the seam as
+// pkg/librarian/llm.LLMConfig.RequestTimeout and applied in each provider's
+// CreateMessage via `requestBound`). This is the same caller as before — no
+// deadline at all — and it is now cut off.
+func TestTransport_TheDeploymentsCeilingBoundsAGeneration(t *testing.T) {
+	b := newStandIn(t, "answer", 5*time.Second)
 
-	// A caller with NO deadline is not cut off by anything on Shoka's side.
-	out, isErr := askAgainst(t, context.Background(), b.baseURL())
+	start := time.Now()
+	// context.Background(): the caller bounds nothing. Before the ceiling existed
+	// this ran to the stand-in's leisure and asserted that it did.
+	out, isErr := askAgainst(t, context.Background(), b.baseURL(),
+		askOpts{requestTimeout: 300 * time.Millisecond})
+	elapsed := time.Since(start)
+
+	assert.True(t, isErr, "the ceiling elapsed, so the call failed")
+	assert.Equal(t, string(llm.HealthUnreachable), out.Kind,
+		"the ceiling expiring is a MEASUREMENT — the backend did not serve the request in "+
+			"the time the deployment allows — so it classifies as the transient kind, not as "+
+			"the caller's cancellation")
+	assert.True(t, out.Retryable)
+	assert.Contains(t, out.Detail, "context deadline exceeded")
+	assert.Less(t, elapsed, 3*time.Second,
+		"the call ends at the ceiling, not at the backend's leisure")
+
+	// X-Stainless-Timeout stays ABSENT, and that is not a contradiction — it is
+	// where the bound lives.
+	//
+	// That header reports the openai-go SDK's OWN per-request timeout
+	// (option.WithRequestTimeout), which Shoka deliberately does not set. The ceiling
+	// is applied one level up, in llm's CreateMessage, as a context deadline. That
+	// choice is what makes it provider-neutral: the anthropic SDK spells its option
+	// differently and the genai SDK has none at all, so a bound expressed through any
+	// one SDK's option would have been a rule for one of the three providers. A
+	// context deadline is the one mechanism all three already honour.
+	//
+	// So the old test's evidence — the absent header — was never evidence that
+	// nothing bounded the call; it was evidence about a knob nobody turns. The
+	// elapsed time above is the evidence, and it is the evidence a caller would feel.
+	_, timeouts := b.seen()
+	require.NotEmpty(t, timeouts)
+	assert.Equal(t, "", timeouts[0],
+		"the ceiling is a context deadline at the llm seam, not the SDK's own "+
+			"RequestTimeout option; if this header ever appears, the bound has moved into "+
+			"one provider's SDK and the other two no longer have it")
+}
+
+// TestTransport_TheCallersShorterDeadlineStillWins: the ceiling is a CEILING and
+// never a floor. It is applied with context.WithTimeout from the caller's own
+// context, so the earlier of the two deadlines is the one that fires.
+//
+// This matters because the alternative — a bound that replaces the caller's — would
+// have made every ask_the_librarian call wait the deployment's ten minutes no
+// matter what deadline the agent set, which is a worse behaviour than the unbounded
+// one it was meant to fix.
+func TestTransport_TheCallersShorterDeadlineStillWins(t *testing.T) {
+	b := newStandIn(t, "answer", 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	out, isErr := askAgainst(t, ctx, b.baseURL(), askOpts{requestTimeout: 30 * time.Second})
+	elapsed := time.Since(start)
+
+	assert.True(t, isErr)
+	assert.Equal(t, string(llm.HealthUnreachable), out.Kind)
+	assert.Less(t, elapsed, 2*time.Second,
+		"the caller asked for 200ms against a 30s ceiling and must get 200ms; a call that "+
+			"ran for seconds would mean the ceiling had replaced the caller's deadline "+
+			"instead of capping it")
+}
+
+// TestTransport_TheCeilingIsPerRequestNotPerAsk: a question that takes two
+// round-trips gets the ceiling twice.
+//
+// The unit matters. What the bound exists to catch is ONE request that stopped
+// coming back; a broad question that legitimately spends several minutes of model
+// time across eight tool-calling round-trips is not a hung backend, and a per-Ask
+// budget would end it. The stand-in answers a tool call and then the question,
+// each after a delay, so the whole Ask exceeds the ceiling while no single request
+// does — and it must succeed.
+func TestTransport_TheCeilingIsPerRequestNotPerAsk(t *testing.T) {
+	b := newStandIn(t, "two", 250*time.Millisecond)
+
+	start := time.Now()
+	out, isErr := askAgainst(t, context.Background(), b.baseURL(),
+		askOpts{requestTimeout: 400 * time.Millisecond})
+	elapsed := time.Since(start)
+
 	require.False(t, isErr, "kind=%q detail=%q", out.Kind, out.Detail)
 	assert.Contains(t, out.Answer, "42")
 
-	_, timeouts := b.seen()
-	require.NotEmpty(t, timeouts)
-	for i, v := range timeouts {
-		assert.Equal(t, "", v,
-			"request %d carried X-Stainless-Timeout=%q; the SDK sends that header only when a "+
-				"per-request timeout is configured, so its absence is the SDK stating that "+
-				"nothing bounds this call but the context", i, v)
-	}
+	calls, _ := b.seen()
+	assert.GreaterOrEqual(t, calls, 2, "the fixture is only meaningful with two round-trips")
+	assert.Greater(t, elapsed, 400*time.Millisecond,
+		"the Ask as a whole outlasted the ceiling — which is the point: the ceiling is not "+
+			"a budget for the question")
+}
+
+// TestTransport_TheSeamsZeroIsForOfflineCallersOnly records what
+// llm.LLMConfig.RequestTimeout=0 does, and where the deployment's value comes from
+// instead.
+//
+// Zero is "no ceiling of the client's own", and it is what every offline test and
+// every non-server caller of llm.NewClient gets. It is NOT what a deployment runs:
+// internal/config's applyDefaults resolves an absent, zero or negative
+// `librarian.request_timeout` to 10m before cmd/shoka ever builds this config, so
+// the unbounded path is unreachable from a config file.
+// TestTheGenerationsCeilingHasADefaultNobodyHasToChoose in internal/config pins
+// that half; this pins this one, so neither half can be changed while believing
+// the other still holds.
+//
+// The two arms run the SAME stand-in with the SAME delay and differ only in the
+// ceiling, so what is being demonstrated is the ceiling and nothing else.
+func TestTransport_TheSeamsZeroIsForOfflineCallersOnly(t *testing.T) {
+	const backendTakes = 600 * time.Millisecond
+
+	t.Run("zero: nothing of the client's own bounds it", func(t *testing.T) {
+		b := newStandIn(t, "answer", backendTakes)
+		out, isErr := askAgainst(t, context.Background(), b.baseURL(), askOpts{requestTimeout: 0})
+		require.False(t, isErr, "kind=%q detail=%q", out.Kind, out.Detail)
+		assert.Contains(t, out.Answer, "42",
+			"a backend slower than any ceiling this test sets still answers, because this "+
+				"client has no ceiling")
+	})
+
+	t.Run("a ceiling shorter than the backend: the same call fails", func(t *testing.T) {
+		b := newStandIn(t, "answer", backendTakes)
+		out, isErr := askAgainst(t, context.Background(), b.baseURL(),
+			askOpts{requestTimeout: 200 * time.Millisecond})
+		require.True(t, isErr, "the only difference from the arm above is the ceiling")
+		assert.Equal(t, string(llm.HealthUnreachable), out.Kind)
+		assert.Contains(t, out.Detail, "context deadline exceeded")
+	})
 }
