@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -132,7 +133,6 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 
 	text := wireText(res)
 	t.Logf("MCP response (IsError=%v): %s", res.IsError, text)
-	t.Logf("GATE_RAW_LEAK=%v", strings.Contains(text, "<|"))
 
 	if res.IsError {
 		t.Fatalf("E2E FAIL: ask_the_librarian returned error: %s", text)
@@ -150,6 +150,7 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 		if strings.TrimSpace(text) == "" {
 			t.Errorf("E2E FAIL: empty response from MCP")
 		}
+		assertNoControlTokenLeak(t, text)
 		return
 	}
 
@@ -158,11 +159,37 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 	} else {
 		t.Logf("Answer: %q", output.Answer)
 	}
+	assertNoControlTokenLeak(t, output.Answer)
 
 	if len(output.Sources) > 0 {
 		for _, src := range output.Sources {
 			t.Logf("Source: %s", src.Path)
 		}
+	}
+}
+
+// e2eControlTokenRe is the same pattern the librarian strips with (pkg/librarian's
+// controlTokenRe). One spelling of what a control token is.
+var e2eControlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
+
+// assertNoControlTokenLeak is the leak probe, ASSERTED, and asserted on the DECODED
+// answer (the 2026-08-21 "zero or one hundred" directive, § 4).
+//
+// It was `t.Logf("GATE_RAW_LEAK=%v", strings.Contains(text, "<|"))` — a measurement
+// taken and then discarded, so the test passed on a leak it had already detected. The
+// probe was inert a second way as well, which only showed when it was made to fail: it
+// read the raw MCP payload, and that payload is JSON, so a leaked `<|end|>` arrives as
+// `\u003c|end|\u003e` and the substring is never there to find. Checking the raw text
+// for a raw token is a check that cannot fire on the structured path — which is the
+// path every real caller uses.
+//
+// So: decode first, then look, with the same pattern the librarian strips by. The
+// plain-text fallback below keeps its own call for the case where the response is not
+// JSON at all.
+func assertNoControlTokenLeak(t *testing.T, answer string) {
+	t.Helper()
+	if m := e2eControlTokenRe.FindString(answer); m != "" {
+		t.Errorf("E2E FAIL: control-token markup %q reached the MCP caller: %q", m, answer)
 	}
 }
 

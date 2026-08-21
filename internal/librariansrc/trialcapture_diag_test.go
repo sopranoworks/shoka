@@ -1,0 +1,158 @@
+package librariansrc_test
+
+// The wire capture for ONE libbench trial (the 2026-08-21 "zero or one hundred"
+// directive, § 1).
+//
+// The question it answers is not "does the model reply the same twice" — it is
+// "does Shoka SEND the same thing twice". Those are different questions and only the
+// second one is about our code: a request body that differs between two runs of the
+// same tree, on the same corpus, with the same question, is variation we introduced,
+// and no property of the backend can explain it.
+//
+// It runs the real trial path (libbench.RunTrialWithClient) with the chat client
+// swapped for a capturing one, so what it records is what the trial sent. Nothing is
+// re-implemented here; a capture of a copy of the trial would be evidence about the
+// copy.
+//
+// INERT unless SHOKA_TRIALCAP_OUT is set. Run:
+//
+//	SHOKA_TRIALCAP_OUT=<dir> SHOKA_TRIALCAP_CASE=synthesis-6doc \
+//	  go test ./internal/librariansrc/ -run TestTrialWireCapture -v -count=1 -timeout 30m
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+)
+
+func TestTrialWireCapture(t *testing.T) {
+	outDir := os.Getenv("SHOKA_TRIALCAP_OUT")
+	if outDir == "" {
+		t.Skip("SHOKA_TRIALCAP_OUT unset — diagnostic harness, not part of the gate")
+	}
+	name := denv("SHOKA_TRIALCAP_CASE", "synthesis-6doc")
+	c, ok := libbench.Cases[name]
+	require.Truef(t, ok, "unknown case %q", name)
+	require.NoError(t, os.MkdirAll(outDir, 0o755))
+	diagKey(t)
+
+	cfg := defaultBenchConfig(t)
+	cfg.Vector = true
+	cfg.Temperature = 0
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+
+	cc := llm.NewCapturingClient(llm.LLMConfig{
+		Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.Model, Temperature: cfg.Temperature,
+	})
+	rec := libbench.RunTrialWithClient(ctx, cfg, c, cc)
+
+	n := 0
+	for _, ex := range cc.Exchanges {
+		if !strings.Contains(ex.URL, "chat/completions") {
+			continue
+		}
+		n++
+		write := func(suffix string, body []byte) {
+			out := body
+			var v any
+			if json.Unmarshal(body, &v) == nil {
+				if pretty, e := json.MarshalIndent(v, "", " "); e == nil {
+					out = pretty
+				}
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(outDir,
+				fmt.Sprintf("%02d-%s.json", n, suffix)), out, 0o644))
+		}
+		write("req", ex.RequestBody)
+		write("resp", ex.ResponseBody)
+	}
+
+	sum := sha256.New()
+	for _, ex := range cc.Exchanges {
+		if strings.Contains(ex.URL, "chat/completions") {
+			sum.Write(ex.RequestBody)
+		}
+	}
+	summary := fmt.Sprintf("case=%s exchanges=%d req_sha256=%s steps=%d excluded=%v empty=%v err=%q\n",
+		name, n, hex.EncodeToString(sum.Sum(nil)), rec.Steps, rec.Excluded, rec.Empty, rec.Error)
+	require.NoError(t, os.WriteFile(filepath.Join(outDir, "summary.txt"), []byte(summary), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(outDir, "answer.txt"), []byte(rec.Answer), 0o644))
+	t.Log(summary)
+}
+
+// TestTrialSearchDeterminism asks the one question a live model cannot confound: given
+// the SAME query, does the trial's own corpus construction return the same documents in
+// the same order twice?
+//
+// The wire capture above cannot answer it. Its first request is byte-identical across
+// runs and the backend's reply to it is not, so from the second exchange onward the two
+// transcripts are asking different questions and any difference in what comes back is
+// unattributable. Fixing the query removes the model from the experiment entirely: what
+// is left is the corpus, the index and the ranking, all of it ours.
+//
+// INERT unless SHOKA_TRIALDET_RUNS is set. Run:
+//
+//	SHOKA_TRIALDET_RUNS=3 SHOKA_TRIALDET_CASE=synthesis-6doc \
+//	  go test ./internal/librariansrc/ -run TestTrialSearchDeterminism -v -count=1 -timeout 30m
+func TestTrialSearchDeterminism(t *testing.T) {
+	runsEnv := os.Getenv("SHOKA_TRIALDET_RUNS")
+	if runsEnv == "" {
+		t.Skip("SHOKA_TRIALDET_RUNS unset — diagnostic harness, not part of the gate")
+	}
+	runs := 0
+	_, _ = fmt.Sscanf(runsEnv, "%d", &runs)
+	require.Greater(t, runs, 1, "a determinism probe needs at least two runs")
+
+	name := denv("SHOKA_TRIALDET_CASE", "synthesis-6doc")
+	c, ok := libbench.Cases[name]
+	require.Truef(t, ok, "unknown case %q", name)
+	query := denv("SHOKA_TRIALDET_QUERY", "GitCote architecture PR flow design document")
+	diagKey(t)
+
+	cfg := defaultBenchConfig(t)
+	cfg.Vector = true
+	cfg.Temperature = 0
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
+	defer cancel()
+
+	var first string
+	for i := 1; i <= runs; i++ {
+		hits, manifest, err := libbench.SearchProbe(ctx, cfg, c, query, 10)
+		require.NoError(t, err)
+		var b strings.Builder
+		for r, h := range hits {
+			sim := "nil"
+			if h.Similarity != nil {
+				sim = fmt.Sprintf("%.6f", *h.Similarity)
+			}
+			fmt.Fprintf(&b, "%2d %-52s sim=%s date=%s\n", r+1, h.Path, sim, librarian.DateLabel(h))
+		}
+		got := b.String()
+		t.Logf("run %d %s\n%s", i, manifest, got)
+		if i == 1 {
+			first = got
+			continue
+		}
+		if got == first {
+			t.Logf("run %d: ORDER IDENTICAL to run 1", i)
+		} else {
+			t.Errorf("run %d: ORDER DIFFERS from run 1 for the same query and the same case", i)
+		}
+	}
+}

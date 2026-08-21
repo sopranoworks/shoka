@@ -321,6 +321,14 @@ func lexicalDoc(rel string, data []byte, ord recency.Order) index.LexDoc {
 	for t, ts := range counts {
 		terms = append(terms, index.LexTerm{Term: t, Count: ts.count, Line: ts.line})
 	}
+	// Sorted, because this slice is walked out of a map and then SERIALISED: the
+	// lex_docs record encodes the terms in slice order (index.encodeLexDoc), so an
+	// unsorted slice makes the same document encode to different bytes on two
+	// indexings of the same corpus. Nothing downstream reads the order — every reader
+	// treats the record as a set — so this changes no ranking and no answer; what it
+	// changes is that the index is now a function of the corpus and not of the run
+	// that built it, which is what makes two builds comparable at all.
+	sort.Slice(terms, func(i, j int) bool { return terms[i].Term < terms[j].Term })
 	return index.LexDoc{
 		DL: lexicalLength(rel) + lexicalLength(text),
 		// Where this document's postings sit in each of its terms' ranges. It is

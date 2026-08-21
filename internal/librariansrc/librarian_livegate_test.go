@@ -167,6 +167,9 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 	if !rec.StrippedClean {
 		t.Errorf("LIVE GATE FAIL: control tokens / harmony markup leaked in caller-facing answer: %q", truncateLive(rec.Answer, 200))
 	}
+	// A citation the checker marked absent is a document the answer invented. This gate
+	// ran on such an answer on 2026-08-21 and passed; it does not any more.
+	assertNoFabricatedCitation(t, "smoke", rec)
 }
 
 func truncateLive(s string, n int) string {
@@ -257,6 +260,7 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 			"selection regressed, present means synthesis sided with the stale doc "+
 			"(details=%v)\nanswer: %q", caseName, attempts, rec.Grade.Details, truncateLive(rec.Answer, 700))
 	}
+	assertNoFabricatedCitation(t, caseName, rec)
 }
 
 // TestLibrarianGate_TemporalScale — distinct-date corrective doc truncated out of

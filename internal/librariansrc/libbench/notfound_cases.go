@@ -91,12 +91,7 @@ func buildNFCorpus(w CorpusWriter, p nfProfile, planted map[string]string) error
 			return err
 		}
 	}
-	for path, body := range planted {
-		if err := w.Write(path, body); err != nil {
-			return err
-		}
-	}
-	return nil
+	return writeAll(w, planted)
 }
 
 // nfCase is one planted case. Answerable says which side of the separation it belongs
