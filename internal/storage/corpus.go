@@ -380,6 +380,15 @@ func (c *projectCorpus) Meanings(_ context.Context, q search.Q) (iter.Seq[docume
 // beside it because the ANSWER asks which documents it retrieved, and that is the
 // retrieval's business rather than a candidate's.
 //
+// # What is remembered is what was SEATED
+//
+// A row is recorded after the consumer has taken it, never before. The gate is the
+// consumer here — Q.ToCexact pulls until a seat is refused — so recording on the way out
+// would mark the one document the seats turned away as retrieved-by-phrase, and a ranked
+// half seating that document afterwards would put `exact` on a row the walk does not
+// hold. That is the shape f9e5588 removed from the term side, where a score was kept for
+// documents the candidate set did not have.
+//
 // # A filename-only match names no position in the document
 //
 // Its words are in the name and not in the text, so there is no line and no excerpt:
@@ -408,10 +417,17 @@ func (c *projectCorpus) Phrase(q search.Q) (iter.Seq[search.Retrieved], error) {
 			// but WHERE the walk found the words is what the answer reports for a
 			// substring match, so what is remembered is what was handed over.
 			found := search.Retrieved{At: at, Score: 1}
-			c.phrase[m.Path] = found
 			if !yield(found) {
+				// The consumer stopped, and the one consumer stops when the gate
+				// refused this document a seat (Q.ToCexact). So it is not one the
+				// walk seated, and it is not recorded: a limit that records past
+				// itself is not a limit, and a document outside the seats carrying
+				// `exact` provenance would make the answer's column wider than the
+				// derivation that fills it. Recorded AFTER the hand-over, which is
+				// this seam's whole view of the gate's decision.
 				return
 			}
+			c.phrase[m.Path] = found
 		}
 	}, nil
 }

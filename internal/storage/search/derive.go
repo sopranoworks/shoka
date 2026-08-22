@@ -90,12 +90,12 @@ const mmrLambda = 0.7
 //
 // # It has seats, and they are wider than a half's
 //
-// `PhraseSeats`, not `candidateSeats`. The two numbers bound different things: the ranked
-// halves' seats are the POOL a fusion needs to see both axes' evidence for a document,
-// and this set's are a bound on the ANSWER — every candidate here reaches the caller as a
-// match, none of them is fused with anything, and the contract exempts them from the
-// caller's `limit`. So the number that bounds them is a different kind of number and it
-// is larger.
+// `PhraseSeats`, not the question's seats. The two numbers bound different things: the
+// ranked halves' seats are the POOL a fusion needs to see both axes' evidence for a
+// document, and this set's are a bound on the ANSWER — every candidate here reaches the
+// caller as a match, none of them is fused with anything, and the contract exempts them
+// from the caller's `limit`. So the number that bounds them is a different kind of number
+// and it is larger.
 //
 // What it is NOT is unbounded. An earlier reading of the contract put no seats here at
 // all; the clause governs what reaches the ANSWER, and a derivation that retains a
