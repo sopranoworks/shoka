@@ -2,8 +2,13 @@ package search
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"sort"
+	"sync"
 )
 
 const (
@@ -101,16 +106,28 @@ func (c C) rerank(ctx context.Context, j Judge) (C, RerankOutcome) {
 		passages = append(passages, it.chunk.Text())
 	}
 
-	out := RerankOutcome{Calls: 1}
-	scores, err := j.Rerank(ctx, c.q.in.phrase, passages)
-	if err != nil {
-		out.Degraded, out.Err = 1, err
-		return c, out
-	}
-	if len(scores) != len(pool) {
-		out.Degraded = 1
-		out.Err = fmt.Errorf("search: judge scored %d passages of %d", len(scores), len(pool))
-		return c, out
+	// What the judge already said about exactly this, in this field. A hit is not an
+	// attempt: the outcome counts asks of the judge, and this did not ask.
+	key := verdictKey(c.q.in.phrase, passages)
+	scores, hit := c.q.in.verdicts.lookup(key)
+	out := RerankOutcome{}
+	if !hit {
+		out.Calls = 1
+		var err error
+		scores, err = j.Rerank(ctx, c.q.in.phrase, passages)
+		if err != nil {
+			out.Degraded, out.Err = 1, err
+			return c, out
+		}
+		if len(scores) != len(pool) {
+			out.Degraded = 1
+			out.Err = fmt.Errorf("search: judge scored %d passages of %d", len(scores), len(pool))
+			return c, out
+		}
+		// A VERDICT is kept; a refusal is not. Both failures above return before this
+		// line, so a judge that was unreachable once is asked again rather than
+		// remembered as unreachable for as long as the field lives.
+		c.q.in.verdicts.keep(key, scores)
 	}
 
 	idx := make([]int, len(pool))
@@ -142,5 +159,102 @@ func (c C) rerank(ctx context.Context, j Judge) (C, RerankOutcome) {
 	// there is no failure path left to degrade through: the only ways this method
 	// keeps the caller's order are the three refusals above, which is the whole of
 	// what the gate promises.
-	return c.reEmitted(reordered), out
+	//
+	// What the re-emission also carries is WHICH candidates this was: the promotion is
+	// the one fact about the order that no row can express, and the one rule downstream
+	// that must not undo it (C.reading) is inside the path precisely so it can read this.
+	judged := c.reEmitted(reordered)
+	judged.promoted = promoted
+	return judged, out
+}
+
+// verdicts is what the judge has already said, in one field.
+//
+// # What it is for
+//
+// A loop re-issues the same question. The trajectory measured on 2026-08-04 made nine
+// searches over six distinct questions, and pkg/librarian's reranker held a cache for
+// exactly that reason — one that went with it when the stage moved inside the path. This
+// is that cache, where the stage now is.
+//
+// # What makes two lookups the same
+//
+// The FIELD and the PASSAGES. The field is implicit: this value is the field's own, so
+// two questions of different corpora, different phrasings or different date ranges never
+// reach the same one — there is no key for that because there is no way to ask. What is
+// keyed is the exact sequence of passages the judge would be shown, in the order it would
+// be shown them, under the phrase it would be shown them with.
+//
+// That is the whole of what determines a verdict, so it is the whole of the key. A
+// question whose candidate set differs — one more document indexed between two asks, a
+// narrower window, a different half's contribution — produces a different sequence and
+// therefore a different key, and the judge is asked again. It has to be: the verdict is
+// over a SET, one score per passage in passage order, and reusing it for a set of a
+// different shape would be attributing scores to documents nothing scored.
+//
+// # Only a verdict is kept
+//
+// A refusal is not cached. A judge that errored, or that scored the wrong number of
+// passages, degraded THIS attempt; caching that would turn one unreachable moment into a
+// field-long outage, which is the opposite of what a degrade means here.
+type verdicts struct {
+	mu sync.Mutex
+	by map[string][]float64
+}
+
+// verdictKey is the sequence of passages the judge would be shown, under the phrase it
+// would be shown them with, reduced to a digest.
+//
+// Length-prefixed, so no arrangement of passage boundaries can be spelled two ways: two
+// different sets whose concatenations happen to coincide would otherwise share a key and
+// one would be answered with the other's scores.
+func verdictKey(phrase string, passages []string) string {
+	h := sha256.New()
+	var n [8]byte
+	write := func(s string) {
+		binary.BigEndian.PutUint64(n[:], uint64(len(s)))
+		h.Write(n[:])
+		io.WriteString(h, s)
+	}
+	write(phrase)
+	for _, p := range passages {
+		write(p)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// lookup is what the judge said about this exact question and these exact passages, if it
+// has already said it in this field.
+//
+// The returned slice is a copy. The caller sorts an index over it and nothing more, but a
+// cache that handed out its own storage would be one aliasing bug away from a second ask
+// being answered with a mutated verdict.
+func (v *verdicts) lookup(key string) ([]float64, bool) {
+	if v == nil {
+		return nil, false
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	got, ok := v.by[key]
+	if !ok {
+		return nil, false
+	}
+	out := make([]float64, len(got))
+	copy(out, got)
+	return out, true
+}
+
+// keep records a verdict. It copies for the same reason lookup does.
+func (v *verdicts) keep(key string, scores []float64) {
+	if v == nil {
+		return
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.by == nil {
+		v.by = make(map[string][]float64, 4)
+	}
+	held := make([]float64, len(scores))
+	copy(held, scores)
+	v.by[key] = held
 }

@@ -219,6 +219,15 @@ func (e *timedEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vect
 	return v, err
 }
 
+// Same assertion, same reason, as searchObserver's: a wrapper that drops an optional
+// capability changes what the loop does, silently.
+var (
+	_ librarian.Corpus                = (*timedCorpus)(nil)
+	_ librarian.ReadingCorpus         = (*timedCorpus)(nil)
+	_ librarian.LexicalCoverage       = (*timedCorpus)(nil)
+	_ librarian.LexicalCoverageWindow = (*timedCorpus)(nil)
+)
+
 type timedCorpus struct {
 	inner librarian.Corpus
 	rec   *phaseRecorder
@@ -229,6 +238,22 @@ func (c *timedCorpus) Search(ctx context.Context, q string, limit int) ([]librar
 	hits, err := c.inner.Search(ctx, q, limit)
 	c.rec.addSearch(time.Since(start))
 	return hits, err
+}
+
+// SearchReading forwards librarian.ReadingCorpus, for the same reason the coverage pair
+// is forwarded: the librarian type-asserts the corpus for it, and a wrapper that dropped
+// it would make the loop read the top rows rather than the ones the ANSWER chose — a timer
+// that altered what the loop reads would be measuring a different pipeline.
+func (c *timedCorpus) SearchReading(ctx context.Context, q string, limit, places int, alreadyRead []string) ([]librarian.Hit, []string, error) {
+	rc, ok := c.inner.(librarian.ReadingCorpus)
+	if !ok {
+		hits, err := c.Search(ctx, q, limit)
+		return hits, nil, err
+	}
+	start := time.Now()
+	hits, read, err := rc.SearchReading(ctx, q, limit, places, alreadyRead)
+	c.rec.addSearch(time.Since(start))
+	return hits, read, err
 }
 
 func (c *timedCorpus) Read(ctx context.Context, path string, offset, limit int) ([]byte, error) {

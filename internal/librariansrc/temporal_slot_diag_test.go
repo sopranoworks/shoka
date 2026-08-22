@@ -32,6 +32,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
@@ -171,8 +172,8 @@ func TestSlotConstraintDiag(t *testing.T) {
 		{"global(old)", ruleGlobal},
 		{"lexical", ruleLexical},
 		{"production", func(h []librarian.Hit, _ librarian.SearchCoverage, i int) bool {
-			top, measured := librarian.SlotSimilarityTop(h)
-			return librarian.SlotEligible(h[i], top, measured)
+			top, measured := search.SlotSimilarityTop(slotRows(h))
+			return search.SlotEligible(slotRow(h[i]), top, measured)
 		}},
 		{"band.02", ruleBand(0.02)},
 		{"band.05", ruleBand(0.05)},
@@ -293,8 +294,8 @@ func TestSlotReproductionDiag(t *testing.T) {
 			{"band.10", ruleBand(0.10)},
 			{"band.15", ruleBand(0.15)},
 			{"production", func(h []librarian.Hit, _ librarian.SearchCoverage, i int) bool {
-				top, measured := librarian.SlotSimilarityTop(h)
-				return librarian.SlotEligible(h[i], top, measured)
+				top, measured := search.SlotSimilarityTop(slotRows(h))
+				return search.SlotEligible(slotRow(h[i]), top, measured)
 			}},
 		} {
 			promoted := promotes(hits, cov, readN, r.ok)

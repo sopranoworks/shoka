@@ -194,12 +194,20 @@ func TestSearchRendering_OtherResultsCarryThePosition(t *testing.T) {
 	res := search(context.Background(), json.RawMessage(`{"query":"body"}`))
 	require.False(t, res.isError)
 	require.Contains(t, res.content, "Other results:")
-	// The recency slot promotes 2026-07-26 into the auto-read set, so the positions
-	// left in the "Other results" block are the ones it did not take — each carrying
-	// the date AND the position, side by side.
+	// Each line carries the date AND the position, side by side. That is the subject
+	// here: the half of the set the model is told to read but is not handed.
+	assert.Contains(t, res.content, "(dated 2026-07-26, newest of 6, offset 0)")
 	assert.Contains(t, res.content, "(dated 2026-07-25, 2nd newest of 6, offset 0)")
 	assert.Contains(t, res.content, "(dated 2026-07-24, 3rd newest of 6, offset 0)")
-	// The ranks describe the set AFTER the slot swap, so the promoted document's
-	// position is stated in the section header and agrees with the rest.
-	assert.Contains(t, res.content, "reports/2026-07-26-doc.md [dated 2026-07-26, newest of 6]")
+	// And the auto-read sections carry it too, in the same words.
+	assert.Contains(t, res.content, "reports/2026-07-23-doc.md [dated 2026-07-23, 4th newest of 6]")
+
+	// This corpus says nothing about which rows to read (librarian.ReadingCorpus), so
+	// the top three are read and no recency place is spent. That is the whole behaviour
+	// for a corpus with no ranking to speak from: the rule that spends such a place needs
+	// what the judge promoted and what the meaning retrieval measured, neither of which a
+	// Hit carries, so it lives in the derivation now (2026-08-22 §2b) and an answer that
+	// does not come from one is read from the top.
+	_, says := interface{}(c).(ReadingCorpus)
+	assert.False(t, says, "the fixture is deliberately not a ReadingCorpus")
 }

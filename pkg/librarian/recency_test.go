@@ -74,120 +74,12 @@ func TestDateLabel(t *testing.T) {
 	}
 }
 
-// TestRecencySlotSwap pins the §2.3 bound rule: fire only when a hit outside the top
-// readN is STRICTLY newer than every hit within it; otherwise do nothing.
+// The §2.3 bound rule itself — which rows are read, which place a promotion spends, and
+// the relevance band that decides who may take one — is no longer this package's. It is
+// internal/storage/search.C.reading (2026-08-22 §2b), and its tests moved with it
+// (internal/storage/search/reading_test.go): a rule that must not spend a place the JUDGE
+// won has to be able to see what the judge promoted, and a Hit does not carry that.
 //
-// No hit here carries a Similarity, which is exactly the condition under which the
-// relevance constraint stands aside — so these keep testing what they were written to
-// test, unchanged, and the constraint gets its own tests in slot_relevance_test.go.
-func TestRecencySlotSwap(t *testing.T) {
-	newestPath := "reports/2026-12-31-doc.md"
-
-	// (1) Fires: the newest is outside the top-3 and strictly newer → swapped into the
-	// last auto-read slot (index readN-1 = 2); exactly one slot moves.
-	t.Run("fires when strictly newer outside top", func(t *testing.T) {
-		a := []Hit{hitAt("2026-01-01"), hitAt("2026-01-02"), hitAt("2026-01-03"), {Path: newestPath}}
-		// The slot lands on the OLDEST auto-read place it may take (index 0 is never
-		// taken), not on the lowest-ranked one — see SlotEvictee. Here that is index 1,
-		// dated 2026-01-02.
-		got := slotSwap(a, 3, nil)
-		if got != 1 {
-			t.Fatalf("promoted index = %d, want 1 (the oldest evictable slot)", got)
-		}
-		if a[got].Path != newestPath {
-			t.Errorf("promoted slot = %q, want the newest %q", a[got].Path, newestPath)
-		}
-		// The displaced doc moved to the newest's old position (a genuine swap, one slot).
-		if a[3].Path != "reports/2026-01-02-doc.md" {
-			t.Errorf("displaced doc = %q, want the oldest evictable doc", a[3].Path)
-		}
-		// And the point of the change: the newest hit INSIDE the top N survives.
-		if a[2].Path != "reports/2026-01-03-doc.md" {
-			t.Errorf("slot 2 = %q, want the newest inside the top N to be untouched", a[2].Path)
-		}
-	})
-
-	// (2) Does NOT fire when the newest is already within the top slots.
-	t.Run("no fire when newest already in top", func(t *testing.T) {
-		a := []Hit{{Path: newestPath}, hitAt("2026-01-02"), hitAt("2026-01-03"), hitAt("2026-06-01")}
-		before := append([]Hit(nil), a...)
-		if got := slotSwap(a, 3, nil); got != -1 {
-			t.Errorf("promoted = %d, want -1 (newest already read)", got)
-		}
-		for i := range a {
-			if a[i] != before[i] {
-				t.Errorf("order changed at %d: %q", i, a[i].Path)
-			}
-		}
-	})
-
-	// (3) Does NOT fire when dates are equal (not strictly newer).
-	t.Run("no fire on equal dates", func(t *testing.T) {
-		a := []Hit{hitAt("2026-05-01"), hitAt("2026-05-01"), hitAt("2026-05-01"), hitAt("2026-05-01")}
-		if got := slotSwap(a, 3, nil); got != -1 {
-			t.Errorf("promoted = %d, want -1 (equal dates)", got)
-		}
-	})
-
-	// (4) Does NOT fire when dates are unknown (no filename prefix, no commit time).
-	t.Run("no fire on unknown dates", func(t *testing.T) {
-		a := []Hit{{Path: "docs/a.md"}, {Path: "docs/b.md"}, {Path: "docs/c.md"}, {Path: "docs/d.md"}}
-		if got := slotSwap(a, 3, nil); got != -1 {
-			t.Errorf("promoted = %d, want -1 (unknown dates)", got)
-		}
-	})
-
-	// (5) No-op when there is nothing outside the top slots.
-	t.Run("no fire when nothing outside top", func(t *testing.T) {
-		a := []Hit{hitAt("2026-01-01"), hitAt("2026-12-31")}
-		if got := slotSwap(a, 3, nil); got != -1 {
-			t.Errorf("promoted = %d, want -1 (readN >= len)", got)
-		}
-	})
-
-	// (6) SAME-DAY with distinct commit times: the later-committed outsider fires even
-	// though filename dates tie (the real Case 1 — verify 01:49 vs convert 02:58).
-	t.Run("fires on same-day later commit", func(t *testing.T) {
-		a := []Hit{
-			hitDM("2026-07-22", clock(1, 49)), // stale, in top slots
-			hitDM("2026-07-22", time.Time{}),
-			hitDM("2026-07-22", time.Time{}),
-			hitDM("2026-07-22", clock(2, 58)), // corrective, outside — later commit
-		}
-		// All three top hits share a day; the two evictable ones share a zero commit
-		// time, so they are temporally tied and SlotEvictee keeps the lowest-ranked of
-		// the tied set — index 2, which is what this always did.
-		got := slotSwap(a, 3, nil)
-		if got != 2 {
-			t.Fatalf("promoted index = %d, want 2 (same-day commit tie-break)", got)
-		}
-		if a[got].Modified != clock(2, 58) {
-			t.Errorf("the promoted slot did not get the later-committed corrective")
-		}
-	})
-
-	// (7) SAME-DAY with equal/zero commit times: a true tie must NOT fire (bound).
-	t.Run("no fire on same-day equal commit", func(t *testing.T) {
-		a := []Hit{hitAt("2026-07-22"), hitAt("2026-07-22"), hitAt("2026-07-22"), hitAt("2026-07-22")}
-		if got := slotSwap(a, 3, nil); got != -1 {
-			t.Errorf("promoted = %d, want -1 (same-day true tie, bound preserved)", got)
-		}
-	})
-}
-
-// slotSwap is the recency slot as these tests read it: the read set the slot chooses
-// (recencySlotReads), projected back onto the list as the in-place swap it replaced, so
-// every assertion below can go on asking "which place was spent, and who is in it now".
-//
-// The production path does NOT swap — a consumer that permuted the ranking's order is
-// exactly what this change removed. What it does is read `reads` in order, and this
-// helper is the same fact written as a permutation.
-func slotSwap(a []Hit, readN int, served func(string) bool) int {
-	for i, idx := range recencySlotReads(a, readN, served) {
-		if idx != i {
-			a[i], a[idx] = a[idx], a[i]
-			return i
-		}
-	}
-	return -1
-}
+// What stays here is what this package still decides about a document's time — TestHitLater
+// and TestDateLabel above — which the annotation reads and which the rule, on the other
+// side of the boundary, reads through the corpus instead.

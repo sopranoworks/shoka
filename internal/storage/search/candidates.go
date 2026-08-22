@@ -209,6 +209,17 @@ type C struct {
 	// place that stops being true — what it returns is a ranking followed by the
 	// documents only the other side found — and it is the one place this is written.
 	ranked int
+	// promoted is which candidates the JUDGE put where they are, by key.
+	//
+	// It is written in exactly one place — C.rerank, where the promotion happens — and
+	// read in exactly one — C.reading, where a rule must not spend a place the judge
+	// won. Nothing exported returns it, nothing serialises it and no consumer can ask:
+	// "the judge moved me" is not a thing a row carries, which is precisely why the
+	// decision that needs it had to come inside.
+	//
+	// A nil map is a set nothing reranked, and reads from one answer false, so every
+	// path with no judge behaves exactly as it did before one existed.
+	promoted map[string]bool
 	// cov is which of the question's terms the corpus holds at all, as the TERM
 	// retrieval reported it when this set — or the set this one was derived from —
 	// pulled that retrieval.
@@ -709,7 +720,8 @@ func (c C) rankedLen() int {
 // package.
 func (c C) reEmitted(items []Candidate) C {
 	out := C{q: c.q, seats: c.seats, keep: c.keep, cut: c.cut,
-		bound: c.bound, ranked: c.ranked, combined: c.combined, cov: c.cov}
+		bound: c.bound, ranked: c.ranked, combined: c.combined, cov: c.cov,
+		promoted: c.promoted}
 	out.items = make([]Candidate, len(items))
 	copy(out.items, items)
 	out.seen = make(map[string]struct{}, len(items))
@@ -806,6 +818,10 @@ func (c C) Then(b C) (C, error) {
 	// that ran none reports Known=false — so there is no case where two measurements
 	// meet and none where a measurement is dropped.
 	out.cov = c.cov.or(b.cov)
+	// And which of them the judge promoted, which is the RANKING's fact: the receiver
+	// is the ranked side and the other side is a substring walk nothing judged, so
+	// there is one answer here and no pair to reconcile.
+	out.promoted = c.promoted
 	take := func(items []Candidate) error {
 		for _, it := range items {
 			if err := out.admit(it.chunk, it.eval); err != nil {
