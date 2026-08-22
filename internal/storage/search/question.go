@@ -230,6 +230,7 @@ func Ask(corpus Corpus, phrase, searchIn string, mode Mode, limit int, from, to 
 		mode:     mode,
 		limit:    limit,
 		seats:    seats,
+		verdicts: &verdicts{},
 		within:   within,
 	}}, nil
 }

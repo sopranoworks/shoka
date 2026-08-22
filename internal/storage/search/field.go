@@ -248,6 +248,22 @@ type field struct {
 	// (C.reading) — a row already shown cannot win the recency place, because promoting
 	// it would spend that place on a marker saying it was already shown.
 	served map[string]struct{}
+	// verdicts is what the judge has already said, in THIS field.
+	//
+	// It is a pointer, and it is the one member here that is not a value. That is what
+	// the cache IS: a field is opened once, every Q derived from it (Q.embedded,
+	// Q.BoundingTheAnswer) and every C made within it copy this struct, and they must
+	// all reach the SAME verdicts or a cache that was written by one copy would be
+	// invisible to the next. When the field goes, so does this — there is no registry,
+	// no global map and nothing keyed by a corpus, so a verdict cannot outlive the
+	// question it was a verdict about.
+	//
+	// Nothing outside can see it. The type is unexported, this member is unexported, no
+	// accessor returns one, no configuration names it and no outcome counts it: a
+	// consumer cannot tell whether a hit or a call produced the order it was handed,
+	// which is the whole point — a cache a consumer can observe is a stage a consumer
+	// can reason about, and that is outside the path again.
+	verdicts *verdicts
 	// within is which part of the corpus is being looked at: the range of dates a
 	// document's name may carry for this question to be asked of it.
 	//

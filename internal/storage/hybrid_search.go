@@ -123,11 +123,9 @@ func (s *FSGitStorage) SearchFilesForAnswer(ctx context.Context, namespace, proj
 }
 
 func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, boundAnswer bool, places int, alreadyRead []string) (HybridSearchResult, error) {
-	// The corpus is the project's, and it was there before this request was. What is
-	// made here is the RECORD this one search keeps of what it retrieves; it is bound to
-	// the corpus and resolved when Ask opens the field. This is the last line that names
-	// a project.
-	corpus := s.corpusFor(namespace, projectName).forOneSearch()
+	// The corpus is bound here and resolved when Ask opens the field. This is the
+	// last line that names a project.
+	corpus := s.corpusFor(namespace, projectName)
 	q, err := search.Ask(corpus, query, searchIn, search.ModeHybrid, limit, from, to)
 	if err != nil {
 		return HybridSearchResult{}, err
