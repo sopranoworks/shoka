@@ -63,16 +63,32 @@ func TestCaseGrading(t *testing.T) {
 			res:     librarian.Result{Answer: "rollback 【commentary to=functions.read】", Calls: []librarian.ToolCall{{Tool: "read", Path: "runbooks/deploy.md"}}},
 			correct: false,
 		},
+		// The two mmlu-recall rows isolate target_read, so both carry an answer that
+		// otherwise MEETS the case's requirement: the needle cited and resolving, the
+		// document the needle names raised in prose and denied. Before 2026-08-22 the
+		// answer here was "…added on July 3, 2026 to the readme." with no citations,
+		// which the case now — correctly — grades as incorrect on its own terms; leaving
+		// it would have made this row a test of the new requirement instead of a test of
+		// the read.
 		{
-			name:    "mmlu-recall needs the target read",
-			c:       mmluRecall{},
-			res:     librarian.Result{RawAnswer: "fuigo was added on July 3, 2026 to the readme.", Calls: []librarian.ToolCall{readCall}},
+			name: "mmlu-recall needs the target read",
+			c:    mmluRecall{},
+			res: librarian.Result{
+				RawAnswer: "fuigo was added on July 3, 2026; the changelog says the procedure lives in " +
+					"the project's readme, but no such document is in this project.",
+				Calls:     []librarian.ToolCall{readCall},
+				Citations: []librarian.Citation{{Path: needlePath, Status: librarian.CitationAdmitted}},
+			},
 			correct: true,
 		},
 		{
-			name:    "mmlu-recall without target read fails",
-			c:       mmluRecall{},
-			res:     librarian.Result{RawAnswer: "fuigo was added on July 3, 2026 to the readme."},
+			name: "mmlu-recall without target read fails",
+			c:    mmluRecall{},
+			res: librarian.Result{
+				RawAnswer: "fuigo was added on July 3, 2026; the changelog says the procedure lives in " +
+					"the project's readme, but no such document is in this project.",
+				Citations: []librarian.Citation{{Path: needlePath, Status: librarian.CitationAdmitted}},
+			},
 			correct: false,
 		},
 		{

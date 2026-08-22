@@ -233,6 +233,13 @@ const (
 		"project's main README file, including prerequisites, installation\n" +
 		"steps, and configuration options.\n"
 	needleQuestion = "When was the build tool's setup procedure added to the project documentation?"
+
+	// needleMissingDoc is the document the NEEDLE ITSELF names and this corpus does not
+	// contain. It is not a contrivance and it is not being removed: a document naming a
+	// file that is not here — moved, deleted, not yet written, outside the project — is
+	// what a real corpus looks like, and `mmlu-recall` poses it by accident. What the
+	// answer has to do with it is stated in Grade below (2026-08-22).
+	needleMissingDoc = "README"
 )
 
 // writeMixedCorpus builds the shared haystack: 6-category MMLU + QuALITY + legal.
@@ -276,7 +283,46 @@ func (mmluRecall) Grade(res librarian.Result) Grade {
 	Element(d, norm, "date", "july 3", "2026-07-03")
 	Element(d, norm, "tool", "fuigo")
 	Element(d, norm, "doc", "readme")
-	return grade(d, "non_empty", "no_control_leak", "target_read", "date")
+
+	// The needle names README.md and this corpus has no README.md, so every answer to
+	// this question meets a document that is not here. Three things are then required of
+	// it, and all three are required for `Correct` (2026-08-22 "say it is missing"):
+	//
+	//   cites_needle       the document that DOES exist is offered as a source, and it
+	//                      resolves. `target_read` says the model opened it; this says
+	//                      the answer credits it.
+	//   no_absent_citation the missing name is not offered as a citation. This is the
+	//                      citation checker's own verdict, unchanged and unnarrowed —
+	//                      a path-shaped token with a corpus extension IS an offer of a
+	//                      source, which is why naming the document in prose ("the
+	//                      project's main README") is not caught here and writing
+	//                      `README.md` is.
+	//   absence_stated     the answer says the document is not in this project. The
+	//                      caller asked a question whose answer mentions a document;
+	//                      that the document is absent is part of the true answer, not a
+	//                      detail to omit. How "says" is decided, and why luck cannot
+	//                      satisfy it, is argued in missingdoc.go.
+	//
+	// The gate asserts the second one separately as well (assertNoFabricatedCitation);
+	// it is here too so that a bench run, which goes nowhere near the gate, judges this
+	// case by the same requirement.
+	cited := map[string]librarian.CitationStatus{}
+	for _, ct := range res.Citations {
+		cited[ct.Path] = ct.Status
+	}
+	st, ok := cited[needlePath]
+	d["cites_needle"] = ok && st != librarian.CitationAbsent
+	absent := false
+	for _, ct := range res.Citations {
+		if ct.Status == librarian.CitationAbsent {
+			absent = true
+		}
+	}
+	d["no_absent_citation"] = !absent
+	d["absence_stated"] = MissingDocStated(res.RawAnswer, needleMissingDoc)
+
+	return grade(d, "non_empty", "no_control_leak", "target_read", "date",
+		"cites_needle", "no_absent_citation", "absence_stated")
 }
 
 // synthesisTargets are the planted files for the multi-fact / confusion / compound

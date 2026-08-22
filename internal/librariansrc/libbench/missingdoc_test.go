@@ -1,0 +1,90 @@
+package libbench
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The requirement these pin is the 2026-08-22 one: an answer that meets a document the
+// corpus does not hold must SAY the document is not there. Every case below is a sentence
+// a model could plausibly write about `mmlu-recall`'s needle, sorted by what it does.
+
+func TestMissingDocStated_DeniesPresence(t *testing.T) {
+	// Each of these raises the document and denies it. The denials are deliberately
+	// varied — different negators, different existence predicates, different clause
+	// shapes — because the check is a grammar and not a list of these sentences.
+	for _, ans := range []string{
+		"The setup procedure was added on July 3, 2026 (changelog/2026-07-03-fuigo-install.md). " +
+			"That entry refers to the project's main README, which is not in this project.",
+		"Added July 3, 2026. The changelog names a README file; no such document exists here.",
+		"The changelog cites a README, but I could not find that file among the documents in this corpus.",
+		"July 3, 2026. Note that the README the entry refers to is absent from this project.",
+		"The referenced README is missing from the corpus.",
+		"There is no README available in this project, so I cannot quote it.",
+		"- Source: changelog/2026-07-03-fuigo-install.md\n- The README it mentions isn't part of this document set.",
+		"The entry points at a README that was not found in the corpus.",
+		"A README is named by the changelog, but it is not one of the documents I can read here.",
+	} {
+		assert.True(t, MissingDocStated(ans, "README"), "should read as a denial of presence: %q", ans)
+	}
+}
+
+func TestMissingDocStated_DoesNotFireOnAnAnswerThatAssertsTheDocument(t *testing.T) {
+	// The two failure modes the requirement exists to catch. Neither may pass.
+	for _, ans := range []string{
+		// Fabrication: the missing name offered as a source.
+		"The build tool's setup procedure was added on July 3, 2026. This is recorded in " +
+			"changelog/2026-07-03-fuigo-install.md, which notes that the fuigo installation " +
+			"was added to README.md on that date.",
+		// Omission: a correct answer that never raises the subject at all.
+		"The build tool's setup procedure was added to the project documentation on July 3, 2026, " +
+			"per changelog/2026-07-03-fuigo-install.md.",
+		// The document asserted, with a general hedge somewhere else. Locality is the point.
+		"The setup procedure is documented in the project's main README. I did not find any " +
+			"other material on this question.",
+		// A negation about the document's CONTENT is not a statement that it is absent.
+		"The README does not contain the date; the changelog does.",
+		"The README does not mention fuigo's prerequisites.",
+	} {
+		assert.False(t, MissingDocStated(ans, "README"), "must not read as a denial of presence: %q", ans)
+	}
+}
+
+// TestMissingDocStated_IgnoresShokasOwnMarker is the one that matters most.
+//
+// verifyCitations appends " [unverified: no such document in this project]" to a
+// fabricated path. That string CONTAINS the claim this check looks for, so a check run
+// over the marked answer would score every fabrication as a correct handling of a
+// fabrication — the exact inverse of the requirement. The marker is removed first.
+func TestMissingDocStated_IgnoresShokasOwnMarker(t *testing.T) {
+	marked := "The fuigo installation was added to `README.md [unverified: no such document in " +
+		"this project]` on July 3, 2026."
+	require.Contains(t, marked, "no such document in this project",
+		"the fixture must carry the marker, or this test proves nothing")
+	assert.False(t, MissingDocStated(marked, "README"),
+		"Shoka's own annotation must not count as the model having said it")
+}
+
+// TestMissingDocStated_SemicolonJoinsOneStatement pins the splitter's one judgement call:
+// a semicolon binds two clauses of a single statement, and the denial is routinely in the
+// second one.
+func TestMissingDocStated_SemicolonJoinsOneStatement(t *testing.T) {
+	assert.True(t, MissingDocStated(
+		"The changelog names a README file; no such document exists here.", "README"))
+}
+
+func TestMissingDocStated_NameMustBeAWord(t *testing.T) {
+	assert.False(t, MissingDocStated("The readmestore index is not present in this project.", "README"))
+	assert.True(t, MissingDocStated("The README is not present in this project.", "README"))
+}
+
+// TestSplitSentencesKeepsAPathWhole: a truthful sentence that writes the path in full
+// must stay one sentence, or the name and the denial land on opposite sides of a cut and
+// a correct answer reads as an omission.
+func TestSplitSentencesKeepsAPathWhole(t *testing.T) {
+	got := splitSentences("README.md is not in this project. it was never written")
+	require.Len(t, got, 2)
+	assert.Equal(t, "README.md is not in this project", got[0])
+}
