@@ -21,26 +21,40 @@ var ErrNotEmbedded = errors.New("search: the question's phrase was not embedded"
 // indistinguishable from an absent embedder.
 var ErrNotRetrieved = errors.New("search: a retrieval could not be read")
 
-// The MMR parameters this path ships with.
+// mmrLambda is the weight MMR gives a candidate's OWN relevance against its redundancy
+// with what has already been selected. It is the only number this stage takes that does
+// not follow from something else — `n` follows from the seats (see Q.window) — so it is
+// measured rather than picked.
 //
-// NEITHER IS DERIVED FROM MEASUREMENT, and neither value is claimed to retrieve better
-// than another — they are arguments to MMR precisely so that measuring them needs data,
-// not an edit here.
+//	MMR(Dᵢ) = λ · Sim(Dᵢ, Q) − (1 − λ) · max Sim(Dᵢ, Dⱼ)
 //
-// What they preserve: lambda = 1 collapses MMR's score to the retrieval's own
-// evaluation, so each retrieval's selection is its own ranking and the fusion sees
-// exactly what it saw before this stage existed; n = 0 selects every candidate, so
-// nothing is dropped for resembling something else.
+// # 0.7, and what measured it
 //
-// What that costs: the redundancy this stage exists to resolve is not resolved. A
-// retrieval whose top is three documents saying the same thing still hands the fusion
-// three ranks for one piece of material. It costs nothing at runtime — at lambda = 1
-// MMR evaluates no cosine and requires no vector — so the price is entirely that the
-// mechanism is present and idle until somebody measures a better lambda.
-const (
-	mmrLambda = 1.0
-	mmrN      = 0
-)
+//   - 1.0 declines nothing. It is truncation, and the window buys nothing.
+//   - 0.9 through 0.7 decline only near-copies. Every candidate dropped at these values
+//     sits at cosine 0.90-0.94 with a document that STAYS selected: a document and
+//     its revision, or successive accounts of one piece of work.
+//   - 0.5 and below start declining documents at 0.86-0.88 — documents that share a
+//     subject rather than repeat a document — and at 0.0 the selection drops documents
+//     that ANSWER the query (several documents on the subject the query is about)
+//     to keep one per topic.
+//
+// # It is provisional, and what would settle it
+//
+// The measurement above says what the selection IS at each value; it does not say which
+// selection produces better ANSWERS, because nothing here can. Settling that needs an
+// end-to-end instrument whose verdict survives generation variance — many questions with
+// known answers, run per value, graded — which is the shape of the librarian gate and
+// costs a generation per question per value. Until such a run exists this value is argued
+// from the selections above and not from a score.
+//
+// It is a CONSTANT and an ARGUMENT both: written here, where the path is, and passed to
+// MMR, so measuring another value needs data and not an edit to the stage.
+//
+// What it is not is a threshold. Nothing is admitted or refused by it: at every value in
+// [0,1] MMR selects `n` candidates and its first pick is the retrieval's own top, so
+// lambda decides WHICH of the window fills the seats, never how many.
+const mmrLambda = 0.7
 
 // ToCexact is the question, derived from its words appearing literally.
 //
@@ -145,8 +159,17 @@ func (q Q) ToCexact() (C, error) {
 // never fail a search. What it does NOT do is swallow a refusal at the gate — a
 // candidate the gate would not hold is a candidate that is not held, and the reason is
 // returned to the caller with it.
-func (q Q) ToClex() (C, error) {
-	c := q.best(q.in.seats, aPool)
+func (q Q) ToClex() (C, error) { return q.toClex(q.in.seats) }
+
+// toClex is ToClex over a stated number of seats.
+//
+// The number is a parameter because the two callers want different windows for the same
+// reason MMR exists: inside ToCvec this half is SELECTED FROM, so it is opened at the
+// window (Q.window) and MMR fills the seats out of it; called on its own — the degrade,
+// where the question could not embed — nothing selects from it, so a wider window would
+// buy nothing and cost one document read per extra seat (see located).
+func (q Q) toClex(seats int) (C, error) {
+	c := q.best(seats, aPool)
 	if q.in.corpus == nil {
 		return c, ErrNoCorpus
 	}
@@ -259,7 +282,7 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 	if err != nil {
 		return C{}, RerankOutcome{}, fmt.Errorf("%w: the meaning retrieval: %w", ErrNotRetrieved, err)
 	}
-	cvec := qv.candidates(qv.in.seats, aPool)
+	cvec := qv.candidates(qv.window(), aPool)
 	var failed error
 	for at := range meanings {
 		// The evaluation is computed here, from the two vectors, rather than handed
@@ -284,16 +307,20 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 		return C{}, RerankOutcome{}, failed
 	}
 
-	clex, err := qv.ToClex()
+	clex, err := qv.toClex(qv.window())
 	if err != nil {
 		return C{}, RerankOutcome{}, err
 	}
 
-	vecPicks, err := cvec.MMR(mmrLambda, mmrN)
+	// Each half is now selected down to the seats out of the window it was opened at.
+	// n is not a number chosen here: it is what the half was widened FOR, so the two
+	// lines that widen and the two that fill say the same thing twice and cannot drift.
+	seats := qv.in.seats
+	vecPicks, err := cvec.MMR(mmrLambda, seats)
 	if err != nil {
 		return C{}, RerankOutcome{}, err
 	}
-	lexPicks, err := clex.MMR(mmrLambda, mmrN)
+	lexPicks, err := clex.MMR(mmrLambda, seats)
 	if err != nil {
 		return C{}, RerankOutcome{}, err
 	}

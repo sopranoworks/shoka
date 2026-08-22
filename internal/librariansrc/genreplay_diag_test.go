@@ -129,9 +129,12 @@ func TestGenReplay(t *testing.T) {
 				c := librariansrc.NewCorpus(timed, ns, proj).WithLogger(slog.New(slog.DiscardHandler))
 				c.WithVectorSearch(s)
 				lib := librarian.New(client, cfg.MaxSteps).WithLogger(slog.New(slog.DiscardHandler))
-				lib.SetRerank(arm)
+				// The arm, on the STORE: re-ranking is a stage of the search
+				// derivation now, so an arm with the judge off installs none.
 				if arm {
-					lib.SetCrossEncoder(ce)
+					s.SetRerankJudge(ce)
+				} else {
+					s.SetRerankJudge(nil)
 				}
 				askCtx, acancel := context.WithTimeout(ctx, 8*time.Minute)
 				res, askErr := lib.Ask(askCtx, librarian.Request{

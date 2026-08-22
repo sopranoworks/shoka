@@ -85,7 +85,11 @@ func TestDeterminismCapture(t *testing.T) {
 			lib.SetContextWindow(tok, model)
 		}
 	}
-	lib.SetRerank(os.Getenv("SHOKA_DET_RERANK") == "1")
+	// The judge is the STORE's, exactly as the server installs it.
+	if os.Getenv("SHOKA_DET_RERANK") == "1" {
+		s.SetRerankJudge(librarian.NewHTTPCrossEncoder(
+			os.Getenv("SHOKA_DET_RERANK_URL"), os.Getenv("SHOKA_DET_RERANK_MODEL")))
+	}
 	lib.DeriveWindow(ctx)
 
 	root, err := s.ProjectPath(ns, proj)

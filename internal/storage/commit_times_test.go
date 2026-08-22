@@ -243,14 +243,15 @@ func TestRecoveryCommitIsCovered(t *testing.T) {
 		"the backfilled record carries the recovery commit's instant")
 }
 
-// The ordering assertion: a search orders identically whether the instant
-// came from the record or from a walk. The fixture is built so DATES decide —
-// every document carries no filename date (so DateLabel falls back to the
-// commit day) and every commit lands on the same day, so the shipped
-// comparator's same-day tie-break (Hit.Modified) is the only ordering signal.
-// The orderings compared are produced by the SHIPPED rules — HitLater,
-// TemporalRanks, TruncatePreservingRecency — fed once from the record and once
-// from the walk.
+// The ordering assertion: a search orders identically whether the instant came
+// from the record or from a walk. The fixture is built so DATES decide — every
+// document carries no filename date (so DateLabel falls back to the commit day)
+// and every commit lands on the same day, so the shipped comparator's same-day
+// tie-break (Hit.Modified) is the only ordering signal. The orderings compared are
+// produced by the SHIPPED rules — HitLater, TemporalRanks, and the keep-the-newest
+// reservation the ranking applies (search.C.keptAdditions, mirrored here over hits
+// because this test's subject is the two SOURCES agreeing and not where the rule
+// lives) — fed once from the record and once from the walk.
 func TestSearchOrdersIdenticallyFromRecordAndWalk(t *testing.T) {
 	s, dir := newCommitTimesFixture(t)
 	paths := []string{"alpha.md", "beta.md", "gamma.md", "delta.md"}
@@ -291,7 +292,7 @@ func TestSearchOrdersIdenticallyFromRecordAndWalk(t *testing.T) {
 		ranks, dated := librarian.TemporalRanks(hits)
 		require.Equal(t, len(paths), dated)
 		var kept []string
-		for _, h := range librarian.TruncatePreservingRecency(hits, 2) {
+		for _, h := range keepNewest(hits, 2) {
 			kept = append(kept, h.Path)
 		}
 		return order, ranks, kept
@@ -304,4 +305,26 @@ func TestSearchOrdersIdenticallyFromRecordAndWalk(t *testing.T) {
 	require.Equal(t, walkKept, recKept, "the truncation guarantee keeps the same newest hit")
 	// And the ordering is real: four distinct instants give four distinct ranks.
 	require.ElementsMatch(t, []int{1, 2, 3, 4}, recRanks)
+}
+
+// keepNewest is the reservation the ranking applies at the answer's cut, over hits: the
+// first limit-1 in the order given, plus the newest across the WHOLE set. It is written
+// here because this test compares two SOURCES of the same instant and needs one rule
+// applied to both; the rule itself lives in search.C.keptAdditions, over candidates, and
+// this is not a second implementation of it that anything ships.
+func keepNewest(all []librarian.Hit, limit int) []librarian.Hit {
+	if limit <= 0 || len(all) <= limit {
+		return all
+	}
+	newest := 0
+	for i := 1; i < len(all); i++ {
+		if librarian.HitLater(all[i], all[newest]) {
+			newest = i
+		}
+	}
+	kept := append([]librarian.Hit(nil), all[:limit-1]...)
+	if newest >= limit-1 {
+		return append(kept, all[newest])
+	}
+	return append(kept, all[limit-1])
 }

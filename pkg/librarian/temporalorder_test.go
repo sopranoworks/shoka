@@ -146,7 +146,7 @@ func TestSearchRendering_StatesTheOrderOfSameDayDocuments(t *testing.T) {
 	}
 
 	c := &orderedCorpus{inner: NewFSCorpus(root), hits: hits}
-	search := searchDispatch(NewGuard(root, nil), c, nil, nil, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil, nil)
 	res := search(context.Background(), json.RawMessage(`{"query":"bare"}`))
 	require.False(t, res.isError)
 
@@ -187,7 +187,7 @@ func TestSearchRendering_OtherResultsCarryThePosition(t *testing.T) {
 		hits = append(hits, Hit{Path: name, Snippet: "body"})
 	}
 	c := &orderedCorpus{inner: NewFSCorpus(root), hits: hits}
-	search := searchDispatch(NewGuard(root, nil), c, nil, nil, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil, nil)
 	res := search(context.Background(), json.RawMessage(`{"query":"body"}`))
 	require.False(t, res.isError)
 	require.Contains(t, res.content, "Other results:")

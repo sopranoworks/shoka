@@ -139,14 +139,6 @@ type Trace struct {
 	// says nothing was found, this one says everything findable already had been.
 	RetrievalConverged bool
 
-	// RerankCalls / RerankDegraded make a configured-but-silent reranker
-	// distinguishable from an absent one. A degrade is invisible from the outside —
-	// the query still succeeds, with the ranking it already had — so if it is not in
-	// the trace it is nowhere.
-	RerankCalls    int  // rerank attempts made (cache hits excluded)
-	RerankDegraded int  // of those, attempts that fell back to the retrieval order
-	RerankCrossEnc bool // the judge was a cross-encoder rather than the chat model
-
 	// What the transcript held, and what it was spared. A Strategy of `refused`
 	// reporting far more documents than DistinctDocs means the budget went on
 	// duplicates rather than on material — the failure served.go exists to prevent,
@@ -232,34 +224,6 @@ type Librarian struct {
 	// at the window reaches it wrongly. What Shoka can know blind is only that it
 	// asked and was not answered, and that asking with less worked.
 	capped int
-	// rerankOn enables the search reranker. The zero value is therefore OFF, and
-	// that is a measured decision, not caution.
-	//
-	// Reranking does what it is built to do: it moves the answering document into
-	// the three auto-read slots more often than ranking alone does. But end to end
-	// it can also REGRESS SYNTHESIS: with the corrective document read either way,
-	// a question answered correctly with the reranker off can come back wrong or
-	// empty with it on. A librarian
-	// that finds the right document and then says nothing is worse than one that
-	// finds it and answers.
-	//
-	// It also costs several times the wall time of a question, and it demotes: an
-	// answer that ranking places in the top three can come back outside it.
-	//
-	// So it is OFF by default — available to an operator who wants the recall and
-	// can absorb the cost, and not imposed on one who does not.
-	rerankOn bool
-
-	// crossEncoder, when non-nil, is the rerank endpoint the operator configured. It
-	// is a THIRD API shape — neither chat nor embeddings — so it is its own client
-	// with its own address, and its zero value is the whole of "not configured":
-	// with none set, nothing about this librarian differs from before it existed.
-	//
-	// Setting one turns reranking ON for this librarian, because configuring a rerank
-	// endpoint is the act of asking for reranking; there is no second flag to keep in
-	// agreement with the first.
-	crossEncoder CrossEncoder
-
 	// notFoundOff disables the search-exhaustion detector. The zero value is
 	// therefore ON, which is the intended state — the detector is what stops an
 	// unanswerable question costing three attempts.
@@ -557,13 +521,6 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 	if corpus == nil {
 		corpus = NewFSCorpus(req.Root)
 	}
-	// Reranking is one extra model round-trip per DISTINCT search.
-	var rr *reranker
-	if ce := l.currentCrossEncoder(); ce != nil {
-		rr = newCrossEncoderReranker(ce, req.Question, l.logger())
-	} else if l.RerankEnabled() {
-		rr = newReranker(l.currentClient(), req.Question, l.logger())
-	}
 	// The corpus may accept a per-document cap (Layer 1). Optional: a corpus that
 	// does not implement it still works, and the bound still holds at admission.
 	budgeted, _ := corpus.(BudgetedCorpus)
@@ -586,11 +543,9 @@ func (l *Librarian) Ask(ctx context.Context, req Request) (Result, error) {
 		// The served-passage memo is per attempt for the same reason the tracker is:
 		// a retry starts from an empty transcript, so nothing has been served yet.
 		mem := newServedMemo()
-		tools := buildTools(guard, corpus, rr, sx, mem)
+		tools := buildTools(guard, corpus, sx, mem)
 		res, err := l.askOnce(ctx, sp, req.Question, tools, window, budgeted, sx, mem, corpus, guard)
 		res.Trace.BudgetAttempts = attempt + 1
-		res.Trace.RerankCalls, res.Trace.RerankDegraded = rr.stat()
-		res.Trace.RerankCrossEnc = rr != nil && rr.ce != nil
 		if attempt > 0 {
 			res.Trace.BudgetReducedFrom = first.tokens
 			res.Trace.BudgetReduceReason = reason
@@ -902,32 +857,4 @@ func (l *Librarian) newSearchExhaustion() *searchExhaustion {
 		return nil
 	}
 	return newSearchExhaustion()
-}
-
-// SetRerank turns the search reranker on or off.
-func (l *Librarian) SetRerank(on bool) {
-	l.mu.Lock()
-	l.rerankOn = on
-	l.mu.Unlock()
-}
-
-// SetCrossEncoder installs (or, with nil, removes) the rerank endpoint. Installing one
-// turns reranking on for this librarian; removing it restores the previous state exactly.
-func (l *Librarian) SetCrossEncoder(ce CrossEncoder) {
-	l.mu.Lock()
-	l.crossEncoder = ce
-	l.mu.Unlock()
-}
-
-func (l *Librarian) currentCrossEncoder() CrossEncoder {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	return l.crossEncoder
-}
-
-// RerankEnabled reports whether the search reranker will run.
-func (l *Librarian) RerankEnabled() bool {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	return l.rerankOn || l.crossEncoder != nil
 }

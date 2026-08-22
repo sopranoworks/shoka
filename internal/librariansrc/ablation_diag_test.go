@@ -55,8 +55,7 @@ type ablationArm struct {
 func ablationArms() map[string]ablationArm {
 	return map[string]ablationArm{
 		"baseline": {"baseline", func(c *libbench.Config) {
-			c.Rerank = false
-			c.RerankURL = ""
+			c.RerankURL = "" // no judge is the whole of "reranker off" now
 		}},
 		// The default names the ENDPOINT PATH, not the server root. A server root
 		// 404s on every call, and the shipped client degrades silently by design, so
@@ -64,19 +63,16 @@ func ablationArms() map[string]ablationArm {
 		// widened-fetch trajectory as the cross-encoder's doing. The probe in the loop
 		// below is what catches that.
 		"rerank": {"rerank", func(c *libbench.Config) {
-			c.Rerank = true
 			if c.RerankURL == "" {
 				c.RerankURL = "http://localhost:11444/v1/rerank"
 			}
 		}},
 		"nonotfound": {"nonotfound", func(c *libbench.Config) {
-			c.Rerank = false
-			c.RerankURL = ""
+			c.RerankURL = ""     // no judge is the whole of "reranker off" now
 			c.NotFoundOff = true // the search-exhaustion refusal, removed
 		}},
 		"novector": {"novector", func(c *libbench.Config) {
-			c.Rerank = false
-			c.RerankURL = ""
+			c.RerankURL = "" // no judge is the whole of "reranker off" now
 			c.Vector = false // no embeddings in the search path at all
 		}},
 	}
@@ -200,21 +196,14 @@ func TestAblationLive(t *testing.T) {
 				fmt.Sprintf("%s/%016x-%s.json", outDir, rep.Seed, arm.name), blob, 0o600))
 		}
 
-		// The measurement-side complement of the probe: the judge must have been
-		// CONSULTED, and never have degraded. In production a degrade costs one query
-		// its reranking and is rightly silent; in a measurement it silently swaps the
-		// arm for baseline, so here it is a failure.
-		calls, degraded := 0, 0
-		for _, row := range rep.Rows {
-			calls += row.RerankCalls
-			degraded += row.RerankDegraded
-		}
-		if cfg.RerankURL != "" {
-			require.Positive(t, calls, "arm %s: the reranker was never consulted", arm.name)
-			require.Zero(t, degraded,
-				"arm %s: %d of %d rerank attempts degraded — this arm did not measure the reranker",
-				arm.name, degraded, calls)
-		}
+		// The measurement-side complement of the probe used to be here: the judge must
+		// have been CONSULTED and never have degraded, read off the trace's per-row
+		// counters. Those counters were the LIBRARIAN's, and the librarian no longer
+		// reranks — the judge is a stage of the search derivation now
+		// (internal/storage/search.C.rerank) and what it did is in the door's log
+		// (search.RerankOutcome), not in a row. The probe above still proves the
+		// endpoint answers; what an arm cannot re-derive from a recording, it does not
+		// claim.
 
 		c := rep.Classify()
 		ac, at, dec, nf, exc := rep.Summary()
