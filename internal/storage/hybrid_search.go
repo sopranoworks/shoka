@@ -88,7 +88,7 @@ type HybridSearchResult struct {
 // It DEGRADES, never fails: an absent embedder, an unreachable one and an unreadable
 // index each return the term derivation's answer with Degraded=true and a Notice.
 func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (HybridSearchResult, error) {
-	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, false)
+	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, false, 0, nil)
 }
 
 // SearchFilesForAnswer is SearchFilesHybrid for a caller whose `limit` bounds the whole
@@ -105,11 +105,24 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 // The contract is untouched. Clause search-superset is about search_files
 // (docs/contracts/mcp-v1.md#clause-search-superset) and search_files still reaches this through
 // SearchFilesHybrid, which bounds additions only.
-func (s *FSGitStorage) SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (HybridSearchResult, error) {
-	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, true)
+//
+// # It also says how many rows the caller will READ
+//
+// `places` is how many of the answer's rows this caller puts in front of its reader, and
+// `alreadyRead` is what it has put there already during this attempt. Both are carried
+// into the QUESTION (search.Q.Reading) and the answer comes back saying which rows those
+// places go to (search.R.Reading).
+//
+// They are here rather than in the caller because the choice needs two things that never
+// cross this boundary — which documents the judge promoted, and what the meaning retrieval
+// measured across the whole answer — and a caller choosing without them was measurably
+// choosing wrongly. See search.C.reading. A caller that reads nothing passes 0 and is told
+// nothing.
+func (s *FSGitStorage) SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, places int, alreadyRead []string) (HybridSearchResult, error) {
+	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, true, places, alreadyRead)
 }
 
-func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, boundAnswer bool) (HybridSearchResult, error) {
+func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, boundAnswer bool, places int, alreadyRead []string) (HybridSearchResult, error) {
 	// The corpus is bound here and resolved when Ask opens the field. This is the
 	// last line that names a project.
 	corpus := s.corpusFor(namespace, projectName)
@@ -119,6 +132,9 @@ func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName,
 	}
 	if boundAnswer {
 		q = q.BoundingTheAnswer()
+	}
+	if places > 0 {
+		q = q.Reading(places, alreadyRead)
 	}
 
 	// The derivation. ToCvec contains ToClex, so on the ordinary path the term

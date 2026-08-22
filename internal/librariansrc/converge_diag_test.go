@@ -28,6 +28,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
@@ -92,10 +93,10 @@ func TestConvergeDiag(t *testing.T) {
 		if n > len(hits) {
 			n = len(hits)
 		}
-		top, measured := librarian.SlotSimilarityTop(hits)
+		top, measured := search.SlotSimilarityTop(slotRows(hits))
 		best := -1
 		for i := n; i < len(hits); i++ {
-			if !librarian.SlotEligible(hits[i], top, measured) {
+			if !search.SlotEligible(slotRow(hits[i]), top, measured) {
 				continue
 			}
 			if best < 0 || librarian.HitLater(hits[i], hits[best]) {

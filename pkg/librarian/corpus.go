@@ -151,6 +151,36 @@ type Corpus interface {
 	List(ctx context.Context, dir string) ([]Entry, error)
 }
 
+// ReadingCorpus is a Corpus whose ANSWER says which of its rows are the READ PLACES.
+//
+// # Why the answer decides and this package does not
+//
+// This package used to decide, in recencySlotReads: the top N rows are read, with at most
+// one of those places given to a newer row from further down. Two of the three facts that
+// choice turns on are not in a Hit and must not be — which rows the cross-encoder
+// PROMOTED, and what the meaning retrieval measured across the WHOLE answer — so once the
+// judge became a stage of the ranking (internal/storage/search.C.rerank) the rule was
+// choosing without them, and could spend its one recency place on a seat the judge had won
+// by reading the query and the passage together.
+//
+// So the rule moved to where those facts are, and what crosses back is the outcome: the
+// paths to read, in the order to read them. This interface is how a corpus that HAS a
+// ranking says so. `places` is how many rows this caller will put in front of its reader
+// and `alreadyRead` is what it has already put there, both of which are the caller's own
+// facts and travel in.
+//
+// # A corpus that does not implement it
+//
+// Reads its top `places` rows, in order. That is what the built-in fsCorpus does — it has
+// no ranking, no judge and no cosine, so there is nothing for a recency place to be chosen
+// against — and it is what the rule itself degraded to on such a corpus anyway.
+//
+// PATHS and not indices, because the guard filters between the two: a row this package
+// drops for being out-of-root, ignored or a symlink would shift every index after it.
+type ReadingCorpus interface {
+	SearchReading(ctx context.Context, query string, limit, places int, alreadyRead []string) (hits []Hit, read []string, err error)
+}
+
 // SliceLines returns the [offset, offset+limit) slice of content's lines. A
 // negative offset is clamped to 0; limit <= 0 means "to the end". Exported so a
 // product's Corpus adapter (e.g. the Shoka adapter) ranges identically to the

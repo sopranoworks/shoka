@@ -29,6 +29,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
@@ -168,7 +169,7 @@ func unconstrainedPromotes(hits []librarian.Hit, readN int) int {
 func autoReadSet(hits []librarian.Hit, readN, promoted int) []string {
 	evict := -1
 	if promoted >= 0 {
-		evict = librarian.SlotEvictee(hits, readN)
+		evict = search.SlotEvictee(readN, slotLater(hits))
 	}
 	out := make([]string, 0, readN)
 	for i := 0; i < readN; i++ {
@@ -215,7 +216,7 @@ func TestSlotAcceptance_LaterUnrelatedDocumentsDoNotStealTheSlot(t *testing.T) {
 		"the case is only meaningful if the OLD rule fails it; old auto-read set = %v", oldSet)
 
 	// GREEN — the shipped rule.
-	top, measured := librarian.SlotSimilarityTop(hits)
+	top, measured := search.SlotSimilarityTop(slotRows(hits))
 	require.True(t, measured, "the case must exercise the constrained path, not the fallback")
 	newSet := autoReadSet(hits, readN, constrainedPromotes(hits, readN, top, measured))
 	assert.Contains(t, newSet, corrective,
@@ -256,7 +257,7 @@ func constrainedPromotes(hits []librarian.Hit, readN int, top float64, measured 
 	}
 	best := -1
 	for i := readN; i < len(hits); i++ {
-		if !librarian.SlotEligible(hits[i], top, measured) {
+		if !search.SlotEligible(slotRow(hits[i]), top, measured) {
 			continue
 		}
 		if best < 0 || librarian.HitLater(hits[i], hits[best]) {

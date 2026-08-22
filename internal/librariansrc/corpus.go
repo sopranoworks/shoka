@@ -27,7 +27,7 @@ type Store interface {
 	// whole answer. It is here, on the minimal store, because it is what a search of
 	// this corpus IS — with a vector index or without one, the door degrades to the
 	// term derivation internally rather than making the adapter choose a second route.
-	SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (storage.HybridSearchResult, error)
+	SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, places int, alreadyRead []string) (storage.HybridSearchResult, error)
 	ReadFile(namespace, projectName, path string) (string, error)
 	ListFiles(namespace, projectName, path string) ([]string, map[string]time.Time, error)
 	// LastCommitTimes returns each path's last-modifying commit time — the recency
@@ -62,7 +62,7 @@ type Store interface {
 // that had to be kept in step with the path's by hand. Requiring THIS interface is
 // what makes "the adapter assembles nothing" a compile-time fact rather than a rule.
 type HybridSearcher interface {
-	SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (storage.HybridSearchResult, error)
+	SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, places int, alreadyRead []string) (storage.HybridSearchResult, error)
 }
 
 // Corpus adapts one Shoka project to librarian.Corpus.
@@ -192,7 +192,10 @@ func (c *Corpus) log() *slog.Logger {
 	return c.logger
 }
 
-var _ librarian.Corpus = (*Corpus)(nil)
+var (
+	_ librarian.Corpus        = (*Corpus)(nil)
+	_ librarian.ReadingCorpus = (*Corpus)(nil)
+)
 
 // Search returns the project's best matches for a query, ranked across BOTH the
 // lexical and the semantic half on one scale.
@@ -256,7 +259,30 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 	if hs == nil {
 		hs = c.store
 	}
-	return c.hybridSearch(ctx, hs, query, limit)
+	hits, _, err := c.hybridSearch(ctx, hs, query, limit, 0, nil)
+	return hits, err
+}
+
+// SearchReading is librarian.ReadingCorpus: the same search, plus the caller saying how
+// many of the answer's rows it will READ and which documents it has already put in front
+// of its reader — and the answer saying which rows those places go to.
+//
+// It is one more thing the QUESTION carries and one more thing the ANSWER says, and it is
+// neither a second route nor a second ranking: `places` and `alreadyRead` reach
+// search.Q.Reading through the same door, and what comes back is search.R.Reading rendered
+// as the paths it names. The librarian used to make this choice itself, from the rows,
+// without the two facts it needed — see librarian.ReadingCorpus.
+func (c *Corpus) SearchReading(ctx context.Context, query string, limit, places int, alreadyRead []string) ([]librarian.Hit, []string, error) {
+	if limit <= 0 {
+		limit = defaultSearchLimit
+	}
+	c.noteCoverage(librarian.SearchCoverage{})
+	c.noteTruncated(false)
+	var hs HybridSearcher = c.vec
+	if hs == nil {
+		hs = c.store
+	}
+	return c.hybridSearch(ctx, hs, query, limit, places, alreadyRead)
 }
 
 // hybridSearch is what a search IS here — the only route, since the second one went:
@@ -281,15 +307,15 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 // (SearchFilesForAnswer → search.Q.BoundingTheAnswer) rather than in a cut applied here
 // afterwards, which is what lets the answer's own guarantee — the newest document keeps
 // the last place — hold for both callers from one rule.
-func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query string, limit int) ([]librarian.Hit, error) {
+func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query string, limit, places int, alreadyRead []string) ([]librarian.Hit, []string, error) {
 	log := c.log()
 	log.Debug("corpus search", slog.String("methods", "hybrid"))
 	start := time.Now()
 	// The librarian asks of the whole corpus: it is answering a question, not showing a
 	// reader a window they chose, so there are no dates to narrow to.
-	res, err := hs.SearchFilesForAnswer(ctx, c.namespace, c.project, query, "content", limit, "", "")
+	res, err := hs.SearchFilesForAnswer(ctx, c.namespace, c.project, query, "content", limit, "", "", places, alreadyRead)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	c.noteCoverage(coverageOf(res.Terms, res.Degraded))
 	c.noteTruncated(res.Truncated)
@@ -304,7 +330,15 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 		slog.Bool("degraded", res.Degraded),
 		slog.Bool("truncated", res.Truncated),
 		slog.Int64("hybrid_ms", time.Since(start).Milliseconds()))
-	return hits, nil
+	// What the ANSWER said to read, as the paths it named. Nothing is chosen here: the
+	// positions are the answer's own, over its own rows, and this reads them off.
+	read := make([]string, 0, len(res.Reading))
+	for _, i := range res.Reading {
+		if i >= 0 && i < len(res.Matches) {
+			read = append(read, res.Matches[i].Path)
+		}
+	}
+	return hits, read, nil
 }
 
 // hitsFromMatches maps ranked storage matches to librarian hits, preserving R1's

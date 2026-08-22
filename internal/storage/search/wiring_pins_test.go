@@ -2,164 +2,35 @@ package search
 
 import (
 	"context"
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
-// The wiring pins (2026-08-22 directive §5).
+// The pins whose subject is the ANSWER, in the package the answer is made in.
 //
-// Each one fails if the SHIPPED path stops exercising the stage it is about. They are
-// ordinary tests, in the ordinary suite, and none of them calls a stage the production
-// derivation does not call: the subject is ToCvec and MakeResult, at the parameters
-// derive.go ships, and what is asserted is what came out of them.
-//
-// A unit test of a function whose production call site never invokes it is not one of
-// these. That distinction is the whole reason this file exists: MMR was correct and
-// unreached for four days, and the reranking seam had no caller at all outside two tests
-// — both facts invisible to a suite full of tests that called the functions directly.
+// What is here is what can only be said from inside: R carries C's order, the cut keeps
+// the newest document, and a bounded answer counts every row. The pins whose subject is
+// the SHIPPED path go through the door and live beside it (internal/storage), because a
+// pin that calls a stage cannot observe that the path calls it.
 
 // pinAxis is one document per dimension: every pair orthogonal, so a cosine between two
-// of them is zero and MMR has nothing to decline except what a fixture makes resemble
-// something.
+// of them is zero and nothing is declined except what a fixture makes resemble something.
 func pinAxis(dims, i int) []float64 {
 	v := make([]float64, dims)
 	v[i] = 1
 	return v
 }
 
-// pinQuery descends across the axes, so the cosine ranking of the axis documents is
-// simply their index: document 0 first.
-func pinQuery(dims int) []float64 {
-	v := make([]float64, dims)
-	for i := range v {
-		v[i] = float64(dims - i)
-	}
-	return v
-}
-
-// pinNear is a near-copy of axis 0: the same direction with a trace of the last one, so
-// its cosine with document 0 is above 0.999 and its cosine with the question is a hair
-// below document 0's. The relevance order would take it second. It is what MMR is for.
-func pinNear(dims int) []float64 {
-	v := make([]float64, dims)
-	v[0], v[dims-1] = 1, 0.05
-	return v
-}
-
-// TestMMRFillsTheSeatsFromTheWindow is §5's MMR pin, over the production derivation at
-// the production parameters.
+// TestMMRFillsTheSeatsFromTheWindow and TestRRFFusesBothHalvesInTheProductionPath were
+// here, and they are gone (2026-08-22 §1e). Both drove ToCvec and inspected what a stage
+// returned — a form that cannot observe the thing the exercise was about, because the pin
+// is itself a caller of the stage — and the MMR one declined a single near-copy at cosine
+// 0.9988, which every lambda in (0,1] declines, so it was satisfied by any setting.
 //
-//	2 x seats in       — the half is opened at Q.window and the retrieval is pulled to it
-//	seats out          — MMR selects that many, which is what the widening was for
-//	a redundant candidate declined — the near-copy the relevance order would have taken
-//
-// BREAK AND RESTORE (2026-08-22 §5): with n back at 0 — MMR selecting everything, which
-// is what shipped until this change — this fails on all three at once:
-//
-//	--- FAIL: TestMMRFillsTheSeatsFromTheWindow
-//	    Error: Not equal: expected: 30 actual: 60
-//	    Messages: MMR selects the seats out of the window; a set that comes back the
-//	              width of the window is a pass-through
-func TestMMRFillsTheSeatsFromTheWindow(t *testing.T) {
-	const dims = 64
-	corpus := &testCorpus{name: "mmr-pin", vec: mustVec(pinQuery(dims))}
-	// The retrieval's own ranking: document 0, then its near-copy, then the rest by
-	// cosine. Offered in that order, which is what a cosine retrieval hands over.
-	corpus.meanings = append(corpus.meanings,
-		chunkWithVec("d00.md", 0, pinAxis(dims, 0)),
-		chunkWithVec("near.md", 0, pinNear(dims)))
-	for i := 1; i < dims; i++ {
-		corpus.meanings = append(corpus.meanings, chunkWithVec(fmt.Sprintf("d%02d.md", i), 0, pinAxis(dims, i)))
-	}
-
-	q := askOf(t, corpus, "a question", 0)
-	seats := q.Seats()
-	ranked, _, err := q.ToCvec(context.Background())
-	require.NoError(t, err)
-
-	require.Equal(t, 2*seats+1, corpus.meaningsPulled,
-		"the half is opened at the window — twice the seats — and the retrieval is pulled to it")
-	require.Equal(t, seats, ranked.Len(),
-		"MMR selects the seats out of the window; a set that comes back the width of the "+
-			"window is a pass-through")
-
-	keys := ranked.Keys()
-	require.Equal(t, "d00.md", keys[0], "the top of the retrieval's own ranking is taken at every lambda")
-	require.NotContains(t, keys, "near.md",
-		"the near-copy of d00.md (cosine 0.9988 with it) is what the seats are widened to be "+
-			"able to decline; taking it would be truncation wearing MMR's name")
-	require.Contains(t, keys, fmt.Sprintf("d%02d.md", seats-1),
-		"and a document further down the relevance order took the place it would have had")
-
-	// The declining is a measurement and not a rule: the cosine that did it is real.
-	near, d00 := mustVec(pinNear(dims)), mustVec(pinAxis(dims, 0))
-	cos, cerr := vector.Cosine(near, d00)
-	require.NoError(t, cerr)
-	require.Greater(t, cos, 0.998, "the fixture's near-copy really is one (measured 0.9988)")
-}
-
-// TestRRFFusesBothHalvesInTheProductionPath is §5's RRF pin: the two halves disagree, and
-// what comes out of ToCvec is neither of them.
-//
-// BREAK AND RESTORE (2026-08-22 §5): returning one half's order from C.RRF — `return c,
-// nil` — fails it:
-//
-//	--- FAIL: TestRRFFusesBothHalvesInTheProductionPath
-//	    Error: Should not be: []string{"a.md", "b.md", "c.md", "d.md", "e.md", "f.md"}
-//	    Messages: the fused order must not be the meaning half's own
-func TestRRFFusesBothHalvesInTheProductionPath(t *testing.T) {
-	const dims = 8
-	meaning := []string{"a.md", "b.md", "c.md", "d.md", "e.md", "f.md"}
-	term := []string{"d.md", "a.md", "f.md", "b.md", "c.md", "e.md"}
-	axis := map[string]int{"a.md": 0, "b.md": 1, "c.md": 2, "d.md": 3, "e.md": 4, "f.md": 5}
-
-	corpus := &testCorpus{name: "rrf-pin", vec: mustVec(pinAxis(dims, 6))}
-	for _, p := range meaning {
-		corpus.meanings = append(corpus.meanings, chunkWithVec(p, 0, pinAxis(dims, axis[p])))
-	}
-	// The term retrieval's own ranking, BM25 descending. Its candidates carry no
-	// vector, which is the ordinary case for a document the index does not hold.
-	for i, p := range term {
-		corpus.terms = append(corpus.terms, atNoVector(p, float64(len(term)-i)))
-	}
-
-	q := askOf(t, corpus, "a question", 0)
-	ranked, _, err := q.ToCvec(context.Background())
-	require.NoError(t, err)
-	got := ranked.Keys()
-
-	require.ElementsMatch(t, meaning, got, "the fused set is the union of the two halves")
-	require.NotEqual(t, meaning, got, "the fused order must not be the meaning half's own")
-	require.NotEqual(t, term, got, "nor the term half's")
-
-	// And it is the arithmetic, not a third rule: every key's fused score is the sum of
-	// its two reciprocal ranks, and the order is that sum descending.
-	score := func(p string) float64 {
-		s := 0.0
-		for i, k := range meaning {
-			if k == p {
-				s += rrfWeight(i)
-			}
-		}
-		for i, k := range term {
-			if k == p {
-				s += rrfWeight(i)
-			}
-		}
-		return s
-	}
-	for i := 1; i < len(got); i++ {
-		require.GreaterOrEqual(t, score(got[i-1])+1e-12, score(got[i]),
-			"the fused order is the reciprocal-rank sum, descending: %s then %s", got[i-1], got[i])
-	}
-	require.Equal(t, "a.md", got[0])
-	require.Equal(t, "d.md", got[1],
-		"fourth by meaning and first by terms, which neither half says on its own")
-}
+// What replaces them puts a corpus in front of the DOOR and judges the rows:
+// storage.TestTheAnswerIsNotThirtyWaysOfSayingOneThing and
+// storage.TestBothHalvesReachTheRowsAndNeitherOrderIsTheAnswer.
 
 // TestTheAnswersRowsAreTheRankingsOrder is §5's R pin, in both of the cases §4 names: with
 // a term signal and without one.

@@ -72,6 +72,7 @@ var consumerPackages = []string{"pkg/librarian", "internal/librariansrc"}
 var sortAllowlist = map[string]string{
 	"pkg/librarian/tools.go:sort.Strings":             "the tool NAMES in a listing, not results",
 	"pkg/librarian/citations.go:sort.Strings":         "the absent/unread PATH LISTS in a citation report",
+	"pkg/librarian/served.go:sort.Strings":            "the set of paths already served, handed to the QUESTION (search.Q.Reading) so its order is a fact and not a map's iteration accident; it is an input, not an answer",
 	"pkg/librarian/temporalorder.go:sort.SliceStable": "an index slice, to compute each hit's temporal RANK LABEL; the hits are not moved",
 }
 
@@ -89,9 +90,9 @@ var sortAllowlist = map[string]string{
 // The two real violations this replaces were both in pkg/librarian and neither was a
 // `sort` call: TruncatePreservingRecency substituted the last kept hit, and
 // recencySlotSwap swapped two of them in place. Both are gone — the first moved into
-// search.C.keptAdditions, the second became a selection of indices that permutes nothing
-// (recencySlotReads) — and neither would have been caught by this rule. It catches the
-// shape that has not happened yet.
+// search.C.keptAdditions, the second into search.C.reading, which chooses read places and
+// permutes nothing — and neither would have been caught by this rule. It catches the shape
+// that has not happened yet.
 func TestNoConsumerSortsWhatItWasGiven(t *testing.T) {
 	root := moduleRoot(t)
 	for _, pkg := range consumerPackages {

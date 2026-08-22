@@ -127,6 +127,27 @@ type R struct {
 	// or narrow the dates. It is a boolean and not a count, because counting what was
 	// passed over is the walk the seats exist to avoid.
 	Truncated bool
+	// Reading is which of the rows the caller is to READ — positions in Matches, in the
+	// order they are to be read — and it is empty for a caller that asked to read none
+	// (Q.Reading, which every consumer of search_files leaves unsaid).
+	//
+	// # Why a reader needs it, and why it cannot compute it
+	//
+	// Because two of the facts the choice turns on are not in the rows and must not be.
+	// One is which documents the JUDGE promoted: a row carries what the contract says it
+	// carries and "the cross-encoder moved me" is not one of those things. The other is
+	// what the meaning retrieval measured for every candidate, which the answer reports
+	// per row but which the rule reads across the whole answer to set its own bar.
+	//
+	// A consumer that chose without them chose wrongly, measurably: it could spend its
+	// one recency place on a seat the judge had won by reading the query and the passage
+	// together (2026-08-10, the measured q005). So the choice is made where those facts
+	// are, and what crosses is the outcome.
+	//
+	// It is NOT a second ordering and it does not permute anything. Matches is the
+	// ranking's order and stays it; these are positions in that order, and a document
+	// promoted into a read place is still listed exactly where the ranking put it.
+	Reading []int
 }
 
 // DefaultAdditions bounds the number of ranked additions when the caller asked for no
@@ -182,10 +203,15 @@ func (c C) MakeResult() R {
 		return R{}
 	}
 	held, past := c.arranged(c.q.in.limit)
+	rows := c.rows(held)
 	return R{
-		Matches:   c.rows(held),
+		Matches:   rows,
 		Terms:     c.cov,
 		Truncated: c.cut || past,
+		// Over the candidates the answer holds and the rows made from them, index for
+		// index, so a position here is a position in Matches without anything being
+		// looked up.
+		Reading: c.reading(held, rows),
 	}
 }
 

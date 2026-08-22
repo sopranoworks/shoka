@@ -197,285 +197,69 @@ func listDispatch(g *Guard, c Corpus) toolFunc {
 	}
 }
 
-// recencySlotCount is the bounded number of auto-read slots reserved for the
-// most-recently-dated match. Exactly one, ever (redesign §2.3): the recency slot may
-// displace at most a single relevance slot, and only when strictly newer — which is
-// what prevents the bury-foundational-docs regression.
-const recencySlotCount = 1
-
 // docDateLabel returns a hit's YYYY-MM-DD recency label. It delegates to DateLabel
 // (filename-prefix primary, commit-time fallback) so the annotation and the
 // recency-slot selection share one date source.
 func docDateLabel(h Hit) string { return DateLabel(h) }
 
-// slotRelevanceBand is how far below the best cosine in a result set a document may
-// sit and still be allowed to win the recency slot.
+// readingPlaces is which rows this dispatch reads, as positions in `approved`.
 //
-// It is the midpoint of a measured separation, not a tuned constant. On the 2026-08-06
-// reproduction pair the document that SHOULD win the slot sat 0.008 and 0.035 below
-// the best hit on the two queries; the unrelated newer document that actually took it
-// sat 0.156 and 0.219 below. 0.10 is as near the middle of 0.035…0.156 as a round
-// number gets, so it carries roughly equal margin against admitting the wrong document
-// and against excluding the right one. A band sweep at 0.02/0.05/0.08/0.10/0.15/0.20
-// is in TestSlotConstraintDiag; 0.02 silences the slot entirely and 0.20 restores most
-// of the defect.
+// # It decides nothing
 //
-// A RELATIVE band, not an absolute floor: cosines are not comparable across queries —
-// f68a162 measured a working query's spread at 0.0966 against a failing one's 0.0246 —
-// so "within this far of the best answer we found" is a question the numbers can
-// answer, and "above 0.6" is not.
-const slotRelevanceBand = 0.10
-
-// slotBandEpsilon absorbs binary floating-point representation error at the band's edge.
-// Neither 0.1 nor 0.7 nor 0.8 is exactly representable, and 0.8 - 0.7 evaluates to
-// 0.10000000000000009 — strictly greater than 0.1 — so a document sitting exactly one
-// band below the best would be rejected by an exact comparison, for reasons that have
-// nothing to do with relevance. The tolerance is far smaller than any cosine difference
-// that could matter and makes the constant mean what it says.
-const slotBandEpsilon = 1e-9
-
-// SlotSimilarityTop returns the best cosine in a result set, and whether any similarity
-// was measured in it at all.
+// `said` is what the ANSWER said to read, in the order to read it — the outcome of
+// internal/storage/search.C.reading, which is where the rule lives now. This translates
+// it: each path is looked up in the set the guard left standing, and one that is not
+// there (dropped as out-of-root, ignored or a symlink) is passed over rather than
+// substituted for. A duplicate is passed over too, because a place spent twice on one
+// document is a place spent on nothing.
 //
-// It returns the TOP rather than a precomputed floor so eligibility can be decided on
-// the GAP (top - candidate <= band), which is what the rule actually says. Subtracting
-// first and comparing against the difference is not the same thing in binary floating
-// point: 0.80 - 0.10 is 0.7000000000000001, so a candidate at exactly 0.70 — a document
-// precisely one band below the best — would be rejected by a floor comparison and
-// admitted by a gap comparison. The gap is the honest reading of "within 0.10 of the
-// best", and the boundary test pins it.
+// What is left over — an answer that said nothing, or said fewer places than there are —
+// is filled from the top of the ranking in order, skipping what is already being read.
+// That is also the whole behaviour for a corpus with no ranking to speak from
+// (librarian.ReadingCorpus, which fsCorpus does not implement): its top `readN` rows.
 //
-// Exported alongside SlotEligible so the retrieval diagnostic that chose the band can
-// evaluate the SHIPPING rule rather than a copy of it — a replica of a selection rule
-// is exactly what drifts, and this pair is small enough that exporting it is cheaper
-// than maintaining the copy.
-func SlotSimilarityTop(hits []Hit) (top float64, measured bool) {
-	for _, h := range hits {
-		if h.Similarity != nil && (!measured || *h.Similarity > top) {
-			top, measured = *h.Similarity, true
+// # What went, and where it went
+//
+// recencySlotReads, and the four rules under it (SlotSimilarityTop, SlotEligible,
+// SlotEvictee, the relevance band). They are internal/storage/search.C.reading now,
+// unchanged in substance and with two things they did not have here: the set of rows the
+// JUDGE promoted — which a Hit does not carry and must not — and the meaning retrieval's
+// measurements across the whole answer. The first is why they moved: `protected` was lost
+// when the judge became a stage of the ranking, and a rule that cannot see the judge's
+// promotions will eventually spend one.
+func readingPlaces(approved []Hit, readN int, said []string) []int {
+	if readN <= 0 || len(approved) == 0 {
+		return nil
+	}
+	if readN > len(approved) {
+		readN = len(approved)
+	}
+	at := make(map[string]int, len(approved))
+	for i, h := range approved {
+		if _, dup := at[h.Path]; !dup {
+			at[h.Path] = i
 		}
 	}
-	return top, measured
-}
-
-// SlotEligible reports whether a hit may WIN the recency slot: it must carry a date,
-// and — when the result set has semantic scores at all — it must be within
-// slotRelevanceBand of the best one. top and measured come from SlotSimilarityTop.
-//
-// # Why relevance-constrained recency
-//
-// The slot used to range over every dated hit and take the newest, with no reference
-// to whether that document was about the question. That made every improvement to
-// retrieval a regression: each widening of the candidate pool is another chance that
-// something newer but unrelated takes the one slot reserved for a document that
-// corrects an earlier one. Measured over 12 real queries as the pool widened, the slot
-// promoted an off-query document 4, then 8, then 8, then 8 times (2026-08-06 bisection
-// §2.5); on the reproduction pair it went to a report about adopting an event struct
-// while the corrective fell out of the auto-read set (§2.1). Narrowing retrieval to fix
-// that would throw away the recall those commits bought — the award was wrong, not the
-// search.
-//
-// # Why not lexical presence, which was tried first
-//
-// Hit.Lexical is non-nil exactly when a document is in the query's BM25 result set, and
-// that looked like the cheapest honest answer to "is this about what was asked". It was
-// MEASURED AND REJECTED: on the real corpus BM25 returns a score for very nearly
-// everything a multi-word query retrieves — the document that stole the slot scored
-// 6.81 while the corrective scored 8.58 — so the rule was byte-identical to the old one
-// on all 12 queries and on both reproduction queries. Cosine distance separates the two
-// where term presence does not.
-//
-// # The case that must NOT be read as "irrelevant"
-//
-// UNMEASURED (measured false): a corpus with no semantic half — fsCorpus, any
-// embedder-less deployment. Every hit has a nil Similarity, which is byte-identical to
-// "nothing was close enough", and treating it that way would silently switch the slot
-// off for those deployments. An absent measurement must not disable a working feature,
-// so every dated hit stays eligible and the behaviour is exactly what it was before
-// this existed. The constraint is therefore INERT without a vector index — a stated
-// limit, not an oversight.
-//
-// A hit with no Similarity inside a set that HAS them is a document with no stored
-// vector yet — freshly written, not embedded. It is ineligible, and that is a real cost
-// worth naming: a just-written corrective cannot win the slot until the embedder
-// catches up. The window is one vector-worker pass, and the document is still returned
-// and still visible as a dated "Other result" that the prompt tells the model to read;
-// only the automatic promotion waits. Admitting it instead would reopen the hole for
-// precisely the newest, least-vetted documents.
-//
-// The bar the candidate must clear — the newest hit already inside the top readN — is
-// deliberately NOT constrained. It is not a candidate; it is the statement "everything
-// being read already is at least this recent", which is true whether or not those
-// documents are relevance-competitive.
-func SlotEligible(h Hit, top float64, measured bool) bool {
-	if DateLabel(h) == "" {
-		return false // no date signal — can never win the slot
-	}
-	if !measured {
-		return true // unmeasured: behave exactly as before the constraint existed
-	}
-	if h.Similarity == nil {
-		return false // in a scored set, an unscored document cannot be shown competitive
-	}
-	return top-*h.Similarity <= slotRelevanceBand+slotBandEpsilon
-}
-
-// SlotEvictee picks WHICH auto-read slot a promotion spends: the temporally OLDEST hit
-// among the top readN, never the single best relevance hit.
-//
-// # The measured failure
-//
-// The slot used to spend index readN-1 — the lowest-ranked auto-read slot, whoever
-// happened to be standing there. Relevance rank says nothing about recency, and on the
-// query the Order-ID question actually issues, `rohrpost Order ID`, the document standing
-// there was the answer:
-//
-//	1  2026-07-20  sim=0.646  directives/…-verify-create-order-parent-authorization.md
-//	2  2026-07-20  sim=0.640  directives/…-fix-create-order-parent-scope.md
-//	3  2026-07-22  sim=0.644  reports/2026-07-22-unify-order-id-minting-complete.md   <- EVICTED
-//	4  2026-07-24  sim=0.638  reports/2026-07-24-adopt-rohrpostlink-event-struct-complete.md  <- promoted
-//
-// A report about event plumbing that mentions minting once displaced the document that
-// settles the question, and ten of ten cold runs then answered from the superseded
-// investigation (2026-08-07 §3.2). The document thrown out was the NEWEST hit inside the
-// top N — the very hit the promotion's own comparison had just used as its bar. The slot
-// asked "is anything outside newer than the newest inside?", was told yes, and paid for
-// the answer by deleting the newest inside.
-//
-// # The rule, and why this one
-//
-// The slot spends one auto-read place on recency. The place it should give up is the one
-// carrying the LEAST recency — not the one carrying the least relevance, and above all not
-// the one carrying the most recency. Evicting the oldest makes "never evict the newest
-// inside the top N" a theorem rather than a special case: the oldest and the newest are the
-// same hit only when the top N is temporally uniform, and then no ordering information is
-// being destroyed because there is none.
-//
-// Index 0 is excluded. Something has to be inviolable or a recency award could delete the
-// single best relevance hit, and the best hit is the one the whole ranking exists to find.
-// With readN = 3 that leaves two candidates, which is enough for the rule to have an effect
-// while keeping the "at most one displacement" bound intact.
-//
-// # Two rules NOT adopted, both rejected on evidence
-//
-//   - "Never promote something less relevant than what it evicts." It breaks the acceptance
-//     case this slot exists for: a corrective is normally slightly LESS relevant than the
-//     hits it corrects, which is precisely why it sits outside the top N and needs a slot.
-//     Measured in 2026-08-06 §1.1 and re-confirmed here.
-//   - "Decline whenever the evictee would be the newest inside the top N", the narrower
-//     rule named in 2026-08-07 §9. It fixes `rohrpost Order ID` and BREAKS the same
-//     acceptance case: there the newest hit inside the top N sits at index readN-1 too, so
-//     declining leaves the corrective unread. Evicting the oldest reaches the same outcome
-//     on the failing query without giving up the case the slot is for — and on the
-//     acceptance corpus it additionally keeps the stale document the corrective corrects,
-//     which is the separate 2026-08-06 §5.3 item 2 defect.
-//
-// Nothing about the PROMOTION changes: same relevance band, same strictly-newer bar, same
-// single displacement. Only the seat it takes.
-// Exported for the same reason SlotEligible and SlotSimilarityTop are: the retrieval
-// diagnostics and the acceptance case must evaluate the SHIPPING rule, not a copy of it
-// that can drift away from it silently.
-func SlotEvictee(approved []Hit, readN int) int {
-	oldest := -1
-	for i := 1; i < readN; i++ {
-		// "Not strictly later than the incumbent" — so a temporal TIE advances the
-		// choice and the LOWEST-RANKED of the tied hits wins. On a set carrying no
-		// ordering information at all (equal days, equal or absent commit times) that
-		// is index readN-1, which is exactly what this function used to be: with no
-		// recency to compare, the rule degrades to the old behaviour rather than to an
-		// arbitrary one.
-		if oldest < 0 || !HitLater(approved[i], approved[oldest]) {
-			oldest = i
-		}
-	}
-	if oldest < 0 {
-		return readN - 1
-	}
-	return oldest
-}
-
-// recencySlotReads is which rows the search tool AUTO-READS: the top readN of what the
-// ranking handed over, with at most one of those places given to a newer document from
-// further down (the bounded recency slot, redesign §2.3).
-//
-// # It selects; it does not reorder
-//
-// It returns INDICES into `approved`, and `approved` is untouched. That is the whole
-// difference between this and the recencySlotSwap it replaces, which swapped two rows of
-// the result list in place — a consumer permuting an order the ranking had decided,
-// three stages after the ranking decided it. What a consumer may do with an answer is
-// read it; a document promoted into a read place is still listed where the ranking put
-// it, and the document it displaced is still listed where the ranking put that.
-//
-// # When it fires
-//
-// If an ELIGIBLE hit (SlotEligible) OUTSIDE the top readN is strictly newer (by
-// DateLabel, then commit time) than EVERY hit within the top readN, it takes the read
-// place SlotEvictee chooses — the temporally oldest, never index 0 — so its content is
-// read; exactly one place moves (recencySlotCount = 1). It does nothing when the newest
-// is already in the top places, when the best outside date is not strictly greater, or
-// when dates are unknown. That bound is what prevents burying foundational documents: a
-// stable-topic query whose top relevance hits are already the newest spends nothing.
-//
-// # served
-//
-// Paths whose content this attempt has already put in front of the model are not
-// eligible. The slot's purpose is that a newer document is actually READ; promoting an
-// already-served document renders as an already-served marker, so the slot would spend a
-// place to display a marker — strictly worse than either document's content.
-//
-// # What went, and what it cost
-//
-// `protected` went: the paths the cross-encoder had PICKED for this query, which the
-// slot declined to evict. It went because the librarian no longer runs a cross-encoder —
-// the judge is a stage of the ranking now (internal/storage/search.C.rerank), and which
-// documents it promoted is not a fact that crosses the boundary; a Hit carries what the
-// contract says it carries, and "the judge moved me" is not one of those things.
-//
-// The cost is real and is stated rather than smoothed over: where the judge seated a
-// document at the oldest non-first read place, the slot may now spend that place on a
-// newer document, and the judge's document is listed rather than read. It is bounded to
-// one place, the displaced document stays in the answer at its own position, and the two
-// temporal gates — which are what this rule exists for — are what hold it.
-func recencySlotReads(approved []Hit, readN int, served func(string) bool) []int {
 	reads := make([]int, 0, readN)
-	for i := 0; i < readN; i++ {
-		reads = append(reads, i)
-	}
-	if recencySlotCount == 0 || readN <= 0 || readN >= len(approved) {
-		return reads
-	}
-	if served == nil {
-		served = func(string) bool { return false }
-	}
-	// Newest of the top readN relevance hits, by the temporal comparator (filename
-	// day, then commit time for same-day ties).
-	topBest := 0
-	for i := 1; i < readN; i++ {
-		if HitLater(approved[i], approved[topBest]) {
-			topBest = i
+	taken := make(map[int]bool, readN)
+	for _, p := range said {
+		if len(reads) == readN {
+			break
 		}
-	}
-	// The best cosine is taken over the WHOLE set, so the bar is the same number
-	// whichever hit is being judged.
-	top, measured := SlotSimilarityTop(approved)
-	// Newest ELIGIBLE hit strictly outside the top readN. An already-served outsider
-	// is not eligible: its promotion would render as a marker, not content.
-	best := -1
-	for i := readN; i < len(approved); i++ {
-		if !SlotEligible(approved[i], top, measured) || served(approved[i].Path) {
+		i, ok := at[p]
+		if !ok || taken[i] {
 			continue
 		}
-		if best < 0 || HitLater(approved[i], approved[best]) {
-			best = i
+		taken[i] = true
+		reads = append(reads, i)
+	}
+	for i := 0; i < len(approved) && len(reads) < readN; i++ {
+		if taken[i] {
+			continue
 		}
+		taken[i] = true
+		reads = append(reads, i)
 	}
-	// Fire only when the best outsider is STRICTLY later than the newest top slot;
-	// a true tie (equal day AND equal/zero commit time) is not later ⇒ declines.
-	if best < 0 || !HitLater(approved[best], approved[topBest]) {
-		return reads
-	}
-	reads[SlotEvictee(approved, readN)] = best
 	return reads
 }
 
@@ -568,7 +352,21 @@ func searchDispatch(g *Guard, c Corpus, sx *searchExhaustion, mem *servedMemo) t
 		//
 		// The not-found detector's window is unaffected and always was the caller's
 		// limit, which is now the only number in this function.
-		hits, err := c.Search(ctx, args.Query, args.Limit)
+		//
+		// A corpus that HAS a ranking is asked for the read places with the answer
+		// (ReadingCorpus): which rows are read is decided from what the judge promoted
+		// and what the meaning retrieval measured, and neither of those is in a Hit.
+		// One that has not answers the plain Search and its top places are read.
+		var (
+			hits     []Hit
+			readSaid []string
+			err      error
+		)
+		if rc, ok := c.(ReadingCorpus); ok {
+			hits, readSaid, err = rc.SearchReading(ctx, args.Query, args.Limit, autoReadCount, mem.heldPaths())
+		} else {
+			hits, err = c.Search(ctx, args.Query, args.Limit)
+		}
 		// Read coverage IMMEDIATELY after the search, before anything else can call
 		// Search again — the corpus holds it for its most recent call only.
 		//
@@ -623,18 +421,16 @@ func searchDispatch(g *Guard, c Corpus, sx *searchExhaustion, mem *servedMemo) t
 			readN = len(approved)
 		}
 
-		// Bounded recency slot (redesign §2.3): if the single newest-dated match is
-		// beyond the auto-read cut AND strictly newer than the top slots, it is READ in
-		// place of one of them, so a later document that reverses an earlier one
-		// actually reaches the model (paired with the ranking's own guarantee that the
-		// newest match survives the answer's cut — search.C.keptAdditions).
+		// Which rows are read. The ANSWER said so (search.C.reading, reached through
+		// ReadingCorpus above) and this translates what it said into positions in the
+		// set the guard left standing — by PATH, because the guard may have dropped a
+		// row and every index after it would then name a different document.
 		//
-		// It chooses which rows are read. It does not touch the row order: `approved`
-		// is what the ranking handed over and this function is a consumer, so the one
-		// thing it may not do is permute it. What comes back is the auto-read set as
-		// INDICES into that order, and the rest of this dispatch reads them and lists
-		// the others exactly where the ranking put them.
-		reading := recencySlotReads(approved, readN, mem.held)
+		// It selects; it does not reorder. `approved` is what the ranking handed over
+		// and this function is a consumer, so the one thing it may not do is permute it:
+		// a document promoted into a read place is still listed where the ranking put
+		// it, and so is the one whose place it took.
+		reading := readingPlaces(approved, readN, readSaid)
 
 		// Temporal position within THIS result set, computed once over the final set,
 		// so the ranks describe exactly the documents the model is about to be shown

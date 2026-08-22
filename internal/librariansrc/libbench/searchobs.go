@@ -84,6 +84,17 @@ type searchObserver struct {
 	best  map[string]int
 }
 
+// The capabilities this wrapper must forward, asserted where it is defined rather than
+// discovered when a gate goes red. Forgetting one is not a compile error by itself — the
+// librarian type-asserts, so a missing method is a silent fall-back — and both of the two
+// times it happened it cost a red gate and a bisection.
+var (
+	_ librarian.Corpus                = (*searchObserver)(nil)
+	_ librarian.ReadingCorpus         = (*searchObserver)(nil)
+	_ librarian.LexicalCoverage       = (*searchObserver)(nil)
+	_ librarian.LexicalCoverageWindow = (*searchObserver)(nil)
+)
+
 func newSearchObserver(inner librarian.Corpus, s *storage.FSGitStorage, ns, proj string) *searchObserver {
 	return &searchObserver{inner: inner, store: s, ns: ns, proj: proj, start: time.Now()}
 }
@@ -119,6 +130,35 @@ func (o *searchObserver) searchCount() int {
 
 func (o *searchObserver) Search(ctx context.Context, query string, limit int) ([]librarian.Hit, error) {
 	hits, err := o.inner.Search(ctx, query, limit)
+	o.observe(ctx, query, limit, hits, err)
+	return hits, err
+}
+
+// SearchReading forwards librarian.ReadingCorpus.
+//
+// Forwarded for the same reason CoverageOfLastSearch is, and it is the same defect if it
+// is not — measured on 2026-08-22, when it was not: both temporal gates went red because
+// the loop fell back to reading the top three rows, so the recency place the ANSWER had
+// chosen never reached it, and the corrective was listed instead of read. A wrapper that
+// does not forward an optional capability is indistinguishable from a corpus that never
+// had it.
+//
+// An inner corpus that does not implement it answers the plain Search and names no read
+// places, which is what the caller does with a corpus of its own.
+func (o *searchObserver) SearchReading(ctx context.Context, query string, limit, places int, alreadyRead []string) ([]librarian.Hit, []string, error) {
+	rc, ok := o.inner.(librarian.ReadingCorpus)
+	if !ok {
+		hits, err := o.Search(ctx, query, limit)
+		return hits, nil, err
+	}
+	hits, read, err := rc.SearchReading(ctx, query, limit, places, alreadyRead)
+	o.observe(ctx, query, limit, hits, err)
+	return hits, read, err
+}
+
+// observe records one search: what it returned, the score shape of the ranking behind it,
+// and where any watched document landed.
+func (o *searchObserver) observe(ctx context.Context, query string, limit int, hits []librarian.Hit, err error) {
 
 	ev := SearchEvent{Query: query, StepsMS: time.Since(o.start).Milliseconds()}
 	ev.Returned = len(hits)
@@ -182,7 +222,6 @@ func (o *searchObserver) Search(ctx context.Context, query string, limit int) ([
 		}
 	}
 	o.mu.Unlock()
-	return hits, err
 }
 
 func (o *searchObserver) Read(ctx context.Context, path string, offset, limit int) ([]byte, error) {

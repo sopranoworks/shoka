@@ -231,6 +231,39 @@ type field struct {
 	// answer is made, so the cut and the guarantee that goes with it
 	// (C.keptAdditions) are in one place for both kinds of caller.
 	answerBound bool
+	// readPlaces is how many of the answer's rows the caller will READ rather than list,
+	// and 0 — the search_files tool, the web UI, anything with a reader who can scroll —
+	// means the question has no read places and the answer says nothing about them.
+	//
+	// It is the caller's number, like `limit`, and it is here for the same reason: what
+	// the answer OFFERS and which of it the caller reads are two decisions, and both of
+	// them need what only the derivation has. See C.reading.
+	readPlaces int
+	// served is what the caller has already put in front of its reader during this
+	// attempt, as a set of paths.
+	//
+	// A set and not a predicate: the field is a value and everything on it is fixed when
+	// the question is accepted, and a callback would let a caller's state change under a
+	// derivation that had already begun. What it is used for is one condition of one rule
+	// (C.reading) — a row already shown cannot win the recency place, because promoting
+	// it would spend that place on a marker saying it was already shown.
+	served map[string]struct{}
+	// verdicts is what the judge has already said, in THIS field.
+	//
+	// It is a pointer, and it is the one member here that is not a value. That is what
+	// the cache IS: a field is opened once, every Q derived from it (Q.embedded,
+	// Q.BoundingTheAnswer) and every C made within it copy this struct, and they must
+	// all reach the SAME verdicts or a cache that was written by one copy would be
+	// invisible to the next. When the field goes, so does this — there is no registry,
+	// no global map and nothing keyed by a corpus, so a verdict cannot outlive the
+	// question it was a verdict about.
+	//
+	// Nothing outside can see it. The type is unexported, this member is unexported, no
+	// accessor returns one, no configuration names it and no outcome counts it: a
+	// consumer cannot tell whether a hit or a call produced the order it was handed,
+	// which is the whole point — a cache a consumer can observe is a stage a consumer
+	// can reason about, and that is outside the path again.
+	verdicts *verdicts
 	// within is which part of the corpus is being looked at: the range of dates a
 	// document's name may carry for this question to be asked of it.
 	//
@@ -241,4 +274,12 @@ type field struct {
 	// narrowed search a different field: sameField compares it, so the candidates of
 	// two differently-narrowed searches never meet.
 	within Within
+}
+
+// servedAlready is whether the caller has already put this document in front of its
+// reader. A question that said nothing about it answers false everywhere, which is what
+// makes the condition inert for every caller that does not read rows at all.
+func (q Q) servedAlready(path string) bool {
+	_, yes := q.in.served[path]
+	return yes
 }

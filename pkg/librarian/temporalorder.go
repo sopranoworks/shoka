@@ -44,8 +44,8 @@ import (
 // to state. Tied hits — neither later than the other under HitLater — share a rank, so
 // the annotation never asserts an order the corpus cannot support.
 //
-// Exported for the same reason SlotEligible and SlotEvictee are: a test or diagnostic
-// that wants to evaluate this rule must evaluate the SHIPPED one, not a copy that drifts.
+// It is exported so that a test or a diagnostic that wants to evaluate this rule
+// evaluates the SHIPPED one rather than a copy that drifts away from it silently.
 func TemporalRanks(hits []Hit) (ranks []int, dated int) {
 	ranks = make([]int, len(hits))
 	idx := make([]int, 0, len(hits))

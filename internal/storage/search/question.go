@@ -230,6 +230,7 @@ func Ask(corpus Corpus, phrase, searchIn string, mode Mode, limit int, from, to 
 		mode:     mode,
 		limit:    limit,
 		seats:    seats,
+		verdicts: &verdicts{},
 		within:   within,
 	}}, nil
 }
@@ -284,6 +285,35 @@ func (q Q) Seats() int { return q.in.seats }
 func (q Q) BoundingTheAnswer() Q {
 	out := q
 	out.in.answerBound = true
+	return out
+}
+
+// Reading is this same question, asked by a caller that will READ some of the answer's
+// rows rather than list them all: how many places it has for reading, and which documents
+// it has already put in front of its reader during this attempt.
+//
+// It is the second thing a caller says about what kind of caller it is (the first is
+// BoundingTheAnswer), and it is said in the QUESTION for the same reason: which rows are
+// read is decided from what the JUDGE promoted and what the meaning retrieval MEASURED,
+// neither of which crosses the boundary, so the decision is the derivation's and the
+// numbers it needs have to arrive with the question. What comes back is the outcome —
+// R.Reading, positions in the rows — and the caller reads what it is told to read.
+//
+// A caller that reads nothing says nothing: places <= 0 leaves the answer with no read
+// places at all, which is every consumer of search_files.
+//
+// The served paths are COPIED. A question is a value and its field is fixed when it is
+// accepted; a caller that went on mutating the set it handed over would be changing the
+// world a derivation had already begun in.
+func (q Q) Reading(places int, alreadyRead []string) Q {
+	out := q
+	out.in.readPlaces = places
+	if len(alreadyRead) > 0 {
+		out.in.served = make(map[string]struct{}, len(alreadyRead))
+		for _, p := range alreadyRead {
+			out.in.served[p] = struct{}{}
+		}
+	}
 	return out
 }
 

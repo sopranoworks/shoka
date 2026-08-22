@@ -32,6 +32,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
@@ -199,10 +200,10 @@ func TestRerankLandingDiag(t *testing.T) {
 		if readN > len(ordered) {
 			readN = len(ordered)
 		}
-		top, measured := librarian.SlotSimilarityTop(ordered)
+		top, measured := search.SlotSimilarityTop(slotRows(ordered))
 		best := -1
 		for i := readN; i < len(ordered); i++ {
-			if !librarian.SlotEligible(ordered[i], top, measured) {
+			if !search.SlotEligible(slotRow(ordered[i]), top, measured) {
 				continue
 			}
 			if best < 0 || librarian.HitLater(ordered[i], ordered[best]) {
@@ -224,7 +225,7 @@ func TestRerankLandingDiag(t *testing.T) {
 				ordered[best].Path, best+1, readN, ordered[bar].Path)
 		default:
 			t.Logf("  [7] RECENCY SLOT: promotes %s (rank %d), evicting seat %d",
-				ordered[best].Path, best+1, librarian.SlotEvictee(ordered, readN)+1)
+				ordered[best].Path, best+1, search.SlotEvictee(readN, slotLater(ordered))+1)
 		}
 		// Eligibility of the target specifically, whatever the slot decides.
 		for i, h := range ordered {
@@ -232,7 +233,7 @@ func TestRerankLandingDiag(t *testing.T) {
 				continue
 			}
 			t.Logf("      target at rank %d: dated %q eligible=%v",
-				i+1, librarian.DateLabel(h), librarian.SlotEligible(h, top, measured))
+				i+1, librarian.DateLabel(h), search.SlotEligible(slotRow(h), top, measured))
 		}
 
 		t.Logf("\n  [8] AUTO-READ SET (top %d):", readN)
