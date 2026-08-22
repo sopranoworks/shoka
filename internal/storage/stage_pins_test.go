@@ -481,19 +481,14 @@ func stageWalkedRows(res HybridSearchResult) int {
 // TestAFullPoolIsNotACutAnswer is about which side's mark C.Then inherits and drives the
 // set directly.
 //
-// The RANKED halves' seats are a different matter:
-// they cannot be told from `limit` at R. A field's seats are
-// max(limit, candidateSeats) (search.Ask), so they are never fewer than the limit, and the
-// answer offers at most `limit` additions — so whichever of the two is smaller, it is
-// always the limit that bites, and a pool opened wider or narrower changes nothing a
-// reader can see. What a wider pool changes is which documents the fusion and the judge
-// have in front of them, and that is what the pins on the fusion and on the judge are for.
-// So the seats pinned here are the ones that bound an ANSWER, which is the substring
-// derivation's.
+// The RANKED halves' seats are a different matter and are not this pin's: the seats
+// pinned here are the ones that bound an ANSWER, which is the substring derivation's.
+// The halves' seats are a
+// derivation of `limit` (search.seatsFor) and they ARE visible at R, in what a row
+// says found it: TestTheSeatsFollowTheLimitAndAreVisibleInWhatFoundARow.
 //
-// With Q.ToCexact's set opened unbounded —
-// q.candidates(1<<20, theAnswer), the seats removed and nothing else touched — the
-// answer is not bounded by the seats.
+// With Q.ToCexact's set opened unbounded — q.candidates(1<<20, theAnswer),
+// the seats removed and nothing else touched — the answer is not bounded by the seats.
 func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
 	const corpus = search.PhraseSeats + 13
 	s := stageBulkCorpus(t, corpus, 0)
@@ -514,13 +509,16 @@ func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
 		// (docs/contracts/mcp-v1.md#clause-search-limit), so neither of the two numbers a
 		// reader controls — the corpus's size or their own limit — decides how many of
 		// these the answer holds. The derivation's seats do.
+		//
+		// It is an EQUALITY. Nothing outside the seats carries provenance —
+		// TestProvenanceDoesNotRunPastTheSeats is that property on its own — so the
+		// number here is exact.
 		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj",
 			stageBulkQuery, "content", 1, "", "")
 		require.NoError(t, err)
-		require.Greater(t, len(res.Matches), 1,
-			"asked for one, and a substring match is exempt from the number asked for")
-		require.Less(t, len(res.Matches), corpus,
-			"and the answer is not the corpus either: %d documents match", corpus)
+		require.Equal(t, search.PhraseSeats, stageWalkedRows(res),
+			"asked for one, and the substring derivation's seats are what decided: "+
+				"%d documents match and the walk's rows are exactly its seats", corpus)
 		require.True(t, res.Truncated)
 	})
 }

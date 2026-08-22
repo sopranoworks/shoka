@@ -44,9 +44,9 @@ func TestTheGateRejects(t *testing.T) {
 		for i := 0; i < q.Seats(); i++ {
 			require.NoError(t, c.admit(chunkOf(string(rune('a'+i))+".md", 0), 1))
 		}
-		require.Equal(t, candidateSeats, c.Len())
+		require.Equal(t, seatsFor(0), c.Len())
 		require.ErrorIs(t, c.admit(chunkOf("one-too-many.md", 0), 1), ErrNoSeat)
-		require.Equal(t, candidateSeats, c.Len(),
+		require.Equal(t, seatsFor(0), c.Len(),
 			"the seat limit is the gate's, not a trim performed afterwards")
 	})
 }
@@ -67,13 +67,19 @@ func TestAdmissionOrderIsTheRanking(t *testing.T) {
 		"the retrieval's order is the ranking; the gate does not second-guess it")
 }
 
-// TestTheSeatLimitIsTheFieldsAndNotTheCallers pins where the bound lives. A caller
-// asking for more than the pool moves the seats; a caller asking for fewer does not
-// narrow them, because the fusion needs the pool.
-func TestTheSeatLimitIsTheFieldsAndNotTheCallers(t *testing.T) {
-	require.Equal(t, candidateSeats, askOf(t, &testCorpus{}, "q", 0).Seats())
-	require.Equal(t, candidateSeats, askOf(t, &testCorpus{}, "q", 3).Seats())
-	require.Equal(t, 500, askOf(t, &testCorpus{}, "q", 500).Seats())
+// TestTheSeatsAreDerivedFromTheLimit pins the derivation. A field's seats are not a
+// number the caller's `limit` is compared against — they FOLLOW it, poolPerRow per row
+// the answer offers, and a caller that names no limit is offering DefaultAdditions rows.
+//
+// What stood here was the opposite property, that a caller asking for fewer rows did not
+// narrow the pool, which is the max(limit, seatsFor(0)) this replaced.
+func TestTheSeatsAreDerivedFromTheLimit(t *testing.T) {
+	require.Equal(t, poolPerRow*DefaultAdditions, askOf(t, &testCorpus{}, "q", 0).Seats(),
+		"no limit named is DefaultAdditions rows, and the pool follows from that")
+	require.Equal(t, poolPerRow*3, askOf(t, &testCorpus{}, "q", 3).Seats(),
+		"a small answer is selected from a small pool")
+	require.Equal(t, poolPerRow*500, askOf(t, &testCorpus{}, "q", 500).Seats(),
+		"and a large one from a large pool: there is no case where the limit exceeds it")
 }
 
 // TestACandidateSaysWhichFileAndWhichPart. A candidate refers to a chunk, and the
