@@ -191,9 +191,10 @@ func (s *FSGitStorage) ListFilesSince(namespace, projectName, since string) ([]F
 // is in this corpus" for a measurement nobody made is the one thing Coverage.Known
 // exists to prevent.
 func (s *FSGitStorage) SearchFiles(namespace, projectName, query, searchIn, from, to string) (Answer, error) {
-	// The corpus is bound here and resolved when Ask opens the field. As on the
-	// hybrid door, this is the last line that names a project.
-	corpus := s.corpusFor(namespace, projectName)
+	// The search's record is bound to the project's corpus here and resolved when Ask
+	// opens the field. As on the hybrid door, this is the last line that names a
+	// project.
+	corpus := s.corpusFor(namespace, projectName).forOneSearch()
 	q, err := search.Ask(corpus, query, searchIn, search.ModeExact, 0, from, to)
 	if err != nil {
 		return Answer{}, err
