@@ -26,7 +26,7 @@ func readingOf(t *testing.T, places int, served []string, docs []slotDoc) ([]str
 	t.Helper()
 	corpus := &testCorpus{name: "reading", byMeaning: map[string]Retrieved{}}
 	q := askOf(t, corpus, "a question", 0).Reading(places, served)
-	c := q.candidates(answerSeats, theAnswer)
+	c := q.candidates(q.answerSeats(), theAnswer)
 	for _, d := range docs {
 		ch := namedChunk(t, d.path, 0, "text")
 		require.NoError(t, c.admit(ch, 1))
@@ -118,7 +118,7 @@ func TestTheRecencyPlaceIsNotSpentOnASeatTheJudgeWon(t *testing.T) {
 	newest := "reports/2026-12-31-doc.md"
 	corpus := &testCorpus{name: "reading-judge", byMeaning: map[string]Retrieved{}}
 	q := askOf(t, corpus, "a question", 0).Reading(3, nil)
-	c := q.candidates(answerSeats, theAnswer)
+	c := q.candidates(q.answerSeats(), theAnswer)
 	for _, p := range []string{"reports/2026-01-01-doc.md", "reports/2026-01-02-doc.md",
 		"reports/2026-01-03-doc.md", newest} {
 		require.NoError(t, c.admit(namedChunk(t, p, 0, "text"), 1))
@@ -206,7 +206,7 @@ func TestARowWithNoDateCanStillWinTheRecencyPlace(t *testing.T) {
 		"docs/undated.md|reports/2026-01-03-doc.md": -1,
 	}
 	q := askOf(t, corpus, "a question", 0).Reading(3, nil)
-	c := q.candidates(answerSeats, theAnswer)
+	c := q.candidates(q.answerSeats(), theAnswer)
 	for _, p := range []string{"reports/2026-01-01-doc.md", "reports/2026-01-02-doc.md",
 		"reports/2026-01-03-doc.md", "docs/undated.md"} {
 		require.NoError(t, c.admit(namedChunk(t, p, 0, "text"), 1))

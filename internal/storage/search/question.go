@@ -218,10 +218,6 @@ func Ask(corpus Corpus, phrase, searchIn string, mode Mode, limit int, from, to 
 	if err != nil {
 		return Q{}, err
 	}
-	seats := limit
-	if seats < candidateSeats {
-		seats = candidateSeats
-	}
 	return Q{in: field{
 		phrase:   phrase,
 		id:       id,
@@ -229,7 +225,10 @@ func Ask(corpus Corpus, phrase, searchIn string, mode Mode, limit int, from, to 
 		searchIn: in,
 		mode:     mode,
 		limit:    limit,
-		seats:    seats,
+		// The seats are DERIVED from the limit and not compared with it: the caller
+		// says how many rows the answer offers, and how wide a pool each ranked half
+		// needs in order to fill them follows from that (seatsFor).
+		seats:    seatsFor(limit),
 		verdicts: &verdicts{},
 		within:   within,
 	}}, nil
@@ -320,8 +319,8 @@ func (q Q) Reading(places int, alreadyRead []string) Q {
 // window is how many candidates a ranked half is OPENED at, and it is twice the seats.
 //
 // The two numbers are different things and the difference is what MMR is for. The seats
-// are how many candidates the fusion is to see per half — the pool measured on
-// 2026-08-04 (see candidateSeats). The window is how many the half retrieves so that
+// are how many candidates the fusion is to see per half — the pool the caller's `limit`
+// derives (see seatsFor). The window is how many the half retrieves so that
 // SOMETHING CHOOSES which of them the fusion sees: MMR selects `seats` out of `window`,
 // declining a candidate that repeats one it has already taken, so the seats can be filled
 // with `seats` distinct pieces of material rather than with whatever the retrieval's own

@@ -505,21 +505,31 @@ func stageWalkedRows(res HybridSearchResult) int {
 // TestAFullPoolIsNotACutAnswer is about which side's mark C.Then inherits and drives the
 // set directly.
 //
-// The RANKED halves' seats are a different matter, and it is a finding rather than an
-// omission: they cannot be told from `limit` at R. A field's seats are
-// max(limit, candidateSeats) (search.Ask), so they are never fewer than the limit, and the
-// answer offers at most `limit` additions — so whichever of the two is smaller, it is
-// always the limit that bites, and a pool opened wider or narrower changes nothing a
-// reader can see. What a wider pool changes is which documents the fusion and the judge
-// had in front of them, and that is what §1a and §1b's pins are for. So the seats
+// The RANKED halves' seats are a different matter and are not this pin's: the seats
 // pinned here are the ones that bound an ANSWER, which is the substring derivation's.
+// When this was written the halves' seats could not be told from `limit` at R at all —
+// they were max(limit, candidateSeats), never fewer than the limit, and the answer offers
+// at most `limit` additions, so it was always the limit that bit first. They are a
+// derivation of `limit` now (search.seatsFor) and they ARE visible at R, in what a row
+// says found it: TestTheSeatsFollowTheLimitAndAreVisibleInWhatFoundARow.
 //
-// BREAK AND RESTORE (2026-08-22 §2d): with Q.ToCexact's set opened unbounded —
-// q.candidates(1<<20, theAnswer), the seats removed and nothing else touched —
+// BREAK AND RESTORE (2026-08-22 §2d, re-demonstrated after the seats became a
+// derivation): with Q.ToCexact's set opened unbounded — q.candidates(1<<20, theAnswer),
+// the seats removed and nothing else touched —
 //
 //	--- FAIL: TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus/the_answer_holds_the_seats
 //	    Error: "213" is not less than "213"
 //	    Messages: 213 documents match and the answer holds the seats
+//	--- FAIL: .../and_the_number_is_the_seats,_not_the_caller's_limit
+//	    Error: Received unexpected error:
+//	           search: the field's seats are taken: 206 taken, "2026-06-27-bulk0138.md" not held
+//
+// The second subtest's break reads differently from the first's and says the same thing.
+// The merged set's seats are PhraseSeats + 2×the question's (Q.answerSeats), which is 206
+// for a question offering one row, and that sum is exact: it refuses nothing the two sides
+// can hold, because neither side can hold more than the number it contributes. An exact
+// side holding 213 is a side that broke its own bound, and the merge is where the
+// arithmetic notices.
 func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
 	const corpus = search.PhraseSeats + 13
 	s := stageBulkCorpus(t, corpus, 0)
@@ -540,13 +550,19 @@ func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
 		// (docs/contracts/mcp-v1.md#clause-search-limit), so neither of the two numbers a
 		// reader controls — the corpus's size or their own limit — decides how many of
 		// these the answer holds. The derivation's seats do.
+		//
+		// It is an EQUALITY, and it was a pair of bounds until 2026-08-22: the walk used
+		// to record a document on the way out rather than after the gate took it, so the
+		// one document its seats refused was still marked as retrieved-by-phrase and the
+		// count could come back one over. Nothing outside the seats carries provenance
+		// now — TestProvenanceDoesNotRunPastTheSeats is that property on its own — and the
+		// number here is exact.
 		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj",
 			stageBulkQuery, "content", 1, "", "")
 		require.NoError(t, err)
-		require.Greater(t, len(res.Matches), 1,
-			"asked for one, and a substring match is exempt from the number asked for")
-		require.Less(t, len(res.Matches), corpus,
-			"and the answer is not the corpus either: %d documents match", corpus)
+		require.Equal(t, search.PhraseSeats, stageWalkedRows(res),
+			"asked for one, and the substring derivation's seats are what decided: "+
+				"%d documents match and the walk's rows are exactly its seats", corpus)
 		require.True(t, res.Truncated)
 	})
 }

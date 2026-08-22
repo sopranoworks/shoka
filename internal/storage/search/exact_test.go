@@ -34,8 +34,8 @@ func TestToCexactSeatsFarMoreThanAHalfAndStillStops(t *testing.T) {
 	}
 
 	q := askOf(t, corpus, "the words", 0)
-	require.Equal(t, candidateSeats, q.Seats(), "the ranked derivations' pool")
-	require.Greater(t, PhraseSeats, candidateSeats, "the answer's half seats far more")
+	require.Equal(t, seatsFor(0), q.Seats(), "the ranked derivations' pool")
+	require.Greater(t, PhraseSeats, seatsFor(0), "the answer's half seats far more")
 
 	c, err := q.ToCexact()
 	require.NoError(t, err)
@@ -47,7 +47,7 @@ func TestToCexactSeatsFarMoreThanAHalfAndStillStops(t *testing.T) {
 // function of the seats and never of the corpus.
 func TestNoSetIsOpenedUnbounded(t *testing.T) {
 	corpus := &testCorpus{name: "everything"}
-	for i := 0; i < candidateSeats+20; i++ {
+	for i := 0; i < seatsFor(0)+20; i++ {
 		corpus.terms = append(corpus.terms, atNoVector(fmt.Sprintf("t%05d.md", i), float64(1000-i)))
 	}
 	for i := 0; i < PhraseSeats+20; i++ {
@@ -57,7 +57,7 @@ func TestNoSetIsOpenedUnbounded(t *testing.T) {
 
 	lex, err := q.ToClex()
 	require.NoError(t, err)
-	require.Equal(t, candidateSeats, lex.Len(), "the ranked half stops at its pool")
+	require.Equal(t, seatsFor(0), lex.Len(), "the ranked half stops at its pool")
 
 	exact, err := q.ToCexact()
 	require.NoError(t, err)
@@ -65,9 +65,9 @@ func TestNoSetIsOpenedUnbounded(t *testing.T) {
 
 	held, err := lex.Then(exact)
 	require.NoError(t, err)
-	require.Equal(t, candidateSeats+PhraseSeats, held.Len(),
+	require.Equal(t, seatsFor(0)+PhraseSeats, held.Len(),
 		"the merge refuses nothing either side held, and is itself bounded")
-	require.Equal(t, answerSeats, held.q.candidates(answerSeats, theAnswer).seats,
+	require.Equal(t, PhraseSeats+2*q.Seats(), held.q.answerSeats(),
 		"and the number it is bounded by is the sum of what its sides could bring")
 }
 
@@ -148,7 +148,7 @@ func TestThenIsTheGatesOwnMerge(t *testing.T) {
 // halves of it against a retrieval offering ten times the seats.
 func TestTheTermStreamIsPulledToExhaustionAndStillSeatsTheSeats(t *testing.T) {
 	corpus := &testCorpus{name: "wide"}
-	const offered = candidateSeats * 10
+	offered := seatsFor(0) * 10
 	for i := 0; i < offered; i++ {
 		corpus.terms = append(corpus.terms, atNoVector(fmt.Sprintf("t%05d.md", i), float64(1000-i)))
 	}
@@ -156,15 +156,15 @@ func TestTheTermStreamIsPulledToExhaustionAndStillSeatsTheSeats(t *testing.T) {
 
 	c, err := q.ToClex()
 	require.NoError(t, err)
-	require.Equal(t, candidateSeats, c.Len())
+	require.Equal(t, seatsFor(0), c.Len())
 	require.Equal(t, offered, corpus.termsPulled,
 		"a keepBest set cannot stop early: every document offered is scored against the worst held")
-	require.Equal(t, candidateSeats, corpus.locateCalls,
+	require.Equal(t, seatsFor(0), corpus.locateCalls,
 		"but the READ is one per seat, never one per document offered")
 
 	// And the source was never told the number. It reads Q.Seats only because this
 	// fixture records what it saw; production sources read nothing.
-	require.Equal(t, candidateSeats, corpus.seatsSeen,
+	require.Equal(t, seatsFor(0), corpus.seatsSeen,
 		"the fixture observes the field's number; nothing in it acts on it")
 }
 
@@ -199,15 +199,15 @@ func TestTheSubstringWalkIsNeverPulledPastTheSeats(t *testing.T) {
 // further would leave MMR nothing to decline, which is the pass-through this replaced.
 func TestTheMeaningStreamIsNotPulledPastTheWindow(t *testing.T) {
 	corpus := &testCorpus{name: "meanings", vec: mustVec(unit(1, 0))}
-	for i := 0; i < candidateSeats*4; i++ {
+	for i := 0; i < seatsFor(0)*4; i++ {
 		corpus.meanings = append(corpus.meanings, chunkWithVec(fmt.Sprintf("m%05d.md", i), 0, unit(1, 0)))
 	}
 	q := askOf(t, corpus, "words", 0)
 
 	c, _, err := q.ToCvec(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, candidateSeats, c.Len(),
+	require.Equal(t, seatsFor(0), c.Len(),
 		"the fused set is the one half that had anything, MMR-selected down to the seats")
-	require.Equal(t, 2*candidateSeats+1, corpus.meaningsPulled,
+	require.Equal(t, 2*seatsFor(0)+1, corpus.meaningsPulled,
 		"the cosine stream is pulled once per WINDOW place, plus the one that finds them full")
 }

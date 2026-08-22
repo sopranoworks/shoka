@@ -237,7 +237,7 @@ type C struct {
 	// without saying a number.
 	//
 	// It is the SET's and not the field's because a search has three bounds in it and
-	// they bound different things: the pool a fusion needs (candidateSeats, the two
+	// they bound different things: the pool a fusion needs (seatsFor, the two
 	// ranked derivations), the answer's substring half (phraseSeats), and the answer
 	// itself (answerSeats, what C.Then opens). A single number on the field could
 	// express one of those, never three.
@@ -257,7 +257,7 @@ type C struct {
 type seating uint8
 
 const (
-	// aPool is the bound on what a fusion may SEE — candidateSeats, the two ranked
+	// aPool is the bound on what a fusion may SEE — the question's seats, the two ranked
 	// derivations. Reaching it is ordinary and says nothing a reader can act on: the
 	// pool is deliberately wider than the answer and is meant to fill.
 	aPool seating = iota
@@ -302,7 +302,7 @@ const (
 //
 // A seat count of zero or less is not "unbounded": there is no unbounded set, and the
 // gate reads this number for every admission. The three numbers a derivation may open
-// with are candidateSeats, PhraseSeats and answerSeats, and each says where it is
+// with are Q.Seats, PhraseSeats and Q.answerSeats, and each says where it is
 // written.
 func (q Q) candidates(seats int, bound seating) C { return C{q: q, seats: seats, bound: bound} }
 
@@ -799,7 +799,7 @@ func (c C) Then(b C) (C, error) {
 	if !c.sameField(b) {
 		return C{}, fmt.Errorf("%w: %q and %q", ErrDifferentField, c.q.in.phrase, b.q.in.phrase)
 	}
-	out := c.q.candidates(answerSeats, theAnswer)
+	out := c.q.candidates(c.q.answerSeats(), theAnswer)
 	// The answer inherits what a side was cut by — but only from a side whose seats
 	// bound an ANSWER. answerSeats is the sum of both sides', so this set refuses
 	// nothing either of them held and can never set the mark itself; what it carries
