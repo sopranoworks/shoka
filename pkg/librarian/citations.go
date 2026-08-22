@@ -85,6 +85,15 @@ const maxCheckedCitations = 64
 // document here.
 const citationMarker = " [unverified: no such document in this project]"
 
+// CitationMarker returns the string appended to a path the corpus does not contain.
+//
+// Exported so a caller that has to read PAST the marking can remove exactly what was
+// added. The marker states "no such document in this project" in as many words, so a
+// check asking whether the ANSWER said that would be satisfied by the annotation of the
+// very fabrication it is looking for (libbench.MissingDocStated, 2026-08-22). One
+// definition, so the remover and the marker cannot drift apart.
+func CitationMarker() string { return citationMarker }
+
 // citationExtensions returns the lowercase file extensions the corpus has actually shown
 // this loop, taken from the paths admitted to the transcript.
 //
