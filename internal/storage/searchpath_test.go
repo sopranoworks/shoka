@@ -22,9 +22,9 @@ import (
 // askProject raises a question of a project and returns it with the corpus it opened
 // onto — the corpus, because a test that wants what the ANSWER reads (the term
 // coverage, what the cosine retrieval returned) asks the retrieval, as the door does.
-func askProject(t testing.TB, s *FSGitStorage, namespace, projectName, phrase string, limit int) (search.Q, *searchRecord) {
+func askProject(t testing.TB, s *FSGitStorage, namespace, projectName, phrase string, limit int) (search.Q, *projectCorpus) {
 	t.Helper()
-	corpus := s.corpusFor(namespace, projectName).forOneSearch()
+	corpus := s.corpusFor(namespace, projectName)
 	q, err := search.Ask(corpus, phrase, "content", search.ModeHybrid, limit, "", "")
 	require.NoError(t, err)
 	return q, corpus
