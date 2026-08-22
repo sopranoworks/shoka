@@ -71,6 +71,7 @@ var consumerPackages = []string{"pkg/librarian", "internal/librariansrc"}
 var sortAllowlist = map[string]string{
 	"pkg/librarian/tools.go:sort.Strings":             "the tool NAMES in a listing, not results",
 	"pkg/librarian/citations.go:sort.Strings":         "the absent/unread PATH LISTS in a citation report",
+	"pkg/librarian/served.go:sort.Strings":            "the set of paths already served, handed to the QUESTION (search.Q.Reading) so its order is a fact and not a map's iteration accident; it is an input, not an answer",
 	"pkg/librarian/temporalorder.go:sort.SliceStable": "an index slice, to compute each hit's temporal RANK LABEL; the hits are not moved",
 }
 
@@ -87,8 +88,8 @@ var sortAllowlist = map[string]string{
 //
 // A re-ordering that is not a `sort` call — a truncation that substitutes the last kept
 // hit, or a swap of two hits in place — is not caught by this rule. Deciding which hits
-// are kept belongs to search.C.keptAdditions, and choosing read places to a selection of
-// indices that permutes nothing (recencySlotReads).
+// are kept belongs to search.C.keptAdditions, and choosing read places, which permutes
+// nothing, to search.C.reading.
 func TestNoConsumerSortsWhatItWasGiven(t *testing.T) {
 	root := moduleRoot(t)
 	for _, pkg := range consumerPackages {

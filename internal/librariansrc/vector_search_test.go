@@ -23,15 +23,18 @@ import (
 // has nothing to be a half OF — and a test injecting one would be exercising a route no
 // deployment ever took.
 type fakeAnswerer struct {
-	res      storage.HybridSearchResult
-	err      error
-	calls    int
-	gotLimit int
+	res       storage.HybridSearchResult
+	err       error
+	calls     int
+	gotLimit  int
+	gotPlaces int
+	gotServed []string
 }
 
-func (f *fakeAnswerer) SearchFilesForAnswer(_ context.Context, _, _, _, _ string, limit int, _, _ string) (storage.HybridSearchResult, error) {
+func (f *fakeAnswerer) SearchFilesForAnswer(_ context.Context, _, _, _, _ string, limit int, _, _ string, places int, alreadyRead []string) (storage.HybridSearchResult, error) {
 	f.calls++
 	f.gotLimit = limit
+	f.gotPlaces, f.gotServed = places, alreadyRead
 	return f.res, f.err
 }
 

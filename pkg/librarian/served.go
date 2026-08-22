@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"sort"
 	"sync"
 )
 
@@ -131,6 +132,25 @@ func (m *servedMemo) held(path string) bool {
 // suppress records that an admission was skipped because held() was already true. It
 // exists so the auto-read path — which decides BEFORE reading, and therefore never
 // learns the size it avoided — still contributes to the redundancy count.
+// heldPaths is every path some body of which is already in the transcript.
+//
+// It is the same fact `held` answers, as data rather than as a question, because that is
+// what crosses the boundary: the recency place is chosen inside the search derivation now
+// (internal/storage/search.C.reading), and a question's field is a value — a predicate
+// handed across would let this memo change under a derivation that had already begun.
+func (m *servedMemo) heldPaths() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]string, 0, len(m.docs))
+	for p := range m.docs {
+		out = append(out, p)
+	}
+	// Sorted, because a map's iteration order is not a fact about anything and a
+	// request built from one would differ run to run for no reason.
+	sort.Strings(out)
+	return out
+}
+
 func (m *servedMemo) suppress() {
 	if m == nil {
 		return
