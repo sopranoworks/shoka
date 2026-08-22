@@ -186,7 +186,7 @@ func TestRankCheck(t *testing.T) {
 	// No Model, no Rerank, no RerankURL: this run has no use for either and naming them
 	// would suggest it might.
 	cfg.Model = ""
-	cfg.Rerank = false
+	cfg.RerankURL = ""
 	diagKey(t)
 
 	seed := uint64(0x2A11C4)

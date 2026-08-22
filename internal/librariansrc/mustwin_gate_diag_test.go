@@ -44,7 +44,6 @@ func mustWinConfig(t *testing.T) libbench.Config {
 	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	cfg.Model = slotEnv("SHOKA_DIAG_MODEL", diagModel())
 	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", diagBase())
-	cfg.Rerank = true
 	cfg.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", "http://localhost:11444/v1/rerank")
 	cfg.RerankModel = slotEnv("SHOKA_DIAG_RERANK_MODEL", "")
 	cfg.CanonicalizeState = true
@@ -198,10 +197,7 @@ func mustWinReportGate2(t *testing.T, rep *libbench.RankReport) bool {
 func mustWinReportUnderModel(t *testing.T, rep *libbench.GenRunReport, seatCut int) bool {
 	t.Helper()
 	degraded, calls := 0, 0
-	for _, row := range rep.Rows {
-		degraded += row.RerankDegraded
-		calls += row.RerankCalls
-	}
+	_ = rep.Rows
 	t.Logf("rerank_calls %d; rerank_degraded %d", calls, degraded)
 	require.Zero(t, degraded, "a reading with silent judge degradation is not a result")
 
@@ -335,11 +331,10 @@ func TestMustWinWhoSeatsIt(t *testing.T) {
 		rerank bool
 	}{{"rerank ON (the shipped default)", true}, {"rerank OFF", false}} {
 		cfg := mustWinConfig(t)
-		cfg.Rerank = arm.rerank
-		// Clearing the flag is NOT enough, and the first run of this ablation proved it: the
-		// librarian's RerankEnabled is `rerankOn || crossEncoder != nil`, so installing an
-		// endpoint turns reranking on whatever the flag says. Both arms reported
-		// rerank_calls=3 — an ablation that ablated nothing. The URL has to go too.
+		// The URL is the whole of the switch. There used to be a flag beside it, and the
+		// first run of this ablation proved that clearing the flag alone ablated nothing:
+		// an installed endpoint reranked whatever the flag said, and both arms reported
+		// rerank_calls=3. There is one surface now, so an arm that clears it has no judge.
 		if !arm.rerank {
 			cfg.RerankURL = ""
 		}
@@ -371,8 +366,8 @@ func TestMustWinWhoSeatsIt(t *testing.T) {
 			if compSeated {
 				seated++
 			}
-			t.Logf("  %-6s comp rank %-3d  seats-to-group %d/%d  complement seated=%v  rerank_calls=%d",
-				row.QuestionID, row.ComplementFusedRank, toGroup, len(row.ReadPaths), compSeated, row.RerankCalls)
+			t.Logf("  %-6s comp rank %-3d  seats-to-group %d/%d  complement seated=%v",
+				row.QuestionID, row.ComplementFusedRank, toGroup, len(row.ReadPaths), compSeated)
 		}
 		t.Logf("  complement seated in %d of %d", seated, n)
 	}

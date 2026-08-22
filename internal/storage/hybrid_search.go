@@ -88,12 +88,37 @@ type HybridSearchResult struct {
 // It DEGRADES, never fails: an absent embedder, an unreachable one and an unreadable
 // index each return the term derivation's answer with Degraded=true and a Notice.
 func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (HybridSearchResult, error) {
+	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, false)
+}
+
+// SearchFilesForAnswer is SearchFilesHybrid for a caller whose `limit` bounds the whole
+// ANSWER rather than the additions alone — the librarian, whose reader is a context
+// window rather than a person who can scroll.
+//
+// It is the same door, the same question, the same corpus and the same ranking; the one
+// difference is what the number bounds, and it is carried into the question
+// (search.Q.BoundingTheAnswer) rather than applied to the answer afterwards. That
+// afterwards is what this replaces: the librarian's adapter used to cut the rows it
+// received, and a cut that also has to keep the newest document is a decision about what
+// an answer offers taken outside the derivation that decided the rest of it.
+//
+// The contract is untouched. Clause search-superset is about search_files
+// (docs/contracts/mcp-v1.md#clause-search-superset) and search_files still reaches this through
+// SearchFilesHybrid, which bounds additions only.
+func (s *FSGitStorage) SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (HybridSearchResult, error) {
+	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, true)
+}
+
+func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, boundAnswer bool) (HybridSearchResult, error) {
 	// The corpus is bound here and resolved when Ask opens the field. This is the
 	// last line that names a project.
 	corpus := s.corpusFor(namespace, projectName)
 	q, err := search.Ask(corpus, query, searchIn, search.ModeHybrid, limit, from, to)
 	if err != nil {
 		return HybridSearchResult{}, err
+	}
+	if boundAnswer {
+		q = q.BoundingTheAnswer()
 	}
 
 	// The derivation. ToCvec contains ToClex, so on the ordinary path the term

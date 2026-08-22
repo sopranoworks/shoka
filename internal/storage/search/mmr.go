@@ -31,19 +31,14 @@ var (
 // # Where the vector requirement lives, and why it is here
 //
 // This is the only place in the path a cosine is computed between two candidates, so
-// this is where carrying one is required — at the moment it is needed, of the
-// candidates it is needed of, rather than as a property of the SET they are in.
+// this is where carrying one is asked for — at the moment it is needed, of the PAIR it
+// is needed of, rather than as a property of the SET they are in. A set-level guarantee
+// forced two candidate types and a conversion between them, and the conversion is what
+// the caller was performing from material it had accumulated on the side.
 //
-// That is the change: the requirement used to be a set-level guarantee, which forced
-// two candidate types and a conversion between them, and the conversion is what the
-// caller was performing from material it had accumulated on the side. Requiring it
-// here costs one error return and removes the second type entirely.
-//
-// It is not the 8cb435c failure returning. That was a vector-search ADMISSION rule
-// applied over a whole search, which stopped a file the index did not yet hold from
-// being found at all. Nothing is admitted or refused here: a set MMR cannot diversify
-// is reported to its caller intact, and the caller — ToCvec — is the one place that
-// decides what to do about it.
+// Nothing is admitted or refused here at all. A candidate no cosine can be taken of is
+// selected or not selected on its relevance, like every other one; see "A candidate
+// whose redundancy cannot be measured" below.
 //
 // # The parameters are arguments, not constants
 //
@@ -51,6 +46,28 @@ var (
 // later, and a constant would mean editing code to do it. M — how many candidates
 // MMR is given — is the receiver's length, which is the field's seat count and is not
 // this function's to narrow.
+//
+// # A candidate whose redundancy cannot be measured
+//
+// It is not redundant. The penalty term is a MEASUREMENT — the largest cosine between
+// this candidate and something already selected — and a candidate carrying no vector is
+// one nothing has measured a resemblance for, so the honest penalty is the one the
+// evidence supports: none. It is therefore never declined for resembling anything, which
+// is the safe direction, because the alternative is dropping a document for a reason
+// nobody could take.
+//
+// It used to refuse the whole set — one unmeasurable candidate, ErrNilVector, no
+// selection at all. That was 8cb435c's shape returning by another door: the TERM half's
+// candidates are located chunks, and a document the vector index does not yet hold is
+// located at no position and carries no vector, so a single unindexed file in the corpus
+// would have failed EVERY search the moment lambda left 1. The requirement is per PAIR,
+// at the moment the pair is compared (maxSelectedSimilarity), and not a property of the
+// set.
+//
+// What that costs is stated: such a candidate is compared at full relevance against
+// candidates carrying a penalty, so it is preferred over a measurable near-duplicate. It
+// is preferred for being novel as far as anything can tell, which is what the stage is
+// for.
 //
 // # Selection
 //
@@ -99,17 +116,6 @@ func (c C) MMR(lambda float64, n int) (C, error) {
 		return c.reEmitted(c.head(picks)), nil
 	}
 
-	// The redundancy term is about to be computed, so every candidate must have
-	// something to compute it from. Asked once, before selection, of the whole set:
-	// a partial answer — some rounds measured, some silently scored zero — is worse
-	// than either outcome, because it is a diversification that reports having
-	// happened.
-	for _, it := range c.items {
-		if it.chunk.Vector() == nil {
-			return C{}, fmt.Errorf("%w: %q cannot be measured for redundancy", ErrNilVector, it.Key())
-		}
-	}
-
 	taken := make([]bool, c.Len())
 	selected := make([]Candidate, 0, picks)
 	for len(selected) < picks {
@@ -147,20 +153,24 @@ func (c C) MMR(lambda float64, n int) (C, error) {
 // maxSelectedSimilarity is the redundancy term: the LARGEST cosine between this
 // candidate and anything already selected.
 //
-// Every candidate here carries a vector — MMR checked the whole set before selection
-// began — so the only error left is a width disagreement between two of them, which
-// is a property of the pair and is skipped rather than made to fit. The selected set
-// is never empty when this is called, because MMR takes its first pick without
-// consulting it.
+// A pair that cannot be measured — either side carrying no vector, or two vectors of
+// different widths — is skipped rather than made to fit, and a candidate no pair could
+// be measured for comes back at zero: no resemblance was found because none was taken.
+// The selected set is never empty when this is called, because MMR takes its first pick
+// without consulting it.
 func maxSelectedSimilarity(c Candidate, selected []Candidate) float64 {
-	best := 0.0
-	for i, s := range selected {
+	best, measured := 0.0, false
+	for _, s := range selected {
 		sim, cerr := document.Cosine(c.chunk, s.chunk)
 		if cerr != nil {
+			// A pair one side of which carries no vector, or two vectors of
+			// different widths. Neither is a resemblance that was measured and
+			// found to be zero; it is a pair nothing measured, and it contributes
+			// nothing to a MAXIMUM over measurements.
 			continue
 		}
-		if i == 0 || sim > best {
-			best = sim
+		if !measured || sim > best {
+			best, measured = sim, true
 		}
 	}
 	return best

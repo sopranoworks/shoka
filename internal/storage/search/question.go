@@ -273,6 +273,39 @@ func (q Q) Limit() int { return q.in.limit }
 // tests that assert the numbers.
 func (q Q) Seats() int { return q.in.seats }
 
+// BoundingTheAnswer is this same question, asked by a caller whose `limit` bounds every
+// row of the answer rather than the additions alone.
+//
+// It is the librarian's question and it is not the search_files tool's: see
+// field.answerBound for the two readers and why one number cannot mean the same thing to
+// both. Nothing else about the question changes — same corpus, same phrase, same range,
+// same seats — so the two callers are ranked identically and differ only in how much of
+// the ranking the answer carries.
+func (q Q) BoundingTheAnswer() Q {
+	out := q
+	out.in.answerBound = true
+	return out
+}
+
+// window is how many candidates a ranked half is OPENED at, and it is twice the seats.
+//
+// The two numbers are different things and the difference is what MMR is for. The seats
+// are how many candidates the fusion is to see per half — the pool measured on
+// 2026-08-04 (see candidateSeats). The window is how many the half retrieves so that
+// SOMETHING CHOOSES which of them the fusion sees: MMR selects `seats` out of `window`,
+// declining a candidate that repeats one it has already taken, so the seats can be filled
+// with `seats` distinct pieces of material rather than with whatever the retrieval's own
+// order happened to put first.
+//
+// Twice, and not more, because the cost of the window is a document read per seat in the
+// term half (located) and a cosine per selected-pair in MMR. Doubling is the smallest
+// window in which selection can differ from truncation at all: at 1× MMR has nothing to
+// decline, which is exactly the pass-through this replaces.
+//
+// It is unexported and read in one function. A half that opened at the seats would make
+// MMR a permutation of what it was given, and there is no caller that wants one.
+func (q Q) window() int { return 2 * q.in.seats }
+
 // embedded is the same question carrying what its phrase embedded to. It is
 // unexported: the vector is ToCvec's to obtain, and a Q whose vector came from
 // somewhere other than this question's own phrase would be an embedding of something

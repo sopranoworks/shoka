@@ -113,8 +113,10 @@ type LexicalCoverage interface {
 // LexicalCoverageWindow reported coverage over the first n results of the last search.
 //
 // It existed because the old statistic counted RETURNED DOCUMENTS, so its answer changed
-// with how many the caller asked for — and since a reranker widens the fetch, the
-// detector's verdict depended on whether one was configured. Per-term coverage is a
+// with how many the caller asked for — and the search tool widened its fetch when a
+// reranker was configured, so the detector's verdict depended on the deployment. Both
+// halves of that are gone: per-term coverage has no window, and the tool asks retrieval
+// for the caller's limit and nothing else. Per-term coverage is a
 // statement about the query and the corpus, so it has no window at all: the same terms are
 // present or absent whatever the limit and whatever the ordering. The interface is kept so
 // a corpus that still implements it is honoured, and n is now ignored by the production

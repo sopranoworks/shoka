@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -88,38 +87,28 @@ func (s *rerankServer) encoder() CrossEncoder {
 	return NewHTTPCrossEncoder(s.URL+"/v1/rerank", "")
 }
 
-func ceReranker(ce CrossEncoder) *reranker {
-	return newCrossEncoderReranker(ce, "is the handler selectable per order?", slog.New(slog.DiscardHandler))
+// rrHits(n) produces candidates whose passage text is the snippet "body N", matching
+// what rerankServer.score keys on.
+func rrHits(n int) []Hit {
+	out := make([]Hit, 0, n)
+	for i := 0; i < n; i++ {
+		out = append(out, Hit{Path: fmt.Sprintf("doc-%02d.md", i), Snippet: fmt.Sprintf("body %d", i)})
+	}
+	return out
+}
+
+func paths(hits []Hit) []string {
+	out := make([]string, len(hits))
+	for i, h := range hits {
+		out[i] = h.Path
+	}
+	return out
 }
 
 func TestCrossEncoder_AbsentIsNil(t *testing.T) {
 	assert.Nil(t, NewHTTPCrossEncoder("", ""), "an empty address is not a client")
 	assert.Nil(t, NewHTTPCrossEncoder("   ", "model"), "whitespace is not an address either")
 	assert.NotNil(t, NewHTTPCrossEncoder("http://example.invalid/v1/rerank", ""))
-}
-
-// TestCrossEncoder_AbsentLeavesTheLibrarianUnchanged: the default librarian must not
-// acquire a reranker merely because the capability now exists.
-func TestCrossEncoder_AbsentLeavesTheLibrarianUnchanged(t *testing.T) {
-	l := New(&rerankClient{reply: "1"}, 4)
-	assert.False(t, l.RerankEnabled(), "reranking stays off with nothing configured")
-	assert.Nil(t, l.currentCrossEncoder())
-
-	l.SetCrossEncoder(NewHTTPCrossEncoder("", ""))
-	assert.False(t, l.RerankEnabled(), "an empty address must not switch reranking on")
-	assert.Nil(t, l.currentCrossEncoder())
-}
-
-// TestCrossEncoder_ConfiguringOneTurnsRerankingOn: configuring the endpoint IS the act of
-// asking for reranking. A second flag that had to agree with the first would be a way to
-// get a configured endpoint that never runs.
-func TestCrossEncoder_ConfiguringOneTurnsRerankingOn(t *testing.T) {
-	l := New(&rerankClient{}, 4)
-	l.SetCrossEncoder(NewHTTPCrossEncoder("http://example.invalid/v1/rerank", ""))
-	assert.True(t, l.RerankEnabled())
-
-	l.SetCrossEncoder(nil)
-	assert.False(t, l.RerankEnabled(), "removing it restores the previous state exactly")
 }
 
 func TestCrossEncoder_ScoresAreReturnedInPassageOrder(t *testing.T) {
@@ -179,30 +168,6 @@ func TestCrossEncoder_ModelIsSentOnlyWhenConfigured(t *testing.T) {
 	assert.Equal(t, "bge-reranker-v2-m3", s.gotBody["model"])
 }
 
-func TestCrossEncoder_PutsTheBestFirst(t *testing.T) {
-	s := newRerankServer(t)
-	s.score(-8, -1, -9, 4, -7)
-	rr := ceReranker(s.encoder())
-	in := rrHits(5)
-	out := rr.order(context.Background(), "q", in, nil)
-
-	assert.Equal(t, []string{"doc-03.md", "doc-01.md"}, paths(out)[:2], "highest score first")
-	assert.Len(t, out, 5, "nothing is dropped")
-	calls, degraded := rr.stat()
-	assert.Equal(t, 1, calls)
-	assert.Equal(t, 0, degraded)
-	assert.Equal(t, 6, s.calls, "one rerank attempt is one request per candidate plus the verification")
-}
-
-// TestCrossEncoder_EqualScoresKeepTheRetrievalOrder: a backend that cannot discriminate
-// must reproduce the ranking it was given rather than an arbitrary permutation of it.
-func TestCrossEncoder_EqualScoresKeepTheRetrievalOrder(t *testing.T) {
-	s := newRerankServer(t)
-	rr := ceReranker(s.encoder()) // every passage scores the server's default 0
-	in := rrHits(4)
-	assert.Equal(t, paths(in), paths(rr.order(context.Background(), "q", in, nil)))
-}
-
 // TestCrossEncoder_EveryFailureDegradesRatherThanFails is the §1.2 property. Each case is
 // a distinct way a real endpoint goes wrong, and every one of them must cost the query its
 // reranking and nothing else.
@@ -237,17 +202,9 @@ func TestCrossEncoder_EveryFailureDegradesRatherThanFails(t *testing.T) {
 
 			_, err := s.encoder().Rerank(context.Background(), "q", []string{"a", "b", "c"})
 			require.Error(t, err, "the client reports the failure to its caller")
-
-			s.calls, s.bodies = 0, nil
-			rr := ceReranker(s.encoder())
-			in := rrHits(3)
-			out := rr.order(context.Background(), "q", in, nil)
-			assert.Equal(t, paths(in), paths(out), "the query keeps the ranking it already had")
-			assert.Len(t, out, 3, "a broken reranker must never empty a result set")
-
-			calls, degraded := rr.stat()
-			assert.Equal(t, 1, calls)
-			assert.Equal(t, 1, degraded, "and the degrade is counted, so the trace can show it")
+			// What the ranking DOES with that refusal is the ranking's, and it is
+			// pinned where the stage is: internal/storage/search, C.rerank — on any
+			// refusal at all the caller's order is kept and the degrade is counted.
 		})
 	}
 }
@@ -262,12 +219,6 @@ func TestCrossEncoder_UnreachableEndpointDegrades(t *testing.T) {
 	ce := NewHTTPCrossEncoder(url, "")
 	_, err := ce.Rerank(context.Background(), "q", []string{"a", "b"})
 	require.Error(t, err)
-
-	rr := ceReranker(ce)
-	in := rrHits(3)
-	assert.Equal(t, paths(in), paths(rr.order(context.Background(), "q", in, nil)))
-	_, degraded := rr.stat()
-	assert.Equal(t, 1, degraded)
 }
 
 func TestCrossEncoder_NilClientAndEmptyPassages(t *testing.T) {
@@ -281,22 +232,6 @@ func TestCrossEncoder_NilClientAndEmptyPassages(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, got)
 	assert.Equal(t, 0, s.calls, "no passages is not a call")
-}
-
-// TestCrossEncoder_CachedQueryIsNotPaidForTwice: the loop re-issues the same query several
-// times in one run, and the cross-encoder path must inherit that saving rather than
-// quietly reintroduce the cost the chat-model path already avoids.
-func TestCrossEncoder_CachedQueryIsNotPaidForTwice(t *testing.T) {
-	s := newRerankServer(t)
-	s.score(1, 5, 2)
-	rr := ceReranker(s.encoder())
-	first := paths(rr.order(context.Background(), "same", rrHits(3), nil))
-	second := paths(rr.order(context.Background(), "same", rrHits(3), nil))
-	assert.Equal(t, first, second)
-	assert.Equal(t, 4, s.calls,
-		"one request per candidate plus the verification for the first query, none for its repeat")
-	calls, _ := rr.stat()
-	assert.Equal(t, 1, calls)
 }
 
 // drifting is a /v1/rerank endpoint that answers the SAME pair with a different score the
@@ -345,35 +280,4 @@ func TestCrossEncoder_VerifiesItsOwnReading(t *testing.T) {
 	assert.True(t, errors.Is(err, ErrJudgeNotReproducible),
 		"a judge that scores one pair two ways is named, not averaged: %v", err)
 	assert.Equal(t, 4, s.calls, "three pairs and the verification")
-}
-
-// TestCrossEncoder_UnreproducibleJudgeKeepsTheRetrievalOrder is the same fix at the
-// reranker level, and it is §2.3 of the directive: a reading the judge would not repeat
-// is not turned into an ordering. The caller keeps what it had and the degrade is
-// counted, exactly as for an endpoint that stopped answering.
-func TestCrossEncoder_UnreproducibleJudgeKeepsTheRetrievalOrder(t *testing.T) {
-	s := newDriftingRerankServer(t)
-	rr := ceReranker(NewHTTPCrossEncoder(s.URL+"/v1/rerank", ""))
-	in := rrHits(3)
-	out := rr.order(context.Background(), "q", in, nil)
-	assert.Equal(t, paths(in), paths(out), "the query keeps the ranking it already had")
-	assert.Len(t, out, 3, "and never loses a candidate")
-	calls, degraded := rr.stat()
-	assert.Equal(t, 1, calls)
-	assert.Equal(t, 1, degraded, "the trace shows the judge was asked and not used")
-}
-
-// TestCrossEncoder_ReproducibleJudgeIsUsed is the other side: when the judge repeats its
-// reading, nothing about the ordering changes — the verification costs one request and
-// no behaviour.
-func TestCrossEncoder_ReproducibleJudgeIsUsed(t *testing.T) {
-	s := newRerankServer(t)
-	s.score(1, 5, 2)
-	rr := ceReranker(s.encoder())
-	in := rrHits(3)
-	out := rr.order(context.Background(), "q", in, nil)
-	assert.Equal(t, []string{"doc-01.md", "doc-02.md", "doc-00.md"}, paths(out),
-		"the best-scored candidate is first")
-	_, degraded := rr.stat()
-	assert.Equal(t, 0, degraded)
 }

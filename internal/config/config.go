@@ -568,31 +568,24 @@ type LLMConfig struct {
 	// greedy behavior every existing deployment already has; set it deliberately
 	// only when variance is wanted.
 	Temperature float64 `yaml:"temperature"`
-	// Rerank turns ON the search reranker, which is OFF by default.
-	//
-	// Reranking spends one extra model round-trip per distinct search to move the
-	// answering document into the three results the search tool reads
-	// automatically. Measured on the 2026-08-04 corpus it took that from 3 of 13
-	// phrasings to 6 — real recall. It is off by default because measured END TO
-	// END it made answers worse: on the temporal-same-day case the corrective
-	// document was read either way, yet the answer was correct 3 of 3 without it
-	// and 0 of 3 with it. It also costs 2.5-5.5x the wall time of a question. Turn
-	// it on if recall matters more to you than latency and you have measured your
-	// own corpus.
-	Rerank bool `yaml:"rerank"`
 	// RerankURL addresses a dedicated cross-encoder rerank endpoint (the
 	// /v1/rerank shape that llama.cpp, TEI and the hosted rerank APIs share).
 	//
 	// It is a THIRD API shape — neither chat nor embeddings — so Shoka's configured
 	// LLM style cannot reach it and it needs its own address. Absent, which is the
-	// default, nothing changes: the librarian behaves exactly as it does today.
-	// Present, it turns reranking on and the cross-encoder becomes the judge instead
-	// of the chat model, which is a different kind of judge and not merely a
-	// cheaper one — measured over the recorded 13 phrasings it reached the auto-read
-	// slots on 11 against the chat model's 6.
+	// default, no judge is installed and the search ranking is its fusion's own order.
 	//
-	// A configured endpoint that does not answer degrades to unreranked results
-	// rather than failing the query, and the trace records that it degraded.
+	// It is the WHOLE of the reranking configuration. There used to be a second key,
+	// `rerank`, which switched on a reranker the librarian ran over results the ranking
+	// had already produced; that stage is gone and the cross-encoder is now the judge of
+	// the ranking itself (internal/storage/search.C.rerank), reached by every tool that
+	// searches rather than by one of them.
+	//
+	// It stays under `librarian:` because that is where it has always been written and
+	// moving it would break every deployment's config for a rename.
+	//
+	// A configured endpoint that does not answer degrades to the unreranked order
+	// rather than failing the query, and the door logs that it degraded.
 	RerankURL string `yaml:"rerank_url"`
 	// RerankModel is sent as the model field when set. A single-model rerank server
 	// needs no model and may reject one, so it is omitted when empty.

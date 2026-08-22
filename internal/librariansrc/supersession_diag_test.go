@@ -119,6 +119,9 @@ func TestSupersessionContextDiag(t *testing.T) {
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: emb, Model: embedModel,
 		Provider: "openai", BaseURL: baseURL})
 
+	// The judge is the STORE's, exactly as the server installs it (cmd/shoka/main.go).
+	s.SetRerankJudge(librarian.NewHTTPCrossEncoder(rerankURL, rerankModel))
+
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)
 
@@ -129,7 +132,6 @@ func TestSupersessionContextDiag(t *testing.T) {
 		corpus := librariansrc.NewCorpus(s, ns, proj).WithVectorSearch(s)
 		lib := librarian.New(cc, 8)
 		lib.SetFingerprint(librarian.Fingerprint{Provider: "openai", BaseURL: baseURL, Model: model})
-		lib.SetCrossEncoder(librarian.NewHTTPCrossEncoder(rerankURL, rerankModel))
 		lib.DeriveWindow(ctx)
 
 		start := time.Now()
@@ -295,6 +297,9 @@ func TestSupersessionSynthesisDiag(t *testing.T) {
 	}
 	require.True(t, found, "the pinned set must contain the corrective, or this measures nothing")
 
+	// The judge is the STORE's, exactly as the server installs it (cmd/shoka/main.go).
+	s.SetRerankJudge(librarian.NewHTTPCrossEncoder(rerankURL, rerankModel))
+
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)
 
@@ -302,7 +307,6 @@ func TestSupersessionSynthesisDiag(t *testing.T) {
 		cc := llm.NewCapturingClient(llm.LLMConfig{Provider: "openai", BaseURL: baseURL, Model: model})
 		lib := librarian.New(cc, 4)
 		lib.SetFingerprint(librarian.Fingerprint{Provider: "openai", BaseURL: baseURL, Model: model})
-		lib.SetCrossEncoder(librarian.NewHTTPCrossEncoder(rerankURL, rerankModel))
 		lib.DeriveWindow(ctx)
 
 		start := time.Now()

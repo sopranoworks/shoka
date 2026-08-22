@@ -126,12 +126,6 @@ type GenRow struct {
 	Tools           []string `json:"tools"`
 	ReadPaths       []string `json:"read_paths"`
 	SearchExhausted bool     `json:"search_exhausted"`
-	// RerankCalls / RerankDegraded persist the trace's reranker counters. They exist
-	// because an arm whose judge failed on EVERY call is otherwise indistinguishable in
-	// a recording from an arm that reranked — which is how every ablation before
-	// 2026-08-10 reported a never-consulted cross-encoder's arm as the cross-encoder's.
-	RerankCalls    int `json:"rerank_calls"`
-	RerankDegraded int `json:"rerank_degraded"`
 	// Phases is where this question's time went. Zero unless GenRunOptions.PhaseTiming was
 	// set. Its Remainder is what none of the timed seams accounts for and is reported, never
 	// distributed into a named phase.
@@ -370,7 +364,7 @@ func askOne(
 			row.Error = "canonicalize state: " + err.Error()
 			return row
 		}
-		if cfg.Rerank && cfg.RerankURL != "" {
+		if cfg.RerankURL != "" {
 			if err := CanonicalizeJudgeState(ctx, librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel)); err != nil {
 				row.Excluded = true
 				row.Error = "canonicalize judge state: " + err.Error()
@@ -378,6 +372,11 @@ func askOne(
 			}
 		}
 	}
+
+	// The judge, on the STORE, exactly as the server installs it: re-ranking is a stage
+	// of the search derivation, so an arm that wants one installs it where the
+	// derivation reaches it. An empty RerankURL is a nil judge — the "reranker off" arm.
+	s.SetRerankJudge(librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel))
 
 	c := librariansrc.NewCorpus(store, ns, proj).WithLogger(discardLogger())
 	if embedder != nil {
@@ -431,15 +430,9 @@ func askOne(
 		askClient = &timedClient{inner: client, rec: rec}
 	}
 	lib := librarian.New(askClient, cfg.MaxSteps).WithLogger(discardLogger())
-	lib.SetRerank(cfg.Rerank)
 	if cfg.NotFoundOff {
 		lib.SetNotFoundDetection(false)
 	}
-	ce := librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel)
-	if rec != nil && ce != nil {
-		ce = &timedCrossEncoder{inner: ce, rec: rec}
-	}
-	lib.SetCrossEncoder(ce)
 	if cfg.SystemSuffix != "" {
 		lib.WithSystemSuffix(cfg.SystemSuffix)
 	}
@@ -482,8 +475,6 @@ func askOne(
 		row.DecoyBestFusedRank = ranks.bestRank("decoy")
 		row.Searches = ranks.Events()
 	}
-	row.RerankCalls = res.Trace.RerankCalls
-	row.RerankDegraded = res.Trace.RerankDegraded
 	for _, call := range res.Calls {
 		row.Tools = append(row.Tools, call.Tool)
 		if call.Tool == "read" && !call.Refused && call.Path != "" {

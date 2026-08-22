@@ -450,14 +450,12 @@ type place struct {
 	// scored is whether ANY instrument measured a number for the document. It is what
 	// separates the two outer tiers: a candidate nothing measured is present, last, and
 	// never sorted against a number it does not have.
+	//
+	// WHICH instrument, and what it measured, are not here and no longer can be. The
+	// ordering compares positions and names only (orderByRanking), so a place carrying a
+	// score would be carrying a number nothing reads — and the one thing that ever read
+	// one was the cosine re-sort that discarded the ranking.
 	scored bool
-	// lexical is whether the TERM instrument measured one. One of these anywhere in the
-	// population is what makes the search a two-axis search, which is the switch.
-	lexical bool
-	// sim is the cosine, and it is read only where it is the whole comparator — the
-	// no-lexical-signal case. See C.places for why a candidate carrying a term score is
-	// never asked for it.
-	sim float64
 }
 
 // places is every candidate of this set, as the ordering sees it. The WHOLE set: the
@@ -472,55 +470,32 @@ type place struct {
 // two are reads: the term instrument takes a posting lookup for a path, and a document's
 // cosine, where no retrieval returned one, takes a read of its stored parts.
 //
-// So a candidate that the free two have already placed is not asked the other two. It is
-// placed when the search is already known to have a lexical axis (the comparator is then
-// rank and path, and no cosine is compared) AND the candidate is already known to be
-// scored (its tier is settled). Nothing either read could return can move it, and taking
-// one to reach a conclusion already in hand is the expense in the wrong place — which is
-// what measuring the whole-population ordering found.
+// So the reads are taken only where they can still change something. All a place holds
+// is whether ANY instrument measured a number, so the first instrument that answers
+// settles it and the rest are not asked. A candidate the meaning retrieval returned is
+// scored before any read is taken; only a candidate neither free question placed reaches
+// the term lookup, and only one that lookup did not place reaches the parts read.
 //
-// This is not the limit narrowing the evidence, and it is not evidence narrowing itself.
-// Every candidate is placed, by the whole of what places it. `anyLexical` only ever goes
-// false to true, so the one-axis case — where the cosine IS the order — skips nothing at
-// all: if the search turns out to have no lexical axis, every candidate went the long way.
-//
-// The rule for which number a document's cosine IS — the meaning retrieval's own for a
-// document it returned, the file's best part for any other — is C.rows's rule, applied
-// here to the same candidate, so no candidate is ever ordered by a number different from
-// the one its row reports.
+// This is not the limit narrowing the evidence and it is not evidence narrowing itself.
+// Every candidate is placed, by enough of what places it to settle its tier, and the tier
+// is the whole of what the ordering asks a place for.
 func (c C) places() []place {
 	corpus := c.q.in.corpus
 	ranking := c.rankedLen()
 	ps := make([]place, len(c.items))
-	anyLexical := false
 	for i, cd := range c.items {
 		key := cd.Key()
 		p := place{key: key, ranked: i < ranking}
-		// The two free ones first: what the retrievals remember, which is a map each
-		// and no read.
-		if meant, byMeaning := corpus.RetrievedByMeaning(key); byMeaning {
-			p.scored, p.sim = true, meant.Score
-		}
+		// The two free ones: what the retrievals remember, a map each and no read.
+		_, p.scored = corpus.RetrievedByMeaning(key)
 		_, p.exempt = corpus.RetrievedByPhrase(key)
-		if anyLexical && p.scored {
-			// Placed, and by the whole of what places it. The search is already known
-			// to have a lexical axis, so the comparator is rank and path; and this
-			// candidate is already known to be scored, so its tier is settled. Neither
-			// number below can move it, and asking for one would be a read taken to
-			// reach a conclusion these two lines already hold.
-			//
-			// `anyLexical` only ever goes false to true, so a candidate reached by this
-			// line was reached while it was true and it is true at the end. Which is
-			// why the one-axis case skips nothing: if the search turns out to have no
-			// lexical axis, every candidate went the long way.
-			ps[i] = p
-			continue
-		}
-		if _, measured := corpus.RetrievedByTerms(key); measured {
-			p.scored, p.lexical, anyLexical = true, true, true
-		} else if p.exempt || cd.chunk.Resolved() {
-			if best, measured := corpus.BestPart(c.q, key); measured {
-				p.scored, p.sim = true, best.Score
+		if !p.scored {
+			if _, measured := corpus.RetrievedByTerms(key); measured {
+				p.scored = true
+			} else if p.exempt || cd.chunk.Resolved() {
+				if _, measured := corpus.BestPart(c.q, key); measured {
+					p.scored = true
+				}
 			}
 		}
 		ps[i] = p
@@ -562,6 +537,14 @@ func (c C) places() []place {
 // recall. That is written here, where the answer decides what it holds, rather than as a
 // condition inside a loop that builds every row and then removes some of them.
 //
+// # One place of the limit is reserved, and it is a cut and not a sort
+//
+// The last of the `limit` places goes to the newest document when the newest is outside
+// what fits (see keptAdditions). It changes WHAT is kept and never the order of what is
+// kept: a document held by the reservation appears where the ordering put it. The rule
+// was a consumer's until this change, applied to the answer after the answer had been
+// handed over — see keptAdditions for what it is and why it belongs here.
+//
 // # And the last return value is the whole of the reporting
 //
 // A shortfall here is the same fact `cut` carries at the gate: more documents matched than
@@ -582,12 +565,13 @@ func (c C) arranged(limit int) ([]Candidate, bool) {
 	// mode:"exact" answer — a substring walk retrieves one way, so nothing is scored,
 	// nothing sorts and every candidate is exempt — and d3961a8 measured what such a
 	// copy costs on exactly that path.
+	bounded := c.q.in.answerBound
 	moved, additions := false, 0
 	for at, i := range order {
 		if i != at {
 			moved = true
 		}
-		if !ps[i].exempt {
+		if bounded || !ps[i].exempt {
 			additions++
 		}
 	}
@@ -595,21 +579,111 @@ func (c C) arranged(limit int) ([]Candidate, bool) {
 		return c.items, false
 	}
 
+	kept := c.keptAdditions(order, ps, limit)
 	held := make([]Candidate, 0, len(order))
-	kept, past := 0, false
-	for _, i := range order {
-		if !ps[i].exempt {
-			if kept >= limit {
-				// Not a fault and not a stop: the walk continues because a substring
-				// match may sit behind this one, and one of those is never left out.
-				past = true
-				continue
-			}
-			kept++
+	past := false
+	for at, i := range order {
+		if (bounded || !ps[i].exempt) && !kept[at] {
+			// Not a fault and not a stop: the walk continues because a substring
+			// match may sit behind this one, and one of those is never left out.
+			past = true
+			continue
 		}
 		held = append(held, c.items[i])
 	}
 	return held, past
+}
+
+// keptAdditions is which of the ordering's positions the answer has room for: every one
+// of them when they fit, and otherwise the first `limit` — except that the LAST of those
+// places is the newest document's.
+//
+// WHICH positions are counted depends on what the caller's number bounds. For the
+// search_files tool it is the additions: a substring match is offered whatever the limit
+// is. For a caller that asked BoundingTheAnswer it is every row, because that caller's
+// bound is a context window and a document is not smaller for having been found by the
+// walk. Either way this function's rule is one rule.
+//
+// # The reservation, and why it is here
+//
+// A cut takes the tail, and the newest document in a corpus is routinely in the tail: a
+// report filed today that reverses one filed last month shares few of the older
+// document's terms and is not what an embedder scores closest to a question phrased in
+// the old document's language. Cutting it drops the correction and keeps what it
+// corrected, and the symptom is a confidently stale answer — which is what the
+// temporal-same-day gate exists to catch.
+//
+// So one place of the `limit` is the newest document's, and the guarantee is bounded to
+// exactly that: at most one addition is displaced, and it is the one at the last place,
+// which is the least of what the ordering had to offer. Nothing else moves, and a
+// document promoted here appears at ITS OWN place in the order rather than at the end —
+// this decides what is kept, never in what order.
+//
+// It used to be pkg/librarian's TruncatePreservingRecency, applied by two consumers of
+// the answer AFTER the path had handed the answer over — a decision about which documents
+// an answer offers, taken outside the derivation that decided the rest of them. It is one
+// rule with one caller now, and it is a cut with a reservation rather than a substitution
+// performed on somebody else's list.
+//
+// # Newest by WHAT
+//
+// By the corpus's own order over two documents (Corpus.Compare) — this package does not
+// know that a document has a name, that a name may carry a date, or that a commit lands.
+// The librarian's version asked whether a hit had a date LABEL and skipped it when it did
+// not, because it had no order for an undated hit. Here every document has one: a
+// document the record cannot place is the corpus's unlanded position, which is the newest
+// there is, and it is the honest answer for a document written moments ago whose commit
+// has not landed. So the filter has no counterpart inside and the guarantee widens from
+// "the newest DATED document" to "the newest document", which is the rule it was always
+// reaching for.
+func (c C) keptAdditions(order []int, ps []place, limit int) map[int]bool {
+	// Positions IN THE ORDERING, not indices into the set: what a place is being kept
+	// for is where the ordering put it.
+	bounded := c.q.in.answerBound
+	adds := make([]int, 0, len(order))
+	for at, i := range order {
+		if bounded || !ps[i].exempt {
+			adds = append(adds, at)
+		}
+	}
+	kept := make(map[int]bool, len(adds))
+	if len(adds) <= limit {
+		for _, at := range adds {
+			kept[at] = true
+		}
+		return kept
+	}
+	for _, at := range adds[:limit-1] {
+		kept[at] = true
+	}
+	last := limit - 1
+	if n := c.newest(order, adds); n >= limit-1 {
+		last = n
+	}
+	kept[adds[last]] = true
+	return kept
+}
+
+// newest is which of these additions the corpus's order puts first, as an index into
+// `adds`. It is a linear scan of one comparison each, taken only where the answer has
+// less room than it has additions.
+//
+// A corpus that cannot separate two documents answers 0 for the pair, and the earlier one
+// in the ordering wins: strict >, so a tie keeps the ranking's decision rather than making
+// a second one.
+func (c C) newest(order []int, adds []int) int {
+	if c.q.in.corpus == nil || len(adds) == 0 {
+		return -1
+	}
+	best := 0
+	for k := 1; k < len(adds); k++ {
+		a := c.items[order[adds[k]]].chunk.File()
+		b := c.items[order[adds[best]]].chunk.File()
+		if c.q.in.corpus.Compare(a, b) < 0 {
+			best = k
+		}
+	}
+	return best
 }
 
 // rankedLen is how many of the leading candidates a RANKING placed — the prefix an answer

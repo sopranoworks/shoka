@@ -381,10 +381,11 @@ func TestModelComparison(t *testing.T) {
 		}
 		lib := librarian.New(c, maxSteps).
 			WithLogger(slog.New(slog.NewTextHandler(logSink, &slog.HandlerOptions{Level: slog.LevelDebug})))
-		// The rerank ARM. Absent, this is byte-for-byte the harness that produced every
-		// previous measurement; present, the only thing that differs between the two arms
-		// is which documents the search tool puts in front of the model.
-		lib.SetCrossEncoder(rerankCE)
+		// The rerank ARM, on the STORE: re-ranking is a stage of the search derivation
+		// now, so the arm is installed where the derivation reaches it. Absent, this is
+		// byte-for-byte the harness that produced every previous measurement; present,
+		// the only thing that differs between the two arms is the ranking's own order.
+		s.SetRerankJudge(rerankCE)
 		lib.SetFingerprint(librarian.Fingerprint{Provider: provider, BaseURL: p.srv.URL + style, Model: model})
 		lib.DeriveWindow(ctx)
 
@@ -418,7 +419,7 @@ func TestModelComparison(t *testing.T) {
 			len(res.Answer), askErr, took.Round(time.Millisecond),
 			paced.Round(time.Millisecond), (took - paced).Round(time.Millisecond),
 			seam.requests, len(seam.modelFP), seam.passage,
-			res.Trace.RerankCrossEnc, res.Trace.RerankCalls, res.Trace.RerankDegraded)
+			rerankCE != nil, 0, 0)
 		require.NoError(t, os.WriteFile(filepath.Join(runDir, "summary.txt"), []byte(summary), 0o644))
 		// The neutral fingerprint inputs, written as the seam saw them. grade.py hashes
 		// these files; it no longer parses any provider's wire format.

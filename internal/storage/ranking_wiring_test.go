@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -139,6 +140,27 @@ func TestRerankJudgeIsAbsentByDefaultAndIsTheLastStage(t *testing.T) {
 		got = append(got, m.Path)
 	}
 	require.Equal(t, rev, got, "the judge saw the fused order and reversed it")
+
+	// The scores REACHED the order. Not "a judge ran": the order the caller was handed
+	// is the one the judge's numbers imply, position for position. That is what a
+	// reranking stage being reached means, and it is what §5 of the 2026-08-22
+	// directive asks this pin for.
+	require.Equal(t, before.Matches[2].Path, after.Matches[0].Path,
+		"the judge scored the last candidate highest, so the answer opens with it")
+
+	// An absent endpoint is an absent judge and not a broken one. NewHTTPCrossEncoder
+	// returns nil for an empty address, and that nil arrives here as no judge at all —
+	// the property §2 of the directive requires be kept wherever the installation moved
+	// to. The search still answers, in the order it had before any judge was installed.
+	s.SetRerankJudge(librarian.NewHTTPCrossEncoder("", ""))
+	require.Nil(t, s.rerankJudge(), "an empty rerank_url installs no judge")
+	unjudged, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon", "content", 10, "", "")
+	require.NoError(t, err)
+	plain := make([]string, 0, 3)
+	for _, m := range unjudged.Matches {
+		plain = append(plain, m.Path)
+	}
+	require.Equal(t, []string{before.Matches[0].Path, before.Matches[1].Path, before.Matches[2].Path}, plain)
 
 	// A judge that refuses does not fail the search and does not empty it: the
 	// caller keeps the order it had.

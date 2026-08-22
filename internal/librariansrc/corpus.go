@@ -23,6 +23,11 @@ import (
 // *storage.FSGitStorage satisfies it.
 type Store interface {
 	SearchFiles(namespace, projectName, query, searchIn, from, to string) (storage.Answer, error)
+	// SearchFilesForAnswer is the ranking's door for a caller whose `limit` bounds the
+	// whole answer. It is here, on the minimal store, because it is what a search of
+	// this corpus IS — with a vector index or without one, the door degrades to the
+	// term derivation internally rather than making the adapter choose a second route.
+	SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (storage.HybridSearchResult, error)
 	ReadFile(namespace, projectName, path string) (string, error)
 	ListFiles(namespace, projectName, path string) ([]string, map[string]time.Time, error)
 	// LastCommitTimes returns each path's last-modifying commit time — the recency
@@ -33,8 +38,12 @@ type Store interface {
 
 // HybridSearcher is what ANSWERS a semantic search: one call that raises the question,
 // runs every derivation it has and hands back the answer, already one ranked set.
-// *storage.FSGitStorage satisfies it via SearchFilesHybrid, and it is the only thing
-// this adapter ever attaches.
+// *storage.FSGitStorage satisfies it via SearchFilesForAnswer, and it is the only thing
+// this adapter ever attaches. SearchFilesForAnswer rather than SearchFilesHybrid because
+// the two callers' `limit` bounds different things: the tool's reader can scroll past a
+// substring match the number does not cover, and this one is a context window. Saying so
+// in the QUESTION is what lets the answer's cut — and the guarantee that the newest
+// document survives it — stay in one place.
 //
 // # There is no half-searcher any more
 //
@@ -53,7 +62,7 @@ type Store interface {
 // that had to be kept in step with the path's by hand. Requiring THIS interface is
 // what makes "the adapter assembles nothing" a compile-time fact rather than a rule.
 type HybridSearcher interface {
-	SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (storage.HybridSearchResult, error)
+	SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (storage.HybridSearchResult, error)
 }
 
 // Corpus adapts one Shoka project to librarian.Corpus.
@@ -222,7 +231,6 @@ var _ librarian.Corpus = (*Corpus)(nil)
 const defaultSearchLimit = 20
 
 func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librarian.Hit, error) {
-	log := c.log()
 	if limit <= 0 {
 		limit = defaultSearchLimit
 	}
@@ -233,25 +241,26 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 	c.noteCoverage(librarian.SearchCoverage{})
 	c.noteTruncated(false)
 
-	if c.vec == nil {
-		log.Debug("corpus search", slog.String("methods", "fulltext"))
-		ftStart := time.Now()
-		hits, err := c.fulltextSearch(query)
-		if err != nil {
-			return nil, err
-		}
-		c.populateModified(hits)
-		hits = recencyPreservingTruncate(hits, limit)
-		log.Debug("corpus search",
-			slog.Int("fulltext_hits", len(hits)),
-			slog.Int64("fulltext_ms", time.Since(ftStart).Milliseconds()))
-		return hits, nil
+	// ONE route. The searcher a test injected if there is one, and otherwise the store's
+	// own door — which is the same function, and which degrades to the term derivation
+	// when nothing is embedded rather than handing the adapter a second kind of answer
+	// to bound for itself.
+	//
+	// There used to be a second route here, and what it cost is what this change is
+	// about: it returned the substring walk's own order, unranked and unbounded, and the
+	// adapter then cut it to `limit` — a consumer deciding which documents an answer
+	// offers, and the only thing keeping the newest document alive through that cut was
+	// a rule the consumer applied by hand. The bound is part of the question now
+	// (search.Q.BoundingTheAnswer), so the cut and the guarantee are where the ranking is.
+	var hs HybridSearcher = c.vec
+	if hs == nil {
+		hs = c.store
 	}
-
-	return c.hybridSearch(ctx, c.vec, query, limit)
+	return c.hybridSearch(ctx, hs, query, limit)
 }
 
-// hybridSearch is what a search WITH a searcher is: one call that runs every
+// hybridSearch is what a search IS here — the only route, since the second one went:
+// one call that runs every
 // derivation, scores EVERY lexical hit with a real cosine (no floor, so a
 // low-similarity exact match stays visible and distinguishable rather than being
 // assumed relevant), and hands back one ranked answer — each half de-duplicated on its
@@ -260,19 +269,25 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 // the two tools cannot rank a corpus differently.
 //
 // It was called "the production path" while there was another one to be it instead of;
-// there is not.
+// there is not. The other one was this adapter's own: with no searcher attached it ran the
+// substring walk directly, unranked and unbounded, and then cut the result to `limit`
+// itself. That route is gone. A store with nothing embedded reaches the same door and the
+// door degrades to the term derivation inside itself, which is a whole derivation rather
+// than a second kind of answer for this function to bound by hand.
 //
 // The librarian differs from the search_files tool surface in one way, and it is
-// deliberate: the tool never drops a lexical hit, whereas the librarian must fit a
-// context window, so the ranked list is bounded at limit. What is dropped is
-// therefore the lowest-scoring tail rather than an arbitrary walk-order tail.
+// deliberate: the tool never drops a substring match, whereas the librarian must fit a
+// context window, so its `limit` bounds every row. That difference is in the QUESTION now
+// (SearchFilesForAnswer → search.Q.BoundingTheAnswer) rather than in a cut applied here
+// afterwards, which is what lets the answer's own guarantee — the newest document keeps
+// the last place — hold for both callers from one rule.
 func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query string, limit int) ([]librarian.Hit, error) {
 	log := c.log()
 	log.Debug("corpus search", slog.String("methods", "hybrid"))
 	start := time.Now()
 	// The librarian asks of the whole corpus: it is answering a question, not showing a
 	// reader a window they chose, so there are no dates to narrow to.
-	res, err := hs.SearchFilesHybrid(ctx, c.namespace, c.project, query, "content", limit, "", "")
+	res, err := hs.SearchFilesForAnswer(ctx, c.namespace, c.project, query, "content", limit, "", "")
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +295,9 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 	c.noteTruncated(res.Truncated)
 	hits := hitsFromMatches(res.Matches)
 	c.populateModified(hits)
-	hits = recencyPreservingTruncate(hits, limit)
+	// NOT cut here. The answer arrived bounded — the question carried the bound — so
+	// there is nothing left for this function to remove, and removing anything would be
+	// a consumer deciding what an answer offers.
 	log.Debug("corpus search",
 		slog.Int("hybrid_matches", len(res.Matches)),
 		slog.Int("merged", len(hits)),
@@ -323,26 +340,6 @@ func hitsFromMatches(ms []storage.SearchMatch) []librarian.Hit {
 	return hits
 }
 
-// fulltextSearch returns ALL substring matches, unranked and untruncated (the walk
-// already visited every file). Bounding is the caller's job and happens only after
-// both halves have been ranked together — truncating here, in directory walk
-// order, is C4 of the recall diagnosis.
-func (c *Corpus) fulltextSearch(query string) ([]librarian.Hit, error) {
-	// The librarian asks of the whole corpus: it is answering a question, not showing
-	// a reader a window they chose, so both ends of the range are empty.
-	res, err := c.store.SearchFiles(c.namespace, c.project, query, "content", "", "")
-	if err != nil {
-		return nil, err
-	}
-	c.noteTruncated(res.Truncated)
-	matches := res.Matches
-	all := make([]librarian.Hit, 0, len(matches))
-	for _, m := range matches {
-		all = append(all, librarian.Hit{Path: m.Path, Snippet: m.Snippet, Offset: m.Offset})
-	}
-	return all, nil
-}
-
 // populateModified fills each hit's Modified from the store's last-commit times
 // (best-effort; a lookup error leaves Modified zero, so DateLabel falls back to the
 // filename prefix). This is the commit-time recency signal for prefix-less docs.
@@ -364,13 +361,6 @@ func (c *Corpus) populateModified(hits []librarian.Hit) {
 			hits[i].Modified = t
 		}
 	}
-}
-
-// recencyPreservingTruncate is librarian.TruncatePreservingRecency under the name
-// this package has always used. The rule lives in pkg/librarian because the search
-// tool must apply the SAME cut after reranking; one implementation, two cut points.
-func recencyPreservingTruncate(all []librarian.Hit, limit int) []librarian.Hit {
-	return librarian.TruncatePreservingRecency(all, limit)
 }
 
 // Read returns only the [offset, offset+limit) line span of the file. The whole

@@ -190,7 +190,7 @@ func TestRerankLandingDiag(t *testing.T) {
 			picked = append(picked, pool[i].Path)
 		}
 		ordered := applyPicksLocal(hits, picked)
-		ordered = librarian.TruncatePreservingRecency(ordered, landResultWidth)
+		ordered = landKeepNewest(ordered, landResultWidth)
 		t.Logf("\n  [6] AFTER picks + recency-preserving truncate to %d — target rank %s",
 			landResultWidth, rankIn(ordered))
 
@@ -300,4 +300,29 @@ func applyPicksLocal(hits []librarian.Hit, picked []string) []librarian.Hit {
 		}
 	}
 	return out
+}
+
+// landKeepNewest mirrors the reservation the ranking now applies at the answer's cut
+// (internal/storage/search.C.keptAdditions): the first limit-1 in the order given, plus
+// the newest across the WHOLE set. It was librarian.TruncatePreservingRecency, applied by
+// consumers of an answer; the rule moved inside the derivation, and this diagnostic keeps
+// a local mirror because it reconstructs the pipeline stage by stage over Hits.
+func landKeepNewest(all []librarian.Hit, limit int) []librarian.Hit {
+	if limit <= 0 || len(all) <= limit {
+		return all
+	}
+	newest := -1
+	for i := range all {
+		if librarian.DateLabel(all[i]) == "" {
+			continue
+		}
+		if newest < 0 || librarian.HitLater(all[i], all[newest]) {
+			newest = i
+		}
+	}
+	kept := append([]librarian.Hit(nil), all[:limit-1]...)
+	if newest >= limit-1 {
+		return append(kept, all[newest])
+	}
+	return append(kept, all[limit-1])
 }

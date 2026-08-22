@@ -163,7 +163,7 @@ func TestServed_SecondAutoReadOfTheSameDocumentIsAMarker(t *testing.T) {
 	root := servedCorpusRoot(t)
 	c := &fixedHitsCorpus{root: root}
 	mem := newServedMemo()
-	search := searchDispatch(NewGuard(root, nil), c, nil, nil, mem)
+	search := searchDispatch(NewGuard(root, nil), c, nil, mem)
 
 	first := search(context.Background(), json.RawMessage(`{"query":"alpha","limit":10}`))
 	require.False(t, first.isError)
@@ -212,7 +212,7 @@ func TestServed_AnExplicitReadIsAlwaysServed(t *testing.T) {
 func TestServed_WithoutTheMemoNothingChanges(t *testing.T) {
 	root := servedCorpusRoot(t)
 	c := &fixedHitsCorpus{root: root}
-	search := searchDispatch(NewGuard(root, nil), c, nil, nil, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil, nil)
 
 	a := search(context.Background(), json.RawMessage(`{"query":"alpha","limit":10}`))
 	b := search(context.Background(), json.RawMessage(`{"query":"alpha","limit":10}`))

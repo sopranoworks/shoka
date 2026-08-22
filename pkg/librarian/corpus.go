@@ -42,10 +42,19 @@ type Hit struct {
 	// and only an EXACT hit makes the two differ, because there Offset is the literal
 	// substring's own line and the best passage was never consulted.
 	//
-	// It exists for the reranker, which judges a document on one window read at Offset.
-	// 125681f measured a document where that is the wrong page: the corrective's literal
-	// match is at line 179, its statement of the current value at line 11, and line 11
-	// is inside the document's highest-cosine chunk. The judge had never seen it.
+	// It existed for the librarian's reranker, which judged a document on one window read
+	// at Offset. 125681f measured a document where that is the wrong page: the
+	// corrective's literal match is at line 179, its statement of the current value at
+	// line 11, and line 11 is inside the document's highest-cosine chunk. The judge had
+	// never seen it.
+	//
+	// NOTHING IN THIS PACKAGE READS IT NOW. Re-ranking is a stage of the search
+	// derivation (internal/storage/search.C.rerank) and the judge there is shown the
+	// passage the CANDIDATE is, taken by the retrieval that found it — so the problem
+	// this field solved does not arise on that side of the boundary. It is still carried
+	// because it is the wire contract's `chunk_offset`
+	// (docs/contracts/mcp-v1.md), which the adapter fills from the answer's own row;
+	// what went is its reader, not the fact.
 	//
 	// A POINTER, and for the same reason Lexical and Similarity are: nil means no chunk
 	// position was determined — no vector half, nothing embedded yet, an unreadable

@@ -189,9 +189,15 @@ func TestTheSubstringWalkIsNeverPulledPastTheSeats(t *testing.T) {
 	require.True(t, c.Cut(), "and the answer knows it stopped rather than ended")
 }
 
-// TestTheMeaningStreamIsNotPulledPastTheSeats is the same property for the retrieval
-// whose order has to be computed rather than stored.
-func TestTheMeaningStreamIsNotPulledPastTheSeats(t *testing.T) {
+// TestTheMeaningStreamIsNotPulledPastTheWindow is the same property for the retrieval
+// whose order has to be computed rather than stored — over the WINDOW, which is what a
+// ranked half is opened at (Q.window) and is twice the seats.
+//
+// The two numbers are the point. The stream is pulled 2×seats + 1 times, because that is
+// how many candidates MMR is given to choose from; the set that leaves ToCvec holds
+// `seats`, because that is how many MMR selects. A half pulled to its seats and no
+// further would leave MMR nothing to decline, which is the pass-through this replaced.
+func TestTheMeaningStreamIsNotPulledPastTheWindow(t *testing.T) {
 	corpus := &testCorpus{name: "meanings", vec: mustVec(unit(1, 0))}
 	for i := 0; i < candidateSeats*4; i++ {
 		corpus.meanings = append(corpus.meanings, chunkWithVec(fmt.Sprintf("m%05d.md", i), 0, unit(1, 0)))
@@ -200,7 +206,8 @@ func TestTheMeaningStreamIsNotPulledPastTheSeats(t *testing.T) {
 
 	c, _, err := q.ToCvec(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, candidateSeats, c.Len(), "the fused set is the one half that had anything")
-	require.Equal(t, candidateSeats+1, corpus.meaningsPulled,
-		"the cosine stream is pulled once per seat, plus the one that finds them full")
+	require.Equal(t, candidateSeats, c.Len(),
+		"the fused set is the one half that had anything, MMR-selected down to the seats")
+	require.Equal(t, 2*candidateSeats+1, corpus.meaningsPulled,
+		"the cosine stream is pulled once per WINDOW place, plus the one that finds them full")
 }

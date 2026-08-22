@@ -37,7 +37,7 @@ func TestEvict_NeverTheNewestInsideTheTopN(t *testing.T) {
 	thief.Path = "reports/2026-07-24-adopt-rohrpostlink-event-struct-complete.md"
 	a := []Hit{old1, old2, corrective, thief}
 
-	got := recencySlotSwap(a, 3, nil, nil)
+	got := slotSwap(a, 3, nil)
 	require.GreaterOrEqual(t, got, 0, "the promotion itself is unchanged and must still fire")
 	assert.Equal(t, 1, got, "it spends the oldest evictable seat, not the last one")
 
@@ -58,7 +58,7 @@ func TestEvict_TheTopRelevanceHitIsInviolable(t *testing.T) {
 	best := hitSim("2026-01-01", 0.99)
 	a := []Hit{best, hitSim("2026-06-01", 0.98), hitSim("2026-07-01", 0.97), hitSim("2026-12-31", 0.96)}
 
-	got := recencySlotSwap(a, 3, nil, nil)
+	got := slotSwap(a, 3, nil)
 	require.GreaterOrEqual(t, got, 0)
 	assert.NotEqual(t, 0, got, "index 0 is never spent")
 	assert.Equal(t, best.Path, a[0].Path)
@@ -71,7 +71,7 @@ func TestEvict_TheTopRelevanceHitIsInviolable(t *testing.T) {
 func TestEvict_NoTemporalInformationKeepsTheOldSeat(t *testing.T) {
 	same := func() Hit { return hitDM("2026-07-22", time.Time{}) }
 	a := []Hit{hitDM("2026-07-22", clock(1, 49)), same(), same(), hitDM("2026-07-22", clock(2, 58))}
-	assert.Equal(t, 2, recencySlotSwap(a, 3, nil, nil),
+	assert.Equal(t, 2, slotSwap(a, 3, nil),
 		"a temporal tie keeps the lowest-ranked seat, which is the previous behaviour")
 }
 
@@ -112,7 +112,7 @@ func TestEvict_TheAcceptanceShapeBothRejectedRulesBreak(t *testing.T) {
 	}
 	require.Equal(t, 2, topBest, "precondition: the newest inside the top N is at the last seat")
 
-	got := recencySlotSwap(a, 3, nil, nil)
+	got := slotSwap(a, 3, nil)
 	require.GreaterOrEqual(t, got, 0, "the slot must still fire — declining is what both rejected rules do")
 	assert.Equal(t, 1, got)
 
@@ -131,23 +131,23 @@ func TestEvict_TheAcceptanceShapeBothRejectedRulesBreak(t *testing.T) {
 func TestEvict_PromotionDecisionIsUnchanged(t *testing.T) {
 	t.Run("declines when the newest is already inside", func(t *testing.T) {
 		a := []Hit{hitAt("2026-12-31"), hitAt("2026-01-02"), hitAt("2026-01-03"), hitAt("2026-06-01")}
-		assert.Equal(t, -1, recencySlotSwap(a, 3, nil, nil))
+		assert.Equal(t, -1, slotSwap(a, 3, nil))
 	})
 	t.Run("declines on a true tie", func(t *testing.T) {
 		a := []Hit{hitAt("2026-07-22"), hitAt("2026-07-22"), hitAt("2026-07-22"), hitAt("2026-07-22")}
-		assert.Equal(t, -1, recencySlotSwap(a, 3, nil, nil))
+		assert.Equal(t, -1, slotSwap(a, 3, nil))
 	})
 	t.Run("declines when the candidate is out of the relevance band", func(t *testing.T) {
 		a := []Hit{hitSim("2026-01-01", 0.80), hitSim("2026-01-02", 0.79),
 			hitSim("2026-01-03", 0.78), hitSim("2026-12-31", 0.50)}
-		assert.Equal(t, -1, recencySlotSwap(a, 3, nil, nil),
+		assert.Equal(t, -1, slotSwap(a, 3, nil),
 			"the band is untouched by this change")
 	})
 	t.Run("still exactly one displacement", func(t *testing.T) {
 		a := []Hit{hitAt("2026-01-01"), hitAt("2026-01-02"), hitAt("2026-01-03"),
 			hitAt("2026-12-30"), hitAt("2026-12-31")}
 		before := append([]Hit(nil), a...)
-		got := recencySlotSwap(a, 3, nil, nil)
+		got := slotSwap(a, 3, nil)
 		require.GreaterOrEqual(t, got, 0)
 		moved := 0
 		for i := range a {

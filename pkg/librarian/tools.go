@@ -56,7 +56,7 @@ type searchArgs struct {
 // write/delete/move (B-49 — an out-of-bounds operation is not a registered
 // hand). Every dispatch runs through the guard BEFORE the corpus is touched,
 // and every search hit is guard-filtered before the model sees it.
-func buildTools(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem *servedMemo) []tool {
+func buildTools(g *Guard, c Corpus, sx *searchExhaustion, mem *servedMemo) []tool {
 	return []tool{
 		{
 			def: llm.ToolDef{
@@ -104,7 +104,7 @@ func buildTools(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem *ser
 				},
 				Required: []string{"query"},
 			},
-			dispatch: searchDispatch(g, c, rr, sx, mem),
+			dispatch: searchDispatch(g, c, sx, mem),
 		},
 	}
 }
@@ -394,40 +394,56 @@ func SlotEvictee(approved []Hit, readN int) int {
 	return oldest
 }
 
-// recencySlotSwap applies the bounded recency slot (redesign §2.3) to the
-// guard-approved hits, given the auto-read count readN. If an ELIGIBLE hit
-// (SlotEligible) OUTSIDE the top readN is strictly newer (by DateLabel) than EVERY hit
-// within the top readN, it is swapped into the auto-read slot SlotEvictee chooses — the
-// temporally oldest, never index 0 — so its content is auto-read; exactly one slot moves
-// (recencySlotCount = 1). It fires ONLY when a genuinely newer, relevance-competitive doc
-// exists outside the top slots; it does nothing when the newest is already in the top
-// slots, when the best outside date is not strictly greater (equal), or when dates are
-// unknown. This bound is what prevents burying foundational docs: a stable-topic query
-// whose top relevance hits are already the newest spends no slot.
-// It mutates approved in place and returns the promoted index, or -1.
-// The two 2026-08-10 refinements, stated where they act:
+// recencySlotReads is which rows the search tool AUTO-READS: the top readN of what the
+// ranking handed over, with at most one of those places given to a newer document from
+// further down (the bounded recency slot, redesign §2.3).
 //
-//   - protected: paths the cross-encoder PICKED for this query. The slot exists to
-//     correct a fused ranking's blindness to recency — a ranking assembled without
-//     reading anything. A cross-encoder's picks were made READING the query and the
-//     passages together, and the slot overriding that judgement by date alone is how
-//     the measured q005 lost its seat: the judge seated the answering document at 3 and
-//     the swap evicted exactly that seat for a newer near-miss. A seat won by the judge
-//     is not the slot's to spend. With no reranker the set is empty and nothing changes,
-//     which is what keeps every rerank-off acceptance case (8a241c7's planted case,
-//     temporal-scale, temporal-same-day) byte-identical.
+// # It selects; it does not reorder
 //
-//   - served: paths whose content this attempt has already put in front of the model.
-//     The slot's purpose is that a newer document is actually READ; promoting an
-//     already-served document renders as an already-served marker, so the swap would
-//     spend a seat to display a marker — strictly worse than either document's content
-//     whichever arm is running.
-func recencySlotSwap(approved []Hit, readN int, protected, served func(string) bool) int {
-	if recencySlotCount == 0 || readN <= 0 || readN >= len(approved) {
-		return -1
+// It returns INDICES into `approved`, and `approved` is untouched. That is the whole
+// difference between this and the recencySlotSwap it replaces, which swapped two rows of
+// the result list in place — a consumer permuting an order the ranking had decided,
+// three stages after the ranking decided it. What a consumer may do with an answer is
+// read it; a document promoted into a read place is still listed where the ranking put
+// it, and the document it displaced is still listed where the ranking put that.
+//
+// # When it fires
+//
+// If an ELIGIBLE hit (SlotEligible) OUTSIDE the top readN is strictly newer (by
+// DateLabel, then commit time) than EVERY hit within the top readN, it takes the read
+// place SlotEvictee chooses — the temporally oldest, never index 0 — so its content is
+// read; exactly one place moves (recencySlotCount = 1). It does nothing when the newest
+// is already in the top places, when the best outside date is not strictly greater, or
+// when dates are unknown. That bound is what prevents burying foundational documents: a
+// stable-topic query whose top relevance hits are already the newest spends nothing.
+//
+// # served
+//
+// Paths whose content this attempt has already put in front of the model are not
+// eligible. The slot's purpose is that a newer document is actually READ; promoting an
+// already-served document renders as an already-served marker, so the slot would spend a
+// place to display a marker — strictly worse than either document's content.
+//
+// # What went, and what it cost
+//
+// `protected` went: the paths the cross-encoder had PICKED for this query, which the
+// slot declined to evict. It went because the librarian no longer runs a cross-encoder —
+// the judge is a stage of the ranking now (internal/storage/search.C.rerank), and which
+// documents it promoted is not a fact that crosses the boundary; a Hit carries what the
+// contract says it carries, and "the judge moved me" is not one of those things.
+//
+// The cost is real and is stated rather than smoothed over: where the judge seated a
+// document at the oldest non-first read place, the slot may now spend that place on a
+// newer document, and the judge's document is listed rather than read. It is bounded to
+// one place, the displaced document stays in the answer at its own position, and the two
+// temporal gates — which are what this rule exists for — are what hold it.
+func recencySlotReads(approved []Hit, readN int, served func(string) bool) []int {
+	reads := make([]int, 0, readN)
+	for i := 0; i < readN; i++ {
+		reads = append(reads, i)
 	}
-	if protected == nil {
-		protected = func(string) bool { return false }
+	if recencySlotCount == 0 || readN <= 0 || readN >= len(approved) {
+		return reads
 	}
 	if served == nil {
 		served = func(string) bool { return false }
@@ -457,18 +473,10 @@ func recencySlotSwap(approved []Hit, readN int, protected, served func(string) b
 	// Fire only when the best outsider is STRICTLY later than the newest top slot;
 	// a true tie (equal day AND equal/zero commit time) is not later ⇒ declines.
 	if best < 0 || !HitLater(approved[best], approved[topBest]) {
-		return -1
+		return reads
 	}
-	evict := SlotEvictee(approved, readN)
-	// The seat the judge seated is not the slot's to spend: decline rather than pick a
-	// different victim, because SlotEvictee's choice IS the principled one (the oldest
-	// non-first seat) and evicting anyone else would reintroduce the failure 1c4c56b
-	// fixed under a new name.
-	if protected(approved[evict].Path) {
-		return -1
-	}
-	approved[evict], approved[best] = approved[best], approved[evict]
-	return evict
+	reads[SlotEvictee(approved, readN)] = best
+	return reads
 }
 
 // frontmatterStatus returns the value of a `status:` key inside a leading
@@ -540,7 +548,7 @@ func dateStatusMeta(date, order, status string) string {
 	return " [" + strings.Join(parts, ", ") + "]"
 }
 
-func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem *servedMemo) toolFunc {
+func searchDispatch(g *Guard, c Corpus, sx *searchExhaustion, mem *servedMemo) toolFunc {
 	return func(ctx context.Context, input json.RawMessage) toolResult {
 		var args searchArgs
 		if err := json.Unmarshal(input, &args); err != nil {
@@ -552,16 +560,15 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem 
 			return res
 		}
 
-		// Retrieve WIDELY when reranking, then trim after. Recall@30 on the measured
-		// corpus was 13 of 13 phrasings against 8 at 10: reranking a ten-result list
-		// can only reorder what retrieval already surfaced, and the whole point is to
-		// promote a document ranking did not put near the top. Without reranking the
-		// caller's limit is used directly, exactly as before.
-		fetch := args.Limit
-		if rr != nil && fetch < rerankCandidates {
-			fetch = rerankCandidates
-		}
-		hits, err := c.Search(ctx, args.Query, fetch)
+		// The caller's limit, as asked. There is no widened fetch here any more: the
+		// stage that needed a wider set to promote from is inside the ranking now
+		// (internal/storage/search.C.rerank), where it sees each half's full seats
+		// whatever number this asks for, so widening here would only fetch rows that
+		// would then have to be trimmed back out.
+		//
+		// The not-found detector's window is unaffected and always was the caller's
+		// limit, which is now the only number in this function.
+		hits, err := c.Search(ctx, args.Query, args.Limit)
 		// Read coverage IMMEDIATELY after the search, before anything else can call
 		// Search again — the corpus holds it for its most recent call only.
 		//
@@ -569,11 +576,9 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem 
 		// false, which never extends a run. That is the whole safety property now that
 		// a refusal is wired: an absent measurement must not be readable as "found
 		// nothing".
-		// The window is the CALLER'S limit, never the widened fetch. Reranking asks
-		// retrieval for a wider set purely so the reranker has candidates to promote;
-		// counting coverage over that wider set would make the not-found detector's
-		// verdict depend on whether a reranker happens to be configured, which is a
-		// property of the deployment and not of the corpus.
+		// The window is the CALLER'S limit, and now so is the search's, so the
+		// not-found detector's verdict cannot depend on whether a reranker happens to
+		// be configured — which is a property of the deployment and not of the corpus.
 		cov := coverageOfLastSearch(c, args.Limit)
 		if err != nil {
 			res.content, res.isError = fmt.Sprintf("search failed: %v", err), true
@@ -589,21 +594,6 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem 
 			}
 			approved = append(approved, h)
 		}
-
-		// Rerank AFTER the guard, so a passage the model must never see is never
-		// put in a rerank prompt either. A nil reranker, or any failure inside it,
-		// leaves the ranked order exactly as it was.
-		approved = rr.order(ctx, args.Query, approved, c.Read)
-
-		// Trim back to what the caller asked for. The wide fetch above exists for the
-		// reranker's benefit, not the model's: the result the model sees is still the
-		// requested size, now drawn from a set the reranker has had a say in.
-		//
-		// The cut has to keep the recency guarantee. Cutting by position alone
-		// discards the reserved slot the corpus set aside for the newest matching
-		// document, and the symptom is a stale answer given confidently — which is
-		// what the temporal-same-day gate caught when this trim was first written.
-		approved = TruncatePreservingRecency(approved, args.Limit)
 
 		// Record the search: the query, what the model was given, and the coverage read
 		// above. The coverage describes what RETRIEVAL found, which is why it is taken
@@ -634,22 +624,27 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem 
 		}
 
 		// Bounded recency slot (redesign §2.3): if the single newest-dated match is
-		// beyond the auto-read cut AND strictly newer than the top slots, swap it in so
-		// a later document that reverses an earlier one is actually read (paired with
-		// the corpus's guarantee that the newest match survives search truncation).
-		// The judge's picks are protected and served outsiders are ineligible — see
-		// recencySlotSwap.
-		recencySlotSwap(approved, readN, rr.pickedFor(args.Query), mem.held)
+		// beyond the auto-read cut AND strictly newer than the top slots, it is READ in
+		// place of one of them, so a later document that reverses an earlier one
+		// actually reaches the model (paired with the ranking's own guarantee that the
+		// newest match survives the answer's cut — search.C.keptAdditions).
+		//
+		// It chooses which rows are read. It does not touch the row order: `approved`
+		// is what the ranking handed over and this function is a consumer, so the one
+		// thing it may not do is permute it. What comes back is the auto-read set as
+		// INDICES into that order, and the rest of this dispatch reads them and lists
+		// the others exactly where the ranking put them.
+		reading := recencySlotReads(approved, readN, mem.held)
 
-		// Temporal position within THIS result set, computed once over the final set —
-		// after the trim and after the slot swap, so the ranks describe exactly the
-		// documents the model is about to be shown and no others. A position quoted
-		// against a set the reader cannot see would be unverifiable by them.
+		// Temporal position within THIS result set, computed once over the final set,
+		// so the ranks describe exactly the documents the model is about to be shown
+		// and no others. A position quoted against a set the reader cannot see would be
+		// unverifiable by them.
 		ranks, datedCount := TemporalRanks(approved)
 		orderOf := func(i int) string { return temporalOrderLabel(ranks[i], datedCount) }
 
 		var sections []string
-		for i := 0; i < readN; i++ {
+		for _, i := range reading {
 			h := approved[i]
 			// Read AT THE MATCH, not from the top.
 			//
@@ -747,9 +742,16 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem 
 		// Remaining hits as path-only references — annotated with the date so a
 		// more-recent doc that was NOT auto-read is legible as more recent (the
 		// prompt tells the model to read such a result before answering).
-		if len(approved) > readN {
+		if len(approved) > len(reading) {
+			read := make(map[int]bool, len(reading))
+			for _, i := range reading {
+				read[i] = true
+			}
 			var remaining []string
-			for i := readN; i < len(approved); i++ {
+			for i := range approved {
+				if read[i] {
+					continue
+				}
 				h := approved[i]
 				if lbl := docDateLabel(h); lbl != "" {
 					dated := "dated " + lbl
@@ -767,60 +769,4 @@ func searchDispatch(g *Guard, c Corpus, rr *reranker, sx *searchExhaustion, mem 
 		res.content = strings.Join(sections, "\n\n")
 		return res
 	}
-}
-
-// TruncatePreservingRecency keeps the first (limit-1) hits in their given order
-// PLUS the single newest-dated hit across the WHOLE set — a bounded guarantee that
-// a later document which reverses an earlier one survives truncation and reaches
-// the model. It reorders nothing else and drops at most one hit. limit <= 0, or a
-// set already within limit, is returned unchanged.
-//
-// It lives here, exported, because the guarantee has to hold at EVERY point a
-// result set is cut, and those points are in two modules: the corpus adapter cuts
-// after ranking, and the search tool cuts again after reranking. Two copies of a
-// rule like this drift, and when this one drifts the symptom is a stale answer
-// delivered confidently — the temporal-same-day gate exists for exactly that.
-//
-// # This is NOT relevance-constrained, and that asymmetry is deliberate
-//
-// SlotEligible constrains the recency SLOT to documents carrying a query term. The
-// same constraint is deliberately not applied here, because the two guarantees fail
-// in opposite directions:
-//
-//   - The slot SUBSTITUTES. Promoting the wrong document evicts a relevance hit from
-//     one of only three auto-read slots, and the evicted document is the cost. Being
-//     strict is right: a wrong promotion is a real loss.
-//   - This TRUNCATES. Reserving the last of `limit` (10-20) places for the newest
-//     document costs one low-ranked slot, and the document it keeps stays visible as
-//     a dated "Other result" the model is told to read. Being strict here would
-//     instead DELETE a document from the result set — and the document most at risk
-//     is a corrective one that the semantic half retrieved but that shares no term
-//     with a colloquially-phrased question (2026-08-05 §2). Dropping it is
-//     unrecoverable; keeping an off-query hit at the last position is not.
-//
-// Be permissive where the failure mode is deletion, strict where it is substitution.
-func TruncatePreservingRecency(all []Hit, limit int) []Hit {
-	if limit <= 0 || len(all) <= limit {
-		return all
-	}
-	// Newest DATED hit by the temporal comparator (filename day, then commit time
-	// for same-day ties) — the same ordering the recency slot uses, so a same-day
-	// tie preserves the corrective (later-committed) hit rather than the first.
-	newest := -1
-	for i := range all {
-		if DateLabel(all[i]) == "" {
-			continue
-		}
-		if newest < 0 || HitLater(all[i], all[newest]) {
-			newest = i
-		}
-	}
-	kept := make([]Hit, 0, limit)
-	kept = append(kept, all[:limit-1]...)
-	if newest >= limit-1 {
-		kept = append(kept, all[newest])
-	} else {
-		kept = append(kept, all[limit-1])
-	}
-	return kept
 }

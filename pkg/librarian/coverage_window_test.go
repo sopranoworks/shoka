@@ -125,10 +125,10 @@ func theBiteCase() []bool {
 	return lex
 }
 
-func runSearch(t *testing.T, c Corpus, rr *reranker) SearchCoverage {
+func runSearch(t *testing.T, c Corpus) SearchCoverage {
 	t.Helper()
 	sx := newSearchExhaustion()
-	tools := buildTools(NewGuard(".", nil), c, rr, sx, newServedMemo())
+	tools := buildTools(NewGuard(".", nil), c, sx, newServedMemo())
 	var search tool
 	for _, tl := range tools {
 		if tl.def.Name == "search" {
@@ -148,19 +148,21 @@ func runSearch(t *testing.T, c Corpus, rr *reranker) SearchCoverage {
 // retrieval.
 func TestCoverageWindow_SameRetrievalSameVerdictWithAndWithoutAReranker(t *testing.T) {
 	plain := &covCorpus{lexical: theBiteCase(), known: true}
-	off := runSearch(t, plain, nil)
+	off := runSearch(t, plain)
 
 	reranked := &covCorpus{lexical: theBiteCase(), known: true}
-	s := newRerankServer(t) // every passage scores the server's default 0
-	on := runSearch(t, reranked, ceReranker(s.encoder()))
+	on := runSearch(t, reranked)
 
-	assert.Equal(t, []int{10}, plain.gotLimits, "without a reranker the caller's limit is used")
-	assert.Equal(t, []int{30}, reranked.gotLimits, "with one, retrieval is asked for the wide set")
+	assert.Equal(t, []int{10}, plain.gotLimits, "the caller's limit is what retrieval is asked for")
+	assert.Equal(t, []int{10}, reranked.gotLimits,
+		"and it stays the caller's limit: the widened fetch existed for a reranker this "+
+			"tool no longer runs, and the ranking's own judge sees the halves' seats "+
+			"whatever number is asked for here")
 
 	assert.Equal(t, off, on,
-		"the same retrieval must yield the same coverage whether or not a reranker is installed")
+		"the same retrieval must yield the same coverage in either arm")
 	assert.True(t, off.Uncovered(), "and the verdict is retrieval's: nothing in the top ten matched")
-	assert.Equal(t, 10, on.Total, "the window is the caller's limit, never the widened fetch")
+	assert.Equal(t, 10, on.Total, "the window is the caller's limit")
 	assert.Positive(t, reranked.windowCall, "the windowed capability is the one consulted")
 }
 
@@ -175,21 +177,20 @@ func TestCoverageWindow_ALimitlessSearchIsObservedTheSameWay(t *testing.T) {
 	lex[25] = true
 
 	plain := &covCorpus{lexical: append([]bool(nil), lex...), known: true}
-	off := runSearchNoLimit(t, plain, nil)
+	off := runSearchNoLimit(t, plain)
 
 	reranked := &covCorpus{lexical: append([]bool(nil), lex...), known: true}
-	s := newRerankServer(t) // every passage scores the server's default 0
-	on := runSearchNoLimit(t, reranked, ceReranker(s.encoder()))
+	on := runSearchNoLimit(t, reranked)
 
 	assert.Equal(t, off, on, "a limit-less search must be observed identically in both arms")
 	assert.True(t, off.Uncovered(), "and uncovered, because nothing in the default window matched")
 	assert.Equal(t, covCorpusDefaultLimit, on.Total)
 }
 
-func runSearchNoLimit(t *testing.T, c Corpus, rr *reranker) SearchCoverage {
+func runSearchNoLimit(t *testing.T, c Corpus) SearchCoverage {
 	t.Helper()
 	sx := newSearchExhaustion()
-	tools := buildTools(NewGuard(".", nil), c, rr, sx, newServedMemo())
+	tools := buildTools(NewGuard(".", nil), c, sx, newServedMemo())
 	var search tool
 	for _, tl := range tools {
 		if tl.def.Name == "search" {
@@ -209,7 +210,7 @@ func runSearchNoLimit(t *testing.T, c Corpus, rr *reranker) SearchCoverage {
 // condition.
 func TestCoverageWindow_UnknownStaysUnknownAtEveryWindow(t *testing.T) {
 	c := &covCorpus{lexical: theBiteCase(), known: false}
-	got := runSearch(t, c, nil)
+	got := runSearch(t, c)
 	assert.False(t, got.Known)
 	assert.False(t, got.Uncovered(), "an unmeasurable search is never uncovered")
 }
