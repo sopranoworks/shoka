@@ -47,15 +47,16 @@ func f64(v float64) *float64 { return &v }
 func TestTheOrderIsTheRankingsOwnOutput(t *testing.T) {
 	// The fixture is places and not rows because the ordering's subject is the
 	// CANDIDATE: it runs before any row is made, over every candidate the set holds.
-	// What each entry says is what the two instruments measured for that document,
-	// which is exactly what the Similarity and Lexical columns used to say here.
+	// What each entry says is now only that SOMETHING measured a number for it — the
+	// ordering compares positions and names, so there is no score left for a place to
+	// carry and no column for a fixture to state.
 	merged := []place{
-		{key: "both-high.md", scored: true, sim: 0.90, lexical: true},
-		{key: "sem-only.md", scored: true, sim: 0.95},
-		{key: "lex-only.md", scored: true, lexical: true},
-		{key: "both-low.md", scored: true, sim: 0.10, lexical: true},
-		{key: "sem-mid.md", scored: true, sim: 0.50},
-		{key: "lex-mid.md", scored: true, lexical: true},
+		{key: "both-high.md", scored: true},
+		{key: "sem-only.md", scored: true},
+		{key: "lex-only.md", scored: true},
+		{key: "both-low.md", scored: true},
+		{key: "sem-mid.md", scored: true},
+		{key: "lex-mid.md", scored: true},
 	}
 
 	// The two per-axis rankings, written out rather than derived from the rows. They
@@ -121,26 +122,34 @@ func TestTheOrderIsTheRankingsOwnOutput(t *testing.T) {
 	require.Equal(t, want, got)
 }
 
-// TestWithNoLexicalSignalTheOrderIsSimilarityAlone is the promise every caller that
-// predates term scoring depends on, and it is asserted here because the function that
-// used to carry it (storage.OrderHybrid) is gone: with only one axis there are no two
-// rankings to fuse, so the rows are ordered by similarity, best first, and a row with no
-// score at all stays behind them in walk order rather than being dropped or sorted to 0.
-func TestWithNoLexicalSignalTheOrderIsSimilarityAlone(t *testing.T) {
-	// Every candidate is RANKED: the halves' own output is what an answer walks, and
-	// the ranked-prefix branch is not what decides here — no candidate carries a term
-	// score, so the similarity ordering is taken whatever the flag says.
+// TestWithNoTermSignalTheOrderIsStillTheRankings is the case that used to be the
+// exception, and it is one of §5's pins: the answer's rows are the ranking's order even
+// when nothing carries a term score.
+//
+// It used to re-sort the scored tier by COSINE here, which discarded the fusion and the
+// reranking both — measured on 2026-08-22, where a reranked [f e d c b a] reached the
+// caller as [a b c d e f]. A search with no term signal is not a special case: it is a
+// search whose fusion had one input, and RRF(∅, X) = X answers it without a branch. So
+// the ranking arrives already MMR-selected and already judged, and this function's only
+// job is not to undo that.
+//
+// The similarities below descend AGAINST the ranking on purpose. If a cosine comparator
+// ever returns here, this fixture inverts and the test says so.
+func TestWithNoTermSignalTheOrderIsStillTheRankings(t *testing.T) {
+	// Every candidate is RANKED and none carries a term score: this is the one-axis
+	// search, exactly as the vector half hands it over.
 	ps := []place{
-		{key: "c.md", ranked: true, scored: true, sim: 0.1},
-		{key: "a.md", ranked: true, scored: true, sim: 0.9},
+		{key: "c.md", ranked: true, scored: true},
+		{key: "a.md", ranked: true, scored: true},
 		{key: "nil.md", ranked: true},
-		{key: "b.md", ranked: true, scored: true, sim: 0.5},
+		{key: "b.md", ranked: true, scored: true},
 	}
 	got := make([]string, 0, len(ps))
 	for _, i := range orderByRanking(ps) {
 		got = append(got, ps[i].key)
 	}
-	require.Equal(t, []string{"a.md", "b.md", "c.md", "nil.md"}, got)
+	require.Equal(t, []string{"c.md", "a.md", "b.md", "nil.md"}, got,
+		"the ranking's order, with the one candidate nothing measured last")
 }
 
 // wiringCorpus is a corpus that retrieves exactly what a test tells it to, so this

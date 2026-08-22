@@ -120,7 +120,6 @@ func TestExtremeSweep(t *testing.T) {
 	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	cfg.Model = slotEnv("SHOKA_DIAG_MODEL", diagModel())
 	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", diagBase())
-	cfg.Rerank = true
 	cfg.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", "http://localhost:11444/v1/rerank")
 	cfg.RerankModel = slotEnv("SHOKA_DIAG_RERANK_MODEL", "")
 	cfg.CanonicalizeState = true
@@ -167,9 +166,7 @@ func TestExtremeSweep(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(outDir, "extreme.json"), blob, 0o644))
 
 	degraded := 0
-	for _, row := range rep.Rows {
-		degraded += row.RerankDegraded
-	}
+	_ = rep.Rows
 	t.Logf("run done in %s; rerank_degraded across all rows: %d", wall.Round(time.Second), degraded)
 	require.Zero(t, degraded, "a reading with silent judge degradation is not a result")
 

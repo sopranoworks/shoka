@@ -425,7 +425,8 @@ func rdistRealCorpus(t *testing.T, p *rdistProxy, dataDir, base, synth, model st
 		client, cerr := llm.NewClient(llm.LLMConfig{Provider: "openai", BaseURL: base, Model: synth})
 		require.NoError(t, cerr)
 		lib := librarian.New(client, 8)
-		lib.SetCrossEncoder(librarian.NewHTTPCrossEncoder(p.srv.URL, model))
+		// The judge is the STORE's, exactly as the server installs it.
+		s.SetRerankJudge(librarian.NewHTTPCrossEncoder(p.srv.URL, model))
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		lib.DeriveWindow(ctx)
 		root, rerr := s.ProjectPath(q.ns, q.proj)
@@ -434,8 +435,8 @@ func rdistRealCorpus(t *testing.T, p *rdistProxy, dataDir, base, synth, model st
 		res, aerr := lib.Ask(ctx, librarian.Request{Question: q.question, Root: root,
 			IgnorePatterns: []string{".shoka*"}, Corpus: corpus})
 		cancel()
-		t.Logf("corpus  %-26s side=%-12s steps=%d rerank_calls=%d answer_len=%d err=%v",
-			q.label, rdistSide(q.answerable), res.Trace.Steps, res.Trace.RerankCalls, len(res.Answer), aerr)
+		t.Logf("corpus  %-26s side=%-12s steps=%d answer_len=%d err=%v",
+			q.label, rdistSide(q.answerable), res.Trace.Steps, len(res.Answer), aerr)
 	}
 }
 

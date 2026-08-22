@@ -23,21 +23,25 @@ func paths(hits []librarian.Hit) []string {
 	return out
 }
 
-// TestSearch_TheLibrariansBoundCannotEvictWhatThePathRanked is C2 in miniature, and it
-// is the case the 2026-08-04 diagnosis measured on the real corpus: 71 lexical matches
-// filled the merged list and every semantic hit was discarded — including the answering
-// document, which the ranker had already placed 4th at 0.6141.
+// TestSearch_TheAdapterCarriesTheAnswerUntouched is C2 in miniature, and it is the case
+// the 2026-08-04 diagnosis measured on the real corpus: 71 lexical matches filled the
+// merged list and every semantic hit was discarded — including the answering document,
+// which the ranker had already placed 4th at 0.6141.
 //
-// The merge that made that inevitable is gone from this adapter: the path answers with
-// one ranked set and there are no halves here to concatenate. What is still this
-// adapter's is the BOUND — the librarian has a context window to fit — and this holds
-// that applying it cannot undo the ranking. The rows arrive ranked, the bound takes a
-// prefix (plus the recency slot), and the document the path put first is in it.
-func TestSearch_TheLibrariansBoundCannotEvictWhatThePathRanked(t *testing.T) {
+// The merge that made that inevitable is gone from this adapter, and so is the BOUND. The
+// librarian's context window still bounds the answer, but the bound is part of the
+// QUESTION now (search.Q.BoundingTheAnswer, reached through SearchFilesForAnswer), so the
+// cut happens where the ranking is and the guarantee that goes with it — the newest
+// document keeps the last place — is one rule in one place
+// (search.C.keptAdditions, pinned by TestTheAnswerKeepsTheNewestDocumentWhenItCuts).
+//
+// What is left for this test is what is left for the adapter: it passes the caller's
+// number to the door and hands back what the door answered, in that order, having
+// removed nothing. The fake here IS the door, so what it returns is what the adapter must
+// return.
+func TestSearch_TheAdapterCarriesTheAnswerUntouched(t *testing.T) {
 	s := newStore(t)
 	project(t, s, "ns", "proj")
-	// Twelve unscored lexical rows for a limit of ten, and the scored one the path
-	// ranked above all of them.
 	rows := []storage.SearchMatch{
 		{Path: "answer.md", Match: "semantic", Similarity: sim(0.61), Offset: 3, Snippet: "the answer"},
 	}
@@ -54,12 +58,16 @@ func TestSearch_TheLibrariansBoundCannotEvictWhatThePathRanked(t *testing.T) {
 
 	hits, err := corpus.Search(context.Background(), "common keyword", 10)
 	require.NoError(t, err)
-	require.Len(t, hits, 10)
 
-	assert.Contains(t, paths(hits), "answer.md",
-		"the bound must not evict the row the path ranked first")
+	assert.Equal(t, 10, hs.gotLimit, "the caller's number reaches the door unchanged")
+	require.Len(t, hits, len(rows), "the adapter removes nothing from what the door answered")
+	want := make([]string, 0, len(rows))
+	for _, r := range rows {
+		want = append(want, r.Path)
+	}
+	assert.Equal(t, want, paths(hits), "and re-orders nothing either")
 	assert.Equal(t, "answer.md", hits[0].Path,
-		"and it must still be first: nothing here re-orders an answer")
+		"the row the path ranked first is still first")
 }
 
 // TestSearch_AutoReadSetIsThePathsTopThree is C3. The search tool reads the first three

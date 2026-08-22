@@ -134,7 +134,7 @@ func TestAutoRead_TheCorrectiveArrivesWithItsStatement(t *testing.T) {
 		{Path: "superseded.md", Offset: 0, Snippet: "PlainInit(projPath, false)"},
 		{Path: "corrective.md", Offset: trailerLine, Snippet: "convert repositories to bare"},
 	}}
-	search := searchDispatch(NewGuard(root, nil), c, nil, nil, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil, nil)
 	res := search(context.Background(), json.RawMessage(`{"query":"bare"}`))
 	require.False(t, res.isError)
 

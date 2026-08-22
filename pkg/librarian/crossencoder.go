@@ -25,8 +25,18 @@ import (
 //
 // None of that makes it reachable through the client the librarian already has. Shoka's
 // configured LLM style cannot address a rerank endpoint, so this is its own client with
-// its own configuration, and it is ABSENT by default: with nothing configured, the
-// librarian behaves exactly as it did before this file existed.
+// its own configuration, and it is ABSENT by default: with nothing configured, no judge is
+// installed and the ranking is its fusion's own order.
+//
+// # Who calls it, and where the ordering happens
+//
+// Not this package. A CrossEncoder is a judge, and re-ranking is a stage of the SEARCH
+// derivation (internal/storage/search.C.rerank), so the ordering happens there, over the
+// candidates the fusion produced. This type satisfies search.Judge — same shape,
+// deliberately, because internal/storage cannot import this module and must not — and
+// cmd/shoka installs one on the store at startup. The librarian used to run a reranker of
+// its own over results it had already received; it does not, and the whole of what is left
+// here is the client.
 
 // CrossEncoder scores passages against a query. Implementations return one score per
 // passage, in the order the passages were given, where a higher score is more relevant.

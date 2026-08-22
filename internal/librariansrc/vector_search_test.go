@@ -29,7 +29,7 @@ type fakeAnswerer struct {
 	gotLimit int
 }
 
-func (f *fakeAnswerer) SearchFilesHybrid(_ context.Context, _, _, _, _ string, limit int, _, _ string) (storage.HybridSearchResult, error) {
+func (f *fakeAnswerer) SearchFilesForAnswer(_ context.Context, _, _, _, _ string, limit int, _, _ string) (storage.HybridSearchResult, error) {
 	f.calls++
 	f.gotLimit = limit
 	return f.res, f.err
@@ -127,6 +127,7 @@ func TestSearch_ADegradedAnswerIsStillAnAnswer(t *testing.T) {
 
 // TestSearch_ResultLimit: the librarian's own bound, which is the one thing this adapter
 // still applies to an answer — it has a context window to fit and the path does not.
+// TestSearch_ResultLimit is now about where the limit is APPLIED, which is the door.
 func TestSearch_ResultLimit(t *testing.T) {
 	s := newStore(t)
 	project(t, s, "ns", "proj")
@@ -148,8 +149,13 @@ func TestSearch_ResultLimit(t *testing.T) {
 	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(hs)
 	hits, err := corpus.Search(context.Background(), "common keyword", 3)
 	require.NoError(t, err)
-	assert.LessOrEqual(t, len(hits), 3, "should not exceed limit")
-	assert.Equal(t, 3, hs.gotLimit, "and the caller's limit reaches the path unchanged")
+	// The limit is the PATH's to apply — it is part of the question
+	// (search.Q.BoundingTheAnswer) — so what this asserts is that it arrives there
+	// unchanged and that the adapter hands back what came out. A fake door that answers
+	// five rows to a limit of three is a door that ignored its instruction, and the
+	// adapter repairing that would be the adapter deciding what an answer offers.
+	assert.Equal(t, 3, hs.gotLimit, "the caller's limit reaches the path unchanged")
+	assert.Len(t, hits, len(hs.res.Matches), "and the adapter returns what the path answered")
 }
 
 // TestSearch_SemanticMatch_Integration tests with a REAL embedding service: the

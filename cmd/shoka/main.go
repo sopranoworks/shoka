@@ -197,6 +197,21 @@ func main() {
 	s.SetLogger(logger)
 	defer s.Close()
 
+	// The ranking's judge, installed once, here.
+	//
+	// Re-ranking is a stage of the search derivation (internal/storage/search.C.rerank,
+	// reached through Corpus.Judge), so the endpoint that performs it is a property of
+	// the STORE and not of any one tool: search_files and ask_the_librarian rank the
+	// same corpus through the same function and cannot be made to rank it differently.
+	// It used to be installed on the librarian instead, which reordered what the ranking
+	// had already decided after receiving it, and left this seam with no caller at all.
+	//
+	// The key is `librarian.rerank_url`, unchanged, and it is still the whole of the
+	// configuration: NewHTTPCrossEncoder returns nil for an empty address, so an absent
+	// key installs no judge and C.rerank returns its input — absent, not broken.
+	s.SetRerankJudge(librarian.NewHTTPCrossEncoder(
+		cfg.Librarian.RerankURL, cfg.Librarian.RerankModel))
+
 	// Blocking startup gate (catalog directive §6): drain the WAL, then open or
 	// rebuild every project's catalog and compute its drift state. This MUST
 	// complete before either listener accepts a connection, so callers never
@@ -1124,11 +1139,6 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 					BaseURL:  cfg.Librarian.BaseURL,
 					Model:    cfg.Librarian.Model,
 				})
-			lib.SetRerank(cfg.Librarian.Rerank)
-			// Absent means absent: with no rerank_url configured this returns nil and
-			// the librarian is byte-for-byte the one that shipped before it existed.
-			lib.SetCrossEncoder(librarian.NewHTTPCrossEncoder(
-				cfg.Librarian.RerankURL, cfg.Librarian.RerankModel))
 			// Derive the real window once at startup. Until it completes the budget is
 			// this backend kind's floor, which is the safe direction: too small
 			// degrades an answer, too large overflows the window.

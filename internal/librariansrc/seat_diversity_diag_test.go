@@ -79,15 +79,23 @@ func (s *seatScript) CreateMessage(_ context.Context, _ llm.CreateMessageParams)
 }
 
 // seatRun asks one question with the reranker in the given state and returns the seats
-// (the search tool's auto-reads, in order) plus the judge's own counters.
-func seatRun(ctx context.Context, t *testing.T, c *librariansrc.Corpus, ce librarian.CrossEncoder,
-	root, question, query string, rerank bool) (seats []string, calls, degraded int) {
+// (the search tool's auto-reads, in order).
+//
+// The judge is installed on the STORE, exactly as the server installs it
+// (cmd/shoka/main.go): re-ranking is a stage of the search derivation, so an arm with the
+// judge off installs none. The judge's own counters used to come back from the
+// librarian's trace and no longer exist there; the endpoint probe at the top of each test
+// is what proves the judge answers.
+func seatRun(ctx context.Context, t *testing.T, s *storage.FSGitStorage,
+	c *librariansrc.Corpus, ce librarian.CrossEncoder,
+	root, question, query string, rerank bool) (seats []string) {
 	t.Helper()
-	lib := librarian.New(&seatScript{query: query}, 4).WithLogger(slog.New(slog.DiscardHandler))
-	lib.SetRerank(rerank)
 	if rerank {
-		lib.SetCrossEncoder(ce)
+		s.SetRerankJudge(ce)
+	} else {
+		s.SetRerankJudge(nil)
 	}
+	lib := librarian.New(&seatScript{query: query}, 4).WithLogger(slog.New(slog.DiscardHandler))
 	res, err := lib.Ask(ctx, librarian.Request{
 		Question: question, Root: root, IgnorePatterns: []string{".shoka*"}, Corpus: c,
 	})
@@ -97,7 +105,7 @@ func seatRun(ctx context.Context, t *testing.T, c *librariansrc.Corpus, ce libra
 			seats = append(seats, call.Path)
 		}
 	}
-	return seats, res.Trace.RerankCalls, res.Trace.RerankDegraded
+	return seats
 }
 
 // seatCosines prints the pairwise cosine among a run's seats and returns their mean.
@@ -228,11 +236,10 @@ func TestSeatDiversity(t *testing.T) {
 
 		for _, rerank := range []bool{true, false} {
 			c := librariansrc.NewCorpus(s, ns, proj).WithLogger(slog.New(slog.DiscardHandler)).WithVectorSearch(s)
-			seats, calls, degraded := seatRun(ctx, t, c, ce, root, query, query, rerank)
-			t.Logf("  rerank=%v: rerank_calls=%d degraded=%d, %d seats", rerank, calls, degraded, len(seats))
+			seats := seatRun(ctx, t, s, c, ce, root, query, query, rerank)
+			t.Logf("  rerank=%v: %d seats", rerank, len(seats))
 			if rerank {
-				require.Positive(t, calls, "the judge must have been asked")
-				require.Zero(t, degraded, "the judge must not have fallen back")
+				require.NotEmpty(t, seats, "the reranked arm produced no seats")
 			}
 			for i, p := range seats {
 				t.Logf("    seat %d: %s", i+1, p)
@@ -317,10 +324,9 @@ func TestSeatDiversity(t *testing.T) {
 				t.Logf("  %s (answer %s, superseded %s)", q.ID, q.AnswerPath, q.SupersededPath)
 				for _, rerank := range []bool{true, false} {
 					c := librariansrc.NewCorpus(timed, ns, proj).WithLogger(slog.New(slog.DiscardHandler)).WithVectorSearch(s)
-					seats, calls, degraded := seatRun(ctx, t, c, ce, root, q.Text, q.Text, rerank)
+					seats := seatRun(ctx, t, s, c, ce, root, q.Text, q.Text, rerank)
 					if rerank {
-						require.Positive(t, calls, "the judge must have been asked")
-						require.Zero(t, degraded, "the judge must not have fallen back")
+						require.NotEmpty(t, seats, "the reranked arm produced no seats")
 					}
 					notes := make([]string, 0, len(seats))
 					for i, p := range seats {
@@ -333,7 +339,7 @@ func TestSeatDiversity(t *testing.T) {
 						}
 						notes = append(notes, fmt.Sprintf("%d:%s%s", i+1, p, mark))
 					}
-					t.Logf("    rerank=%v calls=%d degraded=%d seats %s", rerank, calls, degraded, strings.Join(notes, "  "))
+					t.Logf("    rerank=%v seats %s", rerank, strings.Join(notes, "  "))
 					mean := seatCosines(t, embed, texts, seats)
 					ansVec := embed(texts[q.AnswerPath])
 					for i, p := range seats {

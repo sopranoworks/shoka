@@ -43,11 +43,6 @@ type Config struct {
 	Temperature  float64 `yaml:"temperature" json:"temperature"`
 	SystemSuffix string  `yaml:"system_suffix" json:"system_suffix"`
 	Vector       bool    `yaml:"vector" json:"vector"`
-	// Rerank turns the search reranker ON for a trial (it is off by default, as in
-	// production). It exists so a case can be measured on both sides of that
-	// switch — the reranker changes both which documents are read and what the
-	// model then says, so "did this regress?" is only answerable by comparing.
-	Rerank bool `yaml:"rerank" json:"rerank"`
 	// RerankURL addresses a dedicated cross-encoder rerank endpoint. Empty — the
 	// default — means no cross-encoder, and the trial is exactly the trial that ran
 	// before this field existed.
@@ -503,8 +498,11 @@ func runTrial(ctx context.Context, cfg Config, c Case, client llm.Client) TrialR
 
 	maxSteps := cfg.MaxSteps
 	lib := librarian.New(client, maxSteps).WithLogger(discardLogger())
-	lib.SetRerank(cfg.Rerank)
-	lib.SetCrossEncoder(librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel))
+	// The judge is the STORE's, exactly as the server installs it (cmd/shoka/main.go):
+	// re-ranking is a stage of the search derivation, so a trial that wants one
+	// installs it where the derivation reaches it. An empty RerankURL is a nil judge
+	// and the trial ranks by the fusion alone, which is the "reranker off" arm.
+	s.SetRerankJudge(librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel))
 	if cfg.SystemSuffix != "" {
 		lib.WithSystemSuffix(cfg.SystemSuffix)
 	}

@@ -313,49 +313,48 @@ func (c C) rows(items []Candidate) []Match {
 // while `ranked` holds, and the ordering is decided by comparing integers the loop
 // already has.
 //
-// The order is unchanged, tier for tier. A candidate the ranking named sorts first, in
-// ranking order. One that carries a score but that no derivation ranked sorts after them,
-// by path — present, ranked by nothing, never dropped. One carrying no score at all stays
-// last in walk order.
+// # It builds no order of its own, and that is the whole of it now
 //
-// The no-lexical-signal case keeps the ordering it has always had: with only one axis
-// there are no two rankings to fuse, so the candidates are ordered by similarity alone,
-// and every caller that predates term scoring sees what it saw. A candidate carrying a
-// term score is never compared by its cosine, which is why C.places does not ask for one.
+// There was a second comparator here: when no candidate carried a term score the scored
+// tier was re-sorted by COSINE, discarding the ranking entirely. It was measured on
+// 2026-08-22 (§3 of that report) — a reranked ranking of [f e d c b a] came back to a
+// caller as [a b c d e f], which is to say the reranker's whole contribution was thrown
+// away by the assembly that received it.
+//
+// It was not a special case that needed handling. A search with no term signal is a
+// search whose fusion had one input, and RRF(∅, X) = X already answers it: the fused
+// order IS the meaning half's order, already MMR-selected and already reranked, and it is
+// carried here like any other. There is nothing left for a cosine comparator to
+// contribute except to undo the two stages that ran before it.
+//
+// So the tiers below are the only judgement made, and none of them sorts by a number: a
+// candidate the RANKING placed sorts first in ranking order; one that carries a score but
+// that no derivation ranked sorts after them by path; one carrying no score at all stays
+// last in walk order. Every one of those is a position the set already decided or a name.
 func orderByRanking(ps []place) []int {
 	// Indices into ps rather than copies of it, so the ordering below can be decided by
 	// integer comparison and the result assembled once at the end.
 	scored := make([]int, 0, len(ps))
 	unscored := make([]int, 0)
-	anyLexical := false
 	for i, p := range ps {
 		if p.scored {
 			scored = append(scored, i)
-			if p.lexical {
-				anyLexical = true
-			}
 		} else {
 			unscored = append(unscored, i)
 		}
 	}
 
-	if !anyLexical {
-		sort.SliceStable(scored, func(a, b int) bool {
-			return ps[scored[a]].sim > ps[scored[b]].sim
-		})
-	} else {
-		sort.SliceStable(scored, func(a, b int) bool {
-			ia, ib := scored[a], scored[b]
-			ra, rb := ps[ia].ranked, ps[ib].ranked
-			if ra != rb {
-				return ra
-			}
-			if ra {
-				return ia < ib
-			}
-			return ps[ia].key < ps[ib].key
-		})
-	}
+	sort.SliceStable(scored, func(a, b int) bool {
+		ia, ib := scored[a], scored[b]
+		ra, rb := ps[ia].ranked, ps[ib].ranked
+		if ra != rb {
+			return ra
+		}
+		if ra {
+			return ia < ib
+		}
+		return ps[ia].key < ps[ib].key
+	})
 
 	return append(scored, unscored...)
 }

@@ -301,9 +301,11 @@ func TestGradeVarianceCapture(t *testing.T) {
 		c := librariansrc.NewCorpus(timed, ns, proj).WithLogger(slog.New(slog.DiscardHandler))
 		c.WithVectorSearch(s)
 		lib := librarian.New(cc, cfg.MaxSteps).WithLogger(slog.New(slog.DiscardHandler))
+		// The arm, on the STORE: re-ranking is a stage of the search derivation now.
 		if ask.arm == "rerank" {
-			lib.SetRerank(true)
-			lib.SetCrossEncoder(ce)
+			s.SetRerankJudge(ce)
+		} else {
+			s.SetRerankJudge(nil)
 		}
 
 		start := time.Now()

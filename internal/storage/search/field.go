@@ -215,6 +215,22 @@ type field struct {
 	// seats is how many candidates one retrieval may seat, which is the caller's
 	// limit when that is wider than the pool the fusion needs.
 	seats int
+	// answerBound says that `limit` bounds the ANSWER — every row of it — rather than
+	// the additions alone.
+	//
+	// There are two kinds of consumer and they need different things from one number.
+	// The search_files tool's reader is told that a substring match is never bounded by
+	// `limit` (docs/contracts/mcp-v1.md#clause-search-superset), so hybrid recall is a strict superset
+	// of exact recall; a reader can scroll. The librarian's "reader" is a context window,
+	// and an answer that ignores its bound because every document happens to contain the
+	// query as a literal is an answer that does not fit — on a corpus of 200 matching
+	// documents it is 200 rows, six times a run.
+	//
+	// The librarian used to apply its own bound to the answer AFTER receiving it, which
+	// is a consumer deciding what an answer offers. This is that bound, said where the
+	// answer is made, so the cut and the guarantee that goes with it
+	// (C.keptAdditions) are in one place for both kinds of caller.
+	answerBound bool
 	// within is which part of the corpus is being looked at: the range of dates a
 	// document's name may carry for this question to be asked of it.
 	//

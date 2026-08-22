@@ -90,7 +90,7 @@ func TestRecencySlotSwap(t *testing.T) {
 		// The slot lands on the OLDEST auto-read place it may take (index 0 is never
 		// taken), not on the lowest-ranked one — see SlotEvictee. Here that is index 1,
 		// dated 2026-01-02.
-		got := recencySlotSwap(a, 3, nil, nil)
+		got := slotSwap(a, 3, nil)
 		if got != 1 {
 			t.Fatalf("promoted index = %d, want 1 (the oldest evictable slot)", got)
 		}
@@ -111,7 +111,7 @@ func TestRecencySlotSwap(t *testing.T) {
 	t.Run("no fire when newest already in top", func(t *testing.T) {
 		a := []Hit{{Path: newestPath}, hitAt("2026-01-02"), hitAt("2026-01-03"), hitAt("2026-06-01")}
 		before := append([]Hit(nil), a...)
-		if got := recencySlotSwap(a, 3, nil, nil); got != -1 {
+		if got := slotSwap(a, 3, nil); got != -1 {
 			t.Errorf("promoted = %d, want -1 (newest already read)", got)
 		}
 		for i := range a {
@@ -124,7 +124,7 @@ func TestRecencySlotSwap(t *testing.T) {
 	// (3) Does NOT fire when dates are equal (not strictly newer).
 	t.Run("no fire on equal dates", func(t *testing.T) {
 		a := []Hit{hitAt("2026-05-01"), hitAt("2026-05-01"), hitAt("2026-05-01"), hitAt("2026-05-01")}
-		if got := recencySlotSwap(a, 3, nil, nil); got != -1 {
+		if got := slotSwap(a, 3, nil); got != -1 {
 			t.Errorf("promoted = %d, want -1 (equal dates)", got)
 		}
 	})
@@ -132,7 +132,7 @@ func TestRecencySlotSwap(t *testing.T) {
 	// (4) Does NOT fire when dates are unknown (no filename prefix, no commit time).
 	t.Run("no fire on unknown dates", func(t *testing.T) {
 		a := []Hit{{Path: "docs/a.md"}, {Path: "docs/b.md"}, {Path: "docs/c.md"}, {Path: "docs/d.md"}}
-		if got := recencySlotSwap(a, 3, nil, nil); got != -1 {
+		if got := slotSwap(a, 3, nil); got != -1 {
 			t.Errorf("promoted = %d, want -1 (unknown dates)", got)
 		}
 	})
@@ -140,7 +140,7 @@ func TestRecencySlotSwap(t *testing.T) {
 	// (5) No-op when there is nothing outside the top slots.
 	t.Run("no fire when nothing outside top", func(t *testing.T) {
 		a := []Hit{hitAt("2026-01-01"), hitAt("2026-12-31")}
-		if got := recencySlotSwap(a, 3, nil, nil); got != -1 {
+		if got := slotSwap(a, 3, nil); got != -1 {
 			t.Errorf("promoted = %d, want -1 (readN >= len)", got)
 		}
 	})
@@ -157,7 +157,7 @@ func TestRecencySlotSwap(t *testing.T) {
 		// All three top hits share a day; the two evictable ones share a zero commit
 		// time, so they are temporally tied and SlotEvictee keeps the lowest-ranked of
 		// the tied set — index 2, which is what this always did.
-		got := recencySlotSwap(a, 3, nil, nil)
+		got := slotSwap(a, 3, nil)
 		if got != 2 {
 			t.Fatalf("promoted index = %d, want 2 (same-day commit tie-break)", got)
 		}
@@ -169,8 +169,25 @@ func TestRecencySlotSwap(t *testing.T) {
 	// (7) SAME-DAY with equal/zero commit times: a true tie must NOT fire (bound).
 	t.Run("no fire on same-day equal commit", func(t *testing.T) {
 		a := []Hit{hitAt("2026-07-22"), hitAt("2026-07-22"), hitAt("2026-07-22"), hitAt("2026-07-22")}
-		if got := recencySlotSwap(a, 3, nil, nil); got != -1 {
+		if got := slotSwap(a, 3, nil); got != -1 {
 			t.Errorf("promoted = %d, want -1 (same-day true tie, bound preserved)", got)
 		}
 	})
+}
+
+// slotSwap is the recency slot as these tests read it: the read set the slot chooses
+// (recencySlotReads), projected back onto the list as the in-place swap it replaced, so
+// every assertion below can go on asking "which place was spent, and who is in it now".
+//
+// The production path does NOT swap — a consumer that permuted the ranking's order is
+// exactly what this change removed. What it does is read `reads` in order, and this
+// helper is the same fact written as a permutation.
+func slotSwap(a []Hit, readN int, served func(string) bool) int {
+	for i, idx := range recencySlotReads(a, readN, served) {
+		if idx != i {
+			a[i], a[idx] = a[idx], a[i]
+			return i
+		}
+	}
+	return -1
 }

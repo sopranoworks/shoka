@@ -14,7 +14,8 @@ import (
 // and no vector. It used to be refused by the crossing between the two candidate
 // types, kept in the result and ranked by nothing. There is no crossing now, and no
 // vector rule at the gate, so it is ranked with everything else: MMR at the shipped
-// lambda takes no cosine, the fusion reads positions, and the reranker reads text.
+// lambda measures no resemblance FOR it and therefore declines it for none, the fusion
+// reads positions, and the reranker reads text.
 func TestAProvisionalCandidateSurvivesEveryStage(t *testing.T) {
 	q := anyQ(t)
 	lex := seatedSet(q)
@@ -24,12 +25,12 @@ func TestAProvisionalCandidateSurvivesEveryStage(t *testing.T) {
 	sem := seatedSet(q)
 	mustSeat(t, &sem, "indexed.md", 0.9, unit(1, 0))
 
-	picks, err := lex.MMR(mmrLambda, mmrN)
+	picks, err := lex.MMR(mmrLambda, q.Seats())
 	require.NoError(t, err)
 	require.Equal(t, []string{"just-written.md", "also-unindexed.md"}, picks.Keys(),
-		"at the shipped lambda MMR takes no cosine, so a candidate with no vector is not a problem to have")
+		"a candidate no cosine can be taken of is selected on its relevance like any other")
 
-	semPicks, err := sem.MMR(mmrLambda, mmrN)
+	semPicks, err := sem.MMR(mmrLambda, q.Seats())
 	require.NoError(t, err)
 	fused, err := semPicks.RRF(picks)
 	require.NoError(t, err)
@@ -46,22 +47,35 @@ func TestAProvisionalCandidateSurvivesEveryStage(t *testing.T) {
 	}
 }
 
-// TestMMRSaysWhatItCannotMeasure. The vector requirement lives where the cosine is
-// computed, and it is asked of the whole set before selection begins: a partial
-// answer — some rounds measured, some silently scored zero — is a diversification
-// that reports having happened.
-func TestMMRSaysWhatItCannotMeasure(t *testing.T) {
+// TestMMRDoesNotRefuseASetItCannotFullyMeasure is the rule that keeps 8cb435c's shape
+// from returning through the diversification stage.
+//
+// The term half's candidates are located chunks, and a document the vector index does
+// not hold is located at no position and carries no vector. A set-level vector
+// requirement would therefore have failed EVERY search over a corpus holding one
+// unindexed file, the moment lambda left 1 — a search dying of a document it was
+// supposed to find. The requirement is per pair instead: a candidate no cosine can be
+// taken of carries no redundancy penalty, so it is selected on its relevance.
+func TestMMRDoesNotRefuseASetItCannotFullyMeasure(t *testing.T) {
 	q := anyQ(t)
 	c := seatedSet(q)
 	mustSeat(t, &c, "has.md", 0.9, unit(1, 0))
 	mustSeatNoVector(t, &c, "has-not.md", 0.8)
 
-	_, err := c.MMR(0.5, 0)
-	require.ErrorIs(t, err, ErrNilVector)
-	require.Contains(t, err.Error(), "has-not.md")
+	out, err := c.MMR(0.5, 0)
+	require.NoError(t, err, "one unmeasurable candidate must not refuse the whole selection")
+	require.Equal(t, []string{"has.md", "has-not.md"}, out.Keys())
 
-	// The same set at the shipped lambda is fine, because there is no cosine to take.
-	out, err := c.MMR(1.0, 0)
+	// And it is not merely tolerated: with a near-duplicate of the top pick present,
+	// the unmeasurable candidate is preferred over it, because a resemblance nobody
+	// could measure is not a resemblance.
+	d := seatedSet(q)
+	mustSeat(t, &d, "top.md", 0.9, unit(1, 0))
+	mustSeat(t, &d, "copy.md", 0.89, unit(1, 0))
+	mustSeatNoVector(t, &d, "unindexed.md", 0.10)
+
+	picked, err := d.MMR(0.5, 2)
 	require.NoError(t, err)
-	require.Equal(t, c.Keys(), out.Keys())
+	require.Equal(t, []string{"top.md", "unindexed.md"}, picked.Keys(),
+		"the copy is declined for resembling the top pick; the unmeasurable one is not")
 }

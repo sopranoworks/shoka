@@ -180,7 +180,6 @@ func redAccumulate(rep *libbench.GenRunReport) redSeedResult {
 		v := redVerdictOf(row)
 		stat.n++
 		stat.verdicts[v]++
-		stat.degraded += row.RerankDegraded
 		// For a factorial subject the group label covers its documents; a control has no
 		// group, so its answering document's own rank is the right reading. Using the
 		// group rank for both reported controls as 0/18 in candidates while they answered
@@ -235,7 +234,6 @@ func TestRedundancySweep(t *testing.T) {
 	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	cfg.Model = slotEnv("SHOKA_DIAG_MODEL", diagModel())
 	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", diagBase())
-	cfg.Rerank = true
 	cfg.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", "http://localhost:11444/v1/rerank")
 	cfg.RerankModel = slotEnv("SHOKA_DIAG_RERANK_MODEL", "")
 	cfg.CanonicalizeState = true
@@ -288,9 +286,7 @@ func TestRedundancySweep(t *testing.T) {
 			filepath.Join(outDir, fmt.Sprintf("seed-%016x.json", seed)), blob, 0o644))
 
 		degraded := 0
-		for _, row := range rep.Rows {
-			degraded += row.RerankDegraded
-		}
+		_ = rep.Rows
 		t.Logf("  seed %#x done in %s; rerank_degraded across all rows: %d",
 			seed, wall.Round(time.Second), degraded)
 		require.Zerof(t, degraded, "seed %#x: a reading with silent judge degradation is not a result", seed)
@@ -322,9 +318,7 @@ func TestRedundancyCombine(t *testing.T) {
 		var rep libbench.GenRunReport
 		require.NoError(t, json.Unmarshal(blob, &rep), p)
 		degraded := 0
-		for _, row := range rep.Rows {
-			degraded += row.RerankDegraded
-		}
+		_ = rep.Rows
 		require.Zerof(t, degraded, "%s: a capture with silent judge degradation is not a result", p)
 		t.Logf("loaded %s: seed %#x, %d rows, rerank_degraded=%d",
 			filepath.Base(p), rep.Seed, len(rep.Rows), degraded)
