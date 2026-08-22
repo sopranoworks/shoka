@@ -183,20 +183,6 @@ type FSGitStorage struct {
 	// recovery clears it. Surfaced via LazyRescanCount().
 	lazyRescans atomic.Int64
 
-	// corpora holds one long-lived corpus per project keyed by "<namespace>/<project>"
-	// (the 2026-08-22 "the corpus outlives the search" directive). A corpus is a store
-	// and a project, so it is the store that holds it, on exactly the terms the
-	// catalogs / indexes / vecStores maps above are held on: opened lazily by
-	// corpusFor, dropped by evictProjectHandles when the project is deleted, renamed or
-	// moved, and dropped wholesale by Close. corpusMu guards only the map; what a
-	// corpus holds guards itself.
-	//
-	// It is not a cache keyed by corpus. It is where the corpora ARE: what a search
-	// rests on is on the corpus, and this is the one thing in the process whose
-	// lifetime a corpus's can be.
-	corpusMu sync.Mutex
-	corpora  map[string]*projectCorpus
-
 	// vecStores holds one open per-project vector index keyed by
 	// "<namespace>/<project>", at the sibling path <base>/<ns>/<project>.vector.db.
 	// Like the fulltext index it is a disposable derivative, opened lazily and
@@ -497,11 +483,11 @@ func (s *FSGitStorage) SetChangeHandler(h ChangeHandler) { s.changeHandler = h }
 // then RRF, then this — because a reranker modifies a settled candidate list rather
 // than selecting one, and it is the only stage that costs a model round-trip.
 //
-// It is ABSENT by default, and the server installs one when the deployment configures
-// a rerank endpoint (cmd/shoka/main.go, 3ac3707 — before that this seam had no caller
-// outside tests, which is what TestTheRankingsJudgeIsInstalledByProductionCode now
-// pins). With no judge installed search.rerank returns the fused order untouched, so a
-// deployment that configures no endpoint gets the fusion's ranking exactly as before.
+// It is ABSENT by default and nothing in the server configures it today: the
+// librarian owns the configured cross-encoder and reranks its own hits through
+// pkg/librarian. This is the seam by which the search_files ranking could be given
+// the same judge, and with no judge installed search.rerank returns the fused
+// order untouched, so the shipped behaviour is the fusion's.
 //
 // Any librarian.CrossEncoder satisfies search.Judge; the interface is declared in
 // internal/storage/search because the dependency cannot run the other way (Anchor 4,
@@ -510,24 +496,6 @@ func (s *FSGitStorage) SetRerankJudge(j search.Judge) {
 	s.vecMu.Lock()
 	s.rerankJ = j
 	s.vecMu.Unlock()
-	// A verdict is a value of the function that gave it, and this line changes the
-	// function. What each corpus remembers of the previous judge is dropped — see
-	// verdictMemo.forget, which exists for this and for nothing else.
-	s.forgetVerdicts()
-}
-
-// forgetVerdicts drops what every corpus remembers of the judge. It has exactly one
-// caller, above, and there is deliberately no other way to reach it: nothing about a
-// corpus's CONTENT can make a remembered verdict untrue (the passages are in its key),
-// so the only event that can is a different judge.
-func (s *FSGitStorage) forgetVerdicts() {
-	s.corpusMu.Lock()
-	defer s.corpusMu.Unlock()
-	for _, c := range s.corpora {
-		if c != nil {
-			c.verdicts.forget()
-		}
-	}
 }
 
 // rerankJudge reads the installed judge, or nil.
@@ -609,7 +577,6 @@ func NewFSGitStorageWithOptions(baseDir string, opts Options) (*FSGitStorage, er
 		indexes:          make(map[string]*index.Index),
 		deletedLogs:      make(map[string]*deletedlog.Store),
 		vecStores:        make(map[string]*vectorindex.Store),
-		corpora:          make(map[string]*projectCorpus),
 		vecReady:         make(map[string]bool),
 		vecQueue:         make(chan vectorWorkItem, vectorQueueSize),
 		vecProgressCh:    make(chan struct{}),
@@ -688,11 +655,6 @@ func (s *FSGitStorage) Close() error {
 		delete(s.deletedLogs, key)
 	}
 	s.dlMu.Unlock()
-	s.corpusMu.Lock()
-	// Nothing to close: a corpus holds no handle of its own — what it reaches is the
-	// store's, closed above and below. Dropping the map is the whole of it.
-	s.corpora = make(map[string]*projectCorpus)
-	s.corpusMu.Unlock()
 	s.vecStoreMu.Lock()
 	for key, st := range s.vecStores {
 		if st != nil {

@@ -14,116 +14,24 @@ import (
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
-// projectCorpus is a store and a project.
+// projectCorpus is one project's readable side, BOUND before a question is raised of
+// it and resolved when the field opens.
 //
-// That is the whole of what a corpus IS here, and it is what a caller opens when it means
-// to consult a project. It OUTLIVES every search made against it — a corpus is not
-// something a request brings into being — and until 2026-08-22 nothing in this package
-// said so: the only value wearing the corpus's name was constructed at the door, per
-// search, so nothing could rest on it.
+// It is what search.Corpus is implemented by, and it is why no stage of the
+// derivation takes a namespace, a project name or a resolved directory: this value
+// knows which project it is because it was made for that project, and every method
+// below takes only the question.
 //
-// # What is on it
+// # It is per search
 //
-// The store, the namespace, the project name, and the memo of what the judge has already
-// said. Everything else a corpus HAS — the embedder, the chunk index, the term statistics,
-// the judge itself — is the store's and is reached through `s`, where it is already held
-// for as long as the process runs (FSGitStorage.vecStores, .indexes, .catalogs). Nothing
-// is copied here that the store already keeps, and nothing here is a second home for it.
-//
-// # What is NOT on it
-//
-// What one search found. That is searchRecord's, below, and the split is the point: a
-// value that remembers a question's retrievals is spent when that question is, so while
-// the two were one type there was nowhere for anything longer-lived to go.
+// One is made at the door and lives exactly as long as one search. That is what lets
+// it remember what its own retrievals returned — which the ANSWER asks it for, to
+// report a result's provenance — without any of that travelling beside the candidates.
+// A candidate names no retrieval; the retrieval remembers what it retrieved.
 type projectCorpus struct {
 	s         *FSGitStorage
 	namespace string
 	project   string
-
-	// verdicts is what the judge has already said about passages of this corpus.
-	//
-	// It is HERE, and not in the question's field, because that is the lifetime a
-	// verdict has: the judge is a function of a query and a sequence of passages, and
-	// what it answered does not stop being true when the search that provoked it ends.
-	// A cache in the field (0968fe8) lived exactly as long as one Ask, and the door
-	// calls Ask once per search, so it saved a repeat within one search and no repeat
-	// between two — which is the case that exists.
-	//
-	// Nothing outside can see it. It is reached only through judge(), which hands the
-	// path a search.Judge that answers from here when it can; the path does not know a
-	// memo exists, no accessor returns one, no configuration names it, no counter
-	// counts it and search.RerankOutcome is unchanged. A consumer cannot tell a hit
-	// from a call, because what it is handed is the same scores either way.
-	verdicts verdictMemo
-}
-
-// corpusFor is the project's corpus, opened on first use and held for as long as the
-// store is.
-//
-// One per project, keyed and guarded exactly as the catalog, the derivative index, the
-// deleted-log and the vector store are, and for the same reason: it is what the project
-// HAS, not what a request is doing. It is dropped by evictProjectHandles, which runs when
-// a project is deleted, renamed or moved — the only moments at which this corpus stops
-// being the corpus it was.
-func (s *FSGitStorage) corpusFor(namespace, projectName string) *projectCorpus {
-	key := projectKey(namespace, projectName)
-	s.corpusMu.Lock()
-	defer s.corpusMu.Unlock()
-	if c, ok := s.corpora[key]; ok && c != nil {
-		return c
-	}
-	c := &projectCorpus{s: s, namespace: namespace, project: projectName}
-	s.corpora[key] = c
-	return c
-}
-
-// forOneSearch opens the record ONE question keeps of what it retrieved. It is the
-// door's, and the door's alone: nothing else in this package makes one.
-func (c *projectCorpus) forOneSearch() *searchRecord { return &searchRecord{of: c} }
-
-// judge is the reranker this deployment has, wrapped in what this corpus remembers of it,
-// or nil for a deployment that has none.
-//
-// The wrapper is not a stage and decides no order: it returns exactly the scores the judge
-// returned, and the only thing it changes is whether the judge was asked. That is why it
-// can sit on this side of the port at all — the path's ranking is the judge's either way.
-func (c *projectCorpus) judge() search.Judge {
-	j := c.s.rerankJudge()
-	if j == nil {
-		// Absent, not broken: the shipped configuration until a judge is installed.
-		// Wrapping nil would hand search.C.rerank a non-nil Judge that refuses, which
-		// is a different thing entirely.
-		return nil
-	}
-	return rememberedJudge{j: j, m: &c.verdicts}
-}
-
-// searchRecord is ONE question's record of what it retrieved, and it is what
-// search.Corpus is implemented by.
-//
-// It is why no stage of the derivation takes a namespace, a project name or a resolved
-// directory: this value knows which project it is because the corpus it was opened from
-// was made for that project, and every method below takes only the question.
-//
-// # It is per search, and that is what lets it remember
-//
-// One is made at the door and lives exactly as long as one search. That is what lets it
-// remember what its own retrievals returned — which the ANSWER asks it for, to report a
-// result's provenance — without any of that travelling beside the candidates. A candidate
-// names no retrieval; the retrieval remembers what it retrieved.
-//
-// # And it is why it is not the corpus
-//
-// Every member below is about ONE question: which documents it retrieved, by which
-// retrieval, and what was measured of them. None of it can be reused by the next question.
-// So nothing that ought to outlive a search may be kept here, and what was — the judge's
-// verdicts, cached in a field opened per Ask — is on projectCorpus now.
-type searchRecord struct {
-	// of is the corpus this search is of. It is the WAY TO the store, the project and
-	// what the corpus remembers between searches, and it is the one member here that is
-	// not this question's own.
-	of *projectCorpus
-
 	// dir is where the corpus resolved to, settled once when the field opened.
 	dir string
 	// st is the project's chunk index, or nil for a project with nothing embedded
@@ -150,7 +58,7 @@ type searchRecord struct {
 	// qidfs is the inverse document frequency of each query term, which is a property
 	// of the QUESTION and the corpus and of no document. It is built once, where the
 	// instrument is opened, because scoring a path used to build it again — one map per
-	// ask, for a map whose contents cannot change while this record lives.
+	// ask, for a map whose contents cannot change while this corpus lives.
 	qidfs map[string]float64
 
 	// term is what the instrument above measures for a path, by path, kept from the
@@ -212,7 +120,7 @@ type searchRecord struct {
 	// time used to cost, and is why the term-only row's cosine was measured, dropped,
 	// and reported as absent.
 	//
-	// It is sound to memo by path alone because a record is one search: the question's
+	// It is sound to memo by path alone because a corpus is one search: the question's
 	// text is fixed when the field opens and `vec` is written once, by the one embed
 	// the derivation makes, so what a path measures cannot change while this value
 	// lives. A path measured before the embedding lands is remembered as not measured,
@@ -220,16 +128,22 @@ type searchRecord struct {
 	best map[string]pathChunkView
 }
 
+// corpusFor binds a corpus to one project for one search. It is the door's, and the
+// door's alone: nothing else in this package makes one.
+func (s *FSGitStorage) corpusFor(namespace, projectName string) *projectCorpus {
+	return &projectCorpus{s: s, namespace: namespace, project: projectName}
+}
+
 // Open resolves the corpus. A project that cannot be resolved is the one failure a
 // question can have before it has retrieved anything, and it is reported here rather
 // than as an empty result.
-func (c *searchRecord) Open() (search.Identity, error) {
-	dir, err := c.of.s.getProjectPath(c.of.namespace, c.of.project)
+func (c *projectCorpus) Open() (search.Identity, error) {
+	dir, err := c.s.getProjectPath(c.namespace, c.project)
 	if err != nil {
 		return search.Identity{}, err
 	}
 	c.dir = dir
-	c.st = c.of.s.vectorForRead(c.of.namespace, c.of.project)
+	c.st = c.s.vectorForRead(c.namespace, c.project)
 	c.meaning = make(map[string]search.Retrieved)
 	c.phrase = make(map[string]search.Retrieved)
 	c.best = make(map[string]pathChunkView)
@@ -237,7 +151,7 @@ func (c *searchRecord) Open() (search.Identity, error) {
 	// What the field then holds as its own. The corpus is asked once, here, because
 	// this is the moment the project was resolved; afterwards the field can say which
 	// corpus it is without this value existing at all.
-	return search.Identity{Namespace: c.of.namespace, Project: c.of.project, Dir: dir}, nil
+	return search.Identity{Namespace: c.namespace, Project: c.project, Dir: dir}, nil
 }
 
 // Embedding is what the question's phrase embeds to.
@@ -245,11 +159,11 @@ func (c *searchRecord) Open() (search.Identity, error) {
 // A corpus with no embedder configured returns (nil, nil): not an error, and not a
 // degradation of this retrieval — it is what makes the question the term
 // derivation's, which is a whole derivation.
-func (c *searchRecord) Embedding(ctx context.Context, q search.Q) (*vector.EvaluationVector, error) {
-	if !c.of.s.VectorConfigured() {
+func (c *projectCorpus) Embedding(ctx context.Context, q search.Q) (*vector.EvaluationVector, error) {
+	if !c.s.VectorConfigured() {
 		return nil, nil
 	}
-	cfg := c.of.s.currentVecConfig()
+	cfg := c.s.currentVecConfig()
 	v, err := cfg.Embedder.Embed(ctx, q.Text())
 	if err != nil {
 		return nil, err
@@ -299,12 +213,12 @@ func (c *searchRecord) Embedding(ctx context.Context, q search.Q) (*vector.Evalu
 //
 // A project whose statistics cannot be read yields nothing. A missing term retrieval
 // degrades recall; it must never fail a search.
-func (c *searchRecord) Terms(q search.Q) (iter.Seq[search.Retrieved], search.Coverage) {
+func (c *projectCorpus) Terms(q search.Q) (iter.Seq[search.Retrieved], search.Coverage) {
 	// The ONE split of the question's text on the term side, and the ONE opening of
 	// the term table: the coverage and the stream are two readings of that one
 	// instrument, taken here, before either is pulled.
 	qterms := lexicalTokens(q.Text())
-	src := c.of.s.termSourceFor(c.of.namespace, c.of.project, qterms)
+	src := c.s.termSourceFor(c.namespace, c.project, qterms)
 	if src == nil {
 		// No term table means no measurement — NOT "every term is absent". Reporting
 		// the latter would make an unavailable index indistinguishable from a query
@@ -325,7 +239,7 @@ func (c *searchRecord) Terms(q search.Q) (iter.Seq[search.Retrieved], search.Cov
 			if err != nil {
 				// The only way this can fail is an empty path, which the scoring
 				// cannot produce. Reported rather than repaired.
-				c.of.s.log().Debug("term retrieval: names nothing",
+				c.s.log().Debug("term retrieval: names nothing",
 					slog.String("path", h.Path), slog.String("reason", err.Error()))
 				continue
 			}
@@ -358,7 +272,7 @@ func (c *searchRecord) Terms(q search.Q) (iter.Seq[search.Retrieved], search.Cov
 //
 // The derivation asks this of the candidates it SEATED (search.C.located), which is at
 // most the field's seats however many documents the term stream offered.
-func (c *searchRecord) Locate(q search.Q, at document.Chunk) (document.Chunk, error) {
+func (c *projectCorpus) Locate(q search.Q, at document.Chunk) (document.Chunk, error) {
 	path := at.Key()
 	file := document.NewFileRef(path)
 	v := c.bestChunkFor(q, path)
@@ -378,8 +292,8 @@ func (c *searchRecord) Locate(q search.Q, at document.Chunk) (document.Chunk, er
 // candidates SCORED alike, and the rule itself only reaches the record where the two
 // documents' names carry the same day or carry none — so what this costs follows genuine
 // ties, not the corpus and not a term's document frequency.
-func (c *searchRecord) Compare(a, b *document.FileRef) int {
-	return c.of.s.compare(c.of.namespace, c.of.project, a, b)
+func (c *projectCorpus) Compare(a, b *document.FileRef) int {
+	return c.s.compare(c.namespace, c.project, a, b)
 }
 
 // Meanings is the cosine retrieval, as a STREAM: the part of each file whose vector is
@@ -400,7 +314,7 @@ func (c *searchRecord) Compare(a, b *document.FileRef) int {
 // It returns the chunk and not a number. The evaluation is the QUESTION's, computed where
 // the candidate is made, so there is no way for a retrieval to assert a similarity
 // nothing measured.
-func (c *searchRecord) Meanings(_ context.Context, q search.Q) (iter.Seq[document.Chunk], error) {
+func (c *projectCorpus) Meanings(_ context.Context, q search.Q) (iter.Seq[document.Chunk], error) {
 	if c.st == nil {
 		// The project has nothing embedded yet. The backend is available, so this is
 		// not a degradation — there is simply nothing to retrieve.
@@ -410,7 +324,7 @@ func (c *searchRecord) Meanings(_ context.Context, q search.Q) (iter.Seq[documen
 	if err != nil {
 		return nil, err
 	}
-	results, err := c.of.s.vectorSearchChunks(c.st, dq)
+	results, err := c.s.vectorSearchChunks(c.st, dq)
 	if err != nil {
 		return nil, err
 	}
@@ -423,10 +337,10 @@ func (c *searchRecord) Meanings(_ context.Context, q search.Q) (iter.Seq[documen
 			// work a document costs here. It is the same comparison the posting
 			// cursor makes, against the same two bounds, so the two halves of a
 			// narrowed search are over the same documents.
-			if within.Set() && !within.Holds(c.of.s.orderOf(c.of.namespace, c.of.project, r.Path)) {
+			if within.Set() && !within.Holds(c.s.orderOf(c.namespace, c.project, r.Path)) {
 				continue
 			}
-			v := c.of.s.chunkVecsForPath(c.st, r.Path, dq, document.Chunk{})
+			v := c.s.chunkVecsForPath(c.st, r.Path, dq, document.Chunk{})
 			if !v.Found {
 				continue
 			}
@@ -437,7 +351,7 @@ func (c *searchRecord) Meanings(_ context.Context, q search.Q) (iter.Seq[documen
 			at, cerr := document.NewStoredChunk(best.File(), best.Part().Ordinal(), best.Span(),
 				best.Vector(), c.chunkText(r.Path, r.StartLine, r.EndLine))
 			if cerr != nil {
-				c.of.s.log().Debug("meaning retrieval: part names nothing",
+				c.s.log().Debug("meaning retrieval: part names nothing",
 					slog.String("path", r.Path), slog.String("reason", cerr.Error()))
 				continue
 			}
@@ -472,12 +386,12 @@ func (c *searchRecord) Meanings(_ context.Context, q search.Q) (iter.Seq[documen
 // line 0, no words. The contract says exactly this (docs/contracts/mcp-v1.md#clause-search-exact-output),
 // and it is why the phrase instrument's one value is containment rather than a
 // measurement of anything.
-func (c *searchRecord) Phrase(q search.Q) (iter.Seq[search.Retrieved], error) {
+func (c *projectCorpus) Phrase(q search.Q) (iter.Seq[search.Retrieved], error) {
 	dq, err := document.NewQuery(q.Text(), nil)
 	if err != nil {
 		return nil, err
 	}
-	found, err := c.of.s.walkMatches(c.of.namespace, c.of.project, dq, q.SearchIn().String(), q.Within())
+	found, err := c.s.walkMatches(c.namespace, c.project, dq, q.SearchIn().String(), q.Within())
 	if err != nil {
 		return nil, err
 	}
@@ -485,7 +399,7 @@ func (c *searchRecord) Phrase(q search.Q) (iter.Seq[search.Retrieved], error) {
 		for m := range found {
 			at, cerr := document.NewChunk(document.NewFileRef(m.Path), document.Part{}, m.Offset, m.Snippet)
 			if cerr != nil {
-				c.of.s.log().Debug("phrase retrieval: position names nothing",
+				c.s.log().Debug("phrase retrieval: position names nothing",
 					slog.String("path", m.Path), slog.String("reason", cerr.Error()))
 				continue
 			}
@@ -503,12 +417,7 @@ func (c *searchRecord) Phrase(q search.Q) (iter.Seq[search.Retrieved], error) {
 }
 
 // Judge is the reranker this deployment has, or nil for one that has none.
-//
-// It is the CORPUS's, not this record's: what it hands back answers from what the corpus
-// remembers of the judge before troubling the judge itself (projectCorpus.judge). A
-// verdict is a function of a query and a sequence of passages, and neither of those is
-// this search's property.
-func (c *searchRecord) Judge() search.Judge { return c.of.judge() }
+func (c *projectCorpus) Judge() search.Judge { return c.s.rerankJudge() }
 
 // -- what the ANSWER asks: the port's other half ----------------------------------
 //
@@ -520,7 +429,7 @@ func (c *searchRecord) Judge() search.Judge { return c.of.judge() }
 
 // RetrievedByMeaning is what the cosine retrieval returned for a path, and whether it
 // returned it at all: the part it scored, and that part's cosine as the score.
-func (c *searchRecord) RetrievedByMeaning(path string) (search.Retrieved, bool) {
+func (c *projectCorpus) RetrievedByMeaning(path string) (search.Retrieved, bool) {
 	r, ok := c.meaning[path]
 	return r, ok
 }
@@ -535,9 +444,9 @@ func (c *searchRecord) RetrievedByMeaning(path string) (search.Retrieved, bool) 
 //
 // Asking the instrument rather than reading a table is what lets the retrieval offer every
 // document of a common term without remembering any of them.
-func (c *searchRecord) RetrievedByTerms(path string) (float64, bool) {
+func (c *projectCorpus) RetrievedByTerms(path string) (float64, bool) {
 	// No instrument means no measurement, for every path — a property of the SEARCH,
-	// settled before the first ask and unable to change while this record lives. It is
+	// settled before the first ask and unable to change while this corpus lives. It is
 	// answered ahead of the memo for the same reason bestChunkFor answers its two ahead
 	// of `best`: a memo of "nothing to measure" is a map insert per ask to reach a
 	// conclusion this line states for free, and mode:"exact" is the route where that is
@@ -561,7 +470,7 @@ func (c *searchRecord) RetrievedByTerms(path string) (float64, bool) {
 // RetrievedByPhrase is what the substring walk found in a path, and whether it walked to
 // it at all: the line the words are on, and the words in their context. It is the answer's
 // `exact` provenance.
-func (c *searchRecord) RetrievedByPhrase(path string) (search.Retrieved, bool) {
+func (c *projectCorpus) RetrievedByPhrase(path string) (search.Retrieved, bool) {
 	r, ok := c.phrase[path]
 	return r, ok
 }
@@ -573,7 +482,7 @@ func (c *searchRecord) RetrievedByPhrase(path string) (search.Retrieved, bool) {
 // call the derivation made — not whatever the passed question happens to carry, because
 // the question the door holds is the unembedded one. A corpus with nothing embedded, or
 // one whose question was never embedded, measures nothing and says so.
-func (c *searchRecord) BestPart(q search.Q, path string) (search.Retrieved, bool) {
+func (c *projectCorpus) BestPart(q search.Q, path string) (search.Retrieved, bool) {
 	v := c.bestChunkFor(q, path)
 	if !v.Found {
 		return search.Retrieved{}, false
@@ -591,11 +500,11 @@ func (c *searchRecord) BestPart(q search.Q, path string) (search.Retrieved, bool
 // property of the memo (c.best) and not of the call graph. Without it the second ask
 // re-decoded the path's vectors; with it the number the first ask measured is the number
 // the row reports, which is the whole of §1's defect.
-func (c *searchRecord) bestChunkFor(q search.Q, path string) pathChunkView {
+func (c *projectCorpus) bestChunkFor(q search.Q, path string) pathChunkView {
 	// The two states in which NOTHING is measurable, and they are properties of the
 	// SEARCH rather than of a path: a project with nothing embedded, and a question
 	// that embedded to nothing. Both are settled before the first row and neither can
-	// change while this record lives, so they are answered here — ahead of the memo,
+	// change while this corpus lives, so they are answered here — ahead of the memo,
 	// which would otherwise hold one entry per row recording an absence these two
 	// lines state for free.
 	//
@@ -618,17 +527,17 @@ func (c *searchRecord) bestChunkFor(q search.Q, path string) pathChunkView {
 
 // readBestChunk is the read itself: decode the path's stored parts and score each against
 // the question. Its caller has already established that there is something to measure.
-func (c *searchRecord) readBestChunk(q search.Q, path string) pathChunkView {
+func (c *projectCorpus) readBestChunk(q search.Q, path string) pathChunkView {
 	dq, err := document.NewQuery(q.Text(), c.vec)
 	if err != nil {
 		return pathChunkView{}
 	}
-	return c.of.s.chunkVecsForPath(c.st, path, dq, document.Chunk{})
+	return c.s.chunkVecsForPath(c.st, path, dq, document.Chunk{})
 }
 
 // chunkText reads a file's [startLine,endLine) lines and returns a trimmed,
 // length-capped excerpt. Best-effort: "" on any read error.
-func (c *searchRecord) chunkText(rel string, startLine, endLine int) string {
+func (c *projectCorpus) chunkText(rel string, startLine, endLine int) string {
 	data, err := os.ReadFile(filepath.Join(c.dir, filepath.FromSlash(rel)))
 	if err != nil {
 		return ""
@@ -656,7 +565,7 @@ func (c *searchRecord) chunkText(rel string, startLine, endLine int) string {
 // headText gives a document with no determined passage something to show: its head,
 // with the offset left at 0, which is truthful — no position was determined. Never
 // invent a position the signal did not supply.
-func (c *searchRecord) headText(rel string) string {
+func (c *projectCorpus) headText(rel string) string {
 	data, err := os.ReadFile(filepath.Join(c.dir, filepath.FromSlash(rel)))
 	if err != nil {
 		return ""

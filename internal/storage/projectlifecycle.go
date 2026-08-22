@@ -260,13 +260,6 @@ func (s *FSGitStorage) evictProjectHandles(namespace, projectName string) {
 		delete(s.deletedLogs, key)
 	}
 	s.dlMu.Unlock()
-	// The corpus is dropped with the handles, and for the same reason: after a delete,
-	// a rename or a move, "<namespace>/<project>" no longer names the corpus it named.
-	// Nothing is closed — a corpus holds no handle of its own — so what goes is what it
-	// remembered of a project that is not there under that name any more.
-	s.corpusMu.Lock()
-	delete(s.corpora, key)
-	s.corpusMu.Unlock()
 	s.vecStoreMu.Lock()
 	if st, ok := s.vecStores[key]; ok {
 		if st != nil {

@@ -40,7 +40,7 @@ const hybridCandidatePool = 30
 func benchLexicalHalfFunc(s *FSGitStorage, st *vectorindex.Store) func(string, int) (search.C, map[string]float64, TermCoverage) {
 	_ = st
 	return func(q string, limit int) (search.C, map[string]float64, TermCoverage) {
-		corpus := s.corpusFor("ns", "proj").forOneSearch()
+		corpus := s.corpusFor("ns", "proj")
 		question, err := search.Ask(corpus, q, "content", search.ModeHybrid, limit, "", "")
 		if err != nil {
 			return search.C{}, nil, TermCoverage{}
