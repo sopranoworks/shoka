@@ -69,8 +69,8 @@ func TestAnOldDocumentCarryingEveryTermIsSeated(t *testing.T) {
 
 	c := termsOf(t, s, "ns", "proj", "beacon lantern")
 	require.Greater(t, c.Len(), searchSeats(t, s, "ns", "proj"),
-		"the ranked half is not seated at the caller's number: it holds what the "+
-			"retrieval reached, and `limit` is applied by the answer (search.C.arranged)")
+		"the ranked half is not seated at the caller's number: it is opened at twice "+
+			"it, and `limit` is applied by the answer (search.C.arranged)")
 	require.Contains(t, c.Keys(), answer, "the document carrying every query term must be held")
 	require.Equal(t, answer, c.Keys()[0], "and the score puts it first")
 
@@ -87,36 +87,30 @@ func TestAnOldDocumentCarryingEveryTermIsSeated(t *testing.T) {
 // and the document containing both words must rise.
 //
 // One term: two hundred and one documents carry "beacon" or "lantern" alike, the answering
-// one is the OLDEST of them, and every document that scores the same and is newer ranks
-// ahead of it — so it is nowhere a reader will see. Two terms: it is first.
+// one is the OLDEST of them, and every place in the half goes to a newer document that
+// scores the same — so it is not retrieved at all. Two terms: it is first.
 //
-// The assertion is about its RANK and not about whether it was retrieved. It used to be
-// the latter: the half was seated at a pool three times the caller's number, so a document
-// this far down was not held at all. The half holds what the retrieval reached now
-// (search.Q.ToClex) and `limit` is applied by the answer, so the same fact is read where
-// it was always the fact that mattered — where the document sits.
+// The first assertion says "not held" again. It said so until c384542, which opened the
+// half at no width and made every document the term stream reached a member; the
+// assertion then became one about the document's RANK, since the only thing that had
+// changed was where it sat. The half is bounded again, so the fact is read where it is
+// again the fact — a document a hundred places down is not in a set of twenty — and
+// indexOfKey went with the assertion that needed it.
+//
+// Either form holds the same thing, which is the second assertion: what a reader does to
+// reach that document is ADD A TERM, and the score must answer.
 func TestAddingATermRaisesADocumentsRank(t *testing.T) {
 	s := scoreFixture(t)
 	const answer = "2020-01-01-oldest-answer.md"
 
 	one := termsOf(t, s, "ns", "proj", "lantern")
-	require.Greater(t, indexOfKey(one.Keys(), answer), searchSeats(t, s, "ns", "proj"),
+	require.NotContains(t, one.Keys(), answer,
 		"one term: it ties with a hundred newer documents, the date puts it last, and "+
-			"no answer of the caller's size reaches it")
+			"the half is not wide enough to reach it")
 
 	two := termsOf(t, s, "ns", "proj", "beacon lantern")
 	require.Equal(t, answer, two.Keys()[0],
 		"adding a term the document contains and its rivals do not must raise its rank")
-}
-
-// indexOfKey is where a path sits in a ranking, or -1.
-func indexOfKey(keys []string, path string) int {
-	for i, k := range keys {
-		if k == path {
-			return i
-		}
-	}
-	return -1
 }
 
 // TestTheDateBreaksATieAndOnlyATie holds the other half of the score rule: where the
@@ -129,9 +123,10 @@ func TestTheDateBreaksATieAndOnlyATie(t *testing.T) {
 	s := scoreFixture(t)
 	c := termsOf(t, s, "ns", "proj", "lantern")
 
-	// The TYING documents, which are the ranking's leading run: the half holds
-	// everything the retrieval reached now, and the fixture's one document with a
-	// different score sits behind all of them.
+	// The TYING documents, which are the ranking's leading run: the half is opened at
+	// twice what the answer offers and every place in it goes to one of them, so the
+	// fixture's one document with a different score is behind all of them or outside
+	// the half entirely.
 	keys := c.Keys()
 	best := evaluationOf(c, keys[0])
 	for i, k := range keys {

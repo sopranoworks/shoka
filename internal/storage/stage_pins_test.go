@@ -520,17 +520,16 @@ func stageWalkedRows(res HybridSearchResult) int {
 //	    Error: "213" is not less than "213"
 //	    Messages: 213 documents match and the answer holds the seats
 //	--- FAIL: .../and_the_number_is_the_seats,_not_the_caller's_limit
-//	    Error: Not equal: expected: 200 actual: 213
-//	    Messages: asked for one, and the substring derivation's seats are what decided:
-//	              213 documents match and the walk's rows are exactly its seats
+//	    Error: Received unexpected error:
+//	           search: the field's seats are taken: 202 taken, "2026-06-27-bulk0054.md" not held
 //
-// Both subtests now read the same way, and that is the merge's bound changing rather than
-// the property changing. The merged set is opened at PhraseSeats plus what the RANKED side
-// holds (C.answerSeats), a sum that refuses nothing either side brought, so an exact side
-// that broke its own bound is no longer caught a second time at the merge — it simply
-// arrives, and the answer's size says so. It was PhraseSeats + 2×the halves' seats before
-// 603af47 and PhraseSeats + `limit` briefly after it; neither is right once the ranked side
-// stops being cut before the merge (see C.diversified).
+// The second subtest is caught at the MERGE, and the number it names follows the ranked
+// side rather than being a constant. The merged set is opened at PhraseSeats plus what the
+// ranked side actually holds (C.answerSeats) — here `limit` is 1, so the ranked half is
+// opened at 2 and brings 2, and the merge refuses the 202nd document an exact side that
+// broke its own bound offered it. The number has been three things and each was right when
+// it was: 206 at 7290a03 (PhraseSeats + 2×the halves' seats), a row count at c384542 (the
+// ranked side uncut, so the sum could never refuse), and 202 now.
 func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
 	const corpus = search.PhraseSeats + 13
 	s := stageBulkCorpus(t, corpus, 0)

@@ -303,9 +303,10 @@ func (c *projectCorpus) Compare(a, b *document.FileRef) int {
 // # What streaming does and does not save here
 //
 // It saves the per-document record rebuilt through the stored-chunk constructor after a
-// consumer stops pulling — which, under the expression, is nothing: MMR's input is the
-// retrieval, so this is now pulled to exhaustion. It no longer saves a READ, because
-// there is no longer a read here to save. It does NOT save the scan. A cosine ranking has no first element until every stored part has been
+// consumer stops pulling, and the consumer does stop: the meaning half is bounded, and
+// this stream yields best first, so the pulls follow the half's width and not the number
+// of documents over the cosine floor. It no longer saves a READ, because there is no
+// longer a read here to save. It does NOT save the scan. A cosine ranking has no first element until every stored part has been
 // scored — vectorSearchChunks walks the whole store (st.ForEachChunk) because that is
 // what "closest" means — so the ordering exists before the stream does. That is a
 // property of the measurement and not of this seam, and it is stated rather than dressed

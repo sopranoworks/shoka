@@ -175,33 +175,36 @@ func (q Q) ToCexact() (C, error) {
 // candidate the gate would not hold is a candidate that is not held, and the reason is
 // returned to the caller with it.
 func (q Q) ToClex() (C, error) {
-	// The retrieval, at no width — the same opening the fusion gives it, because the
-	// same thing is true on both routes: what the term stream reached is not what the
-	// answer offers, and a width in front of the cut would decide the second by the
-	// first.
-	all, err := q.toClex(noBound, aPool)
+	// The half's width, from the one number a caller gives: twice what the answer
+	// offers, which is the same opening the fusion gives its halves. The doubling is
+	// what MMR is selected OUT OF on the other route, and on this one it is the
+	// material the answer's own arrangement reaches into — the recency place, which
+	// promotes the newest match from behind the rows.
+	n := additions(q.in.limit)
+	all, err := q.toClex(2*n, aPool)
 	if err != nil {
 		return all, err
 	}
-	// The words, for the rows the answer offers. The set keeps everything the term
-	// stream reached — the answer's own arrangement reaches past `limit` for a
-	// substring match and for the recency place — but only what a reader is going to
-	// be shown is READ here; a row made from anything further back reads its words
-	// when the row is made.
-	return all.located(additions(q.in.limit))
+	// The words, for the rows the answer offers. The set holds twice that — the
+	// answer's own arrangement reaches past `limit` for a substring match and for the
+	// recency place — but only what a reader is going to be shown is READ here; a row
+	// made from anything further back reads its words when the row is made.
+	return all.located(n)
 }
 
-// toClex is ToClex over a stated number of seats, and zero means none.
+// toClex is ToClex over a stated number of seats.
 //
-// The number is a parameter because the two callers are under different bounds. Called on
-// its own — the degrade, where the question could not embed — this set is the ANSWER, so
-// it holds what the answer offers and no more. Inside ToCvec it is `Clex` of the
-// expression, which MMR selects from and a cut then bounds, so it is opened at NO width:
-// a width in front of MMR is the thing the expression does not have.
+// The number is a parameter because the two callers name the same width from different
+// places, and neither may name it for the other: called on its own — the degrade, where
+// the question could not embed — this set is the ANSWER's ranked material; inside ToCvec
+// it is `Clex` of the expression, which MMR selects out of.
 //
-// The bound travels with the number for the same reason: on one route this set is the
-// ANSWER's ranked material and on the other it is material a later stage selects from,
-// and what reaching the end of it MEANS to a reader is not the same in the two.
+// Both pass twice what the answer offers. What the doubling is FOR differs by route and
+// the arithmetic does not: on the fused route MMR selects half of what it is shown, and
+// on the degrade route the second half is what the answer's arrangement can still reach.
+//
+// The bound travels with the number for the same reason the number is a parameter: what
+// reaching the end of this set MEANS to a reader is not the same in the two.
 func (q Q) toClex(seats int, bound seating) (C, error) {
 	c := q.best(seats, bound)
 	if q.in.corpus == nil {
@@ -376,13 +379,22 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 	}
 	qv := q.embedded(vec)
 
+	// What the answer offers, and what a half is opened at: twice that. n is computed
+	// once, here, and the two lines that OPEN a half and the two that FILL one read it
+	// from the same place, so the doubling cannot drift away from what it is for.
+	//
+	// A half opened at no width is a half whose work follows the CORPUS: a query on a
+	// common word makes every document carrying it a candidate, and every one of them
+	// is then measured against every selected one by MMR. The bound is what makes the
+	// half's work follow the question's number instead, and it is the shape seats had
+	// before c384542 removed it.
+	n := additions(qv.in.limit)
+
 	meanings, err := qv.in.corpus.Meanings(ctx, qv)
 	if err != nil {
 		return C{}, RerankOutcome{}, fmt.Errorf("%w: the meaning retrieval: %w", ErrNotRetrieved, err)
 	}
-	// NO width. Cvec of the expression is the retrieval, and what bounds the retrieval
-	// is the corpus's own cosine floor.
-	cvec := qv.candidates(noBound, aPool)
+	cvec := qv.candidates(2*n, aPool)
 	var failed error
 	for at := range meanings {
 		// The evaluation is computed here, from the two vectors, rather than handed
@@ -396,6 +408,13 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 			break
 		}
 		if aerr := cvec.admit(at, sim); aerr != nil {
+			if errors.Is(aerr, ErrNoSeat) {
+				// The half is full, and the retrieval hands its candidates back best
+				// first — so nothing further can enter, and the stream is abandoned
+				// rather than pulled and refused. This is what a bound MEANS on an
+				// arrival-ordered set: a stream that stops, not a population narrowed.
+				break
+			}
 			failed = fmt.Errorf("search: meaning candidate %q: %w", at.Key(), aerr)
 			break
 		}
@@ -404,7 +423,7 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 		return C{}, RerankOutcome{}, failed
 	}
 
-	clex, err := qv.toClex(noBound, aPool)
+	clex, err := qv.toClex(2*n, aPool)
 	if err != nil {
 		return C{}, RerankOutcome{}, err
 	}
@@ -416,13 +435,12 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 		return C{}, RerankOutcome{}, err
 	}
 
-	// MMR SELECTS n out of each half's whole retrieval — Truncate(MMR(·), limit), and
-	// MMR is greedy so truncating its output at n IS selecting n from its input. What
-	// each half hands on is that selection followed by what MMR did not select, in the
-	// retrieval's own order (C.diversified): the selection is what the judge is shown
-	// and what the words are read for, and the remainder is what the ANSWER's own
+	// MMR SELECTS n out of the 2n each half was opened at — Truncate(MMR(·), limit),
+	// and MMR is greedy so truncating its output at n IS selecting n from its input.
+	// What each half hands on is that selection followed by what MMR did not select, in
+	// the retrieval's own order (C.diversified): the selection is what the judge is
+	// shown and what the words are read for, and the remainder is what the ANSWER's own
 	// arrangement may still reach. See C.diversified for why it must be able to.
-	n := additions(qv.in.limit)
 	vecPicks, err := cvec.diversified(mmrLambda, n)
 	if err != nil {
 		return C{}, RerankOutcome{}, err
