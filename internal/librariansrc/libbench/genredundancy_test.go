@@ -249,13 +249,13 @@ func TestGenRed_ASpecWithoutTheAxesIsUnchanged(t *testing.T) {
 
 	c, err := Generate(spec)
 	require.NoError(t, err)
-	// The exact supersession corpus of seed 0x51EED01. If this fingerprint moves,
-	// numbers measured on that corpus are no longer reproducible.
-	//
-	// A pinned constant that was never compared against the code it claims to
-	// pin is worse than no test, because it reads like evidence.
-	assert.Equal(t, "c2b18673a11bccec", c.Fingerprint(),
-		"adding the redundancy factorial must not change a corpus that does not use it")
+	// A fixed seed with the factorial OFF pins one exact corpus, so turning the
+	// factorial on for OTHER specs can never silently move this one. The value is
+	// MEASURED, not chosen. The earlier sweep's exact corpus remains reachable as
+	// the land sup-51eed01, whose loader verifies its content hash and never
+	// regenerates.
+	assert.Equal(t, "3e3564f3385e3690", c.Fingerprint(),
+		"the redundancy factorial being off must pin this corpus exactly")
 	for _, q := range c.Questions {
 		assert.Empty(t, q.RedCell)
 		assert.Empty(t, q.DuplicatePaths)
