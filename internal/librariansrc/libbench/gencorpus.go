@@ -208,6 +208,27 @@ type Spec struct {
 	NearDupFraction   float64 `json:"near_dup_fraction,omitempty"`
 	NearDupSimilarity float64 `json:"near_dup_similarity,omitempty"`
 
+	// AnswerDupLevels are the RESTATEMENT counts an eligible question may draw
+	// (2026-08-24 "a corpus whose redundancy reaches the answer"): how many
+	// near-duplicates of its ANSWERING document the corpus carries, so the question's
+	// own retrieval surfaces them beside it. NearDupFraction duplicates FILLER — bulk
+	// the questions never look at, which is why 5c8f374 measured three shapes as one;
+	// this knob puts the redundancy where the answer is.
+	//
+	// It is a LEVEL LIST for the same reason NearMissLevels is: every level is present
+	// in ONE corpus and a result groups by GenQuestion.AnswerDups. Levels are balanced
+	// across the ELIGIBLE questions — answerable, not superseded, not in the redundancy
+	// factorial, so no subject confounds two conditions. Empty means none: a Spec
+	// written before this generates exactly what it did, drawing nothing.
+	AnswerDupLevels []int `json:"answer_dup_levels,omitempty"`
+	// AnswerDupSimilarity is the fraction of the answering document's body lines a
+	// restatement keeps verbatim, in [0,1]. The mention line, the answer line and the
+	// restate line (when present) are ALWAYS kept — a restatement of D states what D
+	// states — so 0 is a floor of "same title, same claim, everything else reworded",
+	// not an unrelated document. Each restatement rewrites its remaining lines from a
+	// fresh Zipf pool, so the restatements differ from each other too.
+	AnswerDupSimilarity float64 `json:"answer_dup_similarity,omitempty"`
+
 	// SupersededRestateEach is how many documents restate EACH value in a balanced cell;
 	// SupersededSkewFactor multiplies the superseded side in a skewed one. They are counts
 	// rather than fractions because what matters to a reader landing in the result set is
@@ -404,6 +425,12 @@ type GenQuestion struct {
 	// whether what displaced the complement was a decoy or the group.
 	DecoyPaths []string `json:"decoy_paths,omitempty"`
 
+	// AnswerDups is the restatement level this question drew — how many near-duplicates
+	// of its answering document the corpus carries (see Spec.AnswerDupLevels) — and
+	// AnswerDupPaths names them. Zero/empty on every question that drew none.
+	AnswerDups     int      `json:"answer_dups,omitempty"`
+	AnswerDupPaths []string `json:"answer_dup_paths,omitempty"`
+
 	// duplicateIdx / complementIdx are those documents' INDICES, re-read after dedupePaths.
 	duplicateIdx  []int
 	complementIdx int
@@ -413,6 +440,9 @@ type GenQuestion struct {
 	// dedupePaths for the same reason every other planted path is.
 	restateCurIdx []int
 	restateSupIdx []int
+
+	// answerDupIdx are the answer-dup documents' INDICES, re-read after dedupePaths.
+	answerDupIdx []int
 
 	// retractionDoc is the retraction's INDEX in GenCorpus.Docs, for the same reason
 	// answerDoc and supersededDoc are indices: dedupePaths can rename a planted document
@@ -974,8 +1004,30 @@ func Generate(spec Spec) (*GenCorpus, error) {
 	}
 	_ = redCount
 
+	// The answer-dup levels, balanced across the ELIGIBLE questions — answerable,
+	// not superseded, not in the redundancy factorial — so a restatement group never
+	// shares a subject with another planted structure. Consulted only when the spec
+	// names levels: a legacy spec draws nothing from the new streams and generates
+	// byte-identically.
+	adupOf := make([]int, spec.Questions)
+	if len(spec.AnswerDupLevels) > 0 {
+		var eligible []int
+		for i := notFound; i < spec.Questions; i++ {
+			if !hasSuperseded[i] && !hasRed[i] {
+				eligible = append(eligible, i)
+			}
+		}
+		counts := balanced(spec.AnswerDupLevels, len(eligible), g.stream("answer-dup-count"))
+		for k, idx := range eligible {
+			adupOf[idx] = counts[k]
+		}
+	}
+
 	planted := (spec.Questions - notFound) + superseded
 	for _, n := range nearCounts {
+		planted += n
+	}
+	for _, n := range adupOf {
 		planted += n
 	}
 	for i := range cellOf {
@@ -1014,7 +1066,12 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		qR    = g.stream("question")
 		fillR = g.stream("filler")
 		ovlR  = g.stream("overlap")
+		adupR = g.stream("answer-dup")
 	)
+	// The Zipf table over the scaled vocabulary. Built here rather than in the filler
+	// section because the answer-dup rewrites draw from it too; construction is
+	// deterministic and consumes no stream, so a legacy spec is unmoved.
+	zipf := newZipfTable(len(g.lex.Private), spec.ZipfS)
 	// The three per-document tables, each from its own stream so changing one distribution
 	// moves nothing else. All three are indexed by CREATION order, which is the same order
 	// documents are appended to c.Docs.
@@ -1192,6 +1249,55 @@ func Generate(spec Spec) (*GenCorpus, error) {
 			Overlap: overlaps[ansIdx], Facets: sh.facets(), Lines: lines,
 		})
 
+		// The RESTATEMENTS: near-duplicates of the ANSWERING document itself, so this
+		// question's own retrieval surfaces them beside it — the redundancy that
+		// reaches the answer, which duplicated filler never did. Mechanically the
+		// filler near-dup with three lines protected: the mention, the answer and the
+		// restate line survive every rewrite, because a restatement of D states what
+		// D states; the rewritten lines draw a FRESH pool per duplicate, so the
+		// restatements differ from each other as well as from the source.
+		if adupOf[i] > 0 {
+			q.AnswerDups = adupOf[i]
+			for k := 0; k < adupOf[i]; k++ {
+				idx := len(c.Docs)
+				dupAt := when[idx]
+				dupDate := genDateOf(dupAt)
+				dupBody := append([]string(nil), body...)
+				protected := map[int]bool{mention: true, answerAt: true}
+				if restateSlot >= 0 {
+					protected[restateSlot] = true
+				}
+				var free []int
+				for li := range dupBody {
+					if !protected[li] {
+						free = append(free, li)
+					}
+				}
+				for a := len(free) - 1; a > 0; a-- {
+					b := adupR.IntN(a + 1)
+					free[a], free[b] = free[b], free[a]
+				}
+				keep := int(math.Ceil(spec.AnswerDupSimilarity * float64(len(dupBody))))
+				rewrite := len(dupBody) - keep
+				if rewrite > len(free) {
+					rewrite = len(free)
+				}
+				edit := zipfWords(adupR, g.lex.Private, zipf, genPoolSlots)
+				for _, li := range free[:rewrite] {
+					dupBody[li] = sentence(adupR, edit)
+				}
+				dupLines, _ := renderDocument(title, dupDate, sh, dupBody, adupR, pool)
+				q.answerDupIdx = append(q.answerDupIdx, idx)
+				c.Docs = append(c.Docs, GenDocument{
+					Path: fmt.Sprintf("%s/%s-%s-%s-restate-%02d.md",
+						pick(adupR, genDirs), dupDate, topic.Subject, topic.Relation, k),
+					Kind: "answer-dup", Topic: i, Time: dupAt, Shape: sh.String(),
+					Overlap: overlaps[ansIdx], Facets: sh.facets(),
+					NearDupOf: path, nearDupOf: q.answerDoc, Lines: dupLines,
+				})
+			}
+		}
+
 		// The rest of the cell: documents restating each value, and — where the cell says
 		// so — a document that explicitly retracts the earlier one.
 		//
@@ -1256,7 +1362,6 @@ func Generate(spec Spec) (*GenCorpus, error) {
 	// the document. The first slots can draw dup before any original exists; they fall
 	// back to originals, so the recorded census — not the requested fraction — is the
 	// statement of what the corpus carries.
-	zipf := newZipfTable(len(g.lex.Private), spec.ZipfS)
 	zipfR := g.stream("zipf")
 	dupR := g.stream("near-dup")
 	fillerStart := len(c.Docs)
@@ -1355,6 +1460,10 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		for _, idx := range q.restateSupIdx {
 			q.RestateSupersededPaths = append(q.RestateSupersededPaths, c.Docs[idx].Path)
 		}
+		q.AnswerDupPaths = q.AnswerDupPaths[:0]
+		for _, idx := range q.answerDupIdx {
+			q.AnswerDupPaths = append(q.AnswerDupPaths, c.Docs[idx].Path)
+		}
 	}
 	for _, d := range c.Docs {
 		c.Bytes += len(d.Text())
@@ -1398,6 +1507,17 @@ func validateSpec(s Spec) error {
 	case s.NearDupFraction > 0 && (s.NearDupSimilarity <= 0 || s.NearDupSimilarity > 1):
 		return fmt.Errorf("spec: NearDupFraction %v needs NearDupSimilarity in (0,1], got %v",
 			s.NearDupFraction, s.NearDupSimilarity)
+	}
+	for _, n := range s.AnswerDupLevels {
+		if n < 0 {
+			return fmt.Errorf("spec: every AnswerDupLevel must be >= 0, got %d", n)
+		}
+	}
+	// Zero is a legal similarity here, unlike NearDupSimilarity's: the protected
+	// mention and answer lines make even a fully-rewritten duplicate a restatement.
+	if len(s.AnswerDupLevels) > 0 && (s.AnswerDupSimilarity < 0 || s.AnswerDupSimilarity > 1) {
+		return fmt.Errorf("spec: AnswerDupLevels need AnswerDupSimilarity in [0,1], got %v",
+			s.AnswerDupSimilarity)
 	}
 	for _, lv := range s.OverlapLevels {
 		if lv < 0 || lv > 1 {
@@ -1549,6 +1669,33 @@ func (c *GenCorpus) selfCheck() error {
 		} else if err := c.redundancySelfCheck(q, byPath, qi); err != nil {
 			return err
 		}
+		// The answer-dup restatements: each must exist, restate the value, and name
+		// the answering document — and the manifest's count must equal the corpus's,
+		// or a group-by reads a level with nothing behind it.
+		adCount := 0
+		for _, d := range c.Docs {
+			if d.Topic == qi && d.Kind == "answer-dup" {
+				adCount++
+			}
+		}
+		if adCount != len(q.AnswerDupPaths) || q.AnswerDups != len(q.AnswerDupPaths) {
+			return fmt.Errorf("selfcheck: %s drew level %d, names %d answer-dup(s), corpus has %d",
+				q.ID, q.AnswerDups, len(q.AnswerDupPaths), adCount)
+		}
+		for _, p := range q.AnswerDupPaths {
+			ad, ok := byPath[p]
+			if !ok {
+				return fmt.Errorf("selfcheck: %s names an answer-dup not in the corpus: %s", q.ID, p)
+			}
+			if ad.NearDupOf != q.AnswerPath {
+				return fmt.Errorf("selfcheck: %s's answer-dup %s names %q, not the answering document %q",
+					q.ID, p, ad.NearDupOf, q.AnswerPath)
+			}
+			if len(q.MustContain) > 0 && !strings.Contains(ad.Text(), q.MustContain[0]) {
+				return fmt.Errorf("selfcheck: %s's answer-dup %s does not restate %q",
+					q.ID, p, q.MustContain[0])
+			}
+		}
 		if q.SupersededPath != "" {
 			od, ok := byPath[q.SupersededPath]
 			if !ok || !strings.Contains(od.Text(), q.SupersededValue) {
@@ -1685,6 +1832,11 @@ func (c *GenCorpus) Conditions() map[string]map[string]int {
 			continue
 		}
 		bump("q.superseded", strconv.FormatBool(q.SupersededPath != ""))
+		if len(c.Spec.AnswerDupLevels) > 0 {
+			// Level 0 is a real condition when the axis is present, so it is counted;
+			// a corpus without the axis reports nothing rather than a column of zeros.
+			bump("q.answer_dups", strconv.Itoa(q.AnswerDups))
+		}
 		if q.RedCell != "" {
 			bump("q.red_cell", q.RedCell)
 			bump("q.red_duplication", q.RedDuplication)
