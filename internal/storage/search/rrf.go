@@ -1,6 +1,9 @@
 package search
 
-import "sort"
+import (
+	"fmt"
+	"sort"
+)
 
 // rrfK is reciprocal-rank fusion's damping constant, at its conventional 60.
 const rrfK = 60
@@ -91,7 +94,24 @@ func (c C) RRF(b C) (C, error) {
 		return rrfBefore(scores[ki], scores[kj], ki, kj)
 	})
 
-	fused := make([]Candidate, 0, len(merged))
+	// The set the fusion is made in, opened at what its two sides could bring. That is
+	// the rule C.Then's merge is under and it is here for the same reason: a merge that
+	// refused something an input already held would be a second bound, applied by
+	// whichever side happened to be the receiver. Both halves are opened at the same
+	// width and each hands on all of it — MMR's selection, then what MMR declined — so
+	// the sum is what a fusion of two disjoint halves holds and an overlap only makes
+	// it smaller. Neither side may be the fused set's own bound, and neither may write
+	// one: a set's seats are fixed where it is opened.
+	out := in.q.candidates(c.seats+b.seats, in.bound)
+	// What the receiver was cut by travels with it. Both sides here bound a POOL, and
+	// the answer's own cut mark is not read from one (C.Then takes it only from a side
+	// bounded by theAnswer), so this is carried for the door's diagnostic rather than
+	// for a reader.
+	out.cut = in.cut
+	// The fusion's coverage is whichever input MEASURED one. It is the term half in
+	// every case this path builds — the meaning half runs no term instrument — and
+	// `in` is the meaning half, so taking the receiver's own would drop it.
+	out.cov = c.cov.or(b.cov)
 	seen := make(map[string]struct{}, len(merged))
 	for _, it := range merged {
 		if _, dup := seen[it.Key()]; dup {
@@ -100,17 +120,13 @@ func (c C) RRF(b C) (C, error) {
 			continue
 		}
 		seen[it.Key()] = struct{}{}
-		// The fused candidate is the admitted one with a new evaluation. Its key and
-		// its chunk are carried over untouched, which is what keeps this a re-emission
-		// of something the gate made rather than a second way to make one.
-		f := it
-		f.eval = scores[it.Key()]
-		fused = append(fused, f)
+		// The fused candidate is the admitted one with a new evaluation. Its chunk is
+		// carried over untouched and goes back through the GATE, exactly as C.Then's
+		// merge does: the fused set holds nothing this package's one entry did not
+		// admit, and the new evaluation is given where every evaluation is given.
+		if err := out.admit(it.chunk, scores[it.Key()]); err != nil {
+			return C{}, fmt.Errorf("search: fused candidate %q: %w", it.Key(), err)
+		}
 	}
-	out := in.reEmitted(fused)
-	// The fusion's coverage is whichever input MEASURED one. It is the term half in
-	// every case this path builds — the meaning half runs no term instrument — and
-	// `in` is the meaning half, so taking the re-emission's own would drop it.
-	out.cov = c.cov.or(b.cov)
 	return out, nil
 }

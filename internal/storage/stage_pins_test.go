@@ -491,11 +491,6 @@ func stageWalkedRows(res HybridSearchResult) int {
 // With
 // Q.ToCexact's set opened unbounded — q.candidates(1<<20, theAnswer), the seats removed
 // and nothing else touched — the answer is not bounded by the seats.
-//
-// The merged set is opened at PhraseSeats plus what the RANKED side
-// holds (C.answerSeats), a sum that refuses nothing either side brought, so an exact side
-// that broke its own bound is no longer caught a second time at the merge — it simply
-// arrives, and the answer's size says so.
 func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
 	const corpus = search.PhraseSeats + 13
 	s := stageBulkCorpus(t, corpus, 0)
