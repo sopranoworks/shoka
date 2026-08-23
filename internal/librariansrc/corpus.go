@@ -362,6 +362,12 @@ func hitsFromMatches(ms []storage.SearchMatch) []librarian.Hit {
 			// reads it for display.
 			ChunkOffset: m.ChunkOffset,
 		}
+		// How alike this row is to an earlier row of the same answer. Carried, not
+		// read: the adapter's job is that the fact is not lost at this boundary
+		// (librarian.Hit.Resembles says who may ever act on it, and it is not here).
+		if m.Resembles != nil {
+			h.Resembles = &librarian.HitResemblance{Path: m.Resembles.Path, Similarity: m.Resembles.Similarity}
+		}
 		if m.Match == "semantic" {
 			h.Snippet = strings.Join(strings.Fields(m.Snippet), " ")
 			if h.Snippet == "" {
