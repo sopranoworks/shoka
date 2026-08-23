@@ -74,56 +74,41 @@ const (
 	ModeHybrid
 )
 
-// poolPerRow is how many candidates ONE ranked half seats for each row the answer
-// offers. It is a FACTOR and not a seat count, and that is the whole of what changed
-// here: a pool is what an answer is selected FROM, so its size follows from the answer's
-// size and there is no independent number for it to be.
+// additions is how many ranked rows an answer OFFERS, which under the expression is the
+// whole of what the path is bounded by.
 //
-// What stood here was `candidateSeats = 30`, and a field's seats were
-// max(limit, candidateSeats) — a given number and a derived one put in the same slot and
-// compared. The comparison also made `limit > pool` a case, and it is not one: a pool
-// narrower than the answer it feeds has nothing to select from, and the `max` existed
-// only because the two were being compared at all.
+//	C = Truncate(RRF(Truncate(MMR(Cvec), limit),
+//	                 Truncate(MMR(Clex), limit)),
+//	             limit)
 //
-// Three, and the three is the 2026-08-04 measurement read as the ratio it always was.
-// The answering document sat at cosine rank 13-29 and BM25 rank 3-5 for the same query,
-// against an answer of ten rows: a pool of ten per retrieval admitted it on one axis only
-// and threw away the other axis's evidence for it, and thirty per retrieval held both.
-// Thirty per ten rows is three per row. So the number the design measured with is
-// unchanged for the question it was measured on — a caller that names no limit is offered
-// DefaultAdditions rows and still opens each half at thirty — and what changed is that
-// thirty is now a consequence rather than a constant standing beside the limit.
+// `limit` is the only number in it. What stood here was `poolPerRow = 3` and a
+// `seatsFor` that multiplied by it, and beside them a window of twice that again — three
+// widths standing between the caller's number and what the path did with it. The
+// expression has no place for any of them: each half diversifies and is cut to `limit`,
+// the fusion is over two sets of at most `limit`, and the fused set is cut to `limit`.
 //
-// It is not a knob. A different factor would be a different reading of that measurement,
-// and there is nothing to search for here.
-const poolPerRow = 3
-
-// seatsFor is how many candidates ONE ranked half may seat for a question offering
-// `limit` rows. It is the derivation, and search.Ask is its only caller: a field's seats
-// are decided once, where the field is made, out of the number the caller gave.
+// # An absent limit is answered here, and in one place
 //
-// # An absent limit is answered here
-//
-// A caller that names none still gets a pool, and the pool it gets is the one its answer
-// implies: an unbounded caller is offered DefaultAdditions rows (C.arranged), so that is
-// the number the derivation is applied to. The alternative — a floor that happens to sit
-// near it — is the comparison this replaced, and it would put the default back in two
-// places that could drift.
-func seatsFor(limit int) int {
+// A caller that names none is offered DefaultAdditions rows, which is the contract's own
+// default and what C.arranged has always applied. It is written once, here, and both the
+// derivation and the answer's arrangement read it, so the number a search selects FOR and
+// the number it offers cannot drift apart.
+func additions(limit int) int {
 	if limit <= 0 {
-		limit = DefaultAdditions
+		return DefaultAdditions
 	}
-	return poolPerRow * limit
+	return limit
 }
 
 // PhraseSeats is how many candidates the SUBSTRING derivation may seat, and it is a
-// different kind of number from a ranked half's seats. It is a CONSTANT, and it stays one
-// while the halves' seats become a derivation of `limit`, because it is not a pool and it
-// is not the caller's to move.
+// different kind of number from anything the expression bounds. It is a CONSTANT, and it
+// stays one — untouched by this change — because it is not a pool and it is not the
+// caller's to move: the contract exempts substring matches from `limit`, so `limit` is
+// not the number that may bound them.
 //
-// A ranked half's seats bound a POOL: the fusion has to see both axes' evidence for a
-// document before deciding where it goes, and three per offered row is what that was
-// measured to need (poolPerRow).
+// A ranked half hands on a POOL, and what bounds that pool is the caller's `limit`
+// itself (additions): the fusion sees both axes' evidence and is cut to what the answer
+// offers.
 // Every candidate of the substring derivation, by contrast, reaches the caller as a
 // match — it is fused with nothing and the caller's `limit` is contractually forbidden
 // from bounding it (docs/contracts/mcp-v1.md#clause-search-limit) — so this number bounds the ANSWER.
@@ -156,20 +141,6 @@ func seatsFor(limit int) int {
 // What it costs is stated rather than hidden: a query matching more than two hundred
 // documents now returns two hundred of them, in walk order, in BOTH modes — and says so.
 const PhraseSeats = 200
-
-// answerSeats is how many candidates the ANSWER's set may hold: everything the substring
-// derivation could seat, plus everything the fusion could — which is both ranked halves,
-// because RRF's output is their union.
-//
-// It is arithmetic and not a fourth judgement. C.Then merges two sets that are already
-// bounded, so a number smaller than their sum would refuse a candidate one of them held,
-// and a number larger would bound nothing the sides do not bound already.
-//
-// It is the QUESTION's and no longer a package constant, and for the same reason as
-// seatsFor: one of the two summands is now the question's. It is still the same sum of
-// the same two bounds — no comparison, and nothing decided here that the sides did not
-// decide already.
-func (q Q) answerSeats() int { return PhraseSeats + 2*q.in.seats }
 
 // Identity is WHICH corpus a field is: the namespace, the project, and the directory
 // the corpus resolved to when the field opened.
@@ -246,12 +217,13 @@ type field struct {
 	searchIn SearchIn
 	// mode is which derivation the request asked for.
 	mode Mode
-	// limit is how many additions the ANSWER may carry. It is the caller's number,
-	// kept because the answer's assembly is the door's, and it is not the seat count.
+	// limit is how many additions the ANSWER may carry, and it is the ONLY number the
+	// derivation takes. It is the caller's, and every width below it follows from it:
+	// each ranked half is cut to it, the fusion is cut to it, and the answer offers it.
+	//
+	// There is no seat count beside it any more. There was one — `seats`, a pool three
+	// times this and a window twice that again — and the expression has no place for it.
 	limit int
-	// seats is how many candidates one retrieval may seat, which is the caller's
-	// limit when that is wider than the pool the fusion needs.
-	seats int
 	// answerBound says that `limit` bounds the ANSWER — every row of it — rather than
 	// the additions alone.
 	//

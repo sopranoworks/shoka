@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,40 +23,37 @@ import (
 // §1 — the seats follow the limit
 // ---------------------------------------------------------------------------
 
-const seatPinDims = 8
+const seatPinDims = 12
 
-// seatPinQuery is a literal phrase EVERY document in seatPinCorpus contains. So the
-// substring walk finds all of them, every one of them is exempt from the caller's `limit`
-// (docs/contracts/mcp-v1.md#clause-search-limit), and both answers below hold the same ten
-// rows whatever limit was asked.
+// seatPinQuery has two terms and is a literal substring of nothing in seatPinCorpus, so
+// every row here is an ADDITION and `limit` bounds all of them.
+const seatPinQuery = "beacon lantern"
+
+// The corpus, by construction. Six documents, and the two halves rank them in opposite
+// orders — which is what makes the fusion wider than either half and therefore wider than
+// what the answer can hold:
 //
-// That is what makes the pin about the seats and not about the answer's size: WHICH
-// documents come back cannot vary here, and the only thing left that can is what each row
-// says found it.
-const seatPinQuery = "beacon stands"
+//	near-a/b/c.md   both terms are absent but one; their vectors sit closest to the
+//	                question, so the MEANING half ranks them first and the TERM half last.
+//	both-d/e/f.md   they carry both query terms, so the TERM half ranks them first; their
+//	                vectors sit furthest, so the meaning half ranks them last.
+//
+// At `limit: 3` each half hands on three, RRF interleaves them, and the fused six is
+// twice what the answer offers. Everything past the third is a document that cannot reach
+// a reader — which is exactly what the judge must not be asked about.
+var (
+	seatPinNear = []string{"2026-08-06-near-a.md", "2026-08-05-near-b.md", "2026-08-04-near-c.md"}
+	seatPinBoth = []string{"2026-08-03-both-d.md", "2026-08-02-both-e.md", "2026-08-01-both-f.md"}
+)
 
-// seatPinDocs is the corpus's size, and it is chosen against the derivation. A ranked
-// half is opened at the WINDOW, which is twice the seats (Q.window), and the seats are
-// poolPerRow per offered row: so a question offering one row reaches six documents of the
-// meaning retrieval and a question offering two reaches twelve. Ten documents sits
-// between them — past what the narrow question's pool can hold, inside what the wide
-// one's can.
-const seatPinDocs = 10
+// seatPinUnseen is a document the FUSION holds and the answer cannot offer: it sits past
+// the third place in the fused order, and it is the one the judge below scores above
+// everything else. The names carry dates so that every tie in the fixture — the term
+// half's, whose three documents score alike, and RRF's, whose two inputs rank alike — is
+// broken by the corpus's own order rather than by whatever the store happened to do
+// first.
+const seatPinUnseen = "2026-08-01-both-f.md"
 
-// seatPinDeep is the NINTH document by cosine, and the ninth is not an edge. The narrow
-// question's meaning half is opened at six places and the wide one's at twelve, so this
-// document is two clear of the first boundary and two clear of the second; nothing about
-// the pin turns on the one document a full set is offered and refuses.
-const seatPinDeep = "sea-08.md"
-
-// seatPinHead is the FIRST document by cosine. It is in front of the meaning retrieval
-// however narrow the pool is, and it is here so the pin says what changed and what did
-// not: the retrieval did not stop being reached, it stopped reaching as far.
-const seatPinHead = "sea-00.md"
-
-// seatPinCorpus is ten documents with the same words and descending cosines: sea-00.md at
-// 0.95 down to sea-09.md at 0.86, all above the retrieval's floor, so the meaning
-// retrieval's order is their name order and how far into it a search gets is the seats.
 func seatPinCorpus(t *testing.T) *FSGitStorage {
 	t.Helper()
 	s, _ := newStore(t, Options{})
@@ -69,89 +67,117 @@ func seatPinCorpus(t *testing.T) *FSGitStorage {
 	st, err := s.vectorFor("ns", "proj")
 	require.NoError(t, err)
 
-	for i := 0; i < seatPinDocs; i++ {
-		path := fmt.Sprintf("sea-%02d.md", i)
-		_, werr := s.Write(ctx, "sess", "ns", "proj", path,
-			"the beacon stands over the water and is seen from the sea", nil)
+	put := func(path, body string, c float64, axis int) {
+		_, werr := s.Write(ctx, "sess", "ns", "proj", path, body, nil)
 		require.NoError(t, werr)
 		require.NoError(t, st.PutFileChunks(path, []byte(path),
 			[]document.Chunk{mustStoredChunk(t, path, 0,
-				document.Span{StartLine: 0, EndLine: 1},
-				pinConeVec(seatPinDims, 2, 0.95-0.01*float64(i)))}))
+				document.Span{StartLine: 0, EndLine: 1}, pinConeVec(seatPinDims, axis, c))}))
 	}
+	for i, p := range seatPinNear {
+		put(p, "the beacon stands over the water, in "+p, 0.90-0.02*float64(i), 2+i)
+	}
+	for i, p := range seatPinBoth {
+		put(p, "a lantern beside the beacon, and the beacon again, in "+p, 0.60-0.02*float64(i), 5+i)
+	}
+	markComplete(t, s)
 	s.setVectorProjectReady("ns", "proj")
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
 	return s
 }
 
-// TestTheSeatsFollowTheLimitAndAreVisibleInWhatFoundARow is §3's first pin.
+// TestTheJudgeIsNotAskedAboutADocumentTheAnswerCannotHold is §4's pin, at R.
 //
-// # What it is about
+// # What it replaces, and why that pin could no longer say anything
 //
-// A field's seats are DERIVED from the caller's `limit` (search.seatsFor) and are no
-// longer max(limit, candidateSeats). Two questions over one corpus, differing in nothing
-// but the limit, therefore have different-sized pools in front of the fusion — and this
-// asks whether that is true of the shipped path rather than of the constant.
+// TestTheSeatsFollowTheLimitAndAreVisibleInWhatFoundARow, which asked one corpus two
+// questions differing only in `limit` and read the PROVENANCE of a row: under 603af47 a
+// narrow limit opened a narrow pool, so a document past it came back `exact` where a wider
+// pool said `both`. Under
 //
-// # How a pool is seen at R at all
+//	C = Truncate(RRF(Truncate(MMR(Cvec), limit), Truncate(MMR(Clex), limit)), limit)
 //
-// Not by the answer's size: the rows here are the same ten either way, because a
-// substring match is exempt from the limit. It is seen in PROVENANCE. `match` says which
-// retrieval found a document, and a document the meaning retrieval never reached is a
-// document whose row says `exact` where a wider pool would have said `both`. The row is
-// the same row and the document is the same document; what changed is what the search had
-// in front of it.
+// there is no pool to be narrow. Each half is opened at NO width — MMR's input is the
+// retrieval — so every retrieval reaches every document it can whatever the caller asked,
+// and what a row says found it no longer varies with `limit` at all. The pin's subject
+// dissolved; it did not weaken.
 //
-// This is the half of the question 2026-08-22 §2d recorded as NOT observable, and it was
-// not observable then: under max(limit, candidateSeats) a narrow limit did not narrow
-// anything, so there was nothing at R to see. The derivation is what makes it visible.
+// # What IS observable at R, and what is not
 //
-// BREAK AND RESTORE (2026-08-22 §3): with the comparison put back in search.seatsFor —
+// Not a half's own width. The expression writes `Truncate(MMR(Cvec), limit)`, and cutting
+// a half there is what the temporal gates proved cannot be done: `C.arranged` reaches past
+// `limit` on purpose — a substring match is exempt from it entirely, and the recency place
+// (C.reading) may promote the newest matching document from anywhere in the ranking —
+// so a half cut to `limit` removes the material both rules select from. Both halves
+// therefore keep what MMR did not select, ranked behind what it did (search.C.diversified).
 //
-//	func seatsFor(limit int) int {
-//	    if limit <= 0 { limit = DefaultAdditions }
-//	    if limit < 30 { limit = 30 }
-//	    return limit
-//	}
+// What IS observable is the JUDGE. A reranker reorders and never adds, so what it is
+// SHOWN decides which of the fusion can be promoted into the answer — and it is shown what
+// the answer can hold and no more, which is where cutting early pays. Here the fusion is
+// six documents wide (the two halves rank the corpus in opposite orders) and the answer
+// offers three; the judge scores the FOURTH above everything, and it must not reach the
+// rows.
 //
-// both questions open the same thirty-seat pool and the narrow one reaches the ninth
-// document after all:
+// The reads are bounded by the same number and in the same place: the words are read for
+// what the selection kept (search.C.located), so a passage the judge is not shown is a
+// file nothing opened.
 //
-//	--- FAIL: TestTheSeatsFollowTheLimitAndAreVisibleInWhatFoundARow/one_row_offered_reaches_six_documents_of_the_meaning_retrieval
-//	    Error: Not equal: expected: "exact" actual  : "both"
-//	    Messages: sea-08.md is past a pool of six and the walk is what found it
-func TestTheSeatsFollowTheLimitAndAreVisibleInWhatFoundARow(t *testing.T) {
+// BREAK AND RESTORE (2026-08-23 §4): with the two widths the expression removed put back
+// — `pool := c.head(30)` in search.C.rerank, and the words read for the whole fusion
+// (`fused.located(fused.Len())` in Q.ToCvec) so the judge has passages to read — the judge
+// is shown all six, promotes the one it likes, and it opens the answer:
+//
+//	--- FAIL: TestTheJudgeIsNotAskedAboutADocumentTheAnswerCannotHold/the_document_past_the_answer_is_not_in_the_rows
+//	    Error: []string{"2026-08-01-both-f.md", "2026-08-03-both-d.md", "2026-08-06-near-a.md"}
+//	           should not contain "2026-08-01-both-f.md"
+//	    Messages: 2026-08-01-both-f.md is past what the answer can hold, so no verdict can put it there
+//
+// The two lines are one break and not two: the constant pool and the corpus-wide read are
+// the same decision — that the judge sees more than the answer can hold — written at the
+// two places that make it true. With only the pool widened the judge is handed empty
+// passages for the candidates whose words were never read, which is the cut still holding.
+func TestTheJudgeIsNotAskedAboutADocumentTheAnswerCannotHold(t *testing.T) {
 	s := seatPinCorpus(t)
 	ctx := context.Background()
+	const limit = 3
 
-	narrow, err := s.SearchFilesHybrid(ctx, "ns", "proj", seatPinQuery, "content", 1, "", "")
-	require.NoError(t, err)
-	wide, err := s.SearchFilesHybrid(ctx, "ns", "proj", seatPinQuery, "content", 2, "", "")
-	require.NoError(t, err)
+	// A judge that scores ONE passage — seatPinUnseen's — above everything else, and is
+	// indifferent between the rest. If it is shown that document it promotes it to the
+	// head of the answer; the pin is that it is never shown it.
+	s.SetRerankJudge(judgeFunc(func(_ context.Context, _ string, passages []string) ([]float64, error) {
+		out := make([]float64, len(passages))
+		for i, p := range passages {
+			if strings.Contains(p, seatPinUnseen) {
+				out[i] = 1
+			}
+		}
+		return out, nil
+	}))
 
-	t.Run("the two answers hold the same documents", func(t *testing.T) {
-		require.Len(t, narrow.Matches, seatPinDocs,
-			"every document is a substring match and no limit bounds one")
-		require.Len(t, wide.Matches, seatPinDocs)
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", seatPinQuery, "content", limit, "", "")
+	require.NoError(t, err)
+	require.False(t, res.Degraded, "the fixture must exercise the live route, not a degrade")
+	rows := pinRows(res)
+
+	t.Run("the answer offers what was asked for", func(t *testing.T) {
+		require.Len(t, rows, limit,
+			"nothing here is a substring match, so `limit` bounds every row")
 	})
 
-	t.Run("one row offered reaches six documents of the meaning retrieval", func(t *testing.T) {
-		head, ok := stagePinRow(narrow, seatPinHead)
-		require.True(t, ok, "%s is in the rows", seatPinHead)
-		require.Equal(t, "both", head.Match,
-			"the closest document is in front of the fusion at any pool size")
-
-		deep, ok := stagePinRow(narrow, seatPinDeep)
-		require.True(t, ok, "%s is in the rows", seatPinDeep)
-		require.Equal(t, "exact", deep.Match,
-			"%s is past a pool of six and the walk is what found it", seatPinDeep)
+	t.Run("the document past the answer is not in the rows", func(t *testing.T) {
+		require.NotContains(t, rows, seatPinUnseen,
+			"%s is past what the answer can hold, so no verdict can put it there", seatPinUnseen)
 	})
 
-	t.Run("two rows offered reach twelve, and the same document is found twice over", func(t *testing.T) {
-		deep, ok := stagePinRow(wide, seatPinDeep)
-		require.True(t, ok, "%s is in the rows", seatPinDeep)
-		require.Equal(t, "both", deep.Match,
-			"one more row offered is one more pool, and %s is inside it", seatPinDeep)
+	t.Run("and the fusion was wider than the answer, so there was something to refuse", func(t *testing.T) {
+		// The guard the pin rests on: both halves reached the corpus, and they ranked
+		// it differently, so the fused set really did hold more than three.
+		wide, werr := s.SearchFilesHybrid(ctx, "ns", "proj", seatPinQuery, "content", 6, "", "")
+		require.NoError(t, werr)
+		require.Len(t, pinRows(wide), len(seatPinNear)+len(seatPinBoth),
+			"asked for six, the same corpus offers six — the narrow answer was a cut and not an empty corpus")
+		require.Contains(t, pinRows(wide), seatPinUnseen,
+			"and %s is one of them, so it is reachable when the answer is wide enough", seatPinUnseen)
 	})
 }
 
@@ -201,7 +227,8 @@ func seatWalkCorpus(t *testing.T) *FSGitStorage {
 	return s
 }
 
-// TestProvenanceDoesNotRunPastTheSeats is §3's second pin.
+// TestProvenanceDoesNotRunPastTheSeats is 2026-08-22 §3's second pin, unchanged by the
+// expression and re-demonstrated under it (2026-08-23 §5).
 //
 // # What it is about
 //

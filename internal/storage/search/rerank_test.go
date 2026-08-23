@@ -35,8 +35,15 @@ func (f *fakeJudge) Rerank(_ context.Context, query string, passages []string) (
 // corpus, and it is the candidate's own words.
 func rerankFixture(t *testing.T, keys ...string) C {
 	t.Helper()
-	q := askOf(t, &testCorpus{name: "rerank"}, "q", len(keys))
-	c := q.candidates(q.Seats(), aPool)
+	return rerankFixtureAt(t, len(keys), keys...)
+}
+
+// rerankFixtureAt is rerankFixture for a question offering a stated number of rows. The
+// judge's pool is that number (C.rerank), so a test whose subject is the pool says it.
+func rerankFixtureAt(t *testing.T, limit int, keys ...string) C {
+	t.Helper()
+	q := askOf(t, &testCorpus{name: "rerank"}, "q", limit)
+	c := q.candidates(noBound, aPool)
 	for i, k := range keys {
 		v := make([]float64, len(keys))
 		v[i] = 1
@@ -158,22 +165,30 @@ func TestRerank_NothingToRank(t *testing.T) {
 	require.Equal(t, 0, j.calls)
 }
 
-// TestRerank_OffersAtMostRerankCandidates. The judge is asked about a bounded pool;
-// everything beyond it keeps its place. The bound is on what is JUDGED, never on
-// what is returned.
-func TestRerank_OffersAtMostRerankCandidates(t *testing.T) {
-	keys := make([]string, 0, rerankCandidates+5)
-	for i := 0; i < rerankCandidates+5; i++ {
+// TestTheJudgeIsShownWhatTheAnswerCanHoldAndNoMore. The judge is asked about the
+// candidates the answer can offer and no more; everything beyond keeps its place. The
+// bound is on what is JUDGED, never on what is returned.
+//
+// It was TestRerank_OffersAtMostRerankCandidates, and the number it named — a constant 30
+// standing beside the caller's limit — is what the expression removes. A reranker
+// reorders and never adds, so a candidate past what the answer offers cannot reach a
+// reader whatever the judge says: showing it to a model is the thing "cut before the
+// model sees it" is about.
+func TestTheJudgeIsShownWhatTheAnswerCanHoldAndNoMore(t *testing.T) {
+	const limit = 10
+	keys := make([]string, 0, limit+5)
+	for i := 0; i < limit+5; i++ {
 		keys = append(keys, string(rune('a'+i%26))+string(rune('0'+i/26))+".md")
 	}
-	c := rerankFixture(t, keys...)
+	c := rerankFixtureAt(t, limit, keys...)
 
-	scores := make([]float64, rerankCandidates)
+	scores := make([]float64, limit)
 	j := &fakeJudge{scores: scores}
 	out, res := c.rerank(context.Background(), j)
 	require.Equal(t, 0, res.Degraded, "the pool and the score list must agree in length")
-	require.Len(t, j.gotPass, rerankCandidates)
-	require.Equal(t, c.Len(), out.Len())
+	require.Len(t, j.gotPass, limit,
+		"the answer offers ten rows, so ten is what the judge is shown — the other five cannot reach a reader")
+	require.Equal(t, c.Len(), out.Len(), "and the set that comes back is the whole of it")
 }
 
 // TestRerank_ResultCarriesTheGuarantee. Same point as the MMR case: a reranked set

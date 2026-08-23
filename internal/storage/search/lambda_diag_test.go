@@ -22,7 +22,7 @@ import (
 // The lambda measurement (2026-08-22 directive §3).
 //
 // `n` follows from the seats — a half is opened at the window and MMR selects the seats
-// out of it (Q.window). `lambda` follows from nothing, so it is measured here rather than
+// out of it. `lambda` follows from nothing, so it is measured here rather than
 // picked, and what is reported is what each value DOES to the selected set on one fixed
 // query over a corpus with real redundancy: which candidate is dropped, and which takes
 // its place.
@@ -32,7 +32,7 @@ import (
 // Real: the documents (test_data's own corpus, read and never written), the embeddings
 // (the endpoint the deployment is configured with, asked as a client), every cosine, and
 // the selection — this calls the same C.MMR the path calls, over a half built exactly as
-// ToCvec builds it (q.candidates(q.window(), aPool), admitted with document.Cosine).
+// ToCvec builds it (q.candidates(noBound, aPool), admitted with document.Cosine).
 //
 // A fixture: the retrieval plumbing. The corpus here yields the documents this test read
 // instead of a store yielding what it indexed, and one vector stands for a document
@@ -83,12 +83,12 @@ func TestLambdaSelectionSweep(t *testing.T) {
 	qv, err := vector.New(vecs[0])
 	require.NoError(t, err)
 
-	// The half, built the way ToCvec builds it: a set opened at the WINDOW, each
-	// document admitted with the question's own measurement of it.
+	// The half, built the way ToCvec builds it: a set under NO bound — MMR's input is
+	// the retrieval — each document admitted with the question's own measurement of it.
 	corpus := &testCorpus{name: "lambda", vec: qv}
 	q := askOf(t, corpus, query, 0)
 	q = q.embedded(qv)
-	cvec := q.candidates(q.window(), aPool)
+	cvec := q.candidates(noBound, aPool)
 	all := make([]lambdaScored, 0, len(docs))
 	for i, d := range docs {
 		ev, verr := vector.New(vecs[i+1])
@@ -99,15 +99,15 @@ func TestLambdaSelectionSweep(t *testing.T) {
 		require.NoError(t, serr)
 		all = append(all, lambdaScored{d.path, ch, sim})
 	}
-	// The retrieval's own order: cosine, best first. The gate then holds the window.
+	// The retrieval's own order: cosine, best first. The gate holds all of it.
 	sort.SliceStable(all, func(i, j int) bool { return all[i].sim > all[j].sim })
 	for _, s := range all {
 		if aerr := cvec.admit(s.chunk, s.sim); aerr != nil {
 			break
 		}
 	}
-	seats := q.Seats()
-	t.Logf("\n[1] the half: %d in the window, %d seats to fill", cvec.Len(), seats)
+	seats := additions(q.in.limit)
+	t.Logf("\n[1] the half: %d retrieved, %d to select", cvec.Len(), seats)
 	for i, k := range cvec.Keys() {
 		t.Logf("    %2d  cos=%.4f  %s", i+1, all[i].sim, k)
 	}

@@ -25,12 +25,12 @@ func TestAProvisionalCandidateSurvivesEveryStage(t *testing.T) {
 	sem := seatedSet(q)
 	mustSeat(t, &sem, "indexed.md", 0.9, unit(1, 0))
 
-	picks, err := lex.MMR(mmrLambda, q.Seats())
+	picks, err := lex.MMR(mmrLambda, additions(0))
 	require.NoError(t, err)
 	require.Equal(t, []string{"just-written.md", "also-unindexed.md"}, picks.Keys(),
 		"a candidate no cosine can be taken of is selected on its relevance like any other")
 
-	semPicks, err := sem.MMR(mmrLambda, q.Seats())
+	semPicks, err := sem.MMR(mmrLambda, additions(0))
 	require.NoError(t, err)
 	fused, err := semPicks.RRF(picks)
 	require.NoError(t, err)

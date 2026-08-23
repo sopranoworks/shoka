@@ -34,20 +34,32 @@ func TestToCexactSeatsFarMoreThanAHalfAndStillStops(t *testing.T) {
 	}
 
 	q := askOf(t, corpus, "the words", 0)
-	require.Equal(t, seatsFor(0), q.Seats(), "the ranked derivations' pool")
-	require.Greater(t, PhraseSeats, seatsFor(0), "the answer's half seats far more")
+	require.Greater(t, PhraseSeats, additions(0),
+		"the answer's substring half seats far more than the ranked halves hand on")
 
 	c, err := q.ToCexact()
 	require.NoError(t, err)
 	require.Equal(t, PhraseSeats, c.Len(), "and it stops there; no set is unbounded")
 }
 
-// TestNoSetIsOpenedUnbounded walks every set a search opens and requires each to refuse
-// past its own number. It is the property §1 exists for: what a search holds is a
-// function of the seats and never of the corpus.
-func TestNoSetIsOpenedUnbounded(t *testing.T) {
+// TestEverySetThatBoundsAnAnswerRefusesPastItsNumber walks the sets a search opens whose
+// number bounds an ANSWER and requires each to refuse past it.
+//
+// It was TestNoSetIsOpenedUnbounded, and the rename is the expression's doing rather than
+// a weakening: under
+//
+//	C = Truncate(RRF(Truncate(MMR(Cvec), limit), Truncate(MMR(Clex), limit)), limit)
+//
+// the two ranked halves inside the fusion ARE opened unbounded, deliberately — MMR's
+// input is the retrieval and what bounds a half is the cut that follows it. Neither of
+// those sets is reachable from here: ToClex called on its own is the DEGRADE, where the
+// set is the answer and holds what the answer offers.
+//
+// What the property was for is unchanged and is what the assertions still say: what a
+// search SHOWS is a function of the caller's number and never of the corpus.
+func TestEverySetThatBoundsAnAnswerRefusesPastItsNumber(t *testing.T) {
 	corpus := &testCorpus{name: "everything"}
-	for i := 0; i < seatsFor(0)+20; i++ {
+	for i := 0; i < additions(0)+20; i++ {
 		corpus.terms = append(corpus.terms, atNoVector(fmt.Sprintf("t%05d.md", i), float64(1000-i)))
 	}
 	for i := 0; i < PhraseSeats+20; i++ {
@@ -57,7 +69,9 @@ func TestNoSetIsOpenedUnbounded(t *testing.T) {
 
 	lex, err := q.ToClex()
 	require.NoError(t, err)
-	require.Equal(t, seatsFor(0), lex.Len(), "the ranked half stops at its pool")
+	require.Equal(t, additions(0)+20, lex.Len(),
+		"the ranked half holds what the retrieval reached: `limit` is applied by the "+
+			"answer (C.arranged), which reaches past it on purpose")
 
 	exact, err := q.ToCexact()
 	require.NoError(t, err)
@@ -65,9 +79,9 @@ func TestNoSetIsOpenedUnbounded(t *testing.T) {
 
 	held, err := lex.Then(exact)
 	require.NoError(t, err)
-	require.Equal(t, seatsFor(0)+PhraseSeats, held.Len(),
+	require.Equal(t, lex.Len()+PhraseSeats, held.Len(),
 		"the merge refuses nothing either side held, and is itself bounded")
-	require.Equal(t, PhraseSeats+2*q.Seats(), held.q.answerSeats(),
+	require.Equal(t, PhraseSeats+lex.Len(), lex.answerSeats(),
 		"and the number it is bounded by is the sum of what its sides could bring")
 }
 
@@ -142,13 +156,13 @@ func TestThenIsTheGatesOwnMerge(t *testing.T) {
 // because a document that loses to the current worst says nothing about the next one. So
 // the stream is pulled once per document the retrieval can reach.
 //
-// What it does not cost is what is HELD, and what is READ. The set holds the seats, and
-// Locate — the read a document costs — runs once per SEATED candidate and not once per
-// offered one. That is the split the whole shape exists for, and this measures both
-// halves of it against a retrieval offering ten times the seats.
+// What it does not cost is what is HELD, and what is READ. The set holds what the answer
+// offers, and Locate — the read a document costs — runs once per HELD candidate and not
+// once per offered one. That is the split the whole shape exists for, and this measures
+// both halves of it against a retrieval offering ten times as many documents.
 func TestTheTermStreamIsPulledToExhaustionAndStillSeatsTheSeats(t *testing.T) {
 	corpus := &testCorpus{name: "wide"}
-	offered := seatsFor(0) * 10
+	offered := additions(0) * 10
 	for i := 0; i < offered; i++ {
 		corpus.terms = append(corpus.terms, atNoVector(fmt.Sprintf("t%05d.md", i), float64(1000-i)))
 	}
@@ -156,16 +170,12 @@ func TestTheTermStreamIsPulledToExhaustionAndStillSeatsTheSeats(t *testing.T) {
 
 	c, err := q.ToClex()
 	require.NoError(t, err)
-	require.Equal(t, seatsFor(0), c.Len())
+	require.Equal(t, offered, c.Len(),
+		"the half holds what the retrieval reached; the caller's number is the ANSWER's")
 	require.Equal(t, offered, corpus.termsPulled,
 		"a keepBest set cannot stop early: every document offered is scored against the worst held")
-	require.Equal(t, seatsFor(0), corpus.locateCalls,
-		"but the READ is one per seat, never one per document offered")
-
-	// And the source was never told the number. It reads Q.Seats only because this
-	// fixture records what it saw; production sources read nothing.
-	require.Equal(t, seatsFor(0), corpus.seatsSeen,
-		"the fixture observes the field's number; nothing in it acts on it")
+	require.Equal(t, additions(0), corpus.locateCalls,
+		"but the READ is one per row the answer offers, never one per document offered")
 }
 
 // TestTheSubstringWalkIsNeverPulledPastTheSeats is the property that DOES still hold
@@ -189,25 +199,36 @@ func TestTheSubstringWalkIsNeverPulledPastTheSeats(t *testing.T) {
 	require.True(t, c.Cut(), "and the answer knows it stopped rather than ended")
 }
 
-// TestTheMeaningStreamIsNotPulledPastTheWindow is the same property for the retrieval
-// whose order has to be computed rather than stored — over the WINDOW, which is what a
-// ranked half is opened at (Q.window) and is twice the seats.
+// TestTheMeaningStreamIsPulledToExhaustionAndTheFusionIsCutToTheLimit is what the
+// expression does to the retrieval whose order has to be computed rather than stored.
 //
-// The two numbers are the point. The stream is pulled 2×seats + 1 times, because that is
-// how many candidates MMR is given to choose from; the set that leaves ToCvec holds
-// `seats`, because that is how many MMR selects. A half pulled to its seats and no
-// further would leave MMR nothing to decline, which is the pass-through this replaced.
-func TestTheMeaningStreamIsNotPulledPastTheWindow(t *testing.T) {
+// It was TestTheMeaningStreamIsNotPulledPastTheWindow, and it asserted 2×seats+1 pulls —
+// the window, twice a pool that was itself three times the caller's number. Under
+//
+//	C = Truncate(RRF(Truncate(MMR(Cvec), limit), Truncate(MMR(Clex), limit)), limit)
+//
+// the truncation is written OUTSIDE the selection, so MMR's input is `Cvec` — the
+// retrieval — and there is no width in front of it to stop at. The stream is therefore
+// pulled to exhaustion, and what leaves is `limit`.
+//
+// The two numbers are still the point, and they are further apart than they were: forty
+// documents are considered and ten are handed on. What makes that affordable is where the
+// READ is — the words are not taken here any more (projectCorpus.Meanings) and not taken
+// for a candidate until after the last cut (C.located), so a pull costs the record and
+// not the file.
+func TestTheMeaningStreamIsPulledToExhaustionAndTheFusionIsCutToTheLimit(t *testing.T) {
 	corpus := &testCorpus{name: "meanings", vec: mustVec(unit(1, 0))}
-	for i := 0; i < seatsFor(0)*4; i++ {
+	offered := additions(0) * 4
+	for i := 0; i < offered; i++ {
 		corpus.meanings = append(corpus.meanings, chunkWithVec(fmt.Sprintf("m%05d.md", i), 0, unit(1, 0)))
 	}
 	q := askOf(t, corpus, "words", 0)
 
 	c, _, err := q.ToCvec(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, seatsFor(0), c.Len(),
-		"the fused set is the one half that had anything, MMR-selected down to the seats")
-	require.Equal(t, 2*seatsFor(0)+1, corpus.meaningsPulled,
-		"the cosine stream is pulled once per WINDOW place, plus the one that finds them full")
+	require.Equal(t, offered, c.Len(),
+		"the fused set is the one half that had anything, whole: MMR SELECTED "+
+			"DefaultAdditions of it and the rest rank behind the selection")
+	require.Equal(t, offered, corpus.meaningsPulled,
+		"MMR's input is the retrieval, so the cosine stream is pulled to exhaustion")
 }

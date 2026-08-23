@@ -505,31 +505,32 @@ func stageWalkedRows(res HybridSearchResult) int {
 // TestAFullPoolIsNotACutAnswer is about which side's mark C.Then inherits and drives the
 // set directly.
 //
-// The RANKED halves' seats are a different matter and are not this pin's: the seats
-// pinned here are the ones that bound an ANSWER, which is the substring derivation's.
-// When this was written the halves' seats could not be told from `limit` at R at all —
-// they were max(limit, candidateSeats), never fewer than the limit, and the answer offers
-// at most `limit` additions, so it was always the limit that bit first. They are a
-// derivation of `limit` now (search.seatsFor) and they ARE visible at R, in what a row
-// says found it: TestTheSeatsFollowTheLimitAndAreVisibleInWhatFoundARow.
+// The RANKED halves are a different matter and are not this pin's: the seats pinned here
+// are the ones that bound an ANSWER, which is the substring derivation's. The halves have
+// no seats at all now — under the expression MMR's input is the retrieval and what bounds
+// a half is the cut that follows it — and what the caller's `limit` does to them is
+// visible at R only in what the JUDGE is shown:
+// TestTheJudgeIsNotAskedAboutADocumentTheAnswerCannotHold.
 //
-// BREAK AND RESTORE (2026-08-22 §2d, re-demonstrated after the seats became a
-// derivation): with Q.ToCexact's set opened unbounded — q.candidates(1<<20, theAnswer),
-// the seats removed and nothing else touched —
+// BREAK AND RESTORE (2026-08-23 §5, re-demonstrated under the expression): with
+// Q.ToCexact's set opened unbounded — q.candidates(1<<20, theAnswer), the seats removed
+// and nothing else touched —
 //
 //	--- FAIL: TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus/the_answer_holds_the_seats
 //	    Error: "213" is not less than "213"
 //	    Messages: 213 documents match and the answer holds the seats
 //	--- FAIL: .../and_the_number_is_the_seats,_not_the_caller's_limit
-//	    Error: Received unexpected error:
-//	           search: the field's seats are taken: 206 taken, "2026-06-27-bulk0138.md" not held
+//	    Error: Not equal: expected: 200 actual: 213
+//	    Messages: asked for one, and the substring derivation's seats are what decided:
+//	              213 documents match and the walk's rows are exactly its seats
 //
-// The second subtest's break reads differently from the first's and says the same thing.
-// The merged set's seats are PhraseSeats + 2×the question's (Q.answerSeats), which is 206
-// for a question offering one row, and that sum is exact: it refuses nothing the two sides
-// can hold, because neither side can hold more than the number it contributes. An exact
-// side holding 213 is a side that broke its own bound, and the merge is where the
-// arithmetic notices.
+// Both subtests now read the same way, and that is the merge's bound changing rather than
+// the property changing. The merged set is opened at PhraseSeats plus what the RANKED side
+// holds (C.answerSeats), a sum that refuses nothing either side brought, so an exact side
+// that broke its own bound is no longer caught a second time at the merge — it simply
+// arrives, and the answer's size says so. It was PhraseSeats + 2×the halves' seats before
+// 603af47 and PhraseSeats + `limit` briefly after it; neither is right once the ranked side
+// stops being cut before the merge (see C.diversified).
 func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
 	const corpus = search.PhraseSeats + 13
 	s := stageBulkCorpus(t, corpus, 0)

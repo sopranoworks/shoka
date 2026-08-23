@@ -106,9 +106,10 @@ var (
 	// membership with no assignment and no literal for the other rules to catch, so
 	// the stages that may do it are named.
 	reEmitters = map[string]bool{
-		"C.MMR":    true,
-		"C.RRF":    true,
-		"C.rerank": true,
+		"C.MMR":         true,
+		"C.RRF":         true,
+		"C.rerank":      true,
+		"C.diversified": true,
 	}
 	// setTypes are the ones whose composite literals are governed. One, now.
 	setTypes = map[string]bool{"C": true}

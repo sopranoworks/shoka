@@ -72,13 +72,22 @@ func evaluationOf(c search.C, path string) float64 {
 	return 0
 }
 
-// searchSeats is how many candidates one retrieval may seat for a question with no
-// caller limit. It is READ FROM THE PATH rather than restated here, so a benchmark
-// that widens or narrows with the pool moves with it instead of drifting from it.
+// searchSeats is how many ranked rows a question with NO caller limit offers, which under
+// the expression
+//
+//	C = Truncate(RRF(Truncate(MMR(Cvec), limit), Truncate(MMR(Clex), limit)), limit)
+//
+// is also how many candidates each ranked half hands on and how many the degrade's own set
+// holds: `limit` is the only number, so all three are one.
+//
+// It is READ FROM THE PATH rather than restated here — the path's own exported constant,
+// which is the contract's default — so a test moves with the number instead of drifting
+// from it. What it no longer reads is a seat count, because there is not one: the field
+// held one until 603af47's `poolPerRow` went.
 func searchSeats(t testing.TB, s *FSGitStorage, namespace, projectName string) int {
 	t.Helper()
-	q, _ := askProject(t, s, namespace, projectName, "seats", 0)
-	return q.Seats()
+	_, _ = askProject(t, s, namespace, projectName, "seats", 0)
+	return search.DefaultAdditions
 }
 
 // exactSearch is mode:"exact"'s MATCHES alone, of the whole corpus. It exists because
