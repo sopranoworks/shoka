@@ -81,11 +81,15 @@ const (
 //	                 Truncate(MMR(Clex), limit)),
 //	             limit)
 //
-// `limit` is the only number in it. What stood here was `poolPerRow = 3` and a
-// `seatsFor` that multiplied by it, and beside them a window of twice that again — three
-// widths standing between the caller's number and what the path did with it. The
-// expression has no place for any of them: each half diversifies and is cut to `limit`,
-// the fusion is over two sets of at most `limit`, and the fused set is cut to `limit`.
+// `limit` is the only number a CALLER gives, and this is the only place an absent one is
+// answered. What stood here was `poolPerRow = 3` and a `seatsFor` that multiplied by it —
+// a factor the expression has no place for, and which decided how much of the corpus a
+// search touched without appearing in it.
+//
+// Every width below this follows from it by the expression's own arithmetic and by
+// nothing else: each half selects this many out of twice this many (MMR selects half of
+// what it is shown, which is what the doubling is for), the fusion is over two sets of
+// that size, and the answer offers this many additions.
 //
 // # An absent limit is answered here, and in one place
 //
@@ -219,10 +223,12 @@ type field struct {
 	mode Mode
 	// limit is how many additions the ANSWER may carry, and it is the ONLY number the
 	// derivation takes. It is the caller's, and every width below it follows from it:
-	// each ranked half is cut to it, the fusion is cut to it, and the answer offers it.
+	// each ranked half is OPENED at twice it and SELECTS it, the fusion is over those
+	// selections, and the answer offers it.
 	//
-	// There is no seat count beside it any more. There was one — `seats`, a pool three
-	// times this and a window twice that again — and the expression has no place for it.
+	// There is no seat count beside it. There was one — `seats`, a pool three times this
+	// and a window twice that again — and a factor of three that appears in no
+	// expression is a number the path takes from somewhere other than the caller.
 	limit int
 	// answerBound says that `limit` bounds the ANSWER — every row of it — rather than
 	// the additions alone.

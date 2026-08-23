@@ -32,7 +32,8 @@ import (
 // Real: the documents (test_data's own corpus, read and never written), the embeddings
 // (the endpoint the deployment is configured with, asked as a client), every cosine, and
 // the selection — this calls the same C.MMR the path calls, over a half built exactly as
-// ToCvec builds it (q.candidates(noBound, aPool), admitted with document.Cosine).
+// ToCvec builds it, except for the half's width: this instrument opens the set at
+// noBound so that what the SELECTION does is not confounded by what a bound did.
 //
 // A fixture: the retrieval plumbing. The corpus here yields the documents this test read
 // instead of a store yielding what it indexed, and one vector stands for a document

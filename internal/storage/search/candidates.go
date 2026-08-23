@@ -236,23 +236,21 @@ type C struct {
 	//
 	// It is the SET's and not the field's because the sets a search opens are under
 	// different bounds: the answer's substring half (PhraseSeats), the answer itself
-	// (Q.answerSeats, what C.Then opens), and the two ranked halves — which under the
-	// expression are under NONE, because what bounds them is the cut that follows
-	// them rather than a width in front of them.
+	// (C.answerSeats, what C.Then opens), and the two ranked halves, which are opened
+	// at twice what the answer offers.
 	//
-	// # Why "no bound" is a value this may take, and what it is not
+	// # Why a ranked half is opened at a width at all
 	//
-	// It is what `Truncate(MMR(Cvec), limit)` says. The truncation is written OUTSIDE
-	// the selection, so MMR's input is the retrieval and its output is `limit`: a set
-	// opened at a width would be a second bound the expression does not have, and
-	// (2026-08-04, and the 2026-08-22 lambda measurement) it is the width that decides
-	// whether MMR selects or merely permutes. What bounds the work is the retrieval's
-	// own extent — the cosine floor on one side, "contains a query term" on the other.
+	// Because MMR must have something to decline. `Truncate(MMR(Cvec), limit)` writes
+	// the truncation outside the selection, so the expression does not say how wide
+	// `Cvec` is — and unbounded is a width, not the absence of one. It is the width at
+	// which a half's work follows the CORPUS: a query on a common word makes every
+	// document carrying it a candidate, each measured against every selected one.
 	//
-	// What it is NOT is a bound that was removed. Every set that bounds an ANSWER still
-	// names its number; a ranked half names none because it hands its output to a cut.
-	// Only this package opens a set (Q.candidates is unexported), so this is not a dial
-	// a caller reaches.
+	// Twice what the answer offers is the width the halves carried before c384542, and
+	// what the doubling has been for since 3ac3707: MMR selects half of what it is
+	// shown, so at 1× it would permute and at 2× it declines. Only this package opens a
+	// set (Q.candidates is unexported), so this is not a dial a caller reaches.
 	seats int
 }
 
@@ -929,14 +927,17 @@ func (c C) sameField(b C) bool {
 // and the temporal gates measure exactly that: with the halves cut, the corrective
 // document is not in the ranking at all and no rule can reach it.
 //
-// So what MMR SELECTS is the expression's — n picks out of the whole retrieval, and the
-// judge and the reads are bounded by that number, which is where cutting early pays
-// (C.rerank, C.worded). What MMR did not select is not thrown away; it is ranked behind
-// the selection, where the answer's own arrangement can still reach it and a model never
-// sees it.
+// So what MMR SELECTS is the expression's — n picks out of the 2n the half was opened at,
+// and the judge and the reads are bounded by that number, which is where cutting early
+// pays (C.rerank, C.located). What MMR did not select is not thrown away; it is ranked
+// behind the selection, where the answer's own arrangement can still reach it and a model
+// never sees it.
+//
+// The remainder is therefore n documents wide, not a corpus wide: what the answer can
+// reach past its rows is bounded by the same number the rows are.
 //
 // The cost is MMR's, and it is the selection's and not the remainder's: n rounds over the
-// whole receiver, which is what MMR over an unbounded half costs either way.
+// whole receiver, which the half's own bound makes 2n.
 func (c C) diversified(lambda float64, n int) (C, error) {
 	picks, err := c.MMR(lambda, n)
 	if err != nil {
@@ -954,9 +955,3 @@ func (c C) diversified(lambda float64, n int) (C, error) {
 	}
 	return c.reEmitted(out), nil
 }
-
-// noBound is the seat count of a set the gate admits everything into: the two ranked
-// halves, which the expression bounds by the cut that follows them rather than by a
-// width in front of them. It is a name because `q.candidates(0, aPool)` reads like a set
-// with no seats rather than one with no bound.
-const noBound = 0

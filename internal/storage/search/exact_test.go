@@ -42,24 +42,26 @@ func TestToCexactSeatsFarMoreThanAHalfAndStillStops(t *testing.T) {
 	require.Equal(t, PhraseSeats, c.Len(), "and it stops there; no set is unbounded")
 }
 
-// TestEverySetThatBoundsAnAnswerRefusesPastItsNumber walks the sets a search opens whose
-// number bounds an ANSWER and requires each to refuse past it.
+// TestNoSetIsOpenedUnbounded walks every set a search opens and requires each to refuse
+// past its own number. It is the property the seats existed for: what a search holds is
+// a function of the caller's number and never of the corpus.
 //
-// It was TestNoSetIsOpenedUnbounded, and the rename is the expression's doing rather than
-// a weakening: under
+// It carried the name TestEverySetThatBoundsAnAnswerRefusesPastItsNumber for one commit,
+// and the narrowing was c384542's doing: that commit opened both ranked halves at no
+// width, on the reading that
 //
 //	C = Truncate(RRF(Truncate(MMR(Cvec), limit), Truncate(MMR(Clex), limit)), limit)
 //
-// the two ranked halves inside the fusion ARE opened unbounded, deliberately — MMR's
-// input is the retrieval and what bounds a half is the cut that follows it. Neither of
-// those sets is reachable from here: ToClex called on its own is the DEGRADE, where the
-// set is the answer and holds what the answer offers.
+// writes the truncation outside the selection and therefore says nothing about how wide
+// `Cvec` is. Unbounded is a width, and it is the one at which a half's work follows the
+// corpus. The halves are opened at twice what the answer offers again, so the property
+// holds for every set once more and the name says so.
 //
-// What the property was for is unchanged and is what the assertions still say: what a
-// search SHOWS is a function of the caller's number and never of the corpus.
-func TestEverySetThatBoundsAnAnswerRefusesPastItsNumber(t *testing.T) {
+// The numbers the three sets name are still different, because they bound different
+// things: a POOL a fusion selects from, and an ANSWER a reader is shown.
+func TestNoSetIsOpenedUnbounded(t *testing.T) {
 	corpus := &testCorpus{name: "everything"}
-	for i := 0; i < additions(0)+20; i++ {
+	for i := 0; i < 2*additions(0)+20; i++ {
 		corpus.terms = append(corpus.terms, atNoVector(fmt.Sprintf("t%05d.md", i), float64(1000-i)))
 	}
 	for i := 0; i < PhraseSeats+20; i++ {
@@ -69,9 +71,9 @@ func TestEverySetThatBoundsAnAnswerRefusesPastItsNumber(t *testing.T) {
 
 	lex, err := q.ToClex()
 	require.NoError(t, err)
-	require.Equal(t, additions(0)+20, lex.Len(),
-		"the ranked half holds what the retrieval reached: `limit` is applied by the "+
-			"answer (C.arranged), which reaches past it on purpose")
+	require.Equal(t, 2*additions(0), lex.Len(),
+		"the ranked half stops at twice what the answer offers, however much the "+
+			"retrieval reached")
 
 	exact, err := q.ToCexact()
 	require.NoError(t, err)
@@ -170,12 +172,12 @@ func TestTheTermStreamIsPulledToExhaustionAndStillSeatsTheSeats(t *testing.T) {
 
 	c, err := q.ToClex()
 	require.NoError(t, err)
-	require.Equal(t, offered, c.Len(),
-		"the half holds what the retrieval reached; the caller's number is the ANSWER's")
+	require.Equal(t, 2*additions(0), c.Len(),
+		"the half stops at its own width, whatever the retrieval reached")
 	require.Equal(t, offered, corpus.termsPulled,
 		"a keepBest set cannot stop early: every document offered is scored against the worst held")
 	require.Equal(t, additions(0), corpus.locateCalls,
-		"but the READ is one per row the answer offers, never one per document offered")
+		"but the READ is one per row the answer offers, never one per document held")
 }
 
 // TestTheSubstringWalkIsNeverPulledPastTheSeats is the property that DOES still hold
@@ -199,24 +201,26 @@ func TestTheSubstringWalkIsNeverPulledPastTheSeats(t *testing.T) {
 	require.True(t, c.Cut(), "and the answer knows it stopped rather than ended")
 }
 
-// TestTheMeaningStreamIsPulledToExhaustionAndTheFusionIsCutToTheLimit is what the
-// expression does to the retrieval whose order has to be computed rather than stored.
+// TestTheMeaningStreamIsNotPulledPastTheHalfsWidth is the same property for the
+// retrieval whose order has to be computed rather than stored.
 //
-// It was TestTheMeaningStreamIsNotPulledPastTheWindow, and it asserted 2×seats+1 pulls —
-// the window, twice a pool that was itself three times the caller's number. Under
+// It was TestTheMeaningStreamIsNotPulledPastTheWindow, and for one commit
+// (c384542) it was TestTheMeaningStreamIsPulledToExhaustionAndTheFusionIsCutToTheLimit,
+// which asserted that the stream is consumed whole because MMR's input is the retrieval.
+// That premise is gone: the half is bounded again, the meaning retrieval hands its
+// candidates back best first, and a bounded arrival set full of better candidates is a
+// stream that stops.
 //
-//	C = Truncate(RRF(Truncate(MMR(Cvec), limit), Truncate(MMR(Clex), limit)), limit)
+// Its OTHER property — that what leaves the fusion is the answer's number and not the
+// retrieval's — was never this test's to hold, and it lives where the cut is:
+// TestTheAnswerStopsAtTheLimitAndTheWalkIsExemptFromIt over C.arranged, which is where
+// `limit` is applied and where the exemption and the recency place are known.
 //
-// the truncation is written OUTSIDE the selection, so MMR's input is `Cvec` — the
-// retrieval — and there is no width in front of it to stop at. The stream is therefore
-// pulled to exhaustion, and what leaves is `limit`.
-//
-// The two numbers are still the point, and they are further apart than they were: forty
-// documents are considered and ten are handed on. What makes that affordable is where the
-// READ is — the words are not taken here any more (projectCorpus.Meanings) and not taken
-// for a candidate until after the last cut (C.located), so a pull costs the record and
-// not the file.
-func TestTheMeaningStreamIsPulledToExhaustionAndTheFusionIsCutToTheLimit(t *testing.T) {
+// The two numbers are the point and they are the same two as before c384542: the stream
+// is pulled 2n+1 times, because that is how many candidates MMR is given to choose from,
+// and the set that leaves holds 2n — the n MMR selected, then what it declined, which
+// the answer's own arrangement may still reach (C.diversified).
+func TestTheMeaningStreamIsNotPulledPastTheHalfsWidth(t *testing.T) {
 	corpus := &testCorpus{name: "meanings", vec: mustVec(unit(1, 0))}
 	offered := additions(0) * 4
 	for i := 0; i < offered; i++ {
@@ -226,9 +230,10 @@ func TestTheMeaningStreamIsPulledToExhaustionAndTheFusionIsCutToTheLimit(t *test
 
 	c, _, err := q.ToCvec(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, offered, c.Len(),
-		"the fused set is the one half that had anything, whole: MMR SELECTED "+
-			"DefaultAdditions of it and the rest rank behind the selection")
-	require.Equal(t, offered, corpus.meaningsPulled,
-		"MMR's input is the retrieval, so the cosine stream is pulled to exhaustion")
+	require.Equal(t, 2*additions(0), c.Len(),
+		"the fused set is the one half that had anything: MMR SELECTED DefaultAdditions "+
+			"of the half's width and the rest rank behind the selection")
+	require.Equal(t, 2*additions(0)+1, corpus.meaningsPulled,
+		"the cosine stream is pulled once per place in the half, plus the one that "+
+			"finds them full")
 }

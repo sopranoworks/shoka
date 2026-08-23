@@ -199,6 +199,13 @@ func anyQ(t *testing.T) Q {
 // subject IS the seat limit opens a bounded one and says the number it means.
 func seatedSet(q Q) C { return q.candidates(noBound, aPool) }
 
+// noBound is the gate's zero — a set that refuses nothing. NO set the search opens is
+// built at it: both ranked halves are opened at twice what the answer offers, the
+// substring half at PhraseSeats, the answer at answerSeats. It exists for instruments
+// that want a set to hold everything they hand it, so that what a stage did is not
+// confounded by what a bound did.
+const noBound = 0
+
 // boundedSet opens a set holding at most n candidates. It is for the tests whose subject
 // is the gate's seat limit itself.
 func boundedSet(q Q, n int) C { return q.candidates(n, aPool) }
