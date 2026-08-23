@@ -127,6 +127,12 @@ var liveGateRan atomic.Bool
 // harmony-free answer — the exact combination that today's live "400 invalid
 // message content type" and empty-answer recurrences violated. Run once per
 // process (atomic guard) so `-race -count=30` triggers a single live call.
+//
+// It is also, DELIBERATELY, the degrade-route gate (2026-08-23 §3): it configures
+// no embedder, so every search inside it takes Q.ToClex — the route a deployment
+// whose embedder is gone actually runs. Every other live gate runs the fused
+// route now; this one keeps the degrade route exercised by name rather than by
+// accident of configuration, and its log line says which route it took.
 func TestLibrarianGate_LiveBackend(t *testing.T) {
 	if !liveGateRan.CompareAndSwap(false, true) {
 		t.Skip("live-backend gate already exercised once in this process")
@@ -147,6 +153,7 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 	}
 	t.Logf("configured backend: provider=%s model=%s endpoint=%s (from %s)",
 		backend.Provider, backend.Model, backend.BaseURL, backend.Source)
+	t.Logf("route: DEGRADE (no embedder), deliberately — this is the named degrade-route gate")
 	rec := libbench.RunTrial(ctx, cfg, libbench.Cases["smoke"])
 
 	t.Logf("Answer (stripped): %q", truncateLive(rec.Answer, 400))
@@ -203,7 +210,21 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 	backend := configuredBackend(t, "that the bounded recency slot and the commit-time tie-break surface "+
 		"the corrective document for case "+caseName)
 
-	cfg := libbench.Config{Name: caseName + "-gate", Provider: backend.Provider, BaseURL: backend.BaseURL, Model: backend.Model, MaxSteps: 12}
+	// The FUSED route, deliberately (2026-08-23 "constants against another corpus" §3).
+	// These gates ran with no embedder until then — not by decision but by an absent
+	// field — so every temporal judgement this repository made live was a judgement of
+	// the degrade route. The product's route is the fused one; the gate corpus is
+	// embedded with the classifier model the deployment configures, and a config that
+	// names none is an unmet precondition, exactly as it is for the production-path
+	// gate. The degrade route keeps a gate of its own: TestLibrarianGate_LiveBackend
+	// exercises it BY NAME.
+	if backend.Classifier.Model == "" {
+		livegate.Unmet(t, fmt.Sprintf("%s configures no classifier embedding_model, and the temporal gates "+
+			"run the fused route", backend.Source),
+			"the temporal gate's judgement of the fused route for case "+caseName)
+	}
+	cfg := libbench.Config{Name: caseName + "-gate", Provider: backend.Provider, BaseURL: backend.BaseURL, Model: backend.Model,
+		EmbedModel: backend.Classifier.Model, Vector: true, MaxSteps: 12}
 	// The gate runs UNRERANKED unless an operator points it at a rerank endpoint. That
 	// keeps the shipped gate exactly as it was while making the reranked arm runnable
 	// against the same case, which is what a two-arm comparison of this case needs.
