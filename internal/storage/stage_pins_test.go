@@ -481,14 +481,21 @@ func stageWalkedRows(res HybridSearchResult) int {
 // TestAFullPoolIsNotACutAnswer is about which side's mark C.Then inherits and drives the
 // set directly.
 //
-// The RANKED halves' seats are a different matter and are not this pin's: the seats
-// pinned here are the ones that bound an ANSWER, which is the substring derivation's.
-// The halves' seats are a
-// derivation of `limit` (search.seatsFor) and they ARE visible at R, in what a row
-// says found it: TestTheSeatsFollowTheLimitAndAreVisibleInWhatFoundARow.
+// The RANKED halves are a different matter and are not this pin's: the seats pinned here
+// are the ones that bound an ANSWER, which is the substring derivation's. The halves have
+// no seats at all now — under the expression MMR's input is the retrieval and what bounds
+// a half is the cut that follows it — and what the caller's `limit` does to them is
+// visible at R only in what the JUDGE is shown:
+// TestTheJudgeIsNotAskedAboutADocumentTheAnswerCannotHold.
 //
-// With Q.ToCexact's set opened unbounded — q.candidates(1<<20, theAnswer),
-// the seats removed and nothing else touched — the answer is not bounded by the seats.
+// With
+// Q.ToCexact's set opened unbounded — q.candidates(1<<20, theAnswer), the seats removed
+// and nothing else touched — the answer is not bounded by the seats.
+//
+// The merged set is opened at PhraseSeats plus what the RANKED side
+// holds (C.answerSeats), a sum that refuses nothing either side brought, so an exact side
+// that broke its own bound is no longer caught a second time at the merge — it simply
+// arrives, and the answer's size says so.
 func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
 	const corpus = search.PhraseSeats + 13
 	s := stageBulkCorpus(t, corpus, 0)

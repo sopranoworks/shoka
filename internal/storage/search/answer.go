@@ -254,6 +254,16 @@ func (c C) rows(items []Candidate) []Match {
 	out := make([]Match, 0, len(items))
 	for _, cd := range items {
 		at := cd.chunk
+		if at.Text() == "" && at.Key() != "" {
+			// A candidate past what the selection had the words read for — in
+			// practice the recency place's row, which the answer reaches for
+			// precisely because the caller's `limit` would not have. The read
+			// happens HERE, once, because this is the moment something is going to
+			// be shown; nothing was opened for it while it was only a candidate.
+			if located, lerr := corpus.Locate(c.q, at); lerr == nil {
+				at = located
+			}
+		}
 		m := Match{
 			Path:    at.Key(),
 			Offset:  at.Span().StartLine,
