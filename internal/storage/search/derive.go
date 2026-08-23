@@ -174,17 +174,36 @@ func (q Q) ToCexact() (C, error) {
 // never fail a search. What it does NOT do is swallow a refusal at the gate — a
 // candidate the gate would not hold is a candidate that is not held, and the reason is
 // returned to the caller with it.
-func (q Q) ToClex() (C, error) { return q.toClex(q.in.seats) }
+func (q Q) ToClex() (C, error) {
+	// The retrieval, at no width — the same opening the fusion gives it, because the
+	// same thing is true on both routes: what the term stream reached is not what the
+	// answer offers, and a width in front of the cut would decide the second by the
+	// first.
+	all, err := q.toClex(noBound, aPool)
+	if err != nil {
+		return all, err
+	}
+	// The words, for the rows the answer offers. The set keeps everything the term
+	// stream reached — the answer's own arrangement reaches past `limit` for a
+	// substring match and for the recency place — but only what a reader is going to
+	// be shown is READ here; a row made from anything further back reads its words
+	// when the row is made.
+	return all.located(additions(q.in.limit))
+}
 
-// toClex is ToClex over a stated number of seats.
+// toClex is ToClex over a stated number of seats, and zero means none.
 //
-// The number is a parameter because the two callers want different windows for the same
-// reason MMR exists: inside ToCvec this half is SELECTED FROM, so it is opened at the
-// window (Q.window) and MMR fills the seats out of it; called on its own — the degrade,
-// where the question could not embed — nothing selects from it, so a wider window would
-// buy nothing and cost one document read per extra seat (see located).
-func (q Q) toClex(seats int) (C, error) {
-	c := q.best(seats, aPool)
+// The number is a parameter because the two callers are under different bounds. Called on
+// its own — the degrade, where the question could not embed — this set is the ANSWER, so
+// it holds what the answer offers and no more. Inside ToCvec it is `Clex` of the
+// expression, which MMR selects from and a cut then bounds, so it is opened at NO width:
+// a width in front of MMR is the thing the expression does not have.
+//
+// The bound travels with the number for the same reason: on one route this set is the
+// ANSWER's ranked material and on the other it is material a later stage selects from,
+// and what reaching the end of it MEANS to a reader is not the same in the two.
+func (q Q) toClex(seats int, bound seating) (C, error) {
+	c := q.best(seats, bound)
 	if q.in.corpus == nil {
 		return c, ErrNoCorpus
 	}
@@ -212,19 +231,72 @@ func (q Q) toClex(seats int) (C, error) {
 	if failed != nil {
 		return c, failed
 	}
-	return c.located()
+	return c, nil
 }
 
-// located is this set with every candidate pointing at the part of its document that
-// answers the question, carrying that part's words.
+// measured is this set with every candidate pointing at the part of its document that
+// answers the question — the part, and the vector it was measured by, and NOT its words.
 //
-// # Why it is a stage and not something the retrieval did
+// # It is the half of `located` that costs nothing
 //
-// Because the term retrieval offers every document its terms name and the set holds the
-// best `seats` of them. Resolving a passage costs a read of the document and of its
-// stored parts, so doing it where the documents are OFFERED makes a search read a file
-// per document of a common term — the corpus walk this whole path exists to avoid.
-// Doing it where they are SELECTED costs one read per seat, whatever the corpus.
+// A term candidate arrives naming a document and no position (Corpus.Terms scores whole
+// documents), and two different things used to be attached to it in one step: the part
+// its own stored vectors say answers the question, which the corpus reads out of its
+// index, and the WORDS at that part, which cost a read of the file. The first is what MMR
+// needs — a candidate with no vector is compared at full relevance and is never declined
+// for resembling anything, so a vector-blind half is a half MMR only permutes. The second
+// is what a ROW and the JUDGE need, and both of those come after the cut.
+//
+// So the two are separated by what they cost, and each runs where the expression puts it:
+// the part before the selection, the words after it (C.located). Both answers come out of
+// one read of the path's records, which the corpus memoises, so asking twice decodes once.
+//
+// A document the corpus can measure nothing for is kept, unchanged, at no position: that
+// is what an unbuilt vector index means for a document BM25 ranked, and dropping it here
+// would be 8cb435c again.
+func (c C) measured() (C, error) {
+	if c.q.in.corpus == nil {
+		return c, ErrNoCorpus
+	}
+	// An ARRIVAL set, like C.located's: the candidates are re-admitted in the order
+	// this one already holds them, which is the term retrieval's ranking, and nothing
+	// here may make a second ordering decision about them.
+	out := c.q.candidates(c.seats, c.bound)
+	out.cut, out.cov = c.cut, c.cov
+	for _, it := range c.items {
+		at := it.chunk
+		if best, found := c.q.in.corpus.BestPart(c.q, at.Key()); found {
+			at = best.At
+		}
+		if aerr := out.admit(at, it.eval); aerr != nil {
+			return C{}, fmt.Errorf("search: term candidate %q: %w", it.Key(), aerr)
+		}
+	}
+	return out, nil
+}
+
+// located is this set with its FIRST n candidates carrying the WORDS at the part each
+// names, and the rest carrying the part and the vector they were selected by.
+//
+// # Why it takes a number, and why the number is the answer's
+//
+// Because reading the words costs a read of the document, and n is how many the answer can
+// hold. A candidate past n cannot reach a reader by the ordinary route, so opening its file
+// is opening a file for nothing — and the judge, which is shown these words, would be asked
+// about it too (C.rerank takes the same n).
+//
+// It runs after the SELECTION rather than after a cut, over both halves at once, and what
+// it costs is a read per row the answer offers rather than a read per candidate a retrieval
+// reached. It used to sit inside the term derivation, ahead of MMR and ahead of the fusion,
+// where the halves were three times the answer wide and opened at twice that again — and
+// beside it the meaning stream read every document it yielded.
+//
+// # The rest are not left broken
+//
+// A candidate past n keeps everything except its words, which is what the answer's own
+// arrangement may still need: the recency place can promote one of them into a row, and
+// that row reads its words where the row is made (C.rows). One read, at the moment
+// something is going to be shown.
 //
 // # It is not a candidate filling itself in later
 //
@@ -237,19 +309,23 @@ func (q Q) toClex(seats int) (C, error) {
 // A document the corpus cannot locate anything in is kept, at no position: that is what
 // Corpus.Locate answers for a document nothing can measure, and dropping it instead
 // would let an unbuilt vector index remove a document BM25 ranked — which is 8cb435c.
-func (c C) located() (C, error) {
+func (c C) located(n int) (C, error) {
 	if c.q.in.corpus == nil {
 		return c, ErrNoCorpus
 	}
 	out := c.q.candidates(c.seats, c.bound)
 	out.cut, out.cov = c.cut, c.cov
-	for _, it := range c.items {
-		at, err := c.q.in.corpus.Locate(c.q, it.chunk)
-		if err != nil {
-			return C{}, fmt.Errorf("search: term candidate %q: %w", it.Key(), err)
+	for i, it := range c.items {
+		at := it.chunk
+		if i < n {
+			located, err := c.q.in.corpus.Locate(c.q, it.chunk)
+			if err != nil {
+				return C{}, fmt.Errorf("search: candidate %q: %w", it.Key(), err)
+			}
+			at = located
 		}
 		if aerr := out.admit(at, it.eval); aerr != nil {
-			return C{}, fmt.Errorf("search: term candidate %q: %w", it.Key(), aerr)
+			return C{}, fmt.Errorf("search: candidate %q: %w", it.Key(), aerr)
 		}
 	}
 	return out, nil
@@ -304,7 +380,9 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 	if err != nil {
 		return C{}, RerankOutcome{}, fmt.Errorf("%w: the meaning retrieval: %w", ErrNotRetrieved, err)
 	}
-	cvec := qv.candidates(qv.window(), aPool)
+	// NO width. Cvec of the expression is the retrieval, and what bounds the retrieval
+	// is the corpus's own cosine floor.
+	cvec := qv.candidates(noBound, aPool)
 	var failed error
 	for at := range meanings {
 		// The evaluation is computed here, from the two vectors, rather than handed
@@ -318,9 +396,6 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 			break
 		}
 		if aerr := cvec.admit(at, sim); aerr != nil {
-			if errors.Is(aerr, ErrNoSeat) {
-				break
-			}
 			failed = fmt.Errorf("search: meaning candidate %q: %w", at.Key(), aerr)
 			break
 		}
@@ -329,20 +404,30 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 		return C{}, RerankOutcome{}, failed
 	}
 
-	clex, err := qv.toClex(qv.window())
+	clex, err := qv.toClex(noBound, aPool)
+	if err != nil {
+		return C{}, RerankOutcome{}, err
+	}
+	// The part each term candidate names, and the vector it was measured by — not its
+	// words. MMR is about to measure redundancy between candidates, and a candidate
+	// carrying no vector is one it can decline nothing for.
+	clex, err = clex.measured()
 	if err != nil {
 		return C{}, RerankOutcome{}, err
 	}
 
-	// Each half is now selected down to the seats out of the window it was opened at.
-	// n is not a number chosen here: it is what the half was widened FOR, so the two
-	// lines that widen and the two that fill say the same thing twice and cannot drift.
-	seats := qv.in.seats
-	vecPicks, err := cvec.MMR(mmrLambda, seats)
+	// MMR SELECTS n out of each half's whole retrieval — Truncate(MMR(·), limit), and
+	// MMR is greedy so truncating its output at n IS selecting n from its input. What
+	// each half hands on is that selection followed by what MMR did not select, in the
+	// retrieval's own order (C.diversified): the selection is what the judge is shown
+	// and what the words are read for, and the remainder is what the ANSWER's own
+	// arrangement may still reach. See C.diversified for why it must be able to.
+	n := additions(qv.in.limit)
+	vecPicks, err := cvec.diversified(mmrLambda, n)
 	if err != nil {
 		return C{}, RerankOutcome{}, err
 	}
-	lexPicks, err := clex.MMR(mmrLambda, seats)
+	lexPicks, err := clex.diversified(mmrLambda, n)
 	if err != nil {
 		return C{}, RerankOutcome{}, err
 	}
@@ -350,6 +435,25 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 	if err != nil {
 		return C{}, RerankOutcome{}, err
 	}
-	ranked, outcome := fused.rerank(ctx, qv.in.corpus.Judge())
+	// The words, for the n the answer can hold. This is where the READ finally happens:
+	// the candidates were retrieved, measured and selected on their vectors, which the
+	// index holds, and only now does anything open a file. It used to be one read per
+	// candidate a retrieval REACHED, paid twice — once by the meaning stream as it
+	// yielded and once by the term half as it located — and at the shipped default that
+	// was two hundred and forty reads for an answer of twenty rows.
+	//
+	// Truncate(RRF(...), limit) — the expression's outermost cut — is NOT a stage here,
+	// and that is a statement about the contract rather than about the expression.
+	// `limit` does not bound every member of this set: a substring match is exempt from
+	// it (docs/contracts/mcp-v1.md#clause-search-limit) and the recency place may
+	// promote the newest match from anywhere in the ranking, so the cut is applied where
+	// both of those are known and where it always was (C.arranged). What cutting early
+	// is FOR — that nothing reach a model, or a file, which the answer cannot hold — is
+	// applied here and at the judge's own pool (C.rerank).
+	worded, err := fused.located(n)
+	if err != nil {
+		return C{}, RerankOutcome{}, err
+	}
+	ranked, outcome := worded.rerank(ctx, qv.in.corpus.Judge())
 	return ranked, outcome, nil
 }

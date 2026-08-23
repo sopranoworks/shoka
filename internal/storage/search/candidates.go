@@ -232,19 +232,27 @@ type C struct {
 	// librarian's refusal). Nothing else in this package reads it: it is carried, and
 	// MakeResult reports it.
 	cov Coverage
-	// seats is how many candidates this set may hold. EVERY set has some: there is no
-	// value of this that means "unbounded", and nothing in this package opens a set
-	// without saying a number.
+	// seats is how many candidates this set may hold, and zero or less is NO BOUND.
 	//
-	// It is the SET's and not the field's because a search has three bounds in it and
-	// they bound different things: the pool a fusion needs (seatsFor, the two
-	// ranked derivations), the answer's substring half (phraseSeats), and the answer
-	// itself (answerSeats, what C.Then opens). A single number on the field could
-	// express one of those, never three.
+	// It is the SET's and not the field's because the sets a search opens are under
+	// different bounds: the answer's substring half (PhraseSeats), the answer itself
+	// (Q.answerSeats, what C.Then opens), and the two ranked halves — which under the
+	// expression are under NONE, because what bounds them is the cut that follows
+	// them rather than a width in front of them.
 	//
-	// Only this package opens a set (Q.candidates is unexported), so this is not a
-	// dial a caller reaches: it is which of the three bounds the derivation that
-	// opened the set is under.
+	// # Why "no bound" is a value this may take, and what it is not
+	//
+	// It is what `Truncate(MMR(Cvec), limit)` says. The truncation is written OUTSIDE
+	// the selection, so MMR's input is the retrieval and its output is `limit`: a set
+	// opened at a width would be a second bound the expression does not have, and
+	// (2026-08-04, and the 2026-08-22 lambda measurement) it is the width that decides
+	// whether MMR selects or merely permutes. What bounds the work is the retrieval's
+	// own extent — the cosine floor on one side, "contains a query term" on the other.
+	//
+	// What it is NOT is a bound that was removed. Every set that bounds an ANSWER still
+	// names its number; a ranked half names none because it hands its output to a cut.
+	// Only this package opens a set (Q.candidates is unexported), so this is not a dial
+	// a caller reaches.
 	seats int
 }
 
@@ -257,9 +265,10 @@ type C struct {
 type seating uint8
 
 const (
-	// aPool is the bound on what a fusion may SEE — the question's seats, the two ranked
-	// derivations. Reaching it is ordinary and says nothing a reader can act on: the
-	// pool is deliberately wider than the answer and is meant to fill.
+	// aPool is what a fusion SEES — the two ranked derivations. Under the expression
+	// these sets carry no seat count at all, so nothing reaches a bound; the marker
+	// stays because what it says is what a filled pool MEANS, and a reader can act on
+	// none of it either way.
 	aPool seating = iota
 	// theAnswer is the bound on what a reader may be SHOWN — PhraseSeats for the
 	// substring derivation, answerSeats for the merged set. Reaching it means
@@ -300,10 +309,10 @@ const (
 // `seats` candidates, in ARRIVAL order. It is unexported and is the only way a C comes
 // to exist with a field in it.
 //
-// A seat count of zero or less is not "unbounded": there is no unbounded set, and the
-// gate reads this number for every admission. The three numbers a derivation may open
-// with are Q.Seats, PhraseSeats and Q.answerSeats, and each says where it is
-// written.
+// A seat count of zero or less is NO BOUND — a set the gate admits everything into. It
+// is what the two ranked halves open at, because the expression bounds them by the cut
+// that follows them and not by a width in front of them. The two numbers a derivation
+// still opens with are PhraseSeats and Q.answerSeats, and both bound an ANSWER.
 func (q Q) candidates(seats int, bound seating) C { return C{q: q, seats: seats, bound: bound} }
 
 // best opens an empty set that keeps the `seats` highest-ranked candidates offered to
@@ -372,10 +381,9 @@ func (c *C) ranksAbove(eval float64, chunk document.Chunk, other Candidate) bool
 //
 // # Why the seat limit is here and not in the retrieval
 //
-// Because a retrieval that forgot it would otherwise widen what is held. Q.Seats is
-// read by the retrievals so they can bound their own work, and this is what makes that
-// an optimisation rather than the mechanism: a corpus that returned its whole term
-// table would find the extra rows refused here, one per call, with the reason.
+// Because a retrieval that forgot it would otherwise widen what is held. No retrieval is
+// told a number — none ever was — and a set under no bound (a ranked half) admits what it
+// is offered, because what bounds a ranked half is the cut that follows it.
 func (c *C) admit(chunk document.Chunk, eval float64) error {
 	if c.q.in.corpus == nil {
 		return ErrNoCorpus
@@ -386,7 +394,7 @@ func (c *C) admit(chunk document.Chunk, eval float64) error {
 	if _, dup := c.seen[chunk.Key()]; dup {
 		return fmt.Errorf("%w: %q", ErrDuplicateKey, chunk.Key())
 	}
-	if len(c.items) >= c.seats {
+	if c.seats > 0 && len(c.items) >= c.seats {
 		// The seats are taken. What happens next is the SET's rule, and there are two
 		// of them — see keepRule. Either way one thing is recorded: more was offered
 		// than could be held.
@@ -784,22 +792,33 @@ func (c C) All() iter.Seq[Candidate] {
 //
 // # What comes back has seats of its own
 //
-// `answerSeats`, which is every seat the two sides could bring: the substring
-// derivation's, plus the fused ranking's two halves'. So the merge never refuses a
-// candidate either side held — the arithmetic says it cannot — and it is still a bounded
-// set, which is the property that matters: nothing in this path holds a number of
-// documents that follows the corpus.
+// `answerSeats` — every seat the two sides could bring: the substring derivation's
+// ceiling, plus what the RANKED side actually holds. So the merge never refuses a
+// candidate either side held: the arithmetic says it cannot, because neither side can
+// bring more than the number it contributes to the sum.
+//
+// It is the RECEIVER's length and no longer a constant times the caller's limit. That
+// changed with the expression: the ranked side is not cut to `limit` before it gets here
+// (the answer's own arrangement is where `limit` is applied, C.arranged), so a bound
+// written as PhraseSeats + limit would refuse candidates the ranking held. What stays
+// true is the property that matters — the ANSWER is a bounded set, and the number
+// bounding it is the sum of two sides that are each bounded by something other than the
+// corpus.
 //
 // # Neither side is changed
 //
 // Both are read and a third set is opened, so a set that is combined is the same set
 // afterwards. What comes back holds the receiver's order first, which is what makes
 // the ranking's order the answer's order without anything re-sorting it.
+// answerSeats is how many candidates the ANSWER's set may hold: the substring
+// derivation's whole ceiling, plus everything this — the ranked side — holds. See Then.
+func (c C) answerSeats() int { return PhraseSeats + c.Len() }
+
 func (c C) Then(b C) (C, error) {
 	if !c.sameField(b) {
 		return C{}, fmt.Errorf("%w: %q and %q", ErrDifferentField, c.q.in.phrase, b.q.in.phrase)
 	}
-	out := c.q.candidates(c.q.answerSeats(), theAnswer)
+	out := c.q.candidates(c.answerSeats(), theAnswer)
 	// The answer inherits what a side was cut by — but only from a side whose seats
 	// bound an ANSWER. answerSeats is the sum of both sides', so this set refuses
 	// nothing either of them held and can never set the mark itself; what it carries
@@ -892,3 +911,52 @@ func (c C) sameField(b C) bool {
 	return c.q.in.id != (Identity{}) && c.q.in.id == b.q.in.id &&
 		c.q.in.phrase == b.q.in.phrase && c.q.in.within == b.q.in.within
 }
+
+// diversified is this set in MMR order for its first n candidates, followed by everything
+// MMR did not select, in the order this set already held them.
+//
+//	Truncate(MMR(C), n)  ++  (C \ that)
+//
+// # Why the remainder is kept, and what it costs nothing
+//
+// Because `Truncate(·, limit)` is not a head of this set. The ANSWER's cut is
+// C.arranged, and two rules there reach past the caller's number on purpose: a substring
+// match is exempt from `limit` entirely
+// (docs/contracts/mcp-v1.md#clause-search-limit), and the recency place (C.reading)
+// may promote the newest matching document from ANYWHERE in the ranking — that place
+// exists precisely to rescue a document the limit would have truncated away. A half cut
+// to `limit` before the answer is arranged removes the material both rules select from,
+// and the temporal gates measure exactly that: with the halves cut, the corrective
+// document is not in the ranking at all and no rule can reach it.
+//
+// So what MMR SELECTS is the expression's — n picks out of the whole retrieval, and the
+// judge and the reads are bounded by that number, which is where cutting early pays
+// (C.rerank, C.worded). What MMR did not select is not thrown away; it is ranked behind
+// the selection, where the answer's own arrangement can still reach it and a model never
+// sees it.
+//
+// The cost is MMR's, and it is the selection's and not the remainder's: n rounds over the
+// whole receiver, which is what MMR over an unbounded half costs either way.
+func (c C) diversified(lambda float64, n int) (C, error) {
+	picks, err := c.MMR(lambda, n)
+	if err != nil {
+		return C{}, err
+	}
+	if picks.Len() >= c.Len() {
+		return picks, nil
+	}
+	out := make([]Candidate, 0, c.Len())
+	out = append(out, picks.items...)
+	for _, it := range c.items {
+		if !picks.holds(it.Key()) {
+			out = append(out, it)
+		}
+	}
+	return c.reEmitted(out), nil
+}
+
+// noBound is the seat count of a set the gate admits everything into: the two ranked
+// halves, which the expression bounds by the cut that follows them rather than by a
+// width in front of them. It is a name because `q.candidates(0, aPool)` reads like a set
+// with no seats rather than one with no bound.
+const noBound = 0

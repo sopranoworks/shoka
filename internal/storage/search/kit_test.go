@@ -34,7 +34,6 @@ type testCorpus struct {
 	compareCalls   int
 	compare        map[string]int
 	termCalls      int
-	seatsSeen      int
 	termsPulled    int
 	meaningsPulled int
 
@@ -108,7 +107,6 @@ func (c *testCorpus) Embedding(context.Context, Q) (*vector.EvaluationVector, er
 
 func (c *testCorpus) Terms(q Q) (iter.Seq[Retrieved], Coverage) {
 	c.termCalls++
-	c.seatsSeen = q.Seats()
 	return func(yield func(Retrieved) bool) {
 		for _, r := range c.terms {
 			c.termsPulled++
@@ -196,10 +194,14 @@ func anyQ(t *testing.T) Q {
 	return askOf(t, &testCorpus{name: "any"}, "a question", 0)
 }
 
-// seatedSet opens a set under the field's own seat count, which is what the two
-// ranked derivations do. A test whose subject is the seat limit says the number it
-// means instead.
-func seatedSet(q Q) C { return q.candidates(q.Seats(), aPool) }
+// seatedSet opens a set under NO bound, which is what the two ranked derivations do
+// under the expression: what bounds a half is the cut that follows it. A test whose
+// subject IS the seat limit opens a bounded one and says the number it means.
+func seatedSet(q Q) C { return q.candidates(noBound, aPool) }
+
+// boundedSet opens a set holding at most n candidates. It is for the tests whose subject
+// is the gate's seat limit itself.
+func boundedSet(q Q, n int) C { return q.candidates(n, aPool) }
 
 // askWithin raises a question narrowed to a date range, which is a different field
 // from the same question asked of everything.

@@ -297,14 +297,15 @@ func (c *projectCorpus) Compare(a, b *document.FileRef) int {
 }
 
 // Meanings is the cosine retrieval, as a STREAM: the part of each file whose vector is
-// closest to the question's, best first, carrying the vector it was measured by and the
-// words of the part it measured.
+// closest to the question's, best first, carrying the vector it was measured by — and no
+// words. See the loop for why the words are not taken here.
 //
 // # What streaming does and does not save here
 //
-// It saves the per-document work after the seats fill: the record rebuilt through the
-// stored-chunk constructor, and the read that takes the part's words. It does NOT save
-// the scan. A cosine ranking has no first element until every stored part has been
+// It saves the per-document record rebuilt through the stored-chunk constructor after a
+// consumer stops pulling — which, under the expression, is nothing: MMR's input is the
+// retrieval, so this is now pulled to exhaustion. It no longer saves a READ, because
+// there is no longer a read here to save. It does NOT save the scan. A cosine ranking has no first element until every stored part has been
 // scored — vectorSearchChunks walks the whole store (st.ForEachChunk) because that is
 // what "closest" means — so the ordering exists before the stream does. That is a
 // property of the measurement and not of this seam, and it is stated rather than dressed
@@ -344,12 +345,17 @@ func (c *projectCorpus) Meanings(_ context.Context, q search.Q) (iter.Seq[docume
 			if !v.Found {
 				continue
 			}
-			// The record holds a span and a vector and no words, so the part is built
-			// again with the words it spans. This is the one read a meaning candidate
-			// costs, and it is paid when the candidate is yielded.
+			// The part it scored, carrying the vector it was scored by and NO words.
+			//
+			// The words are a read of the file, and a read is what the cut comes
+			// before: this retrieval is `Cvec` of the expression, MMR selects `limit`
+			// out of it and the answer offers `limit`, so a document read here is a
+			// document opened for an answer that mostly cannot hold it. They are read
+			// once, after the last selection, for what survived it
+			// (search.C.located) — which is also what the judge is shown.
 			best := v.BestChunk
 			at, cerr := document.NewStoredChunk(best.File(), best.Part().Ordinal(), best.Span(),
-				best.Vector(), c.chunkText(r.Path, r.StartLine, r.EndLine))
+				best.Vector(), "")
 			if cerr != nil {
 				c.s.log().Debug("meaning retrieval: part names nothing",
 					slog.String("path", r.Path), slog.String("reason", cerr.Error()))

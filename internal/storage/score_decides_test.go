@@ -68,13 +68,15 @@ func TestAnOldDocumentCarryingEveryTermIsSeated(t *testing.T) {
 	const answer = "2020-01-01-oldest-answer.md"
 
 	c := termsOf(t, s, "ns", "proj", "beacon lantern")
-	require.Equal(t, searchSeats(t, s, "ns", "proj"), c.Len(), "the seats are full")
-	require.Contains(t, c.Keys(), answer, "the document carrying every query term must be seated")
+	require.Greater(t, c.Len(), searchSeats(t, s, "ns", "proj"),
+		"the ranked half is not seated at the caller's number: it holds what the "+
+			"retrieval reached, and `limit` is applied by the answer (search.C.arranged)")
+	require.Contains(t, c.Keys(), answer, "the document carrying every query term must be held")
 	require.Equal(t, answer, c.Keys()[0], "and the score puts it first")
 
-	// It is not seated because it is old — it is seated in spite of that. Every other
-	// seat went to a NEWER document, which is what the date deciding ties looks like
-	// once the score has decided everything it can.
+	// It is not first because it is old — it is first in spite of that. Every place
+	// behind it went to a NEWER document, which is what the date deciding ties looks
+	// like once the score has decided everything it can.
 	for _, k := range c.Keys()[1:] {
 		require.NotEqual(t, answer, k)
 	}
@@ -85,19 +87,36 @@ func TestAnOldDocumentCarryingEveryTermIsSeated(t *testing.T) {
 // and the document containing both words must rise.
 //
 // One term: two hundred and one documents carry "beacon" or "lantern" alike, the answering
-// one is the OLDEST of them, and thirty seats go to newer documents that score the same —
-// so it is not retrieved at all. Two terms: it is first.
+// one is the OLDEST of them, and every document that scores the same and is newer ranks
+// ahead of it — so it is nowhere a reader will see. Two terms: it is first.
+//
+// The assertion is about its RANK and not about whether it was retrieved. It used to be
+// the latter: the half was seated at a pool three times the caller's number, so a document
+// this far down was not held at all. The half holds what the retrieval reached now
+// (search.Q.ToClex) and `limit` is applied by the answer, so the same fact is read where
+// it was always the fact that mattered — where the document sits.
 func TestAddingATermRaisesADocumentsRank(t *testing.T) {
 	s := scoreFixture(t)
 	const answer = "2020-01-01-oldest-answer.md"
 
 	one := termsOf(t, s, "ns", "proj", "lantern")
-	require.NotContains(t, one.Keys(), answer,
-		"one term: it ties with a hundred newer documents and the date puts it last")
+	require.Greater(t, indexOfKey(one.Keys(), answer), searchSeats(t, s, "ns", "proj"),
+		"one term: it ties with a hundred newer documents, the date puts it last, and "+
+			"no answer of the caller's size reaches it")
 
 	two := termsOf(t, s, "ns", "proj", "beacon lantern")
 	require.Equal(t, answer, two.Keys()[0],
 		"adding a term the document contains and its rivals do not must raise its rank")
+}
+
+// indexOfKey is where a path sits in a ranking, or -1.
+func indexOfKey(keys []string, path string) int {
+	for i, k := range keys {
+		if k == path {
+			return i
+		}
+	}
+	return -1
 }
 
 // TestTheDateBreaksATieAndOnlyATie holds the other half of the score rule: where the
@@ -110,12 +129,22 @@ func TestTheDateBreaksATieAndOnlyATie(t *testing.T) {
 	s := scoreFixture(t)
 	c := termsOf(t, s, "ns", "proj", "lantern")
 
+	// The TYING documents, which are the ranking's leading run: the half holds
+	// everything the retrieval reached now, and the fixture's one document with a
+	// different score sits behind all of them.
 	keys := c.Keys()
+	best := evaluationOf(c, keys[0])
+	for i, k := range keys {
+		if evaluationOf(c, k) != best {
+			keys = keys[:i]
+			break
+		}
+	}
 	require.Greater(t, len(keys), 2)
 	var prev string
 	for i, k := range keys {
 		got := evaluationOf(c, k)
-		require.Equal(t, evaluationOf(c, keys[0]), got, "%s: the fixture's scores must tie", k)
+		require.Equal(t, best, got, "%s: the fixture's scores must tie", k)
 		d, ok := document.NewFileRef(k).Date()
 		require.True(t, ok)
 		if i > 0 {

@@ -39,15 +39,26 @@ func TestTheGateRejects(t *testing.T) {
 	})
 
 	t.Run("the seats are taken", func(t *testing.T) {
+		const seats = 8
 		q := askOf(t, &testCorpus{}, "a question", 0)
-		c := seatedSet(q)
-		for i := 0; i < q.Seats(); i++ {
+		c := boundedSet(q, seats)
+		for i := 0; i < seats; i++ {
 			require.NoError(t, c.admit(chunkOf(string(rune('a'+i))+".md", 0), 1))
 		}
-		require.Equal(t, seatsFor(0), c.Len())
+		require.Equal(t, seats, c.Len())
 		require.ErrorIs(t, c.admit(chunkOf("one-too-many.md", 0), 1), ErrNoSeat)
-		require.Equal(t, seatsFor(0), c.Len(),
+		require.Equal(t, seats, c.Len(),
 			"the seat limit is the gate's, not a trim performed afterwards")
+	})
+
+	t.Run("a set under no bound holds everything offered", func(t *testing.T) {
+		c := seatedSet(askOf(t, &testCorpus{}, "a question", 3))
+		for i := 0; i < 26; i++ {
+			require.NoError(t, c.admit(chunkOf(string(rune('a'+i))+".md", 0), 1))
+		}
+		require.Equal(t, 26, c.Len(),
+			"a ranked half is bounded by the cut that follows it, not by a width in front of it")
+		require.False(t, c.Cut(), "nothing was refused, so nothing was cut")
 	})
 }
 
@@ -67,19 +78,29 @@ func TestAdmissionOrderIsTheRanking(t *testing.T) {
 		"the retrieval's order is the ranking; the gate does not second-guess it")
 }
 
-// TestTheSeatsAreDerivedFromTheLimit pins the derivation. A field's seats are not a
-// number the caller's `limit` is compared against — they FOLLOW it, poolPerRow per row
-// the answer offers, and a caller that names no limit is offering DefaultAdditions rows.
+// TestTheLimitIsTheOnlyNumber pins what the expression leaves. There is no pool factor
+// and no seat count beside the caller's number: what a ranked half hands on is `limit`,
+// what the answer's set may hold is PhraseSeats plus `limit`, and a caller that names no
+// limit is offered the contract's own default.
 //
-// What stood here was the opposite property, that a caller asking for fewer rows did not
-// narrow the pool, which is the max(limit, seatsFor(0)) this replaced.
-func TestTheSeatsAreDerivedFromTheLimit(t *testing.T) {
-	require.Equal(t, poolPerRow*DefaultAdditions, askOf(t, &testCorpus{}, "q", 0).Seats(),
-		"no limit named is DefaultAdditions rows, and the pool follows from that")
-	require.Equal(t, poolPerRow*3, askOf(t, &testCorpus{}, "q", 3).Seats(),
-		"a small answer is selected from a small pool")
-	require.Equal(t, poolPerRow*500, askOf(t, &testCorpus{}, "q", 500).Seats(),
-		"and a large one from a large pool: there is no case where the limit exceeds it")
+// What stood here was TestTheSeatsAreDerivedFromTheLimit, which asserted poolPerRow times
+// the limit — a derivation the expression removes.
+func TestTheLimitIsTheOnlyNumber(t *testing.T) {
+	require.Equal(t, DefaultAdditions, additions(0),
+		"no limit named is the contract's default, said in one place")
+	require.Equal(t, 3, additions(3))
+	require.Equal(t, 500, additions(500))
+
+	// And the ANSWER's set is bounded by the sum of what its two sides bring, which is
+	// the substring walk's ceiling plus what the ranked side actually holds — not a
+	// multiple of the caller's number, and not the caller's number either: the ranked
+	// side is not cut before the merge, because the answer's own arrangement is where
+	// `limit` is applied and it reaches past `limit` on purpose (C.arranged, C.reading).
+	ranked := seatedSet(askOf(t, &testCorpus{}, "q", 3))
+	require.NoError(t, ranked.admit(chunkOf("a.md", 0), 1))
+	require.NoError(t, ranked.admit(chunkOf("b.md", 0), 1))
+	require.Equal(t, PhraseSeats+2, ranked.answerSeats(),
+		"the merge refuses nothing either side held, because the bound is their sum")
 }
 
 // TestACandidateSaysWhichFileAndWhichPart. A candidate refers to a chunk, and the

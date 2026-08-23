@@ -147,8 +147,13 @@ func pinRedundancyCorpus(t *testing.T) *FSGitStorage {
 //
 //	mmrLambda = 0.0
 //	--- FAIL: TestTheAnswerIsNotThirtyWaysOfSayingOneThing/the_selection_did_not_walk_away_from_relevance
-//	    Error: []string{...} does not contain "differ-00.md"
+//	    Error: []string{"agree-00.md", "differ-29.md", "differ-28.md", …} does not contain "differ-00.md"
 //	    Messages: the most relevant of the differing documents is in the answer
+//
+// RE-DEMONSTRATED (2026-08-23 §5) under the expression, on the same corpus and with no
+// assertion or fixture changed. At 1.0 both subtests fail, as above; at 0.0 the second
+// does, and the row list in its message is the inversion the message names — the least
+// relevant of the differing documents offered first.
 func TestTheAnswerIsNotThirtyWaysOfSayingOneThing(t *testing.T) {
 	s := pinRedundancyCorpus(t)
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", pinRedundantQuery, "content", 30, "", "")

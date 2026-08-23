@@ -11,18 +11,15 @@ import (
 	"sync"
 )
 
-const (
-	// rerankCandidates bounds how many of the set's candidates are offered to the
-	// judge. Recall@30 was 13/13 on the 2026-08-04 measurement corpus, so a
-	// 30-candidate set contains the answering document for every phrasing measured
-	// and the judge always has it to find. Same value, same reason, as
-	// pkg/librarian's rerankCandidates.
-	rerankCandidates = 30
-	// rerankPicks is how many the judge's verdict is allowed to promote. Five is
-	// what was measured; it comfortably covers the three slots a search reads
-	// automatically. Same value, same reason, as pkg/librarian's rerankPicks.
-	rerankPicks = 5
-)
+// rerankPicks is how many the judge's verdict is allowed to promote. Five is what was
+// measured; it comfortably covers the three slots a search reads automatically. Same
+// value, same reason, as pkg/librarian's rerankPicks.
+//
+// It is not a width and it is not the expression's: it says how far a VERDICT may move a
+// candidate, not how many candidates there are. What used to stand beside it was
+// `rerankCandidates = 30`, which said how many the judge was SHOWN — and that is the
+// expression's, and it is `limit`. See rerank.
+const rerankPicks = 5
 
 // Judge scores passages against a query, one score per passage in passage order,
 // higher being more relevant.
@@ -64,6 +61,15 @@ type RerankOutcome struct {
 // after the question had finished selecting it — which is the shape this package was
 // reorganised to remove — and there is no consumer that wants one.
 //
+// # What it is shown, and why that is `limit`
+//
+// The candidates the ANSWER can hold, and no more. A reranker reorders; it never adds, so
+// a candidate past what the answer offers cannot reach a reader whatever the judge says
+// about it — and showing it to the judge is asking a model about a document no answer can
+// hold, and reading its words to be able to ask (C.located) is opening a file for the
+// same. `rerankCandidates = 30` stood here and was exactly that: a width that let the
+// judge see past the answer's own bound, three times over at the shipped default.
+//
 // # Where the passages come from
 //
 // From the candidates. Each one carries the words at the position it names — taken by
@@ -100,7 +106,7 @@ func (c C) rerank(ctx context.Context, j Judge) (C, RerankOutcome) {
 	if j == nil || c.Len() < 2 || c.q.in.corpus == nil {
 		return c, RerankOutcome{}
 	}
-	pool := c.head(rerankCandidates)
+	pool := c.head(additions(c.q.in.limit))
 	passages := make([]string, 0, len(pool))
 	for _, it := range pool {
 		passages = append(passages, it.chunk.Text())
