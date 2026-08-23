@@ -608,6 +608,34 @@ Apply to every tool unless noted:
     no query term occurs in the file. This is what makes a multi-word query work:
     substring search asks whether the file contains the query as one literal
     phrase, which for a multi-word query is almost always false.
+  - <a id="clause-search-resembles"></a>
+    `resembles` — how alike this row is to an **earlier row of the same answer**:
+    `{path, similarity}`, where `similarity` is the largest cosine between this
+    row's best passage and the best passage of any row **above** it, and `path`
+    names the row that cosine was measured against. The passages compared are the
+    ones whose cosines the rows already report in `similarity`, so the value is a
+    statement about what a reader would actually be shown — and about **this
+    answer's rows only**, never about the corpus. Twenty rows that are twenty
+    restatements of one document all point backward at it; twenty distinct rows
+    carry only the answer's topical background.
+    - It is a **fact, not a judgement**: no threshold makes a row "redundant",
+      nothing is dropped, reordered or retried because of it, and its scale is the
+      embedder's (documents about related things sit well above 0 — on the
+      deployment's embedder a fully diverse answer's rows background at ~0.7).
+      Read it as contrast **within** one answer, not against an absolute bar.
+    - **Absent** when no earlier row could be measured against this one: the
+      **first row** of every answer, **every row of a degraded answer** (that
+      route computes no cosines), and any row whose document has **no stored
+      vector**. Absence means "not measured", which is **not** a resemblance of
+      `0.0` — that would be a measurement.
+    - `mode:"exact"` never carries it (that mode never embeds, so nothing is
+      measurable), which keeps the exact-mode output shape unchanged.
+    - The web UI's search (the `SEARCH_RESULT` frame) carries the same rows;
+      today that frame is `mode:"exact"`-only, so the field is absent there, and
+      the web client does **not** render it — stated plainly rather than left as
+      a wired field nobody shows.
+    (Source: `internal/storage/search/spread.go` (`resemblance`);
+    `internal/storage/search/answer.go` (`MakeResult`).)
   - **Ordering** has **three tiers**, in this order:
     1. **ranked** — the rows reciprocal-rank fusion of the similarity ranking and
        the lexical ranking placed, in RRF order. Two signals agreeing outranks one

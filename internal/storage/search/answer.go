@@ -68,6 +68,18 @@ type Match struct {
 	// outcome in — so a zero sentinel would discard precisely the case this field
 	// exists for.
 	ChunkOffset *int `json:"chunk_offset,omitempty"`
+	// Resembles is how alike this row is to an EARLIER row of the same answer —
+	// the largest cosine between the two rows' best parts, and the path of the
+	// row it was measured against. It is a statement about THIS answer's rows,
+	// never about the corpus, and it reports without judging: no threshold, no
+	// verdict, nothing dropped or reordered (see spread.go for the measurement
+	// that settled this shape).
+	//
+	// nil means no earlier row could be measured against this one — the first
+	// row of every answer, every row of a degraded answer (that route computes
+	// no cosines), a row whose document has no stored vector — and that is not
+	// a resemblance of 0.0, which would be a measurement.
+	Resembles *Resemblance `json:"resembles,omitempty"`
 }
 
 // Coverage is which of a question's terms exist in the corpus at all.
@@ -204,6 +216,10 @@ func (c C) MakeResult() R {
 	}
 	held, past := c.arranged(c.q.in.limit)
 	rows := c.rows(held)
+	// How spread out the answer is, measured over exactly these rows — the set
+	// the caller sees, after the ordering, the limit, the exemption and the
+	// recency place. See spread.go for why it is these and nothing wider.
+	c.resemblance(held, rows)
 	return R{
 		Matches:   rows,
 		Terms:     c.cov,

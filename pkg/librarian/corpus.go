@@ -63,6 +63,26 @@ type Hit struct {
 	// discard exactly the case this field exists for. A consumer that sees nil falls
 	// back to the single window rather than inventing a second one.
 	ChunkOffset *int
+
+	// Resembles is how alike this hit is to an EARLIER hit of the same answer — the
+	// largest cosine between the two hits' best passages, and the path of the hit it
+	// was measured against. It is the wire contract's `resembles`
+	// (docs/contracts/mcp-v1.md), filled by the adapter from the answer's own row.
+	//
+	// NOTHING IN THIS PACKAGE READS IT. It is carried so the fact is not lost at the
+	// boundary — the same standing TruncatedLastSearch records on the adapter side:
+	// observed first, acted on only if a measured rule is ever written against it.
+	//
+	// nil means no earlier hit could be measured against this one (the first hit,
+	// a degraded search's hits, a document with no stored vector) — which is NOT a
+	// resemblance of 0.0.
+	Resembles *HitResemblance
+}
+
+// HitResemblance is one hit's likeness to an earlier hit of the same answer.
+type HitResemblance struct {
+	Path       string
+	Similarity float64
 }
 
 // recordOf is how a Hit's half of the rule's step 2 reaches the rule: the commit time

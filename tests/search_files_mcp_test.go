@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -388,4 +389,158 @@ func TestMCP_SearchFiles_ChunkOffsetPresenceRule(t *testing.T) {
 				"than by sending the line number that a determined position could legitimately "+
 				"have: %v", same)
 	})
+}
+
+// --- resembles: docs/contracts/mcp-v1.md#clause-search-resembles -------------
+
+// markerEmbedder embeds by counting three marker words, so the cosine between
+// two documents is exactly computable from their texts: two documents with the
+// same marker profile are a restatement pair (cosine 1), and one with a
+// disjoint profile is orthogonal to both (cosine 0). Deterministic, offline.
+type markerEmbedder struct{}
+
+func (markerEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
+	low := strings.ToLower(text)
+	v := make([]float64, 3)
+	for i, m := range []string{"apple", "banana", "cherry"} {
+		v[i] = float64(strings.Count(low, m))
+	}
+	if v[0]+v[1]+v[2] == 0 {
+		v = []float64{0.001, 0.001, 0.001} // the constructor refuses all-zero
+	}
+	return vector.New(v)
+}
+
+func newMarkerSession(t *testing.T) *searchSession {
+	t.Helper()
+	ctx := context.Background()
+	s, err := storage.NewFSGitStorageWithOptions(t.TempDir(), storage.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: markerEmbedder{}, Model: "marker-3", Dimensions: 3})
+	s.StartVectorWorker(ctx, 0)
+
+	srv := mcp.NewServer(&mcp.Implementation{Name: "shoka-test", Version: "0.0.0"}, nil)
+	mcp.AddTool(srv, &mcp.Tool{Name: "search_files", Description: "search"}, tools.SearchFilesHandler(s))
+	ct, st := mcp.NewInMemoryTransports()
+	_, err = srv.Connect(ctx, st, nil)
+	require.NoError(t, err)
+	client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "0"}, nil)
+	sess, err := client.Connect(ctx, ct, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sess.Close() })
+	return &searchSession{sess: sess, s: s}
+}
+
+// TestMCP_SearchFiles_ResemblesOnTheWire is the boundary pin for
+// #clause-search-resembles, asserted on the bytes a client decodes: each row
+// after the first carries `resembles` naming an EARLIER row and the cosine
+// against it; a restatement reads near 1 and a distinct row's measured 0 is
+// still PRESENT (measured is not absent); the first row and every degraded or
+// exact row carry nothing.
+func TestMCP_SearchFiles_ResemblesOnTheWire(t *testing.T) {
+	x := newMarkerSession(t)
+	// Two restatements of one profile (apple apple banana), one orthogonal
+	// document (cherry only). Every text contains the query word so all three
+	// are retrieved; the twins outrank the cherry document on the meaning axis.
+	x.write(t, "2026-01-01-original.md", "apple apple banana kumquat\n")
+	x.write(t, "2026-01-02-restated.md", "apple apple banana kumquat too\n")
+	x.write(t, "2026-01-03-other.md", "cherry cherry cherry kumquat\n")
+	x.settle(t)
+	// The index must be BUILT, or the answer degrades with "still building" and
+	// the field is absent for a different reason than the one under test.
+	deadline := time.After(30 * time.Second)
+	for {
+		_, _, embedded, _, _, _ := x.s.VectorCounters()
+		if embedded >= 3 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("timeout waiting for the deterministic embedder: embedded=%d", embedded)
+		default:
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+
+	out := x.call(t, map[string]any{
+		"namespace": "ns", "project_name": "proj", "query": "apple kumquat", "mode": "hybrid",
+	})
+	got := rows(t, out)
+	require.Len(t, got, 3)
+
+	t.Run("the first row carries nothing", func(t *testing.T) {
+		_, present := got[0]["resembles"]
+		assert.False(t, present, "no earlier row exists, so nothing was measured: %v", got[0])
+	})
+
+	t.Run("every later row points backward at an earlier row", func(t *testing.T) {
+		seen := map[string]int{"": -1}
+		for i, r := range got {
+			if res, present := r["resembles"]; present {
+				obj, ok := res.(map[string]any)
+				require.True(t, ok, "resembles is %T, not an object", res)
+				at, known := seen[obj["path"].(string)]
+				assert.True(t, known && at < i,
+					"row %d resembles %q, which is not an earlier row of this answer", i, obj["path"])
+			}
+			seen[r["path"].(string)] = i
+		}
+	})
+
+	t.Run("a restatement reads near 1 and names its original", func(t *testing.T) {
+		twinRows := 0
+		for i, r := range got {
+			p := r["path"].(string)
+			if p != "2026-01-01-original.md" && p != "2026-01-02-restated.md" {
+				continue
+			}
+			if res, present := r["resembles"]; present {
+				obj := res.(map[string]any)
+				assert.Greater(t, obj["similarity"].(float64), 0.99,
+					"the twins share one profile, and row %d says so", i)
+				twinRows++
+			}
+		}
+		assert.Equal(t, 1, twinRows, "exactly one of the pair is the later row; the other is somebody's original")
+	})
+
+	t.Run("a measured low value is present, not absent", func(t *testing.T) {
+		other := rowFor(t, out, "2026-01-03-other.md")
+		res, present := other["resembles"]
+		require.True(t, present,
+			"the cherry document was MEASURED against the rows above it; a measured 0 must not "+
+				"serialize like the degraded route's absence: %v", other)
+		obj := res.(map[string]any)
+		assert.Less(t, obj["similarity"].(float64), 0.1, "and the value says it resembles nothing above it")
+	})
+
+	t.Run("exact mode never carries it", func(t *testing.T) {
+		exact := x.call(t, map[string]any{"namespace": "ns", "project_name": "proj", "query": "kumquat"})
+		for _, r := range rows(t, exact) {
+			_, present := r["resembles"]
+			assert.False(t, present, "mode:\"exact\" never embeds, so nothing is measurable: %v", r)
+		}
+	})
+}
+
+// TestMCP_SearchFiles_ResemblesAbsentOnTheDegradedRoute: the degrade route has
+// no cosines at all, and the field's ABSENCE — not a zero — is what crosses the
+// wire, on every row.
+func TestMCP_SearchFiles_ResemblesAbsentOnTheDegradedRoute(t *testing.T) {
+	x := newSearchSession(t, nil) // no embedder at all
+	seedDated(t, x)
+
+	out := x.call(t, map[string]any{
+		"namespace": "ns", "project_name": "proj", "query": fruit, "mode": "hybrid",
+	})
+	require.Equal(t, true, out["degraded"])
+	require.NotEmpty(t, rows(t, out))
+	for _, r := range rows(t, out) {
+		_, present := r["resembles"]
+		assert.False(t, present,
+			"no vector exists on this route, so no pair was measured for any row — and absence "+
+				"is the statement, not similarity 0: %v", r)
+	}
 }
