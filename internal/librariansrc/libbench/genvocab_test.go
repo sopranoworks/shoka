@@ -147,3 +147,77 @@ func TestGenVocab_NearDupsAreControlledAtAStatedSimilarity(t *testing.T) {
 	again := mustGen(t, spec)
 	assert.Equal(t, c.Fingerprint(), again.Fingerprint(), "same seed, byte-identical corpus")
 }
+
+// Answer-dup restatements land where a question RETRIEVES (2026-08-24 "a corpus
+// whose redundancy reaches the answer"): the drawn level is exact and eligible-only,
+// every restatement names the answering document and carries its value, the stated
+// similarity is the measured one and the knob is monotone, and a spec without the
+// axis plants nothing at all.
+func TestGenVocab_AnswerDupsReachTheAnsweringDocument(t *testing.T) {
+	spec := vocabSpec(600, 0xF00D_0005)
+	spec.AnswerDupLevels = []int{0, 3, 9}
+	spec.AnswerDupSimilarity = 0.8
+	c := mustGen(t, spec)
+
+	byPath := map[string]GenDocument{}
+	for _, d := range c.Docs {
+		byPath[d.Path] = d
+	}
+
+	levels := map[int]int{}
+	planted := 0
+	for _, q := range c.Questions {
+		require.Equal(t, q.AnswerDups, len(q.AnswerDupPaths), "%s: level and paths agree", q.ID)
+		if q.AnswerDups == 0 {
+			continue
+		}
+		// Eligibility: answerable, not superseded, not in the redundancy factorial.
+		require.True(t, q.Answerable, "%s: only an answerable question has restatements", q.ID)
+		require.Empty(t, q.SupersededPath, "%s: a superseded subject draws no restatements", q.ID)
+		require.Empty(t, q.RedCell, "%s: a factorial subject draws no restatements", q.ID)
+		levels[q.AnswerDups]++
+		for _, p := range q.AnswerDupPaths {
+			d, ok := byPath[p]
+			require.True(t, ok, "%s: restatement %s exists", q.ID, p)
+			require.Equal(t, "answer-dup", d.Kind)
+			require.Equal(t, q.AnswerPath, d.NearDupOf, "%s: %s restates the answering document", q.ID, p)
+			require.Contains(t, d.Text(), q.MustContain[0], "%s: %s carries the value", q.ID, p)
+			planted++
+		}
+	}
+	t.Logf("levels drawn (nonzero): %v; %d restatements planted", levels, planted)
+	require.Greater(t, levels[3], 0, "the middle level is present")
+	require.Greater(t, levels[9], 0, "the high level is present")
+
+	// The stated similarity is the measured one. With NearDupFraction zero, the only
+	// NearDupOf pairs in the corpus are the answer-dups.
+	sims := c.NearDupSimilarities()
+	require.Len(t, sims, planted, "every recorded pair is measurable")
+	med := func(v []float64) float64 { return v[len(v)/2] }
+	control := c.RandomPairSimilarities(200)
+	require.NotEmpty(t, control)
+	t.Logf("pairwise cosine(tf): answer-dup min=%.3f med=%.3f max=%.3f; random filler-pair med=%.3f",
+		sims[0], med(sims), sims[len(sims)-1], med(control))
+	assert.Greater(t, med(sims), 0.75, "a 0.8 line-retention restatement is nearly its source")
+	assert.Greater(t, med(sims), med(control)+0.3, "and separable from unrelated documents")
+
+	// Monotone: a lower stated similarity measures lower — down to the floor, where
+	// only the title, the mention and the answer survive and the pair still shares
+	// the claim.
+	lower := spec
+	lower.AnswerDupSimilarity = 0.2
+	c2 := mustGen(t, lower)
+	sims2 := c2.NearDupSimilarities()
+	require.NotEmpty(t, sims2)
+	t.Logf("at stated similarity 0.2: med=%.3f", med(sims2))
+	assert.Less(t, med(sims2), med(sims), "lower stated similarity, lower measured similarity")
+
+	// Deterministic under its seed, and absent without the axis.
+	again := mustGen(t, spec)
+	assert.Equal(t, c.Fingerprint(), again.Fingerprint(), "same seed, byte-identical corpus")
+	legacy := vocabSpec(600, 0xF00D_0005)
+	c3 := mustGen(t, legacy)
+	for _, d := range c3.Docs {
+		require.NotEqual(t, "answer-dup", d.Kind, "a spec without the axis plants nothing")
+	}
+}

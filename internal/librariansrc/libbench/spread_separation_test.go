@@ -46,56 +46,45 @@ func (e spreadTFEmbedder) Embed(_ context.Context, text string) (*vector.Evaluat
 }
 
 // spreadPinCorpus generates one corpus for this pin at a stated seed, indexes it
-// with the offline embedder, and returns the title-derived queries of its
-// near-duplicated material (or of its fillers, when it has none) — the same
-// question shape on both corpora, aimed at where redundancy lives when it
-// exists.
-func spreadPinCorpus(t *testing.T, seed uint64, nearDup float64) (*indexedCorpus, []string) {
+// with the offline embedder, and returns its PLANTED questions as the queries.
+//
+// Until 2026-08-24 the redundant corpus duplicated FILLER (NearDupFraction) and
+// the queries were title-derived, because filler is material no planted question
+// retrieves — redundancy the questions could not see, which is exactly what the
+// "redundancy that reaches the answer" directive found wrong with that shape.
+// The corpus now restates the ANSWERING documents (AnswerDupLevels), so each
+// question's own retrieval surfaces the redundancy and the pin asks the
+// questions the corpus was built for, with no query contrivance.
+func spreadPinCorpus(t *testing.T, seed uint64, answerDups int) (*indexedCorpus, []string) {
 	t.Helper()
 	spec := DefaultSpec()
 	spec.Seed = seed
 	spec.Documents = 200
 	spec.Questions = 8
-	spec.NearDupFraction = nearDup
-	if nearDup > 0 {
-		spec.NearDupSimilarity = 0.9
+	spec.NotFoundFraction = 0
+	spec.SupersededFraction = 0
+	// The diverse corpus must be diverse IN THE PIN'S OWN EMBEDDING SPACE. Under
+	// the tf stand-in, two overlap-1.0 documents (every content word from the one
+	// shared pool) and two near-misses of one topic are near-restatements whatever
+	// their meaning — so those axes are held low and level zero, identically on
+	// BOTH corpora, and the only difference between the two remains the
+	// answer-restatement axis.
+	spec.OverlapLevels = []float64{0, 0.25}
+	spec.NearMissLevels = []int{0}
+	if answerDups > 0 {
+		spec.AnswerDupLevels = []int{answerDups}
+		spec.AnswerDupSimilarity = 0.9
 	}
 	corpus, err := Generate(spec)
 	require.NoError(t, err)
 
-	titles := map[string]bool{}
 	var queries []string
-	add := func(d GenDocument) {
-		for _, l := range d.Lines {
-			if strings.HasPrefix(l, "# ") {
-				ti := strings.TrimPrefix(l, "# ")
-				if !titles[ti] && len(strings.Fields(ti)) >= 2 {
-					titles[ti] = true
-					queries = append(queries, ti)
-				}
-				return
-			}
+	for _, q := range corpus.Questions {
+		if q.Answerable {
+			queries = append(queries, q.Text)
 		}
 	}
-	for _, d := range corpus.Docs {
-		if d.NearDupOf != "" {
-			add(d)
-		}
-	}
-	if len(queries) == 0 {
-		for _, d := range corpus.Docs {
-			if d.Kind == "filler" {
-				add(d)
-			}
-			if len(queries) >= 10 {
-				break
-			}
-		}
-	}
-	if len(queries) > 10 {
-		queries = queries[:10]
-	}
-	require.NotEmpty(t, queries, "the pin needs at least one title-derived query")
+	require.NotEmpty(t, queries, "the pin needs the corpus's own questions")
 
 	cfg := Config{Vector: true, EmbedModel: "pin-tf-256"}
 	ic, err := buildIndexedCorpus(context.Background(), cfg, corpus,
@@ -114,8 +103,8 @@ func spreadPinCorpus(t *testing.T, seed uint64, nearDup float64) (*indexedCorpus
 func TestSpread_SeparatesARedundantAnswerFromADiverseOne(t *testing.T) {
 	ctx := context.Background()
 
-	count := func(seed uint64, nearDup float64) (high, rowsWithValue, rows int) {
-		ic, queries := spreadPinCorpus(t, seed, nearDup)
+	count := func(seed uint64, answerDups int) (high, rowsWithValue, rows int) {
+		ic, queries := spreadPinCorpus(t, seed, answerDups)
 		for _, query := range queries {
 			res, err := ic.store.SearchFilesHybrid(ctx, genRunNS, genRunProject, query, "content", 10, "", "")
 			require.NoError(t, err)
@@ -140,8 +129,8 @@ func TestSpread_SeparatesARedundantAnswerFromADiverseOne(t *testing.T) {
 		return high, rowsWithValue, rows
 	}
 
-	redHigh, redVals, redRows := count(0x59D0001, 0.4)
-	divHigh, divVals, divRows := count(0x59D0002, 0)
+	redHigh, redVals, redRows := count(0x59D0003, 9)
+	divHigh, divVals, divRows := count(0x59D0004, 0)
 	t.Logf("redundant: %d/%d rows resemble an earlier row at >=0.9 (%d carry a value); diverse: %d/%d (%d carry a value)",
 		redHigh, redRows, redVals, divHigh, divRows, divVals)
 
