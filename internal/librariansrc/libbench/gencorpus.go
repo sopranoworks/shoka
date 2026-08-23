@@ -58,6 +58,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"math"
 	"math/rand/v2"
 	"sort"
 	"strconv"
@@ -186,6 +187,27 @@ type Spec struct {
 	// answer, and the self-check refuses any that carry the value.
 	RedundancyComplementDecoys int `json:"redundancy_complement_decoys,omitempty"`
 
+	// The corpus-wide content-word distribution (2026-08-23). The vocabulary scales
+	// with the corpus by Heaps' law — V = ceil(K · T^β) over the expected content-token
+	// count T — and a document's base pool draws from it Zipf(s), so df spans orders of
+	// magnitude instead of saturating at a few hundred words. The relationship, the
+	// defaults and why they are the defaults are stated in genvocab.go; zero values
+	// resolve to those defaults and Generate records the RESOLVED values here, so a
+	// manifest always states the distribution that actually governed it.
+	VocabHeapsK    float64 `json:"vocab_heaps_k,omitempty"`
+	VocabHeapsBeta float64 `json:"vocab_heaps_beta,omitempty"`
+	ZipfS          float64 `json:"zipf_s,omitempty"`
+
+	// NearDupFraction is the share of FILLER documents generated as near duplicates of
+	// an earlier filler, at NearDupSimilarity — the fraction of the source's body lines
+	// the duplicate retains verbatim (its shape and pool are the source's, so the
+	// stated similarity is the knob and the measured pairwise similarity tracks it).
+	// Zero means none, exactly as RedundancyFraction's zero does; the redundancy
+	// factorial duplicates ANSWERS and stays the instrument for that — this knob
+	// duplicates corpus bulk, which is what a diversity constant is measured against.
+	NearDupFraction   float64 `json:"near_dup_fraction,omitempty"`
+	NearDupSimilarity float64 `json:"near_dup_similarity,omitempty"`
+
 	// SupersededRestateEach is how many documents restate EACH value in a balanced cell;
 	// SupersededSkewFactor multiplies the superseded side in a skewed one. They are counts
 	// rather than fractions because what matters to a reader landing in the result set is
@@ -280,6 +302,9 @@ func DefaultSpec() Spec {
 		MaxAnswerGap:       60,
 		NearMissLevels:     []int{0, 2, 4, 8},
 		SupersededFraction: 0.25,
+		VocabHeapsK:        defaultVocabHeapsK,
+		VocabHeapsBeta:     defaultVocabHeapsBeta,
+		ZipfS:              defaultZipfS,
 		Times:              DefaultTimeSpec(),
 	}
 }
@@ -424,6 +449,13 @@ type GenDocument struct {
 	// Facets is Shape's fields individually, so a census can count "documents with
 	// frontmatter" without splitting a string on '+'.
 	Facets ShapeFacets `json:"facets"`
+
+	// NearDupOf names the filler document this one was generated as a near duplicate
+	// of (see Spec.NearDupFraction). Empty on every document that is not one. The
+	// unexported index survives dedupePaths' renames the way every planted index does;
+	// the path is re-read from it afterwards.
+	NearDupOf string `json:"near_dup_of,omitempty"`
+	nearDupOf int
 
 	Lines []string `json:"-"`
 }
@@ -827,6 +859,9 @@ func Generate(spec Spec) (*GenCorpus, error) {
 	if err := validateSpec(spec); err != nil {
 		return nil, err
 	}
+	// Resolve the vocabulary distribution BEFORE anything draws from it, and keep the
+	// resolved values: c.Spec below carries them, so the manifest states what governed.
+	spec = resolveVocab(spec)
 	seed := spec.Seed
 	if seed == 0 {
 		var b [8]byte
@@ -841,10 +876,12 @@ func Generate(spec Spec) (*GenCorpus, error) {
 	g := &gen{spec: spec, seed: seed, used: map[string]bool{}}
 
 	// The lexicon, minted in a fixed order so Common and Private do not move when the
-	// question count changes.
+	// question count changes. Private is the SCALED vocabulary — V = ceil(K · T^β),
+	// stated in genvocab.go — not the fixed 400 words that made df saturate whatever
+	// the document count.
 	lr := g.stream("lexicon")
 	g.lex.Common = g.words(lr, 60)
-	g.lex.Private = g.words(lr, 400)
+	g.lex.Private = g.words(lr, contentVocabSize(spec))
 	notFound := int(float64(spec.Questions) * spec.NotFoundFraction)
 	superseded := int(float64(spec.Questions-notFound) * spec.SupersededFraction)
 
@@ -1207,21 +1244,67 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		c.Questions = append(c.Questions, q)
 	}
 
-	// Filler, to the requested size. Each filler draws every content word from the SHARED
-	// pool with ITS OWN drawn probability and from its own private slice otherwise, so the
-	// shared-term density is a per-document property that a result groups by rather than one
-	// number describing the whole corpus.
-	for i := len(c.Docs); i < spec.Documents; i++ {
+	// Filler, to the requested size. Each filler's base pool is a Zipf draw over the
+	// scaled vocabulary (genvocab.go), then each content word comes from the SHARED pool
+	// with ITS OWN drawn probability and from that base pool otherwise — so the
+	// shared-term density stays a per-document property a result groups by, and df over
+	// the corpus spans orders of magnitude instead of saturating.
+	//
+	// A filler slot marked as a NEAR DUPLICATE re-renders an earlier ORIGINAL filler
+	// instead: the source's shape, pool and title, ceil(sim × lines) of its body kept
+	// verbatim, the rest rewritten from the source's own pool. The pair is recorded on
+	// the document. The first slots can draw dup before any original exists; they fall
+	// back to originals, so the recorded census — not the requested fraction — is the
+	// statement of what the corpus carries.
+	zipf := newZipfTable(len(g.lex.Private), spec.ZipfS)
+	zipfR := g.stream("zipf")
+	dupR := g.stream("near-dup")
+	fillerStart := len(c.Docs)
+	isDup := nearDupAssignment(spec.Documents-fillerStart, spec.NearDupFraction, dupR)
+	type fillerSrc struct {
+		idx   int
+		sh    genShape
+		body  []string
+		pool  []string
+		title string
+	}
+	var originals []fillerSrc
+	for i := fillerStart; i < spec.Documents; i++ {
+		at := when[i]
+		date := genDateOf(at)
+		if isDup[i-fillerStart] && len(originals) > 0 {
+			src := originals[dupR.IntN(len(originals))]
+			body := append([]string(nil), src.body...)
+			keep := int(math.Ceil(spec.NearDupSimilarity * float64(len(body))))
+			perm := dupR.Perm(len(body))
+			// The rewritten lines draw a FRESH pool, not the source's: an edit that
+			// reuses the source's own words moves no term statistic, and the stated
+			// similarity would then not be the measured one — measured, the tf-cosine
+			// sat at 0.99 whatever the knob said.
+			edit := zipfWords(dupR, g.lex.Private, zipf, genPoolSlots)
+			for _, li := range perm[keep:] {
+				body[li] = sentence(dupR, edit)
+			}
+			lines, _ := renderDocument(src.title, date, src.sh, body, dupR, src.pool)
+			srcDoc := c.Docs[src.idx]
+			c.Docs = append(c.Docs, GenDocument{
+				Path: fmt.Sprintf("%s/%s-%s-%04d.md", pick(dupR, genDirs), date, src.pool[0], i),
+				Kind: "filler", Topic: -1, Time: at, Shape: src.sh.String(),
+				Overlap: srcDoc.Overlap, Facets: src.sh.facets(),
+				NearDupOf: srcDoc.Path, nearDupOf: src.idx, Lines: lines,
+			})
+			continue
+		}
 		sh := shapes[i]
-		pool := mixPool(ovlR, privateSlice(g.lex.Private, i), g.lex.Common, overlaps[i], genPoolSlots)
+		base := zipfWords(zipfR, g.lex.Private, zipf, genPoolSlots)
+		pool := mixPool(ovlR, base, g.lex.Common, overlaps[i], genPoolSlots)
 		body := make([]string, sh.Length)
 		for j := range body {
 			body[j] = sentence(fillR, pool)
 		}
-		at := when[i]
-		date := genDateOf(at)
 		title := strings.ToUpper(pool[0][:1]) + pool[0][1:] + " " + pool[1]
 		lines, _ := renderDocument(title, date, sh, body, fillR, pool)
+		originals = append(originals, fillerSrc{idx: len(c.Docs), sh: sh, body: body, pool: pool, title: title})
 		c.Docs = append(c.Docs, GenDocument{
 			Path: fmt.Sprintf("%s/%s-%s-%04d.md", pick(fillR, genDirs), date, pool[0], i),
 			Kind: "filler", Topic: -1, Time: at, Shape: sh.String(),
@@ -1230,6 +1313,14 @@ func Generate(spec Spec) (*GenCorpus, error) {
 	}
 
 	dedupePaths(c.Docs)
+	// Dedupe may have renamed a near-duplicate's SOURCE after the pair recorded its
+	// path; the index survives the rename, so the path is re-read from it — the same
+	// move every planted path makes below.
+	for i := range c.Docs {
+		if c.Docs[i].NearDupOf != "" {
+			c.Docs[i].NearDupOf = c.Docs[c.Docs[i].nearDupOf].Path
+		}
+	}
 	// Dedupe may have renamed a PLANTED document, so the manifest re-reads its paths from
 	// the documents themselves. Recording a path before every document exists and never
 	// looking again is how a question came to name its own superseded twin.
@@ -1299,6 +1390,14 @@ func validateSpec(s Spec) error {
 		return fmt.Errorf("spec: SupersededRestateEach must be >= 0, got %d", s.SupersededRestateEach)
 	case s.SupersededSkewFactor < 0:
 		return fmt.Errorf("spec: SupersededSkewFactor must be >= 0, got %d", s.SupersededSkewFactor)
+	case s.VocabHeapsK < 0 || s.VocabHeapsBeta < 0 || s.VocabHeapsBeta > 1 || s.ZipfS < 0:
+		return fmt.Errorf("spec: vocabulary shape out of range (K=%v beta=%v s=%v; need K >= 0, beta in [0,1], s >= 0)",
+			s.VocabHeapsK, s.VocabHeapsBeta, s.ZipfS)
+	case s.NearDupFraction < 0 || s.NearDupFraction >= 1:
+		return fmt.Errorf("spec: NearDupFraction must be in [0,1), got %v", s.NearDupFraction)
+	case s.NearDupFraction > 0 && (s.NearDupSimilarity <= 0 || s.NearDupSimilarity > 1):
+		return fmt.Errorf("spec: NearDupFraction %v needs NearDupSimilarity in (0,1], got %v",
+			s.NearDupFraction, s.NearDupSimilarity)
 	}
 	for _, lv := range s.OverlapLevels {
 		if lv < 0 || lv > 1 {
@@ -1381,19 +1480,6 @@ func validateSpec(s Spec) error {
 	// A corpus smaller than the documents its questions already require is a spec error,
 	// not something to silently truncate: the planted documents are the whole point.
 	return nil
-}
-
-// privateSlice gives filler i a stable window of the private vocabulary. Windows overlap
-// between neighbours and not across the corpus, so a low-Overlap corpus still reads like
-// prose without any two distant documents sharing terms.
-func privateSlice(private []string, i int) []string {
-	const w = 12
-	start := (i * 7) % len(private)
-	out := make([]string, 0, w)
-	for j := 0; j < w; j++ {
-		out = append(out, private[(start+j)%len(private)])
-	}
-	return out
 }
 
 // dedupePaths makes every path unique. Two documents can draw the same date and the same
@@ -1583,6 +1669,7 @@ func (c *GenCorpus) Conditions() map[string]map[string]int {
 	}
 	for _, d := range c.Docs {
 		bump("kind", d.Kind)
+		bump("near_dup", strconv.FormatBool(d.NearDupOf != ""))
 		bump("overlap", strconv.FormatFloat(d.Overlap, 'g', -1, 64))
 		bump("frontmatter", strconv.FormatBool(d.Facets.Frontmatter))
 		bump("lead", d.Facets.Lead)

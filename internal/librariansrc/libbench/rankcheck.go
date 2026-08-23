@@ -384,7 +384,19 @@ func buildIndexedCorpus(
 	// --- write (once) ---
 	writeStart := time.Now()
 	for _, d := range corpus.Docs {
-		if _, werr := s.WriteFileVersioned(genRunNS, genRunProject, d.Path, d.Text(), ""); werr != nil {
+		_, werr := s.WriteFileVersioned(genRunNS, genRunProject, d.Path, d.Text(), "")
+		if errors.Is(werr, storage.ErrWriteDisabled) {
+			// The WAL refuses past its threshold (1000 entries by default), and a
+			// corpus in the thousands — which is what lands exist to provide — fills
+			// it mid-burst. Drain and retry the one refused write; a corpus that
+			// cannot be written is not a smaller corpus.
+			if !s.WaitForWAL(20 * time.Minute) {
+				ic.Close()
+				return nil, fmt.Errorf("write %s: WAL did not drain", d.Path)
+			}
+			_, werr = s.WriteFileVersioned(genRunNS, genRunProject, d.Path, d.Text(), "")
+		}
+		if werr != nil {
 			ic.Close()
 			return nil, fmt.Errorf("write %s: %w", d.Path, werr)
 		}
