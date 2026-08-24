@@ -103,11 +103,19 @@ func (c C) RRF(b C) (C, error) {
 	// it smaller. Neither side may be the fused set's own bound, and neither may write
 	// one: a set's seats are fixed where it is opened.
 	out := in.q.candidates(c.seats+b.seats, in.bound)
-	// What the receiver was cut by travels with it. Both sides here bound a POOL, and
-	// the answer's own cut mark is not read from one (C.Then takes it only from a side
-	// bounded by theAnswer), so this is carried for the door's diagnostic rather than
-	// for a reader.
-	out.cut = in.cut
+	// EITHER side's overflow travels with the fusion. A half that refused a seat had a
+	// candidate rank outside it, and that is what the mark says — so neither half is
+	// privileged and neither is skipped: a cosine overflow and a term overflow are the
+	// same fact about the same answer, and the fusion is where the two meet.
+	//
+	// This line used to read `out.cut = in.cut` — the RECEIVER's alone, which on this
+	// path is the meaning half — and the comment beside it called that deliberate, "for
+	// the door's diagnostic rather than for a reader". It was wrong against the
+	// specification twice over: it dropped the term half's overflow outright, and it
+	// treated a pool's overflow as something no reader needs. A reader does need it.
+	// That is the fact that says the answer was drawn from what fitted rather than from
+	// the corpus, and it is what narrowing the question acts on.
+	out.cut = c.cut || b.cut
 	// The fusion's coverage is whichever input MEASURED one. It is the term half in
 	// every case this path builds — the meaning half runs no term instrument — and
 	// `in` is the meaning half, so taking the receiver's own would drop it.

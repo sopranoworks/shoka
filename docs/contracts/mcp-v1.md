@@ -725,20 +725,37 @@ Apply to every tool unless noted:
   `internal/tools/discovery.go` (`SearchFilesHandler`).)
 <a id="clause-search-truncated"></a>
 
-- **`truncated` (both modes).** A boolean, **absent when false**. `true` means more
-  documents matched than the answer holds: the search **stopped** rather than **ended**.
-  An answer carries at most 200 substring matches in either mode; past that the walk
-  stops and the rest are not returned.
+- **`truncated` (both modes).** A boolean, **absent when false**. `true` means a
+  candidate **ranked outside** and did not get a seat: the search **stopped** rather
+  than **ended**, there was more out of reach of this answer, and narrowing the
+  question brings it within reach.
+  - **Where the seats are.** A corpus cannot be held at once or scored in full, so
+    every derivation ranks and seats. The substring walk carries at most 200 matches
+    in either mode; past that the walk stops. In `hybrid` the two ranked derivations
+    — the meaning ranking and the term ranking — each hold a bounded number of seats
+    set from the caller's `limit`, and what falls outside those is the same fact under
+    another name. The mark reports **all** of them, and does not say which: a client
+    acts on it the same way whichever seats overflowed.
+  - **Filling is not overflowing.** Seats that are exactly full refused nobody, and
+    that is not the mark. The mark is written where a candidate arrives and finds them
+    taken.
   - It is deliberately a boolean and not a count. Counting what was passed over means
     walking exactly what the ceiling exists to avoid walking, so the field carries the
     one fact that costs nothing to know.
-  - Absent/`false` is the strong statement: the answer holds **every** match there is.
+  - Absent/`false` is the strong statement: nothing ranked outside anything, so the
+    answer holds **every** match there is.
+  - Read it beside `spread`. Rows that are alike **and** an overflow means the seats
+    may have gone to restatements of one thing and what was wanted never got near
+    them; rows alike with no overflow means the corpus holds no more; rows that
+    spread means the question landed.
   - The two moves that shrink an answer are **adding a query term** (`hybrid` ranks by
     BM25, so a document carrying every term outranks documents carrying one) and
     **narrowing `from`/`to`**.
   (Source: `internal/tools/discovery.go` (`SearchFilesHandler`);
   `internal/storage/discovery.go` (`SearchFiles`);
-  `internal/storage/hybrid_search.go` (`SearchFilesHybrid`).)
+  `internal/storage/hybrid_search.go` (`SearchFilesHybrid`);
+  `internal/storage/search/candidates.go` (`C.admit`, `C.Then`);
+  `internal/storage/search/rrf.go` (`C.RRF`).)
 - **Side effects:** none. `hybrid` embeds the query **once**; `exact` never
   embeds.
 

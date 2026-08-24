@@ -140,7 +140,18 @@ func TestTheLimitDoesNotBoundTheSubstringHalf(t *testing.T) {
 	for _, m := range res.Matches {
 		require.Contains(t, []string{"exact", "both"}, m.Match, m.Path)
 	}
-	require.False(t, res.Truncated,
-		"every match there is reached the answer, so the answer says nothing")
 	require.Less(t, substringMatches, search.PhraseSeats, "guard: the walk's own ceiling never bit")
+
+	// The answer nevertheless says it stopped, and the reason is not this test's
+	// subject: twelve documents carry the term and the ranked half opened at twice the
+	// caller's two, so candidates ranked outside it and did not get a seat. That is the
+	// mark, and it is the SEATS' rather than the limit's — the exemption above is
+	// untouched, and every substring match is still in the answer.
+	//
+	// This assertion used to read `require.False` on the reasoning that "every match
+	// there is reached the answer, so the answer says nothing". Every match reaching the
+	// answer is what the rows above pin; it is not what the mark reports. The old form
+	// was the shape of the defect the mark's route had.
+	require.True(t, res.Truncated,
+		"the ranked half was offered twelve and holds four: something ranked outside it")
 }

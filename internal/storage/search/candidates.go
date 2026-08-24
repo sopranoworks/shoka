@@ -186,10 +186,13 @@ type C struct {
 	// everything the seats exist to avoid walking, so what is recorded is the one
 	// bit that can be recorded for free.
 	//
-	// For a ranked half it is uninteresting — a pool is meant to fill. For the
-	// substring derivation it is the difference between an answer that is complete
-	// and an answer that stopped, which is what a reader needs to know to narrow;
-	// C.Cut is where it is read, and the door carries it out.
+	// It means the same thing wherever it is written: a candidate ranked outside this
+	// set and did not get a seat, so there was more and narrowing the question brings
+	// it within reach. That is as true of a ranked half — a cosine ranking with seats,
+	// a term ranking with seats — as it is of the substring walk, and every one of
+	// them reaches the answer (C.RRF, C.Then). It is the difference between an answer
+	// that is complete and an answer that stopped; C.Cut is where it is read, and the
+	// door carries it out.
 	cut bool
 	// bound is what this set's seats BOUND: the pool a fusion needs to see, or the
 	// answer's own readable size. It is what decides whether filling them is worth
@@ -256,22 +259,27 @@ type C struct {
 
 // seating is what a set's seats bound, and there are two kinds of bound in this path.
 //
-// It is not a second seat count. It says what REACHING the count means, which is a
-// different fact from the count itself and is the only thing that makes C.Cut readable:
-// a pool that fills is a pool doing its job, and an answer that fills has lost material a
-// reader would have been shown.
+// It is not a second seat count; it says what a set's count is a count OF. What it is no
+// longer is an input to any decision. It used to be the one thing that made C.Cut
+// readable — a pool that filled was held to mean nothing to a reader, and only a bound on
+// the ANSWER produced the mark — and that reading was wrong: being offered more than the
+// seats hold means the same thing wherever the seats are, so the mark now travels from
+// every side (C.RRF, C.Then). Nothing reads this discriminant today. It is left in place
+// rather than removed here, because removing it is a change this correction does not
+// need; that it now has no reader is recorded in the report.
 type seating uint8
 
 const (
 	// aPool is what a fusion SEES — the two ranked derivations. Under the expression
-	// these sets carry no seat count at all, so nothing reaches a bound; the marker
-	// stays because what it says is what a filled pool MEANS, and a reader can act on
-	// none of it either way.
+	// these sets carry no seat count at all in the caller-unbounded case, so nothing
+	// reaches a bound; where a width is given, reaching it means a candidate ranked
+	// outside the half and did not get a seat, which is exactly the fact `truncated`
+	// carries.
 	aPool seating = iota
 	// theAnswer is the bound on what a reader may be SHOWN — PhraseSeats for the
 	// substring derivation, answerSeats for the merged set. Reaching it means
-	// documents that would have been in the answer are not, which is the fact
-	// `truncated` carries.
+	// documents that would have been in the answer are not, which is the same fact
+	// under the other name.
 	theAnswer
 )
 
@@ -433,12 +441,12 @@ func (c *C) admit(chunk document.Chunk, eval float64) error {
 
 // Cut reports that this set was offered more candidates than it had seats for.
 //
-// It is the RAW fact, for the set it is asked of: a pool that filled answers true, and so
-// does a substring walk that stopped short. What those two mean to a reader is not the
-// same thing — a pool filling is the design working, a walk stopping short is material
-// the reader lost — and that judgement is made where the two meet, in Then, from each
-// side's `bound`. Asking a set whether it filled must not quietly answer a different
-// question.
+// It is the fact, for the set it is asked of, and it is ONE fact: a ranked half that was
+// offered more than it could hold answers true, and so does a substring walk that stopped
+// short. Both mean a candidate ranked outside and did not get a seat, and both reach the
+// answer (C.RRF, C.Then). What answers false is a set nothing was refused by — including
+// a set whose seats are exactly full, because the mark is written where an arrival finds
+// them taken and not where the last one that fits sits down.
 //
 // It is EXPORTED because an answer that stopped short must say so, or a reader cannot
 // tell a complete answer of PhraseSeats matches from a corpus with thousands more. What
@@ -564,10 +572,13 @@ func (c C) places() []place {
 //
 // # And the last return value is the whole of the reporting
 //
-// A shortfall here is the same fact `cut` carries at the gate: more documents matched than
-// the answer holds. The two sources stay separate until MakeResult adds them, which is why
-// a full POOL still does not reach a reader as `truncated` — a pool's seats are not this
-// number and filling them removes nothing from an answer.
+// A shortfall here is the same fact `cut` carries at the gate: something ranked outside
+// what the answer offers and is not in it. The two sources stay separate until MakeResult
+// adds them, and they are genuinely two — the seats a derivation was offered more than it
+// could hold, and the limit this caller asked for — so an answer can stop for either
+// reason and says so for both. What is NOT a shortfall is a set whose seats merely
+// filled: filling removes nothing from an answer, and the gate writes its mark on the
+// arrival that finds them taken rather than on the last one that fits.
 func (c C) arranged(limit int) ([]Candidate, bool) {
 	if limit <= 0 {
 		limit = DefaultAdditions
@@ -817,14 +828,21 @@ func (c C) Then(b C) (C, error) {
 		return C{}, fmt.Errorf("%w: %q and %q", ErrDifferentField, c.q.in.phrase, b.q.in.phrase)
 	}
 	out := c.q.candidates(c.answerSeats(), theAnswer)
-	// The answer inherits what a side was cut by — but only from a side whose seats
-	// bound an ANSWER. answerSeats is the sum of both sides', so this set refuses
-	// nothing either of them held and can never set the mark itself; what it carries
-	// is the fact that a reader lost material, and a ranked half filling its POOL is
-	// not that. Reporting a full pool as a cut answer would make the marker mean
-	// nothing, which is why the door used to read the substring side's mark directly
-	// and ignore this one.
-	out.cut = (c.bound == theAnswer && c.cut) || (b.bound == theAnswer && b.cut)
+	// The answer inherits what EITHER side was cut by, whatever that side's seats
+	// bound. answerSeats is the sum of both sides', so this set refuses nothing either
+	// of them held and can never set the mark itself; what it carries is the fact that
+	// a candidate ranked outside a derivation and did not get a seat, which is the same
+	// fact whether the seats bounded a pool or the answer.
+	//
+	// This line used to read the mark only from a side bounding theAnswer, and the
+	// comment beside it argued that a ranked half filling its POOL is not a reader's
+	// business. Two things were conflated there. Filling seats is indeed not the mark —
+	// and it never was, because the gate writes the mark on an ARRIVAL that finds them
+	// taken (C.admit), not on the last one that fits. Being OFFERED more than the seats
+	// hold is the mark, and a reader needs it from a pool exactly as much as from the
+	// walk: it is what separates "the answer holds every match there is" from "the
+	// answer holds what fitted".
+	out.cut = c.cut || b.cut
 	// The receiver's candidates come first and every one of them is admitted (the
 	// merged set's seats are the sum), so the ranking is exactly this long. This is
 	// the one place a set holds candidates from more than one derivation, and the one

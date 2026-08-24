@@ -191,9 +191,11 @@ func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName,
 	// The answer is the SET's, made by it, taking nothing. Everything it needs it has:
 	// the candidates and their order, the ranking's own length (C.Then wrote it), the
 	// field's limit, the field's corpus for what the retrievals found, and its own cut
-	// mark — which now carries the substring derivation's stop and not the ranked
-	// halves' full pools, because C.Then inherits a cut only from a side whose seats
-	// bound an ANSWER.
+	// mark — which carries every derivation's overflow, the ranked halves' included:
+	// a candidate that ranked outside a half's seats is the same fact as a substring
+	// walk stopping short, and C.Then inherits it from either side (it used to take it
+	// only from a side whose seats bound an ANSWER, which left a half's overflow with
+	// no route to a reader at all).
 	res := HybridSearchResult{
 		Answer:   held.MakeResult(),
 		Degraded: degraded,
