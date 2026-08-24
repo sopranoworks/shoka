@@ -3,7 +3,7 @@ package search
 import "github.com/sopranoworks/shoka/internal/storage/document"
 
 // How spread out the answer is: each row says how alike it is to the rows ABOVE
-// it, and which one. These are the reasons for that shape:
+// it, and which one. The reasons for this shape:
 //
 // # Why per-row values and not a figure
 //
@@ -22,12 +22,17 @@ import "github.com/sopranoworks/shoka/internal/storage/document"
 // different absolute levels under two embedders — so an absolute reading
 // needs a calibration constant this package must not carry. And the
 // SELF-calibrating aggregates (ratios and normalized forms computed from the
-// answer's own pairs) fail structurally: each normalizes by the answer's
-// internal background, and at the redundant extreme — every row
+// answer's own pairs) fail structurally, measured: each normalizes by the
+// answer's internal background, and at the redundant extreme — every row
 // restating one document — no background remains, so they read like the
 // fully diverse case or degenerate outright. The input they exist to expose
-// is the input that destroys them. The per-row form keeps the material those
-// forms consume, so the comparison stays the caller's.
+// is the input that destroys them. And a variance of the carried values — the
+// spread itself, not a middle or a ratio of middles — fails its own way,
+// measured: it is location-blind, so an answer whose rows all restate one
+// document and an answer whose rows are merely uniformly unlike read the
+// same, and the one case it does flag — a mixed answer — it flags under one
+// embedder and inverts under the other. The per-row form keeps the material
+// all of those forms consume, so the comparison stays the caller's.
 //
 // (3) What survives a change of embedder is exactly what this form carries.
 // The pointer is scale-free; the value is
