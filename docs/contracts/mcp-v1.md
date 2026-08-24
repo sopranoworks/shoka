@@ -685,15 +685,24 @@ Apply to every tool unless noted:
 <a id="clause-search-spread"></a>
 
 - **`spread` (hybrid only).** One figure for the whole answer: the **standard
-  deviation of the `resembles` values its rows carry**, over this one answer. It
-  exists because the rows alone cannot show it: an answer whose rows all stand
-  alike to the rows above them and one whose rows stand at different likenesses
-  are both a list of paths and values, and the spread of the carried values is
-  the one fact that says which this answer is. Standard deviation rather than
-  variance, deliberately: it reads on the values' own scale — the same scale
-  `similarity` and `resembles.similarity` report — where a variance reads in
-  that scale's square, and only one of the pair is carried because each is a
-  monotone function of the other.
+  deviation of the `resembles` values its rows carry**, over this one answer.
+  Standard deviation rather than variance, deliberately: it reads on the values'
+  own scale — the same scale `similarity` and `resembles.similarity` report —
+  where a variance reads in that scale's square, and only one of the pair is
+  carried because each is a monotone function of the other.
+  - **Why a client is given it.** A corpus cannot be held at once or scored in
+    full: the ranked halves keep a bounded number of seats, and everything
+    below the cut is unseen. An answer is therefore the best of what was
+    **kept** — which can be the best of the wrong **neighbourhood**. That local
+    optimum is what the seats buy, and the rows cannot show whether it
+    happened: an answer drawn from one cluster and an answer drawn from across
+    the corpus are each a list of paths and values, and read alike. The spread
+    of the carried values is the fact that says which this answer is — values
+    that do not spread mean the selection did not leave one neighbourhood;
+    values that spread mean it did. What a client does with that — put a
+    different question, other words, another range, another angle — is the
+    client's, and the bar for deciding is the client's too: this clause states
+    the fact and stops.
   - It is a **fact, not a judgement**: nothing is dropped, reordered or retried
     because of it, and this contract states **no floor, no bar and no typical
     value** for it. Its scale is the **embedder's**, like the values it
