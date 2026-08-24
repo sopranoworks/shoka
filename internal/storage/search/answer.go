@@ -72,8 +72,8 @@ type Match struct {
 	// the largest cosine between the two rows' best parts, and the path of the
 	// row it was measured against. It is a statement about THIS answer's rows,
 	// never about the corpus, and it reports without judging: no threshold, no
-	// verdict, nothing dropped or reordered (see spread.go for the measurement
-	// that settled this shape).
+	// verdict, nothing dropped or reordered (see spread.go for the measurements
+	// this shape was settled — and, after a retraction, re-settled — on).
 	//
 	// nil means no earlier row could be measured against this one — the first
 	// row of every answer, every row of a degraded answer (that route computes

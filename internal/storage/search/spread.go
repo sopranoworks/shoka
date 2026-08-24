@@ -3,30 +3,51 @@ package search
 import "github.com/sopranoworks/shoka/internal/storage/document"
 
 // How spread out the answer is: each row says how alike it is to the rows ABOVE
-// it, and which one. The 2026-08-23 directive's measurement is what settled the
-// shape, and it is per row rather than one figure, for a measured reason.
+// it, and which one. Settled by measurement twice: the reason it was first
+// chosen (three corpus shapes an aggregate could not separate) was RETRACTED —
+// those shapes' redundancy was filler the questions never retrieved, and on
+// corpora that pose the difference the aggregates separate the extremes — so
+// the shape was decided again (2026-08-24 "settle what R carries"), on corpora
+// whose redundancy reaches the retrieved rows, under two embedders. These are
+// the reasons that stand, and none of them is the retracted one:
 //
-// # Why not one figure
+// # Why per-row values and not a figure
 //
-// Every one-number reduction that was tried fails to separate the shapes it
-// would exist to separate. Over three generated corpora — no near-duplicates,
-// 15% and 40% near-duplicate fillers at stated similarities — the answers to
-// one question family came back with a MEDIAN mean nearest-neighbour cosine of
-// 0.833, 0.836 and 0.833, and an identical median max pair of 0.930: corpus
-// redundancy does not project onto an answer aggregate, because what an answer
-// holds follows the question, not the corpus census. And the absolute scale is
-// the embedder's, not the caller's: with the deployment's embedder, twenty
-// documents about twenty DIFFERENT things already sit at a ~0.75 pairwise
-// background, so a lone "0.83" is unreadable without a baseline no one-shot
-// caller has.
+// (1) Only the per-row form separates PARTIAL redundancy. On answers graded
+// from "no restatements" through "the whole answer restates one document",
+// every aggregate tried (mean pairwise, mean nearest-neighbour, max pair)
+// reads a few restatements among many rows as noise — under BOTH embedders
+// measured, the low grade read at or below the no-restatement baseline —
+// while the per-row values rank the restatement rows above the same answer's
+// background at every grade, and name the restated row. The extremes, which
+// aggregates do separate, are the case a reader sees by looking at two rows;
+// the graded middle is the case that needs an instrument.
 //
-// What IS legible — without any calibration — is the contrast inside one
-// answer: restatement pairs measured 0.93–1.00 against that same answer's
-// ~0.75 background, and on the real corpus the pairs the values point at are
-// exactly the restatements a reader recognises (a directive and its -complete
-// report at 0.99; an rc4 update note and its rc5 twin at 0.996). Carrying the
-// per-row values keeps that contrast; reducing them to one number is what
-// throws it away.
+// (2) An aggregate is unreadable without a number the caller does not have.
+// Its scale is the embedder's — the same corpus's diverse answers read at
+// different absolute levels under two embedders — so an absolute reading
+// needs a calibration constant this package must not carry. And the
+// SELF-calibrating aggregates (ratios and normalized forms computed from the
+// answer's own pairs) fail structurally, measured: each normalizes by the
+// answer's internal background, and at the redundant extreme — every row
+// restating one document — no background remains, so they read like the
+// fully diverse case or degenerate outright. The input they exist to expose
+// is the input that destroys them. The per-row form keeps the material those
+// forms consume, so the comparison stays the caller's.
+//
+// (3) What survives a change of embedder is exactly what this form carries.
+// Absolute cosines move between embedders; the ordering of one answer's rows
+// by these values, and the identity of the row pointed at, do not (measured:
+// restatement rows rank above the answer's background and point into their
+// own cluster under both embedders). The pointer is scale-free; the value is
+// read by comparison against the same answer's other values, never against
+// an absolute bar — which is why neither the code nor the contract states a
+// threshold, a floor, or a typical value.
+//
+// (4) The caller's actions need rows, not a number: skip or merge the
+// specific rows that restate one already seen; see which document a cluster
+// collapses into. A figure supports only "re-ask or not", and a caller that
+// wants a reduction can compute one from the carried values.
 //
 // # What is measured, of what
 //
@@ -77,11 +98,10 @@ type Resemblance struct {
 // At most k(k−1)/2 cosines for k rows, over vectors already in hand: a ranked
 // candidate's chunk carries the vector it was selected by, and a row whose
 // candidate carries none (a substring-only match) takes its file's best part
-// from the same memoised read rows() already paid for. Measured on the
-// deployment's embedder at limit 20 (190 cosines of 768 dimensions): ~50µs
-// median per answer, 137µs worst observed; on the degraded route there are no
-// vectors and the loop degenerates to ~1.5µs of skips. No file is opened and
-// no network is touched.
+// from the same memoised read rows() already paid for. Measured at the
+// answer's sizes the pass is microseconds; on the degraded route there are no
+// vectors and the loop degenerates to skips. No file is opened and no network
+// is touched.
 //
 // # A pair that cannot be measured contributes nothing
 //
