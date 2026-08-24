@@ -8,8 +8,11 @@ import "github.com/sopranoworks/shoka/internal/storage/document"
 // those shapes' redundancy was filler the questions never retrieved, and on
 // corpora that pose the difference the aggregates separate the extremes — so
 // the shape was decided again (2026-08-24 "settle what R carries"), on corpora
-// whose redundancy reaches the retrieved rows, under two embedders. These are
-// the reasons that stand, and none of them is the retracted one:
+// whose redundancy reaches the retrieved rows, under two embedders. A third
+// pass (2026-08-24 "measure the variance") tried the one figure the first two
+// never did — a variance of the carried values — and the decision stood; its
+// failure is in (2). These are the reasons that stand, and none of them is
+// the retracted one:
 //
 // # Why per-row values and not a figure
 //
@@ -32,8 +35,13 @@ import "github.com/sopranoworks/shoka/internal/storage/document"
 // answer's internal background, and at the redundant extreme — every row
 // restating one document — no background remains, so they read like the
 // fully diverse case or degenerate outright. The input they exist to expose
-// is the input that destroys them. The per-row form keeps the material those
-// forms consume, so the comparison stays the caller's.
+// is the input that destroys them. And a variance of the carried values — the
+// spread itself, not a middle or a ratio of middles — fails its own way,
+// measured: it is location-blind, so an answer whose rows all restate one
+// document and an answer whose rows are merely uniformly unlike read the
+// same, and the one case it does flag — a mixed answer — it flags under one
+// embedder and inverts under the other. The per-row form keeps the material
+// all of those forms consume, so the comparison stays the caller's.
 //
 // (3) What survives a change of embedder is exactly what this form carries.
 // Absolute cosines move between embedders; the ordering of one answer's rows
