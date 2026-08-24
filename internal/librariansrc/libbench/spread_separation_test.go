@@ -3,6 +3,7 @@ package libbench
 import (
 	"context"
 	"hash/fnv"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -139,4 +140,114 @@ func TestSpread_SeparatesARedundantAnswerFromADiverseOne(t *testing.T) {
 	require.Greater(t, redHigh, 4*(divHigh+1),
 		"a redundant corpus's answers read as restatements and a diverse one's do not: "+
 			"redundant %d rows >=0.9 vs diverse %d", redHigh, divHigh)
+}
+
+// TestSpread_TheAnswersFigureSeparatesAFewRestatementsFromNone: the case the
+// figure exists for, held at the figure the ANSWER carries. Three restatements
+// in a ten-row answer barely move any middle of the carried values — the
+// graded-middle case, measured — but they move their SPREAD: every answer of
+// the three-restatement corpora reads a larger carried figure than every
+// answer of the corpora with none. Disjoint per answer, not medians, and the
+// corpora differ in nothing but the answer-restatement axis.
+//
+// This is the pin the "stop carrying the figure" break turns red (the figure
+// is read off R itself), and the wrong-set and zeroed-first-row breaks move
+// the figure off the value the answer's own rows imply, which the equality
+// here catches on every answer at once.
+func TestSpread_TheAnswersFigureSeparatesAFewRestatementsFromNone(t *testing.T) {
+	ctx := context.Background()
+
+	// The graded pin's corpus holds the no-restatement background to ONE
+	// population in the pin's own embedding space, which took two constraints
+	// (both measured 2026-08-24 before this pin was asserted):
+	//
+	//   - ONE planted question per corpus. With several, an answer can retrieve
+	//     ANOTHER question's planted documents — private-vocabulary documents
+	//     that read near zero against everything — and one such value moves a
+	//     twenty-row answer's spread more than three restatements do:
+	//     background heterogeneity posing as answer structure. One question a
+	//     corpus, several seeded corpora a level, and the crossover cannot
+	//     exist.
+	//   - ONE document length. The generator's default length range makes the
+	//     filler-to-filler cosine band under the tf stand-in wide on its own;
+	//     a fixed length holds the background compact so the only structure an
+	//     answer's values can show is the structure the corpus planted.
+	gradedPin := func(seed uint64, answerDups int) (*indexedCorpus, string) {
+		spec := DefaultSpec()
+		spec.Seed = seed
+		spec.Documents = 60
+		spec.Questions = 1
+		spec.NotFoundFraction = 0
+		spec.SupersededFraction = 0
+		spec.OverlapLevels = []float64{0}
+		spec.NearMissLevels = []int{0}
+		spec.MinLines = 40
+		spec.MaxLines = 40
+		if answerDups > 0 {
+			spec.AnswerDupLevels = []int{answerDups}
+			spec.AnswerDupSimilarity = 0.97
+		}
+		corpus, err := Generate(spec)
+		require.NoError(t, err)
+		require.Len(t, corpus.Questions, 1)
+		require.True(t, corpus.Questions[0].Answerable)
+		cfg := Config{Vector: true, EmbedModel: "pin-tf-256"}
+		ic, err := buildIndexedCorpus(context.Background(), cfg, corpus,
+			nil, llm.Embedder(spreadTFEmbedder{dims: 256}), 5*time.Minute, nil)
+		require.NoError(t, err)
+		t.Cleanup(ic.Close)
+		return ic, corpus.Questions[0].Text
+	}
+
+	seeds := []uint64{0x59D0005, 0x59D0006, 0x59D0007, 0x59D0008}
+	figures := func(answerDups int) []float64 {
+		var out []float64
+		for _, seed := range seeds {
+			ic, query := gradedPin(seed, answerDups)
+			res, err := ic.store.SearchFilesHybrid(ctx, genRunNS, genRunProject, query, "content", 10, "", "")
+			require.NoError(t, err)
+			require.NotNil(t, res.Spread,
+				"an answer whose rows carry values carries its figure: %q", query)
+			// The figure is the one the answer's own rows imply — recomputed
+			// here from the carried values, nothing else in reach.
+			n, sum := 0, 0.0
+			for _, m := range res.Matches {
+				if m.Resembles != nil {
+					n++
+					sum += m.Resembles.Similarity
+				}
+			}
+			require.Greater(t, n, 1, "the pin needs answers that carry more than one value: %q", query)
+			mean, dd := sum/float64(n), 0.0
+			for _, m := range res.Matches {
+				if m.Resembles != nil {
+					d := m.Resembles.Similarity - mean
+					dd += d * d
+				}
+			}
+			require.InDelta(t, math.Sqrt(dd/float64(n)), *res.Spread, 1e-12,
+				"the carried figure is the sd of the carried values, for %q", query)
+			out = append(out, *res.Spread)
+		}
+		return out
+	}
+
+	few := figures(3)
+	none := figures(0)
+	minFew, maxNone := few[0], none[0]
+	for _, v := range few {
+		if v < minFew {
+			minFew = v
+		}
+	}
+	for _, v := range none {
+		if v > maxNone {
+			maxNone = v
+		}
+	}
+	t.Logf("three restatements: per-answer spread %v; none: %v (min-few %.4f vs max-none %.4f)",
+		few, none, minFew, maxNone)
+	require.Greater(t, minFew, maxNone,
+		"every answer with three restatements reads a larger carried spread than every "+
+			"answer with none — the graded middle, disjoint per answer")
 }

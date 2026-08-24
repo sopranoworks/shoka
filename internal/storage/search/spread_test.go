@@ -1,6 +1,7 @@
 package search
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -136,4 +137,129 @@ func TestResembles_IsMeasuredOverTheAnswersRowsAndNothingWider(t *testing.T) {
 		}
 		seen[m.Path] = i
 	}
+}
+
+// sdOfCarried recomputes, from an answer's own rows, what the answer's figure
+// claims: the standard deviation of the values the rows carry in Resembles.
+// Absence when no row carries one.
+func sdOfCarried(rows []Match) *float64 {
+	n, sum := 0, 0.0
+	for _, m := range rows {
+		if m.Resembles != nil {
+			n++
+			sum += m.Resembles.Similarity
+		}
+	}
+	if n == 0 {
+		return nil
+	}
+	mean, dd := sum/float64(n), 0.0
+	for _, m := range rows {
+		if m.Resembles != nil {
+			d := m.Resembles.Similarity - mean
+			dd += d * d
+		}
+	}
+	sd := math.Sqrt(dd / float64(n))
+	return &sd
+}
+
+// TestSpread_IsTheStandardDeviationOfTheCarriedValues: the answer carries ONE
+// figure — the standard deviation of the values its own rows carry — computed
+// over those values and nothing wider: not the rows' query cosines, and not
+// the population the limit cut away (the twin left out of the answer must not
+// move it).
+//
+// This is the pin the "compute it over the wrong set" break turns red.
+func TestSpread_IsTheStandardDeviationOfTheCarriedValues(t *testing.T) {
+	corpus := &testCorpus{
+		name: "spread-figure",
+		// Every document was ranked by the meaning retrieval, so the ordering
+		// keeps the set's own order and the limit cuts the tail. The scores are
+		// deliberately NOT the carried values: a figure computed over these
+		// instead reads differently, and the equality below catches it.
+		byMeaning: map[string]Retrieved{
+			"a.md":    {At: chunkOf("a.md", 0), Score: 0.9},
+			"b.md":    {At: chunkOf("b.md", 0), Score: 0.8},
+			"c.md":    {At: chunkOf("c.md", 0), Score: 0.7},
+			"twin.md": {At: chunkOf("twin.md", 0), Score: 0.6},
+		},
+	}
+	q := askOf(t, corpus, "a question", 3)
+	c := q.candidates(noBound, aPool)
+	// a and c are near-copies; b sits apart; b's twin sits PAST the limit.
+	require.NoError(t, c.admit(storedChunk(t, "a.md", unit(1, 0.1), "the original"), 0.9))
+	require.NoError(t, c.admit(storedChunk(t, "b.md", unit(0.1, 1), "something else"), 0.8))
+	require.NoError(t, c.admit(storedChunk(t, "c.md", unit(1, 0.12), "the restatement"), 0.7))
+	require.NoError(t, c.admit(storedChunk(t, "twin.md", unit(0.1, 1), "b's twin, cut away"), 0.6))
+
+	res := c.MakeResult()
+	require.Len(t, res.Matches, 3, "limit 3 of 4: the twin is not in the answer")
+	require.NotNil(t, res.Spread, "two rows carry values, so the answer carries its figure")
+
+	exp := sdOfCarried(res.Matches)
+	require.NotNil(t, exp)
+	require.InDelta(t, *exp, *res.Spread, 1e-12,
+		"the figure is the standard deviation of the values THESE rows carry — "+
+			"recomputed from the answer itself, with no other population in reach")
+
+	// And the two populations genuinely differ here, so the equality above is
+	// a pin and not a tautology: the rows' query cosines read another figure.
+	simSum, simN := 0.0, 0
+	for _, m := range res.Matches {
+		if m.Similarity != nil {
+			simSum += *m.Similarity
+			simN++
+		}
+	}
+	simMean, simDD := simSum/float64(simN), 0.0
+	for _, m := range res.Matches {
+		if m.Similarity != nil {
+			d := *m.Similarity - simMean
+			simDD += d * d
+		}
+	}
+	require.Greater(t, math.Abs(math.Sqrt(simDD/float64(simN))-*res.Spread), 1e-6,
+		"a figure over the query cosines would be a different number in this fixture")
+}
+
+// TestSpread_AbsenceCarriesAbsence: an answer whose rows carry no values has
+// NO figure — a one-row answer, an empty answer, a degraded answer — and an
+// answer whose carried values are all alike reads a measured figure, present.
+// Absence means "not measured"; it is never a spread of zero, and a measured
+// zero is never absence.
+//
+// This is the pin the "zero the absent first row" break turns red.
+func TestSpread_AbsenceCarriesAbsence(t *testing.T) {
+	corpus := &testCorpus{name: "spread-degenerate"}
+	q := askOf(t, corpus, "a question", 0)
+
+	one := q.candidates(2, theAnswer)
+	require.NoError(t, one.admit(storedChunk(t, "only.md", unit(1, 0), "alone"), 1))
+	res := one.MakeResult()
+	require.Len(t, res.Matches, 1)
+	require.Nil(t, res.Spread,
+		"a single row carries no value, so there is nothing to measure a spread of — "+
+			"a phantom zero for the first row would be a measurement nobody took")
+
+	require.Nil(t, q.candidates(2, theAnswer).MakeResult().Spread,
+		"no rows carry nothing, vacuously")
+
+	// The degrade route's shape: candidates with no vectors at all.
+	deg := q.candidates(3, theAnswer)
+	require.NoError(t, deg.admit(namedChunk(t, "x.md", 0, "term hit"), 2))
+	require.NoError(t, deg.admit(namedChunk(t, "y.md", 0, "term hit too"), 1))
+	require.Nil(t, deg.MakeResult().Spread,
+		"no row carries a value on the degraded route, so the answer carries no figure")
+
+	// The other side of the same coin: ONE carried value is a measurement, and
+	// its spread is exactly zero — present, not absent.
+	two := q.candidates(3, theAnswer)
+	require.NoError(t, two.admit(storedChunk(t, "a.md", unit(1, 0.1), "the original"), 2))
+	require.NoError(t, two.admit(storedChunk(t, "c.md", unit(1, 0.12), "the restatement"), 1))
+	res = two.MakeResult()
+	require.Len(t, res.Matches, 2)
+	require.NotNil(t, res.Matches[1].Resembles)
+	require.NotNil(t, res.Spread, "one carried value IS a measurement")
+	require.Equal(t, 0.0, *res.Spread, "and one value has no spread: zero, measured, present")
 }

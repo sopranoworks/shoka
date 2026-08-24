@@ -1,6 +1,10 @@
 package search
 
-import "github.com/sopranoworks/shoka/internal/storage/document"
+import (
+	"math"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
+)
 
 // How spread out the answer is: each row says how alike it is to the rows ABOVE
 // it, and which one. Settled by measurement twice: the reason it was first
@@ -161,4 +165,62 @@ func (c C) resemblance(held []Candidate, rows []Match) {
 			rows[i].Resembles = &Resemblance{Path: rows[at].Path, Similarity: best}
 		}
 	}
+}
+
+// spreadOf is how spread out the answer's carried values are: the standard
+// deviation of the values its rows carry in Resembles, over one answer.
+//
+// # Why the answer carries a figure beside the per-row values
+//
+// The seats bound what a search can hold, so an answer is the best of what was
+// kept — and that can be the best of one neighbourhood. The rows alone do not
+// show which: an answer whose rows all stand alike to the rows above them and
+// an answer whose rows stand at different likenesses are both a list of paths
+// and values, and a reader with twenty of each has no one fact that says the
+// selection moved or stayed. The spread of the carried values is that fact,
+// and it is the whole of what this reports. What the sameness or the movement
+// MEANS — which neighbourhood, whether to ask differently — is the caller's
+// question, per the section above: no bar, no verdict, and nothing here says
+// what value is high.
+//
+// # Standard deviation, and only it
+//
+// Both forms were measured ("measure the variance"); the standard deviation is
+// carried because it reads on the values' own scale — the same cosine scale
+// `similarity` and `resembles.similarity` report — where the variance reads in
+// that scale's square. One figure, not both: each is a monotone function of
+// the other, so a second would be the same fact restated.
+//
+// # Over the carried values, and nothing wider
+//
+// The input is literally the rows' Resembles values: what resemblance()
+// measured over the answer's own rows is what this summarizes, and nothing
+// outside the answer — no pool, no half, no cut candidate — can reach it. The
+// first row is not a zero: it carries nothing, and a phantom "perfectly
+// unlike" observation would move both the middle and the spread of every
+// answer. A row carrying nothing contributes nothing, and an answer whose
+// rows carry nothing at all — one row, a degraded answer, no stored vectors —
+// has no figure: absence, with the same meaning the per-row absence has (not
+// measured, never zero).
+func spreadOf(rows []Match) *float64 {
+	n, sum := 0, 0.0
+	for _, m := range rows {
+		if m.Resembles != nil {
+			n++
+			sum += m.Resembles.Similarity
+		}
+	}
+	if n == 0 {
+		return nil
+	}
+	mean := sum / float64(n)
+	dd := 0.0
+	for _, m := range rows {
+		if m.Resembles != nil {
+			d := m.Resembles.Similarity - mean
+			dd += d * d
+		}
+	}
+	sd := math.Sqrt(dd / float64(n))
+	return &sd
 }

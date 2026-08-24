@@ -82,6 +82,10 @@ type Corpus struct {
 	// lastTruncated is whether the most recent search stopped at the answer's ceiling
 	// rather than at the end of what matched. Same lock, same lifetime, same reason.
 	lastTruncated bool
+	// lastSpread is the most recent search answer's own figure — the standard
+	// deviation of the resemblance values its rows carried (search.R.Spread).
+	// Same lock, same lifetime, same reason; nil is the answer's own absence.
+	lastSpread *float64
 }
 
 // CoverageOfLastSearch implements librarian.LexicalCoverage — observing-only. Nothing in
@@ -111,6 +115,28 @@ func (c *Corpus) TruncatedLastSearch() bool {
 func (c *Corpus) noteTruncated(cut bool) {
 	c.covMu.Lock()
 	c.lastTruncated = cut
+	c.covMu.Unlock()
+}
+
+// SpreadOfLastSearch is the last answer's spread — the standard deviation of the
+// resemblance values its rows carried — exactly as the answer reported it, nil
+// when the answer carried none (docs/contracts/mcp-v1.md#clause-search-spread).
+//
+// Observing-only, like TruncatedLastSearch and for the same reason: it is an
+// answer-level fact, so it cannot ride librarian.Hit, and it is an internal fact
+// about one adapter's last call, so it does not join the published module's
+// types. Nothing in the loop acts on it; recording and exposing it is what keeps
+// the fact from being lost at this boundary.
+func (c *Corpus) SpreadOfLastSearch() *float64 {
+	c.covMu.Lock()
+	defer c.covMu.Unlock()
+	return c.lastSpread
+}
+
+// noteSpread records one search answer's spread, absence included.
+func (c *Corpus) noteSpread(sd *float64) {
+	c.covMu.Lock()
+	c.lastSpread = sd
 	c.covMu.Unlock()
 }
 
@@ -243,6 +269,7 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 	// is the one place it could happen.
 	c.noteCoverage(librarian.SearchCoverage{})
 	c.noteTruncated(false)
+	c.noteSpread(nil)
 
 	// ONE route. The searcher a test injected if there is one, and otherwise the store's
 	// own door — which is the same function, and which degrades to the term derivation
@@ -278,6 +305,7 @@ func (c *Corpus) SearchReading(ctx context.Context, query string, limit, places 
 	}
 	c.noteCoverage(librarian.SearchCoverage{})
 	c.noteTruncated(false)
+	c.noteSpread(nil)
 	var hs HybridSearcher = c.vec
 	if hs == nil {
 		hs = c.store
@@ -319,6 +347,10 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 	}
 	c.noteCoverage(coverageOf(res.Terms, res.Degraded))
 	c.noteTruncated(res.Truncated)
+	// The answer's own figure, carried as the answer reported it — absence
+	// included. Carried, not read: librarian.Hit.Resembles' standing, at the
+	// answer level.
+	c.noteSpread(res.Spread)
 	hits := hitsFromMatches(res.Matches)
 	c.populateModified(hits)
 	// NOT cut here. The answer arrived bounded — the question carried the bound — so
