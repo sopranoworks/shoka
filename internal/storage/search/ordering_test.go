@@ -236,27 +236,34 @@ func TestTheAnswerIsTheSetsAndTakesNothing(t *testing.T) {
 	require.Nil(t, got.Matches[0].Similarity, "no meaning retrieval ran, so no cosine is claimed")
 }
 
-// TestAFullPoolIsNotACutAnswer is the rule C.Then now applies, and the reason the door
-// no longer picks which side's mark to report.
+// TestAFullPoolIsNotACutAnswer is the line between FILLING seats and being OFFERED more
+// than they hold, which is the line C.Then's mark is actually drawn on.
 //
-// A ranked half's seats bound the POOL a fusion needs to see, and a pool filling is the
-// design working: reporting it as `truncated` would make the marker mean nothing, because
-// every search of a corpus larger than thirty documents would carry it. The substring
-// derivation's seats bound the ANSWER, and its filling is exactly what a reader must be
-// told. The merged set inherits from the second and not from the first.
+// A pool whose seats are exactly full has refused nobody: every candidate it was offered
+// is in it, and nothing ranked outside it. That is the design working and it reaches no
+// reader as `truncated`. Being offered a candidate there is no seat for is the other
+// thing, and it means the same wherever the seats are — so the mark travels from a POOL
+// as readily as from the walk.
+//
+// This test used to assert the opposite of that last sentence: it built a pool that HAD
+// been offered more than it could hold and required the merged answer to report nothing,
+// on the reasoning that "a ranked half's seats bound the POOL a fusion needs to see, and
+// a pool filling is the design working". The reasoning conflated the two cases above, and
+// the assertion was the shape of the defect the mark's route had. What is kept is the
+// proposition the name states — a FULL pool is not a cut answer — now tested on a pool
+// that is full rather than on one that overflowed.
 func TestAFullPoolIsNotACutAnswer(t *testing.T) {
 	corpus := &testCorpus{name: "cut"}
 	q := askOf(t, corpus, "beacon", 0)
 
-	// A ranked half that was offered more than it could hold.
-	pool := q.candidates(1, aPool)
-	require.NoError(t, pool.admit(namedChunk(t, "2026-01-01-a.md", 0, "a"), 1))
-	require.Error(t, pool.admit(namedChunk(t, "2026-01-02-b.md", 0, "b"), 1))
-	require.True(t, pool.Cut(), "the pool was offered more than it holds, and says so")
+	// A ranked half whose seats are exactly full, offered nothing further.
+	full := q.candidates(1, aPool)
+	require.NoError(t, full.admit(namedChunk(t, "2026-01-01-a.md", 0, "a"), 1))
+	require.False(t, full.Cut(), "filling the last seat refuses nobody")
 
 	// An empty substring derivation, which stopped at nothing.
 	walk := q.candidates(PhraseSeats, theAnswer)
-	merged, err := pool.Then(walk)
+	merged, err := full.Then(walk)
 	require.NoError(t, err)
 	require.False(t, merged.Cut(),
 		"a full pool must not reach the answer as `truncated`")
@@ -266,9 +273,21 @@ func TestAFullPoolIsNotACutAnswer(t *testing.T) {
 	stopped := q.candidates(1, theAnswer)
 	require.NoError(t, stopped.admit(namedChunk(t, "2026-01-03-c.md", 0, "c"), 1))
 	require.Error(t, stopped.admit(namedChunk(t, "2026-01-04-d.md", 0, "d"), 1))
-	merged, err = pool.Then(stopped)
+	merged, err = full.Then(stopped)
 	require.NoError(t, err)
 	require.True(t, merged.Cut(), "the derivation that bounds the ANSWER stopped short")
+	require.True(t, merged.MakeResult().Truncated)
+
+	// And the case the old form denied: a pool that was OFFERED more than it holds.
+	// A candidate ranked outside it and did not get a seat, so the answer says so —
+	// with an empty walk beside it, so nothing else could have set the mark.
+	overflowed := q.candidates(1, aPool)
+	require.NoError(t, overflowed.admit(namedChunk(t, "2026-01-05-e.md", 0, "e"), 1))
+	require.Error(t, overflowed.admit(namedChunk(t, "2026-01-06-f.md", 0, "f"), 1))
+	require.True(t, overflowed.Cut(), "the pool was offered more than it holds, and says so")
+	merged, err = overflowed.Then(q.candidates(PhraseSeats, theAnswer))
+	require.NoError(t, err)
+	require.True(t, merged.Cut(), "and the answer carries it, whatever the pool's seats bound")
 	require.True(t, merged.MakeResult().Truncated)
 }
 
