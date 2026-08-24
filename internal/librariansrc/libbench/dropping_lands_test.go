@@ -177,9 +177,8 @@ func TestDroppingLand_ARankedHalfRefusesAndTheAnswerSaysSo(t *testing.T) {
 		"nothing was refused and nothing was removed, so there is nothing to say")
 }
 
-// TestDroppingLand_ARefusedSeatIsNotWhatTheAnswerSays separates the two things the pin
-// above cannot: a ranked half REFUSING a seat, and the answer's own limit REMOVING an
-// addition.
+// TestDroppingLand_ARefusedSeatIsWhatTheAnswerSays separates the two things the pin above
+// cannot: a ranked half REFUSING a seat, and the answer's own limit REMOVING an addition.
 //
 // The same corpus, asked one word that every document contains literally. The gate refuses
 // exactly as before — more documents carry the term than the half has seats — but every
@@ -187,12 +186,18 @@ func TestDroppingLand_ARankedHalfRefusesAndTheAnswerSaysSo(t *testing.T) {
 // answer's own cut removes nothing. What is left is a search in which a ranked half refused
 // and NOTHING ELSE did.
 //
-// The answer carries no `truncated`. That is the finding this pin holds in place: the mark
-// the gate writes (C.admit, candidates.go) is the HALF's, both halves are bounded by a POOL
-// (derive.go), the fusion keeps only the receiver's (C.RRF) and C.Then takes the answer's
-// only from a side bounded by theAnswer — so a ranked half's refusal has no route to R.
-// Nothing is implemented for it here; the directive says so and the report names the site.
-func TestDroppingLand_ARefusedSeatIsNotWhatTheAnswerSays(t *testing.T) {
+// The answer says so. This is the one thing only this land can pin: not that some ceiling
+// was reached, but that THE SEATS' ceiling reaches R on its own, with the limit's held out
+// of the way.
+//
+// This test was named TestDroppingLand_ARefusedSeatIsNotWhatTheAnswerSays and required
+// `truncated` to be FALSE here, with the route's dead ends quoted in its failure message as
+// though they were the design. They were the defect: the mark the gate writes (C.admit) was
+// dropped at the fusion, which kept only the receiver's (C.RRF), and again at C.Then, which
+// read it only from a side bounding theAnswer. Both now carry it. The old assertion is the
+// shape the defect had, and a suite that was green over it is why the requirement went
+// unimplemented.
+func TestDroppingLand_ARefusedSeatIsWhatTheAnswerSays(t *testing.T) {
 	ic, _, corpus := refusingLand(t)
 	word := aWordEveryDocumentHolds(t, corpus)
 
@@ -211,24 +216,35 @@ func TestDroppingLand_ARefusedSeatIsNotWhatTheAnswerSays(t *testing.T) {
 			additions++
 		}
 	}
+	// And WHICH half overflowed, measured on the same answer: a row the meaning
+	// retrieval returned carries `semantic` or `both`. This land is the term half's
+	// overflow alone — the cosine half was offered fewer documents than it has seats,
+	// so it refused nobody and cannot be what marks the answer.
+	byMeaning := 0
+	for _, m := range res.Matches {
+		if m.Match == "semantic" || m.Match == "both" {
+			byMeaning++
+		}
+	}
 	require.Equal(t, len(corpus.Docs), len(res.Matches),
 		"the walk found every document, so nothing is scored out of sight")
 	require.Equal(t, len(res.Matches), scored, "every row carries the term instrument's number")
 	require.Greater(t, refused, 0, "the same gate refuses, or this land separates nothing")
+	require.LessOrEqual(t, byMeaning, seats,
+		"the meaning half was offered %d documents and has %d seats, so it refused nobody", byMeaning, seats)
 	require.LessOrEqual(t, additions, landLimit,
 		"and the limit removes nothing: %d additions, limit %d", additions, landLimit)
-	t.Logf("discriminating land: word %q, %d documents scored non-zero, %d seats at limit=%d, %d refused; "+
-		"%d rows, all substring matches, %d additions — the limit removes nothing",
-		word, scored, seats, landLimit, refused, len(res.Matches), additions)
+	t.Logf("discriminating land: word %q, %d documents scored non-zero by the term instrument, "+
+		"%d returned by the meaning retrieval, %d seats per half at limit=%d, %d refused by the term half "+
+		"and none by the meaning half; %d rows, all substring matches, %d additions — the limit removes nothing",
+		word, scored, byMeaning, seats, landLimit, refused, len(res.Matches), additions)
 
-	// ---- and the answer says nothing ----
+	// ---- and the answer says so ----
 	t.Logf("truncated=%v with %d seats refused and nothing removed", res.Truncated, refused)
-	require.False(t, res.Truncated,
-		"a ranked half refused %d documents and the answer does not say so: the gate's mark is the HALF's "+
-			"(C.admit), both halves bound a POOL (derive.go), C.RRF keeps the receiver's and C.Then takes the "+
-			"answer's only from a side bounding theAnswer — there is no route to R. If this pin goes red, that "+
-			"route was added and the answer above (truncated on the refusing land) needs re-reading: it is the "+
-			"LIMIT that sets it there, not the gate", refused)
+	require.True(t, res.Truncated,
+		"a ranked half refused %d documents and nothing else dropped anything: the mark the gate writes "+
+			"(C.admit) travels through the fusion (C.RRF) and the merge (C.Then) to R, whatever the seats "+
+			"bounded", refused)
 }
 
 // twinLines is the body both tied documents carry, byte for byte: alien mass — words no
