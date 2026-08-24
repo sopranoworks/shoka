@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -543,4 +544,108 @@ func TestMCP_SearchFiles_ResemblesAbsentOnTheDegradedRoute(t *testing.T) {
 			"no vector exists on this route, so no pair was measured for any row — and absence "+
 				"is the statement, not similarity 0: %v", r)
 	}
+}
+
+// --- the answer's figure: docs/contracts/mcp-v1.md#clause-search-spread -------
+
+// TestMCP_SearchFiles_SpreadOnTheWire: hybrid mode carries one figure for the
+// whole answer — `spread`, the standard deviation of the `resembles` values the
+// response's own rows carry — and it equals what those rows imply, computed
+// here from the same serialized answer. Exact mode never carries it.
+func TestMCP_SearchFiles_SpreadOnTheWire(t *testing.T) {
+	x := newMarkerSession(t)
+	x.write(t, "2026-01-01-original.md", "apple apple banana kumquat\n")
+	x.write(t, "2026-01-02-restated.md", "apple apple banana kumquat too\n")
+	x.write(t, "2026-01-03-other.md", "cherry cherry cherry kumquat\n")
+	x.settle(t)
+	deadline := time.After(30 * time.Second)
+	for {
+		_, _, embedded, _, _, _ := x.s.VectorCounters()
+		if embedded >= 3 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("timeout waiting for the deterministic embedder: embedded=%d", embedded)
+		default:
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+
+	out := x.call(t, map[string]any{
+		"namespace": "ns", "project_name": "proj", "query": "apple kumquat", "mode": "hybrid",
+	})
+	got := rows(t, out)
+	require.Len(t, got, 3)
+
+	raw, present := out["spread"]
+	require.True(t, present, "three rows, two carried values: the answer carries its figure: %v", out)
+	sd, ok := raw.(float64)
+	require.True(t, ok, "spread is %T, not a number", raw)
+
+	// The figure the response's own rows imply — no other population in reach.
+	var vals []float64
+	for _, r := range got {
+		if res, has := r["resembles"]; has {
+			obj, isObj := res.(map[string]any)
+			require.True(t, isObj)
+			vals = append(vals, obj["similarity"].(float64))
+		}
+	}
+	require.Len(t, vals, 2, "the first row carries nothing; the other two carry one value each")
+	mean := (vals[0] + vals[1]) / 2
+	exp := math.Sqrt(((vals[0]-mean)*(vals[0]-mean) + (vals[1]-mean)*(vals[1]-mean)) / 2)
+	assert.InDelta(t, exp, sd, 1e-9,
+		"`spread` is the standard deviation of the `resembles` values this same answer carries")
+
+	t.Run("exact mode never carries it", func(t *testing.T) {
+		exact := x.call(t, map[string]any{"namespace": "ns", "project_name": "proj", "query": "kumquat"})
+		_, has := exact["spread"]
+		assert.False(t, has, "mode:\"exact\" never embeds, so no row carries a value to measure: %v", exact)
+	})
+}
+
+// TestMCP_SearchFiles_SpreadAbsentWhenNothingWasMeasured: absence carries
+// absence — a degraded answer and a one-row answer serialize NO `spread` key,
+// which is not a spread of 0.0.
+func TestMCP_SearchFiles_SpreadAbsentWhenNothingWasMeasured(t *testing.T) {
+	t.Run("the degraded route", func(t *testing.T) {
+		x := newSearchSession(t, nil) // no embedder at all
+		seedDated(t, x)
+		out := x.call(t, map[string]any{
+			"namespace": "ns", "project_name": "proj", "query": fruit, "mode": "hybrid",
+		})
+		require.Equal(t, true, out["degraded"])
+		require.NotEmpty(t, rows(t, out))
+		_, present := out["spread"]
+		assert.False(t, present,
+			"no vector exists on this route, so no row carries a value and the answer has no figure: %v", out)
+	})
+
+	t.Run("a one-row answer", func(t *testing.T) {
+		x := newMarkerSession(t)
+		x.write(t, "2026-01-01-alone.md", "apple apple banana kumquat\n")
+		x.settle(t)
+		deadline := time.After(30 * time.Second)
+		for {
+			_, _, embedded, _, _, _ := x.s.VectorCounters()
+			if embedded >= 1 {
+				break
+			}
+			select {
+			case <-deadline:
+				t.Fatalf("timeout waiting for the deterministic embedder: embedded=%d", embedded)
+			default:
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+		out := x.call(t, map[string]any{
+			"namespace": "ns", "project_name": "proj", "query": "apple kumquat", "mode": "hybrid",
+		})
+		require.Len(t, rows(t, out), 1)
+		_, present := out["spread"]
+		assert.False(t, present,
+			"a single row carries no value, so there is nothing to measure a spread of — "+
+				"a phantom zero for the first row would be a measurement nobody took: %v", out)
+	})
 }

@@ -249,6 +249,12 @@ type SearchResultPayload struct {
 	// search STOPPED rather than ENDED. Omitted when false, so a complete result
 	// serializes exactly as it did before this field existed.
 	Truncated bool `json:"truncated,omitempty"`
+	// Spread is the answer's own figure — the standard deviation of the
+	// `resembles` values its rows carry (docs/contracts/mcp-v1.md#clause-search-spread).
+	// Carried structurally so this payload is the answer, but this frame's route is
+	// mode:"exact", which measures no cosines: the field is honestly absent here
+	// today, and the web client does not render it.
+	Spread *float64 `json:"spread,omitempty"`
 }
 
 type FileNode struct {
@@ -1242,7 +1248,7 @@ func (m *Manager) handleSearchFiles(client *uiws.Client, payload json.RawMessage
 	// and it is also what makes the wire shape a list rather than a null.
 	matches := storage.ExactRows(res.Matches)
 
-	client.SendResponse(MsgSearchResult, SearchResultPayload{Matches: matches, Truncated: res.Truncated})
+	client.SendResponse(MsgSearchResult, SearchResultPayload{Matches: matches, Truncated: res.Truncated, Spread: res.Spread})
 }
 
 // handleMoveFile renames/moves a file via storage.Move. Like SAVE_FILE it is the

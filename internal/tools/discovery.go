@@ -80,6 +80,14 @@ type SearchFilesOutput struct {
 	// theirs — the two moves that shrink an answer are adding a term and narrowing
 	// from/to.
 	Truncated bool `json:"truncated,omitempty"`
+	// Spread is how spread out the answer's carried `resembles` values are: their
+	// standard deviation, over this one answer, on the same (embedder's) scale the
+	// values themselves are (docs/contracts/mcp-v1.md#clause-search-spread). Hybrid
+	// mode fills it; absent when the answer carries no `resembles` values to
+	// measure — a one-row answer, every degraded answer, mode:"exact" — with the
+	// same meaning `resembles` absence has: not measured, which is not 0.0. A fact,
+	// not a judgement: the contract states no floor, bar or typical value for it.
+	Spread *float64 `json:"spread,omitempty"`
 }
 
 func SearchFilesHandler(s storage.StorageService) func(context.Context, *mcp.CallToolRequest, SearchFilesInput) (*mcp.CallToolResult, SearchFilesOutput, error) {
@@ -144,6 +152,7 @@ func SearchFilesHandler(s storage.StorageService) func(context.Context, *mcp.Cal
 				Degraded:  res.Degraded,
 				Notice:    res.Notice,
 				Truncated: res.Truncated,
+				Spread:    res.Spread,
 			}, nil
 		default:
 			return &mcp.CallToolResult{

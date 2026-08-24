@@ -682,6 +682,38 @@ Apply to every tool unless noted:
     no `similarity`; the fourth is set **after** a successful meaning retrieval, so
     a still-building answer's rows **do** carry `similarity`.
     (Source: `internal/storage/hybrid_search.go` (`SearchFilesHybrid`).)
+<a id="clause-search-spread"></a>
+
+- **`spread` (hybrid only).** One figure for the whole answer: the **standard
+  deviation of the `resembles` values its rows carry**, over this one answer. It
+  exists because the rows alone cannot show it: an answer whose rows all stand
+  alike to the rows above them and one whose rows stand at different likenesses
+  are both a list of paths and values, and the spread of the carried values is
+  the one fact that says which this answer is. Standard deviation rather than
+  variance, deliberately: it reads on the values' own scale — the same scale
+  `similarity` and `resembles.similarity` report — where a variance reads in
+  that scale's square, and only one of the pair is carried because each is a
+  monotone function of the other.
+  - It is a **fact, not a judgement**: nothing is dropped, reordered or retried
+    because of it, and this contract states **no floor, no bar and no typical
+    value** for it. Its scale is the **embedder's**, like the values it
+    summarizes, so it is not comparable across embedders or deployments; a
+    caller reads it beside the same answer's rows and against its own
+    deployment's answers, which is where a calibration can be honest.
+  - **Absent** when the answer carries no `resembles` values at all — a
+    **one-row answer**, **every degraded answer**, an answer whose rows have
+    **no stored vectors**. Absence means "not measured", with exactly the
+    meaning `resembles` absence has — it is **not** a spread of `0.0`, which
+    would be a measurement (of an answer whose carried values are all alike).
+  - `mode:"exact"` never carries it (that mode never embeds, so no row carries
+    a value to measure), which keeps the exact-mode output shape unchanged.
+  - The web UI's `SEARCH_RESULT` frame carries the field structurally; that
+    frame's route is `mode:"exact"`-only today, so it is absent there, and the
+    web client does **not** render it — stated plainly rather than left as a
+    wired field nobody shows.
+  (Source: `internal/storage/search/spread.go` (`spreadOf`);
+  `internal/storage/search/answer.go` (`MakeResult`);
+  `internal/tools/discovery.go` (`SearchFilesHandler`).)
 <a id="clause-search-truncated"></a>
 
 - **`truncated` (both modes).** A boolean, **absent when false**. `true` means more
