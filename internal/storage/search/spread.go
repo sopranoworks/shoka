@@ -79,6 +79,17 @@ import "github.com/sopranoworks/shoka/internal/storage/document"
 // retried because of these values, and no consumer is advised. The answer
 // carries a fact, as `truncated` does; the caller that composed the question
 // is the one that decides whether its question was well put.
+//
+// Measured, not merely asserted (2026-08-24 "say whether the answer is
+// lopsided"): every judgement computable from one answer's own values —
+// gap splits, gap dominance, the metric's bound as an anchor, pointer
+// concentration — was tried against the caller's re-ask decision and decides
+// wrongly in both directions, differently under two embedders. A uniformly
+// redundant answer has no internal contrast to judge by, a fully diverse one
+// always offers a spurious largest gap, and "mostly one document" is a bar.
+// Each fix is an external number, and the honest home for that number is the
+// caller, who can calibrate it to their own deployment and purpose; these
+// rows are the material for exactly that.
 
 // Resemblance is one row's likeness to an earlier row of the same answer.
 type Resemblance struct {
