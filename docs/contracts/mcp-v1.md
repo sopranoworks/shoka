@@ -619,10 +619,13 @@ Apply to every tool unless noted:
     restatements of one document all point backward at it; twenty distinct rows
     carry only the answer's topical background.
     - It is a **fact, not a judgement**: no threshold makes a row "redundant",
-      nothing is dropped, reordered or retried because of it, and its scale is the
-      embedder's (documents about related things sit well above 0 — on the
-      deployment's embedder a fully diverse answer's rows background at ~0.7).
-      Read it as contrast **within** one answer, not against an absolute bar.
+      nothing is dropped, reordered or retried because of it. Its scale is the
+      **embedder's**, not comparable across embedders or deployments, and this
+      contract deliberately states no floor, bar or typical value for it. Read
+      it as contrast **within** one answer — this row's value and pointer
+      against the same answer's other rows — never against an absolute bar.
+      What survives a change of embedder is exactly that reading: which rows
+      restate which. The named `path` is scale-free.
     - **Absent** when no earlier row could be measured against this one: the
       **first row** of every answer, **every row of a degraded answer** (that
       route computes no cosines), and any row whose document has **no stored
