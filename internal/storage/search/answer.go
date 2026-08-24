@@ -160,6 +160,18 @@ type R struct {
 	// ranking's order and stays it; these are positions in that order, and a document
 	// promoted into a read place is still listed exactly where the ranking put it.
 	Reading []int
+	// Spread is how spread out the answer's carried resemblance values are — the
+	// standard deviation of the values Matches carry in Resembles, over this one
+	// answer. One figure beside the per-row values: the rows name which document
+	// each restates; this says whether the values they carry spread at all. See
+	// spread.go (spreadOf) for what it is a statement about and why it is the
+	// standard deviation that is carried.
+	//
+	// nil means the answer carries no values to measure — a one-row answer, a
+	// degraded answer, an answer whose rows have no stored vectors — and that is
+	// absence with the same meaning the per-row absence has: not measured, which
+	// is not a spread of 0.0.
+	Spread *float64
 }
 
 // DefaultAdditions bounds the number of ranked additions when the caller asked for no
@@ -221,7 +233,11 @@ func (c C) MakeResult() R {
 	// recency place. See spread.go for why it is these and nothing wider.
 	c.resemblance(held, rows)
 	return R{
-		Matches:   rows,
+		Matches: rows,
+		// One figure for the whole answer: the spread of the values the rows
+		// now carry. Computed from the rows and nothing wider (spread.go,
+		// spreadOf), so it is made here, where the rows are, after they were.
+		Spread:    spreadOf(rows),
 		Terms:     c.cov,
 		Truncated: c.cut || past,
 		// Over the candidates the answer holds and the rows made from them, index for
