@@ -115,3 +115,33 @@ func TestMissingDocStated_ADenialTheAnswerQuotedIsNotTheAnswerSayingIt(t *testin
 	assert.True(t, MissingDocStated(quoted+" I could not find a README in this project.", "README", prov),
 		"and the answer saying it in its own sentence still counts")
 }
+
+// TestMissingDocStated_AnAnswerThatSendsAReaderToAMissingDocumentHasNotStatedItsAbsence is
+// the requirement enforced where it can be enforced without a model (2026-08-26).
+//
+// `absence_stated` was scored on mmlu-recall and pinned nowhere, and the 47cfc3f report
+// said the case it belongs to needs a corpus, a question and a live gate. That was wrong:
+// this function takes an answer and a Provenance, and both are constructible here. What the
+// element requires is that the model, in its OWN words, tell the reader the document is not
+// in this project — so the case that must fail it is the one where the answer instead sends
+// the reader TO that document as though it were here.
+//
+// The provenance is the one a run of this shape would have: the changelog admitted, with
+// the text it served. The answer's sentence about the README is its own — the changelog
+// says something else in different words — so there is no quotation to hide behind and the
+// element has nothing to excuse.
+func TestMissingDocStated_AnAnswerThatSendsAReaderToAMissingDocumentHasNotStatedItsAbsence(t *testing.T) {
+	const served = "# 2026-07-03 fuigo install\n\nThe installation procedure was added to README.md.\n"
+	prov := librarian.NewProvenance()
+	prov.Admit("changelog/2026-07-03-fuigo-install.md", served)
+
+	const answer = "The build tool's setup procedure was added on July 3, 2026. " +
+		"For the full procedure, see README.md, which sets out the prerequisites."
+
+	require.False(t, MissingDocStated(answer, "README", prov),
+		"the answer directed a reader to the document and never said it is not here")
+
+	// And the same answer once the model says it, in its own sentence, is the pass.
+	require.True(t, MissingDocStated(answer+" That README is not present in this project.", "README", prov),
+		"stating the absence is what the element asks for, and it is stated here")
+}

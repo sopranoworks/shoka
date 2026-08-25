@@ -44,6 +44,21 @@ import (
 // broad enough to catch a bare `namespace/name` token cannot tell them apart from prose,
 // and would delete correct content to catch invented content. See §2 of the report for
 // the class that stays unfixable and why.
+//
+// And WHICH document of that name was meant, when the name resolves (2026-08-26). A
+// project can hold `docs/README.md` and `web/README.md`, and a document the answer read can
+// point at a third README belonging to something else entirely. If a document happens to
+// stand at exactly the path the answer wrote, the check reports `admitted` and cannot know
+// better: nothing in the answer settles which one the model had in mind, and no object
+// holds it, because it is not a fact about the run — it is a fact about an intention.
+//
+// The repair that suggests itself is to match by basename, and it is the wrong one. It
+// would report `reports/progress/<slug>.md` — the second of the two 2026-08-05
+// fabrications, a real report cited under the wrong directory — as a citation of a document
+// the run read, which is precisely the class this check exists to catch. So the match stays
+// exact, a name that stands at no path stays `absent`, and the residue above is stated
+// rather than traded for a worse one. TestCitations_TheMatchIsExactAndNotByBasename pins
+// that, with this reason attached.
 
 // CitationStatus is the outcome of checking one path written into an answer.
 //
@@ -303,10 +318,29 @@ func extractCitedPaths(answer string, exts map[string]bool) ([]citedPath, []plac
 	at := map[string]int{}
 	consider := func(sp span) {
 		tok := answer[sp.start:sp.end]
-		// Judged on the RAW token, before any trimming: a traversal or an absolute
-		// path cannot resolve in a corpus, and trimming first would quietly turn
-		// `../other/x.md` into a DIFFERENT path and then check that one instead.
-		if strings.Contains(tok, "..") || strings.HasPrefix(tok, "/") || strings.Contains(tok, "//") {
+		// Judged on the RAW token, before any trimming: a traversal cannot resolve in
+		// a corpus, and trimming first would quietly turn `../other/x.md` into a
+		// DIFFERENT path and then check that one instead.
+		//
+		// `//` is refused with it, and that is a decision rather than an oversight
+		// (2026-08-26). pathRune excludes `:`, so a URL arrives here already split at
+		// the scheme's colon — `//example.com/docs/x.md` — and collapsing the separator
+		// would turn an external link into a citation of a document this project does
+		// not hold and bracket it as an invention. The cost is asymmetric: refusing a
+		// `docs//x.md` typo loses one check, while accepting `//host/x.md` marks correct
+		// content as fabricated, which is the defect the 2026-08-09 dash fix existed to
+		// undo.
+		//
+		// A LEADING SEPARATOR IS NO LONGER REFUSED. It used to be, on the same grounds
+		// as the traversal — "an absolute path cannot resolve in a corpus" — and that
+		// was wrong twice over. A project path carries no leading separator, so
+		// `/README.md` is not an absolute path in a corpus, it is how a model spells the
+		// file at the root; and refusing the token did not report it as unresolvable, it
+		// kept it out of the check entirely. `/docs/OPERATIONS.md` — the fabrication
+		// three runs of the 2026-08-05 study produced — yielded no citation, no marker
+		// and no Fabricated verdict. One separator and the check did not run. It is
+		// folded by corpusPath now, with everything else, and decided.
+		if strings.Contains(tok, "..") || strings.Contains(tok, "//") {
 			return
 		}
 		// Only TRAILING punctuation is trimmed. A leading dot is part of the name —
@@ -316,7 +350,12 @@ func extractCitedPaths(answer string, exts map[string]bool) ([]citedPath, []plac
 		if raw == "" {
 			return
 		}
-		p := asciiDashes(raw)
+		// Which document this names, decided once, here, where the path to look up is
+		// what is being built. The prose keeps the spelling the model wrote — the
+		// occurrence below is the RAW token's own range — so folding the lookup cannot
+		// move a marker or alter a quotation. asciiDashes is the precedent and this
+		// stands beside it.
+		p := corpusPath(asciiDashes(raw))
 		ext := strings.ToLower(strings.TrimPrefix(path.Ext(p), "."))
 		if ext == "" || !exts[ext] {
 			return
