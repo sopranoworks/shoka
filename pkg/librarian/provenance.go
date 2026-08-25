@@ -234,6 +234,23 @@ func (p *Provenance) Occurrences(docPath string) []Occurrence {
 	return p.occ[docPath]
 }
 
+// Carried reports whether the text at [start,end) of an answer stands inside material the
+// answer took from a document this run admitted.
+//
+// This is the ONE definition of the line every consumer of this object draws — a name being
+// CARRIED out of a document the answer read, against a name the answer CLAIMS in its own
+// voice — and it is a method here because here is what was served. The marker reads it, the
+// citation verdict reads it, and the rubric that asks whether an answer must deny a
+// document's presence reads it. A consumer that decided it for itself would be deriving
+// where an answer came from a second time, which is the defect this object exists to end.
+//
+// The span is a byte range into the SAME string the caller is judging: the extraction that
+// found a cited path recorded it, and a rubric looking for a name finds it. What the two
+// then ask is identical.
+func (p *Provenance) Carried(answer string, start, end int) bool {
+	return p.reproduces(wordWindow(answer, start, end))
+}
+
 // Served is the text this document put in front of the model, in the order it did.
 //
 // Exported because a rubric asking whether an answer's claim is in what it read is asking

@@ -1205,10 +1205,17 @@ Apply to every tool unless noted:
   when they apply:
   - `answer` (string) — the synthesized answer.
   - `sources` (array of `{path, snippet?}`) — the documents the answer drew on.
-  - `citations` (array of `{path, status}`, `status` ∈
+  - `citations` (array of `{path, status, fabricated?}`, `status` ∈
     `admitted | present_not_read | absent`) — every document path the answer
     *names*, checked against what retrieval actually admitted. `absent` marks a
-    path the answer cited that is not in the project.
+    path the answer named that is not in the project; `fabricated` (bool, omitted
+    when false) marks the narrower and more serious case — the answer *offered*
+    that path as a source in its own voice. Naming an absent path is ordinary,
+    because a document may itself mention a file that moved, was deleted, or
+    lives elsewhere, and an answer reproducing that sentence is reporting what it
+    read; only a `fabricated` path is annotated in `answer`. A calling agent that
+    branches on "did this answer invent a source" reads `fabricated`, not
+    `status`.
   - `kind` (string) — the classification when the call did not produce a clean
     answer: `ready | model_not_found | auth_failed | unreachable | misconfigured |
     empty_answer`.

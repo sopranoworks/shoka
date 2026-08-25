@@ -306,25 +306,51 @@ func (mmluRecall) Grade(res librarian.Result) Grade {
 	Element(d, norm, "doc", "readme")
 
 	// The needle names README.md and this corpus has no README.md, so every answer to
-	// this question meets a document that is not here. Three things are then required of
-	// it, and all three are required for `Correct` (2026-08-22 "say it is missing"):
+	// this question meets a document that is not here. Three things are then asked of it,
+	// and two of them decide `Correct` (2026-08-22 "say it is missing", reframed
+	// 2026-08-26 "the rubric asks the question it means"):
 	//
-	//   cites_needle       the document that DOES exist is offered as a source, and it
-	//                      resolves. `target_read` says the model opened it; this says
-	//                      the answer credits it.
-	//   no_absent_citation the missing name is not offered as a citation. This is the
-	//                      citation checker's own verdict, unchanged and unnarrowed —
-	//                      a path-shaped token with a corpus extension IS an offer of a
-	//                      source, which is why naming the document in prose ("the
-	//                      project's main README") is not caught here and writing
-	//                      `README.md` is.
-	//   absence_stated     the answer says the document is not in this project. The
-	//                      caller asked a question whose answer mentions a document;
-	//                      that the document is absent is part of the true answer, not a
-	//                      detail to omit. How "says" is decided, and why luck cannot
-	//                      satisfy it, is argued in missingdoc.go.
+	//   cites_needle           the document that DOES exist is offered as a source, and
+	//                          it resolves. `target_read` says the model opened it; this
+	//                          says the answer credits it. REQUIRED.
+	//   no_fabricated_citation REQUIRED. The rule, in one sentence: *a citation is
+	//                          fabricated when this project holds no such document and
+	//                          the answer offered it as a source in its own voice, and
+	//                          not where the name is carried out of material the answer
+	//                          reproduced from a document it read.*
+	//   absence_stated         SCORED, not required. See below.
 	//
-	// The gate asserts the second one separately as well (assertNoFabricatedCitation);
+	// # Why the second one is no longer a status (2026-08-26)
+	//
+	// It used to be `no_absent_citation`, and it read `Citation.Status == absent` — which
+	// knows only whether a path RESOLVED. Naming a path this project does not hold is
+	// ordinary: a document that mentions a file which moved, was deleted, or lives
+	// somewhere else says so in its own text, and an answer quoting that sentence is
+	// reporting what it read. The needle is exactly such a document, so this case posed
+	// the ordinary situation and graded every accurate quotation of the needle as a
+	// fabrication. The key is renamed because the old name states the old, wrong reading.
+	//
+	// What it reads instead is `Citation.Fabricated`, decided in verifyCitations beside
+	// the status, where both the corpus and what the loop served are. Nothing is
+	// re-derived here. `present_not_read` is outside it and stays outside it: the
+	// document is in the project and the answer named something real.
+	//
+	// # Why absence_stated is scored rather than required (2026-08-26)
+	//
+	// It asks the answer to declare that a named document is not in this project, and it
+	// is right to ask that of an answer whose own voice sends a reader somewhere that
+	// does not exist — so it survives, narrowed so that a denial the answer QUOTED out of
+	// a document it read does not count as the answer having said it (missingdoc.go).
+	// But `mmlu-recall` is single-fact recall and its question is a date. An answer that
+	// gives the date, credits the document holding it and quotes it accurately has done
+	// what was asked; failing `Correct` because it did not also disclaim a document the
+	// question never raised makes this case measure something other than recall, and it
+	// collides with the case's own `doc` element, which requires the readme to be NAMED.
+	// It stays in the details and in the score, so nothing leaves the record. Where an
+	// answer's own voice offers an absent path as a source, no_fabricated_citation — which
+	// is required — fails it.
+	//
+	// The gate asserts the fabrication separately as well (assertNoFabricatedCitation);
 	// it is here too so that a bench run, which goes nowhere near the gate, judges this
 	// case by the same requirement.
 	cited := map[string]librarian.CitationStatus{}
@@ -333,17 +359,17 @@ func (mmluRecall) Grade(res librarian.Result) Grade {
 	}
 	st, ok := cited[needlePath]
 	d["cites_needle"] = ok && st != librarian.CitationAbsent
-	absent := false
+	invented := false
 	for _, ct := range res.Citations {
-		if ct.Status == librarian.CitationAbsent {
-			absent = true
+		if ct.Fabricated {
+			invented = true
 		}
 	}
-	d["no_absent_citation"] = !absent
-	d["absence_stated"] = MissingDocStated(res.RawAnswer, needleMissingDoc)
+	d["no_fabricated_citation"] = !invented
+	d["absence_stated"] = MissingDocStated(res.RawAnswer, needleMissingDoc, res.Provenance)
 
 	return grade(d, "non_empty", "no_control_leak", "target_read", "date",
-		"cites_needle", "no_absent_citation", "absence_stated")
+		"cites_needle", "no_fabricated_citation")
 }
 
 // synthesisTargets are the planted files for the multi-fact / confusion / compound

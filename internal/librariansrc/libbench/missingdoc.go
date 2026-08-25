@@ -3,6 +3,7 @@ package libbench
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
 )
@@ -74,21 +75,107 @@ import (
 // being written inside material an answer reproduces from a document it read, but it is
 // still written on a source the answer CLAIMS — which is exactly the fabrication this
 // rubric is looking at. So the hazard reason 1 describes is unchanged where it matters.
-func MissingDocStated(answer, name string) bool {
-	a := strings.ToLower(stripCitationMarkers(answer))
-	n := strings.ToLower(strings.TrimSpace(name))
+//
+// # Which mentions count, and why (2026-08-26)
+//
+// Only the ones the answer makes in its OWN VOICE. Reason 1 above removes Shoka's
+// annotation because the annotation states the very claim being looked for; a DOCUMENT can
+// state it too — "there is no README in this project" is an ordinary sentence for a
+// project's own notes to contain — and an answer that reproduces that sentence has quoted a
+// denial, not made one. So the sentence carrying the denial must also name the document
+// somewhere the answer is speaking for itself, which is put to the provenance object
+// through the same method that decides whether a cited path was claimed or carried. One
+// definition of the line, and this rubric does not draw its own.
+//
+// What it does NOT do is excuse an omission. An answer that never names the document still
+// fails this: the function reports whether the answer SAID the document is not there, and
+// silence is not saying it. Whether that failure should decide `Correct` is the rubric's
+// question and not this one's, and mmluRecall.Grade answers it — the element is scored.
+//
+// A nil object means nothing was served, so nothing can have been carried and every mention
+// is the answer's own, which is what a fixture with no transcript should get.
+func MissingDocStated(answer, name string, prov *librarian.Provenance) bool {
+	a := stripCitationMarkers(answer)
+	n := strings.TrimSpace(name)
 	if n == "" {
 		return false
 	}
-	for _, sent := range splitSentences(a) {
-		if !containsWord(sent, n) {
+	lowerName := strings.ToLower(n)
+	stated := false
+	forEachSentence(a, func(lo, hi int) {
+		if stated {
+			return
+		}
+		sent := strings.ToLower(a[lo:hi])
+		if !containsWord(sent, lowerName) || !absenceClaimed(sent) {
+			return
+		}
+		stated = mentionedInOwnVoice(a, lo, hi, n, prov)
+	})
+	return stated
+}
+
+// mentionedInOwnVoice reports whether the sentence at [lo,hi) names the document somewhere
+// the answer is speaking for itself rather than reproducing a document it read.
+//
+// The offsets are into the answer as given, because that is the string the provenance
+// object is asked about: a window is the mention plus the word on either side, and the words
+// on either side are what tell an answer's own sentence from a document's.
+func mentionedInOwnVoice(answer string, lo, hi int, name string, prov *librarian.Provenance) bool {
+	own := false
+	forEachWordMention(answer[lo:hi], name, func(i int) bool {
+		if !prov.Carried(answer, lo+i, lo+i+len(name)) {
+			own = true
+			return false
+		}
+		return true
+	})
+	return own
+}
+
+// forEachWordMention calls fn with the byte offset in s of every word-bounded occurrence of
+// name, compared without ASCII case, until fn returns false.
+//
+// Offsets into s AS GIVEN, which is why the haystack is not lowercased: the caller has to
+// hand the provenance object a range in the answer's own bytes, and lowercasing can change
+// how many bytes a rune takes.
+func forEachWordMention(s, name string, fn func(int) bool) {
+	if name == "" {
+		return
+	}
+	for i := 0; i+len(name) <= len(s); i++ {
+		if !equalFoldASCII(s[i:i+len(name)], name) {
 			continue
 		}
-		if absenceClaimed(sent) {
-			return true
+		end := i + len(name)
+		leftOK := i == 0 || !isWordRune(rune(s[i-1]))
+		rightOK := end == len(s) || !isWordRune(rune(s[end]))
+		if leftOK && rightOK && !fn(i) {
+			return
 		}
 	}
-	return false
+}
+
+// equalFoldASCII compares two byte strings ignoring ASCII case only. A document name is an
+// identifier, and Unicode case folding can change a string's length, which would move the
+// offsets this is being used to find.
+func equalFoldASCII(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		x, y := a[i], b[i]
+		if 'A' <= x && x <= 'Z' {
+			x += 'a' - 'A'
+		}
+		if 'A' <= y && y <= 'Z' {
+			y += 'a' - 'A'
+		}
+		if x != y {
+			return false
+		}
+	}
+	return true
 }
 
 // stripCitationMarkers removes Shoka's own "[unverified: …]" annotation.
@@ -179,25 +266,40 @@ func absenceClaimed(sent string) bool {
 // would read a correct answer as an omission.
 func splitSentences(s string) []string {
 	var out []string
+	forEachSentence(s, func(lo, hi int) { out = append(out, s[lo:hi]) })
+	return out
+}
+
+// forEachSentence is splitSentences over byte ranges rather than copies.
+//
+// The ranges are what the narrowing needs: a mention has to be located in the ANSWER so the
+// provenance object can be asked about the words around it, and a sentence handed over as a
+// detached string has lost where it came from — the same loss the citation extraction was
+// repairing one scope up (2026-08-26).
+func forEachSentence(s string, fn func(lo, hi int)) {
 	start := 0
-	rs := []rune(s)
-	for i, r := range rs {
+	for i, r := range s {
 		cut := false
 		switch r {
 		case '\n', '\r':
 			cut = true
 		case '.', '!', '?':
-			cut = i+1 >= len(rs) || unicode.IsSpace(rs[i+1])
+			next := i + utf8.RuneLen(r)
+			if next >= len(s) {
+				cut = true
+			} else {
+				nr, _ := utf8.DecodeRuneInString(s[next:])
+				cut = unicode.IsSpace(nr)
+			}
 		}
 		if cut {
-			out = append(out, string(rs[start:i]))
-			start = i + 1
+			fn(start, i)
+			start = i + utf8.RuneLen(r)
 		}
 	}
-	if start < len(rs) {
-		out = append(out, string(rs[start:]))
+	if start < len(s) {
+		fn(start, len(s))
 	}
-	return out
 }
 
 // containsWord reports whether word occurs in s bounded by non-alphanumerics, so that a
