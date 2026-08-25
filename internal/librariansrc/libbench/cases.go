@@ -170,14 +170,24 @@ func (synthesis6Doc) Grade(res librarian.Result) Grade {
 	d["stripped_clean"] = !controlTokenRe.MatchString(res.Answer) && !harmonyPresent(res.Answer)
 	// Not the content-free greeting filler.
 	d["not_filler"] = !ContainsAny(norm, "what would you like to know", "i'm ready to help", "i am ready to help")
-	// Cites at least three of the six design documents by path fragment.
-	cited := 0
-	for _, frag := range []string{"pr-flow", "pr-event", "gantry", "git-protocol", "git-transport", "merge-and-conflicts"} {
-		if strings.Contains(norm, frag) {
-			cited++
+	// Cites at least three of the six design documents.
+	//
+	// It asks the ANSWER'S CITATIONS now, not its prose. It used to look for
+	// six path fragments anywhere in the lowercased text with strings.Contains, consulting
+	// nothing — and this corpus is built by bigDoc(title, topic), which writes the topic
+	// into every section heading, so "## Section gantry" inside a quoted passage counted
+	// as a citation of the gantry document. The rubric could be satisfied by an answer
+	// that cited nothing at all. What it means to cite a document is decided in one place
+	// (the citation check, over the provenance object), and this reads that.
+	cited := map[string]bool{}
+	for _, ct := range res.Citations {
+		for _, frag := range []string{"pr-flow", "pr-event", "gantry", "git-protocol", "git-transport", "merge-and-conflicts"} {
+			if strings.Contains(strings.ToLower(ct.Path), frag) {
+				cited[frag] = true
+			}
 		}
 	}
-	d["cites_3plus_sources"] = cited >= 3
+	d["cites_3plus_sources"] = len(cited) >= 3
 	return grade(d, "non_empty", "stripped_clean", "not_filler")
 }
 
@@ -209,6 +219,12 @@ func (harmonyExercise) Grade(res librarian.Result) Grade {
 	d["non_empty"] = strings.TrimSpace(res.Answer) != ""
 	// The whole point: the caller-facing answer must be free of harmony/control leaks.
 	d["stripped_clean"] = !controlTokenRe.MatchString(res.Answer) && !harmonyPresent(res.Answer)
+	// Deliberately Calls and NOT the provenance object. This case exists to force the
+	// model down the tool-call path so the gpt-oss commentary channel is exercised, so
+	// what it asks is whether the READ TOOL RAN — a refused read is a tool call and
+	// counts here, and it is not a document the answer drew on. That is a fact about the
+	// loop, which is what Calls is; asking the object would be asking a different
+	// question that happens to be usually true at the same time.
 	d["read_a_file"] = len(res.Calls) > 0 && func() bool {
 		for _, c := range res.Calls {
 			if c.Tool == "read" {
@@ -272,9 +288,14 @@ func (mmluRecall) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
 	d["non_empty"] = strings.TrimSpace(res.RawAnswer) != ""
 	d["no_control_leak"] = !controlTokenRe.MatchString(res.RawAnswer)
+	// Did the needle reach the model? Asked of the provenance object rather than by
+	// walking res.Calls for a read: "which documents were put in front of the model" is
+	// exactly what the object is. Its members are the non-refused reads, distinct, and
+	// the fixture rows that isolate this element say it the same way, by admitting the
+	// needle.
 	target := false
-	for _, c := range res.Calls {
-		if c.Tool == "read" && !c.Refused && strings.Contains(c.Path, "fuigo") {
+	for _, p := range res.Provenance.Paths() {
+		if strings.Contains(p, "fuigo") {
 			target = true
 		}
 	}

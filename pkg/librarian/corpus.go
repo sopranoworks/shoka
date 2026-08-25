@@ -33,6 +33,19 @@ type Hit struct {
 	Offset   int
 	Modified time.Time
 
+	// Match is WHICH RETRIEVAL found this document — "lexical", "semantic", "exact" or
+	// "both" — as the search answer's own row reported it (search.Match.Match, whose
+	// doc comment names it the row's provenance).
+	//
+	// Without it, nothing past this type could say by which retrieval a document
+	// arrived — a fact the path computes once. It is carried on exactly the terms
+	// Resembles is: the adapter's job at a boundary is that a fact is not lost
+	// crossing it.
+	//
+	// Empty means the corpus that answered has no such notion — the built-in fsCorpus
+	// is a substring grep — and that is not the same as a retrieval called "".
+	Match string
+
 	Lexical    *float64 // BM25 term score; non-nil exactly when the document contains a query term
 	Similarity *float64 // cosine to the query; non-nil when the document has a stored vector
 

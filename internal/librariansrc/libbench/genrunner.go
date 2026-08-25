@@ -472,11 +472,12 @@ func askOne(
 		row.DecoyBestFusedRank = ranks.bestRank("decoy")
 		row.Searches = ranks.Events()
 	}
+	// The read set is the librarian's provenance object's, read here rather than
+	// recomputed. The classifier downstream asks only whether the answering document is
+	// in it (genclassify.pathRead), which the object's distinct list answers.
+	row.ReadPaths = res.Provenance.Paths()
 	for _, call := range res.Calls {
 		row.Tools = append(row.Tools, call.Tool)
-		if call.Tool == "read" && !call.Refused && call.Path != "" {
-			row.ReadPaths = append(row.ReadPaths, call.Path)
-		}
 	}
 	return row
 }

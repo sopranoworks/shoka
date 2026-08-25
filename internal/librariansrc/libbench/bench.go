@@ -576,11 +576,13 @@ func populate(rec *TrialRecord, res librarian.Result) {
 	rec.Coverage = res.Trace.Coverage
 	rec.CoverageRun = res.Trace.CoverageRun
 
+	// Which documents the answer drew on is the librarian's provenance object, read here
+	// rather than re-derived from res.Calls: the object settles deduplication once, where
+	// the serving happens. `Tools` stays on Calls,
+	// which is a different fact — what the loop DID, refusals and all.
+	rec.ReadPaths = res.Provenance.Paths()
 	for _, c := range res.Calls {
 		rec.Tools = append(rec.Tools, c.Tool)
-		if c.Tool == "read" && !c.Refused && c.Path != "" {
-			rec.ReadPaths = append(rec.ReadPaths, c.Path)
-		}
 	}
 }
 

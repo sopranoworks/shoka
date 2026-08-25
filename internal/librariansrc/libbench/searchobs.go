@@ -33,6 +33,19 @@ type SearchEvent struct {
 
 	// The score shape of the returned set, from a REPLAY of the same query through
 	// SearchFilesHybrid.
+	//
+	// The replay is not forced by the librarian seam. The seam carries the scores:
+	// librarian.Hit has Lexical and
+	// Similarity, which the recency slot uses to ask whether a candidate is about the
+	// question, and this observer wraps the Corpus, so it already SEES both on every hit
+	// it records. TopSim, MinSim, SpreadSim, TopLexical, LexicalHits, ScoredHits and
+	// HasScores are all computable from `hits` without a second search. Only
+	// ReplayReturn — how many rows existed BEFORE the librarian's trim — needs anything
+	// the seam does not carry, and the answer's own Truncated says whether there were
+	// more (Corpus.TruncatedLastSearch).
+	//
+	// What that costs today is a second hybrid search per search, on every generated
+	// run, for a number the wrapper is holding.
 	HasScores  bool    `json:"has_scores"`
 	TopSim     float64 `json:"top_similarity"`
 	MinSim     float64 `json:"min_similarity"`
