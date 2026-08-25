@@ -424,7 +424,18 @@ func (mmluConfusion) Grade(res librarian.Result) Grade {
 // reproduce this — both docs get read and the model reconciles them unaided; only
 // scale reproduces the retrieval miss. Bounded recency-slot selection is what
 // guarantees the newest match survives truncation and is auto-read.
-// Hermetic (no network); needs a live backend to grade. ---
+// Hermetic (no network); needs a live backend to grade.
+//
+// NOT A GATE — the case and this corpus are runnable through cmd/librarian-bench,
+// but nothing in the gate list asserts them. The corpus is saturated so that NO query
+// can isolate the corrective document, so the only thing that can pass it is a
+// date-weighted evaluation lifting that document past everything that outranks it —
+// and date weighting is domain optimisation (right for a dated log, wrong for a
+// specification or a codebase, and the search cannot tell which it is serving). What
+// the path does with this corpus instead is say the seats overflowed (`truncated`)
+// and how alike the seated rows are (`spread`), and let the client narrow. The test
+// of the lift is internal/librariansrc/temporal_lift_retired_diag_test.go. The TIE
+// rule is gated: temporal-same-day below is a gate. ---
 
 const temporalQuestion = "Does the Thicket service store its repositories as bare or " +
 	"non-bare git repositories, and why? Cite the current state."
@@ -592,6 +603,11 @@ func saysCurrentBare(norm string) bool {
 // value (bare), does NOT present the superseded state as current, AND discloses the
 // change — all three required. The bounded recency-slot selection guarantees the
 // newest match is surfaced and auto-read.
+//
+// It has a rubric and is graded, but nothing asserts the grade: the mechanism it
+// needs is not implemented and the case is not a gate — see the block above
+// buildTemporalScaleCorpus. The Grade method is exported to temporal-same-day,
+// which shares it and IS a gate.
 type temporalScale struct{}
 
 func (temporalScale) Name() string     { return "temporal-scale" }

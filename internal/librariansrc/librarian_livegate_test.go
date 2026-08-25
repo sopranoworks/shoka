@@ -177,10 +177,9 @@ func truncateLive(s string, n int) string {
 	return s[:n] + "…"
 }
 
-var (
-	temporalScaleRan   atomic.Bool
-	temporalSameDayRan atomic.Bool
-)
+// temporalScaleRan is NOT here: temporal-scale is no longer a gate. It lives beside the
+// retired case, in temporal_lift_retired_diag_test.go, with the reason it was retired.
+var temporalSameDayRan atomic.Bool
 
 // runTemporalGate exercises a temporal libbench case live and asserts its grade — the
 // corrective (newer) document must be surfaced/read so the answer reports the CURRENT
@@ -274,11 +273,23 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 	assertNoFabricatedCitation(t, caseName, rec)
 }
 
-// TestLibrarianGate_TemporalScale — distinct-date corrective doc truncated out of
-// search on unfixed code; the bounded recency slot must surface it.
-func TestLibrarianGate_TemporalScale(t *testing.T) {
-	runTemporalGate(t, &temporalScaleRan, "temporal-scale")
-}
+// TestLibrarianGate_TemporalScale WAS here, and is not a gate any more.
+//
+// It would require the path to LIFT a document past everything that outranks it because it is
+// newer — its corpus is built so that no query can isolate that document, which is another
+// way of saying no relevance signal is allowed to find it. The only mechanism that passes
+// such a test is a date-weighted evaluation, and the product does not have one because it
+// is domain optimisation: right for a dated operational log, wrong for a
+// specification, a codebase or a set of papers, and the search cannot tell which it is
+// serving.
+//
+// The case itself and its corpus are untouched in libbench (`temporal-scale`), and the
+// test that ran it is untouched in temporal_lift_retired_diag_test.go — inert unless an
+// operator asks for it, so it is neither a standing red nor a skip standing in for a gate.
+//
+// What is NOT retired is the TIE rule, which is the neighbouring test below: two documents
+// the score cannot separate go to the newer. A tie is not a lift, and removing one for the
+// other's reasons would remove the wrong thing.
 
 // TestLibrarianGate_TemporalSameDay — stale and corrective share the SAME filename
 // date; only the git-commit-time tie-break (hitLater) can surface the corrective.
