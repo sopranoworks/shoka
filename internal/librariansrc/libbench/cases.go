@@ -426,7 +426,20 @@ func (mmluConfusion) Grade(res librarian.Result) Grade {
 // and the model reconciles them unaided; only scale reproduces Case 1's retrieval
 // miss (redesign report §1.3, §3). The bounded recency-slot selection change is what
 // guarantees the newest match survives truncation and is auto-read (→ GREEN).
-// Hermetic (no network); needs a live backend to grade. ---
+// Hermetic (no network); needs a live backend to grade.
+//
+// RETIRED AS A GATE, 2026-08-25 — the case and this corpus stay, and stay runnable
+// through cmd/librarian-bench, but nothing in the gate list asserts them any more. The
+// corpus is saturated so that NO query can isolate the corrective document, so the only
+// thing that can pass it is a date-weighted evaluation lifting that document past
+// everything that outranks it — and date weighting was rejected on 2026-08-25 as domain
+// optimisation (right for a dated log, wrong for a specification or a codebase, and the
+// search cannot tell which it is serving). What the path does with this corpus instead is
+// say the seats overflowed (`truncated`) and how alike the seated rows are (`spread`), and
+// let the client narrow. Reason in full, with the worst case and what replaces it:
+// shoka/maintenance/reports/2026-08-25-recency-weighting-rejected.md; the retired test is
+// internal/librariansrc/temporal_lift_retired_diag_test.go. The TIE rule is NOT retired —
+// temporal-same-day below is still a gate. ---
 
 const temporalQuestion = "Does the GitYard service store its repositories as bare or " +
 	"non-bare git repositories, and why? Cite the current state."
@@ -596,6 +609,12 @@ func saysCurrentBare(norm string) bool {
 // change — all three required. This is RED on current code (the corrective doc is
 // truncated out of search and never read); the bounded recency-slot selection change
 // makes it GREEN by guaranteeing the newest match is surfaced and auto-read.
+//
+// Its rubric is unchanged and it is still graded, but nothing asserts the grade any
+// more: the mechanism it needs was rejected on 2026-08-25 and the case was retired as a
+// gate — see the block above buildTemporalScaleCorpus, and
+// shoka/maintenance/reports/2026-08-25-recency-weighting-rejected.md. The Grade method
+// stays exported to temporal-same-day, which shares it and IS still a gate.
 type temporalScale struct{}
 
 func (temporalScale) Name() string     { return "temporal-scale" }
