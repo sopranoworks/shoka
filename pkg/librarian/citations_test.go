@@ -38,11 +38,26 @@ func citationCorpus(t *testing.T) (Corpus, *Guard, string) {
 	return NewFSCorpus(root), NewGuard(root, nil), root
 }
 
+// citationBody is what citationCorpus writes into every document, so a test that admits a
+// path admits the text the corpus would have served for it.
+func citationBody(p string) string { return "# doc\n\nbody of " + p + "\n" }
+
+// admitting builds the provenance a run that read exactly these documents would have.
+// It is the SAME construction the loop uses — Admit, once per document served — because a
+// fixture that assembled a parallel shape would be the defect this object replaces.
+func admitting(paths ...string) *Provenance {
+	p := NewProvenance()
+	for _, path := range paths {
+		p.Admit(path, citationBody(path))
+	}
+	return p
+}
+
 func verify(t *testing.T, answer string, admitted []string) (string, []Citation) {
 	t.Helper()
 	c, g, _ := citationCorpus(t)
 	return verifyCitations(context.Background(), c, g,
-		answer, admitted, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		answer, admitting(admitted...), slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 func statusOf(cites []Citation, path string) CitationStatus {
@@ -146,7 +161,8 @@ func TestCitations_NoCorpusEvidenceMeansNoClaim(t *testing.T) {
 // about; the raw spellings it also carries are exercised by the typographic-hyphen tests.
 func citedLookups(answer string, exts map[string]bool) []string {
 	var out []string
-	for _, cp := range extractCitedPaths(answer, exts) {
+	cited, _ := extractCitedPaths(answer, exts)
+	for _, cp := range cited {
 		out = append(out, cp.lookup)
 	}
 	return out
@@ -178,40 +194,68 @@ func TestCitations_ExtensionSetComesFromTheCorpus(t *testing.T) {
 	assert.Empty(t, citationExtensions(nil))
 
 	// A .txt corpus does not make a .md token a citation.
-	assert.Empty(t, extractCitedPaths("see docs/OPERATIONS.md", map[string]bool{"txt": true}))
+	assert.Empty(t, citedLookups("see docs/OPERATIONS.md", map[string]bool{"txt": true}))
 }
 
-// TestCitations_MarkingIsBoundedAndIdempotent: a path that is a suffix of a longer one is
-// not marked through it, every occurrence is marked, and marking an already-marked answer
-// changes nothing.
-func TestCitations_MarkingIsBoundedAndIdempotent(t *testing.T) {
-	s := markCitation("x/a/b.md and a/b.md and a/b.md", "a/b.md")
-	assert.Equal(t, 2, strings.Count(s, citationMarker),
-		"the two standalone occurrences are marked; the one inside x/a/b.md is not")
+// TestCitations_MarkingIsBounded: a path that is a suffix of a longer one is not marked
+// through it, and every occurrence of the path itself is marked.
+//
+// It used to also assert that marking an already-marked answer changed nothing, and that
+// assertion is gone with the thing it guarded (2026-08-26). Marking was a substring search
+// that ran once per absent path and had to recognise its own previous output; it is now an
+// insert at the places the extraction recorded, so it visits each place once and there is
+// no second pass to be idempotent about. The boundary property is asserted here still,
+// because it is a promise to the reader, and it holds STRUCTURALLY now: a token span is a
+// maximal run of path characters, so `x/a/b.md` and `a/b.md` were never the same
+// occurrence and no rule has to notice that they are not.
+func TestCitations_MarkingIsBounded(t *testing.T) {
+	answer := "x/a/b.md and a/b.md and a/b.md"
+	cited, order := extractCitedPaths(answer, map[string]bool{"md": true})
+
+	which := -1
+	for i, cp := range cited {
+		if cp.lookup == "a/b.md" {
+			which = i
+		}
+	}
+	require.GreaterOrEqual(t, which, 0)
+	require.Len(t, cited[which].occ, 2,
+		"the two standalone occurrences; the one inside x/a/b.md is a different path")
+
+	s := markCitations(answer, cited, order, map[int]bool{which: true})
+	assert.Equal(t, 2, strings.Count(s, citationMarker))
 	assert.True(t, strings.HasPrefix(s, "x/a/b.md and"), "got %q", s)
-	assert.Equal(t, s, markCitation(s, "a/b.md"), "marking twice is marking once")
 }
 
 // TestCitations_ParentTraversalIsNotACitation: a path that cannot resolve in a corpus is
 // not a candidate at all, so it is neither checked nor marked.
 func TestCitations_ParentTraversalIsNotACitation(t *testing.T) {
-	assert.Empty(t, extractCitedPaths("see ../other/x.md", map[string]bool{"md": true}))
+	assert.Empty(t, citedLookups("see ../other/x.md", map[string]bool{"md": true}))
 }
 
-// TestCitations_ReadPathsMatchesWhatTheToolReports keeps the citation check and the
-// caller-facing `sources` list derived from ONE definition of "read", so the two can never
-// disagree about what the run admitted.
-func TestCitations_ReadPathsMatchesWhatTheToolReports(t *testing.T) {
-	calls := []ToolCall{
-		{Tool: "search", Path: "a query"},
-		{Tool: "read", Path: "a.md"},
-		{Tool: "read", Path: "a.md"},
-		{Tool: "read", Path: "denied.md", Refused: true},
-		{Tool: "list", Path: "."},
-		{Tool: "read", Path: "b.md"},
-	}
-	assert.Equal(t, []string{"a.md", "b.md"}, readPaths(calls),
-		"distinct, in first-read order, refusals excluded, non-reads excluded")
+// TestCitations_TheSourcesAreTheObjects keeps the citation check and the caller-facing
+// `sources` list reading ONE object, so the two can never disagree about what the run
+// admitted.
+//
+// It used to pin `readPaths`, a derivation over Result.Calls — one of four such
+// derivations, in four packages, two of which deduplicated and two of which did not
+// (2026-08-26). There is no derivation now: the loop admits into the object as it serves,
+// and every consumer reads it. What is pinned is therefore the object's own rule.
+func TestCitations_TheSourcesAreTheObjects(t *testing.T) {
+	p := NewProvenance()
+	p.Admit("a.md", "first body")
+	p.Admit("a.md", "first body")   // the same bytes twice is one admission
+	p.Admit("a.md", "another span") // a different span of the same document is not a second source
+	p.Admit("b.md", "b body")
+
+	assert.Equal(t, []string{"a.md", "b.md"}, p.Paths(),
+		"distinct, in first-admission order")
+	assert.Equal(t, []Document{{Path: "a.md"}, {Path: "b.md"}}, p.Documents(),
+		"and Documents is the same list, which is what the MCP tool returns unconverted")
+	assert.Equal(t, []string{"first body", "another span"}, p.Served("a.md"),
+		"both spans are held: either can be the one an answer reproduces")
+	assert.True(t, p.Holds("a.md"))
+	assert.False(t, p.Holds("denied.md"), "a document the run never opened is not a source")
 }
 
 // A typographic hyphen inside a cited path (2026-08-09).

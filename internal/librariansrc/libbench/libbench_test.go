@@ -13,6 +13,14 @@ import (
 
 func TestCaseGrading(t *testing.T) {
 	readCall := librarian.ToolCall{Tool: "read", Path: "changelog/2026-07-03-fuigo-install.md"}
+	// The needle, as a run that read it would have recorded it: the provenance object is
+	// what `target_read` asks now, and a fixture builds it the way the loop does — by
+	// admitting the document with the text it served (2026-08-26).
+	readNeedle := func() *librarian.Provenance {
+		p := librarian.NewProvenance()
+		p.Admit(needlePath, needleContent)
+		return p
+	}
 
 	cases := []struct {
 		name    string
@@ -76,8 +84,9 @@ func TestCaseGrading(t *testing.T) {
 			res: librarian.Result{
 				RawAnswer: "fuigo was added on July 3, 2026; the changelog says the procedure lives in " +
 					"the project's readme, but no such document is in this project.",
-				Calls:     []librarian.ToolCall{readCall},
-				Citations: []librarian.Citation{{Path: needlePath, Status: librarian.CitationAdmitted}},
+				Calls:      []librarian.ToolCall{readCall},
+				Provenance: readNeedle(),
+				Citations:  []librarian.Citation{{Path: needlePath, Status: librarian.CitationAdmitted}},
 			},
 			correct: true,
 		},

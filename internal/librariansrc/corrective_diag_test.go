@@ -408,11 +408,10 @@ func TestCorrectiveSynthesis(t *testing.T) {
 		if aerr != nil {
 			t.Logf("  [%s] Ask error: %v", name, aerr)
 		}
-		for _, call := range res.Calls {
-			if call.Tool == "read" && !call.Refused {
-				seats = append(seats, call.Path)
-			}
-		}
+		// The seats are the documents the answer drew on, which is the provenance
+		// object's list (2026-08-26); this used to walk the call trace and decide for
+		// itself what counted as a read.
+		seats = append(seats, res.Provenance.Paths()...)
 		// The conditions the reading was taken under, recorded rather than asserted. The
 		// judge's own counters were the librarian trace's while the librarian reranked;
 		// it does not, so what is left to record here is the seats it produced.

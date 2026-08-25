@@ -17,12 +17,19 @@ import (
 // The three answers below are the three real outcomes, and the first two are what the
 // live gate has actually produced.
 
+// recallResult is a run that read the needle, as such a run records itself: the
+// provenance object built the way the loop builds it — Admit, once, with the text the
+// document served — plus the call trace, which is a different fact and still carried
+// (2026-08-26).
 func recallResult(raw string, cites []librarian.Citation) librarian.Result {
+	prov := librarian.NewProvenance()
+	prov.Admit(needlePath, needleContent)
 	return librarian.Result{
-		Answer:    raw,
-		RawAnswer: raw,
-		Calls:     []librarian.ToolCall{{Tool: "read", Path: needlePath}},
-		Citations: cites,
+		Answer:     raw,
+		RawAnswer:  raw,
+		Calls:      []librarian.ToolCall{{Tool: "read", Path: needlePath}},
+		Provenance: prov,
+		Citations:  cites,
 	}
 }
 

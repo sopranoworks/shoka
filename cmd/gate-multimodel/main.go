@@ -238,8 +238,11 @@ func runGate(root, modelKey, displayName string) gateResult {
 	r.NonEmpty = answer != ""
 	r.NoCtrlTokens = !controlTokenRe.MatchString(res.Answer)
 
-	for _, c := range res.Calls {
-		if c.Tool == "read" && !c.Refused && strings.Contains(c.Path, "fuigo") {
+	// Did the needle reach the model? The librarian's provenance object says so
+	// (2026-08-26); this used to walk the call trace and decide for itself, which is a
+	// sixth copy of one rule in a sixth package.
+	for _, p := range res.Provenance.Paths() {
+		if strings.Contains(p, "fuigo") {
 			r.TargetFound = true
 			break
 		}

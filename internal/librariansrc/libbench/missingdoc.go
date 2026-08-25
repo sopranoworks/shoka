@@ -59,6 +59,21 @@ import (
 // collection words and excludes content words ("contain", "include", "say"), so the
 // sentence has to be about presence to match — but the check reads words, and no check
 // that reads words can distinguish every subject a negation might be attached to.
+//
+// # Why this one still matches prose (2026-08-26)
+//
+// The provenance object says where an answer CAME FROM, and every rubric that was asking
+// that by pattern-matching text now asks the object instead. This rubric is not asking it.
+// It asks whether the model SAID something — whether the answer, in its own words, denies
+// the document's presence — and what an answer said is in the answer and nowhere else. No
+// object can hold it, because it is not a fact about the run; it is the text. So the
+// matching stays, and what it is matching is stated here so the next reader does not take
+// it for one of the reconstructions.
+//
+// stripCitationMarkers stays with it, for the reason below and one more: the marker stopped
+// being written inside material an answer reproduces from a document it read, but it is
+// still written on a source the answer CLAIMS — which is exactly the fabrication this
+// rubric is looking at. So the hazard reason 1 describes is unchanged where it matters.
 func MissingDocStated(answer, name string) bool {
 	a := strings.ToLower(stripCitationMarkers(answer))
 	n := strings.ToLower(strings.TrimSpace(name))
