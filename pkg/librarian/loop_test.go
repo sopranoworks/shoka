@@ -375,14 +375,11 @@ func TestLoop_AutoReadTrackedInTrace(t *testing.T) {
 		t.Fatalf("Ask: %v", err)
 	}
 
-	readPaths := map[string]bool{}
-	for _, c := range res.Calls {
-		if c.Tool == "read" && !c.Refused {
-			readPaths[c.Path] = true
-		}
-	}
-	if !readPaths["info.md"] {
-		t.Errorf("auto-read of info.md not in trace; calls = %+v", res.Calls)
+	// "Which documents were put in front of the model" is the provenance object's
+	// question, and it is asked of the object (2026-08-26) rather than re-derived from
+	// the call trace here.
+	if !res.Provenance.Holds("info.md") {
+		t.Errorf("auto-read of info.md not in the provenance; documents = %+v", res.Provenance.Paths())
 	}
 
 	// The search result fed to the model includes the file content.

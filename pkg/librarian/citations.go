@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
-	"slices"
 	"sort"
 	"strings"
 )
@@ -179,30 +178,6 @@ func trailingPathPunct(r rune) bool {
 	return unicodeDash(r)
 }
 
-// dashCandidates resolves the one genuine ambiguity in treating Unicode dashes as path
-// characters: the same character is BOTH the hyphen a model types inside a filename and the
-// punctuation English sets between words.
-//
-// Joining is tried first, because that is the case that was broken — "a‑b‑c.md" is one path.
-// A token that does NOT then end in an extension the corpus uses was a dash acting as
-// punctuation, so it is split back apart and the pieces are offered instead. That recovers
-// the citation from "docs/OPERATIONS.md—the ops doc", which joining alone would swallow
-// whole and drop: its extension would be "md—the", which no corpus has.
-//
-// Tried in this order rather than the reverse because splitting first would break every
-// path that legitimately contains one, which is the entire defect being fixed.
-func dashCandidates(tokens []string, exts map[string]bool) []string {
-	out := make([]string, 0, len(tokens))
-	for _, tok := range tokens {
-		if hasCorpusExt(tok, exts) || !strings.ContainsFunc(tok, unicodeDash) {
-			out = append(out, tok)
-			continue
-		}
-		out = append(out, strings.FieldsFunc(tok, unicodeDash)...)
-	}
-	return out
-}
-
 // hasCorpusExt reports whether a token, read as a path, ends in an extension the corpus uses.
 func hasCorpusExt(tok string, exts map[string]bool) bool {
 	p := strings.TrimRightFunc(tok, trailingPathPunct)
@@ -211,64 +186,150 @@ func hasCorpusExt(tok string, exts map[string]bool) bool {
 }
 
 // citedPath is one distinct document an answer claims to cite: the path to LOOK UP, folded
-// to ASCII dashes, and every raw spelling the answer used for it. The two are kept apart
-// because the lookup must reach the corpus and the marking must reach the reader — marking
-// the folded form would insert a path the answer never contained, and looking up the raw
-// form is what produced the defect this exists to fix.
+// to ASCII dashes, and every PLACE the answer wrote it. The lookup and the places are kept
+// apart because the lookup must reach the corpus and the marking must reach the reader —
+// marking the folded form would insert a path the answer never contained, and looking up
+// the raw form is what produced the defect this exists to fix.
+//
+// The places are byte ranges, recorded here, because here is where they are known. Marking
+// used to search the prose for the token a second time and re-decide its boundaries; it
+// does not, because the extraction that found it kept where it was (2026-08-26).
 type citedPath struct {
 	lookup string
-	raws   []string
+	occ    []Occurrence
 }
 
+// span is one candidate token with the byte range it occupies in the answer.
+type span struct{ start, end int }
+
+// forEachTokenSpan calls fn for each maximal run of path characters, with the byte range it
+// occupies.
+//
+// It replaces strings.FieldsFunc, which returns the pieces and not their places — and a
+// piece without its place is what forced the marker to go looking for it again. It hands
+// them out one at a time rather than collecting them: an answer has a path-shaped token in
+// almost every word, and building a slice of all of them to look at each one in turn is a
+// list nothing needs.
+func forEachTokenSpan(s string, fn func(span)) {
+	start := -1
+	for i, r := range s {
+		if pathRune(r) {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			fn(span{start, i})
+			start = -1
+		}
+	}
+	if start >= 0 {
+		fn(span{start, len(s)})
+	}
+}
+
+// forEachDashPiece resolves the one genuine ambiguity in treating Unicode dashes as path
+// characters — the same character is BOTH the hyphen a model types inside a filename and
+// the punctuation English sets between words — over spans rather than over strings.
+//
+// Joining is tried first by the caller, because that is the case that was broken:
+// "a‑b‑c.md" is one path. A token that does NOT end in an extension the corpus uses was a
+// dash acting as punctuation, so it is split back apart here and the pieces are offered
+// instead — each piece keeping the range it occupies, so a citation recovered from
+// "docs/OPERATIONS.md—the ops doc" is still markable exactly where it stands.
+func forEachDashPiece(s string, sp span, fn func(span)) {
+	tok := s[sp.start:sp.end]
+	start := -1
+	for i, r := range tok {
+		if !unicodeDash(r) {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			fn(span{sp.start + start, sp.start + i})
+			start = -1
+		}
+	}
+	if start >= 0 {
+		fn(span{sp.start + start, sp.end})
+	}
+}
+
+// place is one occurrence, named by where it sits in the extraction's own output: which
+// cited path, and which of that path's occurrences.
+//
+// The extraction walks the answer once, left to right, so the places come out in the order
+// the answer wrote them. Marking walks them in that order and never sorts — a consumer that
+// sorts what it was handed is the shape internal/archlint forbids one scope up, and it
+// would be no better here.
+type place struct{ path, occ int }
+
 // extractCitedPaths finds the distinct path-like tokens in an answer whose extension the
-// corpus uses, in order of first appearance.
+// corpus uses, in order of first appearance, each with every place it stands — and the
+// flat list of those places, in the order the answer wrote them.
 //
 // The token must look like a path a corpus lookup could resolve: no scheme, no absolute
 // or parent-relative form, and an extension the corpus has shown. Trailing sentence
 // punctuation is trimmed, because "see docs/OPERATIONS.md." is a citation followed by a
 // full stop and not a path ending in a dot.
-func extractCitedPaths(answer string, exts map[string]bool) []citedPath {
+func extractCitedPaths(answer string, exts map[string]bool) ([]citedPath, []place) {
 	if len(exts) == 0 {
-		return nil
+		return nil, nil
 	}
 	var out []citedPath
+	var order []place
 	at := map[string]int{}
-	for _, tok := range dashCandidates(strings.FieldsFunc(answer,
-		func(r rune) bool { return !pathRune(r) }), exts) {
-		// Judged on the RAW token, before any trimming: a traversal or an absolute path
-		// cannot resolve in a corpus, and trimming first would quietly turn `../other/x.md`
-		// into a DIFFERENT path and then check that one instead.
+	consider := func(sp span) {
+		tok := answer[sp.start:sp.end]
+		// Judged on the RAW token, before any trimming: a traversal or an absolute
+		// path cannot resolve in a corpus, and trimming first would quietly turn
+		// `../other/x.md` into a DIFFERENT path and then check that one instead.
 		if strings.Contains(tok, "..") || strings.HasPrefix(tok, "/") || strings.Contains(tok, "//") {
-			continue
+			return
 		}
 		// Only TRAILING punctuation is trimmed. A leading dot is part of the name —
 		// `.github/workflows/ci.yml` is a real path, and trimming it would check
 		// `github/workflows/ci.yml`, which is not the path that was cited.
 		raw := strings.TrimRightFunc(tok, trailingPathPunct)
 		if raw == "" {
-			continue
+			return
 		}
 		p := asciiDashes(raw)
 		ext := strings.ToLower(strings.TrimPrefix(path.Ext(p), "."))
 		if ext == "" || !exts[ext] {
-			continue
+			return
 		}
 		// A bare extension ("md") or a token that is only an extension is not a path.
 		if len(p) <= len(ext)+1 {
-			continue
+			return
 		}
-		// Distinct DOCUMENTS, not distinct spellings: a path written once plainly and once
-		// with typographic dashes is one citation, and both spellings must be markable.
-		if i, ok := at[p]; ok {
-			if !slices.Contains(out[i].raws, raw) {
-				out[i].raws = append(out[i].raws, raw)
-			}
-			continue
+		o := Occurrence{Start: sp.start, End: sp.start + len(raw), Raw: raw}
+		// Distinct DOCUMENTS, not distinct spellings: a path written once plainly and
+		// once with typographic dashes is one citation, and every place is markable.
+		i, ok := at[p]
+		if !ok {
+			i = len(out)
+			at[p] = i
+			out = append(out, citedPath{lookup: p})
 		}
-		at[p] = len(out)
-		out = append(out, citedPath{lookup: p, raws: []string{raw}})
+		order = append(order, place{path: i, occ: len(out[i].occ)})
+		out[i].occ = append(out[i].occ, o)
 	}
-	return out
+	forEachTokenSpan(answer, func(whole span) {
+		tok := answer[whole.start:whole.end]
+		// Joined first, because a path whose own hyphens are typographic is one path;
+		// split only when the join produced an extension no corpus has, which is the
+		// dash acting as punctuation.
+		if hasCorpusExt(tok, exts) || !strings.ContainsFunc(tok, unicodeDash) {
+			consider(whole)
+			return
+		}
+		forEachDashPiece(answer, whole, consider)
+	})
+	return out, order
 }
 
 // verifyCitations checks every path an answer cites and marks the ones the corpus does not
@@ -279,17 +340,24 @@ func extractCitedPaths(answer string, exts map[string]bool) []citedPath {
 // cited. One line is requested rather than the file, because the question is whether the
 // document resolves, not what it says.
 //
-// admitted is the set of paths this answer's transcript actually holds. It comes from the
-// loop's own call trace, so "admitted" is a fact about the run rather than a claim.
-func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, admitted []string, log *slog.Logger) (string, []Citation) {
+// # What the object changed here, and what it did not (2026-08-26)
+//
+// The VERDICT is unchanged, deliberately: admitted, present-but-unread, absent, decided the
+// same way, so nothing that was decided correctly before is decided differently now. The
+// extraction stays too, and it stays for a reason that does not go away — a model can name
+// a document it never read, and no object can tell you what an answer chose to write.
+//
+// What changed is what the check can SEE. The provenance object holds what each admitted
+// document put in front of the model, so an occurrence can be asked whether it lies inside
+// material the answer reproduced from one of them. That verdict rides on the occurrence,
+// and the marker reads it: a name being CARRIED out of a document's own sentence is no
+// longer annotated as though the answer had offered it as a source. Before this, the marker
+// wrote inside a quotation and made the answer misquote a document that is present.
+func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, prov *Provenance, log *slog.Logger) (string, []Citation) {
 	if strings.TrimSpace(answer) == "" || c == nil {
 		return answer, nil
 	}
-	adm := map[string]bool{}
-	for _, p := range admitted {
-		adm[p] = true
-	}
-	cited := extractCitedPaths(answer, citationExtensions(admitted))
+	cited, order := extractCitedPaths(answer, prov.extensions())
 	if len(cited) == 0 {
 		return answer, nil
 	}
@@ -300,12 +368,13 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, adm
 	}
 
 	cites := make([]Citation, 0, len(cited))
-	marked := answer
-	for _, cp := range cited {
+	fabricated := make(map[int]bool, len(cited))
+	for i := range cited {
+		cp := &cited[i]
 		p := cp.lookup
 		st := CitationAbsent
 		switch {
-		case adm[p]:
+		case prov.Holds(p):
 			st = CitationAdmitted
 		default:
 			if _, _, err := g.Resolve(p, false); err == nil {
@@ -314,15 +383,22 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, adm
 				}
 			}
 		}
-		cites = append(cites, Citation{Path: p, Status: st})
-		if st == CitationAbsent {
-			// Marked at every spelling the answer used, because the reader has to see the
-			// marker beside the path they are reading.
-			for _, raw := range cp.raws {
-				marked = markCitation(marked, raw)
-			}
+		// Asked of every occurrence, whatever the verdict: where a path stands is a fact
+		// about the answer, and a reader of the object should not have to know that only
+		// the absent ones were looked at.
+		for j := range cp.occ {
+			o := &cp.occ[j]
+			o.Reproduced = prov.reproduces(wordWindow(answer, o.Start, o.End))
 		}
+		prov.record(p, cp.occ)
+		cites = append(cites, Citation{Path: p, Status: st})
+		// Marked at every place the answer wrote it, because the reader has to see the
+		// marker beside the path they are reading — EXCEPT where the answer is
+		// reproducing a document it read, which is not a citation being offered and where
+		// a bracket would falsify a quotation.
+		fabricated[i] = st == CitationAbsent
 	}
+	marked := markCitations(answer, cited, order, fabricated)
 
 	var absent, unread []string
 	for _, ct := range cites {
@@ -352,47 +428,45 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, adm
 	return marked, cites
 }
 
-// markCitation appends the marker to each occurrence of p that is not already marked.
+// markCitations inserts the marker after each place that needs one, in one pass.
 //
-// Occurrences are matched on a path BOUNDARY so a citation of `a/b.md` does not also mark
-// the inside of `x/a/b.md`, and so the same path cited three times is marked three times
-// rather than once.
-func markCitation(s, p string) string {
+// # What it stopped doing (2026-08-26)
+//
+// It used to be handed a PATH and go looking for it: every substring match, each one
+// re-judged for a path boundary so that `a/b.md` was not marked inside `x/a/b.md`, and each
+// one checked for a marker already following it so that marking twice was marking once.
+// All three were the cost of having thrown away where the token stood. The extraction keeps
+// that now, so this walks the places it was given, in the order the answer wrote them, and
+// inserts. The boundary is structural — a token span is a maximal run of path characters,
+// so `x/a/b.md` was never the same occurrence as `a/b.md` — and idempotence is not a
+// property it needs, because it visits a place once.
+//
+// It does not sort. `order` is the extraction's own left-to-right walk, so the places
+// arrive ascending; re-ordering what it was handed is the shape internal/archlint forbids
+// of a search answer's consumer, and the reason is the same one here.
+func markCitations(answer string, cited []citedPath, order []place, absent map[int]bool) string {
 	var b strings.Builder
-	rest := s
-	for {
-		i := strings.Index(rest, p)
-		if i < 0 {
-			b.WriteString(rest)
-			return b.String()
+	at := 0
+	for _, pl := range order {
+		if pl.path >= len(cited) || !absent[pl.path] {
+			continue
 		}
-		end := i + len(p)
-		// Left boundary: the character before must not be a path character, or this is a
-		// suffix of a longer path. Right boundary likewise, except that a following
-		// marker means it is already marked.
-		leftOK := i == 0 || !pathRune(rune(rest[i-1]))
-		rightOK := end == len(rest) || !pathRune(rune(rest[end]))
-		b.WriteString(rest[:end])
-		if leftOK && rightOK && !strings.HasPrefix(rest[end:], citationMarker) {
-			b.WriteString(citationMarker)
+		o := cited[pl.path].occ[pl.occ]
+		if o.Reproduced || o.End < at || o.End > len(answer) {
+			continue
 		}
-		rest = rest[end:]
+		if b.Cap() == 0 {
+			b.Grow(len(answer) + len(citationMarker))
+		}
+		b.WriteString(answer[at:o.End])
+		b.WriteString(citationMarker)
+		at = o.End
 	}
-}
-
-// readPaths returns the distinct documents a run actually admitted, in first-read order.
-// It is the same derivation the MCP tool uses for `sources`, kept here so the citation
-// check and the reported sources can never disagree about what was read.
-func readPaths(calls []ToolCall) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, c := range calls {
-		if c.Tool == "read" && !c.Refused && c.Path != "" && !seen[c.Path] {
-			seen[c.Path] = true
-			out = append(out, c.Path)
-		}
+	if at == 0 {
+		return answer
 	}
-	return out
+	b.WriteString(answer[at:])
+	return b.String()
 }
 
 // CitationSummary renders the verdicts for a log line or a test failure message.

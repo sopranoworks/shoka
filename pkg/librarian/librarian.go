@@ -99,9 +99,20 @@ type Result struct {
 	Calls     []ToolCall
 	Trace     Trace // structural facts about how the answer was produced
 
+	// Provenance is where the answer came from: the documents the loop put in front of
+	// the model, what each of them served, every path retrieval surfaced, and where each
+	// cited path stands in the answer (see provenance.go). It is built AS the loop
+	// serves, by the one thing that is there when each of those becomes true, and it is
+	// passed — no consumer assembles its own.
+	//
+	// It is not the same fact as Citations and does not overlap it: this is what the
+	// LOOP served, those are what the ANSWER claims, and the second is decided against
+	// the first.
+	Provenance *Provenance
+
 	// Citations is every path written INTO the answer text, with what checking it
 	// against the corpus established (see citations.go). It is a different thing from
-	// the documents the run read: those are in Calls and are true by construction,
+	// the documents the run read — those are Provenance's, and are true by construction —
 	// whereas these are the model's claims about what it is quoting, and 4 of 49 of
 	// them were measured to name documents that do not exist.
 	//
@@ -752,13 +763,14 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 	// inside a harmony artifact is never checked or marked) and before the Result is
 	// built. A fabricated citation is decidable in one lookup and must not leave here
 	// looking like a real one.
-	stripped, cites := verifyCitations(ctx, corpus, guard, stripped, readPaths(calls), l.logger())
+	stripped, cites := verifyCitations(ctx, corpus, guard, stripped, mem.provenance(), l.logger())
 
 	res := Result{
-		Answer:    stripped,
-		RawAnswer: answer,
-		Calls:     calls,
-		Citations: cites,
+		Answer:     stripped,
+		RawAnswer:  answer,
+		Calls:      calls,
+		Provenance: mem.provenance(),
+		Citations:  cites,
 		Trace: Trace{
 			Steps:           lt.Steps,
 			BudgetExhausted: lt.BudgetExhausted,

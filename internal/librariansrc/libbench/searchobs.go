@@ -35,6 +35,20 @@ type SearchEvent struct {
 	// SearchFilesHybrid. Scores are computed in internal/storage and dropped at the
 	// librarian seam, so this is the only way to see them without widening that seam —
 	// which 497c8dc §0 declined to do for want of exactly this evidence.
+	//
+	// THAT REASON HAS EXPIRED, and is left standing here with this note rather than acted
+	// on (2026-08-26, whose directive asked the question and said not to answer it with a
+	// deletion). The seam carries the scores now: librarian.Hit gained Lexical and
+	// Similarity when the recency slot needed to ask whether a candidate was about the
+	// question, and this observer wraps the Corpus, so it already SEES both on every hit
+	// it records. TopSim, MinSim, SpreadSim, TopLexical, LexicalHits, ScoredHits and
+	// HasScores are all computable from `hits` without a second search. Only
+	// ReplayReturn — how many rows existed BEFORE the librarian's trim — needs anything
+	// the seam does not carry, and the answer's own Truncated says whether there were
+	// more (Corpus.TruncatedLastSearch).
+	//
+	// What that costs today is a second hybrid search per search, on every generated
+	// run, for a number the wrapper is holding.
 	HasScores  bool    `json:"has_scores"`
 	TopSim     float64 `json:"top_similarity"`
 	MinSim     float64 `json:"min_similarity"`

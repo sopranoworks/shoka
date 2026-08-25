@@ -1,8 +1,6 @@
 package librarian
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"sort"
 	"sync"
@@ -51,21 +49,21 @@ import (
 // loop from an empty transcript, so nothing has been served yet and the memo must start
 // empty too. A nil *servedMemo is valid and inert at every call site — that is the
 // fail-open path, and with it the tools behave exactly as they did before this existed.
+//
+// # What it is now, and what it stopped being (2026-08-26)
+//
+// It used to hold its own record of what had been served: a set of (path, hash-of-bytes)
+// keys, a set of paths, and a set of paths retrieval had returned. Every one of those is a
+// fact about where an answer came from, and provenance.go is where that fact lives now, so
+// this type holds the PROVENANCE and its own four counters and nothing else. The hash went
+// with the duplication: it existed to answer "have these bytes been served" without keeping
+// the bytes, and the object keeps them.
 type servedMemo struct {
 	mu sync.Mutex
 
-	// passages keys an admission by (path, hash of the bytes delivered) — see
-	// passageKey. A different span of the same file is new material and is admitted;
-	// the same bytes under different arguments are not.
-	passages map[string]bool
-
-	// docs is every path some body of which is in the transcript, for held().
-	docs map[string]bool
-
-	// surfaced is every path any search has RETURNED, whether or not it was read.
-	// It answers a different question from docs — "has retrieval seen this at all" —
-	// and is what novelty is measured against.
-	surfaced map[string]bool
+	// prov is where the answer came from — the documents served, what each served, and
+	// every path retrieval returned. It outlives this memo: Ask hands it to the Result.
+	prov *Provenance
 
 	searches   int // searches observed
 	barren     int // consecutive searches that surfaced nothing new
@@ -73,61 +71,39 @@ type servedMemo struct {
 	suppressed int // characters not sent because of those suppressions
 }
 
-func newServedMemo() *servedMemo {
-	return &servedMemo{
-		passages: map[string]bool{},
-		docs:     map[string]bool{},
-		surfaced: map[string]bool{},
-	}
-}
+func newServedMemo() *servedMemo { return &servedMemo{prov: NewProvenance()} }
 
-// passageKey identifies one admission by the BYTES delivered, not by the arguments that
-// asked for them.
-//
-// Keying on (path, offset, limit) was tried first and leaks: the model asked for
-// `{"path":"…","offset":0,"limit":200}` where the auto-read had already delivered the
-// whole file, and since a 200-line limit on a shorter document returns exactly the same
-// text, the transcript received the identical body a second and a third time under a
-// different spelling. Two requests that produce the same bytes are the same admission
-// however they were phrased, and two that produce different bytes — a genuinely different
-// span of a large document — are different however similar the phrasing.
-func passageKey(path string, content []byte) string {
-	sum := sha256.Sum256(content)
-	return fmt.Sprintf("%s\x00%s", path, hex.EncodeToString(sum[:8]))
+// provenance is the object this memo built. Nil-safe, like everything here.
+func (m *servedMemo) provenance() *Provenance {
+	if m == nil {
+		return nil
+	}
+	return m.prov
 }
 
 // admit records an intent to put this passage in front of the model and reports
 // whether it is the FIRST time. A false return means the transcript already holds
 // these bytes and the caller should send a marker instead.
 //
-// It also records the suppressed size, so the saving is a measured number in the trace
-// rather than a claim in a comment.
+// The decision is the object's — it holds what was served, so it can compare — and what is
+// kept here is the count and the size, which are facts about the SAVING and not about the
+// answer's sources.
 func (m *servedMemo) admit(path string, content []byte) bool {
 	if m == nil {
 		return true
 	}
+	if m.prov.Admit(path, string(content)) {
+		return true
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	k := passageKey(path, content)
-	if m.passages[k] {
-		m.redundant++
-		m.suppressed += len(content)
-		return false
-	}
-	m.passages[k] = true
-	m.docs[path] = true
-	return true
+	m.redundant++
+	m.suppressed += len(content)
+	return false
 }
 
 // held reports whether any body of this document is already in the transcript.
-func (m *servedMemo) held(path string) bool {
-	if m == nil {
-		return false
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.docs[path]
-}
+func (m *servedMemo) held(path string) bool { return m.provenance().Holds(path) }
 
 // suppress records that an admission was skipped because held() was already true. It
 // exists so the auto-read path — which decides BEFORE reading, and therefore never
@@ -138,15 +114,12 @@ func (m *servedMemo) held(path string) bool {
 // what crosses the boundary: the recency place is chosen inside the search derivation now
 // (internal/storage/search.C.reading), and a question's field is a value — a predicate
 // handed across would let this memo change under a derivation that had already begun.
+//
+// Sorted, because what crosses is a request's field and the object's order is the order the
+// loop happened to serve in — a value that differs run to run for no reason is a value a
+// derivation can differ on.
 func (m *servedMemo) heldPaths() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]string, 0, len(m.docs))
-	for p := range m.docs {
-		out = append(out, p)
-	}
-	// Sorted, because a map's iteration order is not a fact about anything and a
-	// request built from one would differ run to run for no reason.
+	out := m.provenance().Paths()
 	sort.Strings(out)
 	return out
 }
@@ -178,16 +151,10 @@ func (m *servedMemo) noteSearch(paths []string) int {
 	if m == nil {
 		return 0
 	}
+	novel := m.prov.Surface(paths)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.searches++
-	novel := 0
-	for _, p := range paths {
-		if !m.surfaced[p] {
-			m.surfaced[p] = true
-			novel++
-		}
-	}
 	switch {
 	case len(paths) == 0:
 		// Says nothing about convergence. It must not extend a run — and it must not
@@ -235,14 +202,17 @@ func (m *servedMemo) converged() bool {
 	return m.searches >= minSearchesBeforeConverged && m.barren >= barrenRun
 }
 
-// stat returns the counters for the trace and the log line.
+// stat returns the counters for the trace and the log line. `distinct` is the object's —
+// it is the number of documents the answer drew on, and asking anything else for it would
+// be a second count of the same thing.
 func (m *servedMemo) stat() (distinct, searches, redundant, suppressed int) {
 	if m == nil {
 		return 0, 0, 0, 0
 	}
+	n := m.prov.count()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return len(m.docs), m.searches, m.redundant, m.suppressed
+	return n, m.searches, m.redundant, m.suppressed
 }
 
 // alreadyServedMarker stands in for a body the transcript already holds.

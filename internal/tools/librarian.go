@@ -27,17 +27,23 @@ type AskTheLibrarianInput struct {
 	ScopeHint   string `json:"scope_hint,omitempty" jsonschema:"optional, a sub-path or topic to focus the search on"`
 }
 
-type AskTheLibrarianSource struct {
-	Path    string `json:"path"`
-	Snippet string `json:"snippet,omitempty"`
-}
+// AskTheLibrarianSource is one document the librarian read into this answer.
+//
+// It is an ALIAS for librarian.Document, and the alias is the point — the same one
+// storage.SearchMatch makes on the row side. This layer used to declare its own struct and
+// fill it field by field from the librarian's call trace, which is a second derivation of
+// where an answer came from and a second thing to drift; there is one object now and it is
+// passed. An alias is the same type, not a conversion, so the compiler stops a divergence
+// rather than a test catching one. The wire shape is unchanged (2026-08-26).
+type AskTheLibrarianSource = librarian.Document
 
 // AskTheLibrarianCitation is one path the answer text cites, plus what checking it
 // against the project established. See AskTheLibrarianOutput.Citations.
-type AskTheLibrarianCitation struct {
-	Path   string `json:"path"`
-	Status string `json:"status"` // admitted | present_not_read | absent
-}
+//
+// An ALIAS for librarian.Citation, for the same reason and on the same terms: the verdict
+// is reached where the corpus and the transcript are, and this layer carries it rather than
+// re-typing it. `status` is one of admitted | present_not_read | absent, unchanged.
+type AskTheLibrarianCitation = librarian.Citation
 
 // kindEmptyAnswer marks the one AskTheLibrarianOutput.Kind value that is not a
 // backend-health classification: the backend answered, but with nothing usable.
@@ -50,9 +56,11 @@ type AskTheLibrarianOutput struct {
 	// calling agent's context is not filled (B-73).
 	Answer string `json:"answer"`
 
-	// Sources are the documents the librarian ACTUALLY READ, taken from its call
-	// trace. Every entry is true by construction — the loop opened the file — so this
-	// list never needs checking and never carries an unverified path.
+	// Sources are the documents the librarian ACTUALLY READ, as the librarian's own
+	// provenance object recorded them while it served them. Every entry is true by
+	// construction — the loop opened the file — so this list never needs checking and
+	// never carries an unverified path. Distinct: a document read twice is one source,
+	// which is the object's rule and no longer this layer's opinion.
 	Sources []AskTheLibrarianSource `json:"sources,omitempty"`
 
 	// Citations are the paths written into the ANSWER TEXT, each with the result of
@@ -204,31 +212,17 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 			IgnorePatterns: librarianIgnore,
 			Corpus:         corpus,
 		})
-		// Surface the files the librarian actually read as sources (read-only trace).
-		// Built before the error branches because an empty synthesis still has them:
-		// retrieval succeeded and only the answer is missing, so the caller is told
-		// what WAS read rather than being handed a bare failure.
-		sourcesOf := func(res librarian.Result) []AskTheLibrarianSource {
-			var sources []AskTheLibrarianSource
-			seen := map[string]bool{}
-			for _, c := range res.Calls {
-				if c.Tool == "read" && !c.Refused && c.Path != "" && !seen[c.Path] {
-					seen[c.Path] = true
-					sources = append(sources, AskTheLibrarianSource{Path: c.Path})
-				}
-			}
-			return sources
-		}
-		// The citation verdicts travel verbatim from the librarian, which is the only
-		// layer that knows what was admitted and can ask the corpus. Nothing is
-		// re-derived here — a second derivation is a second thing to drift.
-		citationsOf := func(res librarian.Result) []AskTheLibrarianCitation {
-			var out []AskTheLibrarianCitation
-			for _, c := range res.Citations {
-				out = append(out, AskTheLibrarianCitation{Path: c.Path, Status: string(c.Status)})
-			}
-			return out
-		}
+		// The files the librarian actually read are the provenance object's, and this
+		// layer READS it (2026-08-26). It used to walk Result.Calls and build its own
+		// list — one of four places that did, and the four disagreed about whether a
+		// document read twice is one source or two. The object answers that once, where
+		// the serving happens, and it is still available on an empty synthesis for the
+		// reason this list was always built early: retrieval succeeded and only the
+		// answer is missing, so the caller is told what WAS read rather than handed a
+		// bare failure.
+		//
+		// The citation verdicts travel verbatim for the same reason: the librarian is
+		// the only layer that knows what was admitted and can ask the corpus.
 
 		// An empty synthesis is NOT a backend failure: the backend answered, it just
 		// answered with nothing. Classifying it through llm.ClassifyError would
@@ -245,7 +239,7 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 					"budget_exhausted", res.Trace.BudgetExhausted,
 					"forced_final", res.Trace.ForcedFinal,
 					"max_context_chars", res.Trace.MaxContextChars,
-					"sources", len(sourcesOf(res)))
+					"sources", len(res.Provenance.Documents()))
 			}
 			return &mcp.CallToolResult{
 					Content: []mcp.Content{&mcp.TextContent{Text: "librarian failed: empty_answer: " +
@@ -253,7 +247,7 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 						"or fewer documents"}},
 					IsError: true,
 				}, AskTheLibrarianOutput{
-					Sources:   sourcesOf(res),
+					Sources:   res.Provenance.Documents(),
 					Kind:      kindEmptyAnswer,
 					Detail:    "the corpus was read but the model returned no answer",
 					Retryable: true,
@@ -275,13 +269,13 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 					"namespace", input.Namespace, "project", input.ProjectName,
 					"steps", res.Trace.Steps,
 					"tool_calls", len(res.Calls),
-					"sources", len(sourcesOf(res)))
+					"sources", len(res.Provenance.Documents()))
 			}
 		}
 		return nil, AskTheLibrarianOutput{
 			Answer:              res.Answer,
-			Sources:             sourcesOf(res),
-			Citations:           citationsOf(res),
+			Sources:             res.Provenance.Documents(),
+			Citations:           res.Citations,
 			SearchedAndNotFound: res.Trace.SearchExhausted,
 		}, nil
 	}

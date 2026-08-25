@@ -100,11 +100,9 @@ func seatRun(ctx context.Context, t *testing.T, s *storage.FSGitStorage,
 		Question: question, Root: root, IgnorePatterns: []string{".shoka*"}, Corpus: c,
 	})
 	require.NoError(t, err)
-	for _, call := range res.Calls {
-		if call.Tool == "read" && !call.Refused {
-			seats = append(seats, call.Path)
-		}
-	}
+	// The seats are the provenance object's documents (2026-08-26), not a fresh walk of
+	// the call trace.
+	seats = append(seats, res.Provenance.Paths()...)
 	return seats
 }
 

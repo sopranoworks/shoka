@@ -379,6 +379,31 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 // tool renders one hit per line under "Other results", so an embedded newline
 // would read as two results. A span that could not be read keeps the honest zero
 // and the old label rather than an invented position.
+//
+// # Why the conversion exists at all (asked, 2026-08-26)
+//
+// The row side does not convert: storage.SearchMatch is an ALIAS of search.Match, so the
+// MCP payload and the WebSocket frame carry the path's own type. This is the one place a
+// row is rebuilt field by field, and the question is whether it has to be.
+//
+// It does, and the reason is structural rather than a matter of taste. `pkg/` is its own Go
+// module (`github.com/sopranoworks/shoka/pkg`) and it does not require the root module;
+// `internal/storage/search` lives in the root module and is `internal/` besides. So
+// librarian.Hit cannot be an alias of search.Match without inverting the module dependency
+// — the librarian would have to depend on the product it is injected into.
+//
+// What Hit holds that Match cannot, field by field:
+//
+//	Modified    the document's git commit time, filled by populateModified from the STORE
+//	            below. A search row has no such field and should not: recency is the
+//	            product's record, not the answer's.
+//	Resembles   HitResemblance, a pkg-side type; the same fact, in the module that can name it.
+//
+// And what it holds that Match also holds — Path, Snippet, Offset, Lexical, Similarity,
+// ChunkOffset, and now Match — is carried across one for one, which is what makes the
+// conversion a translation and not a filter. The rule for this boundary is therefore not
+// "carry what the consumer wants" but "carry everything, and say why anything does not
+// cross"; before this commit the row's own provenance did not cross and nothing said so.
 func hitsFromMatches(ms []storage.SearchMatch) []librarian.Hit {
 	hits := make([]librarian.Hit, 0, len(ms))
 	for _, m := range ms {
@@ -389,6 +414,11 @@ func hitsFromMatches(ms []storage.SearchMatch) []librarian.Hit {
 		h := librarian.Hit{
 			Path: m.Path, Snippet: m.Snippet, Offset: m.Offset,
 			Lexical: m.Lexical, Similarity: m.Similarity,
+			// Which retrieval found it. The row calls this its provenance and it was
+			// read here and thrown away until 2026-08-26 — the adapter used it to
+			// reshape a snippet and did not carry it, so the one fact the path names
+			// "provenance" was the one fact that stopped at this boundary.
+			Match: m.Match,
 			// The best chunk's line, which for an exact hit is a different place from
 			// the substring's line. Carried for the reranker's second window; nothing
 			// reads it for display.
