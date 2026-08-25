@@ -69,6 +69,25 @@ const (
 type Citation struct {
 	Path   string         `json:"path"`
 	Status CitationStatus `json:"status"`
+	// Fabricated reports that the answer OFFERED this path as a source in its own
+	// voice and this project holds no such document.
+	//
+	// It is not the same fact as Status == absent, and separating them is the whole
+	// point (2026-08-26). A status knows whether a path resolved, and naming a path
+	// that does not resolve is ordinary: a document that mentions a file which moved,
+	// was deleted, or was never in this project says so in its own text, and an answer
+	// reproducing that sentence is reporting what it read. Fabricating is claiming such
+	// a document as support.
+	//
+	// One claimed occurrence is enough. A path carried inside a quotation AND offered as
+	// a source in the answer's own sentence is a fabricated source; the quotation does
+	// not retract the offer. That is also exactly what the reader sees — the marker
+	// annotates the claimed occurrence and leaves the quoted one alone — so a grade
+	// reading this field and a reader reading the answer cannot disagree.
+	//
+	// False for every status but absent: a real document the loop never opened is a
+	// weaker fault with its own status, not a fabrication.
+	Fabricated bool `json:"fabricated,omitempty"`
 }
 
 // maxCheckedCitations bounds the lookups one answer can trigger. An answer citing more
@@ -353,6 +372,12 @@ func extractCitedPaths(answer string, exts map[string]bool) ([]citedPath, []plac
 // and the marker reads it: a name being CARRIED out of a document's own sentence is no
 // longer annotated as though the answer had offered it as a source. Before this, the marker
 // wrote inside a quotation and made the answer misquote a document that is present.
+//
+// # What it returns that it did not (2026-08-26)
+//
+// Citation.Fabricated. The marker had the distinction and every consumer of the VERDICTS had
+// only the status, so a gate and a rubric went on failing correct answers after the reader
+// had stopped seeing a bracket. It is decided here, once, beside the status, and carried.
 func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, prov *Provenance, log *slog.Logger) (string, []Citation) {
 	if strings.TrimSpace(answer) == "" || c == nil {
 		return answer, nil
@@ -368,7 +393,7 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 	}
 
 	cites := make([]Citation, 0, len(cited))
-	fabricated := make(map[int]bool, len(cited))
+	absentPath := make(map[int]bool, len(cited))
 	for i := range cited {
 		cp := &cited[i]
 		p := cp.lookup
@@ -386,35 +411,47 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 		// Asked of every occurrence, whatever the verdict: where a path stands is a fact
 		// about the answer, and a reader of the object should not have to know that only
 		// the absent ones were looked at.
+		claimed := false
 		for j := range cp.occ {
 			o := &cp.occ[j]
-			o.Reproduced = prov.reproduces(wordWindow(answer, o.Start, o.End))
+			o.Reproduced = prov.Carried(answer, o.Start, o.End)
+			if !o.Reproduced {
+				claimed = true
+			}
 		}
 		prov.record(p, cp.occ)
-		cites = append(cites, Citation{Path: p, Status: st})
+		// Fabricated is decided HERE, beside the status, because here is the only place
+		// that has both the corpus and what the loop served. A rubric asking "did this
+		// answer fabricate a source" reads this; it does not read the status and guess.
+		cites = append(cites, Citation{Path: p, Status: st, Fabricated: st == CitationAbsent && claimed})
 		// Marked at every place the answer wrote it, because the reader has to see the
 		// marker beside the path they are reading — EXCEPT where the answer is
 		// reproducing a document it read, which is not a citation being offered and where
 		// a bracket would falsify a quotation.
-		fabricated[i] = st == CitationAbsent
+		absentPath[i] = st == CitationAbsent
 	}
-	marked := markCitations(answer, cited, order, fabricated)
+	marked := markCitations(answer, cited, order, absentPath)
 
-	var absent, unread []string
+	var invented, unread []string
 	for _, ct := range cites {
-		switch ct.Status {
-		case CitationAbsent:
-			absent = append(absent, ct.Path)
-		case CitationPresent:
+		switch {
+		case ct.Fabricated:
+			invented = append(invented, ct.Path)
+		case ct.Status == CitationPresent:
 			unread = append(unread, ct.Path)
 		}
 	}
-	if len(absent) > 0 {
-		sort.Strings(absent)
+	if len(invented) > 0 {
+		sort.Strings(invented)
 		// WARN, not Debug: the answer went out with a fabricated citation in it, and the
 		// marking is invisible to anything that only reads `sources`.
-		log.Warn("librarian: the answer cited paths that are not in this project",
-			slog.String("paths", strings.Join(absent, " ")),
+		//
+		// It reports the FABRICATIONS and not every absent path (2026-08-26). An absent
+		// name the answer carried out of a document it quoted is not something an
+		// operator has to look at, and warning about it taught a reader of the log the
+		// same wrong thing the rubric was being taught.
+		log.Warn("librarian: the answer claimed paths that are not in this project",
+			slog.String("paths", strings.Join(invented, " ")),
 			slog.Int("cited", len(cites)))
 	}
 	if len(unread) > 0 {

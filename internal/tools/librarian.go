@@ -42,7 +42,9 @@ type AskTheLibrarianSource = librarian.Document
 //
 // An ALIAS for librarian.Citation, for the same reason and on the same terms: the verdict
 // is reached where the corpus and the transcript are, and this layer carries it rather than
-// re-typing it. `status` is one of admitted | present_not_read | absent, unchanged.
+// re-typing it. `status` is one of admitted | present_not_read | absent, unchanged; the
+// alias is also why the `fabricated` field added on 2026-08-26 reached this surface without
+// anything here being edited to carry it.
 type AskTheLibrarianCitation = librarian.Citation
 
 // kindEmptyAnswer marks the one AskTheLibrarianOutput.Kind value that is not a
@@ -72,7 +74,13 @@ type AskTheLibrarianOutput struct {
 	// Status is one of:
 	//   admitted         — the document was read into this answer's transcript
 	//   present_not_read — the document is in the project, but was not read here
-	//   absent           — no such document in the project; the answer text marks it
+	//   absent           — no such document in the project
+	//
+	// Fabricated is the narrower fact and the one to branch on: the answer OFFERED
+	// this path as a source in its own voice and the project holds no such document.
+	// Only a fabricated path is marked in the answer text. An `absent` path that is
+	// not fabricated is a name the answer carried out of a document it read and
+	// quoted — ordinary, and not a claim the answer made (2026-08-26).
 	//
 	// Empty when the answer cites nothing, or when nothing was read and so the corpus
 	// has taught no extension to recognise a citation by. Empty therefore means "no

@@ -95,6 +95,13 @@ func TestProvenance_ACarriedNameIsNotAClaimedSource(t *testing.T) {
 	// source.
 	assert.NotContains(t, marked, citationMarker)
 	assert.Equal(t, carriedAnswer, marked, "an answer that quotes what it read comes back as it was written")
+
+	// And the verdict a rubric reads (2026-08-26). Absent, because the corpus does not
+	// hold it; NOT fabricated, because the answer never offered it as a source. The two
+	// facts are separate for exactly this case, and a rubric asking about fabrication
+	// reads the second one.
+	assert.False(t, fabricatedOf(cites, "README.md"),
+		"a name carried out of a document the answer quotes is not a source it claimed")
 }
 
 // TestProvenance_AClaimedSourceIsStillMarked is the other direction, and the one that keeps
@@ -111,6 +118,62 @@ func TestProvenance_AClaimedSourceIsStillMarked(t *testing.T) {
 		"the answer wrote this sentence; no document it read contains these words")
 	assert.Contains(t, marked, "README.md"+citationMarker,
 		"a source the answer claims and the corpus does not hold is still marked")
+	assert.True(t, fabricatedOf(cites, "README.md"),
+		"and the verdict a rubric reads says the same thing the reader is shown")
+}
+
+// fabricatedOf is the verdict a rubric reads: did the answer offer this path as a source
+// this project does not hold.
+func fabricatedOf(cites []Citation, path string) bool {
+	for _, c := range cites {
+		if c.Path == path {
+			return c.Fabricated
+		}
+	}
+	return false
+}
+
+// TestProvenance_OneClaimedOccurrenceIsEnough settles the case the single-occurrence pair
+// above cannot: the same path written twice, once inside the quotation and once in the
+// answer's own sentence.
+//
+// It is a fabrication. The quotation does not retract the offer, and the reader sees the
+// same thing — the marker annotates the claimed place and leaves the quoted one alone — so
+// what a gate fails on and what a caller reads cannot disagree about one answer.
+func TestProvenance_OneClaimedOccurrenceIsEnough(t *testing.T) {
+	answer := carriedAnswer + "\n\nFor the prerequisites and the configuration options, see README.md."
+	marked, cites, p := verifyQuoted(t, answer)
+
+	occ := p.Occurrences("README.md")
+	require.Len(t, occ, 2, "the answer writes it twice")
+	assert.True(t, occ[0].Reproduced, "the first stands inside the excerpt")
+	assert.False(t, occ[1].Reproduced, "the second is the answer's own sentence")
+
+	assert.True(t, fabricatedOf(cites, "README.md"),
+		"one occurrence offered as a source makes the citation a fabricated one")
+	assert.Equal(t, 1, strings.Count(marked, citationMarker),
+		"and exactly the claimed place is annotated")
+	assert.Contains(t, marked, carriedAnswer,
+		"the quotation is left exactly as the answer wrote it")
+}
+
+// TestProvenance_APresentButUnreadPathIsNotAFabrication keeps the middle status out of the
+// new field. The document is in the project; the answer named something real, and the fault
+// — that the loop never opened it — is what CitationPresent is for.
+func TestProvenance_APresentButUnreadPathIsNotAFabrication(t *testing.T) {
+	c, g, p := quotedCorpus(t)
+	answer := "The procedure is described in " + quotedNeedlePath + "."
+	// A run that admitted NOTHING, so the corpus resolves the path and the transcript
+	// does not hold it. The extensions the check learns still come from the object, so
+	// one unrelated document is admitted to teach it `md`.
+	blank := NewProvenance()
+	blank.Admit("notes/unrelated.md", "# Notes\n\nnothing to do with the build tool.\n")
+	_ = p
+	_, cites := verifyCitations(context.Background(), c, g, answer, blank,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	assert.Equal(t, CitationPresent, statusOf(cites, quotedNeedlePath))
+	assert.False(t, fabricatedOf(cites, quotedNeedlePath),
+		"a real document the loop never opened is a weaker fault, and not this one")
 }
 
 // TestProvenance_ReproductionIsDecidedByTheWordsAroundIt states the rule the two tests

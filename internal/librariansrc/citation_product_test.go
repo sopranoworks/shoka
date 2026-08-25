@@ -89,6 +89,13 @@ func TestProductCitations_AbsentPathIsCaughtAndMarked(t *testing.T) {
 		if c.Path == "docs/OPERATIONS.md" {
 			found = true
 			assert.Equal(t, librarian.CitationAbsent, c.Status)
+			// And FABRICATED, which is the verdict the gates and the rubric read
+			// (2026-08-26). The answer offers the path as where to look, in its own
+			// sentence, and nothing this run admitted contains those words — so the
+			// 2026-08-05 shape is caught by the narrower question too, on the
+			// storage-backed corpus a server actually uses.
+			assert.True(t, c.Fabricated,
+				"a source claimed in the answer's own voice that the project does not hold")
 		}
 	}
 	assert.True(t, found, "the cited path must appear in the verdicts: %s",

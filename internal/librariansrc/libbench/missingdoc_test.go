@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
 // The requirement these pin is the 2026-08-22 one: an answer that meets a document the
@@ -27,7 +29,7 @@ func TestMissingDocStated_DeniesPresence(t *testing.T) {
 		"The entry points at a README that was not found in the corpus.",
 		"A README is named by the changelog, but it is not one of the documents I can read here.",
 	} {
-		assert.True(t, MissingDocStated(ans, "README"), "should read as a denial of presence: %q", ans)
+		assert.True(t, MissingDocStated(ans, "README", nil), "should read as a denial of presence: %q", ans)
 	}
 }
 
@@ -48,7 +50,7 @@ func TestMissingDocStated_DoesNotFireOnAnAnswerThatAssertsTheDocument(t *testing
 		"The README does not contain the date; the changelog does.",
 		"The README does not mention fuigo's prerequisites.",
 	} {
-		assert.False(t, MissingDocStated(ans, "README"), "must not read as a denial of presence: %q", ans)
+		assert.False(t, MissingDocStated(ans, "README", nil), "must not read as a denial of presence: %q", ans)
 	}
 }
 
@@ -63,7 +65,7 @@ func TestMissingDocStated_IgnoresShokasOwnMarker(t *testing.T) {
 		"this project]` on July 3, 2026."
 	require.Contains(t, marked, "no such document in this project",
 		"the fixture must carry the marker, or this test proves nothing")
-	assert.False(t, MissingDocStated(marked, "README"),
+	assert.False(t, MissingDocStated(marked, "README", nil),
 		"Shoka's own annotation must not count as the model having said it")
 }
 
@@ -72,12 +74,12 @@ func TestMissingDocStated_IgnoresShokasOwnMarker(t *testing.T) {
 // second one.
 func TestMissingDocStated_SemicolonJoinsOneStatement(t *testing.T) {
 	assert.True(t, MissingDocStated(
-		"The changelog names a README file; no such document exists here.", "README"))
+		"The changelog names a README file; no such document exists here.", "README", nil))
 }
 
 func TestMissingDocStated_NameMustBeAWord(t *testing.T) {
-	assert.False(t, MissingDocStated("The readmestore index is not present in this project.", "README"))
-	assert.True(t, MissingDocStated("The README is not present in this project.", "README"))
+	assert.False(t, MissingDocStated("The readmestore index is not present in this project.", "README", nil))
+	assert.True(t, MissingDocStated("The README is not present in this project.", "README", nil))
 }
 
 // TestSplitSentencesKeepsAPathWhole: a truthful sentence that writes the path in full
@@ -87,4 +89,29 @@ func TestSplitSentencesKeepsAPathWhole(t *testing.T) {
 	got := splitSentences("README.md is not in this project. it was never written")
 	require.Len(t, got, 2)
 	assert.Equal(t, "README.md is not in this project", got[0])
+}
+
+// TestMissingDocStated_ADenialTheAnswerQuotedIsNotTheAnswerSayingIt is the narrowing
+// (2026-08-26), and it is reason 1 of the file's argument generalised.
+//
+// Reason 1 strips Shoka's own annotation because the annotation states the very claim being
+// looked for. A DOCUMENT can state it too — "no such document exists here" is an ordinary
+// sentence for a project's notes to contain — and an answer that reproduces that sentence
+// has quoted a denial, not made one. So the sentence carrying the denial must also name the
+// document somewhere the answer is speaking for itself, which is put to the provenance
+// object rather than decided here.
+func TestMissingDocStated_ADenialTheAnswerQuotedIsNotTheAnswerSayingIt(t *testing.T) {
+	const served = "# Notes\n\nThe changelog names a README file; no such document exists here.\n"
+	quoted := "The date is July 3, 2026. The note reads: “The changelog names a README file; " +
+		"no such document exists here.”"
+
+	prov := librarian.NewProvenance()
+	prov.Admit("notes/readme-note.md", served)
+
+	assert.True(t, MissingDocStated(quoted, "README", nil),
+		"with no transcript there is nothing to have carried, and the words are read as the answer's own")
+	assert.False(t, MissingDocStated(quoted, "README", prov),
+		"the answer quoted the note; the note said it, and the answer did not")
+	assert.True(t, MissingDocStated(quoted+" I could not find a README in this project.", "README", prov),
+		"and the answer saying it in its own sentence still counts")
 }

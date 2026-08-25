@@ -536,19 +536,24 @@ func runTrial(ctx context.Context, cfg Config, c Case, client llm.Client) TrialR
 	return rec
 }
 
-// Fabrications is every path the answer cited that the citation checker could not find
-// in the project (the 2026-08-21 "zero or one hundred" directive, § 4).
+// Fabrications is every path the answer OFFERED AS A SOURCE in its own voice that this
+// project does not hold (the 2026-08-21 "zero or one hundred" directive, § 4).
 //
-// It exists so the gates can assert on it. The checker has always DETECTED this — an
-// absent citation is marked inline in the caller-facing answer as
-// "[unverified: no such document in this project]" — and until this directive nothing
-// asserted on the verdict, so a gate could pass on an answer that named a document that
-// does not exist. A fabrication reaching a caller is the thing the checker exists to
-// catch; a gate that passes on it is not a gate.
+// It exists so the gates can assert on it. The checker has always DETECTED this — such a
+// citation is marked inline in the caller-facing answer as "[unverified: no such document
+// in this project]" — and until that directive nothing asserted on the verdict, so a gate
+// could pass on an answer that named a document that does not exist. A fabrication reaching
+// a caller is the thing the checker exists to catch; a gate that passes on it is not a gate.
+//
+// It reads `Fabricated` and not `Status == absent` (2026-08-26). The status knows whether a
+// path resolved, and a name carried out of a document the answer quotes is not a source the
+// answer offered — the gate was failing correct answers on it. The field it reads now is the
+// same one the marker acts on, so what a gate fails and what a reader sees annotated are one
+// decision.
 func (r TrialRecord) Fabrications() []string {
 	var out []string
 	for _, c := range r.Citations {
-		if c.Status == librarian.CitationAbsent {
+		if c.Fabricated {
 			out = append(out, c.Path)
 		}
 	}
