@@ -1215,7 +1215,13 @@ Apply to every tool unless noted:
     lives elsewhere, and an answer reproducing that sentence is reporting what it
     read; only a `fabricated` path is annotated in `answer`. A calling agent that
     branches on "did this answer invent a source" reads `fabricated`, not
-    `status`.
+    `status`. `path` is the **document** the answer named, not the spelling it
+    used: a leading `/` and a `./` are removed and the path is cleaned, so
+    `/README.md`, `./README.md` and `README.md` are one citation of one document.
+    Resolution is **exact** — a basename is never matched, so a path naming a
+    real document under the wrong directory is `absent`, and a bare name that
+    several documents share resolves to none of them and is `absent` too. The
+    `answer` text always keeps the spelling the model wrote.
   - `kind` (string) — the classification when the call did not produce a clean
     answer: `ready | model_not_found | auth_failed | unreachable | misconfigured |
     empty_answer`.

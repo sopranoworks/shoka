@@ -136,6 +136,10 @@ func (p *Provenance) Admit(docPath, text string) bool {
 	if p == nil || docPath == "" {
 		return true
 	}
+	// Keyed by which document this names, not by how the caller spelled it: the read
+	// tool admits the path the MODEL asked for, and a model writes `./x.md` for `x.md`
+	// as readily as the corpus does not (2026-08-26).
+	docPath = corpusPath(docPath)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, held := range p.served[docPath] {
@@ -172,14 +176,62 @@ func (p *Provenance) Surface(paths []string) int {
 }
 
 // Holds reports whether any body of this document was put in front of the model.
+//
+// The path is read through corpusPath, so a caller asking after `./x.md` is asking after
+// the same document as one asking after `x.md` — which is what the corpus half of the
+// citation check has always answered, and what this half did not (2026-08-26).
 func (p *Provenance) Holds(docPath string) bool {
 	if p == nil {
 		return false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	_, ok := p.at[docPath]
+	_, ok := p.at[corpusPath(docPath)]
 	return ok
+}
+
+// corpusPath is which document in this project a written path names.
+//
+// # Why this exists, and why here
+//
+// A token was compared as a string, and a path is not a string. `Provenance.Holds` read an
+// exact map key; the corpus half reached the store through Guard.Resolve -> relWithin,
+// which is filepath.Join followed by filepath.Rel — and filepath.Join CLEANS. So the two
+// halves of one check disagreed about what a path is, and the disagreement failed in both
+// directions: `./README.md` on a document the run had read came back present_not_read, "the
+// path is real; the implied I-read-this is not", of a document it had just read; and a
+// leading separator kept a token out of the extraction entirely, so `/docs/OPERATIONS.md` —
+// the fabrication three separate runs of the 2026-08-05 study produced — was not reported,
+// not marked, and never reached Fabricated at all. One separator and the check did not run.
+//
+// It is HERE because this is where a document's identity is decided: the keys of `at` ARE
+// that identity, and the rule for which document a written path names belongs beside them.
+// Admit keys by it, Holds asks by it, and extractCitedPaths looks up by it. Three callers,
+// one definition, none of them deriving it again — which is the standing Carried set one
+// field over.
+//
+// # The rule, and what is deliberately not in it
+//
+// A leading separator is dropped: a project path carries none, so `/x.md` is `x.md` and
+// there is no second document it could name. The rest is path.Clean, which is not a new
+// rule — it is the one relWithin has been applying on the corpus side all along, brought to
+// the side that was missing it, so the two cannot disagree again.
+//
+// Not folded, and each for the same reason — it would name a DIFFERENT document:
+//
+//   - case. `readme.md` and `README.md` are two documents in a store that keeps both, and
+//     folding would let a citation of one pass as a citation of the other.
+//   - a backslash. `\` is not a path rune, and making it one would make `and\or`
+//     path-shaped.
+//   - `..` and `//`. Cleaning would resolve them, and the extraction refuses them BEFORE
+//     the lookup for reasons of its own — a traversal names another document, and `//` is
+//     what a URL's authority looks like once pathRune has split the scheme's colon off.
+//     See extractCitedPaths.
+func corpusPath(s string) string {
+	if s == "" {
+		return ""
+	}
+	return path.Clean(strings.TrimLeft(s, "/"))
 }
 
 // Documents is the answer's sources: every document the loop opened, in the order it first
@@ -231,7 +283,7 @@ func (p *Provenance) Occurrences(docPath string) []Occurrence {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.occ[docPath]
+	return p.occ[corpusPath(docPath)]
 }
 
 // Carried reports whether the text at [start,end) of an answer stands inside material the
@@ -261,7 +313,7 @@ func (p *Provenance) Served(docPath string) []string {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.served[docPath]
+	return p.served[corpusPath(docPath)]
 }
 
 // record stores where each occurrence of a cited path stood.
@@ -271,7 +323,7 @@ func (p *Provenance) record(docPath string, occ []Occurrence) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.occ[docPath] = occ
+	p.occ[corpusPath(docPath)] = occ
 }
 
 // count is how many documents were admitted (the served memo's `distinct`).
