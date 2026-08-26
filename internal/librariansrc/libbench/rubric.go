@@ -44,6 +44,8 @@ package libbench
 import (
 	"regexp"
 	"strings"
+
+	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
 // RubricElement is one named question a rubric asks of a text.
@@ -94,27 +96,44 @@ type Rubric struct {
 	// use is checking a text the rubric never sees.
 	Norm func(string) string
 
+	// Text selects the text the prose elements grade: res.Answer for the cases that
+	// judge what the caller receives, res.RawAnswer for the ones that judge what the
+	// model produced. Nil means res.Answer.
+	//
+	// It is a field of the rubric and not an argument to Apply because
+	// which of the two a case grades is a property of the case, and passing it in would leave
+	// every caller free to pass the other one — including the object check, which grades
+	// results the case never saw.
+	Text func(librarian.Result) string
+
 	// Elements are the prose questions, in the order a report should read them.
 	Elements []RubricElement
 
-	// Object names the elements the case computes from the librarian's Result — the
-	// provenance object, the citations, the tool calls — rather than from prose.
+	// Object are the elements the case computes from the librarian's Result — the
+	// provenance object, the citations, the tool calls, the trace — rather than from
+	// prose. As a list of NAMES computed inline in Grade, nothing could be asked of them
+	// except by running Grade.
 	//
-	// They are named here, and not merely left out, so the check can prove the declared
-	// set is the WHOLE set: it grades a zero Result and compares the Details keys it
-	// gets back against Elements ∪ Object. An element added inline to a Grade method
-	// tomorrow, never passing through this table, is a key the check has never heard of
-	// and it goes red — which is what "caught when it is written" has to mean.
-	Object []string
+	// They are declared here so the check can prove the declared set is the WHOLE set —
+	// it grades a zero Result and compares the Details keys it gets back against
+	// Elements ∪ Object, so an element added inline to a Grade method tomorrow is a key
+	// the check has never heard of — and so that each one carries the results that show
+	// what it can and cannot tell apart (objectelement.go).
+	Object []ObjectElement
 }
 
-// Apply grades every element against a text and records the verdicts in details.
+// Apply grades every element of the rubric — prose and object alike — against one
+// Result and records the verdicts in details.
 //
-// `text` is the answer as the case chose it — res.Answer for the cases that judge what
-// the caller receives, res.RawAnswer for the ones that judge what the model produced.
-// Every element of a rubric sees the same source text; what differs is whether it sees
-// it normalized.
-func (r Rubric) Apply(details map[string]bool, text string) {
+// The prose elements see the text the rubric selects; every one of them sees the same
+// source text, and what differs between them is only whether it is normalized. The
+// object elements see the Result itself.
+//
+// It takes the Result and not a string, so that the object half is applied here with the
+// prose half. Computed inline in a Grade method, the object predicates would be statements
+// with nothing to hand a second caller, and so could not be checked.
+func (r Rubric) Apply(details map[string]bool, res librarian.Result) {
+	text := r.GradedText(res)
 	norm := r.Norm(text)
 	for _, e := range r.Elements {
 		if e.Raw {
@@ -123,7 +142,22 @@ func (r Rubric) Apply(details map[string]bool, text string) {
 		}
 		details[e.Name] = e.Verdict(norm)
 	}
+	for _, o := range r.Object {
+		details[o.Name] = o.Present(res)
+	}
 }
+
+// GradedText is the text this rubric's prose elements read out of a Result.
+func (r Rubric) GradedText(res librarian.Result) string {
+	if r.Text == nil {
+		return res.Answer
+	}
+	return r.Text(res)
+}
+
+// RawAnswer selects the answer as the model produced it, for the cases that grade what
+// was written rather than what the caller receives.
+func RawAnswer(res librarian.Result) string { return res.RawAnswer }
 
 // Names returns every element name this rubric declares, prose and object alike.
 func (r Rubric) Names() []string {
@@ -131,7 +165,10 @@ func (r Rubric) Names() []string {
 	for _, e := range r.Elements {
 		out = append(out, e.Name)
 	}
-	return append(out, r.Object...)
+	for _, o := range r.Object {
+		out = append(out, o.Name)
+	}
+	return out
 }
 
 // Rubricked is a Case that declares its prose elements. Every case implements it, and
