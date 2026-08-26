@@ -30,6 +30,16 @@ func run() int {
 	outPath := flag.String("out", "", "write the full JSON report to this path")
 	failOnRegression := flag.Bool("fail-on-regression", false, "exit non-zero if any cell regresses vs the baseline")
 	listCases := flag.Bool("list-cases", false, "print the available case names and exit")
+	// §10 of principles/gate-test-acceptance.md: a question that failed is recorded so
+	// subsequent runs ask it again. The directory holds libbench's testdata/, and the
+	// default is the package's own so a run from the repository root records into the
+	// file the suite loads.
+	regressionDir := flag.String("regressions", "internal/librariansrc/libbench",
+		"directory holding "+libbench.RegressionFile+"; a question that fails is recorded there and "+
+			"loaded as an additional test case on subsequent runs. Empty disables recording.")
+	recordedOn := flag.String("regression-date", "", "the date to stamp on a newly recorded failure "+
+		"(YYYY-MM-DD). Required when -regressions is set: a clock reading is not a fact this "+
+		"program knows better than its operator.")
 	ack := flag.Bool("i-understand-this-hits-a-live-backend", false, "required: this launches real inference against a live backend")
 	flag.Parse()
 
@@ -86,6 +96,17 @@ func run() int {
 	// every config that uses that model.
 	probeEffectiveCtx(ctx, configs)
 
+	// The regression file's date is the operator's, and it is demanded here rather than
+	// at flag time so that the refusals above — an absent model, a missing token — keep
+	// their own exit codes and are reported for what they are.
+	if *regressionDir != "" && strings.TrimSpace(*recordedOn) == "" {
+		fmt.Fprintln(os.Stderr, "-regression-date is required when -regressions is set: a recorded "+
+			"failure carries the day it was seen, and a clock reading is not a fact this program "+
+			"knows better than its operator. Pass -regression-date=YYYY-MM-DD, or -regressions= to "+
+			"run without recording.")
+		return 1
+	}
+
 	// Run the matrix (model-outer ordering comes from LoadConfigs/Axes.Expand).
 	var records []libbench.TrialRecord
 	for _, cfg := range configs {
@@ -100,6 +121,27 @@ func run() int {
 				// directive the mixed corpus could come back 20 documents short without
 				// anything saying so.
 				fmt.Fprintf(os.Stderr, "    %s excluded=%v\n", rec.Corpus, rec.Excluded)
+				// The question this trial asked, and the seed it was drawn with, so the
+				// run says what it asked rather than what the case is called.
+				fmt.Fprintf(os.Stderr, "    asked %q (seed %d from %s)\n",
+					rec.Question, rec.QuestionSeed, rec.QuestionSeedFrom)
+				// A question that failed becomes a permanent member of its case's
+				// family. Only a trial that RAN counts: an excluded trial says nothing
+				// about the question, and recording it would fill the file with the
+				// backend's bad afternoons.
+				if *regressionDir != "" && !rec.Excluded && !rec.Grade.Correct {
+					f := libbench.FailedQuestion{
+						Case: c.Name(), Question: rec.Question, Seed: rec.QuestionSeed,
+						FirstSeen: *recordedOn, Failed: libbench.FailedElements(rec.Grade),
+					}
+					added, rErr := libbench.RecordRegression(*regressionDir, f)
+					switch {
+					case rErr != nil:
+						fmt.Fprintln(os.Stderr, "    regression file:", rErr)
+					case added:
+						fmt.Fprintf(os.Stderr, "    RECORDED as a regression test case: %v\n", f.Failed)
+					}
+				}
 				records = append(records, rec)
 			}
 		}

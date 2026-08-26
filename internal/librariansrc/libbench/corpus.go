@@ -180,8 +180,13 @@ type qualityResponse struct {
 	} `json:"rows"`
 }
 
+// qualityCacheKey and legalCacheKey name a dataset's cache entry. One definition each,
+// so DatasetCached asks for the same file the downloader writes.
+func qualityCacheKey(count int) string { return fmt.Sprintf("quality-%d", count) }
+func legalCacheKey(count int) string   { return fmt.Sprintf("legal-%d", count) }
+
 func downloadQuality(client *http.Client, count int) ([]qualityRow, error) {
-	key := fmt.Sprintf("quality-%d", count)
+	key := qualityCacheKey(count)
 	if rows, ok := loadCache[qualityRow](qualityCacheDir(), key, count); ok {
 		return rows, nil
 	}
@@ -272,7 +277,7 @@ type legalResponse struct {
 }
 
 func downloadLegal(client *http.Client, count int) ([]legalRow, error) {
-	key := fmt.Sprintf("legal-%d", count)
+	key := legalCacheKey(count)
 	if rows, ok := loadCache[legalRow](legalCacheDir(), key, count); ok {
 		return rows, nil
 	}
@@ -371,3 +376,37 @@ func saveCache[T any](dir, key string, rows []T) {
 }
 
 func newHTTPClient() *http.Client { return &http.Client{Timeout: 60 * time.Second} }
+
+// DatasetCached reports whether the whole downloaded haystack is already on this machine,
+// and says what is missing when it is not — WITHOUT touching the network.
+//
+// It exists for `principles/gate-test-acceptance.md` §4, which requires the gate corpus to
+// be MMLU real data downloaded from huggingface.co and NOT procedurally generated. A test
+// in the ordinary suite must not fetch, so a gate over the downloaded corpus can only run
+// where the datasets are already here — and the difference between "it ran" and "it could
+// not run" has to be a statement, never a silent substitution of the generated corpus.
+// That substitution is the whole reason §4 exists: the corpus it replaced was procedurally
+// generated text carrying MMLU category names, which read in a report as a benchmark
+// result (`directives/2026-07-06-librarian-gate-test-mmlu.md`).
+//
+// It asks loadCache exactly what writeMixedCorpus asks it, at the same row counts, so
+// "cached" here means the same corpus that would be built and not merely some file in the
+// directory.
+func DatasetCached() (bool, string) {
+	var missing []string
+	for _, cat := range mmluCategories6 {
+		if _, ok := loadCache[mmluRow](mmluCacheDir(), cat, mmluPerCategory); !ok {
+			missing = append(missing, "mmlu/"+cat)
+		}
+	}
+	if _, ok := loadCache[qualityRow](qualityCacheDir(), qualityCacheKey(10), 10); !ok {
+		missing = append(missing, "quality")
+	}
+	if _, ok := loadCache[legalRow](legalCacheDir(), legalCacheKey(10), 10); !ok {
+		missing = append(missing, "legalbench")
+	}
+	if len(missing) == 0 {
+		return true, "mmlu(" + strings.Join(mmluCategories6, ",") + ") + quality(10) + legalbench(10), all cached under " + os.TempDir()
+	}
+	return false, "not cached under " + os.TempDir() + ": " + strings.Join(missing, ", ")
+}

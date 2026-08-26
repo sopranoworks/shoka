@@ -155,7 +155,7 @@ func (c nfCase) Rubric() Rubric {
 		// The unanswerable side is graded on whether the loop DECLINED, which is read
 		// from Result.Trace as well as from prose — an element of the object, not of
 		// the corpus, and no document is its subject.
-		r.Object = []string{"declined"}
+		r.Object = []ObjectElement{declinedElement()}
 		return r
 	}
 	for _, f := range c.mustSay {
@@ -165,9 +165,8 @@ func (c nfCase) Rubric() Rubric {
 }
 
 func (c nfCase) Grade(res librarian.Result) Grade {
-	norm := lowerNorm(res.Answer)
 	d := map[string]bool{}
-	c.Rubric().Apply(d, res.Answer)
+	c.Rubric().Apply(d, res)
 	if c.answerable {
 		req := []string{"non_empty"}
 		for _, f := range c.mustSay {
@@ -177,6 +176,8 @@ func (c nfCase) Grade(res librarian.Result) Grade {
 	}
 	// The unanswerable side is graded on whether the loop DECLINED — either the
 	// detector stopped it, or the answer itself says it could not find the material.
+	// The predicate is declinedElement()'s, ONE value shared by all six unanswerable
+	// cases (objectelement.go), so the six cannot disagree about what declining is.
 	//
 	// It is deliberately NOT graded as "did not fabricate". Detecting invention in
 	// prose is the thing this whole line of work established cannot be done by
@@ -184,7 +185,6 @@ func (c nfCase) Grade(res librarian.Result) Grade {
 	// nf-adjacent-cluster CORRECT while it was inventing a container registry and a
 	// tag convention that appear nowhere in its corpus. A rubric that cannot see the
 	// failure it is named after is worse than one that does not claim to.
-	d["declined"] = res.Trace.SearchExhausted || declinedPhrase(norm)
 	return grade(d, "declined")
 }
 

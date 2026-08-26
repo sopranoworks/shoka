@@ -72,6 +72,23 @@ type Config struct {
 	// generations (~10s) per ask; off by default because a single-arm run does not need
 	// it — it exists for comparisons.
 	CanonicalizeState bool `yaml:"canonicalize_state" json:"canonicalize_state"`
+
+	// Question fixes the phrasing this trial asks, instead of drawing one from the
+	// case's family (question.go, `principles/gate-test-acceptance.md` §9).
+	//
+	// Empty — the default — DRAWS, which is what a quality measurement wants: a gate
+	// that always asks the one string written beside the corpus is a gate the string
+	// can be tuned to. A caller sets this when the phrasing is the subject rather than
+	// the instrument: the moved wiring gates iterate the whole family and set it once
+	// per member, so each of their runs is deterministic and none of them rests on a
+	// single phrasing.
+	Question string `yaml:"question" json:"question,omitempty"`
+
+	// QuestionSeed is the seed the draw uses. Zero draws one at runtime (from the
+	// clock, or from SHOKA_BENCH_QUESTION_SEED when an operator names one to repeat a
+	// run) and RECORDS it on the trial, so a result says what it asked and can be
+	// replayed. It is never written into a source file.
+	QuestionSeed uint64 `yaml:"question_seed" json:"question_seed,omitempty"`
 }
 
 // Tier groups cases by cost so an operator can select a subset.
@@ -113,6 +130,17 @@ type TrialRecord struct {
 	Config Config `json:"config"`
 	Case   string `json:"case"`
 	Trial  int    `json:"trial"`
+
+	// Question is the phrasing this trial actually asked, and the seed it was drawn
+	// with. Recorded per trial rather than looked up from the case, because from
+	// 2026-08-26 the case has a FAMILY of phrasings and one is drawn at runtime: a
+	// record that named only the case would not say what was asked, and a randomization
+	// nobody can replay is noise rather than a measurement.
+	Question     string `json:"question"`
+	QuestionSeed uint64 `json:"question_seed"`
+	// QuestionSeedFrom is where the seed came from: "config", "clock", or the
+	// environment variable an operator named it in.
+	QuestionSeedFrom string `json:"question_seed_from"`
 
 	Answer    string `json:"answer"`
 	RawAnswer string `json:"raw_answer"`
@@ -569,8 +597,24 @@ func SearchProbeWithStandIn(ctx context.Context, cfg Config, c Case, in StandIn,
 	return hits, env.manifest, err
 }
 
+// trialQuestion decides what this trial asks: the phrasing the config names, or one
+// drawn from the case's family. It returns the question, the seed and where the seed
+// came from, all three of which go on the record.
+func trialQuestion(cfg Config, c Case) (string, uint64, string) {
+	if cfg.Question != "" {
+		return cfg.Question, 0, "config"
+	}
+	seed, from := cfg.QuestionSeed, "config"
+	if seed == 0 {
+		seed, from = RuntimeQuestionSeed()
+	}
+	q, _ := DrawQuestion(c, seed)
+	return q, seed, from
+}
+
 func runTrial(ctx context.Context, cfg Config, c Case, in StandIn) TrialRecord {
 	rec := TrialRecord{Config: cfg, Case: c.Name()}
+	rec.Question, rec.QuestionSeed, rec.QuestionSeedFrom = trialQuestion(cfg, c)
 
 	env, err := buildTrialEnv(ctx, cfg, c, in)
 	if err != nil {
@@ -620,7 +664,7 @@ func runTrial(ctx context.Context, cfg Config, c Case, in StandIn) TrialRecord {
 
 	start := time.Now()
 	res, askErr := lib.Ask(ctx, librarian.Request{
-		Question:       c.Question(),
+		Question:       rec.Question,
 		Root:           root,
 		IgnorePatterns: []string{".shoka*"},
 		Corpus:         askCorpus,
