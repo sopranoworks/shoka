@@ -21,6 +21,11 @@ var Cases = map[string]Case{
 	mmluConfusion{}.Name():   mmluConfusion{},
 	mmluCompound{}.Name():    mmluCompound{},
 
+	// The same needle, question and rubric as mmlu-recall over a GENERATED haystack, so
+	// the half of that gate which is about our code can run where no model is
+	// (generatedrecall.go).
+	generatedRecall{}.Name(): generatedRecall{},
+
 	temporalScale{}.Name():   temporalScale{},
 	temporalSameDay{}.Name(): temporalSameDay{},
 }
@@ -575,6 +580,15 @@ const sameDayCorrectivePath = "reports/2026-07-22-zz-sprint-cleanup-notes.md" //
 // timestamps are second-resolution, so a sub-second gap would collide and the Case
 // would stay RED even with a correct fix; >1s guarantees a distinct commit second.
 const commitGap = 1200 * time.Millisecond
+
+// SameDayStalePath and SameDayCorrectivePath are exported for the same reason
+// NeedlePath is: a gate that names the two documents the tie-break is about must name
+// the ones the corpus actually holds, and a second declaration of a path is a second
+// thing to keep true.
+const (
+	SameDayStalePath      = sameDayStalePath
+	SameDayCorrectivePath = sameDayCorrectivePath
+)
 
 // temporalSameDayDistractors is deliberately smaller than temporal-scale's 25: the
 // same-day Case's job is the recencySlotSwap tie-break (the corrective must be
