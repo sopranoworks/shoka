@@ -189,5 +189,7 @@ func (generatedRecall) Build(_ context.Context, w CorpusWriter) error {
 	return w.Write(needlePath, needleContent)
 }
 
-// Grade is mmluRecall's, called rather than copied. See the file comment.
+// Rubric and Grade are mmluRecall's, called rather than copied. See the file comment.
+// The needle is planted at the same path, so the elements' subject is the same document.
+func (generatedRecall) Rubric() Rubric                   { return mmluRecall{}.Rubric() }
 func (generatedRecall) Grade(res librarian.Result) Grade { return mmluRecall{}.Grade(res) }

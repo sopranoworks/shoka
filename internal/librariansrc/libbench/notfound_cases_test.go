@@ -81,9 +81,17 @@ func TestNF_AnswerableCasesActuallyContainTheirAnswer(t *testing.T) {
 		t.Run(c.Name(), func(t *testing.T) {
 			w := buildNF(t, c.Name())
 			all := strings.ToLower(strings.Join(valuesOf(w.files), "\n"))
-			for _, want := range c.mustSay {
-				assert.Contains(t, all, want,
+			for _, f := range c.mustSay {
+				assert.Contains(t, all, f.Say,
 					"the graded answer must be IN the corpus, or this is not an answerable case")
+				// And in the document the element names as its subject. The rubric
+				// asserts one document satisfies each element; this asserts the writer
+				// put it where the rubric says it is, so a planted path that was renamed
+				// without its element being renamed is caught at the fixture rather than
+				// in a check that would then report the wrong subject.
+				assert.Containsf(t, strings.ToLower(w.files[f.Path]), f.Say,
+					"%s is the declared subject of element %s and does not contain %q",
+					f.Path, nfSayName(f.Say), f.Say)
 			}
 		})
 	}

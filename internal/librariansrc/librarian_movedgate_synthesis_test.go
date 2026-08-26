@@ -97,18 +97,18 @@ func TestGate_BothChangelogEntriesReachTheAnswerer(t *testing.T) {
 	// The other direction. An answer that never saw the re-implementation cannot claim
 	// it, and the rubric must say so.
 	//
-	// Two documents are declined and not one. On this corpus
-	// the question retrieves status/vector-rebuild.md
-	// at rank 3, inside the read window, and that document — about the vector index, not
-	// about the scoring algorithm — says "in progress as of July 7, 2026" with "the
-	// updated nomic-embed-text-v1.5 embedding model". Those two phrases satisfy
-	// `reimpl_date` ("july 7") and `reimpl` ("updated") on their own. So with it served, an
-	// answer that accounts for the revert and NOT the re-implementation can be graded correct
-	// on a coincidence. No element is narrowed for this here: narrowing an
-	// element to make a gate behave is tuning a rubric, which would change what the live
-	// gate asserts as a side effect of a test.
+	// ONE document is declined. status/vector-rebuild.md is deliberately not declined: the
+	// question retrieves that
+	// document at rank 3, inside the read window, and it says "in progress as of July 7,
+	// 2026" about "the updated nomic-embed-text-v1.5 embedding model" — which would satisfy
+	// an element keyed on the substring "updated" or "july 7", so an answer
+	// that accounted for the revert and never mentioned the re-implementation would be graded
+	// Correct. A rubric element must be
+	// satisfiable only by its own subject, so the elements
+	// key on what the re-implementation entry says that nothing else does, and this
+	// variant serves the vector-rebuild document exactly as the loop does.
 	blind := &libbench.ServedReader{Query: c.Question(), Limit: 10,
-		Skip: []string{libbench.SynthReaddPath, libbench.SynthRebuildPath}}
+		Skip: []string{libbench.SynthReaddPath}}
 	bRec := runStandInTrial(t, cfg, c, blind)
 	if !bRec.Grade.Details["revert"] {
 		t.Fatalf("FIXTURE: this variant is supposed to keep the revert document and drop only the "+
