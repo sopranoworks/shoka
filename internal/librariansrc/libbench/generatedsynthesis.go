@@ -97,8 +97,14 @@ func (generatedMultiFact) Build(_ context.Context, w CorpusWriter) error {
 
 // Rubric and Grade are mmluMultiFact's, called rather than copied — the planted documents are
 // the same objects, so the elements' subjects are the same paths.
-func (generatedMultiFact) Rubric() Rubric                   { return mmluMultiFact{}.Rubric() }
-func (generatedMultiFact) Paraphrases() []string            { return mmluMultiFact{}.Paraphrases() }
+func (generatedMultiFact) Rubric() Rubric { return mmluMultiFact{}.Rubric() }
+
+// The generated twins ask the FULL family. Every member serves every subject over the
+// generated haystack, whose invented vocabulary competes for none of the question's
+// words, while three of them do not over the downloaded one. So the downloaded cases
+// ask the subsets that hold over their own corpus and these ask all of it — the
+// family is per corpus, not per question (paraphrases.go).
+func (generatedMultiFact) Paraphrases() []string            { return multiFactParaphrases() }
 func (generatedMultiFact) Grade(res librarian.Result) Grade { return mmluMultiFact{}.Grade(res) }
 
 type generatedConfusion struct{}
@@ -132,5 +138,5 @@ func (generatedCompound) Build(_ context.Context, w CorpusWriter) error {
 // Rubric and Grade are mmluCompound's, called rather than copied — the planted documents are
 // the same objects, so the elements' subjects are the same paths.
 func (generatedCompound) Rubric() Rubric                   { return mmluCompound{}.Rubric() }
-func (generatedCompound) Paraphrases() []string            { return mmluCompound{}.Paraphrases() }
+func (generatedCompound) Paraphrases() []string            { return compoundParaphrases() }
 func (generatedCompound) Grade(res librarian.Result) Grade { return mmluCompound{}.Grade(res) }
