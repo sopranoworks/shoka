@@ -161,13 +161,32 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 		"this corpus fits the judge's pool, so the judge was shown the whole pre-judge order")
 
 	// The expected order, computed from the endpoint's own recorded scores under
-	// the stage's rule: the top five by score, descending, stable; then the rest
-	// in the pre-judge order.
-	idx := make([]int, len(rec.scores))
+	// the stage's rule.
+	want := expectedJudgedOrder(pre, rec.scores)
+	for i, p := range pre {
+		t.Logf("  score %+.4f  %s", rec.scores[i], p)
+	}
+	require.Equal(t, want, got,
+		"the order out of the door is the endpoint's own scores' order under the stage's rule, at every position")
+	t.Logf("order after the judge: %v", got)
+}
+
+// expectedJudgedOrder is the stage's rule, written once: the top rerankPicks by score,
+// descending and stable, then the rest in the pre-judge order.
+//
+// It is a function rather than an inline computation in the live gate because the moved
+// gate beside it (rerank_arith_movedgate_test.go) asserts the same arithmetic with a
+// stand-in judge, and two spellings of "the order out of the door" could pass while
+// disagreeing about what the door does. The scores are always the JUDGE'S OWN — the
+// endpoint's for the live gate, the stand-in's for the moved one — so this never asserts
+// anything about what a judge should say, only about what the stage does with what it
+// said.
+func expectedJudgedOrder(pre []string, scores []float64) []string {
+	idx := make([]int, len(scores))
 	for i := range idx {
 		idx[i] = i
 	}
-	sort.SliceStable(idx, func(a, b int) bool { return rec.scores[idx[a]] > rec.scores[idx[b]] })
+	sort.SliceStable(idx, func(a, b int) bool { return scores[idx[a]] > scores[idx[b]] })
 	picks := 5
 	if picks > len(idx) {
 		picks = len(idx)
@@ -183,12 +202,7 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 			want = append(want, p)
 		}
 	}
-	for i, p := range pre {
-		t.Logf("  score %+.4f  %s", rec.scores[i], p)
-	}
-	require.Equal(t, want, got,
-		"the order out of the door is the endpoint's own scores' order under the stage's rule, at every position")
-	t.Logf("order after the judge: %v", got)
+	return want
 }
 
 func matchPaths(ms []storage.SearchMatch) []string {
