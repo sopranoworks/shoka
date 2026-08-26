@@ -15,6 +15,16 @@ const (
 	autoReadMaxChars = 1500
 )
 
+// AutoReadPlaces is how many of a search's rows the loop reads without being asked —
+// the WINDOW THAT SERVES the answerer, as distinct from the window that retrieves.
+//
+// Exported because a fixture check has to know it (2026-08-26). `mmlu-confusion`'s decoy
+// was retrieved at rank 20 of 20 and never served, so an element whose subject is that
+// document asserted nothing for seven weeks; the check that catches it asks whether a
+// subject lands in THIS window, and a second spelling of the number would let the check
+// and the loop disagree about what "served" means while both stayed green.
+func AutoReadPlaces() int { return autoReadCount }
+
 // toolResult is the outcome of one tool dispatch. Errors are encoded as
 // isError + content (which becomes a tool_result error fed back to the model),
 // never as a Go error that would abort the loop — a refused access is data, not

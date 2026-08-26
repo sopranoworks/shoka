@@ -124,6 +124,21 @@ type Case interface {
 	Grade(res librarian.Result) Grade
 }
 
+// Retired is a Case that is no longer asserted by any gate, with the reason attached.
+//
+// It is an interface on the CASE and not a list beside the checks (2026-08-26), for the
+// reason every other classification here is: a list drifts, and a case retired tomorrow
+// would go on being held to a guarantee nothing asserts. A case that still is a gate does
+// not implement it; one that does returns why, and every check that skips it prints the
+// reason rather than the fact of the skip.
+//
+// A retired case is NOT deleted — `manifest/never.md`: a retired test is deactivated with
+// its reason attached. It stays runnable through cmd/librarian-bench and its corpus stays
+// a fixture other work can measure against.
+type Retired interface {
+	Retired() string
+}
+
 // TrialRecord is the full per-trial record — everything today's investigations
 // needed by hand (design §2.3).
 type TrialRecord struct {
@@ -610,6 +625,24 @@ func trialQuestion(cfg Config, c Case) (string, uint64, string) {
 	}
 	q, _ := DrawQuestion(c, seed)
 	return q, seed, from
+}
+
+// ServedProbeWithStandIn is SearchProbeWithStandIn plus the READ PLACES: the rows the
+// loop puts in front of the answerer without being asked.
+//
+// It exists because "retrieved" and "served" are two different windows and the element
+// checks need the second one (elementcheck.go). It drives the same door
+// internal/tools/librarian.go wires — Corpus.SearchReading, which is what
+// librarian.ReadingCorpus asks and what pkg/librarian/tools.go calls with
+// librarian.AutoReadPlaces() — so what this calls served is what the loop serves.
+func ServedProbeWithStandIn(ctx context.Context, cfg Config, c Case, in StandIn, query string, limit int) ([]librarian.Hit, []string, TrialCorpus, error) {
+	env, err := buildTrialEnv(ctx, cfg, c, in)
+	if err != nil {
+		return nil, nil, TrialCorpus{}, err
+	}
+	defer env.close()
+	hits, read, err := env.corpus.SearchReading(ctx, query, limit, librarian.AutoReadPlaces(), nil)
+	return hits, read, env.manifest, err
 }
 
 func runTrial(ctx context.Context, cfg Config, c Case, in StandIn) TrialRecord {

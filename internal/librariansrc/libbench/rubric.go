@@ -42,6 +42,29 @@ package libbench
 // A subject element names its document's path, so the check can say not merely that one
 // document satisfies it but that the one that does is the one it is about. The paths are
 // the constants the corpus is built from — not a second spelling of them.
+//
+// # Two rules, and the second one is the one that gets forgotten
+//
+// If you are writing a new element, it has to satisfy both of these, and each is checked
+// (elementcheck.go):
+//
+//  1. **Its subject satisfies it, and nothing else in the corpus does.** An element two
+//     documents satisfy can pass on an answer that drew on the other one, which is not a
+//     weaker test — it is a test of something nobody chose.
+//  2. **Its subject REACHES THE ANSWERER**, into the window that serves — not the window
+//     that retrieves. An element whose subject is never served asserts nothing, however
+//     precisely it is worded, because no answer the case can produce was written from the
+//     document the element is about.
+//
+// **Unambiguous and inert are compatible.** That is the trap, and it cost seven weeks:
+// `mmlu-confusion`'s `decoy_absent` was the only element its decoy satisfied, and the decoy
+// ranked 20 of 20 and was never served, so the element asserted that an answer written from
+// docs/backend-stack.md does not happen to contain four words that appear nowhere in
+// docs/backend-stack.md. Rule 1 was green throughout.
+//
+// A fixture is not posed until its subject is in the served window. Where an element cannot
+// be given rule 2, the fix is to the FIXTURE — the corpus, or the question — and not to the
+// element: narrowing the wording of an element nothing serves makes it more precisely inert.
 
 import (
 	"regexp"

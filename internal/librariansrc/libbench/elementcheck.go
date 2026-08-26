@@ -180,3 +180,115 @@ func CheckElementsOn(caseName string, rub Rubric, docs []CorpusDoc) []ElementFin
 	}
 	return out
 }
+
+// --- the other half: does the element's subject REACH the answerer ---------------
+//
+// `2c45ce8` gave every element one guarantee — satisfied by its own subject and by
+// nothing else in the corpus it grades. That is not enough, and what it misses was found
+// on 2026-08-26 by measuring a gate nobody suspected:
+//
+//	`mmlu-confusion`'s `decoy_absent` is UNAMBIGUOUS — the decoy is the only document in
+//	the corpus that satisfies its predicate — and the decoy ranks 20 of 20 and has never
+//	been served, at 8cb435c, at the branch tip, and at 109 of the 110 commits between.
+//	So for seven weeks the element asserted that an answer written from
+//	docs/backend-stack.md does not happen to contain four words that appear nowhere in
+//	docs/backend-stack.md.
+//
+// **Unambiguous and inert are compatible**, and nothing in the suite could tell them
+// apart. The rule that closes it:
+//
+//	An element's subject must be REACHABLE BY THE CASE'S OWN QUESTION, into the window
+//	that serves the answerer.
+//
+// # The window is the one that SERVES, not the one that retrieves
+//
+// A search returns `limit` rows; the loop reads `librarian.AutoReadPlaces()` of them
+// without being asked, and those are the documents an answer can be written from. A
+// subject at rank 20 of 20 is not served, and neither is one at rank 4 of a window of
+// three. The number is read from pkg/librarian rather than spelled again here, so the
+// check and the loop cannot disagree about what "served" means while both stay green.
+//
+// # Object elements are out of scope, once
+//
+// They are computed from the librarian's Result — the provenance, the citations, the
+// trace — and no document is their subject, so there is nothing for retrieval to reach.
+// What they are checked against is declared beside them (objectelement.go).
+
+// ReachFinding is one subject element's result for one phrasing of the case's question:
+// where its subject landed, and whether the answerer was served it.
+type ReachFinding struct {
+	Case     string
+	Element  string
+	Subject  string
+	Question string
+	// Rank is the subject's 1-based position in the retrieved list, or 0 when retrieval
+	// did not return it at all.
+	Rank int
+	// Retrieved is how many rows the search returned, so a rank reads as "n of m".
+	Retrieved int
+	// Served is the rows the loop put in front of the answerer, in order.
+	Served []string
+	// Reached reports that the subject is among them.
+	Reached bool
+}
+
+// Inert reports that the element's subject never reaches the answerer, so the element
+// cannot be testing what it names however precisely it is worded.
+func (f ReachFinding) Inert() bool { return !f.Reached }
+
+// String is the row a report quotes.
+func (f ReachFinding) String() string {
+	verdict := fmt.Sprintf("SERVED (rank %d of %d)", f.Rank, f.Retrieved)
+	if f.Inert() {
+		where := fmt.Sprintf("rank %d of %d", f.Rank, f.Retrieved)
+		if f.Rank == 0 {
+			where = fmt.Sprintf("not retrieved at all, of %d", f.Retrieved)
+		}
+		verdict = "INERT — " + where + ", never served"
+	}
+	return fmt.Sprintf("%-22s %-22s %s  <- %s", f.Case, f.Element, verdict, f.Subject)
+}
+
+// CheckSubjectsReach runs one phrasing of a case's question through the real retrieval
+// path and reports, per subject element, whether the element's subject reached the
+// answerer.
+//
+// It drives Corpus.SearchReading through the trial's own environment — the same door
+// internal/tools/librarian.go wires and pkg/librarian/tools.go calls — because a bare
+// corpus meant two different things across this branch and a check that took the other
+// route would be measuring the wiring rather than the fixture.
+func CheckSubjectsReach(ctx context.Context, cfg Config, c Case, in StandIn, question string, limit int) ([]ReachFinding, TrialCorpus, error) {
+	r, ok := c.(Rubricked)
+	if !ok {
+		return nil, TrialCorpus{}, fmt.Errorf("case %q declares no rubric", c.Name())
+	}
+	hits, read, manifest, err := ServedProbeWithStandIn(ctx, cfg, c, in, question, limit)
+	if err != nil {
+		return nil, TrialCorpus{}, err
+	}
+	rank := make(map[string]int, len(hits))
+	for i, h := range hits {
+		if _, seen := rank[h.Path]; !seen {
+			rank[h.Path] = i + 1
+		}
+	}
+	served := make(map[string]bool, len(read))
+	for _, p := range read {
+		served[p] = true
+	}
+
+	seen := map[string]bool{}
+	var out []ReachFinding
+	for _, e := range r.Rubric().Elements {
+		if e.Subject == "" || seen[e.Name] {
+			continue
+		}
+		seen[e.Name] = true
+		out = append(out, ReachFinding{
+			Case: c.Name(), Element: e.Name, Subject: e.Subject, Question: question,
+			Rank: rank[e.Subject], Retrieved: len(hits),
+			Served: read, Reached: served[e.Subject],
+		})
+	}
+	return out, manifest, nil
+}
