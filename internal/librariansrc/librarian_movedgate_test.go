@@ -123,6 +123,17 @@ func quoteRetrieval(t *testing.T, cfg libbench.Config, c libbench.Case, limit in
 	return paths
 }
 
+// sortedDetailKeys is a grade's element names in a stable order, so two rubrics can be
+// printed beside each other and read as one table.
+func sortedDetailKeys(d map[string]bool) []string {
+	out := make([]string, 0, len(d))
+	for k := range d {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // rankOf is a path's 1-based position in a ranking, or 0.
 func rankOf(paths []string, want string) int {
 	for i, p := range paths {

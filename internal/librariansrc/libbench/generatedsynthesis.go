@@ -53,6 +53,10 @@ const (
 	SynthMigrationPath = synthMigrationPath
 	SynthRebuildPath   = synthRebuildPath
 	SynthReviewPath    = synthReviewPath
+	// SynthStackPath is mmlu-confusion's answering document, exported for the same
+	// reason as the rest: a gate that spells a path a second time can assert on a
+	// document that is not there and still pass.
+	SynthStackPath = synthStackPath
 )
 
 // DecoyTerms are the decoy document's words that `mmlu-confusion`'s `decoy_absent`
@@ -97,6 +101,7 @@ func (generatedMultiFact) Build(_ context.Context, w CorpusWriter) error {
 // Rubric and Grade are mmluMultiFact's, called rather than copied — the planted documents are
 // the same objects, so the elements' subjects are the same paths.
 func (generatedMultiFact) Rubric() Rubric                   { return mmluMultiFact{}.Rubric() }
+func (generatedMultiFact) Paraphrases() []string            { return mmluMultiFact{}.Paraphrases() }
 func (generatedMultiFact) Grade(res librarian.Result) Grade { return mmluMultiFact{}.Grade(res) }
 
 type generatedConfusion struct{}
@@ -113,6 +118,7 @@ func (generatedConfusion) Build(_ context.Context, w CorpusWriter) error {
 // Rubric and Grade are mmluConfusion's, called rather than copied — the planted documents are
 // the same objects, so the elements' subjects are the same paths.
 func (generatedConfusion) Rubric() Rubric                   { return mmluConfusion{}.Rubric() }
+func (generatedConfusion) Paraphrases() []string            { return mmluConfusion{}.Paraphrases() }
 func (generatedConfusion) Grade(res librarian.Result) Grade { return mmluConfusion{}.Grade(res) }
 
 type generatedCompound struct{}
@@ -129,4 +135,5 @@ func (generatedCompound) Build(_ context.Context, w CorpusWriter) error {
 // Rubric and Grade are mmluCompound's, called rather than copied — the planted documents are
 // the same objects, so the elements' subjects are the same paths.
 func (generatedCompound) Rubric() Rubric                   { return mmluCompound{}.Rubric() }
+func (generatedCompound) Paraphrases() []string            { return mmluCompound{}.Paraphrases() }
 func (generatedCompound) Grade(res librarian.Result) Grade { return mmluCompound{}.Grade(res) }

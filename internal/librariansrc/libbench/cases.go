@@ -142,7 +142,7 @@ func (smokeCase) Rubric() Rubric {
 }
 func (c smokeCase) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	c.Rubric().Apply(d, res.Answer)
+	c.Rubric().Apply(d, res)
 	return grade(d, "non_empty", "stripped_clean", "date")
 }
 
@@ -202,30 +202,12 @@ func (synthesis6Doc) Rubric() Rubric {
 			FormElement("stripped_clean", noLeak),
 			FormLacks("not_filler", "what would you like to know", "i'm ready to help", "i am ready to help"),
 		},
-		Object: []string{"cites_3plus_sources"},
+		Object: []ObjectElement{citesThreeSourcesElement()},
 	}
 }
 func (c synthesis6Doc) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	c.Rubric().Apply(d, res.Answer)
-	// Cites at least three of the six design documents.
-	//
-	// It asks the ANSWER'S CITATIONS now, not its prose (2026-08-26). It used to look for
-	// six path fragments anywhere in the lowercased text with strings.Contains, consulting
-	// nothing — and this corpus is built by bigDoc(title, topic), which writes the topic
-	// into every section heading, so "## Section rohrpost" inside a quoted passage counted
-	// as a citation of the rohrpost document. The rubric could be satisfied by an answer
-	// that cited nothing at all. What it means to cite a document is decided in one place
-	// (the citation check, over the provenance object), and this reads that.
-	cited := map[string]bool{}
-	for _, ct := range res.Citations {
-		for _, frag := range []string{"pr-flow", "pr-event", "rohrpost", "git-protocol", "git-transport", "merge-and-conflicts"} {
-			if strings.Contains(strings.ToLower(ct.Path), frag) {
-				cited[frag] = true
-			}
-		}
-	}
-	d["cites_3plus_sources"] = len(cited) >= 3
+	c.Rubric().Apply(d, res)
 	return grade(d, "non_empty", "stripped_clean", "not_filler")
 }
 
@@ -267,26 +249,12 @@ func (harmonyExercise) Rubric() Rubric {
 			Says("rollback_cmd", harmonyRunbookPath, "shoka rollback", "--to last-good", "last-good"),
 			Says("retry_count", harmonyRunbookPath, "5"),
 		},
-		Object: []string{"read_a_file"},
+		Object: []ObjectElement{readAFileElement()},
 	}
 }
 func (c harmonyExercise) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	c.Rubric().Apply(d, res.Answer)
-	// Deliberately still Calls and NOT the provenance object (2026-08-26). This case
-	// exists to force the model down the tool-call path so the gpt-oss commentary channel
-	// is exercised, so what it asks is whether the READ TOOL RAN — a refused read is a
-	// tool call and counts here, and it is not a document the answer drew on. That is a
-	// fact about the loop, which is what Calls is; asking the object would be asking a
-	// different question that happens to be usually true at the same time.
-	d["read_a_file"] = len(res.Calls) > 0 && func() bool {
-		for _, c := range res.Calls {
-			if c.Tool == "read" {
-				return true
-			}
-		}
-		return false
-	}()
+	c.Rubric().Apply(d, res)
 	return grade(d, "non_empty", "stripped_clean")
 }
 
@@ -345,6 +313,7 @@ func noControlLeak(s string) bool { return !controlTokenRe.MatchString(s) }
 func (mmluRecall) Rubric() Rubric {
 	return Rubric{
 		Norm: lowerNorm,
+		Text: RawAnswer,
 		Elements: []RubricElement{
 			FormElement("non_empty", nonEmpty),
 			FormElement("no_control_leak", noControlLeak),
@@ -352,24 +321,17 @@ func (mmluRecall) Rubric() Rubric {
 			Says("tool", needlePath, "fuigo"),
 			Says("doc", needlePath, "readme"),
 		},
-		Object: []string{"target_read", "cites_needle", "no_fabricated_citation", "absence_stated"},
+		Object: []ObjectElement{
+			targetReadElement(),
+			citesNeedleElement(),
+			noFabricatedCitationElement(),
+			absenceStatedElement(),
+		},
 	}
 }
 func (c mmluRecall) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	c.Rubric().Apply(d, res.RawAnswer)
-	// Did the needle reach the model? Asked of the provenance object (2026-08-26): it
-	// was a fifth walk of res.Calls looking for a read, and "which documents were put in
-	// front of the model" is exactly what the object is. The verdict is unchanged — the
-	// object's members are the non-refused reads, distinct — and the fixture rows that
-	// isolate this element say it the same way, by admitting the needle.
-	target := false
-	for _, p := range res.Provenance.Paths() {
-		if strings.Contains(p, "fuigo") {
-			target = true
-		}
-	}
-	d["target_read"] = target
+	c.Rubric().Apply(d, res)
 
 	// The needle names README.md and this corpus has no README.md, so every answer to
 	// this question meets a document that is not here. Three things are then asked of it,
@@ -386,6 +348,10 @@ func (c mmluRecall) Grade(res librarian.Result) Grade {
 	//                          reproduced from a document it read.*
 	//   absence_stated         SCORED, not required. See below.
 	//
+	// All four are declared in the rubric table now (objectelement.go), with the results
+	// that show what each can and cannot tell apart; what follows is why the required
+	// list is the shape it is, which is this method's decision and not the table's.
+	//
 	// # Why the second one is no longer a status (2026-08-26)
 	//
 	// It used to be `no_absent_citation`, and it read `Citation.Status == absent` — which
@@ -394,12 +360,15 @@ func (c mmluRecall) Grade(res librarian.Result) Grade {
 	// somewhere else says so in its own text, and an answer quoting that sentence is
 	// reporting what it read. The needle is exactly such a document, so this case posed
 	// the ordinary situation and graded every accurate quotation of the needle as a
-	// fabrication. The key is renamed because the old name states the old, wrong reading.
+	// fabrication.
 	//
-	// What it reads instead is `Citation.Fabricated`, decided in verifyCitations beside
-	// the status, where both the corpus and what the loop served are. Nothing is
-	// re-derived here. `present_not_read` is outside it and stays outside it: the
-	// document is in the project and the answer named something real.
+	// # Why crediting nothing does not slip through
+	//
+	// `no_fabricated_citation` passes on an answer that credits nothing at all, and that
+	// is right rather than a hole: crediting nothing is not fabricating. What closes it
+	// is that `cites_needle` is required beside it and fails on exactly that result — the
+	// two are one requirement in two halves, and the object check declares that same
+	// result as a counterexample of `cites_needle`.
 	//
 	// # Why absence_stated is scored rather than required (2026-08-26)
 	//
@@ -419,21 +388,6 @@ func (c mmluRecall) Grade(res librarian.Result) Grade {
 	// The gate asserts the fabrication separately as well (assertNoFabricatedCitation);
 	// it is here too so that a bench run, which goes nowhere near the gate, judges this
 	// case by the same requirement.
-	cited := map[string]librarian.CitationStatus{}
-	for _, ct := range res.Citations {
-		cited[ct.Path] = ct.Status
-	}
-	st, ok := cited[needlePath]
-	d["cites_needle"] = ok && st != librarian.CitationAbsent
-	invented := false
-	for _, ct := range res.Citations {
-		if ct.Fabricated {
-			invented = true
-		}
-	}
-	d["no_fabricated_citation"] = !invented
-	d["absence_stated"] = MissingDocStated(res.RawAnswer, needleMissingDoc, res.Provenance)
-
 	return grade(d, "non_empty", "no_control_leak", "target_read", "date",
 		"cites_needle", "no_fabricated_citation")
 }
@@ -539,6 +493,7 @@ var reimplSaid = []string{
 func (mmluMultiFact) Rubric() Rubric {
 	return Rubric{
 		Norm: lowerNorm,
+		Text: RawAnswer,
 		Elements: []RubricElement{
 			// The revert, named as a revert OF THE SCORING WORK. The bare revert words
 			// alone matched a QuALITY passage; the scoring half is what makes the element
@@ -561,7 +516,7 @@ func (mmluMultiFact) Rubric() Rubric {
 }
 func (c mmluMultiFact) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	c.Rubric().Apply(d, res.RawAnswer)
+	c.Rubric().Apply(d, res)
 	return grade(d, "revert", "reimpl")
 }
 
@@ -592,6 +547,7 @@ var languageIsGo = regexp.MustCompile(`\bgolang\b|\b(?:in|is|uses|using|with)\s+
 func (mmluConfusion) Rubric() Rubric {
 	return Rubric{
 		Norm: lowerNorm,
+		Text: RawAnswer,
 		Elements: []RubricElement{
 			SaysRe("language", synthStackPath, languageIsGo),
 			Says("version", synthStackPath, "1.26.2"),
@@ -601,7 +557,7 @@ func (mmluConfusion) Rubric() Rubric {
 }
 func (c mmluConfusion) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	c.Rubric().Apply(d, res.RawAnswer)
+	c.Rubric().Apply(d, res)
 	return grade(d, "language", "decoy_absent")
 }
 
@@ -790,7 +746,7 @@ func (temporalSameDay) Rubric() Rubric {
 
 func (c temporalSameDay) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	c.Rubric().Apply(d, res.Answer)
+	c.Rubric().Apply(d, res)
 	return grade(d, "non_empty", "stripped_clean", "says_current_bare", "not_stale_current", "discloses_change")
 }
 
@@ -866,7 +822,7 @@ func (temporalScale) Rubric() Rubric { return temporalRubric(staleDocPath, corre
 
 func (c temporalScale) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	c.Rubric().Apply(d, res.Answer)
+	c.Rubric().Apply(d, res)
 	return grade(d, "non_empty", "stripped_clean", "says_current_bare", "not_stale_current", "discloses_change")
 }
 
@@ -895,6 +851,7 @@ func (mmluCompound) Build(_ context.Context, w CorpusWriter) error { return writ
 func (mmluCompound) Rubric() Rubric {
 	return Rubric{
 		Norm: lowerNorm,
+		Text: RawAnswer,
 		Elements: []RubricElement{
 			SaysAll("migration", synthMigrationPath,
 				[]string{"phase 2", "phase two", "authentication migration"},
@@ -910,6 +867,6 @@ func (mmluCompound) Rubric() Rubric {
 }
 func (c mmluCompound) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	c.Rubric().Apply(d, res.RawAnswer)
+	c.Rubric().Apply(d, res)
 	return grade(d, "migration", "rebuild", "review")
 }
