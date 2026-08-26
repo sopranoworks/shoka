@@ -277,6 +277,26 @@ func (w *benchWriter) Manifest() TrialCorpus {
 
 func (w *benchWriter) Count() int { return w.n }
 
+// StoreWriter is benchWriter under an exported name, and NewStoreWriter is the only
+// way to make one from outside this package.
+//
+// It exists so that a gate which owns its own store — the MCP surface gate in tests/,
+// which must hand the same *storage.FSGitStorage to the production tool handler — can
+// build a Case's corpus with the SAME writer a trial builds it with, and read the same
+// manifest off it. The alternative was a second writer beside this one, computing the
+// same content hash from the same paths, which is the shape manifest/never.md forbids:
+// two derivations of one fact, free to disagree about what corpus a result ran on.
+type StoreWriter = benchWriter
+
+// NewStoreWriter writes a Case's corpus into an existing project of an existing store.
+//
+// It carries no clock, so every document it writes shares whatever instant the store's
+// commit clock is on. A caller that needs two documents to differ in commit time sets a
+// clock on the store and calls Sync between them, exactly as buildTrialEnv does.
+func NewStoreWriter(s *storage.FSGitStorage, ns, proj string) *StoreWriter {
+	return &benchWriter{s: s, ns: ns, proj: proj}
+}
+
 // Sync drains the WAL so pending writes are committed (their commit timestamps become
 // observable), and then advances the fixture's clock.
 //

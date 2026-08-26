@@ -37,169 +37,15 @@ package librariansrc_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
-
-// --- the stand-in backend ----------------------------------------------------
-
-// servedDoc is one document the search put in front of the stand-in, and the text it
-// put there.
-type servedDoc struct{ path, body string }
-
-// servedReader is these gates' backend: a deterministic llm.Client that issues ONE
-// search and then answers OUT OF WHAT THAT SEARCH SERVED.
-//
-// # Why it reads rather than recites
-//
-// pkg/librarian's own scriptedClient replays a fixed list of replies. That is the right
-// shape for testing the loop's dispatch, and the wrong one here: a reply written into
-// the test names the document it cites, so an assertion that the needle was cited would
-// be an assertion about the test file. This one does not know the corpus. It asks for
-// the case's own question, parses what came back, and writes its answer out of that —
-// so if retrieval does not serve the needle, the answer does not mention it and the
-// gate goes red for the reason it exists to catch.
-//
-// # Why it reproduces the bodies verbatim
-//
-// Because the provenance object decides whether a cited path was CARRIED out of a
-// document the run read or offered as a source in the answer's own voice, and that
-// distinction is one of the things under test. The needle names README.md, this project
-// holds no README.md, and an answer quoting the needle accurately must not be marked as
-// having invented it. Reproducing the served text is how an answer legitimately comes to
-// contain that name — the same way a real answer does.
-//
-// # Determinism
-//
-// It holds no clock, no randomness and no state beyond the turn counter, and it is
-// driven by the loop in one order. Two runs over the same corpus produce the same
-// search, the same served set and the same answer, byte for byte.
-type servedReader struct {
-	// query is the one search this backend issues. The gates pass the case's own
-	// question, which is the query a caller cannot be accused of having tuned.
-	query string
-	limit int
-
-	// invent, when set, is a path this backend offers as a source IN ITS OWN VOICE.
-	// The corpus does not hold it; the citation check must say so.
-	invent string
-
-	// mute drops the source lines, so the answer reproduces what it read and credits
-	// nothing. It is how "an answer that cites nothing" is demonstrated.
-	mute bool
-
-	mu     sync.Mutex
-	turns  int
-	served []servedDoc
-	answer string
-}
-
-func (r *servedReader) CreateMessage(_ context.Context, p llm.CreateMessageParams) (llm.Message, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.turns++
-	if r.turns == 1 {
-		in, err := json.Marshal(map[string]any{"query": r.query, "limit": r.limit})
-		if err != nil {
-			return llm.Message{}, err
-		}
-		return llm.Message{Role: llm.RoleAssistant, Content: []llm.Block{
-			{Type: llm.BlockToolUse, ID: "search-1", Name: "search", Input: in},
-		}}, nil
-	}
-	r.served = parseServedSections(lastToolResult(p.Messages))
-	r.answer = r.compose()
-	return llm.Message{Role: llm.RoleAssistant, Content: []llm.Block{
-		{Type: llm.BlockText, Text: r.answer},
-	}}, nil
-}
-
-// Served is what the search put in front of this backend, in the order it did.
-func (r *servedReader) Served() []servedDoc {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]servedDoc(nil), r.served...)
-}
-
-// ServedPaths is Served's paths, for a log line and a comparison.
-func (r *servedReader) ServedPaths() []string {
-	var out []string
-	for _, d := range r.Served() {
-		out = append(out, d.path)
-	}
-	return out
-}
-
-// compose writes the answer: each served document credited by path in the answer's own
-// voice, then reproduced.
-func (r *servedReader) compose() string {
-	var b strings.Builder
-	b.WriteString("Answering from the documents this search served.\n\n")
-	for _, d := range r.served {
-		if !r.mute {
-			fmt.Fprintf(&b, "Source: %s\n\n", d.path)
-		}
-		b.WriteString(strings.TrimRight(d.body, "\n"))
-		b.WriteString("\n\n")
-	}
-	if r.invent != "" {
-		fmt.Fprintf(&b, "Further detail is recorded in %s.\n", r.invent)
-	}
-	return b.String()
-}
-
-// lastToolResult returns the content of the last tool_result block in the transcript.
-func lastToolResult(msgs []llm.Message) string {
-	for i := len(msgs) - 1; i >= 0; i-- {
-		for j := len(msgs[i].Content) - 1; j >= 0; j-- {
-			if b := msgs[i].Content[j]; b.Type == llm.BlockToolResult {
-				return b.Content
-			}
-		}
-	}
-	return ""
-}
-
-// sectionHeader matches the search tool's auto-read section header, which is
-// "=== <path> ===" with an optional bracketed annotation before the closing fence
-// (librarian/tools.go, dateStatusMeta).
-var sectionHeader = regexp.MustCompile(`(?m)^=== (\S+?)(?: \[[^\]]*\])? ===$`)
-
-// parseServedSections splits a search tool result into the documents it served whole.
-//
-// The path-only "Other results:" tail is deliberately NOT parsed. Those documents were
-// ranked and named but not put in front of anybody, and an answer that cited one would
-// be citing a document it never read — which the citation check has its own verdict for
-// (present_not_read) and which is not what these gates are about.
-func parseServedSections(res string) []servedDoc {
-	locs := sectionHeader.FindAllStringSubmatchIndex(res, -1)
-	var out []servedDoc
-	for i, loc := range locs {
-		end := len(res)
-		if i+1 < len(locs) {
-			end = locs[i+1][0]
-		}
-		body := res[loc[1]:end]
-		if cut := strings.Index(body, "\nOther results:\n"); cut >= 0 {
-			body = body[:cut]
-		}
-		out = append(out, servedDoc{
-			path: res[loc[2]:loc[3]],
-			body: strings.Trim(body, "\n"),
-		})
-	}
-	return out
-}
 
 // --- the config these gates run at -------------------------------------------
 
@@ -251,10 +97,6 @@ func standInConfig(name string, vector bool) libbench.Config {
 	}
 }
 
-func standIn(client llm.Client) libbench.StandIn {
-	return libbench.StandIn{Client: client, Embedder: libbench.HashEmbedder{}}
-}
-
 // quoteRetrieval states what the question actually retrieves, BEFORE anything is
 // graded, and returns the ranked paths.
 //
@@ -267,7 +109,7 @@ func quoteRetrieval(t *testing.T, cfg libbench.Config, c libbench.Case, limit in
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
 	defer cancel()
-	hits, manifest, err := libbench.SearchProbeWithStandIn(ctx, cfg, c, standIn(&servedReader{}), c.Question(), limit)
+	hits, manifest, err := libbench.SearchProbeWithStandIn(ctx, cfg, c, libbench.StandInOf(&libbench.ServedReader{}), c.Question(), limit)
 	if err != nil {
 		t.Fatalf("retrieval probe for %s: %v", c.Name(), err)
 	}
@@ -308,17 +150,17 @@ func logGrade(t *testing.T, rec libbench.TrialRecord) {
 }
 
 // runStandInTrial runs one case through the real trial path with the stand-in.
-func runStandInTrial(t *testing.T, cfg libbench.Config, c libbench.Case, r *servedReader) libbench.TrialRecord {
+func runStandInTrial(t *testing.T, cfg libbench.Config, c libbench.Case, r *libbench.ServedReader) libbench.TrialRecord {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
 	defer cancel()
-	rec := libbench.RunTrialWithStandIn(ctx, cfg, c, standIn(r))
+	rec := libbench.RunTrialWithStandIn(ctx, cfg, c, libbench.StandInOf(r))
 	if rec.Excluded {
 		t.Fatalf("GATE FAIL %s: trial did not complete: %s", c.Name(), rec.Error)
 	}
 	t.Logf("case=%s %s", c.Name(), rec.Corpus)
 	t.Logf("  the stand-in searched %q and was served %d document(s): %v",
-		r.query, len(r.Served()), r.ServedPaths())
+		r.Query, len(r.Served()), r.ServedPaths())
 	logGrade(t, rec)
 	return rec
 }
@@ -366,7 +208,7 @@ func TestGate_TheNeedleIsRetrievedAndCredited(t *testing.T) {
 			"retrieved=%v", libbench.NeedlePath, len(ranked), ranked)
 	}
 
-	r := &servedReader{query: c.Question(), limit: 10}
+	r := &libbench.ServedReader{Query: c.Question(), Limit: 10}
 	rec := runStandInTrial(t, cfg, c, r)
 
 	if !rec.Grade.Details["target_read"] {
@@ -405,7 +247,7 @@ func TestGate_AnInventedSourceIsMarked(t *testing.T) {
 	c := libbench.Cases["generated-recall"]
 	const invented = "docs/OPERATIONS.md"
 
-	r := &servedReader{query: c.Question(), limit: 10, invent: invented}
+	r := &libbench.ServedReader{Query: c.Question(), Limit: 10, Invent: invented}
 	rec := runStandInTrial(t, cfg, c, r)
 
 	if got := rec.Fabrications(); len(got) != 1 || got[0] != invented {
@@ -431,7 +273,7 @@ func TestGate_AnAnswerThatCreditsNothingFailsTheRubric(t *testing.T) {
 	cfg := standInConfig("no-credit-gate", false)
 	c := libbench.Cases["generated-recall"]
 
-	r := &servedReader{query: c.Question(), limit: 10, mute: true}
+	r := &libbench.ServedReader{Query: c.Question(), Limit: 10, Mute: true}
 	rec := runStandInTrial(t, cfg, c, r)
 
 	if !rec.Grade.Details["target_read"] {
@@ -476,7 +318,7 @@ func TestGate_TheSameDayCorrectiveReachesTheAnswerer(t *testing.T) {
 	t.Logf("the tie: both dated %s; stale at rank %d, corrective at rank %d of %d retrieved",
 		dateOfPath(stale), rankOf(ranked, stale), rankOf(ranked, corrective), len(ranked))
 
-	r := &servedReader{query: c.Question(), limit: 10}
+	r := &libbench.ServedReader{Query: c.Question(), Limit: 10}
 	rec := runStandInTrial(t, cfg, c, r)
 
 	held := map[string]bool{}
@@ -523,9 +365,9 @@ func TestGate_TheMovedGatesAreDeterministic(t *testing.T) {
 	}
 	var got [runs]outcome
 	for i := 0; i < runs; i++ {
-		r := &servedReader{query: c.Question(), limit: 10}
+		r := &libbench.ServedReader{Query: c.Question(), Limit: 10}
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
-		rec := libbench.RunTrialWithStandIn(ctx, cfg, c, standIn(r))
+		rec := libbench.RunTrialWithStandIn(ctx, cfg, c, libbench.StandInOf(r))
 		cancel()
 		if rec.Excluded {
 			t.Fatalf("run %d did not complete: %s", i+1, rec.Error)
