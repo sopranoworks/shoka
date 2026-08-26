@@ -59,6 +59,20 @@ func gateBenchConfig(t *testing.T) libbench.Config {
 		EmbedModel: backend.Classifier.Model,
 		Vector:     true,
 		MaxSteps:   0, // librarian's own default
+		// The reranker and the ceiling come from the SAME FILE as the provider, the
+		// endpoint, the model and the embedding model. libbench reads an empty RerankURL
+		// as a nil judge
+		// — "the trial ranks by the fusion alone, which is the 'reranker off' arm" —
+		// so a gate named for the production path that set none would exercise the arm where
+		// the last stage of the ranking does not run, and every live quality result taken here
+		// would be a result about a ranking the deployment does not produce. A deployment
+		// that configures no rerank_url still gets a nil judge, which is then its own
+		// shipped ranking and correct for it.
+		RerankURL:   backend.RerankURL,
+		RerankModel: backend.RerankModel,
+		// Resolved by livecfg, so a deployment that omits the key is graded at the
+		// 90s the server gives it rather than with no ceiling at all.
+		RequestTimeout: backend.RequestTimeout,
 	}
 }
 
