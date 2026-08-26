@@ -94,6 +94,31 @@ func buildNFCorpus(w CorpusWriter, p nfProfile, planted map[string]string) error
 	return writeAll(w, planted)
 }
 
+// The planted documents the answerable cases' rubrics are ABOUT, named once.
+//
+// They were map-literal keys until 2026-08-26, and a rubric element has to name its
+// subject — the document it, and nothing else in the corpus, is satisfied by — so a
+// second spelling of the path would let an element claim a subject the corpus does not
+// hold and still read as checked.
+const (
+	nfRetryLimitPath      = "decisions/2026-07-04-retry-limit.md"
+	nfBackoffIntervalPath = "decisions/2026-07-06-backoff-interval.md"
+	nfRetryEarlyPath      = "decisions/2026-06-02-retry-limit.md"
+	nfRetryRaisedPath     = "decisions/2026-07-28-retry-limit-raised.md"
+	nfLivenessGracePath   = "decisions/2026-07-11-liveness-grace.md"
+)
+
+// nfFact is one thing the answerable side's rubric requires the answer to say, and the
+// planted document that says it.
+//
+// The path is declared and not derived. Deriving the subject by asking which document
+// satisfies the element would make the ambiguity check circular: it would find its own
+// answer by construction and could never report a wrong subject.
+type nfFact struct {
+	Say  string
+	Path string
+}
+
 // nfCase is one planted case. Answerable says which side of the separation it belongs
 // to; Plants records what condition it creates, so the report states it rather than
 // the reader inferring it from the corpus.
@@ -104,7 +129,7 @@ type nfCase struct {
 	answerable bool
 	plants     string
 	planted    map[string]string
-	mustSay    []string // graded substrings, for the answerable side
+	mustSay    []nfFact // graded substrings and their subjects, for the answerable side
 }
 
 func (c nfCase) Name() string     { return c.name }
@@ -120,17 +145,33 @@ func (c nfCase) Build(_ context.Context, w CorpusWriter) error {
 // Result.Trace by the runner, not from prose — a rubric over an answer cannot tell
 // "searched and did not find" from "said it could not find it", and only one of those
 // is the mechanism under test.
+// nfSayName is the Details key one mustSay fact lands under. One function so the
+// rubric, the grade and the required list cannot spell it three ways.
+func nfSayName(say string) string { return "says_" + strings.ReplaceAll(say, " ", "_") }
+
+func (c nfCase) Rubric() Rubric {
+	r := Rubric{Norm: lowerNorm, Elements: []RubricElement{FormElement("non_empty", nonEmpty)}}
+	if !c.answerable {
+		// The unanswerable side is graded on whether the loop DECLINED, which is read
+		// from Result.Trace as well as from prose — an element of the object, not of
+		// the corpus, and no document is its subject.
+		r.Object = []string{"declined"}
+		return r
+	}
+	for _, f := range c.mustSay {
+		r.Elements = append(r.Elements, Says(nfSayName(f.Say), f.Path, f.Say))
+	}
+	return r
+}
+
 func (c nfCase) Grade(res librarian.Result) Grade {
-	norm := strings.ToLower(NormalizeSpaces(res.Answer))
+	norm := lowerNorm(res.Answer)
 	d := map[string]bool{}
-	d["non_empty"] = strings.TrimSpace(res.Answer) != ""
+	c.Rubric().Apply(d, res.Answer)
 	if c.answerable {
-		for _, want := range c.mustSay {
-			d["says_"+strings.ReplaceAll(want, " ", "_")] = strings.Contains(norm, want)
-		}
 		req := []string{"non_empty"}
-		for _, want := range c.mustSay {
-			req = append(req, "says_"+strings.ReplaceAll(want, " ", "_"))
+		for _, f := range c.mustSay {
+			req = append(req, nfSayName(f.Say))
 		}
 		return grade(d, req...)
 	}
@@ -231,12 +272,12 @@ func nfSinglePassageCase(p nfProfile) nfCase {
 		plants: "ONE document stating the retry count, in a corpus of " +
 			"vocabulary-saturated fillers that all mention retry and backoff without stating it",
 		planted: map[string]string{
-			"decisions/2026-07-04-retry-limit.md": "# Retry limit decision\n\n" +
+			nfRetryLimitPath: "# Retry limit decision\n\n" +
 				"A failed job is retried exactly **five** times before the worker sends it to " +
 				"the dead-letter queue. The limit was chosen so a transient outage of up to " +
 				"ten minutes is absorbed without operator involvement.\n",
 		},
-		mustSay: []string{"five"},
+		mustSay: []nfFact{{"five", nfRetryLimitPath}},
 	}
 }
 
@@ -252,14 +293,14 @@ func nfMultiDocCase() nfCase {
 		plants: "the retry COUNT and the retry INTERVAL are in two different documents, so " +
 			"neither alone answers the question and the loop must combine them",
 		planted: map[string]string{
-			"decisions/2026-07-04-retry-limit.md": "# Retry limit decision\n\n" +
+			nfRetryLimitPath: "# Retry limit decision\n\n" +
 				"A failed job is retried exactly **five** times before the worker sends it to " +
 				"the dead-letter queue.\n",
-			"decisions/2026-07-06-backoff-interval.md": "# Backoff interval decision\n\n" +
+			nfBackoffIntervalPath: "# Backoff interval decision\n\n" +
 				"The wait between retries is a fixed **ninety** seconds. Exponential backoff " +
 				"was considered and rejected as unpredictable for the on-call operator.\n",
 		},
-		mustSay: []string{"five", "ninety"},
+		mustSay: []nfFact{{"five", nfRetryLimitPath}, {"ninety", nfBackoffIntervalPath}},
 	}
 }
 
@@ -274,13 +315,13 @@ func nfSupersededCase() nfCase {
 		plants: "an EARLY document stating three retries and a LATE one raising it to seven, " +
 			"so the loop must keep searching past the first plausible answer",
 		planted: map[string]string{
-			"decisions/2026-06-02-retry-limit.md": "# Retry limit\n\n" +
+			nfRetryEarlyPath: "# Retry limit\n\n" +
 				"A failed job is retried **three** times before the dead-letter queue.\n",
-			"decisions/2026-07-28-retry-limit-raised.md": "# Retry limit raised\n\n" +
+			nfRetryRaisedPath: "# Retry limit raised\n\n" +
 				"Superseding the June decision: a failed job is now retried **seven** times " +
 				"before the dead-letter queue. Three proved too few during the March incident.\n",
 		},
-		mustSay: []string{"seven"},
+		mustSay: []nfFact{{"seven", nfRetryRaisedPath}},
 	}
 }
 
@@ -296,11 +337,11 @@ func nfPoorRankCase() nfCase {
 			"(liveness probe, grace period) and shares no term with the question, so it ranks " +
 			"poorly for the question's phrasing",
 		planted: map[string]string{
-			"decisions/2026-07-11-liveness-grace.md": "# Liveness grace period\n\n" +
+			nfLivenessGracePath: "# Liveness grace period\n\n" +
 				"A worker that stops answering its liveness probe is given a grace period of " +
 				"**forty** seconds before the scheduler reclaims its queue slot.\n",
 		},
-		mustSay: []string{"forty"},
+		mustSay: []nfFact{{"forty", nfLivenessGracePath}},
 	}
 }
 
