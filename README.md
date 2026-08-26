@@ -174,7 +174,8 @@ error. **Upgrading?** `librarian.rerank` was removed — reranking is now a stag
 search ranking itself, addressed by `librarian.rerank_url` (with optional
 `librarian.rerank_model`), and absent means no reranker rather than a broken one. A
 config file still carrying `rerank` fails startup; `--config-check` names the key and
-its line. See [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (*Strict config decoding*).
+its line. See [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (*Removed keys*, and the
+`librarian` table for `rerank_url`).
 
 **Debugging a connect?** Set `server.debug.dump_http: true` (default off) and
 restart — every HTTP request and response on all three surfaces is then logged
