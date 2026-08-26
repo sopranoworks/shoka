@@ -52,9 +52,16 @@ type Config struct {
 	// and a mechanism nobody can switch off is a mechanism nobody can price.
 	NotFoundOff bool `yaml:"not_found_off" json:"not_found_off"`
 
-	RerankURL    string `yaml:"rerank_url" json:"rerank_url"`
-	RerankModel  string `yaml:"rerank_model" json:"rerank_model"`
-	EffectiveCtx int    `yaml:"-" json:"effective_ctx"` // probed per config, not set in YAML
+	RerankURL   string `yaml:"rerank_url" json:"rerank_url"`
+	RerankModel string `yaml:"rerank_model" json:"rerank_model"`
+	// RequestTimeout is the CEILING on one model round-trip, the same one the server
+	// applies from librarian.request_timeout. Zero — the default — is no ceiling,
+	// which is what an offline or sweep trial wants and what every trial had until
+	// 2026-08-26. A GATE sets it from the deployment's own config file: a generation
+	// the server would have cut off is not an answer the deployment can deliver, so
+	// grading one is grading something that does not ship.
+	RequestTimeout time.Duration `yaml:"request_timeout" json:"request_timeout"`
+	EffectiveCtx   int           `yaml:"-" json:"effective_ctx"` // probed per config, not set in YAML
 
 	// CanonicalizeState displaces the chat backend's KV-prefix cache before every ask,
 	// so each ask is evaluated from the same canonical state instead of whatever state
@@ -489,6 +496,9 @@ func runTrial(ctx context.Context, cfg Config, c Case, client llm.Client) TrialR
 			BaseURL:     cfg.BaseURL,
 			Model:       cfg.Model,
 			Temperature: cfg.Temperature,
+			// The deployment's ceiling, when the caller states one. Zero stays
+			// unbounded (llm.LLMConfig documents that), so a sweep is unchanged.
+			RequestTimeout: cfg.RequestTimeout,
 		})
 		if err != nil {
 			return excluded(rec, "new client: "+err.Error())

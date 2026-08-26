@@ -25,10 +25,19 @@
 //
 // This is not a second config loader. internal/config owns loading, strict
 // decoding and validation of the whole document for the server; livecfg reads
-// four keys out of the same file for callers in this module, which cannot import
-// internal/config (the root module depends on this one, not the reverse). The
-// two are held to the same key names by a test in internal/config, so a rename
-// on either side is a red rather than a silent skip.
+// the librarian block's backend keys out of the same file for callers in this
+// module, which cannot import internal/config (the root module depends on this
+// one, not the reverse). The two are held to the same key names — and to the same
+// resolved default for request_timeout — by a test in internal/config, so a rename
+// or a drift on either side is a red rather than a silent skip.
+//
+// # What belongs here
+//
+// A key belongs in Doc when a GATE that omits it would exercise something the
+// deployment does not: the provider, endpoint and model it asks, the reranker that
+// decides its ranking's final order, the ceiling that bounds its generation. A key
+// that only affects the SERVER's own behaviour — enabled, startup_probe_timeout —
+// does not, because no gate registers a tool or performs a startup probe.
 package livecfg
 
 import (
@@ -48,6 +57,38 @@ import (
 // PathEnv names the environment variable that holds the path of the config file
 // the server is started with. It is the only input this package takes.
 const PathEnv = "SHOKA_CONFIG"
+
+// DefaultRequestTimeout is what an absent, zero or negative `librarian.request_timeout`
+// resolves to — the same number internal/config resolves it to for the server.
+//
+// It is DECLARED TWICE, here and there, for the same reason every key name in Doc is:
+// this module cannot import internal/config (the root module depends on this one, not
+// the reverse). Two declarations of one fact drift, so the answer is the same as for the
+// keys — they are held equal by a test in internal/config, which can see both.
+const DefaultRequestTimeout = 90 * time.Second
+
+// duration decodes a YAML duration scalar exactly as internal/config.Duration does,
+// so `request_timeout: "90s"` means here what it means to the server. It is a distinct
+// type rather than a time.Duration because a bare time.Duration would decode "90s" as
+// an integer parse failure, and because its Kind must match the server's for the
+// agreement test to compare them.
+type duration time.Duration
+
+// UnmarshalYAML parses the node's scalar with time.ParseDuration. An empty or "0"
+// scalar is zero, which Read then resolves like any other unset value.
+func (d *duration) UnmarshalYAML(value *yaml.Node) error {
+	raw := value.Value
+	if raw == "" || raw == "0" {
+		*d = 0
+		return nil
+	}
+	parsed, err := time.ParseDuration(raw)
+	if err != nil {
+		return fmt.Errorf("invalid duration %q: %w", raw, err)
+	}
+	*d = duration(parsed)
+	return nil
+}
 
 var (
 	// ErrNoPath means nothing told us where the deployment's config file is.
@@ -72,7 +113,13 @@ type Doc struct {
 		MaxSteps    int    `yaml:"max_steps"`
 		RerankURL   string `yaml:"rerank_url"`
 		RerankModel string `yaml:"rerank_model"`
-		Classifier  struct {
+		// RequestTimeout is the deployment's per-round-trip ceiling. It is decoded
+		// here because a gate that runs a generation the server would have cut off
+		// is grading an answer the deployment could never deliver: until 2026-08-26
+		// libbench built its client with no ceiling at all, and every live quality
+		// result on this branch was taken that way.
+		RequestTimeout duration `yaml:"request_timeout"`
+		Classifier     struct {
 			Enabled          bool   `yaml:"enabled"`
 			Provider         string `yaml:"provider"`
 			EmbeddingModel   string `yaml:"embedding_model"`
@@ -96,6 +143,12 @@ type Backend struct {
 	// configures no reranker.
 	RerankURL   string
 	RerankModel string
+
+	// RequestTimeout is the RESOLVED per-round-trip ceiling: the file's value when
+	// it states a positive one, else DefaultRequestTimeout — the same resolution
+	// internal/config.applyDefaults performs for the server, so a deployment that
+	// omits the key gets the ceiling it actually runs with rather than none.
+	RequestTimeout time.Duration
 
 	// Classifier is the embedding backend, resolved: an omitted provider or
 	// base_url takes the librarian's own, which is what internal/config's
@@ -150,6 +203,10 @@ func Read(path string) (Backend, error) {
 		MaxSteps:    lib.MaxSteps,
 		RerankURL:   lib.RerankURL,
 		RerankModel: lib.RerankModel,
+		// Absent, zero and negative all resolve to the default, which is what
+		// applyDefaults does for the server. A gate must not run unbounded because
+		// the deployment left a key out.
+		RequestTimeout: resolveTimeout(lib.RequestTimeout),
 		Classifier: Embeddings{
 			Enabled:  lib.Classifier.Enabled,
 			Provider: firstNonEmpty(lib.Classifier.Provider, lib.Provider),
@@ -158,6 +215,13 @@ func Read(path string) (Backend, error) {
 		},
 	}
 	return b, nil
+}
+
+func resolveTimeout(d duration) time.Duration {
+	if d <= 0 {
+		return DefaultRequestTimeout
+	}
+	return time.Duration(d)
 }
 
 func firstNonEmpty(a, b string) string {
