@@ -93,6 +93,10 @@ func (generatedMultiFact) Question() string {
 func (generatedMultiFact) Build(_ context.Context, w CorpusWriter) error {
 	return writeGeneratedSynthesisCorpus(w)
 }
+
+// Rubric and Grade are mmluMultiFact's, called rather than copied — the planted documents are
+// the same objects, so the elements' subjects are the same paths.
+func (generatedMultiFact) Rubric() Rubric                   { return mmluMultiFact{}.Rubric() }
 func (generatedMultiFact) Grade(res librarian.Result) Grade { return mmluMultiFact{}.Grade(res) }
 
 type generatedConfusion struct{}
@@ -105,6 +109,10 @@ func (generatedConfusion) Question() string {
 func (generatedConfusion) Build(_ context.Context, w CorpusWriter) error {
 	return writeGeneratedSynthesisCorpus(w)
 }
+
+// Rubric and Grade are mmluConfusion's, called rather than copied — the planted documents are
+// the same objects, so the elements' subjects are the same paths.
+func (generatedConfusion) Rubric() Rubric                   { return mmluConfusion{}.Rubric() }
 func (generatedConfusion) Grade(res librarian.Result) Grade { return mmluConfusion{}.Grade(res) }
 
 type generatedCompound struct{}
@@ -117,4 +125,8 @@ func (generatedCompound) Question() string {
 func (generatedCompound) Build(_ context.Context, w CorpusWriter) error {
 	return writeGeneratedSynthesisCorpus(w)
 }
+
+// Rubric and Grade are mmluCompound's, called rather than copied — the planted documents are
+// the same objects, so the elements' subjects are the same paths.
+func (generatedCompound) Rubric() Rubric                   { return mmluCompound{}.Rubric() }
 func (generatedCompound) Grade(res librarian.Result) Grade { return mmluCompound{}.Grade(res) }

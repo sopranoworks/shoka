@@ -419,25 +419,32 @@ func (e *trialEnv) close() {
 	}
 }
 
-// buildTrialEnv writes the case's corpus into a fresh store and, when the config asks
-// for it and the embedder answers, builds the vector index over it.
-func buildTrialEnv(ctx context.Context, cfg Config, c Case, in StandIn) (*trialEnv, error) {
+// buildCorpusStore writes the case's corpus into a fresh temp store and returns the
+// environment holding it together with the writer that wrote it.
+//
+// It is separated from buildTrialEnv because a second caller needs exactly this and
+// nothing after it: the element-ambiguity check (elementcheck.go) has to read back the
+// documents a case builds, and it has to read back the ones a TRIAL would run on — same
+// writer, same fixed commit clock, same WAL drain, same manifest. A check that stood up
+// its own store would be checking its own copy of the corpus, and the whole point of
+// the check is that it speaks about the corpus the rubric grades.
+func buildCorpusStore(ctx context.Context, c Case) (*trialEnv, *benchWriter, error) {
 	dir, err := os.MkdirTemp("", "libbench-*")
 	if err != nil {
-		return nil, fmt.Errorf("mkdtemp: %w", err)
+		return nil, nil, fmt.Errorf("mkdtemp: %w", err)
 	}
 	env := &trialEnv{dir: dir}
 
 	s, err := storage.NewFSGitStorage(dir)
 	if err != nil {
 		env.close()
-		return nil, fmt.Errorf("new storage: %w", err)
+		return nil, nil, fmt.Errorf("new storage: %w", err)
 	}
 	env.s = s
 
 	if err := s.CreateProject(benchNS, benchProject); err != nil {
 		env.close()
-		return nil, fmt.Errorf("create project: %w", err)
+		return nil, nil, fmt.Errorf("create project: %w", err)
 	}
 
 	// Determine the fixture's document times before a single document is written.
@@ -461,13 +468,24 @@ func buildTrialEnv(ctx context.Context, cfg Config, c Case, in StandIn) (*trialE
 	w := &benchWriter{s: s, ns: benchNS, proj: benchProject, clock: clk}
 	if err := c.Build(ctx, w); err != nil {
 		env.close()
-		return nil, fmt.Errorf("build corpus: %w", err)
+		return nil, nil, fmt.Errorf("build corpus: %w", err)
 	}
 	if !s.WaitForWAL(120 * time.Second) {
 		env.close()
-		return nil, fmt.Errorf("WAL drain timeout")
+		return nil, nil, fmt.Errorf("WAL drain timeout")
 	}
 	env.manifest = w.Manifest()
+	return env, w, nil
+}
+
+// buildTrialEnv writes the case's corpus into a fresh store and, when the config asks
+// for it and the embedder answers, builds the vector index over it.
+func buildTrialEnv(ctx context.Context, cfg Config, c Case, in StandIn) (*trialEnv, error) {
+	env, w, err := buildCorpusStore(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	s := env.s
 
 	// The vector index. A config that asks for one and does not get one is a FAILURE,
 	// not a trial on the lexical half (the 2026-08-21 directive, § 2).

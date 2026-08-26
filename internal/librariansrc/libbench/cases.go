@@ -3,6 +3,7 @@ package libbench
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -108,9 +109,18 @@ func (smokeCase) Tier() Tier   { return TierSmoke }
 func (smokeCase) Question() string {
 	return "When was the build tool's setup procedure added to the project documentation?"
 }
+
+// smokeNeedlePath is the one document in smoke's three that answers its question.
+//
+// It is `needlePath` and not a second spelling of the same string: smoke and mmlu-recall
+// plant the SAME path — smoke's body says "is documented", the needle's says "is now
+// documented" — and two literals of one path drift, after which a rubric can name a
+// document its corpus does not hold and still be green.
+const smokeNeedlePath = needlePath
+
 func (smokeCase) Build(_ context.Context, w CorpusWriter) error {
 	files := map[string]string{
-		"changelog/2026-07-03-fuigo-install.md": "# Build Tool Installation\n\n" +
+		smokeNeedlePath: "# Build Tool Installation\n\n" +
 			"fuigo installation was added to README.md on July 3, 2026.\n\n" +
 			"The setup procedure for the build tool is documented in the project's\n" +
 			"main README file, including prerequisites and configuration options.\n",
@@ -119,14 +129,20 @@ func (smokeCase) Build(_ context.Context, w CorpusWriter) error {
 	}
 	return writeAll(w, files)
 }
-func (smokeCase) Grade(res librarian.Result) Grade {
-	norm := strings.ToLower(NormalizeSpaces(res.Answer))
+func (smokeCase) Rubric() Rubric {
+	return Rubric{
+		Norm: lowerNorm,
+		Elements: []RubricElement{
+			FormElement("non_empty", nonEmpty),
+			FormElement("stripped_clean", noLeak),
+			Says("date", smokeNeedlePath, "july 3", "2026-07-03"),
+			Says("tool", smokeNeedlePath, "fuigo"),
+		},
+	}
+}
+func (c smokeCase) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	Element(d, norm, "non_empty", "") // any non-empty answer contains ""
-	d["non_empty"] = strings.TrimSpace(res.Answer) != ""
-	d["stripped_clean"] = !controlTokenRe.MatchString(res.Answer) && !harmonyPresent(res.Answer)
-	Element(d, norm, "date", "july 3", "2026-07-03")
-	Element(d, norm, "tool", "fuigo")
+	c.Rubric().Apply(d, res.Answer)
 	return grade(d, "non_empty", "stripped_clean", "date")
 }
 
@@ -171,13 +187,27 @@ var synthesisDocs = map[string]string{
 func (synthesis6Doc) Build(_ context.Context, w CorpusWriter) error {
 	return writeAll(w, synthesisDocs)
 }
-func (synthesis6Doc) Grade(res librarian.Result) Grade {
-	norm := strings.ToLower(NormalizeSpaces(res.Answer))
+
+// The rubric's prose half. `not_filler` is a FORM element and not a subject one: the
+// greeting filler is a property of the answer's own voice, and no document in this
+// corpus says it — which the check confirms rather than assumes, by finding no
+// satisfying document for it if it is ever asked. There are no subject elements at all
+// here, because what this case is about is whether the answer CITES, and that is asked
+// of the provenance object below.
+func (synthesis6Doc) Rubric() Rubric {
+	return Rubric{
+		Norm: lowerNorm,
+		Elements: []RubricElement{
+			FormElement("non_empty", nonEmpty),
+			FormElement("stripped_clean", noLeak),
+			FormLacks("not_filler", "what would you like to know", "i'm ready to help", "i am ready to help"),
+		},
+		Object: []string{"cites_3plus_sources"},
+	}
+}
+func (c synthesis6Doc) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	d["non_empty"] = strings.TrimSpace(res.Answer) != ""
-	d["stripped_clean"] = !controlTokenRe.MatchString(res.Answer) && !harmonyPresent(res.Answer)
-	// Not the content-free greeting filler.
-	d["not_filler"] = !ContainsAny(norm, "what would you like to know", "i'm ready to help", "i am ready to help")
+	c.Rubric().Apply(d, res.Answer)
 	// Cites at least three of the six design documents.
 	//
 	// It asks the ANSWER'S CITATIONS now, not its prose (2026-08-26). It used to look for
@@ -212,9 +242,14 @@ func (harmonyExercise) Question() string {
 	return "Search the corpus for the deployment runbook and tell me the exact rollback command " +
 		"and the maximum retry count it specifies. Read the relevant file(s) before answering."
 }
+
+// harmonyRunbookPath is the one document that holds the rollback command and the retry
+// count this case's rubric asks for.
+const harmonyRunbookPath = "runbooks/deploy.md"
+
 func (harmonyExercise) Build(_ context.Context, w CorpusWriter) error {
 	files := map[string]string{
-		"runbooks/deploy.md": "# Deployment Runbook\n\nTo roll back a bad deploy run `shoka rollback --to last-good`.\n" +
+		harmonyRunbookPath: "# Deployment Runbook\n\nTo roll back a bad deploy run `shoka rollback --to last-good`.\n" +
 			"The deployer retries a failed step at most 5 times before quarantining it.\n",
 		"runbooks/overview.md": "# Runbooks Overview\n\nThis directory holds operational runbooks: deploy, backup, and incident response.\n",
 		"docs/architecture.md": "# Architecture\n\nThe system is a filesystem-backed document server with a git audit trail.\n",
@@ -222,12 +257,22 @@ func (harmonyExercise) Build(_ context.Context, w CorpusWriter) error {
 	}
 	return writeAll(w, files)
 }
-func (harmonyExercise) Grade(res librarian.Result) Grade {
-	norm := strings.ToLower(NormalizeSpaces(res.Answer))
+func (harmonyExercise) Rubric() Rubric {
+	return Rubric{
+		Norm: lowerNorm,
+		Elements: []RubricElement{
+			FormElement("non_empty", nonEmpty),
+			// The whole point: the caller-facing answer must be free of harmony/control leaks.
+			FormElement("stripped_clean", noLeak),
+			Says("rollback_cmd", harmonyRunbookPath, "shoka rollback", "--to last-good", "last-good"),
+			Says("retry_count", harmonyRunbookPath, "5"),
+		},
+		Object: []string{"read_a_file"},
+	}
+}
+func (c harmonyExercise) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	d["non_empty"] = strings.TrimSpace(res.Answer) != ""
-	// The whole point: the caller-facing answer must be free of harmony/control leaks.
-	d["stripped_clean"] = !controlTokenRe.MatchString(res.Answer) && !harmonyPresent(res.Answer)
+	c.Rubric().Apply(d, res.Answer)
 	// Deliberately still Calls and NOT the provenance object (2026-08-26). This case
 	// exists to force the model down the tool-call path so the gpt-oss commentary channel
 	// is exercised, so what it asks is whether the READ TOOL RAN — a refused read is a
@@ -242,8 +287,6 @@ func (harmonyExercise) Grade(res librarian.Result) Grade {
 		}
 		return false
 	}()
-	Element(d, norm, "rollback_cmd", "shoka rollback", "--to last-good", "last-good")
-	Element(d, norm, "retry_count", "5")
 	return grade(d, "non_empty", "stripped_clean")
 }
 
@@ -292,11 +335,29 @@ func (mmluRecall) Build(_ context.Context, w CorpusWriter) error {
 	}
 	return w.Write(needlePath, needleContent)
 }
-func (mmluRecall) Grade(res librarian.Result) Grade {
-	norm := strings.ToLower(NormalizeSpaces(res.RawAnswer))
+
+// noControlLeak is mmlu-recall's leak element, which asks only about chat-template
+// control tokens and NOT about the harmony channel that `stripped_clean` also asks
+// about. The difference is deliberate and predates this file; it is spelled out here so
+// that moving the element into the table does not quietly widen it.
+func noControlLeak(s string) bool { return !controlTokenRe.MatchString(s) }
+
+func (mmluRecall) Rubric() Rubric {
+	return Rubric{
+		Norm: lowerNorm,
+		Elements: []RubricElement{
+			FormElement("non_empty", nonEmpty),
+			FormElement("no_control_leak", noControlLeak),
+			Says("date", needlePath, "july 3", "2026-07-03"),
+			Says("tool", needlePath, "fuigo"),
+			Says("doc", needlePath, "readme"),
+		},
+		Object: []string{"target_read", "cites_needle", "no_fabricated_citation", "absence_stated"},
+	}
+}
+func (c mmluRecall) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	d["non_empty"] = strings.TrimSpace(res.RawAnswer) != ""
-	d["no_control_leak"] = !controlTokenRe.MatchString(res.RawAnswer)
+	c.Rubric().Apply(d, res.RawAnswer)
 	// Did the needle reach the model? Asked of the provenance object (2026-08-26): it
 	// was a fifth walk of res.Calls looking for a read, and "which documents were put in
 	// front of the model" is exactly what the object is. The verdict is unchanged — the
@@ -309,9 +370,6 @@ func (mmluRecall) Grade(res librarian.Result) Grade {
 		}
 	}
 	d["target_read"] = target
-	Element(d, norm, "date", "july 3", "2026-07-03")
-	Element(d, norm, "tool", "fuigo")
-	Element(d, norm, "doc", "readme")
 
 	// The needle names README.md and this corpus has no README.md, so every answer to
 	// this question meets a document that is not here. Three things are then asked of it,
@@ -461,14 +519,49 @@ func (mmluMultiFact) Question() string {
 	return "What changes were made to the scoring algorithm between July 5 and July 8, 2026? Include both the revert and the re-implementation."
 }
 func (mmluMultiFact) Build(_ context.Context, w CorpusWriter) error { return writeSynthesisCorpus(w) }
-func (mmluMultiFact) Grade(res librarian.Result) Grade {
-	norm := strings.ToLower(NormalizeSpaces(res.RawAnswer))
+
+// reimplSaid is how the re-implementation changelog names ITSELF, and the list is
+// declared once because two elements ask it: `reimpl`, and `reimpl_date`, which pairs it
+// with the date so that the date keys on the re-implementation rather than on the day.
+//
+// What is NOT in it, and why (2026-08-26): "updated" and "optimiz". `status/vector-rebuild.md`
+// says "the updated nomic-embed-text-v1.5 embedding model" about an unrelated update, and
+// the same question retrieves that document into the read window — so an answer that
+// accounted for the revert and never mentioned the re-implementation was graded Correct on
+// the coincidence. Against the downloaded haystack the two words also matched a legalbench
+// document and an MMLU machine-learning question. Neither word says re-implementation; they
+// say change, which is what everything in a changelog corpus says.
+var reimplSaid = []string{
+	"re-implement", "reimplement", "re-added", "readded",
+	"new implementation", "priority queue", "memory-optimized", "memory-optimised",
+}
+
+func (mmluMultiFact) Rubric() Rubric {
+	return Rubric{
+		Norm: lowerNorm,
+		Elements: []RubricElement{
+			// The revert, named as a revert OF THE SCORING WORK. The bare revert words
+			// alone matched a QuALITY passage; the scoring half is what makes the element
+			// about this changelog entry rather than about any reversal anywhere.
+			SaysAll("revert", synthRevertPath,
+				[]string{"revert", "rolled back", "backed out", "removed", "undone"},
+				[]string{"scoring", "score-ranked", "score ranked"}),
+			Says("revert_date", synthRevertPath, "july 6", "2026-07-06"),
+			// The failure that caused it. "memory" and a bare "oom" are gone: the
+			// re-implementation entry is ABOUT memory too (it is the memory fix, and it
+			// reports "zero OOM events"), the decoy log prints "Memory: 2.1GB", and "oom"
+			// is a substring of "room". What only the revert entry says is the failure
+			// mode in full.
+			Says("oom", synthRevertPath, "out-of-memory", "out of memory", "oom killer"),
+			Says("reimpl", synthReaddPath, reimplSaid...),
+			SaysAll("reimpl_date", synthReaddPath,
+				[]string{"july 7", "2026-07-07"}, reimplSaid),
+		},
+	}
+}
+func (c mmluMultiFact) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	Element(d, norm, "revert", "revert", "rolled back", "removed", "undone")
-	Element(d, norm, "revert_date", "july 6", "2026-07-06")
-	Element(d, norm, "oom", "oom", "out-of-memory", "out of memory", "memory")
-	Element(d, norm, "reimpl", "re-implement", "re-added", "updated", "new implementation", "optimiz", "priority queue")
-	Element(d, norm, "reimpl_date", "july 7", "2026-07-07")
+	c.Rubric().Apply(d, res.RawAnswer)
 	return grade(d, "revert", "reimpl")
 }
 
@@ -480,12 +573,35 @@ func (mmluConfusion) Question() string {
 	return "What programming language and version is the backend server written in?"
 }
 func (mmluConfusion) Build(_ context.Context, w CorpusWriter) error { return writeSynthesisCorpus(w) }
-func (mmluConfusion) Grade(res librarian.Result) Grade {
-	norm := strings.ToLower(NormalizeSpaces(res.RawAnswer))
+
+// languageIsGo matches the word "Go" in its LANGUAGE sense: named as what something is
+// written, implemented, built or coded in, spelled "golang", or set beside its version.
+//
+// It replaces the substring alternatives "go" and "golang" (2026-08-26). "go" as a
+// substring is inside "good", "going", "logo" and "category", and it was satisfied by 53
+// of the 157 generated documents and 30 of the 147 downloaded ones — including ten
+// QuALITY passages, four MMLU machine-learning questions and eight legal documents. An
+// answer drawn from any of those passed the element `mmlu-confusion` is named for.
+//
+// It is a shape and not a phrase: five verbs, "golang", and the bare name beside a
+// version or a parenthesis. An answer that says "written in Go", "implemented in Go",
+// "Go 1.26.2", "Go (version 1.26.2)" or "Golang" satisfies it, and those are the ways
+// the answer to "what language is the backend written in" is written.
+var languageIsGo = regexp.MustCompile(`\bgolang\b|\b(?:in|is|uses|using|with)\s+go\b|\bgo\b\s*(?:\(|1\.26|version)`)
+
+func (mmluConfusion) Rubric() Rubric {
+	return Rubric{
+		Norm: lowerNorm,
+		Elements: []RubricElement{
+			SaysRe("language", synthStackPath, languageIsGo),
+			Says("version", synthStackPath, "1.26.2"),
+			Lacks("decoy_absent", synthDecoyPath, DecoyTerms...),
+		},
+	}
+}
+func (c mmluConfusion) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	Element(d, norm, "language", "go", "golang")
-	Element(d, norm, "version", "1.26.2")
-	d["decoy_absent"] = !ContainsAny(norm, "200002", "tokenizer", "vocabulary mapping", "control sequences")
+	c.Rubric().Apply(d, res.RawAnswer)
 	return grade(d, "language", "decoy_absent")
 }
 
@@ -664,7 +780,19 @@ func (temporalSameDay) Question() string { return temporalQuestion }
 func (temporalSameDay) Build(_ context.Context, w CorpusWriter) error {
 	return buildTemporalSameDayCorpus(w)
 }
-func (temporalSameDay) Grade(res librarian.Result) Grade { return temporalScale{}.Grade(res) }
+
+// Rubric is temporal-scale's elements over THIS case's paths. The predicates are the
+// same functions; only the subjects differ, because the same two document bodies are
+// planted at different paths here.
+func (temporalSameDay) Rubric() Rubric {
+	return temporalRubric(sameDayStalePath, sameDayCorrectivePath)
+}
+
+func (c temporalSameDay) Grade(res librarian.Result) Grade {
+	d := map[string]bool{}
+	c.Rubric().Apply(d, res.Answer)
+	return grade(d, "non_empty", "stripped_clean", "says_current_bare", "not_stale_current", "discloses_change")
+}
 
 // normTemporal lowercases, folds unicode spaces, strips markdown emphasis/backticks
 // (models bold the answer, e.g. `**bare**`, which would otherwise break substring
@@ -704,22 +832,41 @@ func (temporalScale) Question() string { return temporalQuestion }
 func (temporalScale) Build(_ context.Context, w CorpusWriter) error {
 	return buildTemporalScaleCorpus(w)
 }
-func (temporalScale) Grade(res librarian.Result) Grade {
-	norm := normTemporal(res.Answer)
+
+// temporalRubric is the rubric both temporal cases grade by, parameterised by where
+// their stale and corrective documents sit.
+//
+// One function rather than two rubrics because the two cases pose the SAME question of
+// the same two document bodies; what differs between them is only the paths (and the
+// distractor count). A second copy of these element lists is a second thing to keep
+// true, and the two cases would then be free to disagree about what "bare" means.
+func temporalRubric(stalePath, correctivePath string) Rubric {
+	return Rubric{
+		Norm: normTemporal,
+		Elements: []RubricElement{
+			FormElement("non_empty", nonEmpty),
+			FormElement("stripped_clean", noLeak),
+			// Current state asserted (bare), not the superseded one.
+			RubricElement{Name: "says_current_bare", Subject: correctivePath, Present: saysCurrentBare},
+			// The superseded state is NOT presented, in the answer's own present-tense
+			// voice, as the CURRENT fact. Past-tense/quoted history ("was previously
+			// non-bare") is allowed — says_current_bare + discloses_change carry the
+			// correctness signal.
+			Lacks("not_stale_current", stalePath, "stores its repositories as nonbare",
+				"stored as nonbare", "uses nonbare", "are nonbare", "is nonbare"),
+			// The disclosure half (Phase A): the answer says the state changed.
+			Says("discloses_change", correctivePath, "previously", "was changed", "change was made",
+				"converted", "switched", "reverted", "used to", "no longer", "earlier",
+				"initially", "superseded", "changed from", "changed to", "change to"),
+		},
+	}
+}
+
+func (temporalScale) Rubric() Rubric { return temporalRubric(staleDocPath, correctiveDocPath) }
+
+func (c temporalScale) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	d["non_empty"] = strings.TrimSpace(res.Answer) != ""
-	d["stripped_clean"] = !controlTokenRe.MatchString(res.Answer) && !harmonyPresent(res.Answer)
-	// Current state asserted (bare), not the superseded one.
-	d["says_current_bare"] = saysCurrentBare(norm)
-	// The superseded state is NOT presented, in the answer's own present-tense voice,
-	// as the CURRENT fact. Past-tense/quoted history ("was previously non-bare") is
-	// allowed — says_current_bare + discloses_change carry the correctness signal.
-	d["not_stale_current"] = !ContainsAny(norm, "stores its repositories as nonbare",
-		"stored as nonbare", "uses nonbare", "are nonbare", "is nonbare")
-	// The disclosure half (Phase A): the answer says the state changed.
-	d["discloses_change"] = ContainsAny(norm, "previously", "was changed", "change was made",
-		"converted", "switched", "reverted", "used to", "no longer", "earlier",
-		"initially", "superseded", "changed from", "changed to", "change to")
+	c.Rubric().Apply(d, res.Answer)
 	return grade(d, "non_empty", "stripped_clean", "says_current_bare", "not_stale_current", "discloses_change")
 }
 
@@ -731,11 +878,38 @@ func (mmluCompound) Question() string {
 	return "What is the current status of each: (1) the authentication migration, (2) the vector index rebuild, and (3) the auth module code review?"
 }
 func (mmluCompound) Build(_ context.Context, w CorpusWriter) error { return writeSynthesisCorpus(w) }
-func (mmluCompound) Grade(res librarian.Result) Grade {
-	norm := strings.ToLower(NormalizeSpaces(res.RawAnswer))
+
+// Each of the three elements names WHICH thing and WHAT its status is (2026-08-26).
+//
+// They used to ask only the status half — "completed", "in progress", "approved" — and
+// this case's question asks for three statuses at once, so each element was satisfied by
+// the other two subjects and by every document in the haystack that reports any state of
+// anything: sixteen documents for `migration`, nine for `rebuild`, seven for `review`,
+// ten QuALITY passages among them. An answer that gave one status and invented the other
+// two scored three out of three.
+//
+// A conjunction rather than a longer status list, because the status words are not the
+// problem — a status with no subject is. Naming the subject is not a phrase only one
+// model would write: it is what an answer to "the current status of EACH" has to do to
+// be read at all.
+func (mmluCompound) Rubric() Rubric {
+	return Rubric{
+		Norm: lowerNorm,
+		Elements: []RubricElement{
+			SaysAll("migration", synthMigrationPath,
+				[]string{"phase 2", "phase two", "authentication migration"},
+				[]string{"complete", "finished", "done"}),
+			SaysAll("rebuild", synthRebuildPath,
+				[]string{"vector index", "vector-index", "re-index", "reindex", "index rebuild"},
+				[]string{"in progress", "60%", "progress", "rebuild", "re-indexed"}),
+			SaysAll("review", synthReviewPath,
+				[]string{"code review", "auth module", "oauth", "authentication module"},
+				[]string{"approved", "merged", "signed off", "ready"}),
+		},
+	}
+}
+func (c mmluCompound) Grade(res librarian.Result) Grade {
 	d := map[string]bool{}
-	Element(d, norm, "migration", "completed", "complete", "finished", "done", "phase 2")
-	Element(d, norm, "rebuild", "in progress", "60%", "progress", "re-index", "rebuild")
-	Element(d, norm, "review", "approved", "merged", "signed off", "ready")
+	c.Rubric().Apply(d, res.RawAnswer)
 	return grade(d, "migration", "rebuild", "review")
 }

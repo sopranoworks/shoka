@@ -42,12 +42,10 @@ func ContainsAny(s string, alternatives ...string) bool {
 	return false
 }
 
-// Element checks a named correctness element against the normalized answer and
-// records the result in details, returning whether it was found. It is the
-// non-test successor of the gate's gateCheckElement (which logged via *testing.T);
-// here the bench keeps the per-element outcome in the Grade's Details map.
-func Element(details map[string]bool, normalized, name string, alternatives ...string) bool {
-	found := ContainsAny(normalized, alternatives...)
-	details[name] = found
-	return found
-}
+// The `Element` helper that used to live here is gone (2026-08-26). It recorded a
+// substring verdict into a Details map and returned it, which meant every element a
+// rubric asked was written inline in a Grade method and could not be asked of anything
+// except an answer — so no element had ever been run over the CORPUS it grades, and two
+// of `mmlu-multifact`'s were satisfied by a document the case is not about. Elements are
+// declared as values now (rubric.go) and applied by Rubric.Apply; leaving the old helper
+// exported would leave the shape that produced the defect available to the next case.

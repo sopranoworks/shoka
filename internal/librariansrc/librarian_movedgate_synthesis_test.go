@@ -105,19 +105,20 @@ func TestGate_BothChangelogEntriesReachTheAnswerer(t *testing.T) {
 	// The other direction. An answer that never saw the re-implementation cannot claim
 	// it, and the rubric must say so.
 	//
-	// Two documents are declined and not one, and the second is a FINDING rather than a
-	// convenience. Measured on this corpus: the question retrieves status/vector-rebuild.md
-	// at rank 3, inside the read window, and that document — about the vector index, not
-	// about the scoring algorithm — says "in progress as of July 7, 2026" with "the
-	// updated nomic-embed-text-v1.5 embedding model". Those two phrases satisfy
-	// `reimpl_date` ("july 7") and `reimpl` ("updated") on their own. So an answer that
-	// accounts for the revert and NOT the re-implementation can be graded correct on a
-	// coincidence, and the live gate is exposed to the same coincidence over its own
-	// corpus. It is named in the report and deliberately not fixed here: narrowing an
-	// element to make a gate behave is tuning a rubric, which manifest/never.md forbids
-	// and which would change what the live gate asserts as a side effect of a test.
+	// ONE document is declined, and until 2026-08-26 it was two. The second was
+	// status/vector-rebuild.md, and declining it was a workaround for a defect in the
+	// rubric rather than anything this gate is about: the question retrieves that
+	// document at rank 3, inside the read window, and it says "in progress as of July 7,
+	// 2026" about "the updated nomic-embed-text-v1.5 embedding model" — which satisfied
+	// `reimpl` on the substring "updated" and `reimpl_date` on "july 7", so an answer
+	// that accounted for the revert and never mentioned the re-implementation was graded
+	// Correct. The workaround was recorded as a finding and left; a fixture built around
+	// a defect is a place the defect is still recorded, so the directive "A rubric
+	// element must be satisfiable only by its own subject" removed both. The elements now
+	// key on what the re-implementation entry says that nothing else does, and this
+	// variant serves the vector-rebuild document exactly as the loop does.
 	blind := &libbench.ServedReader{Query: c.Question(), Limit: 10,
-		Skip: []string{libbench.SynthReaddPath, libbench.SynthRebuildPath}}
+		Skip: []string{libbench.SynthReaddPath}}
 	bRec := runStandInTrial(t, cfg, c, blind)
 	if !bRec.Grade.Details["revert"] {
 		t.Fatalf("FIXTURE: this variant is supposed to keep the revert document and drop only the "+
