@@ -17,9 +17,25 @@ package libbench
 //     written next to their answers and it shows.
 //
 // Nothing here is measured against a target. What the phrasings must satisfy is checked,
-// not asserted: TestEveryPhrasingReachesTheDocumentsItsRubricIsAbout runs every one of
-// them through the real retrieval path and requires the case's declared element subjects
-// to be reached. A phrasing that does not reach them is not a harder question, it is a
+// not asserted: TestEverySubjectReachesTheAnswerer (hermetic) and
+// TestDiagSubjectReachOverTheDownloadedHaystack (the downloaded tier) run every one of them
+// through the real retrieval path and require the case's declared element subjects to be
+// SERVED — to reach the answerer, not merely to be retrieved.
+//
+// # A family is per CORPUS, not per question (2026-08-26)
+//
+// A downloaded case and its generated twin ask the same question of the same planted
+// documents, so it read as obvious that they should share a family. They cannot always. The
+// generated haystack's vocabulary is INVENTED, so its 150 surrounding documents compete for
+// none of the question's words and almost any phrasing reaches the planted ones; the
+// downloaded haystack is 141 documents of real English competing in earnest. Measured, three
+// phrasings hold over the generated corpus and not over the downloaded one, and each is
+// named below with what it failed to serve.
+//
+// So the family is declared once and each case returns the subset that holds over ITS OWN
+// corpus. A phrasing that does not serve a subject is not a harder question — it is a family
+// member the case's rubric cannot grade, because no answer it can produce was written from
+// the document the element is about. A phrasing that does not reach them is not a harder question, it is a
 // broken fixture, and it goes red the day it is written.
 
 // smoke and mmlu-recall (and generated-recall, which delegates) ask the same question of
@@ -37,10 +53,23 @@ func needleParaphrases() []string {
 	}
 }
 
-func (smokeCase) Paraphrases() []string  { return needleParaphrases() }
-func (mmluRecall) Paraphrases() []string { return needleParaphrases() }
+// smoke's corpus is three documents and the serving window is three, so every phrasing
+// serves everything: the whole family, and the check reports the case as NOT A CONTEST
+// rather than counting it as holding.
+func (smokeCase) Paraphrases() []string { return needleParaphrases() }
 
-// generated-recall asks the family MINUS its first member, and the reason is measured
+// mmlu-recall drops the LAST member — "On what date were the instructions for getting the
+// toolchain working first published?" — over the downloaded haystack.
+//
+// Measured 2026-08-26: it serves the answerer benchmark/quality/article003.md,
+// article001.md and article005.md, and the needle is not in the ranked ten at all, so
+// `date`, `tool` and `doc` are all INERT under it. `0b50d62` §2.2 kept it here on the
+// reasoning that "a real embedder ranks it" — that was a claim, not a measurement, and the
+// measurement is the other way on the route this suite can run. It stays in smoke's family
+// and in the generated twin's, where it is measured to hold.
+func (mmluRecall) Paraphrases() []string { return needleParaphrases()[:3] }
+
+// generated-recall asks the family MINUS its FIRST member, and the reason is measured
 // rather than assumed.
 //
 // "Which day did the documentation first describe how to install and set up the build
@@ -89,7 +118,13 @@ func (harmonyExercise) Paraphrases() []string {
 
 // The three synthesis families. Each phrasing asks for the same facts of the same
 // planted changelog and status documents; none of them names a rubric alternative.
-func (mmluMultiFact) Paraphrases() []string {
+// multiFactParaphrases is the full family. Its FIRST member — "Tell me the full story…" —
+// holds over the generated haystack and not over the downloaded one: measured 2026-08-26 it
+// serves changelog/2026-07-06-scoring-revert.md and two QuALITY passages, and the
+// re-implementation entry is not in the ranked ten, so `reimpl` and `reimpl_date` are INERT.
+// The phrasing asks for a story and the corpus answers with prose; the canonical question
+// names both halves of the fact and retrieves both documents.
+func multiFactParaphrases() []string {
 	return []string{
 		"Tell me the full story of the score-ranked search work: why it was taken out, when, " +
 			"and what happened to it afterwards.",
@@ -99,6 +134,8 @@ func (mmluMultiFact) Paraphrases() []string {
 	}
 }
 
+func (mmluMultiFact) Paraphrases() []string { return multiFactParaphrases()[1:] }
+
 func (mmluConfusion) Paraphrases() []string {
 	return []string{
 		"Which language is the backend implemented in, and at which version?",
@@ -107,7 +144,13 @@ func (mmluConfusion) Paraphrases() []string {
 	}
 }
 
-func (mmluCompound) Paraphrases() []string {
+// compoundParaphrases is the full family. Its SECOND member — "Three things, three statuses
+// please…" — holds over the generated haystack and not over the downloaded one: measured
+// 2026-08-26 it puts status/migration-phase2.md at rank 4, one place outside the serving
+// window of three, and an MMLU computer-security question takes the seat. It abbreviates
+// "the authentication migration" to "the auth migration", which is the half of the phrase
+// the migration document is named for.
+func compoundParaphrases() []string {
 	return []string{
 		"Give me where each of these stands right now: the authentication migration, the " +
 			"rebuild of the vector index, and the review of the auth module.",
@@ -116,6 +159,10 @@ func (mmluCompound) Paraphrases() []string {
 		"Report the current state of the authentication migration, the vector index rebuild " +
 			"and the auth module review.",
 	}
+}
+
+func (mmluCompound) Paraphrases() []string {
+	return []string{compoundParaphrases()[0], compoundParaphrases()[2]}
 }
 
 // The two temporal cases pose the same question of the same two document bodies, so

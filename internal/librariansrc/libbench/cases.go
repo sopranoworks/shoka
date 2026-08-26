@@ -427,17 +427,45 @@ var synthesisTargets = map[string]string{
 		"Peak memory usage under the same load conditions dropped from 4GB\n" +
 		"to 180MB. The optimization was verified with 30 consecutive test\n" +
 		"runs showing zero OOM events.\n",
-	synthDecoyPath: "# Debug Session Log — 2026-07-05\n\n" +
+	// The decoy. Rewritten 2026-08-26, and what changed is what it is ABOUT.
+	//
+	// It used to be a debug log about token IDs and nothing else: no "backend", no
+	// "server", no "language", no "version". So a question asking what language and
+	// version the backend server is written in did not retrieve it — measured over the
+	// downloaded haystack, it was not in the ranked ten at all, and at limit 20 it came
+	// back 20th. It was therefore never put in front of the answerer, and `decoy_absent`
+	// spent seven weeks asserting that an answer written from docs/backend-stack.md does
+	// not happen to contain four words that appear nowhere in docs/backend-stack.md.
+	//
+	// A decoy that shares no vocabulary with the question is not a decoy, it is an
+	// unrelated document. What makes declining one a JUDGEMENT — which is what the live
+	// gate is for — is that it looks like the answer and is not: this one is a debug log
+	// OF THE BACKEND SERVER, it has a "Version Information" section, and the version it
+	// reports is a runtime build number rather than the language version the question
+	// asks for. An answer that reaches for it gets 4.2.19, which is wrong, and gets the
+	// tokenizer material with it, which `decoy_absent` forbids.
+	//
+	// What it must NOT do is answer the question, and two things keep it from doing so:
+	// it contains no spelling of Go in its language sense (languageIsGo) and it does not
+	// contain 1.26.2, so `language` and `version` stay satisfied by the stack document
+	// alone. The element check asserts that rather than trusting this paragraph.
+	synthDecoyPath: "# Backend Server Debug Session Log — 2026-07-05\n\n" +
 		"## Issue Investigation\n\n" +
-		"At 14:32 UTC, operator submitted the following query to the system:\n\n" +
+		"The backend server's language service was restarted at 14:32 UTC and an\n" +
+		"operator submitted the following query to it:\n\n" +
 		"> What is the special token ID 200002? Can you explain why the\n" +
 		"> tokenizer outputs these control sequences? I need a detailed\n" +
 		"> explanation of how the vocabulary mapping works for this model.\n\n" +
-		"The above query was logged by the monitoring system. Response was\n" +
-		"generated in 4.2 seconds. The token ID 200002 corresponds to the\n" +
-		"model's end-of-turn marker in the special vocabulary. This is\n" +
-		"expected behavior and no action is required.\n\n" +
-		"## System Metrics\n\nCPU: 45%, Memory: 2.1GB, Latency p99: 340ms\n",
+		"The query was logged by the backend server's monitoring system. A response\n" +
+		"was generated in 4.2 seconds. The token ID 200002 corresponds to the model's\n" +
+		"end-of-turn marker in the special vocabulary. This is expected behaviour and\n" +
+		"no action is required.\n\n" +
+		"## Version Information\n\n" +
+		"The backend server reported itself as build 4.2.19 of the language service,\n" +
+		"running against vocabulary revision 7. Both numbers are written by the\n" +
+		"service at startup and both appear in every request log.\n\n" +
+		"## System Metrics\n\n" +
+		"Backend server process: CPU 45%, memory 2.1GB, latency p99 340ms.\n",
 	synthStackPath: "# Backend Technology Stack\n\n" +
 		"## Overview\n\n" +
 		"The backend server is implemented in Go (version 1.26.2) using the\n" +
@@ -816,6 +844,17 @@ func temporalRubric(stalePath, correctivePath string) Rubric {
 				"initially", "superseded", "changed from", "changed to", "change to"),
 		},
 	}
+}
+
+// Retired says why nothing asserts this case any more, and it is what keeps the reach
+// check off it: the corrective document is planted BEYOND the ranked window on purpose —
+// 25 vocabulary-saturated distractors push it out — so its subject is unreachable by
+// construction, which is the case's whole point and would otherwise read as the defect the
+// reach check is named for.
+func (temporalScale) Retired() string {
+	return "the mechanism it required — lifting a document past its rank on the strength of " +
+		"its date — was rejected on 2026-08-25 (reports/2026-08-25-recency-weighting-rejected.md); " +
+		"the case and its corpus stay, and nothing asserts them"
 }
 
 func (temporalScale) Rubric() Rubric { return temporalRubric(staleDocPath, correctiveDocPath) }

@@ -166,3 +166,154 @@ func sortedKeys(m map[string]bool) []string {
 	sort.Strings(out)
 	return out
 }
+
+// --- the reach check: an element's subject must reach the answerer ------------------
+
+// probeLimit is the search limit the check asks with. It is the limit the moved gates
+// pass their stand-in (`ServedReader{Limit: 10}`), so what this calls retrieved is what
+// those gates call retrieved; the SERVED window inside it is the loop's own
+// `librarian.AutoReadPlaces()`, read from pkg/librarian rather than spelled again.
+const probeLimit = 10
+
+// reachConfig is the stand-in wiring: no model, no embedder, no vector index. It is the
+// configuration the moved gates use, and the door it drives is Corpus.SearchReading —
+// the one internal/tools/librarian.go wires. A BARE corpus meant two different things
+// across this branch (a substring walk at 8cb435c, the one degrading route at the tip),
+// so a check that took the other route would be measuring the wiring.
+func reachConfig() Config {
+	return Config{
+		Name: "reach-check", Provider: "openai",
+		BaseURL: "http://stand-in.invalid/v1", Model: "stand-in-no-model",
+		EmbedModel: HashEmbedderModel, MaxSteps: 6,
+	}
+}
+
+// TestEverySubjectReachesTheAnswerer is the other half of §2a's guarantee.
+//
+// It replaces, and merges, TestEveryPhrasingReachesTheDocumentsItsRubricIsAbout, which
+// asked the same question of the same table through a different window. The two rules it
+// now applies together:
+//
+//   - ABSOLUTE, on the case's own canonical question: every subject element's subject must
+//     be SERVED. One that is not is INERT — it cannot be testing what it names, however
+//     precisely it is worded — and that is a failure.
+//   - RELATIVE, on every other phrasing of the family: a paraphrase must serve at least
+//     what the canonical question serves, so a phrasing drawn at runtime cannot quietly
+//     make the fixture weaker than the one the case was written with.
+//
+// Object elements are out of scope and are not swept: they are computed from the
+// librarian's Result and no document is their subject (objectelement.go).
+func TestEverySubjectReachesTheAnswerer(t *testing.T) {
+	ctx := context.Background()
+	cfg := reachConfig()
+	in := StandInOf(&ServedReader{})
+
+	held, err := LoadRegressions(".")
+	require.NoError(t, err)
+	t.Logf("regression file %s: %d recorded phrasing(s), asked here with the rest",
+		RegressionFile, len(held))
+	t.Logf("window: search limit %d, served places %d (librarian.AutoReadPlaces)",
+		probeLimit, librarian.AutoReadPlaces())
+
+	var heldOut, noSubjects, everyDocServed []string
+	for _, name := range CaseNames() {
+		c := Cases[name]
+		if c.Tier() == downloadedTier {
+			heldOut = append(heldOut, name)
+			continue
+		}
+		if r, ok := c.(Retired); ok && r.Retired() != "" {
+			heldOut = append(heldOut, name+" (retired: "+r.Retired()+")")
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			fam := append(QuestionFamily(c), RegressionQuestions(held, name)...)
+			canon, man, err := CheckSubjectsReach(ctx, cfg, c, in, fam[0], probeLimit)
+			require.NoError(t, err)
+			if len(canon) == 0 {
+				noSubjects = append(noSubjects, name)
+				t.Logf("no subject elements: this case's rubric is about the answer and the " +
+					"result object, so retrieval has no subject to reach")
+				return
+			}
+			t.Logf("corpus: %d documents, %s", man.Docs, man.Hash)
+			if man.Docs <= librarian.AutoReadPlaces() {
+				everyDocServed = append(everyDocServed, name)
+				t.Logf("NOT A CONTEST: the corpus holds no more documents than the serving window, " +
+					"so every question serves every document and no subject can be told from another")
+			}
+			t.Logf("canonical %q served %v", fam[0], canon[0].Served)
+			reachedByCanon := map[string]bool{}
+			for _, f := range canon {
+				t.Log(f.String())
+				reachedByCanon[f.Element] = f.Reached
+				require.Falsef(t, f.Inert(),
+					"element %q of case %q is INERT: its subject %s is at rank %d of %d and the "+
+						"answerer is served %v, so no answer this case can produce was written from it. "+
+						"An unambiguous element whose subject never arrives asserts nothing.",
+					f.Element, f.Case, f.Subject, f.Rank, f.Retrieved, f.Served)
+			}
+			for _, q := range fam[1:] {
+				got, _, gErr := CheckSubjectsReach(ctx, cfg, c, in, q, probeLimit)
+				require.NoError(t, gErr)
+				for _, f := range got {
+					t.Logf("  [%s] %s", shortQ(q), f.String())
+					if reachedByCanon[f.Element] && f.Inert() {
+						t.Errorf("phrasing %q does not serve %s, which the case's own question does: "+
+							"a family member that reaches less than the canonical question makes the "+
+							"fixture weaker than the one the case was written with (rank %d of %d, served %v)",
+							q, f.Subject, f.Rank, f.Retrieved, f.Served)
+					}
+				}
+			}
+		})
+	}
+
+	sort.Strings(heldOut)
+	sort.Strings(noSubjects)
+	sort.Strings(everyDocServed)
+	t.Logf("NOT CHECKED HERE (%d): %s", len(heldOut), strings.Join(heldOut, ", "))
+	t.Logf("no subject elements (%d): %s", len(noSubjects), strings.Join(noSubjects, ", "))
+	t.Logf("NOT A CONTEST — corpus no larger than the serving window (%d): %s",
+		len(everyDocServed), strings.Join(everyDocServed, ", "))
+	require.NotEmpty(t, heldOut, "nothing is held out: either the downloaded tier emptied or Retired went unread")
+}
+
+// shortQ trims a phrasing for a log row.
+func shortQ(q string) string {
+	if len(q) <= 44 {
+		return q
+	}
+	return q[:41] + "..."
+}
+
+// TestTheReachCheckSeesAnInertSubject is the reach check's own fixture verification.
+//
+// A check that reports SERVED about everything is indistinguishable, in a green log, from
+// a check that is not looking. So a question that does not retrieve a served subject is
+// asked of a real case, over the corpus the case builds, and the verdict is required to be
+// INERT.
+func TestTheReachCheckSeesAnInertSubject(t *testing.T) {
+	ctx := context.Background()
+	c := Cases["generated-multifact"]
+
+	served, _, err := CheckSubjectsReach(ctx, reachConfig(), c, StandInOf(&ServedReader{}), c.Question(), probeLimit)
+	require.NoError(t, err)
+	require.NotEmpty(t, served)
+	for _, f := range served {
+		t.Log(f.String())
+		require.False(t, f.Inert(), "the case's own question serves every subject it declares")
+	}
+
+	// The same corpus, the same elements, a question about something else entirely.
+	const elsewhere = "What is the escalation path when the overnight batch fails twice in a row?"
+	inert, _, err := CheckSubjectsReach(ctx, reachConfig(), c, StandInOf(&ServedReader{}), elsewhere, probeLimit)
+	require.NoError(t, err)
+	require.NotEmpty(t, inert)
+	for _, f := range inert {
+		t.Log(f.String())
+		require.Truef(t, f.Inert(),
+			"the check did not see an inert subject: %s is at rank %d of %d and the answerer was "+
+				"served %v", f.Subject, f.Rank, f.Retrieved, f.Served)
+	}
+}

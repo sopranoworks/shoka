@@ -1,164 +1,18 @@
 package libbench
 
-// The §9 fixture check: a phrasing the case did not know in advance still reaches the
-// documents its rubric is about.
+// §9's draw and §10's regression file. The fixture check that used to live here — "a
+// phrasing the case did not know in advance still reaches the documents its rubric is
+// about" — MOVED to elementcheck.go on 2026-08-26 and merged with the subject-reach check,
+// because the two were one measurement asked twice: both run a phrasing of the case's
+// question through retrieval and ask where the rubric's element subjects land. What
+// differed was only the window (retrieved vs served) and the rule (relative vs absolute),
+// and a fixture measured two ways in two files is two things to keep true.
 //
-// `principles/gate-test-acceptance.md` §9 asks for queries randomized at runtime rather
-// than fixed strings a coder can tune against. Drawing one is half of it; the other half
-// is that the draw must not quietly weaken the fixture. A family whose members do not
-// retrieve the answering document would make the gate a lottery, and a green run would
-// read exactly like a green run.
-//
-// # What it asserts, and why not more
-//
-// Not "every phrasing retrieves the subject". Two of these cases are BUILT so that a
-// document is out of reach — temporal-scale plants 25 distractors precisely so the
-// corrective document falls out of the ranked window, and it is retired as a gate for
-// that reason. An absolute target would either fail on the case's own design or have to
-// name an exception, and an exception list is where a fixture check goes to die.
-//
-// So the assertion is RELATIVE: a paraphrase must reach at least the subjects the case's
-// OWN canonical question reaches. That is the property that matters — a phrasing does not
-// make the fixture worse than the question the case was written with — and it holds a
-// corpus honest in the other direction too: a document edited towards one phrasing breaks
-// its siblings.
-//
-// # §10 rides here
-//
-// The regression file's recorded phrasings are loaded and checked with the rest, which is
-// what "loaded as additional test cases on subsequent runs" means: a phrasing that failed
-// once is a permanent member of that case's family and every later run asks it.
-
 import (
-	"context"
-	"sort"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
-
-// probeLimit is the ranked window the check reads. It is the moved gates' limit, so what
-// this check calls "reached" is what those gates call "reached".
-const probeLimit = 10
-
-// subjectsOf is the distinct corpus documents a case's rubric has elements about.
-func subjectsOf(r Rubric) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, e := range r.Elements {
-		if e.Subject == "" || seen[e.Subject] {
-			continue
-		}
-		seen[e.Subject] = true
-		out = append(out, e.Subject)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// reachedSubjects probes retrieval with the stand-in and reports which of the case's
-// element subjects the ranked window holds.
-func reachedSubjects(t *testing.T, c Case, subjects []string, question string) (map[string]bool, int) {
-	t.Helper()
-	cfg := Config{
-		Name: "phrasing-check", Provider: "openai",
-		BaseURL: "http://stand-in.invalid/v1", Model: "stand-in-no-model",
-		EmbedModel: HashEmbedderModel, MaxSteps: 6,
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
-	defer cancel()
-	hits, man, err := SearchProbeWithStandIn(ctx, cfg, c, StandInOf(&ServedReader{}), question, probeLimit)
-	require.NoErrorf(t, err, "retrieval probe for %s", c.Name())
-	ranked := map[string]bool{}
-	for _, h := range hits {
-		ranked[h.Path] = true
-	}
-	out := map[string]bool{}
-	for _, s := range subjects {
-		out[s] = ranked[s]
-	}
-	return out, man.Docs
-}
-
-func reachedList(m map[string]bool) []string {
-	var out []string
-	for k, v := range m {
-		if v {
-			out = append(out, k)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// TestEveryPhrasingReachesTheDocumentsItsRubricIsAbout is the standing §9 check.
-func TestEveryPhrasingReachesTheDocumentsItsRubricIsAbout(t *testing.T) {
-	held, err := LoadRegressions(".")
-	require.NoError(t, err)
-	t.Logf("regression file %s: %d recorded phrasing(s)", RegressionFile, len(held))
-
-	var families, singles, notAContest []string
-	for _, name := range CaseNames() {
-		c := Cases[name]
-		if c.Tier() == downloadedTier {
-			continue
-		}
-		fam := append(QuestionFamily(c), RegressionQuestions(held, name)...)
-		if len(fam) < 2 {
-			singles = append(singles, name)
-			continue
-		}
-		families = append(families, name)
-		t.Run(name, func(t *testing.T) {
-			subjects := subjectsOf(c.(Rubricked).Rubric())
-			if len(subjects) == 0 {
-				t.Skipf("no subject elements: this case's rubric is about the answer and the "+
-					"result object, so retrieval has no target to be checked against (%s)", name)
-			}
-			canonical, docs := reachedSubjects(t, c, subjects, fam[0])
-			t.Logf("corpus: %d documents, window: %d", docs, probeLimit)
-			// A corpus that fits inside the ranked window returns everything it holds
-			// for any question at all, so "the subject was reached" is true by
-			// construction and this row measures nothing. It is REPORTED as such rather
-			// than counted among the rows that hold, because a check whose vacuous rows
-			// read like its real ones is a check nobody can price. (Found by a break:
-			// harmony-exercise's four documents accepted a phrasing about overnight
-			// batch escalation without noticing.)
-			if docs <= probeLimit {
-				notAContest = append(notAContest, name)
-				t.Logf("NOT A CONTEST: the corpus is no larger than the window, so every " +
-					"question reaches every document and no phrasing can be told from another here")
-			}
-			t.Logf("canonical %q reaches %d/%d subjects: %v",
-				fam[0], len(reachedList(canonical)), len(subjects), reachedList(canonical))
-			for _, q := range fam[1:] {
-				got, _ := reachedSubjects(t, c, subjects, q)
-				t.Logf("  %q reaches %v", q, reachedList(got))
-				for _, s := range subjects {
-					if canonical[s] && !got[s] {
-						t.Errorf("phrasing %q does not reach %s, which the case's own question does: "+
-							"a family member that retrieves less than the canonical question makes the "+
-							"fixture weaker than the one the case was written with", q, s)
-					}
-				}
-			}
-		})
-	}
-	sort.Strings(families)
-	sort.Strings(singles)
-	sort.Strings(notAContest)
-	t.Logf("%d case(s) declare a family: %s", len(families), strings.Join(families, ", "))
-	t.Logf("%d of them are NOT A CONTEST (corpus <= window %d), so their rows above establish "+
-		"nothing about phrasing: %s", len(notAContest), probeLimit, strings.Join(notAContest, ", "))
-	require.Lessf(t, len(notAContest), len(families),
-		"every case with a family has a corpus that fits inside the ranked window, so this check "+
-			"cannot tell one phrasing from another anywhere")
-	t.Logf("%d case(s) have a family of ONE — their question is still the only string they ask, "+
-		"and §9 does not hold for them: %s", len(singles), strings.Join(singles, ", "))
-	require.NotEmpty(t, families)
-}
 
 // TestTheDrawIsReplayableAndSpreadsOverTheFamily pins the two properties the draw has to
 // have: a recorded seed reproduces a run exactly, and one seed does not select the same
