@@ -389,6 +389,41 @@ catalog: {}
 #                                      # .mcp.json, or MCP_TOOL_TIMEOUT), or Shoka
 #                                      # will cut calls your client still wants.
 #
+# RERANKING — the judge that gets the last word on a search ranking. OPTIONAL, and
+# ABSENT BY DEFAULT: with no rerank_url there is no reranker, the ranking is its
+# fusion's own order, and that is a supported configuration rather than a degraded
+# one. There is no on/off switch — an address means a reranker, no address means
+# none. Despite living on this block it applies to EVERY search: search_files in
+# mode:"hybrid" and ask_the_librarian rank the same corpus through the same judge,
+# so it is in force in both rows of the matrix above where hybrid search is
+# available, including the one with the librarian off. It stays keyed here because
+# this is where it has always been written and moving it would break every existing
+# config for a rename.
+#   rerank_url: "http://127.0.0.1:8090/v1/rerank"
+#                                      # (string) A CROSS-ENCODER rerank endpoint.
+#                                      # This is a THIRD API shape — neither chat
+#                                      # nor embeddings — the /v1/rerank request
+#                                      # that llama.cpp, TEI and the hosted rerank
+#                                      # APIs share, so `base_url` above cannot
+#                                      # serve it and it needs its own address even
+#                                      # when it runs on the same host.
+#                                      # Absent => no reranker (the default).
+#                                      # An endpoint that does not answer degrades
+#                                      # to the unreranked order rather than failing
+#                                      # the query, and the server logs that it did.
+#   rerank_model: "bge-reranker-v2-m3"
+#                                      # (string) Sent as the model field when set,
+#                                      # and OMITTED FROM THE REQUEST when empty —
+#                                      # a single-model rerank server needs no model
+#                                      # and may reject one. Set it only for an
+#                                      # endpoint serving several. No effect without
+#                                      # rerank_url.
+#
+# There was also a `rerank:` bool here until 2026-08-22. It is REMOVED, and because
+# decoding is strict a config file that still carries it FAILS TO START. See
+# docs/OPERATIONS.md, "Removed keys", for what to do — it depends on whether a
+# rerank_url was beside it.
+#
 # OpenAI instead:
 # librarian:
 #   provider: "openai"

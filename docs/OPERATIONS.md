@@ -423,7 +423,12 @@ a hard load error (the guardrail against committing a secret).
 | `librarian.base_url` | string | no | `""` | Omit for production (the SDK's default endpoint). Set only for a proxy. |
 | `librarian.max_steps` | int | no | `12` | Tool-call loop budget (model round-trips). Broad, multi-document synthesis needs enough steps to search, read every relevant source, and then synthesize; `12` leaves room for several reads plus a final answer. |
 | `librarian.startup_probe_timeout` | duration | no | `90s` | How long a **declared** capability whose backend is merely *unreachable* is retried before startup aborts. A one-shot startup wait, never a recurring health poll. It covers a backend that is **present but slow to become ready** (a model server still loading); it is **not** the remedy for a backend that starts *after* Shoka — that is unit ordering, see *Starting Shoka after a local backend*. |
-| `librarian.request_timeout` | duration | no | `90s` | **Ceiling on one model round-trip** of the librarian's tool-call loop — the generation itself. A caller whose own deadline is sooner keeps it: this can only ever cut a call short, never extend one. It applies **per request**, so a loop of eight round-trips gets the ceiling eight times rather than sharing one. An absent, zero or negative value resolves to `90s`; there is deliberately no way to spell *unbounded*, which is the state this key was added (2026-08-21) to end. **The number is your client's patience, not your model's speed.** An agent that gives up does not necessarily tell Shoka — closing or abandoning the connection does not close the tool handler's context, and the MCP session reap waits for an active call rather than cutting it (measured 2026-08-21) — so a generation still running past the point the client gave up is producing an answer nobody can receive, while holding the process-wide rerank gate. Shoka sends no byte of a response until it has an answer, so the client limit that binds is the **first-byte timer: 60 seconds** for a Claude Code MCP tool call to an HTTP server (not the longer 5-minute idle window, and not the ~28-hour wall clock). `90s` is that 60s plus a margin, so Shoka is never the first of the two to give up. **If you raise your client's timeout** (a per-server `timeout` in `.mcp.json`, or `MCP_TOOL_TIMEOUT`), raise this with it, or Shoka will cut calls your client is still waiting on. |
+| `librarian.request_timeout` | duration | no | `90s` | **Ceiling on one model round-trip** of the librarian's tool-call loop — the generation itself. A caller whose own deadline is sooner keeps it: this can only ever cut a call short, never extend one. It applies **per request**, so a loop of eight round-trips gets the ceiling eight times rather than sharing one. An absent, zero or negative value resolves to `90s`; there is deliberately no way to spell *unbounded*, which is the state this key was added (2026-08-21) to end. **The number is your client's patience, not your model's speed.** An agent that gives up does not necessarily tell Shoka — closing or abandoning the connection does not close the tool handler's context, and the MCP session reap waits for an active call rather than cutting it (measured 2026-08-21) — so a generation still running past the point the client gave up is producing an answer nobody can receive, while holding the process-wide rerank gate. Shoka sends no byte of a response until it has an answer, so the client limit that binds is the **first-byte timer: 60 seconds** for a Claude Code MCP tool call to an HTTP server (not the longer 5-minute idle window, and not the ~28-hour wall clock). `90s` is that 60s plus a margin, so Shoka is never the first of the two to give up. **If you raise your client's timeout** (a per-server `timeout` in `.mcp.json`, or `MCP_TOOL_TIMEOUT`), raise this with it, or Shoka will cut calls your client is still waiting on. || `librarian.rerank_url` | string | no | `""` (no reranker) | **The address of a cross-encoder rerank endpoint** — the judge that gets the last word on a hybrid search ranking. It is a **third API shape**, neither chat nor embeddings: the `/v1/rerank` request that llama.cpp, TEI and the hosted rerank APIs share. `librarian.base_url` cannot serve it, which is why this key exists at all — the reranker needs its own address even when it runs on the same host as the chat model. **Absent (the default) means no reranker, not a broken one:** the ranking is its fusion's own order, which is a supported configuration and what every deployment that has never set this key is already running. A configured endpoint that does not answer degrades to that same unreranked order rather than failing the query, and the server logs that it degraded. **Despite living under `librarian:`, it applies to every search** — `search_files` in `hybrid` mode and `ask_the_librarian` rank the same corpus through the same judge. It stays here because this is where it has always been written and moving it would break every existing config for a rename. |
+| `librarian.rerank_model` | string | no | `""` (field omitted) | The model name sent to that endpoint. **Omitted from the request entirely when empty**, because a single-model rerank server needs no model and may reject one; set it only for an endpoint that serves several. Has no effect without `librarian.rerank_url`. |
+
+**Reranking is configured by `rerank_url` alone.** There is no on/off switch: an address
+means a reranker, no address means none. A `librarian.rerank` key existed until 2026-08-22
+and was removed — see *Removed keys* below if an existing config still carries it.
 
 A minimal production config:
 
@@ -717,6 +722,36 @@ It runs the same strict decode + validation the server does at startup and then 
 
 Run it before every restart so a misplaced or typo'd key is caught up front instead of
 after a failed connect.
+
+### Removed keys — what an upgrading config file must change
+
+Strict decoding has a consequence for upgrades: a key that was **valid in an older
+release and no longer exists** is an unknown key, and an unknown key is a hard load
+error. The server does not start, and it names the key and its line. Run
+`--config-check` before the restart, not after.
+
+**`librarian.rerank` (removed 2026-08-22).** It switched on a reranker the librarian
+ran over results the ranking had already produced. That stage is gone: reranking is
+now the last stage of the search ranking itself, reached by every tool that searches,
+and it is addressed by `librarian.rerank_url` (see the `librarian` table above).
+
+```
+$ shoka --config /etc/shoka/shoka.yaml --config-check
+config check failed: parse config YAML: yaml: unmarshal errors:
+  line 14: field rerank not found in type config.LLMConfig
+```
+
+**Delete the line.** What that costs you depends on what was beside it:
+
+- **`rerank: true` with a `rerank_url`** — the key was already redundant; the address
+  alone armed reranking. Deleting it changes nothing at all.
+- **`rerank: true` with no `rerank_url`** — this one loses a working feature. That
+  combination armed a *different* reranker: the chat model itself, asked to pick by
+  prompt, with no separate endpoint needed. **That reranker no longer exists.** Setting
+  `librarian.rerank_url` to a cross-encoder endpoint is now the only way to have any
+  reranker; if you have no such endpoint, the ranking is its fusion's own order.
+- **`rerank: false`, or the key absent** — nothing to do beyond deleting the line if it
+  is present, since it was off either way.
 
 ## Logging
 
@@ -1073,6 +1108,7 @@ upgrade compatibility policy.
 | Symptom | Likely cause / fix |
 |---------|--------------------|
 | Server exits immediately with `... is required` | Missing `storage.base_dir` or `server.http.listen`. (`internal/config/config.go`.) |
+| Server exits with `field rerank not found in type config.LLMConfig` | The config still carries `librarian.rerank`, removed 2026-08-22. Delete the line — and if it had no `rerank_url` beside it, see *Removed keys* for what that combination did. |
 | Server exits with `at least one MCP transport must be configured` | Neither `server.mcp.plain.listen` nor `server.mcp.oauth.listen` is set; set at least one. (`internal/config/config.go`.) |
 | HTTP **401** on the MCP endpoint | Auth enabled; request lacks a valid `Authorization: Bearer`. Note `?token=` is **not** accepted on the MCP endpoint — header only. |
 | HTTP **404** on the MCP endpoint (`request rejected ... status=404` with a `session_id`) | The client presented an `Mcp-Session-Id` this process does not know (normal after a Shoka restart). Expected and self-healing: the client re-initializes. (Contract § 2.) |

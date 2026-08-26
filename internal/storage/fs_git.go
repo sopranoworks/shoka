@@ -483,11 +483,18 @@ func (s *FSGitStorage) SetChangeHandler(h ChangeHandler) { s.changeHandler = h }
 // then RRF, then this — because a reranker modifies a settled candidate list rather
 // than selecting one, and it is the only stage that costs a model round-trip.
 //
-// It is ABSENT by default and nothing in the server configures it today: the
-// librarian owns the configured cross-encoder and reranks its own hits through
-// pkg/librarian. This is the seam by which the search_files ranking could be given
-// the same judge, and with no judge installed search.rerank returns the fused
-// order untouched, so the shipped behaviour is the fusion's.
+// cmd/shoka installs one here at startup, from librarian.rerank_url (3ac3707,
+// cmd/shoka/main.go). It is installed on the STORE and not on any one tool, because
+// re-ranking is a stage of the ranking rather than something a caller does with a
+// result: search_files in hybrid mode and ask_the_librarian rank the same corpus
+// through the same judge and cannot be made to rank it differently. The librarian
+// used to own a cross-encoder and rerank its own hits after receiving them; it does
+// not, and pkg/librarian is now only the client.
+//
+// It is ABSENT by default, and absent means absent: NewHTTPCrossEncoder returns nil
+// for an empty address, so a deployment that sets no rerank_url installs no judge and
+// search.rerank returns the fused order untouched. That is the shipped behaviour and a
+// supported configuration, not a degraded one.
 //
 // Any librarian.CrossEncoder satisfies search.Judge; the interface is declared in
 // internal/storage/search because the dependency cannot run the other way (Anchor 4,
