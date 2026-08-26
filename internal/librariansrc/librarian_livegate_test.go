@@ -150,6 +150,14 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 		BaseURL:  backend.BaseURL,
 		Model:    backend.Model,
 		MaxSteps: 6,
+		// The degrade route is what this gate is FOR (no embedder, deliberately), but
+		// the ceiling and the judge are not part of that choice: a deployment whose
+		// vector half is unavailable still bounds its generation and still has
+		// whatever judge its config installs. Leaving them out made this gate's
+		// generation unbounded, which is not the degrade route — it is no route at all.
+		RerankURL:      backend.RerankURL,
+		RerankModel:    backend.RerankModel,
+		RequestTimeout: backend.RequestTimeout,
 	}
 	t.Logf("configured backend: provider=%s model=%s endpoint=%s (from %s)",
 		backend.Provider, backend.Model, backend.BaseURL, backend.Source)
@@ -223,14 +231,25 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 			"the temporal gate's judgement of the fused route for case "+caseName)
 	}
 	cfg := libbench.Config{Name: caseName + "-gate", Provider: backend.Provider, BaseURL: backend.BaseURL, Model: backend.Model,
-		EmbedModel: backend.Classifier.Model, Vector: true, MaxSteps: 12}
-	// The gate runs UNRERANKED unless an operator points it at a rerank endpoint. That
-	// keeps the shipped gate exactly as it was while making the reranked arm runnable
-	// against the same case, which is what a two-arm comparison of this case needs.
-	cfg.RerankURL = os.Getenv("SHOKA_GATE_RERANK_URL")
-	cfg.RerankModel = os.Getenv("SHOKA_GATE_RERANK_MODEL")
+		EmbedModel: backend.Classifier.Model, Vector: true, MaxSteps: 12,
+		// From the config file, like every other backend setting this gate uses.
+		//
+		// SHOKA_GATE_RERANK_URL / _MODEL are GONE, not demoted. They were a
+		// per-field environment variable standing beside a config file, which is the
+		// shape 34e5c42 removed everywhere else, and it had the failure mode that
+		// shape always has: the deployment's reranker was in the file, the gate's was
+		// in the environment, and nothing made them the same. An operator who wants a
+		// two-arm comparison changes the file and re-runs, which is also how they
+		// would change the model.
+		RerankURL:      backend.RerankURL,
+		RerankModel:    backend.RerankModel,
+		RequestTimeout: backend.RequestTimeout,
+	}
 	if cfg.RerankURL != "" {
-		t.Logf("%s gate: rerank ARM ON via %s", caseName, cfg.RerankURL)
+		t.Logf("%s gate: reranking via %s (from %s)", caseName, cfg.RerankURL, backend.Source)
+	} else {
+		t.Logf("%s gate: no reranker — %s configures none, so the fused order is this "+
+			"deployment's own shipped ranking", caseName, backend.Source)
 	}
 	// Each attempt is one independent DRAW of the backend's evaluation state: the state
 	// is displaced before every draw (2026-08-10 measured that a byte-identical request

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 )
@@ -189,4 +190,72 @@ func TestAnEndpointThatDoesNotSpeakResidencyIsNotAnAnswer(t *testing.T) {
 	if known || loaded {
 		t.Errorf("a 404 states no residency: loaded=%v known=%v", loaded, known)
 	}
+}
+
+// TestTheCeilingIsResolvedNotPassedThrough is the pin for the gap that made every
+// live quality result on this branch a result about an unbounded generation: until
+// 2026-08-26 livecfg did not decode request_timeout at all, libbench built its client
+// without one, and llm.LLMConfig documents a zero RequestTimeout as no ceiling.
+//
+// A gate must not run unbounded because a deployment left a key out, so an absent,
+// zero or negative value resolves here exactly as it does in the server's
+// applyDefaults. internal/config's TestLivecfgResolvesTheSameRequestTimeoutDefault
+// holds the two resolutions to the same number.
+func TestTheCeilingIsResolvedNotPassedThrough(t *testing.T) {
+	t.Run("absent is the default, not zero", func(t *testing.T) {
+		b, err := livecfg.Read(write(t, liveDoc)) // liveDoc states no request_timeout
+		if err != nil {
+			t.Fatalf("Read: %v", err)
+		}
+		if b.RequestTimeout != livecfg.DefaultRequestTimeout {
+			t.Errorf("an absent request_timeout resolved to %v, not the default %v — a gate "+
+				"would then grade a generation the server would have cut off",
+				b.RequestTimeout, livecfg.DefaultRequestTimeout)
+		}
+	})
+
+	t.Run("a stated value is that value", func(t *testing.T) {
+		b, err := livecfg.Read(write(t, strings.Replace(liveDoc,
+			"  max_steps: 4\n", "  max_steps: 4\n  request_timeout: \"7s\"\n", 1)))
+		if err != nil {
+			t.Fatalf("Read: %v", err)
+		}
+		if b.RequestTimeout != 7*time.Second {
+			t.Errorf("request_timeout: \"7s\" resolved to %v", b.RequestTimeout)
+		}
+	})
+
+	t.Run("zero and negative resolve like absent", func(t *testing.T) {
+		for _, spelling := range []string{"0", "\"0s\"", "\"-1s\""} {
+			b, err := livecfg.Read(write(t, strings.Replace(liveDoc,
+				"  max_steps: 4\n", "  max_steps: 4\n  request_timeout: "+spelling+"\n", 1)))
+			if err != nil {
+				t.Fatalf("Read(%s): %v", spelling, err)
+			}
+			if b.RequestTimeout != livecfg.DefaultRequestTimeout {
+				t.Errorf("request_timeout: %s resolved to %v, not the default %v",
+					spelling, b.RequestTimeout, livecfg.DefaultRequestTimeout)
+			}
+		}
+	})
+
+	t.Run("the reranker is read as written, with no default", func(t *testing.T) {
+		b, err := livecfg.Read(write(t, liveDoc))
+		if err != nil {
+			t.Fatalf("Read: %v", err)
+		}
+		if b.RerankURL != "" || b.RerankModel != "" {
+			t.Errorf("a document naming no reranker produced %q/%q; absent must stay absent, "+
+				"because a nil judge is a deployment's own shipped ranking", b.RerankURL, b.RerankModel)
+		}
+		withCE := strings.Replace(liveDoc, "  max_steps: 4\n",
+			"  max_steps: 4\n  rerank_url: \"http://127.0.0.1:65501/v1/rerank\"\n  rerank_model: \"a-judge\"\n", 1)
+		b2, err2 := livecfg.Read(write(t, withCE))
+		if err2 != nil {
+			t.Fatalf("Read: %v", err2)
+		}
+		if b2.RerankURL != "http://127.0.0.1:65501/v1/rerank" || b2.RerankModel != "a-judge" {
+			t.Errorf("reranker = %q/%q", b2.RerankURL, b2.RerankModel)
+		}
+	})
 }
