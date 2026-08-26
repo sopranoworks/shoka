@@ -142,7 +142,7 @@ func TestShortCorpusNamesBothNumbers(t *testing.T) {
 // for vectors and gets none used to run on the lexical half and be recorded as though it
 // had the index its config named.
 func TestVectorConfigWithoutEmbedModelFails(t *testing.T) {
-	_, err := buildTrialEnv(context.Background(), Config{Vector: true}, Cases["smoke"])
+	_, err := buildTrialEnv(context.Background(), Config{Vector: true}, Cases["smoke"], StandIn{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "names no embed model")
 }

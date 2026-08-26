@@ -315,7 +315,7 @@ func (w *benchWriter) CommitTime(path string) (time.Time, error) {
 // for the openai provider; local backends accept a placeholder). RunTrial never
 // mutates the process environment.
 func RunTrial(ctx context.Context, cfg Config, c Case) TrialRecord {
-	return runTrial(ctx, cfg, c, nil)
+	return runTrial(ctx, cfg, c, StandIn{})
 }
 
 // RunTrialWithClient is RunTrial with the chat client supplied by the caller.
@@ -329,7 +329,48 @@ func RunTrial(ctx context.Context, cfg Config, c Case) TrialRecord {
 //
 // A nil client means "build one from cfg", which is what RunTrial passes.
 func RunTrialWithClient(ctx context.Context, cfg Config, c Case, client llm.Client) TrialRecord {
-	return runTrial(ctx, cfg, c, client)
+	return RunTrialWithStandIn(ctx, cfg, c, StandIn{Client: client})
+}
+
+// StandIn supplies a trial's MODEL-FACING dependencies from the caller instead of
+// from an endpoint, so that a trial whose SUBJECT is not the model can run where no
+// model is (the 2026-08-26 directive "the quality gates run without a deployment").
+//
+// # Why the seam is here and not in a second runner
+//
+// The whole argument for moving a gate off the ladder is that it keeps testing the
+// same thing. A gate that reproduced the trial — its store, its index, its observer,
+// its wiring — would be evidence about the reproduction, which is precisely the
+// mistake RunTrialWithClient's own comment was written to prevent. So a moved gate
+// runs RunTrial: the same corpus build, the same vector index, the same
+// searchObserver, the same librarian.Ask, the same populate, the same Case.Grade.
+// These two fields are the only difference between it and a live one.
+//
+// # What each field replaces, and what it does not
+//
+// Client replaces the chat backend. A stand-in decides what the loop is asked to
+// dispatch and what prose comes back, so every rubric element that reads the ANSWER
+// becomes a statement about the stand-in and not about a model. A caller must
+// therefore assert only what its stand-in does not author — see the moved gates.
+//
+// Embedder replaces the embedding backend, and it replaces ONLY that. The index is
+// still built, the store still reconciles it, the search is still the fused one, and
+// the ranking is the shipped ranking over whatever vectors it is handed. What a
+// stand-in embedder cannot supply is MEANING: two texts are near each other because
+// their words hash together, not because a model put them near. A gate that depends
+// on semantic nearness is a gate about the embedder and stays on the ladder; a gate
+// that depends on a property of the corpus must MEASURE that property on what the
+// question actually retrieves before it measures anything else.
+//
+// A zero StandIn is exactly RunTrial: both fields nil means "build them from cfg".
+type StandIn struct {
+	Client   llm.Client
+	Embedder llm.Embedder
+}
+
+// RunTrialWithStandIn is RunTrial with the model-facing dependencies supplied.
+func RunTrialWithStandIn(ctx context.Context, cfg Config, c Case, in StandIn) TrialRecord {
+	return runTrial(ctx, cfg, c, in)
 }
 
 // trialEnv is the fixture ONE trial runs on: the temp store, the corpus port the
@@ -360,7 +401,7 @@ func (e *trialEnv) close() {
 
 // buildTrialEnv writes the case's corpus into a fresh store and, when the config asks
 // for it and the embedder answers, builds the vector index over it.
-func buildTrialEnv(ctx context.Context, cfg Config, c Case) (*trialEnv, error) {
+func buildTrialEnv(ctx context.Context, cfg Config, c Case, in StandIn) (*trialEnv, error) {
 	dir, err := os.MkdirTemp("", "libbench-*")
 	if err != nil {
 		return nil, fmt.Errorf("mkdtemp: %w", err)
@@ -423,10 +464,19 @@ func buildTrialEnv(ctx context.Context, cfg Config, c Case) (*trialEnv, error) {
 			env.close()
 			return nil, fmt.Errorf("vector index: config asks for vectors and names no embed model")
 		}
-		e, eErr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
-		if eErr != nil {
-			env.close()
-			return nil, fmt.Errorf("vector index: embedder %q: %w", cfg.EmbedModel, eErr)
+		// The caller's embedder when it supplied one, and otherwise the endpoint's.
+		// Supplying one replaces the embedding BACKEND and nothing else: the probe
+		// below, the index, the reconcile and the fused search are the same code
+		// either way, which is what makes a trial run on a stand-in comparable to the
+		// same trial run on a model at every step except the vectors' meaning.
+		e := in.Embedder
+		if e == nil {
+			built, eErr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
+			if eErr != nil {
+				env.close()
+				return nil, fmt.Errorf("vector index: embedder %q: %w", cfg.EmbedModel, eErr)
+			}
+			e = built
 		}
 		if _, probeErr := e.Embed(ctx, "probe"); probeErr != nil {
 			env.close()
@@ -465,7 +515,14 @@ func buildTrialEnv(ctx context.Context, cfg Config, c Case) (*trialEnv, error) {
 // It also returns the corpus manifest, because a comparison of two orderings over two
 // different corpora is not a comparison.
 func SearchProbe(ctx context.Context, cfg Config, c Case, query string, limit int) ([]librarian.Hit, TrialCorpus, error) {
-	env, err := buildTrialEnv(ctx, cfg, c)
+	return SearchProbeWithStandIn(ctx, cfg, c, StandIn{}, query, limit)
+}
+
+// SearchProbeWithStandIn is SearchProbe with the trial's model-facing dependencies
+// supplied (StandIn). A moved gate uses it to state and measure the property of its
+// corpus that its assertion depends on, on the SAME construction the trial runs.
+func SearchProbeWithStandIn(ctx context.Context, cfg Config, c Case, in StandIn, query string, limit int) ([]librarian.Hit, TrialCorpus, error) {
+	env, err := buildTrialEnv(ctx, cfg, c, in)
 	if err != nil {
 		return nil, TrialCorpus{}, err
 	}
@@ -474,10 +531,10 @@ func SearchProbe(ctx context.Context, cfg Config, c Case, query string, limit in
 	return hits, env.manifest, err
 }
 
-func runTrial(ctx context.Context, cfg Config, c Case, client llm.Client) TrialRecord {
+func runTrial(ctx context.Context, cfg Config, c Case, in StandIn) TrialRecord {
 	rec := TrialRecord{Config: cfg, Case: c.Name()}
 
-	env, err := buildTrialEnv(ctx, cfg, c)
+	env, err := buildTrialEnv(ctx, cfg, c, in)
 	if err != nil {
 		return excluded(rec, err.Error())
 	}
@@ -490,6 +547,7 @@ func runTrial(ctx context.Context, cfg Config, c Case, client llm.Client) TrialR
 	obs := newSearchObserver(corpus, s, benchNS, benchProject)
 	var askCorpus librarian.Corpus = obs
 
+	client := in.Client
 	if client == nil {
 		c, err := llm.NewClient(llm.LLMConfig{
 			Provider:    cfg.Provider,

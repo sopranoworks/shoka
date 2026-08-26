@@ -29,7 +29,7 @@ func commitTimesOf(t *testing.T, caseName string) (map[string]time.Time, []strin
 	require.Truef(t, ok, "unknown case %q", caseName)
 
 	paths := buildOrder(t, caseName)
-	env, err := buildTrialEnv(context.Background(), Config{}, c)
+	env, err := buildTrialEnv(context.Background(), Config{}, c, StandIn{})
 	require.NoError(t, err)
 	t.Cleanup(env.close)
 
