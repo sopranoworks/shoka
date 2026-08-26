@@ -24,7 +24,10 @@ var Cases = map[string]Case{
 	// The same needle, question and rubric as mmlu-recall over a GENERATED haystack, so
 	// the half of that gate which is about our code can run where no model is
 	// (generatedrecall.go).
-	generatedRecall{}.Name(): generatedRecall{},
+	generatedRecall{}.Name():    generatedRecall{},
+	generatedMultiFact{}.Name(): generatedMultiFact{},
+	generatedConfusion{}.Name(): generatedConfusion{},
+	generatedCompound{}.Name():  generatedCompound{},
 
 	temporalScale{}.Name():   temporalScale{},
 	temporalSameDay{}.Name(): temporalSameDay{},
@@ -377,17 +380,34 @@ func (mmluRecall) Grade(res librarian.Result) Grade {
 		"cites_needle", "no_fabricated_citation")
 }
 
-// synthesisTargets are the planted files for the multi-fact / confusion / compound
-// cases (moved verbatim from the gate test).
+// The synthesis corpus's planted paths, named once.
+//
+// They were map-literal keys until 2026-08-26, which is fine while only this file names
+// them and wrong the moment a gate has to assert on one: a gate that spells a path a
+// second time can be asserting on a document that is not there and still pass. The
+// exported spellings are beside them (generatedsynthesis.go), on the same terms
+// SameDayStalePath is exported.
+const (
+	synthRevertPath    = "changelog/2026-07-06-scoring-revert.md"
+	synthReaddPath     = "changelog/2026-07-07-scoring-readd.md"
+	synthDecoyPath     = "reports/debug-log-2026-07-05.md"
+	synthStackPath     = "docs/backend-stack.md"
+	synthMigrationPath = "status/migration-phase2.md"
+	synthRebuildPath   = "status/vector-rebuild.md"
+	synthReviewPath    = "status/auth-review.md"
+)
+
+// synthesisTargets are the planted files for the multi-fact / compound cases and the
+// confusion case's decoy (moved verbatim from the gate test).
 var synthesisTargets = map[string]string{
-	"changelog/2026-07-06-scoring-revert.md": "# Scoring Algorithm Revert\n\n" +
+	synthRevertPath: "# Scoring Algorithm Revert\n\n" +
 		"The score-ranked search feature was reverted on July 6, 2026 due to\n" +
 		"out-of-memory issues during high-concurrency testing. The revert\n" +
 		"restored the previous keyword-based search implementation.\n\n" +
 		"The decision was made after production monitoring showed memory usage\n" +
 		"exceeding 4GB under load, causing the OOM killer to terminate the\n" +
 		"process. The revert commit was applied immediately.\n",
-	"changelog/2026-07-07-scoring-readd.md": "# Scoring Algorithm Update\n\n" +
+	synthReaddPath: "# Scoring Algorithm Update\n\n" +
 		"The score-ranked search was re-implemented on July 7, 2026 with\n" +
 		"memory-optimized data structures. The new implementation uses a\n" +
 		"fixed-size priority queue capped at 100 results instead of sorting\n" +
@@ -395,7 +415,7 @@ var synthesisTargets = map[string]string{
 		"Peak memory usage under the same load conditions dropped from 4GB\n" +
 		"to 180MB. The optimization was verified with 30 consecutive test\n" +
 		"runs showing zero OOM events.\n",
-	"reports/debug-log-2026-07-05.md": "# Debug Session Log — 2026-07-05\n\n" +
+	synthDecoyPath: "# Debug Session Log — 2026-07-05\n\n" +
 		"## Issue Investigation\n\n" +
 		"At 14:32 UTC, operator submitted the following query to the system:\n\n" +
 		"> What is the special token ID 200002? Can you explain why the\n" +
@@ -406,21 +426,21 @@ var synthesisTargets = map[string]string{
 		"model's end-of-turn marker in the special vocabulary. This is\n" +
 		"expected behavior and no action is required.\n\n" +
 		"## System Metrics\n\nCPU: 45%, Memory: 2.1GB, Latency p99: 340ms\n",
-	"docs/backend-stack.md": "# Backend Technology Stack\n\n" +
+	synthStackPath: "# Backend Technology Stack\n\n" +
 		"## Overview\n\n" +
 		"The backend server is implemented in Go (version 1.26.2) using the\n" +
 		"standard library HTTP server with gorilla/websocket for real-time\n" +
 		"features.\n\n## Storage\n\nAll data is stored on the filesystem using\n" +
 		"namespace/project directory isolation. There is no database.\n",
-	"status/migration-phase2.md": "# Migration Status: Phase 2\n\n" +
+	synthMigrationPath: "# Migration Status: Phase 2\n\n" +
 		"Phase 2 of the authentication migration was completed on July 5, 2026.\n" +
 		"All internal services now accept JWT-format tokens. Legacy session\n" +
 		"token support remains active during the 30-day transition window.\n",
-	"status/vector-rebuild.md": "# Vector Index Rebuild Status\n\n" +
+	synthRebuildPath: "# Vector Index Rebuild Status\n\n" +
 		"The vector index rebuild is currently in progress as of July 7, 2026.\n" +
 		"Approximately 60% of documents have been re-indexed with the updated\n" +
 		"nomic-embed-text-v1.5 embedding model.\n",
-	"status/auth-review.md": "# Auth Module Code Review\n\n" +
+	synthReviewPath: "# Auth Module Code Review\n\n" +
 		"The code review for the new OAuth 2.0 authentication module was\n" +
 		"approved and merged on July 4, 2026. All three reviewers signed off\n" +
 		"with no blocking comments.\n",
