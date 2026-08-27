@@ -11,6 +11,7 @@ package libbench
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -316,4 +317,138 @@ func TestTheReachCheckSeesAnInertSubject(t *testing.T) {
 			"the check did not see an inert subject: %s is at rank %d of %d and the answerer was "+
 				"served %v", f.Subject, f.Rank, f.Retrieved, f.Served)
 	}
+}
+
+// --- the same table on the route production takes -----------------------------------
+
+// TestEverySubjectReachesTheAnswererOnBothRoutes measures the reach table on the TERM
+// derivation and on the FUSED one and reports the two side by side.
+//
+// TestEverySubjectReachesTheAnswerer above is the gate, and it stays on the term route:
+// it is what the ordinary suite can run with no backend at all, and it is the table
+// `92f8fb1` recorded. This is the measurement `92f8fb1` §6.1 said was missing — that
+// table came from `Q.ToClex` alone, because no embedder was configured where it ran, and
+// production takes `Q.ToCvec`, where both halves rank and RRF fuses them.
+//
+// # What it asserts, and what it deliberately does not
+//
+// It asserts the two things that are about the CHECK:
+//
+//   - the fused route actually ran — every fused row carries scored hits, so a silent
+//     degrade back to the term derivation cannot pass as a second measurement;
+//   - the two routes ranked the same documents — the corpus is rebuilt per route and two
+//     tables over two corpora are not a comparison.
+//
+// It asserts NOTHING about where the stand-in embedder puts a subject. HashEmbedder's
+// cosine tracks token overlap, not meaning (hashembedder.go), and `6c9688e` §2.5 measured
+// what that costs: `mmlu-recall`'s needle fell to rank 12 on the fused route with nothing
+// competing for it. A disagreement between the tables is a FINDING to be read — the
+// fixture, the fused path, or the stand-in's geometry — and this reports it rather than
+// deciding it.
+func TestEverySubjectReachesTheAnswererOnBothRoutes(t *testing.T) {
+	ctx := context.Background()
+	cfg := reachConfig()
+	in := StandInOf(&ServedReader{})
+
+	held, err := LoadRegressions(".")
+	require.NoError(t, err)
+	t.Logf("window: search limit %d, served places %d (librarian.AutoReadPlaces)",
+		probeLimit, librarian.AutoReadPlaces())
+	t.Logf("embedder: %s — a stand-in, whose cosine is token overlap and not meaning; "+
+		"no model contacted, no endpoint, no credential", HashEmbedderModel)
+
+	var moved, heldOut []string
+	rows, fusedRows := 0, 0
+	for _, name := range CaseNames() {
+		c := Cases[name]
+		if c.Tier() == downloadedTier {
+			heldOut = append(heldOut, name)
+			continue
+		}
+		if r, ok := c.(Retired); ok && r.Retired() != "" {
+			heldOut = append(heldOut, name+" (retired: "+r.Retired()+")")
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			fam := append(QuestionFamily(c), RegressionQuestions(held, name)...)
+			for _, q := range fam {
+				pairs, termCorpus, fusedCorpus, pErr := CheckSubjectsReachOnBothRoutes(ctx, cfg, c, in, q, probeLimit)
+				require.NoError(t, pErr)
+				if len(pairs) == 0 {
+					return
+				}
+				require.Equalf(t, termCorpus.Hash, fusedCorpus.Hash,
+					"the two routes ranked different corpora (%d vs %d documents): a side-by-side "+
+						"table over two corpora is not a comparison",
+					termCorpus.Docs, fusedCorpus.Docs)
+				t.Logf("corpus: %d documents, %s", termCorpus.Docs, termCorpus.Hash)
+				t.Logf("[%s] term served  %v", shortQ(q), pairs[0].Term.Served)
+				t.Logf("[%s] fused served %v", shortQ(q), pairs[0].Fused.Served)
+				for _, p := range pairs {
+					t.Log(p.String())
+					rows++
+					require.Positivef(t, p.Fused.Scored,
+						"the fused route carried no scored hit for %q of %q: not one of the %d "+
+							"retrieved rows had a stored vector, so the door degraded to the term "+
+							"derivation and this table is the term table twice",
+						p.Fused.Element, p.Fused.Case, p.Fused.Retrieved)
+					fusedRows++
+					if p.Moved() {
+						moved = append(moved, fmt.Sprintf("%s %s [%s]: term %s / fused %s",
+							p.Term.Case, p.Term.Element, shortQ(q),
+							reachCell(p.Term), reachCell(p.Fused)))
+					}
+				}
+			}
+		})
+	}
+
+	sort.Strings(heldOut)
+	sort.Strings(moved)
+	t.Logf("NOT CHECKED HERE (%d): %s", len(heldOut), strings.Join(heldOut, ", "))
+	t.Logf("%d element rows, %d of them on a fused route that ran", rows, fusedRows)
+	t.Logf("SUBJECTS THAT MOVED BETWEEN THE ROUTES (%d):", len(moved))
+	for _, m := range moved {
+		t.Logf("  %s", m)
+	}
+	require.NotEmpty(t, heldOut, "nothing is held out: either the downloaded tier emptied or Retired went unread")
+}
+
+// TestTheBothRouteCheckSeesASubjectMove is the comparison's own fixture verification, and
+// it is the analogue of TestTheReachCheckSeesAnInertSubject one rule up.
+//
+// A side-by-side table whose two columns are always identical is indistinguishable, in a
+// green log, from a table whose second column is not being measured — which is exactly the
+// failure `92f8fb1` shipped. So a question is asked for which the two routes are required
+// to DISAGREE about at least one subject, over a real case and the corpus it builds.
+func TestTheBothRouteCheckSeesASubjectMove(t *testing.T) {
+	ctx := context.Background()
+	c := Cases["generated-compound"]
+
+	// A question the case is not about, chosen the way TestTheReachCheckSeesAnInertSubject
+	// chooses its own: it retrieves the case's subjects on both routes and the two halves
+	// disagree about which of them belong in the three read places. Measured 2026-08-27 —
+	// `status/migration-phase2.md` is rank 2 on the term route and rank 4 on the fused one,
+	// `status/auth-review.md` rank 3 and rank 6 — so two subjects cross the window.
+	const q = "status of the migration rebuild and review work"
+	pairs, termCorpus, fusedCorpus, err := CheckSubjectsReachOnBothRoutes(ctx, reachConfig(), c, StandInOf(&ServedReader{}), q, probeLimit)
+	require.NoError(t, err)
+	require.NotEmpty(t, pairs)
+	require.Equal(t, termCorpus.Hash, fusedCorpus.Hash)
+
+	movedAny := false
+	for _, p := range pairs {
+		t.Log(p.String())
+		require.Positive(t, p.Fused.Scored, "the fused route did not run")
+		require.Equal(t, RouteTerm, p.Term.Route)
+		require.Equal(t, RouteFused, p.Fused.Route)
+		require.Zero(t, p.Term.Scored, "the term route carried a cosine: it was not the term route")
+		if p.Moved() {
+			movedAny = true
+		}
+	}
+	require.Truef(t, movedAny,
+		"the two routes agreed about every subject under %q: either the fused route is not "+
+			"being measured, or this fixture no longer separates the halves and needs a "+
+			"question that does", q)
 }
