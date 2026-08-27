@@ -48,9 +48,16 @@ package librariansrc_test
 //	go test ./internal/librariansrc/ -run TestLibrarianGate_SubjectReachOnTheFusedRoute -v
 //
 // The credential is the one thing the configuration does not hold and must not: the SDK
-// reads it from the environment, and a local endpoint ignores its value. Add
-// `TMPDIR=<where the dataset cache is>` to include the downloaded haystack; without it the
-// downloaded half reports itself NOT RUN and the generated half still runs.
+// reads it from the environment, and a local endpoint ignores its value.
+//
+// The benchmark dataset cache has to be under the same `TMPDIR` this runs with — `/tmp`
+// unless something names another. It is filled by `go run ./cmd/bench-datasets`;
+// this gate only ever reads it, and never fetches. Expect to fill it more than once: the
+// cache is disposable derived data and the system reaps it when it reaps it, which is
+// harmless precisely because of what happens next. Without it the four downloaded-tier
+// cases cannot run, and that is a FAILURE naming the datasets it wanted and the directory
+// it looked in — not a note in a green log. The hermetic cases run either way, and an
+// operator who declares `SHOKA_GATE_ALLOW_SKIP=1` gets a skip that says what went unchecked.
 
 import (
 	"context"
@@ -188,6 +195,12 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	start := time.Now()
 	sweep := &fusedReachSweep{ctx: ctx, cfg: cfg, in: in}
 
+	// wantedCache is the cases that needed the downloaded haystack and did not get it. It
+	// is a list and not a boolean because the verdict at the end has to NAME them: "four
+	// cases did not run" is a note, "mmlu-compound, mmlu-confusion, mmlu-multifact and
+	// mmlu-recall did not run, over these datasets, in this directory" is a precondition
+	// somebody can go and satisfy.
+	var wantedCache []string
 	cachedSet, what := libbench.DatasetCached()
 	for _, name := range libbench.CaseNames() {
 		c := libbench.Cases[name]
@@ -197,6 +210,7 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 			continue
 		}
 		if downloaded && !cachedSet {
+			wantedCache = append(wantedCache, name)
 			sweep.heldOut = append(sweep.heldOut, name+" (NOT RUN: "+what+")")
 			continue
 		}
@@ -221,6 +235,34 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	}
 	require.NotZero(t, sweep.rows, "no element row was measured: the sweep ran over nothing")
 
+	// The dataset cache is a PRECONDITION, and one that did not hold is not a note.
+	//
+	// The four downloaded-tier cases do not go into NOT CHECKED HERE and let the gate
+	// go GREEN: a machine whose cache had been reaped would report success over the
+	// hermetic half while the mmlu crossings stayed unmeasured, and the only trace would
+	// be a line in a passing log. That is a skip the code arranged for itself, on a
+	// precondition nobody declared: a test that could not run is not a test that passed.
+	//
+	// It is deliberately the LAST thing the gate does, and not a rung of the ladder above.
+	// The hermetic cases must run in every session and nothing here may make them depend on
+	// a fetch — so they run first and their table is printed first, and only then does the
+	// half that could not run become a verdict.
+	//
+	// The opt-out is the operator's, in the invocation, exactly as it is on every other rung:
+	// under it this skips saying what it did not check, and this gate — like the rest of the
+	// tree — never writes that variable for itself.
+	if len(wantedCache) > 0 {
+		livegate.Unmet(t, fmt.Sprintf(
+			"the benchmark dataset cache — %s. The %d case(s) that need it did not run: %s. "+
+				"The cache is filled deliberately, by "+
+				"go run ./cmd/bench-datasets, which writes %s; this gate only reads it, and "+
+				"never fetches while it runs. Pass the same TMPDIR here afterwards",
+			what, len(wantedCache), strings.Join(wantedCache, ", "),
+			strings.Join(libbench.DatasetCacheDirs(), ", ")),
+			"the FUSED-route reach of every subject element of the downloaded-tier cases over the "+
+				"MMLU haystack, and so which of the mmlu crossings "+
+				"survive a real embedder. The hermetic half above DID run, and its table stands")
+	}
 }
 
 // fusedReachSweep accumulates the sweep's tables so the summary can be printed once, after
