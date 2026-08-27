@@ -1,0 +1,60 @@
+# The test configuration: the backend a GATE asks.
+#
+# WHAT THIS IS
+#
+# `manifest/never.md`'s *The model* section requires that a test name no model and that
+# the test configuration name it instead — "the repository's own", "not in the
+# deployment's config format", "a separate file with a separate shape, written for
+# tests". This is that file. It was missing until 2026-08-27: `34e5c42` deleted the
+# names from test sources and pointed the gates at the deployment's config file through
+# `livecfg` and `SHOKA_CONFIG`, and the deployment's file is the live environment, which
+# the same manifest forbids reading. So twelve gates had no configuration at all.
+#
+# WHERE THE VALUES COME FROM
+#
+# `34e5c42^` — the commit `34e5c42` deleted them from. Not from the deployment's file,
+# which was not read, listed or stat'd, and not from the running endpoint, which was not
+# asked to confirm one.
+#
+#   base_url    `http://localhost:11434/v1`, the endpoint 35 files named as the embedding
+#               base (SHOKA_DIAG_BASE, SHOKA_RECALL_BASE_URL, SHOKA_EMBREAK_BASE and the
+#               rest, all with this default).
+#   embed_model `nomic-embed-text`, the model those same files named. One file wrote it
+#               with its default tag as `nomic-embed-text:latest`; `livecfg.SameTag`
+#               treats an absent tag as `:latest`, so that is one value written twice and
+#               not two candidates.
+#   provider    `openai` — ollama's OpenAI-compatible surface, which is what `/v1` is.
+#
+# The one competing pair in `34e5c42^` is LM Studio's — `http://localhost:1234/v1` with
+# `text-embedding-nomic-embed-text-v1.5` — and the repository itself rules it out:
+# `vector_search_test.go` says that backend is one "this deployment does not run", and
+# `llm/openai.go` says "this environment's ollama + nomic-embed-text". Neither statement
+# is the deployment's file; both are in the tree.
+#
+# THE FORMAT IS NOT THE DEPLOYMENT'S
+#
+# `configs:` is `libbench.LoadConfigs`'s shape (internal/librariansrc/libbench/config.go),
+# which the bench already reads and which `internal/config` and `livecfg` cannot decode:
+# a server handed this file rejects it, because `configs` is not a key of the server's
+# document and its decode is strict. That is the structural half of "test-only". The
+# other half is the reader: `testconfig_test.go` is a _test.go file, so no non-test build
+# — `cmd/shoka` included — can contain the code that names this path.
+#
+# WHAT IS NOT HERE
+#
+# No credential, and no placeholder standing in for one. `34e5c42^` stamped literals
+# ("ollama", "bench", "ablate", "seats", "lm-studio", …) over whatever the operator had
+# exported; those were never credentials and are not recovered here. The provider decides
+# which variable the SDK reads, and the gate's ladder checks that the environment has it.
+#
+# No chat model. The gate this file was written for contacts the embedding endpoint and
+# nothing else. `gpt-oss:20b` is in `34e5c42^` too, at this same endpoint, and it is
+# reported rather than written down here, because nothing that reads this file asks it.
+#
+# ONE ARM, DELIBERATELY. The reader requires exactly one entry: a file that grew a second
+# would otherwise have its first silently chosen.
+configs:
+  - name: local-embedder
+    provider: openai
+    base_url: "http://localhost:11434/v1"
+    embed_model: "nomic-embed-text"
