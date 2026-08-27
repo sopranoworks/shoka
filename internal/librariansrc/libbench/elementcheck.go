@@ -401,6 +401,16 @@ func (p ReachPair) String() string {
 		reachCell(p.Term), reachCell(p.Fused), p.Term.Subject)
 }
 
+// Cell is one route's verdict on this element, short enough for two to sit on a line —
+// "SERVED (rank 2 of 10)", "INERT (rank 7 of 10)", "INERT (unretrieved of 10)".
+//
+// It is exported because a caller outside this package needs to name one half of a pair in
+// its own message: the ladder gate that measures the fused column with the configured
+// embedder reports a surviving crossing by quoting both routes' cells, and a caller that
+// re-derived that string from Rank and Retrieved would be a second place that decides how
+// a rank reads.
+func (f ReachFinding) Cell() string { return reachCell(f) }
+
 // reachCell is one route's verdict, short enough for two to sit on a line.
 func reachCell(f ReachFinding) string {
 	if f.Inert() {
