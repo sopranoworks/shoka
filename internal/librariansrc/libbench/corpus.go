@@ -410,3 +410,76 @@ func DatasetCached() (bool, string) {
 	}
 	return false, "not cached under " + os.TempDir() + ": " + strings.Join(missing, ", ")
 }
+
+// DatasetFetch is one dataset's outcome from [FetchDatasets]: what it is, how many rows it
+// holds, which cache file holds them, and whether this run had to ask the network for them.
+//
+// Downloaded is the distinction the report of a setup run needs. A cache that was already
+// full and a cache this run filled leave the machine in the same state, and only one of
+// them made a request; a setup step that cannot tell them apart cannot say whether the
+// network was touched.
+type DatasetFetch struct {
+	Name       string
+	Rows       int
+	Dir        string
+	Key        string
+	Downloaded bool
+}
+
+// DatasetCacheDirs are the three directories [DatasetCached] reads, in the order it reads
+// them. It is exported so a setup step can say where it is writing and a gate can say where
+// it looked, without either re-deriving the layout — the same reason qualityCacheKey exists
+// once rather than in the reader and the writer separately.
+func DatasetCacheDirs() []string {
+	return []string{mmluCacheDir(), qualityCacheDir(), legalCacheDir()}
+}
+
+// FetchDatasets populates the cache [DatasetCached] reads, through THIS FILE'S OWN
+// downloaders — the same URLs at the same row counts writing the same cache files — so
+// there is no second definition of what the corpus is that could drift from the first.
+//
+// It is the SETUP STEP, and it is deliberately not something a test does on the way past.
+// A gate that fetches while it runs decides for the operator that this machine may reach
+// huggingface.co now, at whatever moment the sweep gets there, and makes the corpus a
+// function of the network rather than of the machine's state. The gate therefore only ever
+// READS the cache (DatasetCached), and this is the only thing in the tree that fills it.
+//
+// A short or failed dataset is an error and no partial set is returned as if it were the
+// corpus — ErrShortCorpus's reason, one level up from the writers.
+func FetchDatasets() ([]DatasetFetch, error) {
+	client := newHTTPClient()
+	out := make([]DatasetFetch, 0, len(mmluCategories6)+2)
+
+	for _, cat := range mmluCategories6 {
+		_, had := loadCache[mmluRow](mmluCacheDir(), cat, mmluPerCategory)
+		rows, err := downloadMMLU(client, cat)
+		if err != nil {
+			return out, fmt.Errorf("mmlu/%s: %w", cat, err)
+		}
+		out = append(out, DatasetFetch{
+			Name: "mmlu/" + cat, Rows: len(rows), Dir: mmluCacheDir(), Key: cat, Downloaded: !had,
+		})
+	}
+
+	qkey := qualityCacheKey(10)
+	_, hadQuality := loadCache[qualityRow](qualityCacheDir(), qkey, 10)
+	qrows, err := downloadQuality(client, 10)
+	if err != nil {
+		return out, fmt.Errorf("quality: %w", err)
+	}
+	out = append(out, DatasetFetch{
+		Name: "quality", Rows: len(qrows), Dir: qualityCacheDir(), Key: qkey, Downloaded: !hadQuality,
+	})
+
+	lkey := legalCacheKey(10)
+	_, hadLegal := loadCache[legalRow](legalCacheDir(), lkey, 10)
+	lrows, err := downloadLegal(client, 10)
+	if err != nil {
+		return out, fmt.Errorf("legalbench: %w", err)
+	}
+	out = append(out, DatasetFetch{
+		Name: "legalbench", Rows: len(lrows), Dir: legalCacheDir(), Key: lkey, Downloaded: !hadLegal,
+	})
+
+	return out, nil
+}
