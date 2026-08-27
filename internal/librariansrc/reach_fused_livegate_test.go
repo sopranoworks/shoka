@@ -33,9 +33,11 @@ package librariansrc_test
 // once however many times the sweep rebuilds the corpus around it; the cache's own
 // counters are logged, and its misses ARE the documents embedded.
 //
+// # Where it gets the endpoint and the model
 //
+// **`SHOKA_CONFIG` is not consulted by this gate.**
 //
-// If any
+// Its FIRST RUN is the experiment `0d86967` named and could not perform. If any
 // of them survives a real embedder, that row is a finding about the FIXTURE — the case's
 // corpus or its question — and the failure names the element and both ranks. It is not
 // fixed by narrowing the element: an element nothing serves is not made less inert by
@@ -43,15 +45,17 @@ package librariansrc_test
 //
 // # How to run it
 //
-//	SHOKA_CONFIG=<the config file the server is started with> \
-//	  go test ./internal/librariansrc/ -run TestLibrarianGate_SubjectReachOnTheFusedRoute -v
+//	go test ./internal/librariansrc/ -run TestLibrarianGate_SubjectReachOnTheFusedRoute -v
 //
-// Add `TMPDIR=<where the dataset cache is>` to include the downloaded haystack; without it
-// the downloaded half reports itself NOT RUN and the generated half still runs.
+// The credential is the one thing the configuration does not hold and must not: the SDK
+// reads it from the environment, and a local endpoint ignores its value. Add
+// `TMPDIR=<where the dataset cache is>` to include the downloaded haystack; without it the
+// downloaded half reports itself NOT RUN and the generated half still runs.
 
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -62,6 +66,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
 
@@ -86,21 +91,69 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 		"and so whether the crossings seen under the stand-in hash are the hash's " +
 		"geometry or the fixtures'"
 
-	emb, backend := fusedReachEmbedderConfig(t, unchecked)
+	bcfg, source := fusedReachEmbedderConfig(t, unchecked)
 
 	ctx := context.Background()
+
+	// What the endpoint holds BEFORE anything is embedded.
+	//
+	// The ladder above already refuses to run when the model this gate needs is not
+	// resident, so this is not the safety mechanism — it is the EVIDENCE. A gate whose
+	// stated premise is "a run of it must not evict what the deployment is serving" should
+	// be able to show that it did not: that an embedding call loads nothing
+	// is an argument and not a
+	// measurement. The set is compared again at the end.
+	residentBefore := livecfg.ResidentNames(ctx, bcfg.BaseURL)
+	sort.Strings(residentBefore)
+	t.Logf("RESIDENT BEFORE (%s): %v", livecfg.Origin(bcfg.BaseURL), residentBefore)
+
+	// The after-reading is a CLEANUP and not a line at the end of the test, because the run
+	// that most needs it is the run that failed. A gate that dies at its probe has still
+	// issued whatever it issued, and "did this evict what the deployment was serving" is a
+	// question about the attempt, not about the verdict. Registered here, immediately after
+	// the before-reading, it runs on every exit path including t.Fatalf.
+	t.Cleanup(func() {
+		residentAfter := livecfg.ResidentNames(context.Background(), bcfg.BaseURL)
+		sort.Strings(residentAfter)
+		t.Logf("RESIDENT AFTER  (%s): %v", livecfg.Origin(bcfg.BaseURL), residentAfter)
+		if !reflect.DeepEqual(residentBefore, residentAfter) {
+			t.Errorf("the set of models resident at %s is not what it was before this gate ran "+
+				"(before %v, after %v). Either this gate loaded one — which it must never do, "+
+				"because a load evicts what the deployment is serving — or something else on the "+
+				"machine changed it while the sweep was running. Both readings are reportable and "+
+				"neither is ignorable, so this fails rather than choosing between them.",
+				livecfg.Origin(bcfg.BaseURL), residentBefore, residentAfter)
+		}
+	})
 
 	// Past this line every precondition held. What follows is the subject, and the subject
 	// failing is a FAILING GATE — not a run that could not happen. This is the same
 	// distinction TestSearch_SemanticMatch_Integration draws two files over.
-	embedder, err := llm.NewEmbedder(llm.LLMConfig{Provider: emb.Provider, BaseURL: emb.BaseURL, Model: emb.Model})
+	built, err := llm.NewEmbedder(llm.LLMConfig{Provider: bcfg.Provider, BaseURL: bcfg.BaseURL, Model: bcfg.EmbedModel})
 	if err != nil {
-		t.Fatalf("LIVE GATE FAIL: the configured embedder (provider=%q model=%q from %s) could not "+
-			"be constructed: %v", emb.Provider, emb.Model, backend.Source, err)
+		t.Fatalf("LIVE GATE FAIL: the embedder %s names (provider=%q model=%q) could not "+
+			"be constructed: %v", source, bcfg.Provider, bcfg.EmbedModel, err)
 	}
+	// The CEILING, and it is not optional. Without it the one-word probe below can sit on an
+	// ESTABLISHED socket to a silent endpoint indefinitely, and a
+	// reader of that log cannot tell a busy backend from a wedged one from a gate that is
+	// working, and none of the three is reportable.
+	//
+	// Setting `llm.LLMConfig.RequestTimeout` does NOT fix it, which is the finding underneath
+	// this one: `llm.newOpenAIEmbedder` (pkg/librarian/llm/openai.go) builds its client from
+	// the base URL alone and drops the ceiling, where `newOpenAIClient` twelve lines above
+	// keeps it. So the embedding path has no per-request bound anywhere — in a gate or in the
+	// server's own vector worker. That is a separate defect and is not fixed here.
+	//
+	// What bounds it here is the context, which the SDK does honour, applied per REQUEST and
+	// not to the sweep: a whole-sweep deadline would cut the measurement off mid-table. It
+	// wraps the raw embedder and the cache wraps IT, so only a miss — a request that is
+	// actually issued — is on the clock.
+	embedder := timedEmbedder{inner: built, per: livecfg.DefaultRequestTimeout}
 	if _, probeErr := embedder.Embed(ctx, "probe"); probeErr != nil {
-		t.Fatalf("LIVE GATE FAIL: the configured embedder %q at %s was reachable and resident and "+
-			"then did not answer a one-word embedding: %v", emb.Model, livecfg.Origin(emb.BaseURL), probeErr)
+		t.Fatalf("LIVE GATE FAIL: the embedder %q at %s was reachable and resident and "+
+			"then did not answer a one-word embedding within %s: %v",
+			bcfg.EmbedModel, livecfg.Origin(bcfg.BaseURL), livecfg.DefaultRequestTimeout, probeErr)
 	}
 
 	// The cache is what keeps this to ONE pass over the corpora. Its identity is the cache
@@ -111,23 +164,21 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	// bounded by the run, which is minutes against an endpoint this gate does not touch.
 	cache := libbench.NewVectorCache()
 	caching := libbench.NewCachingEmbedder(embedder, cache)
-	caching.SetIdentity(fmt.Sprintf("livecfg:%s:%s:%s", emb.Provider, emb.BaseURL, emb.Model))
+	caching.SetIdentity(fmt.Sprintf("%s:%s:%s:%s", source, bcfg.Provider, bcfg.BaseURL, bcfg.EmbedModel))
 
 	// The CLIENT is a stand-in and the EMBEDDER is real, which is the whole shape of this
 	// gate: retrieval is the path's, so it is measured against the real vectors; the answer
 	// is a model's, so nothing here asks for one.
 	in := libbench.StandIn{Client: &libbench.ServedReader{}, Embedder: caching}
-	cfg := libbench.Config{
-		Name:       "fused-reach/" + emb.Model,
-		Provider:   emb.Provider,
-		BaseURL:    emb.BaseURL,
-		Model:      backend.Model,
-		EmbedModel: emb.Model,
-		MaxSteps:   backend.MaxSteps,
-	}
+
+	// The trial config IS the configuration's arm, with a name for the tables. Nothing is
+	// added to it here: the chat model and the step budget are absent because this gate asks
+	// no chat model, and a value carried through unused is a value that can drift unnoticed.
+	cfg := bcfg
+	cfg.Name = "fused-reach/" + bcfg.EmbedModel
 
 	t.Logf("embedder: provider=%q model=%q at %s, from %s",
-		emb.Provider, emb.Model, livecfg.Origin(emb.BaseURL), backend.Source)
+		bcfg.Provider, bcfg.EmbedModel, livecfg.Origin(bcfg.BaseURL), source)
 	t.Logf("window: search limit %d, served places %d (librarian.AutoReadPlaces)",
 		fusedReachLimit, librarian.AutoReadPlaces())
 
@@ -169,6 +220,7 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 		t.Logf("  %s", m)
 	}
 	require.NotZero(t, sweep.rows, "no element row was measured: the sweep ran over nothing")
+
 }
 
 // fusedReachSweep accumulates the sweep's tables so the summary can be printed once, after
@@ -237,43 +289,74 @@ func (s *fusedReachSweep) run(t *testing.T, c libbench.Case, questions []string)
 // embedding endpoint and never the chat model: applying the chat model's residency
 // precondition would fail runs that have everything this gate needs. It is the same ladder
 // TestSearch_SemanticMatch_Integration walks, in the same order, for the same reason.
-func fusedReachEmbedderConfig(t *testing.T, unchecked string) (livecfg.Embeddings, livecfg.Backend) {
+//
+// It reads the
+// repository's own test configuration — `testconfig_test.go`, over `testdata/embedder.yaml`
+// — and `livecfg` supplies no configuration value to this gate at all.
+//
+// What `livecfg` still supplies is the RESIDENCY probe and the credential's variable name.
+// Neither reads a file: `Resident` and `ResidentNames` take the endpoint as an argument and
+// ask it, and `KeyPresent` derives from the provider which variable the SDK reads. Copying
+// either into a second implementation to avoid the import would be copying, which is its own
+// prohibition.
+func fusedReachEmbedderConfig(t *testing.T, unchecked string) (libbench.Config, string) {
 	t.Helper()
 
-	backend, cerr := livecfg.Resolve()
-	if cerr != nil {
-		livegate.Unmet(t, fmt.Sprintf("no configured librarian backend (%v)", cerr), unchecked)
+	bcfg, source := testBackendConfig(t, unchecked)
+
+	if bcfg.EmbedModel == "" {
+		livegate.Unmet(t, fmt.Sprintf("%s names no embed_model", source), unchecked)
 	}
-	emb := backend.Classifier
-	if emb.Model == "" {
-		livegate.Unmet(t, fmt.Sprintf("%s configures no classifier embedding_model", backend.Source), unchecked)
-	}
-	if strings.TrimSpace(emb.BaseURL) == "" {
+	if strings.TrimSpace(bcfg.BaseURL) == "" {
 		livegate.Unmet(t, fmt.Sprintf(
-			"%s configures no endpoint for the embedder, so provider %q would be called at ITS OWN "+
+			"%s names no base_url for the embedder, so provider %q would be called at ITS OWN "+
 				"hosted endpoint; this gate calls local endpoints only, and issued no request",
-			backend.Source, emb.Provider), unchecked)
+			source, bcfg.Provider), unchecked)
 	}
-	if present, names := (livecfg.Backend{Provider: emb.Provider}).KeyPresent(); !present {
-		livegate.Unmet(t, fmt.Sprintf(
-			"no credential in the environment for provider %q (the SDK reads %s; Shoka never handles "+
-				"a key, so the environment IS the key's configuration)",
-			emb.Provider, strings.Join(names, " or ")), unchecked)
-	}
+	testBackendCredential(t, bcfg, source, unchecked)
 
 	ctx := context.Background()
-	loaded, known, perr := livecfg.Resident(ctx, emb.BaseURL, emb.Model)
+	loaded, known, perr := livecfg.Resident(ctx, bcfg.BaseURL, bcfg.EmbedModel)
 	if perr != nil {
 		livegate.Unmet(t, fmt.Sprintf(
-			"residency at %s could not be read: %v — so whether a run would LOAD the deployment's "+
-				"embedder is unknown, and a gate must not find that out by loading one",
-			livecfg.Origin(emb.BaseURL), perr), unchecked)
+			"residency at %s could not be read: %v — so whether a run would LOAD the embedder %s "+
+				"names is unknown, and a gate must not find that out by loading one",
+			livecfg.Origin(bcfg.BaseURL), perr, source), unchecked)
 	}
 	if known && !loaded {
 		livegate.Unmet(t, fmt.Sprintf(
-			"the configured embedder %q is not resident at %s (it holds %v); a gate must not be the "+
-				"thing that loads a model — a run of it must not evict what the deployment is serving",
-			emb.Model, livecfg.Origin(emb.BaseURL), livecfg.ResidentNames(ctx, emb.BaseURL)), unchecked)
+			"the embedder %q that %s names is not resident at %s (it holds %v); a gate must not be "+
+				"the thing that loads a model — a run of it must not evict what the deployment is "+
+				"serving",
+			bcfg.EmbedModel, source, livecfg.Origin(bcfg.BaseURL),
+			livecfg.ResidentNames(ctx, bcfg.BaseURL)), unchecked)
 	}
-	return emb, backend
+	return bcfg, source
+}
+
+// timedEmbedder puts `livecfg.DefaultRequestTimeout` — the ceiling the SERVER resolves for a
+// deployment that names none — on each embedding REQUEST.
+//
+// It implements EmbedBatch as well as Embed, because `libbench.CachingEmbedder` type-asserts
+// for `llm.BatchEmbedder` and a decorator that dropped the batch route would silently turn
+// one request per corpus into one per chunk. A batch IS one request, so it gets one ceiling.
+type timedEmbedder struct {
+	inner llm.Embedder
+	per   time.Duration
+}
+
+func (e timedEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
+	ctx, cancel := context.WithTimeout(ctx, e.per)
+	defer cancel()
+	return e.inner.Embed(ctx, text)
+}
+
+func (e timedEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error) {
+	batcher, ok := e.inner.(llm.BatchEmbedder)
+	if !ok {
+		return nil, fmt.Errorf("the embedder does not batch")
+	}
+	ctx, cancel := context.WithTimeout(ctx, e.per)
+	defer cancel()
+	return batcher.EmbedBatch(ctx, texts)
 }
