@@ -230,6 +230,15 @@ type ReachFinding struct {
 	Served []string
 	// Reached reports that the subject is among them.
 	Reached bool
+	// Route is which derivation produced the ranks: the term one alone, or the fused
+	// one. A table that does not say which it is cannot be read, and 92f8fb1's table
+	// did not say — it was the term derivation's and nothing on it admitted so.
+	Route ReachRoute
+	// Scored is how many of the retrieved rows carried a cosine. A hit carries one
+	// exactly when its document has a stored vector (librarian.Hit.Similarity), so it
+	// is the evidence that the route named actually ran: zero on the fused route means
+	// the door degraded to the term derivation and the two tables are the same table.
+	Scored int
 }
 
 // Inert reports that the element's subject never reaches the answerer, so the element
@@ -246,7 +255,11 @@ func (f ReachFinding) String() string {
 		}
 		verdict = "INERT — " + where + ", never served"
 	}
-	return fmt.Sprintf("%-22s %-22s %s  <- %s", f.Case, f.Element, verdict, f.Subject)
+	route := string(f.Route)
+	if f.Route == RouteFused {
+		route = fmt.Sprintf("fused/%d scored", f.Scored)
+	}
+	return fmt.Sprintf("%-22s %-22s %s  <- %s  [%s]", f.Case, f.Element, verdict, f.Subject, route)
 }
 
 // CheckSubjectsReach runs one phrasing of a case's question through the real retrieval
@@ -266,8 +279,16 @@ func CheckSubjectsReach(ctx context.Context, cfg Config, c Case, in StandIn, que
 	if err != nil {
 		return nil, TrialCorpus{}, err
 	}
+	route := RouteTerm
+	if cfg.Vector {
+		route = RouteFused
+	}
 	rank := make(map[string]int, len(hits))
+	scored := 0
 	for i, h := range hits {
+		if h.Similarity != nil {
+			scored++
+		}
 		if _, seen := rank[h.Path]; !seen {
 			rank[h.Path] = i + 1
 		}
@@ -288,7 +309,154 @@ func CheckSubjectsReach(ctx context.Context, cfg Config, c Case, in StandIn, que
 			Case: c.Name(), Element: e.Name, Subject: e.Subject, Question: question,
 			Rank: rank[e.Subject], Retrieved: len(hits),
 			Served: read, Reached: served[e.Subject],
+			Route: route, Scored: scored,
 		})
 	}
 	return out, manifest, nil
+}
+
+// --- both routes: the term derivation and the fused one --------------------------
+//
+// `92f8fb1` §6.1 named the gap this closes. The reach check ran where no embedder was
+// configured, so `search.Q.ToCvec` returned `ErrNotEmbedded`, the door ran `ToClex`, and
+// every rank in that table came from the term derivation alone.
+//
+// In production both halves rank and RRF fuses them, so a table built on one half can be
+// wrong in either direction: a subject the semantic half would lift into the window reads
+// INERT, and a subject the term half serves may sit outside the window once the other half
+// competes for the same seats.
+//
+//	ToClex : Q ⇒ C  =  BM25(Q)
+//	ToCvec : Q ⇒ C  =  RRF( MMR( Cosine(Q', D) ), MMR( Q.ToClex ) )
+//
+// # What a fused table built on the stand-in embedder establishes
+//
+// That the fused path is EXERCISED — the index is built, both halves rank, MMR selects and
+// RRF fuses — and that a subject can be lifted or lost by the semantic half rather than
+// only by the term one. `Scored` is what says so: a hit carries a cosine exactly when the
+// document has a stored vector, so a fused row with no scored hits is a fused route that
+// silently degraded to the term one, and the whole comparison would then be a lie told
+// twice.
+//
+// # What it does NOT establish
+//
+// Where a real embedder would put anything. HashEmbedder's cosine tracks TOKEN OVERLAP,
+// not meaning; two documents saying the same thing in different words are far apart here
+// and near each other under a model. `6c9688e` §2.5 measured the consequence — with the
+// stand-in in play `mmlu-recall`'s needle fell to rank 12 in the fused route with nothing
+// competing for it — so a disagreement between the two tables has three possible causes
+// and the stand-in's geometry is one of them. See the report; do not rewrite a fixture on
+// a stand-in's ranks.
+//
+// # What the loss looks like when it is the stand-in
+//
+// Measured 2026-08-27, over the two corpora and every phrasing: 54 subject rows cross the
+// window between the routes and every one of them crosses the same way, term SERVED →
+// fused INERT. A semantic half carrying signal would rescue a subject somewhere; this one
+// never does. The mechanism is that a feature hash over term frequencies gives a 25 kB
+// document broad support across all 256 buckets, so it scores moderately against ANY
+// query, while a 251-byte document that ANSWERS the question touches few buckets — over
+// mmlu-recall's corpus (median document 338 bytes) the needle sits at cosine rank 16
+// behind five documents seventy-five times its length.
+//
+// The loss is then a SEATING effect and not a scoring one: each half is opened at
+// 2 x limit (search.Q.ToCvec), and the same subject is absent from the answer at limit 10
+// and 20 and present at rank 4 at limit 40, 80 and 141, while its own scores cannot depend
+// on what the caller asked for. That is the shipped fusion giving the semantic half half
+// the seats — correct given a working embedder, pathological given a hash.
+
+// ReachRoute names which derivation a reach measurement ran on.
+type ReachRoute string
+
+const (
+	// RouteTerm is Q.ToClex: BM25 alone, which is what the door runs when the question
+	// has no vector. It is the route the ordinary suite can take with no backend at all.
+	RouteTerm ReachRoute = "term"
+	// RouteFused is Q.ToCvec: the semantic half and the term half, each seated by MMR
+	// and fused by RRF. It is the route production takes.
+	RouteFused ReachRoute = "fused"
+)
+
+// ReachPair is one element's subject measured on both routes over the same corpus and
+// the same question.
+type ReachPair struct {
+	Term  ReachFinding
+	Fused ReachFinding
+}
+
+// Moved reports that the two routes disagree about whether the answerer is served the
+// element's subject. It is the finding: an element inert on the route production takes
+// is inert whatever the term-only table says, and one served only by the term half is
+// a fixture whose posing depends on the half that is not the product's.
+func (p ReachPair) Moved() bool { return p.Term.Reached != p.Fused.Reached }
+
+// String is the side-by-side row a report quotes.
+func (p ReachPair) String() string {
+	mark := "  "
+	if p.Moved() {
+		mark = "->"
+	}
+	return fmt.Sprintf("%s %-22s %-22s term: %-30s fused: %-30s <- %s",
+		mark, p.Term.Case, p.Term.Element,
+		reachCell(p.Term), reachCell(p.Fused), p.Term.Subject)
+}
+
+// reachCell is one route's verdict, short enough for two to sit on a line.
+func reachCell(f ReachFinding) string {
+	if f.Inert() {
+		if f.Rank == 0 {
+			return fmt.Sprintf("INERT (unretrieved of %d)", f.Retrieved)
+		}
+		return fmt.Sprintf("INERT (rank %d of %d)", f.Rank, f.Retrieved)
+	}
+	return fmt.Sprintf("SERVED (rank %d of %d)", f.Rank, f.Retrieved)
+}
+
+// CheckSubjectsReachOnBothRoutes runs the reach check twice over the same case and the
+// same question — once with the vector half out of play and once with it in — and pairs
+// the two tables per element.
+//
+// It returns both corpus manifests rather than one, because the claim the comparison
+// rests on is that the two routes ranked the SAME documents: two tables over two corpora
+// are not a comparison, and the corpus is rebuilt for each route.
+//
+// The embedder is the caller's. A nil one is refused rather than filled in from the
+// config, because filling it in would construct the endpoint's embedder and contact a
+// deployment, which is the one thing a check that runs in the ordinary suite must never
+// do.
+func CheckSubjectsReachOnBothRoutes(ctx context.Context, cfg Config, c Case, in StandIn, question string, limit int) ([]ReachPair, TrialCorpus, TrialCorpus, error) {
+	if in.Embedder == nil {
+		return nil, TrialCorpus{}, TrialCorpus{}, fmt.Errorf(
+			"the fused route needs an embedder supplied by the caller: a nil one would be built from " +
+				"the config's endpoint, and this check must contact nothing")
+	}
+	term := cfg
+	term.Vector = false
+	fused := cfg
+	fused.Vector = true
+
+	termFindings, termCorpus, err := CheckSubjectsReach(ctx, term, c, in, question, limit)
+	if err != nil {
+		return nil, TrialCorpus{}, TrialCorpus{}, fmt.Errorf("term route: %w", err)
+	}
+	fusedFindings, fusedCorpus, err := CheckSubjectsReach(ctx, fused, c, in, question, limit)
+	if err != nil {
+		return nil, termCorpus, TrialCorpus{}, fmt.Errorf("fused route: %w", err)
+	}
+
+	byElement := make(map[string]ReachFinding, len(fusedFindings))
+	for _, f := range fusedFindings {
+		byElement[f.Element] = f
+	}
+	out := make([]ReachPair, 0, len(termFindings))
+	for _, t := range termFindings {
+		f, ok := byElement[t.Element]
+		if !ok {
+			return nil, termCorpus, fusedCorpus, fmt.Errorf(
+				"element %q of case %q was measured on the term route and not on the fused one: "+
+					"the two tables are over different rubrics", t.Element, t.Case)
+		}
+		out = append(out, ReachPair{Term: t, Fused: f})
+	}
+	return out, termCorpus, fusedCorpus, nil
 }

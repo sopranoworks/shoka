@@ -121,3 +121,82 @@ func TestDiagSubjectReachOverTheDownloadedHaystack(t *testing.T) {
 	}
 	require.NotZero(t, ran, "no downloaded-tier case ran")
 }
+
+// TestDiagSubjectReachOnBothRoutesOverTheDownloadedHaystack is the fused-route half of the
+// reach measurement, over the corpus `principles/gate-test-acceptance.md` §4 requires.
+//
+// `92f8fb1` §6.1 named what was missing: both reach tables — this file's and libbench's —
+// were built where no embedder was configured, so `search.Q.ToCvec` returned
+// `ErrNotEmbedded`, the door ran `ToClex`, and every rank came from the term derivation.
+// This runs the same four downloaded-tier cases on both routes and reports them side by
+// side.
+//
+// It CANNOT say where a real embedder would put anything: the embedder here is
+// `libbench.HashEmbedder`, whose cosine is token overlap. What it can say is whether the
+// two halves select the same window over REAL English, which the generated haystack — whose
+// invented vocabulary competes for none of a question's words — cannot answer.
+//
+// It reads the dataset cache and makes no network request:
+//
+//	TMPDIR=<where the cache is> go test ./internal/librariansrc/ -run TestDiagSubjectReachOnBothRoutesOverTheDownloadedHaystack -v
+func TestDiagSubjectReachOnBothRoutesOverTheDownloadedHaystack(t *testing.T) {
+	cached, what := libbench.DatasetCached()
+	if !cached {
+		t.Fatalf("NOT RUN, and a check that could not run is not a check that passed.\n"+
+			"  missing:     the downloaded haystack — %s\n"+
+			"  NOT CHECKED: whether the fused route serves the four downloaded cases' element "+
+			"subjects the way the term route does.", what)
+	}
+	t.Logf("downloaded haystack: %s", what)
+	t.Logf("embedder: %s — a stand-in, whose cosine is token overlap and not meaning; "+
+		"no model contacted, no endpoint, no credential", libbench.HashEmbedderModel)
+
+	ctx := context.Background()
+	cfg := standInConfig("downloaded-reach-both", false)
+	in := libbench.StandInOf(&libbench.ServedReader{})
+	var moved []string
+	ran, rows := 0, 0
+	for _, name := range libbench.CaseNames() {
+		c := libbench.Cases[name]
+		if c.Tier() != libbench.TierMMLU {
+			continue
+		}
+		ran++
+		t.Run(name, func(t *testing.T) {
+			for _, q := range libbench.QuestionFamily(c) {
+				pairs, termCorpus, fusedCorpus, err := libbench.CheckSubjectsReachOnBothRoutes(ctx, cfg, c, in, q, 10)
+				require.NoError(t, err)
+				if len(pairs) == 0 {
+					t.Logf("no subject elements")
+					return
+				}
+				require.Equal(t, termCorpus.Hash, fusedCorpus.Hash,
+					"the two routes ranked different corpora, so the table is not a comparison")
+				t.Logf("corpus: %d documents, %s", termCorpus.Docs, termCorpus.Hash)
+				t.Logf("%q term served  %v", q, pairs[0].Term.Served)
+				t.Logf("%q fused served %v", q, pairs[0].Fused.Served)
+				for _, p := range pairs {
+					t.Log(p.String())
+					rows++
+					// Errorf and not require, for the same reason the term-route diag above
+					// uses it: the reader needs the whole table, and a stop at the first row
+					// reports one phrasing.
+					if p.Fused.Scored == 0 {
+						t.Errorf("the fused route carried no scored hit for %q of %q: the door "+
+							"degraded to the term derivation and this table is the term table twice",
+							p.Fused.Element, p.Fused.Case)
+					}
+					if p.Moved() {
+						moved = append(moved, p.String())
+					}
+				}
+			}
+		})
+	}
+	require.NotZero(t, ran, "no downloaded-tier case ran")
+	t.Logf("%d element rows over the downloaded haystack", rows)
+	t.Logf("SUBJECTS THAT MOVED BETWEEN THE ROUTES (%d):", len(moved))
+	for _, m := range moved {
+		t.Logf("  %s", m)
+	}
+}
