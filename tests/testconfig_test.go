@@ -62,14 +62,15 @@ const testBackendConfigPath = "../internal/librariansrc/testdata/embedder.yaml"
 //
 // RequestTimeout is RESOLVED the way the server resolves it: an omitted value becomes
 // `livecfg.DefaultRequestTimeout`. RerankURL and RerankModel are READ from the file as of
-// 2026-08-28, like every other field, and the file leaves them empty: an empty `rerank_url`
-// is a nil judge and the fusion's own order, which is a configuration Shoka ships
-// (`cmd/shoka/main.go`, "Absent means absent"). No address is chosen — the four in the tree
-// are three diagnostics' and one commented illustration in `shoka.example.yaml`, and the
-// gate's own was never in a source file — so whether this matches a
-// deployment that configures a cross-encoder is unknown because the deployment's
-// configuration is not read. `internal/librariansrc/testdata/embedder.yaml` holds the keys
-// and the whole account.
+// 2026-08-28, like every other field. `rerank_url` names the operator's llama.cpp reranker,
+// recovered that day from this project's report for `a10282e`
+// (`reports/2026-08-07-reranking-end-to-end-complete.md` §1.3's verbatim call, corroborated
+// at §4.2 and §5) — CORRECTED from an earlier note here that said no address was chosen
+// because none was recoverable. It was recoverable; it was in a report rather than in the
+// tree, because the gate read it from the environment. `rerank_model` stays empty: the
+// working request in §1.3 carried no model field and the server named its own, which is the
+// single-model case `internal/config/config.go` says to send no model to.
+// `internal/librariansrc/testdata/embedder.yaml` holds the values and the whole account.
 func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	t.Helper()
 

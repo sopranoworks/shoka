@@ -256,24 +256,30 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 // them and said so in a paragraph headed "what it CANNOT supply": `89756a5` had deleted
 // `SHOKA_GATE_RERANK_URL` without giving the value anywhere else to live, so there was no
 // key to read and `TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder` failed on a rung
-// nothing could satisfy. The configuration has the two keys now; they are EMPTY, and empty
-// is not the same thing as absent.
+// nothing could satisfy. The configuration has the two keys now, and `rerank_url` HAS A
+// VALUE — the operator's llama.cpp reranker.
 //
-// Empty is a shipped configuration: `cmd/shoka/main.go` — "Absent means absent: with no
-// rerank_url configured this returns nil" — so a gate reading this file installs a nil judge
-// and ranks by the fusion's own order, which is what a deployment configuring no
-// `rerank_url` ranks by. No address is chosen to change that: the FOUR in the tree are three
-// diagnostics' — mutually inconsistent, one of them disclaimed by `34e5c42`'s own surviving
-// comment — plus a commented illustration in `shoka.example.yaml`, and none of them is this
-// deployment's. The GATE's own was `os.Getenv("SHOKA_GATE_RERANK_URL")` with no default, in
-// every version that ever existed, so it was never in a source file at all.
-// `testdata/embedder.yaml` cites every site and names the gates that change behaviour when
-// an operator fills the keys.
+// CORRECTED 2026-08-28. This paragraph said no address was chosen because none was
+// recoverable: four candidates in the tree, none of them this deployment's, and the gate's
+// own read from the environment and therefore never written down. The last part is true and
+// the conclusion drawn from it was wrong. The address is recorded in this project's own
+// report for `a10282e`, `reports/2026-08-07-reranking-end-to-end-complete.md`, three times —
+// as a verbatim `POST` and `200 OK` from `Server: llama.cpp` (§1.3), as what adoption
+// requires (§4.2), and among that session's live-environment confirmations (§5). It was
+// never in the tree because the gate took it from the environment; it was in the REPORT,
+// because that is where a call against a live endpoint gets written down. Four searches read
+// git and none read the reports. `testdata/embedder.yaml` carries the value with the
+// provenance beside it.
 //
-// Whether the empty arm matches the deployment is unknown BECAUSE THE DEPLOYMENT'S
-// CONFIGURATION IS NOT READ — a consequence of not reading it, not of a value being
-// unrecoverable, and it would hold however unambiguous the address was.
-// `reports/2026-08-27-an-endpoint-i-invented.md`.
+// `RerankModel` stays empty, and the same report decides that: §1.3's working request
+// carried `query`, `documents` and `top_n` and no model field, and the server named its own
+// in the response. `internal/config/config.go` — "A single-model rerank server needs no model
+// and may reject one, so it is omitted when empty."
+//
+// A gate reading this file therefore installs a REAL cross-encoder now, not a nil judge, and
+// what the rows that consume it measure has changed accordingly. Empty remains a shipped
+// configuration (`cmd/shoka/main.go`, "Absent means absent") for a deployment that has no
+// such endpoint.
 //
 // MaxSteps is zero for the same reason it is absent from the file: it is not a property of
 // a backend, it was not one value in `34e5c42^`, and every gate here states its own.

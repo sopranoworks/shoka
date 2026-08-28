@@ -77,12 +77,13 @@
 # gets the ceiling it actually runs with, and so does a gate.
 #
 # `rerank_url` / `rerank_model` were listed here until 2026-08-28, as not recoverable. They
-# are IN the file now, empty, and the section below is theirs: an empty key is a shipped
-# configuration and says something, where an absent key said only that nobody had decided.
+# are IN the file now, and `rerank_url` HAS THE OPERATOR'S ADDRESS - recovered later the same
+# day from this project's own report for `a10282e`, not from the git history that four
+# searches had been reading. The section below is theirs.
 #
 # No credential, still. See above.
 #
-# THE RERANKER'S KEYS ARE HERE, AND THEY ARE EMPTY (2026-08-28)
+# THE RERANKER'S KEYS ARE HERE, AND rerank_url IS FILLED (2026-08-28)
 #
 # WHAT THEY ARE. `internal/config/config.go:571-592`, the operator's own documentation of
 # the two keys, quoted rather than paraphrased:
@@ -104,11 +105,12 @@
 # The spelling here is the same, because the reader is `libbench.LoadConfigs` and
 # `libbench.Config` (bench.go:55-56) tags them `rerank_url` and `rerank_model` too.
 #
-# EMPTY IS A REAL CONFIGURATION, NOT A DEGRADED ONE. `cmd/shoka/main.go`, at the wiring:
-# "Absent means absent: with no rerank_url configured this returns nil". A nil judge is what
-# a deployment that configures no `rerank_url` ships, and the ranking it ships with is the
-# fusion's own order. A gate reading this file today measures that arm, and measuring it is
-# not measuring a broken thing.
+# EMPTY IS A REAL CONFIGURATION, NOT A DEGRADED ONE - and it is what `rerank_model` still is,
+# deliberately (see below). `cmd/shoka/main.go`, at the wiring: "Absent means absent: with no
+# rerank_url configured this returns nil". A nil judge is what a deployment that configures no
+# `rerank_url` ships, and the ranking it ships with is the fusion's own order. That was this
+# file's state for a few hours on 2026-08-28, and a gate reading it then measured that arm
+# rather than a broken thing.
 #
 # WHY THE KEYS EXIST HERE AT ALL, THEN. Because `89756a5` deleted `SHOKA_GATE_RERANK_URL`
 # and `SHOKA_GATE_RERANK_MODEL` - correctly, a per-field environment variable standing
@@ -139,40 +141,63 @@
 # verdicts reaching the order, so an empty address leaves it nothing to ask and it fails on
 # that rung, naming this file and this key.
 #
-# NO ADDRESS IS CHOSEN. CORRECTED 2026-08-28: the tree holds FOUR, not three, and none of
-# them is this deployment's. Three are diagnostics': the literal at
-# `reranker_compare_diag_test.go:154`, which `34e5c42`'s own
-# surviving comment at `librarian_livegate_test.go:105-107` disclaims by name ("is not the
-# port this deployment configures"); a DIFFERENT one as the default of
-# `SHOKA_DIAG_RERANK_URL` at `ablation_diag_test.go:70`, `extreme_sweep_diag_test.go:124`
-# and `mustwin_gate_diag_test.go:48`; and a native `api/generate` judge under
-# `SHOKA_XRERANK_STYLE=qwen3`. The fourth is the COMMENTED illustration in
-# `shoka.example.yaml:402,414`, added by `8f1907a` the day before `89756a5` - deliberately
-# left commented, per that commit's own message, "so copying the file still produces a config
-# that starts". A documentation placeholder is not a deployment's address either, and its
-# port matches none of the other three.
+# THE ADDRESS, AND WHERE IT CAME FROM. `http://localhost:11444/v1/rerank` - the operator's
+# own llama.cpp reranker, recorded in `shoka/maintenance`'s report for `a10282e` itself,
+# `reports/2026-08-07-reranking-end-to-end-complete.md`. That report's section 1.3 is the
+# FIRST CALL, verbatim, against that server:
 #
-# The GATE's own was in none of the four. Checked over EVERY reachable commit, not one call
-# site: in every version of `librarian_livegate_test.go` that ever held them, both variables
-# were read as bare `os.Getenv("SHOKA_GATE_RERANK_URL")` / `_MODEL` with no default and no
-# literal beside them - the form they were BORN in at `a10282e` and died in at `89756a5`. And
-# `89756a5`, the commit that removed the reading, removed no address at all: its whole diff
-# adds and removes no URL literal of any kind. The address a gate used was the operator's
-# environment, and the environment is not in the history.
+#   POST http://localhost:11444/v1/rerank
+#   {"query":"Is the Handler agent selectable per Order, or is it a single fixed
+#    configuration?","documents":[...],"top_n":2}
 #
-# AND THERE IS NOTHING EARLIER. Searched 2026-08-28 from before the environment variable
-# existed, since that variable was itself introduced by `a10282e` and every prior search had
-# started at it. `a10282e` (2026-08-07) is the FIRST commit in the whole history to contain
-# any `/v1/rerank` literal, and it is the commit that CREATED `rerank_url`, `rerank_model`,
-# `pkg/librarian/crossencoder.go` and `NewHTTPCrossEncoder` - none of them predates it. At
-# `a10282e^` the tree holds no `rerank_url`, no `CrossEncoder` type and no rerank address of
-# any kind: reranking existed (since `f68a162`, 2026-08-04) with the CHAT MODEL as the judge,
-# configured by a bool, `Rerank bool `yaml:"rerank"``, and built as
-# `newReranker(client llm.Client, ...)` from the librarian's own client. A switch, not an
-# address - so there was no address to have. The cross-encoder arrived at `a10282e` with a
-# key and no value, deliberately: that commit's own message says "it is absent by default",
-# "the constructor returns a nil interface for an empty address", and "with no rerank_url,
-# nothing about the librarian differs from before this commit".
+#   HTTP/1.1 200 OK   Server: llama.cpp
+#   {"model":"Felladrin/bge-reranker-v2-m3-Q8_0-GGUF","object":"list",
+#    "usage":{"prompt_tokens":81,"total_tokens":81},
+#    "results":[{"index":0,"relevance_score":-5.755718231201172},
+#               {"index":1,"relevance_score":-11.044320106506348}]}
+#
+# The same report says it twice more: section 4.2, on what adoption requires - "a second
+# process the operator runs (llama.cpp with `--reranking`, ~0.64 GB, the operator's is at
+# `localhost:11444`)" - and section 5, among the live-environment confirmations - "The
+# operator's reranker at `localhost:11444` was not started, stopped or reconfigured - only
+# called." This is the address the gate's `SHOKA_GATE_RERANK_URL` pointed at, contemporaneous
+# with the commit that introduced the variable.
+#
+# `rerank_model` STAYS EMPTY, and the report is what decides it. The request in section 1.3
+# carries `query`, `documents` and `top_n` and NO model field, and the 200 came back with the
+# server naming its own - `Felladrin/bge-reranker-v2-m3-Q8_0-GGUF`. That is a single-model
+# server, which is exactly the case `internal/config/config.go` describes: "A single-model
+# rerank server needs no model and may reject one, so it is omitted when empty." The working
+# call carried none, so this carries none. The model NAME is recorded in the report and is not
+# copied here, because sending it would change the request that was measured.
+#
+# TWO EARLIER CONCLUSIONS IN THIS FILE WERE WRONG, AND ARE CORRECTED HERE (2026-08-28):
+#
+#   - `e95163b` catalogued `11444` as "a diagnostic's default" and dismissed it, as one of
+#     four candidates none of which was this deployment's. The observation was right and the
+#     dismissal was wrong: the diagnostics at `ablation_diag_test.go:70`,
+#     `extreme_sweep_diag_test.go:124` and `mustwin_gate_diag_test.go:48` default to it
+#     BECAUSE it is the operator's server. Their agreeing on it is corroboration, not a
+#     competing candidate. What that catalogue got right is the other three, which remain not
+#     this deployment's: the literal at `reranker_compare_diag_test.go:154`, which `34e5c42`'s
+#     own surviving comment at `librarian_livegate_test.go:105-107` disclaims by name ("is not
+#     the port this deployment configures"); the native `api/generate` judge under
+#     `SHOKA_XRERANK_STYLE=qwen3`; and the commented illustration at
+#     `shoka.example.yaml:402,414`, `8f1907a`'s documentation placeholder.
+#
+#   - `1a60ef8` concluded that no address existed before `a10282e`. Its facts hold - the
+#     cross-encoder, `rerank_url`, `rerank_model` and `NewHTTPCrossEncoder` were all CREATED
+#     by `a10282e`, `a10282e^` holds no rerank address of any kind, and before it the judge
+#     was the chat model behind a bool - but the conclusion drawn from them, that no value was
+#     recoverable, does not follow and is withdrawn. The value was recoverable the whole time.
+#     It was recorded on the day `a10282e` landed, in the report written FOR `a10282e`.
+#
+# WHY FOUR SEARCHES MISSED IT. All four read git: `git show`, `git grep`, `git log -S`,
+# `git rev-list` over every reachable commit. The gate read its address from the environment,
+# so it was correctly never in a source file - and each search took "not in the tree" for "not
+# recoverable", when the project's own reports were one read away and are where a measurement
+# against a live endpoint is written down. A value used by a live run is recorded where the
+# run was reported, not where the code was committed.
 #
 # So: four candidates the tree disagrees about, a gate value that was never written down, and
 # no earlier value at all because before the cross-encoder there was no endpoint to address.
@@ -195,8 +220,9 @@ configs:
     base_url: "http://localhost:11434/v1"
     model: "gpt-oss:20b"
     embed_model: "nomic-embed-text"
-    # Empty deliberately. See THE RERANKER'S KEYS above: empty is a nil judge and the
-    # fusion's own order, which is a configuration Shoka ships; the operator fills these,
-    # and no address is chosen for them here.
-    rerank_url: ""
+    # The operator's llama.cpp reranker, from reports/2026-08-07-reranking-end-to-end-
+    # complete.md section 1.3's verbatim first call. rerank_model is empty because that call
+    # carried no model field and the server named its own: a single-model server, which
+    # internal/config/config.go says to send no model to. See THE RERANKER'S KEYS above.
+    rerank_url: "http://localhost:11444/v1/rerank"
     rerank_model: ""
