@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
 )
 
 // The dash fold, demonstrated on the answer that found the defect.
@@ -32,8 +34,10 @@ const gateAnswer2026_08_27 = "**2026‑07‑06 – Scoring Algorithm Revert**  \
 
 // TestTheRubricReadsANonBreakingHyphen is the fix, on the answer that failed without it.
 //
-// It fails on the pre-fix `lowerNorm` (strings.ToLower(NormalizeSpaces(s))) at `oom`, which
-// is the break scripts/dev/break-and-restore.sh applies.
+// It fails on the pre-fix `lowerNorm` — lower case and a space fold, with no dash fold — at
+// `oom`, which is the break scripts/dev/break-and-restore.sh applies. The unfolded baseline
+// below is spelled `strings.ToLower` alone: the space fold is not what either assertion is
+// about, and the date in question carries U+2011, not a space.
 func TestTheRubricReadsANonBreakingHyphen(t *testing.T) {
 	// The typography this is about, asserted rather than assumed: if a future edit
 	// "tidies" the fixture to ASCII, the test would pass while checking nothing.
@@ -73,11 +77,11 @@ func TestTheDateWasTrueOnlyByTheFilePath(t *testing.T) {
 	if got := lowerNorm(heading); !strings.Contains(got, "2026-07-06") {
 		t.Errorf("the folded heading does not carry the ASCII date: %q", got)
 	}
-	if strings.Contains(strings.ToLower(NormalizeSpaces(heading)), "2026-07-06") {
+	if strings.Contains(strings.ToLower(heading), "2026-07-06") {
 		t.Error("the unfolded heading already carried the ASCII date; then the fold is not what makes this true")
 	}
 	// The path alone, which is what carried the element before the fold.
-	if !strings.Contains(strings.ToLower(NormalizeSpaces(path)), "2026-07-06") {
+	if !strings.Contains(strings.ToLower(path), "2026-07-06") {
 		t.Error("the unfolded file path does not carry the ASCII date; then something else made revert_date true")
 	}
 }
@@ -166,8 +170,8 @@ func TestLoosenIsUnchangedExceptForTheQuoteFamily(t *testing.T) {
 		{"\u201cthe value\u201d", "thevalue"}, // the doubles, as before the fold
 	}
 	for _, c := range cases {
-		if got := loosen(c.in); got != c.want {
-			t.Errorf("loosen(%q) = %q, want %q", c.in, got, c.want)
+		if got := textfold.Loose(c.in).String(); got != c.want {
+			t.Errorf("textfold.Loose(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 
