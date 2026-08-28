@@ -166,16 +166,72 @@ type Rubric struct {
 func (r Rubric) Apply(details map[string]bool, res librarian.Result) {
 	text := r.GradedText(res)
 	norm := r.Norm(text)
+	prose := withoutCitations(norm, res, r.Norm)
 	for _, e := range r.Elements {
 		if e.Raw {
 			details[e.Name] = e.Verdict(text)
 			continue
 		}
-		details[e.Name] = e.Verdict(norm)
+		details[e.Name] = e.Verdict(prose)
 	}
 	for _, o := range r.Object {
 		details[o.Name] = o.Present(res)
 	}
+}
+
+// withoutCitations removes, from an already-normalized text, the normalized form of every
+// path the answer cited and of Shoka's own citation marker.
+//
+// # The rule: an element's subject must be exhibited by the ANSWER, not by its citation
+//
+// A subject element asks whether the answer SAID something. A path is not something the
+// answer said — it is a name the corpus supplied and the model copied to credit its source,
+// and the words inside it are the corpus's words. `mmlu-recall`'s `tool` asks for "fuigo"
+// and on 2026-08-28 it came back TRUE on an answer whose prose says "the build tool" and
+// never writes the word: what satisfied it was the citation
+// `changelog/2026-07-03-fuigo-install.md`. The manifest calls that element "names the tool";
+// it was satisfied by a file name rendered beside the sentence.
+//
+// It is the third rule of the same family. `2c45ce8` asked WHICH DOCUMENT satisfies an
+// element (its subject and no other); `92f8fb1` asked whether that document REACHES the
+// answerer; this asks whose VOICE the match is in. All three are about an element measuring
+// what it names, and none of them can see the others' defect — the ambiguity check runs its
+// predicates over the corpus's documents, and this string never was a document.
+//
+// # Why the citations rather than a second notion of a path
+//
+// What counts as a path is `pkg/librarian`'s citation extraction, which learns the
+// corpus's own extensions and is why `internal/orderid.New` and `Node.js` are not
+// citations. Spelling a second one here would be the `corpusExt` defect again: four
+// spellings of one question, disagreeing at the edges. So the definition is the checker's
+// verdict — `Result.Citations` — and there is nothing here to keep in step with it.
+//
+// # Why it is removed AFTER normalizing, on both sides
+//
+// The needle is folded with the normalizer that produced the haystack, which is
+// `textfold.Loose`'s discipline and for the same reason: a model writing a fancy hyphen in
+// `2026‑07‑03` has written the path the checker resolved, and a literal comparison would
+// miss it and leave the words inside it readable.
+//
+// # What it does NOT remove
+//
+// A bare word that happens to name a document. `LiveBackend`'s answer on 2026-08-28 —
+// "recorded in the project's README on July 3, 2026【changelog/2026-07-03-fuigo-install.md】"
+// — keeps its "README", because that one is prose: the model said it. Only the path token
+// goes. Raw elements are untouched, because they are about the bytes as they left the door.
+func withoutCitations(norm string, res librarian.Result, normalize func(string) string) string {
+	drop := func(s string) {
+		s = strings.TrimSpace(normalize(s))
+		if s == "" {
+			return
+		}
+		norm = strings.ReplaceAll(norm, s, " ")
+	}
+	for _, c := range res.Citations {
+		drop(c.Path)
+	}
+	drop(librarian.CitationMarker())
+	return norm
 }
 
 // GradedText is the text this rubric's prose elements read out of a Result.

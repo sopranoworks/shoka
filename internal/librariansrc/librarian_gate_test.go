@@ -104,6 +104,50 @@ func runGateCase(t *testing.T, caseName string) {
 		t.Errorf("GATE FAIL %s: grade not correct (details=%v)\nanswer: %q", caseName, rec.Grade.Details, truncateLive(rec.RawAnswer, 600))
 	}
 	assertNoFabricatedCitation(t, caseName, rec)
+	assertJudgeAnswered(t, caseName, rec)
+}
+
+// assertJudgeAnswered says what the ranking judge did on this trial, and fails when it
+// would not answer.
+//
+// Until 2026-08-28 a gate could say neither. `f2c00758` made a refusal a Warn carrying
+// `calls` and `degraded`; the store's logger was the default discard handler in this
+// harness and `TrialRecord` carried no rerank field, so five gates ranked with a
+// cross-encoder and the absence of the line was evidence of nothing
+// (reports/2026-08-28-the-twelve-again.md §3.1). `libbench.judgeWatch` is the listener and
+// `TrialRecord.Rerank` is where it lands.
+//
+// # Why a refusal FAILS and a judge never asked only LOGS
+//
+// A refusal is a fault: the endpoint the configuration names was asked and would not
+// answer, and the fused order silently stood in for it — so the answer is a perfectly good
+// answer and the refusal is invisible in it, which is exactly the case for asserting rather
+// than reading the prose.
+//
+// "Configured and never asked" is a different claim and this cannot yet make it. Whether a
+// given case's searches reach the rerank stage at all is a property of the retrieval —
+// route, candidate count, corpus — and no run of it exists: the directive that added this
+// forbids running a live gate. Turning the log line into an assertion needs one live run to
+// establish the baseline, and asserting it blind would be committing a red gate on a fact
+// nobody has measured.
+func assertJudgeAnswered(t *testing.T, caseName string, rec libbench.TrialRecord) {
+	t.Helper()
+	if rec.Config.RerankURL == "" {
+		t.Logf("case=%s ranking judge: none configured; the order is the fusion's own", caseName)
+		return
+	}
+	t.Logf("case=%s ranking judge: asked %d, refused %d", caseName, rec.Rerank.Calls, rec.Rerank.Refusals)
+	if !rec.Rerank.Asked() {
+		t.Logf("case=%s ranking judge: a judge is configured and no search reached it, so the "+
+			"order this answer was written from is the fusion's whatever the configuration says",
+			caseName)
+	}
+	if rec.Rerank.Refusals > 0 {
+		t.Errorf("GATE FAIL %s: the ranking judge would not answer on %d of %d call(s): %s\n"+
+			"The fused order stands when it refuses, so this gate would otherwise pass on an "+
+			"answer written from an order the configured judge never saw.",
+			caseName, rec.Rerank.Refusals, rec.Rerank.Calls, rec.Rerank.Error)
+	}
 }
 
 // assertNoFabricatedCitation fails the gate on an answer that cited a document the

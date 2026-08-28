@@ -234,6 +234,7 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 	if rec.Empty {
 		t.Fatalf("LIVE GATE FAIL: empty answer (raw=%q)", truncateLive(rec.RawAnswer, 200))
 	}
+	assertJudgeAnswered(t, "smoke", rec)
 	if !rec.StrippedClean {
 		t.Errorf("LIVE GATE FAIL: control tokens / harmony markup leaked in caller-facing answer: %q", truncateLive(rec.Answer, 200))
 	}
@@ -346,6 +347,7 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 		// distractor is a synthesis failure, not a selection one, and the two need
 		// different fixes.
 		t.Logf("  read paths (%d): %v", len(rec.ReadPaths), rec.ReadPaths)
+		assertJudgeAnswered(t, caseName, rec)
 		if rec.Grade.Correct {
 			break
 		}

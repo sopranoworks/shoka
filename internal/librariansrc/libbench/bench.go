@@ -203,6 +203,15 @@ type TrialRecord struct {
 	// reading the prose.
 	Citations []librarian.Citation `json:"citations,omitempty"`
 
+	// Rerank is what the trial's searches did with the ranking judge: how often it was
+	// asked, how often it would not answer, and the last cause (2026-08-28). Recorded
+	// for exactly the reason Citations is — "did the judge refuse" is a measurable
+	// property of a trial, and until this field it was visible nowhere at all: the
+	// store's Warn went to the default discard handler, so five live gates ranked with
+	// a cross-encoder and the absence of the line was evidence of nothing. See
+	// judgewatch.go for why the record carries it rather than a log a gate greps.
+	Rerank JudgeOutcome `json:"rerank"`
+
 	WallMS   int64  `json:"wall_ms"`
 	Empty    bool   `json:"empty"`
 	Excluded bool   `json:"excluded"` // environmental (setup/backend/timeout) — dropped from scoring
@@ -427,10 +436,19 @@ func RunTrialWithClient(ctx context.Context, cfg Config, c Case, client llm.Clie
 // that depends on a property of the corpus must MEASURE that property on what the
 // question actually retrieves before it measures anything else.
 //
-// A zero StandIn is exactly RunTrial: both fields nil means "build them from cfg".
+// Judge replaces the cross-encoder, and it is the same kind of thing as the other two:
+// a model behind an endpoint, reached over HTTP, that a hermetic caller has no way to
+// stand up. It was added 2026-08-28 so that "the judge refused" is a state a test can
+// PUT the trial in — the store reports a refusal identically whether the endpoint said
+// no or was never there, and a gate that cannot produce the state cannot pin what
+// happens in it. What it must not be used for is asserting a RANKING: an order produced
+// by a stand-in judge is a statement about the stand-in.
+//
+// A zero StandIn is exactly RunTrial: every field nil means "build them from cfg".
 type StandIn struct {
 	Client   llm.Client
 	Embedder llm.Embedder
+	Judge    librarian.CrossEncoder
 }
 
 // RunTrialWithStandIn is RunTrial with the model-facing dependencies supplied.
@@ -450,6 +468,10 @@ type trialEnv struct {
 	s        *storage.FSGitStorage
 	corpus   *librariansrc.Corpus
 	manifest TrialCorpus
+	// judge hears what the store says about the ranking judge, and nothing else. See
+	// judgewatch.go: the store's silence here was defaulted rather than chosen, and a
+	// real logger would bury the line under one Info per git commit.
+	judge *judgeWatch
 }
 
 func (e *trialEnv) close() {
@@ -486,6 +508,8 @@ func buildCorpusStore(ctx context.Context, c Case) (*trialEnv, *benchWriter, err
 		return nil, nil, fmt.Errorf("new storage: %w", err)
 	}
 	env.s = s
+	env.judge = &judgeWatch{}
+	s.SetLogger(slog.New(env.judge))
 
 	if err := s.CreateProject(benchNS, benchProject); err != nil {
 		env.close()
@@ -687,7 +711,11 @@ func runTrial(ctx context.Context, cfg Config, c Case, in StandIn) TrialRecord {
 	// re-ranking is a stage of the search derivation, so a trial that wants one
 	// installs it where the derivation reaches it. An empty RerankURL is a nil judge
 	// and the trial ranks by the fusion alone, which is the "reranker off" arm.
-	s.SetRerankJudge(librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel))
+	if in.Judge != nil {
+		s.SetRerankJudge(in.Judge)
+	} else {
+		s.SetRerankJudge(librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel))
+	}
 	if cfg.SystemSuffix != "" {
 		lib.WithSystemSuffix(cfg.SystemSuffix)
 	}
@@ -716,6 +744,7 @@ func runTrial(ctx context.Context, cfg Config, c Case, in StandIn) TrialRecord {
 	// success).
 
 	populate(&rec, res)
+	rec.Rerank = env.judge.Outcome()
 	rec.Searches = obs.Events()
 	rec.Grade = c.Grade(res)
 	return rec
