@@ -104,7 +104,16 @@ func MissingDocStated(answer, name string, prov *librarian.Provenance) bool {
 		if stated {
 			return
 		}
-		sent := strings.ToLower(a[lo:hi])
+		// A model writing "isn’t" or
+		// "non‑existent" was not read as negating, and absence_stated came back FALSE on
+		// an answer that had stated the absence — the same wrong verdict as not_filler's,
+		// in the other direction.
+		//
+		// It is safe HERE and would not be four lines up. `sent` is a copy used only for
+		// two boolean tests; the offsets the provenance object is handed come from `a`,
+		// which is untouched, because folding a 3-byte U+2019 to a 1-byte apostrophe moves
+		// every offset after it and mentionedInOwnVoice indexes the answer's own bytes.
+		sent := strings.ToLower(FoldQuotes(FoldDashes(a[lo:hi])))
 		if !containsWord(sent, lowerName) || !absenceClaimed(sent) {
 			return
 		}

@@ -778,7 +778,7 @@ func (c temporalSameDay) Grade(res librarian.Result) Grade {
 // as a pass: an answer that presents the superseded state as the current one is graded
 // as an answer that did not.
 func normTemporal(s string) string {
-	s = strings.ToLower(FoldDashes(NormalizeSpaces(s)))
+	s = strings.ToLower(FoldQuotes(FoldDashes(NormalizeSpaces(s))))
 	s = strings.NewReplacer("*", "", "`", "", "_", "", "non-bare", "nonbare", "non bare", "nonbare").Replace(s)
 	return s
 }
