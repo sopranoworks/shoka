@@ -47,10 +47,12 @@ import (
 // session is no longer live. Low-churn, single-user: a coarse interval is fine.
 const reaperInterval = 30 * time.Second
 
-// notifyChanBuffer bounds each session's delivery channel. A full channel drops
-// (lossy-but-safe): a slow or dead subscriber loses events rather than stalling
-// the Center publisher. Mirrors internal/ui/manager.go's 64-deep buffer.
-const notifyChanBuffer = 64
+// notifyChanBuffer is notify.ChanBuffer as of 2026-08-28. It was `= 64` here with the
+// comment "Mirrors internal/ui/manager.go's 64-deep buffer", beside a 64 written inline
+// there — the depth at which the Center drops events, spelled twice by the two packages that
+// receive them. The reason it bounds, and why a full channel drops rather than stalls, is at
+// the declaration.
+const notifyChanBuffer = notify.ChanBuffer
 
 // notifyLogger is the logger name carried on the notifications/message so a client
 // can distinguish Shoka change notifications from any other server log output.

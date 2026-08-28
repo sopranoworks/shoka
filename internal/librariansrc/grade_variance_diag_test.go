@@ -194,7 +194,7 @@ func TestGradeVarianceCapture(t *testing.T) {
 	require.NoError(t, err)
 	defaultArm := slotEnv("SHOKA_GVAR_ARM", "rerank")
 	scrambleMode := os.Getenv("SHOKA_GVAR_SCRAMBLE")
-	rerankURL := slotEnv("SHOKA_GVAR_RERANK_URL", "http://localhost:11444/v1/rerank")
+	rerankURL := slotEnv("SHOKA_GVAR_RERANK_URL", diagRerankURL())
 
 	type askSpec struct{ arm, qid string }
 	var seq []askSpec

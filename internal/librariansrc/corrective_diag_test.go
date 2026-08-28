@@ -121,7 +121,7 @@ func TestCorrectiveGaps(t *testing.T) {
 
 	question := slotEnv("SHOKA_DIAG_QUESTION", theBareQuestion)
 	target := slotEnv("SHOKA_DIAG_TARGET", theBareCorrective)
-	rerankURL := slotEnv("SHOKA_DIAG_RERANK_URL", "http://localhost:11444/v1/rerank")
+	rerankURL := slotEnv("SHOKA_DIAG_RERANK_URL", diagRerankURL())
 	ce := librarian.NewHTTPCrossEncoder(rerankURL, "")
 	require.NotNil(t, ce)
 	probe, perr := ce.Rerank(ctx, "probe", []string{"alpha", "beta"})
@@ -379,7 +379,7 @@ func TestCorrectiveSynthesis(t *testing.T) {
 	target := slotEnv("SHOKA_DIAG_TARGET", theBareCorrective)
 	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
 	model := slotEnv("SHOKA_DIAG_MODEL", diagModel())
-	rerankURL := slotEnv("SHOKA_DIAG_RERANK_URL", "http://localhost:11444/v1/rerank")
+	rerankURL := slotEnv("SHOKA_DIAG_RERANK_URL", diagRerankURL())
 	rerankModel := slotEnv("SHOKA_DIAG_RERANK_MODEL", "")
 	outDir := slotEnv("SHOKA_DIAG_OUT", t.TempDir())
 	require.NoError(t, os.MkdirAll(outDir, 0o755))

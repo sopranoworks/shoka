@@ -8,6 +8,8 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/configload"
 	yaml "go.yaml.in/yaml/v4"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 )
 
 // Duration is a time.Duration that unmarshals from a YAML scalar written in
@@ -794,7 +796,12 @@ const defaultStartupProbeTimeout = Duration(90 * time.Second)
 // An operator who RAISES the client's timeout (a per-server `timeout` in .mcp.json,
 // or MCP_TOOL_TIMEOUT) must raise `librarian.request_timeout` with it, or Shoka will
 // cut calls that client is still waiting on.
-const defaultLibrarianRequestTimeout = Duration(90 * time.Second)
+// It is livecfg's constant and not a second 90s written here (2026-08-28). The two were
+// declared separately and kept equal by TestTheServerAndTheGatesAgreeOnTheCeiling, which is
+// a test standing in for a declaration: it caught a divergence but could not prevent one,
+// and the value the gates read and the value the server resolves are by definition the same
+// number. livecfg owns it because livecfg is what a gate reads; this is the server saying so.
+const defaultLibrarianRequestTimeout = Duration(livecfg.DefaultRequestTimeout)
 
 // callerFirstByteTimeout is the documented default of the per-request timer a Claude
 // Code MCP tool call to an HTTP server runs: the client abandons the call if the

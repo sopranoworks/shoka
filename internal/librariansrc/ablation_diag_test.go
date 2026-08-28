@@ -65,7 +65,7 @@ func ablationArms() map[string]ablationArm {
 		// impossible to repeat.
 		"rerank": {"rerank", func(c *libbench.Config) {
 			if c.RerankURL == "" {
-				c.RerankURL = "http://localhost:11444/v1/rerank"
+				c.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", diagRerankURL())
 			}
 		}},
 		"nonotfound": {"nonotfound", func(c *libbench.Config) {

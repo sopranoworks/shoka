@@ -327,7 +327,7 @@ func TestRerankDistribution(t *testing.T) {
 	if os.Getenv("SHOKA_RDIST") == "" {
 		t.Skip("SHOKA_RDIST unset — reranker distribution measurement, not part of the gate")
 	}
-	upstream := slotEnv("SHOKA_RDIST_UPSTREAM", "http://localhost:11444/v1/rerank")
+	upstream := slotEnv("SHOKA_RDIST_UPSTREAM", diagRerankURL())
 	model := os.Getenv("SHOKA_RDIST_MODEL")
 	base := slotEnv("SHOKA_RDIST_BASE", diagBase())
 	synth := slotEnv("SHOKA_RDIST_SYNTH", diagModel())
@@ -583,7 +583,7 @@ func TestRerankAnchor(t *testing.T) {
 	if os.Getenv("SHOKA_RANCHOR") == "" {
 		t.Skip("SHOKA_RANCHOR unset — anchored reranker measurement, not part of the gate")
 	}
-	upstream := slotEnv("SHOKA_RDIST_UPSTREAM", "http://localhost:11444/v1/rerank")
+	upstream := slotEnv("SHOKA_RDIST_UPSTREAM", diagRerankURL())
 	model := os.Getenv("SHOKA_RDIST_MODEL")
 	base := slotEnv("SHOKA_RDIST_BASE", diagBase())
 	synth := slotEnv("SHOKA_RDIST_SYNTH", diagModel())

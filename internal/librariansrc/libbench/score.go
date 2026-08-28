@@ -4,17 +4,37 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
-// controlTokenRe matches leaked chat-template control tokens (e.g. <|end|>) — the
-// same pattern the gate tests and the librarian's own strip use.
-var controlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
+// controlTokenLeak is librarian.LeaksControlToken as of 2026-08-28. It used to be a second
+// `regexp.MustCompile("<\\|[^|]*\\|>")` declared here, character for character the same as
+// loop.go's, with a comment saying so — "the same pattern the gate tests and the librarian's
+// own strip use". A copy whose comment says it is a copy is still a copy.
+func controlTokenLeak(s string) bool { return librarian.LeaksControlToken(s) }
 
-// harmonyMarkerRe flags a leaked gpt-oss harmony commentary/analysis channel or
-// tool-routing artifact in ANY delimiter form — a <|channel|> token, a bracketed
-// harmony keyword, or the to=functions routing syntax. It must NOT match legit
-// 【path†Lx-Ly】 citations, so the bracket arm requires a harmony keyword, not any
-// bracket. Mirrors the librarian's own leak signature (loop.go harmonyArtifactRes).
+// harmonyMarkerRe is the bench's harmony detector, and it STAYS separate from the
+// librarian's stripper. The two are different facts, and this is what each is.
+//
+//   - loop.go's harmonyArtifactRes answers "what may be DELETED from an answer". It is
+//     deliberately narrow: its bracket arm fires only on prose-impossible routing syntax
+//     (`to=functions`, a `<|…|>` token, a bare `functions.<tool>` reference), because the
+//     strip runs unconditionally on every model's output and "[analysis of the tradeoffs]"
+//     is ordinary English that must survive.
+//   - This one answers "should a human be told a leak may have happened". Its bracket arm
+//     fires on a bracketed harmony KEYWORD with no routing syntax at all — the form the
+//     stripper leaves alone on purpose. Flagging costs a false alarm; deleting costs
+//     content.
+//
+// That is not a difference a parameter expresses; it is two thresholds for two consequences,
+// and merging them would force one of the two costs onto the other caller. What CAN drift is
+// the relation between them — the detector must flag everything the stripper strips, or a
+// gate would pass an answer the product had silently cut material out of — so that relation
+// is asserted by TestTheBenchFlagsEverythingTheLibrarianStrips rather than assumed.
+//
+// It must NOT match legit 【path†Lx-Ly】 citations, so the bracket arm requires a harmony
+// keyword, not any bracket.
 var harmonyMarkerRe = regexp.MustCompile(`<\|channel\|>|to=functions\.|[【\[]\s*(?:commentary|analysis|functions\.(?:search|read|list))`)
 
 // harmonyPresent reports whether s carries a gpt-oss harmony leak artifact.

@@ -168,7 +168,7 @@ func TestSeatDiversity(t *testing.T) {
 	}
 	baseURL := slotEnv("SHOKA_DIAG_BASE", diagBase())
 	embedModel := slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
-	rerankURL := slotEnv("SHOKA_SEATS_RERANK_URL", "http://localhost:11444/v1/rerank")
+	rerankURL := slotEnv("SHOKA_SEATS_RERANK_URL", diagRerankURL())
 	if os.Getenv("OPENAI_API_KEY") == "" {
 		diagKey(t)
 	}

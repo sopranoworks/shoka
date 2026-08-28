@@ -280,8 +280,14 @@ func hitsOf(paths []string) []librarian.Hit {
 	return out
 }
 
-// applyPicksLocal mirrors pkg/librarian's applyPicks: the picks first, then everything
-// else in its existing order.
+// applyPicksLocal is this diagnostic's OWN reconstruction of "the picks first, then
+// everything else in its existing order". Its comment said it "mirrors pkg/librarian's
+// applyPicks" until 2026-08-28, and that had stopped being true: `applyPicks` is not in
+// pkg/librarian any more, so the sentence pointed a reader at a function they could not find
+// and implied a correspondence nothing checked. The rule still holds inside the derivation;
+// what this file rebuilds is the pipeline stage by stage over Hits, which is why a local
+// version exists at all. Named in reports/2026-08-28-every-copy.md alongside the two other
+// mirrors of deleted constants.
 func applyPicksLocal(hits []librarian.Hit, picked []string) []librarian.Hit {
 	byPath := make(map[string]librarian.Hit, len(hits))
 	for _, h := range hits {

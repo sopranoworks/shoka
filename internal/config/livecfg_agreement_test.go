@@ -122,14 +122,26 @@ func TestLivecfgReadsTheSameKeysTheServerDoes(t *testing.T) {
 	}
 }
 
-// TestLivecfgResolvesTheSameRequestTimeoutDefault holds the one NUMBER the two
-// declarations share.
+// TestLivecfgResolvesTheSameRequestTimeoutDefault holds the one NUMBER, and half of what it
+// used to assert is now a compiler's job.
 //
-// livecfg cannot import this package, so it declares the 90s default a second time in
-// order to resolve an absent key the way the server does. Two declarations of one number
-// drift exactly as two declarations of one key name do, and the consequence is worse than
-// a skip: the gates would silently grade generations at a ceiling the deployment does not
-// use. This is the same anchor as the key-name test, for the value.
+// Its header said:
+//
+//	livecfg cannot import this package, so it declares the 90s default a second time in
+//	order to resolve an absent key the way the server does. Two declarations of one number
+//	drift exactly as two declarations of one key name do, and the consequence is worse than
+//	a skip: the gates would silently grade generations at a ceiling the deployment does not
+//	use.
+//
+// The premise was right about the direction of the dependency and wrong about what follows
+// from it. livecfg cannot import internal/config — but internal/config CAN import livecfg,
+// and does now: `defaultLibrarianRequestTimeout = Duration(livecfg.DefaultRequestTimeout)`
+// as of 2026-08-28. There is one declaration, so the first comparison below can no longer
+// fail, and a test that cannot fail is kept only if it says something. This one does: it
+// still asserts that the server RESOLVES an absent key to that constant — a path through
+// applyDefaults that a refactor could break without touching either declaration — and the
+// second comparison is a different claim entirely, that two READERS of one file reach the
+// same number.
 //
 // It compares against what the SERVER ACTUALLY RESOLVES — a config file with no
 // request_timeout, loaded — rather than against the constant. The constant is one way the

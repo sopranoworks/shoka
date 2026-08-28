@@ -279,7 +279,7 @@ func TestSupersessionSweep(t *testing.T) {
 	cfg.EmbedModel = slotEnv("SHOKA_DIAG_EMBED", diagEmbed())
 	cfg.Model = slotEnv("SHOKA_DIAG_MODEL", diagModel())
 	cfg.BaseURL = slotEnv("SHOKA_DIAG_BASE", diagBase())
-	cfg.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", "http://localhost:11444/v1/rerank")
+	cfg.RerankURL = slotEnv("SHOKA_DIAG_RERANK_URL", diagRerankURL())
 	cfg.RerankModel = slotEnv("SHOKA_DIAG_RERANK_MODEL", "")
 	cfg.CanonicalizeState = true
 	diagKey(t)

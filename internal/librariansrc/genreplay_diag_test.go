@@ -42,7 +42,7 @@ func TestGenReplay(t *testing.T) {
 	seed, err := strconv.ParseUint(slotEnv("SHOKA_REPLAY_SEED", "0x51EED01"), 0, 64)
 	require.NoError(t, err)
 	wantQ := strings.Split(slotEnv("SHOKA_REPLAY_Q", "q011"), ",")
-	rerankURL := slotEnv("SHOKA_REPLAY_RERANK_URL", "http://localhost:11444/v1/rerank")
+	rerankURL := slotEnv("SHOKA_REPLAY_RERANK_URL", diagRerankURL())
 
 	spec := libbench.DefaultSpec()
 	spec.Documents = 300

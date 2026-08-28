@@ -350,14 +350,12 @@ func (p *Provenance) extensions() map[string]bool {
 		return nil
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	exts := map[string]bool{}
+	paths := make([]string, 0, len(p.docs))
 	for _, d := range p.docs {
-		if e := strings.ToLower(strings.TrimPrefix(path.Ext(d.Path), ".")); e != "" {
-			exts[e] = true
-		}
+		paths = append(paths, d.Path)
 	}
-	return exts
+	p.mu.Unlock()
+	return citationExtensions(paths)
 }
 
 // reproduces reports whether this piece of an answer was taken from a document the run

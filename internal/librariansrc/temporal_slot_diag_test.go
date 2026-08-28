@@ -37,8 +37,11 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
-// slotAutoReadN mirrors pkg/librarian's autoReadCount.
-const slotAutoReadN = 3
+// slotAutoReadN was `const slotAutoReadN = 3`, with the comment "mirrors pkg/librarian's
+// autoReadCount" — a copy that said it was a copy. It is the one declaration now
+// (2026-08-28); librarian.AutoReadPlaces exists so that a check and the loop cannot disagree
+// about how many rows are served.
+var slotAutoReadN = librarian.AutoReadPlaces()
 
 func slotEnv(k, d string) string {
 	if v := os.Getenv(k); v != "" {
