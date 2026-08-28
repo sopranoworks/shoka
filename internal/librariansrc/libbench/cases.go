@@ -310,7 +310,7 @@ func (mmluRecall) Build(_ context.Context, w CorpusWriter) error {
 // control tokens and NOT about the harmony channel that `stripped_clean` also asks
 // about. The difference is deliberate and predates this file; it is spelled out here so
 // that moving the element into the table does not quietly widen it.
-func noControlLeak(s string) bool { return !controlTokenLeak(s) }
+func noControlLeak(s string) bool { return !librarian.LeaksControlToken(s) }
 
 func (mmluRecall) Rubric() Rubric {
 	return Rubric{

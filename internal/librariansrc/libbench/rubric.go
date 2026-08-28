@@ -308,4 +308,4 @@ func nonEmpty(s string) bool { return strings.TrimSpace(s) != "" }
 
 // noLeak reports that the text carries neither a chat-template control token nor a
 // gpt-oss harmony artifact.
-func noLeak(s string) bool { return !controlTokenLeak(s) && !harmonyPresent(s) }
+func noLeak(s string) bool { return !librarian.LeaksControlToken(s) && !harmonyPresent(s) }
