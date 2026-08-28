@@ -64,8 +64,9 @@ const testBackendConfigPath = "../internal/librariansrc/testdata/embedder.yaml"
 // `livecfg.DefaultRequestTimeout`. RerankURL and RerankModel are READ from the file as of
 // 2026-08-28, like every other field, and the file leaves them empty: an empty `rerank_url`
 // is a nil judge and the fusion's own order, which is a configuration Shoka ships
-// (`cmd/shoka/main.go`, "Absent means absent"). No address is chosen — the three in the tree
-// are diagnostics' and the gate's own was never in a source file — so whether this matches a
+// (`cmd/shoka/main.go`, "Absent means absent"). No address is chosen — the four in the tree
+// are three diagnostics' and one commented illustration in `shoka.example.yaml`, and the
+// gate's own was never in a source file — so whether this matches a
 // deployment that configures a cross-encoder is unknown because the deployment's
 // configuration is not read. `internal/librariansrc/testdata/embedder.yaml` holds the keys
 // and the whole account.

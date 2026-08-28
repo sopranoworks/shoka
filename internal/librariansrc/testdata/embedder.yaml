@@ -139,19 +139,31 @@
 # verdicts reaching the order, so an empty address leaves it nothing to ask and it fails on
 # that rung, naming this file and this key.
 #
-# NO ADDRESS IS CHOSEN. The three the tree holds are diagnostics' and are not this
-# deployment's: the literal at `reranker_compare_diag_test.go:154`, which `34e5c42`'s own
+# NO ADDRESS IS CHOSEN. CORRECTED 2026-08-28: the tree holds FOUR, not three, and none of
+# them is this deployment's. Three are diagnostics': the literal at
+# `reranker_compare_diag_test.go:154`, which `34e5c42`'s own
 # surviving comment at `librarian_livegate_test.go:105-107` disclaims by name ("is not the
 # port this deployment configures"); a DIFFERENT one as the default of
 # `SHOKA_DIAG_RERANK_URL` at `ablation_diag_test.go:70`, `extreme_sweep_diag_test.go:124`
 # and `mustwin_gate_diag_test.go:48`; and a native `api/generate` judge under
-# `SHOKA_XRERANK_STYLE=qwen3`. The GATE's own was in none of them - at `34e5c42^`,
-# `librarian_livegate_test.go:155` read `SHOKA_GATE_RERANK_URL` with no default and no
-# literal beside it, so the address a gate actually used was the operator's environment and
-# was never in a source file. Three candidates the tree disagrees about, and a gate value
-# that was never written down, is not one value to recover; the operator fills these two
-# keys, and nothing here fills them for them.
-# `reports/2026-08-27-an-endpoint-i-invented.md` section 2.4.
+# `SHOKA_XRERANK_STYLE=qwen3`. The fourth is the COMMENTED illustration in
+# `shoka.example.yaml:402,414`, added by `8f1907a` the day before `89756a5` - deliberately
+# left commented, per that commit's own message, "so copying the file still produces a config
+# that starts". A documentation placeholder is not a deployment's address either, and its
+# port matches none of the other three.
+#
+# The GATE's own was in none of the four. Checked over EVERY reachable commit, not one call
+# site: in every version of `librarian_livegate_test.go` that ever held them, both variables
+# were read as bare `os.Getenv("SHOKA_GATE_RERANK_URL")` / `_MODEL` with no default and no
+# literal beside them - the form they were BORN in at `a10282e` and died in at `89756a5`. And
+# `89756a5`, the commit that removed the reading, removed no address at all: its whole diff
+# adds and removes no URL literal of any kind. The address a gate used was the operator's
+# environment, and the environment is not in the history.
+#
+# Four candidates the tree disagrees about, and a gate value that was never written down, is
+# not one value to recover; the operator fills these two keys, and nothing here fills them
+# for them. `reports/2026-08-27-an-endpoint-i-invented.md` section 2.4 and
+# `reports/2026-08-27-what-89756a5-deleted.md`.
 #
 # Whether the empty arm matches the deployment is unknown BECAUSE THE DEPLOYMENT'S
 # CONFIGURATION IS NOT READ - a consequence of not reading it, not of a value being
