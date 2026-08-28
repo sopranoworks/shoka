@@ -364,8 +364,13 @@ func (c C) located(n int) (C, error) {
 //
 // The judge is the last word on the ORDER of the candidates, so it is a stage of the
 // derivation and runs here. A degrade is not an error the question sees: the fused
-// order is a perfectly good answer, so the outcome is returned beside the set for the
-// caller to log and nothing is failed.
+// order is a perfectly good answer, so the outcome is returned beside the set and
+// nothing is failed.
+//
+// What the outcome MEANS is decided in one place, and it is not here: see
+// storage.FSGitStorage.noteJudgeOutcome, which is the whole of what any caller does
+// with it and which argues why none of it reaches the answer. A second caller of this
+// function goes there rather than deciding again.
 func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 	if q.in.corpus == nil {
 		return C{}, RerankOutcome{}, ErrNoCorpus

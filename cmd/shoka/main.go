@@ -209,8 +209,15 @@ func main() {
 	// The key is `librarian.rerank_url`, unchanged, and it is still the whole of the
 	// configuration: NewHTTPCrossEncoder returns nil for an empty address, so an absent
 	// key installs no judge and C.rerank returns its input — absent, not broken.
-	s.SetRerankJudge(librarian.NewHTTPCrossEncoder(
-		cfg.Librarian.RerankURL, cfg.Librarian.RerankModel))
+	judge := librarian.NewHTTPCrossEncoder(cfg.Librarian.RerankURL, cfg.Librarian.RerankModel)
+	s.SetRerankJudge(judge)
+	// And it is SAID, once, here — because "was a judge configured at all?" is a fact
+	// about this configuration and about no search, and it is the complement of the line
+	// the search path writes when a judge refuses (storage.noteJudgeOutcome). Without
+	// both, a judge that silently stopped answering reads exactly like one that was never
+	// installed, which is the thing search.RerankOutcome exists to prevent. The address
+	// is not logged: whether one was given is the fact, and the value is the operator's.
+	logger.Info("rerank judge", slog.Bool("configured", judge != nil))
 
 	// Blocking startup gate (catalog directive §6): drain the WAL, then open or
 	// rebuild every project's catalog and compute its drift state. This MUST
