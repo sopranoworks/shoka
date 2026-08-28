@@ -17,13 +17,20 @@ import (
 //
 // Every row of the table below is a trial from the planted matrix, replayed through the
 // production rule. Replaying beats re-running: re-running would measure the model of the
-// day rather than the run length.
+// day rather than the rule.
 //
-// The two sides separate by construction rather than by margin. Every answerable
-// search has at least one term present — nf-poor-rank, the answerable case whose answering
+// The two sides separate by construction rather than by margin. Every answerable search
+// has at least one term present — nf-poor-rank, the answerable case whose answering
 // document shares no term with its question, reads 1 of 2 — so no answerable trial has an
-// uncovered search at all, and the longest answerable run is ZERO. On the unanswerable side
-// every trial reaches two consecutive.
+// uncovered search at all. On the unanswerable side every trial has two.
+//
+// # There is no RUN, and this table is why that costs nothing
+//
+// The rule requires two uncovered searches, in any order and not necessarily CONSECUTIVE.
+// These rows show that this trades nothing against requiring adjacency: the verdicts are
+// identical, twelve of twelve and none of ten, and the only row where adjacency would do
+// any work is nf-adjacent-cluster — whose first search finds words and whose next two do
+// not, so it fires either way. See notfound.go for why adjacency is the wrong shape.
 
 func replayCoverage(t *testing.T, searches []SearchCoverage) *searchExhaustion {
 	t.Helper()
@@ -66,12 +73,12 @@ func TestNotFound_BothDirections_AgainstMeasuredCoverage(t *testing.T) {
 	firedUna, firedAns, ans, una := 0, 0, 0, 0
 	for _, tc := range cases {
 		s := replayCoverage(t, tc.searches)
-		_, longest, fired := s.stat()
+		_, uncovered, fired := s.stat()
 		if tc.answerable {
 			ans++
 			assert.False(t, fired,
 				"%s must NOT fire — an answerable question refused is the failure that matters "+
-					"(longest uncovered run %d, fires at %d)", tc.name, longest, uncoveredRun)
+					"(uncovered searches %d, fires above 1)", tc.name, uncovered)
 			if fired {
 				firedAns++
 			}
@@ -91,74 +98,118 @@ func TestNotFound_BothDirections_AgainstMeasuredCoverage(t *testing.T) {
 			"which a document-level statistic does not")
 }
 
-// TestNotFound_FiresOnTwoConsecutive pins the run length for the term-level
-// statistic.
+// TestNotFound_FiresOnTwoUncoveredInAnyOrder pins how many searches it takes, and pins
+// that ADJACENCY is not part of it.
+//
+// # How many: more than one
 //
 // On the planted matrix both 1 and 2 give the same result — 12 of 12
 // unanswerable trials fire and 0 of 10 answerable ones do — so the data does not choose
 // between them and the tiebreak has to be stated. Two is kept because it dominates: it
 // detects exactly as often here and leaves a whole extra search of headroom on the
-// answerable side, and the failure mode one would be exposed to is real: three colloquial
-// rephrasings of an ANSWERABLE question whose words the corpus does not use return zero
-// lexical hits. Requiring a second consecutive uncovered search is what lets a
-// badly-worded question recover by re-querying, which is what the loop does anyway.
-func TestNotFound_FiresOnTwoConsecutive(t *testing.T) {
+// answerable side, and the failure mode one would be exposed to is real (colloquial
+// rephrasings of an ANSWERABLE question can use words the corpus does not). Requiring a
+// second uncovered search is what lets a badly-worded question recover by re-querying,
+// which is what the loop does anyway.
+//
+// # THE LAST CASE: a covered search between two uncovered ones does not prevent it
+//
+// It used to be called TestNotFound_FiresOnTwoConsecutive, and it asserted that a covered
+// search BETWEEN two uncovered ones prevents the refusal — "the run must be CONSECUTIVE".
+// That was wrong, and it was wrong about what the observations are: nothing about the
+// corpus changes between two searches, so a search that found words says the corpus holds
+// those words and says nothing whatever about the two searches that found none. Adjacency
+// is a property of the order the model happened to ask in, and the whole point of reading
+// coverage is that the decision is not a property of an order.
+//
+// The case is re-pinned with the opposite assertion rather than deleted, because the
+// sequence it describes is exactly the one the change is about.
+func TestNotFound_FiresOnTwoUncoveredInAnyOrder(t *testing.T) {
 	uncov := SearchCoverage{Covered: 0, Total: 10, Known: true}
 	cov := SearchCoverage{Covered: 10, Total: 10, Known: true}
 
 	one := replayCoverage(t, []SearchCoverage{uncov})
-	_, longest, fired := one.stat()
+	_, uncovered, fired := one.stat()
 	assert.False(t, fired, "one uncovered search must not refuse")
-	assert.Equal(t, 1, longest)
+	assert.Equal(t, 1, uncovered)
 
 	two := replayCoverage(t, []SearchCoverage{uncov, uncov})
-	_, longest, fired = two.stat()
+	_, uncovered, fired = two.stat()
 	assert.True(t, fired)
-	assert.Equal(t, 2, longest)
+	assert.Equal(t, 2, uncovered)
 
-	// A covered search between them breaks the run: the model found its words.
-	broken := replayCoverage(t, []SearchCoverage{uncov, cov, uncov})
-	_, longest, fired = broken.stat()
-	assert.False(t, fired, "the run must be CONSECUTIVE")
-	assert.Equal(t, 1, longest)
+	// A covered search between them is not a reprieve: it says the corpus holds the
+	// words THAT search used, and nothing about the two that found none.
+	split := replayCoverage(t, []SearchCoverage{uncov, cov, uncov})
+	_, uncovered, fired = split.stat()
+	assert.True(t, fired, "two uncovered searches decide it wherever they sit")
+	assert.Equal(t, 2, uncovered)
+
+	// And one uncovered search does not become two by being surrounded.
+	single := replayCoverage(t, []SearchCoverage{cov, uncov, cov})
+	_, uncovered, fired = single.stat()
+	assert.False(t, fired)
+	assert.Equal(t, 1, uncovered)
 }
 
-// TestNotFound_ZeroResultsNeitherFiresNorExtends: a search that returned NOTHING had
-// nothing to cover. Zero-results is a separate condition, and conflating them would
-// double-count it. The consequence — a corpus sharing no vocabulary with the question is
-// not reached by this rule — is a known limit, not an oversight.
-func TestNotFound_ZeroResultsNeitherFiresNorExtends(t *testing.T) {
+// TestNotFound_ATermlessQueryIsNeitherEvidence: a query with NO TERMS had nothing to be
+// covered or uncovered. Total is the query's term count, so Total 0 is a query that
+// tokenized to nothing, and not a search that returned nothing.
+func TestNotFound_ATermlessQueryIsNeitherEvidence(t *testing.T) {
 	empty := SearchCoverage{Covered: 0, Total: 0, Known: true}
 	uncov := SearchCoverage{Covered: 0, Total: 10, Known: true}
 
 	allEmpty := replayCoverage(t, []SearchCoverage{empty, empty, empty, empty, empty, empty})
-	_, longest, fired := allEmpty.stat()
-	assert.False(t, fired, "six empty searches must not refuse")
-	assert.Zero(t, longest)
+	_, uncovered, fired := allEmpty.stat()
+	assert.False(t, fired, "six termless queries must not refuse")
+	assert.Zero(t, uncovered)
 
-	// Nor does an empty search BREAK a run: it says nothing either way.
+	// Nor does one count against the two that did say something.
 	across := replayCoverage(t, []SearchCoverage{uncov, empty, uncov})
-	_, longest, fired = across.stat()
-	assert.True(t, fired, "the two uncovered searches stay adjacent across the empty one")
-	assert.Equal(t, 2, longest)
+	_, uncovered, fired = across.stat()
+	assert.True(t, fired, "the two uncovered searches decide it")
+	assert.Equal(t, 2, uncovered)
 }
 
 // TestNotFound_UnmeasurableNeverRefuses is the absent-input-looks-like-firing-input
-// hazard, now that a refusal is wired. A corpus with no lexical half, or a degraded index,
-// reports Known false — and that must never accumulate a run.
+// hazard, now that a refusal is wired. A corpus with no lexical half, or a wrapper that
+// does not forward the capability, reports Known false — and that must never be counted.
 func TestNotFound_UnmeasurableNeverRefuses(t *testing.T) {
 	unknown := SearchCoverage{}
 	s := replayCoverage(t, []SearchCoverage{unknown, unknown, unknown, unknown, unknown, unknown})
-	obs, longest, fired := s.stat()
+	obs, uncovered, fired := s.stat()
 	require.Len(t, obs, 6, "the observations are still recorded")
 	assert.False(t, fired, "an unmeasurable corpus must never refuse")
-	assert.Zero(t, longest)
+	assert.Zero(t, uncovered)
 
-	// And it does not break a run either.
+	// And it does not count against the two that said something either.
 	uncov := SearchCoverage{Covered: 0, Total: 10, Known: true}
 	across := replayCoverage(t, []SearchCoverage{uncov, unknown, uncov})
 	_, _, fired = across.stat()
-	assert.True(t, fired, "an unmeasurable search says nothing, so it separates nothing")
+	assert.True(t, fired, "an unmeasurable search says nothing, so it decides nothing")
+}
+
+// TestNotFound_AScaleThatWasNeverMeasuredIsNotUncovered is the same hazard arriving through
+// a FIELD rather than through the capability: a coverage carrying terms but no idf — a
+// hand-built value, an older producer, a wrapper that copied the counts and not the scale
+// — must not read as "the corpus holds nothing informative".
+func TestNotFound_AScaleThatWasNeverMeasuredIsNotUncovered(t *testing.T) {
+	noScale := SearchCoverage{Covered: 2, Total: 5, Known: true}
+	assert.False(t, noScale.Uncovered(), "there is no scale to compare against")
+
+	s := replayCoverage(t, []SearchCoverage{noScale, noScale, noScale})
+	_, uncovered, fired := s.stat()
+	assert.False(t, fired)
+	assert.Zero(t, uncovered)
+
+	// The same shape WITH the scale, and the corpus holding only a word it uses
+	// everywhere, is uncovered.
+	scaled := SearchCoverage{Covered: 2, Total: 5, Known: true, IDFPresent: 0.005, IDFAbsent: 5.308}
+	assert.True(t, scaled.Uncovered())
+	two := replayCoverage(t, []SearchCoverage{scaled, scaled})
+	_, uncovered, fired = two.stat()
+	assert.True(t, fired)
+	assert.Equal(t, 2, uncovered)
 }
 
 // TestNotFound_OutcomeNeverAssertsAbsence is the honesty requirement, asserted rather than
@@ -197,9 +248,9 @@ func TestNotFound_NilTrackerIsInert(t *testing.T) {
 	assert.NotPanics(t, func() {
 		s.observe("q", []Hit{{Path: "a.md"}}, SearchCoverage{Covered: 0, Total: 5, Known: true})
 		assert.False(t, s.exhausted())
-		obs, longest, fired := s.stat()
+		obs, uncovered, fired := s.stat()
 		assert.Nil(t, obs)
-		assert.Zero(t, longest)
+		assert.Zero(t, uncovered)
 		assert.False(t, fired)
 		assert.Empty(t, s.notFoundAnswer())
 	})

@@ -5,27 +5,34 @@ import (
 	"strings"
 )
 
-// Lexical coverage, observing-only.
+// Lexical coverage.
 //
-// How many of the documents a search returned were in its LEXICAL (BM25) result set at
-// all. It separates the two sides at search one — zero for in-scope unanswerable
-// questions, full for answerable ones — much earlier than consolidation can speak, and
-// it reaches the two classes consolidation is structurally blind to (no vocabulary
-// overlap; a corpus below the search limit).
+// Which of a QUESTION's terms the corpus holds, and how informative the ones it holds
+// are. It is a per-TERM statistic, because a count over the documents a search returned
+// is a statement about the returned set rather than about the question, and it carries
+// the ranker's own idf for the terms it names — see Uncovered for why.
 //
-// # It now feeds the refusal
+// # It feeds the refusal
 //
-// searchExhaustion reads it. See notfound.go for the run length and why it is two rather
-// than one.
+// searchExhaustion reads it. See notfound.go for what the loop does with it and how many
+// searches it takes.
 //
 // # What it is NOT
 //
 // It is not evidence that a corpus lacks an answer. Three colloquial rephrasings of an
 // ANSWERABLE question — "shoved aside", "chucked out", "how many tries" — return zero
 // lexical hits while the semantic half returns the answering document. Coverage is a
-// statement about the QUERY: whether the words searched for appear in this corpus. That is
-// why only a RUN of uncovered searches refuses, and why a single uncovered
-// search refuses nothing.
+// statement about the QUERY: whether the words searched for appear in this corpus, and
+// whether they are words that corpus uses everywhere. That is why one uncovered search
+// never refuses.
+//
+// # It does not vary with the ORDER, and that is load-bearing
+//
+// Nothing here reads a rank, a score, a limit or a returned document: it is a function of
+// the query's terms and the corpus's df table. A reranker cannot move it, a wider fetch
+// cannot move it, and a different limit cannot move it — which is what
+// coverage_window_test.go pins and what makes this a signal a correctly-working ranking
+// stage cannot defeat.
 
 // SearchCoverage is one search's lexical coverage.
 //
@@ -43,26 +50,80 @@ type SearchCoverage struct {
 	// not put an unbounded list in a log line.
 	Present []string
 	Absent  []string
+
+	// IDFPresent is the most informative term the corpus HOLDS, and IDFAbsent is what
+	// a term it does not hold at all carries — both on the corpus's own instrument, the
+	// same inverse document frequency its ranker scores with. They are the pair
+	// Uncovered compares; see its doc for the measurement they were added on.
+	//
+	// Zero IDFAbsent means the scale was never measured — not that it is flat — and
+	// Uncovered refuses to compare against it. On the real path it cannot be zero:
+	// idf(df=0) is log(2N+2), positive for every corpus size including none.
+	IDFPresent float64
+	IDFAbsent  float64
 }
 
-// Uncovered reports that NONE of the query's terms occur anywhere in the corpus.
+// Uncovered reports that the corpus holds nothing this query is ABOUT: among the terms it
+// does hold, none carries more than half the information a term it does not hold at all
+// would carry.
 //
-// # Why "none", and not "a majority" or "any"
+// # It used to read "NONE of the query's terms occur anywhere in the corpus"
 //
-// Why "none present" is the rule. On the ANSWERABLE side
-// every search has at least one term present, so "none present" never fires there — which
-// is the zero-false-refusal property, and it holds by construction rather than by a
-// margin that a new corpus could eat. "Any absent" fires on almost every real query,
-// answerable or not, because one unusual word is normal. "A majority absent" separates no
-// better than "none" and introduces a threshold with no measured support.
+// `Covered == 0` separates the two sides only for short queries: there every ANSWERABLE
+// search has a term present and every unanswerable one has none, so it separates them by
+// construction rather than by a margin.
+//
+// What it cannot survive is a query carrying FUNCTION WORDS, and what the query is
+// belongs to the model, not to this rule. Asked verbatim, an UNANSWERABLE question
+// usually has present terms — "the", "to", "and", "it", plus any content word every
+// document of the corpus happens to carry — so `Covered == 0` is false for it and the
+// loop answers confidently. A model that searches
+// with the question as written defeats the rule without doing anything wrong. A detector
+// a correctly-working caller defeats is built on the wrong signal.
+//
+// # Why the comparison is halves, and why that is not a fitted constant
+//
+// The scale is the QUESTION's own and this corpus's own: its top is what a term the corpus
+// does not hold would score (IDFAbsent), its bottom is what a term in every document
+// scores, which is ~0. The rule asks whether anything the corpus holds sits in the upper
+// half of that scale. No number is fitted to a df distribution — which is the defect of
+// an idf cut — and the same halving means different
+// document frequencies on corpora of different sizes, which is the point.
+//
+// The two sides are more than twenty times apart in the ratio the rule compares. The
+// alternative rules do worse: "any absent" fires on almost every real query because one
+// unusual word is normal, and "a majority absent" separates no better and needs a
+// threshold.
+//
+// # It is a DISJUNCTION, and the first half is the old rule verbatim
+//
+// "No term present at all" is uncovered whatever the scale says. That half needs no idf,
+// so it decides with no number invented for it.
+//
+// The second half needs the scale to have been MEASURED, which is why it asks IDFAbsent to
+// be positive. On the real path it always is: idf(df=0) is log(2N+2), positive for any
+// corpus including an empty one. Zero therefore means "nobody filled this in" — a
+// hand-built value, an older producer, a wrapper that copied the counts and not the scale
+// — and a comparison against a scale that was never measured must not be readable as the
+// firing condition. That is the same hazard Known exists for, arriving through a field
+// instead of through a capability.
 //
 // It is false when the coverage is not Known, so an unmeasurable search never counts as
 // uncovered.
-func (c SearchCoverage) Uncovered() bool { return c.Known && c.Total > 0 && c.Covered == 0 }
+func (c SearchCoverage) Uncovered() bool {
+	if !c.Known || c.Total == 0 {
+		return false
+	}
+	if c.Covered == 0 {
+		return true
+	}
+	return c.IDFAbsent > 0 && 2*c.IDFPresent <= c.IDFAbsent
+}
 
 // CoveredFraction is the share of the query's terms the corpus contains. It is what the
-// trace reports so the distribution can be watched on a real corpus, and it is what a
-// future rule would be derived from if "none" ever proves too strict.
+// trace reports so the distribution can be watched on a real corpus. It is NOT what the
+// refusal reads: a share counts function words and content words alike, which is the
+// property Uncovered had to stop depending on.
 func (c SearchCoverage) CoveredFraction() float64 {
 	if !c.Known || c.Total == 0 {
 		return 0
