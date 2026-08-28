@@ -262,11 +262,13 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 // Empty is a shipped configuration: `cmd/shoka/main.go` — "Absent means absent: with no
 // rerank_url configured this returns nil" — so a gate reading this file installs a nil judge
 // and ranks by the fusion's own order, which is what a deployment configuring no
-// `rerank_url` ranks by. No address is chosen to change that: the three in the tree are
-// diagnostics', mutually inconsistent, and one is disclaimed by `34e5c42`'s own surviving
-// comment, while the GATE's was `os.Getenv("SHOKA_GATE_RERANK_URL")` with no default and so
-// was never in a source file at all. `testdata/embedder.yaml` cites every site and names the
-// gates that change behaviour when an operator fills the keys.
+// `rerank_url` ranks by. No address is chosen to change that: the FOUR in the tree are three
+// diagnostics' — mutually inconsistent, one of them disclaimed by `34e5c42`'s own surviving
+// comment — plus a commented illustration in `shoka.example.yaml`, and none of them is this
+// deployment's. The GATE's own was `os.Getenv("SHOKA_GATE_RERANK_URL")` with no default, in
+// every version that ever existed, so it was never in a source file at all.
+// `testdata/embedder.yaml` cites every site and names the gates that change behaviour when
+// an operator fills the keys.
 //
 // Whether the empty arm matches the deployment is unknown BECAUSE THE DEPLOYMENT'S
 // CONFIGURATION IS NOT READ — a consequence of not reading it, not of a value being

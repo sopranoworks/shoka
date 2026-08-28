@@ -128,8 +128,9 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 				"configuring no rerank_url ships — and it leaves this gate nothing to ask: its "+
 				"subject is a CONFIGURED cross-encoder's verdicts reaching the order. Fill "+
 				"rerank_url in %s (and rerank_model if the server needs one) and this row runs. "+
-				"No address is chosen here: the three in the tree are diagnostics' and disagree, "+
-				"and this gate's own was an environment variable that was never in a source file "+
+				"No address is chosen here: the four in the tree are three diagnostics' that "+
+				"disagree and one commented illustration in shoka.example.yaml, and this gate's "+
+				"own was an environment variable that was never in a source file "+
 				"(reports/2026-08-27-an-endpoint-i-invented.md)",
 			backend.Source, backend.Source), unchecked)
 	}

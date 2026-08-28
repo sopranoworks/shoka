@@ -35,9 +35,10 @@ import (
 // EMPTY. It had no key at all until then: `89756a5` deleted `SHOKA_GATE_RERANK_URL` without
 // making the place the value was to move to. The key exists now and is unfilled, which is a
 // nil judge and the fusion's own order — a configuration Shoka ships, not a degraded one
-// (`cmd/shoka/main.go`: "Absent means absent"). No address is chosen: `34e5c42^` holds three
-// and they disagree, and the gate's own was `os.Getenv("SHOKA_GATE_RERANK_URL")` with no
-// default, so it was never in a source file. `testdata/embedder.yaml` cites every site and
+// (`cmd/shoka/main.go`: "Absent means absent"). No address is chosen: the tree holds four —
+// three diagnostics' that disagree, and one commented illustration in `shoka.example.yaml`
+// (`8f1907a`) — and the gate's own was `os.Getenv("SHOKA_GATE_RERANK_URL")` with no default
+// in every version that ever existed, so it was never in a source file. `testdata/embedder.yaml` cites every site and
 // names the gates that change behaviour when an operator fills the key. Whether the empty
 // arm matches the deployment is unknown BECAUSE THE DEPLOYMENT'S CONFIGURATION IS NOT READ,
 // which is a consequence of not reading it and would hold however unambiguous the address
