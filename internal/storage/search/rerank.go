@@ -48,6 +48,13 @@ type RerankOutcome struct {
 	// Err is why, kept for the trace. It is never returned to the query, and it is
 	// the caller's to log; ErrJudgeNotReproducible arrives here intact through
 	// errors.Is, which is the point of it being a distinct error.
+	//
+	// The caller that logs it is storage.FSGitStorage.noteJudgeOutcome, and it is the
+	// only one. It reads the whole of this — Calls as well as Degraded — decides that a
+	// refusal is a Warn and an ask is a Debug, and argues there why none of it becomes a
+	// field on the answer. The complement, whether a judge was configured at all, is not
+	// a search's fact and is said once by cmd/shoka at wiring time; the two together are
+	// what makes the paragraph above true rather than aspirational.
 	Err error
 }
 

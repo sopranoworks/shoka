@@ -122,6 +122,61 @@ func (s *FSGitStorage) SearchFilesForAnswer(ctx context.Context, namespace, proj
 	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, true, places, alreadyRead)
 }
 
+// noteJudgeOutcome is what the path does with search.RerankOutcome, and it is the whole
+// of what anything does with it.
+//
+// # It is not this answer's Degraded, and that is the decision
+//
+// The obvious move is to fold a judge refusal into HybridSearchResult.Degraded, and it is
+// wrong. That field means A DERIVATION DID NOT RUN, so recall is reduced; a judge refusal
+// means the order within the judge's pool is the fusion's, over exactly the same
+// documents. Three callers read Degraded and each one would be made WRONG by the fold:
+//
+//   - internal/tools.searchFiles puts Degraded and Notice straight into the MCP response,
+//     where every notice this door can write ends "returning exact and term matches only"
+//     — a false statement about an answer whose two halves both ran and fused.
+//   - internal/librariansrc.coverageOf DISCARDS the term coverage when degraded. On a
+//     judge refusal that coverage is fully known and wholly unaffected, so the fold would
+//     blind the librarian to which of its terms exist in the corpus because a rerank
+//     endpoint hiccuped.
+//   - libbench's two runners DROP the measurement row when degraded, which would silently
+//     delete a benchmark row whose answer is perfectly measurable.
+//
+// # And nothing new is carried instead
+//
+// Nothing is left over to carry. In the judge-refused case and the no-judge case the
+// answer's content is identical — same documents, same count, same rows, same provenance,
+// the same Similarity, Lexical, Terms, Truncated and Spread — and the one thing that does
+// differ, WHICH candidates the judge promoted, is consumed inside the set (search.C.reading)
+// before the answer is made. A field for it would have no reader but a test.
+//
+// # So it is said where an operator reads it, at the level the fact deserves
+//
+// A degrade is a Warn: a judge that was configured and stopped answering is an
+// operational fault, and Debug is not where a fault goes. An ask that succeeded is a
+// Debug: routine, and previously dropped entirely — Calls was the half of the outcome
+// nothing read. Neither is silence, and silence covers the three states that are not
+// faults: no judge installed, a verdict-cache hit, and fewer than two candidates to
+// reorder.
+//
+// The complement is not here because it is not a search's fact: whether a judge was
+// CONFIGURED AT ALL is answered once, at wiring time, by cmd/shoka. Together those two
+// are the sentence search.RerankOutcome's own doc asks for — a judge that silently
+// stopped answering must not look like one that was never configured.
+func (s *FSGitStorage) noteJudgeOutcome(outcome search.RerankOutcome, query, corpus string) {
+	switch {
+	case outcome.Degraded > 0:
+		s.log().Warn("hybrid search: the ranking judge would not answer, keeping the fused order",
+			slog.String("query", query), slog.String("corpus", corpus),
+			slog.Int("calls", outcome.Calls), slog.Int("degraded", outcome.Degraded),
+			slog.String("error", outcome.Err.Error()))
+	case outcome.Calls > 0:
+		s.log().Debug("hybrid search: the ranking judge answered",
+			slog.String("query", query), slog.String("corpus", corpus),
+			slog.Int("calls", outcome.Calls))
+	}
+}
+
 func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, boundAnswer bool, places int, alreadyRead []string) (HybridSearchResult, error) {
 	// The corpus is bound here and resolved when Ask opens the field. This is the
 	// last line that names a project.
@@ -140,18 +195,16 @@ func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName,
 	// The derivation. ToCvec contains ToClex, so on the ordinary path the term
 	// retrieval runs inside it, with the question that carries its embedding.
 	ranked, outcome, derr := q.ToCvec(ctx)
+	// The judge's outcome, consumed at the seam it arrives at — unconditionally, and
+	// before anything is decided about the answer, so no arm of what follows can route
+	// past it. noteJudgeOutcome is the whole of what anything does with it, and says
+	// why none of it reaches the caller.
+	s.noteJudgeOutcome(outcome, query, q.Corpus().String())
 	degraded, notice := false, ""
 	switch {
 	case derr == nil:
-		if outcome.Degraded > 0 {
-			// Not an error the query sees: the fused order is a perfectly good answer
-			// and is what the caller had a moment ago. It is logged where it can be
-			// seen, because a configured judge that silently stopped answering must
-			// not look identical to one that was never configured.
-			s.log().Debug("hybrid search: reranker degraded, keeping the fused order",
-				slog.String("query", query), slog.String("corpus", q.Corpus().String()),
-				slog.String("error", outcome.Err.Error()))
-		}
+		// Nothing. The judge is spent above and is deliberately not this answer's
+		// Degraded: that field means a derivation did not run.
 	case errors.Is(derr, search.ErrNotEmbedded), errors.Is(derr, search.ErrNotRetrieved):
 		// The question is the term derivation's, which is a whole derivation and not
 		// a damaged ToCvec. Running it here is running the other one, not repairing
