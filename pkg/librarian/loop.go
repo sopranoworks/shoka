@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strings"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
@@ -946,138 +945,17 @@ func extractText(msg llm.Message) string {
 	return strings.TrimSpace(strings.Join(parts, "\n"))
 }
 
-var controlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
-
-// LeaksControlToken reports whether s carries a chat-template control token — `<|end|>`,
-// `<|channel|>`, anything of that shape. It is what stripModelArtifacts sweeps for, exposed
-// because the bench asks the same question of an answer and used to ask it with its own copy
-// of this regexp (2026-08-28). One pattern, two callers.
-func LeaksControlToken(s string) bool { return controlTokenRe.MatchString(s) }
-
-// StripsAsHarmonyArtifact reports whether s holds something stripModelArtifacts would
-// REMOVE as a harmony leak.
+// The chat-template leak signature is pkg/librarian/chatleak's, as of 2026-08-28.
 //
-// It is exported for one purpose: so a check elsewhere can assert that it flags everything
-// this strips. The bench's own harmony detector is deliberately WIDER than this — see the
-// two paragraphs at harmonyArtifactRes on why a bracketed keyword with no routing syntax is
-// flagged but never deleted — and "wider" is a claim that can rot. With this exposed, the
-// claim is a test rather than a comment.
-func StripsAsHarmonyArtifact(s string) bool {
-	for _, re := range harmonyArtifactRes {
-		if re.MatchString(s) {
-			return true
-		}
-	}
-	return false
-}
-
-// harmonyArtifactRes remove gpt-oss "harmony" commentary/analysis channel
-// tool-call leaks from answer text, in ANY wrapper form. The same leak (the model
-// emitting a commentary-channel tool call where a final answer was expected)
-// surfaces with different delimiters depending on the serving backend's harmony
-// parser: ollama's native parser renders it as a CJK 【…】 block, whereas
-// llama.cpp / LM Studio leak the raw angle-bracket harmony tokens
-// (<|channel|>commentary to=functions.…<|constrain|>json<|message|>{…}), and older
-// captures show a [ … ] square-bracket form. The first fix matched only the CJK
-// 【…】 delimiter and so left the other forms' residue behind after the <|…|> pass.
+// Declared here until this commit as `controlTokenRe` plus `harmonyArtifactRes` plus
+// `harmonyPatternNames` plus `controlTokenPatternName` plus `artifactRemoval` — five
+// package-level names, two of which (`LeaksControlToken`, `StripsAsHarmonyArtifact`) had to
+// be EXPORTED so the bench could ask the same questions, which is how a private decision
+// about width became a public choice a caller makes. The bench then made it differently, and
+// two more copies of the control-token pattern went on standing in cmd/gate-multimodel and
+// tests/ until a rule looked for them.
 //
-// Every pattern anchors on a signal that is structurally IMPOSSIBLE in ordinary
-// prose from ANY model — the <|channel|> / <|…|> control token, the `to=functions`
-// routing syntax, or a bracketed reference to one of the librarian's own dotted
-// tool names — never on the bare English words "commentary" / "analysis". Those
-// two words are ordinary prose (e.g. a non-gpt-oss model answering over a docs
-// corpus can legitimately write "[analysis of the tradeoffs]" or a markdown
-// reference link "[commentary]"), so matching a bracket merely because it *starts*
-// with one of them would wrongly delete legitimate content. The stripping is
-// applied unconditionally to every provider/model's output (see
-// stripModelArtifacts, called from Librarian.Ask), so this precision is what makes
-// leaving it broadly applied safe: it can only ever match a genuine harmony
-// artifact, regardless of which model produced the text. Legitimate
-// 【path】 / 【N†Lx-Ly】 citations and the plain word "commentary" are preserved.
-//
-// Coverage is complete for every real leak form enumerated in
-// reports/2026-07-24-investigate-harmony-leak-origin-complete.md: each documented
-// bracketed leak that carries a channel keyword ALSO carries `to=functions` and/or
-// a <|…|> token, so anchoring on that syntax (not the keyword) loses no real leak.
-var harmonyArtifactRes = []*regexp.Regexp{
-	// 1. Angle-bracket harmony message on the commentary/analysis channel
-	//    (optionally with its <|start|>assistant header). <|channel|> is a
-	//    chat-template control token; the leak is trailing junk, removed to end.
-	regexp.MustCompile(`(?s)\s*(?:<\|start\|>\s*assistant)?\s*<\|channel\|>\s*(?:commentary|analysis)\b.*$`),
-	// 2. A 【…】 or […] block that CARRIES harmony routing/control syntax — a
-	//    `to=functions` route or a <|…|> token — including an unterminated
-	//    trailing one. Anchored on that prose-impossible syntax, NOT on the
-	//    English keyword, so "[analysis of the tradeoffs]" (no routing) is kept.
-	regexp.MustCompile(`\s*[【\[][^】\]]*(?:to=functions|<\|)[^】\]]*(?:[】\]]|$)`),
-	// 3. A 【…】 or […] block that is a bare functions.<tool> reference to one of
-	//    the librarian's own tools (the `【functions.search】` leak form). These
-	//    exact dotted names are the harmony function namespace, not a file path —
-	//    a real citation like 【src/functions.go】 does not start with
-	//    `functions.` and is preserved.
-	regexp.MustCompile(`\s*[【\[]\s*functions\.(?:search|read|list)\b[^】\]]*(?:[】\]]|$)`),
-	// 4. Bare harmony routing to a function tool. `to=functions.<name>` is harmony
-	//    syntax, never prose; strip it through its trailing json arguments.
-	regexp.MustCompile(`(?s)\s*(?:commentary|analysis)?\s*to=functions\.\w+.*$`),
-}
-
-// harmonyPatternNames labels each harmonyArtifactRes pattern (index-aligned) for
-// the strip-diagnostic WARN in Librarian.Ask, so a log records WHICH artifact form
-// leaked — not merely that something was removed. Keep in sync with the slice above.
-var harmonyPatternNames = []string{
-	"angle-channel",   // 1
-	"bracket-routing", // 2
-	"bracket-func",    // 3
-	"bare-routing",    // 4
-}
-
-// controlTokenPatternName labels the trailing controlTokenRe sweep in the same
-// diagnostic.
-const controlTokenPatternName = "control-token"
-
-// artifactRemoval records that one strip pattern matched, and the substrings it
-// removed, in the order the patterns are applied. It feeds the WARN diagnostic in
-// Librarian.Ask: because content stripping is invisible to the tool caller (only
-// RawAnswer keeps it), the log is the sole place a future debugger can see WHAT
-// leaked and WHICH pattern caught it (the standing requirement from commit 767f614).
-type artifactRemoval struct {
-	Pattern string   // the pattern's diagnostic name (harmonyPatternNames / control-token)
-	Removed []string // the substrings that pattern removed at its stage
-}
-
-// stripModelArtifacts removes gpt-oss harmony channel leaks and chat-template
-// control tokens from an answer, returning the trimmed caller-facing text.
-func stripModelArtifacts(answer string) string {
-	s, _ := stripModelArtifactsReport(answer)
-	return s
-}
-
-// stripModelArtifactsReport is stripModelArtifacts plus a per-pattern account of
-// what was removed, IN APPLICATION ORDER. The harmony passes run first so each
-// takes a whole artifact (brackets/tokens and the json inside it); the
-// control-token pass then sweeps any standalone <|…|> that remains (e.g. a
-// trailing <|end|>).
-//
-// Each pattern's matches are computed against the PROGRESSIVELY-STRIPPED text, not
-// the raw answer, so the account never double-counts a span a broader earlier
-// pattern already took (e.g. the angle-channel pass and the bare-routing pass both
-// reach the end of the same leaked tail — accounted once, against the pass that
-// actually removed it). That accuracy is what makes the WARN it feeds trustworthy
-// for diagnosis.
-func stripModelArtifactsReport(answer string) (string, []artifactRemoval) {
-	s := answer
-	var removals []artifactRemoval
-	for i, re := range harmonyArtifactRes {
-		if m := re.FindAllString(s, -1); len(m) > 0 {
-			removals = append(removals, artifactRemoval{Pattern: harmonyPatternNames[i], Removed: m})
-			s = re.ReplaceAllString(s, "")
-		}
-	}
-	if m := controlTokenRe.FindAllString(s, -1); len(m) > 0 {
-		removals = append(removals, artifactRemoval{Pattern: controlTokenPatternName, Removed: m})
-		s = controlTokenRe.ReplaceAllString(s, "")
-	}
-	return strings.TrimSpace(s), removals
-}
+// One catalogue now, private, each form carrying whether it may be deleted; see chatleak.
 
 func detailIf(cond bool, s string) string {
 	if cond {

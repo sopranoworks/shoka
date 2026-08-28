@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 )
 
 // fixedAnswerClient is a fake llm.Client whose reply is always the same final
@@ -46,7 +48,7 @@ var perPatternCases = []stripLogCase{
 func TestStripModelArtifactsReport_PerPattern(t *testing.T) {
 	for _, tc := range perPatternCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, removals := stripModelArtifactsReport(tc.in)
+			_, removals := chatleak.In(tc.in).Strip()
 			if len(removals) != 1 {
 				t.Fatalf("removals = %+v, want exactly 1 (pattern %q)", removals, tc.pattern)
 			}
@@ -60,7 +62,7 @@ func TestStripModelArtifactsReport_PerPattern(t *testing.T) {
 	}
 
 	t.Run("clean answer yields no removals", func(t *testing.T) {
-		_, removals := stripModelArtifactsReport("The build tool was added on July 3, 2026.")
+		_, removals := chatleak.In("The build tool was added on July 3, 2026.").Strip()
 		if len(removals) != 0 {
 			t.Errorf("clean answer removals = %+v, want none", removals)
 		}

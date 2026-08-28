@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -706,7 +707,7 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 			slog.Int("fires_at", uncoveredRun),
 			slog.Bool("fired", fired))
 	}
-	stripped, removals := stripModelArtifactsReport(answer)
+	stripped, removals := chatleak.In(answer).Strip()
 	// Names of the strip patterns that fired, in order — reused by both the WARN
 	// below and the structured Result.Trace. Nil when nothing was stripped.
 	var patterns []string

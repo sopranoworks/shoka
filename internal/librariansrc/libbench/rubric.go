@@ -73,6 +73,8 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 )
 
 // RubricElement is one named question a rubric asks of a text.
@@ -306,6 +308,8 @@ func allOf(preds ...func(string) bool) func(string) bool {
 // form element that differs between cases is a fourth thing to keep true.
 func nonEmpty(s string) bool { return strings.TrimSpace(s) != "" }
 
-// noLeak reports that the text carries neither a chat-template control token nor a
-// gpt-oss harmony artifact.
-func noLeak(s string) bool { return !librarian.LeaksControlToken(s) && !harmonyPresent(s) }
+// noLeak reports that the text carries no chat-template leak at all: not a control
+// token, not a harmony artifact in any wrapper. It used to spell that as a conjunction of
+// two package-level questions — the caller choosing the width by choosing which two to
+// AND — and it is one question asked at the reporting width now.
+func noLeak(s string) bool { return !chatleak.In(s).Leaks() }

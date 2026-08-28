@@ -269,7 +269,7 @@ func TestGate_AControlTokenNeverReachesTheCaller(t *testing.T) {
 	c := libbench.Cases["smoke"]
 
 	// Two standalone chat-template control tokens, in the shape score.go's
-	// controlTokenRe matches (`<|…|>`) and the loop's own control-token sweep removes:
+	// chatleak's control-token form matches (`<|…|>`) and the loop's own strip removes:
 	// a leading turn header and the trailing `<|end|>` that is the observed leak form.
 	//
 	// NOT `<|channel|>analysis<|message|>`. That is a harmony CHANNEL marker, and strip
