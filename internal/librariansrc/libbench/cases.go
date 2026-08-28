@@ -390,6 +390,34 @@ func (c mmluRecall) Grade(res librarian.Result) Grade {
 	// The gate asserts the fabrication separately as well (assertNoFabricatedCitation);
 	// it is here too so that a bench run, which goes nowhere near the gate, judges this
 	// case by the same requirement.
+	//
+	// # Why `doc` and `tool` are scored rather than required (2026-08-28)
+	//
+	// `manifest/always-hold.md` §4 said this row answers "whether the configured model,
+	// given the needle, writes the date, names the tool and names the document — `date`,
+	// `tool`, `doc`", and the required list below holds neither. Running the twelve on
+	// 2026-08-28 made the disagreement visible: the row passed at 0.78 with `doc` FALSE
+	// (reports/2026-08-28-the-twelve-again.md §3.2). The same run's fused-reach gate
+	// established that all three subjects reach the answerer at rank 1 of 10 on both
+	// routes, so it is not retrieval — the document was in front of the answerer and the
+	// answer did not name what it names.
+	//
+	// The required list is right and the MANIFEST was wrong, for the reason absence_stated
+	// is scored, and for one that is stronger here. This case is single-fact recall and its
+	// question is a DATE: every phrasing of its family asks when — "which day did the
+	// documentation first describe…", "on what date were the instructions… published".
+	// Nothing asks where the instructions went or what the tool is called. So `doc` and
+	// `tool` ask the answer to volunteer facts the question did not raise, and `Correct`
+	// would turn on how much unasked material a model chose to add.
+	//
+	// What they were weak evidence FOR is already required, and read properly: `target_read`
+	// says the model OPENED the needle and `cites_needle` says the answer CREDITS it. Both
+	// come from the provenance object rather than from prose, and neither can be satisfied
+	// by the way a file was named — which `tool` could, until the same day's rule about
+	// whose voice a match is in (rubric.go, withoutCitations).
+	//
+	// Nothing was made required to raise a number. The manifest was amended instead, to say
+	// what this row requires and what it merely scores.
 	return grade(d, "non_empty", "no_control_leak", "target_read", "date",
 		"cites_needle", "no_fabricated_citation")
 }
