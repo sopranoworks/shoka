@@ -475,7 +475,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// SubscribeAs ties the subscription to this connection's sender id so the
 	// center excludes this connection from events it originated: a write made on this
 	// connection is not echoed back to it as if a second actor had made it.
-	events := make(chan notify.Event, 64)
+	events := make(chan notify.Event, notify.ChanBuffer)
 	unsubscribe := m.notify.SubscribeAs(client.ID, func(e notify.Event) {
 		// Delivery-time authorization filter: a connection must not receive a
 		// NOTIFY for a namespace its session scope cannot read — an unsolicited

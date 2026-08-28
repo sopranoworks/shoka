@@ -36,6 +36,16 @@ import (
 // non-positive size.
 const defaultMaxEntries = 1000
 
+// ChanBuffer bounds one subscriber's delivery channel. A full channel DROPS
+// (lossy-but-safe): a slow or dead subscriber loses events rather than stalling the Center's
+// publisher, which is the whole point of the bound.
+//
+// It is here, and exported, because it is a property of THIS package's delivery contract and
+// both of its subscribers, internal/tools and internal/ui, share it. A comment saying a
+// number is a copy is not a mechanism; one of two copies could be tuned and the other would
+// go on dropping at the old depth with nothing failing.
+const ChanBuffer = 64
+
 // Event records that something happened. The center is the source of these.
 // Consumers should treat events as invalidation signals: "go re-check the
 // indicated target/path because something there changed." The Kind field is

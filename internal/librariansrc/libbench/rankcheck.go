@@ -36,22 +36,27 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
-// The two numbers the pass condition is expressed against. Both mirror unexported production
-// constants (pkg/librarian: rerankCandidates, autoReadCount) and are repeated rather than
-// imported because libbench must not depend on them. They are used to REPORT — never to
-// change what is generated or searched.
+// The two numbers the pass condition is expressed against have different standing from
+// each other.
+//
+//   - The AUTO-READ COUNT is librarian.AutoReadPlaces(). It is exported for exactly this,
+//     and its own doc comment says why: "a second spelling of the number would let the check
+//     and the loop disagree about what 'served' means while both stayed green".
+//   - `rankCandidates` is NOT a mirror of anything. Production has no such constant
+//     (internal/storage/search/rerank.go: "that is the expression's, and it is `limit`")
+//     — the width is whatever a caller passes, so there is no declaration to read. 30 is
+//     what this check uses; it is the check's OWN number
+//     rather than a copy of a constant, and reading the real width instead needs the limit
+//     threaded from the caller that sets it.
 const (
-	// rankCandidates is the width the librarian asks retrieval for when a reranker is
-	// configured, and therefore the size of the candidate set a document must stay inside.
+	// rankCandidates is the width THIS CHECK measures against: the size of the candidate
+	// set a document must stay inside. It is the check's own number, not a mirror.
 	rankCandidates = 30
-	// rankSeatCut is the auto-read count: the positions from which documents are read
-	// without the model asking.
-	rankSeatCut = 3
 )
 
 // RankLimit and RankSeatCut expose those two numbers to a harness that reports them.
 func RankLimit() int   { return rankCandidates }
-func RankSeatCut() int { return rankSeatCut }
+func RankSeatCut() int { return librarian.AutoReadPlaces() }
 
 // RankCandidate is one returned hit with both retrieval signals, so the fused position can be
 // read against the halves that produced it. A nil signal means the document was not in that
@@ -175,7 +180,7 @@ func RankProbe(ctx context.Context, cfg Config, corpus *GenCorpus, opts RankOpti
 		Seed: corpus.Seed, Spec: corpus.Spec,
 		Documents: len(corpus.Docs), Questions: len(corpus.Questions),
 		Conditions: corpus.Conditions(),
-		Limit:      rankCandidates, SeatCut: rankSeatCut,
+		Limit:      rankCandidates, SeatCut: librarian.AutoReadPlaces(),
 		WriteWall: ic.writeWall, IndexWall: ic.indexWall,
 		EmbedTexts:    ic.cacheHits + ic.cacheMisses,
 		EmbedComputed: ic.cacheMisses,

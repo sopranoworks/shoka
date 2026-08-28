@@ -95,7 +95,31 @@ func diagOrigin() string { return livecfg.Origin(diagBackendOnce().BaseURL) }
 // diagnostic that compares rerankers reads it from there rather than from a port
 // number typed into a test file, which can drift from the port a deployment
 // configures.
-func diagRerankURL() string { return diagBackendOnce().RerankURL }
+//
+// The fallback beside an environment override is this function's, not an address literal in
+// each file, so there is one answer to "which reranker does a diagnostic ask".
+//
+// The order is: the deployment's configuration if an operator entered one, then the
+// repository's own test configuration, then nothing. The middle rung is what replaced the
+// literals — `testdata/embedder.yaml` carries `rerank_url` with the provenance beside it.
+// Nothing means no reranker, which every caller already handles; a diagnostic is not a gate
+// and must not fail a run over an absent optional endpoint.
+func diagRerankURL() string {
+	if u := diagBackendOnce().RerankURL; u != "" {
+		return u
+	}
+	return testConfigRerankURL()
+}
+
+// testConfigRerankURL reads the repository's own test configuration. Memoised for the same
+// reason diagBackendOnce is: these run inside loops.
+var testConfigRerankURL = sync.OnceValue(func() string {
+	configs, err := libbench.LoadConfigs(testBackendConfigPath)
+	if err != nil || len(configs) != 1 {
+		return ""
+	}
+	return configs[0].RerankURL
+})
 
 // diagKey supplies the bearer token a diagnostic's SDK client needs.
 //

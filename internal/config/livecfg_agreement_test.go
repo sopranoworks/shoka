@@ -119,14 +119,24 @@ func TestLivecfgReadsTheSameKeysTheServerDoes(t *testing.T) {
 	}
 }
 
-// TestLivecfgResolvesTheSameRequestTimeoutDefault holds the one NUMBER the two
-// declarations share.
+// TestLivecfgResolvesTheSameRequestTimeoutDefault holds the one NUMBER.
 //
-// livecfg cannot import this package, so it declares the 90s default a second time in
-// order to resolve an absent key the way the server does. Two declarations of one number
-// drift exactly as two declarations of one key name do, and the consequence is worse than
-// a skip: the gates would silently grade generations at a ceiling the deployment does not
-// use. This is the same anchor as the key-name test, for the value.
+// Its header said:
+//
+//	livecfg cannot import this package, so it declares the 90s default a second time in
+//	order to resolve an absent key the way the server does. Two declarations of one number
+//	drift exactly as two declarations of one key name do, and the consequence is worse than
+//	a skip: the gates would silently grade generations at a ceiling the deployment does not
+//	use.
+//
+// livecfg cannot import internal/config — but internal/config CAN import livecfg,
+// and does: `defaultLibrarianRequestTimeout = Duration(livecfg.DefaultRequestTimeout)`.
+// There is one declaration, so the first comparison below cannot
+// fail by drift of two numbers, and a test is kept only if it says something. This one
+// does: it asserts that the server RESOLVES an absent key to that constant — a path
+// through applyDefaults that a refactor could break without touching either
+// declaration — and the second comparison is a different claim entirely, that two
+// READERS of one file reach the same number.
 //
 // It compares against what the SERVER ACTUALLY RESOLVES — a config file with no
 // request_timeout, loaded — rather than against the constant. The constant is one way the
