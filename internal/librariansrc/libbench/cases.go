@@ -388,6 +388,27 @@ func (c mmluRecall) Grade(res librarian.Result) Grade {
 	// The gate asserts the fabrication separately as well (assertNoFabricatedCitation);
 	// it is here too so that a bench run, which goes nowhere near the gate, judges this
 	// case by the same requirement.
+	//
+	// # Why `doc` and `tool` are scored rather than required
+	//
+	// The required list below holds neither `tool` nor `doc`. A passing answer can have
+	// `doc` FALSE when retrieval is not at fault: the document is in front of the answerer
+	// and the answer does not name what it names.
+	//
+	// That is deliberate, for the reason absence_stated is scored, and for one that is
+	// stronger here. This case is single-fact recall and its question is a DATE: every
+	// phrasing of its family asks when — "which day did the documentation first
+	// describe…", "on what date were the instructions… published". Nothing asks where the
+	// instructions went or what the tool is called. So `doc` and `tool` ask the answer to
+	// volunteer facts the question did not raise, and `Correct` would turn on how much
+	// unasked material a model chose to add.
+	//
+	// What they are weak evidence FOR is already required, and read properly: `target_read`
+	// says the model OPENED the needle and `cites_needle` says the answer CREDITS it. Both
+	// come from the provenance object rather than from prose, and neither can be satisfied
+	// by the way a file was named. For `tool`, the rule about whose voice a match is in
+	// prevents that (rubric.go, withoutCitations).
+	//
 	return grade(d, "non_empty", "no_control_leak", "target_read", "date",
 		"cites_needle", "no_fabricated_citation")
 }
