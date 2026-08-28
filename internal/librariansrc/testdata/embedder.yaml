@@ -109,6 +109,8 @@
 #
 # NO ADDRESS IS CHOSEN.
 #
+# The operator fills these two keys, and nothing here fills them for them.
+#
 # ONE ARM, DELIBERATELY. The reader requires exactly one entry: a file that grew a second
 # would otherwise have its first silently chosen. The chat model and the embedder share
 # this arm because they share an endpoint and a provider; two arms would be two

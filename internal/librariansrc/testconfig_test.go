@@ -252,8 +252,9 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 // Empty is a shipped configuration: `cmd/shoka/main.go` — "Absent means absent: with no
 // rerank_url configured this returns nil" — so a gate reading this file installs a nil judge
 // and ranks by the fusion's own order, which is what a deployment configuring no
-// `rerank_url` ranks by. `testdata/embedder.yaml` cites every site and names the
-// gates that change behaviour when an operator fills the keys.
+// `rerank_url` ranks by.
+// `testdata/embedder.yaml` cites every site and names the gates that change behaviour when
+// an operator fills the keys.
 func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	t.Helper()
 

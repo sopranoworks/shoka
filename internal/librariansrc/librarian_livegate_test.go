@@ -25,10 +25,12 @@ import (
 // The reranker's address comes across the same way, and the file leaves it EMPTY. The key
 // exists and is unfilled, which is a nil judge and the fusion's own order — a configuration
 // Shoka ships, not a degraded one (`cmd/shoka/main.go`: "Absent means absent"). No address
-// is chosen. `testdata/embedder.yaml` cites every site and names the gates that change
-// behaviour when an operator fills the key. Whether the empty arm matches the deployment is
-// unknown BECAUSE THE DEPLOYMENT'S CONFIGURATION IS NOT READ, which is a consequence of not
-// reading it and would hold however unambiguous the address was. It is not guessed at.
+// is chosen: the tree holds four — three diagnostics' that disagree, and one commented
+// illustration in `shoka.example.yaml`. `testdata/embedder.yaml` cites every site and names
+// the gates that change behaviour when an operator fills the key. Whether the empty arm
+// matches the deployment is unknown BECAUSE THE DEPLOYMENT'S CONFIGURATION IS NOT READ,
+// which is a consequence of not reading it and would hold however unambiguous the address
+// was. It is not guessed at.
 //
 // Every one of those preconditions is a FAILURE when it does not hold. That is
 // livegate's rule and it is the same rule in both modules: a gate that could not
