@@ -115,8 +115,39 @@ func diagOrigin() string { return livecfg.Origin(diagBackendOnce().BaseURL) }
 // number typed into a test file. (The one that was typed in — 127.0.0.1:18123 —
 // is not the port this deployment configures, which is the same class of drift
 // this whole change is about, in a place nobody had looked.)
-func diagRerankURL() string   { return diagBackendOnce().RerankURL }
+//
+// FOURTEEN literals of `http://localhost:11444/v1/rerank` stood in thirteen other files in
+// this package as the fallback beside an environment override, while this function sat here
+// reading the address properly (2026-08-28). That is the same drift one layer up: the
+// paragraph above says the port typed into a test file is not the port this deployment
+// configures, and it was right, and the literal it was written about had thirteen siblings
+// it did not know about. The fallback is now this function's, so there is one answer to
+// "which reranker does a diagnostic ask" instead of three.
+//
+// The order is: the deployment's configuration if an operator entered one, then the
+// repository's own test configuration, then nothing. The middle rung is what replaced the
+// literals — `testdata/embedder.yaml` carries `rerank_url` with the provenance beside it,
+// which is where manifest/never.md's *The model* section says an endpoint belongs. Nothing
+// means no reranker, which every caller already handles; a diagnostic is not a gate and must
+// not fail a run over an absent optional endpoint.
+func diagRerankURL() string {
+	if u := diagBackendOnce().RerankURL; u != "" {
+		return u
+	}
+	return testConfigRerankURL()
+}
+
 func diagRerankModel() string { return diagBackendOnce().RerankModel }
+
+// testConfigRerankURL reads the repository's own test configuration. Memoised for the same
+// reason diagBackendOnce is: these run inside loops.
+var testConfigRerankURL = sync.OnceValue(func() string {
+	configs, err := libbench.LoadConfigs(testBackendConfigPath)
+	if err != nil || len(configs) != 1 {
+		return ""
+	}
+	return configs[0].RerankURL
+})
 
 // diagKey supplies the bearer token a diagnostic's SDK client needs.
 //

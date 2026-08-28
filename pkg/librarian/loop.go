@@ -948,6 +948,29 @@ func extractText(msg llm.Message) string {
 
 var controlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
 
+// LeaksControlToken reports whether s carries a chat-template control token — `<|end|>`,
+// `<|channel|>`, anything of that shape. It is what stripModelArtifacts sweeps for, exposed
+// because the bench asks the same question of an answer and used to ask it with its own copy
+// of this regexp (2026-08-28). One pattern, two callers.
+func LeaksControlToken(s string) bool { return controlTokenRe.MatchString(s) }
+
+// StripsAsHarmonyArtifact reports whether s holds something stripModelArtifacts would
+// REMOVE as a harmony leak.
+//
+// It is exported for one purpose: so a check elsewhere can assert that it flags everything
+// this strips. The bench's own harmony detector is deliberately WIDER than this — see the
+// two paragraphs at harmonyArtifactRes on why a bracketed keyword with no routing syntax is
+// flagged but never deleted — and "wider" is a claim that can rot. With this exposed, the
+// claim is a test rather than a comment.
+func StripsAsHarmonyArtifact(s string) bool {
+	for _, re := range harmonyArtifactRes {
+		if re.MatchString(s) {
+			return true
+		}
+	}
+	return false
+}
+
 // harmonyArtifactRes remove gpt-oss "harmony" commentary/analysis channel
 // tool-call leaks from answer text, in ANY wrapper form. The same leak (the model
 // emitting a commentary-channel tool call where a final answer was expected)

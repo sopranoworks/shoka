@@ -42,7 +42,7 @@ func TestCanonicalizedBatch(t *testing.T) {
 	if os.Getenv("SHOKA_CEBATCH") == "" {
 		t.Skip("SHOKA_CEBATCH unset — endpoint measurement, not part of the gate")
 	}
-	url := slotEnv("SHOKA_CEBATCH_URL", "http://localhost:11444/v1/rerank")
+	url := slotEnv("SHOKA_CEBATCH_URL", diagRerankURL())
 	model := os.Getenv("SHOKA_CEBATCH_MODEL")
 	question := slotEnv("SHOKA_CEINDEP_QUESTION",
 		"Is the Handler agent selectable per Order, or is it a single fixed configuration?")

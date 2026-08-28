@@ -144,11 +144,28 @@ func CitationMarker() string { return citationMarker }
 func citationExtensions(admitted []string) map[string]bool {
 	exts := map[string]bool{}
 	for _, p := range admitted {
-		if e := strings.ToLower(strings.TrimPrefix(path.Ext(p), ".")); e != "" {
+		if e := corpusExt(p); e != "" {
 			exts[e] = true
 		}
 	}
 	return exts
+}
+
+// corpusExt is the extension of a path as this file compares extensions: lower case, no
+// leading dot, "" when there is none.
+//
+// One declaration as of 2026-08-28. The expression
+// `strings.ToLower(strings.TrimPrefix(path.Ext(p), "."))` was written out FOUR times — twice
+// more in this file, once in provenance.go — and the four were not quite the same: one of
+// them folded the Unicode dashes first and three did not. That difference was invisible
+// because it was spelled rather than named, and it matters: a model writes a filename with
+// U+2011 and `path.Ext` then returns the extension of a string the corpus does not contain.
+//
+// The fold is applied HERE, for every caller, and it costs the three that did not have it
+// nothing: a real corpus path holds ASCII hyphens, so textfold.Dashes returns it unchanged
+// (and returns the same string, not a copy — it scans before it maps).
+func corpusExt(p string) string {
+	return strings.ToLower(strings.TrimPrefix(path.Ext(textfold.Dashes(p)), "."))
 }
 
 // pathRune reports whether r can appear inside a path token. Deliberately excludes the
@@ -197,8 +214,7 @@ func trailingPathPunct(r rune) bool {
 
 // hasCorpusExt reports whether a token, read as a path, ends in an extension the corpus uses.
 func hasCorpusExt(tok string, exts map[string]bool) bool {
-	p := strings.TrimRightFunc(tok, trailingPathPunct)
-	ext := strings.ToLower(strings.TrimPrefix(path.Ext(textfold.Dashes(p)), "."))
+	ext := corpusExt(strings.TrimRightFunc(tok, trailingPathPunct))
 	return ext != "" && exts[ext]
 }
 
@@ -339,7 +355,7 @@ func extractCitedPaths(answer string, exts map[string]bool) ([]citedPath, []plac
 		// move a marker or alter a quotation. asciiDashes is the precedent and this
 		// stands beside it.
 		p := corpusPath(textfold.Dashes(raw))
-		ext := strings.ToLower(strings.TrimPrefix(path.Ext(p), "."))
+		ext := corpusExt(p)
 		if ext == "" || !exts[ext] {
 			return
 		}

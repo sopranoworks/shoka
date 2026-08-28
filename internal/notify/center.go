@@ -37,6 +37,18 @@ import (
 // non-positive size.
 const defaultMaxEntries = 1000
 
+// ChanBuffer bounds one subscriber's delivery channel. A full channel DROPS
+// (lossy-but-safe): a slow or dead subscriber loses events rather than stalling the Center's
+// publisher, which is the whole point of the bound.
+//
+// It is here, and exported, because it is a property of THIS package's delivery contract and
+// both of its subscribers had their own spelling of it (2026-08-28): internal/tools declared
+// `notifyChanBuffer = 64` with the comment "Mirrors internal/ui/manager.go's 64-deep buffer",
+// and internal/ui wrote the 64 inline. A comment saying a number is a copy is not a
+// mechanism; one of the two could have been tuned and the other would have gone on dropping
+// at the old depth with nothing failing.
+const ChanBuffer = 64
+
 // Event records that something happened. The center is the source of these.
 // Consumers should treat events as invalidation signals: "go re-check the
 // indicated target/path because something there changed." The Kind field is

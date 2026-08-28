@@ -36,22 +36,34 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
-// The two numbers the pass condition is expressed against. Both mirror unexported production
-// constants (pkg/librarian: rerankCandidates, autoReadCount) and are repeated rather than
-// imported because libbench must not depend on them. They are used to REPORT — never to
-// change what is generated or searched.
+// The two numbers the pass condition is expressed against, and as of 2026-08-28 they have
+// different standing from each other. The old comment here said both "mirror unexported
+// production constants (pkg/librarian: rerankCandidates, autoReadCount) and are repeated
+// rather than imported because libbench must not depend on them". Neither half survived:
+// libbench imports pkg/librarian already (librarian.Result is in its signatures), and one of
+// the two production constants no longer exists.
+//
+//   - The AUTO-READ COUNT is librarian.AutoReadPlaces() now. It was exported on 2026-08-26
+//     for exactly this, and its own doc comment says why: "a second spelling of the number
+//     would let the check and the loop disagree about what 'served' means while both stayed
+//     green". This file held that second spelling for two days.
+//   - `rankCandidates` is NOT a mirror of anything any more, and saying it was is worse than
+//     saying nothing. `rerankCandidates = 30` was deleted from production
+//     (internal/storage/search/rerank.go records the removal: "that is the expression's, and
+//     it is `limit`") — the width is now whatever a caller passes, so there is no declaration
+//     to read. 30 is what this check has always used and what its recorded runs mean; it is
+//     kept, restated as the check's OWN number rather than a copy of a constant that is gone,
+//     and reading the real width instead needs the limit threaded from the caller that sets
+//     it. Named in reports/2026-08-28-every-copy.md as too large for that sweep.
 const (
-	// rankCandidates is the width the librarian asks retrieval for when a reranker is
-	// configured, and therefore the size of the candidate set a document must stay inside.
+	// rankCandidates is the width THIS CHECK measures against: the size of the candidate
+	// set a document must stay inside. It is the check's own number, not a mirror.
 	rankCandidates = 30
-	// rankSeatCut is the auto-read count: the positions from which documents are read
-	// without the model asking.
-	rankSeatCut = 3
 )
 
 // RankLimit and RankSeatCut expose those two numbers to a harness that reports them.
 func RankLimit() int   { return rankCandidates }
-func RankSeatCut() int { return rankSeatCut }
+func RankSeatCut() int { return librarian.AutoReadPlaces() }
 
 // RankCandidate is one returned hit with both retrieval signals, so the fused position can be
 // read against the halves that produced it. A nil signal means the document was not in that
@@ -176,7 +188,7 @@ func RankProbe(ctx context.Context, cfg Config, corpus *GenCorpus, opts RankOpti
 		Seed: corpus.Seed, Spec: corpus.Spec,
 		Documents: len(corpus.Docs), Questions: len(corpus.Questions),
 		Conditions: corpus.Conditions(),
-		Limit:      rankCandidates, SeatCut: rankSeatCut,
+		Limit:      rankCandidates, SeatCut: librarian.AutoReadPlaces(),
 		WriteWall: ic.writeWall, IndexWall: ic.indexWall,
 		EmbedTexts:    ic.cacheHits + ic.cacheMisses,
 		EmbedComputed: ic.cacheMisses,

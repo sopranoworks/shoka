@@ -757,9 +757,9 @@ func populate(rec *TrialRecord, res librarian.Result) {
 	rec.Empty = strings.TrimSpace(res.Answer) == ""
 	rec.Citations = res.Citations
 
-	rec.RawControlTokenLeak = controlTokenRe.MatchString(res.RawAnswer)
+	rec.RawControlTokenLeak = controlTokenLeak(res.RawAnswer)
 	rec.RawHarmonyLeak = harmonyPresent(res.RawAnswer)
-	rec.StrippedClean = !controlTokenRe.MatchString(res.Answer) && !harmonyPresent(res.Answer)
+	rec.StrippedClean = !controlTokenLeak(res.Answer) && !harmonyPresent(res.Answer)
 	rec.StripPatterns = res.Trace.StripPatterns
 
 	rec.Steps = res.Trace.Steps
