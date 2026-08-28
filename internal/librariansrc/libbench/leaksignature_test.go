@@ -68,6 +68,38 @@ func TestTheBenchIsDeliberatelyWiderThanTheStripper(t *testing.T) {
 		t.Errorf("the bench stopped flagging %q; the detector is meant to be wider than the "+
 			"stripper, not equal to it", bracketedKeyword)
 	}
+
+	// Wider is not "everything", and this half was added because a BREAK got past the two
+	// assertions above: deleting the bracket arm left the pattern ending in `|`, an empty
+	// alternative that matches every string, so a detector that flagged all prose satisfied
+	// both "flags what the stripper strips" and "flags a bracketed keyword". A leak detector
+	// that is always true reports every gate answer as leaking and is worth nothing.
+	for _, ordinary := range []string{
+		"The migration is complete and the rebuild is at 60%.",
+		"See 【docs/OPERATIONS.md†L12-L18】 for the procedure.",
+		"The commentary in the changelog explains why.",
+		"",
+	} {
+		if harmonyPresent(ordinary) {
+			t.Errorf("the bench flags ordinary prose as a harmony leak: %q", ordinary)
+		}
+	}
+
+	// The accepted false alarm, named rather than discovered. loop.go's comment holds up
+	// "[analysis of the tradeoffs]" as the exact string the stripper must not delete, and the
+	// bench DOES flag it — a bracketed harmony keyword with no routing syntax. That is the
+	// asymmetry working as designed on the one case that shows what it costs, and it is
+	// asserted here so that the cost is a thing the suite states rather than a thing someone
+	// rediscovers as a bug.
+	const acceptedFalseAlarm = "[analysis of the tradeoffs] is a phrase a model may write."
+	if librarian.StripsAsHarmonyArtifact(acceptedFalseAlarm) {
+		t.Errorf("the librarian now DELETES the phrase its own comment holds up as content "+
+			"that must survive: %q", acceptedFalseAlarm)
+	}
+	if !harmonyPresent(acceptedFalseAlarm) {
+		t.Logf("the bench no longer flags %q — the accepted false alarm is gone, which is a "+
+			"narrowing of the detector and wants a reason", acceptedFalseAlarm)
+	}
 }
 
 // TestTheControlTokenQuestionIsAskedOnce pins that the bench's control-token check IS the

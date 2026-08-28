@@ -47,12 +47,12 @@ import (
 // session is no longer live. Low-churn, single-user: a coarse interval is fine.
 const reaperInterval = 30 * time.Second
 
-// notifyChanBuffer is notify.ChanBuffer as of 2026-08-28. It was `= 64` here with the
-// comment "Mirrors internal/ui/manager.go's 64-deep buffer", beside a 64 written inline
-// there — the depth at which the Center drops events, spelled twice by the two packages that
-// receive them. The reason it bounds, and why a full channel drops rather than stalls, is at
-// the declaration.
-const notifyChanBuffer = notify.ChanBuffer
+// The delivery-channel depth is notify.ChanBuffer, read at the call site (2026-08-28).
+// It was `const notifyChanBuffer = 64` here, with the comment "Mirrors
+// internal/ui/manager.go's 64-deep buffer", beside a 64 written inline there. The named
+// alias went with the literal: a second NAME is a second thing to drift, and a break that
+// set it to 32 was not noticed by any test — which is what a local alias costs and why
+// there is no longer one.
 
 // notifyLogger is the logger name carried on the notifications/message so a client
 // can distinguish Shoka change notifications from any other server log output.
@@ -292,7 +292,7 @@ func (m *SubscriptionManager) addPattern(ss *mcp.ServerSession, p pattern) []str
 	if sub == nil {
 		sub = &sessionSub{
 			ss:       ss,
-			ch:       make(chan notify.Event, notifyChanBuffer),
+			ch:       make(chan notify.Event, notify.ChanBuffer),
 			done:     make(chan struct{}),
 			patterns: make(map[string]pattern),
 		}
