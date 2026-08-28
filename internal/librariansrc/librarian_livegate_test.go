@@ -31,18 +31,19 @@ import (
 // reader; this takes the chat arm of the same file, through `testConfiguredBackend`, which
 // walks `livegate.Backend`'s rungs in `livegate.Backend`'s order.
 //
-// The reranker's address comes across the same way as of 2026-08-28, and the file leaves it
-// EMPTY. It had no key at all until then: `89756a5` deleted `SHOKA_GATE_RERANK_URL` without
-// making the place the value was to move to. The key exists now and is unfilled, which is a
-// nil judge and the fusion's own order — a configuration Shoka ships, not a degraded one
-// (`cmd/shoka/main.go`: "Absent means absent"). No address is chosen: the tree holds four —
-// three diagnostics' that disagree, and one commented illustration in `shoka.example.yaml`
-// (`8f1907a`) — and the gate's own was `os.Getenv("SHOKA_GATE_RERANK_URL")` with no default
-// in every version that ever existed, so it was never in a source file. `testdata/embedder.yaml` cites every site and
-// names the gates that change behaviour when an operator fills the key. Whether the empty
-// arm matches the deployment is unknown BECAUSE THE DEPLOYMENT'S CONFIGURATION IS NOT READ,
-// which is a consequence of not reading it and would hold however unambiguous the address
-// was. Named in `reports/2026-08-27-an-endpoint-i-invented.md`, not guessed at.
+// The reranker's address comes across the same way as of 2026-08-28, and the file NAMES ONE.
+// It had no key at all until that day: `89756a5` deleted `SHOKA_GATE_RERANK_URL` without
+// making the place the value was to move to. CORRECTED the same day — this paragraph then
+// said no address was chosen because the tree held only candidates and the gate's own had
+// been an environment variable never written into a source file. That last fact holds; the
+// conclusion did not. The value is in this project's report for `a10282e`,
+// `reports/2026-08-07-reranking-end-to-end-complete.md` §1.3/§4.2/§5: the operator's
+// llama.cpp reranker, recorded as a verbatim call and two confirmations on the day the
+// cross-encoder landed. `testdata/embedder.yaml` carries it with that provenance.
+//
+// So these gates rank with a real cross-encoder as the judge, not with the fusion's own
+// order, and their figures are figures about that ranking. `rerank_model` stays empty
+// because §1.3's working request carried no model field and the server named its own.
 //
 // Every one of those preconditions is a FAILURE when it does not hold. That is
 // livegate's rule and it is the same rule in both modules: a gate that could not
