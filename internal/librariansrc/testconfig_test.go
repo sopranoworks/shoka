@@ -36,13 +36,17 @@ package librariansrc_test
 // Neither case has a default, a fallback or a guessed endpoint.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"os"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
@@ -163,4 +167,203 @@ func loopbackEndpoint(baseURL string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// testEmbedderBackend walks the ladder for the EMBEDDING backend the test configuration
+// names, and returns it with the path it came from.
+//
+// It lives here as of 2026-08-28. It was `fusedReachEmbedderConfig`, inside
+// `reach_fused_livegate_test.go`, when exactly one gate walked it; a second walks it now
+// (`TestSearch_SemanticMatch_Integration`), and a ladder head that lives inside one gate's
+// file is a ladder head the next gate copies. Nothing about it changed in the move.
+//
+// It is the embedder's ladder and not the chat model's, because a gate that contacts the
+// embedding endpoint and never a chat model must not fail for a chat model that is not
+// resident: applying that precondition would fail runs that have everything such a gate
+// needs.
+//
+// What `livecfg` supplies here is the RESIDENCY probe and the credential's variable name.
+// Neither reads a file: `Resident` and `ResidentNames` take the endpoint as an argument and
+// ask it, and `KeyPresent` derives from the provider which variable the SDK reads. Copying
+// either into a second implementation to avoid the import would be copying, which is its
+// own prohibition.
+func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, string) {
+	t.Helper()
+
+	bcfg, source := testBackendConfig(t, unchecked)
+
+	if bcfg.EmbedModel == "" {
+		livegate.Unmet(t, fmt.Sprintf("%s names no embed_model", source), unchecked)
+	}
+	if strings.TrimSpace(bcfg.BaseURL) == "" {
+		livegate.Unmet(t, fmt.Sprintf(
+			"%s names no base_url for the embedder, so provider %q would be called at ITS OWN "+
+				"hosted endpoint; this gate calls local endpoints only, and issued no request",
+			source, bcfg.Provider), unchecked)
+	}
+	testBackendCredential(t, bcfg, source, unchecked)
+
+	ctx := context.Background()
+	loaded, known, perr := livecfg.Resident(ctx, bcfg.BaseURL, bcfg.EmbedModel)
+	if perr != nil {
+		livegate.Unmet(t, fmt.Sprintf(
+			"residency at %s could not be read: %v — so whether a run would LOAD the embedder %s "+
+				"names is unknown, and a gate must not find that out by loading one",
+			livecfg.Origin(bcfg.BaseURL), perr, source), unchecked)
+	}
+	if known && !loaded {
+		livegate.Unmet(t, fmt.Sprintf(
+			"the embedder %q that %s names is not resident at %s (it holds %v); a gate must not be "+
+				"the thing that loads a model — a run of it must not evict what the deployment is "+
+				"serving",
+			bcfg.EmbedModel, source, livecfg.Origin(bcfg.BaseURL),
+			livecfg.ResidentNames(ctx, bcfg.BaseURL)), unchecked)
+	}
+	residencyUnchanged(t, bcfg.BaseURL)
+	return bcfg, source
+}
+
+// testConfiguredBackend is the CHAT ladder over the same configuration, and it returns a
+// `livecfg.Backend` because that is the shape every gate in this package already consumes.
+//
+// # Why this exists
+//
+// `livegate.Backend` walks these rungs over `livecfg.Resolve()`, which reads the file the
+// SERVER is started with. `manifest/never.md` forbids reading that file, so eleven of the
+// twelve live gates could not run at all — they failed on the first rung, in every session,
+// for a reason that had nothing to do with what they measure. This walks the same rungs, in
+// the same order, over the repository's own configuration.
+//
+// # The rungs are livegate.Backend's, deliberately
+//
+// A configured model, an endpoint for it, a credential (or, at a loopback address that
+// authorises nothing, the inert placeholder — see testBackendCredential), reachability, and
+// residency READ BEFORE any generation and never satisfied by one. Dropping or reordering
+// one here would make a gate's failure mean something different from the same gate's
+// failure a week ago, which is the thing a ladder is for.
+//
+// # Two fields are RESOLVED rather than read
+//
+//   - RequestTimeout: an omitted value becomes `livecfg.DefaultRequestTimeout`, which is the
+//     resolution `internal/config.applyDefaults` performs for the server. A gate that graded
+//     an unbounded generation would be grading something the deployment cannot deliver.
+//   - Classifier: the embedding backend is the same arm — same provider, same endpoint —
+//     because the configuration holds one arm and that arm names both models.
+//
+// # What it CANNOT supply, and says so by being empty
+//
+// RerankURL and RerankModel. The reranker's address was not recoverable from `34e5c42^`
+// (the one candidate is a port the tree says this deployment does not configure), so the
+// configuration names none and a gate reading it gets a nil judge. That is a real
+// difference from a deployment that configures a cross-encoder, and it is named in
+// `reports/2026-08-27-the-other-eleven.md` rather than papered over with a guess.
+//
+// MaxSteps is zero for the same reason it is absent from the file: it is not a property of
+// a backend, it was not one value in `34e5c42^`, and every gate here states its own.
+func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
+	t.Helper()
+
+	bcfg, source := testBackendConfig(t, unchecked)
+
+	if strings.TrimSpace(bcfg.Model) == "" {
+		livegate.Unmet(t, fmt.Sprintf("%s names no model, so there is no chat backend to ask", source),
+			unchecked)
+	}
+	if strings.TrimSpace(bcfg.BaseURL) == "" {
+		livegate.Unmet(t, fmt.Sprintf(
+			"%s names no base_url, so provider %q would be called at ITS OWN hosted endpoint; "+
+				"this gate calls local endpoints only, and issued no request",
+			source, bcfg.Provider), unchecked)
+	}
+	testBackendCredential(t, bcfg, source, unchecked)
+
+	host := livecfg.HostPort(bcfg.BaseURL)
+	conn, derr := net.DialTimeout("tcp", host, 1*time.Second)
+	if derr != nil {
+		livegate.Unmet(t, fmt.Sprintf(
+			"the backend %s names is unreachable at %s: %v — ask_the_librarian cannot work without it",
+			source, host, derr), unchecked)
+	} else {
+		_ = conn.Close()
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	loaded, known, perr := livecfg.Resident(ctx, bcfg.BaseURL, bcfg.Model)
+	if perr != nil {
+		livegate.Unmet(t, fmt.Sprintf(
+			"residency at %s could not be read: %v — so whether a run would LOAD the model %s names "+
+				"is unknown, and a gate must not find that out by loading one",
+			livecfg.Origin(bcfg.BaseURL), perr, source), unchecked)
+	}
+	if known && !loaded {
+		livegate.Unmet(t, fmt.Sprintf(
+			"the model %q that %s names is not resident at %s (it holds %v); a gate must not be the "+
+				"thing that loads a model — a run of it must not evict what the deployment is serving",
+			bcfg.Model, source, livecfg.Origin(bcfg.BaseURL),
+			livecfg.ResidentNames(ctx, bcfg.BaseURL)), unchecked)
+	}
+
+	residencyUnchanged(t, bcfg.BaseURL)
+
+	timeout := bcfg.RequestTimeout
+	if timeout <= 0 {
+		timeout = livecfg.DefaultRequestTimeout
+	}
+	return livecfg.Backend{
+		Source:         source,
+		Provider:       bcfg.Provider,
+		BaseURL:        bcfg.BaseURL,
+		Model:          bcfg.Model,
+		MaxSteps:       bcfg.MaxSteps,
+		RerankURL:      bcfg.RerankURL,
+		RerankModel:    bcfg.RerankModel,
+		RequestTimeout: timeout,
+		Classifier: livecfg.Embeddings{
+			Enabled:  bcfg.EmbedModel != "",
+			Provider: bcfg.Provider,
+			BaseURL:  bcfg.BaseURL,
+			Model:    bcfg.EmbedModel,
+		},
+	}
+}
+
+// residencyUnchanged reads what an endpoint holds BEFORE a gate asks it anything, and again
+// on the way out, and FAILS when the two differ.
+//
+// The ladders above already refuse to run when the model a gate needs is not resident, so
+// this is not the safety mechanism — it is the EVIDENCE. A gate whose stated premise is "a
+// run of it must not evict what the deployment is serving" should be able to show that it
+// did not, and until 2026-08-27 no gate here could: the claim rested on an argument, which
+// is not a measurement.
+//
+// The after-reading is a CLEANUP and not a line at the end of a test, because the run that
+// most needs it is the run that FAILED. A gate that dies at its probe has still issued
+// whatever it issued, and "did this evict what the deployment was serving" is a question
+// about the attempt, not about the verdict. Registered immediately after the before-reading,
+// it runs on every exit path including t.Fatalf.
+//
+// It lives beside the ladder heads, and both call it, so that every gate reading this
+// configuration produces the same evidence in the same form — 2026-08-28, when ten gates
+// joined the one that had it.
+func residencyUnchanged(t *testing.T, baseURL string) {
+	t.Helper()
+
+	before := livecfg.ResidentNames(context.Background(), baseURL)
+	sort.Strings(before)
+	t.Logf("RESIDENT BEFORE (%s): %v", livecfg.Origin(baseURL), before)
+
+	t.Cleanup(func() {
+		after := livecfg.ResidentNames(context.Background(), baseURL)
+		sort.Strings(after)
+		t.Logf("RESIDENT AFTER  (%s): %v", livecfg.Origin(baseURL), after)
+		if !reflect.DeepEqual(before, after) {
+			t.Errorf("the set of models resident at %s is not what it was before this gate ran "+
+				"(before %v, after %v). Either this gate loaded one — which it must never do, "+
+				"because a load evicts what the deployment is serving — or something else on the "+
+				"machine changed it while the gate was running. Both readings are reportable and "+
+				"neither is ignorable, so this fails rather than choosing between them.",
+				livecfg.Origin(baseURL), before, after)
+		}
+	})
 }

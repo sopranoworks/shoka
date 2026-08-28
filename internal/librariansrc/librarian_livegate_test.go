@@ -15,11 +15,25 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
-// configuredBackend resolves the backend THE DEPLOYMENT IS CONFIGURED WITH and
-// applies every precondition that must hold before a live generation is issued.
-// Provider, endpoint and model are read from the server's own config file (see
-// livecfg); none of the three is written down in this file, because two
-// declarations of the same fact drift and on 2026-08-20 they had.
+// configuredBackend resolves the backend a gate here asks and applies every precondition
+// that must hold before a live generation is issued. Provider, endpoint and model are read
+// from the REPOSITORY'S OWN test configuration; none of the three is written down in this
+// file, because two declarations of the same fact drift and on 2026-08-20 they had.
+//
+// # Where it reads them from CHANGED on 2026-08-28
+//
+// It was `livegate.Backend`, over `livecfg.Resolve()`, which reads the file the SERVER is
+// started with. `34e5c42` wired it that way on 2026-08-20 to stop the drift above, and it
+// did — but `manifest/never.md` forbids a test reading the deployment's file, so from that
+// day these gates could not run at all: they failed on the first rung, in every session,
+// for a reason that had nothing to do with what they measure. `9923e11` recovered the
+// values `34e5c42` deleted into `testdata/embedder.yaml` and gave the embedding gate a
+// reader; this takes the chat arm of the same file, through `testConfiguredBackend`, which
+// walks `livegate.Backend`'s rungs in `livegate.Backend`'s order.
+//
+// One value does NOT come across: the reranker's address was not recoverable, so a gate
+// here gets a nil judge where the deployment may configure a cross-encoder. Named in
+// `reports/2026-08-27-the-other-eleven.md`, not guessed at.
 //
 // Every one of those preconditions is a FAILURE when it does not hold. That is
 // livegate's rule and it is the same rule in both modules: a gate that could not
@@ -36,7 +50,7 @@ import (
 // that is a cost this suite must not impose on the running system.
 func configuredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	t.Helper()
-	return livegate.Backend(t, unchecked)
+	return testConfiguredBackend(t, unchecked)
 }
 
 // defaultBenchConfig is the bench's default arm — the CONFIGURED backend — for the

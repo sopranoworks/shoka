@@ -47,14 +47,50 @@
 # exported; those were never credentials and are not recovered here. The provider decides
 # which variable the SDK reads, and the gate's ladder checks that the environment has it.
 #
-# No chat model. The gate this file was written for contacts the embedding endpoint and
-# nothing else. `gpt-oss:20b` is in `34e5c42^` too, at this same endpoint, and it is
-# reported rather than written down here, because nothing that reads this file asks it.
+# THE CHAT ARM, ADDED 2026-08-28. When this file was written only one gate read it and
+# that gate asks the embedding endpoint and nothing else, so `model` was recovered and
+# deliberately left out. Eleven other live gates DO ask a chat model, and they were still
+# reading the deployment's config file through `livecfg` — which `manifest/never.md`
+# forbids, so they failed on the ladder in every session. `model` is theirs.
+#
+#   model  `gpt-oss:20b`, the generative model, from `34e5c42^`: `SHOKA_DIAG_MODEL`,
+#          `SHOKA_GATE_MODEL`, `SHOKA_DET_MODEL`, `SHOKA_CMP_MODEL`, `SHOKA_ANSJUDGE_MODEL`,
+#          `SHOKA_RDIST_SYNTH` and 16 more files, and `libbench/config.go`'s then-`var`
+#          `DefaultConfig` as `Name: "ollama/gpt-oss:20b"` — 22 files. It is at the SAME
+#          endpoint as the embedder, which is why there is one arm and not two: `base_url`
+#          is `34e5c42^`'s single value across 39 files, for both.
+#
+# The competing family is ruled out for the chat model by exactly what rules it out for the
+# embedder, above: LM Studio's `qwen3-1.7b` at `:1234` is the pair the tree says this
+# deployment does not run.
+#
+# WHAT IS STILL NOT HERE, AND WHY
+#
+# `max_steps`. Not a property of the backend and not one value in `34e5c42^` — 12 in
+# `DefaultConfig`, 12 in the temporal gate, 6 in the live-backend gate, 0 ("librarian's own
+# default") in the production-path gate, 8 in the diagnostics. Each gate states its own and
+# none of them reads one from a configuration, so there is nothing here for them to read.
+#
+# `request_timeout`. Deliberately absent rather than typed in: the reader resolves an
+# omitted value to `livecfg.DefaultRequestTimeout`, which is the same resolution
+# `internal/config.applyDefaults` performs for the server. A deployment that omits the key
+# gets the ceiling it actually runs with, and so does a gate.
+#
+# `rerank_url` / `rerank_model`. NOT RECOVERABLE. The only candidate in `34e5c42^` is
+# `127.0.0.1:18123`, and the tree says of it "is not the port this deployment configures".
+# A gate reading this file therefore gets no cross-encoder, which is a real difference from
+# a deployment that configures one — stated in
+# `reports/2026-08-27-the-other-eleven.md` rather than guessed at.
+#
+# No credential, still. See above.
 #
 # ONE ARM, DELIBERATELY. The reader requires exactly one entry: a file that grew a second
-# would otherwise have its first silently chosen.
+# would otherwise have its first silently chosen. The chat model and the embedder share
+# this arm because they share an endpoint and a provider; two arms would be two
+# declarations of one base URL.
 configs:
-  - name: local-embedder
+  - name: local-backend
     provider: openai
     base_url: "http://localhost:11434/v1"
+    model: "gpt-oss:20b"
     embed_model: "nomic-embed-text"
