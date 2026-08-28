@@ -1,43 +1,25 @@
 package libbench
 
 import (
-	"regexp"
 	"strings"
 	"unicode"
 )
 
-// The control-token question is librarian.LeaksControlToken, called at each site.
+// The chat-template leak question — at every width — is pkg/librarian/chatleak's.
 //
-// There is no second `regexp.MustCompile("<\\|[^|]*\\|>")` here, character for character the
-// same as loop.go's: a copy whose comment says it is a copy is
-// still a copy. There is no local alias either: an alias is a second name, and one
-// re-pointed elsewhere would be noticed by nothing.
-
-// harmonyMarkerRe is the bench's harmony detector, and it STAYS separate from the
-// librarian's stripper. The two are different facts, and this is what each is.
+// Neither a control-token pattern nor a harmony detector is declared here. A stripper and a
+// detector have different consumers: one deletes and one flags, so their widths differ.
 //
-//   - loop.go's harmonyArtifactRes answers "what may be DELETED from an answer". It is
-//     deliberately narrow: its bracket arm fires only on prose-impossible routing syntax
-//     (`to=functions`, a `<|…|>` token, a bare `functions.<tool>` reference), because the
-//     strip runs unconditionally on every model's output and "[analysis of the tradeoffs]"
-//     is ordinary English that must survive.
-//   - This one answers "should a human be told a leak may have happened". Its bracket arm
-//     fires on a bracketed harmony KEYWORD with no routing syntax at all — the form the
-//     stripper leaves alone on purpose. Flagging costs a false alarm; deleting costs
-//     content.
+// That difference is between two CONSEQUENCES, not between two facts, and a width is a
+// parameter. There is one catalogue of leak forms; each form records whether it may be
+// deleted; `Leaks()` reads all of them and `Strips()` reads the removable ones. So a
+// bracketed harmony keyword with no routing syntax is flagged and never deleted, and that
+// is a property of how one form is tagged rather than a relation between two patterns
+// that a test has to keep true.
 //
-// That is not a difference a parameter expresses; it is two thresholds for two consequences,
-// and merging them would force one of the two costs onto the other caller. What CAN drift is
-// the relation between them — the detector must flag everything the stripper strips, or a
-// gate would pass an answer the product had silently cut material out of — so that relation
-// is asserted by TestTheBenchFlagsEverythingTheLibrarianStrips rather than assumed.
-//
-// It must NOT match legit 【path†Lx-Ly】 citations, so the bracket arm requires a harmony
-// keyword, not any bracket.
-var harmonyMarkerRe = regexp.MustCompile(`<\|channel\|>|to=functions\.|[【\[]\s*(?:commentary|analysis|functions\.(?:search|read|list))`)
-
-// harmonyPresent reports whether s carries a gpt-oss harmony leak artifact.
-func harmonyPresent(s string) bool { return harmonyMarkerRe.MatchString(s) }
+// `harmonyPresent` is gone with it. It was one line, and one line is what a leftover helper
+// looks like: a second name for a question the type answers, available to drift the moment
+// somebody gives it a slightly different body.
 
 // NormalizeSpaces replaces every Unicode whitespace rune (U+202F, U+00A0, …) with
 // an ASCII space so keyword matching works regardless of the model's output

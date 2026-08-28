@@ -17,13 +17,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 )
 
 const gateQuestion = "When was the build tool's setup procedure added to the project documentation?"
@@ -36,7 +37,7 @@ var lmsBaseURL = flag.String("lms", "http://localhost:1234", "LM Studio REST add
 
 func openaiBase() string { return *lmsBaseURL + "/v1" }
 
-var controlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
+// The control-token question is chatleak's. It is asked there, not spelled here.
 
 // lmsModel is a model entry from the LM Studio /api/v1/models response.
 type lmsModel struct {
@@ -231,11 +232,11 @@ func runGate(root, modelKey, displayName string) gateResult {
 		return r
 	}
 
-	r.RawLeak = controlTokenRe.MatchString(res.RawAnswer)
+	r.RawLeak = chatleak.In(res.RawAnswer).ControlToken()
 
 	answer := strings.TrimSpace(res.Answer)
 	r.NonEmpty = answer != ""
-	r.NoCtrlTokens = !controlTokenRe.MatchString(res.Answer)
+	r.NoCtrlTokens = !chatleak.In(res.Answer).ControlToken()
 
 	// Did the needle reach the model? The librarian's provenance object says so.
 	for _, p := range res.Provenance.Paths() {

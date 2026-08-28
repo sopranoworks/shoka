@@ -1,6 +1,10 @@
 package librarian
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
+)
 
 // TestStripModelArtifacts covers the gpt-oss harmony/control-token leaks that
 // different serving backends emit in different delimiter forms — ollama's CJK
@@ -110,8 +114,8 @@ func TestStripModelArtifacts(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := stripModelArtifacts(tc.in); got != tc.want {
-				t.Errorf("stripModelArtifacts(%q)\n = %q\nwant %q", tc.in, got, tc.want)
+			if got, _ := chatleak.In(tc.in).Strip(); got != tc.want {
+				t.Errorf("chatleak.In(%q).Strip()\n = %q\nwant %q", tc.in, got, tc.want)
 			}
 		})
 	}
