@@ -19,7 +19,6 @@ import (
 	"github.com/sopranoworks/shoka/internal/libstatus"
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/internal/uisettings"
 	"github.com/sopranoworks/shoka/pkg/authz"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
@@ -295,7 +294,6 @@ type Manager struct {
 	// the classifier was never configured. Wired at cmd/shoka.
 	classifierStatusFn  func() *libstatus.ClassifierStatus
 	maxStepsGetSet      MaxStepsGetSet
-	uiSettings          *uisettings.Store
 	librarianSetBaseURL func(context.Context, string) libstatus.Snapshot
 	networkInfoProvider func() []NetworkElement
 	originChecker       func(*http.Request) bool
@@ -913,9 +911,6 @@ type MaxStepsGetSet interface {
 // SetMaxStepsGetSet wires the live max-steps getter/setter for the Settings UI.
 func (m *Manager) SetMaxStepsGetSet(gs MaxStepsGetSet) { m.maxStepsGetSet = gs }
 
-// SetUISettings wires the persistent settings store for WebUI-set overrides.
-func (m *Manager) SetUISettings(s *uisettings.Store) { m.uiSettings = s }
-
 // SetLibrarianBaseURLSetter wires the base-URL change action: persist + recreate
 // the LLM client + health-check. Wired from cmd/shoka.
 func (m *Manager) SetLibrarianBaseURLSetter(f func(context.Context, string) libstatus.Snapshot) {
@@ -1001,10 +996,10 @@ func (m *Manager) handleSetLibrarianMaxSteps(client *uiws.Client, payload json.R
 		client.SendError("maxSteps must be between 1 and 20")
 		return
 	}
+	// One writer. The setter persists the value as well as installing it (it is the
+	// librarian configuration's owner), and this used to persist it a second time from
+	// here — two writers for one setting, agreeing by coincidence.
 	m.maxStepsGetSet.SetMaxSteps(req.MaxSteps)
-	if m.uiSettings != nil {
-		_ = m.uiSettings.SetMaxSteps(req.MaxSteps)
-	}
 	if m.librarianStatus != nil {
 		snap := m.librarianStatus.Get()
 		snap.MaxSteps = req.MaxSteps

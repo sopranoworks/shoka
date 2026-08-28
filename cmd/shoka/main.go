@@ -26,6 +26,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/drafts"
 	"github.com/sopranoworks/shoka/internal/httplog"
 	"github.com/sopranoworks/shoka/internal/identity"
+	"github.com/sopranoworks/shoka/internal/libconfig"
 	"github.com/sopranoworks/shoka/internal/libstatus"
 	"github.com/sopranoworks/shoka/internal/metrics"
 	"github.com/sopranoworks/shoka/internal/notify"
@@ -197,27 +198,14 @@ func main() {
 	s.SetLogger(logger)
 	defer s.Close()
 
-	// The ranking's judge, installed once, here.
+	// The ranking's judge is installed by the librarian configuration's owner, below,
+	// along with everything else that configuration determines.
 	//
-	// Re-ranking is a stage of the search derivation (internal/storage/search.C.rerank,
-	// reached through Corpus.Judge), so the endpoint that performs it is a property of
-	// the STORE and not of any one tool: search_files and ask_the_librarian rank the
-	// same corpus through the same function and cannot be made to rank it differently.
-	// It used to be installed on the librarian instead, which reordered what the ranking
-	// had already decided after receiving it, and left this seam with no caller at all.
-	//
-	// The key is `librarian.rerank_url`, unchanged, and it is still the whole of the
-	// configuration: NewHTTPCrossEncoder returns nil for an empty address, so an absent
-	// key installs no judge and C.rerank returns its input — absent, not broken.
-	judge := librarian.NewHTTPCrossEncoder(cfg.Librarian.RerankURL, cfg.Librarian.RerankModel)
-	s.SetRerankJudge(judge)
-	// And it is SAID, once, here — because "was a judge configured at all?" is a fact
-	// about this configuration and about no search, and it is the complement of the line
-	// the search path writes when a judge refuses (storage.noteJudgeOutcome). Without
-	// both, a judge that silently stopped answering reads exactly like one that was never
-	// installed, which is the thing search.RerankOutcome exists to prevent. The address
-	// is not logged: whether one was given is the fact, and the value is the operator's.
-	logger.Info("rerank judge", slog.Bool("configured", judge != nil))
+	// It stood here — one call, at startup, with a `judge != nil` beside it reporting
+	// whether one was configured. Both were wrong for the same reason: this server
+	// reloads its librarian configuration without restarting, so a fact stated once at
+	// wiring time is a fact a reload can silently falsify, and an install that happens
+	// once at wiring time is an install a reload does not repeat. See internal/libconfig.
 
 	// Blocking startup gate (catalog directive §6): drain the WAL, then open or
 	// rebuild every project's catalog and compute its drift state. This MUST
@@ -288,16 +276,24 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to open librarian settings store: %v", err)
 	}
-	uim.SetUISettings(libSettings)
+	// The owner of the librarian's configuration and of everything derived from it: the
+	// chat loop's client and budget, the ranking judge, the classifier's embedder. It is
+	// built here because the persisted overrides are needed before any LLM wiring reads
+	// the config, and the chat loop is handed to it (Attach) once the MCP registration
+	// has built it.
+	libOwner := libconfig.New(nil, s, libSettings, libconfig.Build{
+		Client:   llm.NewClient,
+		Embedder: llm.NewEmbedder,
+		Judge:    libconfig.HTTPJudge,
+	}, logger)
 
-	// Apply persisted overrides to the config before any LLM wiring.
-	if ps := libSettings.Get(); cfg.Librarian.IsConfigured() {
-		if ps.MaxSteps != nil {
-			cfg.Librarian.MaxSteps = *ps.MaxSteps
-		}
-		if ps.BaseURL != nil {
-			cfg.Librarian.BaseURL = *ps.BaseURL
-		}
+	// The web UI's saved values win over the file's. This is the ONE statement of that
+	// rule; it was written out three times, in three different words, in this function
+	// and in the two UI write paths.
+	if cfg.Librarian.IsConfigured() {
+		resolved := libOwner.Resolve(cfg)
+		cfg.Librarian.MaxSteps = resolved.MaxSteps
+		cfg.Librarian.BaseURL = resolved.BaseURL
 	}
 
 	// ask_the_librarian setup validation (B-73): a cached health checker shared by
@@ -603,25 +599,21 @@ func main() {
 	// writes config. Only available when the librarian was registered at startup
 	// (the MCP tool cannot be added live). The closure lives here so internal/config
 	// never crosses into internal/ui; the manager only calls the callback.
+	// The chat loop, once the MCP registration has built it, goes to its owner — and
+	// then the whole configuration is installed, exactly once, through the one call that
+	// installs it. This nil check is about CONSTRUCTION (was a loop built at all), never
+	// about configuration: whether a librarian, a judge or a classifier is configured is
+	// the owner's answer, read from the configuration it holds.
 	if librarianInst != nil {
-		uim.SetLibrarianReloader(newLibrarianReloader(*configPath, librarianInst, libHealth, libSettings, reloadDeps{
-			loadConfig:         config.Load,
-			checkHealth:        llm.CheckHealth,
-			newClient:          llm.NewClient,
-			onClassifierReload: classifierReloadHook(s, logger, llm.NewEmbedder),
-		}))
+		libOwner.Attach(librarianInst)
 	}
+	libOwner.Apply(ctx, cfg)
 
 	if librarianInst != nil {
-		uim.SetMaxStepsGetSet(librarianInst)
-		uim.SetLibrarianBaseURLSetter(newLibrarianBaseURLSetter(
-			*configPath, librarianInst, libHealth, libSettings,
-			reloadDeps{
-				loadConfig:  config.Load,
-				checkHealth: llm.CheckHealth,
-				newClient:   llm.NewClient,
-			},
-		))
+		deps := reloadDeps{loadConfig: config.Load, checkHealth: llm.CheckHealth}
+		uim.SetLibrarianReloader(newLibrarianReloader(*configPath, libOwner, libHealth, deps))
+		uim.SetMaxStepsGetSet(maxStepsOwner{libOwner})
+		uim.SetLibrarianBaseURLSetter(newLibrarianBaseURLSetter(*configPath, libOwner, libHealth, deps))
 	}
 
 	// Classifier status for the Settings → Librarian UI. Sourced from the LIVE
@@ -1139,17 +1131,13 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 			// happen; log and skip registration rather than crash serving.
 			logger.Error("ask_the_librarian: cannot build LLM client; tool not registered", "error", err)
 		} else {
-			lib = librarian.New(llmClient, cfg.Librarian.MaxSteps).
-				WithLogger(logger).
-				WithFingerprint(cfg.Librarian.ContextTokens, librarian.Fingerprint{
-					Provider: cfg.Librarian.Provider,
-					BaseURL:  cfg.Librarian.BaseURL,
-					Model:    cfg.Librarian.Model,
-				})
-			// Derive the real window once at startup. Until it completes the budget is
-			// this backend kind's floor, which is the safe direction: too small
-			// degrades an answer, too large overflows the window.
-			lib.DeriveWindow(ctx)
+			// CONSTRUCTED here, CONFIGURED by its owner. The fingerprint, the context
+			// window and the window derivation used to be applied here as well — a
+			// second place that installed part of what a librarian configuration
+			// determines, and one the UI's base-URL change never reached. They are
+			// internal/libconfig.Owner.Apply's, which the caller runs on the loop this
+			// returns.
+			lib = librarian.New(llmClient, cfg.Librarian.MaxSteps).WithLogger(logger)
 			mcp.AddTool(mcpServer, &mcp.Tool{
 				Name:        "ask_the_librarian",
 				Description: "Ask a natural-language question about a project's documents and get back just the answer. An internal LLM reads the project's files (read-only) and synthesizes the answer, so your own context is not filled by the corpus — ideal for consulting a large body of docs (specs, backlog, reports). Requires read access to the namespace/project.",
@@ -1157,32 +1145,9 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 		}
 	}
 
-	if cfg.Librarian.Classifier.Enabled {
-		cc := cfg.Librarian.Classifier
-		provider := cc.ResolvedProvider(cfg.Librarian.Provider)
-		baseURL := cc.ResolvedBaseURL(cfg.Librarian.BaseURL)
-		vecEmbedder, vecErr := llm.NewEmbedder(llm.LLMConfig{
-			Provider: provider,
-			BaseURL:  baseURL,
-			Model:    cc.EmbeddingModel,
-		})
-		if vecErr != nil {
-			logger.Error("classifier: cannot build embedder", "error", vecErr)
-		} else {
-			s.SetVectorConfig(&storage.VectorIndexConfig{
-				Embedder:       vecEmbedder,
-				Model:          cc.EmbeddingModel,
-				Provider:       provider,
-				BaseURL:        baseURL,
-				MaxInputTokens: cc.MaxInputTokens,
-				MinSimilarity:  cc.MinSimilarity,
-				EndpointKind:   cc.EndpointKind,
-				ModelIdentity:  cc.ModelIdentity,
-			})
-			s.StartVectorWorker(ctx, 5*time.Minute)
-			logger.Info("classifier: vector index active", "provider", provider, "model", cc.EmbeddingModel)
-		}
-	}
+	// The classifier's embedder and vector index were installed here, and again in the
+	// reload hook, with the two blocks kept in step by hand. Both are
+	// internal/libconfig.Owner.Apply's now.
 
 	// Wire the reaper to the live session set and start it (drops subscriptions for
 	// disconnected sessions; the SDK exposes no tool-session close hook).
@@ -1492,3 +1457,15 @@ func runServer(ctx context.Context, name string, settings config.ServerSettings,
 	}
 	return serveListener(ctx, name, ln, settings.TLS, handler, logger)
 }
+
+// maxStepsOwner adapts the librarian configuration's owner to the web UI's
+// getter/setter.
+//
+// The UI's interface predates the owner and asks for a setter that returns nothing; the
+// owner's answer — the state it installed — has no reader on that path. It also used to
+// persist the value itself, in the handler, beside the live setter: two writers for one
+// setting. The owner persists it now, and this is the only thing that calls it.
+type maxStepsOwner struct{ o *libconfig.Owner }
+
+func (m maxStepsOwner) MaxSteps() int     { return m.o.MaxSteps() }
+func (m maxStepsOwner) SetMaxSteps(n int) { _, _ = m.o.SetMaxSteps(n) }
