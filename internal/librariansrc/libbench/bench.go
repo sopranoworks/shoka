@@ -28,6 +28,8 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 )
 
 // Config is one matrix CELL and the baseline/diff key. Every field that can change
@@ -757,9 +759,9 @@ func populate(rec *TrialRecord, res librarian.Result) {
 	rec.Empty = strings.TrimSpace(res.Answer) == ""
 	rec.Citations = res.Citations
 
-	rec.RawControlTokenLeak = librarian.LeaksControlToken(res.RawAnswer)
-	rec.RawHarmonyLeak = harmonyPresent(res.RawAnswer)
-	rec.StrippedClean = !librarian.LeaksControlToken(res.Answer) && !harmonyPresent(res.Answer)
+	rec.RawControlTokenLeak = chatleak.In(res.RawAnswer).ControlToken()
+	rec.RawHarmonyLeak = chatleak.In(res.RawAnswer).Harmony()
+	rec.StrippedClean = !chatleak.In(res.Answer).Leaks()
 	rec.StripPatterns = res.Trace.StripPatterns
 
 	rec.Steps = res.Trace.Steps

@@ -17,13 +17,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 )
 
 const gateQuestion = "When was the build tool's setup procedure added to the project documentation?"
@@ -36,7 +37,10 @@ var lmsBaseURL = flag.String("lms", "http://localhost:1234", "LM Studio REST add
 
 func openaiBase() string { return *lmsBaseURL + "/v1" }
 
-var controlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
+// The control-token question is chatleak's. This file declared its own copy of the
+// regexp — a third one, after loop.go's and libbench's — and it survived the 2026-08-28
+// sweep that removed the second, because that sweep looked in the packages it was already
+// editing. It is asked, not spelled, now.
 
 // lmsModel is a model entry from the LM Studio /api/v1/models response.
 type lmsModel struct {
@@ -232,11 +236,11 @@ func runGate(root, modelKey, displayName string) gateResult {
 		return r
 	}
 
-	r.RawLeak = controlTokenRe.MatchString(res.RawAnswer)
+	r.RawLeak = chatleak.In(res.RawAnswer).ControlToken()
 
 	answer := strings.TrimSpace(res.Answer)
 	r.NonEmpty = answer != ""
-	r.NoCtrlTokens = !controlTokenRe.MatchString(res.Answer)
+	r.NoCtrlTokens = !chatleak.In(res.Answer).ControlToken()
 
 	// Did the needle reach the model? The librarian's provenance object says so
 	// (2026-08-26); this used to walk the call trace and decide for itself, which is a

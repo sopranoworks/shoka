@@ -312,3 +312,97 @@ func TestTheNotifyDeliveryDepthIsDeclaredOnce(t *testing.T) {
 		t.Fatalf("scanned only %d Go files; the walker is broken, not the repository clean", scanned)
 	}
 }
+
+// leakSignatureHome is the one place a chat-template leak pattern may be written.
+const leakSignatureHome = "pkg/librarian/chatleak"
+
+// TestTheLeakSignatureIsDeclaredOnce bans a second spelling of what a chat-template leak
+// looks like.
+//
+// The control-token regexp existed FOUR times. `pkg/librarian/loop.go` declared it;
+// `internal/librariansrc/libbench/score.go` carried a character-for-character copy under a
+// comment saying it was one; `cmd/gate-multimodel/main.go` and `tests/librarian_e2e_test.go`
+// each carried another, the fourth under the comment "One spelling of what a control token
+// is" — true of the sentence, false of the repository. The 2026-08-28 sweep that removed the
+// second left the third and fourth standing, because it looked in the packages it was
+// already editing. This looks everywhere, once, for nothing.
+//
+// The shape is what is banned, not the name: any regexp literal that mentions the harmony
+// control-token delimiter or the harmony routing syntax is this rule however it is spelled.
+func TestTheLeakSignatureIsDeclaredOnce(t *testing.T) {
+	root := moduleRoot(t)
+	// The two syntaxes every leak pattern in the repository has been anchored on. Written
+	// as the fragments a pattern must contain to be one, not as the patterns themselves:
+	// a rule against copies that carried a copy would be the next one.
+	markers := []string{`<\|`, `to=functions`}
+	var scanned int
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if skipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") {
+			return nil
+		}
+		rel, rerr := filepath.Rel(root, p)
+		if rerr != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if strings.HasPrefix(rel, leakSignatureHome) {
+			return nil
+		}
+		f, perr := parser.ParseFile(fset, p, nil, 0)
+		if perr != nil {
+			return nil
+		}
+		scanned++
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) != 1 {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			pkg, ok := sel.X.(*ast.Ident)
+			if !ok || pkg.Name != "regexp" {
+				return true
+			}
+			if !strings.HasPrefix(sel.Sel.Name, "MustCompile") && !strings.HasPrefix(sel.Sel.Name, "Compile") {
+				return true
+			}
+			lit, ok := call.Args[0].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			for _, m := range markers {
+				if !strings.Contains(lit.Value, m) {
+					continue
+				}
+				t.Errorf("%s:%d compiles a second chat-template leak pattern (it mentions %q). "+
+					"The one declaration is %s; ask it — In(text).Leaks(), .Strips(), "+
+					".ControlToken(), .Harmony() — rather than spelling the pattern again. "+
+					"There were four of these before 2026-08-28 and two of them survived the "+
+					"sweep that found the others.",
+					rel, fset.Position(lit.Pos()).Line, m, leakSignatureHome)
+				return true
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scanned < 400 {
+		t.Fatalf("scanned only %d Go files; the walker is broken, not the repository clean", scanned)
+	}
+}

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 )
 
 // What the object costs, measured rather than asserted (2026-08-26).
@@ -114,7 +116,7 @@ func BenchmarkStripModelArtifacts(b *testing.B) {
 	_, answer := benchFixture()
 	b.ReportAllocs()
 	for b.Loop() {
-		out, _ := stripModelArtifactsReport(answer)
+		out, _ := chatleak.In(answer).Strip()
 		if out == "" {
 			b.Fatal("the control must produce output")
 		}

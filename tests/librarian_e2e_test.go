@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +16,8 @@ import (
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 )
 
 var librarianE2ERan atomic.Bool
@@ -172,9 +173,9 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 	}
 }
 
-// e2eControlTokenRe is the same pattern the librarian strips with (pkg/librarian's
-// controlTokenRe). One spelling of what a control token is.
-var e2eControlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
+// The control-token question is chatleak's. This file carried its own copy of the regexp
+// under the comment "One spelling of what a control token is" — which was true of the
+// sentence and false of the repository: there were three. It asks now.
 
 // assertNoControlTokenLeak is the leak probe, ASSERTED, and asserted on the DECODED
 // answer (the 2026-08-21 "zero or one hundred" directive, § 4).
@@ -187,13 +188,13 @@ var e2eControlTokenRe = regexp.MustCompile(`<\|[^|]*\|>`)
 // for a raw token is a check that cannot fire on the structured path — which is the
 // path every real caller uses.
 //
-// So: decode first, then look, with the same pattern the librarian strips by. The
+// So: decode first, then ask chatleak — the same catalogue the librarian strips by. The
 // plain-text fallback below keeps its own call for the case where the response is not
 // JSON at all.
 func assertNoControlTokenLeak(t *testing.T, answer string) {
 	t.Helper()
-	if m := e2eControlTokenRe.FindString(answer); m != "" {
-		t.Errorf("E2E FAIL: control-token markup %q reached the MCP caller: %q", m, answer)
+	if chatleak.In(answer).ControlToken() {
+		t.Errorf("E2E FAIL: chat-template control-token markup reached the MCP caller: %q", answer)
 	}
 }
 
