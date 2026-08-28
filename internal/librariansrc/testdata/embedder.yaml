@@ -50,13 +50,11 @@
 # `internal/config.applyDefaults` performs for the server. A deployment that omits the key
 # gets the ceiling it actually runs with, and so does a gate.
 #
-# `rerank_url` / `rerank_model` are in the file, empty, and the section below is theirs:
-# an empty key is a shipped configuration and says something, where an absent key says
-# only that nobody has decided.
+# The section below is theirs.
 #
 # No credential, still. See above.
 #
-# THE RERANKER'S KEYS ARE HERE, AND THEY ARE EMPTY
+# THE RERANKER'S KEYS ARE HERE, AND rerank_url IS FILLED
 #
 # WHAT THEY ARE. `internal/config/config.go:571-592`, the operator's own documentation of
 # the two keys, quoted rather than paraphrased:
@@ -78,11 +76,11 @@
 # The spelling here is the same, because the reader is `libbench.LoadConfigs` and
 # `libbench.Config` (bench.go:55-56) tags them `rerank_url` and `rerank_model` too.
 #
-# EMPTY IS A REAL CONFIGURATION, NOT A DEGRADED ONE. `cmd/shoka/main.go`, at the wiring:
-# "Absent means absent: with no rerank_url configured this returns nil". A nil judge is what
-# a deployment that configures no `rerank_url` ships, and the ranking it ships with is the
-# fusion's own order. A gate reading this file today measures that arm, and measuring it is
-# not measuring a broken thing.
+# EMPTY IS A REAL CONFIGURATION, NOT A DEGRADED ONE - and it is what `rerank_model` still is,
+# deliberately (see below). `cmd/shoka/main.go`, at the wiring: "Absent means absent: with no
+# rerank_url configured this returns nil". A nil judge is what a deployment that configures no
+# `rerank_url` ships, and the ranking it ships with is the fusion's own order. A gate reading
+# an empty value measures that arm rather than a broken thing.
 #
 # WHY THE KEYS EXIST HERE AT ALL, THEN.
 #
@@ -107,9 +105,15 @@
 # verdicts reaching the order, so an empty address leaves it nothing to ask and it fails on
 # that rung, naming this file and this key.
 #
-# NO ADDRESS IS CHOSEN.
+# THE ADDRESS, AND WHERE IT CAME FROM.
 #
-# AND THERE IS NOTHING EARLIER.
+#
+# `rerank_model` STAYS EMPTY. That is a single-model server, which is exactly
+# the case `internal/config/config.go` describes: "A single-model rerank server needs no
+# model and may reject one, so it is omitted when empty." The working call carries none, so
+# this carries none.
+#
+#
 #
 # The operator fills these two keys, and nothing here fills them for them.
 #
@@ -123,8 +127,8 @@ configs:
     base_url: "http://localhost:11434/v1"
     model: "gpt-oss:20b"
     embed_model: "nomic-embed-text"
-    # Empty deliberately. See THE RERANKER'S KEYS above: empty is a nil judge and the
-    # fusion's own order, which is a configuration Shoka ships; the operator fills these,
-    # and no address is chosen for them here.
-    rerank_url: ""
+    # A reranker on a single-model server. rerank_model is empty because the server
+    # names its own model, and internal/config/config.go says to send no model to such a
+    # server. See THE RERANKER'S KEYS above.
+    rerank_url: "http://localhost:11444/v1/rerank"
     rerank_model: ""

@@ -246,15 +246,15 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 //
 // # RerankURL and RerankModel come from the file, and the file leaves them empty
 //
-// The configuration has the two keys now; they are EMPTY, and empty
-// is not the same thing as absent.
+// `RerankModel` stays empty: a rerank request carries `query`, `documents` and
+// `top_n` and needs no model field, and the server names its own in the response.
+// `internal/config/config.go` — "A single-model rerank server needs no model
+// and may reject one, so it is omitted when empty."
 //
-// Empty is a shipped configuration: `cmd/shoka/main.go` — "Absent means absent: with no
-// rerank_url configured this returns nil" — so a gate reading this file installs a nil judge
-// and ranks by the fusion's own order, which is what a deployment configuring no
-// `rerank_url` ranks by.
-// `testdata/embedder.yaml` cites every site and names the gates that change behaviour when
-// an operator fills the keys.
+// A gate reading this file therefore installs a REAL cross-encoder now, not a nil judge, and
+// what the rows that consume it measure has changed accordingly. Empty remains a shipped
+// configuration (`cmd/shoka/main.go`, "Absent means absent") for a deployment that has no
+// such endpoint.
 func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	t.Helper()
 

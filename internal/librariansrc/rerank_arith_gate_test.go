@@ -127,10 +127,9 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 				"configuration — a nil judge and the fusion's own order, what a deployment "+
 				"configuring no rerank_url ships — and it leaves this gate nothing to ask: its "+
 				"subject is a CONFIGURED cross-encoder's verdicts reaching the order. Fill "+
-				"rerank_url in %s (and rerank_model if the server needs one) and this row runs. "+
-				"No address is chosen here: the four in the tree are three diagnostics' that "+
-				"disagree and one commented illustration in shoka.example.yaml, and this gate's "+
-				"own is an environment variable that is in no source file",
+				"rerank_url in %s (and rerank_model only for a server that needs one) and this "+
+				"row runs. That file carries an address and the report it was recovered from, so "+
+				"an empty key here means someone emptied it rather than that none is known",
 			backend.Source, backend.Source), unchecked)
 	}
 	ce := librarian.NewHTTPCrossEncoder(backend.RerankURL, backend.RerankModel)

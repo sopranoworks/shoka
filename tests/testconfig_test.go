@@ -54,11 +54,10 @@ const testBackendConfigPath = "../internal/librariansrc/testdata/embedder.yaml"
 //
 // RequestTimeout is RESOLVED the way the server resolves it: an omitted value becomes
 // `livecfg.DefaultRequestTimeout`. RerankURL and RerankModel are READ from the file, like
-// every other field, and the file leaves them empty: an empty `rerank_url` is a nil judge
-// and the fusion's own order, which is a configuration Shoka ships (`cmd/shoka/main.go`,
-// "Absent means absent"). The deployment's configuration is not read, so a deployment
-// may differ here by configuring a cross-encoder.
-// `internal/librariansrc/testdata/embedder.yaml` holds the keys and the whole account.
+// every other field. `rerank_url` names a local reranker. `rerank_model` stays empty: the
+// server names its own model, which is the single-model case `internal/config/config.go`
+// says to send no model to. `internal/librariansrc/testdata/embedder.yaml` holds the values
+// and the whole account.
 func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	t.Helper()
 
