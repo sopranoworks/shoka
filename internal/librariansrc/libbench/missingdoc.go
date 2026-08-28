@@ -6,6 +6,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
 )
 
 // A document that names a file the corpus does not hold is the ORDINARY case: a path
@@ -119,7 +121,7 @@ func MissingDocStated(answer, name string, prov *librarian.Provenance) bool {
 		// two boolean tests; the offsets the provenance object is handed come from `a`,
 		// which is untouched, because folding a 3-byte U+2019 to a 1-byte apostrophe moves
 		// every offset after it and mentionedInOwnVoice indexes the answer's own bytes.
-		sent := strings.ToLower(FoldQuotes(FoldDashes(a[lo:hi])))
+		sent := strings.ToLower(textfold.Both(a[lo:hi]))
 		if !containsWord(sent, lowerName) || !absenceClaimed(sent) {
 			return
 		}

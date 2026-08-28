@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
 )
 
 // FailureClass is why one row failed. An empty class means the row did not fail.
@@ -253,11 +255,11 @@ func valueStated(answer, value string) bool {
 func loosen(s string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(s) {
-		if f, ok := quoteFold(r); ok {
+		if f, ok := textfold.QuoteFold(r); ok {
 			r = f
 		}
 		switch {
-		case isDashFamily(r):
+		case textfold.IsDash(r):
 			b.WriteRune('-')
 		case r == ' ', r == '\t', r == '\n', r == '\r', r == '*', r == '_', r == '`',
 			r == '"', r == '\'':

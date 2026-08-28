@@ -30,13 +30,13 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
 )
 
 // DeletedRecord is the per-path record of a currently-deleted file. DeletionCommit
@@ -189,7 +189,7 @@ func (st *Store) Path() string { return st.path }
 // cap: if the record count exceeds maxEntries, the oldest entries by DeletedAt are
 // evicted until the count is within the cap. maxEntries <= 0 disables the cap.
 func (st *Store) Upsert(rec DeletedRecord, maxEntries int) error {
-	np := normalizePath(rec.Path)
+	np := document.NormalizePath(rec.Path)
 	if np == "" {
 		return fmt.Errorf("deletedlog: cannot record a deletion at an empty path")
 	}
@@ -214,7 +214,7 @@ func (st *Store) Upsert(rec DeletedRecord, maxEntries int) error {
 // the path is no longer deleted). Idempotent: dropping an absent path is not an
 // error.
 func (st *Store) Drop(p string) error {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return nil
 	}
@@ -230,7 +230,7 @@ func (st *Store) Drop(p string) error {
 // Get returns the record at a path, or false if not present.
 func (st *Store) Get(p string) (DeletedRecord, bool, error) {
 	var rec DeletedRecord
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return rec, false, nil
 	}
@@ -314,7 +314,7 @@ func (st *Store) ReplaceAll(records []DeletedRecord, maxEntries int) error {
 			return err
 		}
 		for _, rec := range kept {
-			np := normalizePath(rec.Path)
+			np := document.NormalizePath(rec.Path)
 			if np == "" {
 				continue
 			}
@@ -418,16 +418,4 @@ func capNewest(records []DeletedRecord, maxEntries int) []DeletedRecord {
 	sorted := append([]DeletedRecord(nil), records...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].DeletedAt.After(sorted[j].DeletedAt) })
 	return sorted[:maxEntries]
-}
-
-// normalizePath returns the slash-form within-project path with leading/trailing
-// slashes removed and "." / ".." collapsed. "" / "." / "/" all map to "".
-func normalizePath(p string) string {
-	p = filepath.ToSlash(p)
-	p = strings.Trim(p, "/")
-	if p == "" || p == "." {
-		return ""
-	}
-	p = path.Clean(p)
-	return strings.Trim(p, "/")
 }

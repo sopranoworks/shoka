@@ -109,28 +109,11 @@ func TestTheTemporalNormalizerSeesANonBreakingHyphen(t *testing.T) {
 	}
 }
 
-// TestFoldDashesFoldsTheFamilyAndNothingElse pins what the fold does, including what it
-// deliberately does not: U+2015 HORIZONTAL BAR is in pkg/librarian/citations.go's list and
-// not in this one, and that asymmetry is recorded at isDashFamily rather than closed here,
-// because widening this list changes what GradeAgainst measured on 2026-08-09.
-func TestFoldDashesFoldsTheFamilyAndNothingElse(t *testing.T) {
-	for _, r := range []string{"\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212"} {
-		if got := FoldDashes("a" + r + "b"); got != "a-b" {
-			t.Errorf("FoldDashes(%q) = %q, want %q", "a"+r+"b", got, "a-b")
-		}
-	}
-	unchanged := []string{
-		"a-b",                              // the ASCII hyphen it folds TO
-		"a\u2015b",                         // U+2015 HORIZONTAL BAR — not in this package's family
-		"a_b", "a*b", "a`b", "a\"b", "a b", // the drop set is loosen's, not this one's
-		"an ordinary sentence with no dashes at all",
-	}
-	for _, s := range unchanged {
-		if got := FoldDashes(s); got != s {
-			t.Errorf("FoldDashes(%q) = %q, want it unchanged", s, got)
-		}
-	}
-}
+// TestFoldDashesFoldsTheFamilyAndNothingElse is GONE from this package, and it was moved
+// rather than deleted: it is TestIsDashIsTheFamilyAndNothingElse in pkg/librarian/textfold,
+// where the family it pins is now declared. Its old header and the row whose assertion
+// inverted (U+2015) are quoted there. This note stands so a reader looking for it here is
+// not left to conclude a pin was dropped.
 
 // TestLoosenIsUnchangedExceptForTheQuoteFamily is the whole-contract pin on loosen, and it
 // was renamed on 2026-08-28 because the thing it used to assert is no longer true.
@@ -152,6 +135,18 @@ func TestFoldDashesFoldsTheFamilyAndNothingElse(t *testing.T) {
 // So every row below that is NOT about the quote family is unchanged, character for
 // character, from the version this replaces — that is the part of the contract that did not
 // move, and it is still asserted here rather than assumed. The quote rows are new.
+//
+// ONE MORE ROW INVERTED on 2026-08-28, when the four declarations of two families became
+// one (pkg/librarian/textfold). It asserted
+//
+//	{"a\u2015b", "a\u2015b"},  // U+2015 is not in the family
+//
+// which was true and was never a decision: U+2015 HORIZONTAL BAR was in citations.go's
+// seven and not in this package's six, named and left three times because widening it moves
+// what GradeAgainst measured. It is measured in the commit that widened it. The name of this
+// test is now half wrong — loosen is unchanged except for the quote family AND U+2015 — and
+// it is kept, because renaming it a second time would lose the thread a reader follows from
+// TestLoosenIsUnchangedByTheSharedFold.
 func TestLoosenIsUnchangedExceptForTheQuoteFamily(t *testing.T) {
 	cases := []struct{ in, want string }{
 		// Unchanged from the version this replaces.
@@ -160,7 +155,7 @@ func TestLoosenIsUnchangedExceptForTheQuoteFamily(t *testing.T) {
 		{"**`siala-8978`**", "siala-8978"},            // markdown and backticks, dropped
 		{"\u201csiala\u20138978\u201d", "siala-8978"}, // curly quotes and an en dash
 		{"Out\u2011Of\u2011Memory", "out-of-memory"},  // lower case, with the fold
-		{"a\u2015b", "a\u2015b"},                      // U+2015 is not in the family
+		{"a\u2015b", "a-b"},                           // U+2015 — INVERTED 2026-08-28, see below
 		{"don't", "dont"},                             // the apostrophe is dropped
 
 		// New on 2026-08-28. The first is the defect itself; the rest say that the fold

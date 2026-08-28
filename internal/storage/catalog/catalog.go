@@ -33,13 +33,14 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
 )
 
 // FileEntry is what the catalog stores for each managed file.
@@ -199,7 +200,7 @@ func (c *Catalog) Path() string { return c.path }
 // normalised to forward-slash form (no leading "/"). Intermediate directory
 // buckets are created as needed.
 func (c *Catalog) PutFile(p string, entry FileEntry) error {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return fmt.Errorf("catalog: cannot put a file at an empty path")
 	}
@@ -221,7 +222,7 @@ func (c *Catalog) PutFile(p string, entry FileEntry) error {
 // operation is idempotent. Also removes any now-empty parent directory buckets
 // (recursive cleanup), never the root bucket.
 func (c *Catalog) DeleteFile(p string) error {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return nil
 	}
@@ -241,7 +242,7 @@ func (c *Catalog) DeleteFile(p string) error {
 // GetFile returns the entry at path, or false if not present.
 func (c *Catalog) GetFile(p string) (FileEntry, bool, error) {
 	var entry FileEntry
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return entry, false, nil
 	}
@@ -284,7 +285,7 @@ type ListEntry struct {
 // sorted ascending. Returns an empty result (no error) if the directory does
 // not exist.
 func (c *Catalog) List(p string) (files []ListEntry, subdirs []string, err error) {
-	dir := normalizePath(p)
+	dir := document.NormalizePath(p)
 	bn := bucketName(dir)
 	files = []ListEntry{}
 	subdirs = []string{}
@@ -377,7 +378,7 @@ const commitTimeFormat = time.RFC3339Nano
 // PutCommitTime records p's last landed commit instant, overwriting any
 // previous record (a newer commit supersedes).
 func (c *Catalog) PutCommitTime(p string, t time.Time) error {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return fmt.Errorf("catalog: cannot record a commit time at an empty path")
 	}
@@ -393,7 +394,7 @@ func (c *Catalog) PutCommitTime(p string, t time.Time) error {
 // DropCommitTime removes p's record (the path was deleted, or was a move
 // source). Idempotent.
 func (c *Catalog) DropCommitTime(p string) error {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return nil
 	}
@@ -420,7 +421,7 @@ func (c *Catalog) CommitTimes(paths []string) (map[string]time.Time, error) {
 			return nil
 		}
 		for _, p := range paths {
-			np := normalizePath(p)
+			np := document.NormalizePath(p)
 			if np == "" {
 				continue
 			}
@@ -456,7 +457,7 @@ func (c *Catalog) CommitTimes(paths []string) (map[string]time.Time, error) {
 // commit". Under complete=true a bucket miss IS that answer, exactly as it is for
 // CommitTimes.
 func (c *Catalog) CommitTimeIfComplete(p string) (t time.Time, found, complete bool, err error) {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return time.Time{}, false, false, nil
 	}
@@ -506,7 +507,7 @@ func (c *Catalog) BackfillCommitTimes(times map[string]time.Time) error {
 			return err
 		}
 		for p, t := range times {
-			np := normalizePath(p)
+			np := document.NormalizePath(p)
 			if np == "" {
 				continue
 			}
@@ -622,18 +623,11 @@ func (c *Catalog) Stats() (Stats, error) {
 
 // --- internal helpers -------------------------------------------------------
 
-// normalizePath returns the slash-form within-project path with leading and
-// trailing slashes removed and "." / ".." collapsed. "" / "." / "/" all map to
-// "" (the root directory).
-func normalizePath(p string) string {
-	p = filepath.ToSlash(p)
-	p = strings.Trim(p, "/")
-	if p == "" || p == "." {
-		return ""
-	}
-	p = path.Clean(p)
-	return strings.Trim(p, "/")
-}
+// normalizePath is document.NormalizePath, as of 2026-08-28. The rule was declared three
+// times — here, in internal/storage/index and in internal/storage/vectorindex — byte for
+// byte identical and unexported in each, because a path key that differs only in a leading
+// slash is a second entry for one document in all three stores. It is one rule and now one
+// declaration; this stays as a local name so the call sites read as they did.
 
 // splitDirFile splits a normalised path into its directory (normalised, no
 // leading slash, "" for root) and final segment.

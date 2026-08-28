@@ -27,13 +27,14 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
 )
 
 // IndexRecord is the per-file derived record. I1 held only the content etag; I2
@@ -303,7 +304,7 @@ func (idx *Index) Path() string { return idx.path }
 // not would leave a document findable by substring and unfindable by term — so they
 // commit together or not at all.
 func (idx *Index) PutRecord(p string, rec IndexRecord, lex LexDoc) error {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return fmt.Errorf("index: cannot put a record at an empty path")
 	}
@@ -326,7 +327,7 @@ func (idx *Index) PutRecord(p string, rec IndexRecord, lex LexDoc) error {
 // DeleteRecord removes the record at a path. Idempotent: removing an absent path
 // is not an error.
 func (idx *Index) DeleteRecord(p string) error {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return nil
 	}
@@ -347,7 +348,7 @@ func (idx *Index) DeleteRecord(p string) error {
 // GetRecord returns the record at a path, or false if not present.
 func (idx *Index) GetRecord(p string) (IndexRecord, bool, error) {
 	var rec IndexRecord
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return rec, false, nil
 	}
@@ -387,7 +388,7 @@ func (idx *Index) ReplaceAll(records map[string]IndexRecord, lex map[string]LexD
 			return err
 		}
 		for p, rec := range records {
-			np := normalizePath(p)
+			np := document.NormalizePath(p)
 			if np == "" {
 				continue
 			}
@@ -429,7 +430,7 @@ func (idx *Index) ReplaceAll(records map[string]IndexRecord, lex map[string]LexD
 // inverted bucket, so the write path stays a single record field and ReplaceAll
 // rebuilds the inversion atomically. The fix_links worker is the only consumer.
 func (idx *Index) Referrers(target string) ([]string, error) {
-	nt := normalizePath(target)
+	nt := document.NormalizePath(target)
 	if nt == "" {
 		return nil, nil
 	}
@@ -516,14 +517,8 @@ func (idx *Index) SetMeta(key, value string) error {
 	})
 }
 
-// normalizePath returns the slash-form within-project path with leading/trailing
-// slashes removed and "." / ".." collapsed. "" / "." / "/" all map to "".
-func normalizePath(p string) string {
-	p = filepath.ToSlash(p)
-	p = strings.Trim(p, "/")
-	if p == "" || p == "." {
-		return ""
-	}
-	p = path.Clean(p)
-	return strings.Trim(p, "/")
-}
+// normalizePath is document.NormalizePath, as of 2026-08-28. The rule was declared three
+// times — here, in internal/storage/index and in internal/storage/vectorindex — byte for
+// byte identical and unexported in each, because a path key that differs only in a leading
+// slash is a second entry for one document in all three stores. It is one rule and now one
+// declaration; this stays as a local name so the call sites read as they did.
