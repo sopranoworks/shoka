@@ -783,8 +783,16 @@ func (c temporalSameDay) Grade(res librarian.Result) Grade {
 // checks like "as bare"), and folds "non-bare"/"non bare" to "nonbare" so a
 // substring test for "bare" cannot false-match the "bare" inside "non-bare". A
 // legitimate disclosure ("now bare; previously nonbare") still reads correctly.
+// The fold runs BEFORE the replacer, and the order is the point (2026-08-28). This
+// normalizer's replacer keys on the ASCII spelling "non-bare"; an answer that says
+// "non‑bare" reaches the replacer unchanged, stays "non‑bare", and then matches none of
+// `not_stale_current`'s "…nonbare" alternatives — and that element is a Lacks. A missed
+// match in a NEGATED element does not read as a failure, it reads as a pass: an answer
+// that presents the superseded state as the current one is graded as an answer that did
+// not. That is the worse half of the U+2011 defect, and it is why this normalizer is fixed
+// beside lowerNorm rather than left for the next sweep to find.
 func normTemporal(s string) string {
-	s = strings.ToLower(NormalizeSpaces(s))
+	s = strings.ToLower(FoldDashes(NormalizeSpaces(s)))
 	s = strings.NewReplacer("*", "", "`", "", "_", "", "non-bare", "nonbare", "non bare", "nonbare").Replace(s)
 	return s
 }
