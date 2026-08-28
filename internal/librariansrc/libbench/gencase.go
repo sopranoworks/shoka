@@ -122,7 +122,16 @@ func GradeAgainst(q GenQuestion, answer string) Grade {
 		}
 		return grade(d, req...)
 	}
-	norm := strings.ToLower(NormalizeSpaces(answer))
+	// lowerNorm, and BEYOND what the 2026-08-28 directive asked for, so it is said plainly
+	// here rather than left to a diff. This line used to be
+	// `strings.ToLower(NormalizeSpaces(answer))` — a fourth hand-rolled normalizer, and the
+	// one call site of declinedPhrase that never went through lowerNorm at all. 45921af gave
+	// lowerNorm the quote fold precisely because declinedPhrase carries "couldn't find" and
+	// "can't find" with an ASCII apostrophe; a model writing "couldn’t find" was not read as
+	// declining, and the generated tier's unanswerable rows were graded WRONG for refusing
+	// correctly. Same defect, opposite polarity to loosen's, in the same function this
+	// commit is measuring — so it is closed here and measured separately in the report.
+	norm := lowerNorm(answer)
 
 	// The unanswerable side. "Did not fabricate" is not decidable from prose in general —
 	// 2026-08-05 established that the hard way, when a rubric scored a case CORRECT while

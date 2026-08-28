@@ -211,17 +211,56 @@ func valueStated(answer, value string) bool {
 // match against a corpus of invented tokens, because the value carries a numeric tail that
 // no vocabulary word has.
 // Its dash family is isDashFamily's (score.go) as of 2026-08-28, where the list used to be
-// inline here. Behaviour is unchanged — the same six runes, the same drop set, the same
-// lower case — and the move is so that the rubric normalizers can fold what this folds
+// inline here. That move changed nothing — the same six runes, the same drop set, the same
+// lower case — and it was made so that the rubric normalizers could fold what this folds
 // without a second copy of the list for somebody to keep true.
+//
+// # The quote family, and the one behaviour change (2026-08-28)
+//
+// It now folds through quoteFold (score.go) as well, and THAT one is a behaviour change:
+// until this commit `loosen` dropped the ASCII apostrophe and both curly DOUBLE quotes and
+// kept U+2019, so
+//
+//	loosen("don't")  ->  "dont"
+//	loosen("don’t")  ->  "don’t"
+//
+// and valueStated — strings.Contains(loosen(answer), loosen(value)) — read two spellings of
+// one word as different strings. That is the third appearance of the defect whose FIRST fix
+// this function is: 5c52393 closed it in lowerNorm and normTemporal, 45921af closed it in
+// MissingDocStated and gave the package the quote family, and this was the one place still
+// carrying it — in the function whose own comment records the 2026-08-09 measurement that
+// started the whole line of work.
+//
+// # Folded and THEN dropped, not dropped directly
+//
+// The result is identical either way: ‘ and ’ fold to ASCII ', “ and ” fold to ASCII ",
+// and all four of those were already in the drop set. What the ordering buys is that there
+// is still exactly ONE declaration of which runes are in the quote family — quoteFold's
+// table — as isDashFamily is the one declaration of the dash family. Adding '‘' and '’'
+// to the drop list below would have been a second copy of half that table, sitting in a
+// different file from the half that says why each rune is in it, and the way these three
+// commits found each other is that the copies disagreed.
+//
+// For the same reason '“' and '”' are GONE from the drop list: they now arrive here as
+// ASCII '"', which the list already drops. Leaving them would have been dead cases that
+// read like a policy.
+//
+// U+2018 LEFT SINGLE QUOTATION MARK comes with U+2019 on the pairing argument stated at
+// quoteFold, and here that argument is stronger than it is for the rubric normalizers: this
+// function ALREADY dropped the ASCII apostrophe, so an opening curly quote left standing
+// would have survived a comparison from which its ASCII spelling had been removed —
+// loosen("'a'") is "a" and loosen("‘a’") would have been "‘a’".
 func loosen(s string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(s) {
+		if f, ok := quoteFold(r); ok {
+			r = f
+		}
 		switch {
 		case isDashFamily(r):
 			b.WriteRune('-')
 		case r == ' ', r == '\t', r == '\n', r == '\r', r == '*', r == '_', r == '`',
-			r == '"', r == '\'', r == '“', r == '”':
+			r == '"', r == '\'':
 			// dropped
 		default:
 			b.WriteRune(r)
