@@ -244,11 +244,16 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 //   - Classifier: the embedding backend is the same arm — same provider, same endpoint —
 //     because the configuration holds one arm and that arm names both models.
 //
-// # What it CANNOT supply, and says so by being empty
+// # RerankURL and RerankModel come from the file, and the file leaves them empty
 //
-// RerankURL and RerankModel. That is a real
-// difference from a deployment that configures a cross-encoder, and it is stated here
-// rather than papered over with a guess.
+// The configuration has the two keys now; they are EMPTY, and empty
+// is not the same thing as absent.
+//
+// Empty is a shipped configuration: `cmd/shoka/main.go` — "Absent means absent: with no
+// rerank_url configured this returns nil" — so a gate reading this file installs a nil judge
+// and ranks by the fusion's own order, which is what a deployment configuring no
+// `rerank_url` ranks by. `testdata/embedder.yaml` cites every site and names the
+// gates that change behaviour when an operator fills the keys.
 func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	t.Helper()
 

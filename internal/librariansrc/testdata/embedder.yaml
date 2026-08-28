@@ -50,11 +50,64 @@
 # `internal/config.applyDefaults` performs for the server. A deployment that omits the key
 # gets the ceiling it actually runs with, and so does a gate.
 #
-# `rerank_url` / `rerank_model`. NOT RECOVERABLE.
-# A gate reading this file therefore gets no cross-encoder, which is a real difference from
-# a deployment that configures one — stated here rather than guessed at.
+# `rerank_url` / `rerank_model` are in the file, empty, and the section below is theirs:
+# an empty key is a shipped configuration and says something, where an absent key says
+# only that nobody has decided.
 #
 # No credential, still. See above.
+#
+# THE RERANKER'S KEYS ARE HERE, AND THEY ARE EMPTY
+#
+# WHAT THEY ARE. `internal/config/config.go:571-592`, the operator's own documentation of
+# the two keys, quoted rather than paraphrased:
+#
+#   // RerankURL addresses a dedicated cross-encoder rerank endpoint (the
+#   // /v1/rerank shape that llama.cpp, TEI and the hosted rerank APIs share).
+#   //
+#   // It is a THIRD API shape - neither chat nor embeddings - so Shoka's configured
+#   // LLM style cannot reach it and it needs its own address. Absent, which is the
+#   // default, no judge is installed and the search ranking is its fusion's own order.
+#   ...
+#   // A configured endpoint that does not answer degrades to the unreranked order
+#   // rather than failing the query, and the door logs that it degraded.
+#   RerankURL string `yaml:"rerank_url"`
+#   // RerankModel is sent as the model field when set. A single-model rerank server
+#   // needs no model and may reject one, so it is omitted when empty.
+#   RerankModel string `yaml:"rerank_model"`
+#
+# The spelling here is the same, because the reader is `libbench.LoadConfigs` and
+# `libbench.Config` (bench.go:55-56) tags them `rerank_url` and `rerank_model` too.
+#
+# EMPTY IS A REAL CONFIGURATION, NOT A DEGRADED ONE. `cmd/shoka/main.go`, at the wiring:
+# "Absent means absent: with no rerank_url configured this returns nil". A nil judge is what
+# a deployment that configures no `rerank_url` ships, and the ranking it ships with is the
+# fusion's own order. A gate reading this file today measures that arm, and measuring it is
+# not measuring a broken thing.
+#
+# WHY THE KEYS EXIST HERE AT ALL, THEN.
+#
+# WHAT FILLING THEM CHANGES, BY NAME. Every gate below reads this file through
+# `testConfiguredBackend` (testconfig_test.go) and passes these two fields into its
+# `libbench.Config`:
+#
+#   TestLibrarianGate_ProductionPath      (via gateBenchConfig, librarian_gate_test.go)
+#   TestLibrarianGate_SynthesisCases      (via gateBenchConfig)
+#   TestLibrarianGate_LiveBackend         (librarian_livegate_test.go)
+#   TestLibrarianGate_TemporalSameDay     (via runTemporalGate, librarian_livegate_test.go)
+#   TestTemporalScaleRequiresALift        (via runTemporalGate; a diagnostic, not a gate)
+#
+# Empty, each of those ranks by the fusion alone. Filled, each of them installs the
+# cross-encoder as the judge of the ranking itself, and its quality figures become figures
+# about a DIFFERENT ranking - not a better-measured one. A result taken before and a result
+# taken after are not comparable, and neither is wrong.
+#
+#   TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder (rerank_arith_gate_test.go)
+#
+# is the one that cannot run without them: its subject IS the configured judge's
+# verdicts reaching the order, so an empty address leaves it nothing to ask and it fails on
+# that rung, naming this file and this key.
+#
+# NO ADDRESS IS CHOSEN.
 #
 # ONE ARM, DELIBERATELY. The reader requires exactly one entry: a file that grew a second
 # would otherwise have its first silently chosen. The chat model and the embedder share
@@ -66,3 +119,8 @@ configs:
     base_url: "http://localhost:11434/v1"
     model: "gpt-oss:20b"
     embed_model: "nomic-embed-text"
+    # Empty deliberately. See THE RERANKER'S KEYS above: empty is a nil judge and the
+    # fusion's own order, which is a configuration Shoka ships; the operator fills these,
+    # and no address is chosen for them here.
+    rerank_url: ""
+    rerank_model: ""
