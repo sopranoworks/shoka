@@ -250,13 +250,28 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 //   - Classifier: the embedding backend is the same arm — same provider, same endpoint —
 //     because the configuration holds one arm and that arm names both models.
 //
-// # What it CANNOT supply, and says so by being empty
+// # RerankURL and RerankModel come from the file, and the file leaves them empty
 //
-// RerankURL and RerankModel. The reranker's address was not recoverable from `34e5c42^`
-// (the one candidate is a port the tree says this deployment does not configure), so the
-// configuration names none and a gate reading it gets a nil judge. That is a real
-// difference from a deployment that configures a cross-encoder, and it is named in
-// `reports/2026-08-27-the-other-eleven.md` rather than papered over with a guess.
+// They are read like every other field, as of 2026-08-28. Until then this reader dropped
+// them and said so in a paragraph headed "what it CANNOT supply": `89756a5` had deleted
+// `SHOKA_GATE_RERANK_URL` without giving the value anywhere else to live, so there was no
+// key to read and `TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder` failed on a rung
+// nothing could satisfy. The configuration has the two keys now; they are EMPTY, and empty
+// is not the same thing as absent.
+//
+// Empty is a shipped configuration: `cmd/shoka/main.go` — "Absent means absent: with no
+// rerank_url configured this returns nil" — so a gate reading this file installs a nil judge
+// and ranks by the fusion's own order, which is what a deployment configuring no
+// `rerank_url` ranks by. No address is chosen to change that: the three in the tree are
+// diagnostics', mutually inconsistent, and one is disclaimed by `34e5c42`'s own surviving
+// comment, while the GATE's was `os.Getenv("SHOKA_GATE_RERANK_URL")` with no default and so
+// was never in a source file at all. `testdata/embedder.yaml` cites every site and names the
+// gates that change behaviour when an operator fills the keys.
+//
+// Whether the empty arm matches the deployment is unknown BECAUSE THE DEPLOYMENT'S
+// CONFIGURATION IS NOT READ — a consequence of not reading it, not of a value being
+// unrecoverable, and it would hold however unambiguous the address was.
+// `reports/2026-08-27-an-endpoint-i-invented.md`.
 //
 // MaxSteps is zero for the same reason it is absent from the file: it is not a property of
 // a backend, it was not one value in `34e5c42^`, and every gate here states its own.

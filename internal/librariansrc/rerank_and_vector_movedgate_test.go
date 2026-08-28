@@ -1,5 +1,15 @@
-package librariansrc
+package librariansrc_test
 
+// It moved to the external test package on 2026-08-28, with the live cross-encoder gate it
+// shares `expectedJudgedOrder`, `recordingCrossEncoder`, `gateTFEmbedder` and `matchPaths`
+// with. `rerank_arith_gate_test.go`'s header has the whole reason; the short of it is that
+// the live gate's ladder head had to reach the test configuration's reader, the reader
+// cannot be in `package librariansrc` (an import cycle through `libbench`), and copying the
+// shared arithmetic across the boundary would have destroyed the one guarantee it exists for
+// — that the live gate and this one cannot assert two different spellings of the stage's
+// rule. Nothing about either test changed in the move except `corpus_test.go`'s three
+// helpers, which are inlined at their call sites here.
+//
 // The cross-encoder gate's and the semantic gate's our-code halves, off the ladder (the
 // 2026-08-26 directives "the ten that are left" §2 and "ask_the_librarian answers, end
 // to end, here" §3).
@@ -34,6 +44,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 )
@@ -78,8 +89,11 @@ var _ librarian.CrossEncoder = reversingJudge{}
 // per passage in passage order. That is the endpoint's behaviour and the client's, and
 // nothing here stands in for it.
 func TestGate_TheOrderOutOfTheDoorIsTheJudgesScoresOrder(t *testing.T) {
-	s := newStore(t)
-	project(t, s, "ns", "rerankmoved")
+	// corpus_test.go's newStore/project/write, inlined (see the header).
+	s, serr := storage.NewFSGitStorage(t.TempDir())
+	require.NoError(t, serr, "NewFSGitStorage")
+	t.Cleanup(func() { _ = s.Close() })
+	require.NoError(t, s.CreateProject("ns", "rerankmoved"), "CreateProject")
 	// The live gate's own six documents, so the two gates rank the same corpus.
 	docs := map[string]string{
 		"notes/lunch.md":        "The cafeteria rotates its lunch menu weekly, repository of soups and layout of trays decided by the kitchen.",
@@ -90,7 +104,8 @@ func TestGate_TheOrderOutOfTheDoorIsTheJudgesScoresOrder(t *testing.T) {
 		"design/repo-layout.md": "GitCote repositories are stored bare, and that is decided in the storage layer's repository layout, documented here.",
 	}
 	for path, content := range docs {
-		write(t, s, "ns", "rerankmoved", path, content)
+		_, werr := s.WriteFileVersioned("ns", "rerankmoved", path, content, "")
+		require.NoError(t, werr, path)
 	}
 	require.True(t, s.WaitForWAL(30*time.Second), "WAL drain")
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: gateTFEmbedder{dims: 256}, Model: "gate-tf-256"})
@@ -160,16 +175,21 @@ func TestGate_TheOrderOutOfTheDoorIsTheJudgesScoresOrder(t *testing.T) {
 // neither is the adapter dropping a fact the path already had.
 func TestGate_AVectorHitCarriesItsCosineThroughTheCorpusAdapter(t *testing.T) {
 	ctx := context.Background()
-	s := newStore(t)
-	project(t, s, "ns", "vecmoved")
+	// corpus_test.go's newStore/project/write, inlined (see the header).
+	s, serr := storage.NewFSGitStorage(t.TempDir())
+	require.NoError(t, serr, "NewFSGitStorage")
+	t.Cleanup(func() { _ = s.Close() })
+	require.NoError(t, s.CreateProject("ns", "vecmoved"), "CreateProject")
 
 	// Three documents on unrelated subjects, as the live gate has.
-	write(t, s, "ns", "vecmoved", "cooking.md",
-		"Recipe for chocolate cake: mix flour, sugar, cocoa, eggs, and butter. Bake at 350F for 30 minutes.")
-	write(t, s, "ns", "vecmoved", "programming.md",
-		"Go's goroutines provide lightweight concurrency. Use channels for communication between goroutines.")
-	write(t, s, "ns", "vecmoved", "gardening.md",
-		"Plant tomatoes in spring after the last frost. Water regularly and provide full sunlight.")
+	for path, content := range map[string]string{
+		"cooking.md":     "Recipe for chocolate cake: mix flour, sugar, cocoa, eggs, and butter. Bake at 350F for 30 minutes.",
+		"programming.md": "Go's goroutines provide lightweight concurrency. Use channels for communication between goroutines.",
+		"gardening.md":   "Plant tomatoes in spring after the last frost. Water regularly and provide full sunlight.",
+	} {
+		_, werr := s.WriteFileVersioned("ns", "vecmoved", path, content, "")
+		require.NoError(t, werr, path)
+	}
 	require.True(t, s.WaitForWAL(30*time.Second), "WAL drain")
 
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: gateTFEmbedder{dims: 256}, Model: "gate-tf-256"})
@@ -189,7 +209,7 @@ func TestGate_AVectorHitCarriesItsCosineThroughTheCorpusAdapter(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	corpus := NewCorpus(s, "ns", "vecmoved").WithVectorSearch(s)
+	corpus := librariansrc.NewCorpus(s, "ns", "vecmoved").WithVectorSearch(s)
 	// The query is the cooking document's own vocabulary. With a hash embedder that is
 	// the only kind of nearness there is, and it is deliberately NOT called semantic:
 	// what is under test is that the cosine is computed, carried and attached, not that

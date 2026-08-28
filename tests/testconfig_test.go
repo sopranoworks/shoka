@@ -61,9 +61,14 @@ const testBackendConfigPath = "../internal/librariansrc/testdata/embedder.yaml"
 // reachability, and residency READ BEFORE any generation and never satisfied by one.
 //
 // RequestTimeout is RESOLVED the way the server resolves it: an omitted value becomes
-// `livecfg.DefaultRequestTimeout`. RerankURL and RerankModel are empty because the
-// reranker's address was not recoverable from `34e5c42^`, which is a real difference from a
-// deployment that configures a cross-encoder and is reported rather than guessed at.
+// `livecfg.DefaultRequestTimeout`. RerankURL and RerankModel are READ from the file as of
+// 2026-08-28, like every other field, and the file leaves them empty: an empty `rerank_url`
+// is a nil judge and the fusion's own order, which is a configuration Shoka ships
+// (`cmd/shoka/main.go`, "Absent means absent"). No address is chosen — the three in the tree
+// are diagnostics' and the gate's own was never in a source file — so whether this matches a
+// deployment that configures a cross-encoder is unknown because the deployment's
+// configuration is not read. `internal/librariansrc/testdata/embedder.yaml` holds the keys
+// and the whole account.
 func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	t.Helper()
 
@@ -162,6 +167,8 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 		BaseURL:        cfg.BaseURL,
 		Model:          cfg.Model,
 		MaxSteps:       cfg.MaxSteps,
+		RerankURL:      cfg.RerankURL,
+		RerankModel:    cfg.RerankModel,
 		RequestTimeout: timeout,
 		Classifier: livecfg.Embeddings{
 			Enabled:  cfg.EmbedModel != "",
