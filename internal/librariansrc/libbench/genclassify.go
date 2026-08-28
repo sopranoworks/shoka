@@ -210,13 +210,18 @@ func valueStated(answer, value string) bool {
 // "siala- 8978" and "siala -8978" compare equal to "siala-8978"; it cannot create a false
 // match against a corpus of invented tokens, because the value carries a numeric tail that
 // no vocabulary word has.
+// Its dash family is isDashFamily's (score.go) as of 2026-08-28, where the list used to be
+// inline here. Behaviour is unchanged — the same six runes, the same drop set, the same
+// lower case — and the move is so that the rubric normalizers can fold what this folds
+// without a second copy of the list for somebody to keep true.
 func loosen(s string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(s) {
-		switch r {
-		case '‐', '‑', '‒', '–', '—', '−':
+		switch {
+		case isDashFamily(r):
 			b.WriteRune('-')
-		case ' ', '\t', '\n', '\r', '*', '_', '`', '"', '\'', '“', '”':
+		case r == ' ', r == '\t', r == '\n', r == '\r', r == '*', r == '_', r == '`',
+			r == '"', r == '\'', r == '“', r == '”':
 			// dropped
 		default:
 			b.WriteRune(r)

@@ -205,8 +205,18 @@ type Rubricked interface {
 	Rubric() Rubric
 }
 
-// lowerNorm is the normalizer almost every case grades under.
-func lowerNorm(s string) string { return strings.ToLower(NormalizeSpaces(s)) }
+// lowerNorm is the normalizer almost every case grades under: lower case, one ASCII
+// space for every Unicode space, and one ASCII hyphen for every Unicode dash.
+//
+// FoldDashes joined it on 2026-08-28. Without it, no hyphenated alternative in any rubric
+// could match this model's output — `oom`'s "out-of-memory", `revert`'s "score-ranked",
+// `reimpl`'s "re-implement" and "memory-optimised", every ISO date — because gpt-oss types
+// compound words, identifiers and dates with U+2011 NON-BREAKING HYPHEN. Measured in
+// reports/2026-08-27-the-twelve-with-the-reranker.md §5.1, where mmlu-multifact's `oom`
+// scored false against an answer that says "out‑of‑memory crashes (memory usage > 4 GB)".
+// What it folds, what it deliberately does not, and why that is not `loosen`'s fold
+// wholesale, is at FoldDashes (score.go).
+func lowerNorm(s string) string { return strings.ToLower(FoldDashes(NormalizeSpaces(s))) }
 
 // --- element constructors ----------------------------------------------------------
 
