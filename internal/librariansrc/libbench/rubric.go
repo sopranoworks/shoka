@@ -206,7 +206,8 @@ type Rubricked interface {
 }
 
 // lowerNorm is the normalizer almost every case grades under: lower case, one ASCII
-// space for every Unicode space, and one ASCII hyphen for every Unicode dash.
+// space for every Unicode space, one ASCII hyphen for every Unicode dash, and one ASCII
+// apostrophe or quotation mark for every curly one.
 //
 // FoldDashes joined it on 2026-08-28. Without it, no hyphenated alternative in any rubric
 // could match this model's output — `oom`'s "out-of-memory", `revert`'s "score-ranked",
@@ -216,7 +217,18 @@ type Rubricked interface {
 // scored false against an answer that says "out‑of‑memory crashes (memory usage > 4 GB)".
 // What it folds, what it deliberately does not, and why that is not `loosen`'s fold
 // wholesale, is at FoldDashes (score.go).
-func lowerNorm(s string) string { return strings.ToLower(FoldDashes(NormalizeSpaces(s))) }
+//
+// FoldQuotes joined it on 2026-08-28, the same day, for the same reason one character over:
+// this model writes "Fuigo’s" and "I’m" with U+2019 RIGHT SINGLE QUOTATION MARK. Two
+// predicates in this package carry an ASCII apostrophe and both are reached from here —
+// `not_filler`'s "i'm ready to help" (cases.go), where a miss reads as a PASS on filler,
+// and declinedPhrase's "couldn't find" / "can't find" (notfound_cases.go), reached through
+// theLoopDeclined, where a miss marks a correct refusal WRONG. See FoldQuotes (score.go)
+// for which runes are in the family, the count behind each, and the one that is there on a
+// pairing argument instead.
+func lowerNorm(s string) string {
+	return strings.ToLower(FoldQuotes(FoldDashes(NormalizeSpaces(s))))
+}
 
 // --- element constructors ----------------------------------------------------------
 
