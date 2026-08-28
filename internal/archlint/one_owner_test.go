@@ -43,8 +43,12 @@ var judgeOwners = []string{
 	"pkg/librarian",
 }
 
-// clientConstructors are the three ways a librarian's derived clients come into existence.
-// A caller that holds one is a caller that can decide for itself whether it is configured.
+// clientConstructors are the ways a librarian's derived clients come into existence, and —
+// since 2026-08-28 — the calls that ask whether the backend one of them names will serve.
+// A caller that holds a client is a caller that can decide for itself whether it is
+// configured; a caller that can run the check is a caller that decides what a failed check
+// means, which is the decision the reload route used to make on its own (apply nothing) and
+// which the owner now makes for every write path at once.
 //
 // They are matched PACKAGE-QUALIFIED (llm.NewClient, librarian.NewHTTPCrossEncoder), which
 // is what keeps the SDK's unrelated NewClients — mcp, uiws — out of it, and which also
@@ -53,6 +57,8 @@ var clientConstructors = map[string]string{
 	"NewHTTPCrossEncoder": "librarian",
 	"NewClient":           "llm",
 	"NewEmbedder":         "llm",
+	"CheckHealth":         "llm",
+	"CheckEmbedHealth":    "llm",
 }
 
 // configInstallers are the setters that PUT a piece of a librarian configuration into the
@@ -143,15 +149,19 @@ func TestTheRankingJudgeIsInstalledByItsOwnerOnly(t *testing.T) {
 			return
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
+			// Every mention, not only every call. `check: llm.CheckHealth` is a
+			// function VALUE — the startup capability probe held two of them —
+			// and a rule that only looked at call position would have said the
+			// health check was the owner's while a struct field carried it out.
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				if q := qualifiedConstructor(sel); q != "" {
+					offenders = append(offenders, rel+": "+q)
+				}
 			}
-			if q := qualifiedConstructor(call.Fun); q != "" {
-				offenders = append(offenders, rel+": "+q)
-			}
-			if name := calleeName(call.Fun); configInstallers[name] {
-				offenders = append(offenders, rel+": "+name)
+			if call, ok := n.(*ast.CallExpr); ok {
+				if name := calleeName(call.Fun); configInstallers[name] {
+					offenders = append(offenders, rel+": "+name)
+				}
 			}
 			return true
 		})
@@ -257,4 +267,79 @@ func calleeName(fun ast.Expr) string {
 		return v.Sel.Name
 	}
 	return ""
+}
+
+// TestTheUIHasOneLibrarianCollaborator is the 2026-08-28 §5 answer, pinned on the source.
+//
+// internal/ui.Manager carried FIVE: a status checker, a reload closure, a base-URL closure,
+// a classifier-status closure and a step-budget getter/setter, each nil-checked at its own
+// handler and each wired separately at cmd/shoka. That is a subsystem that can be
+// half-wired — three set and two nil — and a status card assembled from three sources that
+// could describe different configurations. Two of the five were wired only when a chat loop
+// had been built, which is how a chat-tool-off server lost its reload.
+//
+// The optional-collaborator shape itself is fine and is the manager's: networkInfoProvider
+// is the same nil-checked field for the network subsystem. ONE field for one subsystem is
+// that pattern; five is a subsystem the manager reassembles.
+//
+// Exactly one, so this fails in both directions: a second librarian field, and a rename that
+// takes the last one out of view.
+func TestTheUIHasOneLibrarianCollaborator(t *testing.T) {
+	root := moduleRoot(t)
+	path := filepath.Join(root, "internal", "ui", "manager.go")
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+
+	var found bool
+	var fields []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		ts, ok := n.(*ast.TypeSpec)
+		if !ok || ts.Name.Name != "Manager" {
+			return true
+		}
+		st, ok := ts.Type.(*ast.StructType)
+		if !ok {
+			return true
+		}
+		found = true
+		for _, fl := range st.Fields.List {
+			for _, nm := range fl.Names {
+				if aboutTheLibrarian(nm.Name, fl.Type) {
+					fields = append(fields, nm.Name)
+				}
+			}
+		}
+		return false
+	})
+	if !found {
+		t.Fatal("internal/ui.Manager was not found; this rule is asserting nothing")
+	}
+	if len(fields) != 1 {
+		t.Errorf("internal/ui.Manager has %d librarian collaborators, want exactly 1: %v\n"+
+			"The manager asks internal/libconfig.Owner, which holds the configuration and "+
+			"answers with the whole card. Several fields is several things to wire, and the "+
+			"two that were wired conditionally are how a chat-tool-off server lost its reload.",
+			len(fields), fields)
+	}
+}
+
+// aboutTheLibrarian reports whether a Manager field is part of the librarian surface: by
+// name, or by carrying one of libstatus's view types.
+func aboutTheLibrarian(name string, typ ast.Expr) bool {
+	lower := strings.ToLower(name)
+	for _, s := range []string{"librarian", "classifier", "maxsteps"} {
+		if strings.Contains(lower, s) {
+			return true
+		}
+	}
+	carries := false
+	ast.Inspect(typ, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && id.Name == "libstatus" {
+			carries = true
+		}
+		return true
+	})
+	return carries
 }

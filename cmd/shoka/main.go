@@ -27,7 +27,6 @@ import (
 	"github.com/sopranoworks/shoka/internal/httplog"
 	"github.com/sopranoworks/shoka/internal/identity"
 	"github.com/sopranoworks/shoka/internal/libconfig"
-	"github.com/sopranoworks/shoka/internal/libstatus"
 	"github.com/sopranoworks/shoka/internal/metrics"
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/scopeclean"
@@ -43,7 +42,6 @@ import (
 	"github.com/sopranoworks/shoka/pkg/auth"
 	"github.com/sopranoworks/shoka/pkg/authapi"
 	"github.com/sopranoworks/shoka/pkg/librarian"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/mcpserve"
 	"github.com/sopranoworks/shoka/pkg/oauth"
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
@@ -285,7 +283,7 @@ func main() {
 	// registration has built it), WHICH store, WHICH settings file. It used to be handed
 	// the three constructors as well, which meant building a client, an embedder and a
 	// judge still lived here and the owner called out to it.
-	libOwner := libconfig.New(nil, s, libSettings, logger)
+	libOwner := libconfig.New(*configPath, nil, s, libSettings, logger)
 
 	// The web UI's saved values win over the file's. This is the ONE statement of that
 	// rule; it was written out three times, in three different words, in this function
@@ -295,14 +293,6 @@ func main() {
 		cfg.Librarian.MaxSteps = resolved.MaxSteps
 		cfg.Librarian.BaseURL = resolved.BaseURL
 	}
-
-	// ask_the_librarian setup validation (B-73): a cached health checker shared by
-	// the startup check and the WebUI status (with manual refresh). When the LLM is
-	// configured, run ONE minimal health-check at startup — non-blocking (in a
-	// goroutine) so a slow/unreachable endpoint never delays serving — and log the
-	// outcome. The WebUI reads the cached snapshot; a refresh re-runs the check.
-	libHealth := libstatus.New(llmConfig(cfg))
-	uim.SetLibrarianStatus(libHealth)
 
 	// Migration (warn-then-require): a configured librarian block with NO explicit
 	// `librarian.enabled` still runs, but says so loudly. Presence-implies-enabled
@@ -319,30 +309,13 @@ func main() {
 	// is bound (the Web/MCP/metrics binds all happen further down). A declared
 	// capability that cannot be used aborts the start with a non-zero exit and a
 	// message naming the cause, rather than serving in a broken state.
-	if err := verifyDeclaredCapabilities(ctx, declaredProbes(cfg),
+	if err := verifyDeclaredCapabilities(ctx, declaredProbes(cfg, libOwner),
 		cfg.Librarian.StartupProbeTimeout.Std(), logger, sleepCtx); err != nil {
 		// stderr as well as the log: the operator watching a start must see this
 		// even when logs go to a file. Nothing has been bound at this point.
 		fmt.Fprintln(os.Stderr, "fatal:", err)
 		logger.Error("startup aborted: a declared capability is not usable", "error", err.Error())
 		os.Exit(1)
-	}
-
-	// Seed the status card from the startup check. For a DECLARED librarian the
-	// probe above already passed, so this records "ready" without a second call;
-	// for the inferred (migration) case it keeps today's non-blocking probe so a
-	// slow/unreachable endpoint never delays serving.
-	if cfg.Librarian.LibrarianDeclared() && cfg.Librarian.LibrarianActive() {
-		libHealth.Apply(llmConfig(cfg), llm.HealthResult{Kind: llm.HealthReady})
-	} else if cfg.Librarian.LibrarianInferred() {
-		go func() {
-			snap := libHealth.Refresh(ctx)
-			if snap.Kind == string(llm.HealthReady) {
-				logger.Info("librarian: ready", "provider", snap.Provider, "model", snap.Model)
-			} else {
-				logger.Warn("librarian: not ready", "kind", snap.Kind, "provider", snap.Provider, "model", snap.Model, "detail", snap.Detail)
-			}
-		}()
 	}
 
 	// E2E port reporting (nil in production): when SHOKA_E2E_PORTS_FILE is set, each
@@ -583,22 +556,15 @@ func main() {
 	if cfg.Metrics.Addr != "" {
 		// The subsystem-health adapter joins as a third extra (2026-07-30): it reads
 		// only cached status, so a scrape originates no backend call.
-		extras := []any{uim, newSubsystemHealthAdapter(cfg, libHealth, s)}
+		extras := []any{uim, newSubsystemHealthAdapter(libOwner)}
 		if oauthStore != nil {
 			extras = append(extras, oauthStore)
 		}
 		startMetricsServer(ctx, cfg.Metrics.Addr, s, logger, extras...)
 	}
 
-	mcpServer, librarianInst := setupMCPServer(ctx, cfg, s, logger, notifyCenter, newCallHealthReporter(libHealth))
+	mcpServer, librarianInst := setupMCPServer(ctx, cfg, s, logger, notifyCenter, newCallHealthReporter(libOwner))
 
-	// Wire the librarian config-reload action (B-73 Option 2): a super-user Web-UI
-	// op re-reads the config FILE, connection-tests the new llm block, and on
-	// success swaps the live LLM client (a new model/provider) WITHOUT a restart.
-	// Persistence is the operator's edit to the authoritative YAML — Shoka never
-	// writes config. Only available when the librarian was registered at startup
-	// (the MCP tool cannot be added live). The closure lives here so internal/config
-	// never crosses into internal/ui; the manager only calls the callback.
 	// The chat loop, once the MCP registration has built it, goes to its owner — and
 	// then the whole configuration is installed, exactly once, through the one call that
 	// installs it. This nil check is about CONSTRUCTION (was a loop built at all), never
@@ -609,18 +575,21 @@ func main() {
 	}
 	libOwner.Apply(ctx, cfg)
 
-	if librarianInst != nil {
-		deps := reloadDeps{loadConfig: config.Load, checkHealth: llm.CheckHealth}
-		uim.SetLibrarianReloader(newLibrarianReloader(*configPath, libOwner, libHealth, deps))
-		uim.SetMaxStepsGetSet(maxStepsOwner{libOwner})
-		uim.SetLibrarianBaseURLSetter(newLibrarianBaseURLSetter(*configPath, libOwner, libHealth, deps))
-	}
+	// What the startup probe already established about the backend goes to the owner,
+	// which is where "is it usable, and how do we know" is answered. For a DECLARED
+	// librarian the probe above passed, so nothing is asked twice; the legacy inferred
+	// case keeps its non-blocking probe.
+	libOwner.SeedStartupHealth(ctx, cfg)
 
-	// Classifier status for the Settings → Librarian UI. Sourced from the LIVE
-	// vector-index config in storage (not the startup cfg), so a "Reload from config
-	// file" that changes the classifier endpoint is reflected here — see
-	// classifierStatusProvider.
-	uim.SetClassifierStatus(classifierStatusProvider(s))
+	// The web UI's librarian surface: status, refresh, reload from the config file, the
+	// endpoint override and the step budget. ONE collaborator, wired UNCONDITIONALLY.
+	//
+	// It used to be four, inside `if librarianInst != nil` — so a server with the chat
+	// tool switched off could not reconfigure its ranking judge or its classifier from
+	// the UI at all, though those capabilities are independent of the chat tool
+	// everywhere else and all four combinations are documented as expressible. The
+	// reload's meaning with the chat tool off is the owner's to state, and it states it.
+	uim.SetLibrarian(libOwner)
 
 	// WebUI multi-user login (B-28 stage 1): a server-level user/session store
 	// (go-git-free bbolt sibling of oauth.db) backing the /auth/* login surface. It
@@ -901,20 +870,11 @@ func toWebhookConfigs(in []config.WebhookConfig) []webhooks.Config {
 
 // llmConfig maps the Shoka config's llm block to the pkg/librarian/llm seam
 // config (the API key is not carried — the SDK reads it from the environment).
-func llmConfig(cfg *config.Config) llm.LLMConfig {
-	return llm.LLMConfig{
-		Provider:    cfg.Librarian.Provider,
-		BaseURL:     cfg.Librarian.BaseURL,
-		Model:       cfg.Librarian.Model,
-		MaxSteps:    cfg.Librarian.MaxSteps,
-		Temperature: cfg.Librarian.Temperature,
-		// The generation's ceiling. applyDefaults has already resolved an absent,
-		// zero or negative key to defaultLibrarianRequestTimeout, so this is never
-		// zero on the server path — the seam's "zero means unbounded" is for offline
-		// callers, not for a deployment.
-		RequestTimeout: cfg.Librarian.RequestTimeout.Std(),
-	}
-}
+// llmConfig stood here and is gone (2026-08-28). It was a fourth derivation of the
+// librarian's LLM configuration — the file's values, without the web UI's persisted
+// overrides folded in — read by the status card and by the startup capability probe. Both
+// ask internal/libconfig.Owner.Resolve now, which is the one statement of what a librarian
+// block means.
 
 // setupMCPServer builds the MCP server and returns it together with the
 // ask_the_librarian Librarian (nil when the LLM is not configured at startup).
@@ -1458,14 +1418,7 @@ func runServer(ctx context.Context, name string, settings config.ServerSettings,
 	return serveListener(ctx, name, ln, settings.TLS, handler, logger)
 }
 
-// maxStepsOwner adapts the librarian configuration's owner to the web UI's
-// getter/setter.
-//
-// The UI's interface predates the owner and asks for a setter that returns nothing; the
-// owner's answer — the state it installed — has no reader on that path. It also used to
-// persist the value itself, in the handler, beside the live setter: two writers for one
-// setting. The owner persists it now, and this is the only thing that calls it.
-type maxStepsOwner struct{ o *libconfig.Owner }
-
-func (m maxStepsOwner) MaxSteps() int     { return m.o.MaxSteps() }
-func (m maxStepsOwner) SetMaxSteps(n int) { _, _ = m.o.SetMaxSteps(n) }
+// maxStepsOwner stood here and is gone (2026-08-28). It adapted the owner to a web-UI
+// interface that asked for a getter and a void setter, so the manager overlaid the number
+// onto a snapshot it had read from a different collaborator. The owner answers the whole
+// card now, and internal/ui asks one thing.
