@@ -143,7 +143,7 @@ func TestGate_WrapperThatForgetsToForwardDoesNotRefuse(t *testing.T) {
 	})
 
 	assert.False(t, res.Trace.SearchExhausted, "an unmeasurable corpus must never be refused")
-	assert.Zero(t, res.Trace.CoverageRun)
+	assert.Zero(t, res.Trace.CoverageUncovered)
 	assert.ErrorIs(t, err, ErrEmptySynthesis, "it runs to exhaustion, exactly as before")
 	assert.Greater(t, client.calls, 8)
 }

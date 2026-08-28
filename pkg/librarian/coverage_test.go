@@ -135,7 +135,7 @@ func TestCoverage_RefusesAfterTwoUncovered(t *testing.T) {
 	assert.Equal(t, 2, c.searches, "it stopped at the second uncovered search, not the sixth")
 	assert.Equal(t, 2, client.calls, "and spent two model round-trips, not seven")
 	require.Len(t, res.Trace.Coverage, 2)
-	assert.Equal(t, 2, res.Trace.CoverageRun)
+	assert.Equal(t, 2, res.Trace.CoverageUncovered)
 }
 
 // TestCoverage_CoveredSearchesRunToCompletion is the other direction, and the one that
@@ -151,7 +151,7 @@ func TestCoverage_CoveredSearchesRunToCompletion(t *testing.T) {
 	assert.Equal(t, "the answer is forty", covRes.Answer, "the model's own answer")
 	assert.Equal(t, 4, cov.searches, "all four searches ran")
 	assert.Equal(t, 5, covClient.calls)
-	assert.Zero(t, covRes.Trace.CoverageRun)
+	assert.Zero(t, covRes.Trace.CoverageUncovered)
 
 	// A PARTIALLY covered search is not uncovered either: one lexical hit is enough.
 	part := &coveringCorpus{root: root, cov: SearchCoverage{Covered: 1, Total: 10, Known: true}}
@@ -184,7 +184,7 @@ func TestCoverage_CountsAreRight(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, res.Trace.Coverage, tc.wantSearches)
 			assert.Equal(t, tc.wantUncov, countUncovered(res.Trace.Coverage))
-			assert.Equal(t, tc.wantRun, res.Trace.CoverageRun)
+			assert.Equal(t, tc.wantRun, res.Trace.CoverageUncovered)
 			assert.Equal(t, tc.wantRendered, formatCoverage(res.Trace.Coverage))
 		})
 	}
@@ -230,7 +230,7 @@ func TestCoverage_NoCapabilityYieldsNoSignal(t *testing.T) {
 		assert.False(t, cv.Known, "search %d must be UNMEASURABLE, not uncovered", i)
 		assert.False(t, cv.Uncovered(), "search %d must never count as uncovered", i)
 	}
-	assert.Zero(t, res.Trace.CoverageRun, "no run can accumulate without the capability")
+	assert.Zero(t, res.Trace.CoverageUncovered, "no run can accumulate without the capability")
 	assert.Zero(t, countUncovered(res.Trace.Coverage))
 }
 

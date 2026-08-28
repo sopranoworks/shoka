@@ -23,29 +23,65 @@ import (
 //
 // # What is observed instead: LEXICAL COVERAGE
 //
-// How many of the documents a search returned were in its BM25 result set at all. A
-// consolidation statistic came first and was replaced: it reached 1 of 12 unanswerable
-// trials as shipped, could not speak before the fourth search, and was structurally blind
-// to two whole classes. Coverage is available at the FIRST search and separates the
-// planted cases far better — measured across them, the longest run of consecutive
-// uncovered searches was 0 for all ten ANSWERABLE trials and up to 3 on the unanswerable
-// side.
+// Which of a QUESTION's terms the corpus holds, and whether any it holds is a word that
+// corpus uses to distinguish one document from another. It is available at the FIRST
+// search, it is a property of the question and the corpus rather than of the returned set,
+// and no ordering, limit or reranker can move it. See coverage.go for what it measures and
+// SearchCoverage.Uncovered for the rule over one search.
 //
-// # Why a RUN of two, and not one
+// # The decision, in one sentence
+//
+// The loop declines when MORE THAN ONE of the attempt's measured searches found, among the
+// terms its corpus holds, none carrying more than half the information a term the corpus
+// does not hold at all would carry.
+//
+// It reads coverage and nothing else. The three other facts the answer carries were
+// considered and are deliberately NOT read:
+//
+//   - TRUNCATED says the seats overflowed — that there was MORE, which is not whether
+//     there was ANY. A question whose words the corpus does not use overflows nothing, and
+//     a question whose words it does use is not refused whether or not it overflowed.
+//   - SPREAD is the standard deviation of the answer's own rows' resemblance values. It is
+//     a property of the returned set, so it is exactly the kind of signal a reordering can
+//     move; and it is nil for a one-row answer, for a degraded answer and for rows with no
+//     stored vectors — absent precisely where a refusal is hardest.
+//   - THE SCORES are BM25's, which is corpus-relative: a bar on them is a constant fitted
+//     to one corpus's term distribution, which is what the 2026-08-08 measurement rejected
+//     an idf cut for. Coverage compares a question's terms against each other instead.
+//
+// A condition that reads more than it uses is a condition nobody can reason about, so
+// those three are not read.
+//
+// # There is no RUN any more, and that is the point
+//
+// It used to fire on two CONSECUTIVE uncovered searches, counted in a pair of fields on
+// this struct. Adjacency is a property of the SEQUENCE the model happened to produce, and
+// nothing about the corpus changes between two searches — so a covered search sitting
+// between two uncovered ones reset a counter for a reason that has nothing to do with
+// whether the corpus holds the material. What is counted now is how many of the attempt's
+// measured searches were uncovered, in any order, which is a statement about the set of
+// questions asked.
+//
+// Replayed over the recorded planted matrix (notfound_test.go) the two agree exactly —
+// twelve of twelve unanswerable trials fire and none of the ten answerable ones do — so
+// nothing was traded for the simplification; what changed is that `nf-adjacent-cluster`,
+// whose first search finds words and whose next two do not, is now decided by the two
+// searches that found nothing rather than by their being neighbours.
+//
+// # Why MORE THAN ONE, and not one
 //
 // A single uncovered search does not mean the corpus lacks the answer. Three colloquial
 // rephrasings of an ANSWERABLE question — "shoved aside", "chucked out", "how many tries"
 // — return zero lexical hits while the semantic half returns the answering document
-// (2026-08-05-design-first-search-signal §2). Coverage is a statement about the QUERY:
-// whether the words searched for appear in this corpus. Requiring a second consecutive
-// uncovered search is what lets a badly-phrased question recover by re-querying, which is
-// what the loop does anyway.
+// (2026-08-05-design-first-search-signal §2). Coverage is a statement about the QUERY, so
+// one query is one observation and not evidence about a corpus; requiring a second is what
+// lets a badly-worded question recover by re-querying, which is what the loop does anyway.
+// On the planted matrix one and two detect equally often, so the second is bought with no
+// loss.
+//
+// It is written as a comparison rather than as a named constant because it is not a
+// threshold to tune: it says that one observation is not evidence.
 const (
-	// uncoveredRun is how many consecutive uncovered searches constitute exhaustion.
-	// Two costs ~1.5s more than one and is what makes a poorly-worded question
-	// survivable; the extra trial that one would catch is not worth a false refusal.
-	uncoveredRun = 2
-
 	// notFoundMaxPaths bounds how many highest-ranked paths the outcome names. The
 	// point is to let an operator recognise a bad question, not to reproduce the
 	// search results.
@@ -61,32 +97,29 @@ const (
 // A nil *searchExhaustion is valid and inert — every method is nil-safe and exhausted()
 // reports false. That is the fail-open path: with detection absent, the loop and the
 // budget retry behave exactly as they did before this existed.
+//
+// It holds the observations and no verdict: `fired`, `run` and `longest` were three
+// derived fields kept in step by hand, and the decision is a fold over `obs` that costs
+// nothing to recompute.
 type searchExhaustion struct {
 	mu      sync.Mutex
 	queries []string         // every query issued, in order
 	top     []string         // the highest-ranked path of each search, in order
 	obs     []SearchCoverage // per-search coverage, in order
-	run     int              // current consecutive-uncovered run
-	longest int              // longest consecutive-uncovered run seen
-	fired   bool
 }
 
 func newSearchExhaustion() *searchExhaustion { return &searchExhaustion{} }
 
 // observe records one search: the query, the highest-ranked path, and the coverage.
 //
-// Two cases record coverage but must NOT extend a run, and both are load-bearing:
+// It records and decides nothing. Two kinds of observation say NOTHING and are counted as
+// neither evidence by exhausted(), and both are load-bearing:
 //
-//   - a search that returned NOTHING (Total 0). There was nothing to cover, and
-//     zero-results is a separate condition; conflating them would double-count it. The
-//     consequence is that a corpus sharing no vocabulary with the question — where every
-//     search comes back empty — is not reached by this rule at all.
+//   - a query with NO TERMS (Total 0). There was nothing to be covered or uncovered.
 //   - an UNMEASURABLE search (Known false): a corpus with no lexical half, or one whose
-//     index is degraded. Absent input must never look like the firing condition, which is
-//     the whole reason LexicalCoverage is optional-by-absence rather than a field.
-//
-// Neither breaks a run either. They say nothing, so they must not be read as either
-// evidence; the searches on each side stay adjacent.
+//     index is degraded, or a wrapper that does not forward the capability. Absent input
+//     must never look like the firing condition, which is the whole reason
+//     LexicalCoverage is optional-by-absence rather than a field.
 func (s *searchExhaustion) observe(query string, returned []Hit, cov SearchCoverage) {
 	if s == nil {
 		return
@@ -99,20 +132,22 @@ func (s *searchExhaustion) observe(query string, returned []Hit, cov SearchCover
 	if len(returned) > 0 {
 		s.top = append(s.top, returned[0].Path)
 	}
-	if !cov.Known || cov.Total == 0 {
-		return
-	}
-	if cov.Uncovered() {
-		s.run++
-		if s.run > s.longest {
-			s.longest = s.run
+}
+
+// verdict is the decision, over the observations and nothing else: how many searches said
+// something, how many of those said the corpus holds nothing this question is about, and
+// whether that is enough to decline.
+func (s *searchExhaustion) verdict() (measured, uncovered int, fired bool) {
+	for _, c := range s.obs {
+		if !c.Known || c.Total == 0 {
+			continue
 		}
-		if s.run >= uncoveredRun {
-			s.fired = true
+		measured++
+		if c.Uncovered() {
+			uncovered++
 		}
-		return
 	}
-	s.run = 0
+	return measured, uncovered, uncovered > 1
 }
 
 // exhausted reports whether the loop's searches have stopped finding anything.
@@ -122,19 +157,22 @@ func (s *searchExhaustion) exhausted() bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.fired
+	_, _, fired := s.verdict()
+	return fired
 }
 
-// stat returns the per-search coverage, the longest uncovered run and whether it fired,
-// for the log line emitted on EVERY question — including when coverage is full, so the
-// distribution can be watched on a new corpus rather than assumed from this one.
-func (s *searchExhaustion) stat() (obs []SearchCoverage, longest int, fired bool) {
+// stat returns the per-search coverage, how many of the measured searches were uncovered
+// and whether that fired, for the log line emitted on EVERY question — including when
+// coverage is full, so the distribution can be watched on a new corpus rather than assumed
+// from this one.
+func (s *searchExhaustion) stat() (obs []SearchCoverage, uncovered int, fired bool) {
 	if s == nil {
 		return nil, 0, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]SearchCoverage(nil), s.obs...), s.longest, s.fired
+	_, uncovered, fired = s.verdict()
+	return append([]SearchCoverage(nil), s.obs...), uncovered, fired
 }
 
 // notFoundAnswer is the outcome text.
@@ -183,10 +221,11 @@ func (s *searchExhaustion) notFoundAnswer() string {
 		}
 		fmt.Fprintf(&b, "Highest-ranked documents seen: %s\n", strings.Join(paths, ", "))
 	}
-	b.WriteString("\nThe last searches returned no document containing any of the terms " +
-		"searched for, which is what searching a corpus that does not use those words looks " +
-		"like. If the question can be put in this corpus's own vocabulary, asking again that " +
-		"way may find it. This states what was searched and what was not found; it is NOT a " +
-		"claim that the corpus does not contain the answer.")
+	b.WriteString("\nThose searches found no document containing any of the terms searched " +
+		"for that this corpus uses to tell one document from another, which is what searching " +
+		"a corpus that does not use those words looks like. If the question can be put in " +
+		"this corpus's own vocabulary, asking again that way may find it. This states what " +
+		"was searched and what was not found; it is NOT a claim that the corpus does not " +
+		"contain the answer.")
 	return b.String()
 }

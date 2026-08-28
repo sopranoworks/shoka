@@ -163,13 +163,19 @@ type Trace struct {
 	RedundantAdmissions int // admissions suppressed as already held
 	SuppressedChars     int // characters not re-sent (counted where the size was known)
 
-	// Coverage is the per-search lexical coverage and CoverageRun the longest run of
-	// consecutive uncovered searches — the statistic SearchExhausted is decided by.
-	// They are surfaced for the same reason as every other field here: facts the loop
-	// already logs, exposed so a caller reads them structurally instead of scraping
-	// slog, and so the run length can be re-judged against a real distribution.
-	Coverage    []SearchCoverage
-	CoverageRun int
+	// Coverage is the per-search lexical coverage and CoverageUncovered how many of the
+	// MEASURED searches said the corpus holds nothing this question is about — the
+	// statistic SearchExhausted is decided by. They are surfaced for the same reason as
+	// every other field here: facts the loop already logs, exposed so a caller reads
+	// them structurally instead of scraping slog, and so the rule can be re-judged
+	// against a real distribution.
+	//
+	// CoverageUncovered REPLACES CoverageRun (2026-08-28), which was the longest run of
+	// CONSECUTIVE uncovered searches. It was deleted rather than kept beside this one
+	// because the decision no longer reads adjacency and a field naming a deleted
+	// concept is a second answer to the question this one answers; see notfound.go.
+	Coverage          []SearchCoverage
+	CoverageUncovered int
 
 	ReduceDepth     int      // summarisation passes performed
 	DroppedDocs     []string // paths admitted as a marker only
@@ -693,7 +699,7 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 	// separation it rests on is a margin of one search in each direction; the only way
 	// to know whether that margin holds elsewhere is to be able to read the values off
 	// a real deployment rather than to assume they transfer.
-	cov, covRun, fired := sx.stat()
+	cov, covUncovered, fired := sx.stat()
 	// Logged on EVERY question, including when coverage is full. The distribution is what
 	// lets the run length be re-judged on a new corpus rather than assumed from the
 	// planted one, and a signal logged only when it looks interesting cannot be watched.
@@ -702,9 +708,7 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 			slog.String("question", truncate(question, 160)),
 			slog.String("per_search", formatCoverage(cov)),
 			slog.Int("searches", len(cov)),
-			slog.Int("uncovered_searches", countUncovered(cov)),
-			slog.Int("longest_uncovered_run", covRun),
-			slog.Int("fires_at", uncoveredRun),
+			slog.Int("uncovered_searches", covUncovered),
 			slog.Bool("fired", fired))
 	}
 	stripped, removals := chatleak.In(answer).Strip()
@@ -773,14 +777,14 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 		Provenance: mem.provenance(),
 		Citations:  cites,
 		Trace: Trace{
-			Steps:           lt.Steps,
-			BudgetExhausted: lt.BudgetExhausted,
-			ForcedFinal:     lt.ForcedFinal,
-			MaxContextChars: lt.MaxContextChars,
-			SearchExhausted: lt.SearchExhausted,
-			Coverage:        cov,
-			CoverageRun:     covRun,
-			StripPatterns:   patterns,
+			Steps:             lt.Steps,
+			BudgetExhausted:   lt.BudgetExhausted,
+			ForcedFinal:       lt.ForcedFinal,
+			MaxContextChars:   lt.MaxContextChars,
+			SearchExhausted:   lt.SearchExhausted,
+			Coverage:          cov,
+			CoverageUncovered: covUncovered,
+			StripPatterns:     patterns,
 
 			RetrievalConverged:  lt.RetrievalConverged,
 			DistinctDocs:        lt.DistinctDocs,

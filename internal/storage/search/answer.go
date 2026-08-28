@@ -91,6 +91,35 @@ type Coverage struct {
 	Present []string // query terms that occur somewhere in the corpus
 	Absent  []string // query terms that occur nowhere in it
 	Known   bool     // false ⇒ no measurement was possible; the slices mean nothing
+
+	// IDFPresent is the most informative PRESENT term's idf, and IDFAbsent is the idf
+	// a term this corpus does not hold at all carries. Both are the ranker's own
+	// instrument (lexical.go, idfOf) — no second notion of importance is introduced —
+	// and they are here because Present alone cannot answer what a reader of coverage
+	// actually asks.
+	//
+	// # Why the term LISTS are not enough
+	//
+	// "Which terms does the corpus hold" and "does the corpus hold anything this
+	// question is ABOUT" are different questions, and function words make them diverge:
+	// measured 2026-08-28 over the eleven planted not-found corpora, five of the six
+	// UNANSWERABLE questions have present terms — "the", "to", "and", "it", and one
+	// content word that every document happens to carry — so a rule reading only
+	// len(Present) sees them as covered. The same measurement separates cleanly on
+	// informativeness: every present term of an unanswerable question sits at idf
+	// 0.001–0.081, and every answerable question has one at 3.718–5.591, against an
+	// absent term's 2.639–6.690.
+	//
+	// A caller comparing the two therefore compares a question's own terms against each
+	// other, on this corpus's own scale, rather than against a constant fitted to one
+	// corpus's df distribution — which is the shape QueryTermStats was written for and
+	// the reason the 2026-08-08 measurement rejected an idf cut.
+	//
+	// IDFPresent is 0 when the corpus holds none of the terms, which is the same thing
+	// the empty Present slice says and is the strongest form of the signal. Both are 0
+	// when Known is false, where they mean nothing, exactly as the slices do.
+	IDFPresent float64
+	IDFAbsent  float64
 }
 
 // or is this coverage, or the other one when this is no measurement.

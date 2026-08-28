@@ -664,6 +664,11 @@ func (st *lexicalStats) termCoverage(qterms []string) TermCoverage {
 // source answered.
 func coverageOf(src termSource, qterms []string) TermCoverage {
 	cov := TermCoverage{Known: true}
+	// What a term this corpus does not hold at all would carry. It is the top of this
+	// question's own scale and it is the same for every absent term, because idf is a
+	// function of df and every absent term has df 0 — so one call answers it, and no
+	// constant enters.
+	cov.IDFAbsent = idfForDF(src, 0)
 	seen := map[string]bool{}
 	for _, t := range qterms {
 		if seen[t] {
@@ -672,6 +677,13 @@ func coverageOf(src termSource, qterms []string) TermCoverage {
 		seen[t] = true
 		if src.df(t) > 0 {
 			cov.Present = append(cov.Present, t)
+			// The most informative term the corpus HOLDS. A max and not a sum: the
+			// question is whether the corpus holds anything this question is about,
+			// and one such term is enough to answer it — summing would let a handful
+			// of function words out-vote it in either direction.
+			if idf := idfOf(src, t); idf > cov.IDFPresent {
+				cov.IDFPresent = idf
+			}
 		} else {
 			cov.Absent = append(cov.Absent, t)
 		}
@@ -740,8 +752,16 @@ func (st *lexicalStats) idf(term string) float64 { return idfOf(st, term) }
 
 // idfOf is BM25's inverse document frequency, over whichever source answered.
 func idfOf(src termSource, term string) float64 {
+	return idfForDF(src, src.df(term))
+}
+
+// idfForDF is the same logarithm as a function of the document frequency alone, so a
+// caller that needs what a df it does NOT have a term for would score — coverageOf, for
+// the top of a question's own scale — asks for it directly instead of looking up a term
+// chosen for having no postings.
+func idfForDF(src termSource, df int) float64 {
 	n, _ := src.corpus()
-	d := float64(src.df(term))
+	d := float64(df)
 	return math.Log(1 + (float64(n)-d+0.5)/(d+0.5))
 }
 
