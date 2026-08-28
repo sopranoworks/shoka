@@ -4,15 +4,15 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
-
-	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
-// controlTokenLeak is librarian.LeaksControlToken as of 2026-08-28. It used to be a second
-// `regexp.MustCompile("<\\|[^|]*\\|>")` declared here, character for character the same as
-// loop.go's, with a comment saying so — "the same pattern the gate tests and the librarian's
-// own strip use". A copy whose comment says it is a copy is still a copy.
-func controlTokenLeak(s string) bool { return librarian.LeaksControlToken(s) }
+// The control-token question is librarian.LeaksControlToken, called at each site.
+//
+// A second `regexp.MustCompile("<\\|[^|]*\\|>")` was declared here until 2026-08-28,
+// character for character the same as loop.go's, with a comment saying so — "the same pattern
+// the gate tests and the librarian's own strip use". A copy whose comment says it is a copy is
+// still a copy. No local alias replaced it either: an alias is a second name, and a break that
+// re-pointed one elsewhere in this sweep was noticed by nothing.
 
 // harmonyMarkerRe is the bench's harmony detector, and it STAYS separate from the
 // librarian's stripper. The two are different facts, and this is what each is.

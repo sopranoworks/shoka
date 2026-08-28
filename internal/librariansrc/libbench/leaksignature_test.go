@@ -116,8 +116,8 @@ func TestTheControlTokenQuestionIsAskedOnce(t *testing.T) {
 		{"a | pipe and an <angle> bracket", false},
 		{"【docs/OPERATIONS.md†L1-L2】", false},
 	} {
-		if got := controlTokenLeak(c.text); got != c.want {
-			t.Errorf("controlTokenLeak(%q) = %v, want %v", c.text, got, c.want)
+		if got := librarian.LeaksControlToken(c.text); got != c.want {
+			t.Errorf("librarian.LeaksControlToken(%q) = %v, want %v", c.text, got, c.want)
 		}
 		if got := librarian.LeaksControlToken(c.text); got != c.want {
 			t.Errorf("librarian.LeaksControlToken(%q) = %v, want %v", c.text, got, c.want)
