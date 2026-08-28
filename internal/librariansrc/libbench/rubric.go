@@ -209,33 +209,30 @@ type Rubricked interface {
 	Rubric() Rubric
 }
 
-// lowerNorm is the normalizer almost every case grades under: lower case, one ASCII
-// space for every Unicode space, one ASCII hyphen for every Unicode dash, and one ASCII
-// apostrophe or quotation mark for every curly one.
+// lowerNorm is the normalizer almost every case grades under: textfold.Lower, taken as a
+// string.
 //
-// The fold joined it on 2026-08-28. Without it, no hyphenated alternative in any rubric
-// could match this model's output — `oom`'s "out-of-memory", `revert`'s "score-ranked",
-// `reimpl`'s "re-implement" and "memory-optimised", every ISO date — because gpt-oss types
-// compound words, identifiers and dates with U+2011 NON-BREAKING HYPHEN. Measured in
-// reports/2026-08-27-the-twelve-with-the-reranker.md §5.1, where mmlu-multifact's `oom`
-// scored false against an answer that says "out‑of‑memory crashes (memory usage > 4 GB)".
-// What it folds, what it deliberately does not, and why that is not `loosen`'s fold
-// wholesale, is at score.go's block comment; which runes are in each family, and why, is at
-// textfold.IsDash and textfold.QuoteFold.
+// What it folds, and why, is at textfold.Lower; which runes are in each family, and why, is
+// at textfold's isDash and quoteFold. It was three lines of hand-rolled composition here
+// until 2026-08-28 — ToLower over a fold over a space fold — and the composition is the
+// thing that moved: a caller that has to remember three steps is a caller that forgets one,
+// which is what `normTemporal`, `loosen` and `MissingDocStated` each did, in a different
+// place, on a different day.
 //
-// The quote half joined it on 2026-08-28, the same day, for the same reason one character over:
-// this model writes "Fuigo’s" and "I’m" with U+2019 RIGHT SINGLE QUOTATION MARK. Two
-// predicates in this package carry an ASCII apostrophe and both are reached from here —
-// `not_filler`'s "i'm ready to help" (cases.go), where a miss reads as a PASS on filler,
-// and declinedPhrase's "couldn't find" / "can't find" (notfound_cases.go), reached through
-// theLoopDeclined, where a miss marks a correct refusal WRONG.
+// # The seam this does NOT close, named rather than left to a diff
 //
-// textfold.Both is ONE pass over the string folding both families; it replaced
-// FoldQuotes(FoldDashes(...)) on 2026-08-28 when the families moved out of this package, and
-// it is the same mapping because no rune is in both families.
-func lowerNorm(s string) string {
-	return strings.ToLower(textfold.Both(NormalizeSpaces(s)))
-}
+// It hands back a STRING, because `Rubric.Norm` is `func(string) string` and
+// `RubricElement.Present` is `func(norm string) bool`, so an element's alternatives are
+// compared against it by `strings.Contains` at a call site the fold cannot reach. Making
+// that seam type-safe means `Present` taking a `textfold.Norm`, which means splitting the
+// signature — `Raw` elements are handed the answer itself, not a normalized form — and
+// rewriting every element constructor and every case file with it. That is a change larger
+// than the directive this was done under; see reports/2026-08-28-encapsulate-them.md §3.4.
+//
+// What stands in for it is TestEveryRubricAlternativeIsAlreadyFolded: an alternative the
+// fold would CHANGE is an alternative that can never match a folded answer, and that is
+// checkable over the whole registry without touching a signature.
+func lowerNorm(s string) string { return textfold.Lower(s).String() }
 
 // --- element constructors ----------------------------------------------------------
 

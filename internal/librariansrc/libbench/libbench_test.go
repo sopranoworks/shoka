@@ -192,13 +192,19 @@ func TestSummarizeAndDiff(t *testing.T) {
 
 // --- LoadConfigs default ---
 
-// TestNormalizeSpaces pins the U+202F / U+00A0 → ASCII-space fold gpt-oss needs
-// (moved from the gate test's TestGateNormalizeSpaces).
+// TestNormalizeSpaces pins the U+202F / U+00A0 → ASCII-space fold gpt-oss needs (moved from
+// the gate test's TestGateNormalizeSpaces).
+//
+// It used to call this package's own NormalizeSpaces. That function is gone: the space fold
+// is inside textfold.Lower, because it was the third step every comparison normalizer had to
+// remember and one of them did not. What it checks is unchanged — the narrow no-break space
+// inside a date, the no-break space inside a version — and it asks through the normalizer
+// this package actually grades with.
 func TestNormalizeSpaces(t *testing.T) {
-	if got := NormalizeSpaces("July 3, 2026"); got != "July 3, 2026" {
+	if got := lowerNorm("July\u202f3, 2026"); got != "july 3, 2026" {
 		t.Errorf("U+202F not normalized: %q", got)
 	}
-	if got := NormalizeSpaces("Go 1.26.2"); got != "Go 1.26.2" {
+	if got := lowerNorm("Go\u00a01.26.2"); got != "go 1.26.2" {
 		t.Errorf("U+00A0 not normalized: %q", got)
 	}
 }

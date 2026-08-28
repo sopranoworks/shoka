@@ -2,7 +2,6 @@ package libbench
 
 import (
 	"strings"
-	"unicode"
 )
 
 // The chat-template leak question — at every width — is pkg/librarian/chatleak's, as of
@@ -26,25 +25,18 @@ import (
 // looks like: a second name for a question the type answers, available to drift the moment
 // somebody gives it a slightly different body.
 
-// NormalizeSpaces replaces every Unicode whitespace rune (U+202F, U+00A0, …) with
-// an ASCII space so keyword matching works regardless of the model's output
-// encoding (gpt-oss emits U+202F narrow no-break spaces).
-func NormalizeSpaces(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
-			return ' '
-		}
-		return r
-	}, s)
-}
-
 // The dash and quote families this package folds are textfold's, as of 2026-08-28.
 //
 // `isDashFamily`, `FoldDashes`, `quoteFold`, `isQuoteFamily` and `FoldQuotes` were declared
 // here and are gone. Three normalizers reach the fold — `loosen` (genclassify.go),
 // `lowerNorm` (rubric.go) and `normTemporal` (cases.go) — and all three now call
-// `pkg/librarian/textfold` directly. NormalizeSpaces above stays here: it is not a Unicode
-// family, it is "every space becomes an ASCII one", and no second copy of it exists.
+// `pkg/librarian/textfold` directly — and, since this commit, they do not compose the fold
+// at all: they ask textfold.Lower or textfold.Loose for a normalized value.
+//
+// `NormalizeSpaces` went with them. Its own comment said it stayed here because "it is not a
+// Unicode family, it is every space becomes an ASCII one" — true of what it is, and wrong
+// about where it goes. It was the third thing every comparison normalizer had to remember to
+// apply, and remembering was the defect.
 //
 // # Two runes joined the families in the move, and both change what this package grades
 //
@@ -60,18 +52,22 @@ func NormalizeSpaces(s string) string {
 //     in one model's answers and nobody had counted this one.
 //
 // Both are merged in, the widening is measured per row in the same commit, and the argument
-// for taking the longer list in each case is at textfold.IsDash and textfold.QuoteFold: a
-// Unicode family's membership is a Unicode question, not a record of one model's typography.
+// for taking the longer list in each case is at textfold's isDash and quoteFold — unexported
+// since 2026-08-28, because a caller that can ask "is this a dash" is a caller that decides
+// for itself what to do about it, which is what three of four spellings of `corpusExt` got
+// wrong. A Unicode family's membership is a Unicode question, not a record of one model's
+// typography, and it is now a question nothing outside textfold can ask.
 //
 // # What the fold still does NOT do, because that part was a decision
 //
-// It drops nothing. `loosen` folds AND drops every space, tab, newline, asterisk,
-// underscore, backtick and quote; the rubric normalizers keep their whitespace exactly as it
-// was. Two reasons, the first structural:
+// It drops nothing. textfold.Loose folds AND drops every space, tab, newline, asterisk,
+// underscore, backtick and quote; the rubric normalizers (textfold.Lower) keep their
+// whitespace exactly as it was. Two reasons, the first structural:
 //
-//   - `loosen` is applied to BOTH sides of its comparison — strings.Contains(loosen(answer),
-//     loosen(value)) — so dropping spaces from the answer is matched by dropping them from
-//     the wanted string. A Rubric normalizes ONE side: an element's alternatives are string
+//   - textfold.Loose is applied to BOTH sides of its comparison — Loose(answer).Contains(value),
+//     which folds the needle with the normalizer that produced the haystack — so dropping
+//     spaces from the answer is matched by dropping them from the wanted string. A Rubric
+//     normalizes ONE side: an element's alternatives are string
 //     literals in cases.go and are never normalized. Drop spaces here and "out of memory",
 //     "rolled back", "new implementation", "priority queue", "phase 2" and "code review"
 //     stop matching anything at all.
@@ -84,7 +80,7 @@ func NormalizeSpaces(s string) string {
 // # Why the fold exists at all, kept because it is the measurement
 //
 // The same defect was measured three times on this model before it was one function.
-// `loosen`'s own comment records the first: of 27 failed answerable rows, 21 named the
+// textfold.Loose's own comment records the first: of 27 failed answerable rows, 21 named the
 // planted value correctly and were marked wrong, and "the number said nothing about the
 // librarian at all". `citations.go` records the second: of 25 paths marked "no such document
 // in this project", 25 were documents that run had itself read. The third is

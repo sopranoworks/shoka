@@ -19,28 +19,40 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
 )
 
-// dashFamily and quoteFamily are DERIVED from the one declaration rather than written out.
+// familyFolding is DERIVED from the one declaration rather than written out, and it is
+// derived through the type's PUBLIC surface: textfold exports no predicate any more, so the
+// rule asks the same question every caller asks — what does the fold do to this rune — and
+// reads the family out of the answers.
 //
 // A rule against second copies that carried its own copy of the list would be the third, and
 // it would be the copy nobody thought to check: the two lists this rule exists to prevent
 // were themselves written by people who had every intention of keeping them in step. So the
-// families are read back out of textfold's own predicates, over the Basic Multilingual
-// Plane, and adding a rune there arms this check for it automatically.
+// families are read back out of textfold.Lower over the Basic Multilingual Plane, and adding
+// a rune there arms this check for it automatically.
+//
+// It asks for the runes that fold TO a given ASCII character rather than for "everything the
+// fold touches", because the fold also normalizes whitespace and lowercases, and a rule that
+// banned three Unicode space literals in one file would be banning something else.
 //
 // A file is a second declaration when it names three or more members of a family as rune
 // literals in CODE. Three and not one, because a single member appears legitimately —
-// `NormalizeSpaces` names U+202F, `citations_test.go` builds a fixture with U+2015, and a
-// comment quoting one rune is not a table.
-func familyOf(is func(rune) bool) []rune {
+// `citations_test.go` builds a fixture with U+2015, and a comment quoting one rune is not a
+// table.
+func familyFolding(to rune) []rune {
 	var out []rune
 	for r := rune(0); r < 0xFFFF; r++ {
-		if is(r) {
+		if r == to || unicode.IsSpace(r) {
+			continue
+		}
+		if textfold.Lower(string(r)).String() == string(to) {
 			out = append(out, r)
 		}
 	}
@@ -62,14 +74,15 @@ func TestTheUnicodeFamiliesAreDeclaredOnce(t *testing.T) {
 	for _, fam := range []struct {
 		name  string
 		runes []rune
-	}{{"dash", familyOf(textfold.IsDash)}, {"quote", familyOf(textfold.IsQuote)}} {
+	}{{"dash", familyFolding('-')}, {"quote", append(familyFolding('\''), familyFolding('"')...)}} {
 		for _, hit := range scanForRuneTable(t, root, fam.runes, &scanned) {
 			if strings.HasPrefix(hit.rel, foldDeclarationHome) {
 				continue
 			}
 			t.Errorf("%s:%d declares the %s family a second time (%d of its members as rune "+
-				"literals in code). The one declaration is %s — textfold.IsDash, "+
-				"textfold.QuoteFold, textfold.FoldRune. Two lists that answer one question "+
+				"literals in code). The one declaration is %s, and it exports no predicate "+
+				"to ask: a caller asks textfold for a normalized value. Two lists that "+
+				"answer one question "+
 				"disagreed for a fortnight before this rule existed: libbench's dash list held "+
 				"six where citations.go's held seven, and its quote list held four where "+
 				"provenance.go's held five.",
@@ -127,8 +140,14 @@ func scanForRuneTable(t *testing.T, root string, fam []rune, scanned *int) []run
 			if !ok || lit.Kind != token.CHAR {
 				return true
 			}
-			rs := []rune(strings.Trim(lit.Value, "'"))
-			if len(rs) != 1 || !want[rs[0]] {
+			// Unquoted rather than trimmed. It was `strings.Trim(lit.Value, "'")` until a
+			// break got past this rule on 2026-08-28: a table written '\u2010', '\u2011',
+			// '\u2013', '\u2014' has a six-character Value for every entry, and comparing
+			// that to a rune found nothing. The rule reported a clean repository over a
+			// second dash family sitting in the package the first one was taken out of.
+			unq, uerr := strconv.Unquote(lit.Value)
+			rs := []rune(unq)
+			if uerr != nil || len(rs) != 1 || !want[rs[0]] {
 				return true
 			}
 			if !seen[rs[0]] && first == 0 {
@@ -383,8 +402,15 @@ func TestTheLeakSignatureIsDeclaredOnce(t *testing.T) {
 			if !ok || lit.Kind != token.STRING {
 				return true
 			}
+			// Unquoted, for the reason scanForRuneTable is: the same escape hole. A
+			// double-quoted `"<\\|[^|]*\\|>"` holds no `<\|` in its raw Value, so a
+			// comparison against the source text would read it as a different pattern.
+			pat, uerr := strconv.Unquote(lit.Value)
+			if uerr != nil {
+				return true
+			}
 			for _, m := range markers {
-				if !strings.Contains(lit.Value, m) {
+				if !strings.Contains(pat, m) {
 					continue
 				}
 				t.Errorf("%s:%d compiles a second chat-template leak pattern (it mentions %q). "+
@@ -404,5 +430,94 @@ func TestTheLeakSignatureIsDeclaredOnce(t *testing.T) {
 	}
 	if scanned < 400 {
 		t.Fatalf("scanned only %d Go files; the walker is broken, not the repository clean", scanned)
+	}
+}
+
+// rubricConstructors are the element constructors whose variadic tail is the list of
+// spellings an answer may use, mapped to the number of leading arguments that are NOT
+// alternatives (a name, and for the subject elements a subject).
+var rubricConstructors = map[string]int{
+	"Says":        2,
+	"SaysAll":     2,
+	"Lacks":       2,
+	"FormLacks":   1,
+	"anyOf":       0,
+	"ContainsAny": 1,
+}
+
+// TestEveryRubricAlternativeIsAlreadyFolded stands in for the one seam the fold's type does
+// not close.
+//
+// `RubricElement.Present` is `func(norm string) bool`, so an element's alternatives meet the
+// normalized answer at a `strings.Contains` the fold cannot reach. Making that seam
+// type-safe means Present taking a textfold.Norm, which means splitting the signature —
+// `Raw` elements are handed the answer itself — and rewriting every element constructor and
+// every case file with it. That is named and left; see
+// reports/2026-08-28-encapsulate-them.md §3.4.
+//
+// What can be checked without touching a signature is the property that makes the seam safe:
+// an alternative the fold would CHANGE is an alternative that can never match a folded
+// answer. `"out‑of‑memory"` typed with U+2011 in a case file would be dead text — the answer
+// arrives folded to ASCII and the literal never does — and it would be dead silently,
+// scoring the element false on every answer forever. This reads the literals out of the
+// source and asserts each is its own folded form.
+func TestEveryRubricAlternativeIsAlreadyFolded(t *testing.T) {
+	root := moduleRoot(t)
+	dir := filepath.Join(root, "internal", "librariansrc", "libbench")
+	fset := token.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, dir, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, pkg := range pkgs {
+		for _, f := range pkg.Files {
+			ast.Inspect(f, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				name := ""
+				switch fn := call.Fun.(type) {
+				case *ast.Ident:
+					name = fn.Name
+				case *ast.SelectorExpr:
+					name = fn.Sel.Name
+				}
+				skip, ok := rubricConstructors[name]
+				if !ok || len(call.Args) <= skip {
+					return true
+				}
+				for _, arg := range call.Args[skip:] {
+					ast.Inspect(arg, func(m ast.Node) bool {
+						lit, ok := m.(*ast.BasicLit)
+						if !ok || lit.Kind != token.STRING {
+							return true
+						}
+						s, uerr := strconv.Unquote(lit.Value)
+						if uerr != nil || s == "" {
+							return true
+						}
+						checked++
+						if folded := textfold.Lower(s).String(); folded != s {
+							t.Errorf("%s:%d: the alternative %q passed to %s is not its own "+
+								"folded form (%q). The answer it is compared against arrives "+
+								"folded and lowercased, so this literal can never match: the "+
+								"element would score false on every answer, silently.",
+								filepath.ToSlash(strings.TrimPrefix(fset.Position(lit.Pos()).Filename, root+"/")),
+								fset.Position(lit.Pos()).Line, s, name, folded)
+						}
+						return true
+					})
+				}
+				return true
+			})
+		}
+	}
+	// The vacuity guard. 87 alternatives were reachable when this was written; the floor is
+	// set below that so an ordinary edit does not trip it, and high enough that a scan which
+	// silently stopped matching the constructors would.
+	if checked < 60 {
+		t.Fatalf("checked only %d alternatives; the scan is broken, not the case files clean", checked)
 	}
 }

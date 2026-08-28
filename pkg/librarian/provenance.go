@@ -396,15 +396,15 @@ func (p *Provenance) reproduces(window string) bool {
 	if p == nil {
 		return false
 	}
-	want := strings.TrimSpace(window)
-	if want == "" {
+	q := textfold.Quoted(window)
+	if q.String() == "" {
 		return false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, bodies := range p.served {
 		for _, body := range bodies {
-			if containsFolded(body, want) {
+			if q.Within(body) {
 				return true
 			}
 		}
@@ -412,78 +412,19 @@ func (p *Provenance) reproduces(window string) bool {
 	return false
 }
 
-// The fold this file applies is textfold.FoldRune, as of 2026-08-28. It used to be declared
-// here as `foldRune`, whose comment said "One definition, so the folding done to a window
-// and the folding done while walking a document cannot drift" — right about the two call
-// sites below and wrong about its scope, because three more declarations of the same
-// families existed outside this file. The definition is now one for the repository. The
-// quote half of it came from here and is unchanged; the dash half was already
-// citations.go's.
-
-// foldForQuotation folds the differences a model introduces when it reproduces text, and no
-// others. Applied to the WINDOW only — a short piece of the answer — never to a document.
-func foldForQuotation(s string) string {
-	if strings.TrimSpace(s) == "" {
-		return ""
-	}
-	return strings.Join(strings.Fields(strings.Map(textfold.FoldRune, s)), " ")
-}
-
-// foldedRuneAt returns the folded rune beginning at i and the byte index just past what it
-// consumed. A whitespace RUN of any length is one ' ', which is what makes a paragraph
-// break in a document and a single space in an answer the same thing.
-func foldedRuneAt(s string, i int) (rune, int) {
-	r, w := utf8.DecodeRuneInString(s[i:])
-	if !unicode.IsSpace(r) {
-		return textfold.FoldRune(r), i + w
-	}
-	j := i + w
-	for j < len(s) {
-		r2, w2 := utf8.DecodeRuneInString(s[j:])
-		if !unicode.IsSpace(r2) {
-			break
-		}
-		j += w2
-	}
-	return ' ', j
-}
-
-// containsFolded reports whether s and want, both read with the folding above, share want
-// as a run — that is, whether the document said what the answer says it said.
+// The fold this file applies is textfold's, as of 2026-08-28, and the comparison that
+// applies it is textfold.Quotation's.
 //
-// BOTH sides are folded as they are walked and neither is materialised. want is a piece of
-// the answer, carrying no leading or trailing space (wordWindow cuts at word boundaries),
-// so the two walks start aligned.
+// It used to be declared here as `foldRune`, whose comment said "One definition, so the
+// folding done to a window and the folding done while walking a document cannot drift" —
+// right about the two call sites below and wrong about its scope, because three more
+// declarations of the same families existed outside this file. The definition became one
+// for the repository on 2026-08-28; the two call sites became one method on the same day
+// this file stopped being able to see the per-rune fold at all.
 //
-// Every folded-rune boundary in s is a candidate start, which is what lets a match begin in
-// the middle of a document without the document's own leading whitespace having to line up.
-func containsFolded(s, want string) bool {
-	w0, _ := foldedRuneAt(want, 0)
-	for i := 0; i < len(s); {
-		r, next := foldedRuneAt(s, i)
-		if r == w0 && matchFoldedFrom(s, i, want) {
-			return true
-		}
-		i = next
-	}
-	return false
-}
-
-// matchFoldedFrom walks s from i and want from 0 together, folding both as it goes.
-func matchFoldedFrom(s string, i int, want string) bool {
-	for j := 0; j < len(want); {
-		if i >= len(s) {
-			return false
-		}
-		wr, wnext := foldedRuneAt(want, j)
-		r, next := foldedRuneAt(s, i)
-		if r != wr {
-			return false
-		}
-		i, j = next, wnext
-	}
-	return true
-}
+// `foldForQuotation` went with them. It had no callers: the materialised fold was left
+// behind when the comparison moved to the streaming one, and nothing noticed because an
+// unexported function with no callers compiles.
 
 // wordWindow is the answer text from the start of the word before [start,end) to the end of
 // the word after it — the piece reproduces asks about.

@@ -200,75 +200,21 @@ func pathRead(read []string, want string) bool {
 // A value like "siala-8978" is an opaque identifier: it cannot be paraphrased, so stating
 // it IS the only way to answer. That is why leniency here is about TRANSCRIPTION and not
 // about meaning.
+//
+// # It no longer loosens both sides itself
+//
+// It was `strings.Contains(loosen(answer), loosen(value))`, and `loosen` was this package's
+// own normalizer: the list of runes it folded lived here from 2026-08-09, moved to score.go
+// in one commit and to textfold in the next, and each move left the COMPOSITION behind —
+// fold, then drop, then compare, spelled out at the call site, where the next call site
+// spelled it slightly differently. Three did.
+//
+// textfold.Loose folds the needle with the normalizer that produced the haystack, so there
+// is no second call to get wrong and no unfolded side to pass. The empty-value guard moved
+// in with it: strings.Contains says every string contains "", which as a grading answer
+// means "the answer stated a value that does not exist".
 func valueStated(answer, value string) bool {
-	if value == "" {
-		return false
-	}
-	return strings.Contains(loosen(answer), loosen(value))
-}
-
-// loosen reduces prose to the form a transcription comparison should happen in: lower case,
-// ASCII hyphens, and no spaces or markdown at all. Removing every space is what makes
-// "siala- 8978" and "siala -8978" compare equal to "siala-8978"; it cannot create a false
-// match against a corpus of invented tokens, because the value carries a numeric tail that
-// no vocabulary word has.
-// Its dash family is isDashFamily's (score.go) as of 2026-08-28, where the list used to be
-// inline here. That move changed nothing — the same six runes, the same drop set, the same
-// lower case — and it was made so that the rubric normalizers could fold what this folds
-// without a second copy of the list for somebody to keep true.
-//
-// # The quote family, and the one behaviour change (2026-08-28)
-//
-// It now folds through quoteFold (score.go) as well, and THAT one is a behaviour change:
-// until this commit `loosen` dropped the ASCII apostrophe and both curly DOUBLE quotes and
-// kept U+2019, so
-//
-//	loosen("don't")  ->  "dont"
-//	loosen("don’t")  ->  "don’t"
-//
-// and valueStated — strings.Contains(loosen(answer), loosen(value)) — read two spellings of
-// one word as different strings. That is the third appearance of the defect whose FIRST fix
-// this function is: 5c52393 closed it in lowerNorm and normTemporal, 45921af closed it in
-// MissingDocStated and gave the package the quote family, and this was the one place still
-// carrying it — in the function whose own comment records the 2026-08-09 measurement that
-// started the whole line of work.
-//
-// # Folded and THEN dropped, not dropped directly
-//
-// The result is identical either way: ‘ and ’ fold to ASCII ', “ and ” fold to ASCII ",
-// and all four of those were already in the drop set. What the ordering buys is that there
-// is still exactly ONE declaration of which runes are in the quote family — quoteFold's
-// table — as isDashFamily is the one declaration of the dash family. Adding '‘' and '’'
-// to the drop list below would have been a second copy of half that table, sitting in a
-// different file from the half that says why each rune is in it, and the way these three
-// commits found each other is that the copies disagreed.
-//
-// For the same reason '“' and '”' are GONE from the drop list: they now arrive here as
-// ASCII '"', which the list already drops. Leaving them would have been dead cases that
-// read like a policy.
-//
-// U+2018 LEFT SINGLE QUOTATION MARK comes with U+2019 on the pairing argument stated at
-// quoteFold, and here that argument is stronger than it is for the rubric normalizers: this
-// function ALREADY dropped the ASCII apostrophe, so an opening curly quote left standing
-// would have survived a comparison from which its ASCII spelling had been removed —
-// loosen("'a'") is "a" and loosen("‘a’") would have been "‘a’".
-func loosen(s string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(s) {
-		if f, ok := textfold.QuoteFold(r); ok {
-			r = f
-		}
-		switch {
-		case textfold.IsDash(r):
-			b.WriteRune('-')
-		case r == ' ', r == '\t', r == '\n', r == '\r', r == '*', r == '_', r == '`',
-			r == '"', r == '\'':
-			// dropped
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
+	return textfold.Loose(answer).Contains(value)
 }
 
 // Report renders the classification as sorted lines.

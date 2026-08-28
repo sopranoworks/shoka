@@ -200,18 +200,22 @@ func TestTheGeneratedTierReadsACurlyRefusal(t *testing.T) {
 func TestLoosenSeesACurlyApostrophe(t *testing.T) {
 	const want = "dont"
 	for _, in := range []string{"don't", "don’t", "DON’T", "**don’t**"} {
-		if got := loosen(in); got != want {
-			t.Errorf("loosen(%q) = %q, want %q", in, got, want)
+		if got := textfold.Loose(in).String(); got != want {
+			t.Errorf("textfold.Loose(%q) = %q, want %q", in, got, want)
 		}
 	}
 
-	// The shared table folds TO a character and loosen then drops it — the fold is
-	// quoteFold's step and the drop is loosen's, and they are pinned apart because they can
-	// fail apart. If loosen ever stopped dropping the ASCII apostrophe, every row graded
-	// since 2026-08-09 would move.
-	if got := textfold.Quotes("don’t"); got != "don't" {
-		t.Errorf("textfold.Quotes(%q) = %q, want %q — the fold lands on the apostrophe; "+
-			"dropping it is loosen's own step", "don’t", got, "don't")
+	// The fold lands ON a character and the loose normalizer then drops it — two steps that
+	// can fail apart, pinned apart. If the drop ever stopped happening, every row graded
+	// since 2026-08-09 would move; if the FOLD stopped happening, "don’t" would keep its
+	// curly apostrophe and stop matching "don't", which is the defect this test inverted.
+	//
+	// The two are asked through the two normalizers now rather than through an exported
+	// fold, because there is no exported fold: textfold.Lower folds and keeps, textfold.Loose
+	// folds and drops.
+	if got := textfold.Lower("don’t").String(); got != "don't" {
+		t.Errorf("textfold.Lower(%q) = %q, want %q — the fold lands on the apostrophe",
+			"don’t", got, "don't")
 	}
 }
 

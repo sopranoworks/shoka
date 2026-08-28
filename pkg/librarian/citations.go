@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"path"
 	"sort"
 	"strings"
 
@@ -144,77 +143,31 @@ func CitationMarker() string { return citationMarker }
 func citationExtensions(admitted []string) map[string]bool {
 	exts := map[string]bool{}
 	for _, p := range admitted {
-		if e := corpusExt(p); e != "" {
+		if e := textfold.WrittenPath(p).Ext(); e != "" {
 			exts[e] = true
 		}
 	}
 	return exts
 }
 
-// corpusExt is the extension of a path as this file compares extensions: lower case, no
-// leading dot, "" when there is none.
-//
-// One declaration as of 2026-08-28. The expression
-// `strings.ToLower(strings.TrimPrefix(path.Ext(p), "."))` was written out FOUR times — twice
-// more in this file, once in provenance.go — and the four were not quite the same: one of
-// them folded the Unicode dashes first and three did not. That difference was invisible
-// because it was spelled rather than named, and it matters: a model writes a filename with
-// U+2011 and `path.Ext` then returns the extension of a string the corpus does not contain.
-//
-// The fold is applied HERE, for every caller, and it costs the three that did not have it
-// nothing: a real corpus path holds ASCII hyphens, so textfold.Dashes returns it unchanged
-// (and returns the same string, not a copy — it scans before it maps).
-func corpusExt(p string) string {
-	return strings.ToLower(strings.TrimPrefix(path.Ext(textfold.Dashes(p)), "."))
-}
+// The extension expression is textfold.Path's, as of 2026-08-28. It was written out four
+// times — three in this file, one in provenance.go — and one of the four folded the Unicode
+// dashes first while three did not. It is a method on a value the fold constructs now, so
+// the unfolded spelling is not available to write.
 
-// pathRune reports whether r can appear inside a path token. Deliberately excludes the
-// delimiters every markup style uses — backticks, quotes, parentheses, brackets, angle
-// brackets — so the extraction works the same whether a model writes a bare path, a
-// markdown link, or a code span. Nothing here keys on one model's formatting.
+// The path-token scanning moved to textfold on 2026-08-28: `pathRune`, `trailingPathPunct`,
+// `forEachTokenSpan` and `forEachDashPiece` are `textfold.Prose`'s. Every rune decision they
+// make is a dash-family decision, and leaving them here meant exporting the family as a
+// predicate — which is exactly what let three of the four extension expressions forget to
+// apply it.
 //
-// The Unicode dashes are path runes for the same reason (2026-08-09). A model asked for
-// prose types filenames the way prose is typeset, and U+2011 NON-BREAKING HYPHEN in
-// particular is what several models emit inside identifiers so they do not break across a
-// line. Treating those as DELIMITERS split a cited path into fragments, and a fragment that
-// happens to end in a corpus extension resolves nowhere — so the check reported a correct
-// citation of a real document as a fabrication. Measured on one run's answers: of 25 paths
-// marked "no such document in this project", 25 were documents that run had itself read.
-func pathRune(r rune) bool {
-	switch {
-	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		return true
-	case r == '/', r == '.', r == '-', r == '_':
-		return true
-	}
-	return textfold.IsDash(r)
-}
-
-// The dash family this file folds is textfold's, as of 2026-08-28. It used to be declared
-// here as `unicodeDash` and folded here as `asciiDashes`, and both are now one line: the
-// seven runes and the scan-first fold moved to `pkg/librarian/textfold` so that
-// `provenance.go` and `internal/librariansrc/libbench` read the same list rather than each
-// keeping its own. Behaviour is unchanged — the same seven runes, the same guard, the same
-// fold — and what the move buys is that the bench's list, which held six, can no longer
-// disagree with this one silently. See textfold.IsDash for which rune was missing and why
-// seven is right.
-//
-// asciiDashes is applied only when deciding WHICH path to look up; the prose keeps what the
+// The fold is applied only when deciding WHICH path to look up; the prose keeps what the
 // model wrote, so a marked citation is still marked where the reader sees it.
 
-// trailingPathPunct reports the characters trimmed from the end of a candidate token —
-// sentence punctuation, not part of the name.
-func trailingPathPunct(r rune) bool {
-	switch r {
-	case '.', '-', '_', '/':
-		return true
-	}
-	return textfold.IsDash(r)
-}
-
-// hasCorpusExt reports whether a token, read as a path, ends in an extension the corpus uses.
-func hasCorpusExt(tok string, exts map[string]bool) bool {
-	ext := corpusExt(strings.TrimRightFunc(tok, trailingPathPunct))
+// hasCorpusExt reports whether the token at [lo,hi) in p, read as a path, ends in an
+// extension the corpus uses.
+func hasCorpusExt(p textfold.Prose, lo, hi int, exts map[string]bool) bool {
+	ext := textfold.WrittenPath(p.Token(lo, p.TrimTrailingPunct(lo, hi))).Ext()
 	return ext != "" && exts[ext]
 }
 
@@ -230,65 +183,6 @@ func hasCorpusExt(tok string, exts map[string]bool) bool {
 type citedPath struct {
 	lookup string
 	occ    []Occurrence
-}
-
-// span is one candidate token with the byte range it occupies in the answer.
-type span struct{ start, end int }
-
-// forEachTokenSpan calls fn for each maximal run of path characters, with the byte range it
-// occupies.
-//
-// It replaces strings.FieldsFunc, which returns the pieces and not their places — and a
-// piece without its place is what forced the marker to go looking for it again. It hands
-// them out one at a time rather than collecting them: an answer has a path-shaped token in
-// almost every word, and building a slice of all of them to look at each one in turn is a
-// list nothing needs.
-func forEachTokenSpan(s string, fn func(span)) {
-	start := -1
-	for i, r := range s {
-		if pathRune(r) {
-			if start < 0 {
-				start = i
-			}
-			continue
-		}
-		if start >= 0 {
-			fn(span{start, i})
-			start = -1
-		}
-	}
-	if start >= 0 {
-		fn(span{start, len(s)})
-	}
-}
-
-// forEachDashPiece resolves the one genuine ambiguity in treating Unicode dashes as path
-// characters — the same character is BOTH the hyphen a model types inside a filename and
-// the punctuation English sets between words — over spans rather than over strings.
-//
-// Joining is tried first by the caller, because that is the case that was broken:
-// "a‑b‑c.md" is one path. A token that does NOT end in an extension the corpus uses was a
-// dash acting as punctuation, so it is split back apart here and the pieces are offered
-// instead — each piece keeping the range it occupies, so a citation recovered from
-// "docs/OPERATIONS.md—the ops doc" is still markable exactly where it stands.
-func forEachDashPiece(s string, sp span, fn func(span)) {
-	tok := s[sp.start:sp.end]
-	start := -1
-	for i, r := range tok {
-		if !textfold.IsDash(r) {
-			if start < 0 {
-				start = i
-			}
-			continue
-		}
-		if start >= 0 {
-			fn(span{sp.start + start, sp.start + i})
-			start = -1
-		}
-	}
-	if start >= 0 {
-		fn(span{sp.start + start, sp.end})
-	}
 }
 
 // place is one occurrence, named by where it sits in the extraction's own output: which
@@ -315,8 +209,9 @@ func extractCitedPaths(answer string, exts map[string]bool) ([]citedPath, []plac
 	var out []citedPath
 	var order []place
 	at := map[string]int{}
-	consider := func(sp span) {
-		tok := answer[sp.start:sp.end]
+	prose := textfold.PathsIn(answer)
+	consider := func(lo, hi int) {
+		tok := prose.Token(lo, hi)
 		// Judged on the RAW token, before any trimming: a traversal cannot resolve in
 		// a corpus, and trimming first would quietly turn `../other/x.md` into a
 		// DIFFERENT path and then check that one instead.
@@ -345,17 +240,18 @@ func extractCitedPaths(answer string, exts map[string]bool) ([]citedPath, []plac
 		// Only TRAILING punctuation is trimmed. A leading dot is part of the name —
 		// `.github/workflows/ci.yml` is a real path, and trimming it would check
 		// `github/workflows/ci.yml`, which is not the path that was cited.
-		raw := strings.TrimRightFunc(tok, trailingPathPunct)
+		raw := prose.Token(lo, prose.TrimTrailingPunct(lo, hi))
 		if raw == "" {
 			return
 		}
 		// Which document this names, decided once, here, where the path to look up is
 		// what is being built. The prose keeps the spelling the model wrote — the
 		// occurrence below is the RAW token's own range — so folding the lookup cannot
-		// move a marker or alter a quotation. asciiDashes is the precedent and this
-		// stands beside it.
-		p := corpusPath(textfold.Dashes(raw))
-		ext := corpusExt(p)
+		// move a marker or alter a quotation. The fold is not a step this can skip:
+		// textfold.WrittenPath IS the fold, and Ext is a method on what it built.
+		written := textfold.WrittenPath(raw)
+		p := corpusPath(written.String())
+		ext := written.Ext()
 		if ext == "" || !exts[ext] {
 			return
 		}
@@ -363,7 +259,7 @@ func extractCitedPaths(answer string, exts map[string]bool) ([]citedPath, []plac
 		if len(p) <= len(ext)+1 {
 			return
 		}
-		o := Occurrence{Start: sp.start, End: sp.start + len(raw), Raw: raw}
+		o := Occurrence{Start: lo, End: lo + len(raw), Raw: raw}
 		// Distinct DOCUMENTS, not distinct spellings: a path written once plainly and
 		// once with typographic dashes is one citation, and every place is markable.
 		i, ok := at[p]
@@ -375,16 +271,20 @@ func extractCitedPaths(answer string, exts map[string]bool) ([]citedPath, []plac
 		order = append(order, place{path: i, occ: len(out[i].occ)})
 		out[i].occ = append(out[i].occ, o)
 	}
-	forEachTokenSpan(answer, func(whole span) {
-		tok := answer[whole.start:whole.end]
+	prose.EachToken(func(lo, hi int) {
 		// Joined first, because a path whose own hyphens are typographic is one path;
 		// split only when the join produced an extension no corpus has, which is the
 		// dash acting as punctuation.
-		if hasCorpusExt(tok, exts) || !strings.ContainsFunc(tok, textfold.IsDash) {
-			consider(whole)
+		//
+		// The "or it holds no typographic dash at all" arm this used to carry is gone,
+		// and nothing changed with it: EachDashPiece offers a token holding no dash
+		// whole. It was a question with a wrong answer available — asked with the
+		// exported predicate, which is why it could be asked at all.
+		if hasCorpusExt(prose, lo, hi, exts) {
+			consider(lo, hi)
 			return
 		}
-		forEachDashPiece(answer, whole, consider)
+		prose.EachDashPiece(lo, hi, consider)
 	})
 	return out, order
 }

@@ -10,8 +10,6 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
 
-	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
-
 	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 )
 
@@ -782,7 +780,8 @@ func (c temporalSameDay) Grade(res librarian.Result) Grade {
 	return grade(d, "non_empty", "stripped_clean", "says_current_bare", "not_stale_current", "discloses_change")
 }
 
-// normTemporal lowercases, folds unicode spaces, strips markdown emphasis/backticks
+// normTemporal is lowerNorm plus this pair of cases' own replacer: it strips markdown
+// emphasis/backticks
 // (models bold the answer, e.g. `**bare**`, which would otherwise break substring
 // checks like "as bare"), and folds "non-bare"/"non bare" to "nonbare" so a
 // substring test for "bare" cannot false-match the "bare" inside "non-bare". A
@@ -796,7 +795,7 @@ func (c temporalSameDay) Grade(res librarian.Result) Grade {
 // not. That is the worse half of the U+2011 defect, and it is why this normalizer is fixed
 // beside lowerNorm rather than left for the next sweep to find.
 func normTemporal(s string) string {
-	s = strings.ToLower(textfold.Both(NormalizeSpaces(s)))
+	s = lowerNorm(s)
 	s = strings.NewReplacer("*", "", "`", "", "_", "", "non-bare", "nonbare", "non bare", "nonbare").Replace(s)
 	return s
 }
