@@ -125,12 +125,19 @@ func TestFoldDashesFoldsTheFamilyAndNothingElse(t *testing.T) {
 	}
 }
 
-// TestLoosenIsUnchangedByTheSharedFold pins loosen's behaviour across the extraction of
-// its dash list into isDashFamily. That extraction was not allowed to change what loosen
-// does — GradeAgainst's rows are graded against it today, and its earlier measurement is
-// what it is — so its whole contract is asserted here rather than assumed from a diff.
-func TestLoosenIsUnchangedByTheSharedFold(t *testing.T) {
+// TestLoosenIsUnchangedExceptForTheQuoteFamily is the whole-contract pin on loosen.
+//
+// GradeAgainst's rows are graded against loosen, so a change to what it does moves a
+// graded number; its whole contract is therefore asserted here rather than assumed.
+//
+// loosen folds the quote family, for the U+2019 case.
+//
+// So every row below that is NOT about the quote family is unchanged, character for
+// character, from the version this replaces — that is the part of the contract that did not
+// move, and it is still asserted here rather than assumed. The quote rows are new.
+func TestLoosenIsUnchangedExceptForTheQuoteFamily(t *testing.T) {
 	cases := []struct{ in, want string }{
+		// Unchanged from the version this replaces.
 		{"Siala\u20118978", "siala-8978"},             // the dash family, folded
 		{"siala- 8978", "siala-8978"},                 // a space around the hyphen, dropped
 		{"**`siala-8978`**", "siala-8978"},            // markdown and backticks, dropped
@@ -138,10 +145,24 @@ func TestLoosenIsUnchangedByTheSharedFold(t *testing.T) {
 		{"Out\u2011Of\u2011Memory", "out-of-memory"},  // lower case, with the fold
 		{"a\u2015b", "a\u2015b"},                      // U+2015 is not in the family
 		{"don't", "dont"},                             // the apostrophe is dropped
+
+		// New on 2026-08-28. The first is the defect itself; the rest say that the fold
+		// reaches quoteFold's whole table and lands where the ASCII spellings already did.
+		{"don\u2019t", "dont"},                   // U+2019, folded then dropped
+		{"\u2018siala-8978\u2019", "siala-8978"}, // U+2018 comes with its pair
+		{"the operator\u2019s siala\u20118978", "theoperatorssiala-8978"},
+		{"\u201cthe value\u201d", "thevalue"}, // the doubles, as before the fold
 	}
 	for _, c := range cases {
 		if got := loosen(c.in); got != c.want {
 			t.Errorf("loosen(%q) = %q, want %q", c.in, got, c.want)
 		}
+	}
+
+	// The point of the whole thing, stated as the comparison that grades every generated
+	// row rather than as a normalizer identity.
+	if !valueStated("It is \u2018siala\u20118978\u2019, per the record.", "siala-8978") {
+		t.Error("valueStated: a value in curly single quotes with a non-breaking hyphen is " +
+			"the value; this is the comparison GradeAgainst grades every answerable row by")
 	}
 }

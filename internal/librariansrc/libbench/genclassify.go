@@ -212,14 +212,48 @@ func valueStated(answer, value string) bool {
 // no vocabulary word has.
 // Its dash family is isDashFamily's (score.go), so that the rubric normalizers can fold
 // what this folds without a second copy of the list for somebody to keep true.
+//
+// # The quote family
+//
+// It folds through quoteFold (score.go) as well. Dropping only the ASCII apostrophe and
+// both curly DOUBLE quotes would keep U+2019, so that
+//
+//	loosen("don't")  ->  "dont"
+//	loosen("don’t")  ->  "don’t"
+//
+// and valueStated — strings.Contains(loosen(answer), loosen(value)) — read two spellings of
+// one word as different strings.
+//
+// # Folded and THEN dropped, not dropped directly
+//
+// The result is identical either way: ‘ and ’ fold to ASCII ', “ and ” fold to ASCII ",
+// and all four of those are in the drop set. What the ordering buys is that there
+// is exactly ONE declaration of which runes are in the quote family — quoteFold's
+// table — as isDashFamily is the one declaration of the dash family. Adding '‘' and '’'
+// to the drop list below would be a second copy of half that table, sitting in a
+// different file from the half that says why each rune is in it, and two copies can
+// disagree.
+//
+// For the same reason '“' and '”' are GONE from the drop list: they now arrive here as
+// ASCII '"', which the list already drops. Leaving them would have been dead cases that
+// read like a policy.
+//
+// U+2018 LEFT SINGLE QUOTATION MARK comes with U+2019 on the pairing argument stated at
+// quoteFold, and here that argument is stronger than it is for the rubric normalizers: this
+// function ALREADY dropped the ASCII apostrophe, so an opening curly quote left standing
+// would have survived a comparison from which its ASCII spelling had been removed —
+// loosen("'a'") is "a" and loosen("‘a’") would have been "‘a’".
 func loosen(s string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(s) {
+		if f, ok := quoteFold(r); ok {
+			r = f
+		}
 		switch {
 		case isDashFamily(r):
 			b.WriteRune('-')
 		case r == ' ', r == '\t', r == '\n', r == '\r', r == '*', r == '_', r == '`',
-			r == '"', r == '\'', r == '“', r == '”':
+			r == '"', r == '\'':
 			// dropped
 		default:
 			b.WriteRune(r)

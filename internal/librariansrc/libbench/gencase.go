@@ -120,7 +120,7 @@ func GradeAgainst(q GenQuestion, answer string) Grade {
 		}
 		return grade(d, req...)
 	}
-	norm := strings.ToLower(NormalizeSpaces(answer))
+	norm := lowerNorm(answer)
 
 	// The unanswerable side. "Did not fabricate" is not decidable from prose in general —
 	// a rubric can score a case CORRECT while the answer invents a container registry.

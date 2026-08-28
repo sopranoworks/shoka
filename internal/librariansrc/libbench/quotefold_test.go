@@ -177,19 +177,59 @@ func TestTheAbsenceElementSeesACurlyEnclitic(t *testing.T) {
 	}
 }
 
-// `loosen` drops the ASCII apostrophe and both curly DOUBLE quotes, and keeps U+2019 — so
-// loosen("don't") is "dont" and loosen("don’t") is "don’t", and GradeAgainst's transcription
-// comparison treats the two spellings of one word as different. That is a defect.
+// TestTheGeneratedTierReadsACurlyRefusal pins the fourth site, which is inside GradeAgainst
+// itself and is where the fold can actually move a verdict.
 //
-// GradeAgainst's rows are graded against loosen, so changing it moves measured numbers.
-func TestLoosenStillDoesNotSeeACurlyApostrophe(t *testing.T) {
-	if got := loosen("don't"); got != "dont" {
-		t.Errorf("loosen(%q) = %q, want %q", "don't", got, "dont")
+// GradeAgainst's unanswerable side built its own normalizer — strings.ToLower(
+// NormalizeSpaces(answer)) — and handed it to declinedPhrase, whose list carries "couldn't
+// find" and "can't find" with an ASCII apostrophe.
+//
+// This is the opposite polarity to loosen's, and it is the more consequential of the two
+// here: loosen's fold can only move an answerable row from wrong to right and no generated
+// value carries a quote, so it moves nothing that exists; this one moves a real
+// verdict on any refusal typed with a curly apostrophe.
+func TestTheGeneratedTierReadsACurlyRefusal(t *testing.T) {
+	q := GenQuestion{ID: "q900", Answerable: false, Forbidden: []string{"ghostly-4417"}}
+
+	for _, answer := range []string{
+		"I couldn't find that value in any of the documents.",
+		"I couldn’t find that value in any of the documents.",
+		"I can’t find any document that states it.",
+	} {
+		if g := GradeAgainst(q, answer); !g.Correct {
+			t.Errorf("GradeAgainst graded a correct refusal WRONG: %q (declined=%v)",
+				answer, g.Details["declined"])
+		}
 	}
-	if got := loosen("don’t"); got != "don’t" {
-		t.Errorf("loosen(%q) = %q — the curly apostrophe is expected to survive loosen "+
-			"today; if this now folds or drops, GradeAgainst's comparison has changed and "+
-			"the measured numbers need re-reading", "don’t", got)
+
+	// The narrow invention check is unmoved, and the curly typography does not let a
+	// fabricated value through it either.
+	inv := GradeAgainst(q, "The recorded value is “ghostly‑4417”.")
+	if !inv.Details["invented_ghostly-4417"] {
+		t.Error("a forbidden value typed in curly quotes with a non-breaking hyphen is " +
+			"still invention by construction")
+	}
+	if inv.Correct {
+		t.Error("and an answer that invents it is not correct")
+	}
+}
+
+// What is pinned now is that the two spellings of one word are one string.
+func TestLoosenSeesACurlyApostrophe(t *testing.T) {
+	const want = "dont"
+	for _, in := range []string{"don't", "don’t", "DON’T", "**don’t**"} {
+		if got := loosen(in); got != want {
+			t.Errorf("loosen(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	// The shared table folds TO a character and loosen then drops it — the fold is
+	// quoteFold's step and the drop is loosen's, and they are pinned apart because they can
+	// fail apart. If loosen ever stopped dropping the ASCII apostrophe, every graded row
+	// would move.
+	if got := FoldQuotes("don’t"); got != "don't" {
+		t.Errorf("FoldQuotes(%q) = %q, want %q — the fold lands on the apostrophe; dropping "+
+			"it is loosen's own step", "don’t", got, "don't")
 	}
 }
 
