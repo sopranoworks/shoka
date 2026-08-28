@@ -24,24 +24,60 @@ import (
 	"testing"
 )
 
-// judgeOwners are the packages allowed to construct or install the ranking judge.
+// judgeOwners are the packages allowed to construct or install any part of a librarian
+// configuration.
 //
-//   - internal/libconfig owns the server's librarian configuration and is the answer this
-//     rule exists to protect.
+//   - internal/libconfig owns the server's librarian configuration AND the work of
+//     applying it, and is the answer these rules exist to protect.
 //   - internal/librariansrc/libbench builds a store of its OWN, for a benchmark, from a
 //     configuration of its own that never reaches a server. It is a harness, not a second
 //     owner, and it is named here rather than left to a reader's judgement.
+//   - cmd/gate-multimodel is the same thing as a command: a measurement harness that
+//     builds one client per model it compares and serves nobody.
+//   - pkg/librarian DEFINES the loop's own setters, and WithContextWindow calls
+//     SetContextWindow one line below it. A type may use its own methods.
 var judgeOwners = []string{
 	"internal/libconfig",
 	"internal/librariansrc/libbench",
+	"cmd/gate-multimodel",
+	"pkg/librarian",
 }
 
 // clientConstructors are the three ways a librarian's derived clients come into existence.
 // A caller that holds one is a caller that can decide for itself whether it is configured.
-var clientConstructors = map[string]bool{
-	"NewHTTPCrossEncoder": true,
-	"NewClient":           true,
-	"NewEmbedder":         true,
+//
+// They are matched PACKAGE-QUALIFIED (llm.NewClient, librarian.NewHTTPCrossEncoder), which
+// is what keeps the SDK's unrelated NewClients — mcp, uiws — out of it, and which also
+// exempts each package's own internal use of its own constructor.
+var clientConstructors = map[string]string{
+	"NewHTTPCrossEncoder": "librarian",
+	"NewClient":           "llm",
+	"NewEmbedder":         "llm",
+}
+
+// configInstallers are the setters that PUT a piece of a librarian configuration into the
+// thing that runs on it. Building was half the reach-around; installing is the other half,
+// and a caller that can call one of these is a caller that can install a subset.
+var configInstallers = map[string]bool{
+	"DeriveWindow":     true,
+	"SetFingerprint":   true,
+	"SetContextWindow": true,
+	"SetRerankJudge":   true,
+	"SetVectorConfig":  true,
+}
+
+// qualifiedConstructor reports the constructor a call names, if it is one of the three and
+// is reached through its own package.
+func qualifiedConstructor(fun ast.Expr) string {
+	sel, ok := fun.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok || clientConstructors[sel.Sel.Name] != pkg.Name {
+		return ""
+	}
+	return pkg.Name + "." + sel.Sel.Name
 }
 
 // walkProduction visits every non-test .go file in the module, parsed.
@@ -87,12 +123,19 @@ func inOwner(rel string) bool {
 	return false
 }
 
-// TestTheRankingJudgeIsInstalledByItsOwnerOnly is the first half.
+// TestTheRankingJudgeIsInstalledByItsOwnerOnly is the first half, and since 2026-08-28 it
+// covers the whole set rather than the judge alone.
 //
 // `NewHTTPCrossEncoder` builds a judge and `SetRerankJudge` installs one. Both were called
 // from cmd/shoka's startup path, once, which is exactly why an edited rerank_url did not
 // survive a reload: a second write path (the reload, the base-URL change) had no reason to
 // know it had to repeat a call it could not see.
+//
+// The judge was one of eight. `llm.NewClient` and `llm.NewEmbedder` build the other two
+// derived clients; `DeriveWindow`, `SetFingerprint` and `SetContextWindow` install what
+// describes the backend the loop talks to; `SetVectorConfig` installs the classifier's
+// index. Every gap the 2026-08-28 inventory found was a caller having called SOME of them,
+// so the rule is over the set: outside the owner, none of them is called at all.
 func TestTheRankingJudgeIsInstalledByItsOwnerOnly(t *testing.T) {
 	var offenders []string
 	scanned := walkProduction(t, func(rel string, f *ast.File) {
@@ -104,8 +147,10 @@ func TestTheRankingJudgeIsInstalledByItsOwnerOnly(t *testing.T) {
 			if !ok {
 				return true
 			}
-			name := calleeName(call.Fun)
-			if name == "NewHTTPCrossEncoder" || name == "SetRerankJudge" {
+			if q := qualifiedConstructor(call.Fun); q != "" {
+				offenders = append(offenders, rel+": "+q)
+			}
+			if name := calleeName(call.Fun); configInstallers[name] {
 				offenders = append(offenders, rel+": "+name)
 			}
 			return true
@@ -115,9 +160,9 @@ func TestTheRankingJudgeIsInstalledByItsOwnerOnly(t *testing.T) {
 		t.Fatalf("scanned only %d production files; the walk is not reaching the module", scanned)
 	}
 	if len(offenders) > 0 {
-		t.Errorf("the ranking judge is built or installed outside its owner (%v):\n  %s\n"+
-			"A second place that installs it is a second place that a reload has to remember "+
-			"to repeat, and the last one was not remembered for six weeks.",
+		t.Errorf("a librarian configuration is built or installed outside its owner (%v):\n  %s\n"+
+			"A second place that installs part of it is a second place that a reload has to "+
+			"remember to repeat, and the last one was not remembered for six weeks.",
 			judgeOwners, strings.Join(offenders, "\n  "))
 	}
 }
@@ -154,11 +199,15 @@ func TestNoCallerNilChecksAConstructorToAskIfItIsConfigured(t *testing.T) {
 				}
 				for i, rhs := range as.Rhs {
 					call, ok := rhs.(*ast.CallExpr)
-					if !ok || !clientConstructors[calleeName(call.Fun)] || i >= len(as.Lhs) {
+					if !ok || i >= len(as.Lhs) {
+						continue
+					}
+					q := qualifiedConstructor(call.Fun)
+					if q == "" {
 						continue
 					}
 					if id, ok := as.Lhs[i].(*ast.Ident); ok && id.Name != "_" {
-						built[id.Name] = calleeName(call.Fun)
+						built[id.Name] = q
 					}
 				}
 				return true
@@ -180,8 +229,8 @@ func TestNoCallerNilChecksAConstructorToAskIfItIsConfigured(t *testing.T) {
 							offenders = append(offenders, rel+": "+v.Name+" (from "+ctor+")")
 						}
 					case *ast.CallExpr:
-						if clientConstructors[calleeName(v.Fun)] {
-							offenders = append(offenders, rel+": "+calleeName(v.Fun)+"(...)")
+						if q := qualifiedConstructor(v.Fun); q != "" {
+							offenders = append(offenders, rel+": "+q+"(...)")
 						}
 					}
 				}
