@@ -10,27 +10,26 @@ import (
 	"github.com/sopranoworks/shoka/internal/libconfig"
 	"github.com/sopranoworks/shoka/internal/libstatus"
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/pkg/librarian/llm"
-	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
-type fakeEmbedder struct{}
-
-func (fakeEmbedder) Embed(context.Context, string) (*vector.EvaluationVector, error) {
-	return vector.New([]float64{1})
-}
+// fakeEmbedder stood here and is gone (2026-08-28). It was injected into the classifier
+// reload hook so a test could watch which endpoint the embedder was built against; the
+// owner builds its own, and what a test watches instead is the vector configuration
+// recorded against the store — one record, which the status panel reads and the worker
+// embeds from, so the two cannot disagree.
 
 func quietLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
-// ownerOver is the librarian configuration's owner over a store, with a stand-in embedder
-// and no chat loop. The classifier used to be installed by a reload hook of its own; it is
-// one of the things Apply installs now, so these tests ask Apply.
-func ownerOver(s *storage.FSGitStorage, newEmbedder func(llm.LLMConfig) (llm.Embedder, error)) *libconfig.Owner {
-	return libconfig.New(nil, s, nil, libconfig.Build{
-		Client:   llm.NewClient,
-		Embedder: newEmbedder,
-		Judge:    libconfig.HTTPJudge,
-	}, quietLogger())
+// ownerOver is the librarian configuration's owner over a store and no chat loop. The
+// classifier used to be installed by a reload hook of its own; it is one of the things
+// Apply installs now, so these tests ask Apply.
+//
+// The embedder is no longer injected — building one is the owner's, which is the whole of
+// this commit — so what these tests observe is the vector configuration the owner RECORDED
+// against the store, which is what the status panel reads and what the worker embeds from.
+// llm.NewEmbedder is a constructor and dials nothing.
+func ownerOver(s *storage.FSGitStorage) *libconfig.Owner {
+	return libconfig.New(nil, s, nil, quietLogger())
 }
 
 // classifierCfg is a config whose classifier is enabled with the given embedding
@@ -60,24 +59,13 @@ func TestClassifierReloadHook_UsesNewConfigForEmbedderAndStatus(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	var gotEmbed llm.LLMConfig
-	newEmbedder := func(cfg llm.LLMConfig) (llm.Embedder, error) {
-		gotEmbed = cfg
-		return fakeEmbedder{}, nil
-	}
-
 	const newURL = "http://new-endpoint:11434/v1"
-	ownerOver(s, newEmbedder).Apply(ctx, classifierCfg(newURL))
+	ownerOver(s).Apply(ctx, classifierCfg(newURL))
 
-	// (a) the embedder was built against the NEW endpoint — the server embeds there.
-	if gotEmbed.BaseURL != newURL {
-		t.Fatalf("embedder built against %q, want the reloaded endpoint %q", gotEmbed.BaseURL, newURL)
-	}
-	if gotEmbed.Model != "text-embed-x" {
-		t.Fatalf("embedder model = %q, want text-embed-x", gotEmbed.Model)
-	}
-
-	// (b) the live vector config the status panel reads records the NEW endpoint.
+	// The live vector config the status panel reads — and the worker embeds from —
+	// records the NEW endpoint. It is one record, so "built against" and "reported as"
+	// cannot disagree: the embedder the owner built and the metadata it recorded come
+	// from the same two lines.
 	vs := s.VectorStatus()
 	if !vs.Configured {
 		t.Fatalf("vector index not configured after reload")
@@ -102,9 +90,8 @@ func TestClassifierStatusProvider_ReflectsReload(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	newEmbedder := func(llm.LLMConfig) (llm.Embedder, error) { return fakeEmbedder{}, nil }
 	status := classifierStatusProvider(s)
-	owner := ownerOver(s, newEmbedder)
+	owner := ownerOver(s)
 
 	// Initially inactive (no vector config set).
 	if got := status(); got.Enabled {
@@ -163,8 +150,7 @@ func TestClassifierStatus_StartupCfgClosureWasStale(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	ownerOver(s, func(llm.LLMConfig) (llm.Embedder, error) { return fakeEmbedder{}, nil }).
-		Apply(ctx, classifierCfg("http://new:11434/v1"))
+	ownerOver(s).Apply(ctx, classifierCfg("http://new:11434/v1"))
 	if got := classifierStatusProvider(s)().BaseURL; got != "http://new:11434/v1" {
 		t.Fatalf("fixed provider = %q, want http://new:11434/v1", got)
 	}

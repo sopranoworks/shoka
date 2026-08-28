@@ -3,41 +3,29 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/config"
 	"github.com/sopranoworks/shoka/internal/libconfig"
 	"github.com/sopranoworks/shoka/internal/libstatus"
+	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/uisettings"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 // --- fakes (no real config file, no cloud call) ---
-
-type fakeSwapper struct {
-	set           int
-	client        llm.Client
-	maxSteps      int
-	contextTokens int
-	model         string
-	fp            librarian.Fingerprint
-	derives       int
-}
-
-func (f *fakeSwapper) SetClient(c llm.Client)                  { f.set++; f.client = c }
-func (f *fakeSwapper) SetMaxSteps(n int)                       { f.maxSteps = n }
-func (f *fakeSwapper) MaxSteps() int                           { return f.maxSteps }
-func (f *fakeSwapper) SetFingerprint(fp librarian.Fingerprint) { f.fp = fp }
-
-// DeriveWindow is a no-op here. The reloader's contract is that it CALLS it after a
-// fingerprint change — which the counter records — and actually asking a backend is
-// the Librarian's own business, covered by its own tests.
-func (f *fakeSwapper) DeriveWindow(context.Context) { f.derives++ }
-
-func (f *fakeSwapper) SetContextWindow(tokens int, model string) {
-	f.contextTokens, f.model = tokens, model
-}
+//
+// What is faked here is what the RELOADER decides: which file to read and whether the
+// backend answered. What it installs is not faked at all — the owner builds the client and
+// applies it to a real *librarian.Librarian, because building is the owner's now and there
+// is no constructor left to hand it. The endpoint each test configures is a loopback
+// httptest server that states nothing, so DeriveWindow asks it, is told nothing, and
+// leaves the floor in place.
 
 type fakeApplier struct {
 	applied int
@@ -56,15 +44,33 @@ func (nopClient) CreateMessage(context.Context, llm.CreateMessageParams) (llm.Me
 	return llm.Message{}, nil
 }
 
-// ownerFor is the librarian configuration's owner over a fake loop, with a fake client
-// builder. The reloader no longer installs anything itself — it decides whether to apply —
-// so what these tests watch is the loop the owner installs into.
-func ownerFor(loop libconfig.Loop, newClient func(llm.LLMConfig) (llm.Client, error)) *libconfig.Owner {
-	return libconfig.New(loop, nil, nil, libconfig.Build{
-		Client:   newClient,
-		Embedder: llm.NewEmbedder,
-		Judge:    libconfig.HTTPJudge,
-	}, quietLogger())
+// deadEndpoint is a backend that is reachable and states nothing.
+func deadEndpoint(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// ownerFor is the librarian configuration's owner over the real things a configuration is
+// applied to. The reloader installs nothing itself — it decides WHETHER to apply — so what
+// these tests watch is the loop the owner installed into.
+func ownerFor(t *testing.T) (*libconfig.Owner, *librarian.Librarian) {
+	t.Helper()
+	dir := t.TempDir()
+	store, err := storage.NewFSGitStorage(dir)
+	if err != nil {
+		t.Fatalf("storage: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	settings, serr := uisettings.New(filepath.Join(dir, "settings.json"))
+	if serr != nil {
+		t.Fatalf("settings: %v", serr)
+	}
+	lib := librarian.New(nil, 0).WithLogger(quietLogger())
+	return libconfig.New(lib, store, settings, quietLogger()), lib
 }
 
 func cfgWith(provider, model string) *config.Config {
@@ -73,20 +79,31 @@ func cfgWith(provider, model string) *config.Config {
 	return c
 }
 
+// cfgAt is cfgWith pointed at a reachable endpoint that states nothing.
+func cfgAt(provider, model, baseURL string) *config.Config {
+	c := cfgWith(provider, model)
+	c.Librarian.BaseURL = baseURL
+	return c
+}
+
 // A ready reload swaps the live client and commits the new config to the checker.
 func TestReloader_GoodModel_Swaps(t *testing.T) {
-	swapper := &fakeSwapper{}
 	applier := &fakeApplier{}
-	newC := nopClient{}
-	owner := ownerFor(swapper, func(llm.LLMConfig) (llm.Client, error) { return newC, nil })
+	owner, lib := ownerFor(t)
+	ep := deadEndpoint(t)
 	reload := newLibrarianReloader("ignored.yaml", owner, applier, reloadDeps{
-		loadConfig:  func(string) (*config.Config, error) { return cfgWith("openai", "gpt-new"), nil },
+		loadConfig:  func(string) (*config.Config, error) { return cfgAt("openai", "gpt-new", ep), nil },
 		checkHealth: func(context.Context, llm.LLMConfig) llm.HealthResult { return llm.HealthResult{Kind: llm.HealthReady} },
 	})
 
 	snap := reload(context.Background())
-	if swapper.set != 1 || swapper.client != newC {
-		t.Errorf("expected the live client swapped once to the new client; set=%d", swapper.set)
+	// The live loop now describes the reloaded backend — the client went with the
+	// fingerprint, which is what makes "it swapped" observable without a handle.
+	if got := lib.Fingerprint(); got.Model != "gpt-new" || got.BaseURL != ep {
+		t.Errorf("the loop's fingerprint = %+v, want the reloaded model and endpoint", got)
+	}
+	if owner.Generation() != 1 {
+		t.Errorf("the configuration was not applied; generation=%d", owner.Generation())
 	}
 	if applier.applied != 1 || applier.cfg.Model != "gpt-new" {
 		t.Errorf("expected the checker to commit the new config; applied=%d model=%q", applier.applied, applier.cfg.Model)
@@ -99,12 +116,8 @@ func TestReloader_GoodModel_Swaps(t *testing.T) {
 // A non-ready reload (e.g. the new model name is also wrong) keeps the OLD client
 // and reports the typed detail — applies nothing.
 func TestReloader_BadModel_KeepsOld(t *testing.T) {
-	swapper := &fakeSwapper{}
 	applier := &fakeApplier{}
-	owner := ownerFor(swapper, func(llm.LLMConfig) (llm.Client, error) {
-		t.Fatal("no client is built on a non-ready reload, because nothing is applied")
-		return nil, nil
-	})
+	owner, lib := ownerFor(t)
 	reload := newLibrarianReloader("ignored.yaml", owner, applier, reloadDeps{
 		loadConfig: func(string) (*config.Config, error) { return cfgWith("openai", "gpt-typo"), nil },
 		checkHealth: func(context.Context, llm.LLMConfig) llm.HealthResult {
@@ -113,8 +126,11 @@ func TestReloader_BadModel_KeepsOld(t *testing.T) {
 	})
 
 	snap := reload(context.Background())
-	if swapper.set != 0 || applier.applied != 0 {
-		t.Errorf("a failed reload must apply NOTHING: swaps=%d applies=%d", swapper.set, applier.applied)
+	if owner.Generation() != 0 || applier.applied != 0 {
+		t.Errorf("a failed reload must apply NOTHING: generation=%d applies=%d", owner.Generation(), applier.applied)
+	}
+	if lib.Fingerprint().Model != "" {
+		t.Errorf("a failed reload reached the loop: %+v", lib.Fingerprint())
 	}
 	if snap.Kind != string(llm.HealthModelNotFound) || !strings.Contains(snap.Detail, "gpt-typo") {
 		t.Errorf("snapshot = %+v, want model_not_found with the typed detail", snap)
@@ -127,9 +143,8 @@ func TestReloader_BadModel_KeepsOld(t *testing.T) {
 // A config load/validation error fails the reload cleanly — nothing applied, the
 // cause reported.
 func TestReloader_LoadError_KeepsOld(t *testing.T) {
-	swapper := &fakeSwapper{}
 	applier := &fakeApplier{}
-	owner := ownerFor(swapper, func(llm.LLMConfig) (llm.Client, error) { return nil, nil })
+	owner, _ := ownerFor(t)
 	reload := newLibrarianReloader("ignored.yaml", owner, applier, reloadDeps{
 		loadConfig: func(string) (*config.Config, error) {
 			return nil, errors.New("invalid configuration: bad key at line 9")
@@ -141,8 +156,8 @@ func TestReloader_LoadError_KeepsOld(t *testing.T) {
 	})
 
 	snap := reload(context.Background())
-	if swapper.set != 0 || applier.applied != 0 {
-		t.Errorf("a load error must apply nothing: swaps=%d applies=%d", swapper.set, applier.applied)
+	if owner.Generation() != 0 || applier.applied != 0 {
+		t.Errorf("a load error must apply nothing: generation=%d applies=%d", owner.Generation(), applier.applied)
 	}
 	if snap.Kind != string(llm.HealthMisconfigured) || !strings.Contains(snap.Detail, "config reload failed") {
 		t.Errorf("snapshot = %+v, want misconfigured naming the load failure", snap)
@@ -151,9 +166,8 @@ func TestReloader_LoadError_KeepsOld(t *testing.T) {
 
 // A reloaded file with no librarian block reports that, applies nothing.
 func TestReloader_NotConfigured_KeepsOld(t *testing.T) {
-	swapper := &fakeSwapper{}
 	applier := &fakeApplier{}
-	owner := ownerFor(swapper, func(llm.LLMConfig) (llm.Client, error) { return nil, nil })
+	owner, _ := ownerFor(t)
 	reload := newLibrarianReloader("ignored.yaml", owner, applier, reloadDeps{
 		loadConfig: func(string) (*config.Config, error) { return &config.Config{}, nil }, // empty llm block
 		checkHealth: func(context.Context, llm.LLMConfig) llm.HealthResult {
@@ -163,8 +177,8 @@ func TestReloader_NotConfigured_KeepsOld(t *testing.T) {
 	})
 
 	snap := reload(context.Background())
-	if swapper.set != 0 || applier.applied != 0 {
-		t.Errorf("an unconfigured reload must apply nothing: swaps=%d applies=%d", swapper.set, applier.applied)
+	if owner.Generation() != 0 || applier.applied != 0 {
+		t.Errorf("an unconfigured reload must apply nothing: generation=%d applies=%d", owner.Generation(), applier.applied)
 	}
 	if snap.Kind != string(llm.HealthMisconfigured) || !strings.Contains(snap.Detail, "no librarian") {
 		t.Errorf("snapshot = %+v, want misconfigured naming the missing llm block", snap)

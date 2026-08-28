@@ -281,11 +281,11 @@ func main() {
 	// built here because the persisted overrides are needed before any LLM wiring reads
 	// the config, and the chat loop is handed to it (Attach) once the MCP registration
 	// has built it.
-	libOwner := libconfig.New(nil, s, libSettings, libconfig.Build{
-		Client:   llm.NewClient,
-		Embedder: llm.NewEmbedder,
-		Judge:    libconfig.HTTPJudge,
-	}, logger)
+	// Three destinations and nothing else: WHICH librarian (attached below, once the MCP
+	// registration has built it), WHICH store, WHICH settings file. It used to be handed
+	// the three constructors as well, which meant building a client, an embedder and a
+	// judge still lived here and the owner called out to it.
+	libOwner := libconfig.New(nil, s, libSettings, logger)
 
 	// The web UI's saved values win over the file's. This is the ONE statement of that
 	// rule; it was written out three times, in three different words, in this function
@@ -1125,24 +1125,24 @@ func setupMCPServer(ctx context.Context, cfg *config.Config, s *storage.FSGitSto
 	//   librarian off + classifier off → neither; hybrid degrades to exact
 	var lib *librarian.Librarian
 	if cfg.Librarian.LibrarianActive() {
-		llmClient, err := llm.NewClient(llmConfig(cfg))
-		if err != nil {
-			// Config was validated at load (known provider), so this should not
-			// happen; log and skip registration rather than crash serving.
-			logger.Error("ask_the_librarian: cannot build LLM client; tool not registered", "error", err)
-		} else {
-			// CONSTRUCTED here, CONFIGURED by its owner. The fingerprint, the context
-			// window and the window derivation used to be applied here as well — a
-			// second place that installed part of what a librarian configuration
-			// determines, and one the UI's base-URL change never reached. They are
-			// internal/libconfig.Owner.Apply's, which the caller runs on the loop this
-			// returns.
-			lib = librarian.New(llmClient, cfg.Librarian.MaxSteps).WithLogger(logger)
-			mcp.AddTool(mcpServer, &mcp.Tool{
-				Name:        "ask_the_librarian",
-				Description: "Ask a natural-language question about a project's documents and get back just the answer. An internal LLM reads the project's files (read-only) and synthesizes the answer, so your own context is not filled by the corpus — ideal for consulting a large body of docs (specs, backlog, reports). Requires read access to the namespace/project.",
-			}, tools.LoggedTool(logger, "ask_the_librarian", tools.AskTheLibrarianHandler(s, lib, callHealth)))
-		}
+		// CONSTRUCTED here, CONFIGURED by its owner — and construction is now all it
+		// is. The client, the step budget, the fingerprint, the context window and the
+		// window derivation were all applied here as well: a second place that
+		// installed part of what a librarian configuration determines, and one the
+		// UI's base-URL change never reached. Every one of them is
+		// internal/libconfig.Owner.Apply's, which the caller runs on the loop this
+		// returns, before any listener is bound.
+		//
+		// So nothing here builds an llm.Client. A provider this server cannot build a
+		// client for is rejected by config validation at load; if one ever reached
+		// here it would be reported by the owner, in the one place that reports what a
+		// configuration installed, rather than by a log line beside a tool that was
+		// then silently not registered.
+		lib = librarian.New(nil, 0).WithLogger(logger)
+		mcp.AddTool(mcpServer, &mcp.Tool{
+			Name:        "ask_the_librarian",
+			Description: "Ask a natural-language question about a project's documents and get back just the answer. An internal LLM reads the project's files (read-only) and synthesizes the answer, so your own context is not filled by the corpus — ideal for consulting a large body of docs (specs, backlog, reports). Requires read access to the namespace/project.",
+		}, tools.LoggedTool(logger, "ask_the_librarian", tools.AskTheLibrarianHandler(s, lib, callHealth)))
 	}
 
 	// The classifier's embedder and vector index were installed here, and again in the
