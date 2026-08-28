@@ -501,6 +501,16 @@ func (s *FSGitStorage) rerankJudge() search.Judge {
 	return s.rerankJ
 }
 
+// RerankJudgeInstalled reports whether a judge is installed. It ANSWERS; it does not hand
+// the judge out.
+//
+// A bool crosses; a judge does not.
+func (s *FSGitStorage) RerankJudgeInstalled() bool {
+	s.vecMu.Lock()
+	defer s.vecMu.Unlock()
+	return s.rerankJ != nil
+}
+
 // SetLogger attaches a structured logger.
 func (s *FSGitStorage) SetLogger(l *slog.Logger) { s.logger = l }
 
