@@ -6,6 +6,8 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
 )
 
 // Where an answer came from, as one object.
@@ -408,20 +410,8 @@ func (p *Provenance) reproduces(window string) bool {
 	return false
 }
 
-// foldRune maps one character a model may have typeset differently to the form a document
-// holds. One definition, so the folding done to a window and the folding done while walking
-// a document cannot drift.
-func foldRune(r rune) rune {
-	switch {
-	case unicodeDash(r):
-		return '-'
-	case r == '‘' || r == '’' || r == 'ʼ':
-		return '\''
-	case r == '“' || r == '”':
-		return '"'
-	}
-	return r
-}
+// The fold this file applies is textfold.FoldRune, which is the one definition of these
+// rune families for the whole repository.
 
 // foldForQuotation folds the differences a model introduces when it reproduces text, and no
 // others. Applied to the WINDOW only — a short piece of the answer — never to a document.
@@ -429,7 +419,7 @@ func foldForQuotation(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return ""
 	}
-	return strings.Join(strings.Fields(strings.Map(foldRune, s)), " ")
+	return strings.Join(strings.Fields(strings.Map(textfold.FoldRune, s)), " ")
 }
 
 // foldedRuneAt returns the folded rune beginning at i and the byte index just past what it
@@ -438,7 +428,7 @@ func foldForQuotation(s string) string {
 func foldedRuneAt(s string, i int) (rune, int) {
 	r, w := utf8.DecodeRuneInString(s[i:])
 	if !unicode.IsSpace(r) {
-		return foldRune(r), i + w
+		return textfold.FoldRune(r), i + w
 	}
 	j := i + w
 	for j < len(s) {

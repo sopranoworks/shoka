@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
 )
 
 // The quote fold, and the three predicates a curly apostrophe was hiding from.
@@ -24,54 +26,8 @@ import (
 //
 // These are hermetic: no corpus, no backend, no endpoint.
 
-// TestFoldQuotesFoldsTheFamilyAndNothingElse pins the family AND the boundary.
-func TestFoldQuotesFoldsTheFamilyAndNothingElse(t *testing.T) {
-	for _, c := range []struct{ in, want string }{
-		{"a‘b", "a'b"},  // U+2018 LEFT SINGLE QUOTATION MARK
-		{"a’b", "a'b"},  // U+2019 RIGHT SINGLE QUOTATION MARK
-		{"a“b", "a\"b"}, // U+201C LEFT DOUBLE QUOTATION MARK
-		{"a”b", "a\"b"}, // U+201D RIGHT DOUBLE QUOTATION MARK
-	} {
-		if got := FoldQuotes(c.in); got != c.want {
-			t.Errorf("FoldQuotes(%q) = %q, want %q", c.in, got, c.want)
-		}
-	}
-
-	// It folds TO a character and never to nothing: "i'm" must still match, and "im" must
-	// not start matching. `loosen` drops quotes; this must not.
-	if got := FoldQuotes("I’m ready"); !strings.Contains(strings.ToLower(got), "i'm ready") {
-		t.Errorf("FoldQuotes did not preserve the apostrophe: %q", got)
-	}
-	if got := FoldQuotes("I’m ready"); strings.Contains(strings.ToLower(got), "im ready") {
-		t.Errorf("FoldQuotes dropped the apostrophe instead of folding it: %q", got)
-	}
-
-	// Everything outside the family, by name and with the reason it is outside.
-	for _, c := range []struct{ in, why string }{
-		{"a'b", "the ASCII apostrophe it folds TO"},
-		{"a\"b", "the ASCII quotation mark it folds TO"},
-		{"a′b", "U+2032 PRIME — a derivative and a foot; 0 in the model's answers, 0 in the corpora"},
-		{"a″b", "U+2033 DOUBLE PRIME — same, 0 and 0"},
-		{"a‵b", "U+2035 REVERSED PRIME — same, 0 and 0"},
-		{"a‚b", "U+201A SINGLE LOW-9 — another language's typography, 0 and 0"},
-		{"a‛b", "U+201B SINGLE HIGH-REVERSED-9 — 0 and 0"},
-		{"a„b", "U+201E DOUBLE LOW-9 — 0 and 0"},
-		{"a‟b", "U+201F DOUBLE HIGH-REVERSED-9 — 0 and 0"},
-		{"a«b", "U+00AB LEFT GUILLEMET — 0 and 0"},
-		{"a»b", "U+00BB RIGHT GUILLEMET — 0 and 0"},
-		{"a‹b", "U+2039 SINGLE LEFT GUILLEMET — 0 and 0"},
-		{"a›b", "U+203A SINGLE RIGHT GUILLEMET — 0 and 0"},
-		{"a＇b", "U+FF07 FULLWIDTH APOSTROPHE — 0 and 0"},
-		{"a＂b", "U+FF02 FULLWIDTH QUOTATION MARK — 0 and 0"},
-		{"a´b", "U+00B4 ACUTE ACCENT — a diacritic, not a quote"},
-		{"a`b", "U+0060 GRAVE ACCENT — markdown, and loosen's business"},
-		{"an ordinary sentence", "no quotes at all"},
-	} {
-		if got := FoldQuotes(c.in); got != c.in {
-			t.Errorf("FoldQuotes(%q) = %q, want it unchanged (%s)", c.in, got, c.why)
-		}
-	}
-}
+// The quote family itself is pinned by TestQuoteFoldIsTheFamilyAndNothingElse in
+// pkg/librarian/textfold, where the family is declared.
 
 // TestTheFillerElementSeesACurlyApostrophe pins the defect the quote fold exists to close.
 //
@@ -227,9 +183,9 @@ func TestLoosenSeesACurlyApostrophe(t *testing.T) {
 	// quoteFold's step and the drop is loosen's, and they are pinned apart because they can
 	// fail apart. If loosen ever stopped dropping the ASCII apostrophe, every graded row
 	// would move.
-	if got := FoldQuotes("don’t"); got != "don't" {
-		t.Errorf("FoldQuotes(%q) = %q, want %q — the fold lands on the apostrophe; dropping "+
-			"it is loosen's own step", "don’t", got, "don't")
+	if got := textfold.Quotes("don’t"); got != "don't" {
+		t.Errorf("textfold.Quotes(%q) = %q, want %q — the fold lands on the apostrophe; "+
+			"dropping it is loosen's own step", "don’t", got, "don't")
 	}
 }
 

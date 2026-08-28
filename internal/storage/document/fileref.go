@@ -1,6 +1,11 @@
 package document
 
-import "time"
+import (
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+)
 
 // FileRef identifies the file a chunk — and through it, a candidate — refers to.
 //
@@ -191,4 +196,29 @@ func (f *FileRef) Date() (date string, ok bool) {
 		return "", false
 	}
 	return f.date, f.dated
+}
+
+// NormalizePath returns the slash-form within-project path with leading and trailing
+// slashes removed and "." / ".." collapsed. "" / "." / "/" all map to "" (the root
+// directory).
+//
+// It is the ONE declaration of that rule, shared by the packages that store a path as a key:
+// `internal/storage/catalog`, `internal/storage/index` and `internal/storage/vectorindex`.
+// Each needs it for the same reason — a key that differs only in
+// a leading slash is a second entry for one document — and separate copies would have
+// nothing to keep them in step.
+//
+// The three copies happened to agree. That is not the same as being one rule: two of the
+// three carried the doc comment and one carried none, and a fix to any of them would have
+// left the other two answering the older question. The catalog's rows, the bolt index's
+// keys and the vector index's file names are the same document's identity in three stores,
+// so they are one rule by definition.
+func NormalizePath(p string) string {
+	p = filepath.ToSlash(p)
+	p = strings.Trim(p, "/")
+	if p == "" || p == "." {
+		return ""
+	}
+	p = path.Clean(p)
+	return strings.Trim(p, "/")
 }

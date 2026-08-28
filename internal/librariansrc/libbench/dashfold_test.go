@@ -102,28 +102,8 @@ func TestTheTemporalNormalizerSeesANonBreakingHyphen(t *testing.T) {
 	}
 }
 
-// TestFoldDashesFoldsTheFamilyAndNothingElse pins what the fold does, including what it
-// deliberately does not: U+2015 HORIZONTAL BAR is in pkg/librarian/citations.go's list and
-// not in this one, and that asymmetry is stated at isDashFamily rather than closed here,
-// because widening this list changes what GradeAgainst measures.
-func TestFoldDashesFoldsTheFamilyAndNothingElse(t *testing.T) {
-	for _, r := range []string{"\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212"} {
-		if got := FoldDashes("a" + r + "b"); got != "a-b" {
-			t.Errorf("FoldDashes(%q) = %q, want %q", "a"+r+"b", got, "a-b")
-		}
-	}
-	unchanged := []string{
-		"a-b",                              // the ASCII hyphen it folds TO
-		"a\u2015b",                         // U+2015 HORIZONTAL BAR — not in this package's family
-		"a_b", "a*b", "a`b", "a\"b", "a b", // the drop set is loosen's, not this one's
-		"an ordinary sentence with no dashes at all",
-	}
-	for _, s := range unchanged {
-		if got := FoldDashes(s); got != s {
-			t.Errorf("FoldDashes(%q) = %q, want it unchanged", s, got)
-		}
-	}
-}
+// The pin on which runes the dash family holds is TestIsDashIsTheFamilyAndNothingElse in
+// pkg/librarian/textfold, where the family is declared.
 
 // TestLoosenIsUnchangedExceptForTheQuoteFamily is the whole-contract pin on loosen.
 //
@@ -135,6 +115,11 @@ func TestFoldDashesFoldsTheFamilyAndNothingElse(t *testing.T) {
 // So every row below that is NOT about the quote family is unchanged, character for
 // character, from the version this replaces — that is the part of the contract that did not
 // move, and it is still asserted here rather than assumed. The quote rows are new.
+//
+//	{"a\u2015b", "a\u2015b"},  // U+2015 is not in the family
+//
+// U+2015 HORIZONTAL BAR is in the dash family (pkg/librarian/textfold), so loosen folds
+// it too, although the name of this test speaks of the quote family only.
 func TestLoosenIsUnchangedExceptForTheQuoteFamily(t *testing.T) {
 	cases := []struct{ in, want string }{
 		// Unchanged from the version this replaces.
@@ -143,8 +128,8 @@ func TestLoosenIsUnchangedExceptForTheQuoteFamily(t *testing.T) {
 		{"**`siala-8978`**", "siala-8978"},            // markdown and backticks, dropped
 		{"\u201csiala\u20138978\u201d", "siala-8978"}, // curly quotes and an en dash
 		{"Out\u2011Of\u2011Memory", "out-of-memory"},  // lower case, with the fold
-		{"a\u2015b", "a\u2015b"},                      // U+2015 is not in the family
-		{"don't", "dont"},                             // the apostrophe is dropped
+		{"a\u2015b", "a-b"},
+		{"don't", "dont"}, // the apostrophe is dropped
 
 		// New on 2026-08-28. The first is the defect itself; the rest say that the fold
 		// reaches quoteFold's whole table and lands where the ASCII spellings already did.

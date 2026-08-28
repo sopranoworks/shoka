@@ -151,6 +151,6 @@ func TestNormalizePath(t *testing.T) {
 		{".", ""},
 	}
 	for _, tc := range cases {
-		assert.Equal(t, tc.out, normalizePath(tc.in), "input: %q", tc.in)
+		assert.Equal(t, tc.out, document.NormalizePath(tc.in), "input: %q", tc.in)
 	}
 }

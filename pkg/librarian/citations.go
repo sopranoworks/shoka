@@ -7,6 +7,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
 )
 
 // Cited paths are checked against the corpus, not against the model's good intentions.
@@ -166,39 +168,17 @@ func pathRune(r rune) bool {
 	case r == '/', r == '.', r == '-', r == '_':
 		return true
 	}
-	return unicodeDash(r)
+	return textfold.IsDash(r)
 }
 
-// unicodeDash reports whether r is one of the dash characters a model may type where a
-// filename has an ASCII hyphen.
-func unicodeDash(r rune) bool {
-	switch r {
-	case '‐', // HYPHEN
-		'‑', // NON-BREAKING HYPHEN
-		'‒', // FIGURE DASH
-		'–', // EN DASH
-		'—', // EM DASH
-		'―', // HORIZONTAL BAR
-		'−': // MINUS SIGN
-		return true
-	}
-	return false
-}
-
-// asciiDashes folds the Unicode dashes to the ASCII hyphen a corpus path actually contains.
-// It is applied only when deciding WHICH path to look up; the prose keeps what the model
-// wrote, so a marked citation is still marked where the reader sees it.
-func asciiDashes(s string) string {
-	if !strings.ContainsFunc(s, unicodeDash) {
-		return s
-	}
-	return strings.Map(func(r rune) rune {
-		if unicodeDash(r) {
-			return '-'
-		}
-		return r
-	}, s)
-}
+// The dash family this file folds is textfold's: the
+// seven runes and the scan-first fold live in `pkg/librarian/textfold` so that
+// `provenance.go` and `internal/librariansrc/libbench` read the same list rather than each
+// keeping its own, which could disagree with this one silently. See textfold.IsDash
+// for why seven is right.
+//
+// asciiDashes is applied only when deciding WHICH path to look up; the prose keeps what the
+// model wrote, so a marked citation is still marked where the reader sees it.
 
 // trailingPathPunct reports the characters trimmed from the end of a candidate token —
 // sentence punctuation, not part of the name.
@@ -207,13 +187,13 @@ func trailingPathPunct(r rune) bool {
 	case '.', '-', '_', '/':
 		return true
 	}
-	return unicodeDash(r)
+	return textfold.IsDash(r)
 }
 
 // hasCorpusExt reports whether a token, read as a path, ends in an extension the corpus uses.
 func hasCorpusExt(tok string, exts map[string]bool) bool {
 	p := strings.TrimRightFunc(tok, trailingPathPunct)
-	ext := strings.ToLower(strings.TrimPrefix(path.Ext(asciiDashes(p)), "."))
+	ext := strings.ToLower(strings.TrimPrefix(path.Ext(textfold.Dashes(p)), "."))
 	return ext != "" && exts[ext]
 }
 
@@ -274,7 +254,7 @@ func forEachDashPiece(s string, sp span, fn func(span)) {
 	tok := s[sp.start:sp.end]
 	start := -1
 	for i, r := range tok {
-		if !unicodeDash(r) {
+		if !textfold.IsDash(r) {
 			if start < 0 {
 				start = i
 			}
@@ -351,7 +331,7 @@ func extractCitedPaths(answer string, exts map[string]bool) ([]citedPath, []plac
 		// occurrence below is the RAW token's own range — so folding the lookup cannot
 		// move a marker or alter a quotation. asciiDashes is the precedent and this
 		// stands beside it.
-		p := corpusPath(asciiDashes(raw))
+		p := corpusPath(textfold.Dashes(raw))
 		ext := strings.ToLower(strings.TrimPrefix(path.Ext(p), "."))
 		if ext == "" || !exts[ext] {
 			return
@@ -377,7 +357,7 @@ func extractCitedPaths(answer string, exts map[string]bool) ([]citedPath, []plac
 		// Joined first, because a path whose own hyphens are typographic is one path;
 		// split only when the join produced an extension no corpus has, which is the
 		// dash acting as punctuation.
-		if hasCorpusExt(tok, exts) || !strings.ContainsFunc(tok, unicodeDash) {
+		if hasCorpusExt(tok, exts) || !strings.ContainsFunc(tok, textfold.IsDash) {
 			consider(whole)
 			return
 		}

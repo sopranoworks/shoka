@@ -9,6 +9,8 @@ import (
 	"strconv"
 
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
 )
 
 // BM25's statistics, maintained here rather than recomputed by a walk of every file on
@@ -367,7 +369,7 @@ func (idx *Index) LexPostingsAt(terms []string, order, path string) map[string]L
 		if docs == nil {
 			return nil
 		}
-		_, current, _, had := decodeLexDoc(idx.orderLen, docs.Get([]byte(normalizePath(path))))
+		_, current, _, had := decodeLexDoc(idx.orderLen, docs.Get([]byte(document.NormalizePath(path))))
 		if !had || current == order || len(current) != idx.orderLen {
 			return nil
 		}
@@ -457,7 +459,7 @@ func putLex(tx *bolt.Tx, orderLen int, np string, lex LexDoc) error {
 // with no statistics is not an error — the write hook is best-effort and may have left
 // nothing to move.
 func (idx *Index) LexSetOrder(p, order string) error {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return nil
 	}
@@ -510,7 +512,7 @@ func (idx *Index) LexSetOrder(p, order string) error {
 // point-look-up that document's postings. The retrieval never calls it — a streamed
 // posting hands its own key back (LexPosting.Order).
 func (idx *Index) LexOrderOf(p string) (string, bool) {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return "", false
 	}
@@ -581,7 +583,7 @@ func replaceAllLex(tx *bolt.Tx, orderLen int, lex map[string]LexDoc) error {
 	}
 	n, total := 0, 0
 	for p, ld := range lex {
-		np := normalizePath(p)
+		np := document.NormalizePath(p)
 		if np == "" {
 			continue
 		}
@@ -739,7 +741,7 @@ func decodeLexDoc(orderLen int, v []byte) (dl int, order string, terms []string,
 // Tests use it to assert what a write, a delete and a move left behind; nothing in the
 // search path calls it (a search reads lengths from the postings).
 func (idx *Index) LexDocLength(p string) (int, bool, error) {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return 0, false, nil
 	}

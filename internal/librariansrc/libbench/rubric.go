@@ -69,6 +69,8 @@ import (
 	"strings"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
 )
 
 // RubricElement is one named question a rubric asks of a text.
@@ -205,25 +207,27 @@ type Rubricked interface {
 // space for every Unicode space, one ASCII hyphen for every Unicode dash, and one ASCII
 // apostrophe or quotation mark for every curly one.
 //
-// FoldDashes is what lets a hyphenated alternative match. Without it, no hyphenated
+// The dash fold is what lets a hyphenated alternative match. Without it, no hyphenated
 // alternative in any rubric could match this model's output — `oom`'s "out-of-memory",
 // `revert`'s "score-ranked", `reimpl`'s "re-implement" and "memory-optimised", every ISO
 // date — because gpt-oss types compound words, identifiers and dates with U+2011
 // NON-BREAKING HYPHEN. mmlu-multifact's `oom` would otherwise score false against an
 // answer that says "out‑of‑memory crashes (memory usage > 4 GB)".
 // What it folds, what it deliberately does not, and why that is not `loosen`'s fold
-// wholesale, is at FoldDashes (score.go).
+// wholesale, is at score.go's block comment; which runes are in each family, and why, is at
+// textfold.IsDash and textfold.QuoteFold.
 //
-// FoldQuotes is there for the same reason one character over:
+// The quote half is there for the same reason one character over:
 // this model writes "Fuigo’s" and "I’m" with U+2019 RIGHT SINGLE QUOTATION MARK. Two
 // predicates in this package carry an ASCII apostrophe and both are reached from here —
 // `not_filler`'s "i'm ready to help" (cases.go), where a miss reads as a PASS on filler,
 // and declinedPhrase's "couldn't find" / "can't find" (notfound_cases.go), reached through
-// theLoopDeclined, where a miss marks a correct refusal WRONG. See FoldQuotes (score.go)
-// for which runes are in the family, the count behind each, and the one that is there on a
-// pairing argument instead.
+// theLoopDeclined, where a miss marks a correct refusal WRONG.
+//
+// textfold.Both is ONE pass over the string folding both families; it is the same mapping
+// as FoldQuotes(FoldDashes(...)) because no rune is in both families.
 func lowerNorm(s string) string {
-	return strings.ToLower(FoldQuotes(FoldDashes(NormalizeSpaces(s))))
+	return strings.ToLower(textfold.Both(NormalizeSpaces(s)))
 }
 
 // --- element constructors ----------------------------------------------------------
