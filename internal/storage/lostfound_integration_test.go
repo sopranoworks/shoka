@@ -37,8 +37,11 @@ func TestLostFoundWorker_EndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Subscribe before starting the worker; collect worker events.
-	events := make(chan notify.Event, 64)
+	// Subscribe before starting the worker; collect worker events. The depth is
+	// notify.ChanBuffer — the same bound a real subscriber gets, so this test drops where the
+	// product drops. internal/archlint's TestTheNotifyDeliveryDepthIsDeclaredOnce holds the
+	// depth to that one declaration.
+	events := make(chan notify.Event, notify.ChanBuffer)
 	unsub := c.Subscribe(func(e notify.Event) {
 		switch e.Kind {
 		case "lostfound.moved", "lostfound.disposed":

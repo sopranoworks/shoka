@@ -228,3 +228,84 @@ func TestTheWithinProjectPathRuleIsDeclaredOnce(t *testing.T) {
 		t.Fatalf("scanned only %d Go files; the walker is broken, not the repository clean", scanned)
 	}
 }
+
+// TestTheNotifyDeliveryDepthIsDeclaredOnce bans a literal buffer size on a notify.Event
+// channel outside the package that owns the delivery contract.
+//
+// The depth at which the Center DROPS events was spelled twice: internal/tools declared
+// its own `notifyChanBuffer = 64`, mirroring internal/ui's 64-deep buffer,
+// and internal/ui wrote the 64 inline. Both read notify.ChanBuffer.
+//
+// A local constant re-declared as 32 is noticed by no other test — there is nothing to notice
+// it, because "the two subscribers agree" is not a property any assertion holds. Neither has a
+// local name for the depth, so there is nothing to disagree with, and this is what keeps one
+// from being written: a literal here is the copy coming back.
+func TestTheNotifyDeliveryDepthIsDeclaredOnce(t *testing.T) {
+	root := moduleRoot(t)
+	const home = "internal/notify"
+	var scanned int
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if skipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") {
+			return nil
+		}
+		rel, rerr := filepath.Rel(root, p)
+		if rerr != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if strings.HasPrefix(rel, home) {
+			return nil
+		}
+		f, perr := parser.ParseFile(fset, p, nil, 0)
+		if perr != nil {
+			return nil
+		}
+		scanned++
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) != 2 {
+				return true
+			}
+			id, ok := call.Fun.(*ast.Ident)
+			if !ok || id.Name != "make" {
+				return true
+			}
+			ch, ok := call.Args[0].(*ast.ChanType)
+			if !ok {
+				return true
+			}
+			sel, ok := ch.Value.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Event" {
+				return true
+			}
+			pkg, ok := sel.X.(*ast.Ident)
+			if !ok || pkg.Name != "notify" {
+				return true
+			}
+			if lit, ok := call.Args[1].(*ast.BasicLit); ok && lit.Kind == token.INT {
+				t.Errorf("%s:%d: a notify.Event channel is made with a literal depth (%s). "+
+					"The one declaration is notify.ChanBuffer; a second spelling of it was "+
+					"noticed by nothing for as long as it existed.",
+					rel, fset.Position(lit.Pos()).Line, lit.Value)
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scanned < 400 {
+		t.Fatalf("scanned only %d Go files; the walker is broken, not the repository clean", scanned)
+	}
+}
