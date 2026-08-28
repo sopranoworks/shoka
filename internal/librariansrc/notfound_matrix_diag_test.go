@@ -64,8 +64,8 @@ type nfRow struct {
 	Error      string `json:"error,omitempty"`
 
 	// Lexical coverage as the LOOP recorded it (observing-only).
-	Coverage    []librarian.SearchCoverage `json:"coverage,omitempty"`
-	CoverageRun int                        `json:"coverage_run"`
+	Coverage          []librarian.SearchCoverage `json:"coverage,omitempty"`
+	CoverageUncovered int                        `json:"coverage_uncovered"`
 
 	// Per-search capture (2026-08-05): what each search returned and how early.
 	Searches []libbench.SearchEvent `json:"searches,omitempty"`
@@ -157,12 +157,12 @@ func TestNotFoundMatrix(t *testing.T) {
 				Answer: rec.Answer, WallMS: time.Since(start).Milliseconds(),
 				Excluded: rec.Excluded, Error: rec.Error,
 				Searches: rec.Searches, Tools: rec.Tools,
-				Coverage: rec.Coverage, CoverageRun: rec.CoverageRun,
+				Coverage: rec.Coverage, CoverageUncovered: rec.CoverageUncovered,
 				ReadsAfter: modelReadsAfterSearch(rec.Tools, rec.Searches),
 			}
 			rows = append(rows, r)
 			t.Logf("%-26s t%d  side=%-12s coverage=%s run=%d fired=%v steps=%d correct=%v wall=%dms %s",
-				r.Case, trial, sideOf(r.Answerable), fmtCoverage(r.Coverage), r.CoverageRun,
+				r.Case, trial, sideOf(r.Answerable), fmtCoverage(r.Coverage), r.CoverageUncovered,
 				r.Fired, r.Steps, r.Correct, r.WallMS, r.Error)
 			b, _ := json.MarshalIndent(rows, "", " ")
 			require.NoError(t, os.WriteFile(filepath.Join(out, "rows.json"), b, 0o644))
@@ -191,9 +191,9 @@ func summariseNF(t *testing.T, rows []nfRow) {
 			continue
 		}
 		if r.Answerable {
-			ans = append(ans, r.CoverageRun)
+			ans = append(ans, r.CoverageUncovered)
 		} else {
-			una = append(una, r.CoverageRun)
+			una = append(una, r.CoverageUncovered)
 		}
 	}
 	t.Logf("=== distribution ===")

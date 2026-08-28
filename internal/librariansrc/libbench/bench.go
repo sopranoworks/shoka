@@ -186,8 +186,8 @@ type TrialRecord struct {
 	// Lexical coverage (2026-08-05) — now the statistic SearchExhausted is decided by.
 	// Recorded so the planted cases can pin the counts and the run length can be
 	// re-judged against a real distribution.
-	Coverage    []librarian.SearchCoverage `json:"coverage,omitempty"`
-	CoverageRun int                        `json:"coverage_run"`
+	Coverage          []librarian.SearchCoverage `json:"coverage,omitempty"`
+	CoverageUncovered int                        `json:"coverage_uncovered"`
 
 	// Searches is the per-search record (2026-08-05): what each search returned and
 	// what its score shape was. The per-trial summary cannot answer "how early is this
@@ -799,7 +799,7 @@ func populate(rec *TrialRecord, res librarian.Result) {
 	rec.MaxContextChars = res.Trace.MaxContextChars
 	rec.SearchExhausted = res.Trace.SearchExhausted
 	rec.Coverage = res.Trace.Coverage
-	rec.CoverageRun = res.Trace.CoverageRun
+	rec.CoverageUncovered = res.Trace.CoverageUncovered
 
 	// Which documents the answer drew on is the librarian's provenance object, read here
 	// rather than re-derived (2026-08-26). This loop used to build its own read set from

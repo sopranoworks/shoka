@@ -166,19 +166,40 @@ func (c *Corpus) CoverageOfLastSearchTop(int) librarian.SearchCoverage {
 // reports, and what a degraded lexical half reports, so neither can masquerade as "none of
 // the query's words are in this corpus" — which is the firing condition.
 //
+// # It used to discard a measurement it had (2026-08-28)
+//
+// The guard read `if degraded || !tc.Known`, and `degraded` is HybridSearchResult.Degraded
+// — which means the SEMANTIC derivation did not run, not that the term coverage is
+// unmeasured. On the degrade route the door runs `search.Q.ToClex`, a whole derivation,
+// and that derivation is the one that measures coverage (search/derive.go, corpus.Terms);
+// so `Terms` came back fully measured, with Known true, and this threw it away.
+//
+// The cost was that the not-found detector was structurally INERT wherever the vector half
+// was absent or unavailable — an embedder-less deployment, an unreadable index, and the
+// named degrade-route gate — because every search reported "not measurable" and an
+// unmeasurable search never counts as uncovered. Two independent conditions were being
+// spelled with one flag, and only one of them is this function's business.
+//
+// `tc.Known` is the whole safety property and it already answers the question precisely:
+// it is set by the term source that computed the split, and by nothing else. A corpus with
+// no lexical half never reaches it.
+//
 // The term lists are bounded before they reach a trace: naming which words were absent is
 // what makes a refusal reconstructable, but a pathological query must not put an unbounded
-// list in a log line.
-func coverageOf(tc storage.TermCoverage, degraded bool) librarian.SearchCoverage {
-	if degraded || !tc.Known {
+// list in a log line. The two idf figures are carried unbounded because they are two
+// float64s and because the rule reads them rather than the lists.
+func coverageOf(tc storage.TermCoverage) librarian.SearchCoverage {
+	if !tc.Known {
 		return librarian.SearchCoverage{}
 	}
 	return librarian.SearchCoverage{
-		Covered: len(tc.Present),
-		Total:   len(tc.Present) + len(tc.Absent),
-		Known:   true,
-		Present: boundTerms(tc.Present),
-		Absent:  boundTerms(tc.Absent),
+		Covered:    len(tc.Present),
+		Total:      len(tc.Present) + len(tc.Absent),
+		Known:      true,
+		Present:    boundTerms(tc.Present),
+		Absent:     boundTerms(tc.Absent),
+		IDFPresent: tc.IDFPresent,
+		IDFAbsent:  tc.IDFAbsent,
 	}
 }
 
@@ -345,7 +366,7 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 	if err != nil {
 		return nil, nil, err
 	}
-	c.noteCoverage(coverageOf(res.Terms, res.Degraded))
+	c.noteCoverage(coverageOf(res.Terms))
 	c.noteTruncated(res.Truncated)
 	// The answer's own figure, carried as the answer reported it — absence
 	// included. Carried, not read: librarian.Hit.Resembles' standing, at the

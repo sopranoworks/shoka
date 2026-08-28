@@ -388,19 +388,18 @@ func runLoopInner(ctx context.Context, client llm.Client, system, question strin
 
 		// Stop as soon as the searches stop finding anything. Checked HERE — after this
 		// step's results are in and before another round-trip is spent — because the
-		// evidence is complete the moment the second consecutive uncovered search
-		// returns,
-		// and every step after it is known in advance to produce the same nothing.
+		// evidence is complete the moment the second uncovered search returns, and every
+		// step after it is known in advance to produce the same nothing.
 		// The answer is the honest statement, and the caller gets a Result rather
 		// than an error: this is a successful outcome of a different kind.
 		if sx.exhausted() {
 			tr.SearchExhausted = true
 			tr.Steps = step + 1
-			cov, longest, _ := sx.stat()
+			cov, uncovered, _ := sx.stat()
 			log.Info("librarian: searches found nothing lexically; answering not-found",
 				slog.Int("steps", tr.Steps),
 				slog.Int("tool_calls", len(calls)),
-				slog.Int("longest_uncovered_run", longest),
+				slog.Int("uncovered_searches", uncovered),
 				slog.String("coverage", formatCoverage(cov)))
 			return sx.notFoundAnswer(), calls, tr, nil
 		}
