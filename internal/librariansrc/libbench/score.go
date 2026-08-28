@@ -108,6 +108,96 @@ func FoldDashes(s string) string {
 	}, s)
 }
 
+// quoteFold is the ONE table of the quote family and what each member folds TO. It is
+// two mappings and not one, which is why this is a lookup rather than a predicate like
+// isDashFamily's: the single quotes fold to an ASCII apostrophe and the double quotes to
+// an ASCII quotation mark, and a family that folded both to the same character would make
+// "i'm" and 'i"m' the same string.
+//
+// # It folds to a character, never to nothing
+//
+// `loosen` DROPS quotes, because it is comparing transcriptions of an opaque identifier and
+// a quote inside one is noise. A rubric alternative is prose: "i'm ready to help" carries an
+// apostrophe deliberately, and an element that dropped it would start matching "im ready to
+// help", which is not a spelling of anything. So U+2019 becomes ASCII ' and the alternative
+// keeps its apostrophe.
+//
+// # Which runes, and the evidence for each
+//
+// Counted in the answers this deployment's model produced on 2026-08-27 (the twelve gate
+// logs, reports/2026-08-27-the-twelve-with-the-reranker.md) and in the downloaded MMLU +
+// QuALITY + legalbench corpora, 386,168 characters:
+//
+//	U+2019 RIGHT SINGLE QUOTATION MARK   5 in the model's answers, 10 in the corpora
+//	U+201C LEFT DOUBLE QUOTATION MARK    1 in the model's answers,  1 in the corpora
+//	U+201D RIGHT DOUBLE QUOTATION MARK   1 in the model's answers,  1 in the corpora
+//	U+2018 LEFT SINGLE QUOTATION MARK    0 and 0
+//
+// The first three are measured. **U+2018 is not**, and it is here on a pairing argument
+// rather than an observation: it is the opening half of U+2019's pair, the substitution
+// that emits ’ for a closing single quote emits ‘ for the opening one, and a fold that took
+// one and not the other would turn `'a phrase'` into `'a phrase'` with one ASCII quote and
+// one curly. That is stated rather than hidden, because it is the one rune in either family
+// here that no measurement supports.
+//
+// # What is deliberately NOT in it
+//
+// U+2032 PRIME, U+2033 DOUBLE PRIME and U+2035 REVERSED PRIME: **zero in the model's
+// answers and zero in the corpora**, and prime is not a quote — it is a derivative, a foot
+// and a minute. Folding it to an apostrophe on the strength of its shape is exactly the
+// guess this line of work exists to remove, and it would fire inside mathematical text,
+// which is what a third of the MMLU haystack is.
+//
+// U+201A/U+201B/U+201E/U+201F (the low-9 and reversed forms), U+00AB/U+00BB and
+// U+2039/U+203A (guillemets), U+FF07/U+FF02 (fullwidth), U+00B4 ACUTE and U+0060 GRAVE:
+// zero in both, and each belongs to a typography this model does not write.
+//
+// TestFoldQuotesFoldsTheFamilyAndNothingElse pins every one of those exclusions by name, so
+// the boundary is a thing the suite states rather than a thing nobody knows about.
+func quoteFold(r rune) (rune, bool) {
+	switch r {
+	case '‘', '’': // U+2018, U+2019
+		return '\'', true
+	case '“', '”': // U+201C, U+201D
+		return '"', true
+	}
+	return 0, false
+}
+
+// isQuoteFamily reports whether r is one of the quote characters a model types where prose
+// has an ASCII apostrophe or quotation mark. It is quoteFold's domain, spelled as a
+// predicate so it reads beside isDashFamily.
+func isQuoteFamily(r rune) bool { _, ok := quoteFold(r); return ok }
+
+// FoldQuotes maps every member of the quote family to its ASCII spelling and leaves
+// everything else alone.
+//
+// It is the third of the normalizers' folds, after NormalizeSpaces (U+202F, because this
+// model emits narrow no-break spaces) and FoldDashes (U+2011, because it emits non-breaking
+// hyphens). This one is for U+2019, because it emits a curly apostrophe — and the element
+// that found it is a NEGATED one, which is why it matters more than its count suggests.
+//
+// # The shape, for the third time
+//
+// `synthesis-6doc`'s `not_filler` is a FormLacks over "i'm ready to help" with an ASCII
+// apostrophe. A model that writes "I’m ready to help" does not match it, and because the
+// element is negated **a miss reads as a pass**: the filler answer the element exists to
+// catch is graded as an answer that is not filler. That is normTemporal's shape exactly,
+// which 5c52393 §2 closed for the dash family, and declinedPhrase's — where "couldn't find"
+// and "can't find" are how a refusal is written, and a miss there marks a correct refusal
+// WRONG. Two polarities of one defect, from one unfolded character.
+//
+// What it does NOT do is `loosen`'s drop set, for the reason FoldDashes gives: `loosen` is
+// applied to both sides of its comparison and a Rubric normalizes only one.
+func FoldQuotes(s string) string {
+	return strings.Map(func(r rune) rune {
+		if f, ok := quoteFold(r); ok {
+			return f
+		}
+		return r
+	}, s)
+}
+
 // ContainsAny reports whether s contains any of the alternatives.
 func ContainsAny(s string, alternatives ...string) bool {
 	for _, alt := range alternatives {
