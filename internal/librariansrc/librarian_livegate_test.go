@@ -15,11 +15,12 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
-// configuredBackend resolves the backend THE DEPLOYMENT IS CONFIGURED WITH and
-// applies every precondition that must hold before a live generation is issued.
-// Provider, endpoint and model are read from the server's own config file (see
-// livecfg); none of the three is written down in this file, because two
-// declarations of the same fact drift.
+// configuredBackend resolves the backend a gate here asks and applies every precondition
+// that must hold before a live generation is issued. Provider, endpoint and model are read
+// from the REPOSITORY'S OWN test configuration; none of the three is written down in this
+// file, because two declarations of the same fact drift.
+//
+// # Why it does not read the server's file
 //
 // Every one of those preconditions is a FAILURE when it does not hold. That is
 // livegate's rule and it is the same rule in both modules: a gate that could not
@@ -36,7 +37,7 @@ import (
 // that is a cost this suite must not impose on the running system.
 func configuredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	t.Helper()
-	return livegate.Backend(t, unchecked)
+	return testConfiguredBackend(t, unchecked)
 }
 
 // defaultBenchConfig is the bench's default arm — the CONFIGURED backend — for the

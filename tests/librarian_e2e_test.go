@@ -16,7 +16,6 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/librarian"
-	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -45,7 +44,10 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 		t.Skip("librarian E2E already exercised once in this process")
 	}
 
-	backend := livegate.Backend(t, "the complete MCP round-trip for ask_the_librarian: HTTP transport, "+
+	// The REPOSITORY'S OWN test configuration, not `livecfg`'s reading of the deployment's
+	// file: a test must not read that file. Same rungs, same order — see
+	// testconfig_test.go.
+	backend := testConfiguredBackend(t, "the complete MCP round-trip for ask_the_librarian: HTTP transport, "+
 		"the production tool handler, librariansrc.Corpus over FSGitStorage, and a real LLM call")
 
 	// --- Storage + corpus ---

@@ -62,7 +62,6 @@ package librariansrc_test
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -98,40 +97,15 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 		"and so whether the crossings seen under the stand-in hash are the hash's " +
 		"geometry or the fixtures'"
 
-	bcfg, source := fusedReachEmbedderConfig(t, unchecked)
+	bcfg, source := testEmbedderBackend(t, unchecked)
 
 	ctx := context.Background()
 
-	// What the endpoint holds BEFORE anything is embedded.
-	//
-	// The ladder above already refuses to run when the model this gate needs is not
-	// resident, so this is not the safety mechanism — it is the EVIDENCE. A gate whose
-	// stated premise is "a run of it must not evict what the deployment is serving" should
-	// be able to show that it did not: that an embedding call loads nothing
-	// is an argument and not a
-	// measurement. The set is compared again at the end.
-	residentBefore := livecfg.ResidentNames(ctx, bcfg.BaseURL)
-	sort.Strings(residentBefore)
-	t.Logf("RESIDENT BEFORE (%s): %v", livecfg.Origin(bcfg.BaseURL), residentBefore)
-
-	// The after-reading is a CLEANUP and not a line at the end of the test, because the run
-	// that most needs it is the run that failed. A gate that dies at its probe has still
-	// issued whatever it issued, and "did this evict what the deployment was serving" is a
-	// question about the attempt, not about the verdict. Registered here, immediately after
-	// the before-reading, it runs on every exit path including t.Fatalf.
-	t.Cleanup(func() {
-		residentAfter := livecfg.ResidentNames(context.Background(), bcfg.BaseURL)
-		sort.Strings(residentAfter)
-		t.Logf("RESIDENT AFTER  (%s): %v", livecfg.Origin(bcfg.BaseURL), residentAfter)
-		if !reflect.DeepEqual(residentBefore, residentAfter) {
-			t.Errorf("the set of models resident at %s is not what it was before this gate ran "+
-				"(before %v, after %v). Either this gate loaded one — which it must never do, "+
-				"because a load evicts what the deployment is serving — or something else on the "+
-				"machine changed it while the sweep was running. Both readings are reportable and "+
-				"neither is ignorable, so this fails rather than choosing between them.",
-				livecfg.Origin(bcfg.BaseURL), residentBefore, residentAfter)
-		}
-	})
+	// Residency before and after is `residencyUnchanged`'s, beside the ladder head, as of
+	// 2026-08-28 — this gate had the only copy until ten others needed the same evidence,
+	// and two implementations of "did this evict what the deployment was serving" is one
+	// too many. `testEmbedderBackend` calls it, so it has already run by the line above.
+	// What it does and why it is a t.Cleanup is documented there.
 
 	// Past this line every precondition held. What follows is the subject, and the subject
 	// failing is a FAILING GATE — not a run that could not happen. This is the same
@@ -323,57 +297,6 @@ func (s *fusedReachSweep) run(t *testing.T, c libbench.Case, questions []string)
 			}
 		}
 	}
-}
-
-// fusedReachEmbedderConfig walks the ladder for the EMBEDDING backend and returns it.
-//
-// It is the embedder's ladder and not `livegate.Backend`'s, because this gate contacts the
-// embedding endpoint and never the chat model: applying the chat model's residency
-// precondition would fail runs that have everything this gate needs. It is the same ladder
-// TestSearch_SemanticMatch_Integration walks, in the same order, for the same reason.
-//
-// It reads the
-// repository's own test configuration — `testconfig_test.go`, over `testdata/embedder.yaml`
-// — and `livecfg` supplies no configuration value to this gate at all.
-//
-// What `livecfg` still supplies is the RESIDENCY probe and the credential's variable name.
-// Neither reads a file: `Resident` and `ResidentNames` take the endpoint as an argument and
-// ask it, and `KeyPresent` derives from the provider which variable the SDK reads. Copying
-// either into a second implementation to avoid the import would be copying, which is its own
-// prohibition.
-func fusedReachEmbedderConfig(t *testing.T, unchecked string) (libbench.Config, string) {
-	t.Helper()
-
-	bcfg, source := testBackendConfig(t, unchecked)
-
-	if bcfg.EmbedModel == "" {
-		livegate.Unmet(t, fmt.Sprintf("%s names no embed_model", source), unchecked)
-	}
-	if strings.TrimSpace(bcfg.BaseURL) == "" {
-		livegate.Unmet(t, fmt.Sprintf(
-			"%s names no base_url for the embedder, so provider %q would be called at ITS OWN "+
-				"hosted endpoint; this gate calls local endpoints only, and issued no request",
-			source, bcfg.Provider), unchecked)
-	}
-	testBackendCredential(t, bcfg, source, unchecked)
-
-	ctx := context.Background()
-	loaded, known, perr := livecfg.Resident(ctx, bcfg.BaseURL, bcfg.EmbedModel)
-	if perr != nil {
-		livegate.Unmet(t, fmt.Sprintf(
-			"residency at %s could not be read: %v — so whether a run would LOAD the embedder %s "+
-				"names is unknown, and a gate must not find that out by loading one",
-			livecfg.Origin(bcfg.BaseURL), perr, source), unchecked)
-	}
-	if known && !loaded {
-		livegate.Unmet(t, fmt.Sprintf(
-			"the embedder %q that %s names is not resident at %s (it holds %v); a gate must not be "+
-				"the thing that loads a model — a run of it must not evict what the deployment is "+
-				"serving",
-			bcfg.EmbedModel, source, livecfg.Origin(bcfg.BaseURL),
-			livecfg.ResidentNames(ctx, bcfg.BaseURL)), unchecked)
-	}
-	return bcfg, source
 }
 
 // timedEmbedder puts `livecfg.DefaultRequestTimeout` — the ceiling the SERVER resolves for a
