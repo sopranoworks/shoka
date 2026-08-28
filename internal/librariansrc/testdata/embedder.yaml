@@ -160,10 +160,26 @@
 # adds and removes no URL literal of any kind. The address a gate used was the operator's
 # environment, and the environment is not in the history.
 #
-# Four candidates the tree disagrees about, and a gate value that was never written down, is
-# not one value to recover; the operator fills these two keys, and nothing here fills them
-# for them. `reports/2026-08-27-an-endpoint-i-invented.md` section 2.4 and
-# `reports/2026-08-27-what-89756a5-deleted.md`.
+# AND THERE IS NOTHING EARLIER. Searched 2026-08-28 from before the environment variable
+# existed, since that variable was itself introduced by `a10282e` and every prior search had
+# started at it. `a10282e` (2026-08-07) is the FIRST commit in the whole history to contain
+# any `/v1/rerank` literal, and it is the commit that CREATED `rerank_url`, `rerank_model`,
+# `pkg/librarian/crossencoder.go` and `NewHTTPCrossEncoder` - none of them predates it. At
+# `a10282e^` the tree holds no `rerank_url`, no `CrossEncoder` type and no rerank address of
+# any kind: reranking existed (since `f68a162`, 2026-08-04) with the CHAT MODEL as the judge,
+# configured by a bool, `Rerank bool `yaml:"rerank"``, and built as
+# `newReranker(client llm.Client, ...)` from the librarian's own client. A switch, not an
+# address - so there was no address to have. The cross-encoder arrived at `a10282e` with a
+# key and no value, deliberately: that commit's own message says "it is absent by default",
+# "the constructor returns a nil interface for an empty address", and "with no rerank_url,
+# nothing about the librarian differs from before this commit".
+#
+# So: four candidates the tree disagrees about, a gate value that was never written down, and
+# no earlier value at all because before the cross-encoder there was no endpoint to address.
+# This is not one value to recover. The operator fills these two keys, and nothing here fills
+# them for them. `reports/2026-08-27-an-endpoint-i-invented.md` section 2.4,
+# `reports/2026-08-27-what-89756a5-deleted.md` and
+# `reports/2026-08-27-before-a10282e.md`.
 #
 # Whether the empty arm matches the deployment is unknown BECAUSE THE DEPLOYMENT'S
 # CONFIGURATION IS NOT READ - a consequence of not reading it, not of a value being
