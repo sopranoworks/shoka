@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
 )
 
 // Cases is the registry of all trial cases, keyed by name. cmd/librarian-bench and
@@ -792,7 +794,7 @@ func (c temporalSameDay) Grade(res librarian.Result) Grade {
 // not. That is the worse half of the U+2011 defect, and it is why this normalizer is fixed
 // beside lowerNorm rather than left for the next sweep to find.
 func normTemporal(s string) string {
-	s = strings.ToLower(FoldQuotes(FoldDashes(NormalizeSpaces(s))))
+	s = strings.ToLower(textfold.Both(NormalizeSpaces(s)))
 	s = strings.NewReplacer("*", "", "`", "", "_", "", "non-bare", "nonbare", "non bare", "nonbare").Replace(s)
 	return s
 }

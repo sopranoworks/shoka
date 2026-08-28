@@ -26,9 +26,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
-	"path"
 	"path/filepath"
-	"strings"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -219,7 +217,7 @@ func chunkKeyPrefix(np string) []byte {
 // without one is refused before the transaction starts rather than written as a
 // record no decode could accept.
 func (st *Store) PutFileChunks(p string, contentHash []byte, chunks []document.Chunk) error {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return fmt.Errorf("vectorindex: cannot put at an empty path")
 	}
@@ -272,7 +270,7 @@ func deleteChunkKeys(cb *bolt.Bucket, np string) error {
 
 // DeleteFile removes all of a file's chunks and its filemeta entry. Idempotent.
 func (st *Store) DeleteFile(p string) error {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return nil
 	}
@@ -291,7 +289,7 @@ func (st *Store) DeleteFile(p string) error {
 
 // FileHash returns the stored content hash for a file, or false if absent.
 func (st *Store) FileHash(p string) ([]byte, bool, error) {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return nil, false, nil
 	}
@@ -327,7 +325,7 @@ func (st *Store) FileHash(p string) ([]byte, bool, error) {
 // allocations for the lookup than the exact size saves: measured at 802 allocations
 // per search against 58 file reads. So this asks nothing and grows instead.
 func (st *Store) FileChunks(p string) ([]document.Chunk, error) {
-	np := normalizePath(p)
+	np := document.NormalizePath(p)
 	if np == "" {
 		return nil, nil
 	}
@@ -599,12 +597,8 @@ func decodeChunk(a *headerArena, file *document.FileRef, ordBytes, v []byte) (do
 	return ch, true
 }
 
-func normalizePath(p string) string {
-	p = filepath.ToSlash(p)
-	p = strings.Trim(p, "/")
-	if p == "" || p == "." {
-		return ""
-	}
-	p = path.Clean(p)
-	return strings.Trim(p, "/")
-}
+// normalizePath is document.NormalizePath, as of 2026-08-28. The rule was declared three
+// times — here, in internal/storage/index and in internal/storage/vectorindex — byte for
+// byte identical and unexported in each, because a path key that differs only in a leading
+// slash is a second entry for one document in all three stores. It is one rule and now one
+// declaration; this stays as a local name so the call sites read as they did.

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
 )
 
 // The quote fold, and the three predicates a curly apostrophe was hiding from.
@@ -24,59 +26,11 @@ import (
 //
 // These are hermetic: no corpus, no backend, no endpoint.
 
-// TestFoldQuotesFoldsTheFamilyAndNothingElse pins the family AND the boundary.
-//
-// Every exclusion is named here rather than left implicit, because the argument for
-// excluding U+2032 PRIME — zero occurrences in this model's answers and zero in the
-// downloaded corpora, and prime is a derivative and a foot, not a quote — is a measurement,
-// and a measurement nobody restates gets argued away.
-func TestFoldQuotesFoldsTheFamilyAndNothingElse(t *testing.T) {
-	for _, c := range []struct{ in, want string }{
-		{"a‘b", "a'b"},  // U+2018 LEFT SINGLE QUOTATION MARK
-		{"a’b", "a'b"},  // U+2019 RIGHT SINGLE QUOTATION MARK
-		{"a“b", "a\"b"}, // U+201C LEFT DOUBLE QUOTATION MARK
-		{"a”b", "a\"b"}, // U+201D RIGHT DOUBLE QUOTATION MARK
-	} {
-		if got := FoldQuotes(c.in); got != c.want {
-			t.Errorf("FoldQuotes(%q) = %q, want %q", c.in, got, c.want)
-		}
-	}
-
-	// It folds TO a character and never to nothing: "i'm" must still match, and "im" must
-	// not start matching. `loosen` drops quotes; this must not.
-	if got := FoldQuotes("I’m ready"); !strings.Contains(strings.ToLower(got), "i'm ready") {
-		t.Errorf("FoldQuotes did not preserve the apostrophe: %q", got)
-	}
-	if got := FoldQuotes("I’m ready"); strings.Contains(strings.ToLower(got), "im ready") {
-		t.Errorf("FoldQuotes dropped the apostrophe instead of folding it: %q", got)
-	}
-
-	// Everything outside the family, by name and with the reason it is outside.
-	for _, c := range []struct{ in, why string }{
-		{"a'b", "the ASCII apostrophe it folds TO"},
-		{"a\"b", "the ASCII quotation mark it folds TO"},
-		{"a′b", "U+2032 PRIME — a derivative and a foot; 0 in the model's answers, 0 in the corpora"},
-		{"a″b", "U+2033 DOUBLE PRIME — same, 0 and 0"},
-		{"a‵b", "U+2035 REVERSED PRIME — same, 0 and 0"},
-		{"a‚b", "U+201A SINGLE LOW-9 — another language's typography, 0 and 0"},
-		{"a‛b", "U+201B SINGLE HIGH-REVERSED-9 — 0 and 0"},
-		{"a„b", "U+201E DOUBLE LOW-9 — 0 and 0"},
-		{"a‟b", "U+201F DOUBLE HIGH-REVERSED-9 — 0 and 0"},
-		{"a«b", "U+00AB LEFT GUILLEMET — 0 and 0"},
-		{"a»b", "U+00BB RIGHT GUILLEMET — 0 and 0"},
-		{"a‹b", "U+2039 SINGLE LEFT GUILLEMET — 0 and 0"},
-		{"a›b", "U+203A SINGLE RIGHT GUILLEMET — 0 and 0"},
-		{"a＇b", "U+FF07 FULLWIDTH APOSTROPHE — 0 and 0"},
-		{"a＂b", "U+FF02 FULLWIDTH QUOTATION MARK — 0 and 0"},
-		{"a´b", "U+00B4 ACUTE ACCENT — a diacritic, not a quote"},
-		{"a`b", "U+0060 GRAVE ACCENT — markdown, and loosen's business"},
-		{"an ordinary sentence", "no quotes at all"},
-	} {
-		if got := FoldQuotes(c.in); got != c.in {
-			t.Errorf("FoldQuotes(%q) = %q, want it unchanged (%s)", c.in, got, c.why)
-		}
-	}
-}
+// TestFoldQuotesFoldsTheFamilyAndNothingElse is GONE from this package, and it was moved
+// rather than deleted: it is TestQuoteFoldIsTheFamilyAndNothingElse in
+// pkg/librarian/textfold, where the family it pins is now declared. Its old header, all
+// seventeen exclusions, and the rune whose membership inverted (U+02BC) are there. This note
+// stands so a reader looking for it here is not left to conclude a pin was dropped.
 
 // TestTheFillerElementSeesACurlyApostrophe is the defect this directive is named for.
 //
@@ -255,9 +209,9 @@ func TestLoosenSeesACurlyApostrophe(t *testing.T) {
 	// quoteFold's step and the drop is loosen's, and they are pinned apart because they can
 	// fail apart. If loosen ever stopped dropping the ASCII apostrophe, every row graded
 	// since 2026-08-09 would move.
-	if got := FoldQuotes("don’t"); got != "don't" {
-		t.Errorf("FoldQuotes(%q) = %q, want %q — the fold lands on the apostrophe; dropping "+
-			"it is loosen's own step", "don’t", got, "don't")
+	if got := textfold.Quotes("don’t"); got != "don't" {
+		t.Errorf("textfold.Quotes(%q) = %q, want %q — the fold lands on the apostrophe; "+
+			"dropping it is loosen's own step", "don’t", got, "don't")
 	}
 }
 
