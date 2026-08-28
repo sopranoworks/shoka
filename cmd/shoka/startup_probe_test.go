@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/config"
+	"github.com/sopranoworks/shoka/internal/libconfig"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -157,7 +158,7 @@ func TestDeclaredProbes(t *testing.T) {
 	t.Run("explicit librarian is probed", func(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian = config.LLMConfig{Enabled: &yes, Provider: "openai", Model: "gpt-x"}
-		got := declaredProbes(cfg)
+		got := declaredProbes(cfg, libconfig.New("", nil, nil, nil, nil))
 		if len(got) != 1 || got[0].name != "librarian" {
 			t.Fatalf("want a librarian probe, got %+v", got)
 		}
@@ -166,7 +167,7 @@ func TestDeclaredProbes(t *testing.T) {
 	t.Run("inferred librarian is NOT probed (migration keeps legacy behaviour)", func(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian = config.LLMConfig{Provider: "openai", Model: "gpt-x"} // no Enabled
-		if got := declaredProbes(cfg); len(got) != 0 {
+		if got := declaredProbes(cfg, libconfig.New("", nil, nil, nil, nil)); len(got) != 0 {
 			t.Fatalf("an inferred librarian must not fail-fast, got %+v", got)
 		}
 	})
@@ -175,7 +176,7 @@ func TestDeclaredProbes(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian = config.LLMConfig{Enabled: &no, Provider: "openai"}
 		cfg.Librarian.Classifier = config.ClassifierConfig{Enabled: true, EmbeddingModel: "embed-x"}
-		got := declaredProbes(cfg)
+		got := declaredProbes(cfg, libconfig.New("", nil, nil, nil, nil))
 		if len(got) != 1 || got[0].name != "classifier" {
 			t.Fatalf("want only a classifier probe, got %+v", got)
 		}
@@ -188,7 +189,7 @@ func TestDeclaredProbes(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian = config.LLMConfig{Enabled: &yes, Provider: "openai", Model: "gpt-x"}
 		cfg.Librarian.Classifier = config.ClassifierConfig{Enabled: true, EmbeddingModel: "embed-x"}
-		if got := declaredProbes(cfg); len(got) != 2 {
+		if got := declaredProbes(cfg, libconfig.New("", nil, nil, nil, nil)); len(got) != 2 {
 			t.Fatalf("want both probes, got %+v", got)
 		}
 	})

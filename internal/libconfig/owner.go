@@ -29,12 +29,32 @@
 // store, which settings file — never a piece: New takes the three concrete things a
 // configuration is applied TO, and nothing that helps apply it.
 //
+// # It decides whether a configuration is usable, too
+//
+// 9b9a4d23 left four things outside, each named with what it would take. They are in as of
+// this commit, because "named and left" was the wrong instruction: a class that holds the
+// state with the using of it scattered is the thing being removed, and four scattered users
+// is four.
+//
+//   - WHICH configuration. The owner reads its own file. `Reload` and `SetBaseURL` are the
+//     web UI's two write paths and both are here; cmd/shoka carries a message to them and a
+//     snapshot back, and branches on nothing.
+//   - WHETHER it is usable. `llm.CheckHealth` is called here and nowhere else, and what a
+//     failed check leaves in force is decided here — see Reload.
+//   - The last health OBSERVATION, which used to be a second holder (libstatus.Checker)
+//     carrying its own copy of the configuration beside it. The copy was the owner's state
+//     written by a second writer; only the observation was ever the checker's own, and it
+//     is a field here now. `libstatus` keeps the two JSON view types the web UI reads.
+//   - The chat tool being OFF. A reload on such a server used to return before the owner,
+//     so an edited rerank_url did not take on a configuration whose capabilities are
+//     documented as independent.
+//
 // # What it is not
 //
 // It is not a handle-holder. It hands out no client, no embedder and no judge for a caller
-// to nil-check; the only thing that leaves it is State, which is a description — strings,
-// numbers and booleans that a status card and a log line are made of, and that nothing can
-// act on except by asking the Owner to change the configuration.
+// to nil-check; what leaves it is State and libstatus.Snapshot, which are descriptions —
+// strings, numbers and booleans that a status card and a log line are made of, and that
+// nothing can act on except by asking the Owner to change the configuration.
 package libconfig
 
 import (
@@ -45,6 +65,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/config"
+	"github.com/sopranoworks/shoka/internal/libstatus"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/uisettings"
 	"github.com/sopranoworks/shoka/pkg/librarian"
@@ -61,8 +82,14 @@ type State struct {
 	// one every time a configuration is installed, so "did the reload take" is a
 	// question with an answer rather than an inference from a log line.
 	Generation uint64
-	// LibrarianConfigured is whether the chat loop has a backend: a provider and a
-	// model. It is read from the configuration, never from whether a client is non-nil.
+	// LibrarianConfigured is whether the chat loop has a backend: the capability is
+	// active AND a provider and a model are named. It is read from the configuration,
+	// never from whether a client is non-nil.
+	//
+	// It takes `librarian.enabled: false` into account, which the status card it feeds
+	// did not: a server with the chat tool switched off and a librarian block left in
+	// the file used to be reported as configured, on the strength of two fields nothing
+	// was going to use.
 	LibrarianConfigured bool
 	Provider            string
 	BaseURL             string
@@ -74,24 +101,37 @@ type State struct {
 	// instead of at each caller that happens to hold the pointer.
 	JudgeConfigured bool
 	JudgeModel      string
-	// ClassifierEnabled is whether the vector index has an embedder. It is false when
-	// the classifier is switched off AND when its embedder could not be built, because
-	// both mean the same thing to everything downstream: no semantic retrieval.
+	// ClassifierEnabled is whether the vector index has an embedder: switched on AND
+	// built. It is what the search path cares about, where "off" and "broken" mean the
+	// same thing — no semantic retrieval.
 	ClassifierEnabled bool
-	ClassifierModel   string
-	// Failures are what could not be built from the configuration that was otherwise
-	// applied — a client, an embedder — carried as text so the report is a description
-	// too. An application with failures still happened: the sinks it could reach were
+	// ClassifierDeclared is whether the configuration asks for one at all. It exists
+	// because one consumer must tell "off" from "broken": an operator alerting on the
+	// subsystem-health metric needs a capability that is switched off to read as
+	// `disabled` and a capability whose embedder would not build to read as
+	// `misconfigured`. Reading it from the config was that consumer's last reason to
+	// hold one.
+	ClassifierDeclared bool
+	ClassifierModel    string
+	// Failures are what the configuration determined and the owner could not put in
+	// force — a client or an embedder that would not build, or a chat backend that did
+	// not answer its check — carried as text so the report is a description too. An
+	// application with failures still happened: the destinations it could reach were
 	// updated, and the generation rose.
 	Failures []string
 }
 
-// Owner holds the librarian's configuration, and the implementation of applying it.
+// Owner holds the librarian's configuration, the implementation of applying it, and the
+// last observation of whether the backend it names is usable.
 //
-// Its data is private. What is exported is what a caller needs done — Apply, SetMaxSteps,
-// PersistBaseURL — and what a caller needs told: State, Resolve, and the three questions
+// Its data is private. What is exported is what a caller needs done — Apply, Reload,
+// SetBaseURL, SetMaxSteps — and what a caller needs told: State, Status, and the questions
 // asked often enough to deserve their own name.
 type Owner struct {
+	// configPath is the file the owner re-reads on a reload. It is the authoritative
+	// YAML the operator edits; Shoka never writes it.
+	configPath string
+
 	// The three destinations. Concrete, because "which librarian" and "which store" is
 	// all that has to cross: an interface here would be a seam whose only purpose is
 	// substitution, and a seam that exists for tidiness is one a caller can assemble
@@ -101,26 +141,38 @@ type Owner struct {
 	settings *uisettings.Store
 	log      *slog.Logger
 
-	// mu covers `at` AND the installation, so two reloads cannot interleave and a
+	// applyMu serializes a whole OPERATION — read the file, check the backend, install
+	// — so two reloads cannot interleave their halves and install a mixture. It is not
+	// mu: a health check against a hanging backend can take the whole request timeout,
+	// and a reader asking what the step budget is must not wait for it.
+	applyMu sync.Mutex
+
+	// mu covers `at`, `inForce` and the health observation, AND the installation, so a
 	// reader never sees a configuration that is half installed. It is held across the
-	// destinations' own setters deliberately: each has a lock of its own, so a search
-	// in flight sees the old judge or the new one and never a torn pair, but only
-	// holding it here makes "the generation rose" mean "every destination was reached".
+	// destinations' own setters deliberately: each has a lock of its own, so a search in
+	// flight sees the old judge or the new one and never a torn pair, but only holding
+	// it here makes "the generation rose" mean "every destination was reached". Nothing
+	// that makes a network call is ever done under it.
 	mu sync.RWMutex
 	at State
+	// inForce is the resolved LLM configuration the loop is running on, kept so a
+	// refresh can re-check the backend without a caller deriving one. It never leaves.
+	inForce   llm.LLMConfig
+	health    llm.HealthResult
+	checkedAt time.Time
 }
 
-// New builds the owner over the things a configuration is applied to. Nothing is installed
-// until Apply is called.
+// New builds the owner over the file it reads and the things a configuration is applied to.
+// Nothing is installed until Apply or Reload is called.
 //
 // lib may be nil: a server with the chat tool switched off still has a judge and a
 // classifier to install, and they are independent capabilities. It is a concrete pointer
 // rather than an interface precisely so that nil means nil.
-func New(lib *librarian.Librarian, store *storage.FSGitStorage, settings *uisettings.Store, log *slog.Logger) *Owner {
+func New(configPath string, lib *librarian.Librarian, store *storage.FSGitStorage, settings *uisettings.Store, log *slog.Logger) *Owner {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Owner{lib: lib, store: store, settings: settings, log: log}
+	return &Owner{configPath: configPath, lib: lib, store: store, settings: settings, log: log}
 }
 
 // Attach hands the owner the chat loop once the MCP wiring has built it.
@@ -138,9 +190,11 @@ func (o *Owner) Attach(lib *librarian.Librarian) {
 // Resolve is the LLM configuration cfg would install, with the web UI's persisted
 // overrides already folded in. It installs nothing and changes nothing.
 //
-// It is exported because the health check and the status card are taken FOR a
-// configuration and have to name the one that will be in force. It is the only statement
-// of the override rule; the three copies it replaces each said it in different words.
+// It is exported for the one caller that has a parsed configuration in hand and needs to
+// know what the librarian block will actually mean: cmd/shoka's startup, which folds the
+// overrides back into cfg before the rest of the server is built from it. It is the only
+// statement of the override rule; the three copies it replaces each said it in different
+// words.
 func (o *Owner) Resolve(cfg *config.Config) llm.LLMConfig {
 	lc := llm.LLMConfig{
 		Provider:       cfg.Librarian.Provider,
@@ -162,6 +216,41 @@ func (o *Owner) Resolve(cfg *config.Config) llm.LLMConfig {
 	return lc
 }
 
+// ResolveClassifier is the embedding configuration cfg's classifier block would install.
+//
+// The classifier inherits the librarian's provider and base URL when it names none of its
+// own. That inheritance was written twice — here and in the startup capability probe — and
+// the two spellings disagreed about nothing only by luck.
+//
+// It inherits the RESOLVED base URL, so the web UI's endpoint override reaches the embedder
+// the same way on both paths. Startup used to fold the override into cfg before anything
+// read it and a reload did not, so an embedder inherited the UI's endpoint when the process
+// started and the file's when the operator pressed reload — the same setting meaning two
+// things depending on which path last ran.
+func (o *Owner) ResolveClassifier(cfg *config.Config) llm.LLMConfig {
+	cc := cfg.Librarian.Classifier
+	return llm.LLMConfig{
+		Provider: cc.ResolvedProvider(cfg.Librarian.Provider),
+		BaseURL:  cc.ResolvedBaseURL(o.Resolve(cfg).BaseURL),
+		Model:    cc.EmbeddingModel,
+	}
+}
+
+// CheckBackend asks whether a chat backend answers. It records nothing.
+//
+// It exists for the startup capability probe, which runs BEFORE anything is applied and
+// whose outcome is "serve" or "exit", not "install". The probe is not a second owner: it
+// makes no configuration decision, it asks the owner for the configuration to probe and for
+// the call that probes it, and the result it obtains is handed back through RecordHealth.
+func (o *Owner) CheckBackend(ctx context.Context, lc llm.LLMConfig) llm.HealthResult {
+	return llm.CheckHealth(ctx, lc)
+}
+
+// CheckEmbedBackend is CheckBackend for the classifier's embedding endpoint.
+func (o *Owner) CheckEmbedBackend(ctx context.Context, lc llm.LLMConfig) llm.HealthResult {
+	return llm.CheckEmbedHealth(ctx, lc)
+}
+
 // Apply installs everything cfg's librarian block determines, and is the only way in.
 //
 // The loop's client, its step budget, its context window and its fingerprint; the ranking
@@ -170,19 +259,45 @@ func (o *Owner) Resolve(cfg *config.Config) llm.LLMConfig {
 // the base-URL change and the file reload can no longer disagree about what a
 // configuration change means.
 //
+// It takes a PARSED configuration rather than re-reading the file, because its caller is
+// the startup path: cfg has already been loaded, validated and folded, and the rest of the
+// server is built from that same object. Re-reading here would parse the file a second time
+// and could pick up an edit made in between, so that startup and the server it starts
+// disagreed about their own configuration. The reload path, whose whole purpose is to pick
+// up an edit, reads the file itself — see Reload.
+//
 // It never fails. A client or an embedder that cannot be built from an otherwise valid
 // configuration is recorded in State.Failures and the rest is still installed: refusing
 // the whole application would leave the previous configuration in force with nothing
 // saying so, which is the state this package exists to end.
 func (o *Owner) Apply(ctx context.Context, cfg *config.Config) State {
+	return o.apply(ctx, cfg, true)
+}
+
+// apply is Apply with the one decision the health check makes: whether the chat loop's
+// client is replaced. Everything else is installed either way.
+func (o *Owner) apply(ctx context.Context, cfg *config.Config, backendUsable bool) State {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
 	next := o.resolved(cfg)
-	o.installLoop(ctx, cfg, &next)
+	switch {
+	case !next.LibrarianConfigured:
+		// The file has no chat backend. There is nothing to build and nothing to
+		// carry forward: what the loop still holds is last configuration's client,
+		// and the MCP tool cannot be unregistered live, but the CONFIGURATION says
+		// unconfigured and that is what this describes.
+	case backendUsable:
+		o.installLoop(ctx, cfg, &next)
+	default:
+		o.keepLoop(&next)
+	}
 	o.installJudge(cfg, &next)
 	o.installClassifier(ctx, cfg, &next)
 	o.at = next
+	if next.LibrarianConfigured && backendUsable {
+		o.inForce = o.Resolve(cfg)
+	}
 	o.report(next)
 	return next
 }
@@ -191,10 +306,10 @@ func (o *Owner) Apply(ctx context.Context, cfg *config.Config) State {
 // nothing, and every question the owner answers is settled here rather than inferred later
 // from what a constructor returned.
 func (o *Owner) resolved(cfg *config.Config) State {
-	lc := o.Resolve(cfg)
+	lc, active := o.chatBackend(cfg)
 	return State{
 		Generation:          o.at.Generation + 1,
-		LibrarianConfigured: lc.IsConfigured(),
+		LibrarianConfigured: active,
 		Provider:            lc.Provider,
 		BaseURL:             lc.BaseURL,
 		Model:               lc.Model,
@@ -202,7 +317,20 @@ func (o *Owner) resolved(cfg *config.Config) State {
 		ContextTokens:       cfg.Librarian.ContextTokens,
 		JudgeConfigured:     strings.TrimSpace(cfg.Librarian.RerankURL) != "",
 		JudgeModel:          strings.TrimSpace(cfg.Librarian.RerankModel),
+		ClassifierDeclared:  cfg.Librarian.Classifier.Enabled,
 	}
+}
+
+// chatBackend is the loop's resolved configuration and whether there is one to install: a
+// DECLARED-or-inferred-active capability that names a provider and a model.
+//
+// The two halves were asked in different places. `librarian.enabled` decided whether the
+// tool was registered; provider-and-model decided what the status card said and whether a
+// reload proceeded. A server with the chat tool off and a stale librarian block satisfied
+// the second and not the first.
+func (o *Owner) chatBackend(cfg *config.Config) (llm.LLMConfig, bool) {
+	lc := o.Resolve(cfg)
+	return lc, cfg.Librarian.LibrarianActive() && lc.IsConfigured()
 }
 
 // installLoop builds the chat loop's client and installs it together with everything that
@@ -211,13 +339,14 @@ func (o *Owner) resolved(cfg *config.Config) State {
 // leave behind, and it is what the window derivation and the model identity are decided
 // against.
 func (o *Owner) installLoop(ctx context.Context, cfg *config.Config, next *State) {
-	if o.lib == nil || !next.LibrarianConfigured {
+	if o.lib == nil {
 		return
 	}
 	lc := o.Resolve(cfg)
 	client, err := llm.NewClient(lc)
 	if err != nil {
 		next.Failures = append(next.Failures, "llm client: "+err.Error())
+		o.keepLoop(next)
 		return
 	}
 	o.lib.SetClient(client)
@@ -227,6 +356,37 @@ func (o *Owner) installLoop(ctx context.Context, cfg *config.Config, next *State
 		Provider: lc.Provider, BaseURL: lc.BaseURL, Model: lc.Model,
 	})
 	o.lib.DeriveWindow(ctx)
+}
+
+// keepLoop describes the chat backend that is STILL RUNNING, for an application that did
+// not replace it.
+//
+// It is the answer to "what does a failed check leave in force". The check is one call to
+// the chat backend: it observed the client, so it gates the client, and the judge and the
+// classifier — separate backends it never touched — are installed from the file regardless.
+// The description has to follow the client rather than the file, because a card naming a
+// model the loop is not running is the fingerprint lie one field over.
+func (o *Owner) keepLoop(next *State) {
+	next.LibrarianConfigured = o.at.LibrarianConfigured
+	next.Provider = o.at.Provider
+	next.BaseURL = o.at.BaseURL
+	next.Model = o.at.Model
+	next.MaxSteps = o.at.MaxSteps
+	next.ContextTokens = o.at.ContextTokens
+	next.Failures = append(next.Failures,
+		"the chat backend the file names did not answer; the loop keeps "+
+			describeLoop(o.at))
+}
+
+// describeLoop names the chat backend in force, for a human reading a failure line.
+func describeLoop(at State) string {
+	if !at.LibrarianConfigured {
+		return "no backend"
+	}
+	if at.BaseURL == "" {
+		return at.Model + " (" + at.Provider + ", provider default endpoint)"
+	}
+	return at.Model + " (" + at.Provider + ", " + at.BaseURL + ")"
 }
 
 // installJudge builds the ranking judge and installs it, or removes it. An empty address is
@@ -260,11 +420,8 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 		o.store.SetVectorConfig(nil)
 		return
 	}
-	provider := cc.ResolvedProvider(cfg.Librarian.Provider)
-	baseURL := cc.ResolvedBaseURL(cfg.Librarian.BaseURL)
-	emb, err := llm.NewEmbedder(llm.LLMConfig{
-		Provider: provider, BaseURL: baseURL, Model: cc.EmbeddingModel,
-	})
+	ec := o.ResolveClassifier(cfg)
+	emb, err := llm.NewEmbedder(ec)
 	if err != nil {
 		next.Failures = append(next.Failures, "classifier embedder: "+err.Error())
 		o.store.SetVectorConfig(nil)
@@ -272,9 +429,9 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 	}
 	o.store.SetVectorConfig(&storage.VectorIndexConfig{
 		Embedder:       emb,
-		Model:          cc.EmbeddingModel,
-		Provider:       provider,
-		BaseURL:        baseURL,
+		Model:          ec.Model,
+		Provider:       ec.Provider,
+		BaseURL:        ec.BaseURL,
 		MaxInputTokens: cc.MaxInputTokens,
 		MinSimilarity:  cc.MinSimilarity,
 		EndpointKind:   cc.EndpointKind,
@@ -282,7 +439,7 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 	})
 	o.store.StartVectorWorker(ctx, vectorSweepInterval)
 	next.ClassifierEnabled = true
-	next.ClassifierModel = cc.EmbeddingModel
+	next.ClassifierModel = ec.Model
 }
 
 // vectorSweepInterval is how often the vector worker re-sweeps. It was written twice,
@@ -303,15 +460,212 @@ func (o *Owner) report(st State) {
 		slog.Any("failures", st.Failures))
 }
 
-// PersistBaseURL records the web UI's base-URL override so it survives a restart and so
-// the next Resolve folds it in. It installs nothing: the caller loads the file, resolves,
-// gates on health, and then calls Apply — the same three steps the file reload takes,
-// which is why the two can no longer install different things.
-func (o *Owner) PersistBaseURL(url string) error {
-	if o.settings == nil {
+// Reload re-reads the configuration file and installs it, reporting what is now in force.
+//
+// It is the web UI's "Reload from config file" and it is the whole of that operation:
+// which file, whether the backend answers, what a failure leaves in force, and the
+// installing. cmd/shoka carries the message to it and the snapshot back.
+//
+// # The three outcomes
+//
+//   - The file will not load. Nothing is applied — there is no configuration to apply —
+//     and the snapshot says so against what is still in force.
+//   - The file has no chat backend. There is nothing to check, and the judge and the
+//     classifier are installed from it anyway. Those capabilities are independent of the
+//     chat tool everywhere else in the server, and this path used to be the one exception:
+//     an edited rerank_url did not take on a chat-tool-off server until a restart.
+//   - The file has a chat backend. One call decides whether the loop's client is replaced;
+//     see keepLoop for what a failure leaves in force. The judge and the classifier are
+//     installed either way.
+//
+// # The lock
+//
+// The check runs holding applyMu and NOT mu, so a hanging backend blocks the next reload
+// and nothing else: MaxSteps, Status and Generation answer throughout. Only the install
+// takes the write lock, and nothing under it makes a call.
+func (o *Owner) Reload(ctx context.Context) libstatus.Snapshot {
+	o.applyMu.Lock()
+	defer o.applyMu.Unlock()
+	return o.reload(ctx)
+}
+
+// SetBaseURL persists the web UI's base-URL override and applies the configuration with it
+// in force.
+//
+// It is Reload with a write in front, deliberately and literally: this used to swap the
+// client and the step budget and stop, leaving the loop's FINGERPRINT naming the previous
+// endpoint — which is what the window derivation and the model identity are decided against
+// — and the classifier's embedder still pointed at it. A setting changed in the UI and a
+// setting changed in the file reach the same install because they are the same call.
+func (o *Owner) SetBaseURL(ctx context.Context, baseURL string) libstatus.Snapshot {
+	o.applyMu.Lock()
+	defer o.applyMu.Unlock()
+	if o.settings != nil {
+		if err := o.settings.SetBaseURL(baseURL); err != nil {
+			return o.record(llm.HealthResult{
+				Kind:   llm.HealthMisconfigured,
+				Detail: "failed to persist base URL: " + err.Error(),
+			})
+		}
+	}
+	return o.reload(ctx)
+}
+
+// reload is the body both write paths share. applyMu is held.
+func (o *Owner) reload(ctx context.Context) libstatus.Snapshot {
+	cfg, err := config.Load(o.configPath)
+	if err != nil {
+		return o.record(llm.HealthResult{
+			Kind:   llm.HealthMisconfigured,
+			Detail: "config reload failed: " + err.Error(),
+		})
+	}
+	lc, active := o.chatBackend(cfg)
+	if !active {
+		st := o.apply(ctx, cfg, false)
+		return o.record(llm.HealthResult{Detail: chatToolOffDetail(st)})
+	}
+	res := o.CheckBackend(ctx, lc)
+	st := o.apply(ctx, cfg, res.Kind == llm.HealthReady)
+	if res.Kind == llm.HealthReady && len(st.Failures) > 0 {
+		res = llm.HealthResult{Kind: llm.HealthMisconfigured, Detail: strings.Join(st.Failures, "; ")}
+	}
+	return o.record(res)
+}
+
+// chatToolOffDetail is what the UI is told when the reloaded file has no chat backend. The
+// operator asked for the file to be applied and it WAS applied; saying only "unconfigured"
+// would read as "nothing happened", which is what this path used to do.
+func chatToolOffDetail(st State) string {
+	parts := []string{"the chat tool is off in the config file"}
+	if st.JudgeConfigured {
+		parts = append(parts, "the ranking judge was reconfigured ("+st.JudgeModel+")")
+	} else {
+		parts = append(parts, "the ranking judge was removed")
+	}
+	if st.ClassifierEnabled {
+		parts = append(parts, "the classifier was reconfigured ("+st.ClassifierModel+")")
+	} else {
+		parts = append(parts, "the classifier is off")
+	}
+	return strings.Join(parts, "; ")
+}
+
+// RefreshStatus re-runs the health check against the configuration in force and records
+// the result. It makes no call when there is no chat backend to call.
+func (o *Owner) RefreshStatus(ctx context.Context) libstatus.Snapshot {
+	o.mu.RLock()
+	lc, configured := o.inForce, o.at.LibrarianConfigured
+	o.mu.RUnlock()
+	if !configured {
+		return o.Status()
+	}
+	return o.record(o.CheckBackend(ctx, lc))
+}
+
+// SeedStartupHealth records what is already known about the backend at the end of startup,
+// without originating a call for a capability that has just been probed.
+//
+// A DECLARED capability has passed verifyDeclaredCapabilities before any listener is bound,
+// so its result is recorded rather than asked for again. The legacy INFERRED case (a
+// librarian block with no `enabled`) keeps its non-blocking probe, because fail-fast
+// deliberately does not apply to it and a slow endpoint must never delay serving.
+//
+// It is here rather than in cmd/shoka because "is this backend usable, and how do we know"
+// is the question this type answers. What is left at the call site is one call.
+func (o *Owner) SeedStartupHealth(ctx context.Context, cfg *config.Config) {
+	switch {
+	case cfg.Librarian.LibrarianDeclared() && cfg.Librarian.LibrarianActive():
+		o.RecordHealth(llm.HealthResult{Kind: llm.HealthReady})
+	case cfg.Librarian.LibrarianInferred():
+		go func() {
+			snap := o.RefreshStatus(ctx)
+			if snap.Kind == string(llm.HealthReady) {
+				o.log.Info("librarian: ready",
+					slog.String("provider", snap.Provider), slog.String("model", snap.Model))
+				return
+			}
+			o.log.Warn("librarian: not ready",
+				slog.String("kind", snap.Kind), slog.String("provider", snap.Provider),
+				slog.String("model", snap.Model), slog.String("detail", snap.Detail))
+		}()
+	}
+}
+
+// RecordHealth stores a health result observed elsewhere — the startup capability probe, or
+// a real ask_the_librarian call that succeeded or failed — against the configuration in
+// force. It originates no call of its own.
+func (o *Owner) RecordHealth(res llm.HealthResult) libstatus.Snapshot {
+	return o.record(res)
+}
+
+// record stores an observation and answers with the status it makes. The snapshot is built
+// outside the lock: it reads the store for the classifier's live state, and the owner's
+// lock is never held across another component's.
+func (o *Owner) record(res llm.HealthResult) libstatus.Snapshot {
+	o.mu.Lock()
+	o.health = res
+	o.checkedAt = time.Now()
+	at, checked := o.at, o.checkedAt
+	o.mu.Unlock()
+	return o.snapshot(at, res, checked)
+}
+
+// Status is what the web UI's card shows: the configuration in force, the last health
+// observation of it, and the classifier's live state. One source, so the card cannot
+// describe a configuration nothing is running on.
+func (o *Owner) Status() libstatus.Snapshot {
+	o.mu.RLock()
+	at, res, checked := o.at, o.health, o.checkedAt
+	o.mu.RUnlock()
+	return o.snapshot(at, res, checked)
+}
+
+// snapshot composes the view. An unobserved backend is "unknown" when one is configured and
+// "unconfigured" when none is — the same two words libstatus.New used to seed, decided from
+// the configuration rather than from a constructor's return.
+func (o *Owner) snapshot(at State, res llm.HealthResult, checked time.Time) libstatus.Snapshot {
+	kind := string(res.Kind)
+	if kind == "" {
+		kind = "unknown"
+		if !at.LibrarianConfigured {
+			kind = "unconfigured"
+		}
+	}
+	snap := libstatus.Snapshot{
+		Configured: at.LibrarianConfigured,
+		Provider:   at.Provider,
+		Model:      at.Model,
+		BaseURL:    at.BaseURL,
+		Kind:       kind,
+		Detail:     res.Detail,
+		MaxSteps:   at.MaxSteps,
+		Classifier: o.classifierStatus(),
+	}
+	if !checked.IsZero() {
+		snap.CheckedAt = checked.UTC().Format(time.RFC3339)
+	}
+	return snap
+}
+
+// classifierStatus reads the LIVE vector config from the store — the one the vector worker
+// is actually embedding with — rather than the configuration that was last asked for. The
+// panel can then never claim an endpoint the server is not using.
+func (o *Owner) classifierStatus() *libstatus.ClassifierStatus {
+	if o.store == nil {
 		return nil
 	}
-	return o.settings.SetBaseURL(url)
+	vs := o.store.VectorStatus()
+	if !vs.Configured {
+		return &libstatus.ClassifierStatus{Enabled: false}
+	}
+	return &libstatus.ClassifierStatus{
+		Enabled:      true,
+		Provider:     vs.Provider,
+		Model:        vs.Model,
+		BaseURL:      vs.BaseURL,
+		ProjectCount: o.store.VectorProjectCount(),
+	}
 }
 
 // SetMaxSteps persists the web UI's step-budget override and installs it.
@@ -320,9 +674,8 @@ func (o *Owner) PersistBaseURL(url string) error {
 // determines nothing else — no client, no window, no judge, no embedder — so applying it
 // is one call, and applying the whole configuration for it would re-derive a window and
 // re-check a backend for a number the loop already has a setter for.
-func (o *Owner) SetMaxSteps(n int) (State, error) {
+func (o *Owner) SetMaxSteps(n int) libstatus.Snapshot {
 	o.mu.Lock()
-	defer o.mu.Unlock()
 	var err error
 	if o.settings != nil {
 		err = o.settings.SetMaxSteps(n)
@@ -331,10 +684,18 @@ func (o *Owner) SetMaxSteps(n int) (State, error) {
 		o.lib.SetMaxSteps(n)
 	}
 	o.at.MaxSteps = n
+	o.inForce.MaxSteps = n
+	at, res, checked := o.at, o.health, o.checkedAt
+	o.mu.Unlock()
+
+	if err != nil {
+		o.log.Error("librarian step budget: installed but not persisted",
+			slog.Int("max_steps", n), slog.String("error", err.Error()))
+	}
 	o.log.Info("librarian configuration applied",
-		slog.Uint64("generation", o.at.Generation),
+		slog.Uint64("generation", at.Generation),
 		slog.Int("max_steps", n))
-	return o.at, err
+	return o.snapshot(at, res, checked)
 }
 
 // State is what is in force now.

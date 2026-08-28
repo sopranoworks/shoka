@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/config"
+	"github.com/sopranoworks/shoka/internal/libconfig"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -183,25 +184,27 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // capabilities are included, because only those fail-fast. An inferred-active
 // librarian (the migration path) is deliberately absent — it keeps the legacy
 // non-blocking behaviour and must never abort or delay startup.
-func declaredProbes(cfg *config.Config) []capabilityProbe {
+//
+// Both the configuration to probe and the call that probes it come from the owner. They
+// used to be assembled here: `llmConfig(cfg)` for the chat backend (the file's values
+// without the web UI's persisted overrides folded in) and an inline provider/base-URL
+// inheritance for the embedding one, written a second time and agreeing with the owner's
+// by luck. This is a verifier, not a second owner: it decides "serve" or "exit", never
+// what is installed, and the result it obtains is recorded through the owner.
+func declaredProbes(cfg *config.Config, owner *libconfig.Owner) []capabilityProbe {
 	var probes []capabilityProbe
 	if cfg.Librarian.LibrarianDeclared() && cfg.Librarian.LibrarianActive() {
 		probes = append(probes, capabilityProbe{
 			name:  "librarian",
-			cfg:   llmConfig(cfg),
-			check: llm.CheckHealth,
+			cfg:   owner.Resolve(cfg),
+			check: owner.CheckBackend,
 		})
 	}
 	if cfg.Librarian.Classifier.Enabled {
-		cc := cfg.Librarian.Classifier
 		probes = append(probes, capabilityProbe{
-			name: "classifier",
-			cfg: llm.LLMConfig{
-				Provider: cc.ResolvedProvider(cfg.Librarian.Provider),
-				BaseURL:  cc.ResolvedBaseURL(cfg.Librarian.BaseURL),
-				Model:    cc.EmbeddingModel,
-			},
-			check: llm.CheckEmbedHealth,
+			name:  "classifier",
+			cfg:   owner.ResolveClassifier(cfg),
+			check: owner.CheckEmbedBackend,
 		})
 	}
 	return probes

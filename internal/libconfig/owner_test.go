@@ -2,12 +2,17 @@ package libconfig
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +22,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/uisettings"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -24,18 +30,18 @@ func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)
 // The destinations are REAL here, because there is nothing left to fake.
 //
 // The owner used to be handed its three constructors, so a test supplied stand-ins and
-// never built anything. It builds them itself now, which is the point of this commit — so
-// a test gives it the things a configuration is applied TO and lets it do the rest.
+// never built anything. It builds them itself now, and since 2026-08-28 it reads its own
+// configuration file and runs its own health check — so a test gives it a file and the
+// things a configuration is applied TO, and lets it do the rest.
 //
-// None of the three constructors dials: llm.NewClient, llm.NewEmbedder and
-// NewHTTPCrossEncoder are constructors and nothing more. The one step that does reach a
-// backend is DeriveWindow, which asks the configured API style's models endpoint — so the
-// endpoints these tests configure are loopback httptest servers that answer 404, exactly
-// as internal/tools' stand-in gates do. Nothing leaves the machine and no model is named.
+// Every endpoint below is a loopback httptest server the test creates and closes. Nothing
+// leaves the machine, no model of the operator's is named, and OPENAI_API_KEY is set to a
+// placeholder because CheckHealth names an empty key as auth_failed before it makes a call
+// — the placeholder is what lets the call reach the loopback server instead.
 
-// deadEndpoint is a backend that is reachable and states nothing: DeriveWindow asks it,
-// gets a 404, and leaves the floor in place. It stands in for an endpoint without being a
-// stand-in for a model.
+// deadEndpoint is a backend that is reachable and states nothing: it answers 404 to
+// everything. DeriveWindow asks it and leaves the floor in place; CheckHealth asks it and
+// reports a backend that will not serve.
 func deadEndpoint(t *testing.T) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -45,9 +51,61 @@ func deadEndpoint(t *testing.T) string {
 	return srv.URL
 }
 
-// owned builds an owner over a real loop, a real store and a real settings file.
-func owned(t *testing.T) (*Owner, *librarian.Librarian, *storage.FSGitStorage) {
+// liveEndpoint answers one minimal chat completion, which is exactly what CheckHealth asks
+// for, and 404s everything else — DeriveWindow's models read and the vector worker's
+// embeddings both included. The counter counts CHAT calls only, so "no call was made" is a
+// claim about the health check and not about the whole server.
+func liveEndpoint(t *testing.T) (string, *atomic.Int64) {
 	t.Helper()
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "chatcmpl-test", "object": "chat.completion", "model": "test",
+			"choices": []any{map[string]any{
+				"index":         0,
+				"message":       map[string]any{"role": "assistant", "content": "pong"},
+				"finish_reason": "stop",
+			}},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, &calls
+}
+
+// blockingEndpoint answers a completion only after the returned channel is closed. It is
+// how "a health check is in flight" is expressed without a sleep.
+func blockingEndpoint(t *testing.T) (string, func()) {
+	t.Helper()
+	blocked := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(blocked) }) }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		<-blocked
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	// AFTER Close, so it runs BEFORE it: cleanups are LIFO, and httptest's Close waits
+	// for outstanding requests. A test that fails while the handler is blocked would
+	// otherwise hang in its own teardown instead of reporting.
+	t.Cleanup(release)
+	return srv.URL, release
+}
+
+// owned builds an owner over a real loop, a real store, a real settings file and a real
+// config path. The path exists only once a test writes to it.
+func owned(t *testing.T) (*Owner, *librarian.Librarian, *storage.FSGitStorage, string) {
+	t.Helper()
+	t.Setenv("OPENAI_API_KEY", "loopback-placeholder")
 	dir := t.TempDir()
 	store, err := storage.NewFSGitStorage(dir)
 	require.NoError(t, err)
@@ -55,7 +113,8 @@ func owned(t *testing.T) (*Owner, *librarian.Librarian, *storage.FSGitStorage) {
 	settings, err := uisettings.New(filepath.Join(dir, "settings.json"))
 	require.NoError(t, err)
 	lib := librarian.New(nil, 0).WithLogger(quiet())
-	return New(lib, store, settings, quiet()), lib, store
+	path := filepath.Join(dir, "shoka.yaml")
+	return New(path, lib, store, settings, quiet()), lib, store, path
 }
 
 // cfgWith is a librarian block. rerankURL "" is the shipped default: no judge.
@@ -73,7 +132,42 @@ func cfgWith(model, baseURL, rerankURL string, classifier bool) *config.Config {
 	return c
 }
 
-// TestAReloadChangesWhatTheOwnerAnswers is §4's first pin.
+// writeCfg writes the file the owner re-reads. It is the operator's authoritative YAML;
+// Shoka never writes it, and neither does the owner.
+func writeCfg(t *testing.T, path, librarianBlock string) {
+	t.Helper()
+	body := fmt.Sprintf(`storage:
+  base_dir: %q
+server:
+  http:
+    listen: "127.0.0.1:0"
+  mcp:
+    plain:
+      listen: "127.0.0.1:0"
+%s`, filepath.Dir(path), librarianBlock)
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+}
+
+// libBlock is the librarian section, spelled the way an operator spells it.
+func libBlock(enabled bool, model, baseURL, rerankURL string, classifier bool) string {
+	b := fmt.Sprintf(`librarian:
+  enabled: %t
+  provider: "openai"
+  model: %q
+  base_url: %q
+  max_steps: 7
+  rerank_url: %q
+`, enabled, model, baseURL, rerankURL)
+	if classifier {
+		b += `  classifier:
+    enabled: true
+    embedding_model: "embed-x"
+`
+	}
+	return b
+}
+
+// TestAReloadChangesWhatTheOwnerAnswers is 8737e367 §4's first pin.
 //
 // The owner is asked before and after, through the same call every write path takes. It is
 // not a log line that has to be read and it is not derived from a pointer: the generation
@@ -84,7 +178,7 @@ func cfgWith(model, baseURL, rerankURL string, classifier bool) *config.Config {
 //	--- FAIL: TestAReloadChangesWhatTheOwnerAnswers
 //	    owner_test.go: Error: Not equal: expected: 0x1 actual: 0x0
 func TestAReloadChangesWhatTheOwnerAnswers(t *testing.T) {
-	o, lib, _ := owned(t)
+	o, lib, _, _ := owned(t)
 	ctx := context.Background()
 	a, b := deadEndpoint(t), deadEndpoint(t)
 
@@ -115,7 +209,7 @@ func TestAReloadChangesWhatTheOwnerAnswers(t *testing.T) {
 	require.Equal(t, 7, lib.MaxSteps())
 }
 
-// TestTheJudgeFollowsAReload is §4's second pin, in both directions.
+// TestTheJudgeFollowsAReload is 8737e367 §4's second pin, in both directions.
 //
 // Before 2026-08-28 the judge was installed once, at wiring time, and no reload touched
 // it: an edited rerank_url did not take until the process restarted, while the client, the
@@ -133,7 +227,7 @@ func TestTheJudgeFollowsAReload(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("not configured, then configured", func(t *testing.T) {
-		o, _, store := owned(t)
+		o, _, store, _ := owned(t)
 		ep := deadEndpoint(t)
 
 		o.Apply(ctx, cfgWith("gpt", ep, "", false))
@@ -147,7 +241,7 @@ func TestTheJudgeFollowsAReload(t *testing.T) {
 	})
 
 	t.Run("configured, then not", func(t *testing.T) {
-		o, _, store := owned(t)
+		o, _, store, _ := owned(t)
 		ep := deadEndpoint(t)
 
 		o.Apply(ctx, cfgWith("gpt", ep, "http://rerank:8080/v1/rerank", false))
@@ -160,8 +254,8 @@ func TestTheJudgeFollowsAReload(t *testing.T) {
 	})
 }
 
-// TestJudgeConfiguredIsAnsweredFromTheConfiguration pins §3's "answers the questions"
-// against the shape it replaced.
+// TestJudgeConfiguredIsAnsweredFromTheConfiguration pins 8737e367 §3's "answers the
+// questions" against the shape it replaced.
 //
 // The old answer was `judge != nil` at the caller — a pointer the caller happened to hold,
 // which is why "does the reload re-install it" had to be traced through four functions to
@@ -178,7 +272,7 @@ func TestJudgeConfiguredIsAnsweredFromTheConfiguration(t *testing.T) {
 		{"http://rerank:8080/v1/rerank", true},
 		{"  http://rerank:8080/v1/rerank  ", true},
 	} {
-		o, _, store := owned(t)
+		o, _, store, _ := owned(t)
 		o.Apply(context.Background(), cfgWith("gpt", deadEndpoint(t), c.url, false))
 
 		require.Equal(t, c.want, o.JudgeConfigured(), "rerank_url %q", c.url)
@@ -191,16 +285,16 @@ func TestJudgeConfiguredIsAnsweredFromTheConfiguration(t *testing.T) {
 //
 // It used to be written twice for one message — the live loop by the handler's setter, the
 // JSON file by the handler itself — which agreed only because both lines happened to carry
-// the same variable.
+// the same variable. It answers with the whole card now, so the manager has nothing left to
+// overlay onto a snapshot from somewhere else.
 func TestTheStepBudgetHasOneWriter(t *testing.T) {
-	o, lib, _ := owned(t)
+	o, lib, _, _ := owned(t)
 	cfg := cfgWith("gpt", deadEndpoint(t), "", false)
 	o.Apply(context.Background(), cfg)
 	require.Equal(t, 7, o.MaxSteps(), "the file's value, with no override saved")
 
-	st, err := o.SetMaxSteps(11)
-	require.NoError(t, err)
-	require.Equal(t, 11, st.MaxSteps)
+	snap := o.SetMaxSteps(11)
+	require.Equal(t, 11, snap.MaxSteps)
 	require.Equal(t, 11, o.MaxSteps())
 	require.Equal(t, 11, lib.MaxSteps(), "installed on the running loop")
 
@@ -210,15 +304,15 @@ func TestTheStepBudgetHasOneWriter(t *testing.T) {
 	require.Equal(t, 11, lib.MaxSteps())
 }
 
-// TestApplyIsAtomicUnderReadersAndReloads is §3's concurrency claim, proved rather than
-// stated: a reload happens while searches are running.
+// TestApplyIsAtomicUnderReadersAndReloads is 8737e367 §3's concurrency claim, proved rather
+// than stated: a reload happens while searches are running.
 //
 // What protects the swap is one write lock over the WHOLE installation — so two reloads
 // cannot interleave, and "the generation rose" means every destination was reached — plus
 // each destination's own lock, so a search in flight sees the old judge or the new one and
 // never a torn pair. Run with -race.
 func TestApplyIsAtomicUnderReadersAndReloads(t *testing.T) {
-	o, _, store := owned(t)
+	o, _, store, _ := owned(t)
 	ctx := context.Background()
 	ep := deadEndpoint(t)
 
@@ -271,14 +365,14 @@ func TestApplyIsAtomicUnderReadersAndReloads(t *testing.T) {
 		"the last application left the answer and the installation agreeing")
 }
 
-// TestNothingIsHandedOutToNilCheck is the §3 boundary, asserted on the type rather than
-// argued in a comment: State carries a description and no handle.
+// TestNothingIsHandedOutToNilCheck is the 8737e367 §3 boundary, asserted on the type rather
+// than argued in a comment: State carries a description and no handle.
 //
 // A caller that could get the judge, the client or the embedder out of the owner would be
 // a caller that could decide for itself whether one was configured, which is the shape the
 // whole package replaces.
 func TestNothingIsHandedOutToNilCheck(t *testing.T) {
-	o, _, _ := owned(t)
+	o, _, _, _ := owned(t)
 	o.Apply(context.Background(), cfgWith("gpt", deadEndpoint(t), "http://r", true))
 	st := o.State()
 
@@ -294,4 +388,413 @@ func TestNothingIsHandedOutToNilCheck(t *testing.T) {
 		_ []string = st.Failures
 	)
 	require.True(t, st.JudgeConfigured)
+}
+
+// TestAFailedCheckVetoesTheClientAndNothingElse is §2's decision, pinned.
+//
+// The health check is ONE call to the chat backend. It observed the client, so it gates the
+// client: the loop keeps the model it was answering on, and its description keeps naming
+// that model rather than the one the file now asks for. The ranking judge and the
+// classifier are separate backends the check never touched, and they are installed from the
+// file regardless — which is the same "a subset is not expressible" the owner exists for,
+// read from the other side.
+//
+// It used to decline the whole application, so an unreachable chat model prevented an
+// edited rerank_url from taking.
+//
+// BREAK AND RESTORE (2026-08-28 §2): with apply's `default: o.keepLoop(&next)` arm changed
+// to install the loop anyway —
+//
+//	--- FAIL: TestAFailedCheckVetoesTheClientAndNothingElse
+//	    Error: Not equal: expected: "gpt-good" actual: "gpt-typo"
+//	    Messages: the loop was switched to a backend that did not answer its own check
+func TestAFailedCheckVetoesTheClientAndNothingElse(t *testing.T) {
+	o, lib, store, path := owned(t)
+	ctx := context.Background()
+	good, _ := liveEndpoint(t)
+
+	writeCfg(t, path, libBlock(true, "gpt-good", good, "", false))
+	snap := o.Reload(ctx)
+	require.Equal(t, string(llm.HealthReady), snap.Kind, "detail: %s", snap.Detail)
+	require.Equal(t, "gpt-good", lib.Fingerprint().Model)
+	require.False(t, store.RerankJudgeInstalled())
+
+	// The file now names a backend that will not serve, and asks for a judge.
+	writeCfg(t, path, libBlock(true, "gpt-typo", deadEndpoint(t), "http://rerank:8080/v1/rerank", false))
+	snap = o.Reload(ctx)
+
+	require.NotEqual(t, string(llm.HealthReady), snap.Kind, "the check must not have passed")
+	require.Equal(t, "gpt-good", lib.Fingerprint().Model,
+		"the loop was switched to a backend that did not answer its own check")
+	require.Equal(t, good, lib.Fingerprint().BaseURL)
+	require.Equal(t, "gpt-good", snap.Model,
+		"the card names a model the loop is not running — the fingerprint lie, one field over")
+
+	require.True(t, store.RerankJudgeInstalled(),
+		"an unreachable CHAT backend kept an edited rerank_url from taking; the check never "+
+			"observed the reranker")
+	require.Equal(t, uint64(2), o.Generation(), "the application happened")
+	require.NotEmpty(t, o.State().Failures, "and it says what it could not put in force")
+}
+
+// TestTheStatusIsTheOwnersOwnAnswer is §2's other half: the snapshot is composed from the
+// configuration in force, not from a copy a second holder kept beside it.
+//
+// libstatus.Checker held `cfg` and `configured` — the owner's state, written by a second
+// writer — so "what is the card describing" had two answers that a forgotten Apply could
+// separate. There is one now, and the two words the checker seeded ("unconfigured" before
+// anything is configured, "unknown" before anything is observed) are decided from the
+// configuration.
+func TestTheStatusIsTheOwnersOwnAnswer(t *testing.T) {
+	o, _, _, path := owned(t)
+	ctx := context.Background()
+
+	require.Equal(t, "unconfigured", o.Status().Kind, "nothing has been applied")
+
+	ep, calls := liveEndpoint(t)
+	writeCfg(t, path, libBlock(true, "gpt-a", ep, "", true))
+	o.Apply(ctx, mustLoad(t, path))
+
+	before := o.Status()
+	require.Equal(t, "unknown", before.Kind, "configured, and not yet observed")
+	require.True(t, before.Configured)
+	require.Equal(t, "gpt-a", before.Model)
+	require.Equal(t, 7, before.MaxSteps)
+	require.Empty(t, before.CheckedAt, "nothing has been checked")
+	require.NotNil(t, before.Classifier, "the card is one thing; the classifier is part of it")
+	require.Equal(t, int64(0), calls.Load(), "reading the card originates no call")
+
+	after := o.RefreshStatus(ctx)
+	require.Equal(t, string(llm.HealthReady), after.Kind, "detail: %s", after.Detail)
+	require.NotEmpty(t, after.CheckedAt)
+	require.Equal(t, int64(1), calls.Load(), "exactly one call per refresh")
+}
+
+// TestRefreshOnAnUnconfiguredOwnerMakesNoCall keeps the invariant libstatus.Checker's own
+// test carried: a refresh with no chat backend configured answers from what is known and
+// does not reach for one.
+func TestRefreshOnAnUnconfiguredOwnerMakesNoCall(t *testing.T) {
+	o, _, _, path := owned(t)
+	ep, calls := liveEndpoint(t)
+
+	// The chat tool is OFF, with a librarian block still in the file.
+	writeCfg(t, path, libBlock(false, "gpt-a", ep, "", false))
+	o.Apply(context.Background(), mustLoad(t, path))
+
+	snap := o.RefreshStatus(context.Background())
+	require.Equal(t, "unconfigured", snap.Kind)
+	require.False(t, snap.Configured,
+		"a chat tool switched off is not a configured chat tool, whatever the block still says")
+	require.Equal(t, int64(0), calls.Load())
+}
+
+// TestAReloadWithTheChatToolOffStillReconfiguresTheJudge is §4.
+//
+// G6: the reload route returned before the owner on a chat-tool-off server — the whole
+// surface was wired inside `if librarianInst != nil` — so the ranking judge and the
+// classifier could not be reconfigured without a restart, though all four combinations of
+// the two capabilities are documented as expressible and the code says so everywhere else.
+//
+// BREAK AND RESTORE (2026-08-28 §4): with reload's `if !active` arm returning before apply —
+//
+//	--- FAIL: TestAReloadWithTheChatToolOffStillReconfiguresTheJudge
+//	    Error: Should be true
+//	    Messages: the chat tool being off kept an edited rerank_url from taking
+func TestAReloadWithTheChatToolOffStillReconfiguresTheJudge(t *testing.T) {
+	o, _, store, path := owned(t)
+	ctx := context.Background()
+	ep, calls := liveEndpoint(t)
+
+	writeCfg(t, path, libBlock(false, "gpt-a", ep, "", false))
+	o.Apply(ctx, mustLoad(t, path))
+	require.False(t, store.RerankJudgeInstalled())
+
+	writeCfg(t, path, libBlock(false, "gpt-a", ep, "http://rerank:8080/v1/rerank", true))
+	snap := o.Reload(ctx)
+
+	require.True(t, store.RerankJudgeInstalled(),
+		"the chat tool being off kept an edited rerank_url from taking")
+	require.True(t, o.State().ClassifierEnabled)
+	require.Equal(t, uint64(2), o.Generation(), "the reload applied the file")
+	require.Equal(t, int64(0), calls.Load(),
+		"there is no chat backend to check, so no call is made")
+
+	// And the answer changes: the operator asked for the file to be applied and it was.
+	require.Equal(t, "unconfigured", snap.Kind)
+	require.Contains(t, snap.Detail, "the chat tool is off")
+	require.Contains(t, snap.Detail, "the ranking judge was reconfigured")
+	require.Contains(t, snap.Detail, "the classifier was reconfigured")
+}
+
+// TestAHangingCheckDoesNotBlockAReader is §3's lock claim.
+//
+// Moving the health call inside is what put it in reach of the write lock. It runs holding
+// applyMu and NOT mu, so a backend that never answers blocks the next reload and nothing
+// else: the questions a status card asks are answered throughout. Run with -race.
+//
+// BREAK AND RESTORE (2026-08-28 §3): with reload's body moved inside apply's write lock —
+//
+//	--- FAIL: TestAHangingCheckDoesNotBlockAReader
+//	    Error: Received unexpected error: a reader waited on a health check
+func TestAHangingCheckDoesNotBlockAReader(t *testing.T) {
+	o, _, _, path := owned(t)
+	ctx := context.Background()
+
+	good, _ := liveEndpoint(t)
+	writeCfg(t, path, libBlock(true, "gpt-a", good, "", false))
+	require.Equal(t, string(llm.HealthReady), o.Reload(ctx).Kind)
+
+	blocked, release := blockingEndpoint(t)
+	writeCfg(t, path, libBlock(true, "gpt-b", blocked, "", false))
+
+	reloaded := make(chan struct{})
+	go func() { defer close(reloaded); o.Reload(ctx) }()
+
+	// The readers answer while the check is in flight. Each is given far longer than an
+	// unblocked answer needs and far less than the blocked backend will take.
+	answered := make(chan struct{})
+	go func() {
+		defer close(answered)
+		for i := 0; i < 200; i++ {
+			_ = o.MaxSteps()
+			_ = o.Status()
+			_ = o.Generation()
+			_ = o.JudgeConfigured()
+		}
+	}()
+	select {
+	case <-answered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a reader waited on a health check")
+	}
+	require.Equal(t, 7, o.MaxSteps(), "and the answers are the ones still in force")
+	require.Equal(t, "gpt-a", o.State().Model)
+
+	release()
+	select {
+	case <-reloaded:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the reload did not finish after the backend answered")
+	}
+}
+
+// TestTheTwoWritePathsReachTheSamePlace is the pin 9b9a4d23 kept in cmd/shoka, moved to
+// where both paths now live.
+//
+// The web UI has two ways to change the librarian's configuration: reload from the file,
+// and set the endpoint. They installed different subsets — the base-URL change swapped the
+// client and the step budget and stopped, leaving the fingerprint naming the previous
+// endpoint, the classifier embedding against it and the judge untouched. They are the same
+// call with a persist in front now, and this compares everything both reach.
+//
+// BREAK AND RESTORE (2026-08-28 §3): with SetBaseURL persisting and returning the status
+// instead of applying —
+//
+//	--- FAIL: TestTheTwoWritePathsReachTheSamePlace
+//	    Error: Not equal: expected: "gpt-b" actual: "gpt-a"
+//	    Messages: one route installed the file's model and the other did not
+func TestTheTwoWritePathsReachTheSamePlace(t *testing.T) {
+	type installed struct {
+		fingerprint librarian.Fingerprint
+		maxSteps    int
+		judge       bool
+		vecBaseURL  string
+		configured  bool
+	}
+	run := func(t *testing.T, drive func(*Owner, context.Context, string)) installed {
+		t.Helper()
+		o, lib, store, path := owned(t)
+		ctx := context.Background()
+		first, _ := liveEndpoint(t)
+		second, _ := liveEndpoint(t)
+
+		writeCfg(t, path, libBlock(true, "gpt-a", first, "", false))
+		o.Apply(ctx, mustLoad(t, path))
+
+		// The file now names a different model, an endpoint, a judge and a classifier.
+		writeCfg(t, path, libBlock(true, "gpt-b", second, "http://rerank:8080/v1/rerank", true))
+		drive(o, ctx, second)
+
+		return installed{
+			fingerprint: lib.Fingerprint(),
+			maxSteps:    lib.MaxSteps(),
+			judge:       store.RerankJudgeInstalled(),
+			vecBaseURL:  store.VectorStatus().BaseURL,
+			configured:  o.State().LibrarianConfigured,
+		}
+	}
+
+	viaReload := run(t, func(o *Owner, ctx context.Context, _ string) { o.Reload(ctx) })
+	viaBaseURL := run(t, func(o *Owner, ctx context.Context, url string) { o.SetBaseURL(ctx, url) })
+
+	require.Equal(t, "gpt-b", viaReload.fingerprint.Model, "the reload installed the file's model")
+	require.Equal(t, "gpt-b", viaBaseURL.fingerprint.Model,
+		"one route installed the file's model and the other did not")
+	require.True(t, viaReload.judge)
+	require.True(t, viaBaseURL.judge,
+		"one route installed the ranking judge and the other did not")
+	require.Equal(t, viaReload.maxSteps, viaBaseURL.maxSteps)
+	require.Equal(t, viaReload.configured, viaBaseURL.configured)
+	require.NotEmpty(t, viaReload.vecBaseURL)
+	require.NotEmpty(t, viaBaseURL.vecBaseURL,
+		"one route pointed the classifier's embedder at the new endpoint and the other left it")
+}
+
+// mustLoad reads the file the owner would read, for the startup path's Apply.
+func mustLoad(t *testing.T, path string) *config.Config {
+	t.Helper()
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	return cfg
+}
+
+// TestResolveCarriesTheGenerationsCeilingToTheSeam is the reader of
+// `librarian.request_timeout`, moved here from cmd/shoka with its subject.
+//
+// A configuration key is only real if something reads it, and this is the one place that
+// carries the librarian's ceiling out of the config and into the seam that applies it.
+// Every other test of the ceiling assumes this hop: internal/config pins that an absent key
+// resolves to a default, and internal/tools pins that the seam honours a ceiling once it
+// has one. Neither notices if this function stops passing it along — the whole path would
+// go silently unbounded again, which is exactly the state the key was added to end.
+func TestResolveCarriesTheGenerationsCeilingToTheSeam(t *testing.T) {
+	o, _, _, path := owned(t)
+
+	t.Run("a declared ceiling reaches the seam unchanged", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.Librarian.RequestTimeout = config.Duration(90 * time.Second)
+
+		require.Equal(t, 90*time.Second, o.Resolve(cfg).RequestTimeout,
+			"Resolve dropped librarian.request_timeout. The seam's zero means "+
+				"'no ceiling', so dropping it does not fail loudly — it restores the "+
+				"unbounded generation this key exists to end")
+	})
+
+	t.Run("the server path is never handed the seam's zero", func(t *testing.T) {
+		// applyDefaults is what guarantees it, and it runs on every loaded config, so
+		// the guarantee is asserted through the real loader rather than restated.
+		writeCfg(t, path, libBlock(true, "gpt-a", deadEndpoint(t), "", false))
+		cfg := mustLoad(t, path)
+
+		got := o.Resolve(cfg)
+		require.NotZero(t, got.RequestTimeout,
+			"a deployment reached the seam with RequestTimeout=0, which is the seam's "+
+				"spelling of 'unbounded'. Either applyDefaults stopped resolving the key "+
+				"or Resolve stopped reading it")
+		require.Equal(t, cfg.Librarian.RequestTimeout.Std(), got.RequestTimeout)
+	})
+}
+
+// TestTheClassifierCardReadsTheLiveIndex moves cmd/shoka's classifier-status pins here with
+// their subject.
+//
+// The panel used to be fed by a closure built at startup over the startup config, so a
+// "Reload from config file" that changed the classifier's endpoint left the card naming the
+// old one — a card claiming an endpoint the server was not embedding against. It reads the
+// LIVE vector config now, from the same place the worker embeds from, and it is part of the
+// one snapshot the owner answers with rather than a fourth collaborator the manager
+// assembles onto it.
+func TestTheClassifierCardReadsTheLiveIndex(t *testing.T) {
+	o, _, _, path := owned(t)
+	ctx := context.Background()
+	first, second := deadEndpoint(t), deadEndpoint(t)
+
+	writeCfg(t, path, libBlock(true, "gpt-a", first, "", true))
+	o.Apply(ctx, mustLoad(t, path))
+
+	card := o.Status().Classifier
+	require.NotNil(t, card)
+	require.True(t, card.Enabled)
+	require.Equal(t, "embed-x", card.Model)
+	require.Equal(t, first, card.BaseURL)
+
+	// The file now points the classifier at a different endpoint (it inherits the
+	// librarian's when it names none of its own).
+	writeCfg(t, path, libBlock(true, "gpt-a", second, "", true))
+	o.Reload(ctx)
+
+	card = o.Status().Classifier
+	require.Equal(t, second, card.BaseURL,
+		"the card names the endpoint the vector worker is not embedding against")
+
+	// And switched off, it says so rather than describing what it used to be.
+	writeCfg(t, path, libBlock(true, "gpt-a", second, "", false))
+	o.Reload(ctx)
+	require.False(t, o.Status().Classifier.Enabled)
+}
+
+// TestOffAndBrokenAreDifferentQuestions pins the one distinction State.ClassifierEnabled
+// deliberately conflates, and the reason the owner answers it too.
+//
+// To the search path, a classifier switched off and a classifier whose embedder would not
+// build mean the same thing: no semantic retrieval. To the operator reading
+// shoka_subsystem_health they do not — `disabled` is a capability nobody asked for and
+// `misconfigured` is one that is broken — and reading `classifier.enabled` from a captured
+// config was that consumer's last reason to hold one.
+func TestOffAndBrokenAreDifferentQuestions(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("off", func(t *testing.T) {
+		o, _, _, _ := owned(t)
+		o.Apply(ctx, cfgWith("gpt", deadEndpoint(t), "", false))
+		st := o.State()
+		require.False(t, st.ClassifierDeclared)
+		require.False(t, st.ClassifierEnabled)
+	})
+
+	t.Run("asked for and built", func(t *testing.T) {
+		o, _, _, _ := owned(t)
+		o.Apply(ctx, cfgWith("gpt", deadEndpoint(t), "", true))
+		st := o.State()
+		require.True(t, st.ClassifierDeclared)
+		require.True(t, st.ClassifierEnabled)
+	})
+
+	t.Run("asked for and unbuildable", func(t *testing.T) {
+		o, _, store, _ := owned(t)
+		cfg := cfgWith("gpt", deadEndpoint(t), "", true)
+		// A provider with no embedding support. config.Validate rejects it at load, so
+		// this is the unreachable-from-a-file case the owner still has to describe
+		// rather than crash on.
+		cfg.Librarian.Classifier.Provider = "anthropic"
+		o.Apply(ctx, cfg)
+
+		st := o.State()
+		require.True(t, st.ClassifierDeclared, "the configuration asked for one")
+		require.False(t, st.ClassifierEnabled, "and it could not be built")
+		require.NotEmpty(t, st.Failures)
+		require.False(t, store.VectorStatus().Configured,
+			"nothing half-built is left embedding against the previous endpoint")
+	})
+}
+
+// TestTheClassifierInheritsTheEndpointInForce pins the inheritance both write paths now
+// agree on.
+//
+// The classifier inherits the librarian's base URL when it names none of its own, and
+// "the librarian's base URL" has two candidates: the file's, and the web UI's saved
+// override. Startup folded the override into the config before anything read it; a reload
+// read the file. So the embedder followed the UI's endpoint when the process started and
+// the file's when the operator pressed reload, and which one was in force depended on
+// which path had run last.
+func TestTheClassifierInheritsTheEndpointInForce(t *testing.T) {
+	o, _, store, path := owned(t)
+	ctx := context.Background()
+	file, _ := liveEndpoint(t)
+	override, _ := liveEndpoint(t)
+
+	writeCfg(t, path, libBlock(true, "gpt-a", file, "", true))
+	o.Apply(ctx, mustLoad(t, path))
+	require.Equal(t, file, store.VectorStatus().BaseURL)
+
+	// The operator sets the endpoint in the UI. The file still names the other one.
+	o.SetBaseURL(ctx, override)
+	require.Equal(t, override, store.VectorStatus().BaseURL,
+		"the embedder kept the file's endpoint while the loop moved to the override")
+
+	// And a plain reload keeps it there: the override wins on both paths, once.
+	o.Reload(ctx)
+	require.Equal(t, override, store.VectorStatus().BaseURL,
+		"a reload sent the embedder back to the file's endpoint, so the same setting means "+
+			"one thing at startup and another after a reload")
 }
