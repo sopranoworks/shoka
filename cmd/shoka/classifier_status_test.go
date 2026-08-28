@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/config"
+	"github.com/sopranoworks/shoka/internal/libconfig"
 	"github.com/sopranoworks/shoka/internal/libstatus"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
@@ -20,6 +21,17 @@ func (fakeEmbedder) Embed(context.Context, string) (*vector.EvaluationVector, er
 }
 
 func quietLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+// ownerOver is the librarian configuration's owner over a store, with a stand-in embedder
+// and no chat loop. The classifier used to be installed by a reload hook of its own; it is
+// one of the things Apply installs now, so these tests ask Apply.
+func ownerOver(s *storage.FSGitStorage, newEmbedder func(llm.LLMConfig) (llm.Embedder, error)) *libconfig.Owner {
+	return libconfig.New(nil, s, nil, libconfig.Build{
+		Client:   llm.NewClient,
+		Embedder: newEmbedder,
+		Judge:    libconfig.HTTPJudge,
+	}, quietLogger())
+}
 
 // classifierCfg is a config whose classifier is enabled with the given embedding
 // endpoint (inheriting the librarian provider).
@@ -55,7 +67,7 @@ func TestClassifierReloadHook_UsesNewConfigForEmbedderAndStatus(t *testing.T) {
 	}
 
 	const newURL = "http://new-endpoint:11434/v1"
-	classifierReloadHook(s, quietLogger(), newEmbedder)(ctx, classifierCfg(newURL))
+	ownerOver(s, newEmbedder).Apply(ctx, classifierCfg(newURL))
 
 	// (a) the embedder was built against the NEW endpoint — the server embeds there.
 	if gotEmbed.BaseURL != newURL {
@@ -92,7 +104,7 @@ func TestClassifierStatusProvider_ReflectsReload(t *testing.T) {
 	defer cancel()
 	newEmbedder := func(llm.LLMConfig) (llm.Embedder, error) { return fakeEmbedder{}, nil }
 	status := classifierStatusProvider(s)
-	hook := classifierReloadHook(s, quietLogger(), newEmbedder)
+	owner := ownerOver(s, newEmbedder)
 
 	// Initially inactive (no vector config set).
 	if got := status(); got.Enabled {
@@ -100,13 +112,13 @@ func TestClassifierStatusProvider_ReflectsReload(t *testing.T) {
 	}
 
 	// Reload to endpoint A → status reports A.
-	hook(ctx, classifierCfg("http://a:11434/v1"))
+	owner.Apply(ctx, classifierCfg("http://a:11434/v1"))
 	if got := status(); !got.Enabled || got.BaseURL != "http://a:11434/v1" {
 		t.Fatalf("after reload A, status = %+v, want enabled BaseURL=http://a:11434/v1", got)
 	}
 
 	// Reload to endpoint B → status now reports B (not the stale A).
-	hook(ctx, classifierCfg("http://b:11434/v1"))
+	owner.Apply(ctx, classifierCfg("http://b:11434/v1"))
 	if got := status(); got.BaseURL != "http://b:11434/v1" {
 		t.Fatalf("after reload B, status BaseURL = %q, want http://b:11434/v1 (stale)", got.BaseURL)
 	}
@@ -114,7 +126,7 @@ func TestClassifierStatusProvider_ReflectsReload(t *testing.T) {
 	// Reload with classifier disabled → status reports disabled.
 	disabled := &config.Config{}
 	disabled.Librarian = config.LLMConfig{Provider: "openai", Model: "gpt-x"}
-	hook(ctx, disabled)
+	owner.Apply(ctx, disabled)
 	if got := status(); got.Enabled {
 		t.Fatalf("after disabling reload, status = %+v, want disabled", got)
 	}
@@ -151,8 +163,8 @@ func TestClassifierStatus_StartupCfgClosureWasStale(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	classifierReloadHook(s, quietLogger(), func(llm.LLMConfig) (llm.Embedder, error) { return fakeEmbedder{}, nil })(
-		ctx, classifierCfg("http://new:11434/v1"))
+	ownerOver(s, func(llm.LLMConfig) (llm.Embedder, error) { return fakeEmbedder{}, nil }).
+		Apply(ctx, classifierCfg("http://new:11434/v1"))
 	if got := classifierStatusProvider(s)().BaseURL; got != "http://new:11434/v1" {
 		t.Fatalf("fixed provider = %q, want http://new:11434/v1", got)
 	}
