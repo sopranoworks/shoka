@@ -1,4 +1,24 @@
-package librariansrc
+package librariansrc_test
+
+// # Why this file is in the EXTERNAL test package as of 2026-08-28
+//
+// Its gate's ladder head had to come off `livecfg` — the deployment's config file, which
+// `manifest/never.md` forbids a test to read — and onto the repository's own test
+// configuration. That reader is `testconfig_test.go`, and it CANNOT live in
+// `package librariansrc`: it uses `libbench.LoadConfigs`, and `libbench` imports
+// `librariansrc`, so an in-package test file importing it is an import cycle. The gate came
+// to the reader, as `TestSearch_SemanticMatch_Integration` did the day before.
+//
+// `rerank_and_vector_movedgate_test.go` moved with it and had to: it uses
+// `expectedJudgedOrder`, `recordingCrossEncoder`, `gateTFEmbedder` and `matchPaths`, all
+// defined here, and `expectedJudgedOrder` exists as a shared function precisely so the live
+// gate and its moved half cannot assert two different spellings of the stage's rule. Copying
+// it across a package boundary would have destroyed the one thing it is for.
+//
+// `newStore`, `write` and `project` from `corpus_test.go` are `package librariansrc` and are
+// not reachable from here either. They are four lines each over `storage`'s exported API and
+// are inlined at their call sites rather than restated under their old names, so nothing
+// here can drift from them unnoticed.
 
 import (
 	"context"
@@ -13,7 +33,6 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/pkg/librarian"
-	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
@@ -90,12 +109,29 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 		"order unmangled — the order out of the door being the endpoint's own scores' order " +
 		"under the stage's rule (top rerankPicks promoted descending, the rest in retrieval order)"
 
-	backend, cerr := livecfg.Resolve()
-	if cerr != nil {
-		livegate.Unmet(t, fmt.Sprintf("no configured librarian backend (%v)", cerr), unchecked)
-	}
+	// The REPOSITORY'S test configuration, through the same reader and the same rungs rows
+	// 1-6 walk (testconfig_test.go). It was `livecfg.Resolve()` until 2026-08-28, which reads
+	// the file the SERVER is started with — the live environment, which `manifest/never.md`
+	// forbids a test to read.
+	//
+	// That reader walks the CHAT ladder, so this gate now also requires the configured chat
+	// model to be reachable and resident, which it did not before. That is a real widening of
+	// its preconditions for a gate whose only live surface is the judge; it is stated rather
+	// than trimmed, because the alternative is a second ladder head that can drift from the
+	// one every other row uses, and because a rung that is not met FAILS here and says so.
+	backend := testConfiguredBackend(t, unchecked)
+
 	if strings.TrimSpace(backend.RerankURL) == "" {
-		livegate.Unmet(t, fmt.Sprintf("%s configures no rerank_url", backend.Source), unchecked)
+		livegate.Unmet(t, fmt.Sprintf(
+			"%s names an empty rerank_url. The key is THERE and unfilled, which is a real "+
+				"configuration — a nil judge and the fusion's own order, what a deployment "+
+				"configuring no rerank_url ships — and it leaves this gate nothing to ask: its "+
+				"subject is a CONFIGURED cross-encoder's verdicts reaching the order. Fill "+
+				"rerank_url in %s (and rerank_model if the server needs one) and this row runs. "+
+				"No address is chosen here: the three in the tree are diagnostics' and disagree, "+
+				"and this gate's own was an environment variable that was never in a source file "+
+				"(reports/2026-08-27-an-endpoint-i-invented.md)",
+			backend.Source, backend.Source), unchecked)
 	}
 	ce := librarian.NewHTTPCrossEncoder(backend.RerankURL, backend.RerankModel)
 	require.NotNil(t, ce, "a non-empty rerank_url constructs the cross-encoder")
@@ -104,8 +140,11 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 	// only live surface. Six documents on one subject; which the retrieval favours
 	// is the retrieval's business, quoted below, and the check does not depend on
 	// it: the subject here is the verdict-to-order arithmetic.
-	s := newStore(t)
-	project(t, s, "ns", "rerankgate")
+	// corpus_test.go's newStore/project/write, inlined (see the header).
+	s, serr := storage.NewFSGitStorage(t.TempDir())
+	require.NoError(t, serr, "NewFSGitStorage")
+	t.Cleanup(func() { _ = s.Close() })
+	require.NoError(t, s.CreateProject("ns", "rerankgate"), "CreateProject")
 	docs := map[string]string{
 		"notes/lunch.md":        "The cafeteria rotates its lunch menu weekly, repository of soups and layout of trays decided by the kitchen.",
 		"notes/colours.md":      "The office walls are painted in bare neutral colours, stored decision from the facilities survey.",
@@ -115,7 +154,8 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 		"design/repo-layout.md": "GitCote repositories are stored bare, and that is decided in the storage layer's repository layout, documented here.",
 	}
 	for path, content := range docs {
-		write(t, s, "ns", "rerankgate", path, content)
+		_, werr := s.WriteFileVersioned("ns", "rerankgate", path, content, "")
+		require.NoError(t, werr, path)
 	}
 	if !s.WaitForWAL(30 * time.Second) {
 		t.Fatal("WAL drain")
