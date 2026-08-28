@@ -32,6 +32,78 @@ func NormalizeSpaces(s string) string {
 	}, s)
 }
 
+// isDashFamily reports whether r is one of the Unicode dash characters a model types
+// where a compound word, an identifier or a date has an ASCII hyphen.
+//
+// It is the ONE declaration of that family in this package, and three normalizers reach
+// it: `loosen` (genclassify.go) switches on it directly, and `lowerNorm` (rubric.go) and
+// `normTemporal` (cases.go) go through FoldDashes below — see FoldDashes.
+//
+// The six are the ones `loosen` folds, and GradeAgainst's rows are graded by them.
+// It is one
+// short of the seven that `pkg/librarian/citations.go`'s unicodeDash folds: U+2015
+// HORIZONTAL BAR is in that list and not in this one. The difference is not a decision —
+// it is two lists written separately in two modules — and it is left alone here
+// because widening this one silently changes what GradeAgainst measures.
+func isDashFamily(r rune) bool {
+	switch r {
+	case '‐', // U+2010 HYPHEN
+		'‑', // U+2011 NON-BREAKING HYPHEN
+		'‒', // U+2012 FIGURE DASH
+		'–', // U+2013 EN DASH
+		'—', // U+2014 EM DASH
+		'−': // U+2212 MINUS SIGN
+		return true
+	}
+	return false
+}
+
+// FoldDashes maps every member of the dash family to an ASCII hyphen and leaves
+// everything else alone.
+//
+// It is the sibling of NormalizeSpaces and exists for the same reason: a rubric element is
+// a list of ASCII spellings, and a model does not type ASCII. NormalizeSpaces was written
+// for U+202F because gpt-oss emits narrow no-break spaces; this is written for U+2011
+// because the same model emits non-breaking hyphens inside compound words, identifiers and
+// dates — "out‑of‑memory", "score‑ranked", "2026‑07‑06".
+//
+// # Why this is a fold and not more alternatives
+//
+// One defect takes several forms on this model when each caller folds for itself: answers
+// that name the planted value correctly are marked wrong (`loosen`), paths to documents
+// the run had itself read are marked "no such document in this project"
+// (`pkg/librarian/citations.go`'s unicodeDash), and mmlu-multifact's `oom` is
+// scored false against an answer that says "out‑of‑memory crashes". An element that
+// would need another spelling to survive a typographic convention is a normalizer
+// problem, so this is the normalizer and not one more alternative.
+//
+// # What it does NOT do, and that is the decision
+//
+// `loosen` folds the dashes AND drops every space, tab, newline, asterisk, underscore,
+// backtick and quote. FoldDashes drops nothing, and the normalizers calling it keep their
+// whitespace handling exactly as it was. Two reasons, and the first is structural:
+//
+//   - `loosen` is applied to BOTH sides of its comparison — strings.Contains(loosen(answer),
+//     loosen(value)) — so dropping spaces from the answer is matched by dropping them from
+//     the wanted string. A Rubric normalizes ONE side: an element's alternatives are string
+//     literals in cases.go and are never normalized. Drop spaces here and "out of memory",
+//     "rolled back", "new implementation", "priority queue", "phase 2" and "code review"
+//     stop matching anything at all, because the text would no longer hold the spaces those
+//     literals do.
+//   - Dropping markdown and quotes WIDENS what an element accepts, across markup it cannot
+//     see today. A wider element can be satisfied by a document it is not the subject of,
+//     which is what 310ff99's ambiguity check exists to catch. The dash fold does not widen
+//     in that direction: the only thing it newly matches is the ASCII spelling the element
+//     already carries.
+func FoldDashes(s string) string {
+	return strings.Map(func(r rune) rune {
+		if isDashFamily(r) {
+			return '-'
+		}
+		return r
+	}, s)
+}
+
 // ContainsAny reports whether s contains any of the alternatives.
 func ContainsAny(s string, alternatives ...string) bool {
 	for _, alt := range alternatives {
