@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc"
+	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
@@ -73,6 +74,14 @@ func TestSearch_SemanticMatch_Integration(t *testing.T) {
 	const unchecked = "that the configured embedder makes a semantically related document " +
 		"reachable from a query that shares none of its words — the whole path from the " +
 		"embedding call through the vector index to the librarian's corpus adapter"
+
+	// This row's subject IS one embedder's geometry: whether "how to bake a dessert"
+	// reaches a chocolate-cake recipe is a fact about the model that embedded it, and the
+	// fixture was chosen against the one the registry names. Asked of a different
+	// embedder, a red here would say only "these three documents are not arranged that way
+	// under this model", which is true, is not a defect, and cannot be told apart from
+	// one. So it is a rung (calibration_test.go), not an assertion.
+	requireCalibrated(t, libbench.RoleEmbedder, unchecked)
 
 	bcfg, source := testEmbedderBackend(t, unchecked)
 

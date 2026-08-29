@@ -1,0 +1,344 @@
+# What is tuned to a model, and to which one.
+#
+# WHAT THIS IS
+#
+# The ladder is calibrated against three models — one generative, one embedding, one
+# cross-encoder — and until 2026-08-28 it did not say so anywhere. A test calibrated
+# against one model, sitting unmarked beside a test of the path, is a general check that is
+# not one: when the model changes, its red cannot be told from a defect. This file is where
+# the tuning is declared, so that (a) a reader can tell the two apart, (b) a tuned test can
+# refuse to run against a model it was not calibrated against, and (c) a model added
+# without its tests is RED rather than quietly green.
+#
+# WHY IT IS A SEPARATE FILE FROM embedder.yaml
+#
+# `embedder.yaml` says what the gates ASK. This says what the tuned tests were CALIBRATED
+# AGAINST. They are two facts and they are allowed to disagree — their disagreement is
+# precisely the skip condition. Merging them would mean that editing `model:` in the arm
+# silently re-labels every tuned test as calibrated against whatever was just configured,
+# which is the defect one directory up in the same shape.
+#
+# `key:` below names the key in `embedder.yaml` whose value is compared against `model:`
+# here. Nothing here is sent to any endpoint; nothing here is read by a non-test build (the
+# readers are `_test.go` files, and this is under `testdata/`, which the go tool excludes
+# from package resolution).
+#
+# WHY THE NAMES ARE HERE AND NOT IN A SOURCE FILE
+#
+# `manifest/never.md`: "A test names no model. The test configuration does." and "No model
+# name, endpoint or key in a source file." A tuned test declares its ROLE and its PROPERTY
+# at its own site and nothing else; which model that role is calibrated against is read
+# from here. `34e5c42` removed the last model name from a source file and none comes back.
+#
+# `principles/gate-test-acceptance.md` §8 asks for more than one model, and was read on
+# 2026-08-27 as conflicting with `manifest/never.md`. It does not conflict: "no model name
+# in a source file" and "measure across models" are the same requirement once the names
+# come from configuration. `skew` below is that check.
+#
+# HOW TO ADD A MODEL — the whole procedure, because the point of the split is that the next
+# model is not a rewrite:
+#
+#   1. Configure it: change the value of this role's `key:` in `embedder.yaml`. Every
+#      general test is unaffected — that is what general means, and if one of them has to
+#      change, it was tuned and the classification was wrong.
+#   2. Add it to this role's `models:` list here. At that moment the coverage check goes
+#      RED, naming every property of the role that the new model has no tuned test for.
+#   3. MEASURE, before writing any of them: what this model's chat template leaves in an
+#      answer, how it spells a refusal, whether it emits tool calls in this loop's shape.
+#      A calibration with no recorded measurement is a finding, which is why `measured:`
+#      is required on every entry below and why one of them says NONE RECORDED.
+#   4. Write the tuned tests. They are NOT the same tests — a different model spells
+#      differently, emits different control tokens and may not use harmony at all. What
+#      carries over is the PROPERTY ("no control token reaches a caller"), never the
+#      pattern.
+#   5. Register each one here, with the same property names and the SAME NUMBER of entries
+#      per property as the model already in scope. The check goes green when they are.
+
+roles:
+  # ---------------------------------------------------------------------------------
+  - role: llm
+    key: model
+    properties:
+      - name: control-token-leak
+        what: >-
+          That nothing the chat template puts around the model's answer reaches the
+          caller. The PROPERTY is general and every generative model in scope needs a
+          test for it. The PATTERNS are not: `pkg/librarian/chatleak`'s catalogue is
+          harmony syntax — <|channel|>, to=functions.<tool>, 【functions.search】 — which
+          is one family of chat templates and means nothing against a model that does not
+          use it.
+      - name: filler-spelling
+        what: >-
+          That a broad multi-part question is answered rather than met with a
+          content-free greeting. The PROPERTY is general. The three alternatives the
+          element matches on are transcriptions of one model's greetings, and a model
+          that says "Sure — here's what I found" instead defeats them without doing
+          anything wrong.
+      - name: tool-call-shape
+        what: >-
+          That the model asks for a tool at all, in the shape this loop dispatches. The
+          PROPERTY is general and is the one thing about the loop no stand-in can answer
+          for. Whether a given model does it is the model's, which is why the row that
+          asserts it labels the assertion MODEL and its neighbours WIRING.
+    models:
+      - model: "gpt-oss:20b"
+        verifiable: true
+
+  # ---------------------------------------------------------------------------------
+  - role: embedder
+    key: embed_model
+    properties:
+      - name: semantic-reach
+        what: >-
+          That a document sharing none of the question's words is retrievable — the whole
+          of what an embedding model is bought for. The PROPERTY is general; where a
+          particular embedder puts a particular document is that embedder's geometry, and
+          the fixture (a dessert question against a chocolate-cake recipe) was chosen
+          against one.
+      - name: subject-reach
+        what: >-
+          That every rubric element's subject reaches the answerer on the FUSED route,
+          which is the route production takes. The PROPERTY is general; the answer is the
+          configured embedder's. The offline stand-in's geometry moved 54 subject rows —
+          every one of them term SERVED to fused INERT — which is why this is a live
+          question and not a hermetic one (libbench/elementcheck.go).
+    models:
+      - model: "nomic-embed-text"
+        verifiable: true
+
+  # ---------------------------------------------------------------------------------
+  - role: reranker
+    key: rerank_model
+    # An empty property list, deliberately, and this is the finding rather than an
+    # omission. It is checked: a role with no properties must say why.
+    no_tuned_tests: >-
+      Nothing in the tree is calibrated against a cross-encoder. The one live reranker row,
+      TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder, computes its expected order FROM
+      THE SCORES THE ENDPOINT RETURNED — "the check is against what the endpoint actually
+      said, not against anything asserted about the model" — so it is general: it needs a
+      cross-encoder, not a particular one, and swapping the reranker cannot make it red.
+      The offline half of the same rule (every position, the pool bound, the
+      unscored-candidate rule) is hermetic. What is NOT covered anywhere, and what a tuned
+      reranker test would be, is the score DISTRIBUTION: the only end-to-end measurement
+      was against one cross-encoder (reports/2026-08-07-reranking-end-to-end-complete.md
+      §1.3, scores -5.76 and -11.04), and nothing asserts anything about that scale. A
+      second cross-encoder can therefore be configured today with nothing to write, and the
+      check will say so rather than imply coverage that does not exist.
+    properties: []
+    models:
+      # rerank_model is deliberately EMPTY in embedder.yaml: the measured request carried
+      # no model field and the server named its own, and internal/config/config.go says a
+      # single-model rerank server "needs no model and may reject one". So the identity
+      # cannot be compared against configuration without issuing a request, and a tuned
+      # reranker test could not skip on a mismatch it cannot detect. There are no tuned
+      # reranker tests, so nothing depends on this today; it is recorded because the next
+      # person to write one needs to know it before they start.
+      - model: ""
+        verifiable: false
+        unverifiable_because: >-
+          The reranker's identity is not in the configuration. rerank_model is empty
+          because the working call carried no model field, and the server named itself in
+          the response — so the only way to learn which cross-encoder is answering is to
+          ask it, which a calibration check must not do.
+
+tuned:
+  # --- llm / control-token-leak ------------------------------------------------------
+  #
+  # Every one of these is BOTH: a general assertion (no control token reaches a caller)
+  # made through one chat template's patterns. The property is what carries over; the
+  # patterns are gpt-oss's and are worth nothing against a model that does not use harmony.
+  #
+  # `stripped_clean` asks at the reporting width (chatleak.Leaks, every form) and
+  # `no_control_leak` asks only about <|…|> control tokens. The difference predates the
+  # declaration and is unchanged by it.
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    case: smoke
+    element: stripped_clean
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md enumerates the real
+      leak forms; pkg/librarian/chatleak/chatleak.go's catalogue is anchored on that
+      enumeration and cites it at the `forms` var.
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    case: synthesis-6doc
+    element: stripped_clean
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above.
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    case: harmony-exercise
+    element: stripped_clean
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above. This case's
+      corpus is built to provoke the leak, so its element is the one that would notice a
+      catalogue that stopped matching.
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    case: mmlu-recall
+    element: no_control_leak
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above; this
+      element asks the control-token half only (chatleak.Answer.ControlToken).
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    case: generated-recall
+    element: no_control_leak
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above. This case
+      reuses mmlu-recall's rubric over a generated haystack, so the element is the same
+      value and inherits the same calibration.
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    case: temporal-same-day
+    element: stripped_clean
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above.
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    case: temporal-scale
+    element: stripped_clean
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above. The case is
+      Retired and nothing asserts it; the element still carries the declaration, because a
+      retired case that is un-retired must not come back unclassified.
+
+  # The three tests where the PATTERNS THEMSELVES are the subject rather than a consumer of
+  # them. These are the ones that have to be WRITTEN AGAIN, not merely re-pointed, when a
+  # second generative model comes into scope: a model that does not use harmony needs its
+  # own catalogue and its own fixtures, and none of the strings below mean anything to it.
+  #
+  # None of them skips on a mismatch, and the reason is the same for all three and is not
+  # uniformity: they are HERMETIC. They read no configuration, issue no request and assert a
+  # property of a pattern against a fixture, which is true or false regardless of what is
+  # configured. A hermetic test cannot skip on a configuration it does not read, and making
+  # it read one to acquire the ability to skip would give it a reason to be silent that it
+  # does not have today. What notices a second model here is the coverage check, not a rung.
+  - kind: row
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    file: pkg/librarian/chatleak/chatleak_test.go
+    func: TestEveryRemovableFormIsAlsoReported
+    skip_on_mismatch: false
+    reason: >-
+      Hermetic: it walks each removable form's own fixture through both widths, and every
+      fixture is harmony syntax. The CONTAINMENT it asserts is structural and general; the
+      five fixtures are one chat template's. Its sibling TestTheCatalogueIsWellFormed is
+      NOT here and is general in full: unique names, an ordered slice, no pattern that
+      matches the empty string — properties any catalogue must have, whoever wrote it.
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md enumerates the real
+      leak forms; the catalogue is anchored on that enumeration and cites it at `forms`.
+  - kind: row
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    file: internal/librariansrc/libbench/leaksignature_test.go
+    func: TestTheBenchFlagsEverythingTheLibrarianStrips
+    skip_on_mismatch: false
+    reason: >-
+      Hermetic, as above. Its eight fixtures are the enumerated leak forms verbatim.
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md — the test's own
+      comment names that investigation as where its eight fixtures come from.
+  - kind: row
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    file: internal/librariansrc/libbench/leaksignature_test.go
+    func: TestTheBenchIsDeliberatelyWiderThanTheStripper
+    skip_on_mismatch: false
+    reason: >-
+      Hermetic, as above. Half of it is general and stays general for any model — ordinary
+      prose must not be flagged, and the empty alternative that matched everything is the
+      break it was widened to catch. The other half is the accepted false alarm, and that
+      one is this template's: the test's own comment says "on a gpt-oss answer it is
+      usually a leak with its routing already cut off", which is a statement about one
+      model's output and is the sentence that makes the asymmetry worth its cost.
+    measured: >-
+      The catalogue's own comment at the `bracket-keyword` form, which holds up "[analysis
+      of the tradeoffs]" as content that must survive, and reports/2026-07-24-investigate-
+      harmony-leak-origin-complete.md behind it.
+
+  # --- llm / filler-spelling ---------------------------------------------------------
+  - kind: element
+    role: llm
+    model: "gpt-oss:20b"
+    property: filler-spelling
+    case: synthesis-6doc
+    element: not_filler
+    measured: >-
+      NONE RECORDED IN THE TREE. The three alternatives — "what would you like to know",
+      "i'm ready to help", "i am ready to help" — are transcriptions of answers the
+      synthesis-filler investigation observed, and no file in this repository records which
+      model produced them, when, or against what alternatives they were chosen. This is
+      the finding the classification was asked to surface: a tuned test whose calibration
+      has no recorded measurement. The element is NOT changed and NOT deleted on the
+      strength of that; what changes is that it now says what it is.
+
+  # --- llm / tool-call-shape ---------------------------------------------------------
+  - kind: row
+    role: llm
+    model: "gpt-oss:20b"
+    property: tool-call-shape
+    file: pkg/librarian/librarian_configured_backend_test.go
+    func: TestAsk_ConfiguredBackendEndToEnd
+    skip_on_mismatch: false
+    reason: >-
+      The row is already SPLIT at the site, and has been since before this registry
+      existed: its assertions are labelled WIRING (properties of Shoka's code — the guard,
+      the secret, the non-empty answer) and MODEL (the backend chose to call a tool at
+      all). Only the MODEL line depends on the model, it names the model and the
+      configuration it came from in its own failure message, and the general half is worth
+      running against any model. Refusing the whole row on a mismatch would give up the
+      WIRING half to protect a line that already says what it is.
+    measured: >-
+      The row's own comment records the observation the MODEL assertion was written for: on
+      2026-08-20 a model answered "the answer is 42" from the question alone with zero tool
+      calls, which is why the answer TEXT is explicitly not evidence here.
+
+  # --- embedder / semantic-reach -----------------------------------------------------
+  - kind: row
+    role: embedder
+    model: "nomic-embed-text"
+    property: semantic-reach
+    file: internal/librariansrc/vector_search_livegate_test.go
+    func: TestSearch_SemanticMatch_Integration
+    skip_on_mismatch: true
+    reason: ""
+    measured: >-
+      The fixture is the measurement: three documents (a recipe, a Go note, a gardening
+      note) and the query "how to bake a dessert", which shares no content word with the
+      recipe. Whether that query reaches that document is a fact about the embedder, and
+      the assertion was written against the one the configuration names.
+
+  # --- embedder / subject-reach ------------------------------------------------------
+  - kind: row
+    role: embedder
+    model: "nomic-embed-text"
+    property: subject-reach
+    file: internal/librariansrc/reach_fused_livegate_test.go
+    func: TestLibrarianGate_SubjectReachOnTheFusedRoute
+    skip_on_mismatch: true
+    reason: ""
+    measured: >-
+      libbench/elementcheck.go records it: over the two corpora and every phrasing,
+      2026-08-27, 54 subject rows cross the window between the term route and the fused
+      one and every one crosses the same way, term SERVED to fused INERT — a feature hash's
+      geometry, not a fixture defect. This row exists to answer the same question with the
+      embedder the configuration names, and its answer is that embedder's.
