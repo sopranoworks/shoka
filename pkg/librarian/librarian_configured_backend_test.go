@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -20,8 +19,15 @@ import (
 var configuredE2ERan atomic.Bool
 
 // TestAsk_ConfiguredBackendEndToEnd runs the FULL tool-call loop against the
-// backend THE DEPLOYMENT IS CONFIGURED WITH — provider, base URL and model read
-// out of the server's own config file (see livecfg), never written down here.
+// backend THE REPOSITORY'S TEST CONFIGURATION NAMES — provider, base URL and
+// model read out of that file (see testconfig_test.go), never written down here.
+//
+// It read the DEPLOYMENT's config file, through livecfg and SHOKA_CONFIG, until
+// 2026-08-28. `manifest/never.md` forbids reading that file, so this row failed on
+// its first rung in every session and the one thing only a deployment can answer
+// for it went unanswered. It now reads the same configuration the other eleven
+// ladder rows read; the values still come from outside this source, which is the
+// property that mattered.
 //
 // It was TestAsk_OllamaEndToEnd, and it named `Qwen3:1.7b-q4_K_M` — a model
 // chosen for the dev environment in June 2026 and never revisited. This
@@ -49,7 +55,7 @@ var configuredE2ERan atomic.Bool
 // months recording a third of every sweep as PASSED against a test that does not
 // exist.
 //
-//   - no SHOKA_CONFIG, or a config that names no librarian model.
+//   - no test configuration at all, or one that names no model.
 //   - the config names no base_url — an omitted base_url means the SDK's own
 //     production endpoint, i.e. a paid hosted API. The gate still does not call
 //     it: this is a local-endpoint gate, it issues no request, AND it does not
@@ -69,8 +75,8 @@ func TestAsk_ConfiguredBackendEndToEnd(t *testing.T) {
 		t.Skip("configured-backend end-to-end already exercised once in this process; not amplifying a nondeterministic LLM call under -count")
 	}
 
-	backend := livegate.Backend(t, "the full tool-call loop (search/list/read) against the model the "+
-		"deployment itself is configured with, and that no successful call escaped the guard")
+	backend := testConfiguredBackend(t, "the full tool-call loop (search/list/read) against the model the "+
+		"repository's test configuration names, and that no successful call escaped the guard")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
