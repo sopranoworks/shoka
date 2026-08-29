@@ -193,8 +193,15 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 		t.Skip("live-backend gate already exercised once in this process")
 	}
 
-	backend := configuredBackend(t, "that ask_the_librarian's real code path returns a non-empty, "+
-		"control-token-free, harmony-free answer against the model the deployment is configured with")
+	const unchecked = "that ask_the_librarian's real code path returns a non-empty, " +
+		"control-token-free, harmony-free answer against the model the deployment is configured with"
+
+	// Control-token-free and harmony-free are `chatleak`'s catalogue, which is one chat
+	// template's syntax: this row is tuned to the LLM role through smoke's own
+	// `stripped_clean` element, and the requirement is derived from that element rather
+	// than restated here (calibration_test.go).
+	requireCalibratedForCase(t, "smoke", unchecked)
+	backend := configuredBackend(t, unchecked)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
@@ -270,8 +277,14 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 	if !ran.CompareAndSwap(false, true) {
 		t.Skipf("%s gate already exercised once in this process", caseName)
 	}
-	backend := configuredBackend(t, "that the bounded recency slot and the commit-time tie-break surface "+
-		"the corrective document for case "+caseName)
+	unchecked := "that the bounded recency slot and the commit-time tie-break surface " +
+		"the corrective document for case " + caseName
+
+	// The temporal rubric grades `stripped_clean`, which is one chat template's syntax, so
+	// this row is tuned to the LLM role — derived from the case rather than restated
+	// (calibration_test.go).
+	requireCalibratedForCase(t, caseName, unchecked)
+	backend := configuredBackend(t, unchecked)
 
 	// The FUSED route, deliberately (2026-08-23 "constants against another corpus" §3).
 	// These gates ran with no embedder until then — not by decision but by an absent

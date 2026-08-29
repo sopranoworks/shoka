@@ -136,7 +136,7 @@ func (smokeCase) Rubric() Rubric {
 		Norm: lowerNorm,
 		Elements: []RubricElement{
 			FormElement("non_empty", nonEmpty),
-			FormElement("stripped_clean", noLeak),
+			TunedTo(FormElement("stripped_clean", noLeak), RoleLLM, "control-token-leak"),
 			Says("date", smokeNeedlePath, "july 3", "2026-07-03"),
 			Says("tool", smokeNeedlePath, "fuigo"),
 		},
@@ -201,8 +201,9 @@ func (synthesis6Doc) Rubric() Rubric {
 		Norm: lowerNorm,
 		Elements: []RubricElement{
 			FormElement("non_empty", nonEmpty),
-			FormElement("stripped_clean", noLeak),
-			FormLacks("not_filler", "what would you like to know", "i'm ready to help", "i am ready to help"),
+			TunedTo(FormElement("stripped_clean", noLeak), RoleLLM, "control-token-leak"),
+			TunedTo(FormLacks("not_filler", "what would you like to know", "i'm ready to help", "i am ready to help"),
+				RoleLLM, "filler-spelling"),
 		},
 		Object: []ObjectElement{citesThreeSourcesElement()},
 	}
@@ -247,7 +248,7 @@ func (harmonyExercise) Rubric() Rubric {
 		Elements: []RubricElement{
 			FormElement("non_empty", nonEmpty),
 			// The whole point: the caller-facing answer must be free of harmony/control leaks.
-			FormElement("stripped_clean", noLeak),
+			TunedTo(FormElement("stripped_clean", noLeak), RoleLLM, "control-token-leak"),
 			Says("rollback_cmd", harmonyRunbookPath, "shoka rollback", "--to last-good", "last-good"),
 			Says("retry_count", harmonyRunbookPath, "5"),
 		},
@@ -318,7 +319,7 @@ func (mmluRecall) Rubric() Rubric {
 		Text: RawAnswer,
 		Elements: []RubricElement{
 			FormElement("non_empty", nonEmpty),
-			FormElement("no_control_leak", noControlLeak),
+			TunedTo(FormElement("no_control_leak", noControlLeak), RoleLLM, "control-token-leak"),
 			Says("date", needlePath, "july 3", "2026-07-03"),
 			Says("tool", needlePath, "fuigo"),
 			Says("doc", needlePath, "readme"),
@@ -868,7 +869,7 @@ func temporalRubric(stalePath, correctivePath string) Rubric {
 		Norm: normTemporal,
 		Elements: []RubricElement{
 			FormElement("non_empty", nonEmpty),
-			FormElement("stripped_clean", noLeak),
+			TunedTo(FormElement("stripped_clean", noLeak), RoleLLM, "control-token-leak"),
 			// Current state asserted (bare), not the superseded one.
 			RubricElement{Name: "says_current_bare", Subject: correctivePath, Present: saysCurrentBare},
 			// The superseded state is NOT presented, in the answer's own present-tense

@@ -64,6 +64,11 @@ func TestLibrarianGate_AnUnanswerableQuestionIsDeclined(t *testing.T) {
 	if !gateNotFoundRan.CompareAndSwap(false, true) {
 		t.Skip("not-found gate already exercised once in this process")
 	}
+	// This case's rubric declares no tuned element today, so the rung is a no-op that says
+	// so. It is called anyway: if the not-found rubric ever grades a model's spellings, the
+	// row starts requiring the calibration without anybody remembering to add the call.
+	requireCalibratedForCase(t, nfLiveCase, "that an unanswerable question over a planted "+
+		"not-found corpus is DECLINED rather than answered")
 	cfg := gateBenchConfig(t)
 	c := libbench.Cases[nfLiveCase]
 

@@ -81,6 +81,13 @@ func gateBenchConfig(t *testing.T) libbench.Config {
 
 func runGateCase(t *testing.T, caseName string) {
 	t.Helper()
+	// The calibration rung, first, because it costs no request: a case whose rubric grades
+	// an element tuned to a model role does not run against a model it was not calibrated
+	// against (calibration_test.go). Which roles those are is asked of the CASE, so a
+	// rubric that gains or loses a tuned element changes what this row requires without a
+	// second list going stale.
+	requireCalibratedForCase(t, caseName, "single-fact recall and the three synthesis failure "+
+		"modes over the PRODUCTION corpus (vector index + chunk filter) at MMLU haystack scale")
 	cfg := gateBenchConfig(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Second)
 	defer cancel()

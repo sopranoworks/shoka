@@ -105,6 +105,34 @@ type RubricElement struct {
 	// which have always run on the answer as the caller receives it. Changing what
 	// those assert is not this file's business.
 	Raw bool
+
+	// Tuned declares that this element's PASS depends on how a particular model spells,
+	// formats, scores or embeds — and which property of that model's role it is one test
+	// of. The zero value is the general case (2026-08-28).
+	//
+	// # Why it is on the element and not on the case
+	//
+	// Because an element is the unit that carries a spelling. `synthesis-6doc` grades
+	// `non_empty` and `stripped_clean` and `not_filler` under one rubric: the first is
+	// true of any model that answers at all, the second is one chat template's syntax,
+	// and the third is a list of greetings that were observed rather than derived. A
+	// declaration on the case would say one thing about three different questions, which
+	// is the collapse this field exists to undo.
+	//
+	// # An element can be BOTH, and the field says which half is which
+	//
+	// `no_control_leak` asserts that no control token reaches a caller — general, and true
+	// of every model — using patterns that are one template's — tuned. What is declared
+	// here is the PROPERTY (which carries over to another model) beside the ROLE (which
+	// says whose spellings the pattern is). The assertion is not weakened by the
+	// declaration; nothing about what any element asks changed when this field was added.
+	//
+	// # It carries no model name
+	//
+	// Which model the role is calibrated against comes from the registry, which reads it
+	// from a file (calibration.go). A name here would be a name in a source file, which
+	// `manifest/never.md` forbids and `34e5c42` removed the last of.
+	Tuned Calibration
 }
 
 // Verdict is this element's grade for a normalized text.
@@ -339,6 +367,22 @@ func FormElement(name string, pred func(string) bool) RubricElement {
 // same way Lacks's do.
 func FormLacks(name string, alternatives ...string) RubricElement {
 	return RubricElement{Name: name, Present: anyOf(alternatives...), Absent: true}
+}
+
+// TunedTo marks an element as calibrated against a model role, and returns it.
+//
+// It is a decorator over the existing constructors rather than a parameter on each of
+// them, for one reason: a parameter would have to be passed by the ninety-odd GENERAL
+// elements too, as a zero value nobody reads, and a field everybody has to write is a
+// field somebody fills in wrongly. Declaring the exception keeps the general case
+// unwritten, which is what it is.
+//
+// It changes NOTHING about what the element asks — not its predicate, not its subject, not
+// its alternatives, not whether it is raw or negated. The check that says so is
+// TestTheDeclarationChangesNoElementsVerdict.
+func TunedTo(e RubricElement, role Role, property string) RubricElement {
+	e.Tuned = Calibration{Role: role, Property: property}
+	return e
 }
 
 func anyOf(alternatives ...string) func(string) bool {
