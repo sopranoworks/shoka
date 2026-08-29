@@ -97,6 +97,13 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 		"and so whether the crossings seen under the stand-in hash are the hash's " +
 		"geometry or the fixtures'"
 
+	// Where each subject lands on the fused route is the configured embedder's geometry —
+	// that is the whole reason this row exists rather than the stand-in answering it: a
+	// stand-in's geometry moves subjects across the cut on the same
+	// question. A different embedder's table is a different measurement, not a red. So it
+	// is a rung (calibration_test.go).
+	requireCalibrated(t, libbench.RoleEmbedder, unchecked)
+
 	bcfg, source := testEmbedderBackend(t, unchecked)
 
 	ctx := context.Background()

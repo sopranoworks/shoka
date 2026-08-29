@@ -22,8 +22,14 @@ func TestReproSynthesisFiller(t *testing.T) {
 	if os.Getenv("SHOKA_REPRO") != "1" {
 		t.Skip("set SHOKA_REPRO=1 to run the live synthesis-filler reproduction")
 	}
-	backend := configuredBackend(t, "the synthesis-6doc reproduction: whether a broad multi-part "+
-		"question over six design documents still returns a content-free greeting")
+	const unchecked = "the synthesis-6doc reproduction: whether a broad multi-part " +
+		"question over six design documents still returns a content-free greeting"
+
+	// The greeting it looks for is three spellings one model was observed to write, so the
+	// reproduction is tuned to the LLM role — through synthesis-6doc's own `not_filler`
+	// element, which is where the calibration is declared (calibration_test.go).
+	requireCalibratedForCase(t, "synthesis-6doc", unchecked)
+	backend := configuredBackend(t, unchecked)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
 	defer cancel()
