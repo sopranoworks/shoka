@@ -138,7 +138,11 @@ func readDispatch(g *Guard, c Corpus, mem *servedMemo) toolFunc {
 		}
 		// A read the MODEL asked for is always served in full, even when the transcript
 		// already holds those bytes. Only the record is kept, so a later auto-read knows
-		// the document is held.
+		// the document is held — and it is kept through noteRead rather than admit,
+		// because admit's false branch counts a suppression and nothing is suppressed
+		// here. This line called admit and discarded its answer until 2026-08-28, which
+		// made every re-read the model asked for arrive in the trace as bytes the
+		// transcript had been spared; see served.go, noteRead.
 		//
 		// Suppressing it was tried and measured, and it broke the temporal-same-day live
 		// gate deterministically: the model auto-read three small notes, asked to read two
@@ -150,7 +154,7 @@ func readDispatch(g *Guard, c Corpus, mem *servedMemo) toolFunc {
 		// conversation in ways Shoka cannot predict. The waste this whole mechanism exists
 		// to stop — eight documents arriving as twenty-one bodies — was auto-reads, so
 		// nothing measured is given up by leaving this path alone.
-		mem.admit(args.Path, data)
+		mem.noteRead(args.Path, data)
 		res.content = string(data)
 		return res
 	}

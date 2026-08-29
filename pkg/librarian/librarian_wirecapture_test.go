@@ -128,11 +128,57 @@ func TestAsk_ConfiguredBackendWireCapture(t *testing.T) {
 	}
 }
 
+// captureDir is where the untruncated capture goes, and captureFile is what it is called.
+//
+// # It is inside the repository, and that is the whole point (2026-08-28)
+//
+// It was `os.TempDir()` until this commit. `d9c3c88` §7.1 is the consequence, found the
+// first time this row ever ran: it failed with a 500 in the middle of the loop, the row's
+// own full record of the request that provoked it went outside the tree, and
+// `manifest/never.md` forbids reading anything outside the repository — so the report had
+// to quote the 3000-character truncation the test LOG carries and say the rest was
+// unreadable. A record nobody is allowed to read is not a record.
+//
+// `t.TempDir()` is not the answer either, for a reason that has nothing to do with the
+// rule: it is removed when the test ends, so the capture would be gone by the time anyone
+// looked for it. The run that most needs this file is the run that failed.
+//
+// # Why the repository ROOT, and not under pkg/
+//
+// `pkg` is a published module. A directory of captured traffic under it is a test artifact
+// inside something a consumer of `github.com/sopranoworks/shoka/pkg` fetches, which is the
+// objection `7d18ec4` §3 raised against moving the test configuration there and which
+// `e4d9ab40` honoured. So it goes to the repository root, reached the way
+// `testconfig_test.go` reaches the test configuration: relative to this package's
+// directory, which is where `go test` runs the binary, so the relative path is the whole
+// resolution. No environment variable, so it cannot be repointed at somebody's deployment.
+//
+// # What a reader does with it, and what stops a body reaching a commit
+//
+// A reader reads the most recent run's capture and quotes what a report needs; the next run
+// overwrites it. `artifacts/` is in `.gitignore` — that is what stops a captured body being
+// committed, together with `manifest/never.md`'s rule that a commit stages enumerated paths
+// rather than whatever happens to be in the tree, and the hook that enforces it. A capture
+// holds whatever the configured model wrote, which is never something this repository
+// should carry.
+//
+// # The name
+//
+// The old name was a stale one: it named a backend this deployment does not run, which is
+// what `d9c3c88` §7.1 flagged and the same class of thing `34e5c42` removed from every
+// source file. This name says what the file is and names no backend.
+const (
+	captureDir  = "../../artifacts"
+	captureFile = "librarian-wirecapture.log"
+)
+
+// captureDestination is the path dumpExchanges writes, as one expression, so the pin in
+// wirecapture_destination_test.go asserts the same thing the writer uses.
+func captureDestination() string { return filepath.Join(captureDir, captureFile) }
+
 func dumpExchanges(t *testing.T, cc *llm.CapturingClient) {
 	t.Helper()
 
-	// Write exchanges to a file for easier inspection.
-	outPath := filepath.Join(os.TempDir(), "librarian-lmstudio-traffic.log")
 	var fileBuf bytes.Buffer
 
 	for i, ex := range cc.Exchanges {
@@ -149,9 +195,21 @@ func dumpExchanges(t *testing.T, cc *llm.CapturingClient) {
 		fileBuf.WriteString("RESPONSE BODY:\n" + respStr + "\n\n")
 	}
 
-	if err := os.WriteFile(outPath, fileBuf.Bytes(), 0o644); err == nil {
-		t.Logf("Full traffic log written to: %s", outPath)
+	// A capture that could not be written is said so, loudly and with the reason. It was
+	// silent — `err == nil` and no else — which is the same failure as writing it where it
+	// cannot be read: a reader looking for the record finds nothing and no line saying why.
+	// It is NOT a test failure: this row's subject is the deployment, and a full disk must
+	// not be reported as a backend that rejected Shoka's bytes.
+	outPath := captureDestination()
+	if err := os.MkdirAll(captureDir, 0o755); err != nil {
+		t.Logf("CAPTURE NOT WRITTEN: %s could not be created: %v", captureDir, err)
+		return
 	}
+	if err := os.WriteFile(outPath, fileBuf.Bytes(), 0o644); err != nil {
+		t.Logf("CAPTURE NOT WRITTEN: %s: %v", outPath, err)
+		return
+	}
+	t.Logf("Full traffic log written to: %s", outPath)
 }
 
 func formatExchangeHeader(i int, ex llm.CapturedExchange) string {
