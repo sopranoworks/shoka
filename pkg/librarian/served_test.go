@@ -204,6 +204,13 @@ func TestServed_AnExplicitReadIsAlwaysServed(t *testing.T) {
 
 	// The RECORD is still kept, which is what lets a later auto-read skip the document.
 	assert.True(t, mem.held("a.md"))
+
+	// And nothing is counted as a saving, because there is none. These two counters
+	// measure what the transcript is SPARED; the bytes above are sent twice, in full,
+	// on purpose. See served.go, noteRead.
+	_, _, redundant, suppressed := mem.stat()
+	assert.Zero(t, redundant, "nothing was suppressed: the model asked and was served")
+	assert.Zero(t, suppressed, "and no character was spared, so none is counted as spared")
 }
 
 // TestServed_WithoutTheMemoNothingChanges is the fail-open property: every call site takes
@@ -421,9 +428,84 @@ func TestConverge_LoopAnswersInsteadOfRetrievingTheSameSetAgain(t *testing.T) {
 	// SuppressedChars stays zero on the auto-read path and that is the design, not a
 	// gap: the decision is made BEFORE the read, so the size avoided is never learned.
 	// The saving is real — it is simply counted in documents rather than in characters.
-	// Only an explicit re-read of a named span, which must read first to know the path
-	// is still there, contributes a byte count.
+	//
+	// An explicit re-read of a named span is SERVED in full (tools.go, readDispatch, and
+	// the pin above), so its bytes are never spared, and counting them here would make the
+	// field say the opposite of what it means. Nothing suppresses on that path, so nothing
+	// contributes a byte count from it; see served.go, noteRead, and
+	// TestRepeat_AnExplicitReReadIsServedAndCostsAStep.
 	assert.Zero(t, res.Trace.SuppressedChars)
+}
+
+// readsTheSameFileTwice asks for the SAME explicit read on two consecutive steps and then
+// answers, keeping every tool result it was handed so the pin can assert what the MODEL
+// received rather than what the loop says it sent.
+type readsTheSameFileTwice struct {
+	reads  int
+	served []string
+	answer string
+}
+
+func (c *readsTheSameFileTwice) CreateMessage(_ context.Context, p llm.CreateMessageParams) (llm.Message, error) {
+	if n := len(p.Messages); n > 0 {
+		for _, b := range p.Messages[n-1].Content {
+			if b.Type == llm.BlockToolResult {
+				c.served = append(c.served, b.Content)
+			}
+		}
+	}
+	if c.reads == 2 {
+		return llm.Message{Role: llm.RoleAssistant, Content: []llm.Block{
+			{Type: llm.BlockText, Text: c.answer},
+		}}, nil
+	}
+	c.reads++
+	return llm.Message{Role: llm.RoleAssistant, Content: []llm.Block{{
+		Type: llm.BlockToolUse, ID: fmt.Sprintf("r%d", c.reads), Name: "read",
+		Input: json.RawMessage(`{"path":"a.md"}`),
+	}}}, nil
+}
+
+// TestRepeat_AnExplicitReReadIsServedAndCostsAStep is what the loop does when the model
+// asks for a call it has already made.
+//
+// Three things are pinned, and two of them are deliberately UNCHANGED behaviour:
+//
+//   - The bytes come back, both times. Suppressing an explicit re-read starves the
+//     temporal-same-day live gate deterministically — the model receives "(already
+//     provided in full earlier)" for two notes it has auto-read moments before and then
+//     emits no text and no further tool call
+//     (TestServed_AnExplicitReadIsAlwaysServed). A read the model asks for is its
+//     deliberate act and Shoka cannot predict what refusing it does to the conversation.
+//   - It costs a step. Not charging for it would make the budget a function of what the
+//     model happened to repeat, and would let a model that repeats for ever never exhaust
+//     it; the budget is what bounds the loop, and an unbounded loop is a worse failure than
+//     a wasted step.
+//   - The trace does not report the re-served bytes as bytes the transcript was spared.
+//     That would be a saving that did not happen, counted as one.
+func TestRepeat_AnExplicitReReadIsServedAndCostsAStep(t *testing.T) {
+	root := servedCorpusRoot(t)
+	c := &fixedHitsCorpus{root: root}
+	client := &readsTheSameFileTwice{answer: "The first line is ALPHA."}
+
+	res, err := askServed(t, client, c, root)
+	require.NoError(t, err)
+	assert.Equal(t, "The first line is ALPHA.", res.Answer)
+
+	require.Len(t, client.served, 2, "the second read was dispatched, not elided")
+	assert.Equal(t, client.served[0], client.served[1],
+		"the model asked twice and received the same bytes twice, byte for byte")
+	assert.Contains(t, client.served[1], "ALPHA")
+	assert.NotContains(t, client.served[1], "already provided",
+		"the marker is the auto-read path's; an explicit read is never answered with it")
+
+	assert.Equal(t, 3, res.Trace.Steps, "two reads and the answer: the repeat spent a step")
+	assert.Equal(t, 1, res.Trace.DistinctDocs, "one document, served twice")
+	assert.Zero(t, res.Trace.RedundantAdmissions,
+		"nothing was suppressed, so nothing is reported as suppressed")
+	assert.Zero(t, res.Trace.SuppressedChars,
+		"the bytes were re-sent in full; reporting them as spared made the field say the "+
+			"opposite of what it means")
 }
 
 // TestConverge_AnswersFromTheVerbatimMaterialNotADigest pins the ORDERING, which is what
