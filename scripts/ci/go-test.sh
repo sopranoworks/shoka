@@ -45,6 +45,26 @@ run() {
 #       takes minutes, and CI gives it its own job (.github/workflows/ci.yml, the
 #       `e2e` job) so that its failures are legible as browser failures and do not
 #       arrive inside a package line. Running it here too would run it twice.
+#
+# WHAT THIS RUN REACHES, stated because it changes what every result here means
+# (2026-08-28).
+#
+# This list REACHES A BACKEND. The `tests` package holds TestLibrarianE2E_MCP, and
+# the three runs below together reach all THIRTEEN rows manifest/always-hold.md §4
+# holds — one here, two in the pkg run, ten in the narrowed librariansrc run. That
+# was true before this comment and nothing said it, which is exactly the state
+# `internal/librariansrc/testdata/ladder.yaml` was written to end: the registry
+# names the thirteen and their configuration keys, and
+# TestTheOrdinarySuiteSelectsEveryLadderRow (internal/librariansrc) fails if the
+# pattern derived below stops selecting one of them.
+#
+# ON A MACHINE WITH NO BACKEND the red set is the thirteen, each failing on the rung
+# it fell off and naming what consequently went unchecked. That is livegate's rule
+# and it is the correct output, not a defect of this script; an operator whose host
+# genuinely has no local LLM declares SHOKA_GATE_ALLOW_SKIP=1 in the invocation and
+# gets skips that still say what they did not check. Nothing here sets that
+# variable. The red set does NOT change with this comment — the rows were always in
+# the pattern; what changes is that a reader is told.
 ROOT_PKGS=$(go list ./... | grep -v -e '/internal/librariansrc$' -e '/internal/e2e$')
 echo "root module: $(echo "$ROOT_PKGS" | wc -l) packages (go list, minus internal/librariansrc and internal/e2e)"
 run go test -timeout "$TIMEOUT" "$@" $ROOT_PKGS
@@ -66,6 +86,15 @@ run go test -C pkg -timeout "$TIMEOUT" "$@" ./...
 # One exception, and it is named rather than pattern-matched: TestReproSynthesisFiller
 # lives in a non-diag file but is an opt-in live reproduction (SHOKA_REPRO=1). Left in,
 # it would contribute a bare skip — a line that confirms nothing — to every CI log.
+#
+# THE LADDER ROWS ARE IN THIS PATTERN, DELIBERATELY. Ten of the thirteen are declared
+# in non-diag files of this package, so the derivation selects them and this run asks
+# the configured backend. Which of them the repository's own test configuration
+# ACTIVATES — that is, names the keys for — is printed by TestTheLadderActivationPlan,
+# which is itself in this pattern and is entirely offline. A row moved into a
+# *_diag_test.go file would leave this pattern silently; that is what
+# TestTheOrdinarySuiteSelectsEveryLadderRow is for, and it derives the pattern from
+# this script's own text so the two cannot disagree.
 LIBSRC_SKIP='TestReproSynthesisFiller'
 LIBSRC_PATTERN="^($(
   grep -h '^func Test' $(ls internal/librariansrc/*_test.go | grep -v '_diag_test\.go$') |
