@@ -102,6 +102,31 @@ func (m *servedMemo) admit(path string, content []byte) bool {
 	return false
 }
 
+// noteRead records what an EXPLICIT read put in front of the model, and counts nothing.
+//
+// # Why it is not admit
+//
+// `admit` answers "is this the first time", and its false branch increments `redundant`
+// and adds the body's length to `suppressed` — two counters that exist to measure what the
+// transcript was SPARED (see loop.go's loopTrace: "a count far above DistinctDocs means the
+// budget went on duplicates"). The explicit-read path spares nothing: `tools.go`'s
+// readDispatch serves the bytes in full every time the model asks, deliberately and for a
+// measured reason, and it called `admit` and discarded the answer. So a re-read the model
+// asked for was counted as an admission suppressed and its characters as characters not
+// re-sent, when they were sent — through `Result.Trace.RedundantAdmissions` and
+// `SuppressedChars`, and through the converged log line's `suppressed_readmissions`
+// (2026-08-28, `d9c3c88` §7.2).
+//
+// The record itself is still kept, and that is the whole reason this path touches the memo
+// at all: a later AUTO-read of the same document must know the transcript already holds it.
+// What changes is only that a saving which did not happen is no longer counted as one.
+func (m *servedMemo) noteRead(path string, content []byte) {
+	if m == nil {
+		return
+	}
+	m.prov.Admit(path, string(content))
+}
+
 // held reports whether any body of this document is already in the transcript.
 func (m *servedMemo) held(path string) bool { return m.provenance().Holds(path) }
 
