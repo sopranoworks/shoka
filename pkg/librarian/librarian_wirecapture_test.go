@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
-	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -35,10 +33,11 @@ var wireCaptureRan atomic.Bool
 //
 // # Could-not-run is a failure; inapplicable is not
 //
-// Every precondition this test needs from outside — a config file, a model, a
-// local base_url, a credential, a reachable endpoint, a resident model — is a
-// FAILURE when absent, via livegate, because a run that lacked one confirmed
-// nothing and must not be counted beside runs that did.
+// Every precondition this test needs from outside — the repository's test
+// configuration, a model, a local base_url, a credential (or a loopback endpoint
+// that authorises none), a reachable endpoint, a resident model — is a FAILURE
+// when absent, via livegate, because a run that lacked one confirmed nothing and
+// must not be counted beside runs that did.
 //
 // The provider check is the one thing here that is genuinely different. It is not
 // a precondition that is MISSING; it is one that does not APPLY. The capturing
@@ -55,20 +54,21 @@ func TestAsk_ConfiguredBackendWireCapture(t *testing.T) {
 	const unchecked = "the raw HTTP request/response of every LLM call in the loop, and that the " +
 		"message shapes Shoka sends are the ones the configured backend accepts"
 
-	// Resolution is read directly here, before livegate's ladder, for one reason:
-	// the provider decides whether this test APPLIES at all, and an inapplicable
-	// test must not be reported as a gate that could not run. Everything after the
-	// applicability question goes through the same ladder as every other gate.
-	backend, rerr := livecfg.Resolve()
-	if rerr != nil {
-		livegate.Unmet(t, fmt.Sprintf("no configured librarian backend (%v)", rerr), unchecked)
+	// The configuration is read first, and the provider question is asked before the
+	// rest of the ladder, for one reason: the provider decides whether this test APPLIES
+	// at all, and an inapplicable test must not be reported as a gate that could not run.
+	// Everything after the applicability question goes through the same ladder as every
+	// other gate.
+	//
+	// It was `livecfg.Resolve()` until 2026-08-28, which reads the file the SERVER is
+	// started with — see testconfig_test.go for why that had to stop and what replaced it.
+	arm, source := testBackendConfig(t, unchecked)
+	if arm.Provider != llm.ProviderOpenAI {
+		t.Skipf("INAPPLICABLE: %s names provider %q and the capturing client wraps the OpenAI SDK "+
+			"only, so there is no OpenAI wire to capture.\n"+
+			"  NOT CHECKED: %s", source, arm.Provider, unchecked)
 	}
-	if backend.Provider != llm.ProviderOpenAI {
-		t.Skipf("INAPPLICABLE: the deployment is configured for provider %q (from %s) and the capturing "+
-			"client wraps the OpenAI SDK only, so there is no OpenAI wire to capture.\n"+
-			"  NOT CHECKED: %s", backend.Provider, backend.Source, unchecked)
-	}
-	backend = livegate.Backend(t, unchecked)
+	backend := testConfiguredBackend(t, unchecked)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()

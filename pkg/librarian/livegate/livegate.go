@@ -159,13 +159,49 @@ func Backend(t Reporter, unchecked string) livecfg.Backend {
 		return livecfg.Backend{}
 	}
 
+	if !Reachable(t, backend, unchecked) {
+		return livecfg.Backend{}
+	}
+	return backend
+}
+
+// Reachable is the last two rungs — the endpoint answers a dial, and the model the caller
+// intends to ask is already RESIDENT there — over a backend the caller supplies rather than
+// over the one PathEnv names.
+//
+// # Why it is exported, and why it is the same rungs
+//
+// [Backend] resolves from PathEnv and then walks the whole ladder, which is right for a
+// gate whose subject IS the deployment's configuration. It is wrong for a gate that reads
+// the REPOSITORY's own test configuration, which `manifest/never.md` requires and which
+// eleven of the thirteen ladder rows now do: those have a backend already and need the
+// rungs, not the resolution.
+//
+// Before 2026-08-28 the only way to get the rungs was to copy them, and
+// `internal/librariansrc/testconfig_test.go` did — deliberately, saying so, because
+// "dropping or reordering one here would make a gate's failure mean something different
+// from the same gate's failure a week ago". A second copy was about to be written in the
+// `pkg` module for the last two rows. This is the declaration those copies were standing in
+// for: same rungs, same order, same wording, one implementation, and [Backend] itself now
+// calls it so the two cannot drift.
+//
+// It reports whether the ladder was cleared. On an unmet rung [Unmet] has already failed or
+// skipped the test, and the false is for the caller that must not go on to build a client.
+//
+// The rungs NOT here are the ones a caller can only answer for itself: whether there is a
+// model to ask, whether there is an endpoint rather than a hosted default, and what a
+// missing credential means at the address this particular backend names. See
+// `testconfig_test.go` in both modules for the last of those.
+func Reachable(t Reporter, backend livecfg.Backend, unchecked string) bool {
+	t.Helper()
+
 	host := livecfg.HostPort(backend.BaseURL)
 	conn, derr := net.DialTimeout("tcp", host, 1*time.Second)
 	if derr != nil {
 		Unmet(t, fmt.Sprintf(
 			"the configured backend is unreachable at %s (from %s): %v — ask_the_librarian cannot work without it",
 			host, backend.Source, derr), unchecked)
-		return livecfg.Backend{}
+		return false
 	}
 	_ = conn.Close()
 
@@ -177,14 +213,14 @@ func Backend(t Reporter, unchecked string) livecfg.Backend {
 			"residency at %s could not be read: %v — so whether a run would LOAD the deployment's model is "+
 				"unknown, and a gate must not find that out by loading one",
 			livecfg.Origin(backend.BaseURL), perr), unchecked)
-		return livecfg.Backend{}
+		return false
 	}
 	if known && !loaded {
 		Unmet(t, fmt.Sprintf(
 			"the configured model %q is not resident at %s (it holds %v); a gate must not be the thing that "+
 				"loads a model — a run of it must not evict what the deployment is serving",
 			backend.Model, livecfg.Origin(backend.BaseURL), livecfg.ResidentNames(ctx, backend.BaseURL)), unchecked)
-		return livecfg.Backend{}
+		return false
 	}
-	return backend
+	return true
 }
