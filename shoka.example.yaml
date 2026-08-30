@@ -467,6 +467,8 @@ catalog: {}
 #     enabled: true
 #     embedding_model: "text-embedding-nomic-embed-text-v1.5"
 #     embedding_base_url: "http://localhost:1234/v1"   # LM Studio / local server
+#     in_flight: 2      # requests at the endpoint at once; the endpoint's capacity
+#                       # is yours to state — absent means the argued default of 2
 #
 # Semantic search WITHOUT the chat tool (librarian off, classifier on): no chat
 # `model` is needed, only a provider the classifier can resolve + an

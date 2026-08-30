@@ -54,6 +54,14 @@ type standIn struct {
 	mu      sync.Mutex
 	calls   int
 	timeout []string // the X-Stainless-Timeout header of each request, "" when absent
+
+	// arrived is closed once the FIRST request has been read in full by the handler —
+	// the moment a backend has the request and the moment "it never answers" starts.
+	// A test whose subject is the client's deadline against a hang derives its
+	// deadline from this (deadlineAfterArrival), so the deadline cannot fire before the
+	// request has been sent at all.
+	arrived     chan struct{}
+	arrivedOnce sync.Once
 }
 
 // newStandIn starts a backend in the given mode.
@@ -66,8 +74,30 @@ type standIn struct {
 //	           differently and a test can tell which is in force
 func newStandIn(t *testing.T, mode string, delay time.Duration) *standIn {
 	t.Helper()
-	s := &standIn{delay: delay}
-	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return newStandInWith(t, mode, delay, 0)
+}
+
+// slowAccept is a listener that hands each accepted connection over only after a
+// delay — a server that is slow to take a connection at all, which is what the path
+// from "the client sent" to "the handler runs" looks like under load.
+type slowAccept struct {
+	net.Listener
+	delay time.Duration
+}
+
+func (l *slowAccept) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil && l.delay > 0 {
+		time.Sleep(l.delay)
+	}
+	return c, err
+}
+
+// newStandInWith is newStandIn with a delay before each connection is accepted.
+func newStandInWith(t *testing.T, mode string, delay, acceptDelay time.Duration) *standIn {
+	t.Helper()
+	s := &standIn{delay: delay, arrived: make(chan struct{})}
+	s.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.calls++
 		s.timeout = append(s.timeout, r.Header.Get("X-Stainless-Timeout"))
@@ -84,6 +114,7 @@ func newStandIn(t *testing.T, mode string, delay time.Duration) *standIn {
 		// learns that its client gave up, which makes "the client hung up" untestable
 		// in exactly the tests that are about the client hanging up.
 		_, _ = io.Copy(io.Discard, r.Body)
+		s.arrivedOnce.Do(func() { close(s.arrived) })
 
 		switch mode {
 		case "two":
@@ -150,6 +181,10 @@ func newStandIn(t *testing.T, mode string, delay time.Duration) *standIn {
 			})
 		}
 	}))
+	if acceptDelay > 0 {
+		s.srv.Listener = &slowAccept{Listener: s.srv.Listener, delay: acceptDelay}
+	}
+	s.srv.Start()
 	t.Cleanup(s.srv.Close)
 	return s
 }
@@ -177,6 +212,63 @@ type askOpts struct {
 
 // askAgainst wires the PRODUCTION handler over a real project and asks one
 // question through it, returning exactly what an MCP caller would receive.
+// arrivalDeadline is a context whose deadline is a fixed interval after the stand-in has
+// RECEIVED the request, rather than after the context was made. It reports
+// context.DeadlineExceeded when that interval ends, as a WithTimeout context would, so
+// what the caller sees is exactly what a hang against the librarian's ceiling produces.
+//
+// Why the deadline cannot be a wall-clock one: on 2026-08-31, at `-race -count=30` on a
+// machine at a load of 25, a 200 ms deadline made at the context's creation expired before
+// the SDK had sent the request at all — nine times in thirty — and the stand-in's count
+// was then zero for a reason that has nothing to do with the property the pin is about
+// (a hang is not retried into a storm). A deadline that starts when the request has
+// arrived cannot fire before it was sent.
+type arrivalDeadline struct {
+	context.Context
+	done  chan struct{}
+	fired chan struct{}
+	stop  chan struct{}
+	once  sync.Once
+}
+
+func (c *arrivalDeadline) Done() <-chan struct{}       { return c.done }
+func (c *arrivalDeadline) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *arrivalDeadline) Err() error {
+	select {
+	case <-c.done:
+		select {
+		case <-c.fired:
+			return context.DeadlineExceeded
+		default:
+			return context.Canceled
+		}
+	default:
+		return c.Context.Err()
+	}
+}
+
+// deadlineAfterArrival returns a context that ends d after the stand-in has received its
+// first request. The cancel function ends it early (as Canceled) and is safe to defer.
+func deadlineAfterArrival(b *standIn, d time.Duration) (context.Context, context.CancelFunc) {
+	c := &arrivalDeadline{Context: context.Background(), done: make(chan struct{}), fired: make(chan struct{}), stop: make(chan struct{})}
+	go func() {
+		select {
+		case <-b.arrived:
+		case <-c.stop:
+			return
+		}
+		select {
+		case <-time.After(d):
+			c.once.Do(func() { close(c.fired); close(c.done) })
+		case <-c.stop:
+		}
+	}()
+	return c, func() {
+		close(c.stop)
+		c.once.Do(func() { close(c.done) })
+	}
+}
+
 func askAgainst(t *testing.T, ctx context.Context, baseURL string, opts ...askOpts) (AskTheLibrarianOutput, bool) {
 	t.Helper()
 	t.Setenv("OPENAI_API_KEY", "stand-in-placeholder")
@@ -266,7 +358,10 @@ func TestTransport_SlowAnswerPastTheDeadline(t *testing.T) {
 // the same.
 func TestTransport_NoAnswerUntilTheDeadline(t *testing.T) {
 	b := newStandIn(t, "hang", 0)
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	// The deadline is 200 ms after the stand-in HAS the request (see arrivalDeadline),
+	// so the one thing this pin counts — that the request went out once and was not
+	// retried — is not raced against the deadline.
+	ctx, cancel := deadlineAfterArrival(b, 200*time.Millisecond)
 	defer cancel()
 
 	out, isErr := askAgainst(t, ctx, b.baseURL())
@@ -280,6 +375,30 @@ func TestTransport_NoAnswerUntilTheDeadline(t *testing.T) {
 		"a hang must not be retried into a storm: the SDK returns ctx.Err() as soon as the "+
 			"context is done (requestconfig.go, the `res, err = handler(req)` guard) rather "+
 			"than treating the absent response as a retryable connection error")
+}
+
+// TestTransport_TheDeadlineStartsWhenTheRequestArrives is the harness for what went red
+// above, made deterministic: the stand-in is slow to ACCEPT the connection — 300 ms, longer
+// than the 200 ms deadline — which is the path from "the client sent" to "the handler runs"
+// stretched the way load stretched it. With the deadline starting on arrival the request
+// is counted once and the caller sees the deadline; with a wall-clock deadline made at the
+// context's creation it would fire before the handler ran, and the count would be zero —
+// which is what the break of this test shows.
+func TestTransport_TheDeadlineStartsWhenTheRequestArrives(t *testing.T) {
+	b := newStandInWith(t, "hang", 0, 300*time.Millisecond)
+	ctx, cancel := deadlineAfterArrival(b, 200*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	out, isErr := askAgainst(t, ctx, b.baseURL())
+	elapsed := time.Since(start)
+	assert.True(t, isErr)
+	assert.Equal(t, string(llm.HealthUnreachable), out.Kind)
+	assert.Contains(t, out.Detail, "context deadline exceeded")
+	calls, _ := b.seen()
+	assert.Equal(t, 1, calls, "the request was sent once and hung until a deadline that started when it arrived")
+	assert.GreaterOrEqual(t, elapsed, 500*time.Millisecond, "the accept delay and the post-arrival deadline are both inside the ask")
+	t.Logf("accept delayed 300ms, deadline 200ms after arrival: %d call(s), ask took %s, caller sees %q", calls, elapsed.Round(time.Millisecond), out.Detail)
 }
 
 // --- 3. The stream is cut mid-response ---------------------------------------

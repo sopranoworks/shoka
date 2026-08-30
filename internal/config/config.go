@@ -614,6 +614,18 @@ type ClassifierConfig struct {
 	MinSimilarity  float64 `yaml:"min_similarity"`
 	EndpointKind   string  `yaml:"endpoint_kind"`
 	ModelIdentity  string  `yaml:"model_identity"`
+
+	// InFlight is how many embedding requests Shoka has at this endpoint at once — the
+	// number of consumers behind the embedder's queue (pkg/librarian/llm, embedqueue.go).
+	// It is a property of the ENDPOINT, which is why it lives beside the endpoint's
+	// address and model: one local runner with one parallel slot answers two requests no
+	// faster than one, a served model behind a balancer answers eight, and the operator
+	// knows which they run. Absent or zero resolves to the client's argued default
+	// (llm.DefaultEmbedInFlight, 2 — the smallest count under which the endpoint is
+	// never idle between two of our requests, and a question can be in flight beside an
+	// index build); the resolution is the configuration owner's (internal/libconfig).
+	// Negative is rejected at load.
+	InFlight int `yaml:"in_flight"`
 }
 
 // LibrarianDeclared reports whether enablement was stated explicitly
@@ -685,6 +697,9 @@ func (c ClassifierConfig) validate(parentProvider string) error {
 	}
 	if prov != llmProviderOpenAI && prov != llmProviderGemini {
 		return fmt.Errorf("librarian.classifier.provider must be %q or %q, got %q", llmProviderOpenAI, llmProviderGemini, prov)
+	}
+	if c.InFlight < 0 {
+		return fmt.Errorf("librarian.classifier.in_flight must not be negative, got %d", c.InFlight)
 	}
 	return nil
 }

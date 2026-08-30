@@ -235,12 +235,24 @@ func (o *Owner) Resolve(cfg *config.Config) llm.LLMConfig {
 // read it and a reload did not, so an embedder inherited the UI's endpoint when the process
 // started and the file's when the operator pressed reload — the same setting meaning two
 // things depending on which path last ran.
+//
+// It also resolves how many requests the embedder has at the endpoint at once
+// (`librarian.classifier.in_flight` → LLMConfig.EmbedInFlight). The key is a property of
+// the endpoint, so it is read beside the endpoint's address and model; an absent key is
+// the client's argued default, llm.DefaultEmbedInFlight, and the resolution is made HERE,
+// once, rather than in internal/config — which carries no dependency on pkg/librarian and
+// so cannot name the constant — or in each caller of NewEmbedder.
 func (o *Owner) ResolveClassifier(cfg *config.Config) llm.LLMConfig {
 	cc := cfg.Librarian.Classifier
+	inFlight := cc.InFlight
+	if inFlight <= 0 {
+		inFlight = llm.DefaultEmbedInFlight
+	}
 	return llm.LLMConfig{
-		Provider: cc.ResolvedProvider(cfg.Librarian.Provider),
-		BaseURL:  cc.ResolvedBaseURL(o.Resolve(cfg).BaseURL),
-		Model:    cc.EmbeddingModel,
+		Provider:      cc.ResolvedProvider(cfg.Librarian.Provider),
+		BaseURL:       cc.ResolvedBaseURL(o.Resolve(cfg).BaseURL),
+		Model:         cc.EmbeddingModel,
+		EmbedInFlight: inFlight,
 	}
 }
 
