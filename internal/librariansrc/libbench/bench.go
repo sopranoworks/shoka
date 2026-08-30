@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"sort"
@@ -472,6 +473,11 @@ type trialEnv struct {
 	// judgewatch.go: the store's silence here was defaulted rather than chosen, and a
 	// real logger would bury the line under one Info per git commit.
 	judge *judgeWatch
+	// embedder is the one THIS env built from the endpoint, to be closed with it; a caller-
+	// supplied embedder is the caller's and is left alone. llm.NewEmbedder's value is a
+	// queue with goroutines of its own, and a trial that builds one per run and never
+	// closes it accumulates them.
+	embedder io.Closer
 }
 
 func (e *trialEnv) close() {
@@ -480,6 +486,9 @@ func (e *trialEnv) close() {
 	}
 	if e.s != nil {
 		e.s.Close()
+	}
+	if e.embedder != nil {
+		_ = e.embedder.Close()
 	}
 	if e.dir != "" {
 		os.RemoveAll(e.dir)
@@ -578,10 +587,20 @@ func buildTrialEnv(ctx context.Context, cfg Config, c Case, in StandIn) (*trialE
 		// same trial run on a model at every step except the vectors' meaning.
 		e := in.Embedder
 		if e == nil {
-			built, eErr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
+			// The same RequestTimeout the chat client below is given, from the same
+			// Config field. Until 2026-08-30 it was not passed here — and would not have
+			// mattered, because the embedder dropped it — so the probe two lines down
+			// was bounded by nothing but the trial's whole context.
+			built, eErr := llm.NewEmbedder(llm.LLMConfig{
+				Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel,
+				RequestTimeout: cfg.RequestTimeout,
+			})
 			if eErr != nil {
 				env.close()
 				return nil, fmt.Errorf("vector index: embedder %q: %w", cfg.EmbedModel, eErr)
+			}
+			if c, ok := built.(io.Closer); ok {
+				env.embedder = c
 			}
 			e = built
 		}

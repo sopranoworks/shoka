@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { createHmac } from 'node:crypto'
-import { startPerSpecServer, type PerSpecServer } from './harness'
+import { signOut, startPerSpecServer, type PerSpecServer } from './harness'
 
 // B-28 — the self-service "My Account" Settings page, in a real browser, reached the
 // way a user reaches it (the Settings gear → the My Account item), NOT page.goto. Its
@@ -100,7 +100,7 @@ async function inviteAndRedeemUser(page: Page) {
   await page.getByRole('button', { name: 'Generate invite code' }).click()
   const code = await page.locator('code').first().innerText()
 
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await page.goto(BASE)
   await page.getByRole('button', { name: 'Have an invite code?' }).click()
   await page.locator('#rd-code').fill(code)
@@ -147,7 +147,7 @@ test('a normal non-admin user: view → change name (persists) → reset passwor
   await expect(page.getByLabel('Current password')).toHaveValue('', { timeout: 15000 })
 
   // Sign out; the NEW password works.
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await signIn(page, USER_EMAIL, USER_NEW_PW)
   await expect(page.getByRole('heading', { name: 'Sign in to Shoka' })).toBeHidden({ timeout: 15000 })
   const okStatus = await page.evaluate(async () => (await fetch('/auth/status')).json())
@@ -155,7 +155,7 @@ test('a normal non-admin user: view → change name (persists) → reset passwor
   expect(okStatus.principal.email).toBe(USER_EMAIL)
 
   // Sign out; the OLD password FAILS (no session established).
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await signIn(page, USER_EMAIL, USER_PW)
   await expect(page.getByRole('heading', { name: 'Sign in to Shoka' })).toBeVisible()
   const failStatus = await page.evaluate(async () => (await fetch('/auth/status')).json())
@@ -219,7 +219,7 @@ test('visibility: a non-admin sees My Account but NOT the admin-only pages; an a
   await expect(page.getByRole('link', { name: 'Namespace / project management' })).toHaveCount(0)
 
   // Admin sees My Account AND the admin-only items.
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await ensureAdmin(page)
   await page.goto(`${BASE}/p/demo/docs`)
   await page.getByRole('button', { name: 'Settings' }).click()

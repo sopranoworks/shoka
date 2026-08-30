@@ -26,6 +26,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"time"
@@ -342,6 +343,9 @@ type indexedCorpus struct {
 	dir      string
 	root     string
 	embedder llm.Embedder
+	// built is the embedder THIS corpus constructed from the endpoint, closed with it; see
+	// trialEnv.embedder.
+	built io.Closer
 
 	written     int
 	indexPasses int
@@ -359,6 +363,9 @@ func (ic *indexedCorpus) Close() {
 	}
 	if ic.store != nil {
 		ic.store.Close()
+	}
+	if ic.built != nil {
+		_ = ic.built.Close()
 	}
 	if ic.dir != "" {
 		os.RemoveAll(ic.dir)
@@ -426,10 +433,17 @@ func buildIndexedCorpus(
 	}
 	e := embedder
 	if e == nil {
-		built, eErr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
+		// RequestTimeout passed through, as in buildTrialEnv; see the note there.
+		built, eErr := llm.NewEmbedder(llm.LLMConfig{
+			Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel,
+			RequestTimeout: cfg.RequestTimeout,
+		})
 		if eErr != nil {
 			ic.Close()
 			return nil, fmt.Errorf("new embedder: %w", eErr)
+		}
+		if c, ok := built.(io.Closer); ok {
+			ic.built = c
 		}
 		if _, probeErr := built.Embed(ctx, "probe"); probeErr != nil {
 			ic.Close()

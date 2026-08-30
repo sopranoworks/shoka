@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { startPerSpecServer, type PerSpecServer } from './harness'
+import { signOut, startPerSpecServer, type PerSpecServer } from './harness'
 
 // B-28 stage 3 — the Settings rail mode + user management + redeem, in a real browser.
 // Its own server (passkeys on via rp_id=localhost, first-run on, empty store), seeded
@@ -123,7 +123,7 @@ test('invite → logout → redeem creates a scoped account', async ({ page }) =
   expect(code.length).toBeGreaterThan(10)
 
   // Log out (drop the session) and redeem off the login screen.
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await page.goto(BASE)
   await expect(page.getByRole('heading', { name: 'Sign in to Shoka' })).toBeVisible()
   await page.getByRole('button', { name: 'Have an invite code?' }).click()
@@ -165,7 +165,7 @@ async function createSecondUser(page: Page, email: string) {
   await page.getByRole('form', { name: 'Create invite' }).getByLabel('namespace').first().fill('demo')
   await page.getByRole('button', { name: 'Generate invite code' }).click()
   const code = await page.locator('code').first().innerText()
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await page.goto(BASE)
   await page.getByRole('button', { name: 'Have an invite code?' }).click()
   await page.locator('#rd-code').fill(code)
@@ -176,7 +176,7 @@ async function createSecondUser(page: Page, email: string) {
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect(page.getByRole('heading', { name: 'Set up your account' })).toBeHidden({ timeout: 15000 })
   // Back to the admin session.
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await loginOrRegister(page, { accept: false })
 }
 
@@ -350,7 +350,7 @@ test('admin resets another user\'s password → user signs in with the new one',
   await expect(row.getByRole('button', { name: 'Reset password' })).toBeVisible({ timeout: 15000 })
 
   // The user signs in with the NEW password.
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await page.goto(BASE)
   await expect(page.getByRole('heading', { name: 'Sign in to Shoka' })).toBeVisible({ timeout: 15000 })
   await page.locator('#lg-email').fill(RESET_USER)
@@ -362,7 +362,7 @@ test('admin resets another user\'s password → user signs in with the new one',
   expect(ok.principal.email).toBe(RESET_USER)
 
   // The OLD password no longer works.
-  await page.context().clearCookies()
+  await signOut(page, BASE)
   await page.goto(BASE)
   await expect(page.getByRole('heading', { name: 'Sign in to Shoka' })).toBeVisible({ timeout: 15000 })
   await page.locator('#lg-email').fill(RESET_USER)
