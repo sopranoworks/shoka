@@ -162,6 +162,11 @@ func toOpenAITools(tools []ToolDef) []openai.ChatCompletionToolUnionParam {
 type openaiEmbedder struct {
 	client openai.Client
 	model  string
+	// requestTimeout is the per-request ceiling from LLMConfig.RequestTimeout — the SAME
+	// field, applied the same way, as openaiClient.requestTimeout above. Without it
+	// an embedding request would run for as long as its caller's
+	// context allows. Zero means none; see requestBound.
+	requestTimeout time.Duration
 }
 
 func newOpenAIEmbedder(cfg LLMConfig) Embedder {
@@ -170,18 +175,24 @@ func newOpenAIEmbedder(cfg LLMConfig) Embedder {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
 	}
 	return &openaiEmbedder{
-		client: openai.NewClient(opts...),
-		model:  cfg.Model,
+		client:         openai.NewClient(opts...),
+		model:          cfg.Model,
+		requestTimeout: cfg.RequestTimeout,
 	}
 }
 
 func (e *openaiEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
-	resp, err := e.client.Embeddings.New(ctx, openai.EmbeddingNewParams{
+	// The ceiling starts HERE, when the request is issued, and not when the caller asked
+	// for it: a wait in the embedder's queue (embedqueue.go) is bounded by the caller's
+	// context alone, and a request that had to wait its turn still gets the whole ceiling.
+	rctx, cancel := requestBound(ctx, e.requestTimeout)
+	defer cancel()
+	resp, err := e.client.Embeddings.New(rctx, openai.EmbeddingNewParams{
 		Model: openai.EmbeddingModel(e.model),
 		Input: openai.EmbeddingNewParamsInputUnion{OfString: openai.String(text)},
 	})
 	if err != nil {
-		return nil, err
+		return nil, ceilingError(ctx, e.requestTimeout, err)
 	}
 	if len(resp.Data) == 0 {
 		return nil, fmt.Errorf("embedding response contained no data")
@@ -207,12 +218,16 @@ func (e *openaiEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vec
 	if len(texts) == 0 {
 		return nil, nil
 	}
-	resp, err := e.client.Embeddings.New(ctx, openai.EmbeddingNewParams{
+	// One batch is one request, so it gets one ceiling — the same as a single text. See
+	// Embed for when it starts.
+	rctx, cancel := requestBound(ctx, e.requestTimeout)
+	defer cancel()
+	resp, err := e.client.Embeddings.New(rctx, openai.EmbeddingNewParams{
 		Model: openai.EmbeddingModel(e.model),
 		Input: openai.EmbeddingNewParamsInputUnion{OfArrayOfStrings: texts},
 	})
 	if err != nil {
-		return nil, err
+		return nil, ceilingError(ctx, e.requestTimeout, err)
 	}
 	if len(resp.Data) != len(texts) {
 		return nil, fmt.Errorf("embedding response carried %d vectors for %d inputs", len(resp.Data), len(texts))

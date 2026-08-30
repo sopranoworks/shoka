@@ -46,6 +46,7 @@ package libconfig
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"strings"
 	"sync"
@@ -147,6 +148,13 @@ type Owner struct {
 	inForce   llm.LLMConfig
 	health    llm.HealthResult
 	checkedAt time.Time
+
+	// classifier is the embedder currently installed in the store, kept so that the
+	// next installation can CLOSE it. llm.NewEmbedder returns an embedder behind a queue
+	// of its own (pkg/librarian/llm/embedqueue.go), and a queue that is replaced without
+	// being closed keeps its goroutines for the life of the process. Under mu, like the
+	// installation it belongs to.
+	classifier io.Closer
 }
 
 // New builds the owner over the file it reads and the things a configuration is applied to.
@@ -402,6 +410,7 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 	cc := cfg.Librarian.Classifier
 	if !cc.Enabled {
 		o.store.SetVectorConfig(nil)
+		o.retireClassifier(nil)
 		return
 	}
 	ec := o.ResolveClassifier(cfg)
@@ -409,6 +418,7 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 	if err != nil {
 		next.Failures = append(next.Failures, "classifier embedder: "+err.Error())
 		o.store.SetVectorConfig(nil)
+		o.retireClassifier(nil)
 		return
 	}
 	o.store.SetVectorConfig(&storage.VectorIndexConfig{
@@ -421,9 +431,26 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 		EndpointKind:   cc.EndpointKind,
 		ModelIdentity:  cc.ModelIdentity,
 	})
+	o.retireClassifier(emb)
 	o.store.StartVectorWorker(ctx, vectorSweepInterval)
 	next.ClassifierEnabled = true
 	next.ClassifierModel = ec.Model
+}
+
+// retireClassifier closes the embedder the store was using and remembers the one it uses
+// now, which may be nil. It runs AFTER the store has been pointed at the replacement, so a
+// vector embed that arrives during the swap meets the new queue and not a closed one; an
+// embed that was already queued on the old one resolves to an error, the worker logs it,
+// and the next sweep re-embeds the file. Close does not wait for requests in flight, so
+// this holds mu for no longer than the store's own setter does.
+func (o *Owner) retireClassifier(now llm.Embedder) {
+	if o.classifier != nil {
+		_ = o.classifier.Close()
+	}
+	o.classifier = nil
+	if c, ok := now.(io.Closer); ok {
+		o.classifier = c
+	}
 }
 
 // vectorSweepInterval is how often the vector worker re-sweeps. One value serves,
