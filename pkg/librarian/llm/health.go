@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -109,6 +110,11 @@ func CheckEmbedHealth(ctx context.Context, cfg LLMConfig) HealthResult {
 	embedder, err := NewEmbedder(cfg)
 	if err != nil {
 		return HealthResult{Kind: HealthMisconfigured, Detail: clip(err.Error())}
+	}
+	// This embedder lives for one probe. Its queue's goroutines do not, unless it is
+	// closed, and a health check runs on every reload.
+	if c, ok := embedder.(io.Closer); ok {
+		defer c.Close()
 	}
 	vec, err := embedder.Embed(ctx, "ping")
 	if err != nil {

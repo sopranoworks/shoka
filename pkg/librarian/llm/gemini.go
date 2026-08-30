@@ -311,15 +311,20 @@ func (g *geminiEmbedder) ensure(ctx context.Context) (*genai.Client, error) {
 }
 
 func (g *geminiEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
-	client, err := g.ensure(ctx)
+	// The same per-request ceiling geminiClient.CreateMessage applies, from the same
+	// field; it was absent here as it was in openaiEmbedder until 2026-08-30, and it
+	// starts when the request is issued, not when it was queued (see openaiEmbedder.Embed).
+	rctx, cancel := requestBound(ctx, g.cfg.RequestTimeout)
+	defer cancel()
+	client, err := g.ensure(rctx)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := client.Models.EmbedContent(ctx, g.cfg.Model, []*genai.Content{
+	resp, err := client.Models.EmbedContent(rctx, g.cfg.Model, []*genai.Content{
 		{Parts: []*genai.Part{{Text: text}}},
 	}, nil)
 	if err != nil {
-		return nil, err
+		return nil, ceilingError(ctx, g.cfg.RequestTimeout, err)
 	}
 	if len(resp.Embeddings) == 0 {
 		return nil, fmt.Errorf("gemini embedding response contained no embeddings")

@@ -12,6 +12,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -283,6 +284,21 @@ func requestBound(ctx context.Context, d time.Duration) (context.Context, contex
 	return context.WithTimeout(ctx, d)
 }
 
+// ceilingError names the bound that ended a request, when it was the request ceiling.
+//
+// A context.DeadlineExceeded is the same error whether the caller's own deadline fired or
+// the per-request ceiling did, and on 2026-08-29 four gates reported the same unanswered
+// embedding as "context deadline exceeded" after 90, 600, 900 and 1801 seconds with only
+// one of them saying which bound that was. If the ceiling was set and the PARENT context
+// is still alive, the ceiling is what fired, and the error says so and says how long it
+// was; otherwise the error is returned as it came, because it is the caller's own.
+func ceilingError(parent context.Context, ceiling time.Duration, err error) error {
+	if ceiling > 0 && errors.Is(err, context.DeadlineExceeded) && parent.Err() == nil {
+		return fmt.Errorf("the request exceeded its %s request_timeout ceiling: %w", ceiling, err)
+	}
+	return err
+}
+
 // IsConfigured reports whether the librarian should be enabled: a provider and a
 // model. Whether the env key is present/valid is what the health-check verifies
 // (see health.go) — not this gate.
@@ -336,12 +352,20 @@ type BatchEmbedder interface {
 }
 
 // NewEmbedder builds an Embedder for the configured provider.
+//
+// What it returns is the provider's embedder BEHIND A QUEUE (embedqueue.go): every
+// request the returned value issues waits its turn, and at most embedInFlight of them are
+// at the endpoint at once. There is no other constructor and the provider types are
+// unexported, so this is the only way to an embedding endpoint from outside the package,
+// and there is no way around the queue. The returned value is also an io.Closer; an owner
+// that replaces or discards it calls Close, after which anything still queued resolves to
+// an error and nothing further is sent.
 func NewEmbedder(cfg LLMConfig) (Embedder, error) {
 	switch cfg.Provider {
 	case ProviderOpenAI:
-		return newOpenAIEmbedder(cfg), nil
+		return queued(newOpenAIEmbedder(cfg)), nil
 	case ProviderGemini:
-		return newGeminiEmbedder(cfg), nil
+		return queued(newGeminiEmbedder(cfg)), nil
 	case ProviderAnthropic:
 		return nil, fmt.Errorf("provider %q does not support embeddings", ProviderAnthropic)
 	default:
