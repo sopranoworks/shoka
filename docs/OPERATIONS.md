@@ -673,6 +673,7 @@ semantically related documents even when the query uses different terminology.
 | `librarian.classifier.provider` | string | no | parent `librarian.provider` | `openai` or `gemini` (Anthropic does not support embeddings). |
 | `librarian.classifier.embedding_model` | string | yes (when enabled) | — | Embedding model id (e.g. `text-embedding-nomic-embed-text-v1.5`, `text-embedding-3-small`). |
 | `librarian.classifier.embedding_base_url` | string | no | parent `librarian.base_url` | Custom endpoint for the embedding API (e.g. `http://localhost:1234/v1` for LM Studio). |
+| `librarian.classifier.in_flight` | int | no | `2` | How many embedding requests Shoka has at this endpoint at once — the number of consumers behind the embedder's queue. A property of the endpoint: one local runner with one parallel slot answers two requests no faster than one; a served model behind a balancer answers more. The default is the smallest count under which the endpoint is never idle between two of Shoka's requests and a question can be in flight beside an index build; it is argued, not measured (`pkg/librarian/llm`, `DefaultEmbedInFlight`). Absent or `0` means the default; negative is rejected at load. |
 
 Per-project vector indices are stored as `<base_dir>/<namespace>/<project>.vector.db`
 (a derivative sibling like the catalog and search index). They are disposable: a model

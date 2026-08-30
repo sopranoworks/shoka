@@ -172,9 +172,60 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 	// 2. Reconcile files by content hash: (re-)embed only files whose content hash
 	//    differs from what is stored (a changed FILE). A rebuild in step 1 leaves
 	//    no store, so every file is (re-)embedded.
+	//
+	// The hand-in and the write are not in step (2026-08-30, "dispatch the work"). A
+	// file's chunks are submitted to the embedder's dispatcher and this loop goes on to
+	// the next file; a file is written when its vectors are in, in the order the files
+	// were submitted. How many files are between the two states is the DISPATCHER's
+	// decision — Submit returns when the queue has taken the request and blocks at the
+	// door when it is full — so what is held here is what the endpoint's concurrency
+	// admits, and no number of this loop's own. Behind an embedder with no dispatcher
+	// (a test's stand-in), vectorSubmit embeds synchronously and every pending is ready
+	// when it is held, which is the shape this loop had before.
+	//
+	// Every write, counter, readiness flag and presence check is still made HERE, on this
+	// goroutine, one file at a time: the store's bookkeeping did not become concurrent —
+	// only the endpoint's work did.
 	files := workingTreeFiles(projectPath)
 	st = s.vectorForRead(namespace, projectName)
+	// Anything still in the dispatcher's hands when this sweep returns — a stop on a
+	// failure, a cancelled worker — is dropped before it is sent, or aborted if it was.
+	sctx, release := context.WithCancel(ctx)
+	defer release()
 	consecFail := 0
+	// failed applies the sweep's failure rule to one file and reports whether the sweep
+	// stops. The rule is the one this loop always had; it is a function because a file
+	// can now fail at the hand-in as well as at the write.
+	failed := func(rel string, eerr error) bool {
+		if errors.Is(eerr, vectorindex.ErrModelMismatch) {
+			s.removeVectorFile(namespace, projectName)
+			s.vecRebuilds.Add(1)
+			return true
+		}
+		consecFail++
+		s.log().Warn("vector sweep embed failed",
+			"namespace", namespace, "project", projectName, "path", rel, "err", eerr)
+		if consecFail >= vectorSweepConsecFailLimit {
+			s.vecSweepAborts.Add(1)
+			s.log().Warn("vector sweep: aborting project after consecutive failures",
+				"namespace", namespace, "project", projectName, "consecutive", consecFail)
+			return true
+		}
+		return false
+	}
+	// write commits one held file — waiting for its vectors if they are not in yet —
+	// and reports whether the sweep stops.
+	write := func(p *vectorPending) bool {
+		if _, eerr := s.vectorWrite(sctx, namespace, projectName, p); eerr != nil {
+			return failed(p.rel, eerr)
+		}
+		consecFail = 0
+		if st == nil {
+			st = s.vectorForRead(namespace, projectName) // now created
+		}
+		return false
+	}
+	var held []*vectorPending
 	for rel, content := range files {
 		if ctx.Err() != nil {
 			return
@@ -184,27 +235,39 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 				continue
 			}
 		}
-		_, eerr := s.vectorEmbed(ctx, namespace, projectName, rel, content)
-		if eerr != nil {
-			if errors.Is(eerr, vectorindex.ErrModelMismatch) {
-				s.removeVectorFile(namespace, projectName)
-				s.vecRebuilds.Add(1)
+		p, perr := s.vectorSubmit(sctx, namespace, projectName, rel, content)
+		if perr != nil {
+			if failed(rel, perr) {
 				return
 			}
-			consecFail++
-			s.log().Warn("vector sweep embed failed",
-				"namespace", namespace, "project", projectName, "path", rel, "err", eerr)
-			if consecFail >= vectorSweepConsecFailLimit {
-				s.vecSweepAborts.Add(1)
-				s.log().Warn("vector sweep: aborting project after consecutive failures",
-					"namespace", namespace, "project", projectName, "consecutive", consecFail)
+			continue
+		}
+		if p == nil {
+			continue // gone from the working tree; skipped and counted by vectorSubmit
+		}
+		held = append(held, p)
+		// Write whatever is in, oldest first, without waiting on anything: the vectors
+		// of the files ahead of this one are usually back by the time the door admits
+		// the next, and a file is written the moment they are.
+		for len(held) > 0 && held[0].ready() {
+			p := held[0]
+			held[0] = nil
+			held = held[1:]
+			if write(p) {
 				return
 			}
-		} else {
-			consecFail = 0
-			if st == nil {
-				st = s.vectorForRead(namespace, projectName) // now created
-			}
+		}
+	}
+	// Nothing more to hand in: write the rest as each one's vectors arrive.
+	for len(held) > 0 {
+		if ctx.Err() != nil {
+			return
+		}
+		p := held[0]
+		held[0] = nil
+		held = held[1:]
+		if write(p) {
+			return
 		}
 	}
 

@@ -798,3 +798,28 @@ func TestTheClassifierInheritsTheEndpointInForce(t *testing.T) {
 		"a reload sent the embedder back to the file's endpoint, so the same setting means "+
 			"one thing at startup and another after a reload")
 }
+
+// TestResolveClassifierCarriesTheInFlightCountToTheSeam (2026-08-30, "dispatch the work")
+// is the same hop as the ceiling's, for the number of requests the embedder has at the
+// endpoint at once: a declared `librarian.classifier.in_flight` reaches the seam
+// unchanged, and an absent one reaches it as the client's argued default rather than as
+// the seam's zero — the resolution is the owner's, made once here, because internal/config
+// cannot name pkg/librarian's constant and no caller of NewEmbedder should have to.
+func TestResolveClassifierCarriesTheInFlightCountToTheSeam(t *testing.T) {
+	o, _, _, _ := owned(t)
+
+	t.Run("a declared count reaches the seam unchanged", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.Librarian.Classifier.InFlight = 5
+		require.Equal(t, 5, o.ResolveClassifier(cfg).EmbedInFlight,
+			"ResolveClassifier dropped librarian.classifier.in_flight; NewEmbedder would then "+
+				"start the default number of consumers whatever the operator set")
+	})
+
+	t.Run("an absent count is the argued default, not zero", func(t *testing.T) {
+		cfg := &config.Config{}
+		got := o.ResolveClassifier(cfg).EmbedInFlight
+		require.Equal(t, llm.DefaultEmbedInFlight, got,
+			"an absent key reached the seam as %d; the owner resolves it to llm.DefaultEmbedInFlight", got)
+	})
+}

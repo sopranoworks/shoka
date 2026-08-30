@@ -269,6 +269,14 @@ type LLMConfig struct {
 	// property of one request; a loop that legitimately needs nine minutes of model
 	// time across nine calls is not a hung backend.
 	RequestTimeout time.Duration
+
+	// EmbedInFlight is how many embedding requests the embedder NewEmbedder builds has
+	// at its endpoint at once — the number of consumers behind its queue (embedqueue.go).
+	// Zero or negative resolves to DefaultEmbedInFlight, which is what every caller that
+	// does not set it gets; the SERVER sets it from `librarian.classifier.in_flight`
+	// through internal/libconfig. It means nothing to NewClient: a chat client issues
+	// one request per round-trip and holds no queue.
+	EmbedInFlight int
 }
 
 // requestBound applies a per-request ceiling to ctx. A non-positive duration
@@ -354,18 +362,19 @@ type BatchEmbedder interface {
 // NewEmbedder builds an Embedder for the configured provider.
 //
 // What it returns is the provider's embedder BEHIND A QUEUE (embedqueue.go): every
-// request the returned value issues waits its turn, and at most embedInFlight of them are
-// at the endpoint at once. There is no other constructor and the provider types are
-// unexported, so this is the only way to an embedding endpoint from outside the package,
-// and there is no way around the queue. The returned value is also an io.Closer; an owner
-// that replaces or discards it calls Close, after which anything still queued resolves to
-// an error and nothing further is sent.
+// request the returned value issues waits its turn, and at most cfg.EmbedInFlight of them
+// (DefaultEmbedInFlight when unset) are at the endpoint at once. There is no other
+// constructor and the provider types are unexported, so this is the only way to an
+// embedding endpoint from outside the package, and there is no way around the queue. The
+// returned value is also an io.Closer — an owner that replaces or discards it calls Close,
+// after which anything still queued resolves to an error and nothing further is sent —
+// and a Dispatcher, for a caller with more than one request to make.
 func NewEmbedder(cfg LLMConfig) (Embedder, error) {
 	switch cfg.Provider {
 	case ProviderOpenAI:
-		return queued(newOpenAIEmbedder(cfg)), nil
+		return queued(newOpenAIEmbedder(cfg), cfg.EmbedInFlight), nil
 	case ProviderGemini:
-		return queued(newGeminiEmbedder(cfg)), nil
+		return queued(newGeminiEmbedder(cfg), cfg.EmbedInFlight), nil
 	case ProviderAnthropic:
 		return nil, fmt.Errorf("provider %q does not support embeddings", ProviderAnthropic)
 	default:

@@ -471,18 +471,89 @@ func contentHash(content []byte) []byte {
 	return h[:]
 }
 
+// vectorPending is one file between the dispatcher and the store: its chunks handed in,
+// its vectors not yet written. The sweep holds one per file it has submitted and writes
+// each when its vectors are in — see reconcileProjectVectors — so that the endpoint has
+// the next file's request while it answers this one's.
+//
+// There are two ways for it to hold vectors. Behind an llm.Dispatcher the chunk texts were
+// submitted in batches of vectorEmbedBatch and `handles` holds one handle per batch, not
+// yet resolved; behind any other embedder they were embedded synchronously at submit time
+// and `vecs`/`err` carry what came back. The write does not know which: it asks the
+// pending for its vectors, and that is where a dispatcher's handles are resolved.
+type vectorPending struct {
+	rel     string
+	content []byte
+	chunks  []chunking.Chunk
+	cfg     *VectorIndexConfig
+
+	dispatched bool
+	handles    []llm.Pending
+	vecs       []*vector.EvaluationVector
+	err        error
+}
+
+// ready reports whether every vector is in, without waiting for any. A pending that was
+// embedded synchronously is always ready.
+func (p *vectorPending) ready() bool {
+	for _, h := range p.handles {
+		select {
+		case <-h.Done():
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// vectors waits for and joins the file's vectors, one per chunk in chunk order.
+func (p *vectorPending) vectors(ctx context.Context) ([]*vector.EvaluationVector, error) {
+	if !p.dispatched {
+		return p.vecs, p.err
+	}
+	out := make([]*vector.EvaluationVector, 0, len(p.chunks))
+	for _, h := range p.handles {
+		vs, err := h.Resolve(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, vs...)
+	}
+	if len(out) != len(p.chunks) {
+		return nil, fmt.Errorf("vectorindex: embedder returned %d vectors for %d chunks", len(out), len(p.chunks))
+	}
+	return out, nil
+}
+
 // vectorEmbed splits a file into heading-level chunks, embeds each chunk, and
 // atomically stores the file's chunk set (with its content hash) in the vector
-// index. Called by the background worker. Returns the resolved dimensions.
+// index. Called by the background worker for one file at a time (the write path's
+// queue). Returns the resolved dimensions.
+//
+// It is vectorSubmit followed by vectorWrite with nothing between them: the file is
+// handed in and written before the next is looked at. The sweep uses the two halves
+// directly, with other files' submissions between them.
+func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, rel string, content []byte) (int, error) {
+	p, err := s.vectorSubmit(ctx, namespace, projectName, rel, content)
+	if p == nil {
+		return 0, err
+	}
+	return s.vectorWrite(ctx, namespace, projectName, p)
+}
+
+// vectorSubmit is the first half of vectorEmbed: the presence guard, the split into
+// chunks, and the hand-in. Behind an llm.Dispatcher it returns as soon as the queue has
+// taken the file's requests — the vectors are still to come, and the caller goes on to
+// the next file. Behind any other embedder it embeds here and returns with the vectors.
+//
+// A nil pending with a nil error is a file that was gone from the working tree: skipped,
+// counted, and nothing to write. A nil pending with an error is a file that could not be
+// handed in at all.
 //
 // Chunk size is bounded by the CONFIGURED embedder's derived maxBytes, so no chunk
 // is ever silently truncated; a chunk that still exceeds it (a mis-set bound) is
 // WARNed rather than silently stored partial — the no-truncation backstop.
-func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, rel string, content []byte) (int, error) {
-	// Each return path increments exactly one observable counter (vecEmbedded on
-	// success, vecFailedEmbed on failure, vecEmbedSkippedGone on the presence-guard
-	// skip); broadcast progress afterwards so waiters wake deterministically.
-	defer s.notifyVecProgress()
+func (s *FSGitStorage) vectorSubmit(ctx context.Context, namespace, projectName, rel string, content []byte) (*vectorPending, error) {
 	// Presence guard (delete/embed ordering race — fix-index-delete-race §1). The
 	// vector embed is asynchronous, so an embed enqueued by an earlier write can run
 	// AFTER a later delete_file (or move_file's source removal) whose synchronous
@@ -494,11 +565,13 @@ func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, 
 	if !s.workingTreeHas(namespace, projectName, rel) {
 		s.vectorDelete(namespace, projectName, rel)
 		s.vecEmbedSkippedGone.Add(1)
-		return 0, nil
+		s.notifyVecProgress()
+		return nil, nil
 	}
 	cfg := s.currentVecConfig()
 	if cfg == nil {
-		return 0, fmt.Errorf("vectorindex: not configured")
+		s.notifyVecProgress()
+		return nil, fmt.Errorf("vectorindex: not configured")
 	}
 	maxBytes := s.vectorMaxBytes()
 	chunks := chunking.SplitHeadings(string(content), maxBytes)
@@ -511,7 +584,25 @@ func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, 
 		}
 	}
 
-	vecs, err := s.embedChunks(ctx, cfg, chunks)
+	p := &vectorPending{rel: rel, content: content, chunks: chunks, cfg: cfg}
+	if d, ok := cfg.Embedder.(llm.Dispatcher); ok {
+		p.dispatched = true
+		p.handles = submitChunks(ctx, d, chunks)
+		return p, nil
+	}
+	p.vecs, p.err = s.embedChunks(ctx, cfg, chunks)
+	return p, nil
+}
+
+// vectorWrite is the second half of vectorEmbed: the file's vectors — waited for here, if
+// they were dispatched — become stored chunks, the model is checked, the presence guard is
+// asked again, and the file's chunk set is written in one transaction. Every counter a
+// caller can observe is incremented here or in vectorSubmit, exactly one per file, and the
+// progress broadcast follows so waiters wake deterministically.
+func (s *FSGitStorage) vectorWrite(ctx context.Context, namespace, projectName string, p *vectorPending) (int, error) {
+	defer s.notifyVecProgress()
+	rel, content, chunks, cfg := p.rel, p.content, p.chunks, p.cfg
+	vecs, err := p.vectors(ctx)
 	if err != nil {
 		s.vecFailedEmbed.Add(1)
 		return 0, err
@@ -554,10 +645,11 @@ func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, 
 		}
 	}
 	// Re-check existence just before the store write: the embed above may take many
-	// milliseconds (a network call per chunk), and a delete that COMPLETED during it
-	// has already os.Remove'd the file (delete_file removes the file under its lock).
-	// This shrinks the guard's TOCTOU window from the whole embed duration to the two
-	// adjacent statements below, so a concurrent delete cannot resurrect the path.
+	// milliseconds (a network call per chunk) — and with the sweep holding handles,
+	// several files' worth of them — and a delete that COMPLETED during it has already
+	// os.Remove'd the file (delete_file removes the file under its lock). This shrinks
+	// the guard's TOCTOU window from the whole embed duration to the two adjacent
+	// statements below, so a concurrent delete cannot resurrect the path.
 	if !s.workingTreeHas(namespace, projectName, rel) {
 		s.vectorDelete(namespace, projectName, rel)
 		s.vecEmbedSkippedGone.Add(1)
@@ -569,6 +661,24 @@ func (s *FSGitStorage) vectorEmbed(ctx context.Context, namespace, projectName, 
 	}
 	s.vecEmbedded.Add(1)
 	return dims, nil
+}
+
+// submitChunks hands a file's chunks to the dispatcher in batches of vectorEmbedBatch —
+// the same split embedChunks makes, so what travels in one request is unchanged; what
+// changes is that this returns with the requests taken and not yet answered. Behind a
+// provider without the array input the dispatcher sends one request per text, which is
+// what embedChunks's fallback sends too.
+func submitChunks(ctx context.Context, d llm.Dispatcher, chunks []chunking.Chunk) []llm.Pending {
+	handles := make([]llm.Pending, 0, (len(chunks)+vectorEmbedBatch-1)/vectorEmbedBatch)
+	for start := 0; start < len(chunks); start += vectorEmbedBatch {
+		end := min(start+vectorEmbedBatch, len(chunks))
+		texts := make([]string, 0, end-start)
+		for _, ch := range chunks[start:end] {
+			texts = append(texts, ch.Text)
+		}
+		handles = append(handles, d.Submit(ctx, texts))
+	}
+	return handles
 }
 
 // vectorEmbedBatch is how many chunks travel in one embeddings request.

@@ -355,3 +355,18 @@ func (e timedEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vecto
 	defer cancel()
 	return batcher.EmbedBatch(ctx, texts)
 }
+
+// Submit forwards the dispatcher surface (2026-08-30, "dispatch the work"), for the reason
+// EmbedBatch is forwarded: the index build hands a file's chunks in through it and goes on
+// to the next file, and a decorator without it would put the gate's build back to one
+// request at a time. The ceiling is on the REQUEST: it starts when the request is issued
+// by the queue's worker (llm.LLMConfig.RequestTimeout, which the embedder below carries),
+// and a per-submission WithTimeout here would instead start at the hand-in and count the
+// wait at the door against it — so this forwards the caller's context as it is.
+func (e timedEmbedder) Submit(ctx context.Context, texts []string) llm.Pending {
+	d, ok := e.inner.(llm.Dispatcher)
+	if !ok {
+		return llm.Resolved(e.EmbedBatch(ctx, texts))
+	}
+	return d.Submit(ctx, texts)
+}

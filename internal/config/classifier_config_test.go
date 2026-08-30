@@ -96,3 +96,45 @@ librarian:
 	require.NoError(t, err)
 	assert.False(t, cfg.Librarian.Classifier.Enabled)
 }
+
+// TestClassifier_InFlightIsAKeyAndNegativeIsRejected (2026-08-30, "dispatch the work"):
+// `in_flight` is read from the classifier block; an absent key is zero — "the client's
+// default", resolved by internal/libconfig and not here, so that internal/config keeps
+// carrying no dependency on pkg/librarian — and a negative value is a load error that
+// names the key.
+func TestClassifier_InFlightIsAKeyAndNegativeIsRejected(t *testing.T) {
+	cfg, err := loadYAML(t, llmBaseYAML+`
+librarian:
+  provider: openai
+  model: gpt-4o
+  classifier:
+    enabled: true
+    embedding_model: text-embedding-3-small
+    in_flight: 4
+`)
+	require.NoError(t, err)
+	assert.Equal(t, 4, cfg.Librarian.Classifier.InFlight)
+
+	absent, err := loadYAML(t, llmBaseYAML+`
+librarian:
+  provider: openai
+  model: gpt-4o
+  classifier:
+    enabled: true
+    embedding_model: text-embedding-3-small
+`)
+	require.NoError(t, err)
+	assert.Equal(t, 0, absent.Librarian.Classifier.InFlight, "absent is zero: the client's default, resolved by the owner")
+
+	_, err = loadYAML(t, llmBaseYAML+`
+librarian:
+  provider: openai
+  model: gpt-4o
+  classifier:
+    enabled: true
+    embedding_model: text-embedding-3-small
+    in_flight: -1
+`)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "librarian.classifier.in_flight")
+}

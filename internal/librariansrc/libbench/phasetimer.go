@@ -219,6 +219,37 @@ func (e *timedEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vect
 	return v, err
 }
 
+// Submit forwards the dispatcher surface when the inner embedder has it, for the reason
+// EmbedBatch is forwarded: without it the index build behind this timer is one request at
+// a time, which is not the shipped build. What is timed is the interval from the hand-in
+// to the resolve — the time the pipeline spent asking for the vector, the wait at the door
+// included, which is the same thing the synchronous surfaces measure here.
+func (e *timedEmbedder) Submit(ctx context.Context, texts []string) llm.Pending {
+	d, ok := e.inner.(llm.Dispatcher)
+	if !ok {
+		start := time.Now()
+		v, err := e.EmbedBatch(ctx, texts)
+		e.rec.addEmbed(time.Since(start))
+		return llm.Resolved(v, err)
+	}
+	return &timedPending{inner: d.Submit(ctx, texts), rec: e.rec, start: time.Now()}
+}
+
+type timedPending struct {
+	inner llm.Pending
+	rec   *phaseRecorder
+	start time.Time
+}
+
+func (p *timedPending) Resolve(ctx context.Context) ([]*vector.EvaluationVector, error) {
+	v, err := p.inner.Resolve(ctx)
+	p.rec.addEmbed(time.Since(p.start))
+	return v, err
+}
+
+func (p *timedPending) Done() <-chan struct{}    { return p.inner.Done() }
+func (p *timedPending) Started() <-chan struct{} { return p.inner.Started() }
+
 // Same assertion, same reason, as searchObserver's: a wrapper that drops an optional
 // capability changes what the loop does, silently.
 var (

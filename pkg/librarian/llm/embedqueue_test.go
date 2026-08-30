@@ -89,11 +89,11 @@ func drive(t *testing.T, rec *recordingEmbedder, total, bound int) (peak int, sa
 }
 
 // TestEmbedQueue_AtMostTheBoundIsInFlight is the peak assertion: thirty-two callers, and
-// never more than embedInFlight inside the stand-in — and exactly that many, so the test
+// never more than DefaultEmbedInFlight inside the stand-in — and exactly that many, so the test
 // cannot be satisfied by a queue that lets one through at a time.
 func TestEmbedQueue_AtMostTheBoundIsInFlight(t *testing.T) {
 	rec := newRecordingEmbedder()
-	e := queued(rec)
+	e := queued(rec, DefaultEmbedInFlight)
 	t.Cleanup(func() { _ = e.(io.Closer).Close() })
 
 	const fanOut = 32
@@ -104,16 +104,16 @@ func TestEmbedQueue_AtMostTheBoundIsInFlight(t *testing.T) {
 			errs <- err
 		}(i)
 	}
-	peak, _ := drive(t, rec, fanOut, embedInFlight)
+	peak, _ := drive(t, rec, fanOut, DefaultEmbedInFlight)
 	for i := 0; i < fanOut; i++ {
 		if err := <-errs; err != nil {
 			t.Fatalf("caller %d: %v", i, err)
 		}
 	}
-	if peak != embedInFlight {
-		t.Fatalf("peak in flight = %d, want exactly the bound %d", peak, embedInFlight)
+	if peak != DefaultEmbedInFlight {
+		t.Fatalf("peak in flight = %d, want exactly the bound %d", peak, DefaultEmbedInFlight)
 	}
-	t.Logf("fan-out %d, bound %d, peak observed %d", fanOut, embedInFlight, peak)
+	t.Logf("fan-out %d, bound %d, peak observed %d", fanOut, DefaultEmbedInFlight, peak)
 }
 
 // TestEmbedQueue_ACancelledCallerNeverReachesTheEndpoint is the context case, twice over.
@@ -124,7 +124,7 @@ func TestEmbedQueue_AtMostTheBoundIsInFlight(t *testing.T) {
 // the bound never being reached again.
 func TestEmbedQueue_ACancelledCallerNeverReachesTheEndpoint(t *testing.T) {
 	rec := newRecordingEmbedder()
-	e := queued(rec)
+	e := queued(rec, DefaultEmbedInFlight)
 	t.Cleanup(func() { _ = e.(io.Closer).Close() })
 
 	type done struct {
@@ -153,7 +153,7 @@ func TestEmbedQueue_ACancelledCallerNeverReachesTheEndpoint(t *testing.T) {
 	defer cancelA()
 	call(ctxA, "A")
 	call(context.Background(), "B")
-	for i := 0; i < embedInFlight; i++ {
+	for i := 0; i < DefaultEmbedInFlight; i++ {
 		if ev := next(); !ev.enter {
 			t.Fatalf("expected an entry, got exit of %q", ev.text)
 		}
@@ -198,21 +198,21 @@ func TestEmbedQueue_ACancelledCallerNeverReachesTheEndpoint(t *testing.T) {
 	for i := 0; i < again; i++ {
 		call(context.Background(), fmt.Sprintf("D%d", i))
 	}
-	peak, saw := drive(t, rec, again, embedInFlight)
+	peak, saw := drive(t, rec, again, DefaultEmbedInFlight)
 	for i := 0; i < again; i++ {
 		if d := <-results; d.err != nil {
 			t.Fatalf("%s: %v", d.text, d.err)
 		}
 	}
-	if peak != embedInFlight {
-		t.Fatalf("after the cancellations the peak is %d, want the bound %d: a slot leaked", peak, embedInFlight)
+	if peak != DefaultEmbedInFlight {
+		t.Fatalf("after the cancellations the peak is %d, want the bound %d: a slot leaked", peak, DefaultEmbedInFlight)
 	}
 	for _, s := range saw {
 		if s == "C" {
 			t.Fatalf("the cancelled C reached the stand-in")
 		}
 	}
-	t.Logf("C never reached the stand-in; peak after cancellations %d of bound %d", peak, embedInFlight)
+	t.Logf("C never reached the stand-in; peak after cancellations %d of bound %d", peak, DefaultEmbedInFlight)
 }
 
 // TestEmbedQueue_AQueuedWaitIsBoundedByTheCallerAlone: the caller's own deadline ending
@@ -220,10 +220,10 @@ func TestEmbedQueue_ACancelledCallerNeverReachesTheEndpoint(t *testing.T) {
 // sent — the request ceiling does not cover this interval, and the error says so.
 func TestEmbedQueue_AQueuedWaitIsBoundedByTheCallerAlone(t *testing.T) {
 	rec := newRecordingEmbedder()
-	e := queued(rec)
+	e := queued(rec, DefaultEmbedInFlight)
 	t.Cleanup(func() { _ = e.(io.Closer).Close() })
 
-	for i := 0; i < embedInFlight; i++ {
+	for i := 0; i < DefaultEmbedInFlight; i++ {
 		go func() { _, _ = e.Embed(context.Background(), "held") }()
 		if ev := <-rec.events; !ev.enter {
 			t.Fatalf("expected an entry")
@@ -239,7 +239,7 @@ func TestEmbedQueue_AQueuedWaitIsBoundedByTheCallerAlone(t *testing.T) {
 		t.Fatalf("the error must name the queued interval and the bound, got: %v", err)
 	}
 	t.Logf("queued caller resolved with: %v", err)
-	for i := 0; i < embedInFlight; i++ {
+	for i := 0; i < DefaultEmbedInFlight; i++ {
 		rec.release <- struct{}{}
 		if ev := <-rec.events; ev.enter || ev.text != "held" {
 			t.Fatalf("expected a held exit, got %+v", ev)
@@ -253,7 +253,7 @@ func TestEmbedQueue_AQueuedWaitIsBoundedByTheCallerAlone(t *testing.T) {
 // and Close twice is harmless.
 func TestEmbedQueue_CloseFailsWhatIsQueuedAndSendsNothingMore(t *testing.T) {
 	rec := newRecordingEmbedder()
-	e := queued(rec)
+	e := queued(rec, DefaultEmbedInFlight)
 	closer := e.(io.Closer)
 
 	type done struct {
@@ -267,7 +267,7 @@ func TestEmbedQueue_CloseFailsWhatIsQueuedAndSendsNothingMore(t *testing.T) {
 			results <- done{text, err}
 		}()
 	}
-	for i := 0; i < embedInFlight; i++ {
+	for i := 0; i < DefaultEmbedInFlight; i++ {
 		call(fmt.Sprintf("inflight-%d", i))
 		if ev := <-rec.events; !ev.enter {
 			t.Fatalf("expected an entry")
@@ -300,7 +300,7 @@ func TestEmbedQueue_CloseFailsWhatIsQueuedAndSendsNothingMore(t *testing.T) {
 		t.Fatalf("after Close: want errEmbedderClosed, got %v", err)
 	}
 	// The in-flight ones run to their end and answer.
-	for i := 0; i < embedInFlight; i++ {
+	for i := 0; i < DefaultEmbedInFlight; i++ {
 		rec.release <- struct{}{}
 		if ev := <-rec.events; ev.enter {
 			t.Fatalf("expected an exit")
@@ -405,4 +405,176 @@ func TestEmbedRequestTimeoutIsTheCeilingAndNamesItself(t *testing.T) {
 		t.Fatalf("the caller's own deadline fired; the error must not blame the ceiling: %v", err)
 	}
 	t.Logf("Embed under the caller's own 50ms deadline: %v", err)
+}
+
+// --- 2026-08-30, "dispatch the work": Submit, the door, and the count as a setting. ---
+
+// TestEmbedQueue_HeldHandlesFillTheBound is the directive's property at the queue: ONE
+// caller, submitting one request after another and holding the handles, has the bound's
+// worth of requests inside the stand-in at once — the shape the index build now has. It
+// cannot be satisfied by a queue that admits one request and waits for its answer before
+// the next, which is what Embed-then-next was.
+func TestEmbedQueue_HeldHandlesFillTheBound(t *testing.T) {
+	rec := newRecordingEmbedder()
+	e := queued(rec, DefaultEmbedInFlight).(Dispatcher)
+	t.Cleanup(func() { _ = e.(io.Closer).Close() })
+
+	const total = 12
+	handles := make(chan Pending, total)
+	go func() {
+		for i := 0; i < total; i++ {
+			handles <- e.Submit(context.Background(), []string{fmt.Sprintf("held-%02d", i)})
+		}
+	}()
+	peak, _ := drive(t, rec, total, DefaultEmbedInFlight)
+	for i := 0; i < total; i++ {
+		h := <-handles
+		if _, err := h.Resolve(context.Background()); err != nil {
+			t.Fatalf("handle %d: %v", i, err)
+		}
+		select {
+		case <-h.Done():
+		default:
+			t.Fatalf("handle %d resolved but Done is not closed", i)
+		}
+		select {
+		case <-h.Started():
+		default:
+			t.Fatalf("handle %d resolved with Started open: it was never sent", i)
+		}
+	}
+	if peak != DefaultEmbedInFlight {
+		t.Fatalf("one submitter holding handles: peak in flight = %d, want the bound %d", peak, DefaultEmbedInFlight)
+	}
+	t.Logf("one submitter, %d handles held, bound %d, peak observed %d", total, DefaultEmbedInFlight, peak)
+}
+
+// TestEmbedQueue_SubmitWaitsAtTheDoorWhenEveryConsumerIsBusy is the back-pressure: with
+// the bound's worth inside and ONE waiting with the owner, the next Submit does not
+// return until a consumer frees — and the moment one does, it returns. A queue that took
+// every submission into a list would return at once, and a caller could hand it a
+// corpus.
+func TestEmbedQueue_SubmitWaitsAtTheDoorWhenEveryConsumerIsBusy(t *testing.T) {
+	rec := newRecordingEmbedder()
+	e := queued(rec, DefaultEmbedInFlight).(Dispatcher)
+	t.Cleanup(func() { _ = e.(io.Closer).Close() })
+
+	next := func() embedEvent {
+		select {
+		case ev := <-rec.events:
+			return ev
+		case <-time.After(10 * time.Second):
+			t.Fatalf("no event for 10s")
+			return embedEvent{}
+		}
+	}
+	// Fill the consumers.
+	var inside []Pending
+	for i := 0; i < DefaultEmbedInFlight; i++ {
+		inside = append(inside, e.Submit(context.Background(), []string{fmt.Sprintf("in-%d", i)}))
+		if ev := next(); !ev.enter {
+			t.Fatalf("expected an entry, got %+v", ev)
+		}
+	}
+	// One more is taken by the owner and waits with it: Submit returns.
+	waiting := e.Submit(context.Background(), []string{"waiting"})
+	select {
+	case <-waiting.Started():
+		t.Fatalf("the waiting request was sent while every consumer was busy")
+	default:
+	}
+	// The next one is at the door: Submit does not return.
+	returned := make(chan Pending, 1)
+	go func() { returned <- e.Submit(context.Background(), []string{"door"}) }()
+	select {
+	case <-returned:
+		t.Fatalf("Submit returned with every consumer busy and one already waiting: the queue is taking a backlog")
+	case <-time.After(200 * time.Millisecond):
+	}
+	// A consumer frees: the waiting request goes in, and the one at the door is taken.
+	rec.release <- struct{}{}
+	if ev := next(); ev.enter || !strings.HasPrefix(ev.text, "in-") {
+		t.Fatalf("expected an exit of a held request, got %+v", ev)
+	}
+	if ev := next(); !ev.enter || ev.text != "waiting" {
+		t.Fatalf("expected the waiting request to enter, got %+v", ev)
+	}
+	var door Pending
+	select {
+	case door = <-returned:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("Submit at the door did not return after a consumer freed")
+	}
+	// Drain. Two are still inside (the other held one and the waiting one) and the door's
+	// is with the owner. Each release lets exactly one out; the first exit frees a consumer,
+	// which takes the door's request — so its entry follows that exit and nothing else
+	// does. Every event is read, so no stand-in goroutine is left blocked on its report.
+	rec.release <- struct{}{}
+	if ev := next(); ev.enter {
+		t.Fatalf("expected an exit, got %+v", ev)
+	}
+	if ev := next(); !ev.enter || ev.text != "door" {
+		t.Fatalf("expected the door's request to enter after the first exit, got %+v", ev)
+	}
+	for i := 0; i < 2; i++ {
+		rec.release <- struct{}{}
+		if ev := next(); ev.enter {
+			t.Fatalf("expected an exit, got %+v", ev)
+		}
+	}
+	for _, h := range append(inside, waiting, door) {
+		if _, err := h.Resolve(context.Background()); err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+	}
+	t.Logf("with %d inside and one waiting, Submit blocked at the door and returned on the first release", DefaultEmbedInFlight)
+}
+
+// TestTheConsumerCountIsTheSetting is the wiring of the setting: NewEmbedder starts as
+// many consumers as LLMConfig.EmbedInFlight says, and the default when it says nothing
+// is DefaultEmbedInFlight. Measured at the stand-in, not read off a field, for the
+// number that matters; the field is read for the wiring through NewEmbedder, which has
+// no stand-in to measure against.
+func TestTheConsumerCountIsTheSetting(t *testing.T) {
+	const set = 3
+	rec := newRecordingEmbedder()
+	e := queued(rec, set)
+	t.Cleanup(func() { _ = e.(io.Closer).Close() })
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		go func(i int) {
+			_, err := e.Embed(context.Background(), fmt.Sprintf("t-%d", i))
+			errs <- err
+		}(i)
+	}
+	peak, _ := drive(t, rec, 8, set)
+	for i := 0; i < 8; i++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if peak != set {
+		t.Fatalf("queued with %d consumers: peak %d", set, peak)
+	}
+
+	built, err := NewEmbedder(LLMConfig{Provider: ProviderOpenAI, BaseURL: "http://127.0.0.1:1", Model: "m", EmbedInFlight: set})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = built.(io.Closer).Close() })
+	if got := built.(*queuedBatchEmbedder).q.consumers; got != set {
+		t.Fatalf("NewEmbedder with EmbedInFlight %d started %d consumers", set, got)
+	}
+	unset, err := NewEmbedder(LLMConfig{Provider: ProviderOpenAI, BaseURL: "http://127.0.0.1:1", Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unset.(io.Closer).Close() })
+	if got := unset.(*queuedBatchEmbedder).q.consumers; got != DefaultEmbedInFlight {
+		t.Fatalf("NewEmbedder with EmbedInFlight unset started %d consumers, want DefaultEmbedInFlight %d", got, DefaultEmbedInFlight)
+	}
+	if _, ok := built.(Dispatcher); !ok {
+		t.Fatalf("NewEmbedder's embedder is not a Dispatcher")
+	}
+	t.Logf("queued(…, %d): peak %d; NewEmbedder honours EmbedInFlight=%d and defaults to %d", set, peak, set, DefaultEmbedInFlight)
 }
