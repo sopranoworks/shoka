@@ -192,7 +192,12 @@ type GenRunOptions struct {
 	// Cache, when non-nil, is shared across runs so a second configuration over the same
 	// corpus text reuses its vectors instead of recomputing them.
 	Cache *VectorCache
-	// IndexTimeout bounds the wait for the corpus to become searchable.
+	// IndexTimeout bounds the READINESS half of the index wait — the store's sweep
+	// finishing, which is local work. Zero means the caller's own ctx is the bound, which
+	// it should be: there is nothing to derive a duration from here, and the 90 minutes
+	// that used to stand as the default was a wall clock. The EMBEDDING half is not
+	// bounded by this and never was: its bound is derived from the document count and the
+	// per-request ceiling (embeddingWait).
 	IndexTimeout time.Duration
 	// AskTimeout bounds one question.
 	AskTimeout time.Duration
@@ -251,9 +256,6 @@ func RunGeneratedCorpus(ctx context.Context, cfg Config, corpus *GenCorpus, tria
 func runCorpus(ctx context.Context, cfg Config, corpus *GenCorpus, trials int, opts GenRunOptions, genWall time.Duration) (*GenRunReport, error) {
 	if trials <= 0 {
 		trials = 1
-	}
-	if opts.IndexTimeout <= 0 {
-		opts.IndexTimeout = 90 * time.Minute
 	}
 	if opts.AskTimeout <= 0 {
 		opts.AskTimeout = 10 * time.Minute
@@ -490,30 +492,6 @@ func askOne(
 // reporting Degraded. Both are needed: the counter reaching the target only says the
 // embeddings finished, while the project is marked ready at the end of the reconcile sweep,
 // and searching in that window returns Degraded.
-func waitIndexed(ctx context.Context, s *storage.FSGitStorage, ns, proj string, docs int, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		_, _, embedded, failed, _, _ := s.VectorCounters()
-		if int(embedded+failed) >= docs {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	for time.Now().Before(deadline) {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		res, err := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1, "", "")
-		if err == nil && !res.Degraded {
-			return nil
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	return fmt.Errorf("index did not become searchable within %s", timeout)
-}
 
 // Summary counts the rows by side, which is what a report leads with.
 func (r *GenRunReport) Summary() (answerableCorrect, answerableTotal, declined, notFoundTotal, excluded int) {

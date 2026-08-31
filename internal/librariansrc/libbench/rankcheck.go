@@ -149,8 +149,10 @@ type RankReport struct {
 // RankOptions are the knobs the probe needs. There is deliberately no Client field: this
 // runner cannot ask a question even by accident.
 type RankOptions struct {
-	Cache        *VectorCache
-	Embedder     llm.Embedder
+	Cache    *VectorCache
+	Embedder llm.Embedder
+	// IndexTimeout bounds the readiness half of the index wait; zero means ctx. See
+	// GenRunOptions.IndexTimeout, and waitIndexBuilt.
 	IndexTimeout time.Duration
 	Progress     func(RankRow)
 	// Variants are the queries to search with, each producing one row per question. Empty
@@ -173,9 +175,6 @@ func RankProbe(ctx context.Context, cfg Config, corpus *GenCorpus, opts RankOpti
 		// recorded rank-1 results are FUSED ranks, and refusing is better than silently
 		// measuring half the pipeline.
 		return nil, errors.New("rank probe: needs the vector half configured (cfg.Vector, cfg.EmbedModel)")
-	}
-	if opts.IndexTimeout <= 0 {
-		opts.IndexTimeout = 90 * time.Minute
 	}
 	overall := time.Now()
 
@@ -481,7 +480,7 @@ func buildIndexedCorpus(
 	caching.SetIdentity(ic.modelIdentity)
 	s.StartVectorWorker(ctx, 0)
 	ic.indexPasses = 1
-	if err := waitIndexed(ctx, s, genRunNS, genRunProject, len(corpus.Docs), indexTimeout); err != nil {
+	if err := waitIndexBuilt(ctx, s, genRunNS, genRunProject, len(corpus.Docs), cfg.RequestTimeout, indexTimeout); err != nil {
 		ic.Close()
 		return nil, err
 	}

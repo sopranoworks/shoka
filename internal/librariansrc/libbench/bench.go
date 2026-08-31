@@ -611,11 +611,7 @@ func buildTrialEnv(ctx context.Context, cfg Config, c Case, in StandIn) (*trialE
 		}
 		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: cfg.EmbedModel})
 		s.StartVectorWorker(ctx, 0)
-		if err := waitEmbeddings(s, w.Count(), cfg.RequestTimeout); err != nil {
-			env.close()
-			return nil, err
-		}
-		if err := waitVectorReady(s, benchNS, benchProject, 120*time.Second); err != nil {
+		if err := waitIndexBuilt(ctx, s, benchNS, benchProject, w.Count(), cfg.RequestTimeout, 0); err != nil {
 			env.close()
 			return nil, err
 		}
@@ -832,31 +828,48 @@ func populate(rec *TrialRecord, res librarian.Result) {
 	}
 }
 
-// waitEmbeddings blocks until at least target embeddings finish or the timeout
-// elapses (best-effort — fulltext search still works without a complete index).
-// waitVectorReady waits until a hybrid search stops reporting Degraded.
+// waitIndexBuilt is THE wait for a corpus's vector index, and there is one of it.
 //
-// waitEmbeddings alone is not enough: it returns as soon as the embedded COUNT reaches
-// the target, while the project is marked ready only at the END of the reconcile sweep.
-// Searching in that window returns Degraded=true, which the lexical-coverage capability
-// correctly reports as UNMEASURABLE — so every planted trial recorded "?" and measured
-// nothing. The gap was in the harness, not in the signal.
-// waitVectorReady blocks until a search over the project reports itself undegraded, or
-// fails saying it never did. It used to return silently on the timeout, which handed
-// the trial a search that was still announcing it could not do the thing the config
-// asked for.
-func waitVectorReady(s *storage.FSGitStorage, ns, proj string, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	var lastErr error
-	for time.Now().Before(deadline) {
-		res, err := s.SearchFilesHybrid(context.Background(), ns, proj, "readiness probe", "content", 1, "", "")
-		if err == nil && !res.Degraded {
-			return nil
-		}
-		lastErr = err
-		time.Sleep(200 * time.Millisecond)
+// It was two — waitVectorReady here and waitIndexed in genrunner.go — the same wait
+// written twice, differing only in a corpus and a bound, which is a difference a parameter
+// expresses. Both are now this, and the genrunner's copy is gone.
+//
+// It is two halves because the index is finished in two steps and neither implies the
+// other:
+//
+//   - waitEmbeddings: every document has a vector, or the wait FAILS saying how many do
+//     not. Its bound is derived from the count and the per-request ceiling (embeddingWait).
+//   - the store's own readiness: the sweep has written every file it held and pruned what
+//     is gone, and has marked the project ready. The embedded COUNT reaching the target
+//     does not say this — the project is marked ready only at the END of the sweep, and a
+//     search in that window comes back Degraded=true, which the lexical-coverage capability
+//     correctly reports as UNMEASURABLE. Every planted trial once recorded "?" and measured
+//     nothing for exactly that reason; the gap was in the harness, not in the signal.
+//
+// # It no longer asks the endpoint whether the endpoint is done
+//
+// The second half used to poll SearchFilesHybrid every 200 ms until it stopped reporting
+// Degraded — and that door EMBEDS THE QUERY. So this wait fired five embedding requests a
+// second into the endpoint the build had just finished saturating, for up to its whole
+// bound, after every corpus build of every gate. It now asks the store
+// (FSGitStorage.WaitVectorReady), which knows, and which sends nothing anywhere. The
+// argument for why the store's per-project flag is the right question — and why "a search
+// will not be degraded" is a bigger question that a wait cannot answer — is at that method.
+//
+// readyBound bounds the readiness half when the caller states one; zero means the caller's
+// ctx is the bound, which is what a readiness wait over LOCAL work (a prune and a store
+// write per file, no request to anything) should be bounded by.
+func waitIndexBuilt(ctx context.Context, s *storage.FSGitStorage, ns, proj string, docs int, ceiling, readyBound time.Duration) error {
+	if err := waitEmbeddings(s, docs, ceiling); err != nil {
+		return err
 	}
-	return fmt.Errorf("vector index: search still degraded after %s (last error: %v)", timeout, lastErr)
+	rctx := ctx
+	if readyBound > 0 {
+		var cancel context.CancelFunc
+		rctx, cancel = context.WithTimeout(ctx, readyBound)
+		defer cancel()
+	}
+	return s.WaitVectorReady(rctx, ns, proj)
 }
 
 // embeddingWaitPoll is how often the wait looks at the counters, and it is the only thing
