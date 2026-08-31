@@ -63,21 +63,17 @@ func genIndexOnce(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, mode
 	}
 	s.StartVectorWorker(ctx, 0)
 
+	// One wait, asking the store (WaitVectorReady, 9b0fbc1d): the per-project flag the
+	// sweep sets when this project's index is built, woken by its broadcast — no search,
+	// no interval, nothing sent. The two loops this replaced polled the counter and then
+	// ran a hybrid search every 200ms until it stopped reporting Degraded; that door
+	// embeds the query, so the second one could have sent 13,500 embedding requests
+	// (45min / 200ms) into the endpoint this build has just saturated. The bound is the
+	// deadline this function already has.
 	deadline := time.Now().Add(45 * time.Minute)
-	for time.Now().Before(deadline) {
-		_, _, embedded, failed, _, _ := s.VectorCounters()
-		if int(embedded+failed) >= len(corpus.Docs) {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	for time.Now().Before(deadline) {
-		res, serr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1, "", "")
-		if serr == nil && !res.Degraded {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
+	wctx, wcancel := context.WithDeadline(ctx, deadline)
+	defer wcancel()
+	require.NoError(t, s.WaitVectorReady(wctx, ns, proj))
 	return s, time.Since(start)
 }
 

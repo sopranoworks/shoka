@@ -299,16 +299,14 @@ func TestSeatDiversity(t *testing.T) {
 			})
 			caching.SetIdentity(s.VectorStatus().ModelIdentity)
 			s.StartVectorWorker(ctx, 0)
-			for {
-				require.NoError(t, ctx.Err())
-				_, _, embedded, failed, _, _ := s.VectorCounters()
-				if int(embedded+failed) >= len(gen.Docs) {
-					if res, herr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1, "", ""); herr == nil && !res.Degraded {
-						break
-					}
-				}
-				time.Sleep(200 * time.Millisecond)
-			}
+			// The store's own per-project flag (WaitVectorReady, 9b0fbc1d), woken by the
+			// sweep's broadcast: no search, no interval, nothing sent. The loop this
+			// replaced ran a hybrid search every 200ms once the counter reached the corpus
+			// size, and that door embeds the query — 16,500 embedding requests at worst
+			// (this test's own 55min ctx / 200ms) into the endpoint the build has just
+			// saturated, PER SEED, and this store is built once per seed. The bound is that
+			// same ctx, which the old loop already checked on every pass.
+			require.NoError(t, s.WaitVectorReady(ctx, ns, proj))
 			root, rerr := s.ProjectPath(ns, proj)
 			require.NoError(t, rerr)
 			timed := libbench.NewTimedStore(s, gen.Times())

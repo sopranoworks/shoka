@@ -83,16 +83,13 @@ func TestGenReplay(t *testing.T) {
 	caching.SetIdentity(s.VectorStatus().ModelIdentity)
 	s.StartVectorWorker(ctx, 0)
 	indexStart := time.Now()
-	for {
-		require.NoError(t, ctx.Err())
-		_, _, embedded, failed, _, _ := s.VectorCounters()
-		if int(embedded+failed) >= len(corpus.Docs) {
-			if res, herr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1, "", ""); herr == nil && !res.Degraded {
-				break
-			}
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
+	// The store's own per-project flag (WaitVectorReady, 9b0fbc1d), woken by the sweep's
+	// broadcast: no search, no interval, nothing sent. The loop this replaced ran a hybrid
+	// search every 200ms once the counter reached the corpus size, and that door embeds the
+	// query — 11,400 embedding requests at worst (this test's own 38min ctx / 200ms) into
+	// the endpoint the build has just saturated. The bound is that same ctx, which the old
+	// loop already checked on every pass.
+	require.NoError(t, s.WaitVectorReady(ctx, ns, proj))
 	t.Logf("indexed %d docs in %.1fs", len(corpus.Docs), time.Since(indexStart).Seconds())
 
 	client, err := llm.NewClient(llm.LLMConfig{

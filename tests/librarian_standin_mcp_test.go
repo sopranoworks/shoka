@@ -108,16 +108,16 @@ func newStandInSession(t *testing.T, caseName string, r *libbench.ServedReader, 
 			Dimensions: libbench.HashEmbedderDims,
 		})
 		s.StartVectorWorker(ctx, 0)
-		deadline := time.Now().Add(120 * time.Second)
-		for {
-			res, serr := s.SearchFilesHybrid(ctx, standInNS, standInProject, "readiness probe", "content", 5, "", "")
-			require.NoError(t, serr)
-			if !res.Degraded {
-				break
-			}
-			require.False(t, time.Now().After(deadline), "the offline vector index did not become ready")
-			time.Sleep(100 * time.Millisecond)
-		}
+		// The store's own per-project flag (WaitVectorReady, 9b0fbc1d), woken by the sweep's
+		// broadcast: no search, no interval, no clock written here. The wait this replaced
+		// ran a hybrid search every 100ms — 1,200 searches at worst inside its 120s — and
+		// that door EMBEDS THE QUERY. Here that reached the feature-hashed stand-in and no
+		// endpoint, so this site cost nothing; it is changed because it is the same wait,
+		// and because a form that is copied is the form the next site copies. The bound is
+		// the test's own context, which ends when the test does (go test -timeout), so no
+		// duration is written into this file.
+		require.NoError(t, s.WaitVectorReady(t.Context(), standInNS, standInProject),
+			"the offline vector index did not become ready")
 	}
 
 	// The production handler, over the production librarian, with the stand-in as its

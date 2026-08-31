@@ -111,26 +111,22 @@ func TestGeneratedCorpusCost(t *testing.T) {
 	}
 	countWall := time.Since(embedStart)
 
-	// The count reaching the target is not the same as the project being READY: a search
-	// reports Degraded until the reconcile sweep ends, and that gap is what made an
-	// earlier harness record "unmeasurable" for every trial.
-	readyDeadline := time.Now().Add(10 * time.Minute)
-	ready := false
-	for time.Now().Before(readyDeadline) {
-		res, serr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1, "", "")
-		if serr == nil && !res.Degraded {
-			ready = true
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
+	// The count reaching the target is not the same as the project being READY: the sweep
+	// still has its last writes and its prune to do, and that gap is what made an earlier
+	// harness record "unmeasurable" for every trial. Ask the store (WaitVectorReady,
+	// 9b0fbc1d) rather than searching: the wait this replaced ran a hybrid search every
+	// 500ms for ten minutes, and that door embeds the query — 1,200 embedding requests at
+	// worst into the endpoint this test has just saturated. The bound is this test's own
+	// ctx, which already bounds the counter loop above.
+	readyErr := s.WaitVectorReady(ctx, ns, proj)
+	ready := readyErr == nil
 	readyWall := time.Since(embedStart)
 
 	t.Logf("EMBED      %d embedded, %d failed in %.1fs (%.1f docs/s) with %s @ %s",
 		embedded, failed, countWall.Seconds(),
 		float64(embedded)/countWall.Seconds(), model, base)
-	t.Logf("READY      hybrid search stopped reporting Degraded after %.1fs (ready=%v)",
-		readyWall.Seconds(), ready)
+	t.Logf("READY      the store reported %s/%s ready after %.1fs (ready=%v, err=%v)",
+		ns, proj, readyWall.Seconds(), ready, readyErr)
 	t.Logf("TOTAL      %.1fs from Generate() to a searchable %d-document corpus",
 		genWall.Seconds()+writeWall.Seconds()+readyWall.Seconds(), len(corpus.Docs))
 }
