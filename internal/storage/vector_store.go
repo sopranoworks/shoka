@@ -161,6 +161,63 @@ func (s *FSGitStorage) vectorProjectReady(namespace, projectName string) bool {
 	return s.vecReady[key]
 }
 
+// WaitVectorReady blocks until a project's chunk index has finished its (re)build — the
+// sweep has written every file it held, pruned what is no longer present, and marked the
+// project ready — or until ctx ends.
+//
+// # It issues no request
+//
+// The wait a caller used to write for this polled SearchFilesHybrid every 200 ms until it
+// stopped reporting Degraded, and that door runs the semantic derivation: it EMBEDS THE
+// QUERY. So a readiness wait sent five embedding requests a second into the endpoint the
+// build had just finished saturating, for as long as it lasted. This asks the store, which
+// already knows, and sends nothing anywhere.
+//
+// # What "ready" is, and where it is set
+//
+// setVectorProjectReady, at the END of reconcileProjectVectors: after every file the sweep
+// held has been written, and after the prune of paths no longer in the working tree. It is
+// per PROJECT, and it is the precise answer to "has this project's index finished
+// building" — which is the question a caller waiting on a corpus build is asking.
+//
+// The sweep's COMPLETION COUNT (vecSweepsDone) is a different fact: it says a pass over
+// EVERY project finished, so it is both too strong for one project (it waits on the others)
+// and, on a store whose sweep is periodic, satisfiable by a later pass that had nothing to
+// do with this corpus. The per-project flag is the one that answers the caller's question.
+//
+// # Ready is not "a search will not be degraded", and that difference is the point
+//
+// HybridSearchResult.Degraded carries FOUR conditions, and only one of them is this one:
+// the query could not be embedded (no embedder, or an endpoint that refused), the index
+// could not be read, and — the fourth — the project is not ready. A caller waiting for a
+// build wants the fourth. Waiting on the other three is waiting for something a wait cannot
+// fix: an unreachable embedder does not become reachable because a loop asked it 600 times,
+// and asking is what wedged it. So this answers the sweep question, and it answers it
+// without running a search.
+//
+// # It is woken, not polled
+//
+// The wait blocks on the vecProgress broadcast, which the sweep fires when it marks a
+// project ready. There is no interval and no clock in it: the only bound is ctx, which is
+// the caller's own.
+func (s *FSGitStorage) WaitVectorReady(ctx context.Context, namespace, projectName string) error {
+	for {
+		// Capture the broadcast BEFORE reading the flag, so a flip that races this
+		// check still delivers a wakeup on the channel this iteration holds.
+		ch := s.vecProgressChan()
+		if s.vectorProjectReady(namespace, projectName) {
+			return nil
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			_, _, embedded, failed, _, _ := s.VectorCounters()
+			return fmt.Errorf("vector index: %s/%s never became ready (%d embedded, %d failed to embed, %d sweep pass(es) completed): %w",
+				namespace, projectName, embedded, failed, s.vecSweepsDone.Load(), ctx.Err())
+		}
+	}
+}
+
 func (s *FSGitStorage) setVectorProjectReady(namespace, projectName string) {
 	key := projectKey(namespace, projectName)
 	s.vecStoreMu.Lock()

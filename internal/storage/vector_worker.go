@@ -283,6 +283,22 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 
 	// 4. This project's chunk index is complete — hybrid can serve full results.
 	s.setVectorProjectReady(namespace, projectName)
+	// Broadcast AFTER the flag is set, so a waiter woken here observes the completed
+	// state rather than the state one statement before it.
+	//
+	// IT IS NOT PINNED, and that is stated rather than left to be discovered. Removing
+	// this line was applied as a break on 2026-08-30 and NOT NOTICED: without it a waiter
+	// still wakes on the very next broadcast — the next file's write, or the notify
+	// reconcileAllVectors fires when the whole sweep ends — so what its absence costs is
+	// LATENCY on a store with more than one project, and whether that latency is observed
+	// at all is a scheduling race between the waiter's re-check and this statement. A test
+	// that claimed to catch it would be a test that catches a scheduler.
+	//
+	// It is kept because it makes the wake depend on this project's own completion instead
+	// of on whatever unrelated work happens to notify next, which is the property the
+	// waiter's doc claims. Same shape as the second notify after the ErrModelMismatch
+	// discard above, whose reason is recorded there.
+	s.notifyVecProgress()
 }
 
 // workingTreeFiles walks a project's working tree and returns a map of
