@@ -28,6 +28,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
@@ -610,7 +611,7 @@ func buildTrialEnv(ctx context.Context, cfg Config, c Case, in StandIn) (*trialE
 		}
 		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: cfg.EmbedModel})
 		s.StartVectorWorker(ctx, 0)
-		if err := waitEmbeddings(s, w.Count(), 180*time.Second); err != nil {
+		if err := waitEmbeddings(s, w.Count(), cfg.RequestTimeout); err != nil {
 			env.close()
 			return nil, err
 		}
@@ -858,8 +859,130 @@ func waitVectorReady(s *storage.FSGitStorage, ns, proj string, timeout time.Dura
 	return fmt.Errorf("vector index: search still degraded after %s (last error: %v)", timeout, lastErr)
 }
 
+// embeddingWaitPoll is how often the wait looks at the counters, and it is the only thing
+// the derived wait adds to the requests' own time: the loop observes the last completion
+// up to one interval late, so a pass that finishes exactly on its budget is still seen to
+// finish. It is not a wall clock for any endpoint — it is this loop's own resolution.
+const embeddingWaitPoll = 200 * time.Millisecond
+
+// embeddingCeiling is the per-request ceiling the derivation prices a request at: the one
+// the trial configures, or — when it configures none — the one the SERVER resolves an
+// absent `librarian.request_timeout` to. That default is read from where it is declared
+// (livecfg, whose agreement with internal/config is pinned) rather than restated, and it
+// is a declared default, not a number from a run.
+func embeddingCeiling(ceiling time.Duration) time.Duration {
+	if ceiling <= 0 {
+		return livecfg.DefaultRequestTimeout
+	}
+	return ceiling
+}
+
+// embeddingWait is how long a corpus's embedding pass may take. It is DERIVED from the two
+// things known before the pass starts, and from nothing else: there is no measured
+// duration in it, and none may be put in it.
+//
+// It replaces a flat 180 seconds (2026-08-30, "the wait is derived"). That constant gave
+// the 157-document generated corpus 1.1 seconds a document while ONE request's own ceiling
+// is ninety, so a build that needed longer failed on a number that was true of some corpus
+// on some machine once — and "make it what it takes today" is the same defect with a newer
+// measurement in it.
+//
+// # The parts
+//
+//   - docs is how many documents the pass must embed. It is exactly what the counter this
+//     loop waits on (FSGitStorage.vecEmbedded, one per FILE) counts, so the budget and the
+//     target are in one unit and neither is converted into the other.
+//   - ceiling is the ceiling on ONE embedding request — the most a request may take before
+//     it is an error, which is why no per-request measurement enters: the derivation prices
+//     every request at the worst the configuration permits it to be, and a request that
+//     exceeds it fails and is reported as a failure rather than waited on.
+//
+// # Requests, not documents — and what is done about the difference
+//
+// The unit that costs a ceiling is the REQUEST, and a document is submitted as
+// ceil(chunks / storage's vectorEmbedBatch) of them. The chunk count is produced inside
+// the store, by the splitter, after this budget is fixed; it is not known here, so it is
+// not guessed here. Two assumptions stand in its place, and they are wrong in opposite
+// directions:
+//
+//   - ONE REQUEST PER DOCUMENT understates the count, by a document's batch count. Wrong
+//     in the unsafe direction.
+//   - ONE REQUEST IN FLIGHT overstates the time, by the number the queue actually keeps at
+//     the endpoint (llm.DefaultEmbedInFlight, or what the configuration sets). Wrong in the
+//     safe direction, and deliberately not divided out: how many requests an endpoint will
+//     really run at once is a property of that endpoint, and a budget that assumed the
+//     pipeline stays full would fail a build the moment the endpoint serialised it.
+//
+// So the budget is a bound for as long as a document averages no more requests than the
+// queue holds in flight — no more than llm.DefaultEmbedInFlight batches of vectorEmbedBatch
+// chunks. That is a STATED LIMIT and not a measurement: nobody has measured it, a corpus
+// of larger documents is a corpus this budget is too short for, and when the budget expires
+// the message says which of the two it is looking at (a pass still completing documents is
+// reported SLOW, one that has stopped is reported STUCK).
+//
+// # What it evaluates to, as a consequence and not as the definition
+//
+// For the 157-document generated corpus at the 90-second ceiling this branch's gates
+// configure: 157 × 90s + 200ms — three hours fifty-five minutes. That is a BACKSTOP, not a
+// schedule; it elapses only when something is wrong, and what is wrong is named at the
+// moment it is reported rather than inferred from the number.
+func embeddingWait(docs int, ceiling time.Duration) time.Duration {
+	if docs < 1 {
+		docs = 1
+	}
+	return time.Duration(docs)*embeddingCeiling(ceiling) + embeddingWaitPoll
+}
+
+// embedWaitOutcome is what the wait saw when its budget ran out. A wait that ends is a wait
+// that says why: how many of how many completed, how long it waited, what the budget was
+// derived FROM, and which of the parts to look at. Establishing that the time goes into the
+// endpoint took a directive once (da8a46db); this makes the next one cheaper.
+type embedWaitOutcome struct {
+	embedded, target int
+	docs             int
+	ceiling          time.Duration
+	waited           time.Duration
+	// sinceMove is how long ago the embedded count last changed, and moved says whether it
+	// ever changed at all.
+	sinceMove time.Duration
+	moved     bool
+}
+
+// err is the message.
+//
+// It tells SLOW from STUCK, which a flat timer cannot: the counter either moved while the
+// budget ran out or it did not, and this loop watches it. The test is one request's
+// ceiling — a pass in which nothing has completed for longer than a single request is
+// permitted to take is not being answered slowly, it has stopped — and it decides a WORD
+// and never a failure, so a pass mislabelled slow still gets its whole budget.
+func (o embedWaitOutcome) err() error {
+	var state, look string
+	switch {
+	case !o.moved:
+		state = fmt.Sprintf("STUCK: not one document completed in %s", o.waited.Round(time.Second))
+		look = "the vector worker and the embedding endpoint — nothing has come back at all, so the endpoint's SPEED is not where this is"
+	case o.sinceMove >= o.ceiling:
+		state = fmt.Sprintf("STUCK: the count last moved %s ago, longer than one request's whole ceiling",
+			o.sinceMove.Round(time.Second))
+		look = "the vector worker and the embedding endpoint — the pass started and then stopped"
+	default:
+		state = fmt.Sprintf("SLOW: the count was still moving %s ago", o.sinceMove.Round(time.Second))
+		look = "the endpoint's answer time against the ceiling, and this corpus's documents against embeddingWait's one-request-per-document assumption"
+	}
+	return fmt.Errorf("vector index: %d of %d document(s) embedded after %s — %s. "+
+		"The wait is DERIVED and not written: %d document(s) × %s (one request per document, "+
+		"each priced at the per-request ceiling, one request in flight) + %s (one poll interval). "+
+		"Look at %s",
+		o.embedded, o.target, o.waited.Round(time.Second), state,
+		o.docs, o.ceiling, embeddingWaitPoll, look)
+}
+
 // waitEmbeddings blocks until every document written has been embedded, or fails saying
 // how many were not.
+//
+// Its bound is DERIVED from the document count and the per-request ceiling — see
+// embeddingWait — and never written as a duration. `ceiling` is the trial's own
+// Config.RequestTimeout, the same field the embedder is built with.
 //
 // A FAILED embedding is a failure here, and that is the substantive change. The old
 // condition — embedded+failed >= target — treated "the backend refused this document"
@@ -867,8 +990,13 @@ func waitVectorReady(s *storage.FSGitStorage, ns, proj string, timeout time.Dura
 // carry no vector at all, silently and in whatever number. That is the shape of
 // 8cb435c: a file with no vector index, present in the corpus and absent from the
 // measurement. It is not a degraded trial; it is a different corpus.
-func waitEmbeddings(s *storage.FSGitStorage, target int, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
+func waitEmbeddings(s *storage.FSGitStorage, target int, ceiling time.Duration) error {
+	wait := embeddingWait(target, ceiling)
+	start := time.Now()
+	deadline := start.Add(wait)
+	lastCount := int64(-1)
+	lastMove := start
+	moved := false
 	for {
 		_, _, embedded, failed, _, _ := s.VectorCounters()
 		if failed > 0 {
@@ -879,10 +1007,21 @@ func waitEmbeddings(s *storage.FSGitStorage, target int, timeout time.Duration) 
 		if int(embedded) >= target {
 			return nil
 		}
-		if !time.Now().Before(deadline) {
-			return fmt.Errorf("vector index: %d of %d document(s) embedded after %s",
-				embedded, target, timeout)
+		if embedded != lastCount {
+			// The first observation establishes where the count started; a change after
+			// that is progress this loop has seen with its own eyes.
+			if lastCount >= 0 {
+				moved = true
+			}
+			lastCount, lastMove = embedded, time.Now()
 		}
-		time.Sleep(200 * time.Millisecond)
+		if now := time.Now(); !now.Before(deadline) {
+			return embedWaitOutcome{
+				embedded: int(embedded), target: target,
+				docs: target, ceiling: embeddingCeiling(ceiling),
+				waited: now.Sub(start), sinceMove: now.Sub(lastMove), moved: moved,
+			}.err()
+		}
+		time.Sleep(embeddingWaitPoll)
 	}
 }
