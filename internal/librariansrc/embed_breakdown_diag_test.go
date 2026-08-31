@@ -151,21 +151,19 @@ func embreakRun(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, model 
 	start := time.Now()
 	s.StartVectorWorker(ctx, 0)
 
+	// One wait, asking the store (WaitVectorReady, 9b0fbc1d): the per-project flag the
+	// sweep sets when this project's index is built, woken by its broadcast — no search,
+	// no interval, nothing sent. The measured quantity is unchanged: this still returns the
+	// wall from "start the worker" to "the index is built", which is what the search-based
+	// wait was standing in for. The two loops it replaced polled the counter and then ran a
+	// hybrid search every 200ms until it stopped reporting Degraded; that door embeds the
+	// query, so the second could have sent 22,500 embedding requests (75min / 200ms) into
+	// the endpoint this build has just saturated. The bound is the deadline this function
+	// already has.
 	deadline := time.Now().Add(75 * time.Minute)
-	for time.Now().Before(deadline) {
-		_, _, embedded, failed, _, _ := s.VectorCounters()
-		if int(embedded+failed) >= len(corpus.Docs) {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	for time.Now().Before(deadline) {
-		res, serr := s.SearchFilesHybrid(ctx, ns, proj, "readiness probe", "content", 1, "", "")
-		if serr == nil && !res.Degraded {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
+	wctx, wcancel := context.WithDeadline(ctx, deadline)
+	defer wcancel()
+	require.NoError(t, s.WaitVectorReady(wctx, ns, proj))
 	return time.Since(start), s, func() { cancel(); s.Close() }
 }
 

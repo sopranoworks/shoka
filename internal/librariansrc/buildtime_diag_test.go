@@ -566,24 +566,20 @@ func buildtimeMeasure(t *testing.T, ctx context.Context, arm string, e llm.Embed
 	buildEnd := time.Now()
 	_, _, embedded, failed, _, _ := s.VectorCounters()
 
-	// 5. The readiness wait, as waitVectorReady: a hybrid search every 200ms until it stops
-	//    reporting Degraded.
+	// 5. The readiness wait: the store's own per-project flag (WaitVectorReady, 9b0fbc1d),
+	//    woken by the sweep's broadcast. It asks the store and SENDS NOTHING. The wait this
+	//    replaced ran a hybrid search every 200ms until it stopped reporting Degraded, and
+	//    that door embeds the query — so on the live arm it could have sent 600 embedding
+	//    requests (120s / 200ms) into the endpoint this build has just saturated, after
+	//    every run.
+	//
+	//    The bound is the deadline the BUILD already has. This half is the same build's
+	//    tail — the sweep's last writes and its prune — so what is left of the arm's budget
+	//    bounds it, and no number of its own does.
 	readyStart := time.Now()
-	readyErr := error(nil)
-	readyPolls := 0
-	for {
-		readyPolls++
-		res, serr := s.SearchFilesHybrid(wctx, buildtimeNS, buildtimeProj, "readiness probe", "content", 1, "", "")
-		if serr == nil && !res.Degraded {
-			break
-		}
-		readyErr = serr
-		if time.Since(readyStart) > 120*time.Second {
-			readyErr = fmt.Errorf("still degraded after 120s (last error %v)", serr)
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
+	rctx, rcancel := context.WithDeadline(wctx, deadline)
+	readyErr := s.WaitVectorReady(rctx, buildtimeNS, buildtimeProj)
+	rcancel()
 	readyEnd := time.Now()
 
 	// 6. The record.
@@ -645,7 +641,8 @@ func buildtimeMeasure(t *testing.T, ctx context.Context, arm string, e llm.Embed
 		bh = append(bh, fmt.Sprintf("%d texts×%d", k, batchHist[k]))
 	}
 	t.Logf("[%s] BATCHES observed: %s (census expected %d requests; %d request(s) matched no census batch)", arm, strings.Join(bh, ", "), expectedReqs, unmatched)
-	t.Logf("[%s] READY: hybrid search undegraded after %s (%d probe(s) at 200ms; err=%v)", arm, readyEnd.Sub(readyStart).Round(time.Millisecond), readyPolls, readyErr)
+	t.Logf("[%s] READY: the store reported %s/%s ready after %s (no request sent; err=%v)",
+		arm, buildtimeNS, buildtimeProj, readyEnd.Sub(readyStart).Round(time.Millisecond), readyErr)
 	hits, misses, entries := cache.Stat()
 	t.Logf("[%s] CACHE: %d hits, %d misses, %d distinct vectors (hit rate %.3f) — the probe is one miss", arm, hits, misses, entries, cache.HitRate())
 	if len(probeReqs) > 0 {
