@@ -187,7 +187,10 @@ func (c *Corpus) CoverageOfLastSearchTop(int) librarian.SearchCoverage {
 // The term lists are bounded before they reach a trace: naming which words were absent is
 // what makes a refusal reconstructable, but a pathological query must not put an unbounded
 // list in a log line. The two idf figures are carried unbounded because they are two
-// float64s and because the rule reads them rather than the lists.
+// float64s and because the rule reads them rather than the lists. IDFHalf joined them on
+// 2026-09-02, when it became the bar the rule compares against; a coverage that crossed
+// this boundary without it would arrive with the rule's own reference missing, which is
+// the same hazard the two above are carried for.
 func coverageOf(tc storage.TermCoverage) librarian.SearchCoverage {
 	if !tc.Known {
 		return librarian.SearchCoverage{}
@@ -200,6 +203,8 @@ func coverageOf(tc storage.TermCoverage) librarian.SearchCoverage {
 		Absent:     boundTerms(tc.Absent),
 		IDFPresent: tc.IDFPresent,
 		IDFAbsent:  tc.IDFAbsent,
+		IDFHalf:    tc.IDFHalf,
+		IDFTop:     tc.IDFTop,
 	}
 }
 

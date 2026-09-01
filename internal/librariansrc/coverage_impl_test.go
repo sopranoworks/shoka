@@ -1,6 +1,7 @@
 package librariansrc
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -76,25 +77,42 @@ func TestCoverageOf_UnmeasuredIsUnknownNotUncovered(t *testing.T) {
 	assert.Equal(t, librarian.SearchCoverage{}, coverageOf(storage.TermCoverage{}))
 }
 
-// TestCoverageOf_CarriesTheScale: the two idf figures cross the boundary, because the rule
+// TestCoverageOf_CarriesTheScale: the idf figures cross the boundary, because the rule
 // reads them and a coverage that arrives without them cannot be compared against anything.
+//
+// RE-PINNED 2026-09-02. It used to carry IDFPresent and IDFAbsent and to assert `Uncovered`
+// off that pair, because IDFAbsent was the bar. The bar is IDFHalf now — the idf of this
+// corpus's median document frequency, see pkg/librarian's SearchCoverage.Uncovered — so
+// this asserts that the THIRD figure crosses too. Without it a coverage arrives at the rule
+// with the rule's own reference missing, which is the hazard the other two are carried for.
 func TestCoverageOf_CarriesTheScale(t *testing.T) {
 	got := coverageOf(storage.TermCoverage{
 		Present: []string{"the"}, Absent: []string{"kubernetes"}, Known: true,
-		IDFPresent: 0.005, IDFAbsent: 5.308,
+		IDFPresent: 0.005, IDFAbsent: 5.308, IDFHalf: math.Ln2, IDFTop: 4.0,
 	})
 	assert.InDelta(t, 0.005, got.IDFPresent, 1e-9)
 	assert.InDelta(t, 5.308, got.IDFAbsent, 1e-9)
+	assert.InDelta(t, math.Ln2, got.IDFHalf, 1e-9)
 	assert.True(t, got.Uncovered(),
 		"one present term that every document carries is not a term the corpus tells "+
-			"documents apart by, and the rule reads the scale rather than the count")
+			"documents apart by, and the rule reads the bar rather than the count")
 
 	// The same shape with an informative present term is NOT uncovered.
 	got = coverageOf(storage.TermCoverage{
 		Present: []string{"liveness"}, Absent: []string{"kubernetes"}, Known: true,
-		IDFPresent: 4.220, IDFAbsent: 5.318,
+		IDFPresent: 4.220, IDFAbsent: 5.318, IDFHalf: math.Ln2, IDFTop: 4.220,
 	})
 	assert.False(t, got.Uncovered())
+
+	// And the bar itself is what a coverage can arrive without: an older producer that
+	// carried the two figures the rule USED to read leaves the rule nothing to compare.
+	got = coverageOf(storage.TermCoverage{
+		Present: []string{"the"}, Absent: []string{"kubernetes"}, Known: true,
+		IDFPresent: 0.005, IDFAbsent: 5.308,
+	})
+	assert.False(t, got.Uncovered(),
+		"no bar crossed the boundary, so there is nothing to compare against and an "+
+			"absent measurement must never read as the firing condition")
 }
 
 // TestCoverageOf_QueryWithNoTermsIsNotUncovered: a query that tokenizes to nothing had no

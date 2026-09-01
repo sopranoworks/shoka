@@ -1,6 +1,7 @@
 package librarian
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -199,25 +200,79 @@ func TestNotFound_UnmeasurableNeverRefuses(t *testing.T) {
 
 // TestNotFound_AScaleThatWasNeverMeasuredIsNotUncovered is the same hazard arriving through
 // a FIELD rather than through the capability: a coverage carrying terms but no idf — a
-// hand-built value, an older producer, a wrapper that copied the counts and not the scale
+// hand-built value, an older producer, a wrapper that copied the counts and not the bar
 // — must not read as "the corpus holds nothing informative".
+//
+// RE-PINNED 2026-09-02. It used to build the "with the scale" half as
+// `{IDFPresent: 0.005, IDFAbsent: 5.308}` and read the absence of IDFAbsent as the missing
+// measurement, because the bar WAS IDFAbsent. The bar is IDFHalf now — see
+// SearchCoverage.Uncovered for why the old one was a square-root law — so a value carrying
+// IDFAbsent and no IDFHalf is exactly the "older producer" this test is about, and the
+// hazard it guards is unchanged: an absent bar must never read as the firing condition.
 func TestNotFound_AScaleThatWasNeverMeasuredIsNotUncovered(t *testing.T) {
 	noScale := SearchCoverage{Covered: 2, Total: 5, Known: true}
-	assert.False(t, noScale.Uncovered(), "there is no scale to compare against")
+	assert.False(t, noScale.Uncovered(), "there is no bar to compare against")
+
+	// A producer that carried the old reference and not the new one is the same absence.
+	oldProducer := SearchCoverage{Covered: 2, Total: 5, Known: true, IDFPresent: 0.005, IDFAbsent: 5.308}
+	assert.False(t, oldProducer.Uncovered(),
+		"IDFAbsent is no longer the bar, and a coverage without IDFHalf carries no bar at all")
 
 	s := replayCoverage(t, []SearchCoverage{noScale, noScale, noScale})
 	_, uncovered, fired := s.stat()
 	assert.False(t, fired)
 	assert.Zero(t, uncovered)
 
-	// The same shape WITH the scale, and the corpus holding only a word it uses
+	// The same shape WITH the bar, and the corpus holding only a word it uses
 	// everywhere, is uncovered — this is the half added on 2026-08-28.
-	scaled := SearchCoverage{Covered: 2, Total: 5, Known: true, IDFPresent: 0.005, IDFAbsent: 5.308}
+	scaled := SearchCoverage{Covered: 2, Total: 5, Known: true,
+		IDFPresent: 0.005, IDFAbsent: 5.308, IDFHalf: math.Ln2, IDFTop: 4.0}
 	assert.True(t, scaled.Uncovered())
 	two := replayCoverage(t, []SearchCoverage{scaled, scaled})
 	_, uncovered, fired = two.stat()
 	assert.True(t, fired)
 	assert.Equal(t, 2, uncovered)
+}
+
+// TestCoverage_TheNewBarNeverAddsARefusal is the safety property of the 2026-09-02 change,
+// asserted rather than argued: every search the OLD bar called covered, the new one calls
+// covered, so no question that was answered becomes declined.
+//
+// The old bar was log(2N+2)/2 and the new one is log 2, and log(2N+2)/2 >= log 2 for every
+// N >= 1 with equality at N = 1 — so the implication holds for every corpus size and not
+// only for the ones a fixture happens to build. The sweep runs the two predicates against
+// each other over every size and over every document frequency that size admits, which is
+// the whole input space of the comparison.
+func TestCoverage_TheNewBarNeverAddsARefusal(t *testing.T) {
+	idf := func(n int, df float64) float64 { return math.Log(1 + (float64(n)-df+0.5)/(df+0.5)) }
+	strictlyLooser := 0
+	for n := 1; n <= 500; n++ {
+		half := idf(n, float64(n)/2)
+		absent := idf(n, 0)
+		top := idf(n, 1)
+		for df := 1; df <= n; df++ {
+			present := idf(n, float64(df))
+			c := SearchCoverage{Covered: 1, Total: 2, Known: true,
+				IDFPresent: present, IDFAbsent: absent, IDFHalf: half, IDFTop: top}
+			oldUncovered := 2*present <= absent
+			if !c.Uncovered() {
+				continue
+			}
+			require.Truef(t, oldUncovered,
+				"N=%d df=%d: the new bar declines a search the old one answered", n, df)
+		}
+		// And the two are not the same predicate, which a green above would also allow.
+		for df := 1; df <= n; df++ {
+			present := idf(n, float64(df))
+			if 2*present <= absent && present > half {
+				strictlyLooser++
+			}
+		}
+	}
+	assert.Positive(t, strictlyLooser,
+		"the two bars must actually differ somewhere, or this test asserts nothing")
+	t.Logf("(N, df) pairs the old bar declined and the new one answers: %d, over N in 1..500",
+		strictlyLooser)
 }
 
 // TestNotFound_OutcomeNeverAssertsAbsence is the honesty requirement, asserted rather than
