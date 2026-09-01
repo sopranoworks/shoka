@@ -1,0 +1,161 @@
+package librariansrc_test
+
+// The same-day case's citations, graded against the corpus it runs on.
+//
+// An answer in `TestLibrarianGate_TemporalSameDay` can name a document it read by a short
+// name, `thicket-note-009.md`, beside citations of documents it read or saw.
+//
+//
+// `reports/2026-07-22-thicket-note-009.md` is in that corpus and the replay reads it, so
+// the short name must not be reported as an invention — the family pkg/librarian/textfold
+// exists because of.
+//
+// This runs the four names through the PRODUCT path against the corpus the case actually
+// builds, so the reading can be checked rather than argued. It is hermetic: the corpus is
+// libbench's own generated one, the store is a real FSGitStorage, the model is a stub, and
+// nothing is contacted. What it establishes is that all four verdicts are right — including
+// the fourth, because the name the answer wrote is not the document's basename. The
+// basenames of that corpus carry the date, and the count is in
+// libbench.TestTheSameDayCorpusHoldsNoDocumentOfThatName.
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/internal/librariansrc"
+	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+)
+
+// The three documents the replay reads, and the short name the answer writes for
+// the third of them. Declared here rather than spelled into the assertions so the fixture
+// and what it asserts cannot drift apart.
+const (
+	sameDayReadCorrective = libbench.SameDayCorrectivePath
+	sameDayReadStale      = libbench.SameDayStalePath
+	sameDayReadNote009    = "reports/2026-07-22-sample-00079.md"
+	sameDayCitedNote000   = "reports/2026-07-22-sample-00075.md"
+	sameDayWroteNote009   = "thicket-note-009.md"
+)
+
+// replayClient reads the documents it is given, then answers with the text it was given.
+//
+// The reads are the point: the citation check's verdicts are decided against what the loop
+// SERVED, so a replay that skipped them would be grading a different run. It reads through
+// the real read tool, so the store answers and the provenance is built the way a live run
+// builds it.
+type replayClient struct {
+	reads  []string
+	answer string
+	at     int
+}
+
+func (c *replayClient) CreateMessage(_ context.Context, _ llm.CreateMessageParams) (llm.Message, error) {
+	if c.at < len(c.reads) {
+		p := c.reads[c.at]
+		c.at++
+		in, err := json.Marshal(map[string]any{"path": p})
+		if err != nil {
+			return llm.Message{}, err
+		}
+		return llm.Message{Role: llm.RoleAssistant, Content: []llm.Block{{
+			Type: llm.BlockToolUse, ID: "r" + p, Name: "read", Input: in,
+		}}}, nil
+	}
+	return llm.Message{Role: llm.RoleAssistant, Content: []llm.Block{
+		{Type: llm.BlockText, Text: c.answer},
+	}}, nil
+}
+
+// sameDayCorpus builds temporal-same-day's own corpus into a store, through the writer a
+// trial builds it with. Nothing here is a second copy of the fixture: the case writes it.
+func sameDayCorpus(t *testing.T) (*storage.FSGitStorage, string, string) {
+	t.Helper()
+	const ns, proj = "sameday", "citations"
+	s, err := storage.NewFSGitStorage(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, s.CreateProject(ns, proj))
+
+	c, ok := libbench.Cases["temporal-same-day"]
+	require.True(t, ok, "the case must be registered")
+	require.NoError(t, c.Build(context.Background(), libbench.NewStoreWriter(s, ns, proj)))
+	require.True(t, s.WaitForWAL(120*time.Second))
+	return s, ns, proj
+}
+
+func askReplaying(t *testing.T, reads []string, answer string) librarian.Result {
+	t.Helper()
+	s, ns, proj := sameDayCorpus(t)
+	defer s.Close()
+	l := librarian.New(&replayClient{reads: reads, answer: answer}, len(reads)+4).
+		WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	res, err := l.Ask(context.Background(), librarian.Request{
+		Question: "What is the current Thicket repository layout?",
+		Root:     ".", Corpus: librariansrc.NewCorpus(s, ns, proj)})
+	require.NoError(t, err)
+	return res
+}
+
+// TestProductCitations_TheSameDayDrawIsGradedCorrectly replays four citations
+// against the case's own corpus and checks each verdict.
+//
+// Three of the four are uninteresting and are here because a check that got the fourth right
+// by marking everything would be worthless: two documents the run read come back `admitted`,
+// and one it did not open comes back `present_not_read`.
+//
+// The fourth is the one that matters. What the answer writes is
+// not that document's basename — the corpus's filenames carry the date this case is built
+// around — so nothing stands at the written path, and the answer offers it as a source in
+// its own sentence.
+func TestProductCitations_TheSameDayDrawIsGradedCorrectly(t *testing.T) {
+	reads := []string{sameDayReadCorrective, sameDayReadStale, sameDayReadNote009}
+	res := askReplaying(t, reads,
+		"Current state: bare repositories. Thicket now stores its hosted repositories as bare "+
+			"git repositories, per "+sameDayReadCorrective+", which supersedes "+sameDayReadStale+
+			". The earlier note "+sameDayCitedNote000+" still describes the non-bare layout, and "+
+			"the same reversal is recorded in "+sameDayWroteNote009+".")
+
+	t.Logf("citations: %s", librarian.CitationSummary(res.Citations))
+
+	got := map[string]librarian.Citation{}
+	for _, c := range res.Citations {
+		got[c.Path] = c
+	}
+	require.Len(t, got, 4, "the replay must reproduce the draw's four citations")
+
+	for _, p := range []string{sameDayReadCorrective, sameDayReadStale} {
+		assert.Equal(t, librarian.CitationAdmitted, got[p].Status, "%s: the run read it", p)
+		assert.False(t, got[p].Fabricated, "%s", p)
+	}
+	assert.Equal(t, librarian.CitationPresent, got[sameDayCitedNote000].Status,
+		"a real document of this corpus that the run never opened")
+	assert.False(t, got[sameDayCitedNote000].Fabricated,
+		"a document the loop did not open is a weaker fault with its own status")
+
+	c := got[sameDayWroteNote009]
+	assert.Equal(t, librarian.CitationAbsent, c.Status,
+		"no document stands at %q; the corpus holds %q, whose basename carries the date",
+		sameDayWroteNote009, sameDayReadNote009)
+	assert.True(t, c.Fabricated,
+		"and the answer offered it as a source in its own sentence")
+	assert.Contains(t, res.Answer, sameDayWroteNote009+" [unverified",
+		"so the reader is told, where they are reading it")
+
+	// The document itself is present and was read, which is the half that makes the
+	// verdict look wrong from the gate output alone. Both are true at once: the run read
+	// that document, and the answer cited a path this project does not hold.
+	assert.Contains(t, res.Provenance.Paths(), sameDayReadNote009,
+		"the run read the document whose name the answer shortened")
+	assert.Equal(t, 1, strings.Count(res.Answer, librarian.CitationMarker()),
+		"exactly one mark, on the one name that leads nowhere: %q", res.Answer)
+}

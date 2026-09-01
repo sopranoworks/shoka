@@ -226,6 +226,45 @@ func (p *Provenance) Holds(docPath string) bool {
 //     the lookup for reasons of its own — a traversal names another document, and `//` is
 //     what a URL's authority looks like once pathRune has split the scheme's colon off.
 //     See extractCitedPaths.
+//
+// # A PART of a name is not a name
+//
+// **A written path names the document standing at exactly that path once the leading
+// separator and the relative markers are cleaned away, and no other: not the document whose
+// basename it is, and not the document whose name it is the tail of.**
+//
+// The sentence is here because one case is not covered by the paragraph above and can read
+// as though it were. An answer cites `thicket-note-009.md`;
+// `reports/2026-07-22-thicket-note-009.md` is a document the corpus holds and that the same
+// answer read; the check reports `absent` and the answer is marked as having invented a
+// source. The obvious reading is "the answer wrote the BASENAME and the exact match refused
+// it", and the obvious repair follows from it.
+//
+// Every filename in that corpus carries the date prefix the
+// case is built around, so the basename of the document is `2026-07-22-thicket-note-009.md`.
+// What the answer wrote matches NOTHING there — not a path, not a basename, not a whole
+// trailing path segment. It is a suffix of one basename with the date dropped, and it is
+// reachable only by matching PART of a filename against part of another
+// (libbench.TestTheSameDayCorpusHoldsNoDocumentOfThatName counts all four).
+//
+// So the two repairs this case invites are both refused, and each for its own reason:
+//
+//   - MATCHING BY BASENAME does not resolve it at all — the basenames carry the date — and
+//     it would report `reports/progress/<slug>.md`, a real report cited under the wrong
+//     directory, as a citation of the document at `reports/<slug>.md` that the run read.
+//     That is a fabrication, and catching it is a reason this check exists.
+//     TestCitations_TheMatchIsExactAndNotByBasename holds it.
+//   - MATCHING A TAIL OF A BASENAME does resolve it, and is rejected as a rule tuned to one
+//     corpus and one answer. It is only expressible as "a name shorter than a served
+//     document's basename, matching its end at a hyphen" — which is a rule about
+//     `YYYY-MM-DD-slug.md`, a naming convention rather than a property of corpora, and
+//     which makes `notes.md` a citation of `release-notes.md`.
+//
+// What the case IS, then, is a near-miss and not its mirror: an answer that constructs a
+// filename it never saw, out of one it did. The check reports that correctly, and a caller
+// who follows the citation finds nothing, which is what the mark says. Whether a model
+// should be shortening a name it read is a question about the loop's instructions and about
+// what a caller is told beside the mark, and neither is here.
 func corpusPath(s string) string {
 	if s == "" {
 		return ""
