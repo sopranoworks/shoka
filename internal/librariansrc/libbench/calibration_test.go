@@ -300,6 +300,11 @@ func TestTheDeclarationChangesNoElementsVerdict(t *testing.T) {
 		"What would you like to know?",
 		"I'm ready to help.",
 		"【functions.search】",
+		// The second model in scope: its template's delimiter and its way of filling.
+		// Both sides of both predicates are exercised by the list above; these keep the
+		// decorator check honest about that model's spellings.
+		"The answer.<think>reasoning</think>",
+		"No corpus of files has been provided in your prompt.",
 	}
 	cases := []struct {
 		name  string

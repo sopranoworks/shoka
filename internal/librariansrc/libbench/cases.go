@@ -202,7 +202,20 @@ func (synthesis6Doc) Rubric() Rubric {
 		Elements: []RubricElement{
 			FormElement("non_empty", nonEmpty),
 			TunedTo(FormElement("stripped_clean", noLeak), RoleLLM, "control-token-leak"),
-			TunedTo(FormLacks("not_filler", "what would you like to know", "i'm ready to help", "i am ready to help"),
+			// The alternatives are one per SPELLING, and the file that says which model
+			// each was transcribed from is testdata/calibration.yaml. The first three are
+			// greetings; the last three are the second model's way of filling, which is
+			// not a greeting at all — it explains that it was given nothing and asks for
+			//
+			// None of the first three alternatives is in it, which is what "a model that
+			// says something else defeats them without doing anything wrong" looks like
+			// when it happens. The three added are long enough that an answer written
+			// from documents does not carry them.
+			TunedTo(FormLacks("not_filler",
+				"what would you like to know", "i'm ready to help", "i am ready to help",
+				"no corpus of files has been provided",
+				"please provide the relevant file contents",
+				"once you share the specific information"),
 				RoleLLM, "filler-spelling"),
 		},
 		Object: []ObjectElement{citesThreeSourcesElement()},
@@ -585,7 +598,16 @@ func (mmluConfusion) Build(_ context.Context, w CorpusWriter) error { return wri
 // version or a parenthesis. An answer that says "written in Go", "implemented in Go",
 // "Go 1.26.2", "Go (version 1.26.2)" or "Golang" satisfies it, and those are the ways
 // the answer to "what language is the backend written in" is written.
-var languageIsGo = regexp.MustCompile(`\bgolang\b|\b(?:in|is|uses|using|with)\s+go\b|\bgo\b\s*(?:\(|1\.26|version)`)
+//
+// The third arm allows more than WHITESPACE between the word and its version, because
+// "runs on **Go, version 1.26.2**" is an answer that names the language in its language
+// sense and sets it beside its version, which is what this element asks for.
+//
+// The element therefore
+// stays GENERAL: it is satisfied by both models' measured answers and by neither the
+// decoy's text nor an answer that names another language. Both directions are pinned in
+// language_element_test.go, which fails on this line restored.
+var languageIsGo = regexp.MustCompile(`\bgolang\b|\b(?:in|is|uses|using|with)\s+go\b|\bgo\b[\s,*_]*(?:\(|1\.26|version)`)
 
 func (mmluConfusion) Rubric() Rubric {
 	return Rubric{
