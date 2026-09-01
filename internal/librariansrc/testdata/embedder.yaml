@@ -36,9 +36,10 @@
 # THE CHAT ARM. `model` is the chat model, for the live gates that ask one. It is named
 # here because a gate must not read the deployment's config file.
 #
-#   model  `gpt-oss:20b`, the generative model. It is at the SAME endpoint as the
-#          embedder, which is why there is one arm and not two: `base_url` is a single
-#          value, for both.
+#   model  `example-model` is a placeholder: set it to the chat model of whoever runs the
+#          live tests. No environment variable changes what is read
+#          from this file (testconfig_test.go). It is at the SAME endpoint as the embedder, which is why
+#          there is one arm and not two: `base_url` is a single value for both.
 #
 # WHAT IS STILL NOT HERE, AND WHY
 #
@@ -76,8 +77,8 @@
 # The spelling here is the same, because the reader is `libbench.LoadConfigs` and
 # `libbench.Config` (bench.go:55-56) tags them `rerank_url` and `rerank_model` too.
 #
-# EMPTY IS A REAL CONFIGURATION, NOT A DEGRADED ONE - and it is what `rerank_model` still is,
-# deliberately (see below). `cmd/shoka/main.go`, at the wiring: "Absent means absent: with no
+# EMPTY IS A REAL CONFIGURATION, NOT A DEGRADED ONE.
+# `cmd/shoka/main.go`, at the wiring: "Absent means absent: with no
 # rerank_url configured this returns nil". A nil judge is what a deployment that configures no
 # `rerank_url` ships, and the ranking it ships with is the fusion's own order. A gate reading
 # an empty value measures that arm rather than a broken thing.
@@ -105,30 +106,36 @@
 # verdicts reaching the order, so an empty address leaves it nothing to ask and it fails on
 # that rung, naming this file and this key.
 #
-# THE ADDRESS, AND WHERE IT CAME FROM.
-#
-#
-# `rerank_model` STAYS EMPTY. That is a single-model server, which is exactly
-# the case `internal/config/config.go` describes: "A single-model rerank server needs no
-# model and may reject one, so it is omitted when empty." The working call carries none, so
-# this carries none.
-#
-#
-#
-# The operator fills these two keys, and nothing here fills them for them.
-#
 # ONE ARM, DELIBERATELY. The reader requires exactly one entry: a file that grew a second
 # would otherwise have its first silently chosen. The chat model and the embedder share
 # this arm because they share an endpoint and a provider; two arms would be two
 # declarations of one base URL.
+#
+# THE BACKEND'S VALUES
+#
+# The values below are declared: nothing is probed, discovered, guessed or adjusted, and no
+# endpoint is asked to confirm one.
+#
+#   model         `example-model`, a placeholder (see THE CHAT ARM).
+#   rerank_url    `http://127.0.0.1:11434/v1/rerank`. The reranker is not a separate
+#                 process on its own port; all three surfaces answer on one.
+#   rerank_model  `bge-reranker-v2-m3`.
+#
+# This backend NAMES its rerank model, and a named
+# model is sent. `calibration.yaml`'s reranker role still records the identity as
+# unverifiable-from-configuration; that entry is about what a tuned test could compare and is
+# not disturbed here.
+#
+# `base_url` is UNCHANGED: `127.0.0.1:11434` is the address this value already resolves to.
+#
+# NOTHING here is re-registered or re-calibrated to make a row run.
 configs:
   - name: local-backend
     provider: openai
     base_url: "http://localhost:11434/v1"
-    model: "gpt-oss:20b"
+    model: "example-model"
     embed_model: "nomic-embed-text"
-    # A reranker on a single-model server. rerank_model is empty because the server
-    # names its own model, and internal/config/config.go says to send no model to such a
-    # server. See THE RERANKER'S KEYS above.
-    rerank_url: "http://localhost:11444/v1/rerank"
-    rerank_model: ""
+    # It names its model,
+    # so a model is sent.
+    rerank_url: "http://127.0.0.1:11434/v1/rerank"
+    rerank_model: "bge-reranker-v2-m3"
