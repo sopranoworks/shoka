@@ -242,6 +242,21 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 		t.Fatalf("LIVE GATE FAIL: empty answer (raw=%q)", truncateLive(rec.RawAnswer, 200))
 	}
 	assertJudgeAnswered(t, "smoke", rec)
+	// WHOSE text the assertions below are about, said out loud on both outcomes, and
+	// refused when it is not the model's. The argument is at liveBackendObservedItsSubject:
+	// on a detector-carried refusal `Empty`, `StrippedClean` and the citation check are all
+	// vacuously satisfied by a string no chat template produced, so a PASS here would be a
+	// pass of this row's subject against text the configured model did not write.
+	if sayWhatWasGraded(t, "smoke", rec); !liveBackendObservedItsSubject(rec) {
+		t.Errorf("LIVE GATE FAIL: this row's subject went UNOBSERVED — the model issued its "+
+			"searches, the coverage rule stopped the loop, and the answer graded below is "+
+			"Shoka's own not-found statement rather than the configured model's output.\n"+
+			"Nothing is implicated by this: the detector fired correctly and the backend "+
+			"answered every request. What is missing is a model answer to judge, and "+
+			"`stripped_clean` is tuned to this model's chat template, so passing on a "+
+			"string that template never touched would report a check that did not happen.\n"+
+			"answer: %q", truncateLive(rec.Answer, 300))
+	}
 	if !rec.StrippedClean {
 		t.Errorf("LIVE GATE FAIL: control tokens / harmony markup leaked in caller-facing answer: %q", truncateLive(rec.Answer, 200))
 	}
@@ -339,7 +354,18 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 	}
 	var rec libbench.TrialRecord
 	const attempts = 3
+	// void counts the draws that produced nothing of the model's to grade — the detector
+	// ended them, so the rubric's every element is false because nothing was written
+	// rather than because the tie-break failed. See temporalDrawOutcome: this is the same
+	// category as the empty answer redrawn just below, and it is counted rather than
+	// merely skipped so that an all-void run can say what it did not observe instead of
+	// naming a selection regression the run produced no evidence for.
+	void := 0
+	// taken is how many draws were actually spent. The loop stops early on a correct
+	// draw, so it is not `attempts`, and the census below needs the real number.
+	taken := 0
 	for i := 0; i < attempts; i++ {
+		taken++
 		ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
 		if derr := libbench.CanonicalizeBackendState(ctx, displace); derr != nil {
 			cancel()
@@ -352,6 +378,13 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 		}
 		if rec.Empty {
 			t.Logf("%s draw %d/%d returned an empty answer (transient cold-start); redrawing", caseName, i+1, attempts)
+			continue
+		}
+		if sayWhatWasGraded(t, caseName, rec); temporalDrawOutcome(rec) == drawVoid {
+			void++
+			t.Logf("%s draw %d/%d is VOID, not failed: the coverage rule ended it, so there is "+
+				"no synthesis of the model's for this rubric to weigh; redrawing",
+				caseName, i+1, attempts)
 			continue
 		}
 		t.Logf("%s draw %d/%d: correct=%v details=%v", caseName, i+1, attempts, rec.Grade.Correct, rec.Grade.Details)
@@ -368,6 +401,22 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 	}
 	if rec.Empty {
 		t.Fatalf("%s GATE: answer still empty after %d draws (backend instability, not the tie-break)", caseName, attempts)
+	}
+	// The draw census, printed on every outcome. `attempts` bounds the draws TAKEN, not
+	// the draws that could be graded, so the verdict below may rest on fewer independent
+	// states than the three this gate's design claims — and a reader has to be told which.
+	// The bound is deliberately not raised to guarantee three gradeable draws: each draw
+	// is a live evaluation of somebody's machine, and `manifest/never.md` refuses "retry
+	// until it behaves" as much as it refuses a long occupation.
+	t.Logf("%s draws: %d taken of %d, %d void (the coverage rule ended them), %d gradeable — "+
+		"the verdict below rests on the gradeable ones", caseName, taken, attempts, void, taken-void)
+	if void == attempts {
+		t.Fatalf("%s GATE: this row's subject went UNOBSERVED — all %d draws were ended by the "+
+			"coverage rule, so every answer graded was Shoka's own not-found statement and no "+
+			"synthesis of the model's was produced.\nThis is NOT a tie-break regression and the "+
+			"read paths below say nothing about selection: the model's queries found no covered "+
+			"terms, the detector stopped the loop, and there was nothing for the rubric to weigh.",
+			caseName, attempts)
 	}
 	if !rec.Grade.Correct {
 		t.Errorf("%s GATE FAIL: rubric failed on EVERY independent state draw (%d draws, state "+
