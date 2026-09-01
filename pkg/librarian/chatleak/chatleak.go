@@ -85,10 +85,35 @@ var forms = []form{
 	// 4. Bare harmony routing to a function tool. `to=functions.<name>` is harmony
 	//    syntax, never prose; strip it through its trailing json arguments.
 	{"bare-routing", regexp.MustCompile(`(?s)\s*(?:commentary|analysis)?\s*to=functions\.\w+.*$`), true},
-	// 5. A chat-template control token — `<|end|>`, `<|channel|>`, anything of that
-	//    shape. It is swept LAST so the four passes above take their whole artifact
-	//    first and this takes only what they left standing.
-	{controlTokenForm, regexp.MustCompile(`<\|[^|]*\|>`), true},
+	// 5. A chat-template control token, in either of the two shapes measured against the
+	//    two models in scope. It is swept LAST so the four passes above take their whole
+	//    artifact first and this takes only what they left standing.
+	//
+	//    `<|…|>` — `<|end|>`, `<|channel|>`, anything of that shape.
+	//
+	//    `<think>…</think>` — the reasoning channel, added 2026-09-01. It is the SAME
+	//    fact at a different spelling: a delimiter the chat template puts around output
+	//    that was never meant for the caller. Measured, not assumed — the same request
+	//    answered twice against the configured backend, once as the deployment serves it
+	//    and once asking the server not to parse the channel out:
+	//
+	//      reasoning parsed out (the default): message keys are role, content,
+	//      reasoning_content — the block is a SIBLING FIELD and `content` is clean.
+	//      Shoka never reads that field (llm/openai.go's fromOpenAIMessage takes Content
+	//      and ToolCalls), so nothing reaches the caller.
+	//
+	//      reasoning left in place: message keys are role, content — and `content` opens
+	//      `"<think>\nWe need answer user: …"` and runs 2010 bytes through `</think>`
+	//      into the answer. No `<|` anywhere in it.
+	//
+	//    So the block is what this template leaves behind, and a deployment that does not
+	//    parse it hands it to the caller. The paired alternative comes first so Strip
+	//    takes the whole block rather than leaving its body behind between two cut tags;
+	//    the unterminated alternative takes a block whose close never arrived, to end, as
+	//    the angle-channel form above does for the same reason; the bare alternative then
+	//    takes an orphaned closing tag.
+	//    reports/2026-09-01-k-calibrate-the-llm-role.md §2.1.
+	{controlTokenForm, regexp.MustCompile(`(?s)\s*<think>.*?</think>|\s*<think>.*$|</?think>|<\|[^|]*\|>`), true},
 
 	// --- reported, never removed -------------------------------------------------
 	// 6. A bracketed harmony keyword with no routing syntax at all: the exact form

@@ -202,7 +202,29 @@ func (synthesis6Doc) Rubric() Rubric {
 		Elements: []RubricElement{
 			FormElement("non_empty", nonEmpty),
 			TunedTo(FormElement("stripped_clean", noLeak), RoleLLM, "control-token-leak"),
-			TunedTo(FormLacks("not_filler", "what would you like to know", "i'm ready to help", "i am ready to help"),
+			// The alternatives are one per SPELLING, and the file that says which model
+			// each was transcribed from is testdata/calibration.yaml. The first three are
+			// greetings; the last three are the second model's way of filling, which is
+			// not a greeting at all — it explains that it was given nothing and asks for
+			// input. Measured 2026-09-01 against the configured backend with this case's
+			// own shape of question and no documents:
+			//
+			//   "I am unable to answer this question because no corpus of files has been
+			//    provided in your prompt. … Please provide the relevant file contents,
+			//    text excerpts, or upload the documents … Once you share the specific
+			//    information regarding the deployment pipeline, review process, and
+			//    release cadence, I can summarize the details …"
+			//
+			// None of the first three alternatives is in it, which is what "a model that
+			// says something else defeats them without doing anything wrong" looks like
+			// when it happens. The three added are long enough that an answer written
+			// from documents does not carry them.
+			// reports/2026-09-01-k-calibrate-the-llm-role.md §2.2.
+			TunedTo(FormLacks("not_filler",
+				"what would you like to know", "i'm ready to help", "i am ready to help",
+				"no corpus of files has been provided",
+				"please provide the relevant file contents",
+				"once you share the specific information"),
 				RoleLLM, "filler-spelling"),
 		},
 		Object: []ObjectElement{citesThreeSourcesElement()},
@@ -601,7 +623,21 @@ func (mmluConfusion) Build(_ context.Context, w CorpusWriter) error { return wri
 // version or a parenthesis. An answer that says "written in Go", "implemented in Go",
 // "Go 1.26.2", "Go (version 1.26.2)" or "Golang" satisfies it, and those are the ways
 // the answer to "what language is the backend written in" is written.
-var languageIsGo = regexp.MustCompile(`\bgolang\b|\b(?:in|is|uses|using|with)\s+go\b|\bgo\b\s*(?:\(|1\.26|version)`)
+//
+// CORRECTED 2026-09-01. The third arm required the version to follow the word with
+// nothing but WHITESPACE between them, so it returned false on "runs on **Go, version
+// 1.26.2**" — an answer that names the language in its language sense and sets it beside
+// its version, which is what this element asks for. That was the only subject red of the
+// 2026-09-01 ladder run (`reports/2026-09-01-j-the-twelve-on-the-new-backend.md` §3).
+//
+// What changed is the SEPARATOR, not the vocabulary: a comma and the emphasis characters
+// an answer marks the name up with may now stand between the two halves of the one
+// construction. No verb was added — "runs on" is still not a spelling this knows, and
+// adding it is the fix `1136f31` §4 and `45921af` §4 both refused. The element therefore
+// stays GENERAL: it is satisfied by both models' measured answers and by neither the
+// decoy's text nor an answer that names another language. Both directions are pinned in
+// language_element_test.go, which fails on this line restored.
+var languageIsGo = regexp.MustCompile(`\bgolang\b|\b(?:in|is|uses|using|with)\s+go\b|\bgo\b[\s,*_]*(?:\(|1\.26|version)`)
 
 func (mmluConfusion) Rubric() Rubric {
 	return Rubric{

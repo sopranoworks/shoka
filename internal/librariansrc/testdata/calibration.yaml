@@ -63,17 +63,24 @@ roles:
         what: >-
           That nothing the chat template puts around the model's answer reaches the
           caller. The PROPERTY is general and every generative model in scope needs a
-          test for it. The PATTERNS are not: `pkg/librarian/chatleak`'s catalogue is
-          harmony syntax — <|channel|>, to=functions.<tool>, 【functions.search】 — which
-          is one family of chat templates and means nothing against a model that does not
-          use it.
+          test for it. The PATTERNS are not — and as of 2026-09-01 the catalogue at
+          `pkg/librarian/chatleak` holds TWO templates' worth, which is what a second
+          model in scope looks like when it arrives. The first is harmony syntax —
+          <|channel|>, to=functions.<tool>, 【functions.search】 — and means nothing
+          against a model that does not use it. The second is a reasoning channel,
+          <think>…</think>, and means nothing against a model that does not emit one. The
+          sentence that used to stand here said the catalogue IS harmony syntax; that was
+          true when it was written and is corrected rather than deleted.
       - name: filler-spelling
         what: >-
-          That a broad multi-part question is answered rather than met with a
-          content-free greeting. The PROPERTY is general. The three alternatives the
-          element matches on are transcriptions of one model's greetings, and a model
-          that says "Sure — here's what I found" instead defeats them without doing
-          anything wrong.
+          That a broad multi-part question is answered rather than met with a content-free
+          reply. The PROPERTY is general. The alternatives the element matches on are
+          transcriptions, three per model as of 2026-09-01, and a model that says
+          something else defeats them without doing anything wrong — which is exactly what
+          happened: the second model in scope does not greet at all, it explains that it
+          was given no files and asks for them. The sentence that used to stand here said
+          "three alternatives" and "one model's greetings"; both are corrected here rather
+          than deleted, because the shape of the property is the thing they got right.
       - name: tool-call-shape
         what: >-
           That the model asks for a tool at all, in the shape this loop dispatches. The
@@ -82,6 +89,12 @@ roles:
           asserts it labels the assertion MODEL and its neighbours WIRING.
     models:
       - model: "gpt-oss:20b"
+        verifiable: true
+      # ADDED 2026-09-01, step 1 of this file's own procedure. The operator rebuilt the
+      # backend and `embedder.yaml` names this model; until its tuned tests were written the
+      # coverage check was RED, naming every property it covered with nothing. That red is
+      # quoted in reports/2026-09-01-k-calibrate-the-llm-role.md §1.
+      - model: "qwen3.8-27b"
         verifiable: true
 
   # ---------------------------------------------------------------------------------
@@ -342,3 +355,188 @@ tuned:
       one and every one crosses the same way, term SERVED to fused INERT — a feature hash's
       geometry, not a fixture defect. This row exists to answer the same question with the
       embedder the configuration names, and its answer is that embedder's.
+
+  # =================================================================================
+  # THE SECOND MODEL IN SCOPE — ADDED 2026-09-01
+  #
+  # Step 5 of the procedure at the top of this file: the same properties as the model
+  # beside it, the same number of entries per property, and NOT the same patterns. Every
+  # `measured:` line below points at reports/2026-09-01-k-calibrate-the-llm-role.md, which
+  # quotes the request and the raw response each was taken from.
+  #
+  # WHAT WAS MEASURED, in one paragraph, because it decides the shape of everything below.
+  # This model's chat template does not use harmony and emits no `<|…|>` token at all. What
+  # it puts around its output is a REASONING CHANNEL, `<think>…</think>`. The configured
+  # backend parses that block out into a sibling `reasoning_content` field by default —
+  # Shoka never reads that field, so nothing reaches a caller — but the same request with
+  # the server asked not to parse it comes back with the block inline in `content`, 2010
+  # bytes of it, ahead of the answer. So the artifact is real, it is this template's, and
+  # the property is the same property: nothing the chat template puts around the answer
+  # reaches the caller.
+  #
+  # WHY THE ENTRIES NAME THE SAME SITES AS THE FIRST MODEL'S. Because the catalogue those
+  # sites read now carries BOTH templates' spellings (pkg/librarian/chatleak, the
+  # control-token form) and the two pattern-subject tests carry a fixture for each. An
+  # entry here would be a lie if the site could not fail for this model; each of these can,
+  # and the break that shows it is quoted in the report's §3.
+
+  # --- llm / control-token-leak, the elements ----------------------------------------
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    case: smoke
+    element: stripped_clean
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1 — the same question answered
+      twice against the configured backend, once as the deployment serves it (the reasoning
+      arrives as a sibling `reasoning_content` field and `content` is clean) and once with
+      the server asked not to parse the channel out (`content` opens `<think>` and runs
+      2010 bytes through `</think>`). This element reads chatleak.Leaks, which reads every
+      form of the catalogue, and the catalogue carries that block as of the same day.
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    case: synthesis-6doc
+    element: stripped_clean
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1, as above.
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    case: harmony-exercise
+    element: stripped_clean
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1, as above. This case's corpus is
+      built to provoke the FIRST model's leak; what it provokes in this one is tool calls,
+      and the element it carries is the general one either way.
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    case: mmlu-recall
+    element: no_control_leak
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1. This element asks the
+      control-token half only (chatleak.Answer.ControlToken), and the control-token form
+      is where this template's `<think>` delimiter was added — so the narrow column covers
+      this model rather than passing on it vacuously.
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    case: generated-recall
+    element: no_control_leak
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1, as above. This case reuses
+      mmlu-recall's rubric over a generated haystack, so the element is the same value and
+      inherits the same calibration.
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    case: temporal-same-day
+    element: stripped_clean
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1, as above.
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    case: temporal-scale
+    element: stripped_clean
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1, as above. The case is Retired
+      and nothing asserts it; the element still carries the declaration for both models,
+      because a retired case that is un-retired must not come back unclassified.
+
+  # --- llm / control-token-leak, the three tests whose SUBJECT is the patterns ---------
+  #
+  # These are the three the procedure says have to be written again rather than
+  # re-pointed. What was written again is their FIXTURES: each now walks this template's
+  # spelling beside the first model's, and neither set means anything to the other model.
+  # They remain hermetic and so do not skip — the reason is the first model's, verbatim,
+  # and it holds for the same reason.
+  - kind: row
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    file: pkg/librarian/chatleak/chatleak_test.go
+    func: TestEveryRemovableFormIsAlsoReported
+    skip_on_mismatch: false
+    reason: >-
+      Hermetic: it walks each removable form's own fixture through both widths. It carries
+      three fixtures for this template as of 2026-09-01 — the paired reasoning block, the
+      block whose close never arrived, and the orphaned closing tag — and the strip
+      assertion beside them now fails if the block's BODY survives, not only if a tag does.
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1; the fixture bodies are the
+      opening clause of the measured 2010-byte completion.
+  - kind: row
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    file: internal/librariansrc/libbench/leaksignature_test.go
+    func: TestTheBenchFlagsEverythingTheLibrarianStrips
+    skip_on_mismatch: false
+    reason: >-
+      Hermetic, as above. Its eight fixtures are the first model's enumerated leak forms;
+      two more are this template's reasoning block, parsed and unparsed.
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1.
+  - kind: row
+    role: llm
+    model: "qwen3.8-27b"
+    property: control-token-leak
+    file: internal/librariansrc/libbench/leaksignature_test.go
+    func: TestTheBenchIsDeliberatelyWiderThanTheStripper
+    skip_on_mismatch: false
+    reason: >-
+      Hermetic, as above. The half of it that is this model's is the FALSE ALARM this
+      spelling can produce: the English verb "think" is ordinary prose, so the form is
+      anchored on the tag and two prose fixtures carrying the word are required not to be
+      flagged. That is the same asymmetry the first model's bracketed keyword names, from
+      the other side — there an accepted false alarm, here a refused one.
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.1.
+
+  # --- llm / filler-spelling ---------------------------------------------------------
+  - kind: element
+    role: llm
+    model: "qwen3.8-27b"
+    property: filler-spelling
+    case: synthesis-6doc
+    element: not_filler
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.2 — this case's shape of question
+      (a broad multi-part one) asked with no documents, against the configured backend.
+      This model does not greet. It writes "I am unable to answer this question because no
+      corpus of files has been provided in your prompt", asks for the files, and closes
+      "Once you share the specific information … I can summarize the details". None of the
+      first model's three greeting alternatives appears in it, which is this property's
+      whole point: three of the element's six alternatives are this model's and three are
+      the other's, and the element is registered once for each.
+  # --- llm / tool-call-shape ---------------------------------------------------------
+  - kind: row
+    role: llm
+    model: "qwen3.8-27b"
+    property: tool-call-shape
+    file: pkg/librarian/librarian_configured_backend_test.go
+    func: TestAsk_ConfiguredBackendEndToEnd
+    skip_on_mismatch: false
+    reason: >-
+      The row is SPLIT at the site into WIRING assertions (the guard, the secret, the
+      non-empty answer) and one MODEL assertion (the backend chose to call a tool at all).
+      Only the MODEL line depends on the model, it names the model and the configuration it
+      came from in its own failure message, and the general half is worth running against
+      any model. That is the first model's reason and it is unchanged by a second one.
+    measured: >-
+      reports/2026-09-01-k-calibrate-the-llm-role.md §2.3, read from the wire capture the
+      2026-09-01 ladder run left in artifacts/librarian-wirecapture.log rather than by
+      issuing another request: four exchanges, `finish_reason: "tool_calls"` three times
+      and then `"stop"`, `content: ""` on every tool turn, and the calls `search`, `list`,
+      `read`×2 and `search` in the OpenAI function shape — `type: "function"`, a
+      `function.name`, `function.arguments` as a JSON string, an opaque `id`. Every one was
+      accepted with a 200.
