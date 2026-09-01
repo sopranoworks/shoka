@@ -304,6 +304,50 @@ Cloudflare specifics above are just the concrete instance of the general rule:
 
 (This is an operator/edge-side configuration note; Shoka itself needs no change.)
 
+### claude.ai stops connecting after months of working — `400` at `/register`
+
+A connector that has worked for months can fail **the first time it re-registers**, which
+may be long after it was set up. The signature in the server log is a complete, healthy
+discovery followed by a single rejected registration:
+
+```
+mcp initialize received … auth rejected reason=missing-bearer … status=401   ← normal probe
+oauth discovery served document=protected_resource_metadata                  ← normal
+oauth discovery served document=authorization_server_metadata registration_mode=dcr
+oauth register rejected error=invalid_client_metadata reason=non-public-auth-method
+```
+
+There is **no `/authorize` after it** — the client never gets a `client_id`, so there is
+nothing to sign in with, and claude.ai reports a generic sign-in failure that names
+neither the endpoint nor the reason.
+
+**Cause (fixed in the server; upgrade is the remedy).** Between 2026-06-20 and this fix,
+the AS metadata advertised `client_secret_basic` / `client_secret_post` — correctly, since
+the token endpoint accepts them from **confidential pre-issued clients** — while
+`/register` still accepted only `token_endpoint_auth_method: "none"` and refused anything
+else with `400 invalid_client_metadata`. A conformant client that picked an advertised
+method was turned away. Existing connectors were unaffected because a registered client
+**never re-reads the AS metadata**: the contradiction only fires on a *fresh* registration.
+`/register` now downgrades such a request to a public client (contract § 3.1), so the
+registration succeeds and the flow continues.
+
+**Why it surfaces so long afterwards.** DCR runs only when the client has no usable
+`client_id` — the connector is newly added, re-added, or its stored registration was
+rejected. Ordinary re-authorization (`/authorize` + `/token` with the stored `client_id`)
+never touches `/register`. A connector can therefore rotate refresh tokens for months
+across restarts and reboots without once exercising the registration path.
+
+**What ends a long-lived session** is usually the refresh chain, not the access token:
+refresh handles are single-use and rotate, so a rotation whose *response* never reaches
+the client (a dropped connection, an edge 5xx, a restart mid-request) leaves the client
+holding a handle the server has already rotated past. Every later refresh is then
+`invalid_grant` — look for `oauth token rejected … reason=refresh-unknown-or-rotated` — and the
+client falls back to a full re-authorization, which is what lands on `/register`.
+
+**After the upgrade**, the old token series is orphaned (the client will never present a
+valid handle for it again); revoke it from the web UI (Settings → OAuth) whenever
+convenient. The connector's fresh registration replaces it.
+
 ## Configuration reference
 
 Configuration is a YAML file (Source: `internal/config/config.go`). A fully
@@ -1081,6 +1125,7 @@ upgrade compatibility policy.
 | `write_file`/`delete_file` returns a conflict | Another writer changed the file since you read it. Re-read to get the current `etag` (the content-SHA-256 token), pass it as `if_match`, then retry (contract § 5). |
 | Webhook never arrives | Check the hook's `events` includes the event, the `url` is reachable, and server logs (delivery is best-effort: 2 attempts, then logged failure). |
 | Port already in use on startup | Another process holds `server.http.listen` or an `server.mcp.*.listen`; change the port or stop the other process. |
+| A long-working claude.ai connector stops connecting; log shows `oauth register rejected … reason=non-public-auth-method` and no `/authorize` after it | A pre-fix build refused a confidential `token_endpoint_auth_method` that the AS metadata itself advertises, so the client could not register. Upgrade: `/register` now downgrades such a request to a public client. (See "Connecting clients"; contract § 3.1.) |
 
 ## Sources
 
