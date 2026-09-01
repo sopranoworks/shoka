@@ -103,6 +103,23 @@ type Citation struct {
 	//
 	// False for every status but absent: a real document the loop never opened is a
 	// weaker fault with its own status, not a fabrication.
+	//
+	// # The two facts it reads, stated 2026-09-01
+	//
+	// It is `Status == absent` AND `claimed`: no document stands at the path the answer
+	// wrote, and at least one place the answer wrote it was the answer speaking rather
+	// than a name carried out of a document it quoted. It does NOT ask whether the
+	// answer named a document the run READ, and it must not — that question has no
+	// answer short of matching part of one filename against part of another, which is
+	// the widening corpusPath's own comment refuses.
+	//
+	// The distinction matters because the second question is the one a reader of a gate
+	// failure asks. On 2026-09-01 an answer cited `gityard-note-009.md` while having
+	// read `reports/2026-07-22-gityard-note-009.md`, and this flag was true. Both facts
+	// it reads were true of that answer, and both are what a caller needs: the path
+	// leads nowhere, and the answer offered it in its own voice. That the answer had
+	// read a document whose name ENDS that way is a third fact, it is not this one, and
+	// no object here holds it.
 	Fabricated bool `json:"fabricated,omitempty"`
 }
 
