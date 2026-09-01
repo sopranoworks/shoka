@@ -51,21 +51,32 @@ type SearchCoverage struct {
 	Present []string
 	Absent  []string
 
-	// IDFPresent is the most informative term the corpus HOLDS, and IDFAbsent is what
-	// a term it does not hold at all carries — both on the corpus's own instrument, the
-	// same inverse document frequency its ranker scores with. They are the pair
-	// Uncovered compares; see its doc for the measurement they were added on.
+	// IDFPresent is the most informative term the corpus HOLDS. IDFHalf is what a term
+	// occurring in HALF the corpus's documents would carry, and it is the BAR Uncovered
+	// compares IDFPresent against. IDFAbsent is what a term the corpus does not hold at
+	// all carries; it is carried because it is the natural top of a reader's scale,
+	// and it is not the bar — see Uncovered for why.
 	//
-	// Zero IDFAbsent means the scale was never measured — not that it is flat — and
-	// Uncovered refuses to compare against it. On the real path it cannot be zero:
-	// idf(df=0) is log(2N+2), positive for every corpus size including none.
+	// All three are on the corpus's own instrument, the same inverse document frequency
+	// its ranker scores with. No second notion of importance is introduced and no number
+	// is computed here: they arrive already measured.
+	//
+	// Zero IDFHalf means the bar was never computed — not that it is flat — and Uncovered
+	// refuses to compare against it. On the real path it cannot be zero: it is log 2 for
+	// every corpus size, including an empty one.
 	IDFPresent float64
 	IDFAbsent  float64
+	IDFHalf    float64
+
+	// IDFTop is what a term in exactly ONE document would carry — the ceiling for
+	// anything this corpus holds — and Uncovered reads it to decide whether the bar is a
+	// question this corpus can answer. On one or two documents no term can sit in a
+	// minority, so nothing could clear IDFHalf and a "no" there is not an observation.
+	IDFTop float64
 }
 
 // Uncovered reports that the corpus holds nothing this query is ABOUT: among the terms it
-// does hold, none carries more than half the information a term it does not hold at all
-// would carry.
+// does hold, none that MOST of the corpus does not use.
 //
 // # It used to read "NONE of the query's terms occur anywhere in the corpus"
 //
@@ -81,32 +92,81 @@ type SearchCoverage struct {
 // with the question as written defeats the rule without doing anything wrong. A detector
 // a correctly-working caller defeats is built on the wrong signal.
 //
-// # Why the comparison is halves, and why that is not a fitted constant
+// # IDFAbsent as the bar would be a SQUARE-ROOT LAW
 //
-// The scale is the QUESTION's own and this corpus's own: its top is what a term the corpus
-// does not hold would score (IDFAbsent), its bottom is what a term in every document
-// scores, which is ~0. The rule asks whether anything the corpus holds sits in the upper
-// half of that scale. No number is fitted to a df distribution — which is the defect of
-// an idf cut — and the same halving means different
-// document frequencies on corpora of different sizes, which is the point.
+// The comparison `2*IDFPresent <= IDFAbsent` reads as "the upper half of a scale
+// whose top is what an absent term would score". The description is accurate and the
+// arithmetic it hides is not what anyone would choose. idf(d) is log((N+1)/(d+0.5)), so
 //
-// The two sides are more than twenty times apart in the ratio the rule compares. The
-// alternative rules do worse: "any absent" fires on almost every real query because one
-// unusual word is normal, and "a majority absent" separates no better and needs a
+//	2*idf(d) > idf(0)   ==   (d+0.5)^2 < (N+1)/2
+//
+// — the corpus had to hold one of the query's terms in fewer than sqrt((N+1)/2)
+// DOCUMENTS. **Halving a logarithm takes a square root of a count.** A real answering word
+// sits at a fixed FRACTION of a corpus, whose idf tends to log(1/f), a constant, while
+// idf(0) = log(2N+2) grows without bound — so the bar outran it as a project grew.
+//
+// So under that bar a project of about a hundred documents reports that it holds
+// nothing a question is about, for a question it answers: a word that sits in about
+// a tenth of the documents already falls short of it. Below FOUR documents the
+// ceiling is under the floor and no query can be covered at all.
+//
+// # The bar is now what a term in HALF the documents would carry
+//
+// IDFHalf, computed by the producer from this corpus's own N on this corpus's own
+// instrument. In document terms the rule reads:
+//
+//	the corpus holds one of the query's terms that MOST of its documents do not use
+//
+// — a majority, not a threshold. It is scale-free, which is the property the old bar
+// lacked: the same question means the same thing at 4 documents and at 400.
+//
+// **Why this is not an idf cut**, which it resembles.
+// An idf cut is a value CHOSEN to separate two observed populations, and its defect is
+// being fitted to one corpus's df distribution. This bar is chosen by nothing: it is the
+// corpus's own median document frequency, and it is computed where the df table lives. No
+// number is written here or there — the value happens to be log 2 at every corpus size,
+// which is a property of the formula and the reason the bar is scale-free, and it is
+// stated as a fact rather than as a literal.
+//
+// The alternative rules do worse: "any absent" fires on almost every real query because
+// one unusual word is normal, and "a majority absent" separates no better and needs a
 // threshold.
+//
+// # This bar never refuses where log(2N+2)/2 would not
+//
+// A bar of log(2N+2)/2 is >= log 2 for every N >= 1 and equal at N = 1. So every search
+// that bar would call covered, this one calls covered. It is a property of the formula
+// and it is pinned (TestCoverage_TheNewBarNeverAddsARefusal).
+//
+// # And where the bar is not a question the corpus can answer, it is not asked
+//
+// A corpus of one or two documents has no minority for a term to sit in: nothing it holds
+// could clear IDFHalf. A comparison whose "yes" is unreachable does not return "no", it
+// returns nothing — the same hazard Known is carried for, and IDFHalf's own zero, arriving
+// a third time. So the half applies only where IDFTop, the ceiling for any term this
+// corpus HOLDS, itself clears the bar. Below that only "no term present at all" decides,
+// which is what makes a two-document project answer questions about its own contents.
+//
+// # What it cannot do, said rather than hidden
+//
+// On three documents df is in {1,2,3} and a function word in one of them is
+// indistinguishable from a content word in one of them; no rule reading only document
+// frequency separates them. What makes that acceptable: a corpus no larger than the
+// serving window is handed to the answerer WHOLE, so there is nothing left to search for
+// and the refusal is the model's to make in its own words. The detector's premise — that
+// more searching might find something — is false there.
 //
 // # It is a DISJUNCTION, and the first half is the old rule verbatim
 //
 // "No term present at all" is uncovered whatever the scale says. That half needs no idf,
 // so it decides with no number invented for it.
 //
-// The second half needs the scale to have been MEASURED, which is why it asks IDFAbsent to
-// be positive. On the real path it always is: idf(df=0) is log(2N+2), positive for any
-// corpus including an empty one. Zero therefore means "nobody filled this in" — a
-// hand-built value, an older producer, a wrapper that copied the counts and not the scale
-// — and a comparison against a scale that was never measured must not be readable as the
-// firing condition. That is the same hazard Known exists for, arriving through a field
-// instead of through a capability.
+// The second half needs the bar to have been MEASURED, which is why it asks IDFHalf to be
+// positive. On the real path it always is: it is log 2 for any corpus including an empty
+// one. Zero therefore means "nobody filled this in" — a hand-built value, an older
+// producer, a wrapper that copied the counts and not the bar — and a comparison against a
+// bar that was never computed must not be readable as the firing condition. That is the
+// same hazard Known exists for, arriving through a field instead of through a capability.
 //
 // It is false when the coverage is not Known, so an unmeasurable search never counts as
 // uncovered.
@@ -117,7 +177,10 @@ func (c SearchCoverage) Uncovered() bool {
 	if c.Covered == 0 {
 		return true
 	}
-	return c.IDFAbsent > 0 && 2*c.IDFPresent <= c.IDFAbsent
+	if c.IDFHalf <= 0 || c.IDFTop <= c.IDFHalf {
+		return false
+	}
+	return c.IDFPresent <= c.IDFHalf
 }
 
 // CoveredFraction is the share of the query's terms the corpus contains. It is what the

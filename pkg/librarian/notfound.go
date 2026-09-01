@@ -28,8 +28,14 @@ import (
 // # The decision, in one sentence
 //
 // The loop declines when MORE THAN ONE of the attempt's measured searches found, among the
-// terms its corpus holds, none carrying more than half the information a term the corpus
-// does not hold at all would carry.
+// terms its corpus holds, none that MOST of that corpus's documents do not use.
+//
+// The second clause is not "none carrying more than half the information a term the corpus
+// does not hold at all would carry". That reading is a square-root law: it requires a term
+// in fewer than sqrt((N+1)/2) documents, so a real 113-document project would decline a
+// question it answers and a project of three or fewer would decline everything. The bar is
+// this corpus's own median document frequency. See SearchCoverage.Uncovered for the
+// measurement.
 //
 // It reads coverage and nothing else. The three other facts the answer carries were
 // considered and are deliberately NOT read:
