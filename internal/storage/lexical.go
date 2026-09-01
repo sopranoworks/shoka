@@ -669,6 +669,24 @@ func coverageOf(src termSource, qterms []string) TermCoverage {
 	// function of df and every absent term has df 0 — so one call answers it, and no
 	// constant enters.
 	cov.IDFAbsent = idfForDF(src, 0)
+	// What a term occurring in HALF this corpus's documents would carry: the point at
+	// which a term stops telling most documents apart. It is the bar the informativeness
+	// rule compares against (pkg/librarian/coverage.go, SearchCoverage.Uncovered), and it
+	// is computed here, from this corpus's own document count, on this corpus's own
+	// instrument — so no number reaches the consumer and no constant enters.
+	//
+	// It happens to be ln 2 for every corpus size, because idf(d) is log((N+1)/(d+0.5))
+	// and the half-point puts (d+0.5) at (N+1)/2. That is a property of the formula and a
+	// reason the bar is scale-free; it is NOT a licence to write the number down, here or
+	// anywhere. If the ranker's idf changes, this moves with it and the consumer does not.
+	cov.IDFHalf = idfForDFf(src, float64(nOf(src))/2)
+	// What a term in exactly ONE document would carry: the most any term this corpus
+	// HOLDS can possibly carry. It is not a second bar — it is what says whether the bar
+	// is a question this corpus can answer at all. A corpus of one or two documents has
+	// no minority for a term to sit in, so nothing it holds could clear IDFHalf, and a
+	// "no" from a comparison whose yes is unreachable is an absent measurement rather
+	// than a positive one. Same instrument, same source, one more call.
+	cov.IDFTop = idfForDF(src, 1)
 	seen := map[string]bool{}
 	for _, t := range qterms {
 		if seen[t] {
@@ -689,6 +707,13 @@ func coverageOf(src termSource, qterms []string) TermCoverage {
 		}
 	}
 	return cov
+}
+
+// nOf is the corpus's document count, which is the half of termSource.corpus() this file
+// asks for by name rather than by discarding the other return value at four call sites.
+func nOf(src termSource) int {
+	n, _ := src.corpus()
+	return n
 }
 
 func (st *lexicalStats) corpus() (int, float64) { return st.n, st.avgdl }
@@ -759,10 +784,17 @@ func idfOf(src termSource, term string) float64 {
 // caller that needs what a df it does NOT have a term for would score — coverageOf, for
 // the top of a question's own scale — asks for it directly instead of looking up a term
 // chosen for having no postings.
-func idfForDF(src termSource, df int) float64 {
+func idfForDF(src termSource, df int) float64 { return idfForDFf(src, float64(df)) }
+
+// idfForDFf is idfForDF over a df that need not be a whole document.
+//
+// It exists for ONE caller — coverageOf, asking what a term in HALF this corpus's documents
+// would carry — and half of an odd document count is not an integer. Rounding it would make
+// the answer depend on the parity of N, which is not a property of anything. The formula is
+// written once, here, and idfForDF is this with a whole df.
+func idfForDFf(src termSource, df float64) float64 {
 	n, _ := src.corpus()
-	d := float64(df)
-	return math.Log(1 + (float64(n)-d+0.5)/(d+0.5))
+	return math.Log(1 + (float64(n)-df+0.5)/(df+0.5))
 }
 
 // score returns a document's BM25 score for the query terms; 0 means no term matched.

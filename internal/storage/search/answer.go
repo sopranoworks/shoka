@@ -120,6 +120,41 @@ type Coverage struct {
 	// when Known is false, where they mean nothing, exactly as the slices do.
 	IDFPresent float64
 	IDFAbsent  float64
+
+	// IDFHalf is what a term occurring in HALF this corpus's documents would carry, on
+	// the same instrument. It is the bar the informativeness rule compares IDFPresent
+	// against, and it says, in the ranker's own units, "most of the corpus does not use
+	// this word".
+	//
+	// # Why the bar is not IDFAbsent, added 2026-09-02
+	//
+	// It was, and that was a square-root law nobody chose. idf(d) is log((N+1)/(d+0.5)),
+	// so `2*IDFPresent > IDFAbsent` is exactly `(d+0.5)^2 < (N+1)/2` — the corpus must
+	// hold one of the query's terms in fewer than sqrt((N+1)/2) DOCUMENTS. Halving a
+	// logarithm takes a square root of a count, and a real answering word sits at a fixed
+	// FRACTION of the corpus, so the bar outruns it as the corpus grows: measured over
+	// test_data's own rohrpost-dev, "What is the recommended agent harness?" is covered at
+	// 5 documents and uncovered at 10, 20, 40, 80 and all 113, where `recommended` sits at
+	// df 13 against a ceiling of 7.05. Below four documents nothing could clear it at all.
+	//
+	// IDFHalf is scale-free: it is this corpus's own median document frequency, so the
+	// question it poses — is the best present term in a minority of documents — means the
+	// same thing at every size. It is ALSO the reason no number appears in the consumer:
+	// the producer computes it from N through idfForDFf.
+	//
+	// Zero means the bar was never computed — a hand-built value, an older producer, a
+	// wrapper that copied the counts and not the scale — and the rule refuses to compare
+	// against it, exactly as Known and IDFAbsent already require. On the real path it
+	// cannot be zero for any corpus.
+	IDFHalf float64
+
+	// IDFTop is what a term in exactly ONE document would carry: the ceiling for any
+	// term this corpus HOLDS. It is carried so the rule can tell an answered question
+	// from an unanswerable one — on one or two documents nothing can sit in a minority,
+	// so no present term could clear IDFHalf and the comparison measures nothing. That
+	// is the hazard Known and IDFHalf are already carried for, arriving a third time:
+	// an input that cannot produce a "yes" must not be read as a "no".
+	IDFTop float64
 }
 
 // or is this coverage, or the other one when this is no measurement.

@@ -191,30 +191,30 @@ var liveGateRan atomic.Bool
 //
 // # UNDER WHAT CONDITION THIS ROW OBSERVES ITS SUBJECT — stated 2026-09-02
 //
-// **It observes the configured model's own prose if and only if the loop makes at most ONE
-// measured search**, and nothing in this repository makes that more likely.
+// **It observes the configured model's own prose unless the model issues two searches whose
+// words no single document of `smoke`'s three holds by itself.**
 //
-// The reason is `smoke`'s corpus, and it is not the model's choice of query.
-// `TestGate_SmokesCorpusAdmitsNoCoveredSearch` measures it: over three documents the most
-// informative term the corpus can hold — `fuigo`, in exactly one of them — carries idf
-// 0.9808 against an absent term's 2.0794, which is 47.2% of the question's own scale, and
-// `SearchCoverage.Uncovered` asks for more than half. **So no query against this corpus is
-// covered**, the case's own question and every paraphrase of its family included, and the
-// refusal rule fires on the second measured search whatever the model asks.
+// `TestGate_SmokesCorpusIsCoveredByItsOwnQuestion` measures it. Over three documents the
+// refusal rule's bar is this corpus's own median document frequency, so a search is covered
+// exactly when the query names a word occurring in ONE of the three — which the case's own
+// question does, and so does every paraphrase of its family, and so does `fuigo`. What the
+// 2026-09-01 run issued was `"toolchain instructions"` and `"toolchain"`, whose terms occur
+// nowhere in this corpus at all: that is the FIRST half of the rule, `Covered == 0`, and it
+// is right.
 //
-// So a RED from the check below is the expected outcome of any run in which the model
-// searched twice, and a GREEN says the model answered after one search or none. That is a
-// narrower claim than this row used to make and it is the true one; `manifest/always-hold.md`
-// §4 carries it beside the row's entry.
+// So a RED from the check below says the model asked twice in words this corpus does not
+// contain. It is a much weaker condition than the one recorded at `772ea188`, which was that
+// NO query against `smoke` could be covered — true of the rule as it then stood, and the rule
+// was what was wrong (`open.md` item S; `pkg/librarian`'s `SearchCoverage.Uncovered` carries
+// the argument and the measurement).
 //
-// **It is not called a sampling gate, because it is not sampling.** What varies is the
-// model's search COUNT, and the outcome is determined once that count is known.
+// **It is still not called a sampling gate.** The outcome is determined by the words the
+// model chose, and the row says which text it graded either way.
 //
-// Neither closing that would remove the condition is available: enlarging `smoke` past three
-// documents makes the rule satisfiable and is adjusting a fixture until a gate behaves, and
-// the coverage rule itself fired correctly. That a corpus of three or fewer documents can
-// produce no covered search at all is a statement about the PRODUCT and is recorded in
-// `manifest/open.md`, not fixed here.
+// Nothing about `smoke` was changed for this. Enlarging the case's corpus was refused at
+// `772ea188` and stays refused; what moved is the product's own rule, for reasons that have
+// nothing to do with this row — a real 113-document project was declining questions it
+// answers.
 func TestLibrarianGate_LiveBackend(t *testing.T) {
 	if !liveGateRan.CompareAndSwap(false, true) {
 		t.Skip("live-backend gate already exercised once in this process")
@@ -282,12 +282,11 @@ func TestLibrarianGate_LiveBackend(t *testing.T) {
 			"answered every request. What is missing is a model answer to judge, and "+
 			"`stripped_clean` is tuned to this model's chat template, so passing on a "+
 			"string that template never touched would report a check that did not happen.\n"+
-			"EXPECTED whenever the loop made two measured searches: smoke's corpus is three "+
-			"documents, and no query against it can be covered — its most informative term "+
-			"reaches 47.2%% of the question's own scale where the rule asks for more than "+
-			"half. See this row's doc comment and TestGate_SmokesCorpusAdmitsNoCoveredSearch. "+
-			"Retrying does not make it likelier; what would change it is the corpus or the "+
-			"rule, and neither is this row's to change.\n"+
+			"WHAT THIS MEANS ON THIS CORPUS: smoke is three documents, and a search against "+
+			"it is covered exactly when the query names a word occurring in ONE of them. So "+
+			"this red says the model asked twice in words the corpus does not contain — which "+
+			"is what happened on 2026-09-01 with \"toolchain instructions\" and \"toolchain\". "+
+			"See this row's doc comment and TestGate_SmokesCorpusIsCoveredByItsOwnQuestion.\n"+
 			"answer: %q", truncateLive(rec.Answer, 300))
 	}
 	if !rec.StrippedClean {
