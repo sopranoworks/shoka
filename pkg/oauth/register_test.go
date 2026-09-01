@@ -125,6 +125,47 @@ func TestRegister_IssuesPersistentPublicClient(t *testing.T) {
 	}
 }
 
+// A confidential token_endpoint_auth_method is DOWNGRADED to a public client, never
+// refused. The AS metadata advertises client_secret_basic / client_secret_post (for
+// PRE-ISSUED confidential clients, B-71 Stage 3), so a conformant DCR client may pick
+// one; RFC 7591 §3.2.1 makes the response authoritative, so registering it as public
+// and answering "none" is how the AS says which it got. Refusing was what dead-ended
+// the claude.ai connector on 2026-09-01 — it had nowhere to go from a 400 at /register.
+func TestRegister_DowngradesConfidentialAuthMethodToPublic(t *testing.T) {
+	for _, requested := range []string{"client_secret_basic", "client_secret_post"} {
+		t.Run(requested, func(t *testing.T) {
+			h := newTestAS(t)
+			h.trustDomain(t, "claude.ai") // Stage 2c: the redirect host must be trusted
+			body := `{"redirect_uris":["https://claude.ai/api/mcp/auth_callback"],` +
+				`"token_endpoint_auth_method":"` + requested + `",` +
+				`"grant_types":["authorization_code","refresh_token"],` +
+				`"response_types":["code"],"client_name":"Claude"}`
+			rec := h.register(t, body, "application/json")
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("want 201, got %d (%s)", rec.Code, rec.Body.String())
+			}
+			// The downgrade is a downgrade: no secret is issued, here or at rest.
+			if strings.Contains(rec.Body.String(), "client_secret") {
+				t.Fatalf("a downgraded registration must not emit a client_secret: %s", rec.Body.String())
+			}
+			var resp registrationResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if resp.TokenEndpointAuthMethod != "none" {
+				t.Fatalf("the response must tell the client it is public, got %q", resp.TokenEndpointAuthMethod)
+			}
+			got, err := h.store.GetClient(resp.ClientID)
+			if err != nil {
+				t.Fatalf("registered client not persisted/resolvable: %v", err)
+			}
+			if got.TokenEndpointAuthMethod != "none" {
+				t.Fatalf("the persisted client must be public, got %q", got.TokenEndpointAuthMethod)
+			}
+		})
+	}
+}
+
 // Bad client metadata is rejected with the RFC 7591 error codes.
 func TestRegister_RejectsBadMetadata(t *testing.T) {
 	cases := []struct {
@@ -137,7 +178,6 @@ func TestRegister_RejectsBadMetadata(t *testing.T) {
 		{"no redirect_uris", `{"token_endpoint_auth_method":"none"}`, "application/json", http.StatusBadRequest, "invalid_redirect_uri"},
 		{"malformed redirect_uri", `{"redirect_uris":["not a uri"]}`, "application/json", http.StatusBadRequest, "invalid_redirect_uri"},
 		{"relative redirect_uri", `{"redirect_uris":["/callback"]}`, "application/json", http.StatusBadRequest, "invalid_redirect_uri"},
-		{"confidential auth method", `{"redirect_uris":["https://a.example/cb"],"token_endpoint_auth_method":"client_secret_basic"}`, "application/json", http.StatusBadRequest, "invalid_client_metadata"},
 		{"unsupported grant", `{"redirect_uris":["https://a.example/cb"],"grant_types":["client_credentials"]}`, "application/json", http.StatusBadRequest, "invalid_client_metadata"},
 		{"unsupported response_type", `{"redirect_uris":["https://a.example/cb"],"response_types":["token"]}`, "application/json", http.StatusBadRequest, "invalid_client_metadata"},
 		{"not json", `redirect_uris=x`, "application/json", http.StatusBadRequest, "invalid_client_metadata"},
