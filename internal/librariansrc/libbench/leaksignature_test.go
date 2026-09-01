@@ -44,6 +44,15 @@ func TestTheBenchFlagsEverythingTheLibrarianStrips(t *testing.T) {
 			"The answer. to=functions.read {\"path\":\"a.md\"}"},
 		{"a trailing control token",
 			"The answer.<|end|>"},
+		// The reasoning channel, added 2026-09-01 with the second model in scope. The
+		// enumeration above is one template's; this is the other's, and it is the same
+		// fact — a delimiter the template puts around output the caller was never meant
+		// to see. The body is the measured completion's opening clause, quoted in full in
+		// reports/2026-09-01-k-calibrate-the-llm-role.md §2.1.
+		{"a reasoning block the server did not parse out",
+			"The answer.<think>\nWe need answer user: \"Two trains leave at the same time.\"</think>"},
+		{"a reasoning block whose close never arrived",
+			"The answer.<think>\nWe need answer user: the close never arrived"},
 	} {
 		if !chatleak.In(c.text).Strips() {
 			t.Fatalf("%s: the fixture no longer matches a removable form, so this test is "+
@@ -86,6 +95,12 @@ func TestTheBenchIsDeliberatelyWiderThanTheStripper(t *testing.T) {
 		"See 【docs/OPERATIONS.md†L12-L18】 for the procedure.",
 		"The commentary in the changelog explains why.",
 		"a | pipe and an <angle> bracket",
+		// Added 2026-09-01 with the reasoning-channel spelling. The English verb is the
+		// false alarm that spelling can produce, and it is the reason the form is
+		// anchored on the TAG — `<think>` — and never on the word: an answer that reasons
+		// aloud in prose is an answer, not a leak.
+		"I think the migration is complete, and the rebuild is at 60%.",
+		"The runbook says to think about the rollback before starting.",
 		"",
 	} {
 		if chatleak.In(ordinary).Leaks() {
@@ -131,6 +146,11 @@ func TestTheControlTokenQuestionIsAskedOnce(t *testing.T) {
 		{"<|start|>assistant", true, false},
 		{"an ordinary answer", false, false},
 		{"a | pipe and an <angle> bracket", false, false},
+		// The reasoning channel is a CONTROL TOKEN and is not harmony: two templates, one
+		// property, and the two columns the bench records stay apart. Added 2026-09-01.
+		{"The answer.<think>reasoning</think>", true, false},
+		{"The answer.</think>", true, false},
+		{"I think the answer is 42.", false, false},
 		{"【docs/OPERATIONS.md†L1-L2】", false, false},
 		{"The answer.【commentary】", false, true},
 	} {

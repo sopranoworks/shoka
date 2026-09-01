@@ -68,6 +68,16 @@ func TestEveryRemovableFormIsAlsoReported(t *testing.T) {
 		{"bracket-func", "Answer 【functions.search】"},
 		{"bare-routing", `Answer to=functions.read json {"x":1}`},
 		{controlTokenForm, "Answer <|end|>"},
+		// The control-token form carries two templates' spellings, so it needs a fixture
+		// for each: a `<|…|>` token above and the reasoning channel below. The three
+		// think fixtures are the paired block, the block whose close never arrived, and
+		// the orphaned tag — the three shapes the form's three think alternatives are
+		// for. Their body is the measured one, cut to its opening clause:
+		// reports/2026-09-01-k-calibrate-the-llm-role.md §2.1 quotes the 2010-byte
+		// completion this is taken from.
+		{controlTokenForm, "The answer.<think>\nWe need answer user: \"Two trains leave at the same time.\"</think>"},
+		{controlTokenForm, "The answer.<think>\nWe need answer user: the close never arrived"},
+		{controlTokenForm, "The answer.</think>"},
 	} {
 		a := In(c.text)
 		if !a.Strips() {
@@ -80,7 +90,8 @@ func TestEveryRemovableFormIsAlsoReported(t *testing.T) {
 		if len(removals) == 0 {
 			t.Errorf("%s: Strips() is true and Strip() removed nothing: %q", c.form, c.text)
 		}
-		if strings.Contains(stripped, "functions") || strings.Contains(stripped, "<|") {
+		if strings.Contains(stripped, "functions") || strings.Contains(stripped, "<|") ||
+			strings.Contains(stripped, "think>") || strings.Contains(stripped, "We need answer user") {
 			t.Errorf("%s: the leak survives the strip: %q", c.form, stripped)
 		}
 	}
