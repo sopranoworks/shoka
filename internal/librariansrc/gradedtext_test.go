@@ -233,17 +233,23 @@ func TestGate_ALiveRowSaysWhoseTextItGraded(t *testing.T) {
 // script's own text for the same reason. This is a weaker check than watching a call
 // happen and it is not offered as more: it establishes that the call site exists in the
 // row's body, not that it is reached on every path.
-func TestGate_BothLiveRowsAskWhoseTextTheyGraded(t *testing.T) {
+// liveGateFunctionBody is one function's source text out of librarian_livegate_test.go.
+//
+// It is package-level rather than a closure because two pins need it — this file's wiring
+// check and coveragereach_test.go's — and a second regexp for the same job is a second thing
+// to keep true.
+func liveGateFunctionBody(t *testing.T, fn string) string {
+	t.Helper()
 	src, err := os.ReadFile("librarian_livegate_test.go")
-	require.NoError(t, err, "the two rows live here; if this file moved, move this pin with it")
+	require.NoError(t, err, "the live rows live here; if this file moved, move these pins with it")
+	re := regexp.MustCompile(`(?ms)^func ` + regexp.QuoteMeta(fn) + `\(.*?\n^}`)
+	m := re.FindString(string(src))
+	require.NotEmpty(t, m, "%s is no longer declared in librarian_livegate_test.go", fn)
+	return m
+}
 
-	body := func(fn string) string {
-		t.Helper()
-		re := regexp.MustCompile(`(?ms)^func ` + regexp.QuoteMeta(fn) + `\(.*?\n^}`)
-		m := re.FindString(string(src))
-		require.NotEmpty(t, m, "%s is no longer declared in librarian_livegate_test.go", fn)
-		return m
-	}
+func TestGate_BothLiveRowsAskWhoseTextTheyGraded(t *testing.T) {
+	body := func(fn string) string { return liveGateFunctionBody(t, fn) }
 
 	for _, c := range []struct{ fn, calls, why string }{
 		{"TestLibrarianGate_LiveBackend", "sayWhatWasGraded",
