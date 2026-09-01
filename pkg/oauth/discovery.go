@@ -151,7 +151,9 @@ func AuthorizationServerMetadataHandler(cfg DiscoveryConfig) http.Handler {
 		// Advertise EXACTLY one registration posture. DCR mode →
 		// registration_endpoint, CIMD signal withheld; CIMD mode (default) → CIMD
 		// signal, registration_endpoint withheld. The two cannot coexist or Claude
-		// skips DCR. token_endpoint_auth_methods_supported stays ["none"] in both.
+		// skips DCR. token_endpoint_auth_methods_supported is the same list in both;
+		// it goes beyond ["none"] for confidential pre-issued clients, and /register
+		// DOWNGRADES a confidential request to a public client rather than refusing it.
 		mode := "cimd"
 		if cfg.advertiseDCR() {
 			md.RegistrationEndpoint = serverurl.RegistrationURL(base)

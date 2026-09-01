@@ -172,7 +172,7 @@ of being handed a static one.
   `code_challenge_methods_supported: ["S256"]`, and
   `client_id_metadata_document_supported: true`. When a request is unauthorized,
   the `401`'s `WWW-Authenticate: Bearer` challenge carries the **`resource_metadata`**
-  parameter (RFC 9728 § 5.1) pointing the client at the metadata document. A client
+  parameter (RFC 9728 §5.1) pointing the client at the metadata document. A client
   discovers every endpoint from these documents — **the contract names the documents
   by role and never a literal URL.** (Source: `internal/oauth/discovery.go:27-97`;
   `internal/auth/auth.go:43-49,141-152`.)
@@ -190,12 +190,23 @@ of being handed a static one.
   sole runtime source. (Source: `internal/oauth/cimd.go` `Verifier.SetTrustedSource`,
   `internal/oauth/discovery.go` `registration_mode`; `internal/storage/oauthstore`
   `TrustedDomain`; `internal/ui/manager.go` domain ops.)
+- **A DCR registration is always PUBLIC — a confidential request is downgraded, never
+  refused.** `/register` issues **no `client_secret`** and answers
+  `token_endpoint_auth_method: "none"`. A client that POSTs `client_secret_basic` or
+  `client_secret_post` is **registered as a public client and told so in the response**;
+  RFC 7591 §3.2.1 makes the registration response authoritative, so the client uses the
+  returned metadata. It is downgraded rather than rejected **because the AS legitimately
+  advertises those methods** for confidential pre-issued clients (below), and a conformant
+  client may pick one from that list — refusing it leaves the client with nowhere to go
+  and no way to connect. Confidential status is **operator-issued only** (it carries a
+  scope grant); it can never be obtained by asking for it at `/register`. (Source:
+  `pkg/oauth/register.go` `handleRegister`; `pkg/oauth/server.go`
+  `resolveAuthorizeClient` — `Confidential` is set only from a UI-issued entry.)
 - **Consent:** approval at `/authorize` is **per-domain**: the submitted credential is
   verified (hashed, constant-time) against the connecting client's domain's own stored
   consent, set by the operator in the web UI. A domain with **no per-domain consent**,
   or a client with **no domain entry** (and not a confidential client, below),
-  **cannot be approved** — there is **no global consent fallback** (the
-  `consent_credential` config key is retired). The consent value is stored hashed and never
+  **cannot be approved** — there is **no global consent fallback**. The consent value is stored hashed and never
   returned. (Source: `internal/oauth/server.go` `authorizeConsent`;
   `internal/storage/oauthstore` `VerifyConsent`.)
 - **Confidential pre-issued clients (Client ID + Secret):** the operator
