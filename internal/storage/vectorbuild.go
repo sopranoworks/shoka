@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 // embedInputVersion identifies how chunk text is presented to the embedder before
@@ -76,21 +78,106 @@ func isOfficialEndpoint(cfg *VectorIndexConfig) bool {
 	return cfg.BaseURL == "" || isOfficialHost(hostOf(cfg.BaseURL))
 }
 
-// deriveMaxBytes computes the chunk-size bound from the configured embedder's
-// input-token limit: explicit override → per-provider default (official
-// text-embedding-3 = 8191) → conservative fallback. Converted to bytes with the
-// stated chars-per-token ratio and margin. Verified by TestDeriveMaxBytes.
-func deriveMaxBytes(cfg *VectorIndexConfig) int {
-	toks := cfg.MaxInputTokens
-	if toks <= 0 {
-		switch {
-		case isOfficialEndpoint(cfg) && strings.HasPrefix(cfg.Model, "text-embedding-3"):
-			toks = 8191
-		default:
-			toks = fallbackMaxTokens
+// inputAskBudget bounds the WHOLE ask — every metadata GET and every probe request — so
+// that installing a vector configuration cannot hang on an endpoint.
+//
+// It is not measured and it is not a timeout anyone tuned: it is a statement that a
+// backend which cannot answer one metadata read and one embedding request in this long is
+// not a backend an index build would have finished against either. Exceeding it costs the
+// blind fallback bound, which is exactly where this rung stood before it was asked.
+const inputAskBudget = 30 * time.Second
+
+// inputBound is the chunk-size bound and where it came from. The source is carried rather
+// than reconstructed because a wrong bound is diagnosed by knowing which rung supplied it,
+// and every rung answers with the same number shape.
+type inputBound struct {
+	MaxBytes int
+	Tokens   int // 0 when the bound is a size the endpoint accepted rather than a limit
+	Source   string
+}
+
+// deriveInputBound ASKS the configured embedder what it will take, and derives the
+// chunk-size bound from the answer.
+//
+// # The ladder
+//
+//  1. `max_input_tokens`. The operator's answer, and it outranks the endpoint: an operator
+//     who set it knows something the endpoint is not saying — a truncating backend, a
+//     shared context, a proxy. It is the FIRST rung, so nothing below it is even asked,
+//     and that is what keeps it no harder to use than it was.
+//  2. The endpoint's own METADATA (llm.InputCapacityAsker.StatedInputCapacity). Nothing is
+//     sent to be embedded. On the backend this was written against it answers nothing —
+//     which is a measurement, not a shortcoming of the read.
+//  3. A PUBLISHED NAME, for a managed API only. This is the former vendor branch, and the
+//     condition it now carries is the one that makes a table legitimate at all: the name
+//     must be a stable identifier, which is what isOfficialEndpoint already decides here.
+//     The 8191 itself lives beside the chat window's table in llm, so there is one home
+//     for "what a vendor publishes about a model" and no second copy.
+//  4. A PROBE (llm.InputCapacityAsker.ProbeInputCapacity), asked about exactly the size
+//     this would otherwise have chunked at. This is the rung the whole change is for: the
+//     endpoint is asked a question at construction instead of being handed a document and
+//     refusing it.
+//  5. The conservative FALLBACK, unchanged, for an endpoint that answered nothing at all.
+//
+// # A wrong answer here is corrected, not fatal
+//
+// Rungs 3 and 5 can still overstate — a local runtime serving a model NAMED
+// text-embedding-3, an endpoint that answers nothing and takes less than the fallback
+// assumes. What happens then is what happened before this existed and no worse: the file
+// is refused and re-split at a bound the refusal gives (embedNarrowed). Asking first
+// removes the need for that in the common case; it does not remove the case, which is why
+// the narrowing stays.
+func deriveInputBound(cfg *VectorIndexConfig) inputBound {
+	bytesFor := func(toks int) inputBound {
+		return inputBound{MaxBytes: int(float64(toks) * charsPerToken * maxBytesSafetyMargin), Tokens: toks}
+	}
+
+	if cfg.MaxInputTokens > 0 {
+		b := bytesFor(cfg.MaxInputTokens)
+		b.Source = llm.InputSourceConfig
+		return b
+	}
+
+	asker, _ := cfg.Embedder.(llm.InputCapacityAsker)
+	ctx, cancel := context.WithTimeout(context.Background(), inputAskBudget)
+	defer cancel()
+
+	if asker != nil {
+		if c := asker.StatedInputCapacity(ctx); c.Tokens > 0 {
+			b := bytesFor(c.Tokens)
+			b.Source = c.Source
+			return b
 		}
 	}
-	return int(float64(toks) * charsPerToken * maxBytesSafetyMargin)
+	if isOfficialEndpoint(cfg) {
+		if toks, ok := llm.ManagedEmbedderInput(cfg.Model); ok {
+			b := bytesFor(toks)
+			b.Source = llm.InputSourceTable
+			return b
+		}
+	}
+
+	blind := bytesFor(fallbackMaxTokens)
+	if asker != nil {
+		switch c := asker.ProbeInputCapacity(ctx, blind.MaxBytes); {
+		case c.Tokens > 0:
+			b := bytesFor(c.Tokens)
+			b.Source = c.Source
+			return b
+		case c.Bytes > 0:
+			// A size the endpoint took. It is not a limit and is not converted into
+			// one: what is known is that this many bytes were accepted.
+			return inputBound{MaxBytes: c.Bytes, Source: c.Source}
+		}
+	}
+	blind.Source = llm.InputSourceFallback
+	return blind
+}
+
+// deriveMaxBytes is deriveInputBound's number alone, for the callers that want the bound
+// and not the story of where it came from.
+func deriveMaxBytes(cfg *VectorIndexConfig) int {
+	return deriveInputBound(cfg).MaxBytes
 }
 
 func minSimilarity(cfg *VectorIndexConfig) float64 {
