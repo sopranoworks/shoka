@@ -376,6 +376,17 @@ func (s *FSGitStorage) vectorForRead(namespace, projectName string) *vectorindex
 	}
 	st, err := vectorindex.Open(s.vectorPath(namespace, projectName))
 	if err != nil {
+		if errors.Is(err, vectorindex.ErrSchemaMismatch) {
+			// The one refusal Open makes on a CONDITION rather than on damage, and the
+			// one the sweep's discard cannot name for itself: the store never opened,
+			// so there is nothing to read its conditions from. It is named here, once
+			// per open attempt, with the stored version read straight off the file.
+			s.log().Warn("vector index rebuild: build condition changed",
+				"field", "schema_version",
+				"old", vectorindex.StoredSchemaVersion(s.vectorPath(namespace, projectName)),
+				"new", vectorindex.CurrentSchemaVersion,
+				"namespace", namespace, "project", projectName)
+		}
 		return nil
 	}
 	s.vecStores[key] = st
@@ -564,6 +575,13 @@ type vectorPending struct {
 	content []byte
 	chunks  []chunking.Chunk
 	cfg     *VectorIndexConfig
+	// layout is how each chunk was cut into windows for the embedder, one window set
+	// per chunk in chunk order, and texts is what was sent — one per window, across
+	// every chunk (chunkWindows). At the derived width every chunk is one window, so
+	// texts is the chunks' own texts; the vectors that come back map to layout by
+	// position either way.
+	layout [][]textWindow
+	texts  []string
 
 	dispatched bool
 	handles    []llm.Pending
@@ -584,12 +602,12 @@ func (p *vectorPending) ready() bool {
 	return true
 }
 
-// vectors waits for and joins the file's vectors, one per chunk in chunk order.
+// vectors waits for and joins the file's vectors, one per window in text order.
 func (p *vectorPending) vectors(ctx context.Context) ([]*vector.EvaluationVector, error) {
 	if !p.dispatched {
 		return p.vecs, p.err
 	}
-	out := make([]*vector.EvaluationVector, 0, len(p.chunks))
+	out := make([]*vector.EvaluationVector, 0, len(p.texts))
 	for _, h := range p.handles {
 		vs, err := h.Resolve(ctx)
 		if err != nil {
@@ -597,8 +615,8 @@ func (p *vectorPending) vectors(ctx context.Context) ([]*vector.EvaluationVector
 		}
 		out = append(out, vs...)
 	}
-	if len(out) != len(p.chunks) {
-		return nil, fmt.Errorf("vectorindex: embedder returned %d vectors for %d chunks", len(out), len(p.chunks))
+	if len(out) != len(p.texts) {
+		return nil, fmt.Errorf("vectorindex: embedder returned %d vectors for %d windows", len(out), len(p.texts))
 	}
 	return out, nil
 }
@@ -662,13 +680,18 @@ func (s *FSGitStorage) vectorSubmit(ctx context.Context, namespace, projectName,
 		}
 	}
 
-	p := &vectorPending{rel: rel, content: content, chunks: chunks, cfg: cfg}
+	// What is SENT, per chunk: its windows at the derived width — which is the width
+	// the splitter divided at, so every chunk is one window here and the texts are the
+	// chunks' own. The rule is the same one a narrower width applies (embedwindows.go);
+	// nothing branches on whether a chunk fits.
+	layout, texts := chunkWindows(chunks, maxBytes)
+	p := &vectorPending{rel: rel, content: content, chunks: chunks, cfg: cfg, layout: layout, texts: texts}
 	if d, ok := cfg.Embedder.(llm.Dispatcher); ok {
 		p.dispatched = true
-		p.handles = submitChunks(ctx, d, chunks)
+		p.handles = submitTexts(ctx, d, texts)
 		return p, nil
 	}
-	p.vecs, p.err = s.embedChunks(ctx, cfg, chunks)
+	p.vecs, p.err = s.embedTexts(ctx, cfg, texts)
 	return p, nil
 }
 
@@ -679,39 +702,49 @@ func (s *FSGitStorage) vectorSubmit(ctx context.Context, namespace, projectName,
 // progress broadcast follows so waiters wake deterministically.
 func (s *FSGitStorage) vectorWrite(ctx context.Context, namespace, projectName string, p *vectorPending) (int, error) {
 	defer s.notifyVecProgress()
-	rel, content, chunks, cfg := p.rel, p.content, p.chunks, p.cfg
+	rel, content, chunks, cfg, layout := p.rel, p.content, p.chunks, p.cfg, p.layout
 	vecs, err := p.vectors(ctx)
 	if err != nil {
 		// The endpoint may have said, in the refusal, what its own context is and what it
-		// counted. If it did, the bound this file was split at is wrong for this backend
-		// and the endpoint has just supplied everything needed to correct it — see
-		// embedNarrowed. If it did not, this is the failure it always was.
-		narrowChunks, narrowVecs, nerr := s.embedNarrowed(ctx, cfg, content, err)
+		// counted. If it did, the width this file was embedded at is wrong for this
+		// backend and the endpoint has just supplied everything needed to correct it —
+		// see embedNarrowed, which embeds the SAME chunks as windows at the width the
+		// refusal gives. If it did not, this is the failure it always was.
+		narrowLayout, narrowVecs, nerr := s.embedNarrowed(ctx, cfg, chunks, err)
 		if nerr != nil {
 			s.vecFailedEmbed.Add(1)
 			return 0, nerr
 		}
-		chunks, vecs = narrowChunks, narrowVecs
+		layout, vecs = narrowLayout, narrowVecs
 	}
 	dims := 0
 	cvs := make([]document.Chunk, 0, len(chunks))
 	// One reference for the one file this call indexes; every chunk below shares it.
 	file := document.NewFileRef(rel)
+	next := 0 // the next vector in vecs, which is one per window in layout order
 	for i, ch := range chunks {
-		dims = vecs[i].Width()
-		s.vecDimOnce.Do(func() { s.vecResolvedDims = vecs[i].Width() })
+		// The chunk's windows: each vector with where, within the chunk's SOURCE span,
+		// the text it is of begins. On the ordinary path that is one window at 0.
+		windows := make([]document.Window, len(layout[i]))
+		for j, w := range layout[i] {
+			off, length := sourceWindow(ch, w)
+			windows[j] = document.Window{Offset: off, Length: length, Vec: vecs[next]}
+			next++
+		}
+		dims = windows[0].Vec.Width()
+		s.vecDimOnce.Do(func() { s.vecResolvedDims = dims })
 		// Both spans, straight from the splitter. The byte span is what a search
 		// resolves a lexical position against; the line span is what a result
 		// reports. Neither is derived from the other here — deriving one would
 		// mean reading the document, which is the read the byte-span change exists
-		// to remove. The vector arrives with its norm settled by the embedder, and
-		// the store will write both.
+		// to remove. Each vector arrives with its norm settled by the embedder, and
+		// the store will write all of it.
 		sc, scErr := document.NewStoredChunk(file, ch.Ordinal, document.Span{
 			StartLine: ch.StartLine,
 			EndLine:   ch.EndLine,
 			StartByte: ch.StartByte,
 			EndByte:   ch.EndByte,
-		}, vecs[i], "")
+		}, windows, "")
 		if scErr != nil {
 			s.vecFailedEmbed.Add(1)
 			return dims, fmt.Errorf("vectorindex: chunk %d of %q: %w", ch.Ordinal, rel, scErr)
@@ -749,25 +782,22 @@ func (s *FSGitStorage) vectorWrite(ctx context.Context, namespace, projectName s
 	return dims, nil
 }
 
-// submitChunks hands a file's chunks to the dispatcher in batches of vectorEmbedBatch —
-// the same split embedChunks makes, so what travels in one request is unchanged; what
-// changes is that this returns with the requests taken and not yet answered. Behind a
-// provider without the array input the dispatcher sends one request per text, which is
-// what embedChunks's fallback sends too.
-func submitChunks(ctx context.Context, d llm.Dispatcher, chunks []chunking.Chunk) []llm.Pending {
-	handles := make([]llm.Pending, 0, (len(chunks)+vectorEmbedBatch-1)/vectorEmbedBatch)
-	for start := 0; start < len(chunks); start += vectorEmbedBatch {
-		end := min(start+vectorEmbedBatch, len(chunks))
-		texts := make([]string, 0, end-start)
-		for _, ch := range chunks[start:end] {
-			texts = append(texts, ch.Text)
-		}
-		handles = append(handles, d.Submit(ctx, texts))
+// submitTexts hands a file's window texts to the dispatcher in batches of
+// vectorEmbedBatch — the same split embedTexts makes, so what travels in one request is
+// unchanged; what changes is that this returns with the requests taken and not yet
+// answered. Behind a provider without the array input the dispatcher sends one request
+// per text, which is what embedTexts's fallback sends too.
+func submitTexts(ctx context.Context, d llm.Dispatcher, texts []string) []llm.Pending {
+	handles := make([]llm.Pending, 0, (len(texts)+vectorEmbedBatch-1)/vectorEmbedBatch)
+	for start := 0; start < len(texts); start += vectorEmbedBatch {
+		end := min(start+vectorEmbedBatch, len(texts))
+		handles = append(handles, d.Submit(ctx, texts[start:end]))
 	}
 	return handles
 }
 
-// vectorEmbedBatch is how many chunks travel in one embeddings request.
+// vectorEmbedBatch is how many texts — windows, one per chunk on the ordinary path —
+// travel in one embeddings request.
 //
 // It is a bound, not a target. Measured against this environment's ollama +
 // nomic-embed-text on a 1000-document corpus's own chunk texts, throughput rises from 7.4
@@ -778,20 +808,19 @@ func submitChunks(ctx context.Context, d llm.Dispatcher, chunks []chunking.Chunk
 // essentially all of the available gain.
 const vectorEmbedBatch = 16
 
-// embedChunks embeds a file's chunks and returns one vector per chunk, in chunk order.
+// embedTexts embeds a file's window texts and returns one vector per text, in order.
 //
 // It uses the embeddings endpoint's array input when the configured embedder offers it,
-// and falls back to one request per chunk otherwise. The two paths are interchangeable by
-// construction: the SAME chunk texts are sent in the SAME order either way, and the
-// vectors that come back are byte-identical (TestEmbedBatch_MatchesSingle pins that
-// against a live embedder). Batching changes what the transport carries, not what is
-// indexed.
-func (s *FSGitStorage) embedChunks(ctx context.Context, cfg *VectorIndexConfig, chunks []chunking.Chunk) ([]*vector.EvaluationVector, error) {
-	out := make([]*vector.EvaluationVector, len(chunks))
+// and falls back to one request per text otherwise. The two paths are interchangeable by
+// construction: the SAME texts are sent in the SAME order either way, and the vectors
+// that come back are byte-identical (TestEmbedBatch_MatchesSingle pins that against a
+// live embedder). Batching changes what the transport carries, not what is indexed.
+func (s *FSGitStorage) embedTexts(ctx context.Context, cfg *VectorIndexConfig, texts []string) ([]*vector.EvaluationVector, error) {
+	out := make([]*vector.EvaluationVector, len(texts))
 	batcher, canBatch := cfg.Embedder.(llm.BatchEmbedder)
 	if !canBatch {
-		for i, ch := range chunks {
-			vec, err := cfg.Embedder.Embed(ctx, ch.Text)
+		for i, text := range texts {
+			vec, err := cfg.Embedder.Embed(ctx, text)
 			if err != nil {
 				return nil, err
 			}
@@ -799,47 +828,52 @@ func (s *FSGitStorage) embedChunks(ctx context.Context, cfg *VectorIndexConfig, 
 		}
 		return out, nil
 	}
-	for start := 0; start < len(chunks); start += vectorEmbedBatch {
-		end := min(start+vectorEmbedBatch, len(chunks))
-		texts := make([]string, 0, end-start)
-		for _, ch := range chunks[start:end] {
-			texts = append(texts, ch.Text)
-		}
-		vecs, err := batcher.EmbedBatch(ctx, texts)
+	for start := 0; start < len(texts); start += vectorEmbedBatch {
+		end := min(start+vectorEmbedBatch, len(texts))
+		vecs, err := batcher.EmbedBatch(ctx, texts[start:end])
 		if err != nil {
 			return nil, err
 		}
-		if len(vecs) != len(texts) {
-			return nil, fmt.Errorf("vectorindex: embedder returned %d vectors for %d chunks", len(vecs), len(texts))
+		if len(vecs) != end-start {
+			return nil, fmt.Errorf("vectorindex: embedder returned %d vectors for %d windows", len(vecs), end-start)
 		}
 		copy(out[start:end], vecs)
 	}
 	return out, nil
 }
 
-// vectorNarrowAttempts bounds how many times one file is re-split against an endpoint that
-// keeps refusing it.
+// vectorNarrowAttempts bounds how many times one file is re-embedded, at a narrower
+// window, against an endpoint that keeps refusing it.
 //
-// It is not a tuning constant and it is not measured. Each attempt multiplies the bound by
+// It is not a tuning constant and it is not measured. Each attempt multiplies the width by
 // `maxBytesSafetyMargin × MaxTokens / PromptTokens`, and a refusal means
-// `PromptTokens > MaxTokens`, so every attempt's bound is strictly smaller than the last by
+// `PromptTokens > MaxTokens`, so every attempt's width is strictly smaller than the last by
 // at least the margin — the sequence converges, and this only says how long to let it.
 //
-// The FIRST attempt is exact whenever the chunk that was refused is the one the bound
-// produced, which is the case that produces the refusal: the endpoint counted that chunk,
-// the chunk's own byte length is known here, and the ratio between them is that text's own.
-// Later attempts exist for a file whose parts tokenize differently from each other, where
+// The FIRST attempt is exact whenever the text that was refused is the one the width
+// produced, which is the case that produces the refusal: the endpoint counted that text,
+// its own byte length is known here, and the ratio between them is that text's own. Later
+// attempts exist for a file whose parts tokenize differently from each other, where
 // correcting for one part leaves another still over. Three is where it stops, and a file
 // still refused after three fails exactly as it did before this existed, with the
 // endpoint's own numbers in the error.
 const vectorNarrowAttempts = 3
 
-// embedNarrowed re-splits ONE file at a bound derived from what the endpoint said, and
-// embeds it again.
+// embedNarrowed embeds ONE file's chunks again, as windows at a width derived from what
+// the endpoint said.
+//
+// # The chunks do not change
+//
+// Until 2026-09-02 this re-split the file at the narrower bound, so a refusal changed the
+// chunk set — more rows, and every ordinal after the first re-split one moved. Now the
+// chunks are the splitter's, unchanged, and what the narrower width changes is how each
+// is EMBEDDED: as overlapping windows of its text (embedwindows.go), so the chunk stays
+// one row carrying several vectors, and a passage inside it survives whole in some
+// window rather than being cut where the narrower bound fell.
 //
 // # What is derived, and from what
 //
-//	maxBytes' = len(refused chunk) × MaxTokens / PromptTokens × maxBytesSafetyMargin
+//	width' = len(refused text) × MaxTokens / PromptTokens × maxBytesSafetyMargin
 //
 // Every term on the right is either the endpoint's own statement about itself
 // (llm.InputTooLarge) or the length of the exact text it was given. **No number here comes
@@ -857,44 +891,44 @@ const vectorNarrowAttempts = 3
 // including the generic 500 the same backend answers a much larger input with, whose count
 // lives in prose and whose limit is a batch size rather than a context. There is nothing to
 // derive from, so the original error is returned unchanged and the file fails as it always
-// did. **A bound guessed at after a refusal is the same mistake as a bound guessed at
+// did. **A width guessed at after a refusal is the same mistake as a bound guessed at
 // before one**, and this refuses to make it twice.
 //
-// # It embeds one chunk per request
+// # It embeds one window per request
 //
 // Not for throughput — this path is the slow one by construction and it only runs for a
 // file that has already been refused. It is so the endpoint's count attributes to ONE known
 // text: a batch's refusal names a token count without saying which of sixteen inputs it
-// counted, and a ratio computed against the wrong length is a bound derived from nothing.
-func (s *FSGitStorage) embedNarrowed(ctx context.Context, cfg *VectorIndexConfig, content []byte, cause error) ([]chunking.Chunk, []*vector.EvaluationVector, error) {
+// counted, and a ratio computed against the wrong length is a width derived from nothing.
+func (s *FSGitStorage) embedNarrowed(ctx context.Context, cfg *VectorIndexConfig, chunks []chunking.Chunk, cause error) ([][]textWindow, []*vector.EvaluationVector, error) {
 	lim := llm.InputLimitFrom(cause)
 	if lim == nil {
 		return nil, nil, cause
 	}
-	bound := s.vectorMaxBytes()
+	width := s.vectorMaxBytes()
 	for attempt := 0; attempt < vectorNarrowAttempts; attempt++ {
 		// The denominator. The refusal names a token count; the length of the text that
 		// earned it is the caller's to know, and on the FIRST attempt it is not known —
 		// the refusal came back from a batch, which counts one of its inputs without
-		// saying which. The bound the file was split at is then the largest that text
-		// can have been, so it is used, and the estimate errs LARGE: it may not narrow
-		// enough. That is what the loop is for, and every attempt after this one is
-		// attributed exactly (embedChunksAttributed).
+		// saying which. The width the file was embedded at is then the largest that
+		// text can have been, so it is used, and the estimate errs LARGE: it may not
+		// narrow enough. That is what the loop is for, and every attempt after this one
+		// is attributed exactly (embedTextsAttributed).
 		refused := lim.RefusedBytes
 		if refused <= 0 {
-			refused = bound
+			refused = width
 		}
 		next := int(float64(refused) * float64(lim.MaxTokens) / float64(lim.PromptTokens) * maxBytesSafetyMargin)
-		if next <= 0 || (bound > 0 && next >= bound) {
+		if next <= 0 || (width > 0 && next >= width) {
 			return nil, nil, cause
 		}
-		bound = next
-		chunks := chunking.SplitHeadings(string(content), bound)
-		vecs, err := s.embedChunksAttributed(ctx, cfg, chunks)
+		width = next
+		layout, texts := chunkWindows(chunks, width)
+		vecs, err := s.embedTextsAttributed(ctx, cfg, texts)
 		if err == nil {
-			s.log().Info("vector index: a file was re-split at a bound the endpoint's own refusal gave",
-				"max_bytes", bound, "chunks", len(chunks))
-			return chunks, vecs, nil
+			s.log().Info("vector index: a file was embedded as windows at a width the endpoint's own refusal gave",
+				"width", width, "chunks", len(chunks), "windows", len(texts))
+			return layout, vecs, nil
 		}
 		again := llm.InputLimitFrom(err)
 		if again == nil {
@@ -905,21 +939,21 @@ func (s *FSGitStorage) embedNarrowed(ctx context.Context, cfg *VectorIndexConfig
 	return nil, nil, cause
 }
 
-// embedChunksAttributed embeds a file's chunks ONE PER REQUEST and, on a refusal that
-// states a limit, attaches the byte length of the exact text that was refused.
+// embedTextsAttributed embeds texts ONE PER REQUEST and, on a refusal that states a
+// limit, attaches the byte length of the exact text that was refused.
 //
 // That length is the one thing the endpoint cannot tell a caller and the caller always
 // knows, and without it the ratio in embedNarrowed has no denominator.
-func (s *FSGitStorage) embedChunksAttributed(ctx context.Context, cfg *VectorIndexConfig, chunks []chunking.Chunk) ([]*vector.EvaluationVector, error) {
-	out := make([]*vector.EvaluationVector, len(chunks))
-	for i, ch := range chunks {
-		vec, err := cfg.Embedder.Embed(ctx, ch.Text)
+func (s *FSGitStorage) embedTextsAttributed(ctx context.Context, cfg *VectorIndexConfig, texts []string) ([]*vector.EvaluationVector, error) {
+	out := make([]*vector.EvaluationVector, len(texts))
+	for i, text := range texts {
+		vec, err := cfg.Embedder.Embed(ctx, text)
 		if err != nil {
 			if lim := llm.InputLimitFrom(err); lim != nil {
 				return nil, &llm.InputTooLarge{
 					PromptTokens: lim.PromptTokens,
 					MaxTokens:    lim.MaxTokens,
-					RefusedBytes: len(ch.Text),
+					RefusedBytes: len(text),
 					Err:          err,
 				}
 			}
@@ -1015,13 +1049,15 @@ func (s *FSGitStorage) VectorSearch(ctx context.Context, namespace, projectName,
 func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, query document.Query) ([]VectorSearchResult, error) {
 	best := make(map[string]VectorSearchResult)
 	err := st.ForEachChunk(func(c document.Chunk) {
-		// A stored chunk arrives COMPLETE — its vector and the norm that was settled
-		// when it was embedded — or not at all: a record with no usable vector was
-		// refused at decode, so there is nothing here to guard. The comparison is one
-		// dot product; the judgement (a query of a different width, or a query with
-		// no vector at all) lives inside Cosine and yields NO similarity — the chunk
-		// is SKIPPED, never scored 0, because 0 is a real cosine.
-		sim, cerr := document.Cosine(query, c)
+		// A stored chunk arrives COMPLETE — its vectors and the norms that were settled
+		// when they were embedded — or not at all: a record with no usable vector was
+		// refused at decode, so there is nothing here to guard. The chunk is asked its
+		// similarity to the question and answers with the best of its windows — one dot
+		// product per window, and the maximum is the chunk's own; the judgement (a query
+		// of a different width, or a query with no vector at all) lives inside the
+		// chunk's Meets and yields NO similarity — the chunk is SKIPPED, never scored 0,
+		// because 0 is a real cosine.
+		_, sim, cerr := c.Meets(query.Vector())
 		if cerr != nil {
 			return
 		}
@@ -1097,7 +1133,11 @@ func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, quer
 	resolve, at := pos.Key() != "", pos.Span().StartLine
 	out := pathChunkView{Best: VectorSearchResult{Path: path}}
 	for _, c := range chunks {
-		sim, cerr := document.Cosine(query, c)
+		// The chunk's own answer to the question: the best of its windows, and the
+		// chunk with the window that won as its representative. It is THAT chunk that
+		// is kept — the one the ranking will compare by, and the one whose window
+		// offset the answer reports.
+		met, sim, cerr := c.Meets(query.Vector())
 		if cerr != nil {
 			// Not comparable — a query of a different width, or none at all. Found
 			// stays false, so the caller reports NO similarity rather than a
@@ -1105,14 +1145,14 @@ func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, quer
 			// here: decode refused its record.)
 			continue
 		}
-		span := c.Span()
+		span := met.Span()
 		if !out.Found || sim > out.Best.Similarity {
 			out.Best = VectorSearchResult{Path: path, Similarity: sim, StartLine: span.StartLine, EndLine: span.EndLine}
-			out.BestChunk = c
+			out.BestChunk = met
 			out.Found = true
 		}
 		if resolve && !out.Resolved && at >= span.StartLine && at < span.EndLine {
-			out.At = c
+			out.At = met
 			out.Resolved = true
 		}
 	}

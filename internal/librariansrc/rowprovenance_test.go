@@ -26,10 +26,10 @@ import (
 
 func TestRowProvenanceCrossesIntoTheHit(t *testing.T) {
 	lex, sim := 3.5, 0.75
-	chunk := 11
+	chunk, window := 11, 700
 	rows := []storage.SearchMatch{
 		{Path: "a.md", Snippet: "the literal", Offset: 4, Match: "exact",
-			Lexical: &lex, Similarity: &sim, ChunkOffset: &chunk},
+			Lexical: &lex, Similarity: &sim, ChunkOffset: &chunk, WindowOffset: &window},
 		{Path: "b.md", Snippet: "term hit", Offset: 0, Match: "lexical", Lexical: &lex},
 		{Path: "c.md", Snippet: "both ways", Offset: 9, Match: "both",
 			Lexical: &lex, Similarity: &sim},
@@ -51,6 +51,11 @@ func TestRowProvenanceCrossesIntoTheHit(t *testing.T) {
 	assert.Equal(t, &lex, hits[0].Lexical)
 	assert.Equal(t, &sim, hits[0].Similarity)
 	assert.Equal(t, &chunk, hits[0].ChunkOffset)
+	// And where within that chunk the passage that scored it begins (2026-09-02, one
+	// chunk, several vectors): carried on the same terms as ChunkOffset, and nil where
+	// the row carries nil.
+	assert.Equal(t, &window, hits[0].WindowOffset)
+	assert.Nil(t, hits[1].WindowOffset, "a row nothing measured crosses as absence")
 
 	// And the one transformation this function is allowed to make is unchanged: a
 	// semantic snippet is collapsed to one line, because "Other results" renders one hit

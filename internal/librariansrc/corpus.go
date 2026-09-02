@@ -426,7 +426,7 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 //	Resembles   HitResemblance, a pkg-side type; the same fact, in the module that can name it.
 //
 // And what it holds that Match also holds — Path, Snippet, Offset, Lexical, Similarity,
-// ChunkOffset, and now Match — is carried across one for one, which is what makes the
+// ChunkOffset, WindowOffset, and now Match — is carried across one for one, which is what makes the
 // conversion a translation and not a filter. The rule for this boundary is therefore not
 // "carry what the consumer wants" but "carry everything, and say why anything does not
 // cross"; before this commit the row's own provenance did not cross and nothing said so.
@@ -449,6 +449,9 @@ func hitsFromMatches(ms []storage.SearchMatch) []librarian.Hit {
 			// the substring's line. Carried for the reranker's second window; nothing
 			// reads it for display.
 			ChunkOffset: m.ChunkOffset,
+			// And where within that chunk the passage that scored it begins. Carried
+			// on the same terms; nothing past this boundary reads it yet.
+			WindowOffset: m.WindowOffset,
 		}
 		// How alike this row is to an earlier row of the same answer. Carried, not
 		// read: the adapter's job is that the fact is not lost at this boundary

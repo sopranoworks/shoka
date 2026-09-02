@@ -48,7 +48,7 @@ func rerankFixtureAt(t *testing.T, limit int, keys ...string) C {
 		v := make([]float64, len(keys))
 		v[i] = 1
 		ch, err := document.NewStoredChunk(document.NewFileRef(k), 0, document.Span{},
-			mustVec(v), "passage of "+k)
+			[]document.Window{{Vec: mustVec(v)}}, "passage of "+k)
 		require.NoError(t, err)
 		require.NoError(t, c.admit(ch, float64(len(keys)-i)))
 	}

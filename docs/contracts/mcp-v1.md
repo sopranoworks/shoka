@@ -586,7 +586,8 @@ Apply to every tool unless noted:
   > removed, and the guard stands.
 - **Output (`mode: "hybrid"`):** the same `matches` rows, each additionally
   carrying provenance (`match`), up to two orthogonal scores (`similarity`,
-  `lexical`) and a second position (`chunk_offset`), plus the answer-level
+  `lexical`), a second position (`chunk_offset`) and where within that part the
+  passage that scored it begins (`window_offset`), plus the answer-level
   `degraded` and `notice`:
   - `match` — provenance: `"exact"` (contained the query as a substring),
     `"semantic"` (surfaced by vector similarity), `"lexical"` (surfaced by term
@@ -602,6 +603,20 @@ Apply to every tool unless noted:
     never consulted. Absent when no part position was determined (nothing embedded,
     or the store was unreadable) — which is **not** the same as line `0`, an
     ordinary and common part start.
+  - <a id="clause-search-window-offset"></a>
+    `window_offset` — where, **within the best part**, the passage that produced
+    `similarity` begins: a 0-based **byte** offset from the part's own start. A part
+    the embedder takes whole is embedded as one window and carries `0`. A part the
+    embedder would not take whole is embedded as **overlapping windows** of its text
+    — the chunk stays one row, one `chunk_offset`, one `similarity` — and its
+    `similarity` is the **best** of its windows; this names the window that won. It
+    is decided where the question meets the chunk and carried, never re-derived by a
+    consumer. **Present exactly when `chunk_offset` is**, and absent — not `0` —
+    when no part was measured. What serves a part's text may grow it outward from
+    here instead of truncating it from the head; nothing does yet. Its scale is
+    bytes of the document's own text, the same unit `read_file` returns.
+    (Source: `internal/storage/document/chunk.go` (`Meets`, `WindowOffset`);
+    `internal/storage/search/answer.go` (`rows`).)
   - <a id="clause-search-lexical"></a>
     `lexical` — the file's BM25 score for the query's **terms**. Unbounded, so
     comparable only against other `lexical` values for the same query. Absent when

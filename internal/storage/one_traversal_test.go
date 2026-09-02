@@ -18,12 +18,23 @@ import (
 //
 // The norm is settled when a vector is created (the embedder's answer, the decoder's
 // read) and stored in the record, so the scan's per-chunk work is the dot product and
-// a division: document.Cosine, the one comparison. Reverting either loop to a form
-// that re-derives a norm — naming the raw values, or a fused pass that re-sums them —
-// would break no behaviour and no other assertion in this package (the number is
-// identical, which pkg/vector's TestCosineIsBitIdenticalToTheSettledNormForm asserts
-// to the bit) and would put a second accumulation over every stored vector in the
-// index back on every search.
+// a division per window, and the maximum over them: document.Chunk.Meets, the one
+// comparison a question makes of a chunk. Reverting either loop to a form that
+// re-derives a norm — naming the raw values, or a fused pass that re-sums them — would
+// break no behaviour and no other assertion in this package (the number is identical,
+// which pkg/vector's TestCosineIsBitIdenticalToTheSettledNormForm asserts to the bit)
+// and would put a second accumulation over every stored vector in the index back on
+// every search.
+//
+// RESTATED 2026-09-02 (one chunk, several vectors). It used to require that each loop
+// call document.Cosine — "the one comparison" — and forbid vector.Cosine. A chunk now
+// carries one vector per window and its similarity is the maximum over them, taken
+// INSIDE the chunk (document.Chunk.Meets) so that no loop outside it iterates the
+// windows or can forget to. So the one comparison a scan makes is Meets, and a scan that
+// called document.Cosine on a chunk would be comparing the question against ONE window —
+// the representative some earlier question chose, or the first — and silently scoring a
+// several-window chunk by the wrong vector. The prohibition is the same as before, one
+// level down: nothing in these loops names a component, a norm or a window.
 
 // scanLoops are the functions that read EVERY stored chunk of a file or of a project.
 // They are named individually rather than scanned for, because the property is about
@@ -65,13 +76,20 @@ func TestTheScanComputesNoNorm(t *testing.T) {
 				if pkg, ok := sel.X.(*ast.Ident); ok && (pkg.Name == "ranking" || pkg.Name == "vector" || pkg.Name == "document") {
 					calls[pkg.Name+"."+sel.Sel.Name] = true
 				}
+				// A method call on a chunk — `c.Meets(…)` — is named by its method,
+				// since the receiver is a local whose type the parser does not know.
+				if sel.Sel.Name == "Meets" {
+					calls["Chunk.Meets"] = true
+				}
 			}
 			return true
 		})
-		require.True(t, calls["document.Cosine"],
-			"%s must compare through the one Cosine", name)
+		require.True(t, calls["Chunk.Meets"],
+			"%s must ask the chunk its similarity (Meets); the maximum over a chunk's windows is the chunk's own", name)
+		require.False(t, calls["document.Cosine"],
+			"%s compares the question against ONE of a chunk's vectors; a chunk of several windows is then scored by the wrong one", name)
 		require.False(t, calls["vector.Cosine"],
-			"%s reaches past the wrapper; the one Cosine chunks compare through is document's", name)
+			"%s reaches past the chunk; the one comparison a question makes of a chunk is Meets", name)
 		require.False(t, calls["vector.New"],
 			"%s re-derives a norm the record already carries; that is the accumulation the stored norm removed", name)
 		require.False(t, calls["vector.Decoded"],

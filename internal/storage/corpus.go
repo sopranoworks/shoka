@@ -274,14 +274,16 @@ func (c *projectCorpus) Terms(q search.Q) (iter.Seq[search.Retrieved], search.Co
 // most the field's seats however many documents the term stream offered.
 func (c *projectCorpus) Locate(q search.Q, at document.Chunk) (document.Chunk, error) {
 	path := at.Key()
-	file := document.NewFileRef(path)
 	v := c.bestChunkFor(q, path)
 	if !v.Found {
-		return document.NewChunk(file, document.Part{}, 0, c.headText(path))
+		return document.NewChunk(document.NewFileRef(path), document.Part{}, 0, c.headText(path))
 	}
-	best := v.BestChunk
-	return document.NewStoredChunk(file, best.Part().Ordinal(), best.Span(), best.Vector(),
-		c.chunkText(path, best.Span()))
+	// The part the question chose, as it stands — its windows and the representative
+	// the question settled among them — carrying the words its span covers. It is not
+	// rebuilt through the constructor: a chunk of several windows rebuilt from the one
+	// vector a caller can see would be a one-window chunk that had forgotten which
+	// window won.
+	return v.BestChunk.Worded(c.chunkText(path, v.BestChunk.Span())), nil
 }
 
 // Compare is the corpus's own order over two documents, newest first — the port's side
@@ -346,7 +348,9 @@ func (c *projectCorpus) Meanings(_ context.Context, q search.Q) (iter.Seq[docume
 			if !v.Found {
 				continue
 			}
-			// The part it scored, carrying the vector it was scored by and NO words.
+			// The part it scored, carrying the vectors it was scored by — the window the
+			// question chose as its representative — and NO words. A chunk read from the
+			// store carries none, so it is offered as it was read rather than rebuilt.
 			//
 			// The words are a read of the file, and a read is what the cut comes
 			// before: this retrieval is `Cvec` of the expression, MMR selects `limit`
@@ -354,14 +358,7 @@ func (c *projectCorpus) Meanings(_ context.Context, q search.Q) (iter.Seq[docume
 			// document opened for an answer that mostly cannot hold it. They are read
 			// once, after the last selection, for what survived it
 			// (search.C.located) — which is also what the judge is shown.
-			best := v.BestChunk
-			at, cerr := document.NewStoredChunk(best.File(), best.Part().Ordinal(), best.Span(),
-				best.Vector(), "")
-			if cerr != nil {
-				c.s.log().Debug("meaning retrieval: part names nothing",
-					slog.String("path", r.Path), slog.String("reason", cerr.Error()))
-				continue
-			}
+			at := v.BestChunk
 			// What the retrieval RETURNED, kept as it handed it over: the part it
 			// scored and the cosine it measured. The part is `at` — the same value
 			// yielded to the gate — so the position the answer reports as this

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
-	"github.com/sopranoworks/shoka/internal/storage/document"
 )
 
 // ErrNotEmbedded is a question whose phrase has no vector: no embedder is configured,
@@ -402,17 +400,20 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 	cvec := qv.candidates(2*n, aPool)
 	var failed error
 	for at := range meanings {
-		// The evaluation is computed here, from the two vectors, rather than handed
-		// in by the retrieval: a candidate's number is the question's measurement of
-		// it, and there is no way to assert one. A part with no vector is not a
-		// meaning the scan could have returned, and if one arrives it is reported
-		// rather than scored.
-		sim, cerr := document.Cosine(qv, at)
+		// The evaluation is computed here — asked of the chunk, against the question's
+		// vector — rather than handed in by the retrieval: a candidate's number is the
+		// question's measurement of it, and there is no way to assert one. The chunk
+		// answers with the best of its windows and comes back with the window that won
+		// as its representative (document.Chunk.Meets); THAT chunk is what is admitted,
+		// so the vector MMR will compare it by is the one the question chose. A part with
+		// no vector is not a meaning the scan could have returned, and if one arrives it
+		// is reported rather than scored.
+		met, sim, cerr := at.Meets(qv.Vector())
 		if cerr != nil {
 			failed = fmt.Errorf("search: meaning candidate %q: %w", at.Key(), cerr)
 			break
 		}
-		if aerr := cvec.admit(at, sim); aerr != nil {
+		if aerr := cvec.admit(met, sim); aerr != nil {
 			if errors.Is(aerr, ErrNoSeat) {
 				// The half is full, and the retrieval hands its candidates back best
 				// first — so nothing further can enter, and the stream is abandoned

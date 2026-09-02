@@ -82,7 +82,7 @@ func TestTheOrderIsTheRankingsOwnOutput(t *testing.T) {
 		for _, p := range order {
 			ev, verr := vector.New(axis(dims, idx[p]))
 			require.NoError(t, verr)
-			part, perr := document.NewStoredChunk(document.NewFileRef(p), 0, document.Span{}, ev, "")
+			part, perr := document.NewStoredChunk(document.NewFileRef(p), 0, document.Span{}, []document.Window{{Vec: ev}}, "")
 			require.NoError(t, perr)
 			found = append(found, Retrieved{At: part, Score: float64(len(order) - len(found))})
 		}
