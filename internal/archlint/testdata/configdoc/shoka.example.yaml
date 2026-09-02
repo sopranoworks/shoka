@@ -1,0 +1,9 @@
+# The fixture's example file. It is padded to look like a document rather than a stub,
+# because the rule refuses to read a file too short to be one: a scanner pointed at an
+# empty file would report every key missing and call that a finding rather than a broken
+# detector.
+#
+# widget:
+#   in_the_example: ""     # named here, and the only widget key that is
+#
+# plain: ""                # a top-level leaf, named here
