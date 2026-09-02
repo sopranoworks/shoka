@@ -111,8 +111,9 @@ func newStandInSession(t *testing.T, caseName string, r *libbench.ServedReader, 
 		// that door EMBEDS THE QUERY. The bound is
 		// the test's own context, which ends when the test does (go test -timeout), so no
 		// duration is written into this file.
-		require.NoError(t, s.WaitVectorReady(t.Context(), standInNS, standInProject),
-			"the offline vector index did not become ready")
+		short, werr := s.WaitVectorReady(t.Context(), standInNS, standInProject)
+		require.NoError(t, werr, "the offline vector index did not become ready")
+		require.Zero(t, short, "the offline vector index is short %d document(s)", short)
 	}
 
 	// The production handler, over the production librarian, with the stand-in as its

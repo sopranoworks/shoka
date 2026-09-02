@@ -163,9 +163,9 @@ func TestVecReadyTransferOnRelocation(t *testing.T) {
 	oldKeyGone := func(t *testing.T, s *FSGitStorage) {
 		t.Helper()
 		s.vecStoreMu.Lock()
-		_, present := s.vecReady[projectKey("ns1", "old")]
+		_, present := s.vecPass[projectKey("ns1", "old")]
 		s.vecStoreMu.Unlock()
-		assert.False(t, present, "the stale old-key vecReady entry must be deleted, not left as garbage")
+		assert.False(t, present, "the stale old-key vecPass entry must be deleted, not left as garbage")
 	}
 
 	t.Run("rename_project", func(t *testing.T) {

@@ -153,9 +153,14 @@ func TestVectorIndex_TheBoundFollowsTheEndpointsStatedLimit(t *testing.T) {
 	s.StartVectorWorker(ctx, 0)
 	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
 	defer wcancel()
-	require.NoError(t, s.WaitVectorReady(wctx, "ns", "proj"),
-		"the project never became ready: a file the endpoint refused was not embedded again at a width "+
-			"the endpoint's own refusal gave, so the sweep aborted and readiness can never arrive")
+	short, werr := s.WaitVectorReady(wctx, "ns", "proj")
+	require.NoError(t, werr)
+	// An aborted pass concludes, so the wait RETURNS and
+	// says what it left: the assertion names how many
+	// documents are missing instead of timing out.
+	require.Zero(t, short,
+		"%d document(s) are missing from the index: a file the endpoint refused was not embedded "+
+			"again at a width the endpoint's own refusal gave", short)
 
 	_, _, embedded, failed, _, _ := s.VectorCounters()
 	assert.EqualValues(t, len(files), embedded, "not every file was stored")
@@ -218,7 +223,9 @@ func TestVectorIndex_TheNarrowingUsesTheLengthOfTheTextThatWasRefused(t *testing
 	s.StartVectorWorker(ctx, 0)
 	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
 	defer wcancel()
-	require.NoError(t, s.WaitVectorReady(wctx, "ns", "proj"),
+	short, werr := s.WaitVectorReady(wctx, "ns", "proj")
+	require.NoError(t, werr)
+	require.Zero(t, short,
 		"the file was never stored: the narrowing corrected against a length nobody measured "+
 			"instead of the length of the text the endpoint refused")
 
