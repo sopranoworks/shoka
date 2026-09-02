@@ -661,8 +661,16 @@ func (s *FSGitStorage) vectorWrite(ctx context.Context, namespace, projectName s
 	rel, content, chunks, cfg := p.rel, p.content, p.chunks, p.cfg
 	vecs, err := p.vectors(ctx)
 	if err != nil {
-		s.vecFailedEmbed.Add(1)
-		return 0, err
+		// The endpoint may have said, in the refusal, what its own context is and what it
+		// counted. If it did, the bound this file was split at is wrong for this backend
+		// and the endpoint has just supplied everything needed to correct it — see
+		// embedNarrowed. If it did not, this is the failure it always was.
+		narrowChunks, narrowVecs, nerr := s.embedNarrowed(ctx, cfg, content, err)
+		if nerr != nil {
+			s.vecFailedEmbed.Add(1)
+			return 0, nerr
+		}
+		chunks, vecs = narrowChunks, narrowVecs
 	}
 	dims := 0
 	cvs := make([]document.Chunk, 0, len(chunks))
@@ -784,6 +792,119 @@ func (s *FSGitStorage) embedChunks(ctx context.Context, cfg *VectorIndexConfig, 
 			return nil, fmt.Errorf("vectorindex: embedder returned %d vectors for %d chunks", len(vecs), len(texts))
 		}
 		copy(out[start:end], vecs)
+	}
+	return out, nil
+}
+
+// vectorNarrowAttempts bounds how many times one file is re-split against an endpoint that
+// keeps refusing it.
+//
+// It is not a tuning constant and it is not measured. Each attempt multiplies the bound by
+// `maxBytesSafetyMargin × MaxTokens / PromptTokens`, and a refusal means
+// `PromptTokens > MaxTokens`, so every attempt's bound is strictly smaller than the last by
+// at least the margin — the sequence converges, and this only says how long to let it.
+//
+// The FIRST attempt is exact whenever the chunk that was refused is the one the bound
+// produced, which is the case that produces the refusal: the endpoint counted that chunk,
+// the chunk's own byte length is known here, and the ratio between them is that text's own.
+// Later attempts exist for a file whose parts tokenize differently from each other, where
+// correcting for one part leaves another still over. Three is where it stops, and a file
+// still refused after three fails exactly as it did before this existed, with the
+// endpoint's own numbers in the error.
+const vectorNarrowAttempts = 3
+
+// embedNarrowed re-splits ONE file at a bound derived from what the endpoint said, and
+// embeds it again.
+//
+// # What is derived, and from what
+//
+//	maxBytes' = len(refused chunk) × MaxTokens / PromptTokens × maxBytesSafetyMargin
+//
+// Every term on the right is either the endpoint's own statement about itself
+// (llm.InputTooLarge) or the length of the exact text it was given. **No number here comes
+// from a measurement written into this repository**: the ratio is this file's own, computed
+// from this refusal, and a different backend or a different document derives a different
+// one. That is the same shape the readiness wait has — a bound that follows from what is
+// known rather than from a clock somebody chose.
+//
+// The margin is `maxBytesSafetyMargin`, unchanged and reused rather than re-picked: it is
+// already what stands between a derived bound and the limit it is derived from.
+//
+// # When the endpoint says nothing, this does nothing
+//
+// `llm.InputLimitFrom` reports nil for every error that does not carry the two fields —
+// including the generic 500 the same backend answers a much larger input with, whose count
+// lives in prose and whose limit is a batch size rather than a context. There is nothing to
+// derive from, so the original error is returned unchanged and the file fails as it always
+// did. **A bound guessed at after a refusal is the same mistake as a bound guessed at
+// before one**, and this refuses to make it twice.
+//
+// # It embeds one chunk per request
+//
+// Not for throughput — this path is the slow one by construction and it only runs for a
+// file that has already been refused. It is so the endpoint's count attributes to ONE known
+// text: a batch's refusal names a token count without saying which of sixteen inputs it
+// counted, and a ratio computed against the wrong length is a bound derived from nothing.
+func (s *FSGitStorage) embedNarrowed(ctx context.Context, cfg *VectorIndexConfig, content []byte, cause error) ([]chunking.Chunk, []*vector.EvaluationVector, error) {
+	lim := llm.InputLimitFrom(cause)
+	if lim == nil {
+		return nil, nil, cause
+	}
+	bound := s.vectorMaxBytes()
+	for attempt := 0; attempt < vectorNarrowAttempts; attempt++ {
+		// The denominator. The refusal names a token count; the length of the text that
+		// earned it is the caller's to know, and on the FIRST attempt it is not known —
+		// the refusal came back from a batch, which counts one of its inputs without
+		// saying which. The bound the file was split at is then the largest that text
+		// can have been, so it is used, and the estimate errs LARGE: it may not narrow
+		// enough. That is what the loop is for, and every attempt after this one is
+		// attributed exactly (embedChunksAttributed).
+		refused := lim.RefusedBytes
+		if refused <= 0 {
+			refused = bound
+		}
+		next := int(float64(refused) * float64(lim.MaxTokens) / float64(lim.PromptTokens) * maxBytesSafetyMargin)
+		if next <= 0 || (bound > 0 && next >= bound) {
+			return nil, nil, cause
+		}
+		bound = next
+		chunks := chunking.SplitHeadings(string(content), bound)
+		vecs, err := s.embedChunksAttributed(ctx, cfg, chunks)
+		if err == nil {
+			s.log().Info("vector index: a file was re-split at a bound the endpoint's own refusal gave",
+				"max_bytes", bound, "chunks", len(chunks))
+			return chunks, vecs, nil
+		}
+		again := llm.InputLimitFrom(err)
+		if again == nil {
+			return nil, nil, err
+		}
+		lim, cause = again, err
+	}
+	return nil, nil, cause
+}
+
+// embedChunksAttributed embeds a file's chunks ONE PER REQUEST and, on a refusal that
+// states a limit, attaches the byte length of the exact text that was refused.
+//
+// That length is the one thing the endpoint cannot tell a caller and the caller always
+// knows, and without it the ratio in embedNarrowed has no denominator.
+func (s *FSGitStorage) embedChunksAttributed(ctx context.Context, cfg *VectorIndexConfig, chunks []chunking.Chunk) ([]*vector.EvaluationVector, error) {
+	out := make([]*vector.EvaluationVector, len(chunks))
+	for i, ch := range chunks {
+		vec, err := cfg.Embedder.Embed(ctx, ch.Text)
+		if err != nil {
+			if lim := llm.InputLimitFrom(err); lim != nil {
+				return nil, &llm.InputTooLarge{
+					PromptTokens: lim.PromptTokens,
+					MaxTokens:    lim.MaxTokens,
+					RefusedBytes: len(ch.Text),
+					Err:          err,
+				}
+			}
+			return nil, err
+		}
+		out[i] = vec
 	}
 	return out, nil
 }
