@@ -88,7 +88,8 @@ func indexWaitStoreWith(t *testing.T, ctx context.Context, e *countingEmbedder, 
 func settle(t *testing.T, ctx context.Context, s *storage.FSGitStorage, ns string, projects ...string) {
 	t.Helper()
 	for _, p := range projects {
-		require.NoError(t, s.WaitVectorReady(ctx, ns, p), "settling %s/%s", ns, p)
+		_, werr := s.WaitVectorReady(ctx, ns, p)
+		require.NoError(t, werr, "settling %s/%s", ns, p)
 	}
 }
 
@@ -190,7 +191,7 @@ func TestTheWaitReadsItsOwnProjectsFlagAndNotTheSweepCount(t *testing.T) {
 	s.StartVectorWorker(ctx, 0)
 
 	done := make(chan error, 1)
-	go func() { done <- s.WaitVectorReady(ctx, ns, first) }()
+	go func() { _, werr := s.WaitVectorReady(ctx, ns, first); done <- werr }()
 	require.NoError(t, <-done, "the wait on %q did not return while %q was still blocked", first, second)
 
 	// And the second project is demonstrably still unfinished, so what answered the wait

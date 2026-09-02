@@ -122,7 +122,7 @@ func (s *FSGitStorage) SetVectorConfig(cfg *VectorIndexConfig) {
 	if oldCfg != nil && cfg != nil && oldCfg.Model != cfg.Model {
 		s.discardAllVectorStores()
 		s.vecStoreMu.Lock()
-		s.vecReady = make(map[string]bool)
+		s.vecPass = make(map[string]vecPassResult)
 		s.vecStoreMu.Unlock()
 		s.log().Info("vector index: model changed, discarded in-memory stores",
 			"old_model", oldCfg.Model, "new_model", cfg.Model)
@@ -173,18 +173,59 @@ func (s *FSGitStorage) currentExtraMeta() map[string]string {
 	return out
 }
 
+// vecPassResult is what the sweep's last CONCLUDED pass over one project established:
+// that a pass concluded at all, and how many of the project's documents its chunk index
+// does not hold.
+//
+// The two are one fact and are kept in one place. `concluded` is the readiness the
+// migration-degrade path has always asked about — "has this project's index finished
+// building" — and `unindexed` is what that finish LEFT, which until 2026-09-02 nothing
+// recorded and nothing could be told (item AJ: a build ended 112 embedded, 1 failed,
+// ready=true, and the only signal was a WARN).
+//
+// `unindexed` is a count of DOCUMENTS THE INDEX DOES NOT HOLD, not of failures. On the
+// pass X is about — three consecutive failures abort the project and it returns without
+// reaching the rest — a failure count would say 3 for a project of which a hundred are
+// missing. It is computed at the conclusion, from the working tree the sweep already
+// walked and the paths the store already holds; see unindexedIn.
+type vecPassResult struct {
+	concluded bool
+	unindexed int
+}
+
 // vectorProjectReady reports whether a project's chunk index has completed its
 // initial (re)build. Until then hybrid search degrades to exact + partial.
+//
+// It says the pass CONCLUDED, not that the index is whole: a pass that aborted after
+// consecutive failures concludes too, since 2026-09-02, so that a waiter can return —
+// and what it left behind is VectorUnindexed's answer, not this one's.
 func (s *FSGitStorage) vectorProjectReady(namespace, projectName string) bool {
 	key := projectKey(namespace, projectName)
 	s.vecStoreMu.Lock()
 	defer s.vecStoreMu.Unlock()
-	return s.vecReady[key]
+	return s.vecPass[key].concluded
 }
 
-// WaitVectorReady blocks until a project's chunk index has finished its (re)build — the
-// sweep has written every file it held, pruned what is no longer present, and marked the
-// project ready — or until ctx ends.
+// VectorUnindexed reports how many of a project's documents its chunk index does not
+// hold, as of the pass that last concluded — and whether any pass has concluded at all.
+//
+// `known` false is a project whose first build has not finished; the door reports that
+// state as `degraded` with the still-building notice, which is a different sentence from
+// "this index is short" and is deliberately not merged with it.
+//
+// It is READ here and derived nowhere else. A consumer counting a project's documents
+// against the store's own paths to work this out would be the second derivation
+// `manifest/never.md`'s *Shape* forbids.
+func (s *FSGitStorage) VectorUnindexed(namespace, projectName string) (n int, known bool) {
+	key := projectKey(namespace, projectName)
+	s.vecStoreMu.Lock()
+	defer s.vecStoreMu.Unlock()
+	p := s.vecPass[key]
+	return p.unindexed, p.concluded
+}
+
+// WaitVectorReady blocks until a project's chunk index build is OVER, and reports how many
+// of the project's documents the index does not hold when it ends. Or until ctx ends.
 //
 // # It issues no request
 //
@@ -196,10 +237,29 @@ func (s *FSGitStorage) vectorProjectReady(namespace, projectName string) bool {
 //
 // # What "ready" is, and where it is set
 //
-// setVectorProjectReady, at the END of reconcileProjectVectors: after every file the sweep
-// held has been written, and after the prune of paths no longer in the working tree. It is
-// per PROJECT, and it is the precise answer to "has this project's index finished
-// building" — which is the question a caller waiting on a corpus build is asking.
+// concludeVectorPass, at every exit of reconcileProjectVectors that is not a cancellation:
+// after every file the sweep held has been written and the prune has run, AND at the abort
+// after consecutive failures, AND at the model-mismatch discard. It is per PROJECT, and it
+// is the precise answer to "is this project's index build over" — which is the question a
+// caller waiting on a corpus build is asking.
+//
+// Until 2026-09-02 only the first of those three exits concluded, so a project whose sweep
+// aborted could never become ready and this method could never return: item X, which cost
+// two runs and a SIGQUIT, and which made every caller since carry its own derived backstop.
+// The abort itself is untouched — three consecutive failures still stop a project — but a
+// pass that stops now SAYS it stopped, and this returns.
+//
+// # It returns the shortfall, and that is on purpose
+//
+// nil alone would be progress-shaped: a caller reading "the wait returned" as "the index is
+// whole" is exactly the fault this pair of items is about. So the fact comes back with the
+// wait and the compiler puts it in front of every caller. What a caller does with it is the
+// caller's: libbench refuses a corpus that is not the one its trial names; a searching
+// caller proceeds, and the door tells its own reader (HybridSearchResult.Unindexed).
+//
+// An ERROR was declined for it. "The build is over" and "the index is whole" are two
+// questions, and a wait that answered the second by failing would carry the shortfall in a
+// second place — its error — as well as in the state it waited on.
 //
 // The sweep's COMPLETION COUNT (vecSweepsDone) is a different fact: it says a pass over
 // EVERY project finished, so it is both too strong for one project (it waits on the others)
@@ -216,40 +276,56 @@ func (s *FSGitStorage) vectorProjectReady(namespace, projectName string) bool {
 // and asking is what wedged it. So this answers the sweep question, and it answers it
 // without running a search.
 //
+// A SHORT INDEX is none of the four, and that is decided rather than assumed: the meaning
+// derivation ran, over the index as it exists, so Degraded — which means a derivation did
+// not run — would be false about it, and the three consumers that read Degraded would each
+// be made wrong by the fold (the argument is at HybridSearchResult.Unindexed). It is the
+// number this method returns, and it is carried beside Degraded rather than inside it.
+//
 // # It is woken, not polled
 //
 // The wait blocks on the vecProgress broadcast, which the sweep fires when it marks a
 // project ready. There is no interval and no clock in it: the only bound is ctx, which is
 // the caller's own.
-func (s *FSGitStorage) WaitVectorReady(ctx context.Context, namespace, projectName string) error {
+func (s *FSGitStorage) WaitVectorReady(ctx context.Context, namespace, projectName string) (int, error) {
 	for {
 		// Capture the broadcast BEFORE reading the flag, so a flip that races this
 		// check still delivers a wakeup on the channel this iteration holds.
 		ch := s.vecProgressChan()
-		if s.vectorProjectReady(namespace, projectName) {
-			return nil
+		if n, known := s.VectorUnindexed(namespace, projectName); known {
+			return n, nil
 		}
 		select {
 		case <-ch:
 		case <-ctx.Done():
 			_, _, embedded, failed, _, _ := s.VectorCounters()
-			return fmt.Errorf("vector index: %s/%s never became ready (%d embedded, %d failed to embed, %d sweep pass(es) completed): %w",
+			return 0, fmt.Errorf("vector index: %s/%s never became ready (%d embedded, %d failed to embed, %d sweep pass(es) completed): %w",
 				namespace, projectName, embedded, failed, s.vecSweepsDone.Load(), ctx.Err())
 		}
 	}
 }
 
-func (s *FSGitStorage) setVectorProjectReady(namespace, projectName string) {
+// concludeVectorPass records that a sweep pass over this project is OVER and what it left:
+// how many of the project's documents the chunk index does not hold.
+//
+// It is the ONE place either fact is written. Every exit of reconcileProjectVectors that is
+// not a cancellation reaches it, so "the pass concluded" and "the pass finished everything"
+// stop being the same statement — which is what let an aborted sweep leave a waiter with
+// nothing to wait for (X) and a completed one report readiness over a corpus it knew was
+// short (AJ).
+func (s *FSGitStorage) concludeVectorPass(namespace, projectName string, unindexed int) {
 	key := projectKey(namespace, projectName)
 	s.vecStoreMu.Lock()
-	s.vecReady[key] = true
+	s.vecPass[key] = vecPassResult{concluded: true, unindexed: unindexed}
 	s.vecStoreMu.Unlock()
 }
 
+// clearVectorProjectReady forgets the last pass entirely: no pass has concluded for this
+// project, so it is building again and its shortfall is not known rather than zero.
 func (s *FSGitStorage) clearVectorProjectReady(namespace, projectName string) {
 	key := projectKey(namespace, projectName)
 	s.vecStoreMu.Lock()
-	s.vecReady[key] = false
+	delete(s.vecPass, key)
 	s.vecStoreMu.Unlock()
 }
 
@@ -270,10 +346,13 @@ func (s *FSGitStorage) transferVectorReady(oldNs, oldProj, newNs, newProj string
 	oldKey := projectKey(oldNs, oldProj)
 	newKey := projectKey(newNs, newProj)
 	s.vecStoreMu.Lock()
-	was := s.vecReady[oldKey]
-	delete(s.vecReady, oldKey)
-	if was {
-		s.vecReady[newKey] = true
+	was, had := s.vecPass[oldKey], s.vecPass[oldKey].concluded
+	delete(s.vecPass, oldKey)
+	if had {
+		// The shortfall moves with the readiness, for the same reason: the file is
+		// relocated intact and its keys are project-relative, so a store that was
+		// short by n for the old key is short by the same n for the new one.
+		s.vecPass[newKey] = was
 	}
 	s.vecStoreMu.Unlock()
 }

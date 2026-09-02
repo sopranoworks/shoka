@@ -270,7 +270,7 @@ func (s *FSGitStorage) evictProjectHandles(namespace, projectName string) {
 		delete(s.vecStores, key)
 	}
 	s.vecStoreMu.Unlock()
-	// NOTE: vecReady is intentionally NOT cleared here. This helper is called only by
+	// NOTE: vecPass is intentionally NOT cleared here. This helper is called only by
 	// the relocation sites (rename/move project + rename namespace), which resolve
 	// readiness via transferVectorReady AFTER the relocation completes (it needs both
 	// the old and new keys, only known there) — see fix-index-delete-race §2.

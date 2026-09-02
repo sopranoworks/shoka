@@ -73,7 +73,8 @@ func genIndexOnce(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, mode
 	deadline := time.Now().Add(45 * time.Minute)
 	wctx, wcancel := context.WithDeadline(ctx, deadline)
 	defer wcancel()
-	require.NoError(t, s.WaitVectorReady(wctx, ns, proj))
+	_, readyErr := s.WaitVectorReady(wctx, ns, proj)
+	require.NoError(t, readyErr)
 	return s, time.Since(start)
 }
 

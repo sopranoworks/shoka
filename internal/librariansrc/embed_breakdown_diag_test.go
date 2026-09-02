@@ -163,7 +163,8 @@ func embreakRun(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, model 
 	deadline := time.Now().Add(75 * time.Minute)
 	wctx, wcancel := context.WithDeadline(ctx, deadline)
 	defer wcancel()
-	require.NoError(t, s.WaitVectorReady(wctx, ns, proj))
+	_, readyErr := s.WaitVectorReady(wctx, ns, proj)
+	require.NoError(t, readyErr)
 	return time.Since(start), s, func() { cancel(); s.Close() }
 }
 

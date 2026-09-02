@@ -207,12 +207,14 @@ type FSGitStorage struct {
 
 	// Derived vector settings, recomputed on SetVectorConfig (guarded by vecMu):
 	// vecMaxBytes is the chunk-size bound derived from the configured embedder;
-	// vecMinSim is the per-embedder similarity floor; vecReady flags per-project
-	// chunk-index completion for the migration-degrade path; vecIdentityWarned
-	// makes the unknown-identity warning fire once.
+	// vecMinSim is the per-embedder similarity floor; vecPass holds what the last
+	// CONCLUDED sweep pass found for each project — that it concluded, which is the
+	// migration-degrade path's readiness, and how many of the project's documents the
+	// index does not hold; vecIdentityWarned makes the unknown-identity warning fire
+	// once.
 	vecMaxBytes       int
 	vecMinSim         float64
-	vecReady          map[string]bool
+	vecPass           map[string]vecPassResult
 	vecIdentityWarned atomic.Bool
 	// vecCond is the current BuildConditions (Dimensions may be 0 until resolved);
 	// vecExtraMeta is its non-Create-owned meta keys, written to a store on Create.
@@ -597,7 +599,7 @@ func NewFSGitStorageWithOptions(baseDir string, opts Options) (*FSGitStorage, er
 		indexes:          make(map[string]*index.Index),
 		deletedLogs:      make(map[string]*deletedlog.Store),
 		vecStores:        make(map[string]*vectorindex.Store),
-		vecReady:         make(map[string]bool),
+		vecPass:          make(map[string]vecPassResult),
 		vecQueue:         make(chan vectorWorkItem, vectorQueueSize),
 		vecProgressCh:    make(chan struct{}),
 		fixLinksKicks:    make(chan fixLinksKick, fixLinksKickBuffer),

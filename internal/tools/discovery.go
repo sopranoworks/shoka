@@ -88,6 +88,17 @@ type SearchFilesOutput struct {
 	// same meaning `resembles` absence has: not measured, which is not 0.0. A fact,
 	// not a judgement: the contract states no floor, bar or typical value for it.
 	Spread *float64 `json:"spread,omitempty"`
+	// Unindexed is how many of the project's documents the semantic index does not
+	// hold (docs/contracts/mcp-v1.md#clause-search-unindexed). Hybrid mode fills it;
+	// absent means the index holds every document of the project, or that its first
+	// build has not finished — and that second case is `degraded` with the
+	// still-building notice, so the two are never confused.
+	//
+	// It is NOT `degraded`: a short index is a corpus fact and degraded is a
+	// derivation fact, and every notice this door writes ends "returning exact and
+	// term matches only", which is false of an answer whose halves both ran. The
+	// argument is at storage.HybridSearchResult.Unindexed.
+	Unindexed int `json:"unindexed,omitempty"`
 }
 
 func SearchFilesHandler(s storage.StorageService) func(context.Context, *mcp.CallToolRequest, SearchFilesInput) (*mcp.CallToolResult, SearchFilesOutput, error) {
@@ -153,6 +164,7 @@ func SearchFilesHandler(s storage.StorageService) func(context.Context, *mcp.Cal
 				Notice:    res.Notice,
 				Truncated: res.Truncated,
 				Spread:    res.Spread,
+				Unindexed: res.Unindexed,
 			}, nil
 		default:
 			return &mcp.CallToolResult{

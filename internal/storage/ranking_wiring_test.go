@@ -43,7 +43,7 @@ func TestNewlyWrittenFileIsFindableBySubstringAndByBM25(t *testing.T) {
 	require.NoError(t, st.PutFileChunks("indexed.md", []byte("indexed.md"),
 		[]document.Chunk{mustStoredChunk(t, "beacon.md", 0, document.Span{StartLine: 0, EndLine: 1}, []float64{1, 0, 0, 0})}))
 	// fresh-phrase.md and fresh-terms.md: deliberately never embedded.
-	s.setVectorProjectReady("ns", "proj")
+	s.concludeVectorPass("ns", "proj", 0)
 
 	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10, "", "")
 	require.NoError(t, err)

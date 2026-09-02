@@ -588,7 +588,8 @@ Apply to every tool unless noted:
   carrying provenance (`match`), up to two orthogonal scores (`similarity`,
   `lexical`), a second position (`chunk_offset`) and where within that part the
   passage that scored it begins (`window_offset`), plus the answer-level
-  `degraded` and `notice`:
+  `degraded` and `notice` — and, when the semantic index does not hold every
+  document of the project, `unindexed`:
   - `match` — provenance: `"exact"` (contained the query as a substring),
     `"semantic"` (surfaced by vector similarity), `"lexical"` (surfaced by term
     overlap alone), or `"both"` (substring **and** a top semantic hit).
@@ -697,6 +698,37 @@ Apply to every tool unless noted:
     no `similarity`; the fourth is set **after** a successful meaning retrieval, so
     a still-building answer's rows **do** carry `similarity`.
     (Source: `internal/storage/hybrid_search.go` (`SearchFilesHybrid`).)
+<a id="clause-search-unindexed"></a>
+
+- **`unindexed` (hybrid only).** How many of the project's documents the **semantic
+  index does not hold**, as of the index build that last finished. It is a fact about
+  the CORPUS the search ran over, not about the answer: the rows are what they always
+  were, ranked over the documents the index has.
+  - **Absent** means one of two things, and they are distinguishable: the index holds
+    every document of the project, or **its first build has not finished** — and that
+    second case is already `degraded: true` with the *still building* notice. A client
+    reading `unindexed` absent together with `degraded` absent is being told the index
+    is whole.
+  - **It is not `degraded`, deliberately.** `degraded` means a **derivation did not
+    run**, and the notices say so — every one of them ends *"returning exact and term
+    matches only"*, which is false of an answer whose term and meaning halves both ran
+    and fused over an index that is merely short. So a short index is reported beside
+    `degraded` and never inside it; an answer can carry both (the backend was
+    unreachable **and** the index is short) or either alone.
+  - **What a client can do with it.** A document the index does not hold can still be
+    found by `mode:"exact"` and by the term half — it is absent from the **meaning**
+    half alone, so a query whose answer depends on meaning is answering over fewer
+    documents than the project has. Whether that matters is the client's judgement:
+    this clause states the count and stops. There is **no threshold** here, and no
+    statement about which documents they are.
+  - **Why a document is missing** is not in the answer, because a search is not where
+    that is known. It is the embedding backend refusing a document's text, and it is
+    reported where an operator reads it (a `WARN` naming the path and the endpoint's
+    own words).
+  (Source: `internal/storage/vector_worker.go` (`reconcileProjectVectors`,
+  `unindexedIn`); `internal/storage/vector_store.go` (`VectorUnindexed`,
+  `concludeVectorPass`); `internal/storage/hybrid_search.go` (`HybridSearchResult`);
+  `internal/tools/discovery.go` (`SearchFilesHandler`).)
 <a id="clause-search-spread"></a>
 
 - **`spread` (hybrid only).** One figure for the whole answer: the **standard

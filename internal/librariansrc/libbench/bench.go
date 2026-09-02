@@ -869,7 +869,21 @@ func waitIndexBuilt(ctx context.Context, s *storage.FSGitStorage, ns, proj strin
 		rctx, cancel = context.WithTimeout(ctx, readyBound)
 		defer cancel()
 	}
-	return s.WaitVectorReady(rctx, ns, proj)
+	short, err := s.WaitVectorReady(rctx, ns, proj)
+	if err != nil {
+		return err
+	}
+	// The wait returns what the pass LEFT, not merely that it ended (2026-09-02, items X
+	// and AJ). A trial over a corpus the index is short of is a trial over a different
+	// corpus, which is the same rule waitEmbeddings applies above and the reason that one
+	// exists — this is the half of it a sweep that ABORTED never reached, because before
+	// those items an aborted pass never returned from here at all.
+	if short > 0 {
+		return fmt.Errorf("vector index: %d document(s) of %s/%s are not in the chunk index — "+
+			"a corpus whose documents have no vectors is not the corpus this trial names",
+			short, ns, proj)
+	}
+	return nil
 }
 
 // embeddingWaitPoll is how often the wait looks at the counters, and it is the only thing
