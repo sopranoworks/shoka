@@ -268,7 +268,7 @@ func chunkOf(path string, ordinal int) document.Chunk {
 // chunkWithVec is chunkOf carrying what its part embedded to — the state a stored
 // chunk is in, built by the constructor that state belongs to.
 func chunkWithVec(path string, ordinal int, v []float64) document.Chunk {
-	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, document.Span{}, mustVec(v), "")
+	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, document.Span{}, []document.Window{{Vec: mustVec(v)}}, "")
 	if err != nil {
 		panic(err)
 	}

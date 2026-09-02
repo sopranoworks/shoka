@@ -107,8 +107,9 @@ func TestABatchAllocatesOneArrayOfHeaders(t *testing.T) {
 
 	got := testing.AllocsPerRun(50, func() {
 		arena := headerArena{block: k}
+		wins := windowArena{block: k}
 		for i := range recs {
-			if _, ok := decodeChunk(&arena, document.NewFileRef("a.md"), ords[i][:], recs[i]); !ok {
+			if _, ok := decodeChunk(&arena, &wins, document.NewFileRef("a.md"), ords[i][:], recs[i]); !ok {
 				t.Fatal("the fixture's own record was refused")
 			}
 		}

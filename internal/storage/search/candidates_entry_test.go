@@ -72,6 +72,13 @@ var (
 	chunkMakers = map[string]bool{
 		"NewChunk":       true,
 		"NewStoredChunk": true,
+		// Two RE-EMISSIONS of a chunk that already names something (one chunk, several
+		// vectors). Neither invents a chunk: each takes a validated one and returns it
+		// with ONE thing decided — Meets with the window the question chose as its
+		// representative, Worded with the words a retrieval read for it — and both are
+		// literals rather than field writes precisely because R9 forbids the write.
+		"Chunk.Meets":  true,
+		"Chunk.Worded": true,
 	}
 	// queryMakers may CONSTRUCT a Query. One, validating: a query that asks nothing
 	// names no question, and NewQuery is where that is refused. The rule is Chunk's
@@ -231,6 +238,8 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 		"r9WritesTheDate",                   // R9: the date rewritten under the path it claims to be derived from
 		"r9ClaimsADate",                     // R9: a dateless file made to claim a date nobody parsed
 		"r9WritesThroughTheSharedFile",      // R9: the shared reference written through, reaching every chunk of the file
+		"r4WritesTheWindows",                // R4: the chunk's window set replaced, relevance left standing
+		"r9WritesTheRepresentative",         // R9: which window represents the chunk chosen from outside Meets
 	} {
 		require.Contains(t, joined, want,
 			"the scanner did not flag %s; the rule it exercises has stopped working", want)
@@ -396,24 +405,26 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 								note(node.Pos(), where, "writes "+field+
 									"; the field a question opened is fixed when it opens")
 							}
-						case "vec", "vector", "embedding", "norm":
+						case "vec", "vector", "embedding", "norm", "windows":
 							// R4: NO function may write a vector after admission —
 							// not even Add, which builds its candidate whole rather
 							// than assigning the field afterwards.
 							//
-							// `vec` is the chunk's vector. The other three are other
-							// names for the nest, the inner two of which pkg/vector
-							// keeps out of this package's reach entirely (unexported
-							// fields elsewhere do not compile here); they stay in the
-							// list so a field introduced under one of those names is
-							// caught on arrival rather than after a rename of this rule.
+							// `windows` is the chunk's vectors — one per window
+							// of the part — and `vec` is the name of a single
+							// vector. The other three are names for the nest, whose
+							// inner two pkg/vector holds out of this
+							// package's reach entirely (unexported fields elsewhere do
+							// not compile here); all of these names stay in the list so
+							// a field introduced under one is caught on arrival rather
+							// than after a rename of this rule.
 							what := "writes a candidate's " + field
 							if elem {
 								what = "writes an element of a candidate's " + field
 							}
 							note(node.Pos(), where, what+"; vectors are immutable after admission and re-emissions share them")
 						case "file", "chunk", "ordinal", "byteOffset", "part", "known", "offset", "span", "text",
-							"path", "date", "dated":
+							"path", "date", "dated", "rep":
 							// R9: NO function may rewrite what a candidate REFERS TO. It
 							// is R4's rule for the other half of the same fact: a
 							// candidate's vector and its chunk are one measurement, and a
@@ -440,6 +451,13 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 							// function that could write it would be a second conversion,
 							// or a first one performed on something nobody read a
 							// document for.
+							//
+							// `rep` is which window REPRESENTS a chunk of several — the
+							// one Vector returns and MMR and spread compare by. It is
+							// decided where the question meets the chunk (Chunk.Meets)
+							// and nowhere else; a function that wrote it would be a
+							// consumer choosing the representative, which no consumer
+							// may do.
 							note(node.Pos(), where, "writes a candidate's "+field+
 								"; what a candidate refers to is fixed when it is measured")
 						}

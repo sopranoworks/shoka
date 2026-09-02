@@ -49,6 +49,14 @@ type Chunk struct {
 	byteOffset int
 	span       Span
 	vec        *EvaluationVector
+	windows    []Window
+	rep        int
+}
+
+// Window mirrors document.Window: one window of a chunk's text and what it embedded to.
+type Window struct {
+	Offset, Length int
+	Vec            *EvaluationVector
 }
 
 // Candidate's real shape today is {chunk, relevance}. The fixture keeps a `vector`
@@ -323,6 +331,21 @@ func r10ReturnsTheZeroQuestion() Q {
 // from this rule.)
 func r4SwapsTheVec(c *Candidate, e *EvaluationVector) {
 	c.chunk.vec = e
+}
+
+// r4WritesTheWindows is r4SwapsTheVec on the field that holds the vectors now: the
+// candidate keeps its name, its part and its relevance, and the window set the relevance
+// was the maximum over is replaced. The number still looks computed.
+func r4WritesTheWindows(c *Candidate, ws []Window) {
+	c.chunk.windows = ws
+}
+
+// r9WritesTheRepresentative chooses, from outside, which window represents the chunk —
+// the decision Meets makes where the question meets the chunk, made by a consumer with
+// no question in hand. Vector would then return a window the question did not choose,
+// and MMR and spread would compare by it.
+func r9WritesTheRepresentative(c *Candidate, i int) {
+	c.chunk.rep = i
 }
 
 // r9WritesTheSpan moves the part's coordinates under a stored measurement. The file,

@@ -1,6 +1,9 @@
 package vectorindex
 
-import "github.com/sopranoworks/shoka/pkg/vector"
+import (
+	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/vector"
+)
 
 // headerBlock is the LARGEST block an arena allocates, and the block a corpus walk
 // starts at. fileHeaderBlock is where a single file's read starts, because most
@@ -88,4 +91,48 @@ func (a *headerArena) take() *vector.EvaluationVector {
 	h := &a.buf[a.next]
 	a.next++
 	return h
+}
+
+// windowArena hands out document.Window slots from backing arrays it allocates a block
+// at a time — the same arrangement headerArena is, for the same record read.
+//
+// # Why a second arena
+//
+// A decoded chunk holds its windows as a slice, and on the ordinary path that slice is
+// one element long: a part the embedder took whole. Allocating it per record would put
+// one allocation per record back on every file read and every corpus walk — the shape
+// headerArena was written to remove — so a batch's windows come from one array too, and
+// a chunk's slice is a sub-slice of it. A several-window chunk takes as many contiguous
+// slots as it has windows.
+//
+// What a surviving chunk pins is the same as for the headers: the block its windows sit
+// in, at most headerBlock windows (24 bytes each), and not the other records' vectors.
+type windowArena struct {
+	buf   []document.Window
+	next  int
+	block int
+}
+
+// take returns storage for k contiguous windows. A run that does not fit in what is left
+// of the current block starts a new one; the block size doubles per array up to
+// headerBlock, and a run longer than a block gets an array of its own size.
+func (wa *windowArena) take(k int) []document.Window {
+	if wa.next+k > len(wa.buf) {
+		n := wa.block
+		if n <= 0 {
+			n = headerBlock
+		}
+		if n < k {
+			n = k
+		}
+		wa.buf = make([]document.Window, n)
+		wa.next = 0
+		if n *= 2; n > headerBlock {
+			n = headerBlock
+		}
+		wa.block = n
+	}
+	out := wa.buf[wa.next : wa.next+k : wa.next+k]
+	wa.next += k
+	return out
 }

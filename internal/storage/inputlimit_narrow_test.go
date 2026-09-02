@@ -32,6 +32,11 @@ import (
 // changes nothing, and that a file which was refused is stored. They are hermetic: the
 // stand-in below is the endpoint, and what it enforces is a limit IT declares.
 //
+// On a refusal the splitter's chunks stay as they are and each is embedded as overlapping
+// windows at the narrower width (embedwindows.go, embedNarrowed). Every assertion here is
+// about the file being stored and the widths the endpoint accepted;
+// windows_narrow_test.go pins what the windows add.
+//
 // # What they do NOT establish
 //
 // The stand-in counts tokens by dividing bytes, which no tokenizer does. What that makes
@@ -149,7 +154,7 @@ func TestVectorIndex_TheBoundFollowsTheEndpointsStatedLimit(t *testing.T) {
 	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
 	defer wcancel()
 	require.NoError(t, s.WaitVectorReady(wctx, "ns", "proj"),
-		"the project never became ready: a file the endpoint refused was not re-split at a bound "+
+		"the project never became ready: a file the endpoint refused was not embedded again at a width "+
 			"the endpoint's own refusal gave, so the sweep aborted and readiness can never arrive")
 
 	_, _, embedded, failed, _, _ := s.VectorCounters()
