@@ -24,7 +24,7 @@ func storedChunk(t *testing.T, path string, ordinal int, span document.Span, val
 	if err != nil {
 		t.Fatalf("fixture vector: %v", err)
 	}
-	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, span, ev, "")
+	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, span, []document.Window{{Vec: ev}}, "")
 	if err != nil {
 		t.Fatalf("fixture chunk: %v", err)
 	}
@@ -50,33 +50,40 @@ func oldEncodeChunk(startLine, endLine int, vec []float64) []byte {
 // # What would go wrong without it
 //
 // The old decode derived the vector's length from the record's length — n = (len(v)-8)/8
-// — so a reader with a 24-byte header reading an 8-byte-header record takes two of the
-// vector's floats as spans and returns n-2 dimensions. Nothing downstream can tell: a
-// cosine of a two-dimensions-shorter vector whose first values are gone is a number, in
-// range, monotone, and completely wrong. That is the failure this test exists to make
+// — so a reader with a wider header reading an 8-byte-header record takes some of the
+// vector's floats as header words and returns fewer dimensions. Nothing downstream can
+// tell: a cosine of a shorter vector whose first values are gone is a number, in range,
+// monotone, and completely wrong. That is the failure this test exists to make
 // impossible — and it is why the refusal is proved rather than argued from the store's
 // schema check, which is a different mechanism at a different level.
+//
+// RESTATED 2026-09-02 (schema 4, one chunk, several vectors). The header is 32 bytes
+// now, so the misread the schema-2 record would suffer under this build's arithmetic is
+// three dimensions short rather than two; the test used to assert exactly two and would
+// have called that "the premise has changed". The premise did not change — the misread
+// is still a plausible-looking shorter vector — and what is asserted is that it is a
+// SHORTER VECTOR AND NOT A CRASH, at whatever width this header leaves.
 //
 // The test asserts both halves: that decoding refuses, and — with the same bytes decoded
 // by the OLD rule — that the misread it prevents is a plausible-looking vector rather
 // than an obvious crash.
 func TestAnOldRecordIsRefusedAndNotMisread(t *testing.T) {
-	vec := []float64{0.5, -0.25, 0.125, 1}
+	vec := []float64{0.5, -0.25, 0.125, 1, 2}
 	old := oldEncodeChunk(3, 9, vec)
 
 	var ord [4]byte
 	binary.BigEndian.PutUint32(ord[:], 7)
 
-	if _, ok := decodeChunk(&headerArena{}, document.NewFileRef("a.md"), ord[:], old); ok {
+	if _, ok := decodeChunk(&headerArena{}, &windowArena{}, document.NewFileRef("a.md"), ord[:], old); ok {
 		t.Fatal("an old-format record was decoded; it must be refused")
 	}
 
-	// What refusing prevented: the old bytes read by the new arithmetic would have
-	// produced a shorter vector that still looks like one.
+	// What refusing prevented: the old bytes read by a length-deriving arithmetic over
+	// this header would have produced a shorter vector that still looks like one.
 	misreadN := (len(old) - chunkRecHeader) / 8
-	if misreadN != len(vec)-2 {
+	if misreadN != len(vec)-(chunkRecHeader-8)/8 {
 		t.Fatalf("misread would give %d dimensions, expected %d — the premise has changed",
-			misreadN, len(vec)-2)
+			misreadN, len(vec)-(chunkRecHeader-8)/8)
 	}
 	if misreadN <= 0 {
 		t.Fatal("the fixture's vector is too short for the misread to be silent; use a wider one")
@@ -85,7 +92,7 @@ func TestAnOldRecordIsRefusedAndNotMisread(t *testing.T) {
 	// And a record this build wrote round-trips, so the refusal is about the format and
 	// not about decoding being broken.
 	want := storedChunk(t, "a.md", 7, document.Span{StartLine: 3, EndLine: 9, StartByte: 40, EndByte: 130}, vec)
-	fresh, ok := decodeChunk(&headerArena{}, document.NewFileRef("a.md"), ord[:], encodeChunk(want))
+	fresh, ok := decodeChunk(&headerArena{}, &windowArena{}, document.NewFileRef("a.md"), ord[:], encodeChunk(want))
 	if !ok {
 		t.Fatal("a record written by this build was refused")
 	}
@@ -102,6 +109,53 @@ func TestAnOldRecordIsRefusedAndNotMisread(t *testing.T) {
 	if math.Float64bits(fresh.Vector().Norm()) != math.Float64bits(want.Vector().Norm()) {
 		t.Fatalf("the stored norm did not round-trip bit-identically: %v vs %v",
 			fresh.Vector().Norm(), want.Vector().Norm())
+	}
+}
+
+// schema3EncodeChunk is the schema-3 record layout, verbatim: the "SHK3" magic, the
+// norm-bearing layout word, the four span words, ONE vector and its norm. Kept here, in a
+// test, for the same reason oldEncodeChunk is: the only way to assert that this build
+// refuses the previous format is to be able to write one.
+func schema3EncodeChunk(span document.Span, vec []float64, norm float64) []byte {
+	buf := make([]byte, 24+len(vec)*8+8)
+	binary.BigEndian.PutUint32(buf[0:], 0x53484B33) // "SHK3"
+	binary.BigEndian.PutUint32(buf[4:], 1)
+	binary.BigEndian.PutUint32(buf[8:], uint32(span.StartLine))
+	binary.BigEndian.PutUint32(buf[12:], uint32(span.EndLine))
+	binary.BigEndian.PutUint32(buf[16:], uint32(span.StartByte))
+	binary.BigEndian.PutUint32(buf[20:], uint32(span.EndByte))
+	for i, f := range vec {
+		binary.LittleEndian.PutUint64(buf[24+i*8:], math.Float64bits(f))
+	}
+	binary.LittleEndian.PutUint64(buf[24+len(vec)*8:], math.Float64bits(norm))
+	return buf
+}
+
+// TestASchema3RecordIsRefusedAndNotMisread is the same assertion for the format this
+// build replaced (2026-09-02, schema 3 → 4). A schema-3 record is one vector after a
+// 24-byte header; read as a schema-4 record it would take the first float's bytes as the
+// window count and the width and go wherever those said. It is refused on its MAGIC,
+// before any of that is read, and the length check behind the magic is a second line.
+func TestASchema3RecordIsRefusedAndNotMisread(t *testing.T) {
+	vec := []float64{0.5, -0.25, 0.125, 1}
+	ev, err := vector.New(vec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := schema3EncodeChunk(document.Span{StartLine: 3, EndLine: 9, StartByte: 40, EndByte: 130}, vec, ev.Norm())
+	var ord [4]byte
+	binary.BigEndian.PutUint32(ord[:], 7)
+	if _, ok := decodeChunk(&headerArena{}, &windowArena{}, document.NewFileRef("a.md"), ord[:], old); ok {
+		t.Fatal("a schema-3 record was decoded; it must be refused")
+	}
+	// The second line: the same bytes with the magic forged. What the header would then
+	// say for K and n is the first component's low and high words, and the length is
+	// not what those imply — so the record is refused by the check rather than read at
+	// some width the bytes happened to spell.
+	forged := append([]byte(nil), old...)
+	binary.BigEndian.PutUint32(forged[0:], chunkRecMagic)
+	if _, ok := decodeChunk(&headerArena{}, &windowArena{}, document.NewFileRef("a.md"), ord[:], forged); ok {
+		t.Fatal("a schema-3 record with a forged magic was decoded; the length check is not holding")
 	}
 }
 
@@ -150,15 +204,19 @@ func TestAStoreHoldingOldRecordsYieldsNoChunks(t *testing.T) {
 // norm. Kept here, in a test, for the same reason oldEncodeChunk is: the only way to
 // assert that the reader refuses it is to be able to write one.
 func normlessEncodeChunk(startLine, endLine, startByte, endByte int, vec []float64) []byte {
-	buf := make([]byte, chunkRecHeader+len(vec)*8)
+	// RESTATED 2026-09-02 (schema 4): the same record, in this header's shape — one
+	// window, honestly counted, with no norm at its tail. buf[4:8] is left zero: the
+	// reserved word before it became the layout revision.
+	buf := make([]byte, chunkRecHeader+windowRecHeader+len(vec)*8)
 	binary.BigEndian.PutUint32(buf[0:], chunkRecMagic)
-	// buf[4:8] left zero: the reserved word before it became the layout revision.
 	binary.BigEndian.PutUint32(buf[8:], uint32(startLine))
 	binary.BigEndian.PutUint32(buf[12:], uint32(endLine))
 	binary.BigEndian.PutUint32(buf[16:], uint32(startByte))
 	binary.BigEndian.PutUint32(buf[20:], uint32(endByte))
+	binary.BigEndian.PutUint32(buf[24:], 1)
+	binary.BigEndian.PutUint32(buf[28:], uint32(len(vec)))
 	for i, f := range vec {
-		binary.LittleEndian.PutUint64(buf[chunkRecHeader+i*8:], math.Float64bits(f))
+		binary.LittleEndian.PutUint64(buf[chunkRecHeader+windowRecHeader+i*8:], math.Float64bits(f))
 	}
 	return buf
 }
@@ -177,23 +235,34 @@ func TestANormlessRecordIsRefusedAndNotMisread(t *testing.T) {
 	var ord [4]byte
 	binary.BigEndian.PutUint32(ord[:], 7)
 
-	if _, ok := decodeChunk(&headerArena{}, document.NewFileRef("a.md"), ord[:], normless); ok {
+	if _, ok := decodeChunk(&headerArena{}, &windowArena{}, document.NewFileRef("a.md"), ord[:], normless); ok {
 		t.Fatal("a norm-less record was decoded; it must be refused")
 	}
 
-	// The misread being prevented: by length alone this record IS a valid
-	// norm-bearing record of one fewer dimension, whose "norm" would be the last
-	// component. Assert the ambiguity is real, so the layout word is provably the
-	// only thing standing between the two readings.
-	if (len(normless)-chunkRecHeader)%8 != 0 || (len(normless)-chunkRecHeader)/8-1 != len(vec)-1 {
-		t.Fatal("the premise has changed: the norm-less record no longer parses as a shorter norm-bearing one by length")
+	// RESTATED 2026-09-02 (schema 4). Under schema 3 the misread being prevented was
+	// decided by LENGTH ALONE: a norm-less record of n components IS, by length, a
+	// norm-bearing record of n-1 whose "norm" is the last component, and only the
+	// layout word stood between the two readings. The header now carries the width, and
+	// the length is checked against it, so a norm-less record that states its true width
+	// is refused by the CHECK — there is no second reading for the word to have to
+	// forbid. The word still matters for a record that states the misread's width: that
+	// one passes the check, and the word is again what refuses it. Both halves are
+	// asserted: the honest-width record is refused with the word set, and the
+	// misread-width record is refused by the word and decoded — as the shorter, wrong
+	// vector — without it.
+	honest := append([]byte(nil), normless...)
+	binary.BigEndian.PutUint32(honest[4:], chunkRecLayout)
+	if _, ok := decodeChunk(&headerArena{}, &windowArena{}, document.NewFileRef("a.md"), ord[:], honest); ok {
+		t.Fatal("a norm-less record stating its true width was decoded; the length check is not holding")
 	}
 
-	// And the same bytes with the layout word set ARE decoded — as the shorter,
-	// wrong vector — which is exactly the silent misread the word exists to prevent.
 	misread := append([]byte(nil), normless...)
+	binary.BigEndian.PutUint32(misread[28:], uint32(len(vec)-1)) // the width the misread would have
+	if _, ok := decodeChunk(&headerArena{}, &windowArena{}, document.NewFileRef("a.md"), ord[:], misread); ok {
+		t.Fatal("a norm-less record of the misread's width was decoded with the layout word clear; the word is not holding")
+	}
 	binary.BigEndian.PutUint32(misread[4:], chunkRecLayout)
-	cv, ok := decodeChunk(&headerArena{}, document.NewFileRef("a.md"), ord[:], misread)
+	cv, ok := decodeChunk(&headerArena{}, &windowArena{}, document.NewFileRef("a.md"), ord[:], misread)
 	if !ok {
 		t.Fatal("the ambiguity this test defends against is gone; update its premise")
 	}

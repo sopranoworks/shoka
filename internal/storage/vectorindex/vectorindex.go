@@ -2,10 +2,12 @@
 // single bbolt database at <base_dir>/<namespace>/@<project>.vector.db (one per
 // project, a sibling alongside the catalog, index, and deleted-log DBs).
 //
-// Schema v3 is CHUNK-keyed (heading-level chunk indexing): a file is split into
-// chunks and each chunk's vector is stored under K = "<path>\x1f<ordinal:be32>",
-// V = a magic-tagged span header (startLine, endLine, startByte, endByte as be32)
-// ++ float64 vector — see encodeChunk for the layout and why it is tagged. A `filemeta`
+// Schema v4 is CHUNK-keyed (heading-level chunk indexing): a file is split into
+// chunks and each chunk's vectors are stored under K = "<path>\x1f<ordinal:be32>",
+// V = a magic-tagged header (the span as four be32 words, then how many windows and how
+// wide) ++ one sub-record per window (its offset and length, the float64 vector, its
+// norm) — see encodeChunk for the layout and why it is tagged. One key is one chunk
+// however many vectors it carries. A `filemeta`
 // bucket maps K = "<path>" to V = content-hash ++ chunk-count(be32) for staleness
 // detection. The `_meta` bucket stores the schema version plus the caller's
 // BuildConditions (model identity, dimensions, chunker version, max_bytes, …) so
@@ -51,17 +53,20 @@ const (
 	MetaDimensions    = "dimensions"
 )
 
-// CurrentSchemaVersion is "3": chunk-keyed storage whose records carry a byte span
-// beside the line span. A store at an older version (or newer than this code) is
-// treated as a mismatch and rebuilt.
+// CurrentSchemaVersion is "4": chunk-keyed storage whose records carry SEVERAL vectors
+// per chunk — one per window of the chunk's text — each with the window's offset and
+// length, beside the line span and the byte span. A store at an older version (or newer
+// than this code) is treated as a mismatch and rebuilt.
 //
-// "3" is a FORMAT BREAK, not an added field: the record header widened and the old
-// decode derived the vector's length from the record's length, so an old record read by
-// this build would be misread rather than merely incomplete. It is also
-// BuildConditions.SchemaVersion (vector_store.go), so the bump both refuses the store at
-// Open and names schema_version as the condition that changed — which is what makes the
-// existing repair discard the file and re-embed rather than leave it half-readable.
-const CurrentSchemaVersion = "3"
+// "4" is a FORMAT BREAK, as "3" was: the schema-3 record was a 24-byte header and ONE
+// vector whose length was derived from the record's length, so there was no field a
+// second vector could go in (reports/2026-09-02-ag-overlap-or-gse.md §3.5). The header
+// now carries the window count and the width, and the record's length must equal what
+// they imply. It is also BuildConditions.SchemaVersion (vector_store.go), so the bump
+// both refuses the store at Open and names schema_version as the condition that changed
+// — which is what makes the existing repair discard the file and re-embed rather than
+// leave it half-readable.
+const CurrentSchemaVersion = "4"
 
 var (
 	ErrNotFound       = errors.New("vectorindex: not found")
@@ -79,8 +84,9 @@ type Store struct {
 }
 
 // A stored chunk is a document.Chunk: the file, the part's ordinal, the span in both
-// units, and the vector WITH ITS NORM — one value, produced here by decodeChunk and
-// consumed by the search without any intermediate spelling. ChunkVec, which used to
+// units, and its windows — each a vector WITH ITS NORM and where in the part it is of —
+// one value, produced here by decodeChunk and consumed by the search without any
+// intermediate spelling. ChunkVec, which used to
 // stand between the record and the layers above, was a record layout counted as a
 // type; the layout is documented at encodeChunk and the type is the document
 // package's own — the substrate vocabulary, so this package no longer imports the
@@ -123,6 +129,20 @@ func Open(p string) (*Store, error) {
 		return nil, ErrSchemaMismatch
 	}
 	return st, nil
+}
+
+// StoredSchemaVersion reads the schema_version a store file records, without opening it
+// as a store — for naming the condition when Open has refused it. It is "" for a file
+// that cannot be read at all, which is the corrupt case and not this one.
+func StoredSchemaVersion(p string) string {
+	db, err := bolt.Open(p, 0o600, &bolt.Options{Timeout: 1 * time.Second, ReadOnly: true})
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = db.Close() }()
+	st := &Store{db: db, path: p}
+	sv, _ := st.meta(MetaSchemaVersion)
+	return sv
 }
 
 // CheckModel verifies the stored model and dimensions match. Returns
@@ -215,7 +235,8 @@ func chunkKeyPrefix(np string) []byte {
 //
 // Every chunk must carry a vector: the index exists to hold them, and a chunk
 // without one is refused before the transaction starts rather than written as a
-// record no decode could accept.
+// record no decode could accept. A chunk carrying several is ONE record under ONE
+// key, however many.
 func (st *Store) PutFileChunks(p string, contentHash []byte, chunks []document.Chunk) error {
 	np := document.NormalizePath(p)
 	if np == "" {
@@ -336,6 +357,7 @@ func (st *Store) FileChunks(p string) ([]document.Chunk, error) {
 			return nil
 		}
 		hdrs := headerArena{block: fileHeaderBlock}
+		wins := windowArena{block: fileHeaderBlock}
 		out = make([]document.Chunk, 0, fileHeaderBlock)
 		prefix := chunkKeyPrefix(np)
 		// The file's ONE reference, shared by every chunk decoded below: the path is
@@ -346,7 +368,7 @@ func (st *Store) FileChunks(p string) ([]document.Chunk, error) {
 		for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
 			// A record this build cannot prove the format of is SKIPPED, not
 			// decoded into a plausible-looking zero value. See decodeChunk.
-			if cv, ok := decodeChunk(&hdrs, file, k[len(prefix):], v); ok {
+			if cv, ok := decodeChunk(&hdrs, &wins, file, k[len(prefix):], v); ok {
 				out = append(out, cv)
 			}
 		}
@@ -370,6 +392,7 @@ func (st *Store) ForEachChunk(fn func(c document.Chunk)) error {
 			return nil
 		}
 		hdrs := headerArena{block: headerBlock}
+		wins := windowArena{block: headerBlock}
 		// The walk is in key order, so a file's records are contiguous: one
 		// reference is built when the walk crosses into a file's key group and
 		// every chunk of that file shares it. This is also where the path STRING
@@ -386,7 +409,7 @@ func (st *Store) ForEachChunk(fn func(c document.Chunk)) error {
 				group = append(group[:0], k[:i]...)
 				file = document.NewFileRef(string(k[:i]))
 			}
-			cv, ok := decodeChunk(&hdrs, file, k[i+1:], v)
+			cv, ok := decodeChunk(&hdrs, &wins, file, k[i+1:], v)
 			if !ok {
 				return nil
 			}
@@ -412,7 +435,8 @@ func (st *Store) FilePaths() (map[string]bool, error) {
 	return out, err
 }
 
-// ChunkCount returns the total number of stored chunk vectors.
+// ChunkCount returns the total number of stored chunks — records, one per chunk,
+// however many vectors each carries.
 func (st *Store) ChunkCount() (int, error) {
 	n := 0
 	err := st.db.View(func(tx *bolt.Tx) error {
@@ -467,32 +491,47 @@ func (st *Store) meta(key string) (string, error) {
 
 // The chunk record layout.
 //
-//	 0 ..  4   magic          uint32, chunkRecMagic
+//	 0 ..  4   magic          uint32, chunkRecMagic ("SHK4")
 //	 4 ..  8   layout         uint32 big-endian, chunkRecLayout
 //	 8 .. 12   StartLine      uint32 big-endian
 //	12 .. 16   EndLine        uint32 big-endian
 //	16 .. 20   StartByte      uint32 big-endian
 //	20 .. 24   EndByte        uint32 big-endian
-//	24 .. -8   the vector, float64 little-endian, one after another
-//	-8 ..      the vector's NORM, float64 little-endian
+//	24 .. 28   K              uint32 big-endian, how many windows follow; at least one
+//	28 .. 32   n              uint32 big-endian, the width of every vector; at least one
+//	32 ..      K sub-records, each:
+//	             0 ..  4   Offset   uint32 big-endian, bytes from the part's start
+//	             4 ..  8   Length   uint32 big-endian
+//	             8 .. -8   the vector, n float64 little-endian, one after another
+//	            -8 ..      the vector's NORM, float64 little-endian
+//
+// so a record is exactly chunkRecHeader + K × (windowRecHeader + 8n + 8) bytes, and a
+// decode that finds any other length refuses.
+//
+// # One key, one chunk, K vectors
+//
+// The windows live INSIDE the record rather than under K sub-keys of the ordinal because
+// every walk of this store assumes one key is one chunk: FileChunks reads a key range
+// into one chunk per key, ForEachChunk builds a chunk per key and shares a file
+// reference across a key group, deleteChunkKeys deletes a prefix, ChunkCount counts keys,
+// and filemeta records the chunk count. A count in the header changes none of them.
 //
 // # The norm is stored
 //
 // It was settled when the embedder answered, it is a property of exactly these
 // floats, and recomputing it at every read is the second traversal the 2026-08-13
-// one-traversal work paid to remove. So it rides at the record's tail and a decoded
-// chunk arrives with its vector complete. It sits AFTER the floats rather than in
-// the header so the header's arithmetic — which the old-record test pins — is
-// unchanged.
+// one-traversal work paid to remove. So it rides at each window's tail and a decoded
+// chunk arrives with every vector complete.
 //
 // # Why there is a magic, when the store already refuses an old schema
 //
 // Because the failure a widening invites is SILENT. The schema-2 layout had an
 // 8-byte header and decode derived the vector's length from the record's length —
-// n := (len(v) - 8) / 8 — so reading an old record with a 24-byte header would take two
-// floats as line and byte spans, lose two dimensions, and hand back something that still
-// looks exactly like a vector. Nothing downstream could tell: a cosine of the wrong
-// vector is a number.
+// n := (len(v) - 8) / 8 — so reading an old record with a wider header would take some
+// floats as spans, lose dimensions, and hand back something that still looks exactly
+// like a vector. Nothing downstream could tell: a cosine of the wrong vector is a number.
+// The schema-3 layout (magic "SHK3", a 24-byte header, one vector) has the same shape
+// of misread waiting in it, and it is refused by the magic too.
 //
 // Open already rejects a store whose schema_version is not CurrentSchemaVersion, so in
 // the running system an old record is never reached. The magic is what makes that a
@@ -500,39 +539,55 @@ func (st *Store) meta(key string) (string, error) {
 // bigram store's rule applies, and the reason a decode that cannot prove what it is
 // looking at refuses instead of guessing.
 //
-// # The layout word
+// # The layout word, and why the length is no longer derived
 //
-// The word at bytes 4-8 was reserved — held zero — in the norm-less layout this
-// unreleased branch briefly carried, and it exists precisely so the next field had
-// somewhere to go. The norm is that field, and the word now says so: norm-bearing
-// records write chunkRecLayout, and decode refuses anything else. A norm-less record
-// is refused by the word rather than misread by the length, because BY LENGTH the two
-// are indistinguishable — a trailing norm is 8 bytes, exactly one float, so a norm-less
-// record of n+1 components has the same length as a norm-bearing record of n.
-//
-// The discrimination against schema-2 records is exact enough to state as a bound: an
-// old record's first four bytes are its StartLine, big-endian, so a magic collision
-// needs a document with 1,397,969,715 lines.
+// The word at bytes 4-8 said, under "SHK3", whether the record carried a norm — a
+// distinction the record's LENGTH could not make, because a trailing norm is exactly one
+// float. It stays, and it says the same thing. What is gone is any arithmetic that
+// derives a count from the length: K and n are written, and the length is CHECKED
+// against them, so a record that is not a whole number of windows of a whole number of
+// floats is refused by the check rather than read at some other width.
 const (
-	chunkRecMagic  = 0x53484B33 // "SHK3"
-	chunkRecLayout = 1          // the norm-bearing layout; 0 was the norm-less reserved word
-	chunkRecHeader = 24
+	chunkRecMagic   = 0x53484B34 // "SHK4"
+	chunkRecLayout  = 1          // the norm-bearing layout; 0 was the norm-less reserved word
+	chunkRecHeader  = 32
+	windowRecHeader = 8
 )
 
+// encodeChunk writes one chunk — its span and every one of its windows — as one record.
+//
+// It is the one place outside document that sees every window of a chunk, and it sees
+// them through document.Chunk.EachWindow; the scan in
+// TestNothingOutsideTheStoreWalksAChunksWindows holds that nothing else does.
 func encodeChunk(c document.Chunk) []byte {
-	vals := c.Vector().Values()
+	var ws []document.Window
+	c.EachWindow(func(w document.Window) { ws = append(ws, w) })
+	n := 0
+	if len(ws) > 0 {
+		n = ws[0].Vec.Width()
+	}
 	span := c.Span()
-	buf := make([]byte, chunkRecHeader+len(vals)*8+8)
+	buf := make([]byte, chunkRecHeader+len(ws)*(windowRecHeader+n*8+8))
 	binary.BigEndian.PutUint32(buf[0:], chunkRecMagic)
 	binary.BigEndian.PutUint32(buf[4:], chunkRecLayout)
 	binary.BigEndian.PutUint32(buf[8:], uint32(span.StartLine))
 	binary.BigEndian.PutUint32(buf[12:], uint32(span.EndLine))
 	binary.BigEndian.PutUint32(buf[16:], uint32(span.StartByte))
 	binary.BigEndian.PutUint32(buf[20:], uint32(span.EndByte))
-	for i, f := range vals {
-		binary.LittleEndian.PutUint64(buf[chunkRecHeader+i*8:], math.Float64bits(f))
+	binary.BigEndian.PutUint32(buf[24:], uint32(len(ws)))
+	binary.BigEndian.PutUint32(buf[28:], uint32(n))
+	at := chunkRecHeader
+	for _, w := range ws {
+		binary.BigEndian.PutUint32(buf[at:], uint32(w.Offset))
+		binary.BigEndian.PutUint32(buf[at+4:], uint32(w.Length))
+		at += windowRecHeader
+		for i, f := range w.Vec.Values() {
+			binary.LittleEndian.PutUint64(buf[at+i*8:], math.Float64bits(f))
+		}
+		at += n * 8
+		binary.LittleEndian.PutUint64(buf[at:], math.Float64bits(w.Vec.Norm()))
+		at += 8
 	}
-	binary.LittleEndian.PutUint64(buf[chunkRecHeader+len(vals)*8:], math.Float64bits(c.Vector().Norm()))
 	return buf
 }
 
@@ -542,31 +597,38 @@ func encodeChunk(c document.Chunk) []byte {
 // file boundary and every record of the file decodes into a chunk sharing it.
 //
 // A false is returned for anything it cannot prove is a record of this format: too
-// short, wrong magic, wrong layout word, a payload that is not a whole number of
-// float64s, or a stored vector/norm the constructors refuse. Every caller SKIPS such
-// a record rather than substituting a zero value, because a chunk with no vector is
-// not a chunk and a search must not rank one.
+// short, wrong magic, wrong layout word, a window count or width of zero, a length that
+// is not exactly what the count and the width imply, or a stored vector/norm the
+// constructors refuse. Every caller SKIPS such a record rather than substituting a zero
+// value, because a chunk with no vector is not a chunk and a search must not rank one.
 //
 // The norm is READ, not recomputed — vector.Decoded is the constructor that carries
 // a stored norm through, and this function is its one caller in the repository.
 //
-// # Where the header comes from
+// # Where the headers and the windows come from
 //
 // From the caller's batch, not from this record. vector.Decoded is small enough to
 // inline, so the header it returns lives in this frame; it is COPIED into a slot of
-// the arena the batch allocated, and the chunk carries a pointer to that slot. The
-// values slice is not copied — the header in the arena points at the very array
-// decoded above, which is what keeps "vectors are shared, never copied" true through
-// the batching.
-func decodeChunk(a *headerArena, file *document.FileRef, ordBytes, v []byte) (document.Chunk, bool) {
+// the arena the batch allocated, and the window points at that slot. The windows
+// themselves are slots of a second arena, for the same reason, so a chunk of one window
+// — which is every chunk on the ordinary path — costs its batch one slot of each and no
+// allocation of its own. The values are one allocation per record, K × n floats in one
+// array, and each window's header points into it: the header in the arena points at the
+// very floats decoded here, which is what keeps "vectors are shared, never copied" true
+// through the batching.
+func decodeChunk(a *headerArena, wa *windowArena, file *document.FileRef, ordBytes, v []byte) (document.Chunk, bool) {
 	ordinal := 0
 	if len(ordBytes) >= 4 {
 		ordinal = int(binary.BigEndian.Uint32(ordBytes))
 	}
-	if len(v) < chunkRecHeader+16 || // at least one component plus the norm
+	if len(v) < chunkRecHeader ||
 		binary.BigEndian.Uint32(v[0:]) != chunkRecMagic ||
-		binary.BigEndian.Uint32(v[4:]) != chunkRecLayout ||
-		(len(v)-chunkRecHeader)%8 != 0 {
+		binary.BigEndian.Uint32(v[4:]) != chunkRecLayout {
+		return document.Chunk{}, false
+	}
+	k := int(binary.BigEndian.Uint32(v[24:]))
+	n := int(binary.BigEndian.Uint32(v[28:]))
+	if k < 1 || n < 1 || len(v) != chunkRecHeader+k*(windowRecHeader+n*8+8) {
 		return document.Chunk{}, false
 	}
 	span := document.Span{
@@ -575,22 +637,32 @@ func decodeChunk(a *headerArena, file *document.FileRef, ordBytes, v []byte) (do
 		StartByte: int(binary.BigEndian.Uint32(v[16:])),
 		EndByte:   int(binary.BigEndian.Uint32(v[20:])),
 	}
-	n := (len(v)-chunkRecHeader)/8 - 1
-	vals := make([]float64, n)
-	for i := range vals {
-		vals[i] = math.Float64frombits(binary.LittleEndian.Uint64(v[chunkRecHeader+i*8:]))
+	vals := make([]float64, k*n)
+	windows := wa.take(k)
+	at := chunkRecHeader
+	for w := 0; w < k; w++ {
+		off := int(binary.BigEndian.Uint32(v[at:]))
+		length := int(binary.BigEndian.Uint32(v[at+4:]))
+		at += windowRecHeader
+		own := vals[w*n : (w+1)*n : (w+1)*n]
+		for i := range own {
+			own[i] = math.Float64frombits(binary.LittleEndian.Uint64(v[at+i*8:]))
+		}
+		at += n * 8
+		norm := math.Float64frombits(binary.LittleEndian.Uint64(v[at:]))
+		at += 8
+		ev, err := vector.Decoded(own, norm)
+		if err != nil {
+			return document.Chunk{}, false
+		}
+		hdr := a.take()
+		*hdr = *ev
+		windows[w] = document.Window{Offset: off, Length: length, Vec: hdr}
 	}
-	norm := math.Float64frombits(binary.LittleEndian.Uint64(v[chunkRecHeader+n*8:]))
-	ev, err := vector.Decoded(vals, norm)
-	if err != nil {
-		return document.Chunk{}, false
-	}
-	hdr := a.take()
-	*hdr = *ev
-	// No text: a record holds a span and a vector and no words. What comes out of
-	// here is a RECORD, and a retrieval that offers one as a candidate builds it again
-	// with the text it read (see document.Chunk's text field).
-	ch, err := document.NewStoredChunk(file, ordinal, span, hdr, "")
+	// No text: a record holds a span and vectors and no words. What comes out of
+	// here is a RECORD, and a retrieval that offers one as a candidate adds the words
+	// it read (document.Chunk.Worded).
+	ch, err := document.NewStoredChunk(file, ordinal, span, windows, "")
 	if err != nil {
 		return document.Chunk{}, false
 	}

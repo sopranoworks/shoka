@@ -1,6 +1,10 @@
 package search
 
-import "sort"
+import (
+	"sort"
+
+	"github.com/sopranoworks/shoka/internal/storage/document"
+)
 
 // The ANSWER: what a set becomes when the search is over.
 //
@@ -68,6 +72,22 @@ type Match struct {
 	// outcome in — so a zero sentinel would discard precisely the case this field
 	// exists for.
 	ChunkOffset *int `json:"chunk_offset,omitempty"`
+	// WindowOffset is where, WITHIN the best part, the passage that produced Similarity
+	// begins: a 0-based byte offset from the part's own start
+	// (docs/contracts/mcp-v1.md#clause-search-window-offset).
+	//
+	// A part the embedder took whole is one window and carries 0. A part the embedder
+	// would not take whole was embedded as overlapping windows; its Similarity is the
+	// best of them, and this names the window that won — the chunk's own answer
+	// (document.Chunk.WindowOffset), decided where the question met it and carried on
+	// the candidate, never computed here. It is what lets whatever serves the part's
+	// text grow it outward from the passage that matched rather than truncate it from
+	// the head; nothing does yet.
+	//
+	// A POINTER, for exactly ChunkOffset's reason: nil means no part was measured, and
+	// that is not the same as offset 0, which is what every one-window part carries.
+	// It is present exactly when ChunkOffset is.
+	WindowOffset *int `json:"window_offset,omitempty"`
 	// Resembles is how alike this row is to an EARLIER row of the same answer —
 	// the largest cosine between the two rows' best parts, and the path of the
 	// row it was measured against. It is a statement about THIS answer's rows,
@@ -392,12 +412,23 @@ func (c C) rows(items []Candidate) []Match {
 				sim := best.Score
 				m.Similarity = &sim
 				m.ChunkOffset = lineOfChunk(best.At.Span().StartLine)
+				m.WindowOffset = windowOf(best.At)
 			}
 		} else if at.Resolved() {
 			// A term-only hit points at the part its document's own vectors say
 			// answers the question, so the part's start is both the position and the
 			// chunk's.
 			m.ChunkOffset = lineOfChunk(at.Span().StartLine)
+			// And where in that part the passage that scored it begins — the window
+			// the chunk chose when the question met it, read off the CANDIDATE's chunk:
+			// the chunk the derivation admitted, measured at the door (Q.ToCvec for a
+			// meaning candidate, Locate for a term candidate resolved to its best part),
+			// with the representative travelling on it. A meaning row reaches here too —
+			// its chunk is a stored part, so it is resolved — and this is the ONE place
+			// the offset is written for it: a second write from the retrieval's memo
+			// above would say the same thing and, being the same thing, hid a break in
+			// this one (2026-09-02, break 07 of AH's §5, not noticed until it was removed).
+			m.WindowOffset = windowOf(at)
 			// And the cosine that CHOSE that part is the number this row reports.
 			// Resolving the position is what measured it — the corpus reads a path's
 			// stored parts once and both answers come out of that one read — so this
@@ -494,3 +525,16 @@ func orderByRanking(ps []place) []int {
 // lineOfChunk boxes a part's start line. A helper rather than an inline address-of so a
 // literal can be passed at a call site without a throwaway variable.
 func lineOfChunk(n int) *int { return &n }
+
+// windowOf is the representative window's offset of a chunk that carries a vector, or
+// nil for one that carries none. A chunk that carries a vector has met the question —
+// that is the only way a vector-carrying chunk reaches a row — so its WindowOffset is the
+// answer it gave; a chunk that carries none was never measured, and nil says so rather
+// than 0, which is what a measured one-window part carries.
+func windowOf(c document.Chunk) *int {
+	if c.Vector() == nil {
+		return nil
+	}
+	off := c.WindowOffset()
+	return &off
+}

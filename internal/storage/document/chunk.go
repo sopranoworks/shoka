@@ -50,6 +50,11 @@ var (
 	// ErrNegativeOffset is a position before the start of the document it is measured
 	// in: a line below zero names no line of anything.
 	ErrNegativeOffset = errors.New("ranking: offset is negative")
+	// ErrWindowOrder is a window set that is not in text order from the part's start:
+	// a first window that does not start where the part does, or a window before the one
+	// preceding it. The store writes them in order and the offsets are what a reader
+	// grows text from, so an unordered set is a record nothing could read back right.
+	ErrWindowOrder = errors.New("document: a chunk's windows are not in text order")
 )
 
 // Part is WHICH part of a document a position falls in, when a partition is known — or
@@ -130,9 +135,9 @@ type Span struct {
 
 // Chunk names WHICH DOCUMENT a candidate refers to, WHERE IN IT it was found, and —
 // when a partition is known — WHICH PART that position falls in. It also HOLDS the
-// vector that part embedded to, when there is one: a vector is what some part of a
-// document embedded to, so the part is where it lives, and a name paired with a
-// vector is one value rather than two that must be checked against each other.
+// vectors that part embedded to, when there are any: a vector is what some stretch of a
+// part of a document embedded to, so the part is where it lives, and a name paired with
+// its vectors is one value rather than two that must be checked against each other.
 //
 // # Resolved and provisional
 //
@@ -181,6 +186,36 @@ type Span struct {
 // what provisional IS, and giving it a second spelling would put a reader back to
 // guessing.
 //
+// # The chunk owns its vectors (2026-09-02, one chunk, several vectors)
+//
+// A part the embedder would not take whole is embedded as OVERLAPPING WINDOWS of its
+// text — at the width the embedder accepts, each starting half a width after the last —
+// and the chunk carries one vector per window. The chunk is still one unit: one row in
+// the store, one candidate in a ranking, one row in an answer. What changes is only how
+// its similarity to a question is measured — the best of its windows — and that decision
+// is the chunk's own:
+//
+//   - a caller asks Meets and gets a number. The maximum is taken here, over a slice no
+//     caller can see, so there is no caller that loops over the windows and none that
+//     can forget to;
+//   - the window that won is the chunk's REPRESENTATIVE from then on: Vector returns
+//     its vector, and everything that takes a cosine between two chunks — MMR's
+//     redundancy, spread's resemblance — takes it against that. Nothing outside the path
+//     chooses it and nothing re-derives it: it is decided where the question meets the
+//     chunk and travels with the chunk;
+//   - WindowOffset is where the representative starts within the part, for whatever
+//     serves the part's text and wants to grow it outward from the passage that matched
+//     rather than truncate it from the head;
+//   - a chunk of ONE window answers all three identically, and no caller can branch on
+//     how many windows a chunk has, because no caller can see.
+//
+// The store's encoder is the one thing that must see every window, and it reaches them
+// through EachWindow. That is the hole the compiler cannot close, so
+// TestNothingOutsideTheStoreWalksAChunksWindows holds that vectorindex.encodeChunk is its
+// only caller in either module, and that document.Cosine — the chunk-to-chunk comparison
+// — is called from the two pairwise stages and nowhere else, so a question meets a chunk
+// through Meets alone.
+//
 // # The zero value is not a chunk
 //
 // Every field is unexported and the constructors are the only way in (the entry
@@ -203,13 +238,29 @@ type Chunk struct {
 	// known: the line a scan named, with no extent to go with it, because this side
 	// has no partition to take one from.
 	span Span
-	// vec is what this part embedded to, or nil for a chunk that carries no vector —
-	// which is an ORDINARY state: a lexical hit, a substring match, a file the
-	// indexer has not reached. nil says "no vector" once, as a lump: the vector and
-	// its norm travel as one value, so there is no state where one is present and
-	// the other is not. It is SHARED, never copied — every holder reads the same
-	// array; see vector.EvaluationVector.Values on what a caller owes.
-	vec *vector.EvaluationVector
+	// windows is what this part embedded to: one window for a part the embedder took
+	// whole, several for one it would not — each the vector of a stretch of the part's
+	// text, with where that stretch starts. Empty for a chunk that carries no vector,
+	// which is an ORDINARY state: a lexical hit, a substring match, a file the indexer
+	// has not reached.
+	//
+	// It is UNEXPORTED and nothing hands it out. A caller asks the chunk for its
+	// similarity to a question (Meets) and gets a number; the chunk takes the maximum
+	// over these internally. There is no exported slice, no count and no index, so a
+	// caller cannot iterate them and cannot forget to — see the type's doc, "The chunk
+	// owns its vectors". The one reader that must see every window is the store's
+	// encoder, through EachWindow, and a scan of both modules holds that it is the only
+	// one.
+	//
+	// The slice is SHARED, never copied — the same rule every vector in it is under; see
+	// vector.EvaluationVector.Values on what a caller owes.
+	windows []Window
+	// rep is which window REPRESENTS the chunk: the one whose vector Vector returns and
+	// the one MMR's redundancy term and spread's resemblance take their cosine against.
+	// It is settled where the question meets the chunk (Meets) and travels with the
+	// chunk from there; it is 0 — the first window — for a chunk no question has met, and
+	// for a one-window chunk it can be nothing else.
+	rep int
 	// text is what this chunk SAYS: the words at the position it names, taken by
 	// whatever produced it, at the moment it produced it.
 	//
@@ -232,9 +283,9 @@ type Chunk struct {
 // the caller knows a partition.
 //
 // It is the one constructor for a POSITION — provisional or resolved — and what it
-// builds carries the words at that position and NO vector: nil stays the one spelling of "carries none", and the only
-// constructor that puts a vector into a chunk is the store's, NewStoredChunk (which
-// requires one). The 2026-08-14 wiring made that true by survey — no production caller
+// builds carries the words at that position and NO vector: an empty window set stays the
+// one spelling of "carries none", and the only constructor that puts a vector into a
+// chunk is the store's, NewStoredChunk (which requires at least one). The 2026-08-14 wiring made that true by survey — no production caller
 // passed one — and this signature makes it true by construction: a vector-carrying
 // chunk IS a stored chunk.
 //
@@ -259,18 +310,55 @@ func NewChunk(file *FileRef, part Part, line int, text string) (Chunk, error) {
 	return Chunk{file: file, part: part, span: Span{StartLine: line}, text: text}, nil
 }
 
+// Window is one stretch of a part's text as it was embedded: where it starts within the
+// part, how long it is, and what it embedded to. It is the INPUT shape — what the write
+// path hands NewStoredChunk and what the store's decoder rebuilds — and it is the only
+// exported spelling of a window there is: a chunk takes a slice of them and never hands
+// one back.
+//
+// Offset and Length are in bytes from the start of the part's SOURCE span, so
+// Span.StartByte + Offset is a byte of the document. A part the embedder took whole has
+// one window at Offset 0 covering the part.
+type Window struct {
+	Offset int
+	Length int
+	Vec    *vector.EvaluationVector
+}
+
 // NewStoredChunk is the decoder's constructor: part `ordinal` of a document, at the
-// span the store recorded for it, carrying the vector the record holds. Its position is
-// the span's own StartLine, because a stored chunk's position IS its part: the cosine
-// that scores it is computed over the whole part, so the part's start is where the
+// span the store recorded for it, carrying the vectors its windows embedded to. Its
+// position is the span's own StartLine, because a stored chunk's position IS its part:
+// the cosine that scores it is computed over the part, so the part's start is where the
 // measurement is.
 //
-// The vector is REQUIRED. A stored chunk is a chunk the index holds, and the index
-// exists to hold vectors: a record with no usable vector is refused at decode, so a
-// stored chunk without one is not a state this package represents.
-func NewStoredChunk(file *FileRef, ordinal int, span Span, vec *vector.EvaluationVector, text string) (Chunk, error) {
-	if vec == nil {
+// At least one window is REQUIRED, and every window must carry a vector. A stored chunk
+// is a chunk the index holds, and the index exists to hold vectors: a record with no
+// usable vector is refused at decode, so a stored chunk without one is not a state this
+// package represents. The first window starts where the part starts — a part the
+// embedder took whole is one window at offset 0, and a part embedded as several has its
+// first at 0 by construction — and the windows are in text order.
+//
+// The slice is taken, not copied, on the same terms as the vectors in it.
+func NewStoredChunk(file *FileRef, ordinal int, span Span, windows []Window, text string) (Chunk, error) {
+	if len(windows) == 0 {
 		return Chunk{}, fmt.Errorf("%w: %q part %d has no vector to store", vector.ErrNilVector, file.Path(), ordinal)
+	}
+	for i, w := range windows {
+		if w.Vec == nil {
+			return Chunk{}, fmt.Errorf("%w: %q part %d window %d has no vector", vector.ErrNilVector, file.Path(), ordinal, i)
+		}
+		if w.Offset < 0 || w.Length < 0 {
+			return Chunk{}, fmt.Errorf("%w: %q part %d window %d at offset %d, length %d",
+				ErrNegativeOffset, file.Path(), ordinal, i, w.Offset, w.Length)
+		}
+		if i == 0 && w.Offset != 0 {
+			return Chunk{}, fmt.Errorf("%w: %q part %d: its first window starts at %d, not where the part starts",
+				ErrWindowOrder, file.Path(), ordinal, w.Offset)
+		}
+		if i > 0 && w.Offset < windows[i-1].Offset {
+			return Chunk{}, fmt.Errorf("%w: %q part %d: window %d starts at %d, before window %d at %d",
+				ErrWindowOrder, file.Path(), ordinal, i, w.Offset, i-1, windows[i-1].Offset)
+		}
 	}
 	part, err := NewPart(ordinal)
 	if err != nil {
@@ -283,7 +371,69 @@ func NewStoredChunk(file *FileRef, ordinal int, span Span, vec *vector.Evaluatio
 	if file.Path() == "" {
 		return Chunk{}, ErrUnnamedChunk
 	}
-	return Chunk{file: file, part: part, span: span, vec: vec, text: text}, nil
+	return Chunk{file: file, part: part, span: span, windows: windows, text: text}, nil
+}
+
+// Worded is this same chunk carrying the words its span covers — the same file, part,
+// span, windows and representative, with the text a retrieval read for it.
+//
+// It exists because a chunk decoded from the store carries no words (see the text
+// field), and the one that offers it as a candidate reads them later, once, for what
+// survived the selection. Before a chunk could carry several vectors the retrieval rebuilt
+// the chunk through NewStoredChunk with the one vector it could see; that would now build
+// a one-window chunk out of a several-window one and lose which window won. So the words
+// are added to the chunk as it stands, and nothing else about it moves — R9 holds that no
+// function writes a chunk's fields, so this is a literal in a maker, like the constructors.
+func (c Chunk) Worded(text string) Chunk {
+	return Chunk{file: c.file, part: c.part, span: c.span, windows: c.windows, rep: c.rep, text: text}
+}
+
+// Meets is the chunk's similarity to a question — the best its windows score against what
+// the question embedded to — and the chunk with the window that scored it as its
+// representative.
+//
+// # The maximum is taken here and nowhere else
+//
+// A caller gets a number and a chunk. It cannot see the windows, so it cannot take the
+// maximum itself, cannot take it over the wrong set and cannot forget to take it. A chunk
+// of one window answers what vector.Cosine would answer for that vector, with itself as the
+// representative, and the caller cannot tell — which is the point.
+//
+// A tie keeps the EARLIEST window, so the representative is reproducible from the chunk
+// and the question alone. The refusals are vector.Cosine's, unchanged: a question with no
+// vector, a width that does not match, a chunk with no windows — an error, never a
+// number, and the chunk comes back as it was.
+func (c Chunk) Meets(q *vector.EvaluationVector) (Chunk, float64, error) {
+	if len(c.windows) == 0 {
+		return c, 0, vector.ErrNilVector
+	}
+	best, at := 0.0, -1
+	for i := range c.windows {
+		sim, err := vector.Cosine(q, c.windows[i].Vec)
+		if err != nil {
+			return c, 0, err
+		}
+		if at < 0 || sim > best {
+			best, at = sim, i
+		}
+	}
+	return Chunk{file: c.file, part: c.part, span: c.span, windows: c.windows, rep: at, text: c.text}, best, nil
+}
+
+// EachWindow calls fn for every window of this chunk, in text order.
+//
+// # This is for the store's encoder and for nothing else
+//
+// A record has to hold every window, and the encoder is the one reader that must see
+// them all. Every other reader of a chunk asks it a question (Meets) and takes the answer;
+// a reader that walked the windows itself would be re-deriving what the chunk decides,
+// and the one that walked them and forgot would be the one added next. The compiler
+// cannot close this hole, so TestNothingOutsideTheStoreWalksAChunksWindows holds that
+// vectorindex.encodeChunk is its only caller in either module's production sources.
+func (c Chunk) EachWindow(fn func(Window)) {
+	for _, w := range c.windows {
+		fn(w)
+	}
 }
 
 // File is the document this position is in: the file's one shared reference — every
@@ -301,10 +451,35 @@ func (c Chunk) Part() Part { return c.part }
 // not a property of the document (see search.Corpus.Terms).
 func (c Chunk) Resolved() bool { return c.part.Known() }
 
-// Vector is what this chunk's part embedded to, or nil for a chunk that carries no
-// vector — the ordinary state of a lexical hit or a substring match. Cosine judges
-// nil itself, so a caller holding two chunks compares them without asking this first.
-func (c Chunk) Vector() *vector.EvaluationVector { return c.vec }
+// Vector is the chunk's REPRESENTATIVE vector: what the window that answered the
+// question embedded to — or, for a chunk no question has met, its first window's — or nil
+// for a chunk that carries no vector, the ordinary state of a lexical hit or a substring
+// match. Cosine judges nil itself, so a caller holding two chunks compares them without
+// asking this first.
+//
+// It is ONE vector, and it is the one MMR and spread compare chunks by: the chunk's
+// similarity to a question is Meets, never a cosine against this.
+func (c Chunk) Vector() *vector.EvaluationVector {
+	if len(c.windows) == 0 {
+		return nil
+	}
+	return c.windows[c.rep].Vec
+}
+
+// WindowOffset is where the representative window starts within the part, in bytes from
+// the part's own start. It is 0 for a chunk of one window — the part was embedded whole —
+// and 0 for a chunk that carries no vector at all; a reader that needs to tell those
+// apart asks Vector.
+//
+// It is the chunk's answer to a question that was asked of it, like the representative
+// it belongs to: no consumer computes it, and there is nothing outside the chunk it could
+// be computed from.
+func (c Chunk) WindowOffset() int {
+	if len(c.windows) == 0 {
+		return 0
+	}
+	return c.windows[c.rep].Offset
+}
 
 // Span is where this chunk is: the part's own span when the chunk came from the store,
 // and a StartLine with no extent when it is provisional. Its StartLine is THE position

@@ -206,4 +206,15 @@ func TestSearchMatch_JSON(t *testing.T) {
 	b, err = json.Marshal(SearchMatch{Path: "a.md", Match: "exact"})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"path":"a.md","match":"exact"}`, string(b), "nil similarity is absent")
+
+	// window_offset (2026-09-02): present-and-zero for a part embedded whole, absent —
+	// not 0 — for a row nothing measured, on exactly chunk_offset's terms.
+	zeroOff := 0
+	b, err = json.Marshal(SearchMatch{Path: "a.md", Match: "semantic", ChunkOffset: &zeroOff, WindowOffset: &zeroOff})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"path":"a.md","match":"semantic","chunk_offset":0,"window_offset":0}`, string(b),
+		"a one-window part carries window_offset 0 on the wire")
+	b, err = json.Marshal(SearchMatch{Path: "a.md", Match: "lexical"})
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), "window_offset", "nil window offset is absent")
 }

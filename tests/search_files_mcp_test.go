@@ -378,6 +378,14 @@ func TestMCP_SearchFiles_ChunkOffsetPresenceRule(t *testing.T) {
 		"the best part starts at line 0 — and it is SENT as 0, which is the whole point: "+
 			"present-and-zero and absent are different answers")
 
+	// window_offset (docs/contracts/mcp-v1.md#clause-search-window-offset, 2026-09-02):
+	// present exactly when chunk_offset is, and 0 for a part the embedder took whole —
+	// which every part of this two-line document is.
+	woff, wpresent := note["window_offset"]
+	require.True(t, wpresent,
+		"a row whose best part WAS determined carries where within it the passage begins: %v", note)
+	assert.EqualValues(t, 0, woff, "a one-window part is SENT as 0, not omitted")
+
 	t.Run("absence is not line 0", func(t *testing.T) {
 		// The same query in EXACT mode, where the best part is never consulted. The
 		// field is absent, and the row it is absent from is the same row that carried
@@ -389,6 +397,8 @@ func TestMCP_SearchFiles_ChunkOffsetPresenceRule(t *testing.T) {
 			"exact mode determines no part position, and says so by omitting the field rather "+
 				"than by sending the line number that a determined position could legitimately "+
 				"have: %v", same)
+		_, wpresent := same["window_offset"]
+		assert.False(t, wpresent, "and no window offset either, on the same terms: %v", same)
 	})
 }
 

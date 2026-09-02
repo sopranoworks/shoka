@@ -78,6 +78,19 @@ type Hit struct {
 	// back to the single window rather than inventing a second one.
 	ChunkOffset *int
 
+	// WindowOffset is where, WITHIN the best passage, the stretch that produced
+	// Similarity begins — a 0-based byte offset from the passage's own start, as the
+	// search answer's own row reported it (search.Match.WindowOffset). A passage the
+	// embedder took whole carries 0; one it was given as overlapping windows carries the
+	// start of the window that scored best. nil means no passage was measured, which is
+	// not the same as 0.
+	//
+	// Carried, not read: nothing here uses it yet. What would is the excerpt a hit is
+	// served with, grown outward from this offset rather than cut from the head; that is
+	// named in reports/2026-09-02-ah-one-chunk-several-vectors.md and is not this
+	// field's business. The adapter's job at the boundary is that the fact is not lost.
+	WindowOffset *int
+
 	// Resembles is how alike this hit is to an EARLIER hit of the same answer — the
 	// largest cosine between the two hits' best passages, and the path of the hit it
 	// was measured against. It is the wire contract's `resembles`
