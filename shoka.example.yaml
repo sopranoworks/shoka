@@ -257,6 +257,24 @@ storage:
     repair_depth: 50    # (int) bounded rebuild-walk depth in commits; default 50
     max_entries: 1000   # (int) FIFO cap on remembered deletions (oldest evicted; 0 = unbounded); default 1000
 
+  # Periodic snapshot backups (B-70). OFF by default, because it writes archives to
+  # disk: each snapshot is a lock-free archive of the project's immutable git HEAD
+  # tree, landing at <output_dir>/<namespace>/<project>/<timestamp>.tar.gz. Snapshots
+  # run on the tick, not at boot; `shoka snapshot [--scope ...]` triggers a cycle on
+  # the RUNNING server (it never opens a second storage instance on the live data
+  # dir). Defaults shown; the whole block may be omitted.
+  # backup:
+  #   enabled: false          # (bool) default false — backups are opt-in
+  #   interval: 24h           # (duration) snapshot cadence; 0 disables the scheduler
+  #                           # even when enabled; default 24h
+  #   output_dir: ""          # (string) destination root; REQUIRED when enabled
+  #   scope: "all"            # (string) "all" | "namespace:<ns>" | "project:<ns>/<proj>";
+  #                           # default "all"
+  #   retention_count: 7      # (int) keep the N newest snapshots per project; an
+  #                           # explicit 0 disables count-based pruning; default 7
+  #   retention_days: 0       # (int) also prune snapshots older than N days;
+  #                           # 0 disables age-based pruning; default 0
+
   # OAuth dead-series cleaner. The OAuth token store has no other garbage
   # collection, so fully-dead token series (both the access AND refresh token
   # expired) would otherwise accumulate forever. This periodic sweep deletes a
@@ -364,7 +382,35 @@ catalog: {}
 #   enabled: true                      # (bool) DECLARE it; see the note above
 #   provider: "anthropic"
 #   model: "claude-3-5-haiku-latest"   # a current Anthropic model id
+#   base_url: ""                       # (string) OMIT for production — the SDK's own
+#                                      # endpoint. Set it only for a proxy, or for the
+#                                      # local-ollama dev path described below.
 #   max_steps: 8                       # tool-call loop budget (model round-trips); defaults to 8
+#   temperature: 0                     # (float) sampling temperature sent on EVERY request.
+#                                      # 0 — the default — pins sampling to greedy, as
+#                                      # deterministic as the backend allows, which is what a
+#                                      # tool answering factual questions from a corpus wants.
+#                                      # Absent, Shoka would send no temperature at all and
+#                                      # inherit the backend's own default, which is not
+#                                      # neutral: ollama's gpt-oss:20b Modelfile pins
+#                                      # temperature 1.0, and the same question then answers
+#                                      # differently (occasionally emptily) each call. Raise
+#                                      # it deliberately; otherwise leave it unset.
+#   context_tokens: 0                  # (int) OVERRIDE of what Shoka BELIEVES the model's
+#                                      # context window to be. It does NOT change the
+#                                      # backend's window — nothing Shoka sends can — it
+#                                      # changes the number Shoka budgets against. Leave it
+#                                      # unset: the window is derived from the backend and
+#                                      # corrects itself from the limit a backend states when
+#                                      # a request overflows. Set it only where that cannot
+#                                      # work or is known wrong: an OpenAI-compatible server
+#                                      # that is neither ollama nor LM Studio and exposes no
+#                                      # metadata endpoint; a server that states no window on
+#                                      # its models endpoint (OpenAI and ollama both do); a
+#                                      # proxy that rewrites the window or the usage counters;
+#                                      # or a num_ctx capped BELOW everything the backend
+#                                      # reports, where your number is the truth. It is first
+#                                      # in the priority order, so it always wins.
 #   startup_probe_timeout: "90s"       # how long an UNREACHABLE declared backend is
 #                                      # retried before startup aborts; default 90s.
 #                                      # A one-shot startup wait, never a health poll.
@@ -494,6 +540,62 @@ catalog: {}
 #   provider: ""                # (string, optional) "openai" or "gemini"; defaults to parent librarian.provider
 #   embedding_model: ""         # (string, REQUIRED when enabled) embedding model id
 #   embedding_base_url: ""      # (string, optional) custom endpoint; defaults to parent librarian.base_url
+#   in_flight: 2                # (int, optional) embedding requests at this endpoint at once;
+#                               # absent/0 = the argued default of 2, negative is rejected
+#
+# --- The chunk-index keys. All optional; ALL OF THEM ARE ORDINARILY LEFT UNSET. ---
+#
+#   max_input_tokens: 0         # (int, optional) OVERRIDE of the embedder's input limit, from
+#                               # which the chunk-size bound is derived. Absent (the normal
+#                               # case) Shoka ASKS the endpoint: its own metadata, then a
+#                               # published-name table for a managed API, then a probe at the
+#                               # size it would otherwise chunk at, then a conservative
+#                               # fallback. The rung that answered is logged once per
+#                               # configuration ("vector index: the embedder's input bound",
+#                               # source=config|api|table|refusal|accepted|fallback).
+#                               # Set it ONLY for the two shapes the endpoint cannot be asked
+#                               # about: a refusal that states a physical BATCH SIZE rather
+#                               # than a context (nothing may be derived from that number, so
+#                               # the document simply does not index), and an endpoint that
+#                               # TRUNCATES silently and answers 200 (it states no limit and
+#                               # refuses nothing, so the index builds out of prefixes).
+#                               # You know you need it from `unindexed` on a hybrid
+#                               # search_files answer, or from the "vector embed failed" /
+#                               # "vector sweep embed failed" WARN naming the file and quoting
+#                               # the endpoint. WHAT TO SET IT TO IS NOT WRITTEN HERE: the
+#                               # number belongs to the backend you run, and no value written
+#                               # in this file could be right for another one.
+#                               # It is a BUILD CONDITION: changing it discards and rebuilds
+#                               # every project's vector index.
+#                               # See docs/OPERATIONS.md, "Classifier (semantic vector search)".
+#   min_similarity: 0.0         # (float, optional) QUERY-time floor below which a file's
+#                               # best-matching chunk is not returned by the vector half.
+#                               # Absent/0 = the built-in floor (internal/storage/
+#                               # vectorbuild.go, defaultMinSimilarity). Raise it for a
+#                               # stricter vector half, lower it to admit weaker matches; the
+#                               # right value is a property of the embedder's geometry and is
+#                               # not written here. Stored nothing depends on it, so a change
+#                               # rebuilds nothing and applies to the next search.
+#   endpoint_kind: ""           # (string, optional) "official" | "local" | "unknown".
+#                               # ASSERTS what kind of endpoint this is instead of letting
+#                               # Shoka classify it by host and by whether an ollama-style
+#                               # /api/tags digest can be read. "official" = a managed API
+#                               # where the published model name is a stable identifier;
+#                               # "local" = the weights digest is readable; "unknown" = a
+#                               # same-name weight change cannot be detected (Shoka WARNs
+#                               # once). It decides the identity recorded in the index and
+#                               # whether the published-name rung of the input-bound ladder is
+#                               # eligible. Yours to set — only you can know an unrecognised
+#                               # host is a managed API — and a BUILD CONDITION: a change
+#                               # discards and rebuilds every project's index.
+#   model_identity: ""          # (string, optional) REPLACES the whole derived identity
+#                               # string the index records for its vectors. Set it where
+#                               # Shoka has warned that identity cannot be guaranteed for the
+#                               # endpoint and you need a weight change noticed: change the
+#                               # string and every index rebuilds against the new weights.
+#                               # That is what it is for; the code cannot know that the bytes
+#                               # behind a name changed. A BUILD CONDITION, like the two
+#                               # above.
 #
 # Vector indices are stored automatically as per-project siblings:
 #   <base_dir>/<namespace>/<project>.vector.db
