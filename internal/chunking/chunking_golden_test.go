@@ -30,11 +30,26 @@ A deeper section's body line one.
 Line two.
 
 ## Big
-` + bigSectionBody
+` + bigSectionBody + `
+
+## Unbroken
+` + longLineBody
 
 // bigSectionBody is many short lines totalling > any small maxBytes, so the golden
 // test drives the sub-split (which breaks between lines).
 var bigSectionBody = strings.TrimRight(strings.Repeat("This is a filler line in the big section.\n", 60), "\n")
+
+// longLineBody is ONE line longer than the golden maxBytes, and it is Japanese prose
+// because that is the shape the splitter could not divide at all until RuleVersion 3:
+// one paragraph per line, no spaces anywhere in it. Added 2026-09-02 so the golden
+// snapshot covers the intra-line division; without it the snapshot is a snapshot of
+// every branch but the newest one.
+var longLineBody = "灯台の記録は港の実装に従うものであり、実装が変われば記録もまた変わる。" +
+	"この段落は一行で書かれていて、空白文字はどこにも入っていないので、" +
+	"語の区切りを空白から知ることはできない。文の終わりと読点、" +
+	"そして文字種の変わり目だけが手がかりになる。" +
+	"分割できないという理由で文書を拒むことも、黙って切り捨てることも、" +
+	"この製品には許されていない。"
 
 // snapshot renders the split deterministically: one line per chunk with its
 // ordinal, both spans, frontmatter flag, and a short text hash.
@@ -57,9 +72,15 @@ func snapshot(chunks []Chunk) string {
 // MUST regenerate goldenSnapshot AND bump BOTH chunking.RuleVersion and this
 // constant. That coupling is what makes RuleVersion impossible to forget (the
 // vector store keys its rebuild on RuleVersion — see design-vector-invalidation).
-const wantRuleVersion = 2
+const wantRuleVersion = 3
 
 // goldenSnapshot is the expected output for goldenFixture at maxBytes=400.
+//
+// Chunks #0..#11 are byte for byte what RuleVersion 2 produced, which is the claim the
+// bump's cost rests on: the intra-line division changes output ONLY for a section holding
+// a line longer than the budget. #12..#14 are that section — the heading line, and the
+// Japanese paragraph divided into two pieces that share the line span [80,81) and are
+// adjacent in bytes (b[..,3109) then b[3109,..)), with nothing between them.
 const goldenSnapshot = `#0 [0,4) b[0,35) fm=true aa3663b4529c
 #1 [4,7) b[36,97) fm=false 4f26ab9d7bae
 #2 [7,10) b[98,137) fm=false 11953e9c95e3
@@ -72,6 +93,9 @@ const goldenSnapshot = `#0 [0,4) b[0,35) fm=true aa3663b4529c
 #9 [54,63) b[1731,2108) fm=false 49e6d36746ce
 #10 [63,72) b[2109,2486) fm=false 49e6d36746ce
 #11 [72,78) b[2487,2738) fm=false 811454b5efc9
+#12 [79,80) b[2740,2751) fm=false d0b6d1e4e6f3
+#13 [80,81) b[2752,3109) fm=false fca6c23189d3
+#14 [80,81) b[3109,3250) fm=false 1ea240150749
 `
 
 func TestSplitHeadingsGolden(t *testing.T) {

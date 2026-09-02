@@ -23,6 +23,24 @@ import (
 // below, not assumed. A position a scan produces is the offset a TERM begins at, and
 // lexicalScan only ever reports a term at a letter, digit or ideograph, so no position
 // the search can hold is one of those bytes.
+//
+// # RESTATED 2026-09-02 (RuleVersion 3): there is now a second difference, and it is the
+// # point rather than a defect
+//
+// A line longer than the bound is divided inside itself, so a line can hold several
+// parts. Line containment then names the FIRST part on that line for every byte of it,
+// while byte containment names the part the byte is actually in — and the second answer
+// is the right one. The old claim, that the two selections are the same, was true of the
+// code as it stood and is now true only where a line holds one part.
+//
+// What that costs at the call site is stated rather than hidden: storage.chunkVecsForPath
+// resolves a LINE (the lexical scan records the line a term begins on and nothing finer),
+// so on a divided line it reaches the line's first part. That is the best answer available
+// from a line, and it is deterministic — the parts are in document order.
+//
+// So the exclusion below is by KIND: a newline separator, or a byte on a line that holds
+// more than one part. The test refuses a run in which the second kind never occurred, so
+// the exclusion cannot quietly become vacuous.
 func TestByteContainmentPicksTheSamePartLineContainmentDid(t *testing.T) {
 	for name, content := range map[string]string{
 		"golden fixture":   goldenFixture,
@@ -38,7 +56,8 @@ func TestByteContainmentPicksTheSamePartLineContainmentDid(t *testing.T) {
 					continue
 				}
 				lineOfByte := lineIndexPerByte(content)
-				separators := 0
+				divided := linesHoldingSeveralParts(chunks)
+				separators, onDividedLines := 0, 0
 				for b := 0; b < len(content); b++ {
 					byBytes := partContainingByte(chunks, b)
 					byLines := partContainingLine(chunks, lineOfByte[b])
@@ -49,12 +68,20 @@ func TestByteContainmentPicksTheSamePartLineContainmentDid(t *testing.T) {
 						separators++
 						continue
 					}
+					if divided[lineOfByte[b]] {
+						onDividedLines++
+						continue
+					}
 					t.Fatalf("maxBytes=%d: byte %d (%q, line %d) resolves to part %d by bytes and part %d by lines",
 						maxBytes, b, content[b], lineOfByte[b], byBytes, byLines)
 				}
 				if separators == 0 && len(chunks) > 1 {
 					t.Fatalf("maxBytes=%d: no separator byte differed, so the assertion above "+
 						"never had anything to exclude and is weaker than it looks", maxBytes)
+				}
+				if len(divided) > 0 && onDividedLines == 0 {
+					t.Fatalf("maxBytes=%d: a line holds several parts and yet no byte on it "+
+						"resolved differently, so the divided-line exclusion is asserting nothing", maxBytes)
 				}
 			}
 		})
@@ -98,24 +125,60 @@ func lineIndexPerByte(content string) []int {
 	return out
 }
 
+// linesHoldingSeveralParts is the set of lines a divided line produced: a line on which
+// more than one chunk begins. It is what tells a resolution difference that is the
+// intra-line division from one that is a defect.
+func linesHoldingSeveralParts(chunks []Chunk) map[int]bool {
+	count := map[int]int{}
+	for _, c := range chunks {
+		count[c.StartLine]++
+	}
+	out := map[int]bool{}
+	for line, n := range count {
+		if n > 1 {
+			out[line] = true
+		}
+	}
+	return out
+}
+
 // TestTheSeparatorIsTheOnlyByteInNoPart states the gap positively, so that a future
 // change widening it — a span that stopped short of trailing whitespace, say — fails
 // here rather than by quietly dropping candidates.
+//
+// RESTATED 2026-09-02 (RuleVersion 3). It used to require that every non-final chunk end
+// on a '\n'. A chunk that is a piece of a divided line ends where the next piece begins,
+// with no byte in between, so the statement is now the disjunction it always meant: a
+// chunk ends at the document's end, at a separator, or exactly where the next chunk
+// starts. Nothing is skipped between two parts.
 func TestTheSeparatorIsTheOnlyByteInNoPart(t *testing.T) {
 	content := goldenFixture
 	chunks := SplitHeadings(content, 400)
 	lines := strings.Split(content, "\n")
+	starts := lineStarts(lines)
+	adjacent := 0
 
-	for _, c := range chunks {
+	for i, c := range chunks {
 		if c.EndByte >= len(content) {
 			continue // the final chunk ends at the document's end; there is no separator
 		}
+		if i+1 < len(chunks) && chunks[i+1].StartByte == c.EndByte {
+			adjacent++
+			continue // a piece of a divided line: the next part begins at this byte
+		}
 		if content[c.EndByte] != '\n' {
-			t.Fatalf("part %d ends at byte %d, which is %q and not a separator",
-				c.Ordinal, c.EndByte, content[c.EndByte])
+			t.Fatalf("part %d ends at byte %d, which is %q and is neither a separator nor "+
+				"the start of the next part", c.Ordinal, c.EndByte, content[c.EndByte])
+		}
+		if c.StartByte != starts[c.StartLine] || c.EndByte != starts[c.EndLine]-1 {
+			continue // not a whole number of lines; checkSpans holds what it is instead
 		}
 		if got, want := content[c.StartByte:c.EndByte], strings.Join(lines[c.StartLine:c.EndLine], "\n"); got != want {
 			t.Fatalf("part %d: %q != %q", c.Ordinal, got, want)
 		}
+	}
+	if len(linesHoldingSeveralParts(chunks)) > 0 && adjacent == 0 {
+		t.Fatal("the fixture divides a line and yet no two parts were adjacent, so the " +
+			"no-separator case above was never exercised")
 	}
 }

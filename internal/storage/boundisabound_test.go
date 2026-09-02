@@ -1,0 +1,224 @@
+package storage
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/internal/chunking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+)
+
+// AA: the bound is a bound.
+//
+// AC made the bound the endpoint's own — asked for rather than guessed at. It did not touch
+// the side that produces the chunk, and until chunking.RuleVersion 3 that side could hand
+// the endpoint a chunk larger than the size it had just stated: a source line longer than
+// the bound was emitted whole at every bound. So an exactly-discovered limit and a guessed
+// one failed identically on such a document, and W's re-split could not help — it re-emits
+// the same indivisible line and stops when its estimate stops shrinking.
+//
+// These are the end-to-end half. The splitter's own guarantee is pinned in
+// internal/chunking; what is asserted here is that a PROJECT holding such a document
+// indexes, through the real client, against an endpoint that refuses anything larger.
+
+// longLineDoc is a document whose body is ONE line longer than any bound this endpoint can
+// state: Japanese prose, written one paragraph per line and carrying no space anywhere in
+// it, which is the shape no whitespace rule can divide.
+func longLineDoc(seed string, repeats int) string {
+	var b strings.Builder
+	b.WriteString("# " + seed + "\n\n")
+	for i := 0; i < repeats; i++ {
+		// Numbered, so two pieces of the line are never the same text. A repeating
+		// fixture would let a reassembly or an excerpt check pass on the wrong bytes.
+		fmt.Fprintf(&b, "第%d項、灯台の記録は港の実装に従うものであり、実装が変われば記録もまた変わる。", i)
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+// longestLine is the fixture check: the document must actually pose the case before
+// anything is measured with it.
+func longestLine(doc string) int {
+	n := 0
+	for _, l := range strings.Split(doc, "\n") {
+		if len(l) > n {
+			n = len(l)
+		}
+	}
+	return n
+}
+
+// AA §4: a project holding a line longer than the bound indexes.
+//
+// The endpoint states nothing in metadata and refuses with both numbers, so the bound is the
+// one the ladder discovers from a refusal — and the document's single line is several times
+// it. Every chunk the splitter makes is then within what the endpoint accepts, and no file
+// is refused at all.
+func TestTheBoundIsABound_AProjectWithAnIndivisibleLineIndexes(t *testing.T) {
+	e := &askEndpoint{bytesPerToken: 4, maxTokens: 300}
+	files := map[string]string{
+		"long.md":  longLineDoc("灯台", 24),
+		"mixed.md": plainDoc("alpha", 2, 10) + "\n" + longLineDoc("港湾", 18),
+	}
+	s, bound := askedStore(t, e, files)
+
+	// The fixture, before anything is measured with it.
+	require.Greater(t, longestLine(files["long.md"]), bound.MaxBytes,
+		"the document's longest line fits the bound, so this asserts nothing about a line that does not")
+	require.Greater(t, longestLine(files["mixed.md"]), bound.MaxBytes,
+		"the second document does not pose the case either")
+
+	// The splitter's side of it, at the bound the store installed. ASSERT rather than
+	// REQUIRE: this is a second observation of the same defect, and stopping here would
+	// mean a break is noticed by the splitter check and the end-to-end half — the one
+	// this pin exists for — never runs at all.
+	for path, body := range files {
+		for _, c := range chunking.SplitHeadings(body, bound.MaxBytes) {
+			assert.LessOrEqual(t, len(c.Text), bound.MaxBytes,
+				"%s: a chunk of %d bytes was made against a bound of %d", path, len(c.Text), bound.MaxBytes)
+		}
+	}
+
+	// Forget the ladder's own discovery. The bound came from a REFUSAL — the probe was
+	// refused, which is how the endpoint stated its limit — so what is asserted below is
+	// that nothing was refused AFTER the bound was installed.
+	require.Equal(t, llm.InputSourceRefusal, bound.Source,
+		"this endpoint states nothing in metadata, so the bound must come from its refusal")
+	require.Equal(t, 1, e.refusedCount(), "the probe did not have to be refused to find the limit")
+	e.reset()
+
+	indexes(t, s, files)
+	assert.Zero(t, e.refusedCount(),
+		"the endpoint refused a document after stating its limit: the bound is not being honoured")
+}
+
+// AA §4: an index built under the previous splitting rule is discarded rather than mixed.
+//
+// chunking.RuleVersion is a BuildCondition, so a store carrying the old one is removed at
+// open and the project re-embeds. This is the pin that says what happens to an index built
+// before the division existed — and it is the whole migration: there is no partial one,
+// because a chunk's key is its ordinal and every ordinal after a divided line shifts.
+func TestTheBoundIsABound_AnIndexBuiltUnderTheOldRuleIsDiscarded(t *testing.T) {
+	require.Equal(t, chunking.RuleVersion, currentBuildConditions().ChunkerVersion,
+		"the chunker's rule version is not what the store records, so a change to the "+
+			"splitter would not invalidate anything")
+
+	stored := currentBuildConditions()
+	stored.ChunkerVersion = chunking.RuleVersion - 1
+	field, oldV, newV, differs := stored.firstDiff(currentBuildConditions())
+	require.True(t, differs, "an index built under the previous rule is not detected as stale")
+	assert.Equal(t, "chunker_version", field)
+	assert.Equal(t, "2", oldV)
+	assert.Equal(t, "3", newV)
+}
+
+// currentBuildConditions is what a store records today, with the fields this pin does not
+// speak about filled in so firstDiff has something to compare.
+func currentBuildConditions() BuildConditions {
+	return BuildConditions{
+		SchemaVersion:     "3",
+		Model:             "asked",
+		Dimensions:        8,
+		Provider:          "openai",
+		BaseURL:           "http://endpoint.invalid/v1",
+		ChunkerVersion:    chunking.RuleVersion,
+		MaxBytes:          1382,
+		EmbedInputVersion: 1,
+		ModelIdentity:     "local:endpoint.invalid:asked",
+	}
+}
+
+// AA §4: what a reader is told when a chunk still exceeds the bound.
+//
+// The backstop WARN in vectorSubmit was the whole of the old answer to an oversized chunk:
+// it logged and embedded anyway. It stays, because a bound can still be mis-set by
+// configuration — but it must now be unreachable through the splitter, which is what this
+// asserts over the shape that used to reach it.
+func TestTheBoundIsABound_TheBackstopIsNoLongerReachedThroughTheSplitter(t *testing.T) {
+	for _, bound := range []int{300, 810, 1382, 5529} {
+		doc := longLineDoc("灯台", 60)
+		for _, c := range chunking.SplitHeadings(doc, bound) {
+			require.LessOrEqual(t, len(c.Text), bound,
+				"bound %d: the splitter produced a chunk the backstop would WARN about", bound)
+		}
+	}
+}
+
+// AA §4: the readiness the project reaches is a real one, so the pin above cannot pass on a
+// project that indexed nothing. Kept separate because it is a different claim.
+func TestTheBoundIsABound_TheIndexedProjectHoldsThePiecesOfTheLine(t *testing.T) {
+	e := &askEndpoint{bytesPerToken: 4, maxTokens: 300}
+	files := map[string]string{"long.md": longLineDoc("灯台", 24)}
+	s, bound := askedStore(t, e, files)
+	require.Greater(t, longestLine(files["long.md"]), bound.MaxBytes)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.StartVectorWorker(ctx, 0)
+	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
+	defer wcancel()
+	require.NoError(t, s.WaitVectorReady(wctx, "ns", "proj"))
+
+	// What the counters say, before the store is reached for. A file the endpoint
+	// refused leaves no store at all, and "ready and no store" is a much worse
+	// description of that than "the file failed to embed".
+	_, _, embedded, failed, _, _ := s.VectorCounters()
+	require.Zero(t, failed, "the document was refused: its longest line was handed to the endpoint whole")
+	require.EqualValues(t, len(files), embedded, "the document was not stored")
+
+	st := s.vectorForRead("ns", "proj")
+	require.NotNil(t, st, "the project is ready and has no store")
+	chunks, err := st.FileChunks("long.md")
+	require.NoError(t, err)
+	want := len(chunking.SplitHeadings(files["long.md"], bound.MaxBytes))
+	require.Equal(t, want, len(chunks),
+		"the store holds %d chunks for a document the splitter divides into %d", len(chunks), want)
+	require.Greater(t, len(chunks), 2,
+		"the document was stored as one or two chunks, so its line was never divided")
+}
+
+// AA §4: the excerpt a reader is shown is the PIECE's text, not the whole line's.
+//
+// projectCorpus.chunkText read a chunk's excerpt by LINE. That was the same bytes for every
+// chunk that existed before a line could be divided — a chunk was a whole number of lines —
+// and it would have shown the second piece of a divided line the text of the first, which is
+// a snippet of material the chunk's vector is not of. It reads the byte span now.
+func TestTheBoundIsABound_TheExcerptIsThePiecesOwnText(t *testing.T) {
+	dir := t.TempDir()
+	doc := longLineDoc("灯台", 24)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "long.md"), []byte(doc), 0o600))
+
+	c := &projectCorpus{dir: dir}
+	chunks := chunking.SplitHeadings(doc, 810)
+	var pieces []chunking.Chunk
+	for _, ch := range chunks {
+		if ch.EndLine-ch.StartLine == 1 && ch.StartLine == 2 {
+			pieces = append(pieces, ch)
+		}
+	}
+	require.Greater(t, len(pieces), 2, "the fixture does not divide a line, so this asserts nothing")
+
+	seen := map[string]bool{}
+	for i, ch := range pieces {
+		got := c.chunkText("long.md", document.Span{
+			StartLine: ch.StartLine, EndLine: ch.EndLine,
+			StartByte: ch.StartByte, EndByte: ch.EndByte,
+		})
+		require.NotEmpty(t, got, "piece %d has no excerpt", i)
+		require.True(t, strings.HasPrefix(doc[ch.StartByte:ch.EndByte], got) ||
+			strings.HasPrefix(strings.TrimSpace(doc[ch.StartByte:ch.EndByte]), strings.TrimSuffix(got, "\u2026")),
+			"piece %d's excerpt is not its own bytes", i)
+		require.False(t, seen[got], "piece %d shows the same text as an earlier piece: the "+
+			"excerpt is being read by line and every piece of a divided line looks alike", i)
+		seen[got] = true
+	}
+}

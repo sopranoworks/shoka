@@ -3,29 +3,67 @@ package chunking
 import (
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // The byte span is what a search resolves a position against, so what it is a span OF
-// has to be exactly one thing. These assert the invariant stated on Chunk:
+// has to be exactly one thing. These assert the invariant stated on Chunk over every
+// branch of the splitter — not over one hand-picked document.
+//
+// # RESTATED 2026-09-02 (RuleVersion 3), and why the old statement stopped being right
+//
+// It used to be an equality:
 //
 //	content[StartByte:EndByte] == strings.Join(lines[StartLine:EndLine], "\n")
 //
-// over every branch of both splitters — not over one hand-picked document.
+// which held while a chunk was always a whole number of lines. A line longer than the
+// bound is now divided inside itself, so two chunks can share one line span and the
+// equality is false for both of them — while the thing it was asserting, that the span
+// is the chunk's own source bytes, is as true as it ever was. The equality was a
+// PROXY for that, available only while the two units coincided.
+//
+// So it is asserted directly, in three parts, each strictly stronger than what the
+// equality gave for the case it covered:
+//
+//   - the span is inside the document;
+//   - the span is the chunk's source text — Text ENDS WITH it, and what precedes it is
+//     either nothing or the section heading and a newline (the one decoration the
+//     splitter applies);
+//   - the line span CONTAINS the byte span, and equals it exactly whenever the chunk
+//     begins at a line start and ends at a line end — which is every chunk that is a
+//     whole number of lines, i.e. the entire set the old equality covered.
 
 // checkSpans asserts the invariant for every chunk of one split, and returns how many it
 // checked so a caller can refuse a fixture that exercised nothing.
 func checkSpans(t *testing.T, what, content string, chunks []Chunk) int {
 	t.Helper()
 	lines := strings.Split(content, "\n")
+	starts := lineStarts(lines)
 	for _, c := range chunks {
 		if c.StartByte < 0 || c.EndByte > len(content) || c.StartByte > c.EndByte {
 			t.Fatalf("%s: chunk %d span [%d,%d) is not inside a %d-byte document",
 				what, c.Ordinal, c.StartByte, c.EndByte, len(content))
 		}
-		want := strings.Join(lines[c.StartLine:c.EndLine], "\n")
-		if got := content[c.StartByte:c.EndByte]; got != want {
-			t.Fatalf("%s: chunk %d byte span [%d,%d) is not its line span [%d,%d)\n got: %q\nwant: %q",
-				what, c.Ordinal, c.StartByte, c.EndByte, c.StartLine, c.EndLine, got, want)
+		src := content[c.StartByte:c.EndByte]
+		if !strings.HasSuffix(c.Text, src) {
+			t.Fatalf("%s: chunk %d text is not the bytes its span names\n text: %q\n span: %q",
+				what, c.Ordinal, c.Text, src)
+		}
+		if pre := strings.TrimSuffix(c.Text, src); pre != "" && !strings.HasSuffix(pre, "\n") {
+			t.Fatalf("%s: chunk %d carries %q before its span, which is not a heading prefix",
+				what, c.Ordinal, pre)
+		}
+		lineStart, lineEnd := starts[c.StartLine], starts[c.EndLine]-1
+		if c.StartByte < lineStart || c.EndByte > lineEnd {
+			t.Fatalf("%s: chunk %d span [%d,%d) is not inside its line span [%d,%d) = bytes [%d,%d)",
+				what, c.Ordinal, c.StartByte, c.EndByte, c.StartLine, c.EndLine, lineStart, lineEnd)
+		}
+		// The old equality, still asserted for every chunk it ever covered.
+		if c.StartByte == lineStart && c.EndByte == lineEnd {
+			if want := strings.Join(lines[c.StartLine:c.EndLine], "\n"); src != want {
+				t.Fatalf("%s: chunk %d whole-line span [%d,%d) is not its lines [%d,%d)\n got: %q\nwant: %q",
+					what, c.Ordinal, c.StartByte, c.EndByte, c.StartLine, c.EndLine, src, want)
+			}
 		}
 	}
 	return len(chunks)
@@ -102,18 +140,22 @@ func TestEveryByteOfADocumentIsResolvable(t *testing.T) {
 			covered[i]++
 		}
 	}
-	uncovered := 0
 	for i, n := range covered {
 		if n > 1 {
 			t.Fatalf("byte %d is in %d chunks; a position would resolve to whichever was seen first", i, n)
 		}
-		if n == 0 {
-			uncovered++
+		// RESTATED 2026-09-02 (RuleVersion 3). This used to count the uncovered bytes
+		// and require exactly one separator per adjacency. That count was a PROXY for
+		// "nothing is lost", and it stopped being a correct one the moment two chunks
+		// could be adjacent with no separator between them — an intra-line division
+		// leaves no byte in between. The property it was standing for is asserted
+		// directly instead, and it is the stronger statement: every byte a search can
+		// hold a position on is in exactly one chunk, and what falls outside every
+		// chunk is only ever whitespace — the separators, and the whitespace-only
+		// sections SplitHeadings deliberately drops.
+		if n == 0 && !unicode.IsSpace(rune(goldenFixture[i])) {
+			t.Fatalf("byte %d (%q) falls in no chunk and is not whitespace: it is content the index lost",
+				i, goldenFixture[i])
 		}
-	}
-	// One separator per adjacency, plus the bytes of any section that was skipped for
-	// being whitespace-only. The golden fixture skips none, so the count is exact.
-	if want := len(chunks) - 1; uncovered != want {
-		t.Fatalf("%d bytes fall in no chunk; expected exactly %d (one separator per adjacency)", uncovered, want)
 	}
 }

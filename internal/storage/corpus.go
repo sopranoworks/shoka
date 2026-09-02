@@ -281,7 +281,7 @@ func (c *projectCorpus) Locate(q search.Q, at document.Chunk) (document.Chunk, e
 	}
 	best := v.BestChunk
 	return document.NewStoredChunk(file, best.Part().Ordinal(), best.Span(), best.Vector(),
-		c.chunkText(path, v.Best.StartLine, v.Best.EndLine))
+		c.chunkText(path, best.Span()))
 }
 
 // Compare is the corpus's own order over two documents, newest first — the port's side
@@ -558,24 +558,40 @@ func (c *projectCorpus) readBestChunk(q search.Q, path string) pathChunkView {
 	return c.s.chunkVecsForPath(c.st, path, dq, document.Chunk{})
 }
 
-// chunkText reads a file's [startLine,endLine) lines and returns a trimmed,
-// length-capped excerpt. Best-effort: "" on any read error.
-func (c *projectCorpus) chunkText(rel string, startLine, endLine int) string {
+// chunkText reads the bytes a chunk's span names and returns a trimmed, length-capped
+// excerpt. Best-effort: "" on any read error.
+//
+// # It reads the BYTE span, not the line span (2026-09-02, chunking.RuleVersion 3)
+//
+// It used to take [startLine,endLine) and join those lines. That was the same bytes for
+// every chunk that existed at the time — a chunk was a whole number of lines and the two
+// spans coincided. A line longer than the embedder's bound is now divided inside itself,
+// so several chunks can share one line span, and reading by line would show the SECOND
+// piece of a divided line the text of the FIRST. Reading the byte span is the same text
+// as before for every whole-line chunk, and the right text for the pieces.
+func (c *projectCorpus) chunkText(rel string, span document.Span) string {
 	data, err := os.ReadFile(filepath.Join(c.dir, filepath.FromSlash(rel)))
 	if err != nil {
 		return ""
 	}
-	lines := strings.Split(string(data), "\n")
-	if startLine < 0 {
-		startLine = 0
+	start, end := span.StartByte, span.EndByte
+	if end <= start {
+		// A record that names no bytes. Chunks written before the byte span existed
+		// (chunker_version 1) carry a line span and zeroes, and a reader must show
+		// their text rather than nothing; so must a caller that built a span by hand.
+		// The line span is what those records DO name, and for them it is exact.
+		start, end = lineSpanBytes(data, span)
 	}
-	if endLine > len(lines) {
-		endLine = len(lines)
+	if start < 0 {
+		start = 0
 	}
-	if startLine >= endLine {
+	if end > len(data) {
+		end = len(data)
+	}
+	if start >= end {
 		return ""
 	}
-	text := strings.TrimSpace(strings.Join(lines[startLine:endLine], "\n"))
+	text := strings.TrimSpace(string(data[start:end]))
 	// Rune-aware: this corpus holds Japanese documents, and a byte slice at 300 would
 	// cut one in half. makeSnippet is rune-aware for the same reason.
 	const maxRunes = 300
@@ -583,6 +599,25 @@ func (c *projectCorpus) chunkText(rel string, startLine, endLine int) string {
 		text = string(r[:maxRunes]) + "…"
 	}
 	return text
+}
+
+// lineSpanBytes is the byte range a LINE span names, for a record that carries no byte
+// span of its own. It is what chunkText did for every chunk before RuleVersion 2 recorded
+// the bytes, kept for the records that were written then.
+func lineSpanBytes(data []byte, span document.Span) (int, int) {
+	lines := strings.Split(string(data), "\n")
+	off := 0
+	for i := 0; i < span.StartLine && i < len(lines); i++ {
+		off += len(lines[i]) + 1
+	}
+	start := off
+	for i := span.StartLine; i < span.EndLine && i < len(lines); i++ {
+		off += len(lines[i]) + 1
+	}
+	if off <= start {
+		return 0, 0
+	}
+	return start, off - 1
 }
 
 // headText gives a document with no determined passage something to show: its head,
