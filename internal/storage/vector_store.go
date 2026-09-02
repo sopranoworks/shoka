@@ -58,16 +58,29 @@ func (s *FSGitStorage) vectorPath(namespace, projectName string) string {
 // When the model changes, all in-memory stores are discarded so the next write
 // or sweep detects the mismatch and rebuilds.
 func (s *FSGitStorage) SetVectorConfig(cfg *VectorIndexConfig) {
+	// Both derivations ask the endpoint — deriveInputBound sends a metadata read and
+	// may send a probe, deriveModelIdentity may read /api/tags — so both run BEFORE the
+	// lock is taken. They were inside it while the only request was a 2s digest read;
+	// an embedding probe is not that, and a reader of the bound has no business waiting
+	// on the network. Both still resolve ONCE per configuration, with the result cached
+	// in the conditions below, so a per-project reconcile re-asks nothing.
+	var (
+		bound    inputBound
+		identity string
+		kind     string
+	)
+	if cfg != nil {
+		bound = deriveInputBound(cfg)
+		identity, kind = deriveModelIdentity(cfg)
+	}
+
 	var unknownIdentity string
 	s.vecMu.Lock()
 	oldCfg := s.vecConfig
 	s.vecConfig = cfg
 	if cfg != nil {
-		s.vecMaxBytes = deriveMaxBytes(cfg)
+		s.vecMaxBytes = bound.MaxBytes
 		s.vecMinSim = minSimilarity(cfg)
-		// Resolve identity ONCE here (may probe /api/tags for a local digest),
-		// caching the conditions so per-project reconciles do not re-probe.
-		identity, kind := deriveModelIdentity(cfg)
 		s.vecCond = BuildConditions{
 			SchemaVersion:     vectorindex.CurrentSchemaVersion,
 			Model:             cfg.Model,
@@ -84,6 +97,14 @@ func (s *FSGitStorage) SetVectorConfig(cfg *VectorIndexConfig) {
 		}
 	}
 	s.vecMu.Unlock()
+
+	// Which rung of deriveInputBound's ladder supplied the bound, said once per
+	// configuration. A bound that is wrong is diagnosed by knowing where it came from,
+	// and "fallback" here is the reading that means nobody asked and nobody answered.
+	if cfg != nil {
+		s.log().Info("vector index: the embedder's input bound",
+			"max_bytes", bound.MaxBytes, "source", bound.Source, "max_input_tokens", bound.Tokens)
+	}
 
 	// One-time WARN when identity cannot be guaranteed (unrecognized endpoint):
 	// a same-name weight change there is not auto-detected; the operator must force
