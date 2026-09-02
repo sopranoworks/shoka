@@ -479,6 +479,26 @@ func (e *queuedBatchEmbedder) Submit(ctx context.Context, texts []string) Pendin
 // embedder calls when replacing or discarding it. An embedder that is never closed keeps
 // its owner and workers parked for the life of the process, which is a leak of a few
 // goroutines and nothing else — no request, no connection, no slot.
+// StatedInputCapacity forwards to the provider embedder's own reading of its endpoint's
+// metadata. A provider that offers none reports InputSourceNone, which is a statement
+// about the endpoint and not a failure.
+func (e *queuedEmbedder) StatedInputCapacity(ctx context.Context) InputCapacity {
+	if s, ok := e.inner.(inputCapacityStater); ok {
+		return s.statedInputCapacity(ctx)
+	}
+	return InputCapacity{Source: InputSourceNone}
+}
+
+// ProbeInputCapacity sends the probe THROUGH THIS QUEUE — e.Embed, not e.inner.Embed.
+//
+// A probe is a request to the endpoint and there is no reason for it to be the one request
+// that walks past the door: it holds a slot like every other, so a probe issued while a
+// sweep is running does not add to what is in flight. That it costs an extra turn at
+// construction is the correct price.
+func (e *queuedEmbedder) ProbeInputCapacity(ctx context.Context, probeBytes int) InputCapacity {
+	return probeInputCapacity(ctx, e, probeBytes)
+}
+
 func (e *queuedEmbedder) Close() error {
 	e.q.close()
 	return nil

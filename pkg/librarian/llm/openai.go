@@ -162,6 +162,10 @@ func toOpenAITools(tools []ToolDef) []openai.ChatCompletionToolUnionParam {
 type openaiEmbedder struct {
 	client openai.Client
 	model  string
+	// baseURL is retained for the same reason openaiClient retains it: it is where the
+	// endpoint's own metadata is read from when it is asked what input it will take
+	// (statedInputCapacity). An empty value means the SDK's default, hosted OpenAI.
+	baseURL string
 	// requestTimeout is the per-request ceiling from LLMConfig.RequestTimeout — the SAME
 	// field, applied the same way, as openaiClient.requestTimeout above. Until 2026-08-30
 	// this struct had no such field: newOpenAIEmbedder built its client from the base URL
@@ -179,8 +183,37 @@ func newOpenAIEmbedder(cfg LLMConfig) Embedder {
 	return &openaiEmbedder{
 		client:         openai.NewClient(opts...),
 		model:          cfg.Model,
+		baseURL:        cfg.BaseURL,
 		requestTimeout: cfg.RequestTimeout,
 	}
+}
+
+// statedInputCapacity reads what the endpoint says about the embedding model's input
+// limit, and sends it nothing to embed.
+//
+// It is the SAME field-name walk the chat window uses (blindWindow): the openai style's
+// models path, then each compatible implementation's own documented route. Reading field
+// NAMES rather than branching on the configured provider is the whole design there and it
+// carries over unchanged — an operator may put llama.cpp, ollama, LM Studio, vLLM or a
+// proxy behind one address and this is read correctly or reports nothing.
+//
+// What it deliberately does NOT read is /props. llama.cpp serves an n_ctx there and it is
+// the CHAT model's — measured 2026-09-02 at 32768 against an embedder serving 512, sixty-
+// four times over. A client that read it would have made the bound worse while looking
+// like it was asking the endpoint.
+//
+// It reports InputSourceNone far more often than not: hosted OpenAI's /v1/models carries
+// no window, and neither does llama.cpp's. That is the ordinary answer and the caller has
+// rungs below this one.
+func (e *openaiEmbedder) statedInputCapacity(ctx context.Context) InputCapacity {
+	base := strings.TrimSpace(e.baseURL)
+	if base == "" {
+		base = defaultOpenAIBase
+	}
+	if n := blindWindow(ctx, base, e.model, "/models"); n > 0 {
+		return InputCapacity{Tokens: n, Source: InputSourceAPI}
+	}
+	return InputCapacity{Source: InputSourceNone}
 }
 
 func (e *openaiEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
