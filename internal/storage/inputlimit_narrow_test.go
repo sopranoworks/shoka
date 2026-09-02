@@ -307,17 +307,22 @@ func TestVectorIndex_TheFiveDocumentsThatFailedAreStored(t *testing.T) {
 	stored, err := st.FilePaths()
 	require.NoError(t, err)
 
-	// FOUR of the five are stored, and the fifth is not — and the reason is not the bound.
-	// `chunking.subSplit` breaks a section at line boundaries and NEVER inside a line, so a
-	// document holding one line longer than the endpoint will take cannot be brought under
-	// any bound: re-splitting emits that line whole, every time, and the narrowing stops
-	// when its estimate stops shrinking. That is a property of the CHUNKER and it is
-	// recorded as its own item rather than fixed here — the rule version is part of
-	// BuildConditions, so changing how a line is split invalidates every stored index.
+	// RESTATED 2026-09-02 at chunking.RuleVersion 3 (open.md item AA), and the restatement
+	// is the one this pin's own message asked for: "if it is, the chunker changed and the
+	// item this states is closed."
 	//
-	// The split below is DERIVED, not listed: whichever documents hold a line the endpoint
-	// would refuse are the ones expected to fail. A fixture whose longest line changes
-	// moves the expectation with it rather than going quietly wrong.
+	// It used to assert that FOUR of the five were stored and the fifth was NOT — and that
+	// the reason was not the bound: `chunking.subSplit` broke a section at line boundaries
+	// and never inside a line, so a document holding one line longer than the endpoint
+	// would take could not be brought under any bound. Re-splitting emitted that line
+	// whole, every time, and the narrowing stopped when its estimate stopped shrinking.
+	//
+	// That was true of the chunker as it stood and it is the defect AA closed. The splitter
+	// now divides inside a line, so ALL FIVE are stored and none fails. What the pin holds
+	// is unchanged in kind — the endpoint's refusals are what decide, and the split below
+	// is still DERIVED rather than listed — but the expectation for the over-long-line
+	// document is inverted, and the run REFUSES a fixture in which no document holds such a
+	// line, because then it would be asserting nothing about the case it exists for.
 	fits, tooLong := []string{}, []string{}
 	for p, text := range files {
 		longest := 0
@@ -334,23 +339,25 @@ func TestVectorIndex_TheFiveDocumentsThatFailedAreStored(t *testing.T) {
 	}
 	sort.Strings(fits)
 	sort.Strings(tooLong)
+	require.NotEmpty(t, tooLong, "not one of W's five holds a line this endpoint would refuse, "+
+		"so this run says nothing about a line the splitter has to divide inside itself")
 	for _, p := range fits {
 		assert.Contains(t, stored, p, "%s holds no line the endpoint would refuse, so the "+
 			"narrowing should have stored it; it is one of W's five", p)
 	}
 	for _, entry := range tooLong {
 		p := strings.Fields(entry)[0]
-		assert.NotContains(t, stored, p, "%s holds a line longer than this endpoint takes and "+
-			"the chunker never splits inside a line, so it must NOT be stored — if it is, the "+
-			"chunker changed and the item this states is closed", entry)
+		assert.Contains(t, stored, p, "%s holds a line longer than this endpoint takes, and the "+
+			"splitter divides inside a line from RuleVersion 3, so it must be stored like the "+
+			"other four", entry)
 	}
-	assert.EqualValues(t, len(fits), embedded, "not every document without an over-long line was stored")
-	assert.EqualValues(t, len(tooLong), failed, "the failures are not exactly the over-long-line documents")
+	assert.EqualValues(t, len(files), embedded, "not every one of W's five was stored")
+	assert.Zero(t, failed, "a document failed against an endpoint whose limit the narrowing knows")
 
 	t.Logf("W's five under an endpoint of %d tokens (~%d bytes): %d stored, %d failed.\n"+
 		"    stored : %s\n"+
-		"    NOT stored, and the bound is not why — one line is longer than the endpoint takes\n"+
-		"    and the chunker never splits inside a line: %s\n"+
+		"    of those, holding a line longer than the endpoint takes — divided inside the line\n"+
+		"    from RuleVersion 3, and stored for the first time here: %s\n"+
 		"    the widest chunk at the derived bound was %d bytes; %d of %d requests were refused "+
 		"before the rest fitted",
 		e.maxTokens, e.maxTokens*e.bytesPerToken, embedded, failed,
