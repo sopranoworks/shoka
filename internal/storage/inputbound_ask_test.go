@@ -266,8 +266,12 @@ func indexes(t *testing.T, s *FSGitStorage, files map[string]string) {
 	s.StartVectorWorker(ctx, 0)
 	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
 	defer wcancel()
-	require.NoError(t, s.WaitVectorReady(wctx, "ns", "proj"),
+	short, werr := s.WaitVectorReady(wctx, "ns", "proj")
+	require.NoError(t, werr,
 		"the project never became ready: the bound the endpoint was asked for does not fit it")
+	assert.Zero(t, short,
+		"the pass concluded with %d document(s) missing from the index: the bound the endpoint was "+
+			"asked for does not fit them", short)
 
 	_, _, embedded, failed, _, _ := s.VectorCounters()
 	assert.EqualValues(t, len(files), embedded, "not every file was stored")

@@ -13,6 +13,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/internal/tools"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -64,7 +65,7 @@ type searchSession struct {
 	s    *storage.FSGitStorage
 }
 
-func newSearchSession(t *testing.T, embedder *hashEmbedder) *searchSession {
+func newSearchSession(t *testing.T, embedder llm.Embedder) *searchSession {
 	t.Helper()
 	ctx := context.Background()
 
@@ -403,6 +404,73 @@ func TestMCP_SearchFiles_ChunkOffsetPresenceRule(t *testing.T) {
 }
 
 // --- resembles: docs/contracts/mcp-v1.md#clause-search-resembles -------------
+
+// quarantineEmbedder is the deterministic hash with one refusal in it: a document
+// holding the marker cannot be embedded, so the project's index ends one document
+// short of its corpus while everything else indexes normally. It is the shape Z
+// measured on a real backend — 112 embedded, 1 failed — with the endpoint replaced
+// by a function.
+type quarantineEmbedder struct{ hashEmbedder }
+
+func (q quarantineEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
+	if strings.Contains(text, "quarantine") {
+		return nil, fmt.Errorf("the endpoint refused this text")
+	}
+	return q.hashEmbedder.Embed(ctx, text)
+}
+
+// waitIndexed blocks until this project's index build is over and returns how many of
+// its documents the index does not hold — the store's own answer, through the same
+// method a deployment's waiter uses.
+func (x *searchSession) waitIndexed(t *testing.T) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	short, err := x.s.WaitVectorReady(ctx, "ns", "proj")
+	require.NoError(t, err, "the index build never concluded")
+	return short
+}
+
+// clause-search-unindexed, on the wire: a project whose index is short SAYS so, in a
+// field that is not `degraded` — because both halves of the derivation ran.
+func TestMCP_SearchFiles_UnindexedOnTheWire(t *testing.T) {
+	x := newSearchSession(t, quarantineEmbedder{})
+	x.write(t, "2026-02-02-note.md", "the opening line names "+fruit+"\nand a second line follows\n")
+	x.write(t, "2026-02-03-other.md", "an unrelated document about "+fruit+" trees\n")
+	x.write(t, "2026-02-04-held.md", "quarantine: this document names "+fruit+" and cannot be embedded\n")
+	x.settle(t)
+	require.Equal(t, 1, x.waitIndexed(t), "the fixture did not leave the index one document short")
+
+	out := x.call(t, map[string]any{
+		"namespace": "ns", "project_name": "proj", "query": fruit, "mode": "hybrid",
+	})
+
+	assert.EqualValues(t, 1, out["unindexed"],
+		"the answer does not say the index is short: a client cannot tell this corpus "+
+			"from a whole one without reading the server's log (%v)", out)
+	assert.NotEqual(t, true, out["degraded"],
+		"a short index was sent as `degraded`, whose every notice ends \"returning exact and "+
+			"term matches only\" — false of an answer whose two halves both ran (%v)", out)
+	_, hasNotice := out["notice"]
+	assert.False(t, hasNotice, "a short index wrote a degraded notice: %v", out)
+	require.NotEmpty(t, rows(t, out), "the answer is empty, so nothing about it is observed")
+}
+
+// clause-search-unindexed: absent when the index holds every document. The complement,
+// so present-and-1 is a statement rather than a field that is always there.
+func TestMCP_SearchFiles_UnindexedAbsentWhenTheIndexIsWhole(t *testing.T) {
+	x := newSearchSession(t, &hashEmbedder{})
+	x.write(t, "2026-02-02-note.md", "the opening line names "+fruit+"\nand a second line follows\n")
+	x.write(t, "2026-02-03-other.md", "an unrelated document about "+fruit+" trees\n")
+	x.settle(t)
+	require.Zero(t, x.waitIndexed(t), "the fixture did not index the whole corpus")
+
+	out := x.call(t, map[string]any{
+		"namespace": "ns", "project_name": "proj", "query": fruit, "mode": "hybrid",
+	})
+	_, present := out["unindexed"]
+	assert.False(t, present, "a whole index sent `unindexed`: absent is what says it is whole (%v)", out)
+}
 
 // markerEmbedder embeds by counting three marker words, so the cosine between
 // two documents is exactly computable from their texts: two documents with the

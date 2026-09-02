@@ -81,7 +81,7 @@ func seatPinCorpus(t *testing.T) *FSGitStorage {
 		put(p, "a lantern beside the beacon, and the beacon again, in "+p, 0.60-0.02*float64(i), 5+i)
 	}
 	markComplete(t, s)
-	s.setVectorProjectReady("ns", "proj")
+	s.concludeVectorPass("ns", "proj", 0)
 	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
 	return s
 }
@@ -221,7 +221,7 @@ func seatWalkCorpus(t *testing.T) *FSGitStorage {
 	require.NoError(t, st.PutFileChunks(seatWalkTarget, []byte(seatWalkTarget),
 		[]document.Chunk{mustStoredChunk(t, seatWalkTarget, 0,
 			document.Span{StartLine: 0, EndLine: 1}, pinConeVec(seatPinDims, 2, 0.9))}))
-	s.setVectorProjectReady("ns", "proj")
+	s.concludeVectorPass("ns", "proj", 0)
 	require.True(t, s.WaitForWAL(180*time.Second), "WAL drain")
 	markComplete(t, s)
 	return s

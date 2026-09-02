@@ -90,6 +90,17 @@ func (s *FSGitStorage) processVectorItem(ctx context.Context, item vectorWorkIte
 		return
 	}
 	_, err := s.vectorEmbed(ctx, item.namespace, item.project, item.path, item.content)
+	// The write path can change what the index holds between passes, in both directions:
+	// an embed that fails leaves one more document out of it, and one that succeeds may
+	// be the document that was missing. The fact is re-established here, by the same
+	// function a pass concludes with, so it does not sit stale until the next sweep —
+	// which on a store whose sweep interval is 0 never comes at all.
+	//
+	// A SUCCESS on a project that is already whole recounts nothing: there is nothing it
+	// could change, and a walk per write is not paid for an answer that cannot move.
+	if n, known := s.VectorUnindexed(item.namespace, item.project); known && (err != nil || n > 0) {
+		defer s.recountUnindexed(item.namespace, item.project)
+	}
 	if err != nil {
 		if errors.Is(err, vectorindex.ErrModelMismatch) {
 			s.removeVectorFile(item.namespace, item.project)
@@ -106,6 +117,26 @@ func (s *FSGitStorage) processVectorItem(ctx context.Context, item vectorWorkIte
 			"namespace", item.namespace, "project", item.project,
 			"path", item.path, "err", err)
 	}
+}
+
+// recountUnindexed re-establishes a project's shortfall outside a sweep pass, from the
+// working tree and the store as they are now.
+//
+// It is not a second derivation: it is the same count (unindexedIn) over the same corpus
+// (walkWorkingTree), written to the same place (concludeVectorPass). What it is not
+// allowed to do is invent a conclusion — a project whose first pass has not concluded is
+// still building, and the pass in progress is what will say what it left.
+func (s *FSGitStorage) recountUnindexed(namespace, projectName string) {
+	if _, known := s.VectorUnindexed(namespace, projectName); !known {
+		return
+	}
+	projectPath, err := s.getProjectPath(namespace, projectName)
+	if err != nil {
+		return
+	}
+	s.concludeVectorPass(namespace, projectName,
+		unindexedIn(s.vectorForRead(namespace, projectName), workingTreePaths(projectPath)))
+	s.notifyVecProgress()
 }
 
 // reconcileAllVectors scans all projects and vectorizes any files that are missing
@@ -187,11 +218,42 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 	// goroutine, one file at a time: the store's bookkeeping did not become concurrent —
 	// only the endpoint's work did.
 	files := workingTreeFiles(projectPath)
+	// The corpus, by name, for the shortfall this pass concludes with. Derived from the
+	// walk the sweep already did rather than walked again, so the count is over exactly
+	// the files this pass considered.
+	names := make(map[string]bool, len(files))
+	for rel := range files {
+		names[rel] = true
+	}
 	st = s.vectorForRead(namespace, projectName)
 	// Anything still in the dispatcher's hands when this sweep returns — a stop on a
 	// failure, a cancelled worker — is dropped before it is sent, or aborted if it was.
 	sctx, release := context.WithCancel(ctx)
 	defer release()
+
+	// EVERY exit from here that is not a cancellation concludes the pass, and this is the
+	// only place that decides it (2026-09-02, items X and AJ). Until then only the ordinary
+	// end at step 4 concluded: a pass that aborted after consecutive failures, or that
+	// discarded a mismatched store, returned in the middle and left WaitVectorReady waiting
+	// for a readiness that could never arrive — X, at the cost of two runs and a SIGQUIT.
+	//
+	// A CANCELLED sweep concludes nothing. A pass ending because the worker is shutting
+	// down has established nothing about the index, and a waiter on that same context is
+	// ending too.
+	concluded := false
+	conclude := func() {
+		if concluded || ctx.Err() != nil {
+			return
+		}
+		concluded = true
+		s.concludeVectorPass(namespace, projectName,
+			unindexedIn(s.vectorForRead(namespace, projectName), names))
+		// Broadcast AFTER the state is written, so a waiter woken here observes the
+		// concluded state rather than the state one statement before it.
+		s.notifyVecProgress()
+	}
+	defer conclude()
+
 	consecFail := 0
 	// failed applies the sweep's failure rule to one file and reports whether the sweep
 	// stops. The rule is the one this loop always had; it is a function because a file
@@ -243,7 +305,11 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 			continue
 		}
 		if p == nil {
-			continue // gone from the working tree; skipped and counted by vectorSubmit
+			// Gone from the working tree; skipped and counted by vectorSubmit. It is
+			// not one of this project's documents any more, so it is not one the
+			// index can be short of.
+			delete(names, rel)
+			continue
 		}
 		held = append(held, p)
 		// Write whatever is in, oldest first, without waiting on anything: the vectors
@@ -281,9 +347,12 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 		}
 	}
 
-	// 4. This project's chunk index is complete — hybrid can serve full results.
-	s.setVectorProjectReady(namespace, projectName)
-	// Broadcast AFTER the flag is set, so a waiter woken here observes the completed
+	// 4. This project's pass is over, and it says what it left. On this exit — every file
+	// written, every gone path pruned — the shortfall is ordinarily zero, and is not zero
+	// when a file failed to embed: a build that ends `112 embedded, 1 failed` is over and
+	// is NOT whole, which is the sentence item AJ existed because nothing could say.
+	//
+	// Broadcast AFTER the state is written, so a waiter woken here observes the completed
 	// state rather than the state one statement before it.
 	//
 	// IT IS NOT PINNED, and that is stated rather than left to be discovered. Removing
@@ -298,7 +367,7 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 	// of on whatever unrelated work happens to notify next, which is the property the
 	// waiter's doc claims. Same shape as the second notify after the ErrModelMismatch
 	// discard above, whose reason is recorded there.
-	s.notifyVecProgress()
+	conclude()
 }
 
 // workingTreeFiles walks a project's working tree and returns a map of
@@ -306,6 +375,32 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 // predicates as the fulltext index so the corpus is consistent.
 func workingTreeFiles(projectPath string) map[string][]byte {
 	files := make(map[string][]byte)
+	walkWorkingTree(projectPath, func(rel, full string) {
+		data, readErr := os.ReadFile(full)
+		if readErr != nil {
+			return
+		}
+		files[rel] = data
+	})
+	return files
+}
+
+// workingTreePaths is workingTreeFiles without the contents: the same corpus, named.
+//
+// It exists because the shortfall a pass concludes with — how many of this project's
+// documents the index does not hold — is a question about NAMES, and reading every
+// document to count names would be reading the corpus to answer a question about it.
+func workingTreePaths(projectPath string) map[string]bool {
+	paths := make(map[string]bool)
+	walkWorkingTree(projectPath, func(rel, _ string) { paths[rel] = true })
+	return paths
+}
+
+// walkWorkingTree visits every file of a project's working tree that the derivative
+// indexes hold, and is the ONE definition of which files those are. Both collectors above
+// use it, so "the corpus" cannot come to mean two things depending on which one is asked —
+// and the shortfall is counted over exactly the set the sweep embeds.
+func walkWorkingTree(projectPath string, visit func(rel, full string)) {
 	_ = filepath.WalkDir(projectPath, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -323,12 +418,35 @@ func workingTreeFiles(projectPath string) map[string][]byte {
 		if relErr != nil {
 			return nil
 		}
-		data, readErr := os.ReadFile(p)
-		if readErr != nil {
-			return nil
-		}
-		files[filepath.ToSlash(rel)] = data
+		visit(filepath.ToSlash(rel), p)
 		return nil
 	})
-	return files
+}
+
+// unindexedIn counts the documents of `files` that the chunk index does not hold.
+//
+// It is the mirror of the sweep's own prune, over the same two sets: the prune asks which
+// stored paths the working tree no longer has, and this asks which working-tree paths the
+// store does not have. A nil store holds nothing, so every document is missing from it.
+//
+// It reads NAMES ONLY — no content, no hash comparison. A file whose content changed is
+// present in the index (a stale vector, which the next pass re-embeds), and calling it
+// missing would make the number mean two things.
+func unindexedIn(st *vectorindex.Store, files map[string]bool) int {
+	if st == nil {
+		return len(files)
+	}
+	paths, err := st.FilePaths()
+	if err != nil {
+		// The store could not be read; nothing is established about what it holds, and
+		// a guess here would be a number a caller reads as measured.
+		return 0
+	}
+	n := 0
+	for p := range files {
+		if !paths[p] {
+			n++
+		}
+	}
+	return n
 }

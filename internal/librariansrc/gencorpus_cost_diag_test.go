@@ -118,7 +118,7 @@ func TestGeneratedCorpusCost(t *testing.T) {
 	// 500ms for ten minutes, and that door embeds the query — 1,200 embedding requests at
 	// worst into the endpoint this test has just saturated. The bound is this test's own
 	// ctx, which already bounds the counter loop above.
-	readyErr := s.WaitVectorReady(ctx, ns, proj)
+	_, readyErr := s.WaitVectorReady(ctx, ns, proj)
 	ready := readyErr == nil
 	readyWall := time.Since(embedStart)
 

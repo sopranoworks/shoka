@@ -269,7 +269,8 @@ func TestGradeVarianceCapture(t *testing.T) {
 	// query — 11,400 embedding requests at worst (this test's own 38min ctx / 200ms) into
 	// the endpoint the build has just saturated. The bound is that same ctx, which the old
 	// loop already checked on every pass.
-	require.NoError(t, s.WaitVectorReady(ctx, ns, proj))
+	_, readyErr := s.WaitVectorReady(ctx, ns, proj)
+	require.NoError(t, readyErr)
 	t.Logf("indexed %d docs in %.1fs", len(corpus.Docs), time.Since(indexStart).Seconds())
 	require.NoError(t, hashing.dump(filepath.Join(outDir, "embeds-index.txt")))
 

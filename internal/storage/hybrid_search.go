@@ -40,6 +40,45 @@ type HybridSearchResult struct {
 	Answer
 	Degraded bool
 	Notice   string
+	// Unindexed is how many of this project's documents the chunk index does not hold,
+	// as of the pass that last concluded. Zero is a whole index, and it is also what a
+	// project whose first build has not finished reports — that state is Degraded's
+	// still-building notice, which is a different sentence and is deliberately not
+	// merged with this one.
+	//
+	// # It is not Degraded, and that is the decision
+	//
+	// Folding a short corpus into Degraded is the same move noteJudgeOutcome refused for a
+	// ranking judge's refusal, and it is wrong for the same reason: that field means A
+	// DERIVATION DID NOT RUN, and here the meaning derivation ran — over an index missing
+	// a document. Against the readers Degraded actually has (checked 2026-09-02, not
+	// carried from the earlier argument, two of whose three consumers have since stopped
+	// reading it):
+	//
+	//   - internal/tools.searchFiles puts Degraded and Notice on the wire, and every
+	//     notice this door can write ends "returning exact and term matches only" —
+	//     false of an answer whose term and meaning halves both ran and fused. A client
+	//     told that would re-ask a question that was answered.
+	//   - internal/librariansrc.Corpus logs it beside a search, where "degraded" would
+	//     name a derivation that in fact ran.
+	//
+	// And the reader it would REACH is the reason it must not be folded: the still-building
+	// notice is the one Degraded condition that is also about the index rather than about a
+	// derivation, and it says "results are partial" of an index that is still filling.
+	// "Partial and filling" and "as whole as it will get, and short" are different
+	// sentences, and a caller that waits on the first would wait forever on the second.
+	//
+	// The librarian's own coverage does NOT read it (it keys on TermCoverage.Known since
+	// 2026-08-28), which is why a short index cannot blind the not-found rule the way the
+	// old fold did. That is the state of the consumers, not an argument for folding.
+	//
+	// # And it is not derived here
+	//
+	// The store counts it where a sweep pass concludes (FSGitStorage.VectorUnindexed) and
+	// this reads it. A door that counted the corpus against the index itself would be the
+	// second derivation manifest/never.md's *Shape* forbids — and it would be counting,
+	// per query, what the sweep already knows.
+	Unindexed int
 }
 
 // SearchFilesHybrid is the DOOR. It receives a request and raises a question; that is
@@ -141,6 +180,18 @@ func (s *FSGitStorage) SearchFilesForAnswer(ctx context.Context, namespace, proj
 //     endpoint hiccuped.
 //   - libbench's two runners DROP the measurement row when degraded, which would silently
 //     delete a benchmark row whose answer is perfectly measurable.
+//
+// CORRECTED 2026-09-02: two of those three consumers no longer read this field, and the
+// list is left standing rather than edited away because it is the argument's record and
+// because the DECISION it reached is unchanged. `internal/librariansrc.coverageOf` was
+// itself fixed on 2026-08-28 — it keys on TermCoverage.Known now, which is the property it
+// always meant (its own doc records that), and `TestCoverageOf_UnmeasuredIsUnknownNotUncovered`
+// is the pin — and libbench's runners read Known with it. So the readers of Degraded today
+// are `internal/tools.searchFiles`, on the wire, and one log field in
+// `internal/librariansrc.Corpus`. What still decides this is the FIRST bullet and the
+// field's own meaning: the notices all end "returning exact and term matches only", which
+// is false of an answer whose halves both ran. The same reasoning, on the same field,
+// decided that a SHORT INDEX is not this field either — see HybridSearchResult.Unindexed.
 //
 // # And nothing new is carried instead
 //
@@ -261,5 +312,10 @@ func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName,
 		res.Degraded = true
 		res.Notice = "Semantic index is still building; results are partial."
 	}
+	// What the last concluded pass left. Read, never derived — and read whatever Degraded
+	// says, because the two are different facts: an answer can be degraded over a whole
+	// index (the backend was unreachable) and undegraded over a short one (a document
+	// could not be embedded, and everything else ranked normally).
+	res.Unindexed, _ = s.VectorUnindexed(namespace, projectName)
 	return res, nil
 }

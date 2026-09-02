@@ -166,7 +166,9 @@ func TestTheBoundIsABound_TheIndexedProjectHoldsThePiecesOfTheLine(t *testing.T)
 	s.StartVectorWorker(ctx, 0)
 	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
 	defer wcancel()
-	require.NoError(t, s.WaitVectorReady(wctx, "ns", "proj"))
+	short, werr := s.WaitVectorReady(wctx, "ns", "proj")
+	require.NoError(t, werr)
+	require.Zero(t, short, "the pass left %d document(s) out of the index", short)
 
 	// What the counters say, before the store is reached for. A file the endpoint
 	// refused leaves no store at all, and "ready and no store" is a much worse

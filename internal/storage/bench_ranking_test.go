@@ -75,7 +75,7 @@ func benchSemanticFixture(b *testing.B) *FSGitStorage {
 			b.Fatalf("put chunks %s: %v", p, err)
 		}
 	}
-	s.setVectorProjectReady("ns", "proj")
+	s.concludeVectorPass("ns", "proj", 0)
 	return s
 }
 

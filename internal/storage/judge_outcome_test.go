@@ -119,7 +119,7 @@ func TestAStoppedJudgeIsToldApartFromNoJudgeAtAll(t *testing.T) {
 			[]document.Chunk{mustStoredChunk(t, p, 0, document.Span{StartLine: 0, EndLine: 1},
 				pinConeVec(dims, 2+i, 0.95-0.05*float64(i)))}))
 	}
-	s.setVectorProjectReady("ns", "proj")
+	s.concludeVectorPass("ns", "proj", 0)
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 
 	// One question, asked through the real door, with the log cleared first so every

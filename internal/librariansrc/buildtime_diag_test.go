@@ -578,7 +578,8 @@ func buildtimeMeasure(t *testing.T, ctx context.Context, arm string, e llm.Embed
 	//    bounds it, and no number of its own does.
 	readyStart := time.Now()
 	rctx, rcancel := context.WithDeadline(wctx, deadline)
-	readyErr := s.WaitVectorReady(rctx, buildtimeNS, buildtimeProj)
+	readyShort, readyErr := s.WaitVectorReady(rctx, buildtimeNS, buildtimeProj)
+	_ = readyShort
 	rcancel()
 	readyEnd := time.Now()
 

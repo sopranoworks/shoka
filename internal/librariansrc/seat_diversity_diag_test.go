@@ -306,7 +306,8 @@ func TestSeatDiversity(t *testing.T) {
 			// (this test's own 55min ctx / 200ms) into the endpoint the build has just
 			// saturated, PER SEED, and this store is built once per seed. The bound is that
 			// same ctx, which the old loop already checked on every pass.
-			require.NoError(t, s.WaitVectorReady(ctx, ns, proj))
+			_, readyErr := s.WaitVectorReady(ctx, ns, proj)
+			require.NoError(t, readyErr)
 			root, rerr := s.ProjectPath(ns, proj)
 			require.NoError(t, rerr)
 			timed := libbench.NewTimedStore(s, gen.Times())

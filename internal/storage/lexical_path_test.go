@@ -113,7 +113,7 @@ func TestATermCandidateTheIndexDoesNotHoldStaysInTheRanking(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, st.PutFileChunks("indexed.md", []byte("indexed.md"),
 		[]document.Chunk{mustStoredChunk(t, "indexed.md", 0, wideSpan(), []float64{1, 0, 0, 0})}))
-	s.setVectorProjectReady("ns", "proj")
+	s.concludeVectorPass("ns", "proj", 0)
 
 	// 1. The gate seats it. No vector, no objection — the gate has no vector rule.
 	q, _ := askProject(t, s, "ns", "proj", "harbour beacon", 0)
@@ -292,7 +292,7 @@ func TestSemanticHalfRelevanceIsTheScansOwnSimilarity(t *testing.T) {
 		}
 		require.NoError(t, st.PutFileChunks(path, []byte(path), chunks))
 	}
-	s.setVectorProjectReady("ns", "proj")
+	s.concludeVectorPass("ns", "proj", 0)
 
 	seats := searchSeats(t, s, "ns", "proj")
 	sem, err := s.vectorSearchChunks(st, queryEmbeddingFor(t, query))
@@ -353,7 +353,7 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 		}
 		require.NoError(t, st.PutFileChunks(path, []byte(path), chunks))
 	}
-	s.setVectorProjectReady("ns", "proj")
+	s.concludeVectorPass("ns", "proj", 0)
 
 	// The retrieval, driven through the derivation that runs it: ToCvec embeds the
 	// question and asks the corpus for its meanings, and the corpus remembers what it
@@ -459,7 +459,7 @@ func TestATermCandidatePointsAtThePartThatAnswers(t *testing.T) {
 		}
 		require.NoError(t, st.PutFileChunks(path, []byte(path), chunks))
 	}
-	s.setVectorProjectReady("ns", "proj")
+	s.concludeVectorPass("ns", "proj", 0)
 
 	lexHalf := termsOf(t, s, "ns", "proj", "beacon harbour")
 	require.Equal(t, 6, lexHalf.Len(), "every document is ranked; the fixture measures all of them")
