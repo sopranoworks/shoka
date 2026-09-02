@@ -241,8 +241,10 @@ func askedStore(t *testing.T, e *askEndpoint, files map[string]string) (*FSGitSt
 }
 
 // plainDoc is a document of short lines, so every chunk the splitter makes is bounded by
-// the bound it is given. What the splitter does with a single line longer than the bound
-// is not what these pin.
+// the bound it is given, whatever the splitter does with a long one. A single line longer
+// than the bound is divided too (chunking.RuleVersion 3, pinned in
+// boundisabound_test.go); these use short lines so that what they assert
+// is the LADDER and not the splitter.
 func plainDoc(seed string, sections, lines int) string {
 	var b strings.Builder
 	b.WriteString("# " + seed + "\n\n")
