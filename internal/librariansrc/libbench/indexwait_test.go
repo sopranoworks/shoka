@@ -24,38 +24,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// countingEmbedder counts every request that reaches an embedding endpoint, and can refuse
-// them all. It is deliberately NOT a dispatcher and NOT a batch embedder: one call here is
-// one request there, which is what makes "the wait sent nothing" a countable claim.
-type countingEmbedder struct {
-	HashEmbedder
-	calls atomic.Int64
-	// refuse, when non-empty, is the marker whose texts the endpoint refuses. One
-	// document's worth, deliberately: the sweep's circuit breaker aborts the whole pass
-	// after vectorSweepConsecFailLimit consecutive failures, and an aborted sweep is a
-	// different fault from the one under test. A corpus SHORT ONE VECTOR is the shape the
-	// old condition let through.
-	refuse string
-}
-
-func (c *countingEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
-	c.calls.Add(1)
-	if c.refuse != "" && strings.Contains(text, c.refuse) {
-		return nil, fmt.Errorf("the endpoint refused this text")
-	}
-	return c.HashEmbedder.Embed(ctx, text)
-}
-
 // indexWaitStore writes `docs` documents into a fresh store, installs `e` as the embedding
 // backend and starts the vector worker. It returns the store and the project it wrote.
-func indexWaitStore(t *testing.T, ctx context.Context, e *countingEmbedder, docs int) (*storage.FSGitStorage, string, string) {
+func indexWaitStore(t *testing.T, ctx context.Context, e *CountingEmbedder, docs int) (*storage.FSGitStorage, string, string) {
 	t.Helper()
 	return indexWaitStoreWith(t, ctx, e, docs, nil)
 }
 
 // indexWaitStoreWith is indexWaitStore with `mark` naming documents that carry an extra
 // word, so an embedder can refuse exactly those.
-func indexWaitStoreWith(t *testing.T, ctx context.Context, e *countingEmbedder, docs int, mark map[int]string) (*storage.FSGitStorage, string, string) {
+func indexWaitStoreWith(t *testing.T, ctx context.Context, e *CountingEmbedder, docs int, mark map[int]string) (*storage.FSGitStorage, string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	s, err := storage.NewFSGitStorage(dir)
@@ -99,19 +77,19 @@ func settle(t *testing.T, ctx context.Context, s *storage.FSGitStorage, ns strin
 // the query.
 func TestTheIndexWaitAsksTheStoreAndSendsNothing(t *testing.T) {
 	ctx := context.Background()
-	e := &countingEmbedder{}
+	e := &CountingEmbedder{}
 	s, ns, proj := indexWaitStore(t, ctx, e, 4)
 
 	require.NoError(t, waitIndexBuilt(ctx, s, ns, proj, 4, 0, 0))
-	built := e.calls.Load()
+	built := e.Calls.Load()
 	require.Positive(t, built, "the BUILD embeds; if it did not, this test is not measuring what it thinks")
 
 	// The wait, again, over an index that is already built. Everything it needs is in the
 	// store, so nothing may leave for the endpoint.
 	require.NoError(t, waitIndexBuilt(ctx, s, ns, proj, 4, 0, 0))
-	require.Equal(t, built, e.calls.Load(),
+	require.Equal(t, built, e.Calls.Load(),
 		"the readiness wait sent %d request(s) to the embedding endpoint; it must send none",
-		e.calls.Load()-built)
+		e.Calls.Load()-built)
 
 	settle(t, ctx, s, ns, proj)
 }
@@ -125,7 +103,7 @@ func TestTheIndexWaitAsksTheStoreAndSendsNothing(t *testing.T) {
 // runner: the failed document counted as a finished one.
 func TestTheIndexWaitFailsWhenADocumentDidNotEmbed(t *testing.T) {
 	ctx := context.Background()
-	e := &countingEmbedder{refuse: "REFUSEME"}
+	e := &CountingEmbedder{Refuse: "REFUSEME"}
 	s, ns, proj := indexWaitStoreWith(t, ctx, e, 4, map[int]string{2: "REFUSEME"})
 
 	err := waitIndexBuilt(ctx, s, ns, proj, 4, 0, 0)
