@@ -29,7 +29,6 @@ package tests
 // credential's variable name and the endpoint's host — none of which opens a file.
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -138,24 +137,20 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 		_ = conn.Close()
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	loaded, known, perr := livecfg.Resident(ctx, cfg.BaseURL, cfg.Model)
-	if perr != nil {
-		livegate.Unmet(t, fmt.Sprintf(
-			"residency at %s could not be read: %v — so whether a run would LOAD the model %s names "+
-				"is unknown, and a gate must not find that out by loading one",
-			livecfg.Origin(cfg.BaseURL), perr, source), unchecked)
-	}
-	if known && !loaded {
-		held, _ := livecfg.ResidentNames(ctx, cfg.BaseURL)
-		livegate.Unmet(t, fmt.Sprintf(
-			"the model %q that %s names is not resident at %s (it holds %v); a gate must not be the "+
-				"thing that loads a model — a run of it must not evict what the deployment is serving",
-			cfg.Model, source, livecfg.Origin(cfg.BaseURL), held), unchecked)
-	}
-
-	livegate.ResidencyUnchanged(t, cfg.BaseURL)
+	// The residency rung that stood here is REMOVED — 2026-09-03, open.md item AO.
+	//
+	// It read `GET {origin}/api/ps` and refused the run when the endpoint stated
+	// residency and was not holding the model this head resolves, on the premise that a
+	// gate causing a load evicts what the deployment is serving. **The premise does not
+	// hold**: an endpoint that evicts in order to serve the model it is configured for is
+	// doing what it was configured to do, and the side hosting the model is what logs it;
+	// one that rejects the request instead states its reason, and the rung that got the
+	// rejection fails carrying the endpoint's own words.
+	//
+	// The evidence step (`livegate.ResidencyUnchanged`) went with it, and with it the
+	// claim these rows PRODUCED evidence that they evicted nothing. What remains true, and
+	// is the whole of what was ever guaranteed: this head asks for the model the configuration names and
+	// no other.
 
 	timeout := cfg.RequestTimeout
 	if timeout <= 0 {
@@ -194,17 +189,27 @@ func loopbackEndpoint(baseURL string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// The residency evidence — what the endpoint held before this gate ran and after it — is
-// `livegate.ResidencyUnchanged`. It was written out here, verbatim, in three packages across
-// two modules; it moved to `livegate` on 2026-09-03 (open.md item M) for the reason the
-// reachability rungs moved there in 2026-08-28: a check copied three times is three chances
-// for one copy to keep an old meaning, and this one's meaning changed. What changed: an
-// endpoint that answers no residency reading used to arrive as an empty list on both sides
-// and pass, comparing two unanswered questions; it now reports that this run produced no
-// residency evidence at all.
+// # The residency evidence that stood here — GONE 2026-09-03 (open.md item AO)
 //
-// WITHDRAWN 2026-09-03, in place: the sentence that stood here saying these rows PRODUCE the
-// evidence that a gate did not evict what the deployment is serving. On an endpoint that
-// states residency they do. On the one this branch runs against they do not and never did —
-// every row of every run compared the empty set with itself — and a claim that is true of
-// some endpoints must not be written as a property of the rows.
+// A three-line history, kept in one place so the next reader does not find two half-truths.
+//
+//  1. Until 2026-09-03 each of the three ladder heads carried its own verbatim copy of a
+//     `residencyUnchanged`, reading what the endpoint held before a gate ran and again
+//     after, and failing when the two differed.
+//  2. Item M moved it into `livegate.ResidencyUnchanged` — one implementation — and fixed
+//     the half that made it unable to fail: an endpoint answering no residency reading used
+//     to arrive as an empty list on both sides, so the check compared two unanswered
+//     questions.
+//  3. Item AO deleted all of it, the same day: `ResidencyUnchanged`, `livecfg.Resident`,
+//     `livecfg.ResidentNames`, the rungs in these heads, and the pin that they were called.
+//
+// **The claim that is withdrawn**: that these rows produce evidence that a run did not
+// evict what the deployment is serving. It is withdrawn not because it was unprovable here
+// — M had made it provable — but because **the harm it was evidence about is not harm**. An
+// endpoint that evicts what it holds in order to serve the model it is configured for is
+// doing what it was configured to do, and the side hosting the model is what logs it; one
+// that rejects the request instead states its reason, and the failing rung carries the
+// endpoint's own words.
+//
+// **What is still true, and is all that was ever guaranteed**: this head asks for the model
+// the configuration names and no other.

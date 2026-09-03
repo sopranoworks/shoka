@@ -1,10 +1,7 @@
 package livecfg_test
 
 import (
-	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,66 +128,23 @@ func TestHostPortAndOrigin(t *testing.T) {
 	}
 }
 
-func TestSameTagTreatsAnAbsentTagAsLatest(t *testing.T) {
-	if !livecfg.SameTag("nomic-embed-text", "nomic-embed-text:latest") {
-		t.Error("an untagged name and its :latest are the same model")
-	}
-	if livecfg.SameTag("a:20b", "a:7b") {
-		t.Error("different tags are different models")
-	}
-	if livecfg.SameTag("", "") {
-		t.Error("nothing is not resident")
-	}
-}
-
-// Residency is read off the endpoint's own listing. The three cases the gates
-// distinguish: it says the model is held, it says it is not, and it does not
-// speak residency at all.
-func TestResidencyIsReadOffTheEndpointsListing(t *testing.T) {
-	var asked []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked = append(asked, r.Method+" "+r.URL.Path)
-		if r.URL.Path != "/api/ps" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		_, _ = w.Write([]byte(`{"models":[{"model":"a-model:20b","name":"a-model:20b"},{"model":"an-embedder:latest","name":"an-embedder:latest"}]}`))
-	}))
-	defer srv.Close()
-
-	ctx := context.Background()
-	loaded, known, err := livecfg.Resident(ctx, srv.URL+"/v1", "a-model:20b")
-	if err != nil || !known || !loaded {
-		t.Errorf("resident model: loaded=%v known=%v err=%v", loaded, known, err)
-	}
-	// An untagged configured name still matches what the endpoint tags :latest.
-	if loaded, known, _ = livecfg.Resident(ctx, srv.URL+"/v1", "an-embedder"); !known || !loaded {
-		t.Errorf("untagged name: loaded=%v known=%v", loaded, known)
-	}
-	if loaded, known, _ = livecfg.Resident(ctx, srv.URL+"/v1", "not-loaded:1b"); !known || loaded {
-		t.Errorf("absent model: loaded=%v known=%v", loaded, known)
-	}
-	// Only the listing was ever asked for — a residency check issues no generation.
-	for _, a := range asked {
-		if a != "GET /api/ps" {
-			t.Errorf("residency asked for %q; it must only read the listing", a)
-		}
-	}
-}
-
-func TestAnEndpointThatDoesNotSpeakResidencyIsNotAnAnswer(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
-	loaded, known, err := livecfg.Resident(context.Background(), srv.URL+"/v1", "a-model:20b")
-	if err != nil {
-		t.Fatalf("Resident: %v", err)
-	}
-	if known || loaded {
-		t.Errorf("a 404 states no residency: loaded=%v known=%v", loaded, known)
-	}
-}
+// # Three residency tests stood here — REMOVED 2026-09-03 (open.md item AO)
+//
+// `TestSameTagTreatsAnAbsentTagAsLatest`, `TestResidencyIsReadOffTheEndpointsListing`
+// and `TestAnEndpointThatDoesNotSpeakResidencyIsNotAnAnswer`, with the functions they
+// covered: `SameTag`, `normTag`, `Resident` and `ResidentNames`.
+//
+// **What they asserted**: that a listing at `GET {origin}/api/ps` was read rather than
+// generated from, that an untagged configured name matched what the endpoint tags
+// `:latest`, and that an endpoint answering 404 states no residency rather than an empty
+// one. All three were true of the code they covered.
+//
+// **Why the subject is gone**: the reading existed to stop a gate causing a load, on the
+// premise that a load evicts what the deployment is serving. The premise does not hold —
+// an endpoint evicting in order to serve the model it is configured for is doing what it
+// was configured to do, and one that refuses instead states its reason in the response.
+// Deleting the tests with the functions rather than leaving them over a dead route is the
+// point of the item; the record of what they held is here so it is not lost with them.
 
 // TestTheCeilingIsResolvedNotPassedThrough is the pin for the gap that made every
 // live quality result on this branch a result about an unbounded generation: until

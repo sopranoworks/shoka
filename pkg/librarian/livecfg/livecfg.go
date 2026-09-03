@@ -41,11 +41,8 @@
 package livecfg
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -280,7 +277,13 @@ func HostPort(baseURL string) string {
 }
 
 // Origin is scheme://host of a base URL, with any API path (/v1, /v1/chat/…)
-// removed. The residency endpoint is a peer of the API path, not under it.
+// removed. It is what a message names when it says WHERE something was asked, so
+// that a reader sees the endpoint rather than the route.
+//
+// Its second reason is gone as of 2026-09-03 (open.md item AO): it used to say
+// "the residency endpoint is a peer of the API path, not under it", because it
+// was the base for GET {origin}/api/ps. That reading has been removed from this
+// package entirely — see the note at the foot of this file.
 func Origin(baseURL string) string {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Host == "" {
@@ -289,112 +292,25 @@ func Origin(baseURL string) string {
 	return u.Scheme + "://" + u.Host
 }
 
-// psReply is ollama's /api/ps shape: the models currently held in memory.
-type psReply struct {
-	Models []struct {
-		Model string `json:"model"`
-		Name  string `json:"name"`
-	} `json:"models"`
-}
-
-// Resident asks the endpoint which models it currently holds in memory.
+// # What is NOT here, and why — AO, 2026-09-03
 //
-// known reports whether the endpoint states residency at all. Only ollama
-// exposes /api/ps; against anything else there is no residency for Shoka to ask
-// about and known is false, which callers read as "no precondition to apply"
-// rather than as an answer. This is a listing, never a generation: asking it
-// cannot load a model.
-func Resident(ctx context.Context, baseURL, model string) (loaded, known bool, err error) {
-	origin := Origin(baseURL)
-	if origin == "" {
-		return false, false, nil
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/ps", nil)
-	if err != nil {
-		return false, false, err
-	}
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
-	if err != nil {
-		return false, false, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return false, false, nil
-	}
-	var ps psReply
-	if err := json.NewDecoder(resp.Body).Decode(&ps); err != nil {
-		return false, false, nil
-	}
-	for _, m := range ps.Models {
-		if SameTag(m.Model, model) || SameTag(m.Name, model) {
-			return true, true, nil
-		}
-	}
-	return false, true, nil
-}
-
-// ResidentNames lists what the endpoint currently holds.
+// This package held a residency reading: `Resident` and `ResidentNames`, both
+// `GET {origin}/api/ps`, and `SameTag`/`normTag` which existed to compare the
+// names it returned. They are deleted, along with every caller.
 //
-// known reports whether the endpoint ANSWERED a residency reading at all, and it is the
-// whole of the difference between "this endpoint holds nothing" and "this endpoint was
-// never asked anything it understands". It carries the same meaning as [Resident]'s known
-// and for the same reason: only some endpoints state residency, and against the rest there
-// is nothing for Shoka to compare.
+// They were there to keep a gate from being the thing that loads a model, on the
+// premise that a load evicts what the deployment is serving. **That premise was
+// answered and it does not hold.** An endpoint that evicts what it holds in order
+// to serve the model it is configured for is doing what it was configured to do,
+// and the side hosting the model is what logs it; an endpoint that rejects the
+// request instead states its reason, and the request that got it fails carrying
+// those words. Neither outcome needs Shoka to ask, in advance, what is held.
 //
-// # Why it is returned — M, 2026-09-03
+// What remains true without any of it: a run asks for the models the
+// configuration names and no others, which is `manifest/never.md`'s *The model*
+// and is enforced by there being no model name in a source file. That was always
+// the guarantee; the reading added nothing to it.
 //
-// It was not, until now: every failure — no origin, no such route, a non-200, a body that
-// will not decode — came back as a nil slice, indistinguishable from an endpoint that
-// answered and was holding nothing. A caller comparing the reading before a gate with the
-// reading after it therefore compared two unanswered questions and found them equal, which
-// is a check that cannot fail. An absent measurement must not be readable as an unchanged
-// one, so the absence is now something a caller can see.
-//
-// No second route is added and none is looked for. Residency is a vendor extension —
-// the API this package speaks has no concept of which models an endpoint is holding, and
-// `/v1/models` answers a different question (what it will serve, not what it has loaded).
-// What this reports about an endpoint that does not answer is that it did not.
-func ResidentNames(ctx context.Context, baseURL string) (names []string, known bool) {
-	origin := Origin(baseURL)
-	if origin == "" {
-		return nil, false
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/ps", nil)
-	if err != nil {
-		return nil, false
-	}
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
-	if err != nil {
-		return nil, false
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, false
-	}
-	var ps psReply
-	if err := json.NewDecoder(resp.Body).Decode(&ps); err != nil {
-		return nil, false
-	}
-	names = make([]string, 0, len(ps.Models))
-	for _, m := range ps.Models {
-		names = append(names, firstNonEmpty(m.Model, m.Name))
-	}
-	return names, true
-}
-
-// SameTag compares two model tags, treating an absent tag as ":latest" — which
-// is how ollama itself reports a model pulled without one.
-func SameTag(a, b string) bool {
-	return normTag(a) == normTag(b) && normTag(a) != ""
-}
-
-func normTag(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return ""
-	}
-	if !strings.Contains(s, ":") {
-		s += ":latest"
-	}
-	return s
-}
+// It is written here rather than in a report because the next reader's question
+// is "why does this package know an endpoint's origin but not what it holds",
+// and the answer should be at the file.
