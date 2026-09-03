@@ -201,14 +201,16 @@ func loopbackEndpoint(baseURL string) bool {
 // # The rungs are livegate.Backend's, and now literally so
 //
 // A configured model, an endpoint for it, a credential (or, at a loopback address that
-// authorises nothing, the inert placeholder), reachability, and residency READ BEFORE any
-// generation and never satisfied by one. Dropping or reordering one would make a gate's
-// failure mean something different from the same gate's failure a week ago, which is the
-// thing a ladder is for.
+// authorises nothing, the inert placeholder), reachability, and whether the backend will
+// call a tool at all. Dropping or reordering one would make a gate's failure mean
+// something different from the same gate's failure a week ago, which is the thing a
+// ladder is for.
 //
-// The last two are not re-implemented: `livegate.Reachable` is the declaration, and
-// `livegate.Backend` calls it too — so the deployment-configured path and this one cannot
-// drift apart. The first three are the caller's because each depends on where THIS
+// The rung at the end of the ladder is `livegate.ToolsUsable`, which is a generation.
+//
+// The reachability rung is not re-implemented: `livegate.Reachable` is the declaration,
+// and `livegate.Backend` calls it too — so the deployment-configured path and this one
+// cannot drift apart. The first three are the caller's because each depends on where THIS
 // backend's values came from: which file names the missing key, and what a missing
 // credential means at the address this arm holds.
 //
@@ -240,6 +242,16 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 		RequestTimeout: livecfg.DefaultRequestTimeout,
 	}
 	if !livegate.Reachable(t, backend, unchecked) {
+		return livecfg.Backend{}
+	}
+	// The rung that follows the dial is `livegate.ToolsUsable`. It asks the configured
+	// backend one question it cannot answer without the one
+	// tool it is given, and fails when no tool is asked for: a backend whose tools cannot be
+	// used is unusable for the librarian in the same way one that will not connect is, and
+	// both are access facts rather than calibrations. **It is the first rung that is itself a
+	// generation** — every rung before it reads or dials — and that is deliberate: the
+	// question cannot be answered without asking it.
+	if !livegate.ToolsUsable(t, backend, unchecked) {
 		return livecfg.Backend{}
 	}
 	// There is no residency rung here.

@@ -80,12 +80,23 @@ roles:
           was given no files and asks for them. The shape of the property holds
           for every model: the alternatives are per model, and the claim they serve is
           the same one.
-      - name: tool-call-shape
-        what: >-
-          That the model asks for a tool at all, in the shape this loop dispatches. The
-          PROPERTY is general and is the one thing about the loop no stand-in can answer
-          for. Whether a given model does it is the model's, which is why the row that
-          asserts it labels the assertion MODEL and its neighbours WIRING.
+    # THE PROPERTY `tool-call-shape` IS NOT FILED HERE.
+    #
+    # What it said: "That the model asks for a tool at all, in the shape this loop
+    # dispatches. The PROPERTY is general and is the one thing about the loop no stand-in
+    # can answer for."
+    #
+    # A backend
+    # that will not call a tool is unusable for the librarian in the same way a backend that
+    # will not connect is — one kind of fact, and the reachability rungs are where that kind
+    # of fact belongs. It is `livegate.ToolsUsable`, walked by all three ladder heads
+    # after the dial, and it is not per-model: whether a given backend does it is what the
+    # rung finds out.
+    #
+    #
+    # The two properties here are pattern-subject ones in the sense this file's own
+    # procedure means: a second model needs its own catalogue and its own fixtures for each,
+    # and none of the strings behind them means anything to the other model.
     models:
       - model: "gpt-oss:20b"
         verifiable: true
@@ -296,26 +307,16 @@ tuned:
       has no recorded measurement. The element is a transcription,
       and says so here.
 
-  # --- llm / tool-call-shape ---------------------------------------------------------
-  - kind: row
-    role: llm
-    model: "gpt-oss:20b"
-    property: tool-call-shape
-    file: pkg/librarian/librarian_configured_backend_test.go
-    func: TestAsk_ConfiguredBackendEndToEnd
-    skip_on_mismatch: false
-    reason: >-
-      The row is already SPLIT at the site, so its two kinds of assertion are distinct:
-      its assertions are labelled WIRING (properties of Shoka's code — the guard,
-      the secret, the non-empty answer) and MODEL (the backend chose to call a tool at
-      all). Only the MODEL line depends on the model, it names the model and the
-      configuration it came from in its own failure message, and the general half is worth
-      running against any model. Refusing the whole row on a mismatch would give up the
-      WIRING half to protect a line that already says what it is.
-    measured: >-
-      The MODEL assertion guards against an observed behaviour: a model can answer
-      "the answer is 42" from the question alone with zero tool
-      calls, which is why the answer TEXT is explicitly not evidence here.
+  # --- llm / tool-call-shape: no entry; it is a ladder rung ---
+  #
+  #
+  #
+  # `livegate.ToolsUsable` exists to catch a model answering "the answer is 42"
+  # from the question alone with zero tool calls.
+  #
+  # The tool-call fact is checked
+  # as a rung before the row, so a backend that will not call a tool fails the ladder instead
+  # of failing one row's MODEL line.
 
   # --- embedder / semantic-reach -----------------------------------------------------
   - kind: row
@@ -507,25 +508,8 @@ tuned:
       first model's three greeting alternatives appears in it, which is this property's
       whole point: three of the element's six alternatives are this model's and three are
       the other's, and the element is registered once for each.
-  # --- llm / tool-call-shape ---------------------------------------------------------
-  - kind: row
-    role: llm
-    model: "example-model"
-    property: tool-call-shape
-    file: pkg/librarian/librarian_configured_backend_test.go
-    func: TestAsk_ConfiguredBackendEndToEnd
-    skip_on_mismatch: false
-    reason: >-
-      The row is SPLIT at the site into WIRING assertions (the guard, the secret, the
-      non-empty answer) and one MODEL assertion (the backend chose to call a tool at all).
-      Only the MODEL line depends on the model, it names the model and the configuration it
-      came from in its own failure message, and the general half is worth running against
-      any model. The reason is the same for every model in scope.
-    measured: >-
-      Read from the wire capture the
-      ladder run leaves in artifacts/librarian-wirecapture.log rather than by
-      issuing another request: four exchanges, `finish_reason: "tool_calls"` three times
-      and then `"stop"`, `content: ""` on every tool turn, and the calls `search`, `list`,
-      `read`×2 and `search` in the OpenAI function shape — `type: "function"`, a
-      `function.name`, `function.arguments` as a JSON string, an opaque `id`. Every one was
-      accepted with a 200.
+  # --- llm / tool-call-shape: no entry for the second model either ---
+  #
+  #
+  # `TestAsk_ConfiguredBackendWireCapture` asserts the
+  # request SHAPE and carries no registry entry, which is correct.
