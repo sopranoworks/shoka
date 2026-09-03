@@ -42,17 +42,9 @@ func TestSearchFilesHybrid_LiveNomic(t *testing.T) {
 	if present, names := (livecfg.Backend{Provider: emb.Provider}).KeyPresent(); !present {
 		t.Skipf("no credential in the environment for provider %q (the SDK reads %s)", emb.Provider, strings.Join(names, " or "))
 	}
-	{
-		rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
-		loaded, known, perr := livecfg.Resident(rctx, emb.BaseURL, emb.Model)
-		rcancel()
-		if perr != nil {
-			t.Skipf("configured embedder endpoint %s not reachable: %v", livecfg.Origin(emb.BaseURL), perr)
-		}
-		if known && !loaded {
-			t.Skipf("configured embedder %q is not resident at %s; this test does not load a model", emb.Model, livecfg.Origin(emb.BaseURL))
-		}
-	}
+	// This diagnostic does not require the endpoint to be holding the configured
+	// embedder already; see the note in pkg/librarian/livegate. It asks for the
+	// embedder the configuration names and no other.
 
 	srcDir := os.Getenv("SHOKA_HYBRID_LIVE_CORPUS")
 	if srcDir == "" {

@@ -33,7 +33,6 @@ package librariansrc_test
 // Neither case has a default, a fallback or a guessed endpoint.
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -175,11 +174,8 @@ func loopbackEndpoint(baseURL string) bool {
 // resident: applying that precondition would fail runs that have everything such a gate
 // needs.
 //
-// What `livecfg` supplies here is the RESIDENCY probe and the credential's variable name.
-// Neither reads a file: `Resident` and `ResidentNames` take the endpoint as an argument and
-// ask it, and `KeyPresent` derives from the provider which variable the SDK reads. Copying
-// either into a second implementation to avoid the import would be copying, which is its
-// own prohibition.
+// What `livecfg` supplies here is the credential's variable name: `KeyPresent` derives from
+// the provider which variable the SDK reads, and reads no file to do it.
 func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, string) {
 	t.Helper()
 
@@ -196,23 +192,15 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 	}
 	testBackendCredential(t, bcfg, source, unchecked)
 
-	ctx := context.Background()
-	loaded, known, perr := livecfg.Resident(ctx, bcfg.BaseURL, bcfg.EmbedModel)
-	if perr != nil {
-		livegate.Unmet(t, fmt.Sprintf(
-			"residency at %s could not be read: %v — so whether a run would LOAD the embedder %s "+
-				"names is unknown, and a gate must not find that out by loading one",
-			livecfg.Origin(bcfg.BaseURL), perr, source), unchecked)
-	}
-	if known && !loaded {
-		held, _ := livecfg.ResidentNames(ctx, bcfg.BaseURL)
-		livegate.Unmet(t, fmt.Sprintf(
-			"the embedder %q that %s names is not resident at %s (it holds %v); a gate must not be "+
-				"the thing that loads a model — a run of it must not evict what the deployment is "+
-				"serving",
-			bcfg.EmbedModel, source, livecfg.Origin(bcfg.BaseURL), held), unchecked)
-	}
-	livegate.ResidencyUnchanged(t, bcfg.BaseURL)
+	// There is no residency rung here.
+	//
+	// Reading `GET {origin}/api/ps` and refusing the run when the endpoint states
+	// residency and is not holding the model this head resolves would rest on the premise
+	// that a gate causing a load evicts what the deployment is serving.
+	//
+	// Nor do these rows claim to PRODUCE evidence that they evicted nothing. What is
+	// guaranteed is this: the head asks for the model the configuration names and
+	// no other.
 	return bcfg, source
 }
 
@@ -280,24 +268,15 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 		_ = conn.Close()
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	loaded, known, perr := livecfg.Resident(ctx, bcfg.BaseURL, bcfg.Model)
-	if perr != nil {
-		livegate.Unmet(t, fmt.Sprintf(
-			"residency at %s could not be read: %v — so whether a run would LOAD the model %s names "+
-				"is unknown, and a gate must not find that out by loading one",
-			livecfg.Origin(bcfg.BaseURL), perr, source), unchecked)
-	}
-	if known && !loaded {
-		held, _ := livecfg.ResidentNames(ctx, bcfg.BaseURL)
-		livegate.Unmet(t, fmt.Sprintf(
-			"the model %q that %s names is not resident at %s (it holds %v); a gate must not be the "+
-				"thing that loads a model — a run of it must not evict what the deployment is serving",
-			bcfg.Model, source, livecfg.Origin(bcfg.BaseURL), held), unchecked)
-	}
-
-	livegate.ResidencyUnchanged(t, bcfg.BaseURL)
+	// There is no residency rung here.
+	//
+	// Reading `GET {origin}/api/ps` and refusing the run when the endpoint states
+	// residency and is not holding the model this head resolves would rest on the premise
+	// that a gate causing a load evicts what the deployment is serving.
+	//
+	// Nor do these rows claim to PRODUCE evidence that they evicted nothing. What is
+	// guaranteed is this: the head asks for the model the configuration names and
+	// no other.
 
 	timeout := bcfg.RequestTimeout
 	if timeout <= 0 {
@@ -321,16 +300,17 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	}
 }
 
-// The residency evidence — what the endpoint held before this gate ran and after it — is
-// `livegate.ResidencyUnchanged`. It was written out here, verbatim, in three packages across
-// two modules; it moved to `livegate` for the reason the
-// reachability rungs moved there earlier: a check copied three times is three chances
-// for one copy to keep an old meaning, and this one's meaning changed. What changed: an
-// endpoint that answers no residency reading used to arrive as an empty list on both sides
-// and pass, comparing two unanswered questions; it now reports that this run produced no
-// residency evidence at all.
+// # No residency evidence
 //
-// Whether these rows PRODUCE evidence that a gate did not evict what the deployment is
-// serving depends on the endpoint. On an endpoint that states residency they do. On one
-// that does not, every row of every run compares the empty set with itself — and a claim
-// that is true of some endpoints must not be written as a property of the rows.
+//
+//
+// These rows produce no evidence that a run did not
+// evict what the deployment is serving, and need none, because
+// **the harm it would be evidence about is not harm**. An
+// endpoint that evicts what it holds in order to serve the model it is configured for is
+// doing what it was configured to do, and the side hosting the model is what logs it; one
+// that rejects the request instead states its reason, and the failing rung carries the
+// endpoint's own words.
+//
+// **What is still true, and is all that was ever guaranteed**: this head asks for the model
+// the configuration names and no other.

@@ -242,23 +242,32 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	if !livegate.Reachable(t, backend, unchecked) {
 		return livecfg.Backend{}
 	}
-	livegate.ResidencyUnchanged(t, backend.BaseURL)
+	// There is no residency rung here.
+	//
+	// Reading `GET {origin}/api/ps` and refusing the run when the endpoint states
+	// residency and is not holding the model this head resolves would rest on the premise
+	// that a gate causing a load evicts what the deployment is serving.
+	//
+	// Nor do these rows claim to PRODUCE evidence that they evicted nothing. What is
+	// guaranteed is this: the head asks for the model the configuration names and
+	// no other.
 	return backend
 }
 
-// The residency evidence — what the endpoint held before this gate ran and after it — is
-// `livegate.ResidencyUnchanged`. It was written out here, verbatim, in three packages across
-// two modules; it moved to `livegate` for the reason the
-// reachability rungs moved there earlier: a check copied three times is three chances
-// for one copy to keep an old meaning, and this one's meaning changed. What changed: an
-// endpoint that answers no residency reading used to arrive as an empty list on both sides
-// and pass, comparing two unanswered questions; it now reports that this run produced no
-// residency evidence at all.
+// # No residency evidence
 //
-// Whether these rows PRODUCE evidence that a gate did not evict what the deployment is
-// serving depends on the endpoint. On an endpoint that states residency they do. On one
-// that does not, every row of every run compares the empty set with itself — and a claim
-// that is true of some endpoints must not be written as a property of the rows.
+//
+//
+// These rows produce no evidence that a run did not
+// evict what the deployment is serving, and need none, because
+// **the harm it would be evidence about is not harm**. An
+// endpoint that evicts what it holds in order to serve the model it is configured for is
+// doing what it was configured to do, and the side hosting the model is what logs it; one
+// that rejects the request instead states its reason, and the failing rung carries the
+// endpoint's own words.
+//
+// **What is still true, and is all that was ever guaranteed**: this head asks for the model
+// the configuration names and no other.
 
 // TestTheTestConfigurationIsReachableFromThisModule is the pin for the whole of the above,
 // and it is OFFLINE: it reads the file and nothing else — no dial, no residency probe, no

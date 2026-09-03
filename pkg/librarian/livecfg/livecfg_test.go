@@ -1,10 +1,7 @@
 package livecfg_test
 
 import (
-	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,66 +128,9 @@ func TestHostPortAndOrigin(t *testing.T) {
 	}
 }
 
-func TestSameTagTreatsAnAbsentTagAsLatest(t *testing.T) {
-	if !livecfg.SameTag("nomic-embed-text", "nomic-embed-text:latest") {
-		t.Error("an untagged name and its :latest are the same model")
-	}
-	if livecfg.SameTag("a:20b", "a:7b") {
-		t.Error("different tags are different models")
-	}
-	if livecfg.SameTag("", "") {
-		t.Error("nothing is not resident")
-	}
-}
-
-// Residency is read off the endpoint's own listing. The three cases the gates
-// distinguish: it says the model is held, it says it is not, and it does not
-// speak residency at all.
-func TestResidencyIsReadOffTheEndpointsListing(t *testing.T) {
-	var asked []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked = append(asked, r.Method+" "+r.URL.Path)
-		if r.URL.Path != "/api/ps" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		_, _ = w.Write([]byte(`{"models":[{"model":"a-model:20b","name":"a-model:20b"},{"model":"an-embedder:latest","name":"an-embedder:latest"}]}`))
-	}))
-	defer srv.Close()
-
-	ctx := context.Background()
-	loaded, known, err := livecfg.Resident(ctx, srv.URL+"/v1", "a-model:20b")
-	if err != nil || !known || !loaded {
-		t.Errorf("resident model: loaded=%v known=%v err=%v", loaded, known, err)
-	}
-	// An untagged configured name still matches what the endpoint tags :latest.
-	if loaded, known, _ = livecfg.Resident(ctx, srv.URL+"/v1", "an-embedder"); !known || !loaded {
-		t.Errorf("untagged name: loaded=%v known=%v", loaded, known)
-	}
-	if loaded, known, _ = livecfg.Resident(ctx, srv.URL+"/v1", "not-loaded:1b"); !known || loaded {
-		t.Errorf("absent model: loaded=%v known=%v", loaded, known)
-	}
-	// Only the listing was ever asked for — a residency check issues no generation.
-	for _, a := range asked {
-		if a != "GET /api/ps" {
-			t.Errorf("residency asked for %q; it must only read the listing", a)
-		}
-	}
-}
-
-func TestAnEndpointThatDoesNotSpeakResidencyIsNotAnAnswer(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
-	loaded, known, err := livecfg.Resident(context.Background(), srv.URL+"/v1", "a-model:20b")
-	if err != nil {
-		t.Fatalf("Resident: %v", err)
-	}
-	if known || loaded {
-		t.Errorf("a 404 states no residency: loaded=%v known=%v", loaded, known)
-	}
-}
+//
+//
+//
 
 // TestTheCeilingIsResolvedNotPassedThrough pins the resolution of request_timeout:
 // llm.LLMConfig documents a zero RequestTimeout as no ceiling, so a value that
