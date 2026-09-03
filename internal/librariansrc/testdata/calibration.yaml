@@ -355,7 +355,16 @@ tuned:
     file: internal/librariansrc/vector_search_livegate_test.go
     func: TestSearch_SemanticMatch_Integration
     skip_on_mismatch: true
-    reason: ""
+    reason: >-
+      WRITTEN 2026-09-03 (item AR). The field was required only of entries saying `false`
+      until then, so this one had nothing to say for a fortnight. It refuses because its
+      assertion is a claim about ONE embedder's geometry: that a query sharing no content
+      word with a document retrieves it is true of the embedder the fixture was chosen
+      against, and a different embedder failing it would be reporting its own geometry, not
+      a defect in Shoka. The PROPERTY is general and every embedder in scope needs a test
+      for it; where a particular one puts a particular document is not. The rung is applied
+      by the row's own body — `requireCalibrated`, which the check holds this declaration
+      against.
     measured: >-
       The fixture is the measurement: three documents (a recipe, a Go note, a gardening
       note) and the query "how to bake a dessert", which shares no content word with the
@@ -370,7 +379,13 @@ tuned:
     file: internal/librariansrc/reach_fused_livegate_test.go
     func: TestLibrarianGate_SubjectReachOnTheFusedRoute
     skip_on_mismatch: true
-    reason: ""
+    reason: >-
+      WRITTEN 2026-09-03 (item AR), for the reason above. It refuses for the same kind of
+      reason and with sharper evidence: the stand-in's geometry moved 54 subject rows across
+      the window between the term route and the fused one, every one the same way, which is
+      what established that where a subject lands on the fused route is the EMBEDDER's answer
+      and not the fixture's. A run against an embedder nobody has measured would produce a
+      table that reads like the measured one and means something else.
     measured: >-
       libbench/elementcheck.go records it: over the two corpora and every phrasing,
       2026-08-27, 54 subject rows cross the window between the term route and the fused
