@@ -228,6 +228,48 @@ type ReadingCorpus interface {
 	SearchReading(ctx context.Context, query string, limit, places int, alreadyRead []string) (hits []Hit, read []string, err error)
 }
 
+// IndexShortfall is an OPTIONAL capability a Corpus may implement to report that the
+// corpus its last search ran over is NOT THE WHOLE PROJECT: how many of the project's
+// documents the MEANING half does not hold, as of the index build that last finished.
+//
+// # It is one fact, produced once, and this is the last boundary it crosses
+//
+// The count is made where a vector sweep pass concludes and is read — never re-derived —
+// by the search that carries it. It reaches the product's search tool as `unindexed`
+// (docs/contracts/mcp-v1.md, clause-search-unindexed), and until 2026-09-03 it stopped at
+// the adapter that feeds this package: the librarian synthesised over a corpus it could
+// see was short and said nothing about it. Nothing here computes it, and nothing may:
+// counting documents in a consumer is a second derivation of a fact the path already has.
+//
+// # Why it is not on a Hit
+//
+// It is an ANSWER-level fact, not a row's — the same standing as the spread of an answer's
+// resemblances. A Hit carries what is true of one document; this is true of the corpus the
+// question was put to. It travels on the search tool's own result to the loop, and out on
+// Result.Trace.Unindexed.
+//
+// # What zero means
+//
+// Nothing to say: the index holds every document, OR the corpus cannot answer the question
+// (no such capability, no vector half, a first build that has not concluded). Those are
+// not distinguished HERE for the same reason the contract does not distinguish them on the
+// wire — a caller reading a zero is being told nothing, never being told the index is
+// whole. What distinguishes them at the door is `degraded`, and that is the door's job.
+type IndexShortfall interface {
+	// UnindexedOfLastSearch reports the shortfall of the most recent Search call.
+	UnindexedOfLastSearch() int
+}
+
+// unindexedOfLastSearch asks a corpus what its last search's meaning half was missing, or
+// 0 from one that has no such notion. It mirrors coverageOfLastSearch: the capability is
+// optional-by-absence, and an absent measurement reports the value that claims nothing.
+func unindexedOfLastSearch(c Corpus) int {
+	if s, ok := c.(IndexShortfall); ok {
+		return s.UnindexedOfLastSearch()
+	}
+	return 0
+}
+
 // SliceLines returns the [offset, offset+limit) slice of content's lines. A
 // negative offset is clamped to 0; limit <= 0 means "to the end". Exported so a
 // product's Corpus adapter (e.g. the Shoka adapter) ranges identically to the

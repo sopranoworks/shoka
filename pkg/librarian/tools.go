@@ -34,6 +34,14 @@ type toolResult struct {
 	isError       bool
 	path          string
 	autoReadPaths []string // paths auto-read by the search tool (for source tracking)
+
+	// unindexed is how many of the project's documents the MEANING half of this search
+	// did not hold (IndexShortfall). It rides the tool's own result because that is
+	// what already travels from a dispatch back to the loop — the same route
+	// autoReadPaths takes — so carrying an answer-level fact costs no new parameter on
+	// any call site. Zero from every tool but search, and from a corpus with no such
+	// notion.
+	unindexed int
 }
 
 // toolFunc dispatches one tool call from its raw JSON arguments.
@@ -392,6 +400,11 @@ func searchDispatch(g *Guard, c Corpus, sx *searchExhaustion, mem *servedMemo) t
 		// not-found detector's verdict cannot depend on whether a reranker happens to
 		// be configured — which is a property of the deployment and not of the corpus.
 		cov := coverageOfLastSearch(c, args.Limit)
+		// And what that same search's meaning half did not hold, read at the same moment
+		// and for the same reason: the corpus holds it for its most recent call only.
+		// Carried out on the result; nothing here reads it (IndexShortfall says why the
+		// loop is where it is read, and what it is not allowed to weigh).
+		res.unindexed = unindexedOfLastSearch(c)
 		if err != nil {
 			res.content, res.isError = fmt.Sprintf("search failed: %v", err), true
 			return res

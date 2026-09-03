@@ -349,16 +349,23 @@ func TestLibrarianStandIn_MCP_ACarriedNameIsNotMarked(t *testing.T) {
 // docs/contracts/mcp-v1.md § 4.33 promises, present or absent as the clause says, read
 // off the bytes the client received.
 //
-// The clause names seven fields and says which are conditional. The two branches below
+// The clause names eight fields and says which are conditional. The two branches below
 // are the two the clause distinguishes for a call that did not fail: an ordinary answer,
-// where the four branch fields do not apply and must therefore be absent, and one where
+// where the five branch fields do not apply and must therefore be absent, and one where
 // retrieval ran and found nothing, where `searched_and_not_found` must be present and
 // true. `kind`, `detail` and `retryable` stay absent in both, because nothing failed.
+//
+// `unindexed` joined the clause on 2026-09-03 (AK) and is absent in both branches here for
+// the reason the clause gives — these sessions' indexes are WHOLE, and the field is
+// omitted when there is nothing to report. The short-index arm is
+// librarian_shortfall_mcp_test.go, where it must be present; between them the field is
+// held from both sides.
 func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
-	// The seven fields § 4.33 declares, and nothing else may appear beside them.
+	// The eight fields § 4.33 declares, and nothing else may appear beside them.
 	declared := map[string]bool{
 		"answer": true, "sources": true, "citations": true,
 		"kind": true, "detail": true, "retryable": true, "searched_and_not_found": true,
+		"unindexed": true,
 	}
 
 	t.Run("AnAnswerThatFoundSomething", func(t *testing.T) {
@@ -383,6 +390,8 @@ func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 			require.NotContains(t, out, k,
 				"nothing failed and retrieval found material, so %q does not apply and must be omitted", k)
 		}
+		require.NotContains(t, out, "unindexed",
+			"this project's index holds every document, so `unindexed` does not apply and must be omitted")
 
 		// Row shapes. `sources` is {path, snippet?}; `citations` is
 		// {path, status, fabricated?} with status one of three values.
@@ -434,6 +443,8 @@ func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 		for _, k := range []string{"kind", "detail", "retryable"} {
 			require.NotContains(t, out, k, "nothing failed, so %q must be omitted", k)
 		}
+		require.NotContains(t, out, "unindexed",
+			"the vector half is on and its index is whole, so `unindexed` must be omitted")
 		require.NotContains(t, out, "sources",
 			"nothing was read, so `sources` does not apply and is omitted rather than sent empty")
 	})

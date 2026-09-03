@@ -120,6 +120,29 @@ type AskTheLibrarianOutput struct {
 	// It is a separate field rather than something to infer from the answer text so
 	// an agent can branch without parsing prose.
 	SearchedAndNotFound bool `json:"searched_and_not_found,omitempty"`
+
+	// Unindexed is how many of the project's documents the SEMANTIC INDEX did not hold
+	// when this answer was synthesised — the corpus behind the answer was short by this
+	// many, as of the index build that last finished. It is the same fact `search_files`
+	// reports (docs/contracts/mcp-v1.md, clause-search-unindexed), carried the last
+	// boundary out: through the adapter, the loop and librarian.Trace.Unindexed.
+	//
+	// **A reader of this tool is owed it more than a reader of `search_files` is, and
+	// that is the argument for the field.** The whole point of this tool is that the
+	// corpus never comes back — the internal model reads it and only prose returns — so
+	// a caller cannot notice a missing document the way a caller looking at rows can.
+	// The absence is invisible to them by design, and nothing but this could tell them.
+	//
+	// It is a STRUCTURED field and not a sentence appended to the answer, for the reason
+	// SearchedAndNotFound is one: an agent branches on it without parsing prose. And
+	// there is a second reason here — Answer is the model's own text, and Shoka adding a
+	// sentence to it would make this server a co-author of an answer it did not write,
+	// under every consumer that reads, grades or cites that text.
+	//
+	// Omitted when zero, and zero says NOTHING: the index holds every document, or no
+	// sweep pass has concluded, or the deployment has no semantic half at all. A caller
+	// reading it absent is not being told the index is whole.
+	Unindexed int `json:"unindexed,omitempty"`
 }
 
 // CallHealthReporter receives the classification of a REAL call's outcome so the
@@ -277,6 +300,11 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 					"namespace", input.Namespace, "project", input.ProjectName,
 					"steps", res.Trace.Steps,
 					"tool_calls", len(res.Calls),
+					// What the searching ran over. A not-found verdict is not weakened by
+					// this — the decision reads term coverage and a document missing from
+					// the chunk index is still in the term half — but an operator reading
+					// "did not find" over a short project wants to know it was short.
+					"unindexed", res.Trace.Unindexed,
 					"sources", len(res.Provenance.Documents()))
 			}
 		}
@@ -285,6 +313,7 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 			Sources:             res.Provenance.Documents(),
 			Citations:           res.Citations,
 			SearchedAndNotFound: res.Trace.SearchExhausted,
+			Unindexed:           res.Trace.Unindexed,
 		}, nil
 	}
 }
