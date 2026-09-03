@@ -174,6 +174,28 @@ roles:
           ask it, which a calibration check must not do.
 
 tuned:
+  # --- `skip_on_mismatch:` STOOD ON EVERY ROW ENTRY and is GONE — 2026-09-03, item AT ---
+  #
+  # Each `kind: row` entry below carried it. It declared whether the row refuses to run when
+  # the configured model is not this entry's `model:`, and it decided NOTHING at run time —
+  # no production code read it and no row read its own entry. What makes a row refuse is its
+  # body calling `requireCalibrated`.
+  #
+  # The value was not a free choice either. The six entries whose rows are hermetic could
+  # only write `false`: their bodies cannot reach the rung without reading a configuration
+  # they exist not to read. The two embedder entries, whose rows ARE ladder rows, could only
+  # write `true`: a pin in `ladder_activation_test.go` forbade a ladder row from declaring
+  # `false`, and that pin was the last reason the field was kept (`f064b041`).
+  #
+  # The pin observed this DECLARATION when the body is what decides. It is replaced by
+  # `TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow`, which asks `ladder.yaml` which
+  # registered rows reach a backend and reads their bodies. `reason:` below is unaffected —
+  # it was made unconditional at `f064b041` (item AR) and was never a consequence of the
+  # flag.
+  #
+  # The key is now UNWRITABLE, not merely forbidden: this file decodes with
+  # `KnownFields(true)`, so a re-added `skip_on_mismatch:` fails to parse.
+
   # --- llm / control-token-leak ------------------------------------------------------
   #
   # Every one of these is BOTH: a general assertion (no control token reaches a caller)
@@ -266,7 +288,6 @@ tuned:
     property: control-token-leak
     file: pkg/librarian/chatleak/chatleak_test.go
     func: TestEveryRemovableFormIsAlsoReported
-    skip_on_mismatch: false
     reason: >-
       Hermetic: it walks each removable form's own fixture through both widths, and every
       fixture is harmony syntax. The CONTAINMENT it asserts is structural and general; the
@@ -282,7 +303,6 @@ tuned:
     property: control-token-leak
     file: internal/librariansrc/libbench/leaksignature_test.go
     func: TestTheBenchFlagsEverythingTheLibrarianStrips
-    skip_on_mismatch: false
     reason: >-
       Hermetic, as above. Its eight fixtures are the enumerated leak forms verbatim.
     measured: >-
@@ -294,7 +314,6 @@ tuned:
     property: control-token-leak
     file: internal/librariansrc/libbench/leaksignature_test.go
     func: TestTheBenchIsDeliberatelyWiderThanTheStripper
-    skip_on_mismatch: false
     reason: >-
       Hermetic, as above. Half of it is general and stays general for any model — ordinary
       prose must not be flagged, and the empty alternative that matched everything is the
@@ -354,7 +373,6 @@ tuned:
     property: semantic-reach
     file: internal/librariansrc/vector_search_livegate_test.go
     func: TestSearch_SemanticMatch_Integration
-    skip_on_mismatch: true
     reason: >-
       WRITTEN 2026-09-03 (item AR). The field was required only of entries saying `false`
       until then, so this one had nothing to say for a fortnight. It refuses because its
@@ -378,7 +396,6 @@ tuned:
     property: subject-reach
     file: internal/librariansrc/reach_fused_livegate_test.go
     func: TestLibrarianGate_SubjectReachOnTheFusedRoute
-    skip_on_mismatch: true
     reason: >-
       WRITTEN 2026-09-03 (item AR), for the reason above. It refuses for the same kind of
       reason and with sharper evidence: the stand-in's geometry moved 54 subject rows across
@@ -502,7 +519,6 @@ tuned:
     property: control-token-leak
     file: pkg/librarian/chatleak/chatleak_test.go
     func: TestEveryRemovableFormIsAlsoReported
-    skip_on_mismatch: false
     reason: >-
       Hermetic: it walks each removable form's own fixture through both widths. It carries
       three fixtures for this template as of 2026-09-01 — the paired reasoning block, the
@@ -517,7 +533,6 @@ tuned:
     property: control-token-leak
     file: internal/librariansrc/libbench/leaksignature_test.go
     func: TestTheBenchFlagsEverythingTheLibrarianStrips
-    skip_on_mismatch: false
     reason: >-
       Hermetic, as above. Its eight fixtures are the first model's enumerated leak forms;
       two more are this template's reasoning block, parsed and unparsed.
@@ -529,7 +544,6 @@ tuned:
     property: control-token-leak
     file: internal/librariansrc/libbench/leaksignature_test.go
     func: TestTheBenchIsDeliberatelyWiderThanTheStripper
-    skip_on_mismatch: false
     reason: >-
       Hermetic, as above. The half of it that is this model's is the FALSE ALARM this
       spelling can produce: the English verb "think" is ordinary prose, so the form is

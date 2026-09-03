@@ -40,6 +40,10 @@ const (
 	calibrationPath = "../testdata/calibration.yaml"
 	armPath         = "../testdata/embedder.yaml"
 	repoRoot        = "../../.."
+	// ladderPath is the third: which rows reach a backend. It is read here as of
+	// 2026-09-03 (item AT), because that is what decides whether a registered row must
+	// refuse a model it was not calibrated against.
+	ladderPath = "../testdata/ladder.yaml"
 )
 
 func loadCalibrationForTest(t *testing.T) CalibrationFile {
@@ -135,18 +139,55 @@ func TestEveryTunedElementIsRegisteredAndEveryRegisteredElementIsTuned(t *testin
 	}
 }
 
-// TestEveryRegisteredRowExistsAndSkipsWhenItSaysItDoes resolves the row entries against
+// TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow resolves the row entries against
 // the source, across both modules.
 //
 // It reads files by path rather than importing anything: two of these rows are in the
 // `pkg` module, which the root module's own tests cannot import, and one of them is in an
 // external test package this one cannot see either. A path is what both have in common.
 //
-// The skip half is the one that matters. `skip_on_mismatch: true` is a claim about
-// behaviour, and a claim about behaviour that nothing checks is a comment.
-func TestEveryRegisteredRowExistsAndSkipsWhenItSaysItDoes(t *testing.T) {
+// The refusal half is the one that matters. That a row refuses a model it was not calibrated
+// against is a claim about behaviour, and a claim about behaviour that nothing checks is a
+// comment.
+//
+// # What decides which half applies — item AT, 2026-09-03
+//
+// **The ladder, and no longer a flag in the entry.** Until this date the entry carried
+// `skip_on_mismatch`, and this check read it: `true` demanded the call, `false` forbade it.
+// That made a mis-written flag redirect the check rather than fail it, and it needed a second
+// check elsewhere (`TestThePlanSaysWhatEachRowWillDoOnAMismatch`) to forbid a ladder row from
+// declaring `false` — the guarantee stated as a conjunction of two checks over a declaration,
+// when the declaration is not what decides.
+//
+// What decides is whether the row REACHES A BACKEND, and `ladder.yaml` is where that is
+// written. So the key is the ladder:
+//
+//   - **a registered row that is a ladder row must call the helper.** It can be run against a
+//     backend configured with a model nothing has in scope — the reachability rungs decide
+//     access and never calibration, so being up, reachable and willing to call a tool is not
+//     being the model the entry was tuned against — and a tuned row that runs there measures
+//     neither the model nor the path.
+//   - **a registered row that is not a ladder row must not.** It reads no configuration, so it
+//     has nothing to compare; a call appearing in one is that row acquiring a dependency on a
+//     backend it exists not to need.
+//
+// This is red at the same moment the old pair was: writing an entry for a ladder row whose
+// body does not refuse fails here, before anything is built to describe the exception.
+func TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow(t *testing.T) {
 	cal := loadCalibrationForTest(t)
-	rows := 0
+	lad, err := LoadLadder(ladderPath)
+	require.NoErrorf(t, err, "the committed ladder registry %s must load; without it this check "+
+		"cannot tell which registered rows reach a backend", ladderPath)
+
+	// A registry entry names a file and a function, and so does a ladder row. The PAIR is the
+	// key: a function of the same name in another file is a different row, and must not be
+	// mistaken for one that reaches a backend.
+	onLadder := make(map[string]LadderRow, len(lad.Rows))
+	for _, r := range lad.Rows {
+		onLadder[r.File+"::"+r.Row] = r
+	}
+
+	rows, reaching := 0, 0
 	for _, entry := range cal.Tuned {
 		if entry.Kind != KindRow {
 			continue
@@ -156,36 +197,60 @@ func TestEveryRegisteredRowExistsAndSkipsWhenItSaysItDoes(t *testing.T) {
 		src, err := os.ReadFile(path)
 		require.NoErrorf(t, err, "the registry names %s, which cannot be read", entry.File)
 
-		body, ok := funcBody(t, entry.File, string(src), entry.Func)
+		calls, ok := funcAppliesTheRung(t, entry.File, string(src), entry.Func)
 		require.Truef(t, ok, "the registry names %s in %s and no such test function is there",
 			entry.Func, entry.File)
-
-		// strings.Contains and not require.Contains: the assertion's haystack is a whole
-		// test function, and a require failure prints the haystack. A hundred-line body in
-		// the message buries the one sentence that says what is wrong.
-		calls := strings.Contains(body, calibrationHelper)
-		if entry.Skips() {
+		row, reachesABackend := onLadder[entry.File+"::"+entry.Func]
+		if reachesABackend {
+			reaching++
 			require.Truef(t, calls,
-				"the registry says %s refuses to run against a model it was not calibrated against, "+
-					"and its body never calls %s — the claim is a comment",
-				entry.Site(), calibrationHelper)
+				"%s is a LADDER row (%s in %s, head %s), so it reaches a backend, and the registry "+
+					"declares it tuned to one model. Its body never calls %s, so nothing stops it "+
+					"running against a model it was not calibrated against — the reachability rungs "+
+					"decide access, not calibration. Either the body applies the rung, or the entry "+
+					"comes out because the property it names is not this model's.",
+				entry.Site(), row.Site(), ladderPath, row.Head, calibrationHelper)
 		} else {
 			require.Falsef(t, calls,
-				"the registry says %s runs against any model, and its body calls %s",
-				entry.Site(), calibrationHelper)
+				"%s is registered and is NOT a ladder row in %s, so it reads no configuration and has "+
+					"no configured model to compare against — and its body calls %s. Either it has "+
+					"acquired a dependency on a backend it exists not to need, or it belongs on the "+
+					"ladder and is not registered there.",
+				entry.Site(), ladderPath, calibrationHelper)
 		}
 	}
 	require.NotZero(t, rows, "no row entries were examined; a scan that finds nothing is not a check")
-	t.Logf("%d registered row(s) resolved against the source", rows)
+	require.NotZerof(t, reaching, "no registered row is a ladder row, so the half of this check that "+
+		"demands a refusal passed over an empty set; that half is the guarantee, and it must have a "+
+		"subject in %s", ladderPath)
+	t.Logf("%d registered row(s) resolved against the source; %d of them reach a backend", rows, reaching)
 }
 
-// calibrationHelper is the name a row calls to refuse a model it was not calibrated
-// against. It is spelled once, here, because the check above is a text search and a search
-// for a name nobody uses passes vacuously.
+// calibrationHelpers is what a row calls to refuse a model it was not calibrated against —
+// the rung itself and the form that applies it for every role a case's rubric declares. Both
+// count: a row that reaches the rung through the case wrapper has applied it.
+//
+// They are spelled once, here, because a check for a name nobody uses passes vacuously.
+var calibrationHelpers = []string{"requireCalibrated", "requireCalibratedForCase"}
+
+// calibrationHelper is the first of them, for a failure message that has to name one thing to
+// write.
 const calibrationHelper = "requireCalibrated"
 
-// funcBody returns the source text of a top-level function, brace to brace.
-func funcBody(t *testing.T, name, src, fn string) (string, bool) {
+// funcAppliesTheRung reports whether a named top-level function CALLS one of the rung helpers,
+// and whether the function is there at all.
+//
+// # It reads calls out of the syntax tree, and does not search the text — AQ, 2026-09-03
+//
+// The same check on the ladder heads was a `strings.Contains` over the function body until
+// 2026-09-03, and the break that replaced its call with `if false` PASSED: the comment
+// explaining the rung sits inside the same body and carries the name. `manifest/never.md` took
+// the lesson — *a pin a comment can satisfy observes nothing* — and this is the other place it
+// applies, now that this check is the whole of the guarantee rather than half of it (item AT).
+//
+// The match is on the callee's identifier. Both helpers are unexported functions of the
+// package under test, so the call is a bare `*ast.Ident` and never a selector.
+func funcAppliesTheRung(t *testing.T, name, src, fn string) (calls, found bool) {
 	t.Helper()
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, name, src, 0)
@@ -195,11 +260,26 @@ func funcBody(t *testing.T, name, src, fn string) (string, bool) {
 		if !ok || fd.Name.Name != fn || fd.Body == nil {
 			continue
 		}
-		lo := fset.Position(fd.Body.Pos()).Offset
-		hi := fset.Position(fd.Body.End()).Offset
-		return src[lo:hi], true
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			ce, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			id, ok := ce.Fun.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			for _, h := range calibrationHelpers {
+				if id.Name == h {
+					calls = true
+					return false
+				}
+			}
+			return true
+		})
+		return calls, true
 	}
-	return "", false
+	return false, false
 }
 
 // TestNoModelInScopeIsBetterCoveredThanAnother is the skew check itself, over the file as
