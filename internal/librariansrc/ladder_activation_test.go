@@ -870,37 +870,26 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 		libbench.LadderModulePkg)
 }
 
-// residencyEvidence is the one implementation of the before-and-after reading, named as
-// text because this check reads three packages across two modules by path.
-const residencyEvidence = "livegate.ResidencyUnchanged("
-
-// TestEveryLadderHeadProducesResidencyEvidence is the WIRING half of M, and it is the half
-// no test of `livegate.ResidencyUnchanged` can supply: that function being right says
-// nothing about whether a gate calls it.
+// # TestEveryLadderHeadProducesResidencyEvidence stood here — REMOVED 2026-09-03 (open.md
+// item AO), one day after it was written.
 //
-// Every ladder head resolves the test configuration and walks the reachability rungs, and
-// each is then the last place a run can record what the endpoint was holding before it asked
-// anything. A head that stops calling the evidence step loses that recording silently — the
-// rows still pass, the ladder still refuses what it refused, and the log simply has one fewer
-// line, which is the shape M is about from the other side. Three heads means three chances,
-// which is also why the step itself now lives in one package instead of three.
+// **What it asserted.** That every ladder head — `internal/librariansrc`, `tests` and
+// `pkg/librarian`, the three packages whose `testconfig_test.go` resolves the test
+// configuration — called `livegate.ResidencyUnchanged`. It was the WIRING half of item M:
+// a head that stopped recording what the endpoint held before it asked anything would lose
+// that recording silently, and an absent recording reads in a log exactly like an
+// unchanged one.
 //
-// Offline: it reads three files by path and asserts on their text.
-func TestEveryLadderHeadProducesResidencyEvidence(t *testing.T) {
-	l := loadLadderRegistry(t)
-	pkgs := ladderPackages(l)
-	require.NotEmptyf(t, pkgs, "no ladder package was examined; a scan that finds nothing is not a check")
-	for _, pkgDir := range pkgs {
-		head := pkgDir + "/testconfig_test.go"
-		// The predicate is computed rather than handed to Contains, for the reason
-		// `libbench/calibration_test.go` gives: a failing Contains prints the haystack, and
-		// a whole ladder head buries the one sentence that says what is wrong.
-		records := strings.Contains(readRepoFile(t, head), residencyEvidence)
-		require.Truef(t, records,
-			"%s resolves the test configuration for every ladder row in %s and does not call %s. "+
-				"A run of those rows would then record nothing about what the endpoint held before it "+
-				"was asked, and an absent recording reads in a log exactly like an unchanged one",
-			head, pkgDir, residencyEvidence)
-	}
-	t.Logf("%d ladder head(s) produce the residency evidence: %v", len(pkgs), pkgs)
-}
+// **Why the claim is withdrawn rather than the test relocated.** Its subject is gone.
+// `livegate.ResidencyUnchanged`, `livecfg.Resident` and `livecfg.ResidentNames` are deleted,
+// because the harm they were evidence about is not harm: an endpoint that evicts what it
+// holds in order to serve the model it is configured for is doing what it was configured to
+// do, and its own logs are where that is visible; one that refuses the request instead
+// states its reason, and the rung that got the refusal fails carrying those words. A pin
+// that a head records something no longer worth recording would be a pin on a habit.
+//
+// **What is NOT withdrawn with it.** That a head must resolve the test configuration and
+// walk the reachability rungs is unchanged, and `TestEveryLadderRowEnforcesWhatItDeclaresIt
+// Needs` still holds each head against what its rows declare they need. What no longer has
+// a pin — because it no longer has a subject — is anything about what an endpoint is
+// holding.

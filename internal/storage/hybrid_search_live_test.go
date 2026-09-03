@@ -44,17 +44,12 @@ func TestSearchFilesHybrid_LiveNomic(t *testing.T) {
 	if present, names := (livecfg.Backend{Provider: emb.Provider}).KeyPresent(); !present {
 		t.Skipf("no credential in the environment for provider %q (the SDK reads %s)", emb.Provider, strings.Join(names, " or "))
 	}
-	{
-		rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
-		loaded, known, perr := livecfg.Resident(rctx, emb.BaseURL, emb.Model)
-		rcancel()
-		if perr != nil {
-			t.Skipf("configured embedder endpoint %s not reachable: %v", livecfg.Origin(emb.BaseURL), perr)
-		}
-		if known && !loaded {
-			t.Skipf("configured embedder %q is not resident at %s; this test does not load a model", emb.Model, livecfg.Origin(emb.BaseURL))
-		}
-	}
+	// The residency precondition that stood here is REMOVED — 2026-09-03, open.md item
+	// AO. It skipped this diagnostic when the endpoint stated residency and was not
+	// holding the configured embedder, so that the run would not be the thing that loaded
+	// one. That premise was answered and does not hold; see the note in
+	// pkg/librarian/livegate. This still asks for the embedder the configuration names and
+	// no other, which is the whole of what the rung ever guaranteed.
 
 	const srcDir = "/home/operator/Documents/shoka/data/gitcote/development"
 	const target = "reports/2026-07-22-convert-to-bare-repos-complete.md"
