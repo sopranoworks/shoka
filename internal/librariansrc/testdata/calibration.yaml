@@ -81,12 +81,31 @@ roles:
           was given no files and asks for them. The sentence that used to stand here said
           "three alternatives" and "one model's greetings"; both are corrected here rather
           than deleted, because the shape of the property is the thing they got right.
-      - name: tool-call-shape
-        what: >-
-          That the model asks for a tool at all, in the shape this loop dispatches. The
-          PROPERTY is general and is the one thing about the loop no stand-in can answer
-          for. Whether a given model does it is the model's, which is why the row that
-          asserts it labels the assertion MODEL and its neighbours WIRING.
+    # THE PROPERTY `tool-call-shape` STOOD HERE AND IS GONE — 2026-09-03, open.md item AQ.
+    #
+    # What it said: "That the model asks for a tool at all, in the shape this loop
+    # dispatches. The PROPERTY is general and is the one thing about the loop no stand-in
+    # can answer for."
+    #
+    # Every word of that is still true. What was wrong is that it was filed HERE. A backend
+    # that will not call a tool is unusable for the librarian in the same way a backend that
+    # will not connect is — one kind of fact, and the reachability rungs are where that kind
+    # of fact belongs. It is `livegate.ToolsUsable` now, walked by all three ladder heads
+    # after the dial, and it is not per-model: whether a given backend does it is what the
+    # rung finds out.
+    #
+    # What followed from the misfiling, all of it now removed: `Skew` required the property
+    # covered once per model, so the row entry could not be deleted; the entry could not
+    # refuse a mismatched model without silencing the check on exactly the un-calibrated
+    # deployment where it is most likely to fire, so it declared `skip_on_mismatch: false`;
+    # it was then the only `false` among the thirteen ladder rows; and the activation plan
+    # grew a third verdict (`MISMATCHED`) whose only subject was that one exception.
+    #
+    # The two properties left are pattern-subject ones in the sense this file's own
+    # procedure means: a second model needs its own catalogue and its own fixtures for each,
+    # and none of the strings behind them means anything to the other model. Nothing of the
+    # kind was ever true of `tool-call-shape` — which is why its two entries could be, and
+    # were, written word for word the same for both models in scope.
     models:
       - model: "gpt-oss:20b"
         verifiable: true
@@ -304,26 +323,29 @@ tuned:
       has no recorded measurement. The element is NOT changed and NOT deleted on the
       strength of that; what changes is that it now says what it is.
 
-  # --- llm / tool-call-shape ---------------------------------------------------------
-  - kind: row
-    role: llm
-    model: "gpt-oss:20b"
-    property: tool-call-shape
-    file: pkg/librarian/librarian_configured_backend_test.go
-    func: TestAsk_ConfiguredBackendEndToEnd
-    skip_on_mismatch: false
-    reason: >-
-      The row is already SPLIT at the site, and has been since before this registry
-      existed: its assertions are labelled WIRING (properties of Shoka's code — the guard,
-      the secret, the non-empty answer) and MODEL (the backend chose to call a tool at
-      all). Only the MODEL line depends on the model, it names the model and the
-      configuration it came from in its own failure message, and the general half is worth
-      running against any model. Refusing the whole row on a mismatch would give up the
-      WIRING half to protect a line that already says what it is.
-    measured: >-
-      The row's own comment records the observation the MODEL assertion was written for: on
-      2026-08-20 a model answered "the answer is 42" from the question alone with zero tool
-      calls, which is why the answer TEXT is explicitly not evidence here.
+  # --- llm / tool-call-shape: THE ENTRY THAT STOOD HERE IS GONE — 2026-09-03, item AQ ---
+  #
+  # It registered `pkg/librarian/librarian_configured_backend_test.go:
+  # TestAsk_ConfiguredBackendEndToEnd` as tuned to this model for `tool-call-shape`, with
+  # `skip_on_mismatch: false`, and its reason was:
+  #
+  #   "The row is already SPLIT at the site … Refusing the whole row on a mismatch would give
+  #    up the WIRING half to protect a line that already says what it is."
+  #
+  # That reason was void when it was written. `ef913d76` (2026-08-26) had already moved the
+  # WIRING half off the ladder into `TestGate_NoSuccessfulCallEscapedTheGuard`; the reason was
+  # written three days later at `a9d63410` (2026-08-29); and `150c55e4` (2026-08-30) recorded
+  # the opposite in `ladder.yaml`, whose `answers:` for this row says the three WIRING
+  # assertions are off the ladder. `59bb737a` (2026-09-01) copied the reason to a second
+  # model.
+  #
+  # Its `measured:` cited the 2026-08-20 observation — a model answering "the answer is 42"
+  # from the question alone with zero tool calls. That observation is not lost: it is what
+  # `livegate.ToolsUsable` exists to catch, and the row's own comment still records it.
+  #
+  # The row keeps every assertion it had. What changed is that the tool-call fact is checked
+  # as a rung before it, so a backend that will not call a tool fails the ladder instead of
+  # failing one row's MODEL line.
 
   # --- embedder / semantic-reach -----------------------------------------------------
   - kind: row
@@ -518,25 +540,16 @@ tuned:
       first model's three greeting alternatives appears in it, which is this property's
       whole point: three of the element's six alternatives are this model's and three are
       the other's, and the element is registered once for each.
-  # --- llm / tool-call-shape ---------------------------------------------------------
-  - kind: row
-    role: llm
-    model: "qwen3.8-27b"
-    property: tool-call-shape
-    file: pkg/librarian/librarian_configured_backend_test.go
-    func: TestAsk_ConfiguredBackendEndToEnd
-    skip_on_mismatch: false
-    reason: >-
-      The row is SPLIT at the site into WIRING assertions (the guard, the secret, the
-      non-empty answer) and one MODEL assertion (the backend chose to call a tool at all).
-      Only the MODEL line depends on the model, it names the model and the configuration it
-      came from in its own failure message, and the general half is worth running against
-      any model. That is the first model's reason and it is unchanged by a second one.
-    measured: >-
-      reports/2026-09-01-k-calibrate-the-llm-role.md §2.3, read from the wire capture the
-      2026-09-01 ladder run left in artifacts/librarian-wirecapture.log rather than by
-      issuing another request: four exchanges, `finish_reason: "tool_calls"` three times
-      and then `"stop"`, `content: ""` on every tool turn, and the calls `search`, `list`,
-      `read`×2 and `search` in the OpenAI function shape — `type: "function"`, a
-      `function.name`, `function.arguments` as a JSON string, an opaque `id`. Every one was
-      accepted with a 200.
+  # --- llm / tool-call-shape: THE SECOND MODEL'S ENTRY IS GONE TOO — 2026-09-03, item AQ ---
+  #
+  # It named the same file and the same function, with `skip_on_mismatch: false` and a reason
+  # closing "That is the first model's reason and it is unchanged by a second one." **Two
+  # entries that say the same thing for two models is what an entry looks like when it is not
+  # about a model at all**, and that sentence is the clearest evidence in the file that
+  # `tool-call-shape` was never a per-model calibration.
+  #
+  # Its `measured:` cited reports/2026-09-01-k-calibrate-the-llm-role.md §2.3 — four exchanges
+  # off the wire capture, `finish_reason: "tool_calls"` three times and then `"stop"`, the
+  # calls in the OpenAI function shape, every one accepted with a 200. That measurement is
+  # still what it was; it belongs to `TestAsk_ConfiguredBackendWireCapture`, which asserts the
+  # request SHAPE and has never carried a registry entry, and which is correct.

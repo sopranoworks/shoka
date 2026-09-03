@@ -207,12 +207,18 @@ func loopbackEndpoint(baseURL string) bool {
 // # The rungs are livegate.Backend's, and now literally so
 //
 // A configured model, an endpoint for it, a credential (or, at a loopback address that
-// authorises nothing, the inert placeholder), reachability, and residency READ BEFORE any
-// generation and never satisfied by one. Dropping or reordering one would make a gate's
+// authorises nothing, the inert placeholder), reachability, and — since 2026-09-03 — whether
+// the backend will call a tool at all. Dropping or reordering one would make a gate's
 // failure mean something different from the same gate's failure a week ago, which is the
 // thing a ladder is for.
 //
-// The last two are not re-implemented: `livegate.Reachable` is the declaration, extracted
+// CORRECTED 2026-09-03, twice on the same day. This list used to end "and residency READ
+// BEFORE any generation and never satisfied by one". Item AO deleted the residency rung, and
+// item AQ added a rung that IS a generation — so both halves of that clause are now false and
+// the sentence is rewritten rather than left standing. What replaced residency at the end of
+// the ladder is `livegate.ToolsUsable`.
+//
+// The reachability rung is not re-implemented: `livegate.Reachable` is the declaration, extracted
 // from `livegate.Backend` on 2026-08-28 for this, and `livegate.Backend` calls it too — so
 // the deployment-configured path and this one cannot drift apart. The first three are the
 // caller's because each depends on where THIS backend's values came from: which file names
@@ -246,6 +252,16 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 		RequestTimeout: livecfg.DefaultRequestTimeout,
 	}
 	if !livegate.Reachable(t, backend, unchecked) {
+		return livecfg.Backend{}
+	}
+	// The rung that follows the dial is `livegate.ToolsUsable` — ADDED 2026-09-03, open.md
+	// item AQ. It asks the configured backend one question it cannot answer without the one
+	// tool it is given, and fails when no tool is asked for: a backend whose tools cannot be
+	// used is unusable for the librarian in the same way one that will not connect is, and
+	// both are access facts rather than calibrations. **It is the first rung that is itself a
+	// generation** — every rung before it reads or dials — and that is deliberate: the
+	// question cannot be answered without asking it.
+	if !livegate.ToolsUsable(t, backend, unchecked) {
 		return livecfg.Backend{}
 	}
 	// The residency rung that stood here is REMOVED — 2026-09-03, open.md item AO.
