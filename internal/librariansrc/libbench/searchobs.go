@@ -100,6 +100,7 @@ type searchObserver struct {
 // librarian type-asserts, so a missing method is a silent fall-back.
 var (
 	_ librarian.Corpus                = (*searchObserver)(nil)
+	_ librarian.IndexShortfall        = (*searchObserver)(nil)
 	_ librarian.ReadingCorpus         = (*searchObserver)(nil)
 	_ librarian.LexicalCoverage       = (*searchObserver)(nil)
 	_ librarian.LexicalCoverageWindow = (*searchObserver)(nil)
@@ -269,6 +270,19 @@ func (o *searchObserver) CoverageOfLastSearchTop(n int) librarian.SearchCoverage
 		return c.CoverageOfLastSearch()
 	}
 	return librarian.SearchCoverage{}
+}
+
+// UnindexedOfLastSearch forwards librarian.IndexShortfall.
+//
+// Forwarded for the same reason the coverage pair is, and it is the same defect if it is
+// not — but this one changes what a READER is told rather than only what is measured: the
+// librarian carries the shortfall onto its answer, so an observer that dropped it would
+// make every benched answer report a whole corpus over a short one.
+func (o *searchObserver) UnindexedOfLastSearch() int {
+	if c, ok := o.inner.(librarian.IndexShortfall); ok {
+		return c.UnindexedOfLastSearch()
+	}
+	return 0
 }
 
 func (o *searchObserver) Events() []SearchEvent {
