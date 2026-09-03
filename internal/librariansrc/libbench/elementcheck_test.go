@@ -229,14 +229,35 @@ func TestEverySubjectReachesTheAnswerer(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			fam := append(QuestionFamily(c), RegressionQuestions(held, name)...)
-			canon, man, err := CheckSubjectsReach(ctx, cfg, c, in, fam[0], probeLimit)
-			require.NoError(t, err)
-			if len(canon) == 0 {
+
+			// Asked of the RUBRIC before anything is built — item AV, 2026-09-03. This case
+			// used to build its whole corpus and then report that it had no subject to reach.
+			subjects, sErr := SubjectElementNames(c)
+			require.NoError(t, sErr)
+			if len(subjects) == 0 {
 				noSubjects = append(noSubjects, name)
 				t.Logf("no subject elements: this case's rubric is about the answer and the " +
 					"result object, so retrieval has no subject to reach")
 				return
 			}
+
+			// ONE build for the whole family — item AV, 2026-09-03. The corpus does not
+			// depend on the question, and the probe is read-only, so the phrasings below
+			// are asked of the same corpus the canonical question was asked of instead of
+			// a fresh identical one per phrasing.
+			probe, err := OpenReachProbe(ctx, cfg, c, in)
+			require.NoError(t, err)
+			defer probe.Close()
+			man := probe.Corpus()
+
+			canon, err := probe.Subjects(ctx, fam[0], probeLimit)
+			require.NoError(t, err)
+			// The exact negation of the branch this replaced: the rubric has just said there
+			// are subject elements, so an empty table is no longer a case to skip but a
+			// disagreement between the rubric and the probe. It is not a new subject — it is
+			// the old `if len(canon) == 0 { skip }` with its condition now unreachable.
+			require.NotEmptyf(t, canon, "case %q declares %d subject element(s) and the reach "+
+				"table for its own question is empty", name, len(subjects))
 			t.Logf("corpus: %d documents, %s", man.Docs, man.Hash)
 			if man.Docs <= librarian.AutoReadPlaces() {
 				everyDocServed = append(everyDocServed, name)
@@ -255,7 +276,7 @@ func TestEverySubjectReachesTheAnswerer(t *testing.T) {
 					f.Element, f.Case, f.Subject, f.Rank, f.Retrieved, f.Served)
 			}
 			for _, q := range fam[1:] {
-				got, _, gErr := CheckSubjectsReach(ctx, cfg, c, in, q, probeLimit)
+				got, gErr := probe.Subjects(ctx, q, probeLimit)
 				require.NoError(t, gErr)
 				for _, f := range got {
 					t.Logf("  [%s] %s", shortQ(q), f.String())
@@ -286,6 +307,84 @@ func shortQ(q string) string {
 		return q
 	}
 	return q[:41] + "..."
+}
+
+// TestAReusedProbeAnswersAsAFreshBuildWould is item AV's change verified rather than
+// asserted.
+//
+// The two sweeping checks now build one corpus per case per route and ask the whole question
+// family of it, where they used to build one per phrasing. The whole of what makes that
+// legitimate is that the built corpus is not changed by being asked: an answer must be a
+// function of its own query and of the corpus, so the table a REUSED probe produces for a
+// phrasing must be the table a FRESH build produces for it.
+//
+// # The fixture has to pose the difference, and it is verified here before anything is
+// # compared
+//
+// The first version of this test asked the TERM route, and its break — an env that starts
+// remembering its first answer — PASSED. The reason is in the both-route log: for every
+// hermetic case the term column is IDENTICAL across a question family (`generated-compound`
+// serves the same three documents at ranks 1, 2 and 3 for all four phrasings), and the fused
+// column is what moves. A probe that returned its first answer for every later question was
+// therefore returning the right answer, and the comparison was comparing a table with itself.
+//
+// So it asks BOTH routes, and it requires the two phrasings to disagree before it trusts the
+// equality it then asserts. `manifest/always-hold.md`: a land whose retrieved set does not
+// pose the difference is not built.
+//
+// It is not a speed test and asserts no duration. `manifest/never.md` forbids a measured
+// number in a test, and a wall clock is one.
+func TestAReusedProbeAnswersAsAFreshBuildWould(t *testing.T) {
+	ctx := context.Background()
+	cfg := reachConfig()
+	in := StandInOf(&ServedReader{})
+
+	// A case with several subject elements and a family whose phrasings rank differently.
+	const name = "generated-compound"
+	c := Cases[name]
+	subjects, err := SubjectElementNames(c)
+	require.NoError(t, err)
+	require.NotEmptyf(t, subjects, "case %q declares no subject element, so there is no table to compare", name)
+	fam := QuestionFamily(c)
+	require.GreaterOrEqualf(t, len(fam), 2, "case %q has one phrasing, so reuse is never exercised", name)
+
+	probe, err := OpenBothRoutesProbe(ctx, cfg, c, in)
+	require.NoError(t, err)
+	defer probe.Close()
+	probeTerm, probeFused := probe.Corpora()
+
+	// The first question on a clean probe IS a fresh build's answer — nothing has been asked
+	// of it yet — so it doubles as the other half of the fixture verification below.
+	first, err := probe.Pairs(ctx, fam[0], probeLimit)
+	require.NoError(t, err)
+	require.NotEmpty(t, first)
+
+	// And this one is the reused answer: a second question of a corpus that has already been
+	// asked one.
+	reused, err := probe.Pairs(ctx, fam[1], probeLimit)
+	require.NoError(t, err)
+
+	// FIXTURE VERIFICATION, before the comparison it guards. If the two phrasings answer
+	// identically then the equality asserted below holds whatever the probe does with its
+	// first answer, and this test observes nothing.
+	require.NotEqualf(t, fmt.Sprint(first), fmt.Sprint(reused),
+		"phrasings 0 and 1 of %q produce the same paired table, so a probe that answered every "+
+			"question with its first answer would pass the check below. This test needs a family "+
+			"whose members rank differently; the term route alone does not supply one.", name)
+
+	// The same phrasing through its own build, exactly as every phrasing used to get.
+	fresh, freshTerm, freshFused, err := CheckSubjectsReachOnBothRoutes(ctx, cfg, c, in, fam[1], probeLimit)
+	require.NoError(t, err)
+	require.Equalf(t, probeTerm.Hash, freshTerm.Hash, "the reused term corpus and the fresh one differ")
+	require.Equalf(t, probeFused.Hash, freshFused.Hash, "the reused fused corpus and the fresh one differ")
+
+	require.Equalf(t, fresh, reused,
+		"phrasing 1 of %q answered differently on a reused corpus than on a freshly built one: "+
+			"the probe is carrying something from an earlier question, and every phrasing after "+
+			"the first in the two sweeping checks is then reading a table that was not measured "+
+			"for it.\n  fresh:  %v\n  reused: %v", name, fresh, reused)
+	t.Logf("%q: two phrasings that rank differently, and the second answers the same on a reused "+
+		"corpus as on a fresh build", name)
 }
 
 // TestTheReachCheckSeesAnInertSubject is the reach check's own fixture verification.
@@ -371,12 +470,33 @@ func TestEverySubjectReachesTheAnswererOnBothRoutes(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			fam := append(QuestionFamily(c), RegressionQuestions(held, name)...)
+
+			// Asked of the RUBRIC before anything is built — item AV, 2026-09-03. A case
+			// whose rubric declares no subject element produced no pairs and returned, having
+			// built two corpora and a vector index to find that out.
+			subjects, sErr := SubjectElementNames(c)
+			require.NoError(t, sErr)
+			if len(subjects) == 0 {
+				return
+			}
+
+			// TWO builds for the whole family — item AV, 2026-09-03. One corpus per ROUTE,
+			// as before, because the agreement between the two is what the comparison rests
+			// on; but one per route rather than one per route per phrasing.
+			probe, err := OpenBothRoutesProbe(ctx, cfg, c, in)
+			require.NoError(t, err)
+			defer probe.Close()
+			termCorpus, fusedCorpus := probe.Corpora()
+
 			for _, q := range fam {
-				pairs, termCorpus, fusedCorpus, pErr := CheckSubjectsReachOnBothRoutes(ctx, cfg, c, in, q, probeLimit)
+				pairs, pErr := probe.Pairs(ctx, q, probeLimit)
 				require.NoError(t, pErr)
-				if len(pairs) == 0 {
-					return
-				}
+				// The exact negation of the `if len(pairs) == 0 { return }` this replaced:
+				// the rubric has said there are subject elements, so an empty paired table
+				// is a disagreement rather than a case to skip.
+				require.NotEmptyf(t, pairs,
+					"case %q declares %d subject element(s) and the paired table is empty",
+					name, len(subjects))
 				require.Equalf(t, termCorpus.Hash, fusedCorpus.Hash,
 					"the two routes ranked different corpora (%d vs %d documents): a side-by-side "+
 						"table over two corpora is not a comparison",

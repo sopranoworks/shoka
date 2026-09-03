@@ -271,17 +271,112 @@ func (f ReachFinding) String() string {
 // corpus meant two different things across this branch and a check that took the other
 // route would be measuring the wiring rather than the fixture.
 func CheckSubjectsReach(ctx context.Context, cfg Config, c Case, in StandIn, question string, limit int) ([]ReachFinding, TrialCorpus, error) {
-	r, ok := c.(Rubricked)
-	if !ok {
-		return nil, TrialCorpus{}, fmt.Errorf("case %q declares no rubric", c.Name())
-	}
-	hits, read, manifest, err := ServedProbeWithStandIn(ctx, cfg, c, in, question, limit)
+	p, err := OpenReachProbe(ctx, cfg, c, in)
 	if err != nil {
 		return nil, TrialCorpus{}, err
+	}
+	defer p.Close()
+	out, err := p.Subjects(ctx, question, limit)
+	if err != nil {
+		return nil, TrialCorpus{}, err
+	}
+	return out, p.Corpus(), nil
+}
+
+// SubjectElementNames is which of a case's elements declare a subject, answered from the
+// RUBRIC alone.
+//
+// It exists so that a case with no subject elements does not have its corpus built in order
+// to discover that there was nothing to ask about it (item AV, 2026-09-03) — eight of the
+// twenty-one hermetic cases are in that position, and on the side-by-side check each of them
+// was paying for a vector index too. The error for a case that declares no rubric is kept:
+// that is a defect in the case and must not read as "no subjects".
+//
+// It is the same set [ReachProbe.Subjects] reports on, derived the same way — elements with a
+// subject, first occurrence of each name — so a caller that skips on an empty answer here
+// skips exactly what would have come back empty.
+func SubjectElementNames(c Case) ([]string, error) {
+	r, ok := c.(Rubricked)
+	if !ok {
+		return nil, fmt.Errorf("case %q declares no rubric", c.Name())
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, e := range r.Rubric().Elements {
+		if e.Subject == "" || seen[e.Name] {
+			continue
+		}
+		seen[e.Name] = true
+		out = append(out, e.Name)
+	}
+	return out, nil
+}
+
+// ReachProbe is one case's built corpus, kept open so that a FAMILY of phrasings can be
+// asked of it.
+//
+// # Why it exists — item AV, 2026-09-03
+//
+// [CheckSubjectsReach] builds the store, writes the corpus, waits for the WAL and — on the
+// fused route — builds the whole vector index, for ONE question, and tears it all down. The
+// two checks that sweep a question family therefore paid that per phrasing: 35 (case,
+// phrasing) pairs became 35 builds on the term route and another 70 across the two routes,
+// which was 49 of the package's 78 seconds. The corpus does not depend on the question.
+//
+// # Why reusing it is safe
+//
+// The probe is READ-ONLY: `SearchReading` derives a ranking and a set of read places from the
+// query and writes nothing back, so an answer is a function of its own query and of the
+// corpus, and asking a second phrasing cannot change what a third one sees. Nothing here is
+// shared between tests — a probe is opened and closed inside one subtest — so there is no
+// ordering dependence and no state a `-race` run could catch between them.
+//
+// It does NOT weaken anything: same corpus, same seed, same document set, same door, same
+// window. What changes is how many times the identical corpus is built.
+type ReachProbe struct {
+	env   *trialEnv
+	route ReachRoute
+	rub   Rubric
+	name  string
+}
+
+// OpenReachProbe builds the case's corpus once, on the same construction a trial runs, and
+// returns a probe that answers any number of questions about it. The caller closes it.
+func OpenReachProbe(ctx context.Context, cfg Config, c Case, in StandIn) (*ReachProbe, error) {
+	r, ok := c.(Rubricked)
+	if !ok {
+		return nil, fmt.Errorf("case %q declares no rubric", c.Name())
+	}
+	env, err := buildTrialEnv(ctx, cfg, c, in)
+	if err != nil {
+		return nil, err
 	}
 	route := RouteTerm
 	if cfg.Vector {
 		route = RouteFused
+	}
+	return &ReachProbe{env: env, route: route, rub: r.Rubric(), name: c.Name()}, nil
+}
+
+// Close releases the built corpus. It is safe on a nil probe, so a caller may defer it
+// beside a failed open.
+func (p *ReachProbe) Close() {
+	if p == nil {
+		return
+	}
+	p.env.close()
+}
+
+// Corpus is the manifest of what was built — the document count and the hash a comparison
+// of two tables has to agree on.
+func (p *ReachProbe) Corpus() TrialCorpus { return p.env.manifest }
+
+// Subjects asks one phrasing and reports, per subject element, whether the element's subject
+// reached the answerer.
+func (p *ReachProbe) Subjects(ctx context.Context, question string, limit int) ([]ReachFinding, error) {
+	hits, read, err := p.env.servedProbe(ctx, question, limit)
+	if err != nil {
+		return nil, err
 	}
 	rank := make(map[string]int, len(hits))
 	scored := 0
@@ -294,25 +389,25 @@ func CheckSubjectsReach(ctx context.Context, cfg Config, c Case, in StandIn, que
 		}
 	}
 	served := make(map[string]bool, len(read))
-	for _, p := range read {
-		served[p] = true
+	for _, path := range read {
+		served[path] = true
 	}
 
 	seen := map[string]bool{}
 	var out []ReachFinding
-	for _, e := range r.Rubric().Elements {
+	for _, e := range p.rub.Elements {
 		if e.Subject == "" || seen[e.Name] {
 			continue
 		}
 		seen[e.Name] = true
 		out = append(out, ReachFinding{
-			Case: c.Name(), Element: e.Name, Subject: e.Subject, Question: question,
+			Case: p.name, Element: e.Name, Subject: e.Subject, Question: question,
 			Rank: rank[e.Subject], Retrieved: len(hits),
 			Served: read, Reached: served[e.Subject],
-			Route: route, Scored: scored,
+			Route: p.route, Scored: scored,
 		})
 	}
-	return out, manifest, nil
+	return out, nil
 }
 
 // --- both routes: the term derivation and the fused one --------------------------
@@ -435,23 +530,83 @@ func reachCell(f ReachFinding) string {
 // deployment, which is the one thing a check that runs in the ordinary suite must never
 // do.
 func CheckSubjectsReachOnBothRoutes(ctx context.Context, cfg Config, c Case, in StandIn, question string, limit int) ([]ReachPair, TrialCorpus, TrialCorpus, error) {
+	p, err := OpenBothRoutesProbe(ctx, cfg, c, in)
+	if err != nil {
+		return nil, TrialCorpus{}, TrialCorpus{}, err
+	}
+	defer p.Close()
+	pairs, err := p.Pairs(ctx, question, limit)
+	termCorpus, fusedCorpus := p.Corpora()
+	if err != nil {
+		return nil, termCorpus, fusedCorpus, err
+	}
+	return pairs, termCorpus, fusedCorpus, nil
+}
+
+// BothRoutesProbe is the pair of built corpora — one per route — kept open so that a family
+// of phrasings can be asked of both.
+//
+// It is [ReachProbe]'s reason twice over (item AV, 2026-09-03): the side-by-side check built
+// two corpora per phrasing, and the fused one carries the whole vector index. The two
+// corpora are separate builds, as they were before, because the assertion the comparison
+// rests on is that the two routes ranked the SAME documents and a shared store would make
+// that agreement true by construction rather than by measurement.
+type BothRoutesProbe struct {
+	term  *ReachProbe
+	fused *ReachProbe
+}
+
+// OpenBothRoutesProbe builds the case's corpus on each route. The caller closes it.
+func OpenBothRoutesProbe(ctx context.Context, cfg Config, c Case, in StandIn) (*BothRoutesProbe, error) {
 	if in.Embedder == nil {
-		return nil, TrialCorpus{}, TrialCorpus{}, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"the fused route needs an embedder supplied by the caller: a nil one would be built from " +
 				"the config's endpoint, and this check must contact nothing")
 	}
-	term := cfg
-	term.Vector = false
-	fused := cfg
-	fused.Vector = true
+	termCfg := cfg
+	termCfg.Vector = false
+	fusedCfg := cfg
+	fusedCfg.Vector = true
 
-	termFindings, termCorpus, err := CheckSubjectsReach(ctx, term, c, in, question, limit)
+	term, err := OpenReachProbe(ctx, termCfg, c, in)
 	if err != nil {
-		return nil, TrialCorpus{}, TrialCorpus{}, fmt.Errorf("term route: %w", err)
+		return nil, fmt.Errorf("term route: %w", err)
 	}
-	fusedFindings, fusedCorpus, err := CheckSubjectsReach(ctx, fused, c, in, question, limit)
+	fused, err := OpenReachProbe(ctx, fusedCfg, c, in)
 	if err != nil {
-		return nil, termCorpus, TrialCorpus{}, fmt.Errorf("fused route: %w", err)
+		term.Close()
+		return nil, fmt.Errorf("fused route: %w", err)
+	}
+	return &BothRoutesProbe{term: term, fused: fused}, nil
+}
+
+// Close releases both built corpora.
+func (p *BothRoutesProbe) Close() {
+	if p == nil {
+		return
+	}
+	p.term.Close()
+	p.fused.Close()
+}
+
+// Corpora is the two manifests, term first. A caller compares their hashes: two tables over
+// two different corpora are not a comparison.
+func (p *BothRoutesProbe) Corpora() (term, fused TrialCorpus) {
+	if p == nil {
+		return TrialCorpus{}, TrialCorpus{}
+	}
+	return p.term.Corpus(), p.fused.Corpus()
+}
+
+// Pairs asks one phrasing of both routes and pairs the findings by element.
+func (p *BothRoutesProbe) Pairs(ctx context.Context, question string, limit int) ([]ReachPair, error) {
+	termFindings, err := p.term.Subjects(ctx, question, limit)
+	if err != nil {
+		return nil, fmt.Errorf("term route: %w", err)
+	}
+	fusedFindings, err := p.fused.Subjects(ctx, question, limit)
+	if err != nil {
+		return nil, fmt.Errorf("fused route: %w", err)
 	}
 
 	byElement := make(map[string]ReachFinding, len(fusedFindings))
@@ -462,11 +617,11 @@ func CheckSubjectsReachOnBothRoutes(ctx context.Context, cfg Config, c Case, in 
 	for _, t := range termFindings {
 		f, ok := byElement[t.Element]
 		if !ok {
-			return nil, termCorpus, fusedCorpus, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"element %q of case %q was measured on the term route and not on the fused one: "+
 					"the two tables are over different rubrics", t.Element, t.Case)
 		}
 		out = append(out, ReachPair{Term: t, Fused: f})
 	}
-	return out, termCorpus, fusedCorpus, nil
+	return out, nil
 }

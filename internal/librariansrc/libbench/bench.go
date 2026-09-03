@@ -369,6 +369,22 @@ func (w *benchWriter) Sync() bool {
 	return drained
 }
 
+// SyncAdvancesClock reports whether [benchWriter.Sync] moved a commit clock — which is to
+// say whether the documents written after it are ALREADY strictly later than the ones
+// written before it.
+//
+// A case that needs that separation has two ways to get it: an injected clock that jumps a
+// second boundary, or real time passing while git's second-resolution timestamp catches up.
+// The first costs nothing and the second costs more than a second, and until 2026-09-03
+// (item AV) `temporal-same-day` paid the second even when it had the first — it slept 1.2 s
+// beside a Sync that had already advanced the clock by two, about eight times per run of
+// this package. This is how a case asks which it got.
+//
+// [NewStoreWriter] carries no clock, so it answers false and such a caller still spends the
+// real time it needs; the case asserts the distinctness either way and fails loudly on a
+// collision.
+func (w *benchWriter) SyncAdvancesClock() bool { return w.clock != nil }
+
 // CommitTime returns a path's last-commit time (after a Sync). Used by the
 // same-day tie-break Case to assert its stale/corrective docs got distinct commit
 // seconds despite git's second-resolution timestamps.
@@ -683,8 +699,20 @@ func ServedProbeWithStandIn(ctx context.Context, cfg Config, c Case, in StandIn,
 		return nil, nil, TrialCorpus{}, err
 	}
 	defer env.close()
-	hits, read, err := env.corpus.SearchReading(ctx, query, limit, librarian.AutoReadPlaces(), nil)
+	hits, read, err := env.servedProbe(ctx, query, limit)
 	return hits, read, env.manifest, err
+}
+
+// servedProbe is the search itself, on an environment that is ALREADY BUILT.
+//
+// It is separated from the function above so that a caller with several questions about ONE
+// corpus can build once and ask many times, instead of rebuilding the store, the corpus and
+// the index for every phrasing (item AV, 2026-09-03). The search is READ-ONLY — it derives a
+// ranking and a set of read places from the query and touches nothing in the store — so the
+// same environment answers a family of phrasings and each answer is a function of its own
+// query, which is exactly what makes the reuse safe.
+func (e *trialEnv) servedProbe(ctx context.Context, query string, limit int) ([]librarian.Hit, []string, error) {
+	return e.corpus.SearchReading(ctx, query, limit, librarian.AutoReadPlaces(), nil)
 }
 
 func runTrial(ctx context.Context, cfg Config, c Case, in StandIn) TrialRecord {

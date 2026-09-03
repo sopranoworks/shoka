@@ -768,6 +768,15 @@ const sameDayCorrectivePath = "reports/2026-07-22-zz-sprint-cleanup-notes.md" //
 // would stay RED even with a correct fix; >1s guarantees a distinct commit second.
 const commitGap = 1200 * time.Millisecond
 
+// syncAdvancedTheClock reports whether this writer's Sync moved a commit clock, so a case
+// that needs its next documents strictly later knows whether it must also spend real time.
+// A writer that does not answer the question is treated as not having a clock, which is the
+// safe direction: it waits.
+func syncAdvancedTheClock(w CorpusWriter) bool {
+	a, ok := w.(interface{ SyncAdvancesClock() bool })
+	return ok && a.SyncAdvancesClock()
+}
+
 // SameDayStalePath and SameDayCorrectivePath are exported for the same reason
 // NeedlePath is: a gate that names the two documents the tie-break is about must name
 // the ones the corpus actually holds, and a second declaration of a path is a second
@@ -797,10 +806,24 @@ func buildTemporalSameDayCorpus(w CorpusWriter) error {
 		}
 	}
 	// Force a distinct, strictly-later commit second for the corrective doc.
+	// Real time is spent ONLY by a writer that COMMITS and whose Sync did not move a clock
+	// — item AV, 2026-09-03.
+	//
+	// Two writers were paying for nothing. The bench's own advances an injected clock past
+	// the next second boundary on every Sync, so the corrective is already strictly later and
+	// the sleep added 1.2 s to about eight builds a run; and a writer that only collects
+	// paths (`pathWriter`, `orderWriter`) has no commit time to separate at all, so it was
+	// sleeping for a property it does not have. What is left needing the wait is a writer
+	// that commits with the store's real clock — `NewStoreWriter` carries none, and git's
+	// timestamp is second-resolution. The distinctness is asserted below whenever it can be
+	// observed, so a writer that answers wrongly fails loudly rather than silently producing
+	// a corpus whose tie-break cannot fire.
 	if s, ok := w.(interface{ Sync() bool }); ok {
 		s.Sync()
+		if !syncAdvancedTheClock(w) {
+			time.Sleep(commitGap)
+		}
 	}
-	time.Sleep(commitGap)
 	if err := w.Write(sameDayCorrectivePath, correctiveDoc); err != nil {
 		return err
 	}
