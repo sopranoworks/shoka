@@ -35,8 +35,6 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"reflect"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -150,14 +148,14 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 			livecfg.Origin(cfg.BaseURL), perr, source), unchecked)
 	}
 	if known && !loaded {
+		held, _ := livecfg.ResidentNames(ctx, cfg.BaseURL)
 		livegate.Unmet(t, fmt.Sprintf(
 			"the model %q that %s names is not resident at %s (it holds %v); a gate must not be the "+
 				"thing that loads a model — a run of it must not evict what the deployment is serving",
-			cfg.Model, source, livecfg.Origin(cfg.BaseURL),
-			livecfg.ResidentNames(ctx, cfg.BaseURL)), unchecked)
+			cfg.Model, source, livecfg.Origin(cfg.BaseURL), held), unchecked)
 	}
 
-	residencyUnchanged(t, cfg.BaseURL)
+	livegate.ResidencyUnchanged(t, cfg.BaseURL)
 
 	timeout := cfg.RequestTimeout
 	if timeout <= 0 {
@@ -196,33 +194,17 @@ func loopbackEndpoint(baseURL string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// residencyUnchanged reads what the endpoint holds BEFORE this gate asks it anything, and
-// again on the way out, and FAILS when the two differ. The ladder above already refuses to
-// run when the model is not resident, so this is not the safety mechanism — it is the
-// evidence that a gate whose premise is "a run of it must not evict what the deployment is
-// serving" did not. It is a t.Cleanup because the run that most needs the after-reading is
-// the run that FAILED.
+// The residency evidence — what the endpoint held before this gate ran and after it — is
+// `livegate.ResidencyUnchanged`. It was written out here, verbatim, in three packages across
+// two modules; it moved to `livegate` on 2026-09-03 (open.md item M) for the reason the
+// reachability rungs moved there in 2026-08-28: a check copied three times is three chances
+// for one copy to keep an old meaning, and this one's meaning changed. What changed: an
+// endpoint that answers no residency reading used to arrive as an empty list on both sides
+// and pass, comparing two unanswered questions; it now reports that this run produced no
+// residency evidence at all.
 //
-// It is `internal/librariansrc/testconfig_test.go`'s, restated here for the same reason the
-// ladder is: an external test package cannot be imported. See the note at the top.
-func residencyUnchanged(t *testing.T, baseURL string) {
-	t.Helper()
-
-	before := livecfg.ResidentNames(context.Background(), baseURL)
-	sort.Strings(before)
-	t.Logf("RESIDENT BEFORE (%s): %v", livecfg.Origin(baseURL), before)
-
-	t.Cleanup(func() {
-		after := livecfg.ResidentNames(context.Background(), baseURL)
-		sort.Strings(after)
-		t.Logf("RESIDENT AFTER  (%s): %v", livecfg.Origin(baseURL), after)
-		if !reflect.DeepEqual(before, after) {
-			t.Errorf("the set of models resident at %s is not what it was before this gate ran "+
-				"(before %v, after %v). Either this gate loaded one — which it must never do, "+
-				"because a load evicts what the deployment is serving — or something else on the "+
-				"machine changed it while the gate was running. Both readings are reportable and "+
-				"neither is ignorable, so this fails rather than choosing between them.",
-				livecfg.Origin(baseURL), before, after)
-		}
-	})
-}
+// WITHDRAWN 2026-09-03, in place: the sentence that stood here saying these rows PRODUCE the
+// evidence that a gate did not evict what the deployment is serving. On an endpoint that
+// states residency they do. On the one this branch runs against they do not and never did —
+// every row of every run compared the empty set with itself — and a claim that is true of
+// some endpoints must not be written as a property of the rows.

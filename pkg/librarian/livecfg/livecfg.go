@@ -333,30 +333,53 @@ func Resident(ctx context.Context, baseURL, model string) (loaded, known bool, e
 	return false, true, nil
 }
 
-// ResidentNames lists what the endpoint currently holds, for a skip message.
-func ResidentNames(ctx context.Context, baseURL string) []string {
+// ResidentNames lists what the endpoint currently holds.
+//
+// known reports whether the endpoint ANSWERED a residency reading at all, and it is the
+// whole of the difference between "this endpoint holds nothing" and "this endpoint was
+// never asked anything it understands". It carries the same meaning as [Resident]'s known
+// and for the same reason: only some endpoints state residency, and against the rest there
+// is nothing for Shoka to compare.
+//
+// # Why it is returned — M, 2026-09-03
+//
+// It was not, until now: every failure — no origin, no such route, a non-200, a body that
+// will not decode — came back as a nil slice, indistinguishable from an endpoint that
+// answered and was holding nothing. A caller comparing the reading before a gate with the
+// reading after it therefore compared two unanswered questions and found them equal, which
+// is a check that cannot fail. An absent measurement must not be readable as an unchanged
+// one, so the absence is now something a caller can see.
+//
+// No second route is added and none is looked for. Residency is a vendor extension —
+// the API this package speaks has no concept of which models an endpoint is holding, and
+// `/v1/models` answers a different question (what it will serve, not what it has loaded).
+// What this reports about an endpoint that does not answer is that it did not.
+func ResidentNames(ctx context.Context, baseURL string) (names []string, known bool) {
 	origin := Origin(baseURL)
 	if origin == "" {
-		return nil
+		return nil, false
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/ps", nil)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, false
+	}
 	var ps psReply
 	if err := json.NewDecoder(resp.Body).Decode(&ps); err != nil {
-		return nil
+		return nil, false
 	}
-	names := make([]string, 0, len(ps.Models))
+	names = make([]string, 0, len(ps.Models))
 	for _, m := range ps.Models {
 		names = append(names, firstNonEmpty(m.Model, m.Name))
 	}
-	return names
+	return names, true
 }
 
 // SameTag compares two model tags, treating an absent tag as ":latest" — which
