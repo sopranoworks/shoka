@@ -185,10 +185,40 @@ type TunedEntry struct {
 
 	// SkipOnMismatch is whether the row refuses to run when the configured model is not
 	// Model. It is a pointer so that "not written" is distinguishable from "written
-	// false": a row that does not skip must say why, and a forgotten key must not read as
-	// a decision.
-	SkipOnMismatch *bool  `yaml:"skip_on_mismatch"`
-	Reason         string `yaml:"reason"`
+	// false", and a forgotten key must not read as a decision.
+	//
+	// # What it decides, and what it does not
+	//
+	// **Nothing at run time.** No production code reads it, and no row reads its own entry:
+	// what makes a row refuse is its body calling `requireCalibrated`. This is a DECLARATION
+	// ABOUT that body, and every reader of it is a check that holds the declaration against
+	// the source or against the ladder. There are three, and they are the whole set:
+	//
+	//   - [CalibrationFile.Malformed] — a row entry must state it, and no element entry may.
+	//   - `TestEveryRegisteredRowExistsAndSkipsWhenItSaysItDoes` — `true` means the body must
+	//     call the helper, `false` means it must not.
+	//   - `TestThePlanSaysWhatEachRowWillDoOnAMismatch` — **no LADDER row's entry may say
+	//     `false`**. That is the boundary: a row that reaches a backend can
+	//     really be run against a model it was not calibrated for, and one that runs anyway
+	//     needs a verdict in the activation plan to describe it.
+	//
+	// The third is why the field is here. No entry's value is a free choice — for a ladder
+	// row the boundary forces `true`, and for the six hermetic pattern-subject entries `false`
+	// is the only value that can hold green, since their bodies cannot reach the helper without
+	// reading a configuration they exist not to read. That is true and is not the whole
+	// question: **the boundary is stated in this field**, and it goes red at the declaration,
+	// before anything is built to describe the exception.
+	SkipOnMismatch *bool `yaml:"skip_on_mismatch"`
+
+	// Reason is why this entry's row behaves as SkipOnMismatch says.
+	//
+	// **Required on every row entry, whatever the value.** It used
+	// to be demanded only when SkipOnMismatch was `false`, which made the obligation a side
+	// effect of a boolean rather than a thing decided on its own: an entry saying `true` could
+	// say nothing about why the row refuses, and six entries saying `false` were held to a
+	// standard the other two escaped. A registry entry says why it is written; that is the
+	// decision, and it does not depend on which way the flag points.
+	Reason string `yaml:"reason"`
 
 	// Measured cites what was measured to choose this calibration. An entry with none is
 	// a tuned test whose calibration has no recorded measurement, which is a finding, so
@@ -368,8 +398,12 @@ func (c CalibrationFile) Malformed() []string {
 			}
 			if e.SkipOnMismatch == nil {
 				out = append(out, fmt.Sprintf("row entry %s does not say whether it skips on a model mismatch", e.Site()))
-			} else if !*e.SkipOnMismatch && strings.TrimSpace(e.Reason) == "" {
-				out = append(out, fmt.Sprintf("row entry %s runs against any model and does not say why that is sound", e.Site()))
+			}
+			// Every row entry says why, whichever way the flag points. A demand applied only
+			// to `false` would make the record an accident of the boolean, with the entries
+			// that refuse saying nothing about why refusing is right for them.
+			if strings.TrimSpace(e.Reason) == "" {
+				out = append(out, fmt.Sprintf("row entry %s does not say why it behaves as it declares", e.Site()))
 			}
 		default:
 			out = append(out, fmt.Sprintf("entry %q has kind %q; it is %q or %q", e.Site(), e.Kind, KindElement, KindRow))
