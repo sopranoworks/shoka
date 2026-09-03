@@ -75,6 +75,15 @@ func loadLadderRegistry(t *testing.T) libbench.LadderFile {
 	return l
 }
 
+// loadCalibrationRegistry reads the committed tuning registry. It is spelled once so the
+// plan and the check that reads the plan cannot end up looking at two different files.
+func loadCalibrationRegistry(t *testing.T) libbench.CalibrationFile {
+	t.Helper()
+	cal, err := libbench.LoadCalibration(testCalibrationPath)
+	require.NoErrorf(t, err, "the committed tuning registry %s must load", testCalibrationPath)
+	return cal
+}
+
 // readRepoFile reads a repository-relative path through this package's directory.
 func readRepoFile(t *testing.T, rel string) string {
 	t.Helper()
@@ -502,42 +511,113 @@ func TestTheLadderActivationPlan(t *testing.T) {
 // itself rather than as a check that did not run.
 func ladderCalibrationPlan(t *testing.T, l libbench.LadderFile, arm libbench.Config) string {
 	t.Helper()
-	cal, err := libbench.LoadCalibration(testCalibrationPath)
-	require.NoErrorf(t, err, "the committed tuning registry %s must load", testCalibrationPath)
+	cal := loadCalibrationRegistry(t)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "ladder calibration plan from %s and %s:\n", testBackendConfigPath, testCalibrationPath)
 	for _, r := range l.Rows {
-		roles, why := ladderRowRoles(cal, r)
-		if len(roles) == 0 {
-			fmt.Fprintf(&b, "  GENERAL    %s — %s\n", r.Site(), why)
+		vs, why := ladderCalibrationVerdicts(cal, r, arm)
+		if len(vs) == 0 {
+			fmt.Fprintf(&b, "  %-10s %s — %s\n", planGeneral, r.Site(), why)
 			continue
 		}
-		for _, role := range roles {
-			rc, found := cal.Role(role)
-			if !found {
-				fmt.Fprintf(&b, "  UNKNOWN    %s — role %s is not declared in the tuning registry\n",
-					r.Site(), role)
-				continue
-			}
-			got, readable := libbench.ArmValue(arm, rc.Key)
-			if !readable {
-				fmt.Fprintf(&b, "  UNKNOWN    %s — role %s names key %q, which the arm has no field for\n",
-					r.Site(), role, rc.Key)
-				continue
-			}
-			d := calibrationDecision(rc, got, testBackendConfigPath)
-			if d.Runs {
-				fmt.Fprintf(&b, "  CALIBRATED %s [%s] — %s (%s)\n", r.Site(), role,
-					strings.TrimSpace(d.Note), why)
-				continue
-			}
-			fmt.Fprintf(&b, "  REFUSED    %s [%s] — the arm names a model this row was not calibrated "+
-				"against, so it fails on the calibration rung naming what went unchecked (%s)\n",
-				r.Site(), role, why)
+		for _, v := range vs {
+			fmt.Fprintf(&b, "  %-10s %s [%s] — %s (%s)\n", v.Label, r.Site(), v.Role, v.Detail, why)
 		}
 	}
 	return b.String()
+}
+
+// The verdicts the plan can reach for one (row, role) pair. They are spelled once because
+// the plan prints them and `TestThePlanSaysWhatEachRowWillDoOnAMismatch` reads them, and a
+// prediction compared against itself through two spellings is not compared at all.
+const (
+	planGeneral    = "GENERAL"
+	planCalibrated = "CALIBRATED"
+	planMismatched = "MISMATCHED"
+	planRefused    = "REFUSED"
+	planUnknown    = "UNKNOWN"
+)
+
+// ladderRowVerdict is what the plan says one row will do about one model role.
+type ladderRowVerdict struct {
+	Role   libbench.Role
+	Label  string
+	Detail string
+}
+
+// ladderCalibrationVerdicts is the plan's calibration half as a value rather than as text.
+//
+// # Why `skip_on_mismatch` is read here — L, 2026-09-03
+//
+// Until this was written the plan printed REFUSED for every mismatch, and one of the
+// thirteen rows is DECLARED never to refuse: `calibration.yaml` gives
+// `TestAsk_ConfiguredBackendEndToEnd` `skip_on_mismatch: false`, with the reason at the
+// entry, and `requireCalibrated` does not exist in the `pkg` module at all, so nothing there
+// could have applied the rung either way. The plan predicted a refusal that cannot happen.
+//
+// It was invisible from inside a run for two reasons at once: the row does not print the
+// prediction, and since `59bb737a` registered the configured model the plan prints CALIBRATED
+// — the two agree again, but only because the arm happens to name the calibrated model.
+// Configure another and the disagreement returns, in a plan that
+// `manifest/always-run.md` §2 makes the one line distinguishing "the rows ran and passed"
+// from "the rows were never selected".
+//
+// So the plan reads the declaration. It does not act on it: the plan is a DESCRIPTION of what
+// a run will do, and the alternative — giving the `pkg` module the rung, so that the row
+// refuses and the old line becomes true — repairs a description by changing what it
+// describes, and is unreachable besides without editing the declaration itself, which
+// `TestEveryRegisteredRowExistsAndSkipsWhenItSaysItDoes` binds to the row's source.
+//
+// A role that the row needs because its CASE grades a tuned element has no such declaration
+// and refuses: the row calls `requireCalibratedForCase`, which applies the rung for every
+// role the case's rubric names. That is why the absence of a registry entry is REFUSED here
+// and not MISMATCHED — the two routes are asked apart rather than defaulted together.
+func ladderCalibrationVerdicts(cal libbench.CalibrationFile, r libbench.LadderRow, arm libbench.Config) ([]ladderRowVerdict, string) {
+	roles, why := ladderRowRoles(cal, r)
+	if len(roles) == 0 {
+		return nil, why
+	}
+	out := make([]ladderRowVerdict, 0, len(roles))
+	for _, role := range roles {
+		rc, found := cal.Role(role)
+		if !found {
+			out = append(out, ladderRowVerdict{Role: role, Label: planUnknown,
+				Detail: "the role is not declared in the tuning registry"})
+			continue
+		}
+		got, readable := libbench.ArmValue(arm, rc.Key)
+		if !readable {
+			out = append(out, ladderRowVerdict{Role: role, Label: planUnknown,
+				Detail: fmt.Sprintf("the role names key %q, which the arm has no field for", rc.Key)})
+			continue
+		}
+		e, declared := cal.RowEntry(r.Row, role)
+		d := calibrationDecision(rc, got, testBackendConfigPath)
+		if d.Runs {
+			detail := strings.TrimSpace(d.Note)
+			if declared && !e.Skips() {
+				// The agreement is worth reading as what it is. This row would run on any
+				// model, so a CALIBRATED line for it says the arm happens to name the
+				// calibrated one — not that the calibration is what let it run.
+				detail += "; it is declared skip_on_mismatch: false and would run on any model"
+			}
+			out = append(out, ladderRowVerdict{Role: role, Label: planCalibrated, Detail: detail})
+			continue
+		}
+		if declared && !e.Skips() {
+			out = append(out, ladderRowVerdict{Role: role, Label: planMismatched, Detail: fmt.Sprintf(
+				"the arm names a model this row was not calibrated against, and %s declares it "+
+					"skip_on_mismatch: false — so the row RUNS, and the assertions its entry calls "+
+					"model-dependent are asked of a model whose patterns they are not",
+				testCalibrationPath)})
+			continue
+		}
+		out = append(out, ladderRowVerdict{Role: role, Label: planRefused, Detail: "" +
+			"the arm names a model this row was not calibrated against, so it fails on the " +
+			"calibration rung naming what went unchecked"})
+	}
+	return out, why
 }
 
 // ladderRowRoles is which model roles one ladder row's grading depends on, and where that
@@ -588,4 +668,239 @@ func ladderRowRoles(cal libbench.CalibrationFile, r libbench.LadderRow) ([]libbe
 	default:
 		return nil, "case " + r.Case + "'s rubric declares no element tuned to any model role"
 	}
+}
+
+// calibrationRungHelper is the name a row calls to refuse a model it was not calibrated
+// against. It is spelled once, here, for the reason `libbench/calibration_test.go` spells it
+// once: the checks below are text searches, and a search for a name nobody uses passes
+// vacuously.
+const calibrationRungHelper = "requireCalibrated"
+
+// mismatchSuffix turns a configured model name into one nothing in the registry has in
+// scope. It is appended to whatever the committed arm names rather than being a name of its
+// own, so this file still holds no model name — `manifest/never.md`'s *The model*.
+const mismatchSuffix = "-but-not-really"
+
+// mismatchedArm is the committed arm with every model-naming key made un-calibrated.
+//
+// The arm is a VALUE the caller varies, and the committed file is not edited: a test that
+// edits the configuration in order to observe the configuration being read manufactures the
+// condition it claims to be checking, which is the defect this whole registry exists one
+// level above. An empty key stays empty — a deployment that configures no cross-encoder is a
+// real deployment, and inventing a value for it would change what the plan is asked about.
+func mismatchedArm(arm libbench.Config) libbench.Config {
+	bump := func(s string) string {
+		if strings.TrimSpace(s) == "" {
+			return s
+		}
+		return s + mismatchSuffix
+	}
+	arm.Model = bump(arm.Model)
+	arm.EmbedModel = bump(arm.EmbedModel)
+	arm.RerankModel = bump(arm.RerankModel)
+	return arm
+}
+
+// calibrationRungDefinedIn reports whether the calibration rung's helper is DEFINED in a
+// package's own directory.
+//
+// This is the fact that decides L, and it is decided by reading the tree rather than by
+// reading a declaration about the tree. `requireCalibrated` is an unexported helper of an
+// external test package: a row can only reach it if it is declared beside the row, in the
+// same package. Where it is not, the row cannot refuse a model mismatch whatever any file
+// says about it — which is the state the `pkg` module has been in since its two rows were
+// registered, and the state the plan did not read.
+func calibrationRungDefinedIn(t *testing.T, pkgDir string) bool {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(ladderRepoRoot, pkgDir))
+	require.NoErrorf(t, err, "reading package directory %s", pkgDir)
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		if strings.Contains(readRepoFile(t, pkgDir+"/"+e.Name()), "func "+calibrationRungHelper) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestThePlanSaysWhatEachRowWillDoOnAMismatch is L's pin: the plan's line for a row is what
+// that row does when run, on an arm naming a model nothing was calibrated against, in both
+// directions.
+//
+// # Why the comparison is against the SOURCE
+//
+// The plan reads the registry. Checking it against the registry would compare a statement
+// with itself. What a row DOES is decided by whether it applies the rung, and the rung is a
+// helper declared in one package — so the second route is `calibrationRungDefinedIn`, which
+// reads the tree. For the two `pkg` rows that route is decisive and touches no registry at
+// all: the helper is declared nowhere in that package, so neither row can refuse, and a plan
+// line predicting a refusal there is wrong however the entry is written.
+//
+// For the root module's case-graded rows the two routes share the case registry — the plan
+// derives the roles from the rubric and the row applies the rung for the roles the rubric
+// declares — and the check is correspondingly weaker: it establishes that the rung is
+// reachable where a refusal is predicted, not that the rubric was read twice the same way.
+// `TestEveryRegisteredRowExistsAndSkipsWhenItSaysItDoes` holds the other half, binding each
+// registry ROW entry to its own source.
+//
+// Offline: it loads three committed files and reads sources by path. Nothing dials, nothing
+// reads the environment, nothing is set.
+func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
+	l := loadLadderRegistry(t)
+	cal := loadCalibrationRegistry(t)
+
+	configs, err := libbench.LoadConfigs(testBackendConfigPath)
+	require.NoErrorf(t, err, "the committed test configuration %s must load", testBackendConfigPath)
+	require.Lenf(t, configs, 1, "%s holds exactly one arm", testBackendConfigPath)
+	matched := configs[0]
+	mismatched := mismatchedArm(matched)
+
+	// Direction one — the arm the repository commits. Every tuned row is calibrated against
+	// the model it names, so the plan predicts no refusal and no mis-calibrated run. This is
+	// the direction that is true today by coincidence of the configuration, which is why it
+	// is asserted rather than assumed: it is what `59bb737a` made true and what made L
+	// invisible.
+	for _, r := range l.Rows {
+		vs, why := ladderCalibrationVerdicts(cal, r, matched)
+		for _, v := range vs {
+			require.Equalf(t, planCalibrated, v.Label,
+				"%s [%s] on the committed arm (%s): %s", r.Site(), v.Role, why, v.Detail)
+		}
+	}
+
+	// Direction two — an arm naming a model nothing has in scope. The verdicts are logged
+	// as well as asserted: this is the plan a reader would get on a re-configured
+	// deployment, and it is the half nobody could see before, because the committed arm
+	// happens to name the calibrated model for every row.
+	seen := map[string]int{}
+	var b strings.Builder
+	b.WriteString("the plan on an arm naming a model nothing has in scope:\n")
+	for _, r := range l.Rows {
+		vs, why := ladderCalibrationVerdicts(cal, r, mismatched)
+		if len(vs) == 0 {
+			fmt.Fprintf(&b, "  %-10s %s\n", planGeneral, r.Site())
+		}
+		for _, v := range vs {
+			fmt.Fprintf(&b, "  %-10s %s [%s]\n", v.Label, r.Site(), v.Role)
+		}
+		if len(vs) == 0 {
+			seen[planGeneral]++
+			// What a GENERAL prediction can be checked against, and what it cannot. It
+			// cannot be checked against the row's source: one file declares several rows
+			// (`librarian_gate_test.go` holds two, and one of them IS calibrated through
+			// the shared `runGateCase`), so the helper appearing in a file says nothing
+			// about a particular row in it — and a case-graded row calls
+			// `requireCalibratedForCase` whether or not its case declares a tuned
+			// element, because reading the rubric is that helper's job. What IS checkable
+			// is that no registry entry claims the row: an entry the plan's role
+			// derivation failed to pick up would make this line a silent "no calibration
+			// needed" over a declared one.
+			for _, role := range libbench.Roles() {
+				_, declared := cal.RowEntry(r.Row, role)
+				require.Falsef(t, declared,
+					"%s: the plan calls it %s (%s), and %s declares it tuned to role %s",
+					r.Site(), planGeneral, why, testCalibrationPath, role)
+			}
+			continue
+		}
+		for _, v := range vs {
+			seen[v.Label]++
+			switch v.Label {
+			case planRefused:
+				require.Truef(t, calibrationRungDefinedIn(t, r.Package),
+					"%s [%s]: the plan predicts %s, and %s declares no %s for the row to apply — "+
+						"the prediction cannot happen",
+					r.Site(), v.Role, planRefused, r.Package, calibrationRungHelper)
+			case planMismatched:
+				e, declared := cal.RowEntry(r.Row, v.Role)
+				require.Truef(t, declared, "%s [%s]: %s is only reachable from a row entry",
+					r.Site(), v.Role, planMismatched)
+				require.Falsef(t, e.Skips(),
+					"%s [%s]: %s is what a row declared skip_on_mismatch: false does",
+					r.Site(), v.Role, planMismatched)
+				require.NotContainsf(t, readRepoFile(t, r.File), calibrationRungHelper,
+					"%s [%s]: the plan predicts it RUNS on a model it was not calibrated against, "+
+						"and %s applies the calibration rung", r.Site(), v.Role, r.File)
+			case planCalibrated:
+				// The only way to be calibrated against a model nothing has in scope is a
+				// role whose identity the configuration cannot state at all, and that
+				// verdict has to say so rather than reading as a comparison that was made.
+				require.Containsf(t, v.Detail, "NOT VERIFIABLE",
+					"%s [%s]: the arm names no calibrated model and the plan says %s",
+					r.Site(), v.Role, planCalibrated)
+			default:
+				t.Fatalf("%s [%s]: %s — %s", r.Site(), v.Role, v.Label, v.Detail)
+			}
+		}
+	}
+
+	t.Logf("%s", b.String())
+
+	// The distinction is what this test is for, so a run that saw only one side of it has
+	// not exercised it. Both must occur over the thirteen.
+	require.NotZerof(t, seen[planRefused], "no row was predicted to refuse; the check is vacuous")
+	require.NotZerof(t, seen[planMismatched],
+		"no row was predicted to run mis-calibrated, so the verdict L added is never reached "+
+			"and this check cannot tell the new plan from the old one")
+	t.Logf("on an arm naming no calibrated model, the plan predicts: %d %s, %d %s, %d %s, %d %s",
+		seen[planRefused], planRefused, seen[planMismatched], planMismatched,
+		seen[planCalibrated], planCalibrated, seen[planGeneral], planGeneral)
+
+	// And the module L is about, pinned without the registry: the helper is declared nowhere
+	// in it, so no row of it can refuse, and no line of the plan may say it will.
+	pkgRows := 0
+	for _, r := range l.Rows {
+		if r.Module != libbench.LadderModulePkg {
+			continue
+		}
+		pkgRows++
+		require.Falsef(t, calibrationRungDefinedIn(t, r.Package),
+			"%s declares no %s, and one appearing there changes what every plan line for this "+
+				"module means", r.Package, calibrationRungHelper)
+		vs, why := ladderCalibrationVerdicts(cal, r, mismatched)
+		for _, v := range vs {
+			require.NotEqualf(t, planRefused, v.Label,
+				"%s [%s] (%s): the plan predicts a refusal in a module that has no rung to refuse with",
+				r.Site(), v.Role, why)
+		}
+	}
+	require.NotZerof(t, pkgRows, "no %s-module row was examined; a scan that finds nothing is not a check",
+		libbench.LadderModulePkg)
+}
+
+// residencyEvidence is the one implementation of the before-and-after reading, named as
+// text because this check reads three packages across two modules by path.
+const residencyEvidence = "livegate.ResidencyUnchanged("
+
+// TestEveryLadderHeadProducesResidencyEvidence is the WIRING half of M, and it is the half
+// no test of `livegate.ResidencyUnchanged` can supply: that function being right says
+// nothing about whether a gate calls it.
+//
+// Every ladder head resolves the test configuration and walks the reachability rungs, and
+// each is then the last place a run can record what the endpoint was holding before it asked
+// anything. A head that stops calling the evidence step loses that recording silently — the
+// rows still pass, the ladder still refuses what it refused, and the log simply has one fewer
+// line, which is the shape M is about from the other side. Three heads means three chances,
+// which is also why the step itself now lives in one package instead of three.
+//
+// Offline: it reads three files by path and asserts on their text.
+func TestEveryLadderHeadProducesResidencyEvidence(t *testing.T) {
+	l := loadLadderRegistry(t)
+	pkgs := ladderPackages(l)
+	require.NotEmptyf(t, pkgs, "no ladder package was examined; a scan that finds nothing is not a check")
+	for _, pkgDir := range pkgs {
+		head := pkgDir + "/testconfig_test.go"
+		// The predicate is computed rather than handed to Contains, for the reason
+		// `libbench/calibration_test.go` gives: a failing Contains prints the haystack, and
+		// a whole ladder head buries the one sentence that says what is wrong.
+		records := strings.Contains(readRepoFile(t, head), residencyEvidence)
+		require.Truef(t, records,
+			"%s resolves the test configuration for every ladder row in %s and does not call %s. "+
+				"A run of those rows would then record nothing about what the endpoint held before it "+
+				"was asked, and an absent recording reads in a log exactly like an unchanged one",
+			head, pkgDir, residencyEvidence)
+	}
+	t.Logf("%d ladder head(s) produce the residency evidence: %v", len(pkgs), pkgs)
 }

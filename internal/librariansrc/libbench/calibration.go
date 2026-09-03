@@ -208,6 +208,25 @@ const (
 // against. Elements do not run on their own and never skip.
 func (e TunedEntry) Skips() bool { return e.SkipOnMismatch != nil && *e.SkipOnMismatch }
 
+// RowEntry is the registry's declaration for one test function and one role, if it has one.
+//
+// A row's calibration reaches it by two different routes and they do not mean the same
+// thing. An entry of [KindRow] is a DECLARATION ABOUT THE ROW — in particular whether it
+// refuses to run against a model it was not calibrated against, which
+// `TestEveryRegisteredRowExistsAndSkipsWhenItSaysItDoes` holds against the row's own source.
+// A role that a row needs because its CASE's rubric grades a tuned element carries no such
+// declaration: the rung there belongs to the case, and the row applies it for every role the
+// case declares. Only the first route is found here, which is what makes "the registry says
+// nothing about this row" answerable rather than being read as "it does not skip".
+func (c CalibrationFile) RowEntry(fn string, role Role) (TunedEntry, bool) {
+	for _, e := range c.Tuned {
+		if e.Kind == KindRow && e.Func == fn && e.Role == role {
+			return e, true
+		}
+	}
+	return TunedEntry{}, false
+}
+
 // Site is the entry's location, for a failure message.
 func (e TunedEntry) Site() string {
 	if e.Kind == KindElement {

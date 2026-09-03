@@ -74,6 +74,7 @@ var sortAllowlist = map[string]string{
 	"pkg/librarian/citations.go:sort.Strings":         "the absent/unread PATH LISTS in a citation report",
 	"pkg/librarian/served.go:sort.Strings":            "the set of paths already served, handed to the QUESTION (search.Q.Reading) so its order is a fact and not a map's iteration accident; it is an input, not an answer",
 	"pkg/librarian/temporalorder.go:sort.SliceStable": "an index slice, to compute each hit's temporal RANK LABEL; the hits are not moved",
+	"pkg/librarian/livegate/livegate.go:sort.Strings": "the MODEL NAMES an inference endpoint reports itself to be holding, read before and after a live gate runs and compared for equality; it is a set the endpoint returns in whatever order it likes, and nothing in it came from a search. Added 2026-09-03 (open.md item M), when the residency evidence moved out of three copies in _test.go files — which this rule does not scan — into one implementation in livegate",
 }
 
 // TestNoConsumerSortsWhatItWasGiven is the fifth pin, and it is an ALLOWLIST rather than a

@@ -129,8 +129,11 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 		},
 	})
 	if err != nil {
-		// The endpoint was reachable and the model resident before the call. A
-		// backend that disappears during it is the round-trip failing, and this is
+		// The endpoint was reachable before the call, and the model was resident where
+		// the endpoint states residency at all — CORRECTED 2026-09-03 (open.md item M);
+		// this said "and the model resident", which against an endpoint that answers no
+		// residency reading is a check that was never made rather than one that passed. A
+		// backend that disappears during the call is the round-trip failing, and this is
 		// the test whose whole subject is that round-trip.
 		t.Fatalf("E2E FAIL: CallTool ask_the_librarian against the configured backend %q (from %s): %v",
 			backend.Model, backend.Source, err)
