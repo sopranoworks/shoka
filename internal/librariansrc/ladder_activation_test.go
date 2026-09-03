@@ -830,40 +830,29 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 	// not exercised it. Both must occur over the thirteen.
 	require.NotZerof(t, seen[planRefused], "no row was predicted to refuse; the check is vacuous")
 
-	// TWO VERDICTS, and this is what keeps it at two — AQ, 2026-09-03.
+	// # TWO VERDICTS, and the pin that kept it at two is REMOVED — 2026-09-03, item AT
 	//
 	// On an arm naming a model nothing has in scope the plan says REFUSED (the row is tuned
 	// and will not run) or GENERAL (it is not tuned). A THIRD state — tuned, mismatched, and
-	// running anyway — is reachable only from a ladder row whose registry entry declares
-	// `skip_on_mismatch: false`, and there is no longer such a row: the one that had it
-	// declared a fact that is not a calibration, and that fact is a rung now
-	// (`livegate.ToolsUsable`).
+	// running anyway — is what `MISMATCHED` was added for on 2026-09-03 (`83514f0a`) and what
+	// item AQ removed the same day.
 	//
-	// Asserted rather than left as a property of today's file, because the whole of item AQ
-	// is that the declaration came back into the registry once already and the plan grew a
-	// branch to agree with it. Write one again and this goes red at the declaration, before
-	// anything is built to describe it.
-	claimed := 0
-	for _, r := range l.Rows {
-		for _, role := range libbench.Roles() {
-			e, declared := cal.RowEntry(r.Row, role)
-			if !declared {
-				continue
-			}
-			claimed++
-			require.Truef(t, e.Skips(),
-				"%s [%s] is a LADDER row whose entry in %s declares skip_on_mismatch: false.\n"+
-					"A ladder row reaches a backend, so a mismatch is a real state it can be run in, "+
-					"and a row that runs mis-calibrated needs a third verdict here to describe it. "+
-					"That arrangement was removed on 2026-09-03 (open.md item AQ): the one entry that "+
-					"had it was declaring an ACCESS fact — that the backend calls a tool at all — which "+
-					"is a rung (%s), not a calibration. If a row genuinely must run against any model, "+
-					"say why it is not a rung before adding a verdict for it.",
-				r.Site(), role, testCalibrationPath, toolRungCall)
-		}
-	}
-	require.NotZerof(t, claimed, "no ladder row is claimed by a row entry in %s; the check above "+
-		"passed over an empty set", testCalibrationPath)
+	// A pin stood here asserting that **no ladder row's registry entry declares
+	// `skip_on_mismatch: false`**, so that writing one again would go red at the declaration
+	// before a verdict was built to describe it. **That field no longer exists** (item AT):
+	// it decided nothing at run time, and this pin was observing a DECLARATION about a body
+	// when the body is what decides. The mistake it was insuring against is now caught where
+	// it happens, by `TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow` in
+	// `libbench`, which asks this same ladder which registered rows reach a backend and
+	// requires each of their bodies to call the rung. It is red at the same moment — writing
+	// the entry — and it does not depend on a boolean being written correctly.
+	//
+	// **What is NOT claimed by the removal**: that the state is unreachable. It is reachable.
+	// The rungs above decide ACCESS — configuration, model, base_url, credential, dial,
+	// `livegate.ToolsUsable` — and none of them compares the configured model against the
+	// calibrated one. A ladder row on a backend that is up and calls tools, configured with a
+	// model nothing has in scope, clears every rung and runs. What stops it running
+	// mis-calibrated is `requireCalibrated` in its body, and that is now what is pinned.
 
 	// A fourth verdict (MISMATCHED) and a vacuity guard for it stood here until 2026-09-03
 	// (open.md item AQ). Its only subject was the one row declared skip_on_mismatch: false,
