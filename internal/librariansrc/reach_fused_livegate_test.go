@@ -139,8 +139,12 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 	// actually issued — is on the clock.
 	embedder := timedEmbedder{inner: built, per: livecfg.DefaultRequestTimeout}
 	if _, probeErr := embedder.Embed(ctx, "probe"); probeErr != nil {
-		t.Fatalf("LIVE GATE FAIL: the embedder %q at %s was reachable and resident and "+
-			"then did not answer a one-word embedding within %s: %v",
+		// The message does not say "was reachable and resident": residency is a rung this
+		// row walks only where the endpoint states it — against one that does not, the
+		// precondition is inapplicable rather than met, and saying so would claim a check
+		// that had not been made. What the ladder established is said, and no more.
+		t.Fatalf("LIVE GATE FAIL: the embedder %q at %s cleared every rung this ladder could "+
+			"evaluate and then did not answer a one-word embedding within %s: %v",
 			bcfg.EmbedModel, livecfg.Origin(bcfg.BaseURL), livecfg.DefaultRequestTimeout, probeErr)
 	}
 

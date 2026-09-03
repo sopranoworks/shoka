@@ -57,14 +57,11 @@ package librarian
 // and fails outright. Neither has a guessed endpoint.
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"os"
-	"reflect"
-	"sort"
 	"strings"
 	"testing"
 
@@ -245,44 +242,23 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	if !livegate.Reachable(t, backend, unchecked) {
 		return livecfg.Backend{}
 	}
-	residencyUnchanged(t, backend.BaseURL)
+	livegate.ResidencyUnchanged(t, backend.BaseURL)
 	return backend
 }
 
-// residencyUnchanged reads what an endpoint holds BEFORE a gate asks it anything, and again
-// on the way out, and FAILS when the two differ.
+// The residency evidence — what the endpoint held before this gate ran and after it — is
+// `livegate.ResidencyUnchanged`. It was written out here, verbatim, in three packages across
+// two modules; it moved to `livegate` for the reason the
+// reachability rungs moved there earlier: a check copied three times is three chances
+// for one copy to keep an old meaning, and this one's meaning changed. What changed: an
+// endpoint that answers no residency reading used to arrive as an empty list on both sides
+// and pass, comparing two unanswered questions; it now reports that this run produced no
+// residency evidence at all.
 //
-// The ladder above already refuses to run when the model a gate needs is not resident, so
-// this is not the safety mechanism — it is the EVIDENCE. A gate whose stated premise is "a
-// run of it must not evict what the deployment is serving" should be able to show that it
-// did not, because a claim resting on an argument is not a measurement. The rows in the
-// root module produce this evidence, and these two produce it in the same form.
-//
-// The after-reading is a CLEANUP and not a line at the end of a test, because the run that
-// most needs it is the run that FAILED: a gate that dies mid-call has still issued whatever
-// it issued, and "did this evict what the deployment was serving" is a question about the
-// attempt, not about the verdict.
-func residencyUnchanged(t *testing.T, baseURL string) {
-	t.Helper()
-
-	before := livecfg.ResidentNames(context.Background(), baseURL)
-	sort.Strings(before)
-	t.Logf("RESIDENT BEFORE (%s): %v", livecfg.Origin(baseURL), before)
-
-	t.Cleanup(func() {
-		after := livecfg.ResidentNames(context.Background(), baseURL)
-		sort.Strings(after)
-		t.Logf("RESIDENT AFTER  (%s): %v", livecfg.Origin(baseURL), after)
-		if !reflect.DeepEqual(before, after) {
-			t.Errorf("the set of models resident at %s is not what it was before this gate ran "+
-				"(before %v, after %v). Either this gate loaded one — which it must never do, "+
-				"because a load evicts what the deployment is serving — or something else on the "+
-				"machine changed it while the gate was running. Both readings are reportable and "+
-				"neither is ignorable, so this fails rather than choosing between them.",
-				livecfg.Origin(baseURL), before, after)
-		}
-	})
-}
+// Whether these rows PRODUCE evidence that a gate did not evict what the deployment is
+// serving depends on the endpoint. On an endpoint that states residency they do. On one
+// that does not, every row of every run compares the empty set with itself — and a claim
+// that is true of some endpoints must not be written as a property of the rows.
 
 // TestTheTestConfigurationIsReachableFromThisModule is the pin for the whole of the above,
 // and it is OFFLINE: it reads the file and nothing else — no dial, no residency probe, no

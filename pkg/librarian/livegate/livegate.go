@@ -39,6 +39,8 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -213,11 +215,100 @@ func Reachable(t Reporter, backend livecfg.Backend, unchecked string) bool {
 		return false
 	}
 	if known && !loaded {
+		held, _ := livecfg.ResidentNames(ctx, backend.BaseURL)
 		Unmet(t, fmt.Sprintf(
 			"the configured model %q is not resident at %s (it holds %v); a gate must not be the thing that "+
 				"loads a model — a run of it must not evict what the deployment is serving",
-			backend.Model, livecfg.Origin(backend.BaseURL), livecfg.ResidentNames(ctx, backend.BaseURL)), unchecked)
+			backend.Model, livecfg.Origin(backend.BaseURL), held), unchecked)
 		return false
 	}
 	return true
+}
+
+// ResidencyReporter is the part of *testing.T [ResidencyUnchanged] needs.
+//
+// It is a separate interface from [Reporter] rather than a widening of it, because the two
+// do different things to a run: [Reporter] ends one (Fatalf/Skipf) and this one records
+// against it (Logf/Errorf) and registers work for its exit (Cleanup). Keeping them apart is
+// also what lets the evidence step be exercised offline by a fake reporter, which is the
+// same reason [Decide] takes `declared` as an argument.
+type ResidencyReporter interface {
+	Helper()
+	Logf(format string, args ...any)
+	Errorf(format string, args ...any)
+	Cleanup(func())
+}
+
+// ResidencyUnchanged reads what an endpoint holds BEFORE a gate asks it anything, and again
+// on the way out, and FAILS when the two differ.
+//
+// The ladders already refuse to run when the model a gate needs is not resident, so this is
+// not the safety mechanism — it is the EVIDENCE. A gate whose stated premise is "a run of it
+// must not evict what the deployment is serving" should be able to show that it did not: an
+// argument is not a measurement.
+//
+// The after-reading is a CLEANUP and not a line at the end of a test, because the run that
+// most needs it is the run that FAILED. A gate that dies at its probe has still issued
+// whatever it issued, and "did this evict what the deployment was serving" is a question
+// about the attempt, not about the verdict. Registered immediately after the before-reading,
+// it runs on every exit path including t.Fatalf.
+//
+// # Why it lives here
+//
+// It was written three times, verbatim, in `internal/librariansrc/testconfig_test.go`,
+// `tests/testconfig_test.go` and `pkg/librarian/testconfig_test.go`, each saying it was a
+// restatement because an external test package cannot be imported. That is true of those
+// packages and was never true of this one, which is where the rungs themselves were moved
+// for exactly this reason. Three copies of a check whose meaning has just changed is three
+// chances for one of them to keep the old meaning.
+//
+// # What it does when residency is not stated, and why that is not a pass
+//
+// An endpoint that answers no residency reading leaves NOTHING to compare. Read as an empty
+// list on both sides it would pass: two unanswered questions compared, a check that cannot
+// fail. So it says so instead. The gate is not failed for it
+// — an endpoint that states no residency is a real endpoint, and the guard above is already
+// written to treat that precondition as inapplicable rather than unmet — but the run reports
+// that it produced no residency evidence, so an absent measurement is not read as an
+// unchanged one.
+//
+// No route is added to make this answer. Residency is a vendor extension; the API these
+// gates speak cannot express the question, and a second product's route is not invented
+// for it.
+func ResidencyUnchanged(t ResidencyReporter, baseURL string) {
+	t.Helper()
+
+	origin := livecfg.Origin(baseURL)
+	before, known := livecfg.ResidentNames(context.Background(), baseURL)
+	if !known {
+		t.Logf("RESIDENCY NOT ESTABLISHED (%s): this endpoint answers no residency reading, so "+
+			"nothing was read before this gate and nothing will be read after it. This run therefore "+
+			"shows NOTHING about whether it evicted what the deployment is serving — the claim is not "+
+			"disproved, it is unmade. The precondition above is unaffected: an endpoint that states no "+
+			"residency leaves it inapplicable rather than unmet.", origin)
+		return
+	}
+	sort.Strings(before)
+	t.Logf("RESIDENT BEFORE (%s): %v", origin, before)
+
+	t.Cleanup(func() {
+		after, stillKnown := livecfg.ResidentNames(context.Background(), baseURL)
+		if !stillKnown {
+			t.Errorf("residency at %s was readable before this gate ran (%v) and is not readable "+
+				"after it. Whatever changed — the endpoint, the route, or the process behind it — "+
+				"changed while this gate was running, and the question this evidence exists to "+
+				"answer cannot now be answered for this run.", origin, before)
+			return
+		}
+		sort.Strings(after)
+		t.Logf("RESIDENT AFTER  (%s): %v", origin, after)
+		if !reflect.DeepEqual(before, after) {
+			t.Errorf("the set of models resident at %s is not what it was before this gate ran "+
+				"(before %v, after %v). Either this gate loaded one — which it must never do, "+
+				"because a load evicts what the deployment is serving — or something else on the "+
+				"machine changed it while the gate was running. Both readings are reportable and "+
+				"neither is ignorable, so this fails rather than choosing between them.",
+				origin, before, after)
+		}
+	})
 }
