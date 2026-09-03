@@ -47,6 +47,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/stretchr/testify/require"
 )
 
@@ -81,7 +82,26 @@ type standInSession struct {
 // everywhere and the tie-break falls to the path, which is total — the same reason
 // libbench.buildTrialEnv fixes it. A caller comparing repeats passes the same instant
 // to each, so a second boundary crossing mid-test cannot make two runs differ.
+//
+// vector turns the semantic half on, from the feature-hashed stand-in embedder — no
+// model, no endpoint. It is off by default because the gates below assert on the
+// LEXICAL route, which is the route the needle case was measured on
+// (librarian_movedgate_test.go, standInConfig).
 func newStandInSession(t *testing.T, caseName string, r *libbench.ServedReader, at time.Time, vector bool) *standInSession {
+	t.Helper()
+	var e llm.Embedder
+	if vector {
+		e = libbench.HashEmbedder{}
+	}
+	return newStandInSessionWith(t, caseName, r, at, e)
+}
+
+// newStandInSessionWith is newStandInSession with the embedder named: nil leaves the
+// semantic half off; anything else is installed as the store's embedding backend. It is
+// the seam through which librarian_standin_wait_test.go puts a COUNTING embedder under
+// this builder, so what the builder sends to an embedding endpoint is a measured number
+// and not a reading of its source.
+func newStandInSessionWith(t *testing.T, caseName string, r *libbench.ServedReader, at time.Time, embedder llm.Embedder) *standInSession {
 	t.Helper()
 	ctx := context.Background()
 
@@ -95,27 +115,47 @@ func newStandInSession(t *testing.T, caseName string, r *libbench.ServedReader, 
 	require.NoError(t, libbench.Cases[caseName].Build(ctx, w), "build the corpus for case "+caseName)
 	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
 
-	// The vector half, when a gate asks for it, from the feature-hashed stand-in
-	// embedder — no model, no endpoint. It is off by default because the gates below
-	// assert on the LEXICAL route, which is the route the needle case was measured on
-	// (librarian_movedgate_test.go, standInConfig); a gate that needs the lexical
-	// half's coverage to be MEASURABLE turns it on, because a degraded search reports
-	// coverage UNKNOWN by design and the not-found detector must never fire on absent
-	// input (internal/librariansrc/corpus.go, coverageOf).
-	if vector {
+	// The vector half, when a gate asks for it.
+	if embedder != nil {
 		s.SetVectorConfig(&storage.VectorIndexConfig{
-			Embedder: libbench.HashEmbedder{}, Model: libbench.HashEmbedderModel,
+			Embedder: embedder, Model: libbench.HashEmbedderModel,
 			Dimensions: libbench.HashEmbedderDims,
 		})
 		s.StartVectorWorker(ctx, 0)
-		// The store's own per-project flag (WaitVectorReady, 9b0fbc1d), woken by the sweep's
-		// broadcast: no search, no interval, no clock written here. The wait this replaced
-		// ran a hybrid search every 100ms — 1,200 searches at worst inside its 120s — and
-		// that door EMBEDS THE QUERY. Here that reached the feature-hashed stand-in and no
-		// endpoint, so this site cost nothing; it is changed because it is the same wait,
-		// and because a form that is copied is the form the next site copies. The bound is
-		// the test's own context, which ends when the test does (go test -timeout), so no
-		// duration is written into this file.
+		// The readiness wait: the store's own per-project flag (WaitVectorReady, 9b0fbc1d),
+		// woken by the sweep's broadcast — no search, no interval, no clock written here.
+		// The bound is the test's own context, which ends when the test does
+		// (go test -timeout), so no duration is written into this file.
+		//
+		// # What it is for at THIS site, established 2026-09-03 (open.md B)
+		//
+		// It is the builder's contract for a session whose semantic half is on: the
+		// session is handed over with its index BUILT and WHOLE. The shortfall the wait
+		// returns is refused below, so a document that did not embed fails the build here,
+		// by name, rather than reaching a gate as a corpus short a vector.
+		//
+		// No gate in this file observes the index being built. The one caller that turns
+		// the semantic half on asks a question whose words the corpus does not hold, and
+		// what it asserts — searched_and_not_found, and unindexed absent — comes out the
+		// same over a partial index as over a whole one: term coverage is measured by the
+		// term derivation, which runs whether or not the index is ready
+		// (internal/librariansrc/corpus.go, coverageOf), and a pass that has not concluded
+		// reports no shortfall. That was measured, not reasoned, with the wait deleted and
+		// the embedder held: the wire was byte-identical. So the wait is insurance for the
+		// gate this builder does not yet have — one that asserts on a SERVED set with the
+		// semantic half on — and it is kept as the builder's contract rather than as a
+		// property any gate here needs.
+		//
+		// # What it must not do, and what pins it
+		//
+		// It must send nothing to an embedding endpoint. The wait this replaced ran a
+		// hybrid search every 100 ms — 1,200 searches at worst inside its 120 s — and that
+		// door EMBEDS THE QUERY. Here that reached the feature-hashed stand-in, so the site
+		// cost nothing; it was changed because a form that is copied is the form the next
+		// site copies. librarian_standin_wait_test.go pins it: a counting embedder under
+		// this builder, the count compared against the same corpus built through the store
+		// alone, and — because "it waits" cannot be observed without a clock — the syntax
+		// tree of this function read for the call.
 		short, werr := s.WaitVectorReady(t.Context(), standInNS, standInProject)
 		require.NoError(t, werr, "the offline vector index did not become ready")
 		require.Zero(t, short, "the offline vector index is short %d document(s)", short)
