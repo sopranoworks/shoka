@@ -183,32 +183,37 @@ type TunedEntry struct {
 	File string `yaml:"file"`
 	Func string `yaml:"func"`
 
-	// SkipOnMismatch is whether the row refuses to run when the configured model is not
-	// Model. It is a pointer so that "not written" is distinguishable from "written
-	// false", and a forgotten key must not read as a decision.
+	// # `skip_on_mismatch` STOOD HERE and is REMOVED
 	//
-	// # What it decides, and what it does not
+	// It was a `*bool`, written on every row entry, declaring whether the row refuses to run
+	// when the configured model is not Model. **It decided nothing at run time**: no
+	// production code read it, and no row read its own entry. What makes a row refuse is its
+	// body calling `requireCalibrated`. Every reader of the field was a check holding the
+	// declaration against something else, and there were three:
 	//
-	// **Nothing at run time.** No production code reads it, and no row reads its own entry:
-	// what makes a row refuse is its body calling `requireCalibrated`. This is a DECLARATION
-	// ABOUT that body, and every reader of it is a check that holds the declaration against
-	// the source or against the ladder. There are three, and they are the whole set:
+	//   - [CalibrationFile.Malformed] — a row entry had to state it, and no element entry
+	//     might. Both branches existed because the field existed.
+	//   - `TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow` — then named
+	//     `…AndSkipsWhenItSaysItDoes`, and keyed on the flag: `true` meant the body must call
+	//     the helper, `false` meant it must not.
+	//   - `TestThePlanSaysWhatEachRowWillDoOnAMismatch` — no LADDER row's entry might say
+	//     `false`.
 	//
-	//   - [CalibrationFile.Malformed] — a row entry must state it, and no element entry may.
-	//   - `TestEveryRegisteredRowExistsAndSkipsWhenItSaysItDoes` — `true` means the body must
-	//     call the helper, `false` means it must not.
-	//   - `TestThePlanSaysWhatEachRowWillDoOnAMismatch` — **no LADDER row's entry may say
-	//     `false`**. That is the boundary: a row that reaches a backend can
-	//     really be run against a model it was not calibrated for, and one that runs anyway
-	//     needs a verdict in the activation plan to describe it.
+	// **Why the boundary did not survive.** Not because the state it guarded cannot be reached
+	// — it can. The reachability rungs decide ACCESS and never decide calibration: a ladder row
+	// pointed at a backend that is up, reachable and calls tools, configured with a model
+	// nothing has in scope, clears every rung and runs. What is true is that for such a row the
+	// question is settled in the BODY, and the pin was observing a declaration about the body
+	// when the body itself was available to observe. The check named above now asks the ladder
+	// which rows reach a backend and reads their bodies, which is the same guarantee stated
+	// once instead of as a conjunction of two, and is keyed on a fact in `ladder.yaml` rather
+	// than on a boolean that can be written wrong.
 	//
-	// The third is why the field is here. No entry's value is a free choice — for a ladder
-	// row the boundary forces `true`, and for the six hermetic pattern-subject entries `false`
-	// is the only value that can hold green, since their bodies cannot reach the helper without
-	// reading a configuration they exist not to read. That is true and is not the whole
-	// question: **the boundary is stated in this field**, and it goes red at the declaration,
-	// before anything is built to describe the exception.
-	SkipOnMismatch *bool `yaml:"skip_on_mismatch"`
+	// **What is not lost.** The boundary's value was that it went red AT THE DECLARATION,
+	// before anything was built to describe the exception. Writing an entry for a ladder row
+	// whose body does not call the helper is red at that same moment; and because this file
+	// decodes with `KnownFields(true)`, writing `skip_on_mismatch:` again does not parse at
+	// all. The declaration is now unwritable rather than forbidden.
 
 	// Reason is why this entry's row behaves as SkipOnMismatch says.
 	//
@@ -232,9 +237,8 @@ const (
 	KindRow     = "row"
 )
 
-// Skips reports whether this row refuses to run against a model it was not calibrated
-// against. Elements do not run on their own and never skip.
-func (e TunedEntry) Skips() bool { return e.SkipOnMismatch != nil && *e.SkipOnMismatch }
+// What a row does is read off its body by
+// `TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow`, not off a declaration.
 
 // RowEntry is the registry's declaration for one test function and one role, if it has one.
 //
@@ -386,9 +390,6 @@ func (c CalibrationFile) Malformed() []string {
 			if e.File != "" || e.Func != "" {
 				out = append(out, fmt.Sprintf("element entry %s also names a file/func; one entry resolves one way", e.Site()))
 			}
-			if e.SkipOnMismatch != nil {
-				out = append(out, fmt.Sprintf("element entry %s sets skip_on_mismatch; an element does not run on its own", e.Site()))
-			}
 		case KindRow:
 			if e.File == "" || e.Func == "" {
 				out = append(out, fmt.Sprintf("row entry %q names no file/func", e.Site()))
@@ -396,14 +397,14 @@ func (c CalibrationFile) Malformed() []string {
 			if e.Case != "" || e.Element != "" {
 				out = append(out, fmt.Sprintf("row entry %s also names a case/element; one entry resolves one way", e.Site()))
 			}
-			if e.SkipOnMismatch == nil {
-				out = append(out, fmt.Sprintf("row entry %s does not say whether it skips on a model mismatch", e.Site()))
-			}
-			// Every row entry says why, whichever way the flag points. A demand applied only
-			// to `false` would make the record an accident of the boolean, with the entries
-			// that refuse saying nothing about why refusing is right for them.
+			// Every row entry says why, and this demand does not depend on anything else
+			// in the entry: the obligation is attached to the ENTRY rather than to any flag.
+			//
+			// The two element branches that checked `skip_on_mismatch` are gone with it: a
+			// row entry no longer has to state it, and an element entry can no longer set it,
+			// because the key does not decode.
 			if strings.TrimSpace(e.Reason) == "" {
-				out = append(out, fmt.Sprintf("row entry %s does not say why it behaves as it declares", e.Site()))
+				out = append(out, fmt.Sprintf("row entry %s does not say why it is written", e.Site()))
 			}
 		default:
 			out = append(out, fmt.Sprintf("entry %q has kind %q; it is %q or %q", e.Site(), e.Kind, KindElement, KindRow))
