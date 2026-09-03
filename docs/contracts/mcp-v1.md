@@ -1248,7 +1248,7 @@ Apply to every tool unless noted:
   the server has no LLM configured.
 - **Input:** `namespace` (opt), `project_name` (**required**), `question`
   (**required**), `scope_hint` (opt — a sub-path or topic to focus retrieval).
-- **Output:** seven fields — two always present, five `omitempty` and present only
+- **Output:** eight fields — two always present, six `omitempty` and present only
   when they apply:
   - `answer` (string) — the synthesized answer.
   - `sources` (array of `{path, snippet?}`) — the documents the answer drew on.
@@ -1277,11 +1277,41 @@ Apply to every tool unless noted:
   - `retryable` (bool) — `true` only for a transient failure (`unreachable`).
   - `searched_and_not_found` (bool) — `true` when retrieval ran and the corpus
     genuinely does not answer the question, as distinct from a failure to look.
+<a id="clause-ask-unindexed"></a>
 
-  The last four exist so a calling agent can **branch** rather than parse prose: a
-  `retryable` failure is worth retrying and a `searched_and_not_found` answer is
-  not. (Source: `internal/tools/librarian.go` (`AskTheLibrarianOutput`,
-  `AskTheLibrarianCitation`).)
+  - `unindexed` (int, omitted when zero) — **how many of the project's documents
+    the semantic index did not hold** when this answer was synthesized. It is the
+    same count `search_files` reports as [`unindexed`](#clause-search-unindexed),
+    read from the search this tool ran and carried out; nothing here recounts it.
+    - **It is a fact about the CORPUS the answer was made from**, not about the
+      answer: the synthesis is what it always was, over the documents the meaning
+      half held. What it tells a caller is that the retrieval which chose the
+      documents the model read chose from fewer than the project has.
+    - **A reader of this tool is owed it more than a reader of `search_files`
+      is**, and that is why the field exists here at all: this tool never returns
+      the corpus — that is its purpose — so a caller cannot notice a missing
+      document the way a caller reading rows can. The absence is invisible to them
+      by design.
+    - **Absent means nothing to report**, and the two cases are not distinguished:
+      the index holds every document, or no build has concluded, or the deployment
+      has no semantic half. Absent is never a statement that the index is whole.
+    - **It does not weaken `searched_and_not_found`, and is not folded into it.**
+      That verdict is decided on term coverage, and a document the chunk index does
+      not hold is still in the term half — so a short index does not make "the
+      corpus does not answer this" weaker evidence. The two are reported side by
+      side and a caller may read both.
+    - **Which documents are missing is not in the answer**, for the reason
+      [`unindexed`](#clause-search-unindexed) gives: a search is not where that is
+      known. It is the embedding backend refusing a document, reported where an
+      operator reads (`docs/OPERATIONS.md`, the classifier's `max_input_tokens`).
+
+  The last five exist so a calling agent can **branch** rather than parse prose: a
+  `retryable` failure is worth retrying, a `searched_and_not_found` answer is not,
+  and an `unindexed` answer can be re-asked of the term half through `search_files`
+  in `exact` mode. (Source: `internal/tools/librarian.go` (`AskTheLibrarianOutput`,
+  `AskTheLibrarianCitation`); `pkg/librarian/librarian.go` (`Trace`);
+  `pkg/librarian/corpus.go` (`IndexShortfall`);
+  `internal/librariansrc/corpus.go` (`Corpus.UnindexedOfLastSearch`).)
 - **What it is (and is not):** the answer is **synthesized from retrieved
   documents**; retrieval is relevance-ordered with a bounded recency preference. It
   is a fast **reader** of the corpus, **not** an authority on current state — treat

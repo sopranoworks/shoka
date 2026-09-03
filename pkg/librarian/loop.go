@@ -42,6 +42,19 @@ type loopTrace struct {
 	// instead of spending its remaining steps re-retrieving it.
 	RetrievalConverged bool
 
+	// Unindexed is how many of the project's documents the MEANING half of this
+	// attempt's searches did not hold — the LARGEST any one of them reported.
+	//
+	// The largest, and not the last, because the claim being made is about THIS ANSWER:
+	// the answer rests on every search behind it, so a search that ran over a short
+	// corpus is part of what produced it even if a later one ran over a whole index (a
+	// sweep can conclude between two searches of one question). Reporting the last
+	// would understate what the answer was built from, which is the one direction this
+	// number must not be wrong in.
+	//
+	// Zero says nothing — see librarian.IndexShortfall.
+	Unindexed int
+
 	// What the transcript actually holds, and what it was spared. DistinctDocs is the
 	// number of documents admitted at least once; RedundantAdmissions is how many
 	// admissions were suppressed as already-held. The pair is what makes the refusal's
@@ -338,6 +351,13 @@ func runLoopInner(ctx context.Context, client llm.Client, system, question strin
 			})
 			for _, p := range res.autoReadPaths {
 				calls = append(calls, ToolCall{Tool: "read", Path: p})
+			}
+			// The corpus shortfall this dispatch carried back, kept at its largest over
+			// the attempt. Taken here rather than in the search tool because this is
+			// where an attempt's facts accumulate, and the tool has no view of the
+			// attempt.
+			if res.unindexed > tr.Unindexed {
+				tr.Unindexed = res.unindexed
 			}
 			// ADMISSION (Layer 0 + Layer 1). This is the one point where retrieved
 			// material enters the transcript, so it is the only place the bound can

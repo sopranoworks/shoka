@@ -177,6 +177,29 @@ type Trace struct {
 	Coverage          []SearchCoverage
 	CoverageUncovered int
 
+	// Unindexed is how many of the project's documents the MEANING half of this
+	// answer's searches did not hold — the corpus this answer was synthesised over was
+	// short by this many, as of the index build that last finished.
+	//
+	// It is the fact `search_files` reports as `unindexed`
+	// (docs/contracts/mcp-v1.md, clause-search-unindexed), carried the last boundary
+	// out: a reader of THIS tool never sees the rows, so they cannot notice an absence
+	// for themselves, and until 2026-09-03 nothing told them. It is read from the
+	// corpus (IndexShortfall), never derived here.
+	//
+	// **It does not weigh on SearchExhausted, deliberately.** That decision reads TERM
+	// coverage, and a document absent from the chunk index is still in the term half —
+	// the term derivation walks the whole working tree — so a shortfall does not weaken
+	// the evidence behind "the corpus holds nothing this question is about". What it
+	// weakens is the SYNTHESIS: the meaning retrieval that chose what the model read
+	// chose from fewer documents than the project has. So it is reported beside the
+	// verdict and never folded into it, on exactly the terms `unindexed` is reported
+	// beside `degraded` rather than inside it.
+	//
+	// Zero says nothing — see IndexShortfall for why "whole" and "unmeasurable" are not
+	// distinguished here.
+	Unindexed int
+
 	ReduceDepth     int      // summarisation passes performed
 	DroppedDocs     []string // paths admitted as a marker only
 	DroppedChunks   int      // chunk-level drops reported by the corpus
@@ -784,6 +807,7 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 			SearchExhausted:   lt.SearchExhausted,
 			Coverage:          cov,
 			CoverageUncovered: covUncovered,
+			Unindexed:         lt.Unindexed,
 			StripPatterns:     patterns,
 
 			RetrievalConverged:  lt.RetrievalConverged,
@@ -814,6 +838,18 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 			slog.Int("budget_chars", lt.Budget.AdmissibleChars),
 			slog.Int("admitted_chars", lt.AdmittedChars),
 			slog.String("strategy", string(lt.Strategy)))
+	}
+	// And whenever the CORPUS was not the whole project, say so — the same rule as the
+	// budget's below, one layer earlier: an answer built from fewer documents than the
+	// project holds must not be indistinguishable from one built from all of them. This
+	// is the operator's copy; the caller's is Result.Trace.Unindexed and the tool field
+	// it feeds.
+	if lt.Unindexed > 0 {
+		l.logger().Warn("librarian: the corpus this answer was synthesised over was short",
+			slog.Int("unindexed", lt.Unindexed),
+			slog.Int("searches", lt.Searches),
+			slog.Int("distinct_docs", lt.DistinctDocs),
+			slog.Bool("search_exhausted", lt.SearchExhausted))
 	}
 	// Whenever the budget changed what the model saw, say so — an answer built from
 	// truncated or summarised material must not be indistinguishable from one built

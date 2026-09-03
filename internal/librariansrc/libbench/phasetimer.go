@@ -257,6 +257,7 @@ var (
 	_ librarian.ReadingCorpus         = (*timedCorpus)(nil)
 	_ librarian.LexicalCoverage       = (*timedCorpus)(nil)
 	_ librarian.LexicalCoverageWindow = (*timedCorpus)(nil)
+	_ librarian.IndexShortfall        = (*timedCorpus)(nil)
 )
 
 type timedCorpus struct {
@@ -334,4 +335,15 @@ func (c *timedCorpus) CoverageOfLastSearchTop(n int) librarian.SearchCoverage {
 		return lc.CoverageOfLastSearch()
 	}
 	return librarian.SearchCoverage{}
+}
+
+// UnindexedOfLastSearch forwards librarian.IndexShortfall, on the same terms: the loop
+// reads it and puts it on the answer, so a timer that dropped it would report a whole
+// corpus over a short one — a measurement of a different pipeline, which is the one thing
+// this wrapper must never be.
+func (c *timedCorpus) UnindexedOfLastSearch() int {
+	if s, ok := c.inner.(librarian.IndexShortfall); ok {
+		return s.UnindexedOfLastSearch()
+	}
+	return 0
 }

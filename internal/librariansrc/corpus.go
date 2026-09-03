@@ -86,6 +86,10 @@ type Corpus struct {
 	// deviation of the resemblance values its rows carried (search.R.Spread).
 	// Same lock, same lifetime, same reason; nil is the answer's own absence.
 	lastSpread *float64
+	// lastUnindexed is how many of this project's documents the most recent answer's
+	// MEANING half did not hold (storage.HybridSearchResult.Unindexed). Same lock, same
+	// lifetime, same reason.
+	lastUnindexed int
 }
 
 // CoverageOfLastSearch implements librarian.LexicalCoverage — observing-only. Nothing in
@@ -137,6 +141,32 @@ func (c *Corpus) SpreadOfLastSearch() *float64 {
 func (c *Corpus) noteSpread(sd *float64) {
 	c.covMu.Lock()
 	c.lastSpread = sd
+	c.covMu.Unlock()
+}
+
+// UnindexedOfLastSearch implements librarian.IndexShortfall: how many of this project's
+// documents the last search's MEANING half did not hold, as the answer reported it
+// (storage.HybridSearchResult.Unindexed) and as `search_files` reports it on the wire.
+//
+// Unlike TruncatedLastSearch and SpreadOfLastSearch, this one is READ. The librarian
+// carries it to Result.Trace.Unindexed and the tool puts it on its own answer, because a
+// reader of the librarian never sees the rows: they are handed prose, so an absence they
+// could have noticed in a row set is one nothing but this can tell them about. What reads
+// it and what it is forbidden to weigh is at librarian.Trace.Unindexed.
+//
+// Zero is "nothing to say" — the index holds every document, or no pass has concluded —
+// and it is deliberately not distinguished here, for the reason
+// docs/contracts/mcp-v1.md#clause-search-unindexed gives on the wire.
+func (c *Corpus) UnindexedOfLastSearch() int {
+	c.covMu.Lock()
+	defer c.covMu.Unlock()
+	return c.lastUnindexed
+}
+
+// noteUnindexed records one search answer's shortfall.
+func (c *Corpus) noteUnindexed(n int) {
+	c.covMu.Lock()
+	c.lastUnindexed = n
 	c.covMu.Unlock()
 }
 
@@ -245,8 +275,9 @@ func (c *Corpus) log() *slog.Logger {
 }
 
 var (
-	_ librarian.Corpus        = (*Corpus)(nil)
-	_ librarian.ReadingCorpus = (*Corpus)(nil)
+	_ librarian.Corpus         = (*Corpus)(nil)
+	_ librarian.ReadingCorpus  = (*Corpus)(nil)
+	_ librarian.IndexShortfall = (*Corpus)(nil)
 )
 
 // Search returns the project's best matches for a query, ranked across BOTH the
@@ -296,6 +327,7 @@ func (c *Corpus) Search(ctx context.Context, query string, limit int) ([]librari
 	c.noteCoverage(librarian.SearchCoverage{})
 	c.noteTruncated(false)
 	c.noteSpread(nil)
+	c.noteUnindexed(0)
 
 	// ONE route. The searcher a test injected if there is one, and otherwise the store's
 	// own door — which is the same function, and which degrades to the term derivation
@@ -332,6 +364,7 @@ func (c *Corpus) SearchReading(ctx context.Context, query string, limit, places 
 	c.noteCoverage(librarian.SearchCoverage{})
 	c.noteTruncated(false)
 	c.noteSpread(nil)
+	c.noteUnindexed(0)
 	var hs HybridSearcher = c.vec
 	if hs == nil {
 		hs = c.store
@@ -377,6 +410,10 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 	// included. Carried, not read: librarian.Hit.Resembles' standing, at the
 	// answer level.
 	c.noteSpread(res.Spread)
+	// What the last concluded sweep left out of this project's chunk index, as the
+	// answer reported it. Read and carried — never counted here — and it is the one of
+	// these three the loop acts on (UnindexedOfLastSearch says why).
+	c.noteUnindexed(res.Unindexed)
 	hits := hitsFromMatches(res.Matches)
 	c.populateModified(hits)
 	// NOT cut here. The answer arrived bounded — the question carried the bound — so
@@ -387,6 +424,7 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 		slog.Int("merged", len(hits)),
 		slog.Bool("degraded", res.Degraded),
 		slog.Bool("truncated", res.Truncated),
+		slog.Int("unindexed", res.Unindexed),
 		slog.Int64("hybrid_ms", time.Since(start).Milliseconds()))
 	// What the ANSWER said to read, as the paths it named. Nothing is chosen here: the
 	// positions are the answer's own, over its own rows, and this reads them off.
