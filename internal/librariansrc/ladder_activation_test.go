@@ -27,8 +27,10 @@ package librariansrc_test
 // # What they do NOT do
 //
 // They do not run a row, weaken one, or take over a row's preconditions. Each row still
-// walks its own ladder at run time, and the run-time rungs — dial, credential, residency,
-// calibration — are not predictable from a file and are not predicted here.
+// walks its own ladder at run time, and the run-time rungs — dial, credential, tool
+// usability, calibration — are not predictable from a file and are not predicted here.
+// (That list said "residency" until 2026-09-03: item AO deleted that rung and item AQ put
+// the tool-usability one at the end of the ladder in its place.)
 
 import (
 	"fmt"
@@ -486,10 +488,10 @@ func TestTheLadderActivationPlan(t *testing.T) {
 	}
 	t.Logf("%s", l.PlanReport(configs[0], testBackendConfigPath))
 	t.Logf("%s", ladderCalibrationPlan(t, l, configs[0]))
-	t.Logf("An ACTIVATED row still walks its own ladder at run time — dial, credential, "+
-		"residency, calibration — and a rung it does not have is a failure naming what went "+
-		"unchecked, with %s the operator's one declared opt-out. Activation is what the "+
-		"configuration decides; reachability is what the endpoint decides.",
+	t.Logf("An ACTIVATED row still walks its own ladder at run time — dial, credential, tool "+
+		"usability (livegate.ToolsUsable), calibration — and a rung it does not have is a "+
+		"failure naming what went unchecked, with %s the operator's one declared opt-out. "+
+		"Activation is what the configuration decides; reachability is what the endpoint decides.",
 		"SHOKA_GATE_ALLOW_SKIP")
 }
 
@@ -534,10 +536,27 @@ func ladderCalibrationPlan(t *testing.T, l libbench.LadderFile, arm libbench.Con
 const (
 	planGeneral    = "GENERAL"
 	planCalibrated = "CALIBRATED"
-	planMismatched = "MISMATCHED"
 	planRefused    = "REFUSED"
 	planUnknown    = "UNKNOWN"
 )
+
+// # MISMATCHED stood here and is REMOVED — 2026-09-03, open.md item AQ
+//
+// L added a fourth verdict on 2026-09-03 (`83514f0a`) for the one row that was declared
+// `skip_on_mismatch: false` and would therefore RUN against a model it was not calibrated
+// against. Its whole subject was `TestAsk_ConfiguredBackendEndToEnd` [llm] — one row, one
+// role, the only such declaration among the thirteen.
+//
+// **That declaration is gone, and with it the state the verdict described.** The fact it
+// declared — that the configured backend calls a tool at all — was never a per-model
+// calibration; it is an access fact, and it is `livegate.ToolsUsable`, a rung the ladder
+// heads walk after the dial. No row can now be calibrated-but-not-refusing, so a verdict for
+// that state has nothing to name.
+//
+// **What is NOT withdrawn.** L's finding stands: the plan printed REFUSED for a row that
+// could not refuse, and a plan that predicts what cannot happen is wrong. What is corrected
+// is the fix — L taught the plan to describe the exception, and the exception should not have
+// existed. See `reports/2026-09-03-aq-it-is-a-rung.md`.
 
 // ladderRowVerdict is what the plan says one row will do about one model role.
 type ladderRowVerdict struct {
@@ -548,31 +567,25 @@ type ladderRowVerdict struct {
 
 // ladderCalibrationVerdicts is the plan's calibration half as a value rather than as text.
 //
-// # Why `skip_on_mismatch` is read here — L, 2026-09-03
+// # Why it no longer reads `skip_on_mismatch` — AQ, 2026-09-03
 //
-// Until this was written the plan printed REFUSED for every mismatch, and one of the
-// thirteen rows is DECLARED never to refuse: `calibration.yaml` gives
-// `TestAsk_ConfiguredBackendEndToEnd` `skip_on_mismatch: false`, with the reason at the
-// entry, and `requireCalibrated` does not exist in the `pkg` module at all, so nothing there
-// could have applied the rung either way. The plan predicted a refusal that cannot happen.
+// It read it for one day. L found that the plan printed REFUSED for a row that cannot refuse
+// — `TestAsk_ConfiguredBackendEndToEnd`, declared `skip_on_mismatch: false`, in a module where
+// `requireCalibrated` is not declared at all — and taught the plan to print a fourth verdict
+// for it.
 //
-// It was invisible from inside a run for two reasons at once: the row does not print the
-// prediction, and since `59bb737a` registered the configured model the plan prints CALIBRATED
-// — the two agree again, but only because the arm happens to name the calibrated model.
-// Configure another and the disagreement returns, in a plan that
-// `manifest/always-run.md` §2 makes the one line distinguishing "the rows ran and passed"
-// from "the rows were never selected".
+// **The declaration went the next day (item AQ), so there is nothing left to read.** The one
+// `false` among the thirteen ladder rows declared a fact that is not a calibration: that the
+// configured backend calls a tool at all. It is a rung now (`livegate.ToolsUsable`), walked by
+// the ladder heads, and both registry entries for it are deleted. Every row entry that
+// remains either refuses on a mismatch or is hermetic and reads no configuration to refuse
+// over, so the verdict a row gets is decided by the two routes below and by nothing else.
 //
-// So the plan reads the declaration. It does not act on it: the plan is a DESCRIPTION of what
-// a run will do, and the alternative — giving the `pkg` module the rung, so that the row
-// refuses and the old line becomes true — repairs a description by changing what it
-// describes, and is unreachable besides without editing the declaration itself, which
-// `TestEveryRegisteredRowExistsAndSkipsWhenItSaysItDoes` binds to the row's source.
-//
-// A role that the row needs because its CASE grades a tuned element has no such declaration
-// and refuses: the row calls `requireCalibratedForCase`, which applies the rung for every
-// role the case's rubric names. That is why the absence of a registry entry is REFUSED here
-// and not MISMATCHED — the two routes are asked apart rather than defaulted together.
+// The two routes, asked apart rather than defaulted together: a `kind: row` entry is a
+// declaration ABOUT THE ROW; a role the row needs because its CASE grades a tuned element
+// carries no such declaration, and the row applies `requireCalibratedForCase` for every role
+// the rubric names. The absence of a registry entry is therefore GENERAL — the row is not
+// tuned — and a role that IS claimed and not matched is REFUSED.
 func ladderCalibrationVerdicts(cal libbench.CalibrationFile, r libbench.LadderRow, arm libbench.Config) ([]ladderRowVerdict, string) {
 	roles, why := ladderRowRoles(cal, r)
 	if len(roles) == 0 {
@@ -592,25 +605,10 @@ func ladderCalibrationVerdicts(cal libbench.CalibrationFile, r libbench.LadderRo
 				Detail: fmt.Sprintf("the role names key %q, which the arm has no field for", rc.Key)})
 			continue
 		}
-		e, declared := cal.RowEntry(r.Row, role)
 		d := calibrationDecision(rc, got, testBackendConfigPath)
 		if d.Runs {
-			detail := strings.TrimSpace(d.Note)
-			if declared && !e.Skips() {
-				// The agreement is worth reading as what it is. This row would run on any
-				// model, so a CALIBRATED line for it says the arm happens to name the
-				// calibrated one — not that the calibration is what let it run.
-				detail += "; it is declared skip_on_mismatch: false and would run on any model"
-			}
-			out = append(out, ladderRowVerdict{Role: role, Label: planCalibrated, Detail: detail})
-			continue
-		}
-		if declared && !e.Skips() {
-			out = append(out, ladderRowVerdict{Role: role, Label: planMismatched, Detail: fmt.Sprintf(
-				"the arm names a model this row was not calibrated against, and %s declares it "+
-					"skip_on_mismatch: false — so the row RUNS, and the assertions its entry calls "+
-					"model-dependent are asked of a model whose patterns they are not",
-				testCalibrationPath)})
+			out = append(out, ladderRowVerdict{Role: role, Label: planCalibrated,
+				Detail: strings.TrimSpace(d.Note)})
 			continue
 		}
 		out = append(out, ladderRowVerdict{Role: role, Label: planRefused, Detail: "" +
@@ -813,16 +811,6 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 					"%s [%s]: the plan predicts %s, and %s declares no %s for the row to apply — "+
 						"the prediction cannot happen",
 					r.Site(), v.Role, planRefused, r.Package, calibrationRungHelper)
-			case planMismatched:
-				e, declared := cal.RowEntry(r.Row, v.Role)
-				require.Truef(t, declared, "%s [%s]: %s is only reachable from a row entry",
-					r.Site(), v.Role, planMismatched)
-				require.Falsef(t, e.Skips(),
-					"%s [%s]: %s is what a row declared skip_on_mismatch: false does",
-					r.Site(), v.Role, planMismatched)
-				require.NotContainsf(t, readRepoFile(t, r.File), calibrationRungHelper,
-					"%s [%s]: the plan predicts it RUNS on a model it was not calibrated against, "+
-						"and %s applies the calibration rung", r.Site(), v.Role, r.File)
 			case planCalibrated:
 				// The only way to be calibrated against a model nothing has in scope is a
 				// role whose identity the configuration cannot state at all, and that
@@ -841,11 +829,48 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 	// The distinction is what this test is for, so a run that saw only one side of it has
 	// not exercised it. Both must occur over the thirteen.
 	require.NotZerof(t, seen[planRefused], "no row was predicted to refuse; the check is vacuous")
-	require.NotZerof(t, seen[planMismatched],
-		"no row was predicted to run mis-calibrated, so the verdict L added is never reached "+
-			"and this check cannot tell the new plan from the old one")
-	t.Logf("on an arm naming no calibrated model, the plan predicts: %d %s, %d %s, %d %s, %d %s",
-		seen[planRefused], planRefused, seen[planMismatched], planMismatched,
+
+	// TWO VERDICTS, and this is what keeps it at two — AQ, 2026-09-03.
+	//
+	// On an arm naming a model nothing has in scope the plan says REFUSED (the row is tuned
+	// and will not run) or GENERAL (it is not tuned). A THIRD state — tuned, mismatched, and
+	// running anyway — is reachable only from a ladder row whose registry entry declares
+	// `skip_on_mismatch: false`, and there is no longer such a row: the one that had it
+	// declared a fact that is not a calibration, and that fact is a rung now
+	// (`livegate.ToolsUsable`).
+	//
+	// Asserted rather than left as a property of today's file, because the whole of item AQ
+	// is that the declaration came back into the registry once already and the plan grew a
+	// branch to agree with it. Write one again and this goes red at the declaration, before
+	// anything is built to describe it.
+	claimed := 0
+	for _, r := range l.Rows {
+		for _, role := range libbench.Roles() {
+			e, declared := cal.RowEntry(r.Row, role)
+			if !declared {
+				continue
+			}
+			claimed++
+			require.Truef(t, e.Skips(),
+				"%s [%s] is a LADDER row whose entry in %s declares skip_on_mismatch: false.\n"+
+					"A ladder row reaches a backend, so a mismatch is a real state it can be run in, "+
+					"and a row that runs mis-calibrated needs a third verdict here to describe it. "+
+					"That arrangement was removed on 2026-09-03 (open.md item AQ): the one entry that "+
+					"had it was declaring an ACCESS fact — that the backend calls a tool at all — which "+
+					"is a rung (%s), not a calibration. If a row genuinely must run against any model, "+
+					"say why it is not a rung before adding a verdict for it.",
+				r.Site(), role, testCalibrationPath, toolRungCall)
+		}
+	}
+	require.NotZerof(t, claimed, "no ladder row is claimed by a row entry in %s; the check above "+
+		"passed over an empty set", testCalibrationPath)
+
+	// A fourth verdict (MISMATCHED) and a vacuity guard for it stood here until 2026-09-03
+	// (open.md item AQ). Its only subject was the one row declared skip_on_mismatch: false,
+	// and that declaration is gone — the fact it declared is a rung now. See the note at the
+	// verdict constants.
+	t.Logf("on an arm naming no calibrated model, the plan predicts: %d %s, %d %s, %d %s",
+		seen[planRefused], planRefused,
 		seen[planCalibrated], planCalibrated, seen[planGeneral], planGeneral)
 
 	// And the module L is about, pinned without the registry: the helper is declared nowhere
@@ -868,6 +893,134 @@ func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
 	}
 	require.NotZerof(t, pkgRows, "no %s-module row was examined; a scan that finds nothing is not a check",
 		libbench.LadderModulePkg)
+}
+
+// toolRungCall is the rung a chat ladder head must walk before it hands a backend to a row
+// whose subject is downstream of a tool call. Spelled once, because the check below is a text
+// search and a search for a name nobody uses passes vacuously.
+const toolRungCall = "livegate.ToolsUsable"
+
+// chatLadderHead is the head those rows declare in ladder.yaml, and embedderLadderHead is the
+// one the two embedder rows declare. They are compared against the file rather than listed as
+// a second registry: `TestEveryLadderRowIsRegisteredAndEveryRegisteredRowExists` already holds
+// the rows, and what is asserted below is a property of the HEADS those rows name.
+const (
+	chatLadderHead     = "testConfiguredBackend"
+	embedderLadderHead = "testEmbedderBackend"
+)
+
+// TestEveryChatLadderHeadWalksTheToolRung is the other half of item AQ: the rung exists, and
+// every row downstream of a tool call is behind it.
+//
+// # Why this is a source check
+//
+// A run cannot observe it. A session on a host whose backend calls tools sees the rung clear
+// and sees nothing at all if a head stops calling it — the rows run exactly as before and pass
+// or fail on their own subjects. What has to be observed is that somebody CALLS it, which is a
+// fact about the source, the same shape as
+// `internal/archlint/ordering_ownership_test.go`'s dead-seam rule.
+//
+// # It is the same shape as a pin removed the day before, and the difference is the claim
+//
+// `TestEveryLadderHeadProducesResidencyEvidence` stood a few lines below and was deleted on
+// 2026-09-03 (item AO). Its shape was not why: it was deleted because the claim it supported —
+// that a run produces evidence it evicted nothing — was withdrawn, the harm behind it not
+// being harm. **This one's claim is live**: a backend that will not call a tool cannot serve
+// `ask_the_librarian`, and a row asked to grade one is grading nothing. If that is ever
+// answered the way residency was, this goes with it.
+//
+// # Which rows are behind it, and which are deliberately not
+//
+// Every row whose head is `testConfiguredBackend` — the ten in this package's chat set, the
+// `tests` row and both `pkg` rows — walks it. The two rows whose head is `testEmbedderBackend`
+// do NOT: they contact the embedding endpoint and never a chat model, so a chat backend that
+// will not call a tool costs them nothing, and failing them for it would be the widening this
+// ladder exists to prevent. That exclusion is asserted here too, or it is only a comment.
+//
+// Offline: it reads three committed sources by path. Nothing dials, nothing is set.
+func TestEveryChatLadderHeadWalksTheToolRung(t *testing.T) {
+	l := loadLadderRegistry(t)
+
+	// The head each row names, taken from the registry rather than from a list here.
+	heads := map[string]map[string]bool{} // package -> head -> present
+	for _, r := range l.Rows {
+		if heads[r.Package] == nil {
+			heads[r.Package] = map[string]bool{}
+		}
+		heads[r.Package][r.Head] = true
+	}
+
+	chatPackages := 0
+	for pkg, hs := range heads {
+		file := pkg + "/testconfig_test.go"
+		if hs[chatLadderHead] {
+			chatPackages++
+			calls, ok := headCallsRung(t, file, chatLadderHead)
+			require.Truef(t, ok, "%s declares no %s, and its rows name it as their head",
+				pkg, chatLadderHead)
+			require.Truef(t, calls,
+				"%s's %s does not call %s.\n"+
+					"Every row whose head this is asks a question the backend answers by calling "+
+					"tools, and a backend that will not call one is UNUSABLE for the librarian in "+
+					"the same way a backend that will not connect is. Without this rung such a row "+
+					"reports its own subject failing, when what failed was access.",
+				pkg, chatLadderHead, toolRungCall)
+		}
+		if hs[embedderLadderHead] {
+			calls, ok := headCallsRung(t, file, embedderLadderHead)
+			require.Truef(t, ok, "%s declares no %s", pkg, embedderLadderHead)
+			require.Falsef(t, calls,
+				"%s's %s calls %s. Its rows contact the embedding endpoint and never a chat "+
+					"model, so a chat backend that will not call a tool is not their concern, and "+
+					"failing them for it widens their preconditions past their subject.",
+				pkg, embedderLadderHead, toolRungCall)
+		}
+	}
+	require.NotZerof(t, chatPackages, "no package declaring %s was examined; a scan that finds "+
+		"nothing is not a check", chatLadderHead)
+	t.Logf("%d package(s) declare %s, and every one of them walks %s",
+		chatPackages, chatLadderHead, toolRungCall)
+}
+
+// headCallsRung reports whether the named ladder head CALLS [toolRungCall], and whether the
+// head was found at all.
+//
+// It reads calls out of the syntax tree rather than searching the text, and the difference is
+// not fastidiousness: the first version of this check was a `strings.Contains` over the head's
+// body, and the break that was supposed to demonstrate it — replacing the call with `if false`
+// — PASSED, because the sentence explaining the rung sits inside the same body and carries the
+// name. A pin a comment can satisfy observes nothing. `manifest/never.md`: break the wiring,
+// not the function.
+func headCallsRung(t *testing.T, file, fn string) (calls, found bool) {
+	t.Helper()
+	src := readRepoFile(t, file)
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, file, src, 0)
+	require.NoErrorf(t, err, "parse %s", file)
+	pkgName, sel, ok := strings.Cut(toolRungCall, ".")
+	require.Truef(t, ok, "%q is not a package-qualified call", toolRungCall)
+	for _, d := range f.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || fd.Name.Name != fn || fd.Body == nil {
+			continue
+		}
+		found = true
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			se, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || se.Sel.Name != sel {
+				return true
+			}
+			if id, ok := se.X.(*ast.Ident); ok && id.Name == pkgName {
+				calls = true
+			}
+			return true
+		})
+	}
+	return calls, found
 }
 
 // # TestEveryLadderHeadProducesResidencyEvidence stood here — REMOVED 2026-09-03 (open.md

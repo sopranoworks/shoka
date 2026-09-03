@@ -232,9 +232,14 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 //
 // A configured model, an endpoint for it, a credential (or, at a loopback address that
 // authorises nothing, the inert placeholder — see testBackendCredential), reachability, and
-// residency READ BEFORE any generation and never satisfied by one. Dropping or reordering
-// one here would make a gate's failure mean something different from the same gate's
-// failure a week ago, which is the thing a ladder is for.
+// — since 2026-09-03 — whether the backend will call a tool at all (`livegate.ToolsUsable`).
+// Dropping or reordering one here would make a gate's failure mean something different from
+// the same gate's failure a week ago, which is the thing a ladder is for.
+//
+// CORRECTED 2026-09-03, twice on the same day. This list used to end "and residency READ
+// BEFORE any generation and never satisfied by one". Item AO deleted the residency rung, and
+// item AQ added a rung that IS a generation — so both halves of that clause are now false and
+// the sentence is rewritten rather than left standing.
 //
 // # Two fields are RESOLVED rather than read
 //
@@ -323,7 +328,7 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	if timeout <= 0 {
 		timeout = livecfg.DefaultRequestTimeout
 	}
-	return livecfg.Backend{
+	backend := livecfg.Backend{
 		Source:         source,
 		Provider:       bcfg.Provider,
 		BaseURL:        bcfg.BaseURL,
@@ -339,6 +344,22 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 			Model:    bcfg.EmbedModel,
 		},
 	}
+
+	// The rung that follows the dial is `livegate.ToolsUsable` — ADDED 2026-09-03, open.md
+	// item AQ. It asks the configured backend one question it cannot answer without the one
+	// tool it is given, and fails when no tool is asked for: a backend whose tools cannot be
+	// used is unusable for the librarian in the same way one that will not connect is, and
+	// both are access facts rather than calibrations. **It is the first rung that is itself a
+	// generation** — every rung before it reads or dials — and that is deliberate: the
+	// question cannot be answered without asking it.
+	//
+	// It is applied HERE and not in `testEmbedderBackend`: a row that contacts the embedding
+	// endpoint and never a chat model is not downstream of a tool call and must not fail for
+	// one.
+	if !livegate.ToolsUsable(t, backend, unchecked) {
+		return livecfg.Backend{}
+	}
+	return backend
 }
 
 // # The residency evidence that stood here — GONE 2026-09-03 (open.md item AO)
