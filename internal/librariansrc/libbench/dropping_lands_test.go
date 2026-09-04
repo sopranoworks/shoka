@@ -104,7 +104,7 @@ func refusingLand(t *testing.T) (*indexedCorpus, GenQuestion, *GenCorpus) {
 
 func ask(t *testing.T, ic *indexedCorpus, phrase string, limit int) storage.HybridSearchResult {
 	t.Helper()
-	res, err := ic.store.SearchFilesHybrid(context.Background(), genRunNS, genRunProject, phrase, "content", limit, "", "")
+	res, err := ic.store.SearchFilesHybrid(context.Background(), genRunNS, genRunProject, phrase, "content", limit, "", "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded, "the land's answer is the built path's, not the degrade's")
 	return res

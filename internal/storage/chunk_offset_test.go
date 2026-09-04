@@ -31,7 +31,7 @@ func TestChunkOffset_AnExactHitCarriesBothPositions(t *testing.T) {
 		[]string{strings.Join(lines[:8], " "), strings.Join(lines[12:], " ")})
 
 	// "MaxDepth" occurs literally on line 14, and the best chunk starts at line 13.
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "MaxDepth", "both", 10, "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "MaxDepth", "both", 10, "", "", "")
 	require.NoError(t, err)
 	var m SearchMatch
 	for _, x := range res.Matches {
@@ -62,7 +62,7 @@ func TestChunkOffset_AgreesWithOffsetWhenTheOffsetCameFromTheChunk(t *testing.T)
 
 	// No literal substring, so this is not an exact hit.
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj",
-		"orders nesting maxdepth limit", "both", 10, "", "")
+		"orders nesting maxdepth limit", "both", 10, "", "", "")
 	require.NoError(t, err)
 	for _, m := range res.Matches {
 		if m.Path != "design-decisions.md" {
@@ -87,7 +87,7 @@ func TestChunkOffset_DegradesToZero(t *testing.T) {
 
 	t.Run("no vector half configured", func(t *testing.T) {
 		s := chunkProject(t, nil, docs)
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10, "", "")
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10, "", "", "")
 		require.NoError(t, err)
 		require.NotEmpty(t, res.Matches)
 		for _, m := range res.Matches {
@@ -99,7 +99,7 @@ func TestChunkOffset_DegradesToZero(t *testing.T) {
 		e := &chunkEmbedder{markers: []string{"maxdepth"}}
 		s := chunkProject(t, e, docs)
 		e.fail = true
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10, "", "")
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10, "", "", "")
 		require.NoError(t, err, "a down backend degrades, it does not fail the search")
 		assert.True(t, res.Degraded)
 		for _, m := range res.Matches {
@@ -110,7 +110,7 @@ func TestChunkOffset_DegradesToZero(t *testing.T) {
 	t.Run("document not yet embedded", func(t *testing.T) {
 		e := &chunkEmbedder{markers: []string{"maxdepth", "depth"}}
 		s := chunkProject(t, e, docs)
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10, "", "")
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10, "", "", "")
 		require.NoError(t, err)
 		require.NotEmpty(t, res.Matches)
 		for _, m := range res.Matches {
@@ -144,7 +144,7 @@ func TestChunkOffset_LineZeroIsARealPosition(t *testing.T) {
 	chunkIndex(t, s, e, "doc.md", [][2]int{{0, 4}, {16, 17}},
 		[]string{"alpha beta", "alpha beta zztail gamma gamma"})
 
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "alpha beta zztail", "both", 10, "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "alpha beta zztail", "both", 10, "", "", "")
 	require.NoError(t, err)
 	var m SearchMatch
 	for _, x := range res.Matches {
@@ -193,7 +193,7 @@ func TestExactModeAsksTheVectorStoreNothing(t *testing.T) {
 	// The guard: on this fixture the hybrid answer DOES carry both, so a mode:"exact"
 	// answer carrying neither is the route not asking rather than the fixture having
 	// nothing to give.
-	hy, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "MaxDepth", "both", 10, "", "")
+	hy, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "MaxDepth", "both", 10, "", "", "")
 	require.NoError(t, err)
 	var h SearchMatch
 	for _, x := range hy.Matches {

@@ -161,7 +161,7 @@ func TestOneUnembeddableDocumentIsToldThroughTheDoor(t *testing.T) {
 	require.EqualValues(t, 1, failed, "exactly one document must have failed for this to be posed")
 	require.Equal(t, 1, short, "the pass concluded, and did not say it was short")
 
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "harbour order record", "", 10, "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "harbour order record", "", 10, "", "", "")
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, res.Unindexed,
@@ -187,7 +187,7 @@ func TestAWholeProjectIsNotMarkedShort(t *testing.T) {
 	require.EqualValues(t, len(files), embedded, "the fixture did not index the whole corpus")
 	require.Zero(t, failed)
 
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "harbour order record", "", 10, "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "harbour order record", "", 10, "", "", "")
 	require.NoError(t, err)
 	assert.Zero(t, res.Unindexed, "a whole index was reported short")
 	assert.False(t, res.Degraded)
@@ -215,14 +215,14 @@ func TestASecondPassOverTheSameFailureTellsACallerTheSameThing(t *testing.T) {
 			s := notWholeStore(t, &refusingEmbedder{dims: 4, refuse: tc.refus}, files)
 			require.Equal(t, tc.short, sweepOnce(t, s), "the first pass")
 
-			first, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "harbour order record", "", 10, "", "")
+			first, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "harbour order record", "", 10, "", "", "")
 			require.NoError(t, err)
 
 			// The second pass, run as the periodic sweep runs it.
 			s.reconcileAllVectors(context.Background())
 			require.EqualValues(t, 2, s.vecSweepsDone.Load(), "the second pass did not run")
 
-			second, serr := s.SearchFilesHybrid(context.Background(), "ns", "proj", "harbour order record", "", 10, "", "")
+			second, serr := s.SearchFilesHybrid(context.Background(), "ns", "proj", "harbour order record", "", 10, "", "", "")
 			require.NoError(t, serr)
 			assert.Equal(t, tc.short, second.Unindexed,
 				"the second pass changed what a caller is told about the same corpus and the same failure")
@@ -251,7 +251,7 @@ func TestWhenTheFailingDocumentLeavesTheCorpusTheNextPassSaysWhole(t *testing.T)
 
 	s.reconcileAllVectors(context.Background())
 
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "harbour order record", "", 10, "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "harbour order record", "", 10, "", "", "")
 	require.NoError(t, err)
 	assert.Zero(t, res.Unindexed,
 		"the pass kept the answer it concluded with once: the corpus lost the document the index "+
@@ -294,7 +294,7 @@ func TestADocumentThatFailsOnTheWritePathIsCountedToo(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	res, serr := s.SearchFilesHybrid(ctx, "ns", "proj", "harbour order record", "", 10, "", "")
+	res, serr := s.SearchFilesHybrid(ctx, "ns", "proj", "harbour order record", "", 10, "", "", "")
 	require.NoError(t, serr)
 	assert.Equal(t, 1, res.Unindexed, "the document the write path could not embed is not counted")
 	assert.False(t, res.Degraded)

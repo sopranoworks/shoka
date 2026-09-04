@@ -56,6 +56,7 @@ type SearchFilesInput struct {
 	SearchIn    string `json:"search_in,omitempty" jsonschema:"optional, one of 'filename', 'content', or 'both' (default 'both')"`
 	Mode        string `json:"mode,omitempty" jsonschema:"optional, 'exact' (default; substring search only, no embedding call) or 'hybrid' (also returns semantically similar files, each result labeled match: exact/semantic/both with a cosine similarity score)"`
 	Limit       int    `json:"limit,omitempty" jsonschema:"optional, max number of semantic-only additions in hybrid mode (default 10); exact substring matches are always returned in full"`
+	Band        string `json:"band,omitempty" jsonschema:"optional, hybrid only; one of 'strong', 'normal' (default) or 'loose': how far from the question a document may sit and still be offered by the meaning half. 'strong' narrows (fewer results is the point of asking for it); 'loose' admits every document the index holds, bounded by the seats; anything else is an error"`
 	From        string `json:"from,omitempty" jsonschema:"optional, YYYY-MM-DD; only documents on or after this day are searched, where a document's day is the date in its FILENAME when it has one and the day its last commit landed (UTC) when it does not. Absent means no lower bound. A document with neither is outside every range."`
 	To          string `json:"to,omitempty" jsonschema:"optional, YYYY-MM-DD; only documents on or before this day are searched, where a document's day is the date in its FILENAME when it has one and the day its last commit landed (UTC) when it does not. Absent means no upper bound."`
 }
@@ -151,7 +152,7 @@ func SearchFilesHandler(s storage.StorageService) func(context.Context, *mcp.Cal
 			}
 			return nil, out, nil
 		case "hybrid":
-			res, err := s.SearchFilesHybrid(ctx, input.Namespace, input.ProjectName, input.Query, input.SearchIn, input.Limit, input.From, input.To)
+			res, err := s.SearchFilesHybrid(ctx, input.Namespace, input.ProjectName, input.Query, input.SearchIn, input.Limit, input.From, input.To, input.Band)
 			if err != nil {
 				return &mcp.CallToolResult{
 					Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("search failed: %v", err)}},

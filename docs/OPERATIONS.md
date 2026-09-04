@@ -678,7 +678,6 @@ semantically related documents even when the query uses different terminology.
 | `librarian.classifier.embedding_base_url` | string | no | parent `librarian.base_url` | Custom endpoint for the embedding API (e.g. `http://localhost:1234/v1` for LM Studio). |
 | `librarian.classifier.in_flight` | int | no | `2` | How many embedding requests Shoka has at this endpoint at once — the number of consumers behind the embedder's queue. A property of the endpoint: one local runner with one parallel slot answers two requests no faster than one; a served model behind a balancer answers more. The default is the smallest count under which the endpoint is never idle between two of Shoka's requests and a question can be in flight beside an index build; it is argued, not measured (`pkg/librarian/llm`, `DefaultEmbedInFlight`). Absent or `0` means the default; negative is rejected at load. |
 | `librarian.classifier.max_input_tokens` | int | no | derived — see below | **Overrides the embedder's input limit**, from which Shoka derives the chunk-size bound (`internal/storage/vectorbuild.go`, `deriveInputBound`). It is the **first rung** of that derivation, so when it is set nothing below it is asked: no metadata read, no probe. **Absent is the normal case** — Shoka asks the endpoint what it will take. Set it only for the two shapes an endpoint cannot be asked about (below). **Changing it rebuilds every index**: the derived bound is a build condition (`BuildConditions.MaxBytes`), so a project's vector index is discarded and rebuilt from scratch when this key changes. |
-| `librarian.classifier.min_similarity` | float | no | the built-in floor (`internal/storage/vectorbuild.go`, `defaultMinSimilarity`) | **The query-time floor** below which a file's best-matching chunk is not returned by the vector half of a search (`minSimilarity`; exported for callers as `VectorSearchMinSimilarity`). Raise it for a stricter vector half, lower it to admit weaker matches. Absent or `0` means the built-in floor. It is a **query** key, not a build key: nothing stored depends on it, so changing it rebuilds nothing and takes effect on the next search. The right value is a property of the embedder's geometry, and **this document names none**. |
 | `librarian.classifier.endpoint_kind` | string | no | auto-classified | **Asserts what kind of endpoint this is** instead of letting Shoka classify it: `official` (a managed API where a published model name is a stable identifier), `local` (an ollama-style endpoint whose weights digest is readable at `/api/tags`), or `unknown` (neither — a same-name weight change cannot be detected). Absent, Shoka classifies by host and by whether a digest can be read (`internal/storage/vectorbuild.go`, `deriveModelIdentity`, `isOfficialEndpoint`). It has two effects: it decides the identity recorded in the index, and it decides whether the published-name rung of the input-bound ladder is eligible at all. **It is yours to set** — only an operator can know that an unrecognised host is in fact a managed API, or that a local runner's digest is not to be trusted — but it feeds the recorded model identity, which is a build condition, so **changing it discards and rebuilds every project's index**. |
 | `librarian.classifier.model_identity` | string | no | derived | **Replaces the whole derived identity string** the index records for the vectors it holds (`deriveModelIdentity`, first branch: an explicit value wins over every classification). Set it where Shoka has warned that identity cannot be guaranteed — `vector index: embedder identity cannot be guaranteed for this endpoint` — and you need a weight change to be noticed: change this string and every index is rebuilt against the new weights. That is what it is for, and it is why it is **yours to set** rather than internal: the code cannot know that the bytes behind a name changed, and a rebuild is the correct answer when they did. Any change is a build-condition change, so **it discards and rebuilds every project's index**. |
 
@@ -778,6 +777,30 @@ Strict decoding has a consequence for upgrades: a key that was **valid in an old
 release and no longer exists** is an unknown key, and an unknown key is a hard load
 error. The server does not start, and it names the key and its line. Run
 `--config-check` before the restart, not after.
+
+**`librarian.classifier.min_similarity` (removed 2026-09-04).** It was a query-time
+cosine floor: a file whose best-matching chunk sat below it was discarded by the vector
+half before the ranking saw it, and the built-in default was a number tuned by symptom
+on one corpus with one embedder. The product holds no cosine threshold any more. Vector
+search gathers candidates and the judge orders them; the seats already bound what
+reaches the judge, so a floor in front of them removed material the reranker could have
+used and cost it nothing; and a precise floor is unobtainable in principle — the
+borderline falls one way or the other according to the dataset, and knowing the right
+value is knowing the answer. What survives is the **caller's** coarse choice, on the
+search request: `search_files`'s `band`, one of `strong` / `normal` (the default) /
+`loose` (`docs/contracts/mcp-v1.md`, clause-search-band). There is no numeric override
+and no per-deployment table, by decision.
+
+```
+config check failed: parse config YAML: yaml: unmarshal errors:
+  line 31: field min_similarity not found in type config.ClassifierConfig
+```
+
+**Delete the line.** Nothing stored depended on it, so no index is rebuilt; a request
+that names no band searches at `normal`, which is the floor the built-in default carried,
+so a deployment that never set the key sees the same answers it always did. A deployment
+that had raised or lowered it gets `normal` for every caller that names no band, and a
+caller that wants the narrower or the wider search asks for it per request.
 
 **`librarian.rerank` (removed 2026-08-22).** It switched on a reranker the librarian
 ran over results the ranking had already produced. That stage is gone: reranking is
@@ -1158,6 +1181,7 @@ upgrade compatibility policy.
 |---------|--------------------|
 | Server exits immediately with `... is required` | Missing `storage.base_dir` or `server.http.listen`. (`internal/config/config.go`.) |
 | Server exits with `field rerank not found in type config.LLMConfig` | The config still carries `librarian.rerank`, removed 2026-08-22. Delete the line — and if it had no `rerank_url` beside it, see *Removed keys* for what that combination did. |
+| Server exits with `field min_similarity not found in type config.ClassifierConfig` | The config still carries `librarian.classifier.min_similarity`, removed 2026-09-04. Delete the line; see *Removed keys*. The cosine floor is the search caller's `band` now. |
 | Server exits with `at least one MCP transport must be configured` | Neither `server.mcp.plain.listen` nor `server.mcp.oauth.listen` is set; set at least one. (`internal/config/config.go`.) |
 | HTTP **401** on the MCP endpoint | Auth enabled; request lacks a valid `Authorization: Bearer`. Note `?token=` is **not** accepted on the MCP endpoint — header only. |
 | HTTP **404** on the MCP endpoint (`request rejected ... status=404` with a `session_id`) | The client presented an `Mcp-Session-Id` this process does not know (normal after a Shoka restart). Expected and self-healing: the client re-initializes. (Contract § 2.) |

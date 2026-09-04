@@ -524,7 +524,37 @@ Apply to every tool unless noted:
   **required**), `search_in` (string, opt — `filename` | `content` | `both`;
   default `both`), `mode` (string, opt — `exact` (default) | `hybrid`), `limit`
   (int, opt — hybrid only; default 10; bounds the non-substring **additions**,
-  never the substring matches), `from` / `to` (string, opt — `YYYY-MM-DD`).
+  never the substring matches), `band` (string, opt — hybrid only; `strong` |
+  `normal` (default) | `loose`), `from` / `to` (string, opt — `YYYY-MM-DD`).
+<a id="clause-search-band"></a>
+
+- **`band` — how far from the question a document may sit and still be offered by
+  the meaning half.** Three values and no number: the caller says which, the product
+  maps it, and the seats bound what any of them admits.
+  - **`normal`** is what a request that names no band gets. It is the floor the vector
+    half always had, now the caller's default rather than the product's constant.
+  - **`strong`** narrows. Fewer results is acceptable — that is the point of asking
+    for it.
+  - **`loose`** is as loose as it can be: every document the index holds and the scan
+    could measure is a candidate, and the seats are what stop it flooding. So a search
+    at `loose` returns candidates a search at `strong` does not, and never the reverse.
+  - **Any other value is an error**, never silently the default.
+  - **Why three values and not a number.** Vector search gathers candidates; it does
+    not choose the answer. The ranked halves already bound what reaches the judge, so a
+    cosine threshold in front of them costs the judge nothing and removes material it
+    could have ordered — and a precise threshold is unobtainable in principle, because
+    where the borderline falls depends on the dataset. A coarse band is the whole of
+    what the quantity can honestly carry; this contract states **no number** for any
+    of the three, and a numeric override, a fourth band or a per-embedder table would
+    each be the precision the decision rejects. The product holds no cosine threshold of
+    its own (the former `librarian.classifier.min_similarity` configuration key is
+    removed).
+  - `mode:"exact"` ignores it: that mode never embeds, so there is nothing to band.
+  - `ask_the_librarian` does not carry it; the librarian's own searches ask at `normal`.
+  (Source: `internal/storage/search/band.go` (`Band`, `ParseBand`, `Floor`);
+  `internal/storage/search/question.go` (`AtBand`); `internal/storage/corpus.go`
+  (`Meanings`); `internal/storage/hybrid_search.go` (`searchHybrid`);
+  `internal/tools/discovery.go` (`SearchFilesInput`).)
 - **`from` / `to` — the date range.** They narrow the search to the documents whose
   **time** falls in `[from, to]`, inclusive, and a document's time is resolved in two
   steps:

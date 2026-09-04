@@ -212,7 +212,7 @@ func ansAsk(t *testing.T, j *ansJudge, s *storage.FSGitStorage, ns, proj, questi
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	res, err := s.SearchFilesHybrid(ctx, ns, proj, question, "both", 10, "", "")
+	res, err := s.SearchFilesHybrid(ctx, ns, proj, question, "both", 10, "", "", "")
 	require.NoError(t, err)
 	n := ansJudgeCandidates
 	if n > len(res.Matches) {

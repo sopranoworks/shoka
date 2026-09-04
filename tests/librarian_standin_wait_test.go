@@ -94,7 +94,7 @@ func TestLibrarianStandIn_TheIndexWaitSendsNothing(t *testing.T) {
 	// FIXTURE: a hybrid search is one embedding request, so the equality above is a
 	// measurement and not a coincidence of two zeros. Asked of the store the builder
 	// returned, after the builder, so it is charged to nothing above.
-	_, serr := x.s.SearchFilesHybrid(ctx, standInNS, standInProject, "readiness probe", "content", 5, "", "")
+	_, serr := x.s.SearchFilesHybrid(ctx, standInNS, standInProject, "readiness probe", "content", 5, "", "", "")
 	require.NoError(t, serr)
 	require.Equal(t, built+1, e.Calls.Load(),
 		"FIXTURE: one hybrid search must cost exactly one embedding request; it cost %d", e.Calls.Load()-built)

@@ -26,9 +26,14 @@ import (
 // The fields below Dimensions carry the portability + identity inputs
 // (revise-chunking-portability, refine-model-identity): Provider/BaseURL identify
 // the backend; MaxInputTokens overrides the derived chunk-size bound (0 = derive
-// per provider); MinSimilarity overrides the query floor (0 = default);
-// EndpointKind / ModelIdentity let the operator assert model identity explicitly
-// rather than relying on Shoka's auto-classification.
+// per provider); EndpointKind / ModelIdentity let the operator assert model identity
+// explicitly rather than relying on Shoka's auto-classification.
+//
+// There is no similarity floor here any more (2026-09-04, open.md H). The store held one
+// — MinSimilarity, over defaultMinSimilarity — and applied it in the cosine scan before
+// the ranking saw a document. How far from the question a document may sit is the
+// CALLER's coarse choice now, carried in the question and read by the meaning
+// retrieval to bound its own scan (search.Band, search.Q.AtBand, projectCorpus.Meanings).
 type VectorIndexConfig struct {
 	Embedder   llm.Embedder
 	Model      string
@@ -37,7 +42,6 @@ type VectorIndexConfig struct {
 	Provider       string
 	BaseURL        string
 	MaxInputTokens int
-	MinSimilarity  float64
 	EndpointKind   string // "" | "official" | "local" | "unknown"
 	ModelIdentity  string // "" = derive
 }
@@ -80,7 +84,6 @@ func (s *FSGitStorage) SetVectorConfig(cfg *VectorIndexConfig) {
 	s.vecConfig = cfg
 	if cfg != nil {
 		s.vecMaxBytes = bound.MaxBytes
-		s.vecMinSim = minSimilarity(cfg)
 		s.vecCond = BuildConditions{
 			SchemaVersion:     vectorindex.CurrentSchemaVersion,
 			Model:             cfg.Model,
@@ -134,16 +137,6 @@ func (s *FSGitStorage) vectorMaxBytes() int {
 	s.vecMu.Lock()
 	defer s.vecMu.Unlock()
 	return s.vecMaxBytes
-}
-
-// vectorMinSim returns the per-embedder similarity floor under the lock.
-func (s *FSGitStorage) vectorMinSim() float64 {
-	s.vecMu.Lock()
-	defer s.vecMu.Unlock()
-	if s.vecMinSim > 0 {
-		return s.vecMinSim
-	}
-	return defaultMinSimilarity
 }
 
 // currentConditions returns the cached BuildConditions with Dimensions set to the
@@ -1043,11 +1036,6 @@ func (s *FSGitStorage) embedTextsAttributed(ctx context.Context, cfg *VectorInde
 	return out, nil
 }
 
-// VectorSearchMinSimilarity is the DEFAULT floor below which a file's best-chunk
-// score is discarded. It is now per-embedder-configurable (VectorIndexConfig.
-// MinSimilarity); this constant is the fallback used when unset.
-const VectorSearchMinSimilarity = defaultMinSimilarity
-
 // VectorSearchResult is one per-file result from a vector similarity search: the
 // file path, its best chunk's cosine score, and that chunk's line span (Snippet
 // is filled by the caller from the span, e.g. hybrid search; the librarian's
@@ -1111,16 +1099,20 @@ func (s *FSGitStorage) VectorSearch(ctx context.Context, namespace, projectName,
 	}
 	log.Debug("vector search: results",
 		slog.Int("files", len(out)),
-		slog.Float64("min_similarity", s.vectorMinSim()),
 		slog.Float64("top_similarity", topSim))
 	return out, nil
 }
 
 // vectorSearchChunks scans every chunk in a store against an already-computed
 // query vector and collapses to one result per file (its best-scoring chunk),
-// keeping files whose best score is >= the configured floor, sorted descending.
-// No embedding — the query vector is reused across the per-exact-path scoring in
-// hybrid search too.
+// sorted descending. No embedding — the query vector is reused across the
+// per-exact-path scoring in hybrid search too.
+//
+// It holds no floor (2026-09-04, open.md H). It used to keep only files whose best
+// score cleared a configured cosine, which discarded documents before the ranking
+// saw them; where the meaning half stops is the caller's band now, read by the
+// retrieval that streams this order (projectCorpus.Meanings). What this returns is the
+// whole order.
 //
 // It takes no limit. "Closest" is an order over every stored part, so the scan is the
 // whole store whatever a consumer wants; what a consumer wants is applied where the
@@ -1148,12 +1140,9 @@ func (s *FSGitStorage) vectorSearchChunks(st *vectorindex.Store, query document.
 	if err != nil {
 		return nil, fmt.Errorf("vector search scan: %w", err)
 	}
-	floor := s.vectorMinSim()
 	results := make([]VectorSearchResult, 0, len(best))
 	for _, r := range best {
-		if r.Similarity >= floor {
-			results = append(results, r)
-		}
+		results = append(results, r)
 	}
 	sort.Slice(results, func(i, j int) bool {
 		if results[i].Similarity != results[j].Similarity {

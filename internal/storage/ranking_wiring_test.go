@@ -45,7 +45,7 @@ func TestNewlyWrittenFileIsFindableBySubstringAndByBM25(t *testing.T) {
 	// fresh-phrase.md and fresh-terms.md: deliberately never embedded.
 	s.concludeVectorPass("ns", "proj", 0)
 
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10, "", "")
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10, "", "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded)
 

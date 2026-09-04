@@ -455,7 +455,6 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 		Provider:       ec.Provider,
 		BaseURL:        ec.BaseURL,
 		MaxInputTokens: cc.MaxInputTokens,
-		MinSimilarity:  cc.MinSimilarity,
 		EndpointKind:   cc.EndpointKind,
 		ModelIdentity:  cc.ModelIdentity,
 	})

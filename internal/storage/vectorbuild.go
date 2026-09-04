@@ -29,8 +29,7 @@ const (
 	// fallbackMaxTokens is the conservative small limit assumed when the embedder's
 	// real limit is unknown — erring small only costs a few extra sub-splits;
 	// erring large would truncate. It also matches ollama's realized ~2048-token cap.
-	fallbackMaxTokens    = 2048
-	defaultMinSimilarity = 0.45
+	fallbackMaxTokens = 2048
 )
 
 // officialHosts is a SMALL convenience set for auto-classification only; the
@@ -178,13 +177,6 @@ func deriveInputBound(cfg *VectorIndexConfig) inputBound {
 // and not the story of where it came from.
 func deriveMaxBytes(cfg *VectorIndexConfig) int {
 	return deriveInputBound(cfg).MaxBytes
-}
-
-func minSimilarity(cfg *VectorIndexConfig) float64 {
-	if cfg.MinSimilarity > 0 {
-		return cfg.MinSimilarity
-	}
-	return defaultMinSimilarity
 }
 
 // deriveModelIdentity composes the kind-aware identity per refine-model-identity

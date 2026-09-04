@@ -69,7 +69,7 @@ func TestRecallDiag_RankAndScore(t *testing.T) {
 	paths, perr := st.FilePaths()
 	require.NoError(t, perr)
 	t.Logf("=== INDEX ===")
-	t.Logf("  files=%d chunks=%d floor=%.4f", len(paths), total, s.vectorMinSim())
+	t.Logf("  files=%d chunks=%d (no floor: the band is the caller's, 2026-09-04)", len(paths), total)
 	t.Logf("  target=%s chunks=%d", target, len(chunks))
 	for _, c := range chunks {
 		t.Logf("    chunk[%02d] lines %d-%d dims=%d", c.Part().Ordinal(), c.Span().StartLine, c.Span().EndLine, c.Vector().Width())
@@ -136,8 +136,8 @@ func TestRecallDiag_RankAndScore(t *testing.T) {
 			}
 		}
 		t.Logf("  target position in the exact walk-order list: %d of %d (fulltext keeps the first %d)", ftRank, len(ftm), 10)
-		t.Logf("  target rank=%v score=%.4f %s   (floor %.4f, production returns top-%d)",
-			rank, score, span, s.vectorMinSim(), vectorDiagLimit)
+		t.Logf("  target rank=%v score=%.4f %s   (production returns top-%d)",
+			rank, score, span, vectorDiagLimit)
 		t.Logf("  production VectorSearch returned %d:", len(prod))
 		for i, r := range prod {
 			t.Logf("    vec[%02d] %.4f  %s  lines %d-%d", i, r.Similarity, r.Path, r.StartLine, r.EndLine)
@@ -193,7 +193,7 @@ func TestRecallDiag_HybridComparison(t *testing.T) {
 		if q == "" {
 			continue
 		}
-		res, herr := s.SearchFilesHybrid(ctx, ns, proj, q, "content", 10, "", "")
+		res, herr := s.SearchFilesHybrid(ctx, ns, proj, q, "content", 10, "", "", "")
 		require.NoError(t, herr)
 		t.Logf("")
 		t.Logf("=== HYBRID %q (degraded=%v) -> %d matches", q, res.Degraded, len(res.Matches))
