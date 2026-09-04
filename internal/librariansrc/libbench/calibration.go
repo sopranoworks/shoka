@@ -166,6 +166,75 @@ func (rc RoleCalibration) HasProperty(name string) bool {
 	return false
 }
 
+// CalibrationVerdict is what the calibration rung decided, and why.
+//
+// Runs is the whole answer; Note is what the log says when the run proceeds, and Missing is
+// what the caller reports through `livegate.Unmet` when it does not.
+type CalibrationVerdict struct {
+	Runs    bool
+	Note    string
+	Missing string
+}
+
+// Decide is the calibration rung as a PURE FUNCTION of a role's declaration and the
+// configured value: does a row tuned to this role run against a backend configured with
+// `configured`, and if not, what went unchecked.
+//
+// # Why it is here and not beside the rung that applies it
+//
+// It was in `internal/librariansrc/calibration_test.go`, which is `package librariansrc_test`
+// — an external test package, importable by nothing. The `tests` package acquired a tuned
+// ladder row on 2026-09-04 (`open.md` item C) and needs the same rung, and a second package
+// applying a rung is the moment a decision either moves or is copied. `pkg/librarian/livecfg`
+// and `livegate` are restated in three ladder heads for a reason that is FORCED — an import
+// cycle through `libbench` — and none of that applies to this: the decision reads two of this
+// package's own types and two strings, and this package is already imported by every caller.
+// So it is one function, in the place both callers can reach.
+//
+// # Why it is separated from the rung at all
+//
+// The reason `livegate.Decide` is separated from `livegate.Unmet`, and stated in that
+// package's own doc: both branches have to be pinnable by an offline test, and the only way
+// to reach the refusing branch through the `*testing.T` version is to make a real gate refuse
+// — which needs either a live backend or an edit to the committed configuration. A test that
+// edits the configuration in order to observe the configuration being read is manufacturing
+// its own condition, which is the defect one level up.
+//
+// It never reads the environment, never dials, and never sets anything. `source` names where
+// the configured value was read from and `registry` names this file, both for the message a
+// reader gets; neither is opened here.
+func (rc RoleCalibration) Decide(configured, source, registry string) CalibrationVerdict {
+	for _, m := range rc.Models {
+		if !m.Verifiable {
+			// The identity is not in the configuration, so the comparison cannot be made at
+			// all. It is said out loud and the run proceeds: a rung that cannot be evaluated
+			// must not be reported as one that held, and must not refuse a run on a
+			// comparison it never made either.
+			return CalibrationVerdict{
+				Runs: true,
+				Note: fmt.Sprintf("CALIBRATION NOT VERIFIABLE for role %s: %s",
+					rc.Role, strings.TrimSpace(m.UnverifiableBecause)),
+			}
+		}
+		if m.Model == configured {
+			return CalibrationVerdict{
+				Runs: true,
+				Note: fmt.Sprintf("calibration: role %s — %s names the model this row was "+
+					"calibrated against, so it runs", rc.Role, source),
+			}
+		}
+	}
+	return CalibrationVerdict{
+		Missing: fmt.Sprintf(
+			"this row is tuned to the %s role and %s names a model it was not calibrated against "+
+				"(the calibration is recorded in %s, keyed on %q). Its patterns, fixtures and thresholds "+
+				"were chosen against a different model, so its red would say only that — which is true, is "+
+				"not a defect, and cannot be told apart from one. Add the configured model to %s with its "+
+				"own tuned tests and this row runs again",
+			rc.Role, source, registry, rc.Key, registry),
+	}
+}
+
 // TunedEntry is one tuned test or one tuned rubric element.
 //
 // Kind decides which half of the fields is meaningful, and the well-formedness check

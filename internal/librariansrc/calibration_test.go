@@ -24,8 +24,6 @@ package librariansrc_test
 // outside.
 
 import (
-	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -66,7 +64,7 @@ func requireCalibrated(t *testing.T, role libbench.Role, unchecked string) {
 			role, rc.Key, source)
 	}
 
-	d := calibrationDecision(rc, got, source)
+	d := rc.Decide(got, source, testCalibrationPath)
 	if d.Note != "" {
 		t.Logf("%s", d.Note)
 	}
@@ -76,59 +74,12 @@ func requireCalibrated(t *testing.T, role libbench.Role, unchecked string) {
 	livegate.Unmet(t, d.Missing, unchecked)
 }
 
-// calibrationVerdict is what the rung decided, and why.
-//
-// Runs is the whole answer; Note is what the log says when the run proceeds, and Missing is
-// what [livegate.Unmet] reports when it does not.
-type calibrationVerdict struct {
-	Runs    bool
-	Note    string
-	Missing string
-}
-
-// calibrationDecision is the rung as a PURE FUNCTION of the registry's role declaration and
-// the configured value.
-//
-// It is separated from `requireCalibrated` for the reason `livegate.Decide` is separated
-// from `livegate.Unmet`, and stated in that package's own doc: both branches have to be
-// pinnable by an offline test, and the only way to reach the refusing branch through the
-// `*testing.T` version is to make a real gate refuse — which needs either a live backend or
-// an edit to the committed configuration. A test that edits the configuration in order to
-// observe the configuration being read is manufacturing its own condition, which is the
-// defect one level up.
-//
-// It never reads the environment, never dials, and never sets anything.
-func calibrationDecision(rc libbench.RoleCalibration, configured, source string) calibrationVerdict {
-	for _, m := range rc.Models {
-		if !m.Verifiable {
-			// The identity is not in the configuration, so the comparison cannot be made at
-			// all. It is said out loud and the run proceeds: a rung that cannot be evaluated
-			// must not be reported as one that held, and must not refuse a run on a
-			// comparison it never made either.
-			return calibrationVerdict{
-				Runs: true,
-				Note: fmt.Sprintf("CALIBRATION NOT VERIFIABLE for role %s: %s",
-					rc.Role, strings.TrimSpace(m.UnverifiableBecause)),
-			}
-		}
-		if m.Model == configured {
-			return calibrationVerdict{
-				Runs: true,
-				Note: fmt.Sprintf("calibration: role %s — %s names the model this row was "+
-					"calibrated against, so it runs", rc.Role, source),
-			}
-		}
-	}
-	return calibrationVerdict{
-		Missing: fmt.Sprintf(
-			"this row is tuned to the %s role and %s names a model it was not calibrated against "+
-				"(the calibration is recorded in %s, keyed on %q). Its patterns, fixtures and thresholds "+
-				"were chosen against a different model, so its red would say only that — which is true, is "+
-				"not a defect, and cannot be told apart from one. Add the configured model to %s with its "+
-				"own tuned tests and this row runs again",
-			rc.Role, source, testCalibrationPath, rc.Key, testCalibrationPath),
-	}
-}
+// The verdict type and the decision function stood here until 2026-09-04 (`open.md` item C).
+// They are `libbench.CalibrationVerdict` and `libbench.RoleCalibration.Decide` now, moved
+// rather than copied: the `tests` package gained a tuned ladder row that day and needs the
+// same rung, and this file is `package librariansrc_test`, which nothing can import. Why the
+// decision is a function apart from the rung at all is unchanged and is stated at its new
+// site.
 
 // TestTheCalibrationRungRefusesAModelItWasNotCalibratedAgainst pins both branches of the
 // rung, offline: no endpoint, no model, no credential, and nothing set in the environment.
@@ -147,11 +98,11 @@ func TestTheCalibrationRungRefusesAModelItWasNotCalibratedAgainst(t *testing.T) 
 		calibrated := rc.Models[0].Model
 		require.Truef(t, rc.Models[0].Verifiable, "role %s's identity is verifiable from configuration", role)
 
-		ran := calibrationDecision(rc, calibrated, testCalibrationPath)
+		ran := rc.Decide(calibrated, testBackendConfigPath, testCalibrationPath)
 		require.Truef(t, ran.Runs, "role %s: the model the registry names is the model it was calibrated against", role)
 		require.Emptyf(t, ran.Missing, "role %s: a run that proceeds reports nothing missing", role)
 
-		refused := calibrationDecision(rc, calibrated+"-but-not-really", testCalibrationPath)
+		refused := rc.Decide(calibrated+"-but-not-really", testBackendConfigPath, testCalibrationPath)
 		require.Falsef(t, refused.Runs, "role %s: a model the registry does not have in scope must not run a tuned row", role)
 		require.Containsf(t, refused.Missing, string(role),
 			"role %s: the refusal names the role, so a reader knows which calibration was missing", role)
@@ -163,7 +114,7 @@ func TestTheCalibrationRungRefusesAModelItWasNotCalibratedAgainst(t *testing.T) 
 	// never made.
 	rr, ok := cal.Role(libbench.RoleReranker)
 	require.True(t, ok)
-	v := calibrationDecision(rr, "whatever-is-answering", testCalibrationPath)
+	v := rr.Decide("whatever-is-answering", testBackendConfigPath, testCalibrationPath)
 	require.True(t, v.Runs, "an identity that cannot be read from configuration does not refuse a run")
 	require.Contains(t, v.Note, "NOT VERIFIABLE", "and it says the comparison was not made")
 }

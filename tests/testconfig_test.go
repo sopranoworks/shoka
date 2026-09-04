@@ -49,6 +49,43 @@ import (
 // path that can be pointed at the deployment's file.
 const testBackendConfigPath = "../internal/librariansrc/testdata/embedder.yaml"
 
+// testBackendConfig resolves the arm this package's gates read, and is the rung under every
+// other one: an ABSENT configuration is a precondition the run lacked (`livegate.Unmet`), an
+// INVALID one is the repository being wrong (`t.Fatalf`). It is the same line
+// `internal/librariansrc/testconfig_test.go` draws, in the same words, for the same file.
+//
+// It was inline in `testConfiguredBackend` until 2026-09-04 (`open.md` item C). It came out
+// because the calibration rung runs BEFORE the head — a row must not ask a backend anything
+// to discover that its patterns are not that backend's — and so needs the arm without walking
+// the ladder to get it.
+func testBackendConfig(t *testing.T, unchecked string) (libbench.Config, string) {
+	t.Helper()
+
+	if _, err := os.Stat(testBackendConfigPath); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			livegate.Unmet(t, fmt.Sprintf(
+				"no test configuration at %s — the repository names no backend for a gate to ask, "+
+					"and the deployment's file is not read to fill the gap",
+				testBackendConfigPath), unchecked)
+		}
+		livegate.Unmet(t, fmt.Sprintf("the test configuration %s could not be stat'd: %v",
+			testBackendConfigPath, err), unchecked)
+	}
+
+	// Past this line the configuration is PRESENT, so what follows is the repository being
+	// wrong rather than a run that could not happen.
+	configs, err := libbench.LoadConfigs(testBackendConfigPath)
+	if err != nil {
+		t.Fatalf("TEST CONFIG INVALID: %s did not load: %v", testBackendConfigPath, err)
+	}
+	if len(configs) != 1 {
+		t.Fatalf("TEST CONFIG INVALID: %s holds %d configs; this reader takes exactly one, so that "+
+			"a file which grows a second arm cannot have its first silently chosen",
+			testBackendConfigPath, len(configs))
+	}
+	return configs[0], testBackendConfigPath
+}
+
 // testConfiguredBackend walks the CHAT ladder over the test configuration and returns the
 // backend, in the shape (`livecfg.Backend`) the gates in this package already consume.
 //
@@ -77,29 +114,7 @@ const testBackendConfigPath = "../internal/librariansrc/testdata/embedder.yaml"
 func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	t.Helper()
 
-	if _, err := os.Stat(testBackendConfigPath); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			livegate.Unmet(t, fmt.Sprintf(
-				"no test configuration at %s — the repository names no backend for a gate to ask, "+
-					"and the deployment's file is not read to fill the gap",
-				testBackendConfigPath), unchecked)
-		}
-		livegate.Unmet(t, fmt.Sprintf("the test configuration %s could not be stat'd: %v",
-			testBackendConfigPath, err), unchecked)
-	}
-
-	// Past this line the configuration is PRESENT, so what follows is the repository being
-	// wrong rather than a run that could not happen.
-	configs, err := libbench.LoadConfigs(testBackendConfigPath)
-	if err != nil {
-		t.Fatalf("TEST CONFIG INVALID: %s did not load: %v", testBackendConfigPath, err)
-	}
-	if len(configs) != 1 {
-		t.Fatalf("TEST CONFIG INVALID: %s holds %d configs; this reader takes exactly one, so that "+
-			"a file which grows a second arm cannot have its first silently chosen",
-			testBackendConfigPath, len(configs))
-	}
-	cfg, source := configs[0], testBackendConfigPath
+	cfg, source := testBackendConfig(t, unchecked)
 
 	if strings.TrimSpace(cfg.Model) == "" {
 		livegate.Unmet(t, fmt.Sprintf("%s names no model, so there is no chat backend to ask", source),
