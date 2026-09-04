@@ -19,10 +19,31 @@ import (
 const embedInputVersion = 1
 
 // Chunk-size derivation constants (portability, per revise-chunking-portability
-// §2.2). maxBytes is NEVER hardcoded — it derives from the configured embedder's
-// input-token limit via a conservative chars-per-token ratio and a safety margin,
-// so the same code yields ~5.5 KB on ollama+nomic (~2048 tok) and ~22 KB on
+// §2.2). maxBytes is NEVER hardcoded — it derives from what the configured embedder
+// answered, so the same code yields ~5.5 KB on ollama+nomic (~2048 tok) and ~22 KB on
 // OpenAI text-embedding-3-large (8191 tok).
+//
+// charsPerToken is the FIRST GUESS, and as of 2026-09-05 it is nothing else.
+//
+// It converts a TOKEN limit into a byte size, and after that date only three rungs
+// hand it one: the endpoint's own metadata, the published-name table, and the blind
+// fallback — the rungs reached when nothing has yet been accepted or refused. The
+// operator's rung states bytes and skips it; a probe that is ACCEPTED reports a byte
+// size the endpoint demonstrably took and skips it; a probe that is REFUSED states a
+// token limit and needs it once, to size the first chunk against a limit nothing has
+// yet sent anything at.
+//
+// It is not replaced by the probe, and that is worth saying because it looks like it
+// could be: the probe is asked ABOUT a size (`ProbeInputCapacity(ctx, blind.MaxBytes)`),
+// and that size is this conversion applied to fallbackMaxTokens. Remove the ratio and
+// the probe has no size to ask about.
+//
+// Where it came from: `design/2026-07-25-embedding-and-semantic-search-findings.md` §7.3,
+// "~3.0 chars/token for heading/path-dense Markdown here" — one corpus, one tokeniser.
+// This project has since measured 1.206 to 4.299 bytes to the token on material it
+// holds, which is open.md BL. What that item is about is not this constant's number; it
+// is that a ratio is a property of the MATERIAL and was being applied where the material
+// is not yet known. Wherever the material IS known — the operator's key — it is gone.
 const (
 	charsPerToken        = 3.0
 	maxBytesSafetyMargin = 0.9
@@ -100,22 +121,32 @@ type inputBound struct {
 //
 // # The ladder
 //
-//  1. `max_input_tokens`. The operator's answer, and it outranks the endpoint: an operator
-//     who set it knows something the endpoint is not saying — a truncating backend, a
-//     shared context, a proxy. It is the FIRST rung, so nothing below it is even asked,
-//     and that is what keeps it no harder to use than it was.
+//  1. `embedding_input_bytes`. The operator's answer, and it outranks the endpoint: an
+//     operator who set it knows something the endpoint is not saying — a truncating
+//     backend, a shared context, a proxy. It is the FIRST rung, so nothing below it is
+//     even asked, and that is what keeps it no harder to use than it was.
+//
+//     It is in BYTES and it is taken UNCONVERTED — this is the only rung that needs no
+//     ratio, because it is the only one whose number was stated in the unit that is
+//     sent. Until 2026-09-05 it was `max_input_tokens` and was multiplied by
+//     charsPerToken and the margin like every other rung, which put the estimate
+//     open.md BL is about in front of the one number nobody had to estimate.
+//
 //  2. The endpoint's own METADATA (llm.InputCapacityAsker.StatedInputCapacity). Nothing is
 //     sent to be embedded. On the backend this was written against it answers nothing —
 //     which is a measurement, not a shortcoming of the read.
+//
 //  3. A PUBLISHED NAME, for a managed API only. This is the former vendor branch, and the
 //     condition it now carries is the one that makes a table legitimate at all: the name
 //     must be a stable identifier, which is what isOfficialEndpoint already decides here.
 //     The 8191 itself lives beside the chat window's table in llm, so there is one home
 //     for "what a vendor publishes about a model" and no second copy.
+//
 //  4. A PROBE (llm.InputCapacityAsker.ProbeInputCapacity), asked about exactly the size
 //     this would otherwise have chunked at. This is the rung the whole change is for: the
 //     endpoint is asked a question at construction instead of being handed a document and
 //     refusing it.
+//
 //  5. The conservative FALLBACK, unchanged, for an endpoint that answered nothing at all.
 //
 // # A wrong answer here is corrected, not fatal
@@ -131,10 +162,12 @@ func deriveInputBound(cfg *VectorIndexConfig) inputBound {
 		return inputBound{MaxBytes: int(float64(toks) * charsPerToken * maxBytesSafetyMargin), Tokens: toks}
 	}
 
-	if cfg.MaxInputTokens > 0 {
-		b := bytesFor(cfg.MaxInputTokens)
-		b.Source = llm.InputSourceConfig
-		return b
+	if cfg.MaxInputBytes > 0 {
+		// No bytesFor: the operator stated bytes, and a margin applied to a stated
+		// value is Shoka sending less than it was told to. Tokens stays 0 because
+		// none was stated — the log line reports what was answered, not what was
+		// inferred from it.
+		return inputBound{MaxBytes: cfg.MaxInputBytes, Source: llm.InputSourceConfig}
 	}
 
 	asker, _ := cfg.Embedder.(llm.InputCapacityAsker)

@@ -428,6 +428,7 @@ a hard load error (the guardrail against committing a secret).
 | `librarian.request_timeout` | duration | no | `90s` | **Ceiling on one model round-trip** of the librarian's tool-call loop — the generation itself. A caller whose own deadline is sooner keeps it: this can only ever cut a call short, never extend one. It applies **per request**, so a loop of eight round-trips gets the ceiling eight times rather than sharing one. An absent, zero or negative value resolves to `90s`; there is deliberately no way to spell *unbounded*, which is the state this key was added (2026-08-21) to end. **The number is your client's patience, not your model's speed.** An agent that gives up does not necessarily tell Shoka — closing or abandoning the connection does not close the tool handler's context, and the MCP session reap waits for an active call rather than cutting it (measured 2026-08-21) — so a generation still running past the point the client gave up is producing an answer nobody can receive, while holding the process-wide rerank gate. Shoka sends no byte of a response until it has an answer, so the client limit that binds is the **first-byte timer: 60 seconds** for a Claude Code MCP tool call to an HTTP server (not the longer 5-minute idle window, and not the ~28-hour wall clock). `90s` is that 60s plus a margin, so Shoka is never the first of the two to give up. **If you raise your client's timeout** (a per-server `timeout` in `.mcp.json`, or `MCP_TOOL_TIMEOUT`), raise this with it, or Shoka will cut calls your client is still waiting on. |
 | `librarian.rerank_url` | string | no | `""` (no reranker) | **The address of a cross-encoder rerank endpoint** — the judge that gets the last word on a hybrid search ranking. It is a **third API shape**, neither chat nor embeddings: the `/v1/rerank` request that llama.cpp, TEI and the hosted rerank APIs share. `librarian.base_url` cannot serve it, which is why this key exists at all — the reranker needs its own address even when it runs on the same host as the chat model. **Absent (the default) means no reranker, not a broken one:** the ranking is its fusion's own order, which is a supported configuration and what every deployment that has never set this key is already running. A configured endpoint that does not answer degrades to that same unreranked order rather than failing the query, and the server logs that it degraded. **Despite living under `librarian:`, it applies to every search** — `search_files` in `hybrid` mode and `ask_the_librarian` rank the same corpus through the same judge. It stays here because this is where it has always been written and moving it would break every existing config for a rename. |
 | `librarian.rerank_model` | string | no | `""` (field omitted) | The model name sent to that endpoint. **Omitted from the request entirely when empty**, because a single-model rerank server needs no model and may reject one; set it only for an endpoint that serves several. Has no effect without `librarian.rerank_url`. |
+| `librarian.rerank_input_bytes` | int | no | `0` (passages sent whole) | **The largest passage Shoka sends that endpoint in one request, in BYTES.** A longer passage is cut at a rune boundary before it is sent. **Absent is the normal case and absent means absent** — passages go whole, which is what every deployment does today. Set it only for a rerank endpoint that refuses or truncates a passage the embedder's chunk bound allows: a refusal there costs the **whole ranking**, because any error from the judge means "keep the order you had", so a bounded passage scored slightly worse is the better of the two outcomes. **What a passage is** matters here: it is a chunk's own text (`internal/storage/search/rerank.go`), and a chunk was cut at the bound derived from the **embedding** endpoint — so until this key existed, one model's limit set another model's request size by accident. Nothing stored depends on it, so **no index is rebuilt**; negative is rejected at load; no effect without `librarian.rerank_url`. |
 
 **Reranking is configured by `rerank_url` alone.** There is no on/off switch: an address
 means a reranker, no address means none. A `librarian.rerank` key existed until 2026-08-22
@@ -677,11 +678,11 @@ semantically related documents even when the query uses different terminology.
 | `librarian.classifier.embedding_model` | string | yes (when enabled) | — | Embedding model id (e.g. `text-embedding-nomic-embed-text-v1.5`, `text-embedding-3-small`). |
 | `librarian.classifier.embedding_base_url` | string | no | parent `librarian.base_url` | Custom endpoint for the embedding API (e.g. `http://localhost:1234/v1` for LM Studio). |
 | `librarian.classifier.in_flight` | int | no | `2` | How many embedding requests Shoka has at this endpoint at once — the number of consumers behind the embedder's queue. A property of the endpoint: one local runner with one parallel slot answers two requests no faster than one; a served model behind a balancer answers more. The default is the smallest count under which the endpoint is never idle between two of Shoka's requests and a question can be in flight beside an index build; it is argued, not measured (`pkg/librarian/llm`, `DefaultEmbedInFlight`). Absent or `0` means the default; negative is rejected at load. |
-| `librarian.classifier.max_input_tokens` | int | no | derived — see below | **Overrides the embedder's input limit**, from which Shoka derives the chunk-size bound (`internal/storage/vectorbuild.go`, `deriveInputBound`). It is the **first rung** of that derivation, so when it is set nothing below it is asked: no metadata read, no probe. **Absent is the normal case** — Shoka asks the endpoint what it will take. Set it only for the two shapes an endpoint cannot be asked about (below). **Changing it rebuilds every index**: the derived bound is a build condition (`BuildConditions.MaxBytes`), so a project's vector index is discarded and rebuilt from scratch when this key changes. |
+| `librarian.classifier.embedding_input_bytes` | int | no | derived — see below | **The largest text Shoka sends the embedding endpoint in one request, in BYTES** — which IS the chunk-size bound (`internal/storage/vectorbuild.go`, `deriveInputBound`). It is the **first rung** of that derivation, so when it is set nothing below it is asked: no metadata read, no probe — and it is used **exactly as written**, with no bytes-per-token ratio and no safety margin, because it is the one rung whose number was stated in the unit that is sent. **Absent is the normal case** — Shoka asks the endpoint what it will take. Set it only for the two shapes an endpoint cannot be asked about (below). **Changing it rebuilds every index**: the derived bound is a build condition (`BuildConditions.MaxBytes`), so a project's vector index is discarded and rebuilt from scratch when this key changes. Negative is rejected at load. It replaces `max_input_tokens`, removed 2026-09-05 — see *Removed keys*. |
 | `librarian.classifier.endpoint_kind` | string | no | auto-classified | **Asserts what kind of endpoint this is** instead of letting Shoka classify it: `official` (a managed API where a published model name is a stable identifier), `local` (an ollama-style endpoint whose weights digest is readable at `/api/tags`), or `unknown` (neither — a same-name weight change cannot be detected). Absent, Shoka classifies by host and by whether a digest can be read (`internal/storage/vectorbuild.go`, `deriveModelIdentity`, `isOfficialEndpoint`). It has two effects: it decides the identity recorded in the index, and it decides whether the published-name rung of the input-bound ladder is eligible at all. **It is yours to set** — only an operator can know that an unrecognised host is in fact a managed API, or that a local runner's digest is not to be trusted — but it feeds the recorded model identity, which is a build condition, so **changing it discards and rebuilds every project's index**. |
 | `librarian.classifier.model_identity` | string | no | derived | **Replaces the whole derived identity string** the index records for the vectors it holds (`deriveModelIdentity`, first branch: an explicit value wins over every classification). Set it where Shoka has warned that identity cannot be guaranteed — `vector index: embedder identity cannot be guaranteed for this endpoint` — and you need a weight change to be noticed: change this string and every index is rebuilt against the new weights. That is what it is for, and it is why it is **yours to set** rather than internal: the code cannot know that the bytes behind a name changed, and a rebuild is the correct answer when they did. Any change is a build-condition change, so **it discards and rebuilds every project's index**. |
 
-##### `max_input_tokens` — what it is for, and how you know you need it
+##### `embedding_input_bytes` — what it is for, and how you know you need it
 
 Shoka does not guess the embedder's input limit: at configuration time it **asks** —
 the endpoint's own metadata first, then a published-name table for a managed API, then a
@@ -689,7 +690,7 @@ probe at exactly the size it would otherwise chunk at, and only then a conservat
 fallback. Which rung answered is logged once per configuration:
 
 ```
-level=INFO msg="vector index: the embedder's input bound" max_bytes=… source=… max_input_tokens=…
+level=INFO msg="vector index: the embedder's input bound" max_bytes=… source=… stated_tokens=…
 ```
 
 `source` names the rung (`config`, `api`, `table`, `refusal`, `accepted`, `fallback`), and
@@ -721,6 +722,15 @@ exception, because in both of them the endpoint cannot be asked:
 backend you run — its context, its batching, its truncation point — and no number written
 here could be right for another one. Shoka's own derivation is what to use whenever the
 backend can answer at all; this key is for when it cannot.
+
+**It is in bytes, and that is the whole reason it replaced `max_input_tokens`.** What Shoka
+sends is bytes: the splitter cuts bytes and the embedder is handed a string. A token limit
+has to be multiplied by a bytes-per-token ratio to become one, and that ratio is a property
+of your **material**, not of your endpoint — Shoka has measured between 1.206 and 4.299
+bytes per token on documents it actually holds, a factor of 3.6. Converting at this
+boundary would take the one number you know exactly and degrade it by a guess. So you state
+the size you want sent, and nothing adjusts it; the ratio survives only on the rungs where
+the endpoint answered in tokens and no text has yet been sent.
 
 Per-project vector indices are stored as `<base_dir>/<namespace>/<project>.vector.db`
 (a derivative sibling like the catalog and search index). They are disposable: a model
@@ -777,6 +787,36 @@ Strict decoding has a consequence for upgrades: a key that was **valid in an old
 release and no longer exists** is an unknown key, and an unknown key is a hard load
 error. The server does not start, and it names the key and its line. Run
 `--config-check` before the restart, not after.
+
+**`librarian.classifier.max_input_tokens` (removed 2026-09-05).** It overrode the
+embedder's input limit **in tokens**, and Shoka multiplied it by an assumed 3.0 bytes per
+token and a 0.9 safety margin to get the byte bound it actually chunks and sends at. Two
+things were wrong with it. The **name** said neither which model it governs nor how it
+differs from the chat window — a backend field of exactly that spelling (`max_input_tokens`
+on Anthropic's models endpoint) is a **chat context window**, so one word meant two models'
+limits. And the **unit** put an estimate in front of the one number an operator states
+exactly: the bytes-per-token ratio is a property of your material, measured between 1.206
+and 4.299 on Shoka's own corpora.
+
+```
+config check failed: parse config YAML: yaml: unmarshal errors:
+  line 47: field max_input_tokens not found in type config.ClassifierConfig
+```
+
+**Rename it to `embedding_input_bytes` and convert the value**, if you want the identical
+bound:
+
+```
+embedding_input_bytes = round(max_input_tokens × 3.0 × 0.9)
+```
+
+so `512` becomes `1382`, `2048` becomes `5529`, `4096` becomes `11059`. That is the
+arithmetic the old key performed, written out — it is a migration, not a recommendation.
+**If you know your endpoint's real limit, state the bytes you want sent instead**; that is
+what the new key is for, and no ratio is applied to it. A converted value produces the same
+`BuildConditions.MaxBytes` as before, so **nothing is rebuilt**; a different value is a
+build-condition change and every project's vector index is discarded and rebuilt. A
+deployment that never set the key is unaffected either way.
 
 **`librarian.classifier.min_similarity` (removed 2026-09-04).** It was a query-time
 cosine floor: a file whose best-matching chunk sat below it was discarded by the vector

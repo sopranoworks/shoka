@@ -424,8 +424,14 @@ func (o *Owner) installJudge(cfg *config.Config, next *State) {
 	// A judge is addressed by URL alone; NewHTTPCrossEncoder returns a typed nil for an
 	// empty one, which the branch above has already excluded, so what reaches the store
 	// is a judge or nothing and never an interface holding nil.
+	// The judge's own passage bound, from the judge's own key. It is the rerank
+	// endpoint's property and it travels with the client that addresses it, the way
+	// in_flight travels with the embedder's queue — and NOT with the chunk bound,
+	// which is the embedding endpoint's number and was bounding this model's requests
+	// by accident (a passage is a chunk's text).
 	o.store.SetRerankJudge(librarian.NewHTTPCrossEncoder(
-		strings.TrimSpace(cfg.Librarian.RerankURL), next.JudgeModel))
+		strings.TrimSpace(cfg.Librarian.RerankURL), next.JudgeModel,
+		cfg.Librarian.RerankInputBytes))
 }
 
 // installClassifier builds the classifier's embedder and installs the vector index it
@@ -450,13 +456,13 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 		return
 	}
 	o.store.SetVectorConfig(&storage.VectorIndexConfig{
-		Embedder:       emb,
-		Model:          ec.Model,
-		Provider:       ec.Provider,
-		BaseURL:        ec.BaseURL,
-		MaxInputTokens: cc.MaxInputTokens,
-		EndpointKind:   cc.EndpointKind,
-		ModelIdentity:  cc.ModelIdentity,
+		Embedder:      emb,
+		Model:         ec.Model,
+		Provider:      ec.Provider,
+		BaseURL:       ec.BaseURL,
+		MaxInputBytes: cc.EmbeddingInputBytes,
+		EndpointKind:  cc.EndpointKind,
+		ModelIdentity: cc.ModelIdentity,
 	})
 	o.retireClassifier(emb)
 	o.store.StartVectorWorker(ctx, vectorSweepInterval)

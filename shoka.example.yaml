@@ -464,6 +464,29 @@ catalog: {}
 #                                      # and may reject one. Set it only for an
 #                                      # endpoint serving several. No effect without
 #                                      # rerank_url.
+#   rerank_input_bytes: 0
+#                                      # (int, optional) The largest PASSAGE sent to
+#                                      # the rerank endpoint in one request, in
+#                                      # BYTES. A longer one is cut at a rune
+#                                      # boundary before it is sent.
+#                                      # ABSENT (the normal case, and what every
+#                                      # deployment does today) => passages go
+#                                      # WHOLE. Set it only for a rerank endpoint
+#                                      # that refuses or truncates a passage the
+#                                      # embedder's chunk bound allows: a refusal
+#                                      # costs the WHOLE ranking, because any error
+#                                      # from the judge means "keep the order you
+#                                      # had".
+#                                      # What a passage IS: a chunk's own text, so
+#                                      # until this key existed the reranker's
+#                                      # request size was set by the EMBEDDING
+#                                      # endpoint's derived bound — a different
+#                                      # model's limit, by accident.
+#                                      # WHAT TO SET IT TO IS NOT WRITTEN HERE: the
+#                                      # number belongs to the rerank endpoint you
+#                                      # run. Negative is rejected at load; nothing
+#                                      # stored depends on it, so no index is
+#                                      # rebuilt. No effect without rerank_url.
 #
 # There was also a `rerank:` bool here until 2026-08-22. It is REMOVED, and because
 # decoding is strict a config file that still carries it FAILS TO START. See
@@ -545,14 +568,16 @@ catalog: {}
 #
 # --- The chunk-index keys. All optional; ALL OF THEM ARE ORDINARILY LEFT UNSET. ---
 #
-#   max_input_tokens: 0         # (int, optional) OVERRIDE of the embedder's input limit, from
-#                               # which the chunk-size bound is derived. Absent (the normal
-#                               # case) Shoka ASKS the endpoint: its own metadata, then a
-#                               # published-name table for a managed API, then a probe at the
-#                               # size it would otherwise chunk at, then a conservative
-#                               # fallback. The rung that answered is logged once per
-#                               # configuration ("vector index: the embedder's input bound",
-#                               # source=config|api|table|refusal|accepted|fallback).
+#   embedding_input_bytes: 0    # (int, optional) OVERRIDE of the largest text sent to the
+#                               # EMBEDDING endpoint in one request, in BYTES. It IS the
+#                               # chunk-size bound, used exactly as written — no
+#                               # bytes-per-token ratio, no safety margin.
+#                               # Absent (the normal case) Shoka ASKS the endpoint: its own
+#                               # metadata, then a published-name table for a managed API,
+#                               # then a probe at the size it would otherwise chunk at, then
+#                               # a conservative fallback. The rung that answered is logged
+#                               # once per configuration ("vector index: the embedder's input
+#                               # bound", source=config|api|table|refusal|accepted|fallback).
 #                               # Set it ONLY for the two shapes the endpoint cannot be asked
 #                               # about: a refusal that states a physical BATCH SIZE rather
 #                               # than a context (nothing may be derived from that number, so
@@ -566,7 +591,12 @@ catalog: {}
 #                               # number belongs to the backend you run, and no value written
 #                               # in this file could be right for another one.
 #                               # It is a BUILD CONDITION: changing it discards and rebuilds
-#                               # every project's vector index.
+#                               # every project's vector index. Negative is rejected at load.
+#                               # (It REPLACES max_input_tokens, removed 2026-09-05, which
+#                               # was in tokens and was multiplied by an assumed 3.0 bytes per
+#                               # token and a 0.9 margin. A config still carrying that key is
+#                               # rejected; docs/OPERATIONS.md, "Removed keys", has the
+#                               # arithmetic for keeping the same bound.)
 #                               # See docs/OPERATIONS.md, "Classifier (semantic vector search)".
 #                               # (min_similarity was REMOVED 2026-09-04: the product holds
 #                               # no cosine floor; the caller picks a coarse band —

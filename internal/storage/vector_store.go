@@ -25,8 +25,8 @@ import (
 //
 // The fields below Dimensions carry the portability + identity inputs
 // (revise-chunking-portability, refine-model-identity): Provider/BaseURL identify
-// the backend; MaxInputTokens overrides the derived chunk-size bound (0 = derive
-// per provider); EndpointKind / ModelIdentity let the operator assert model identity
+// the backend; MaxInputBytes overrides the derived chunk-size bound (0 = ask the
+// endpoint); EndpointKind / ModelIdentity let the operator assert model identity
 // explicitly rather than relying on Shoka's auto-classification.
 //
 // There is no similarity floor here any more (2026-09-04, open.md H). The store held one
@@ -39,11 +39,19 @@ type VectorIndexConfig struct {
 	Model      string
 	Dimensions int // 0 = determine lazily from first embed response
 
-	Provider       string
-	BaseURL        string
-	MaxInputTokens int
-	EndpointKind   string // "" | "official" | "local" | "unknown"
-	ModelIdentity  string // "" = derive
+	Provider string
+	BaseURL  string
+	// MaxInputBytes is the operator's own bound, in BYTES, on the largest text sent
+	// to this endpoint in one request — librarian.classifier.embedding_input_bytes.
+	// It is rung 1 of deriveInputBound and it is used exactly as written: no ratio,
+	// no margin. 0 means the ladder asks the endpoint.
+	//
+	// It was MaxInputTokens until 2026-09-05, and the conversion that stood here
+	// (tokens x charsPerToken x maxBytesSafetyMargin) was the estimate open.md BL is
+	// about, applied to the one number an operator states exactly.
+	MaxInputBytes int
+	EndpointKind  string // "" | "official" | "local" | "unknown"
+	ModelIdentity string // "" = derive
 }
 
 // vectorPath returns a project's vector index DB path:
@@ -104,9 +112,14 @@ func (s *FSGitStorage) SetVectorConfig(cfg *VectorIndexConfig) {
 	// Which rung of deriveInputBound's ladder supplied the bound, said once per
 	// configuration. A bound that is wrong is diagnosed by knowing where it came from,
 	// and "fallback" here is the reading that means nobody asked and nobody answered.
+	//
+	// `stated_tokens` was `max_input_tokens` until 2026-09-05, which named a
+	// configuration key — so a reader could take it for what they had set when it is
+	// the TOKEN LIMIT some rung stated, and 0 whenever no rung stated one (which the
+	// operator's own rung, now in bytes, never does).
 	if cfg != nil {
 		s.log().Info("vector index: the embedder's input bound",
-			"max_bytes", bound.MaxBytes, "source", bound.Source, "max_input_tokens", bound.Tokens)
+			"max_bytes", bound.MaxBytes, "source", bound.Source, "stated_tokens", bound.Tokens)
 	}
 
 	// One-time WARN when identity cannot be guaranteed (unrecognized endpoint):

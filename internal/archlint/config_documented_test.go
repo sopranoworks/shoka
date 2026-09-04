@@ -14,10 +14,11 @@ import (
 
 // A configurable key must be named where an operator configures (2026-09-02, AB §4).
 //
-// `max_input_tokens` is the only remedy for two shapes an embedding endpoint cannot be
-// asked about — a refusal that states a physical batch size, and an endpoint that
-// truncates silently and answers 200 — and it appeared in NO `.yaml` and NO `.md` in this
-// repository. It existed in a struct tag. `min_similarity`, `endpoint_kind`,
+// `embedding_input_bytes` — `max_input_tokens` when this was written, renamed and put into
+// bytes 2026-09-05 — is the only remedy for two shapes an embedding endpoint cannot be
+// asked about: a refusal that states a physical batch size, and an endpoint that truncates
+// silently and answers 200. It appeared in NO `.yaml` and NO `.md` in this repository. It
+// existed in a struct tag. `min_similarity`, `endpoint_kind`,
 // `model_identity`, `librarian.context_tokens` and `librarian.temperature` were in the
 // same state, which is the point: the reason AB exists is that NOTHING NOTICED. A key was
 // added to the config struct and no gate required it to appear anywhere an operator
@@ -54,7 +55,7 @@ import (
 // The residue is filed as its own item instead.
 //
 // The operations document is where a key that needs explaining is explained, and
-// `max_input_tokens` is documented in both. That is a judgement per key, and it is not
+// `embedding_input_bytes` is documented in both. That is a judgement per key, and it is not
 // something a scanner can decide; what a scanner can decide is whether the key exists in
 // the reference at all, and that is what this does.
 //

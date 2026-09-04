@@ -38,7 +38,7 @@ func TestVectorInvalidation_Rebuilds(t *testing.T) {
 		wantRebuild bool
 	}{
 		{"max_bytes change rebuilds", func(e *fakeEmbedder) *VectorIndexConfig {
-			return &VectorIndexConfig{Embedder: e, Model: "test-model", Dimensions: 4, MaxInputTokens: 9000}
+			return &VectorIndexConfig{Embedder: e, Model: "test-model", Dimensions: 4, MaxInputBytes: 9000}
 		}, true},
 		{"model_identity change rebuilds", func(e *fakeEmbedder) *VectorIndexConfig {
 			return &VectorIndexConfig{Embedder: e, Model: "test-model", Dimensions: 4, ModelIdentity: "pinned-different"}

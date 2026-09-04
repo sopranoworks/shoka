@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // A cross-encoder is a THIRD API shape, and that is the whole reason this file exists.
@@ -101,9 +102,10 @@ func releaseRerankGate() { <-rerankGate }
 // dimension is deliberately unused. The model field is sent only when configured,
 // because a single-model server rejects or ignores it.
 type HTTPCrossEncoder struct {
-	url    string
-	model  string
-	client *http.Client
+	url      string
+	model    string
+	maxBytes int
+	client   *http.Client
 }
 
 // NewHTTPCrossEncoder returns a client for url, or nil when url is empty.
@@ -112,15 +114,59 @@ type HTTPCrossEncoder struct {
 // representable, and the caller's check is then `if ce != nil`, with no second flag to
 // keep in sync with the first. A constructor that returned a non-nil client which always
 // errored would turn a missing configuration into a degraded query.
-func NewHTTPCrossEncoder(url, model string) CrossEncoder {
+//
+// # maxPassageBytes, and why it is optional here
+//
+// It is librarian.rerank_input_bytes: the largest passage this endpoint is sent in one
+// request, in bytes, or absent. Absent is what every caller but the configuration owner
+// means, and absent means absent — the passage goes whole, which is what this client has
+// always done.
+//
+// It is variadic rather than a third parameter, and that is a trade rather than a
+// convenience. A required parameter is the shape a compiler enforces, and it would put
+// forty-two test call sites and four production ones in the commit that adds one
+// configuration key. What bounds the cost of the softer shape is that this constructor
+// is already held to ONE production caller outside libbench
+// (internal/archlint/one_owner_test.go, TestTheRankingJudgeIsInstalledByItsOwnerOnly),
+// so there is exactly one place a bound could be forgotten and a standing check names it.
+// Only the first value is read; more than one is a caller error and the rest are ignored.
+func NewHTTPCrossEncoder(url, model string, maxPassageBytes ...int) CrossEncoder {
 	if strings.TrimSpace(url) == "" {
 		return nil
 	}
-	return &HTTPCrossEncoder{
-		url:    strings.TrimSpace(url),
-		model:  strings.TrimSpace(model),
-		client: &http.Client{Timeout: crossEncoderTimeout},
+	limit := 0
+	if len(maxPassageBytes) > 0 && maxPassageBytes[0] > 0 {
+		limit = maxPassageBytes[0]
 	}
+	return &HTTPCrossEncoder{
+		url:      strings.TrimSpace(url),
+		model:    strings.TrimSpace(model),
+		maxBytes: limit,
+		client:   &http.Client{Timeout: crossEncoderTimeout},
+	}
+}
+
+// bound cuts a passage to the configured byte limit at a RUNE boundary, or returns it
+// unchanged when there is no limit or it already fits.
+//
+// A rune boundary for the reason the splitter has one (internal/chunking, linesplit.go,
+// TestAnIndivisibleRuneIsNeverCut): half a rune is not text, and an endpoint tokenises
+// bytes. Cutting from the HEAD keeps the beginning of the passage, which is where a
+// chunk's heading and its topical anchor are.
+//
+// What it costs when it fires is stated rather than hidden: the judge scores a prefix and
+// the tail is not read. That is a worse score than the whole passage would have got, and
+// it is better than the alternative — a refusal fails the WHOLE ranking, since the
+// judge's contract is that any error means "keep the order you had" (see Rerank).
+func (c *HTTPCrossEncoder) bound(p string) string {
+	if c.maxBytes <= 0 || len(p) <= c.maxBytes {
+		return p
+	}
+	end := c.maxBytes
+	for end > 0 && !utf8.RuneStart(p[end]) {
+		end--
+	}
+	return p[:end]
 }
 
 // Endpoint reports the configured address, for logs and traces. It never returns a
@@ -210,13 +256,16 @@ func (c *HTTPCrossEncoder) Rerank(ctx context.Context, query string, passages []
 	defer releaseRerankGate()
 	out := make([]float64, len(passages))
 	for i, p := range passages {
-		score, err := c.scorePair(ctx, query, p)
+		score, err := c.scorePair(ctx, query, c.bound(p))
 		if err != nil {
 			return nil, fmt.Errorf("rerank %s: passage %d of %d: %w", c.url, i+1, len(passages), err)
 		}
 		out[i] = score
 	}
-	if err := c.verify(ctx, query, passages[0], out[0]); err != nil {
+	// The verification re-reads the pair that was SENT, not the one that was given: a
+	// bounded passage and its whole form are different pairs, and comparing scores of
+	// two different pairs would report company that never happened.
+	if err := c.verify(ctx, query, c.bound(passages[0]), out[0]); err != nil {
 		return nil, err
 	}
 	return out, nil
