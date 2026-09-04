@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/librarian"
@@ -43,18 +44,46 @@ var librarianE2ERan atomic.Bool
 // of three rows of its sweep, and a skip there is counted as a pass; that is the
 // exact accounting this rule exists to stop. Residency is read before any
 // generation: this test does not load a model.
+//
+// # It is TUNED to the LLM role — 2026-09-04, open.md item C
+//
+// The activation plan called this row GENERAL — model-independent — for as long as the
+// registry has existed, and its leak assertion is one family of chat templates' syntax.
+// Measured against the committed catalogue, three uncatalogued scaffolding spellings
+// (`<start_of_turn>`, `[INST]`/`</s>`, bare `<s>`/`</s>`) are not seen at all, and a fourth
+// is seen only because ChatML happens to spell its markers in the `<|…|>` shape the harmony
+// sweep was anchored on. A row that cannot fail for a model outside the catalogue is not
+// general; it is silent.
+//
+// So it is registered in `internal/librariansrc/testdata/calibration.yaml`, once per model in
+// scope, under the LLM role's `control-token-leak` property — the property whose own text
+// already said this: the PROPERTY carries over to another model, the PATTERNS do not. The
+// consequence is stated rather than escaped: on an arm naming a model nothing has in scope
+// the WHOLE row refuses, its general half with it, which is the bargain every case-graded
+// ladder row already makes.
 func TestLibrarianE2E_MCP(t *testing.T) {
 	if !librarianE2ERan.CompareAndSwap(false, true) {
 		t.Skip("librarian E2E already exercised once in this process")
 	}
+
+	const unchecked = "the complete MCP round-trip for ask_the_librarian: HTTP transport, " +
+		"the production tool handler, librariansrc.Corpus over FSGitStorage, and a real LLM call"
+
+	// THE CALIBRATION RUNG, first — 2026-09-04, open.md item C. This row's leak assertion
+	// (assertNoControlTokenLeak, below) is one chat template's syntax read out of a catalogue
+	// of the templates that have been measured, so against a model in neither of them it
+	// cannot fail: it is not a general check that happens to use patterns, it is a check with
+	// nothing to ask. So the row declares itself tuned to the LLM role and refuses a model it
+	// was not calibrated against, rather than passing silently and calling that a result.
+	// It is applied BEFORE the head so no request is issued to discover it.
+	requireCalibrated(t, libbench.RoleLLM, unchecked)
 
 	// The REPOSITORY'S OWN test configuration as of 2026-08-28, not `livecfg`'s reading of
 	// the deployment's file: `manifest/never.md` forbids a test to read that file, so from
 	// 2026-08-20 this gate failed on its first rung in every session for a reason that had
 	// nothing to do with the round-trip it measures. Same rungs, same order — see
 	// testconfig_test.go.
-	backend := testConfiguredBackend(t, "the complete MCP round-trip for ask_the_librarian: HTTP transport, "+
-		"the production tool handler, librariansrc.Corpus over FSGitStorage, and a real LLM call")
+	backend := testConfiguredBackend(t, unchecked)
 
 	// --- Storage + corpus ---
 	s, err := storage.NewFSGitStorage(t.TempDir())
