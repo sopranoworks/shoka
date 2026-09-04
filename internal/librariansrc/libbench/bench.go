@@ -38,15 +38,24 @@ import (
 // the outcome is here, so a config change can never masquerade as a regression
 // (the confound guard, design §1b). EffectiveCtx is measured (probed), not set.
 type Config struct {
-	Name         string  `yaml:"name" json:"name"`
-	Provider     string  `yaml:"provider" json:"provider"`
-	BaseURL      string  `yaml:"base_url" json:"base_url"`
-	Model        string  `yaml:"model" json:"model"`
-	EmbedModel   string  `yaml:"embed_model" json:"embed_model"`
-	MaxSteps     int     `yaml:"max_steps" json:"max_steps"`
-	Temperature  float64 `yaml:"temperature" json:"temperature"`
-	SystemSuffix string  `yaml:"system_suffix" json:"system_suffix"`
-	Vector       bool    `yaml:"vector" json:"vector"`
+	Name       string `yaml:"name" json:"name"`
+	Provider   string `yaml:"provider" json:"provider"`
+	BaseURL    string `yaml:"base_url" json:"base_url"`
+	Model      string `yaml:"model" json:"model"`
+	EmbedModel string `yaml:"embed_model" json:"embed_model"`
+	// EmbedInputTokens states the embedding endpoint's input limit for this run instead
+	// of letting the store's ladder derive it (storage.VectorIndexConfig.MaxInputTokens,
+	// rung 1 — the operator's own answer). In TOKENS, spent at the ceiling: a token spans
+	// at least one byte, so it chunks at that many bytes.
+	//
+	// Zero, the default, changes nothing: the ladder asks the endpoint as it always has.
+	// It exists for a fixture whose claim depends on how its corpus is CUT — a pin that
+	// needs one chunk per document cannot leave that to a fallback that moves.
+	EmbedInputTokens int     `yaml:"embed_input_tokens" json:"embed_input_tokens"`
+	MaxSteps         int     `yaml:"max_steps" json:"max_steps"`
+	Temperature      float64 `yaml:"temperature" json:"temperature"`
+	SystemSuffix     string  `yaml:"system_suffix" json:"system_suffix"`
+	Vector           bool    `yaml:"vector" json:"vector"`
 	// RerankURL addresses a dedicated cross-encoder rerank endpoint. Empty — the
 	// default — means no cross-encoder, and the trial is exactly the trial that ran
 	// before this field existed.

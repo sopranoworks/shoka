@@ -23,8 +23,9 @@ import (
 //
 // # What went wrong
 //
-// `deriveMaxBytes` bounds a chunk from `fallbackMaxTokens × charsPerToken × margin`, and
-// both factors are assumptions about an endpoint that was never asked. Measured against a
+// `deriveMaxBytes` bounded a chunk from `fallbackMaxTokens × charsPerToken × margin` (it is
+// `fallbackMaxTokens` alone since 2026-09-05, the ceiling having replaced the ratio), and
+// every factor there is an assumption about an endpoint that was never asked. Measured against a
 // real 113-document project on the configured backend: the assumption is 2048 tokens, the
 // endpoint serves 512, every chunk is refused, three consecutive refusals abort the project
 // sweep, and NOTHING indexes. The endpoint states its context in the refusal; nothing read
@@ -267,13 +268,17 @@ func TestVectorIndex_TheNarrowingUsesTheLengthOfTheTextThatWasRefused(t *testing
 // are the shapes that exist. So the file is retried at halved widths now, and what decides
 // whether it INDEXES is arithmetic rather than spelling.
 //
-// This fixture is the case where the arithmetic does not reach: the endpoint takes 360 bytes
-// and three halvings of the derived bound reach 691, so every attempt is refused and the
+// This fixture is the case where the arithmetic does not reach: the endpoint takes 180 bytes
+// and three halvings of the derived bound reach 256, so every attempt is refused and the
 // file fails as it did — having spent the bounded attempts, which is the price stated in
 // embedNarrowed's comment. narrowandretry_test.go is the same endpoint with a limit the
 // halving reaches, where the file indexes.
+//
+// maxTokens was 120 until 2026-09-05, against a derived bound of 5529 whose eighth was 691.
+// The bound is 2048 now, so the endpoint's limit moves with it and the pose is unchanged:
+// an eighth of the bound is still past what this endpoint takes.
 func TestVectorIndex_AnEndpointThatStatesNothingIsRetriedAndStillMayFail(t *testing.T) {
-	e := &limitedEmbedder{maxTokens: 120, bytesPerToken: 3, dims: 8, silent: true}
+	e := &limitedEmbedder{maxTokens: 60, bytesPerToken: 3, dims: 8, silent: true}
 	files := map[string]string{"a.md": oversizedDoc("alpha", 2, 60, 40)}
 	s := narrowStore(t, e, files)
 	before := s.vectorMaxBytes()

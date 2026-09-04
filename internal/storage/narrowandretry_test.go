@@ -149,7 +149,11 @@ func TestNarrowAndRetry_TheWidthRuleHalvesAndTakesAHintOnlyWhenItNarrows(t *test
 // taken — so the fixture asserts something about the loop and not only about its first step.
 func bareRefusalProject(t *testing.T) (*FSGitStorage, *limitedEmbedder, map[string]string) {
 	t.Helper()
-	e := &limitedEmbedder{maxTokens: 700, bytesPerToken: 3, dims: 8, bare: true}
+	// maxTokens was 700 until 2026-09-05, posed against a derived bound of 5529. The
+	// bound is 2048 now (the ceiling replaced the bytes-per-token ratio), so the
+	// endpoint's limit moves with it to keep the same three-way pose the requires below
+	// state: past the bound, past its first halving, inside its second.
+	e := &limitedEmbedder{maxTokens: 250, bytesPerToken: 3, dims: 8, bare: true}
 	files := map[string]string{
 		"long.md":  oversizedDoc("alpha", 3, 60, 40),
 		"short.md": "# Short\n\nA document the endpoint takes whole.\n",
@@ -308,12 +312,14 @@ func TestNarrowAndRetry_TheWinningWindowOfAnUnguidedNarrowingReachesR(t *testing
 // whole value of keeping the hint, and it is all the hint does.
 //
 // The document is ONE chunk on purpose, so that the second request the endpoint sees is the
-// first RETRY and not the next chunk of the first pass.
+// first RETRY and not the next chunk of the first pass. It was 40 lines until 2026-09-05,
+// when the derived bound fell from 5529 to 2048 and 40 lines became three chunks; the line
+// count is what keeps the fixture posed, and the require below is what says so.
 func TestNarrowAndRetry_AStatedLimitIsTakenAtTheFirstRetryRatherThanAHalving(t *testing.T) {
 	e := &limitedEmbedder{maxTokens: 120, bytesPerToken: 3, dims: 8}
 	var body strings.Builder
 	body.WriteString("# alpha\n\n")
-	for l := 0; l < 40; l++ {
+	for l := 0; l < 30; l++ {
 		body.WriteString(strings.Repeat(fmt.Sprintf("alpha%d ", l), 7))
 		body.WriteString("\n")
 	}

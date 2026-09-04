@@ -20,7 +20,7 @@ import (
 // chunks carried ONE window — because the condition never arose.
 //
 // The condition is an endpoint that REFUSES a chunk. It cannot be arranged in the
-// configuration: `embedding_input_bytes` is the operator's override of the derived bound,
+// configuration: `embedding_input_tokens` is the operator's override of the derived bound,
 // and setting it to force a refusal measures a state no deployment is in. So it belongs in the
 // corpus, and this is where a corpus's stated properties live.
 //
@@ -33,14 +33,23 @@ import (
 //
 // What a long line DOES do is force a run of chunks at the FULL budget with no natural
 // break — prose sections are mostly far smaller — and what then decides whether the
-// endpoint refuses one is how many TOKENS those bytes are. That is the quantity Shoka
-// assumes at `charsPerToken` and never measures, and it is the one a corpus can state:
+// endpoint refuses one is how many TOKENS those bytes are. That was the quantity Shoka
+// assumed at `charsPerToken` and never measured, and it is the one a corpus can state:
 //
 //   - Ordinary English is roughly four bytes to the token, so a full-budget chunk of prose
 //     is well inside any plausible context.
 //   - A word-piece tokeniser isolates every punctuation character as its own token —
 //     that is what its basic tokenisation step does before any sub-word matching — so a
 //     run of punctuation is ONE TOKEN PER BYTE, which is the ceiling for any input.
+//
+// That last line is the argument the whole derivation adopted on 2026-09-05: one token per
+// byte is the ceiling for any input, so a bound of N tokens is met by sending N bytes, and
+// `charsPerToken` is gone (internal/storage/vectorbuild.go). It has a consequence here that
+// is worth stating rather than discovering. Where the bound is a real token limit, a chunk
+// cut at it can no longer exceed it however dense the material, so density alone will not
+// produce the refusal this generator is for. What is left that can: a rung that OVERSTATES
+// the limit (the published-name table, the blind fallback, a truncating backend), a refusal
+// about a physical batch rather than a context, and a tokeniser's zero-byte special tokens.
 //
 // So the line alternates a content word drawn from the document's OWN text with a fixed run
 // of punctuation. The punctuation is what makes the chunk dense; the words are what keep it

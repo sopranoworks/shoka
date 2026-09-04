@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
@@ -154,6 +155,19 @@ func TestSpread_SeparatesARedundantAnswerFromADiverseOne(t *testing.T) {
 // is read off R itself), and the wrong-set and zeroed-first-row breaks move
 // the figure off the value the answer's own rows imply, which the equality
 // here catches on every answer at once.
+// spreadPinInputTokens is the input bound the graded pin STATES for its corpus, in tokens,
+// and so the bytes it chunks at (a token spans at least one byte; deriveInputBound converts
+// at that ceiling).
+//
+// It is a POSE, not a measurement: it is large enough that this corpus's documents are
+// chunked by their headings alone, which the require in gradedPin holds document by
+// document. It is stated because the alternative is inheriting whatever the ladder falls
+// back to, and on 2026-09-05 that moved from 5529 bytes to 2048 — re-cutting THIRTY of this
+// pin's sixty documents, unevenly, on an axis the pin does not vary. The separation it
+// asserts survived per seed and stopped being disjoint across seeds, which is a background
+// that is no longer one population.
+const spreadPinInputTokens = 8192
+
 func TestSpread_TheAnswersFigureSeparatesAFewRestatementsFromNone(t *testing.T) {
 	ctx := context.Background()
 
@@ -191,7 +205,21 @@ func TestSpread_TheAnswersFigureSeparatesAFewRestatementsFromNone(t *testing.T) 
 		require.NoError(t, err)
 		require.Len(t, corpus.Questions, 1)
 		require.True(t, corpus.Questions[0].Answerable)
-		cfg := Config{Vector: true, EmbedModel: "pin-tf-256"}
+		//   - ONE CHUNK BOUND, stated by the stand-in rather than inherited. The
+		//     bound decides whether a document is one chunk or several, and a
+		//     document cut into several is a different population from one that is
+		//     not. The require below is the pose: at this bound no document gains a
+		//     chunk it would not have at any bound at all.
+		cfg := Config{Vector: true, EmbedModel: "pin-tf-256", EmbedInputTokens: spreadPinInputTokens}
+		for _, d := range corpus.Docs {
+			txt := d.Text()
+			require.Equal(t,
+				len(chunking.SplitHeadings(txt, 1<<20)),
+				len(chunking.SplitHeadings(txt, spreadPinInputTokens)),
+				"the fixture is not posed: %s is sub-split at the pin's bound (%d), so the "+
+					"background is not one population and the spread carries the chunker's "+
+					"structure as well as the answer's", d.Path, spreadPinInputTokens)
+		}
 		ic, err := buildIndexedCorpus(context.Background(), cfg, corpus,
 			nil, llm.Embedder(spreadTFEmbedder{dims: 256}), 5*time.Minute, nil)
 		require.NoError(t, err)

@@ -464,11 +464,15 @@ catalog: {}
 #                                      # and may reject one. Set it only for an
 #                                      # endpoint serving several. No effect without
 #                                      # rerank_url.
-#   rerank_input_bytes: 0
+#   rerank_input_tokens: 0
 #                                      # (int, optional) The largest PASSAGE sent to
 #                                      # the rerank endpoint in one request, in
-#                                      # BYTES. A longer one is cut at a rune
+#                                      # TOKENS. A longer one is cut at a rune
 #                                      # boundary before it is sent.
+#                                      # Tokens, and no ratio: a token spans at
+#                                      # least one byte, so a passage of at most N
+#                                      # bytes is at most N tokens. Shoka cuts at N
+#                                      # bytes, which satisfies N tokens exactly.
 #                                      # ABSENT (the normal case, and what every
 #                                      # deployment does today) => passages go
 #                                      # WHOLE. Set it only for a rerank endpoint
@@ -568,10 +572,12 @@ catalog: {}
 #
 # --- The chunk-index keys. All optional; ALL OF THEM ARE ORDINARILY LEFT UNSET. ---
 #
-#   embedding_input_bytes: 0    # (int, optional) OVERRIDE of the largest text sent to the
-#                               # EMBEDDING endpoint in one request, in BYTES. It IS the
-#                               # chunk-size bound, used exactly as written — no
-#                               # bytes-per-token ratio, no safety margin.
+#   embedding_input_tokens: 0   # (int, optional) OVERRIDE of the largest text sent to the
+#                               # EMBEDDING endpoint in one request, in TOKENS. It IS the
+#                               # chunk-size bound. No bytes-per-token ratio and no safety
+#                               # margin: a token spans at least one byte, so N tokens is
+#                               # satisfied by chunking at N BYTES, exactly. That ceiling is
+#                               # what every rung of the derivation below uses too.
 #                               # Absent (the normal case) Shoka ASKS the endpoint: its own
 #                               # metadata, then a published-name table for a managed API,
 #                               # then a probe at the size it would otherwise chunk at, then
@@ -592,11 +598,12 @@ catalog: {}
 #                               # in this file could be right for another one.
 #                               # It is a BUILD CONDITION: changing it discards and rebuilds
 #                               # every project's vector index. Negative is rejected at load.
-#                               # (It REPLACES max_input_tokens, removed 2026-09-05, which
-#                               # was in tokens and was multiplied by an assumed 3.0 bytes per
-#                               # token and a 0.9 margin. A config still carrying that key is
-#                               # rejected; docs/OPERATIONS.md, "Removed keys", has the
-#                               # arithmetic for keeping the same bound.)
+#                               # (It REPLACES max_input_tokens, removed 2026-09-05. Same
+#                               # unit, different derivation: that key was multiplied by an
+#                               # assumed 3.0 bytes per token and a 0.9 margin, so 2048
+#                               # chunked at 5529 bytes where 2048 now chunks at 2048. A
+#                               # config still carrying the old key is rejected; see
+#                               # docs/OPERATIONS.md, "Removed keys".)
 #                               # See docs/OPERATIONS.md, "Classifier (semantic vector search)".
 #                               # (min_similarity was REMOVED 2026-09-04: the product holds
 #                               # no cosine floor; the caller picks a coarse band —

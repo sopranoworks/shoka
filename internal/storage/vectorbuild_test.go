@@ -11,19 +11,24 @@ import (
 )
 
 // TestDeriveMaxBytes proves the portability property: the chunk-size bound derives
-// from the configured embedder — ~5.5 KB for ollama+nomic (~2048 tok) and ~22 KB
-// for OpenAI text-embedding-3-large (8191 tok) — never a hardcoded 6000.
+// from the configured embedder — 2048 B for ollama+nomic (~2048 tok) and 8191 B for
+// OpenAI text-embedding-3-large (8191 tok) — never a hardcoded 6000.
+//
+// The three numbers all fell on 2026-09-05, and they fell by the same factor. This asserted
+// 5529, 22115 and 11059 — `tokens × 3.0 × 0.9` — and asserts the CEILING now: a token spans
+// at least one byte, so a token limit is satisfied by that many bytes, exactly and without
+// an estimate. It is `Equal` rather than `InDelta` for the same reason: there is nothing
+// left to be approximately right about.
 func TestDeriveMaxBytes(t *testing.T) {
 	ollama := &VectorIndexConfig{Model: "nomic-embed-text", Provider: "openai", BaseURL: "http://localhost:11434/v1"}
-	assert.InDelta(t, 5529, deriveMaxBytes(ollama), 40, "ollama+nomic ≈ 5.5 KB")
+	assert.Equal(t, 2048, deriveMaxBytes(ollama), "ollama+nomic: the fallback's 2048 tokens")
 
 	openai := &VectorIndexConfig{Model: "text-embedding-3-large", Provider: "openai", BaseURL: ""}
-	assert.InDelta(t, 22115, deriveMaxBytes(openai), 40, "OpenAI 3-large ≈ 22 KB")
+	assert.Equal(t, 8191, deriveMaxBytes(openai), "OpenAI 3-large: the published 8191 tokens")
 
-	// The operator's own rung states BYTES and is taken unconverted (2026-09-05).
-	// Until then it was `max_input_tokens: 4096` and this line asserted 11059, the
-	// product of a ratio and a margin applied to the one number nobody had to guess.
-	explicit := &VectorIndexConfig{Model: "whatever", MaxInputBytes: 4096}
+	// The operator's rung goes through the same ceiling as the rest, which is the point
+	// of the ceiling: four rungs state a token count and one conversion serves all four.
+	explicit := &VectorIndexConfig{Model: "whatever", MaxInputTokens: 4096}
 	assert.Equal(t, 4096, deriveMaxBytes(explicit))
 }
 

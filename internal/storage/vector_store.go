@@ -25,7 +25,7 @@ import (
 //
 // The fields below Dimensions carry the portability + identity inputs
 // (revise-chunking-portability, refine-model-identity): Provider/BaseURL identify
-// the backend; MaxInputBytes overrides the derived chunk-size bound (0 = ask the
+// the backend; MaxInputTokens overrides the derived chunk-size bound (0 = ask the
 // endpoint); EndpointKind / ModelIdentity let the operator assert model identity
 // explicitly rather than relying on Shoka's auto-classification.
 //
@@ -41,17 +41,14 @@ type VectorIndexConfig struct {
 
 	Provider string
 	BaseURL  string
-	// MaxInputBytes is the operator's own bound, in BYTES, on the largest text sent
-	// to this endpoint in one request — librarian.classifier.embedding_input_bytes.
-	// It is rung 1 of deriveInputBound and it is used exactly as written: no ratio,
-	// no margin. 0 means the ladder asks the endpoint.
-	//
-	// It was MaxInputTokens until 2026-09-05, and the conversion that stood here
-	// (tokens x charsPerToken x maxBytesSafetyMargin) was the estimate open.md BL is
-	// about, applied to the one number an operator states exactly.
-	MaxInputBytes int
-	EndpointKind  string // "" | "official" | "local" | "unknown"
-	ModelIdentity string // "" = derive
+	// MaxInputTokens is the operator's own bound, in TOKENS, on the largest text sent
+	// to this endpoint in one request — librarian.classifier.embedding_input_tokens.
+	// It is rung 1 of deriveInputBound and it reaches bytes by the same CEILING every
+	// rung below it uses: at most N bytes is at most N tokens, no ratio and no margin.
+	// 0 means the ladder asks the endpoint.
+	MaxInputTokens int
+	EndpointKind   string // "" | "official" | "local" | "unknown"
+	ModelIdentity  string // "" = derive
 }
 
 // vectorPath returns a project's vector index DB path:
@@ -115,8 +112,8 @@ func (s *FSGitStorage) SetVectorConfig(cfg *VectorIndexConfig) {
 	//
 	// `stated_tokens` was `max_input_tokens` until 2026-09-05, which named a
 	// configuration key — so a reader could take it for what they had set when it is
-	// the TOKEN LIMIT some rung stated, and 0 whenever no rung stated one (which the
-	// operator's own rung, now in bytes, never does).
+	// the TOKEN LIMIT some rung stated, and 0 whenever no rung stated one (which is now
+	// only the accepted-probe rung, the one place a byte number is not inferred).
 	if cfg != nil {
 		s.log().Info("vector index: the embedder's input bound",
 			"max_bytes", bound.MaxBytes, "source", bound.Source, "stated_tokens", bound.Tokens)
@@ -966,6 +963,20 @@ const vectorNarrowAttempts = 3
 // width at the first retry instead of after two or three halvings. **It is an optimisation
 // and it decides nothing**: a hint that is absent, or that would not narrow, falls to the
 // halving. Nothing here reads a message, and no shape of refusal is required for a retry.
+// maxBytesSafetyMargin discounts narrowedWidth's hinted width, and that is its ONE use.
+//
+// It stood in vectorbuild.go's constant block until 2026-09-05, applied to every rung of
+// the input-bound ladder, where it discounted a conversion that no longer exists: the
+// ladder reaches bytes by a ceiling now, and a percentage taken off an exact bound insures
+// against nothing while costing every chunk.
+//
+// Here there IS something to absorb. The ratio below is MEASURED — the endpoint's own
+// token count for the exact text it refused — and then EXTRAPOLATED to a shorter cut of
+// that text, whose density is not the same. The margin is the error of that extrapolation,
+// so it stays, and it stays next to the arithmetic it belongs to rather than beside
+// conversions it no longer serves.
+const maxBytesSafetyMargin = 0.9
+
 func narrowedWidth(width int, hint *llm.InputTooLarge) int {
 	if hint != nil && hint.PromptTokens > 0 && hint.MaxTokens > 0 {
 		// The denominator. The refusal names a token count; the length of the text that
