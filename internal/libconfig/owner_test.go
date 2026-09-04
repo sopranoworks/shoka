@@ -823,3 +823,150 @@ func TestResolveClassifierCarriesTheInFlightCountToTheSeam(t *testing.T) {
 			"an absent key reached the seam as %d; the owner resolves it to llm.DefaultEmbedInFlight", got)
 	})
 }
+
+// A bound per role, at the seam (2026-09-05).
+//
+// The three keys are separate in the file (internal/config, aboundperrole_test.go) and each
+// client honours the bound it is given (internal/storage, pkg/librarian). What is left is
+// the two lines that carry one to the other, and they are HERE — so this is where a wiring
+// that crossed them, or dropped one, is caught.
+//
+// Both halves are observed at the destination rather than at the call: the embedder's bound
+// is read back off the store's live vector configuration, and the reranker's is read off
+// the bytes that reached a rerank endpoint.
+
+// boundedRerankServer records the one document each request carried.
+type boundedRerankServer struct {
+	*httptest.Server
+	mu   sync.Mutex
+	docs []string
+}
+
+func newBoundedRerankServer(t *testing.T) *boundedRerankServer {
+	t.Helper()
+	s := &boundedRerankServer{}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if docs, ok := body["documents"].([]any); ok && len(docs) == 1 {
+			if text, ok := docs[0].(string); ok {
+				s.mu.Lock()
+				s.docs = append(s.docs, text)
+				s.mu.Unlock()
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[{"index":0,"relevance_score":0.5}]}`))
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func (s *boundedRerankServer) seen() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.docs...)
+}
+
+// flatEmbedEndpoint is an embedding endpoint that answers every input with the SAME unit
+// vector. It exists so the meaning half of a search has something to rank — the judge is
+// reached only through that half — and the vectors are identical on purpose: which document
+// wins is not what this pin is about, and equal cosines put every candidate in front of the
+// judge rather than a band-dependent subset.
+func flatEmbedEndpoint(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/embeddings" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var body struct {
+			Input any `json:"input"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		n := 1
+		if list, ok := body.Input.([]any); ok {
+			n = len(list)
+		}
+		var b strings.Builder
+		b.WriteString(`{"data":[`)
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `{"index":%d,"embedding":[1,0,0,0,0,0,0,0]}`, i)
+		}
+		b.WriteString(`]}`)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(b.String()))
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL + "/v1"
+}
+
+// TestABoundPerRole_TheEmbeddersKeyReachesTheStoresLiveBound: the operator's byte bound is
+// read back off the vector configuration the worker is actually using. It is asserted
+// UNCONVERTED — a wiring that still multiplied by a ratio and a margin would install 2.7x
+// this number, and a wiring that reached the wrong field would install the endpoint's own.
+func TestABoundPerRole_TheEmbeddersKeyReachesTheStoresLiveBound(t *testing.T) {
+	o, _, store, _ := owned(t)
+	cfg := cfgWith("gpt", deadEndpoint(t), "", true)
+	cfg.Librarian.Classifier.EmbeddingInputBytes = 4321
+	o.Apply(context.Background(), cfg)
+
+	st := store.VectorStatus()
+	require.True(t, st.Configured, "the classifier was declared and no vector configuration was installed")
+	require.Equal(t, 4321, st.MaxBytes,
+		"librarian.classifier.embedding_input_bytes did not reach the store as written")
+}
+
+// TestABoundPerRole_TheRerankKeyReachesTheJudgeAndNoOther: the passage bound is observed in
+// the BYTES that arrived at a rerank endpoint, through a real search over a real project —
+// and the embedder's key is set to a different number in the same file, so a wiring that
+// crossed the two would send passages of 4321 bytes and be caught by the length assertion.
+func TestABoundPerRole_TheRerankKeyReachesTheJudgeAndNoOther(t *testing.T) {
+	o, _, store, _ := owned(t)
+	rr := newBoundedRerankServer(t)
+
+	require.NoError(t, store.CreateProject("ns", "proj"))
+	long := strings.Repeat("harness ordinary words that fill a passage well past any small bound. ", 40)
+	for i := 0; i < 4; i++ {
+		_, err := store.WriteFileVersioned("ns", "proj", fmt.Sprintf("doc-%d.md", i),
+			fmt.Sprintf("# Doc %d\n\n%s\n", i, long), "")
+		require.NoError(t, err)
+	}
+	require.True(t, store.WaitForWAL(60*time.Second))
+
+	const bound = 96
+	cfg := cfgWith("gpt", deadEndpoint(t), rr.URL+"/v1/rerank", true)
+	cfg.Librarian.RerankInputBytes = bound
+	cfg.Librarian.Classifier.EmbeddingInputBytes = 4321
+	cfg.Librarian.Classifier.EmbeddingBaseURL = flatEmbedEndpoint(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	o.Apply(ctx, cfg)
+	require.True(t, store.RerankJudgeInstalled())
+
+	// The judge is reached through the MEANING path and only through it
+	// (internal/storage/search, Q.ToCvec): a hybrid search whose vector half has
+	// degraded ranks lexically and asks no judge. So the index has to be built, and a
+	// pin that skipped this would observe nothing and say the wiring was fine.
+	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
+	defer wcancel()
+	short, verr := store.WaitVectorReady(wctx, "ns", "proj")
+	require.NoError(t, verr)
+	require.Zero(t, short)
+
+	res, err := store.SearchFilesHybrid(ctx, "ns", "proj", "harness", "content", 10, "", "")
+	require.NoError(t, err)
+	require.False(t, res.Degraded,
+		"the vector half degraded, so no judge was asked and this pin would observe nothing")
+
+	sent := rr.seen()
+	require.NotEmpty(t, sent,
+		"the judge was never asked, so this pin observed nothing; the fixture must reach the reranker")
+	for i, d := range sent {
+		require.LessOrEqualf(t, len(d), bound,
+			"request %d carried %d bytes against librarian.rerank_input_bytes = %d", i+1, len(d), bound)
+	}
+}

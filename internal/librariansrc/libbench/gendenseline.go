@@ -20,8 +20,8 @@ import (
 // chunks carried ONE window — because the condition never arose.
 //
 // The condition is an endpoint that REFUSES a chunk. It cannot be arranged in the
-// configuration: `max_input_tokens` is the operator's override of the derived bound, and
-// setting it to force a refusal measures a state no deployment is in. So it belongs in the
+// configuration: `embedding_input_bytes` is the operator's override of the derived bound,
+// and setting it to force a refusal measures a state no deployment is in. So it belongs in the
 // corpus, and this is where a corpus's stated properties live.
 //
 // # Why LENGTH alone does not do it, and what does

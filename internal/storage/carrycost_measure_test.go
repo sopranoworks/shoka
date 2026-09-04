@@ -335,7 +335,7 @@ func measureCorpus(t *testing.T, corpus string) {
 	emb := &hashEmbedder{dims: 16}
 	s.SetVectorConfig(&VectorIndexConfig{
 		Embedder: emb, Model: "hash-16", Provider: "test", Dimensions: 16,
-		MaxInputTokens: fallbackMaxTokens,
+		MaxInputBytes: boundBytes(fallbackMaxTokens),
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
