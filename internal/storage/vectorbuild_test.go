@@ -20,8 +20,10 @@ func TestDeriveMaxBytes(t *testing.T) {
 	openai := &VectorIndexConfig{Model: "text-embedding-3-large", Provider: "openai", BaseURL: ""}
 	assert.InDelta(t, 22115, deriveMaxBytes(openai), 40, "OpenAI 3-large ≈ 22 KB")
 
-	explicit := &VectorIndexConfig{Model: "whatever", MaxInputTokens: 4096}
-	assert.Equal(t, 11059, deriveMaxBytes(explicit)) // 4096 * 3.0 * 0.9
+	// The operator's own rung states BYTES and is taken unconverted: no ratio or
+	// margin is applied to the one number nobody has to guess.
+	explicit := &VectorIndexConfig{Model: "whatever", MaxInputBytes: 4096}
+	assert.Equal(t, 4096, deriveMaxBytes(explicit))
 }
 
 func TestDeriveModelIdentity(t *testing.T) {

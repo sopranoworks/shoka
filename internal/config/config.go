@@ -588,8 +588,29 @@ type LLMConfig struct {
 	RerankURL string `yaml:"rerank_url"`
 	// RerankModel is sent as the model field when set. A single-model rerank server
 	// needs no model and may reject one, so it is omitted when empty.
-	RerankModel string           `yaml:"rerank_model"`
-	Classifier  ClassifierConfig `yaml:"classifier"`
+	RerankModel string `yaml:"rerank_model"`
+	// RerankInputBytes is the largest PASSAGE Shoka sends the rerank endpoint in one
+	// request. A passage longer than it is cut at a rune boundary before it is sent.
+	//
+	// # Why the reranker needs one of its own
+	//
+	// Because it already had one and it was the wrong model's. A passage is a chunk's
+	// own text (internal/storage/search/rerank.go, C.rerank), a chunk's text is what
+	// the splitter cut at max_bytes, and max_bytes is derived from the EMBEDDING
+	// endpoint's input limit. Two different models, two different limits, one number —
+	// set by whichever of them happens to be the embedder.
+	//
+	// **Absent is the normal case and absent means absent**: passages are sent whole,
+	// which is what every deployment does today. Set it only for a rerank endpoint that
+	// refuses or truncates a passage the embedder's bound allows — a refusal there
+	// costs the whole ranking, since the judge's contract is that any error means "keep
+	// the order you had" (pkg/librarian/crossencoder.go).
+	//
+	// In BYTES, for the reason EmbeddingInputBytes gives: it bounds what is SENT, and
+	// the sender has bytes. Negative is rejected at load. It is not a build condition —
+	// nothing stored depends on it.
+	RerankInputBytes int              `yaml:"rerank_input_bytes"`
+	Classifier       ClassifierConfig `yaml:"classifier"`
 }
 
 // ClassifierConfig configures the optional classifier (vector embedding +
@@ -602,19 +623,47 @@ type ClassifierConfig struct {
 	EmbeddingModel   string `yaml:"embedding_model"`
 	EmbeddingBaseURL string `yaml:"embedding_base_url"`
 
-	// Chunk-index tuning (all optional; each derives a sensible default when
-	// unset). MaxInputTokens overrides the embedder input limit used to derive the
-	// chunk-size bound; EndpointKind and ModelIdentity let the operator assert model
-	// identity explicitly rather than relying on Shoka's auto-classification.
+	// EmbeddingInputBytes is the largest text Shoka sends the EMBEDDING endpoint in
+	// one request. It is the operator's override of the chunk-size bound
+	// (storage.deriveInputBound rung 1) and it is used EXACTLY as written: no
+	// bytes-per-token ratio, no safety margin.
+	//
+	// # Why bytes, and why this name
+	//
+	// It is not spelled `max_input_tokens`, for two reasons, only one of them the unit.
+	//
+	// The NAME said neither the role it governs nor how it differs from the chat
+	// window: `pkg/librarian/llm/anthropic.go` reads a backend field of exactly that
+	// spelling as the CHAT context window, so one name meant two models' limits in one
+	// repository. This one says which model it is about, and it sits in the block where
+	// that model is configured.
+	//
+	// The UNIT: the caller has bytes — the splitter cuts bytes, chunkWindows slices
+	// bytes — so a token value has to be multiplied by a bytes-per-token ratio, and
+	// that ratio is an estimate (it ranges from about 1.2 to 4.3 depending on the
+	// material). Converting at the config boundary degrades an
+	// operator's exact knowledge by Shoka's guess. So an operator states the number
+	// they want sent, and nothing here adjusts it — a safety margin applied to a
+	// stated value is Shoka sending less than it was told to.
+	//
+	// **Absent is the normal case**: the ladder asks the endpoint (metadata, a
+	// published-name table for a managed API, a probe), and only what nothing answered
+	// falls back to a converted assumption.
+	//
+	// It is a BUILD CONDITION (BuildConditions.MaxBytes): changing it discards and
+	// rebuilds every project's vector index. Negative is rejected at load.
+	//
+	// EndpointKind and ModelIdentity let the operator assert model identity explicitly
+	// rather than relying on Shoka's auto-classification.
 	//
 	// There is NO query-time similarity floor here (there is no min_similarity key, and
 	// strict-KnownFields loading REJECTS a config that carries it). How far from a
 	// question a document may sit is the caller's
 	// coarse choice, ask_the_librarian's `band`, and not a deployment's number; see
 	// docs/OPERATIONS.md, Removed keys.
-	MaxInputTokens int    `yaml:"max_input_tokens"`
-	EndpointKind   string `yaml:"endpoint_kind"`
-	ModelIdentity  string `yaml:"model_identity"`
+	EmbeddingInputBytes int    `yaml:"embedding_input_bytes"`
+	EndpointKind        string `yaml:"endpoint_kind"`
+	ModelIdentity       string `yaml:"model_identity"`
 
 	// InFlight is how many embedding requests Shoka has at this endpoint at once — the
 	// number of consumers behind the embedder's queue (pkg/librarian/llm, embedqueue.go).
@@ -677,6 +726,9 @@ func (c LLMConfig) Validate() error {
 	if c.Model == "" {
 		return fmt.Errorf("librarian.model is required (the provider has no model environment variable)")
 	}
+	if c.RerankInputBytes < 0 {
+		return fmt.Errorf("librarian.rerank_input_bytes must not be negative, got %d", c.RerankInputBytes)
+	}
 	if c.Classifier.Enabled {
 		if err := c.Classifier.validate(c.Provider); err != nil {
 			return err
@@ -701,6 +753,9 @@ func (c ClassifierConfig) validate(parentProvider string) error {
 	}
 	if c.InFlight < 0 {
 		return fmt.Errorf("librarian.classifier.in_flight must not be negative, got %d", c.InFlight)
+	}
+	if c.EmbeddingInputBytes < 0 {
+		return fmt.Errorf("librarian.classifier.embedding_input_bytes must not be negative, got %d", c.EmbeddingInputBytes)
 	}
 	return nil
 }
