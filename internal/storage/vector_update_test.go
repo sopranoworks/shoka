@@ -270,7 +270,14 @@ func TestVector_EmbedFailure_DoesNotCrash(t *testing.T) {
 	// original -count=30 flake — a bigger timeout would not have fixed it).
 	_, _, _, baseFailed, _, _ := s.VectorCounters()
 
-	embedder.setFailNext()
+	// RESTATED 2026-09-04 (narrow-and-retry, open.md BK). This used to arm a ONE-SHOT
+	// failure, and a one-shot failure no longer fails the file: a request that comes back
+	// an error is now retried at narrower widths (embedNarrowed), and the second request
+	// succeeds. What this test is about is the WRITE surviving an embed that fails, so the
+	// failure has to be one no retry can get past.
+	embedder.mu.Lock()
+	embedder.failAll = true
+	embedder.mu.Unlock()
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "hello", nil)
 	require.NoError(t, err)
 
@@ -496,10 +503,17 @@ func TestVector_SweepAbortsAfterConsecutiveFailures(t *testing.T) {
 	// Run the sweep directly (not via the worker, to avoid the initial reconcile)
 	s.reconcileProjectVectors(context.Background(), "ns", "proj")
 
-	// The sweep should have aborted after vectorSweepConsecFailLimit consecutive failures
+	// The sweep should have aborted after vectorSweepConsecFailLimit consecutive failures.
+	//
+	// RESTATED 2026-09-04 (narrow-and-retry, open.md BK): the count is per FILE and the
+	// embedder is asked more than once per file now. Each file is one chunk, so it costs
+	// one request and then one per narrowing attempt before it is called a failure —
+	// which is the price stated in embedNarrowed's comment, counted here.
+	perFile := 1 + vectorNarrowAttempts
 	calls := embedder.callCount()
-	assert.Equal(t, vectorSweepConsecFailLimit, calls,
-		"sweep should abort after %d consecutive failures, got %d calls", vectorSweepConsecFailLimit, calls)
+	assert.Equal(t, vectorSweepConsecFailLimit*perFile, calls,
+		"sweep should abort after %d consecutive failing files, at %d requests each, got %d calls",
+		vectorSweepConsecFailLimit, perFile, calls)
 	assert.Equal(t, int64(1), s.VectorSweepAborts(),
 		"sweep abort counter should be incremented")
 }

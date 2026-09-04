@@ -48,16 +48,21 @@ func batchTestVector(text string, dims int) []float64 {
 type batchingEmbedder struct {
 	dims int
 
-	mu        sync.Mutex
-	sizes     []int
-	singles   int
-	failBatch error
+	mu         sync.Mutex
+	sizes      []int
+	singles    int
+	failBatch  error
+	failSingle error
 }
 
 func (b *batchingEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
 	b.mu.Lock()
 	b.singles++
+	fail := b.failSingle
 	b.mu.Unlock()
+	if fail != nil {
+		return nil, fail
+	}
 	return vector.New(batchTestVector(text, b.dims))
 }
 
@@ -212,11 +217,52 @@ func TestEmbedBatch_GroupsAtTheBound(t *testing.T) {
 	}
 }
 
-// A failing batch fails the file, and stores nothing for it — the same outcome a failing
-// single-chunk embed has always had.
-func TestEmbedBatch_AFailedBatchStoresNothing(t *testing.T) {
+// A batch that fails is RETRIED one request per text, and stores nothing only when that
+// fails too (RESTATED 2026-09-04 — narrow-and-retry, open.md BK).
+//
+// This used to read "a failing batch fails the file, and stores nothing for it". That was
+// the behaviour and it was one of the ways a document went missing: the batch surface is
+// where a payload is largest, and a backend that refuses a batch it would have taken one at
+// a time had the whole file dropped. The narrowing retries per request now
+// (embedTextsAttributed), so what the two halves below pin is that a batch-only failure is
+// recovered and a failure on both surfaces still stores nothing.
+func TestEmbedBatch_AFailedBatchIsRetriedOneAtATime(t *testing.T) {
 	const dims = 4
 	e := &batchingEmbedder{dims: dims, failBatch: errors.New("backend said no")}
+
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	s.SetVectorConfig(&VectorIndexConfig{Embedder: e, Model: "batch-test", Dimensions: dims})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.StartVectorWorker(ctx, 0)
+	waitForSweep(t, s, 1)
+
+	_, err := s.Write(context.Background(), "sess", "ns", "proj", "x.md", sectionedDoc("eps", 3), nil)
+	require.NoError(t, err)
+	waitVecProgress(t, s, func(_, _, emb, _, _, _ int64) bool { return emb >= 1 },
+		"timeout waiting for the file to be stored by the per-request retry")
+
+	st := s.vectorForRead("ns", "proj")
+	require.NotNil(t, st)
+	chunks, ferr := st.FileChunks("x.md")
+	require.NoError(t, ferr)
+	assert.NotEmpty(t, chunks, "the batch failed and the per-request retry was never made")
+	_, _, _, failed, _, _ := s.VectorCounters()
+	assert.Zero(t, failed, "the file was called a failure although one request per text worked")
+	_, singles := e.stat()
+	t.Logf("the batch surface refused; %d single requests carried the file instead", singles)
+}
+
+// TestEmbedBatch_AFailureOnBothSurfacesStoresNothing is the other half: when narrowing and
+// retrying cannot get past it either, the file fails and leaves no chunks behind — the
+// outcome a failing embed has always had.
+func TestEmbedBatch_AFailureOnBothSurfacesStoresNothing(t *testing.T) {
+	const dims = 4
+	e := &batchingEmbedder{dims: dims,
+		failBatch:  errors.New("backend said no"),
+		failSingle: errors.New("backend said no"),
+	}
 
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
@@ -234,6 +280,6 @@ func TestEmbedBatch_AFailedBatchStoresNothing(t *testing.T) {
 	if st := s.vectorForRead("ns", "proj"); st != nil {
 		chunks, ferr := st.FileChunks("x.md")
 		require.NoError(t, ferr)
-		assert.Empty(t, chunks, "a file whose batch failed must leave no chunks behind")
+		assert.Empty(t, chunks, "a file whose every request failed must leave no chunks behind")
 	}
 }

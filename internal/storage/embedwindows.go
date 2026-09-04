@@ -27,9 +27,9 @@ import (
 // below produces ONE window per chunk, with no branch on whether it fits: a window that
 // reaches the end of the text is the last, and for a text under the width the first
 // window reaches it. Several windows arise where the embedder's acceptance turns out
-// NARROWER than the derived bound: a refusal that states its own limit
-// (llm.InputTooLarge) gives a width (embedNarrowed), and the chunk is embedded as windows
-// at that width instead of the file being re-split at it. What that buys is the row set
+// NARROWER than the derived bound: a chunk the endpoint answered with an error instead of
+// a vector is embedded again at a narrower width (embedNarrowed) instead of the file being
+// re-split at it. What that buys is the row set
 // the splitter made — one chunk, one ordinal, one key — surviving the refusal, and a
 // passage inside the chunk surviving whole in some window rather than being cut where the
 // narrower bound happened to fall. What it costs is stated in
