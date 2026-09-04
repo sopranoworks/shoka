@@ -17,6 +17,34 @@ package search
 //
 // It was pkg/librarian's, and it moved here with the decision it belongs to. The value and
 // the measurement behind it are unchanged.
+//
+// # Re-examined 2026-09-04 (open.md H), when the cosine threshold left the product
+//
+// The question put to it: what does it band, do the seats subsume it as they subsume the
+// similarity floor, and if not, why is it not a threshold on the same footing?
+//
+// What it bands is ELIGIBILITY for one read place — whether the newest row of the answer
+// may take the temporally oldest of the caller's read places — and nothing else. The
+// seats do not subsume it: the place exists to reach PAST the answer's head, into the
+// remainder the seats hand on (C.diversified keeps it for exactly this), so "within the
+// seats" is every row in the ranking and says nothing about whether the newest of them
+// is about the question. Without the band the measured failure returns — over twelve
+// real queries an unconstrained place promoted an off-query document 4, then 8, 8, 8
+// times as the pool widened (2026-08-06 §2.5) — and the seats were in place for all of
+// it.
+//
+// It is not on the retired floor's footing, on three counts. It REMOVES NOTHING: a row
+// it declines stays in the answer at its rank and the judge saw exactly what it would
+// have seen — the floor's harm, material taken from the reranker, has no counterpart
+// here. It is RELATIVE, a gap from the answer's own best rather than a place on the
+// scale, so it does not carry an embedder's offset. And it acts on ONE place, so what
+// it costs is one read of one document and never the answer's content.
+//
+// What it shares with the floor is that its VALUE is a measured number — the midpoint
+// of one reproduction pair — and knowing the right value is knowing the answer applies
+// to it as much as to any cosine. It is kept because the rule it enforces is needed and
+// the seats cannot enforce it; its value is provisional and is recorded as such in
+// open.md rather than promoted to a calibrated property.
 const slotRelevanceBand = 0.10
 
 // slotBandEpsilon absorbs binary floating-point representation error at the band's edge.

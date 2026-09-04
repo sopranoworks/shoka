@@ -568,14 +568,10 @@ catalog: {}
 #                               # It is a BUILD CONDITION: changing it discards and rebuilds
 #                               # every project's vector index.
 #                               # See docs/OPERATIONS.md, "Classifier (semantic vector search)".
-#   min_similarity: 0.0         # (float, optional) QUERY-time floor below which a file's
-#                               # best-matching chunk is not returned by the vector half.
-#                               # Absent/0 = the built-in floor (internal/storage/
-#                               # vectorbuild.go, defaultMinSimilarity). Raise it for a
-#                               # stricter vector half, lower it to admit weaker matches; the
-#                               # right value is a property of the embedder's geometry and is
-#                               # not written here. Stored nothing depends on it, so a change
-#                               # rebuilds nothing and applies to the next search.
+#                               # (min_similarity was REMOVED 2026-09-04: the product holds
+#                               # no cosine floor; a search caller picks a coarse band —
+#                               # search_files' `band`. A config still carrying the key is
+#                               # rejected. See docs/OPERATIONS.md, "Removed keys".)
 #   endpoint_kind: ""           # (string, optional) "official" | "local" | "unknown".
 #                               # ASSERTS what kind of endpoint this is instead of letting
 #                               # Shoka classify it by host and by whether an ollama-style

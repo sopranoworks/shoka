@@ -207,13 +207,11 @@ type FSGitStorage struct {
 
 	// Derived vector settings, recomputed on SetVectorConfig (guarded by vecMu):
 	// vecMaxBytes is the chunk-size bound derived from the configured embedder;
-	// vecMinSim is the per-embedder similarity floor; vecPass holds what the last
-	// CONCLUDED sweep pass found for each project — that it concluded, which is the
+	// vecPass holds what the last CONCLUDED sweep pass found for each project — that it concluded, which is the
 	// migration-degrade path's readiness, and how many of the project's documents the
 	// index does not hold; vecIdentityWarned makes the unknown-identity warning fire
 	// once.
 	vecMaxBytes       int
-	vecMinSim         float64
 	vecPass           map[string]vecPassResult
 	vecIdentityWarned atomic.Bool
 	// vecCond is the current BuildConditions (Dimensions may be 0 until resolved);

@@ -155,7 +155,7 @@ func TestCoverageProbe(t *testing.T) {
 		t.Logf("=== corpus %s (%d documents, vector=%v) ===", prof, w.Count(), vector)
 		t.Logf("  %-24s %-6s %-9s %-9s %-10s %s", "probe", "ret", "bm25hits", "topBM25", "answerdoc", "verdict")
 		for _, p := range set.probes {
-			res, serr := s.SearchFilesHybrid(context.Background(), ns, proj, p.query, "content", 10, "", "")
+			res, serr := s.SearchFilesHybrid(context.Background(), ns, proj, p.query, "content", 10, "", "", "")
 			require.NoError(t, serr)
 			if res.Degraded {
 				t.Logf("    DEGRADED: %s", res.Notice)

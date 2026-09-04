@@ -128,7 +128,7 @@ func TestLexicalExcerpt_ComesFromTheNearestChunk(t *testing.T) {
 	body := strings.Join(lines[12:], " ") // the decision
 	chunkIndex(t, s, e, "design-decisions.md", [][2]int{{1, 8}, {13, 17}}, []string{head, body})
 
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "how deep can orders nest maxdepth", "both", 10, "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "how deep can orders nest maxdepth", "both", 10, "", "", "")
 	require.NoError(t, err)
 
 	var got SearchMatch
@@ -165,7 +165,7 @@ func TestLexicalExcerpt_DegradesToOffsetZero(t *testing.T) {
 
 	t.Run("no vector half configured", func(t *testing.T) {
 		s := chunkProject(t, nil, docs)
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10, "", "")
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10, "", "", "")
 		require.NoError(t, err, "the search must still succeed")
 		require.NotEmpty(t, res.Matches)
 		for _, m := range res.Matches {
@@ -179,7 +179,7 @@ func TestLexicalExcerpt_DegradesToOffsetZero(t *testing.T) {
 		e := &chunkEmbedder{markers: []string{"maxdepth"}}
 		s := chunkProject(t, e, docs)
 		e.fail = true
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10, "", "")
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10, "", "", "")
 		require.NoError(t, err, "a down backend degrades, it does not fail the search")
 		assert.True(t, res.Degraded)
 		for _, m := range res.Matches {
@@ -191,7 +191,7 @@ func TestLexicalExcerpt_DegradesToOffsetZero(t *testing.T) {
 		e := &chunkEmbedder{markers: []string{"maxdepth", "depth"}}
 		s := chunkProject(t, e, docs)
 		// A vector store exists but this document has no chunks in it.
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10, "", "")
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", query, "both", 10, "", "", "")
 		require.NoError(t, err)
 		require.NotEmpty(t, res.Matches)
 		for _, m := range res.Matches {
@@ -224,7 +224,7 @@ func TestLexicalExcerpt_WhoWinsWhenAHitIsMoreThanOneKind(t *testing.T) {
 
 	t.Run("an exact hit keeps its substring position", func(t *testing.T) {
 		s, _ := newProject(t)
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "MaxDepth", "both", 10, "", "")
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "MaxDepth", "both", 10, "", "", "")
 		require.NoError(t, err)
 		var m SearchMatch
 		for _, x := range res.Matches {
@@ -243,7 +243,7 @@ func TestLexicalExcerpt_WhoWinsWhenAHitIsMoreThanOneKind(t *testing.T) {
 		before := e.calls
 		// No literal substring in the document, so this is not an exact hit.
 		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj",
-			"orders nesting maxdepth limit", "both", 10, "", "")
+			"orders nesting maxdepth limit", "both", 10, "", "", "")
 		require.NoError(t, err)
 		var m SearchMatch
 		for _, x := range res.Matches {

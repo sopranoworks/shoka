@@ -126,8 +126,8 @@ type HybridSearchResult struct {
 //
 // It DEGRADES, never fails: an absent embedder, an unreachable one and an unreadable
 // index each return the term derivation's answer with Degraded=true and a Notice.
-func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (HybridSearchResult, error) {
-	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, false, 0, nil)
+func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to, band string) (HybridSearchResult, error) {
+	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, band, false, 0, nil)
 }
 
 // SearchFilesForAnswer is SearchFilesHybrid for a caller whose `limit` bounds the whole
@@ -157,8 +157,16 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 // measured across the whole answer — and a caller choosing without them was measurably
 // choosing wrongly. See search.C.reading. A caller that reads nothing passes 0 and is told
 // nothing.
+//
+// # It asks at the normal band
+//
+// The librarian's loop names no band (2026-09-04, open.md H): the model's search tool
+// carries a query and a limit, and this door asks at BandNormal — what any request that
+// says nothing about it gets. Whether the librarian, whose reader is the judge and then
+// a model rather than a person, should ask at BandLoose instead is a question about the
+// librarian's retrieval and is recorded in open.md rather than decided here.
 func (s *FSGitStorage) SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, places int, alreadyRead []string) (HybridSearchResult, error) {
-	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, true, places, alreadyRead)
+	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, string(search.BandNormal), true, places, alreadyRead)
 }
 
 // noteJudgeOutcome is what the path does with search.RerankOutcome, and it is the whole
@@ -228,7 +236,14 @@ func (s *FSGitStorage) noteJudgeOutcome(outcome search.RerankOutcome, query, cor
 	}
 }
 
-func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, boundAnswer bool, places int, alreadyRead []string) (HybridSearchResult, error) {
+func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to, band string, boundAnswer bool, places int, alreadyRead []string) (HybridSearchResult, error) {
+	// The caller's band, read before anything is opened: a band that is none of the
+	// three is a malformed request and is refused like a malformed date, never
+	// defaulted.
+	b, err := search.ParseBand(band)
+	if err != nil {
+		return HybridSearchResult{}, err
+	}
 	// The corpus is bound here and resolved when Ask opens the field. This is the
 	// last line that names a project.
 	corpus := s.corpusFor(namespace, projectName)
@@ -236,6 +251,7 @@ func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName,
 	if err != nil {
 		return HybridSearchResult{}, err
 	}
+	q = q.AtBand(b)
 	if boundAnswer {
 		q = q.BoundingTheAnswer()
 	}

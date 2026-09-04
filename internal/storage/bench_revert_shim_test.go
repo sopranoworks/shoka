@@ -73,7 +73,7 @@ func benchSearchFiles(s *FSGitStorage, text, searchIn string) ([]SearchMatch, er
 // that drives the door goes through this, so those benchmarks' sources stay
 // byte-identical across columns.
 func benchHybrid(s *FSGitStorage, ctx context.Context, query string, limit int) (HybridSearchResult, error) {
-	return s.SearchFilesHybrid(ctx, "ns", "proj", query, "content", limit, "", "")
+	return s.SearchFilesHybrid(ctx, "ns", "proj", query, "content", limit, "", "", "")
 }
 
 // benchBuildLexicalStats absorbs the fallback walk's signature: it takes the ordering-key

@@ -78,7 +78,7 @@ func TestVectorDeleteEmbedRace(t *testing.T) {
 		s.processVectorItem(ctx, it) // worker catches up AFTER the delete
 	}
 
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "race phantom doomed", "content", 10, "", "")
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "race phantom doomed", "content", 10, "", "", "")
 	require.NoError(t, err)
 	assert.False(t, hybridHasPath(res, "race.md"),
 		"a file deleted before its async embed ran must NOT resurface as a semantic hit")
@@ -108,7 +108,7 @@ func TestVectorMoveSourceEmbedRace(t *testing.T) {
 	}
 	drainProcessVec(ctx, s) // the move's destination embed
 
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "move phantom source", "content", 10, "", "")
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "move phantom source", "content", 10, "", "", "")
 	require.NoError(t, err)
 	assert.False(t, hybridHasPath(res, "msrc.md"),
 		"a moved-away source path must NOT resurface as a semantic hit")

@@ -196,3 +196,45 @@ func benchmarkMMR(b *testing.B, lambda float64) {
 		}
 	}
 }
+
+// TestMMR_SelectsNAtEveryLambdaAndLambdaDecidesOnlyWhich is what makes mmrLambda a
+// WEIGHT and not a threshold in disguise (2026-09-04, open.md H). Over one set with a
+// live redundancy tradeoff, the selection is exactly n at every lambda in [0, 1] — the
+// seats' cut is the same size whatever the value — while the selection's CONTENT moves
+// between the relevance end and the shipped value, which is the one thing the weight
+// decides. A cosine floor smuggled into the objective would change the count at some
+// lambda; a lambda that changed nothing would make the fixture's own difference vanish.
+func TestMMR_SelectsNAtEveryLambdaAndLambdaDecidesOnlyWhich(t *testing.T) {
+	c := seatedSet(anyQ(t))
+	mustSeat(t, &c, "a.md", 0.90, unit(1, 0, 0, 0, 0))       // the top
+	mustSeat(t, &c, "b.md", 0.88, unit(0.92, 0.39, 0, 0, 0)) // near-copy of a
+	mustSeat(t, &c, "c.md", 0.86, unit(0.30, 0, 0, 0.95, 0)) // diverse
+	mustSeat(t, &c, "d.md", 0.84, unit(0.90, 0, 0.44, 0, 0)) // near-copy of a
+	mustSeat(t, &c, "e.md", 0.55, unit(0.20, 0, 0, 0, 0.98)) // diverse, less relevant
+	mustSeat(t, &c, "f.md", 0.40, unit(0.95, 0.18, 0.18, 0.15, 0))
+
+	const n = 4
+	picks := map[float64][]string{}
+	for _, lambda := range []float64{0, 0.25, 0.5, mmrLambda, 0.75, 1} {
+		sel, err := c.MMR(lambda, n)
+		require.NoError(t, err)
+		require.Equalf(t, n, sel.Len(), "lambda=%v selected %d of %d; MMR selects n at every lambda — nothing is admitted or refused by the weight", lambda, sel.Len(), c.Len())
+		require.Equalf(t, "a.md", sel.Keys()[0], "lambda=%v: the first pick is the retrieval's own top", lambda)
+		picks[lambda] = sel.Keys()
+		t.Logf("lambda=%.2f picks %v", lambda, sel.Keys())
+
+		// And asked for everything, it returns everything: no candidate is REFUSED at
+		// any lambda. This is the assertion a floor cannot hide behind — a cut that only
+		// removes what n would not have selected anyway is invisible above, and visible
+		// here, because here n is the whole set and every candidate must come back.
+		all, err := c.MMR(lambda, c.Len())
+		require.NoError(t, err)
+		require.ElementsMatchf(t, c.Keys(), all.Keys(),
+			"lambda=%v: asked for all %d, MMR returned %d — a candidate was refused, which is a threshold and not a weight", lambda, c.Len(), all.Len())
+	}
+	// FIXTURE: the weight decides something on this set — the relevance end and the
+	// shipped value select different documents — or the count assertion above would be
+	// holding over a set where lambda is inert.
+	require.NotEqualf(t, picks[1], picks[mmrLambda],
+		"FIXTURE: lambda=1 and lambda=%v select the same %d documents, so this set poses no redundancy tradeoff", mmrLambda, n)
+}

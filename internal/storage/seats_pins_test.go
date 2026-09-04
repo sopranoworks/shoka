@@ -154,7 +154,7 @@ func TestTheJudgeIsNotAskedAboutADocumentTheAnswerCannotHold(t *testing.T) {
 		return out, nil
 	}))
 
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", seatPinQuery, "content", limit, "", "")
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", seatPinQuery, "content", limit, "", "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded, "the fixture must exercise the live route, not a degrade")
 	rows := pinRows(res)
@@ -172,7 +172,7 @@ func TestTheJudgeIsNotAskedAboutADocumentTheAnswerCannotHold(t *testing.T) {
 	t.Run("and the fusion was wider than the answer, so there was something to refuse", func(t *testing.T) {
 		// The guard the pin rests on: both halves reached the corpus, and they ranked
 		// it differently, so the fused set really did hold more than three.
-		wide, werr := s.SearchFilesHybrid(ctx, "ns", "proj", seatPinQuery, "content", 6, "", "")
+		wide, werr := s.SearchFilesHybrid(ctx, "ns", "proj", seatPinQuery, "content", 6, "", "", "")
 		require.NoError(t, werr)
 		require.Len(t, pinRows(wide), len(seatPinNear)+len(seatPinBoth),
 			"asked for six, the same corpus offers six — the narrow answer was a cut and not an empty corpus")
@@ -256,7 +256,7 @@ func TestProvenanceDoesNotRunPastTheSeats(t *testing.T) {
 	s := seatWalkCorpus(t)
 
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj",
-		seatWalkQuery, "content", 5, "", "")
+		seatWalkQuery, "content", 5, "", "", "")
 	require.NoError(t, err)
 
 	t.Run("the walks rows are its seats", func(t *testing.T) {

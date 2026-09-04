@@ -289,6 +289,13 @@ type field struct {
 	// narrowed search a different field: sameField compares it, so the candidates of
 	// two differently-narrowed searches never meet.
 	within Within
+	// band is how far from the question a document may sit and still be offered to
+	// the meaning half — the caller's coarse choice (Band). It is the caller's, like
+	// limit and readPlaces, and it is here for the same reason within is: it bounds
+	// what the cosine retrieval OFFERS, not what a consumer does with an answer. The
+	// zero value is normal, so a question nobody set a band on is floored as every
+	// request always was.
+	band Band
 }
 
 // servedAlready is whether the caller has already put this document in front of its

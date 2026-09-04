@@ -333,8 +333,19 @@ func (c *projectCorpus) Meanings(_ context.Context, q search.Q) (iter.Seq[docume
 		return nil, err
 	}
 	within := rangeOf(q.Within())
+	// The caller's band (search.Band): how far from the question a document may sit and
+	// still be offered. It is this retrieval's to honour, like the range — before the
+	// part is rebuilt and before the document is RECORDED as retrieved by meaning, so a
+	// document the band declines is one this retrieval never returned and never
+	// carries `semantic` provenance. The order is best first, so the first document
+	// under the floor ends the stream: a bound on an ordered stream is a stream that
+	// stops. The scan itself holds no floor any more (2026-09-04, open.md H).
+	floor, floored := q.Band().Floor()
 	return func(yield func(document.Chunk) bool) {
 		for _, r := range results {
+			if floored && r.Similarity < floor {
+				return
+			}
 			// Outside the field's range is outside the field. The cosine scan has no
 			// key order a range can bound, so this is where the range applies to it —
 			// before the part is rebuilt and before its words are read, which is the
