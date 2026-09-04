@@ -120,7 +120,7 @@ func TestAStoppedJudgeIsToldApartFromNoJudgeAtAll(t *testing.T) {
 	run := func(t *testing.T) (HybridSearchResult, []judgeLogRecord) {
 		t.Helper()
 		said.reset()
-		res, rerr := s.SearchFilesHybrid(ctx, "ns", "proj", pinRedundantQuery, "content", 10, "", "", "")
+		res, rerr := s.SearchFilesHybrid(ctx, "ns", "proj", pinRedundantQuery, "content", 10, "", "")
 		require.NoError(t, rerr)
 		return res, said.hybrid()
 	}

@@ -55,13 +55,19 @@ var ErrNotRetrieved = errors.New("search: a retrieval could not be read")
 //
 // # It is not a threshold in disguise
 //
-// Nothing about it is a threshold in disguise, and it repeats no cut the seats already
-// make. C.MMR takes a set of 2n and returns n at every λ in [0, 1]
-// (TestMMR_SelectsNAtEveryLambdaAndLambdaDecidesOnlyWhich); nothing is admitted or
-// refused by the value, so the seats' cut is the same size whatever it is, and the judge
-// sees the same NUMBER of candidates. What λ decides is the composition of that n — which
-// near-copies are exchanged for which subject-sharers: not how many are cut, but which
-// are exchanged. That is the one thing the seats do not decide.
+// Nothing about it is a threshold in disguise, and the measurement above does not
+// measure a cut the seats already make. Both follow from the arithmetic.
+//
+// A similarity band bounds a candidate's similarity TO THE QUESTION; this weight
+// bounds nothing and measures a candidate's similarity TO WHAT IS ALREADY SELECTED. Two cosines
+// between two different pairs of things, so no answer about one is available from the other.
+// C.MMR takes a set of 2n and
+// returns n at every λ in [0, 1] (TestMMR_SelectsNAtEveryLambdaAndLambdaDecidesOnlyWhich); nothing
+// is admitted or refused by the value, so the seats' cut is the same size whatever it is, and the
+// judge sees the same NUMBER of candidates. What λ decides is the composition of that n — which
+// near-copies are exchanged for which subject-sharers — and that is what the measurement above
+// reads off: not how many are cut, but which are exchanged. The measurement is therefore not
+// of the seats' cut; it is of the one thing the seats do not decide.
 //
 // Does the weight need a value? Yes: the objective is undefined without one, and both ends
 // are measured failures (TestTheAnswerIsNotThirtyWaysOfSayingOneThing fails at 1.0 and at 0.0).

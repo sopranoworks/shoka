@@ -1,10 +1,25 @@
 package storage
 
 // The band is the caller's, and it is the only cosine cut the product makes.
-// Through the door — SearchFilesHybrid, the same call
-// search_files makes — a search at loose returns candidates a search at strong does not,
-// normal sits between, a request that names no band is a request at normal, and a band
-// that is none of the three is refused.
+// Through the door — SearchFilesForAnswer, the call the
+// librarian's corpus makes — a search at loose returns candidates a search at strong
+// does not, normal sits between, and a question nobody set a band on is a question at
+// normal.
+//
+// # It used to read the other door, and what it asserted is unchanged
+//
+// These two pins run through the door the librarian speaks through, because that is where
+// the band is. `search_files` does not take the word on the wire: a caller that is handed
+// rows, each with its score and its provenance, needs nothing from the product to help it
+// ignore one, and the tool whose reader never sees a row is `ask_the_librarian`.
+//
+// The third pin below is that `search_files`' own door asks at normal, although it takes
+// no band parameter.
+//
+// The refusal of a fourth value is NOT here any more, and that is structural rather than
+// a gap: this door takes a parsed search.Band, so there is no word left for it to refuse.
+// Where the word is taken is the MCP door, and where the refusal is pinned is
+// tests/librarian_band_mcp_test.go (TestMCP_AskTheLibrarian_BandOnTheWire).
 
 import (
 	"context"
@@ -65,9 +80,9 @@ func bandFixture(t *testing.T) *FSGitStorage {
 	return s
 }
 
-func bandRows(t *testing.T, s *FSGitStorage, band string) []string {
+func bandRows(t *testing.T, s *FSGitStorage, band search.Band) []string {
 	t.Helper()
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "", band)
+	res, err := s.SearchFilesForAnswer(context.Background(), "ns", "proj", "beacon", "content", 10, "", "", band, 0, nil)
 	require.NoError(t, err)
 	require.False(t, res.Degraded, "the fixture must exercise the meaning half, not a degrade")
 	paths := make([]string, 0, len(res.Matches))
@@ -83,9 +98,9 @@ func bandRows(t *testing.T, s *FSGitStorage, band string) []string {
 // at each step on this fixture, through the door.
 func TestABandIsTheCallersAndLooseAdmitsWhatStrongDoesNot(t *testing.T) {
 	s := bandFixture(t)
-	strong := bandRows(t, s, string(search.BandStrong))
-	normal := bandRows(t, s, string(search.BandNormal))
-	loose := bandRows(t, s, string(search.BandLoose))
+	strong := bandRows(t, s, search.BandStrong)
+	normal := bandRows(t, s, search.BandNormal)
+	loose := bandRows(t, s, search.BandLoose)
 	t.Logf("strong=%v normal=%v loose=%v", strong, normal, loose)
 
 	require.Subset(t, normal, strong, "a document strong admits, normal admits")
@@ -96,13 +111,29 @@ func TestABandIsTheCallersAndLooseAdmitsWhatStrongDoesNot(t *testing.T) {
 		"loose is as loose as it can be: every document the index holds is a candidate, and the seats bound it")
 }
 
-// TestARequestThatNamesNoBandIsARequestAtNormal: "" and "normal" are one request, byte for
-// byte over the rows; and a band that is none of the three is refused rather than defaulted.
+// TestARequestThatNamesNoBandIsARequestAtNormal: the ZERO search.Band and BandNormal are
+// one question, row for row. That is what makes the default a property of the type rather
+// than of whichever caller remembered to fill the field in.
 func TestARequestThatNamesNoBandIsARequestAtNormal(t *testing.T) {
 	s := bandFixture(t)
-	require.Equal(t, bandRows(t, s, string(search.BandNormal)), bandRows(t, s, ""),
-		"a request that names no band gets normal")
+	require.Equal(t, bandRows(t, s, search.BandNormal), bandRows(t, s, search.Band("")),
+		"a question that names no band is a question at normal")
+}
 
-	_, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "", "stronk")
-	require.ErrorIs(t, err, search.ErrBand, "a band that is none of the three is an error, never silently the default")
+// TestSearchFilesHybridStillAsksAtNormal pins that `search_files`' door asks at normal.
+// The door takes no band, so what it returns must be exactly what the band it asks at
+// returns — and if somebody gives it a different one, this goes red naming the two sets.
+func TestSearchFilesHybridStillAsksAtNormal(t *testing.T) {
+	s := bandFixture(t)
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
+	require.NoError(t, err)
+	require.False(t, res.Degraded, "the fixture must exercise the meaning half, not a degrade")
+	got := make([]string, 0, len(res.Matches))
+	for _, m := range res.Matches {
+		got = append(got, m.Path)
+	}
+	sort.Strings(got)
+	t.Logf("search_files door=%v", got)
+	require.Equal(t, bandRows(t, s, search.BandNormal), got,
+		"search_files' door asks at normal — the band a request naming none asks at, and the value the retired floor carried")
 }

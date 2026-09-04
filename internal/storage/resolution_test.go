@@ -68,7 +68,7 @@ func TestStepTwoRunsOnlyWhereTheNameCannotAnswer(t *testing.T) {
 	t.Run("a dated corpus", func(t *testing.T) {
 		s := resolutionFixture(t, docs, true, false)
 		c := countResolutions(t, s)
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "", "")
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
 		require.NoError(t, err)
 		require.NotEmpty(t, res.Matches)
 		require.Equal(t, 0, c.count(),
@@ -80,7 +80,7 @@ func TestStepTwoRunsOnlyWhereTheNameCannotAnswer(t *testing.T) {
 	t.Run("an undated corpus", func(t *testing.T) {
 		s := resolutionFixture(t, docs, false, false)
 		c := countResolutions(t, s)
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "", "")
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
 		require.NoError(t, err)
 		require.NotEmpty(t, res.Matches)
 		require.Positive(t, c.count())
@@ -93,7 +93,7 @@ func TestStepTwoRunsOnlyWhereTheNameCannotAnswer(t *testing.T) {
 	t.Run("a same-day corpus", func(t *testing.T) {
 		s := resolutionFixture(t, docs, true, true)
 		c := countResolutions(t, s)
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "", "")
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
 		require.NoError(t, err)
 		require.NotEmpty(t, res.Matches)
 		require.Positive(t, c.count(), "one day in every name: step 1 cannot order them")

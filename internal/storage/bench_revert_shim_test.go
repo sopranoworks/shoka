@@ -60,7 +60,7 @@ func benchSearchFiles(s *FSGitStorage, text, searchIn string) ([]SearchMatch, er
 // at the door, and an unnarrowed search is two empty strings. Every benchmark that
 // drives the door goes through this.
 func benchHybrid(s *FSGitStorage, ctx context.Context, query string, limit int) (HybridSearchResult, error) {
-	return s.SearchFilesHybrid(ctx, "ns", "proj", query, "content", limit, "", "", "")
+	return s.SearchFilesHybrid(ctx, "ns", "proj", query, "content", limit, "", "")
 }
 
 // benchBuildLexicalStats absorbs the fallback walk's signature, which takes the

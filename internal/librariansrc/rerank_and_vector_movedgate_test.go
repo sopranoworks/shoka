@@ -114,7 +114,7 @@ func TestGate_TheOrderOutOfTheDoorIsTheJudgesScoresOrder(t *testing.T) {
 	var before storage.HybridSearchResult
 	for {
 		var err error
-		before, err = s.SearchFilesHybrid(context.Background(), "ns", "rerankmoved", question, "content", 10, "", "", "")
+		before, err = s.SearchFilesHybrid(context.Background(), "ns", "rerankmoved", question, "content", 10, "", "")
 		require.NoError(t, err)
 		if !before.Degraded {
 			break
@@ -130,7 +130,7 @@ func TestGate_TheOrderOutOfTheDoorIsTheJudgesScoresOrder(t *testing.T) {
 	s.SetRerankJudge(rec)
 	defer s.SetRerankJudge(nil)
 
-	after, err := s.SearchFilesHybrid(context.Background(), "ns", "rerankmoved", question, "content", 10, "", "", "")
+	after, err := s.SearchFilesHybrid(context.Background(), "ns", "rerankmoved", question, "content", 10, "", "")
 	require.NoError(t, err)
 	got := matchPaths(after.Matches)
 

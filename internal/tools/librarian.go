@@ -9,6 +9,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/internal/utils"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
@@ -25,6 +26,10 @@ type AskTheLibrarianInput struct {
 	ProjectName string `json:"project_name" jsonschema:"required, the name of the project to consult"`
 	Question    string `json:"question" jsonschema:"required, the natural-language question to answer from the project's documents"`
 	ScopeHint   string `json:"scope_hint,omitempty" jsonschema:"optional, a sub-path or topic to focus the search on"`
+	// Band is the caller's choice of how wide the librarian gathers before its judge
+	// orders and its model reads — see the clause named below, and
+	// storage.SearchFilesForAnswer for why this tool is the one that carries it.
+	Band string `json:"band,omitempty" jsonschema:"optional, one of 'strong', 'normal' (default) or 'loose': how far from the question a document may sit and still be gathered for the answer. 'strong' narrows the material the librarian reads; 'loose' lets it consider every document the index holds, bounded by the ranking's own seats; anything else is an error"`
 }
 
 // AskTheLibrarianSource is one document the librarian read into this answer.
@@ -227,13 +232,24 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 			return errResult(fmt.Sprintf("invalid project: %v", err))
 		}
 
+		// The band, read before anything is asked of the corpus: a value that is none of
+		// the three is a malformed request and is refused HERE, at the door, rather than
+		// deep in a search whose error would reach the caller dressed as a librarian
+		// failure. Empty is BandNormal, which is what a request that names no band gets
+		// (docs/contracts/mcp-v1.md#clause-ask-band).
+		band, err := search.ParseBand(input.Band)
+		if err != nil {
+			return errResult(fmt.Sprintf("invalid band: %v", err))
+		}
+
 		question := input.Question
 		if h := strings.TrimSpace(input.ScopeHint); h != "" {
 			question = fmt.Sprintf("Focus on: %s\n\n%s", h, question)
 		}
 
 		corpus := librariansrc.NewCorpus(s, input.Namespace, input.ProjectName).
-			WithLogger(s.Logger())
+			WithLogger(s.Logger()).
+			WithBand(band)
 		if s.VectorConfigured() {
 			corpus.WithVectorSearch(s)
 		}
