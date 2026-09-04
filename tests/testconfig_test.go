@@ -46,16 +46,15 @@ import (
 // path that can be pointed at the deployment's file.
 const testBackendConfigPath = "../internal/librariansrc/testdata/embedder.yaml"
 
-// testConfiguredBackend walks the CHAT ladder over the test configuration and returns the
-// backend, in the shape (`livecfg.Backend`) the gates in this package already consume.
+// testBackendConfig resolves the arm this package's gates read, and is the rung under every
+// other one: an ABSENT configuration is a precondition the run lacked (`livegate.Unmet`), an
+// INVALID one is the repository being wrong (`t.Fatalf`). It is the same line
+// `internal/librariansrc/testconfig_test.go` draws, in the same words, for the same file.
 //
-// RequestTimeout is RESOLVED the way the server resolves it: an omitted value becomes
-// `livecfg.DefaultRequestTimeout`. RerankURL and RerankModel are READ from the file, like
-// every other field. `rerank_url` names a local reranker. `rerank_model` stays empty: the
-// server names its own model, which is the single-model case `internal/config/config.go`
-// says to send no model to. `internal/librariansrc/testdata/embedder.yaml` holds the values
-// and the whole account.
-func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
+// It used to be inline in `testConfiguredBackend`. It came out because the calibration rung
+// runs BEFORE the head — a row must not ask a backend anything to discover that its patterns
+// are not that backend's — and so needs the arm without walking the ladder to get it.
+func testBackendConfig(t *testing.T, unchecked string) (libbench.Config, string) {
 	t.Helper()
 
 	if _, err := os.Stat(testBackendConfigPath); err != nil {
@@ -80,7 +79,22 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 			"a file which grows a second arm cannot have its first silently chosen",
 			testBackendConfigPath, len(configs))
 	}
-	cfg, source := configs[0], testBackendConfigPath
+	return configs[0], testBackendConfigPath
+}
+
+// testConfiguredBackend walks the CHAT ladder over the test configuration and returns the
+// backend, in the shape (`livecfg.Backend`) the gates in this package already consume.
+//
+// RequestTimeout is RESOLVED the way the server resolves it: an omitted value becomes
+// `livecfg.DefaultRequestTimeout`. RerankURL and RerankModel are READ from the file, like
+// every other field. `rerank_url` names a local reranker. `rerank_model` stays empty: the
+// server names its own model, which is the single-model case `internal/config/config.go`
+// says to send no model to. `internal/librariansrc/testdata/embedder.yaml` holds the values
+// and the whole account.
+func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
+	t.Helper()
+
+	cfg, source := testBackendConfig(t, unchecked)
 
 	if strings.TrimSpace(cfg.Model) == "" {
 		livegate.Unmet(t, fmt.Sprintf("%s names no model, so there is no chat backend to ask", source),
