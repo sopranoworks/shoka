@@ -97,7 +97,7 @@ func TestSearchFilesHybrid(t *testing.T) {
 	landedAt(t, s, "notembedded.md", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	landedAt(t, s, "semantic.md", time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC))
 
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded)
 	assert.Equal(t, 1, emb.callCount(), "the query must be embedded exactly once")
@@ -157,7 +157,7 @@ func TestSearchFilesHybrid_DegradesWhenNotConfigured(t *testing.T) {
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "beacon here", nil)
 	require.NoError(t, err)
 
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
 	require.NoError(t, err)
 	assert.True(t, res.Degraded)
 	assert.NotEmpty(t, res.Notice)
@@ -178,7 +178,7 @@ func TestSearchFilesHybrid_DegradesWhenEmbedFails(t *testing.T) {
 	emb.failAll = true
 	s.SetVectorConfig(&VectorIndexConfig{Embedder: emb, Model: "test-model", Dimensions: 4})
 
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
 	require.NoError(t, err)
 	assert.True(t, res.Degraded)
 	assert.NotEmpty(t, res.Notice)

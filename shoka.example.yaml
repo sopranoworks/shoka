@@ -569,8 +569,8 @@ catalog: {}
 #                               # every project's vector index.
 #                               # See docs/OPERATIONS.md, "Classifier (semantic vector search)".
 #                               # (min_similarity was REMOVED 2026-09-04: the product holds
-#                               # no cosine floor; a search caller picks a coarse band —
-#                               # search_files' `band`. A config still carrying the key is
+#                               # no cosine floor; the caller picks a coarse band —
+#                               # ask_the_librarian's `band`. A config still carrying the key is
 #                               # rejected. See docs/OPERATIONS.md, "Removed keys".)
 #   endpoint_kind: ""           # (string, optional) "official" | "local" | "unknown".
 #                               # ASSERTS what kind of endpoint this is instead of letting

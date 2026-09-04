@@ -155,7 +155,7 @@ func carryCostStages(t *testing.T, s *FSGitStorage, ns, proj, query string, limi
 		fusedSample = append(fusedSample, pathLine{cd.Key(), cd.Chunk().Span().StartLine})
 	}
 
-	res, err := s.SearchFilesHybrid(context.Background(), ns, proj, query, "both", limit, "", "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), ns, proj, query, "both", limit, "", "")
 	require.NoError(t, err)
 	answerSample := make([]pathLine, 0, len(res.Matches))
 	for _, m := range res.Matches {
@@ -392,7 +392,7 @@ func measureCorpus(t *testing.T, corpus string) {
 		fmt.Printf("ALLOCS\t%s\t%s\texact-search=%.0f\n", corpus, shape.name, allocs)
 
 		// What the stages carry TODAY: the display excerpt, capped by constants.
-		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", shape.query, "both", search.DefaultAdditions, "", "", "")
+		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", shape.query, "both", search.DefaultAdditions, "", "")
 		require.NoError(t, err)
 		var snip []int
 		for _, m := range res.Matches {

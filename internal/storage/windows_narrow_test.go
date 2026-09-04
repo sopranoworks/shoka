@@ -119,7 +119,7 @@ func TestWindows_TheWinningWindowsOffsetReachesR(t *testing.T) {
 	for _, query := range []string{"alpha7", "alpha12 alpha13", "Section alpha-2", "alpha30 alpha31 alpha32", "alpha1"} {
 		qv, err := e.Embed(ctx, query)
 		require.NoError(t, err)
-		res, err := s.SearchFilesHybrid(ctx, "ns", "proj", query, "both", 10, "", "", "")
+		res, err := s.SearchFilesHybrid(ctx, "ns", "proj", query, "both", 10, "", "")
 		require.NoError(t, err)
 		require.False(t, res.Degraded, "%s: %s", query, res.Notice)
 		for _, m := range res.Matches {

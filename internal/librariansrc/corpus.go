@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
@@ -27,7 +28,7 @@ type Store interface {
 	// whole answer. It is here, on the minimal store, because it is what a search of
 	// this corpus IS — with a vector index or without one, the door degrades to the
 	// term derivation internally rather than making the adapter choose a second route.
-	SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, places int, alreadyRead []string) (storage.HybridSearchResult, error)
+	SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, band search.Band, places int, alreadyRead []string) (storage.HybridSearchResult, error)
 	ReadFile(namespace, projectName, path string) (string, error)
 	ListFiles(namespace, projectName, path string) ([]string, map[string]time.Time, error)
 	// LastCommitTimes returns each path's last-modifying commit time — the recency
@@ -62,7 +63,7 @@ type Store interface {
 // that had to be kept in step with the path's by hand. Requiring THIS interface is
 // what makes "the adapter assembles nothing" a compile-time fact rather than a rule.
 type HybridSearcher interface {
-	SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, places int, alreadyRead []string) (storage.HybridSearchResult, error)
+	SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, band search.Band, places int, alreadyRead []string) (storage.HybridSearchResult, error)
 }
 
 // Corpus adapts one Shoka project to librarian.Corpus.
@@ -72,6 +73,12 @@ type Corpus struct {
 	namespace string
 	project   string
 	logger    *slog.Logger
+	// band is how far from the question a document may sit and still be gathered by
+	// the meaning half — the CALLER's choice, taken at the MCP door and carried here
+	// (2026-09-04, open.md BB). The zero value is search.BandNormal, which is what a
+	// request that names no band asks at, so a Corpus nobody set a band on searches as
+	// every search of this corpus always has.
+	band search.Band
 
 	// lastCoverage is the lexical coverage of the most recent Search, for
 	// librarian.LexicalCoverage. Guarded because Search may be called from the tool
@@ -253,6 +260,20 @@ func NewCorpus(store Store, namespace, project string) *Corpus {
 	return &Corpus{store: store, namespace: namespace, project: project}
 }
 
+// WithBand fixes the band every search of this corpus asks at: the caller's word, parsed
+// at the door that took it (internal/tools.AskTheLibrarianHandler), so nothing here can
+// turn a typo into a search. It is on the corpus rather than in Search's arguments
+// because it is a property of the ASK — one question, one band, however many searches
+// the loop issues to answer it — and because librarian.Corpus is the published module's
+// interface and this is not its business.
+//
+// The zero value searches at normal; see storage.SearchFilesForAnswer for why that is
+// the default and not merely the leftover.
+func (c *Corpus) WithBand(b search.Band) *Corpus {
+	c.band = b
+	return c
+}
+
 // WithVectorSearch attaches the searcher that answers a semantic search. When it is
 // set, Search asks it for an answer; when it is not, Search is the substring walk
 // alone. Nothing between those two exists — see HybridSearcher.
@@ -400,7 +421,7 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 	start := time.Now()
 	// The librarian asks of the whole corpus: it is answering a question, not showing a
 	// reader a window they chose, so there are no dates to narrow to.
-	res, err := hs.SearchFilesForAnswer(ctx, c.namespace, c.project, query, "content", limit, "", "", places, alreadyRead)
+	res, err := hs.SearchFilesForAnswer(ctx, c.namespace, c.project, query, "content", limit, "", "", c.band, places, alreadyRead)
 	if err != nil {
 		return nil, nil, err
 	}

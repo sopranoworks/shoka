@@ -107,7 +107,7 @@ func TestSpread_SeparatesARedundantAnswerFromADiverseOne(t *testing.T) {
 	count := func(seed uint64, answerDups int) (high, rowsWithValue, rows int) {
 		ic, queries := spreadPinCorpus(t, seed, answerDups)
 		for _, query := range queries {
-			res, err := ic.store.SearchFilesHybrid(ctx, genRunNS, genRunProject, query, "content", 10, "", "", "")
+			res, err := ic.store.SearchFilesHybrid(ctx, genRunNS, genRunProject, query, "content", 10, "", "")
 			require.NoError(t, err)
 			seen := map[string]int{}
 			for i, m := range res.Matches {
@@ -204,7 +204,7 @@ func TestSpread_TheAnswersFigureSeparatesAFewRestatementsFromNone(t *testing.T) 
 		var out []float64
 		for _, seed := range seeds {
 			ic, query := gradedPin(seed, answerDups)
-			res, err := ic.store.SearchFilesHybrid(ctx, genRunNS, genRunProject, query, "content", 10, "", "", "")
+			res, err := ic.store.SearchFilesHybrid(ctx, genRunNS, genRunProject, query, "content", 10, "", "")
 			require.NoError(t, err)
 			require.NotNil(t, res.Spread,
 				"an answer whose rows carry values carries its figure: %q", query)

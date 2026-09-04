@@ -614,8 +614,9 @@ type ClassifierConfig struct {
 	// There is NO query-time similarity floor here (the former min_similarity key was
 	// removed 2026-09-04, open.md H, and strict-KnownFields loading now REJECTS a
 	// config that still carries it). How far from a question a document may sit is the
-	// search caller's coarse choice — search_files' `band` — and not a deployment's
-	// number; see docs/OPERATIONS.md, Removed keys.
+	// caller's coarse choice — ask_the_librarian's `band` (open.md BB, the same day:
+	// this line first named search_files, which carried the parameter for part of it)
+	// — and not a deployment's number; see docs/OPERATIONS.md, Removed keys.
 	MaxInputTokens int    `yaml:"max_input_tokens"`
 	EndpointKind   string `yaml:"endpoint_kind"`
 	ModelIdentity  string `yaml:"model_identity"`

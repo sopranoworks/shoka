@@ -107,7 +107,7 @@ func stagePinRow(res HybridSearchResult, path string) (search.Match, bool) {
 //	    Messages: terms-only.md carries both query words and is in the rows
 func TestADocumentThatAnswersOnlyByItsWordsIsInTheRows(t *testing.T) {
 	s := stagePinCorpus(t)
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", stagePinQuery, "content", 10, "", "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", stagePinQuery, "content", 10, "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded, "the fixture must exercise the live route, not a degrade")
 
@@ -148,7 +148,7 @@ func TestADocumentThatAnswersOnlyByItsWordsIsInTheRows(t *testing.T) {
 //	    Messages: meaning-only.md shares no word with the question and is in the rows
 func TestADocumentThatAnswersOnlyByMeaningIsInTheRows(t *testing.T) {
 	s := stagePinCorpus(t)
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", stagePinQuery, "content", 10, "", "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", stagePinQuery, "content", 10, "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded,
 		"a degrade is the OTHER case: this pin is about the half not being reached")
@@ -218,7 +218,7 @@ func TestADocumentOnlyTheWalkCanFindIsInTheRows(t *testing.T) {
 	s.concludeVectorPass("ns", "proj", 0)
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", stageWalkQuery, "content", 10, "", "", "")
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", stageWalkQuery, "content", 10, "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded, "the fixture must exercise the live route, not a degrade")
 
@@ -309,7 +309,7 @@ func TestTheAnswerStopsAtTheLimitAndTheWalkIsExemptFromIt(t *testing.T) {
 	s.concludeVectorPass("ns", "proj", 0)
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", stageLimitQuery, "content", limit, "", "", "")
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", stageLimitQuery, "content", limit, "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded, "the fixture must exercise the live route, not a degrade")
 
@@ -422,7 +422,7 @@ func TestTheRowsAreInTheCorpusOwnOrderWhereTheScoreCannotSeparate(t *testing.T) 
 	landedAt(t, s, stageDateZulu, time.Date(2026, 6, 1, 18, 0, 0, 0, time.UTC))
 	landedAt(t, s, stageDateUndated, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
 
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon", "content", 50, "", "", "")
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon", "content", 50, "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded, "the fixture must exercise the live route, not a degrade")
 	rows := pinRows(res)
@@ -558,7 +558,7 @@ func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
 		// now — TestProvenanceDoesNotRunPastTheSeats is that property on its own — and the
 		// number here is exact.
 		res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj",
-			stageBulkQuery, "content", 1, "", "", "")
+			stageBulkQuery, "content", 1, "", "")
 		require.NoError(t, err)
 		require.Equal(t, search.PhraseSeats, stageWalkedRows(res),
 			"asked for one, and the substring derivation's seats are what decided: "+
@@ -605,7 +605,7 @@ func TestARangeBoundsTheWalkRatherThanFilteringItsOutput(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("unnarrowed, the seats are spent before the newer documents are reached", func(t *testing.T) {
-		whole, err := s.SearchFilesHybrid(ctx, "ns", "proj", stageBulkQuery, "content", 10, "", "", "")
+		whole, err := s.SearchFilesHybrid(ctx, "ns", "proj", stageBulkQuery, "content", 10, "", "")
 		require.NoError(t, err)
 		require.True(t, whole.Truncated)
 		for _, m := range whole.Matches {
@@ -622,7 +622,7 @@ func TestARangeBoundsTheWalkRatherThanFilteringItsOutput(t *testing.T) {
 
 	t.Run("the narrowed answer is the documents asked for", func(t *testing.T) {
 		narrowed, err := s.SearchFilesHybrid(ctx, "ns", "proj", stageBulkQuery, "content", 10,
-			"2027-01-01", "2027-01-01", "")
+			"2027-01-01", "2027-01-01")
 		require.NoError(t, err)
 		require.Equal(t, newer, stageWalkedRows(narrowed),
 			"the walk spent its seats inside the range")

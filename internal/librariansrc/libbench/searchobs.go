@@ -182,7 +182,7 @@ func (o *searchObserver) observe(ctx context.Context, query string, limit int, h
 	// Replay for the score shape. Deterministic for a fixed index and query (the
 	// reranker is off by default), so this reports the ranking the loop just used.
 	if o.store != nil {
-		if res, rerr := o.store.SearchFilesHybrid(ctx, o.ns, o.proj, query, "content", limit, "", "", ""); rerr == nil {
+		if res, rerr := o.store.SearchFilesHybrid(ctx, o.ns, o.proj, query, "content", limit, "", ""); rerr == nil {
 			ev.ReplayReturn = len(res.Matches)
 			first := true
 			for _, m := range res.Matches {

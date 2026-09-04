@@ -787,9 +787,17 @@ reaches the judge, so a floor in front of them removed material the reranker cou
 used and cost it nothing; and a precise floor is unobtainable in principle — the
 borderline falls one way or the other according to the dataset, and knowing the right
 value is knowing the answer. What survives is the **caller's** coarse choice, on the
-search request: `search_files`'s `band`, one of `strong` / `normal` (the default) /
-`loose` (`docs/contracts/mcp-v1.md`, clause-search-band). There is no numeric override
+request: `ask_the_librarian`'s `band`, one of `strong` / `normal` (the default) /
+`loose` (`docs/contracts/mcp-v1.md`, clause-ask-band). There is no numeric override
 and no per-deployment table, by decision.
+
+**It is on `ask_the_librarian` and not on `search_files`** (corrected 2026-09-04, the
+same day: the sentence above first named `search_files`, which carried the parameter for
+part of that day). `search_files` returns rows — its caller sees every score and every
+provenance and decides for itself what to open — so a floor there only removes rows that
+caller could have judged. `ask_the_librarian`'s reader never sees a row, so a floor there
+decides something nobody downstream can see. `search_files` takes no `band`, and a
+request naming one is refused.
 
 ```
 config check failed: parse config YAML: yaml: unmarshal errors:
@@ -798,9 +806,10 @@ config check failed: parse config YAML: yaml: unmarshal errors:
 
 **Delete the line.** Nothing stored depended on it, so no index is rebuilt; a request
 that names no band searches at `normal`, which is the floor the built-in default carried,
-so a deployment that never set the key sees the same answers it always did. A deployment
-that had raised or lowered it gets `normal` for every caller that names no band, and a
-caller that wants the narrower or the wider search asks for it per request.
+so a deployment that never set the key sees the same answers it always did — through
+either tool. A deployment that had raised or lowered it gets `normal` everywhere, and a
+caller of `ask_the_librarian` that wants the narrower or the wider gathering asks for it
+per request.
 
 **`librarian.rerank` (removed 2026-08-22).** It switched on a reranker the librarian
 ran over results the ranking had already produced. That stage is gone: reranking is
@@ -1181,7 +1190,7 @@ upgrade compatibility policy.
 |---------|--------------------|
 | Server exits immediately with `... is required` | Missing `storage.base_dir` or `server.http.listen`. (`internal/config/config.go`.) |
 | Server exits with `field rerank not found in type config.LLMConfig` | The config still carries `librarian.rerank`, removed 2026-08-22. Delete the line — and if it had no `rerank_url` beside it, see *Removed keys* for what that combination did. |
-| Server exits with `field min_similarity not found in type config.ClassifierConfig` | The config still carries `librarian.classifier.min_similarity`, removed 2026-09-04. Delete the line; see *Removed keys*. The cosine floor is the search caller's `band` now. |
+| Server exits with `field min_similarity not found in type config.ClassifierConfig` | The config still carries `librarian.classifier.min_similarity`, removed 2026-09-04. Delete the line; see *Removed keys*. The cosine floor is `ask_the_librarian`'s caller's `band` now. |
 | Server exits with `at least one MCP transport must be configured` | Neither `server.mcp.plain.listen` nor `server.mcp.oauth.listen` is set; set at least one. (`internal/config/config.go`.) |
 | HTTP **401** on the MCP endpoint | Auth enabled; request lacks a valid `Authorization: Bearer`. Note `?token=` is **not** accepted on the MCP endpoint — header only. |
 | HTTP **404** on the MCP endpoint (`request rejected ... status=404` with a `session_id`) | The client presented an `Mcp-Session-Id` this process does not know (normal after a Shoka restart). Expected and self-healing: the client re-initializes. (Contract § 2.) |

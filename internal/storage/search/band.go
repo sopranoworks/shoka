@@ -33,6 +33,23 @@ import (
 // loose and the product maps it. A fourth band, a numeric override or a per-embedder
 // table would each be the precision this decision rejects.
 //
+// # Which door the caller speaks it through — CORRECTED 2026-09-04 (open.md BB)
+//
+// It was put on `search_files` the same day it was written, and that was wrong. Where a
+// floor matters is where the reader cannot see what it removed. `search_files` RETURNS
+// ROWS: its caller sees every row, its two numbers and its provenance, and decides for
+// itself what to open — so a floor there takes away material that caller was already
+// equipped to ignore. `ask_the_librarian`'s reader never sees a row; candidates go to
+// the judge, the judge's order goes to a model, and prose comes back, so nothing
+// downstream can tell that a weak candidate was in the set or that a good one was not.
+//
+// So the parameter is `ask_the_librarian`'s (internal/tools.AskTheLibrarianInput), it
+// reaches the retrieval through storage.SearchFilesForAnswer, and `search_files` takes
+// none — a request naming one there is refused by the tool's input schema. Nothing about
+// the four steps above changed, and neither did any answer: `search_files` asks at
+// BandNormal, which is what a request naming no band asks at and what the retired floor
+// carried.
+//
 // # Where the three values come from
 //
 // They are a GUIDE, from the operator's statement, and not a measurement — approximately

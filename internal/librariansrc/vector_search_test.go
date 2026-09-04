@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,12 +26,17 @@ type fakeAnswerer struct {
 	gotLimit  int
 	gotPlaces int
 	gotServed []string
+	// gotBand is the band the corpus asked the door at — the caller's word, carried
+	// (2026-09-04, open.md BB). Recorded here so a test that has something to say about
+	// it asks the fake rather than a second fake.
+	gotBand search.Band
 }
 
-func (f *fakeAnswerer) SearchFilesForAnswer(_ context.Context, _, _, _, _ string, limit int, _, _ string, places int, alreadyRead []string) (storage.HybridSearchResult, error) {
+func (f *fakeAnswerer) SearchFilesForAnswer(_ context.Context, _, _, _, _ string, limit int, _, _ string, band search.Band, places int, alreadyRead []string) (storage.HybridSearchResult, error) {
 	f.calls++
 	f.gotLimit = limit
 	f.gotPlaces, f.gotServed = places, alreadyRead
+	f.gotBand = band
 	return f.res, f.err
 }
 

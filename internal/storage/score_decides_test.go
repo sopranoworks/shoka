@@ -248,7 +248,7 @@ func TestLexicalIsPresentForExactlyTheDocumentsAQueryTermOccursIn(t *testing.T) 
 	write("2026-08-01-none.md", "nothing of the sort is written in this document")
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
 	require.NoError(t, err)
 	require.Greater(t, len(res.Matches), searchSeats(t, s, "ns", "proj"),
 		"the answer must hold more substring matches than the ranked halves seat")

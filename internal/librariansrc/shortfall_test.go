@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/internal/storage/search"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/vector"
@@ -152,7 +153,7 @@ func TestTheShortfallReachesTheLibrariansAnswer(t *testing.T) {
 	const query = "envelope routing office receipt"
 
 	// What the DOOR says, asked separately and first.
-	door, err := s.SearchFilesForAnswer(context.Background(), ns, proj, query, "content", 10, "", "", 0, nil)
+	door, err := s.SearchFilesForAnswer(context.Background(), ns, proj, query, "content", 10, "", "", search.BandNormal, 0, nil)
 	require.NoError(t, err)
 	require.Equal(t, short, door.Unindexed,
 		"FIXTURE: the door must report the shortfall the store concluded")
