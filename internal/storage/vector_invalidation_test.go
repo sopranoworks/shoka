@@ -24,8 +24,12 @@ func buildProject(t *testing.T, s *FSGitStorage) {
 }
 
 // TestVectorInvalidation_Rebuilds proves a change in each invalidating BuildCondition
-// forces a rebuild at the next reconcile, while a query-time-only change (the
-// similarity floor) does NOT.
+// forces a rebuild at the next reconcile.
+//
+// There is no case for a similarity-floor change, the one query-time-only key,
+// because the key no longer exists. The store holds no similarity floor; how far from
+// the question a document may sit is the caller's band, carried in the question and
+// never a build condition, which the compiler now says rather than a test.
 func TestVectorInvalidation_Rebuilds(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -38,9 +42,6 @@ func TestVectorInvalidation_Rebuilds(t *testing.T) {
 		{"model_identity change rebuilds", func(e *fakeEmbedder) *VectorIndexConfig {
 			return &VectorIndexConfig{Embedder: e, Model: "test-model", Dimensions: 4, ModelIdentity: "pinned-different"}
 		}, true},
-		{"similarity floor change does NOT rebuild", func(e *fakeEmbedder) *VectorIndexConfig {
-			return &VectorIndexConfig{Embedder: e, Model: "test-model", Dimensions: 4, MinSimilarity: 0.6}
-		}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

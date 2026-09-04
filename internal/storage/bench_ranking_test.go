@@ -11,7 +11,7 @@ import (
 //
 // benchFixture (bench_revert_test.go) gives every chunk an independent pseudo-random
 // vector, so its cosines against the query sit near 0 and essentially nothing clears
-// vectorMinSim's 0.45 floor: the semantic half returns an empty (or near-empty) list
+// the normal band's floor (search.Band): the semantic half returns an empty (or near-empty) list
 // and the end-to-end benchmark measures the lexical half plus the walk.
 //
 // So this fixture aligns the document vectors with the query vector — every file's

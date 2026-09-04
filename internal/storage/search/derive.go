@@ -52,6 +52,24 @@ var ErrNotRetrieved = errors.New("search: a retrieval could not be read")
 // What it is not is a threshold. Nothing is admitted or refused by it: at every value in
 // [0,1] MMR selects `n` candidates and its first pick is the retrieval's own top, so
 // lambda decides WHICH of the window fills the seats, never how many.
+//
+// # It is not a threshold in disguise
+//
+// Nothing about it is a threshold in disguise, and it repeats no cut the seats already
+// make. C.MMR takes a set of 2n and returns n at every λ in [0, 1]
+// (TestMMR_SelectsNAtEveryLambdaAndLambdaDecidesOnlyWhich); nothing is admitted or
+// refused by the value, so the seats' cut is the same size whatever it is, and the judge
+// sees the same NUMBER of candidates. What λ decides is the composition of that n — which
+// near-copies are exchanged for which subject-sharers: not how many are cut, but which
+// are exchanged. That is the one thing the seats do not decide.
+//
+// Does the weight need a value? Yes: the objective is undefined without one, and both ends
+// are measured failures (TestTheAnswerIsNotThirtyWaysOfSayingOneThing fails at 1.0 and at 0.0).
+// Where can the value honestly come from? Not from a calibration to an embedder: a precise
+// optimum depends on the workload, so the value is a coarse position — decline near-copies,
+// keep subject-sharers. The redundancy it declines is a cosine between two candidates, which
+// is comparable across embedders. It is not registered to the embedder role, because it is
+// not a property of one.
 const mmrLambda = 0.7
 
 // ToCexact is the question, derived from its words appearing literally.
@@ -370,6 +388,12 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 		return C{}, RerankOutcome{}, fmt.Errorf("%w: the meaning retrieval: %w", ErrNotRetrieved, err)
 	}
 	cvec := qv.candidates(2*n, aPool)
+	// The caller's band (Q.AtBand) is not applied here. It bounds the meaning RETRIEVAL's
+	// own scan — Corpus.Meanings reads Q.Band exactly as it reads Q.Within, and stops
+	// offering before anything is recorded as retrieved — so what arrives here is already
+	// what the caller asked for, and a document the band declined is one the retrieval
+	// never returned rather than one this loop threw away (the store's scan itself holds
+	// no floor).
 	var failed error
 	for at := range meanings {
 		// The evaluation is computed here — asked of the chunk, against the question's

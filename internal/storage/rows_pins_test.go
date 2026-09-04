@@ -129,7 +129,7 @@ func pinRedundancyCorpus(t *testing.T) *FSGitStorage {
 // This one asks the door a question and reads the rows.
 func TestTheAnswerIsNotThirtyWaysOfSayingOneThing(t *testing.T) {
 	s := pinRedundancyCorpus(t)
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", pinRedundantQuery, "content", 30, "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", pinRedundantQuery, "content", 30, "", "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded, "the fixture must exercise the live route, not a degrade")
 	rows := pinRows(res)
@@ -241,14 +241,14 @@ func TestBothHalvesReachTheRowsAndNeitherOrderIsTheAnswer(t *testing.T) {
 	s.concludeVectorPass("ns", "proj", 0)
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 
-	fused, err := s.SearchFilesHybrid(ctx, "ns", "proj", pinFusionQuery, "content", 10, "", "")
+	fused, err := s.SearchFilesHybrid(ctx, "ns", "proj", pinFusionQuery, "content", 10, "", "", "")
 	require.NoError(t, err)
 	require.False(t, fused.Degraded)
 	rows := pinRows(fused)
 
 	// The meaning half's own order, through the door: the same vector, asked with words
 	// no document contains.
-	meaningOnly, err := s.SearchFilesHybrid(ctx, "ns", "proj", pinFusionMeaningQuery, "content", 10, "", "")
+	meaningOnly, err := s.SearchFilesHybrid(ctx, "ns", "proj", pinFusionMeaningQuery, "content", 10, "", "", "")
 	require.NoError(t, err)
 	require.False(t, meaningOnly.Degraded)
 	meaning := pinRows(meaningOnly)
@@ -258,7 +258,7 @@ func TestBothHalvesReachTheRowsAndNeitherOrderIsTheAnswer(t *testing.T) {
 	// door runs when a question cannot embed.
 	s.SetVectorConfig(&VectorIndexConfig{
 		Embedder: &scriptedEmbedder{dims: dims}, Model: "test-model", Dimensions: dims})
-	termOnly, err := s.SearchFilesHybrid(ctx, "ns", "proj", pinFusionQuery, "content", 10, "", "")
+	termOnly, err := s.SearchFilesHybrid(ctx, "ns", "proj", pinFusionQuery, "content", 10, "", "", "")
 	require.NoError(t, err)
 	require.True(t, termOnly.Degraded, "the question could not embed, so this is the term derivation")
 	terms := pinRows(termOnly)
@@ -323,7 +323,7 @@ func TestTheJudgesChoiceOpensTheAnswer(t *testing.T) {
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 
 	require.Nil(t, s.rerankJudge(), "absent by default")
-	plain, err := s.SearchFilesHybrid(ctx, "ns", "proj", pinRedundantQuery, "content", 10, "", "")
+	plain, err := s.SearchFilesHybrid(ctx, "ns", "proj", pinRedundantQuery, "content", 10, "", "", "")
 	require.NoError(t, err)
 	retrieval := pinRows(plain)
 	require.Equal(t, []string{"d0.md", "d1.md", "d2.md", "d3.md", "d4.md", "d5.md", "d6.md", "d7.md"},
@@ -338,7 +338,7 @@ func TestTheJudgesChoiceOpensTheAnswer(t *testing.T) {
 			out[len(passages)-1] = 1
 			return out, nil
 		}))
-		judged, jerr := s.SearchFilesHybrid(ctx, "ns", "proj", pinRedundantQuery, "content", 10, "", "")
+		judged, jerr := s.SearchFilesHybrid(ctx, "ns", "proj", pinRedundantQuery, "content", 10, "", "", "")
 		require.NoError(t, jerr)
 		rows := pinRows(judged)
 		require.Equal(t, last, rows[0],
@@ -349,7 +349,7 @@ func TestTheJudgesChoiceOpensTheAnswer(t *testing.T) {
 	t.Run("an empty rerank_url is no judge, not a broken one", func(t *testing.T) {
 		s.SetRerankJudge(librarian.NewHTTPCrossEncoder("", ""))
 		require.Nil(t, s.rerankJudge())
-		res, rerr := s.SearchFilesHybrid(ctx, "ns", "proj", pinRedundantQuery, "content", 10, "", "")
+		res, rerr := s.SearchFilesHybrid(ctx, "ns", "proj", pinRedundantQuery, "content", 10, "", "", "")
 		require.NoError(t, rerr)
 		require.Equal(t, retrieval, pinRows(res))
 	})
@@ -358,7 +358,7 @@ func TestTheJudgesChoiceOpensTheAnswer(t *testing.T) {
 		s.SetRerankJudge(judgeFunc(func(context.Context, string, []string) ([]float64, error) {
 			return nil, errPinJudge
 		}))
-		res, rerr := s.SearchFilesHybrid(ctx, "ns", "proj", pinRedundantQuery, "content", 10, "", "")
+		res, rerr := s.SearchFilesHybrid(ctx, "ns", "proj", pinRedundantQuery, "content", 10, "", "", "")
 		require.NoError(t, rerr)
 		require.Equal(t, retrieval, pinRows(res), "the search neither fails nor empties")
 	})

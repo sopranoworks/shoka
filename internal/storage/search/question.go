@@ -302,6 +302,27 @@ func (q Q) Reading(places int, alreadyRead []string) Q {
 	return out
 }
 
+// AtBand is this same question at the caller's band: how far from it a document may
+// sit and still be a candidate for the meaning half. It is the third thing a caller
+// says about what kind of caller it is, said in the QUESTION like the other two, and it
+// is the whole of what a "similarity threshold" is now — a coarse value the caller
+// chose, read by the meaning retrieval to bound its own scan (Corpus.Meanings, the same
+// way it reads Within), and nothing the product holds on its own. See Band for the
+// decision.
+func (q Q) AtBand(b Band) Q {
+	out := q
+	out.in.band = b
+	return out
+}
+
+// Band is the band this question was asked at; the zero value reads as normal.
+func (q Q) Band() Band {
+	if q.in.band == "" {
+		return BandNormal
+	}
+	return q.in.band
+}
+
 // embedded is the same question carrying what its phrase embedded to. It is
 // unexported: the vector is ToCvec's to obtain, and a Q whose vector came from
 // somewhere other than this question's own phrase would be an embedding of something

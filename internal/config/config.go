@@ -604,13 +604,17 @@ type ClassifierConfig struct {
 
 	// Chunk-index tuning (all optional; each derives a sensible default when
 	// unset). MaxInputTokens overrides the embedder input limit used to derive the
-	// chunk-size bound; MinSimilarity overrides the query floor; EndpointKind and
-	// ModelIdentity let the operator assert model identity explicitly rather than
-	// relying on Shoka's auto-classification.
-	MaxInputTokens int     `yaml:"max_input_tokens"`
-	MinSimilarity  float64 `yaml:"min_similarity"`
-	EndpointKind   string  `yaml:"endpoint_kind"`
-	ModelIdentity  string  `yaml:"model_identity"`
+	// chunk-size bound; EndpointKind and ModelIdentity let the operator assert model
+	// identity explicitly rather than relying on Shoka's auto-classification.
+	//
+	// There is NO query-time similarity floor here (there is no min_similarity key,
+	// and strict-KnownFields loading REJECTS a
+	// config that carries it). How far from a question a document may sit is the
+	// search caller's coarse choice — search_files' `band` — and not a deployment's
+	// number; see docs/OPERATIONS.md, Removed keys.
+	MaxInputTokens int    `yaml:"max_input_tokens"`
+	EndpointKind   string `yaml:"endpoint_kind"`
+	ModelIdentity  string `yaml:"model_identity"`
 
 	// InFlight is how many embedding requests Shoka has at this endpoint at once — the
 	// number of consumers behind the embedder's queue (pkg/librarian/llm, embedqueue.go).
