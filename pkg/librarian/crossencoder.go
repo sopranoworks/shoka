@@ -102,10 +102,10 @@ func releaseRerankGate() { <-rerankGate }
 // dimension is deliberately unused. The model field is sent only when configured,
 // because a single-model server rejects or ignores it.
 type HTTPCrossEncoder struct {
-	url      string
-	model    string
-	maxBytes int
-	client   *http.Client
+	url       string
+	model     string
+	maxTokens int
+	client    *http.Client
 }
 
 // NewHTTPCrossEncoder returns a client for url, or nil when url is empty.
@@ -115,12 +115,15 @@ type HTTPCrossEncoder struct {
 // keep in sync with the first. A constructor that returned a non-nil client which always
 // errored would turn a missing configuration into a degraded query.
 //
-// # maxPassageBytes, and why it is optional here
+// # maxPassageTokens, and why it is optional here
 //
-// It is librarian.rerank_input_bytes: the largest passage this endpoint is sent in one
-// request, in bytes, or absent. Absent is what every caller but the configuration owner
+// It is librarian.rerank_input_tokens: the largest passage this endpoint is sent in one
+// request, in TOKENS, or absent. Absent is what every caller but the configuration owner
 // means, and absent means absent — the passage goes whole, which is what this client has
 // always done.
+//
+// The bound is stated in tokens and reached by the CEILING: a token spans at least one
+// byte, so a passage cut to N bytes is at most N tokens. See `bound`.
 //
 // It is variadic rather than a third parameter, and that is a trade rather than a
 // convenience. A required parameter is the shape a compiler enforces, and it would put
@@ -130,24 +133,32 @@ type HTTPCrossEncoder struct {
 // (internal/archlint/one_owner_test.go, TestTheRankingJudgeIsInstalledByItsOwnerOnly),
 // so there is exactly one place a bound could be forgotten and a standing check names it.
 // Only the first value is read; more than one is a caller error and the rest are ignored.
-func NewHTTPCrossEncoder(url, model string, maxPassageBytes ...int) CrossEncoder {
+func NewHTTPCrossEncoder(url, model string, maxPassageTokens ...int) CrossEncoder {
 	if strings.TrimSpace(url) == "" {
 		return nil
 	}
 	limit := 0
-	if len(maxPassageBytes) > 0 && maxPassageBytes[0] > 0 {
-		limit = maxPassageBytes[0]
+	if len(maxPassageTokens) > 0 && maxPassageTokens[0] > 0 {
+		limit = maxPassageTokens[0]
 	}
 	return &HTTPCrossEncoder{
-		url:      strings.TrimSpace(url),
-		model:    strings.TrimSpace(model),
-		maxBytes: limit,
-		client:   &http.Client{Timeout: crossEncoderTimeout},
+		url:       strings.TrimSpace(url),
+		model:     strings.TrimSpace(model),
+		maxTokens: limit,
+		client:    &http.Client{Timeout: crossEncoderTimeout},
 	}
 }
 
-// bound cuts a passage to the configured byte limit at a RUNE boundary, or returns it
-// unchanged when there is no limit or it already fits.
+// bound cuts a passage to the configured limit at a RUNE boundary, or returns it unchanged
+// when there is no limit or it already fits.
+//
+// The limit is in TOKENS and the cut is in BYTES, and one number serves both because a
+// token spans at least one byte: a passage of at most N bytes is at most N tokens. That is
+// the CEILING the embedder's bound uses too (internal/storage/vectorbuild.go), so an
+// operator states one kind of number for every role and nothing here multiplies it by a
+// bytes-per-token guess. The cut therefore errs SMALL — it sends no more than asked, and
+// possibly less — which is the safe direction for a bound whose purpose is to avoid a
+// refusal.
 //
 // A rune boundary for the reason the splitter has one (internal/chunking, linesplit.go,
 // TestAnIndivisibleRuneIsNeverCut): half a rune is not text, and an endpoint tokenises
@@ -159,10 +170,10 @@ func NewHTTPCrossEncoder(url, model string, maxPassageBytes ...int) CrossEncoder
 // it is better than the alternative — a refusal fails the WHOLE ranking, since the
 // judge's contract is that any error means "keep the order you had" (see Rerank).
 func (c *HTTPCrossEncoder) bound(p string) string {
-	if c.maxBytes <= 0 || len(p) <= c.maxBytes {
+	if c.maxTokens <= 0 || len(p) <= c.maxTokens {
 		return p
 	}
-	end := c.maxBytes
+	end := c.maxTokens
 	for end > 0 && !utf8.RuneStart(p[end]) {
 		end--
 	}

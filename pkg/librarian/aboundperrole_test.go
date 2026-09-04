@@ -10,12 +10,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The rerank endpoint's own passage bound (2026-09-05, librarian.rerank_input_bytes).
+// The rerank endpoint's own passage bound (2026-09-05, librarian.rerank_input_tokens).
 //
 // A passage is a chunk's own text, and a chunk was cut at the bound derived from the
 // EMBEDDING endpoint — so until this key existed the reranker's request size was one model's
 // limit applied to a different model. These hold that the bound is the rerank client's when
 // it is set, and that absent still means absent.
+//
+// The key was spelled `rerank_input_bytes` when this file was written, later the same day.
+// It is in TOKENS now and reached by the CEILING — a passage of at most N bytes is at most
+// N tokens — so every assertion below claims exactly what it claimed then, with the bound
+// read as a token count and spent as a byte count. That the two coincide IS the ceiling,
+// and TestABoundPerRole_ARerankPassageIsCutToTheBound is where it is pinned.
 
 // rerankSent returns the one document each request carried, in call order.
 func rerankSent(s *rerankServer) []string {
@@ -50,13 +56,20 @@ func TestABoundPerRole_AnUnsetRerankBoundSendsThePassageWhole(t *testing.T) {
 	}
 }
 
-// TestABoundPerRole_ARerankPassageIsCutToTheBound is §4's first pin for this role.
+// TestABoundPerRole_ARerankPassageIsCutToTheBound is §4's first pin for this role, and it
+// is where "N tokens sends at most N bytes" is asserted in the bytes rather than in prose.
 //
 // What is asserted is the bytes that LEFT — not a field on the client — because the claim
-// is about what the endpoint is sent. Three parts: no request exceeds the bound; what was
-// sent is a PREFIX of the passage, so the beginning (where a chunk's heading and its
-// topical anchor are) is what survives; and every request is valid UTF-8, because half a
-// rune is not text and an endpoint tokenises bytes.
+// is about what the endpoint is sent. Three parts: no request exceeds the bound, which for
+// a bound of 100 TOKENS means no more than 100 BYTES; what was sent is a PREFIX of the
+// passage, so the beginning (where a chunk's heading and its topical anchor are) is what
+// survives; and every request is valid UTF-8, because half a rune is not text and an
+// endpoint tokenises bytes.
+//
+// The fixture is multi-byte on purpose and that matters twice here: it puts the cut inside
+// a rune, and it makes the ceiling BITE. 100 tokens of this text is far more than 100
+// bytes of it, so a ratio-based conversion would send several times the bound and fail the
+// length assertion — which is the break §4 asks for, held by a pin rather than by a diff.
 func TestABoundPerRole_ARerankPassageIsCutToTheBound(t *testing.T) {
 	s := newRerankServer(t)
 	// Multi-byte, so a naive byte cut would land mid-rune: the bound is chosen to fall
@@ -91,7 +104,7 @@ func TestABoundPerRole_ARerankPassageIsCutToTheBound(t *testing.T) {
 	// It is also what the rune walk is FOR, stated correctly: not protocol safety — the
 	// transport would have sanitised it — but not handing the endpoint a corrupted last
 	// character in place of a whole one.
-	cut := (&HTTPCrossEncoder{maxBytes: bound}).bound(long)
+	cut := (&HTTPCrossEncoder{maxTokens: bound}).bound(long)
 	assert.True(t, utf8.ValidString(cut), "the cut left a partial rune")
 	assert.LessOrEqual(t, len(cut), bound)
 	assert.Greater(t, len(cut), bound-4, "the cut gave up more than one rune of room")

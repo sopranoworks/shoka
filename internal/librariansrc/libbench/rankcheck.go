@@ -472,6 +472,7 @@ func buildIndexedCorpus(
 	s.SetVectorConfig(&storage.VectorIndexConfig{
 		Embedder: use, Model: cfg.EmbedModel,
 		Provider: cfg.Provider, BaseURL: cfg.BaseURL,
+		MaxInputTokens: cfg.EmbedInputTokens,
 	})
 	// The identity is only derived once the store has the config, and the store needs the
 	// embedder to be configured — so it is supplied here, before any indexing starts. Until it

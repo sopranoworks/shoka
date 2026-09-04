@@ -413,13 +413,15 @@ func TestInputBound_ThePublishedNameStillAnswersForAManagedAPI(t *testing.T) {
 	assert.Equal(t, boundBytes(fallbackMaxTokens), local.MaxBytes)
 
 	// And the operator's own answer outranks every rung, which is what keeps
-	// embedding_input_bytes no harder to use than max_input_tokens was.
+	// embedding_input_tokens no harder to use than max_input_tokens was.
 	//
-	// It is BYTES now (2026-09-05) and it arrives unconverted: MaxBytes is what was
-	// written and Tokens is 0, because no token limit was stated and the log line
-	// reports what was answered rather than what could be inferred from it.
-	set := deriveInputBound(&VectorIndexConfig{Model: "text-embedding-3-large", MaxInputBytes: 512})
+	// It is in TOKENS, like every rung around it, and it reaches bytes by the same
+	// ceiling: 512 tokens is 512 bytes. This line asserted 1382 until 2026-09-05, when
+	// the ratio converted it; it asserted 512 with `Tokens` ZERO for the few hours the
+	// key was spelled in bytes and nothing had stated a token count.
+	set := deriveInputBound(&VectorIndexConfig{Model: "text-embedding-3-large", MaxInputTokens: 512})
 	assert.Equal(t, llm.InputSourceConfig, set.Source)
 	assert.Equal(t, 512, set.MaxBytes)
-	assert.Zero(t, set.Tokens)
+	assert.Equal(t, 512, set.Tokens,
+		"the operator stated a token limit, so the log line must be able to report it")
 }

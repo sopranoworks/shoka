@@ -904,26 +904,33 @@ func flatEmbedEndpoint(t *testing.T) string {
 	return srv.URL + "/v1"
 }
 
-// TestABoundPerRole_TheEmbeddersKeyReachesTheStoresLiveBound: the operator's byte bound is
-// read back off the vector configuration the worker is actually using. It is asserted
-// UNCONVERTED — a wiring that still multiplied by a ratio and a margin would install 2.7x
-// this number, and a wiring that reached the wrong field would install the endpoint's own.
+// TestABoundPerRole_TheEmbeddersKeyReachesTheStoresLiveBound: the operator's token bound is
+// read back off the vector configuration the worker is actually using, as the BYTES the
+// store will chunk at. It asserts the CEILING — N tokens spends at most N bytes — so a
+// wiring that still multiplied by 3.0 and discounted 0.9 would install 2.7x this number
+// (it did until 2026-09-05, when this pin asserted the same equality against a key that
+// was spelled in bytes), and a wiring that reached the wrong field would install the
+// endpoint's own.
 func TestABoundPerRole_TheEmbeddersKeyReachesTheStoresLiveBound(t *testing.T) {
 	o, _, store, _ := owned(t)
 	cfg := cfgWith("gpt", deadEndpoint(t), "", true)
-	cfg.Librarian.Classifier.EmbeddingInputBytes = 4321
+	cfg.Librarian.Classifier.EmbeddingInputTokens = 4321
 	o.Apply(context.Background(), cfg)
 
 	st := store.VectorStatus()
 	require.True(t, st.Configured, "the classifier was declared and no vector configuration was installed")
 	require.Equal(t, 4321, st.MaxBytes,
-		"librarian.classifier.embedding_input_bytes did not reach the store as written")
+		"librarian.classifier.embedding_input_tokens did not reach the store as written")
 }
 
 // TestABoundPerRole_TheRerankKeyReachesTheJudgeAndNoOther: the passage bound is observed in
 // the BYTES that arrived at a rerank endpoint, through a real search over a real project —
 // and the embedder's key is set to a different number in the same file, so a wiring that
 // crossed the two would send passages of 4321 bytes and be caught by the length assertion.
+//
+// The key is in TOKENS and the assertion is in BYTES, and that is the ceiling stated where
+// it is spent: a bound of 96 tokens must put no more than 96 bytes on the wire. A wiring
+// that multiplied it by any ratio above one sends more and fails here.
 func TestABoundPerRole_TheRerankKeyReachesTheJudgeAndNoOther(t *testing.T) {
 	o, _, store, _ := owned(t)
 	rr := newBoundedRerankServer(t)
@@ -939,8 +946,8 @@ func TestABoundPerRole_TheRerankKeyReachesTheJudgeAndNoOther(t *testing.T) {
 
 	const bound = 96
 	cfg := cfgWith("gpt", deadEndpoint(t), rr.URL+"/v1/rerank", true)
-	cfg.Librarian.RerankInputBytes = bound
-	cfg.Librarian.Classifier.EmbeddingInputBytes = 4321
+	cfg.Librarian.RerankInputTokens = bound
+	cfg.Librarian.Classifier.EmbeddingInputTokens = 4321
 	cfg.Librarian.Classifier.EmbeddingBaseURL = flatEmbedEndpoint(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -967,6 +974,6 @@ func TestABoundPerRole_TheRerankKeyReachesTheJudgeAndNoOther(t *testing.T) {
 		"the judge was never asked, so this pin observed nothing; the fixture must reach the reranker")
 	for i, d := range sent {
 		require.LessOrEqualf(t, len(d), bound,
-			"request %d carried %d bytes against librarian.rerank_input_bytes = %d", i+1, len(d), bound)
+			"request %d carried %d bytes against librarian.rerank_input_tokens = %d", i+1, len(d), bound)
 	}
 }

@@ -9,22 +9,30 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
-// The operator's rung states BYTES, and an acceptance is an acceptance (2026-09-05).
+// The operator's rung states TOKENS and spends at most that many BYTES, and an acceptance
+// is an acceptance (2026-09-05).
 //
 // Two claims, and they are the two halves of what that item decided. The operator's own
-// number is used exactly as written, because it is the one rung whose value arrived in the
-// unit that is sent. And a width the endpoint DEMONSTRATED it takes is used as it stands —
+// number reaches bytes by the CEILING — a token spans at least one byte, so N tokens is
+// satisfied by at most N bytes — with no ratio and no margin between what was written and
+// what is spent. And a width the endpoint DEMONSTRATED it takes is used as it stands:
 // nothing narrows it for safety, because narrowing on a fear costs every deployment
 // requests and storage to guard a case none of them has configured.
 
-// TestABoundPerRole_TheOperatorsByteBoundIsUsedUnconverted is §4's third pin, first half.
+// TestABoundPerRole_TheOperatorsTokenBoundIsSpentAtTheCeiling is §4's third pin, first half.
+//
+// It was TestABoundPerRole_TheOperatorsByteBoundIsUsedUnconverted for a few hours on
+// 2026-09-05, when the key was spelled `embedding_input_bytes`: it asserted the same
+// equality — the number written is the number chunked at — and `bound.Tokens` ZERO, because
+// nothing had stated a token count. The key states tokens again now, so the equality is the
+// ceiling and `Tokens` carries what was stated.
 //
 // The number written is the number chunked at: no bytes-per-token ratio, no safety margin.
 // It is asserted against an endpoint that would have answered LOUDLY — its metadata states
 // a window — so the pin also says the rung outranks the ladder rather than merely agreeing
 // with it, and the endpoint is asked NOTHING: `seen()` is empty, which is what "the first
 // rung, so nothing below it is even asked" means in requests rather than in prose.
-func TestABoundPerRole_TheOperatorsByteBoundIsUsedUnconverted(t *testing.T) {
+func TestABoundPerRole_TheOperatorsTokenBoundIsSpentAtTheCeiling(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test")
 	e := &askEndpoint{bytesPerToken: 4, maxTokens: 8192, window: 8192}
 	base := e.start(t)
@@ -34,21 +42,24 @@ func TestABoundPerRole_TheOperatorsByteBoundIsUsedUnconverted(t *testing.T) {
 	const stated = 1382
 	e.reset()
 	bound := deriveInputBound(&VectorIndexConfig{
-		Embedder: emb, Model: "asked", BaseURL: base, Provider: "openai", MaxInputBytes: stated})
+		Embedder: emb, Model: "asked", BaseURL: base, Provider: "openai", MaxInputTokens: stated})
 
 	assert.Equal(t, stated, bound.MaxBytes,
-		"the operator stated %d BYTES and the bound is not that number; a ratio or a margin was applied",
+		"the operator stated %d TOKENS and the bound is not that many bytes; a ratio or a margin was applied",
 		stated)
 	assert.Equal(t, llm.InputSourceConfig, bound.Source)
-	assert.Zero(t, bound.Tokens,
-		"no token limit was stated, so none may be reported: the log line says what was answered")
+	assert.Equal(t, stated, bound.Tokens,
+		"a token limit was stated, so the log line must be able to report it")
 	assert.Empty(t, e.seen(),
 		"the endpoint was asked something although the operator had already answered")
 
-	// And it is not the old key wearing a new name: what `max_input_tokens: 1382` meant
-	// was this, and the two numbers must not be equal or the conversion is still there.
-	assert.NotEqual(t, boundBytes(stated), bound.MaxBytes,
-		"the bound equals the token-conversion of the same number, so the conversion survives")
+	// And it is not the old key wearing a new name. The removed conversion is restated
+	// here rather than named, because what the pin must be red against is its RESULT: a
+	// wiring that still multiplied would land on this number and nowhere near `stated`.
+	statedF := float64(stated)
+	removedConversion := int(statedF * 3.0 * 0.9)
+	assert.NotEqual(t, removedConversion, bound.MaxBytes,
+		"the bound is the ratio's product, so charsPerToken and the margin survive somewhere")
 }
 
 // TestABoundPerRole_AnAcceptedWidthIsUsedUnchanged is §4's third pin, second half, and §2's

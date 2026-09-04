@@ -431,7 +431,7 @@ func (o *Owner) installJudge(cfg *config.Config, next *State) {
 	// by accident (a passage is a chunk's text).
 	o.store.SetRerankJudge(librarian.NewHTTPCrossEncoder(
 		strings.TrimSpace(cfg.Librarian.RerankURL), next.JudgeModel,
-		cfg.Librarian.RerankInputBytes))
+		cfg.Librarian.RerankInputTokens))
 }
 
 // installClassifier builds the classifier's embedder and installs the vector index it
@@ -456,13 +456,13 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 		return
 	}
 	o.store.SetVectorConfig(&storage.VectorIndexConfig{
-		Embedder:      emb,
-		Model:         ec.Model,
-		Provider:      ec.Provider,
-		BaseURL:       ec.BaseURL,
-		MaxInputBytes: cc.EmbeddingInputBytes,
-		EndpointKind:  cc.EndpointKind,
-		ModelIdentity: cc.ModelIdentity,
+		Embedder:       emb,
+		Model:          ec.Model,
+		Provider:       ec.Provider,
+		BaseURL:        ec.BaseURL,
+		MaxInputTokens: cc.EmbeddingInputTokens,
+		EndpointKind:   cc.EndpointKind,
+		ModelIdentity:  cc.ModelIdentity,
 	})
 	o.retireClassifier(emb)
 	o.store.StartVectorWorker(ctx, vectorSweepInterval)

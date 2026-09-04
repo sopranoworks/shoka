@@ -15,6 +15,11 @@ import (
 // field and moves no other, and the key that used to do all three jobs is REJECTED rather
 // than quietly ignored, which is what strict decoding buys and what an alias would have
 // thrown away.
+//
+// The two new keys were spelled `..._input_bytes` when this file was written and are
+// `..._input_tokens` since 2026-09-05 (one-shape-for-three-roles). Only the spelling and
+// the unit moved; every assertion below claims exactly what it claimed then. The unit
+// itself is pinned in oneshape_test.go and, where it is spent, in internal/storage.
 
 const aboundPerRoleBase = `
 server:
@@ -42,19 +47,19 @@ librarian:
   model: gpt-4o
   context_tokens: 111111
   rerank_url: "http://127.0.0.1:8090/v1/rerank"
-  rerank_input_bytes: 2222
+  rerank_input_tokens: 2222
   classifier:
     enabled: true
     embedding_model: nomic-embed-text
-    embedding_input_bytes: 3333
+    embedding_input_tokens: 3333
 `)
 	require.NoError(t, err)
 
 	assert.Equal(t, 111111, cfg.Librarian.ContextTokens,
 		"the chat window override is the chat role's, and it already existed")
-	assert.Equal(t, 2222, cfg.Librarian.RerankInputBytes,
+	assert.Equal(t, 2222, cfg.Librarian.RerankInputTokens,
 		"the rerank passage bound is the rerank role's")
-	assert.Equal(t, 3333, cfg.Librarian.Classifier.EmbeddingInputBytes,
+	assert.Equal(t, 3333, cfg.Librarian.Classifier.EmbeddingInputTokens,
 		"the embedder's input bound is the embedder's")
 }
 
@@ -67,17 +72,17 @@ func TestABoundPerRole_OneRolesKeySetAloneMovesNoOther(t *testing.T) {
 		role, key string
 		read      func(*Config) (int, int, int)
 	}{
-		{"embedder", "  classifier:\n    enabled: true\n    embedding_model: m\n    embedding_input_bytes: 4444",
+		{"embedder", "  classifier:\n    enabled: true\n    embedding_model: m\n    embedding_input_tokens: 4444",
 			func(c *Config) (int, int, int) {
-				return c.Librarian.Classifier.EmbeddingInputBytes, c.Librarian.RerankInputBytes, c.Librarian.ContextTokens
+				return c.Librarian.Classifier.EmbeddingInputTokens, c.Librarian.RerankInputTokens, c.Librarian.ContextTokens
 			}},
-		{"rerank", "  rerank_url: \"http://127.0.0.1:8090/v1/rerank\"\n  rerank_input_bytes: 4444",
+		{"rerank", "  rerank_url: \"http://127.0.0.1:8090/v1/rerank\"\n  rerank_input_tokens: 4444",
 			func(c *Config) (int, int, int) {
-				return c.Librarian.RerankInputBytes, c.Librarian.Classifier.EmbeddingInputBytes, c.Librarian.ContextTokens
+				return c.Librarian.RerankInputTokens, c.Librarian.Classifier.EmbeddingInputTokens, c.Librarian.ContextTokens
 			}},
 		{"chat", "  context_tokens: 4444",
 			func(c *Config) (int, int, int) {
-				return c.Librarian.ContextTokens, c.Librarian.Classifier.EmbeddingInputBytes, c.Librarian.RerankInputBytes
+				return c.Librarian.ContextTokens, c.Librarian.Classifier.EmbeddingInputTokens, c.Librarian.RerankInputTokens
 			}},
 	} {
 		t.Run(tc.role, func(t *testing.T) {
@@ -94,9 +99,14 @@ func TestABoundPerRole_OneRolesKeySetAloneMovesNoOther(t *testing.T) {
 // TestABoundPerRole_MaxInputTokensIsRejected is §4's second pin.
 //
 // The removed key must FAIL the load and the error must name it, because the whole value
-// of removing rather than aliasing is that an operator learns their number changed meaning
-// — tokens to bytes — at config-check time instead of from an index rebuilt at a bound
-// 2.7x wider than they wrote. docs/OPERATIONS.md's *Removed keys* carries the conversion.
+// of removing rather than aliasing is that an operator learns something changed at
+// config-check time rather than from an index silently rebuilt at another bound.
+//
+// What changed is no longer the unit — `embedding_input_tokens` is in tokens, as
+// `max_input_tokens` was — but what Shoka DERIVES from it: the old key was multiplied by
+// 3.0 bytes per token and discounted 0.9, so 2048 chunked at 5529 bytes and the same
+// number now chunks at 2048. Same value, different bound, and the bound is a build
+// condition. docs/OPERATIONS.md's *Removed keys* carries that.
 func TestABoundPerRole_MaxInputTokensIsRejected(t *testing.T) {
 	_, err := loadYAML(t, aboundPerRoleBase+`
 librarian:
@@ -117,15 +127,15 @@ librarian:
 func TestABoundPerRole_ANegativeBoundIsRejected(t *testing.T) {
 	t.Run("embedder", func(t *testing.T) {
 		c := LLMConfig{Provider: "openai", Model: "m", Classifier: ClassifierConfig{
-			Enabled: true, EmbeddingModel: "e", EmbeddingInputBytes: -1}}
+			Enabled: true, EmbeddingModel: "e", EmbeddingInputTokens: -1}}
 		err := c.Validate()
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "embedding_input_bytes")
+		assert.Contains(t, err.Error(), "embedding_input_tokens")
 	})
 	t.Run("rerank", func(t *testing.T) {
-		c := LLMConfig{Provider: "openai", Model: "m", RerankInputBytes: -1}
+		c := LLMConfig{Provider: "openai", Model: "m", RerankInputTokens: -1}
 		err := c.Validate()
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "rerank_input_bytes")
+		assert.Contains(t, err.Error(), "rerank_input_tokens")
 	})
 }
