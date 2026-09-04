@@ -208,6 +208,23 @@ type Spec struct {
 	NearDupFraction   float64 `json:"near_dup_fraction,omitempty"`
 	NearDupSimilarity float64 `json:"near_dup_similarity,omitempty"`
 
+	// DenseLineFraction is the share of documents, WITHIN EACH KIND, that carry one very
+	// long token-dense line, and DenseLineBytes is how long it is. Zero means none, so a
+	// Spec written before this generates exactly what it did.
+	//
+	// The condition is a chunk the configured embedder REFUSES, which is what makes
+	// storage.embedNarrowed embed a chunk as several overlapping windows — the one part
+	// of the ranking path that had never run outside a stand-in. It cannot be arranged in
+	// the configuration without measuring a state no deployment is in, so it is stated
+	// here, in the material. gendenseline.go carries the whole argument: why length alone
+	// does not do it, why punctuation does, and why no endpoint limit is named.
+	//
+	// A SHARE and not all of them: a corpus where every document needs narrowing measures
+	// nothing about the path beside it, and the questions need something ordinary to
+	// retrieve.
+	DenseLineFraction float64 `json:"dense_line_fraction,omitempty"`
+	DenseLineBytes    int     `json:"dense_line_bytes,omitempty"`
+
 	// AnswerDupLevels are the RESTATEMENT counts an eligible question may draw
 	// (2026-08-24 "a corpus whose redundancy reaches the answer"): how many
 	// near-duplicates of its ANSWERING document the corpus carries, so the question's
@@ -486,6 +503,12 @@ type GenDocument struct {
 	// the path is re-read from it afterwards.
 	NearDupOf string `json:"near_dup_of,omitempty"`
 	nearDupOf int
+
+	// DenseLineBytes is the length of the dense line this document carries, or 0 for a
+	// document that carries none (see Spec.DenseLineFraction). It is on the document
+	// rather than derived from the text because which documents drew the condition is
+	// what a measurement groups by.
+	DenseLineBytes int `json:"dense_line_bytes,omitempty"`
 
 	Lines []string `json:"-"`
 }
@@ -1417,6 +1440,11 @@ func Generate(spec Spec) (*GenCorpus, error) {
 		})
 	}
 
+	// The dense lines, after every document exists and before anything reads a path: the
+	// condition is a property of a document's TEXT, so it is applied where the text is
+	// final and nothing downstream re-renders a body.
+	applyDenseLines(c.Docs, spec, g.stream("dense-line"))
+
 	dedupePaths(c.Docs)
 	// Dedupe may have renamed a near-duplicate's SOURCE after the pair recorded its
 	// path; the index survives the rename, so the path is re-read from it — the same
@@ -1507,6 +1535,11 @@ func validateSpec(s Spec) error {
 	case s.NearDupFraction > 0 && (s.NearDupSimilarity <= 0 || s.NearDupSimilarity > 1):
 		return fmt.Errorf("spec: NearDupFraction %v needs NearDupSimilarity in (0,1], got %v",
 			s.NearDupFraction, s.NearDupSimilarity)
+	case s.DenseLineFraction < 0 || s.DenseLineFraction > 1:
+		return fmt.Errorf("spec: DenseLineFraction must be in [0,1], got %v", s.DenseLineFraction)
+	case s.DenseLineFraction > 0 && s.DenseLineBytes <= 0:
+		return fmt.Errorf("spec: DenseLineFraction %v needs DenseLineBytes > 0, got %d",
+			s.DenseLineFraction, s.DenseLineBytes)
 	}
 	for _, n := range s.AnswerDupLevels {
 		if n < 0 {
@@ -1817,6 +1850,11 @@ func (c *GenCorpus) Conditions() map[string]map[string]int {
 	for _, d := range c.Docs {
 		bump("kind", d.Kind)
 		bump("near_dup", strconv.FormatBool(d.NearDupOf != ""))
+		if c.Spec.DenseLineFraction > 0 {
+			// Only when the axis is present, exactly as q.answer_dups is: a corpus
+			// without the condition reports nothing rather than a column of zeros.
+			bump("dense_line", strconv.FormatBool(d.DenseLineBytes > 0))
+		}
 		bump("overlap", strconv.FormatFloat(d.Overlap, 'g', -1, 64))
 		bump("frontmatter", strconv.FormatBool(d.Facets.Frontmatter))
 		bump("lead", d.Facets.Lead)
