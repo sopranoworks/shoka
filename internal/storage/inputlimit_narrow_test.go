@@ -64,10 +64,17 @@ type limitedEmbedder struct {
 	// silent makes it refuse WITHOUT stating anything, which is the generic 500 the same
 	// backend answers a much larger input with.
 	silent bool
+	// bare makes it refuse with no JSON at all — not a body this project has seen, which
+	// is exactly why it is here: a rule that only works on the shapes somebody has met is
+	// a rule nobody can check (narrowandretry_test.go).
+	bare bool
 
 	calls   int
 	refused int
 	sizes   []int
+	// tried is the length of EVERY text it was given, refused or accepted, in order, so a
+	// caller can be held to the widths it retried at and not only to the ones that worked.
+	tried []int
 }
 
 func (e *limitedEmbedder) tokens(text string) int {
@@ -80,8 +87,12 @@ func (e *limitedEmbedder) tokens(text string) int {
 
 func (e *limitedEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
 	e.calls++
+	e.tried = append(e.tried, len(text))
 	if t := e.tokens(text); t > e.maxTokens {
 		e.refused++
+		if e.bare {
+			return nil, fmt.Errorf("embedding request failed")
+		}
 		if e.silent {
 			return nil, fmt.Errorf(`POST "/v1/embeddings": 500 Internal Server Error `+
 				`{"error":{"code":500,"message":"input (%d tokens) is too large to process. `+
@@ -244,13 +255,36 @@ func TestVectorIndex_TheNarrowingUsesTheLengthOfTheTextThatWasRefused(t *testing
 		"requests and then stored the file", widest, s.vectorMaxBytes(), e.refused, e.calls)
 }
 
-// TestVectorIndex_AnEndpointThatStatesNothingChangesNothing is the other half of the
-// decision: a refusal carrying no limit is not a licence to guess one.
-func TestVectorIndex_AnEndpointThatStatesNothingChangesNothing(t *testing.T) {
+// TestVectorIndex_AnEndpointThatStatesNothingIsRetriedAndStillMayFail is the other half of
+// the decision, RESTATED 2026-09-04 (narrow-and-retry, open.md BK).
+//
+// It used to assert that a refusal carrying no limit changed NOTHING — no retry, the file
+// dropped — under the reasoning that a refusal which states no limit is not a licence to
+// guess one. The first half of that still holds and is asserted below: no bound is guessed,
+// and the project's derived bound does not move. **The second half was wrong.** Not retrying
+// made a document's searchability depend on whether its endpoint spells a refusal the way
+// one backend spells it, and two shapes measured from one backend are not evidence that they
+// are the shapes that exist. So the file is retried at halved widths now, and what decides
+// whether it INDEXES is arithmetic rather than spelling.
+//
+// This fixture is the case where the arithmetic does not reach: the endpoint takes 360 bytes
+// and three halvings of the derived bound reach 691, so every attempt is refused and the
+// file fails as it did — having spent the bounded attempts, which is the price stated in
+// embedNarrowed's comment. narrowandretry_test.go is the same endpoint with a limit the
+// halving reaches, where the file indexes.
+func TestVectorIndex_AnEndpointThatStatesNothingIsRetriedAndStillMayFail(t *testing.T) {
 	e := &limitedEmbedder{maxTokens: 120, bytesPerToken: 3, dims: 8, silent: true}
 	files := map[string]string{"a.md": oversizedDoc("alpha", 2, 60, 40)}
 	s := narrowStore(t, e, files)
 	before := s.vectorMaxBytes()
+
+	// The pose: an eighth of the derived bound is still past what this endpoint takes, so
+	// the attempts cannot reach it and the file must fail.
+	eighth := before / 8
+	require.Greater(t, e.tokens(strings.Repeat("x", eighth)), e.maxTokens,
+		"the fixture is not posed: %d bytes (an eighth of the derived bound) is inside this "+
+			"endpoint's limit, so the narrowing would succeed and this would assert the wrong half",
+		eighth)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -258,14 +292,32 @@ func TestVectorIndex_AnEndpointThatStatesNothingChangesNothing(t *testing.T) {
 	waitForVectorProcessed(t, s, 1)
 
 	_, _, embedded, failed, _, _ := s.VectorCounters()
-	assert.Zero(t, embedded, "a file was stored although every request for it was refused")
-	assert.EqualValues(t, 1, failed, "the file did not fail; a bound was derived from a refusal "+
-		"that states no limit, which is the guess this change exists to stop making")
+	assert.Zero(t, embedded, "a file was stored although every width was refused")
+	assert.EqualValues(t, 1, failed, "the file did not fail although no width the attempts "+
+		"reach is inside this endpoint's limit")
 	assert.Equal(t, before, s.vectorMaxBytes(),
-		"the derived bound moved on a refusal that stated nothing to derive it from")
-	t.Logf("the endpoint refused %d of %d requests without stating a limit; the bound is still the "+
-		"documented fallback (%d bytes) and the file failed as it always did",
-		e.refused, e.calls, s.vectorMaxBytes())
+		"the project's derived bound moved on a refusal that stated nothing to derive it from; "+
+			"the narrowing is per file and per attempt and never rewrites the bound")
+
+	// It was RETRIED, which is the half that changed. Without a retry the endpoint is
+	// asked once per chunk and then not again — embedTexts stops at the first error — so
+	// the count of requests against the count of chunks is what says a retry happened,
+	// and the widths after that count descend.
+	chunks := chunking.SplitHeadings(files["a.md"], before)
+	require.Greater(t, e.calls, len(chunks),
+		"the endpoint was asked %d time(s) for a document of %d chunk(s): it was refused once "+
+			"and never tried again", e.calls, len(chunks))
+	widest := 0
+	for _, n := range e.tried[len(chunks):] {
+		if n > widest {
+			widest = n
+		}
+	}
+	assert.Less(t, widest, before,
+		"every retry was at the width that was already refused: nothing narrowed")
+	t.Logf("the endpoint refused %d of %d requests without stating a limit; the widths tried "+
+		"were %v against a derived bound of %d, and the file failed with the attempts spent",
+		e.refused, e.calls, e.tried, s.vectorMaxBytes())
 }
 
 // wFiveDocuments are the five that failed on 2026-09-02 with `max_input_tokens` set by hand:

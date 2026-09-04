@@ -777,11 +777,12 @@ func (s *FSGitStorage) vectorWrite(ctx context.Context, namespace, projectName s
 	rel, content, chunks, cfg, layout := p.rel, p.content, p.chunks, p.cfg, p.layout
 	vecs, err := p.vectors(ctx)
 	if err != nil {
-		// The endpoint may have said, in the refusal, what its own context is and what it
-		// counted. If it did, the width this file was embedded at is wrong for this
-		// backend and the endpoint has just supplied everything needed to correct it —
-		// see embedNarrowed, which embeds the SAME chunks as windows at the width the
-		// refusal gives. If it did not, this is the failure it always was.
+		// A request came back an error instead of a vector. That is the whole trigger:
+		// the width this file was embedded at may be wrong for this backend, so the SAME
+		// chunks are embedded again as narrower windows, a bounded number of times
+		// (embedNarrowed). Nothing here reads the refusal to decide whether to try — a
+		// refusal that is not about size costs those attempts and then fails as it
+		// always did, carrying the endpoint's own error.
 		narrowLayout, narrowVecs, nerr := s.embedNarrowed(ctx, cfg, chunks, err)
 		if nerr != nil {
 			s.vecFailedEmbed.Add(1)
@@ -917,22 +918,64 @@ func (s *FSGitStorage) embedTexts(ctx context.Context, cfg *VectorIndexConfig, t
 // vectorNarrowAttempts bounds how many times one file is re-embedded, at a narrower
 // window, against an endpoint that keeps refusing it.
 //
-// It is not a tuning constant and it is not measured. Each attempt multiplies the width by
-// `maxBytesSafetyMargin × MaxTokens / PromptTokens`, and a refusal means
-// `PromptTokens > MaxTokens`, so every attempt's width is strictly smaller than the last by
-// at least the margin — the sequence converges, and this only says how long to let it.
+// It is not a tuning constant and it is not measured. Each attempt is at most half the
+// width of the last (embedNarrowed's width rule), so three of them reach an EIGHTH of the
+// bound the file was chunked at — which is the depth `llm.inputProbeAttempts` reaches at
+// construction time, arrived at there by the same argument and repeated here because the
+// two paths are now the same move at two moments: an eighth of a chunk bound is below a
+// paragraph, and an endpoint that refuses that is refusing everything rather than stating
+// a bound to narrow to.
 //
-// The FIRST attempt is exact whenever the text that was refused is the one the width
-// produced, which is the case that produces the refusal: the endpoint counted that text,
-// its own byte length is known here, and the ratio between them is that text's own. Later
-// attempts exist for a file whose parts tokenize differently from each other, where
-// correcting for one part leaves another still over. Three is where it stops, and a file
-// still refused after three fails exactly as it did before this existed, with the
-// endpoint's own numbers in the error.
+// A file still refused after three fails exactly as it did before this existed, carrying
+// the last refusal the endpoint gave.
 const vectorNarrowAttempts = 3
 
-// embedNarrowed embeds ONE file's chunks again, as windows at a width derived from what
-// the endpoint said.
+// narrowedWidth is the next window width to try, from the width that was just refused and
+// whatever that refusal happened to state.
+//
+// # Halving is the rule; a stated limit is only a shortcut
+//
+// The default move is to HALVE, and it is argued the way embedwindows.go argues the
+// stride rather than measured: nothing here knows how much narrower is enough, so the only
+// rule that terminates without knowing is a constant factor, and a half is the largest
+// factor at which every step is still a real narrowing. It is also the ratio the stride
+// already uses against the width, and the one `llm.probeInputCapacity` already uses when a
+// probe is refused without saying why — so an endpoint that says nothing is now narrowed
+// against by the same rule at construction and per file.
+//
+// When the refusal DOES state the endpoint's own context (llm.InputTooLarge), the ratio it
+// gives is used instead:
+//
+//	width' = len(refused text) × MaxTokens / PromptTokens × maxBytesSafetyMargin
+//
+// Every term on the right is either the endpoint's own statement about itself or the length
+// of the exact text it was given, so a backend that answers structurally lands on the right
+// width at the first retry instead of after two or three halvings. **It is an optimisation
+// and it decides nothing**: a hint that is absent, or that would not narrow, falls to the
+// halving. Nothing here reads a message, and no shape of refusal is required for a retry.
+func narrowedWidth(width int, hint *llm.InputTooLarge) int {
+	if hint != nil && hint.PromptTokens > 0 && hint.MaxTokens > 0 {
+		// The denominator. The refusal names a token count; the length of the text that
+		// earned it is the caller's to know, and on the FIRST attempt it is not known —
+		// the refusal came back from a batch, which counts one of its inputs without
+		// saying which. The width the file was embedded at is then the largest that text
+		// can have been, so it is used, and the estimate errs LARGE: it may not narrow
+		// enough. Every attempt after the first is attributed exactly
+		// (embedTextsAttributed), and a hint that does not narrow falls through.
+		refused := hint.RefusedBytes
+		if refused <= 0 {
+			refused = width
+		}
+		hinted := int(float64(refused) * float64(hint.MaxTokens) / float64(hint.PromptTokens) * maxBytesSafetyMargin)
+		if hinted > 0 && hinted < width {
+			return hinted
+		}
+	}
+	return width / 2
+}
+
+// embedNarrowed embeds ONE file's chunks again, as windows narrower than the bound the file
+// was chunked at, for as long as vectorNarrowAttempts allows.
 //
 // # The chunks do not change
 //
@@ -943,70 +986,60 @@ const vectorNarrowAttempts = 3
 // one row carrying several vectors, and a passage inside it survives whole in some
 // window rather than being cut where the narrower bound fell.
 //
-// # What is derived, and from what
+// # What triggers it is that a request came back an error instead of a vector
 //
-//	width' = len(refused text) × MaxTokens / PromptTokens × maxBytesSafetyMargin
+// Nothing else, and NOT the shape of the error. Until 2026-09-04 this ran only when
+// `llm.InputLimitFrom` returned non-nil — a refusal carrying `n_prompt_tokens` and `n_ctx`,
+// which is one backend's spelling of one of its two refusals — and a backend that refused
+// any other way had the file DROPPED with no retry at any width. Measured: seven of sixty
+// generated documents and one of a hundred and thirteen real ones, all refused with a
+// message carrying no fields at all, none retried.
 //
-// Every term on the right is either the endpoint's own statement about itself
-// (llm.InputTooLarge) or the length of the exact text it was given. **No number here comes
-// from a measurement written into this repository**: the ratio is this file's own, computed
-// from this refusal, and a different backend or a different document derives a different
-// one. That is the same shape the readiness wait has — a bound that follows from what is
-// known rather than from a clock somebody chose.
+// **The deeper reason is that the parse could not be got right.** Two shapes have been
+// measured from one backend, and no measurement establishes that they are its shapes: a
+// version changes them, a build flag changes them, a proxy in front rewrites them. A rule
+// whose correctness nobody can check is a rule that is wrong silently, and what it was
+// silently wrong about was whether a document is searchable at all.
 //
-// The margin is `maxBytesSafetyMargin`, unchanged and reused rather than re-picked: it is
-// already what stands between a derived bound and the limit it is derived from.
+// `inputlimit.go`'s argument is untouched by this and still holds. Deriving a WIDTH from a
+// number about a batch size would be deriving it from an answer to a different question,
+// and nothing here does: a message with no usable fields yields no width, it yields a
+// HALVING (narrowedWidth). Reading the refusal was allowed to decide whether to RETRY, and
+// those were never the same decision.
 //
-// # When the endpoint says nothing, this does nothing
+// # What a refusal that is not about size costs
 //
-// `llm.InputLimitFrom` reports nil for every error that does not carry the two fields —
-// including the generic 500 the same backend answers a much larger input with, whose count
-// lives in prose and whose limit is a batch size rather than a context. There is nothing to
-// derive from, so the original error is returned unchanged and the file fails as it always
-// did. **A width guessed at after a refusal is the same mistake as a bound guessed at
-// before one**, and this refuses to make it twice.
+// The bounded attempts, and then the failure it always was. A credential error, a wrong
+// model name, an endpoint that is down: three more requests per file, at a half, a quarter
+// and an eighth of the bound, and then the endpoint's own last error — which still names
+// the credential, the model or the dial. That is the price of not parsing. It is paid per
+// file that failed, it is bounded, and it is stated rather than hidden.
 //
 // # It embeds one window per request
 //
 // Not for throughput — this path is the slow one by construction and it only runs for a
-// file that has already been refused. It is so the endpoint's count attributes to ONE known
-// text: a batch's refusal names a token count without saying which of sixteen inputs it
-// counted, and a ratio computed against the wrong length is a width derived from nothing.
+// file that has already been refused. It is so that a refusal which DOES state a count
+// attributes it to ONE known text: a batch's refusal names a token count without saying
+// which of sixteen inputs it counted, and a ratio computed against the wrong length is a
+// width derived from nothing.
 func (s *FSGitStorage) embedNarrowed(ctx context.Context, cfg *VectorIndexConfig, chunks []chunking.Chunk, cause error) ([][]textWindow, []*vector.EvaluationVector, error) {
-	lim := llm.InputLimitFrom(cause)
-	if lim == nil {
-		return nil, nil, cause
-	}
 	width := s.vectorMaxBytes()
 	for attempt := 0; attempt < vectorNarrowAttempts; attempt++ {
-		// The denominator. The refusal names a token count; the length of the text that
-		// earned it is the caller's to know, and on the FIRST attempt it is not known —
-		// the refusal came back from a batch, which counts one of its inputs without
-		// saying which. The width the file was embedded at is then the largest that
-		// text can have been, so it is used, and the estimate errs LARGE: it may not
-		// narrow enough. That is what the loop is for, and every attempt after this one
-		// is attributed exactly (embedTextsAttributed).
-		refused := lim.RefusedBytes
-		if refused <= 0 {
-			refused = width
-		}
-		next := int(float64(refused) * float64(lim.MaxTokens) / float64(lim.PromptTokens) * maxBytesSafetyMargin)
-		if next <= 0 || (width > 0 && next >= width) {
+		next := narrowedWidth(width, llm.InputLimitFrom(cause))
+		if next <= 0 {
+			// Nothing left to narrow: either the file was chunked at no bound at all,
+			// or the halving has reached zero. Either way there is no width to try.
 			return nil, nil, cause
 		}
 		width = next
 		layout, texts := chunkWindows(chunks, width)
 		vecs, err := s.embedTextsAttributed(ctx, cfg, texts)
 		if err == nil {
-			s.log().Info("vector index: a file was embedded as windows at a width the endpoint's own refusal gave",
-				"width", width, "chunks", len(chunks), "windows", len(texts))
+			s.log().Info("vector index: a file the endpoint refused was embedded as windows at a narrower width",
+				"width", width, "chunks", len(chunks), "windows", len(texts), "attempt", attempt+1)
 			return layout, vecs, nil
 		}
-		again := llm.InputLimitFrom(err)
-		if again == nil {
-			return nil, nil, err
-		}
-		lim, cause = again, err
+		cause = err
 	}
 	return nil, nil, cause
 }

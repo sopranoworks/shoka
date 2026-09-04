@@ -1,0 +1,394 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/internal/chunking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
+)
+
+// Narrow and retry, without reading the message (2026-09-04, open.md BK).
+//
+// # What went wrong
+//
+// `embedNarrowed` ran only when `llm.InputLimitFrom` returned non-nil — a refusal carrying
+// `n_prompt_tokens` and `n_ctx`. A backend that refuses any other way had the file DROPPED,
+// with no retry at any width: seven of sixty generated documents on 2026-09-04 and one of a
+// hundred and thirteen real ones on 2026-09-03, every one refused with a message carrying no
+// such fields, none retried. A document's searchability depended on a vendor's JSON.
+//
+// And the parse could not be got right. Two shapes have been measured from one backend, and
+// no measurement establishes that they are its shapes — a version, a build flag or a proxy
+// changes them. A rule whose correctness nobody can check is wrong silently.
+//
+// # What these pin
+//
+// That the FACT of an error triggers the narrowing, whatever the error looks like; that a
+// stated limit is a shortcut and never a gate; that a refusal about something else costs the
+// bounded attempts and then fails naming itself; and that the windows a message did not guide
+// are the same windows.
+//
+// They are hermetic — the stand-ins below are the endpoint — and none of them asserts a
+// number a real tokenizer produced.
+
+// alwaysRefusingEmbedder answers everything with one error that is not about size. It is the
+// cost side of not parsing: this is what an operator with a wrong credential now pays.
+//
+// The vector worker calls it from its own goroutine, so what it records is behind a mutex —
+// the count IS the assertion here and reading it unguarded would be reading a value nobody
+// wrote in this goroutine.
+type alwaysRefusingEmbedder struct {
+	err error
+
+	mu    sync.Mutex
+	calls int
+	sizes []int
+}
+
+func (e *alwaysRefusingEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
+	e.mu.Lock()
+	e.calls++
+	e.sizes = append(e.sizes, len(text))
+	e.mu.Unlock()
+	return nil, e.err
+}
+
+func (e *alwaysRefusingEmbedder) stat() (calls int, sizes []int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.calls, append([]int(nil), e.sizes...)
+}
+
+// lockedBuffer is a log sink the worker's goroutine writes and the test's goroutine reads.
+// slog serialises neither side, so the lock is the test's own.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// TestNarrowAndRetry_TheWidthRuleHalvesAndTakesAHintOnlyWhenItNarrows is `narrowedWidth`
+// alone: the pure decision, with no store around it.
+//
+// The default is the halving, argued from the guarantee rather than measured. A stated limit
+// is used when it narrows further than the halving would, and is ignored — never obeyed as a
+// refusal to retry — when it is absent, when it is zero, or when its arithmetic does not
+// narrow at all.
+func TestNarrowAndRetry_TheWidthRuleHalvesAndTakesAHintOnlyWhenItNarrows(t *testing.T) {
+	const width = 5529
+	// The hint's own arithmetic: refused × MaxTokens / PromptTokens × margin.
+	hinted := func(refused, maxTok, promptTok int) int {
+		return int(float64(refused) * float64(maxTok) / float64(promptTok) * maxBytesSafetyMargin)
+	}
+	for _, c := range []struct {
+		name  string
+		width int
+		hint  *llm.InputTooLarge
+		want  int
+	}{
+		{"no hint at all halves", width, nil, width / 2},
+		{"a hint that narrows further is taken",
+			width, &llm.InputTooLarge{PromptTokens: 760, MaxTokens: 120}, hinted(width, 120, 760)},
+		{"a hint attributed to the text it refused is taken against that length",
+			width, &llm.InputTooLarge{PromptTokens: 262, MaxTokens: 120, RefusedBytes: 786},
+			hinted(786, 120, 262)},
+		{"a hint that would not narrow falls to the halving",
+			// Attributed to a text far larger than the current width — which is what a
+			// refusal carried over from an earlier, wider attempt looks like — its
+			// arithmetic lands above the width and decides nothing.
+			width, &llm.InputTooLarge{PromptTokens: 2049, MaxTokens: 2048, RefusedBytes: 20000},
+			width / 2},
+		{"a hint with no numbers is no hint",
+			width, &llm.InputTooLarge{}, width / 2},
+		{"a width of one has nothing left to halve", 1, nil, 0},
+		{"no bound at all is nothing to narrow from", 0, nil, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			require.Equal(t, c.want, narrowedWidth(c.width, c.hint))
+		})
+	}
+	// And the sequence three attempts walk, from the bound this project derives when an
+	// endpoint answers nothing: an eighth, which is llm.inputProbeAttempts' depth.
+	w, seq := width, []int{}
+	for i := 0; i < vectorNarrowAttempts; i++ {
+		w = narrowedWidth(w, nil)
+		seq = append(seq, w)
+	}
+	require.Equal(t, []int{width / 2, width / 4, width / 8}, seq)
+	t.Logf("from a bound of %d an unguided narrowing tries %v — an eighth of the bound after "+
+		"%d attempts", width, seq, vectorNarrowAttempts)
+}
+
+// bareRefusalProject is a project whose one long document the stand-in refuses at the derived
+// bound and answers with NO JSON AT ALL, indexed to readiness.
+//
+// The endpoint's limit is posed so that the FIRST halving is still refused and the second is
+// taken — so the fixture asserts something about the loop and not only about its first step.
+func bareRefusalProject(t *testing.T) (*FSGitStorage, *limitedEmbedder, map[string]string) {
+	t.Helper()
+	e := &limitedEmbedder{maxTokens: 700, bytesPerToken: 3, dims: 8, bare: true}
+	files := map[string]string{
+		"long.md":  oversizedDoc("alpha", 3, 60, 40),
+		"short.md": "# Short\n\nA document the endpoint takes whole.\n",
+	}
+	s := narrowStore(t, e, files)
+
+	bound := s.vectorMaxBytes()
+	takes := e.maxTokens * e.bytesPerToken
+	require.Greater(t, bound, takes,
+		"the fixture is not posed: the derived bound (%d) already fits this endpoint (%d bytes)",
+		bound, takes)
+	require.Greater(t, bound/2, takes,
+		"the fixture is not posed: the FIRST halving (%d) already fits this endpoint (%d bytes), "+
+			"so nothing here says anything about the attempts after the first", bound/2, takes)
+	require.LessOrEqual(t, bound/4, takes,
+		"the fixture is not posed: a quarter of the bound (%d) is still past this endpoint (%d "+
+			"bytes), so the file cannot index within %d attempts", bound/4, takes, vectorNarrowAttempts)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	s.StartVectorWorker(ctx, 0)
+	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
+	defer wcancel()
+	short, werr := s.WaitVectorReady(wctx, "ns", "proj")
+	require.NoError(t, werr)
+	require.Zero(t, short, "the index is short %d document(s): a file the endpoint refused with "+
+		"no JSON at all was not retried at a narrower width", short)
+	return s, e, files
+}
+
+// TestNarrowAndRetry_ARefusalWithNoFieldsAtAllStillNarrowsAndIndexes is §5's first pin and
+// the case the product dropped: a bare error, no JSON, nothing to parse — and the file
+// narrows, retries and indexes.
+func TestNarrowAndRetry_ARefusalWithNoFieldsAtAllStillNarrowsAndIndexes(t *testing.T) {
+	s, e, files := bareRefusalProject(t)
+
+	// The refusal really did state nothing: the production reader finds no limit in it.
+	_, err := e.Embed(context.Background(), strings.Repeat("x", s.vectorMaxBytes()))
+	require.Error(t, err)
+	require.Nil(t, llm.InputLimitFrom(err),
+		"this stand-in states a limit after all, so the pin would pass on the old rule too")
+	require.NotContains(t, err.Error(), "{",
+		"this stand-in answers with JSON, and §5's first pin is the case with none")
+
+	_, _, embedded, failed, _, _ := s.VectorCounters()
+	assert.EqualValues(t, len(files), embedded, "not every file was stored")
+	assert.Zero(t, failed, "a file failed although a narrower width was inside what the "+
+		"endpoint takes")
+
+	st := s.vectorForRead("ns", "proj")
+	require.NotNil(t, st)
+	stored, err := st.FilePaths()
+	require.NoError(t, err)
+	for p := range files {
+		assert.Contains(t, stored, p, "%s is not in the index", p)
+	}
+	// Every text it accepted was inside what it takes, and it was reached by halving: the
+	// widest accepted text is past a quarter of the bound and inside a half of it.
+	widest := 0
+	for _, n := range e.sizes {
+		if n > widest {
+			widest = n
+		}
+	}
+	require.NotZero(t, widest)
+	assert.LessOrEqual(t, e.tokens(strings.Repeat("x", widest)), e.maxTokens,
+		"the endpoint accepted %d bytes, which is past the limit it enforces", widest)
+	t.Logf("derived bound %d, endpoint takes ~%d bytes; refused %d of %d requests and then "+
+		"stored both files, widest accepted %d bytes", s.vectorMaxBytes(),
+		e.maxTokens*e.bytesPerToken, e.refused, e.calls, widest)
+}
+
+// TestNarrowAndRetry_TheWindowsOfAnUnguidedNarrowingAreTheSameWindows is §5's fourth pin: a
+// narrowing no message guided produces the same window structure as one a refusal supplied a
+// width for — several windows per refused chunk, covering it from first byte to last, and the
+// coverage the stride guarantees.
+func TestNarrowAndRetry_TheWindowsOfAnUnguidedNarrowingAreTheSameWindows(t *testing.T) {
+	s, e, _ := bareRefusalProject(t)
+	st := s.vectorForRead("ns", "proj")
+	require.NotNil(t, st)
+
+	got, err := st.FileChunks("long.md")
+	require.NoError(t, err)
+	require.NotEmpty(t, got)
+	several := 0
+	for i, c := range got {
+		var ws []document.Window
+		c.EachWindow(func(w document.Window) { ws = append(ws, w) })
+		require.NotEmpty(t, ws)
+		span := c.Span().EndByte - c.Span().StartByte
+		require.Equal(t, 0, ws[0].Offset, "chunk %d's first window does not start where the chunk does", i)
+		last := ws[len(ws)-1]
+		require.Equal(t, span, last.Offset+last.Length, "chunk %d's last window does not end where the chunk does", i)
+		if len(ws) == 1 {
+			continue
+		}
+		several++
+		// The width and the stride, read off the windows themselves rather than assumed:
+		// the widest window IS the width the narrowing settled on (a window is cut at the
+		// width or at the end of the text), and the stride is half of it.
+		width := 0
+		for _, w := range ws {
+			if w.Length > width {
+				width = w.Length
+			}
+		}
+		guaranteed := width - windowStride(width) + 1
+		require.Positive(t, guaranteed)
+		// The guarantee, checked over every offset of this real chunk: a passage of
+		// `guaranteed` bytes anywhere in it lies wholly inside some window.
+		for p := 0; p+guaranteed <= span; p++ {
+			inside := false
+			for _, w := range ws {
+				if w.Offset <= p && p+guaranteed <= w.Offset+w.Length {
+					inside = true
+					break
+				}
+			}
+			require.Truef(t, inside,
+				"chunk %d: the passage at %d of %d bytes is in no window; the windows are %v",
+				i, p, guaranteed, ws)
+		}
+	}
+	require.Greater(t, several, 0,
+		"no chunk carries several windows: the narrowing produced nothing to assert over")
+	t.Logf("long.md: %d chunks, %d of them carrying several windows, from a narrowing no "+
+		"message guided; the endpoint refused %d of %d requests", len(got), several, e.refused, e.calls)
+}
+
+// TestNarrowAndRetry_TheWinningWindowOfAnUnguidedNarrowingReachesR is the rest of §5's fourth
+// pin: a non-zero `WindowOffset` on a row, from windows no refusal named a width for.
+func TestNarrowAndRetry_TheWinningWindowOfAnUnguidedNarrowingReachesR(t *testing.T) {
+	s, e, _ := bareRefusalProject(t)
+	ctx := context.Background()
+	past := 0
+	for _, query := range []string{"alpha7", "alpha12 alpha13", "Section alpha-2", "alpha30 alpha31 alpha32", "alpha1"} {
+		res, err := s.SearchFilesHybrid(ctx, "ns", "proj", query, "both", 10, "", "")
+		require.NoError(t, err)
+		require.False(t, res.Degraded, "%s: %s", query, res.Notice)
+		for _, m := range res.Matches {
+			if m.WindowOffset != nil && *m.WindowOffset > 0 {
+				past++
+			}
+		}
+	}
+	require.Greater(t, past, 0,
+		"no row carried a window offset past 0, so nothing here says the winning window of an "+
+			"unguided narrowing reaches the reader")
+	t.Logf("%d row(s) across five queries carry a non-zero window offset; the endpoint refused "+
+		"%d of %d requests and never said why", past, e.refused, e.calls)
+}
+
+// TestNarrowAndRetry_AStatedLimitIsTakenAtTheFirstRetryRatherThanAHalving is §5's second
+// pin: an endpoint that DOES state its limit behaves as it did — the first retry is at the
+// width its own arithmetic gives, which here is far narrower than a halving. That is the
+// whole value of keeping the hint, and it is all the hint does.
+//
+// The document is ONE chunk on purpose, so that the second request the endpoint sees is the
+// first RETRY and not the next chunk of the first pass.
+func TestNarrowAndRetry_AStatedLimitIsTakenAtTheFirstRetryRatherThanAHalving(t *testing.T) {
+	e := &limitedEmbedder{maxTokens: 120, bytesPerToken: 3, dims: 8}
+	var body strings.Builder
+	body.WriteString("# alpha\n\n")
+	for l := 0; l < 40; l++ {
+		body.WriteString(strings.Repeat(fmt.Sprintf("alpha%d ", l), 7))
+		body.WriteString("\n")
+	}
+	files := map[string]string{"a.md": body.String()}
+	s := narrowStore(t, e, files)
+	bound := s.vectorMaxBytes()
+	require.Len(t, chunking.SplitHeadings(files["a.md"], bound), 1,
+		"the fixture is not posed: the document is more than one chunk, so the second request "+
+			"is the first pass's and not the first retry")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.StartVectorWorker(ctx, 0)
+	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
+	defer wcancel()
+	short, werr := s.WaitVectorReady(wctx, "ns", "proj")
+	require.NoError(t, werr)
+	require.Zero(t, short)
+	_, _, embedded, failed, _, _ := s.VectorCounters()
+	require.EqualValues(t, 1, embedded)
+	require.Zero(t, failed)
+
+	require.Greater(t, len(e.tried), 1)
+	refused, first := e.tried[0], e.tried[1]
+	require.Greater(t, e.tokens(strings.Repeat("x", refused)), e.maxTokens,
+		"the fixture is not posed: the first request was not refused")
+	assert.Less(t, first, bound/2,
+		"the first retry was at %d bytes, which a halving of the bound (%d) would have reached "+
+			"anyway: the endpoint's stated limit did not shorten the first retry", first, bound/2)
+	t.Logf("bound %d; the endpoint refused one chunk of %d bytes, a halving would have retried "+
+		"at %d and the endpoint's own ratio retried at %d; %d of %d requests refused",
+		bound, refused, bound/2, first, e.refused, e.calls)
+}
+
+// TestNarrowAndRetry_ARefusalThatIsNotAboutSizeCostsTheAttemptsAndNamesItself is §5's third
+// pin, and it is the PRICE of not parsing rather than a benefit of it: an endpoint refusing
+// for a reason no width can fix is asked once and then `vectorNarrowAttempts` more times, and
+// then the file fails with the endpoint's own error in front of the operator.
+func TestNarrowAndRetry_ARefusalThatIsNotAboutSizeCostsTheAttemptsAndNamesItself(t *testing.T) {
+	const credential = "401 Unauthorized: incorrect api key provided"
+	e := &alwaysRefusingEmbedder{err: fmt.Errorf(`POST "/v1/embeddings": %s`, credential)}
+	files := map[string]string{"a.md": "# A\n\nOne short section, one chunk, so the count is the rule's own.\n"}
+
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	for p, c := range files {
+		_, err := s.WriteFileVersioned("ns", "proj", p, c, "")
+		require.NoError(t, err)
+	}
+	require.True(t, s.WaitForWAL(60*time.Second))
+	logs := &lockedBuffer{}
+	s.SetLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	s.SetVectorConfig(&VectorIndexConfig{Embedder: e, Model: "refusing", Dimensions: 8})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.StartVectorWorker(ctx, 0)
+	waitForVectorProcessed(t, s, 1)
+
+	_, _, embedded, failed, _, _ := s.VectorCounters()
+	assert.Zero(t, embedded)
+	assert.EqualValues(t, 1, failed, "the file did not fail against an endpoint that refuses everything")
+
+	// What the operator sees is the endpoint's own error, not a width. The sweep logs it
+	// AFTER the counter it bumps, so this is waited for rather than read once.
+	require.Eventually(t, func() bool { return strings.Contains(logs.String(), credential) },
+		30*time.Second, 10*time.Millisecond,
+		"the failure never named what the endpoint actually said; the log holds %q", logs.String())
+
+	// The cost, exactly: the file is one chunk short enough to be one window at every
+	// width, so it is one request and then one per attempt. Nothing loops.
+	calls, sizes := e.stat()
+	assert.Equal(t, 1+vectorNarrowAttempts, calls,
+		"a file the endpoint will never take cost %d requests; the attempts are bounded at %d",
+		calls, vectorNarrowAttempts)
+	t.Logf("one chunk against an endpoint refusing for the credential: %d requests at sizes %v, "+
+		"then a failure naming %q", calls, sizes, credential)
+}

@@ -79,6 +79,17 @@ type inputLimitFields struct {
 // nil is the ordinary answer and means exactly one thing: THIS error does not state a
 // limit. A caller that gets nil has nothing to derive from and must not invent one.
 //
+// # It is a HINT, and it decides nothing
+//
+// nil means "no limit was stated", never "do not retry". Both callers narrow on the fact
+// that a request came back an error instead of a vector, and halve when nothing was stated
+// (llm.probeInputCapacity, storage.narrowedWidth); what this adds, when an endpoint does
+// answer structurally, is the right width at the first retry instead of after two or three
+// halvings. Until 2026-09-04 storage's per-file narrowing ran ONLY on a non-nil result, so
+// a backend that refuses in a shape nobody has met had the document dropped — which is
+// what "must not invent a limit" was never meant to license, and what a rule nobody can
+// check against the shapes that exist will always do silently.
+//
 // The two numbers must both be present and positive, and the count must actually exceed
 // the limit — a refusal that says an input of 10 tokens exceeded a limit of 512 is not
 // describing this condition, and acting on it would narrow a bound for a reason the
