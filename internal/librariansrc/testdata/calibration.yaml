@@ -320,12 +320,19 @@ tuned:
   # — so it is registered, tuned to the model, rather than left unregistered with a note
   # beside it.
   #
-  # WHAT IT COSTS, said rather than escaped. The whole row refuses on a mismatch, its general
-  # half — the MCP round-trip itself — with it. That is the bargain every case-graded ladder
-  # row already makes. Entries written word for word the same for both models are what an
-  # entry looks
-  # like when it is not about a model at all. These two are not, and the paragraph below each
-  # is why.
+  # WHAT IT COSTS. That row is the
+  # only one of the thirteen whose subject is the TRANSPORT, and refusing it whole for this
+  # claim would stop the path's own reachability check running against every model the
+  # catalogue does not know. So the row is SPLIT: the transport runs unconditionally and the
+  # rung is applied inside a subtest around this claim alone, so a mismatch costs the claim
+  # and nothing else. What a claim is tuned to does not depend on how
+  # widely its refusal reaches.
+  #
+  # It is NOT a row that asserts TUNED content while exempt from calibration: here the tuned
+  # assertion is exactly what refuses,
+  # and what still runs was never tuned. Entries written word
+  # for word the same for both models are what an entry looks like when it is not about a
+  # model at all. These two are not, and the paragraph below each is why.
   - kind: row
     role: llm
     model: "gpt-oss:20b"
@@ -340,7 +347,9 @@ tuned:
       control token reached the caller, read out of a catalogue of the templates that have been
       measured. Against this model that assertion is this template's harmony syntax; against a
       model in no entry of the catalogue it is not a weaker check, it is one with nothing to
-      ask. The row refuses instead.
+      ask. The claim refuses instead — in a subtest of its own, so the row's transport half
+      runs whatever this decides (it is the claim that refuses,
+      never the whole row).
     measured: >-
       The catalogue is anchored on this model's real leak forms, listed at
       `forms`. The second measurement concerns a probe such as
@@ -574,8 +583,8 @@ tuned:
     file: tests/librarian_e2e_test.go
     func: TestLibrarianE2E_MCP
     reason: >-
-      A ladder row, so it refuses; the argument is the first model's and holds for the same
-      reason. What differs is what the row can actually catch here, and it is worth writing
+      A claim on a ladder row, so it refuses — the claim, not the row (see
+      as above). The argument is the first model's and holds for the same reason. What differs is what the row can actually catch here, and it is worth writing
       down: this model emits no `<|…|>` at all, and the deployment as configured parses its
       reasoning block out into a sibling field Shoka never reads — so on the serving default
       the assertion passes because nothing leaks, and it is the server-side setting rather
