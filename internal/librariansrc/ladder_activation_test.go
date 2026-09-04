@@ -955,6 +955,13 @@ func TestTheMCPRoundTripIsTunedAndThePlanSaysSo(t *testing.T) {
 	require.Equalf(t, planCalibrated, on[0].Label,
 		"%s on the committed arm: %s", row.Site(), on[0].Detail)
 
+	// REFUSED here is the CLAIM's, not the row's — 2026-09-04, the split. The plan's verdict is
+	// a statement about the row's registry entry, and this row applies its rung inside a subtest
+	// around the tuned claim, so on a mismatched arm the transport runs to completion and the
+	// leak claim is what refuses. The plan has no vocabulary for that distinction and is not
+	// given one: item AQ removed a fourth verdict, and a verdict is not what decides this — the
+	// body is. What reads the body is TestTheTransportRunsUncalibratedAndTheLeakClaimDoesNot in
+	// the `tests` package, and it is where the distinction is pinned.
 	off, _ := ladderCalibrationVerdicts(cal, row, mismatchedArm(configs[0]))
 	require.Lenf(t, off, 1, "%s: one role on the mismatched arm too", row.Site())
 	require.Equalf(t, planRefused, off[0].Label,

@@ -57,10 +57,37 @@ var librarianE2ERan atomic.Bool
 //
 // So it is registered in `internal/librariansrc/testdata/calibration.yaml`, once per model in
 // scope, under the LLM role's `control-token-leak` property — the property whose own text
-// already said this: the PROPERTY carries over to another model, the PATTERNS do not. The
-// consequence is stated rather than escaped: on an arm naming a model nothing has in scope
-// the WHOLE row refuses, its general half with it, which is the bargain every case-graded
-// ladder row already makes.
+// already said this: the PROPERTY carries over to another model, the PATTERNS do not.
+//
+// ~~The consequence is stated rather than escaped: on an arm naming a model nothing has in
+// scope the WHOLE row refuses, its general half with it, which is the bargain every
+// case-graded ladder row already makes.~~
+//
+// # CORRECTED 2026-09-04, the same day, and the sentence above is the damage
+//
+// Stating a cost is not paying it, and the cost was not mine to accept. **This row is the
+// only one of the thirteen whose subject is the TRANSPORT** — real HTTP, the production tool
+// handler, librariansrc.Corpus over FSGitStorage, the structured decode, the sources listing
+// — and none of that is a model's spelling. Refusing the row for the leak line stopped the
+// path's own reachability check running against every model the catalogue does not know,
+// which is a check the phase goal depends on: the MCP round trip is how the path is reached
+// at all.
+//
+// So the row is SPLIT, and the split is where the rung is applied rather than what is
+// registered. The transport runs unconditionally, above the rung; the leak claim runs in a
+// subtest that applies `requireCalibrated` first, so on an uncalibrated arm the round trip
+// completes and NO leak claim is made. The registration is unchanged — the claim is still
+// tuned and still declared once per model — and no fourteenth ladder row was added.
+//
+// **It is not `skip_on_mismatch` returning** (open.md AQ). That field let a row assert TUNED
+// content while exempt from calibration. Here the tuned assertion is exactly what refuses;
+// what still runs is a subject that was never tuned and never claimed to be. And the decision
+// is read from the registry in the BODY, at run time (open.md AT), not from a declaration
+// about the body.
+//
+// Pinned offline by TestTheTransportRunsUncalibratedAndTheLeakClaimDoesNot, which reads this
+// function's syntax tree: no transport call may sit downstream of the rung, and no leak
+// assertion may sit anywhere else.
 func TestLibrarianE2E_MCP(t *testing.T) {
 	if !librarianE2ERan.CompareAndSwap(false, true) {
 		t.Skip("librarian E2E already exercised once in this process")
@@ -68,15 +95,6 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 
 	const unchecked = "the complete MCP round-trip for ask_the_librarian: HTTP transport, " +
 		"the production tool handler, librariansrc.Corpus over FSGitStorage, and a real LLM call"
-
-	// THE CALIBRATION RUNG, first — 2026-09-04, open.md item C. This row's leak assertion
-	// (assertNoControlTokenLeak, below) is one chat template's syntax read out of a catalogue
-	// of the templates that have been measured, so against a model in neither of them it
-	// cannot fail: it is not a general check that happens to use patterns, it is a check with
-	// nothing to ask. So the row declares itself tuned to the LLM role and refuses a model it
-	// was not calibrated against, rather than passing silently and calling that a result.
-	// It is applied BEFORE the head so no request is issued to discover it.
-	requireCalibrated(t, libbench.RoleLLM, unchecked)
 
 	// The REPOSITORY'S OWN test configuration as of 2026-08-28, not `livecfg`'s reading of
 	// the deployment's file: `manifest/never.md` forbids a test to read that file, so from
@@ -182,28 +200,58 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 			Path string `json:"path"`
 		} `json:"sources"`
 	}
+	// leakSubject is the text the TUNED half examines, and it is chosen by the same two
+	// branches as before: the decoded answer where the response is JSON, the raw text where
+	// it is not. The plain-text branch used to `return` here; it now falls through, because
+	// what follows is no longer part of the transport.
+	var leakSubject string
 	if err := json.Unmarshal([]byte(text), &output); err != nil {
 		t.Logf("Response is not JSON (raw: %q); checking as plain text", text)
 		if strings.TrimSpace(text) == "" {
 			t.Errorf("E2E FAIL: empty response from MCP")
 		}
-		assertNoControlTokenLeak(t, text)
-		return
-	}
-
-	if strings.TrimSpace(output.Answer) == "" {
-		t.Errorf("E2E FAIL: empty answer in structured output")
+		leakSubject = text
 	} else {
-		t.Logf("Answer: %q", output.Answer)
-	}
-	assertNoControlTokenLeak(t, output.Answer)
+		if strings.TrimSpace(output.Answer) == "" {
+			t.Errorf("E2E FAIL: empty answer in structured output")
+		} else {
+			t.Logf("Answer: %q", output.Answer)
+		}
+		leakSubject = output.Answer
 
-	if len(output.Sources) > 0 {
-		for _, src := range output.Sources {
-			t.Logf("Source: %s", src.Path)
+		if len(output.Sources) > 0 {
+			for _, src := range output.Sources {
+				t.Logf("Source: %s", src.Path)
+			}
 		}
 	}
+
+	// THE TUNED HALF, and everything above it has already run — 2026-09-04, the split.
+	//
+	// The rung is HERE and not at the top of the body, which is where `00265940` put it and
+	// why that was wrong: a rung at the top refuses the whole row, and everything above this
+	// line is the TRANSPORT — real HTTP, the production tool handler, librariansrc.Corpus
+	// over FSGitStorage, the structured decode, the sources listing. None of that is a
+	// model's spelling and none of it should stop for one.
+	//
+	// Below this line is the one assertion that IS a model's spelling. It runs in a subtest
+	// so `livegate.Unmet` reaches a *testing.T of its own: the leak claim refuses, naming
+	// what went unchecked, and the transport's verdict above is already recorded.
+	t.Run(leakClaimSubtest, func(t *testing.T) {
+		requireCalibrated(t, libbench.RoleLLM, leakClaimUnchecked)
+		assertNoControlTokenLeak(t, leakSubject)
+	})
 }
+
+// leakClaimSubtest names the tuned half, and leakClaimUnchecked says what a refusal costs.
+// The second is NOT the row's `unchecked`: a refusal here leaves the round trip established
+// and the leak claim unmade, and the message a reader gets must say the second thing rather
+// than the first.
+const (
+	leakClaimSubtest   = "the leak claim"
+	leakClaimUnchecked = "that no chat-template control token reached the MCP caller through " +
+		"the decoded structured payload"
+)
 
 // The control-token question is chatleak's. This file carried its own copy of the regexp
 // under the comment "One spelling of what a control token is" — which was true of the
