@@ -19,33 +19,30 @@ import (
 const embedInputVersion = 1
 
 // Chunk-size derivation constants (portability). maxBytes is NEVER hardcoded — it derives
-// from what the configured embedder answered, so the same code yields ~5.5 KB on a local
-// nomic embedder (~2048 tok) and ~22 KB on
+// from what the configured embedder answered, so the same code yields 2048 B on a local
+// nomic embedder (~2048 tok) and 8191 B on
 // OpenAI text-embedding-3-large (8191 tok).
 //
-// charsPerToken is the FIRST GUESS, and it is nothing else.
+// # There is no bytes-per-token ratio here any more
 //
-// It converts a TOKEN limit into a byte size, and only three rungs
-// hand it one: the endpoint's own metadata, the published-name table, and the blind
-// fallback — the rungs reached when nothing has yet been accepted or refused. The
-// operator's rung states bytes and skips it; a probe that is ACCEPTED reports a byte
-// size the endpoint demonstrably took and skips it; a probe that is REFUSED states a
-// token limit and needs it once, to size the first chunk against a limit nothing has
-// yet sent anything at.
+// No rung converts a TOKEN limit to bytes by an estimated ratio. Text can run from about
+// 1.2 to 4.3 bytes to the token, and what matters about that spread is not the number: a
+// ratio is a property of the MATERIAL, and it would be applied where the material is not
+// yet known.
 //
-// It is not replaced by the probe, and that is worth saying because it looks like it
-// could be: the probe is asked ABOUT a size (`ProbeInputCapacity(ctx, blind.MaxBytes)`),
-// and that size is this conversion applied to fallbackMaxTokens. Remove the ratio and
-// the probe has no size to ask about.
+// It is gone because it was never needed. A token spans AT LEAST ONE BYTE, so a text of N
+// bytes is at most N tokens; sending at most N bytes therefore satisfies a bound of N
+// tokens, exactly, for every tokeniser and every script. `bytesFor` is that ceiling. It
+// errs small, it errs by a knowable amount, and because nothing is estimated there is
+// nothing for a safety margin to absorb — see `maxBytesSafetyMargin`, which survives only
+// where an estimate does (narrowedWidth, in vector_store.go).
 //
-// Its value is about what heading/path-dense Markdown gives, ~3.0 chars/token. Other
-// material can run from about 1.2 to 4.3 bytes to the token. What matters is not this
-// constant's number; it
-// is that a ratio is a property of the MATERIAL, and this one is applied where the material
-// is not yet known. Wherever the material IS known — the operator's key — it is not used.
+// What the ceiling does NOT cover, recorded rather than compensated: a tokeniser's special
+// tokens (BOS/CLS/SEP/EOS) span zero bytes of input, so N bytes can present as N+k tokens
+// for a small constant k, typically 2. No margin is added for it — the refusal-and-narrow
+// path (embedNarrowed) already covers a miss of that size, and a percentage discount on an
+// otherwise exact bound would cost every chunk to insure against two tokens.
 const (
-	charsPerToken        = 3.0
-	maxBytesSafetyMargin = 0.9
 	// fallbackMaxTokens is the conservative small limit assumed when the embedder's
 	// real limit is unknown — erring small only costs a few extra sub-splits;
 	// erring large would truncate. It also matches ollama's realized ~2048-token cap.
@@ -120,16 +117,15 @@ type inputBound struct {
 //
 // # The ladder
 //
-//  1. `embedding_input_bytes`. The operator's answer, and it outranks the endpoint: an
+//  1. `embedding_input_tokens`. The operator's answer, and it outranks the endpoint: an
 //     operator who set it knows something the endpoint is not saying — a truncating
 //     backend, a shared context, a proxy. It is the FIRST rung, so nothing below it is
 //     even asked, and that is what keeps it no harder to use than it was.
 //
-//     It is in BYTES and it is taken UNCONVERTED — this is the only rung that needs no
-//     ratio, because it is the only one whose number was stated in the unit that is
-//     sent. It used to be `max_input_tokens` and was multiplied by
-//     charsPerToken and the margin like every other rung, which put an estimate
-//     in front of the one number nobody had to estimate.
+//     It is in TOKENS, like every rung below it, and it reaches bytes by the same
+//     ceiling they do. That is the point of the ceiling: four rungs state the same kind
+//     of number and one conversion serves all four, so the operator's rung is not a
+//     special case and cannot drift from the rest.
 //
 //  2. The endpoint's own METADATA (llm.InputCapacityAsker.StatedInputCapacity). Nothing is
 //     sent to be embedded. A backend may answer nothing here, which is no shortcoming
@@ -157,16 +153,17 @@ type inputBound struct {
 // removes the need for that in the common case; it does not remove the case, which is why
 // the narrowing stays.
 func deriveInputBound(cfg *VectorIndexConfig) inputBound {
+	// The CEILING. A token spans at least one byte, so at most N bytes is at most N
+	// tokens — there is no ratio and no discount, and every rung that states a token
+	// limit is converted by this one function, the operator's included.
 	bytesFor := func(toks int) inputBound {
-		return inputBound{MaxBytes: int(float64(toks) * charsPerToken * maxBytesSafetyMargin), Tokens: toks}
+		return inputBound{MaxBytes: toks, Tokens: toks}
 	}
 
-	if cfg.MaxInputBytes > 0 {
-		// No bytesFor: the operator stated bytes, and a margin applied to a stated
-		// value is Shoka sending less than it was told to. Tokens stays 0 because
-		// none was stated — the log line reports what was answered, not what was
-		// inferred from it.
-		return inputBound{MaxBytes: cfg.MaxInputBytes, Source: llm.InputSourceConfig}
+	if cfg.MaxInputTokens > 0 {
+		b := bytesFor(cfg.MaxInputTokens)
+		b.Source = llm.InputSourceConfig
+		return b
 	}
 
 	asker, _ := cfg.Embedder.(llm.InputCapacityAsker)

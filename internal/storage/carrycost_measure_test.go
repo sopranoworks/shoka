@@ -235,11 +235,16 @@ var carryCostBounds = []struct {
 	{"large-context(32768tok)", 32768},
 }
 
+// boundBytes restates deriveInputBound's conversion for the tests that need to say what a
+// token limit costs in bytes.
+//
+// It is the CEILING: a token spans
+// at least one byte, so N tokens is satisfied by at most N bytes, exactly.
 func boundBytes(tokens int) int {
 	if tokens <= 0 {
 		return 0
 	}
-	return int(float64(tokens) * charsPerToken * maxBytesSafetyMargin)
+	return tokens
 }
 
 func TestCarryCostMeasurement(t *testing.T) {
@@ -330,7 +335,7 @@ func measureCorpus(t *testing.T, corpus string) {
 	emb := &hashEmbedder{dims: 16}
 	s.SetVectorConfig(&VectorIndexConfig{
 		Embedder: emb, Model: "hash-16", Provider: "test", Dimensions: 16,
-		MaxInputBytes: boundBytes(fallbackMaxTokens),
+		MaxInputTokens: fallbackMaxTokens,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

@@ -11,18 +11,23 @@ import (
 )
 
 // TestDeriveMaxBytes proves the portability property: the chunk-size bound derives
-// from the configured embedder — ~5.5 KB for ollama+nomic (~2048 tok) and ~22 KB
-// for OpenAI text-embedding-3-large (8191 tok) — never a hardcoded 6000.
+// from the configured embedder — 2048 B for ollama+nomic (~2048 tok) and 8191 B for
+// OpenAI text-embedding-3-large (8191 tok) — never a hardcoded 6000.
+//
+// What is asserted is the CEILING, not an estimate such as `tokens × 3.0 × 0.9`: a token
+// spans at least one byte, so a token limit is satisfied by that many bytes, exactly and
+// without an estimate. It is `Equal` rather than `InDelta` for the same reason: there is
+// nothing to be approximately right about.
 func TestDeriveMaxBytes(t *testing.T) {
 	ollama := &VectorIndexConfig{Model: "nomic-embed-text", Provider: "openai", BaseURL: "http://localhost:11434/v1"}
-	assert.InDelta(t, 5529, deriveMaxBytes(ollama), 40, "ollama+nomic ≈ 5.5 KB")
+	assert.Equal(t, 2048, deriveMaxBytes(ollama), "ollama+nomic: the fallback's 2048 tokens")
 
 	openai := &VectorIndexConfig{Model: "text-embedding-3-large", Provider: "openai", BaseURL: ""}
-	assert.InDelta(t, 22115, deriveMaxBytes(openai), 40, "OpenAI 3-large ≈ 22 KB")
+	assert.Equal(t, 8191, deriveMaxBytes(openai), "OpenAI 3-large: the published 8191 tokens")
 
-	// The operator's own rung states BYTES and is taken unconverted: no ratio or
-	// margin is applied to the one number nobody has to guess.
-	explicit := &VectorIndexConfig{Model: "whatever", MaxInputBytes: 4096}
+	// The operator's rung goes through the same ceiling as the rest, which is the point
+	// of the ceiling: four rungs state a token count and one conversion serves all four.
+	explicit := &VectorIndexConfig{Model: "whatever", MaxInputTokens: 4096}
 	assert.Equal(t, 4096, deriveMaxBytes(explicit))
 }
 

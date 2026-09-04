@@ -14,10 +14,10 @@ import (
 
 // A configurable key must be named where an operator configures.
 //
-// `embedding_input_bytes` is the only remedy for two shapes an embedding endpoint cannot be
+// `embedding_input_tokens` is the only remedy for two shapes an embedding endpoint cannot be
 // asked about: a refusal that states a physical batch size, and an endpoint that truncates
 // silently and answers 200. A key like that can exist in a struct tag alone and appear in
-// NO `.yaml` and NO `.md` in this repository. The point is that without this rule
+// NO `.yaml` and NO `.md` in this repository. The reason this rule exists is that without it
 // NOTHING NOTICES: a key is added to the config struct and no other gate requires it to
 // appear anywhere an operator reads.
 //
@@ -50,7 +50,7 @@ import (
 // check — or commit the operations document to completeness on a scanner's authority.
 //
 // The operations document is where a key that needs explaining is explained, and
-// `embedding_input_bytes` is documented in both. That is a judgement per key, and it is not
+// `embedding_input_tokens` is documented in both. That is a judgement per key, and it is not
 // something a scanner can decide; what a scanner can decide is whether the key exists in
 // the reference at all, and that is what this does.
 //

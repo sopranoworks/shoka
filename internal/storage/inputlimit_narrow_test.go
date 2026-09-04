@@ -20,11 +20,12 @@ import (
 //
 // # What went wrong
 //
-// `deriveMaxBytes` bounds a chunk from `fallbackMaxTokens × charsPerToken × margin`, and
-// both factors are assumptions about an endpoint that was never asked. When the assumption
-// is 2048 tokens and the endpoint serves 512, and nothing reads the refusal, every chunk
-// is refused, three consecutive refusals abort the project sweep, and NOTHING indexes. The
-// endpoint states its context in the refusal, so the bound has to read it.
+// With no answer from the endpoint, `deriveMaxBytes` bounds a chunk from
+// `fallbackMaxTokens`, which is an assumption about an endpoint that was never asked. When
+// the endpoint serves less than the assumption (512 tokens against 2048, say) and nothing
+// reads the refusal, every chunk is refused, three consecutive refusals abort the project
+// sweep, and NOTHING indexes. The endpoint states its context in the refusal, so the bound
+// has to read it.
 //
 // # What these pin
 //
@@ -257,13 +258,16 @@ func TestVectorIndex_TheNarrowingUsesTheLengthOfTheTextThatWasRefused(t *testing
 // are not evidence that they are the shapes that exist. So the file is retried at halved
 // widths, and what decides whether it INDEXES is arithmetic rather than spelling.
 //
-// This fixture is the case where the arithmetic does not reach: the endpoint takes 360 bytes
-// and three halvings of the derived bound reach 691, so every attempt is refused and the
+// This fixture is the case where the arithmetic does not reach: the endpoint takes 180 bytes
+// and three halvings of the derived bound reach 256, so every attempt is refused and the
 // file fails as it did — having spent the bounded attempts, which is the price stated in
 // embedNarrowed's comment. narrowandretry_test.go is the same endpoint with a limit the
 // halving reaches, where the file indexes.
+//
+// The derived bound is 2048, and the endpoint's limit is set so that
+// an eighth of the bound is still past what this endpoint takes.
 func TestVectorIndex_AnEndpointThatStatesNothingIsRetriedAndStillMayFail(t *testing.T) {
-	e := &limitedEmbedder{maxTokens: 120, bytesPerToken: 3, dims: 8, silent: true}
+	e := &limitedEmbedder{maxTokens: 60, bytesPerToken: 3, dims: 8, silent: true}
 	files := map[string]string{"a.md": oversizedDoc("alpha", 2, 60, 40)}
 	s := narrowStore(t, e, files)
 	before := s.vectorMaxBytes()
