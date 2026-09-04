@@ -43,7 +43,7 @@ func TestNoEmbeddingPathAppliesNoVectorRule(t *testing.T) {
 
 	require.False(t, s.VectorConfigured(), "the fixture is the no-embedding path")
 
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10, "", "", "")
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10, "", "")
 	require.NoError(t, err)
 	require.True(t, res.Degraded)
 	require.Equal(t, "Semantic search is not configured; returning exact and term matches only.", res.Notice)
@@ -132,7 +132,7 @@ func TestATermCandidateTheIndexDoesNotHoldStaysInTheRanking(t *testing.T) {
 		"a file the index does not hold must still be ranked; that is what 8cb435c lost")
 
 	// 3. The search returns it, with no invented similarity.
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "harbour beacon", "content", 10, "", "", "")
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "harbour beacon", "content", 10, "", "")
 	require.NoError(t, err)
 	byPath := map[string]SearchMatch{}
 	for _, m := range res.Matches {
@@ -510,7 +510,7 @@ func TestNoEmbeddingPathClaimsNoPosition(t *testing.T) {
 		require.Contains(t, cd.Chunk().Text(), "# title", "%s: it carries the head", cd.Key())
 	}
 
-	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10, "", "", "")
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "beacon harbour", "content", 10, "", "")
 	require.NoError(t, err)
 	lexical := 0
 	for _, m := range res.Matches {

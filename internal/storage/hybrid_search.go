@@ -126,8 +126,24 @@ type HybridSearchResult struct {
 //
 // It DEGRADES, never fails: an absent embedder, an unreachable one and an unreadable
 // index each return the term derivation's answer with Degraded=true and a Notice.
-func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to, band string) (HybridSearchResult, error) {
-	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, band, false, 0, nil)
+//
+// # It takes no band, and that is the decision (2026-09-04, open.md BB)
+//
+// It carried one for a day. `search_files` RETURNS ROWS: the caller sees every row it
+// gets, with the row's own two numbers and its provenance, and decides for itself what
+// to open. A caller who has been handed all of that needs nothing from the product to
+// help it ignore a weak row, and a band in front of it removes rows that caller could
+// have judged. Where a floor decides something a reader cannot see is
+// `ask_the_librarian`, whose reader is the judge and then a model, and that is the door
+// the band moved to.
+//
+// So this door asks at the band a request naming none asks at — search.BandNormal, the
+// value the retired defaultMinSimilarity carried — which is what every request through
+// this door got on 2026-09-04 with the field absent, and what every request through it
+// got before the field existed. Nothing about the answer changed when the parameter
+// left.
+func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (HybridSearchResult, error) {
+	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, search.BandNormal, false, 0, nil)
 }
 
 // SearchFilesForAnswer is SearchFilesHybrid for a caller whose `limit` bounds the whole
@@ -158,15 +174,35 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 // choosing wrongly. See search.C.reading. A caller that reads nothing passes 0 and is told
 // nothing.
 //
-// # It asks at the normal band
+// # The band is this door's, and it is the caller's (2026-09-04, open.md BB)
 //
-// The librarian's loop names no band (2026-09-04, open.md H): the model's search tool
-// carries a query and a limit, and this door asks at BandNormal — what any request that
-// says nothing about it gets. Whether the librarian, whose reader is the judge and then
-// a model rather than a person, should ask at BandLoose instead is a question about the
-// librarian's retrieval and is recorded in open.md rather than decided here.
-func (s *FSGitStorage) SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, places int, alreadyRead []string) (HybridSearchResult, error) {
-	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, string(search.BandNormal), true, places, alreadyRead)
+// `band` is how far from the question a document may sit and still be gathered by the
+// meaning half (search.Band). It is a parameter HERE and nowhere else on the product's
+// surface, and the reason is what this door's reader is: `search_files` hands its caller
+// rows to judge, so a floor there only removes material the caller could have looked at;
+// this tool's reader never sees a row. Candidates go to the judge, the judge's order goes
+// to a model, and prose comes back — nothing downstream can tell that a weak candidate
+// was in the set, or that a good one was not. A caller who wants the judge to see
+// everything the index holds says BandLoose; a caller who wants a narrow gathering says
+// BandStrong; and the choice is theirs because it is theirs to live with.
+//
+// It arrives PARSED, as search.Band, because the word was refused or accepted at the MCP
+// door (internal/tools.AskTheLibrarianHandler): a typo is a bad request, not a search.
+//
+// # The zero value is normal, and that is answered rather than inherited
+//
+// search.Band's zero is BandNormal (Q.AtBand), so a caller that names no band searches
+// at the value the retired floor carried. That is a DECISION and not a leftover, and it
+// closes open.md AZ. What the librarian's reader cannot see is an argument for giving
+// the caller the choice — it is not an argument about which way the choice falls when
+// nobody makes it. Not seeing the rows does not mean wanting more of them: a wider
+// gathering spends the judge's pool and the model's context on material nobody asked
+// for, and a caller who wants that spends one word to say so. Normal also keeps the
+// parameter meaning the same thing at every door, so "a request that says nothing is a
+// request at normal" is one rule rather than one rule per tool. The bench's reach tables
+// were measured under this floor and are read on this band unchanged.
+func (s *FSGitStorage) SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, band search.Band, places int, alreadyRead []string) (HybridSearchResult, error) {
+	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, band, true, places, alreadyRead)
 }
 
 // noteJudgeOutcome is what the path does with search.RerankOutcome, and it is the whole
@@ -236,14 +272,12 @@ func (s *FSGitStorage) noteJudgeOutcome(outcome search.RerankOutcome, query, cor
 	}
 }
 
-func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to, band string, boundAnswer bool, places int, alreadyRead []string) (HybridSearchResult, error) {
-	// The caller's band, read before anything is opened: a band that is none of the
-	// three is a malformed request and is refused like a malformed date, never
-	// defaulted.
-	b, err := search.ParseBand(band)
-	if err != nil {
-		return HybridSearchResult{}, err
-	}
+func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, band search.Band, boundAnswer bool, places int, alreadyRead []string) (HybridSearchResult, error) {
+	// The band arrives PARSED. It is a caller's word — "strong", "normal", "loose" —
+	// and the door that took the word is the one that refused a fourth
+	// (internal/tools.AskTheLibrarianHandler, search.ParseBand), so a band that reaches
+	// here is one of the three and nothing here can default a typo into a search.
+	//
 	// The corpus is bound here and resolved when Ask opens the field. This is the
 	// last line that names a project.
 	corpus := s.corpusFor(namespace, projectName)
@@ -251,7 +285,7 @@ func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName,
 	if err != nil {
 		return HybridSearchResult{}, err
 	}
-	q = q.AtBand(b)
+	q = q.AtBand(band)
 	if boundAnswer {
 		q = q.BoundingTheAnswer()
 	}

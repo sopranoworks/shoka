@@ -234,7 +234,7 @@ func TestAnUnlandedDocumentSortsFirst(t *testing.T) {
 func TestANarrowedSearchNarrowsTheWholeAnswer(t *testing.T) {
 	s := rangeFixture(t)
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 50,
-		"2026-01-01", "2026-12-31", "")
+		"2026-01-01", "2026-12-31")
 	require.NoError(t, err)
 	require.NotEmpty(t, res.Matches)
 	for _, m := range res.Matches {
@@ -247,7 +247,7 @@ func TestANarrowedSearchNarrowsTheWholeAnswer(t *testing.T) {
 	// And the undated document is reachable only through the record: a range over the
 	// year it LANDED in finds it, and no name in the corpus mentions that year.
 	byRecord, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 50,
-		"2027-01-01", "2027-12-31", "")
+		"2027-01-01", "2027-12-31")
 	require.NoError(t, err)
 	require.Len(t, byRecord.Matches, 1)
 	require.Equal(t, undatedLandedDoc, byRecord.Matches[0].Path)
@@ -263,7 +263,7 @@ func TestAnInvalidRangeIsRefused(t *testing.T) {
 		{"2026/01/01", ""},
 		{"2026-12-31", "2026-01-01"}, // crossed
 	} {
-		_, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, c.from, c.to, "")
+		_, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, c.from, c.to)
 		require.ErrorIs(t, err, search.ErrDateRange, "from=%q to=%q", c.from, c.to)
 
 		_, werr := search.ParseWithin(c.from, c.to)
@@ -291,7 +291,7 @@ func TestACutAnswerSaysItWasCut(t *testing.T) {
 	require.Len(t, cut.Matches, search.PhraseSeats)
 	require.True(t, cut.Truncated, "exact mode: the walk had more than the answer holds")
 
-	hy, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "", "")
+	hy, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
 	require.NoError(t, err)
 	require.True(t, hy.Truncated, "hybrid: the same walk, the same ceiling, the same fact")
 
@@ -305,7 +305,7 @@ func TestACutAnswerSaysItWasCut(t *testing.T) {
 	require.False(t, whole.Truncated, "a narrowed search that fits is not cut")
 
 	hyNarrow, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10,
-		"2026-08-01", "2026-08-01", "")
+		"2026-08-01", "2026-08-01")
 	require.NoError(t, err)
 	require.False(t, hyNarrow.Truncated, "and narrowing is the move the mark exists to prompt")
 }

@@ -70,7 +70,16 @@ var ErrNotRetrieved = errors.New("search: a retrieval could not be read")
 //
 // The question put to it was whether anything about it is a threshold in disguise, and
 // whether the measurement above was measuring a cut the seats were already making. From
-// the arithmetic: no, and no. C.MMR takes a set of 2n and returns n at every λ in [0, 1]
+// the arithmetic: no, and no.
+//
+// CORRECTED 2026-09-04 (open.md BB), the same day, about the QUESTION rather than the
+// answer: it should not have been asked here at all. The band that left the product
+// bounds a candidate's similarity TO THE QUESTION; this weight bounds nothing and
+// measures a candidate's similarity TO WHAT IS ALREADY SELECTED. Two cosines between two
+// different pairs of things, so no answer about one was ever available from the other.
+// The paragraphs below are kept because what they establish stands on its own terms —
+// what λ decides, that it needs a value, and where the value honestly comes from — and
+// because a record that quietly drops the question reads as though it was a good one. C.MMR takes a set of 2n and returns n at every λ in [0, 1]
 // (TestMMR_SelectsNAtEveryLambdaAndLambdaDecidesOnlyWhich); nothing is admitted or
 // refused by the value, so the seats' cut is the same size whatever it is, and the judge
 // sees the same NUMBER of candidates. What λ decides is the composition of that n — which

@@ -53,7 +53,7 @@ func TestATermOnlyRowCarriesTheCosineMeasuredForIt(t *testing.T) {
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 	markComplete(t, s)
 
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon lantern", "content", 10, "", "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon lantern", "content", 10, "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded)
 
@@ -104,7 +104,7 @@ func TestAnAnswerThatStoppedAtItsLimitSaysSo(t *testing.T) {
 
 	// Two words, and no document carries them as a phrase — so every row is an ADDITION
 	// and `limit` is the only thing bounding the answer.
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon lantern", "content", 3, "", "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon lantern", "content", 3, "", "")
 	require.NoError(t, err)
 	require.Len(t, res.Matches, 3, "the caller asked for three additions")
 	for _, m := range res.Matches {
@@ -133,7 +133,7 @@ func TestTheLimitDoesNotBoundTheSubstringHalf(t *testing.T) {
 
 	// A one-word query every document contains: every row is a substring match, so
 	// `limit` may bound none of them.
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "lantern", "content", 2, "", "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "lantern", "content", 2, "", "")
 	require.NoError(t, err)
 	require.Len(t, res.Matches, substringMatches,
 		"limit bounds the non-substring additions, never the substring matches")

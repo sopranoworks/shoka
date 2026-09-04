@@ -193,7 +193,7 @@ func TestRecallDiag_HybridComparison(t *testing.T) {
 		if q == "" {
 			continue
 		}
-		res, herr := s.SearchFilesHybrid(ctx, ns, proj, q, "content", 10, "", "", "")
+		res, herr := s.SearchFilesHybrid(ctx, ns, proj, q, "content", 10, "", "")
 		require.NoError(t, herr)
 		t.Logf("")
 		t.Logf("=== HYBRID %q (degraded=%v) -> %d matches", q, res.Degraded, len(res.Matches))

@@ -524,37 +524,10 @@ Apply to every tool unless noted:
   **required**), `search_in` (string, opt — `filename` | `content` | `both`;
   default `both`), `mode` (string, opt — `exact` (default) | `hybrid`), `limit`
   (int, opt — hybrid only; default 10; bounds the non-substring **additions**,
-  never the substring matches), `band` (string, opt — hybrid only; `strong` |
-  `normal` (default) | `loose`), `from` / `to` (string, opt — `YYYY-MM-DD`).
-<a id="clause-search-band"></a>
+  never the substring matches), `from` / `to` (string, opt — `YYYY-MM-DD`).
+  **There is no `band`** — a request naming one is refused, and the reason is under
+  [`ask_the_librarian`](#clause-ask-band), which is the tool that carries it.
 
-- **`band` — how far from the question a document may sit and still be offered by
-  the meaning half.** Three values and no number: the caller says which, the product
-  maps it, and the seats bound what any of them admits.
-  - **`normal`** is what a request that names no band gets. It is the floor the vector
-    half always had, now the caller's default rather than the product's constant.
-  - **`strong`** narrows. Fewer results is acceptable — that is the point of asking
-    for it.
-  - **`loose`** is as loose as it can be: every document the index holds and the scan
-    could measure is a candidate, and the seats are what stop it flooding. So a search
-    at `loose` returns candidates a search at `strong` does not, and never the reverse.
-  - **Any other value is an error**, never silently the default.
-  - **Why three values and not a number.** Vector search gathers candidates; it does
-    not choose the answer. The ranked halves already bound what reaches the judge, so a
-    cosine threshold in front of them costs the judge nothing and removes material it
-    could have ordered — and a precise threshold is unobtainable in principle, because
-    where the borderline falls depends on the dataset. A coarse band is the whole of
-    what the quantity can honestly carry; this contract states **no number** for any
-    of the three, and a numeric override, a fourth band or a per-embedder table would
-    each be the precision the decision rejects. The product holds no cosine threshold of
-    its own (the former `librarian.classifier.min_similarity` configuration key is
-    removed).
-  - `mode:"exact"` ignores it: that mode never embeds, so there is nothing to band.
-  - `ask_the_librarian` does not carry it; the librarian's own searches ask at `normal`.
-  (Source: `internal/storage/search/band.go` (`Band`, `ParseBand`, `Floor`);
-  `internal/storage/search/question.go` (`AtBand`); `internal/storage/corpus.go`
-  (`Meanings`); `internal/storage/hybrid_search.go` (`searchHybrid`);
-  `internal/tools/discovery.go` (`SearchFilesInput`).)
 - **`from` / `to` — the date range.** They narrow the search to the documents whose
   **time** falls in `[from, to]`, inclusive, and a document's time is resolved in two
   steps:
@@ -1277,7 +1250,47 @@ Apply to every tool unless noted:
   conditional-registration pattern). If the tool is not in the session's tool list,
   the server has no LLM configured.
 - **Input:** `namespace` (opt), `project_name` (**required**), `question`
-  (**required**), `scope_hint` (opt — a sub-path or topic to focus retrieval).
+  (**required**), `scope_hint` (opt — a sub-path or topic to focus retrieval),
+  `band` (string, opt — `strong` | `normal` (default) | `loose`).
+<a id="clause-ask-band"></a>
+
+- **`band` — how far from the question a document may sit and still be gathered for
+  the answer.** Three values and no number: the caller says which, the product maps it,
+  and the ranking's own seats bound what any of them admits.
+  - **`normal`** is what a request that names no band gets. It is the floor the vector
+    half always had, now the caller's default rather than the product's constant.
+  - **`strong`** narrows. Fewer documents is acceptable — that is the point of asking
+    for it.
+  - **`loose`** is as loose as it can be: every document the index holds and the scan
+    could measure is a candidate, and the seats are what stop it flooding. So an ask at
+    `loose` gathers documents an ask at `strong` does not, and never the reverse.
+  - **Any other value is an error**, never silently the default.
+  - **It bounds GATHERING, not the answer.** What it changes is which documents reach
+    the judge and, through it, the model — never how the answer is written, what is
+    cited, or how `sources`, `citations` and `unindexed` are computed. A narrower band
+    can leave the corpus without the material a question needs, and the honest outcome
+    of that is `searched_and_not_found`, not a worse answer presented as a good one.
+  - **Why this tool carries it and `search_files` does not.** `search_files` returns
+    rows: its caller sees each row's score and provenance and decides for itself what to
+    open, so a floor there only removes material that caller could have judged. This
+    tool's reader never sees a row — candidates go to the judge, the judge's order goes
+    to a model, and prose comes back — so nothing downstream can tell that a weak
+    candidate was in the set, or that a good one was left out. That asymmetry is the
+    whole reason the parameter exists, and it exists at one door.
+  - **Why three values and not a number.** Vector search gathers candidates; it does
+    not choose the answer. The ranked halves already bound what reaches the judge, so a
+    cosine threshold in front of them costs the judge nothing and removes material it
+    could have ordered — and a precise threshold is unobtainable in principle, because
+    where the borderline falls depends on the dataset. A coarse band is the whole of
+    what the quantity can honestly carry; this contract states **no number** for any of
+    the three, and a numeric override, a fourth band or a per-embedder table would each
+    be the precision the decision rejects. The product holds no cosine threshold of its
+    own (the former `librarian.classifier.min_similarity` configuration key is removed).
+  (Source: `internal/storage/search/band.go` (`Band`, `ParseBand`, `Floor`);
+  `internal/storage/search/question.go` (`AtBand`); `internal/storage/corpus.go`
+  (`Meanings`); `internal/storage/hybrid_search.go` (`SearchFilesForAnswer`);
+  `internal/librariansrc/corpus.go` (`Corpus`); `internal/tools/librarian.go`
+  (`AskTheLibrarianInput`).)
 - **Output:** eight fields — two always present, six `omitempty` and present only
   when they apply:
   - `answer` (string) — the synthesized answer.

@@ -170,7 +170,7 @@ func TestStageLand_MMR_TheTradeoffIsLiveInWhatTheQuestionRetrieves(t *testing.T)
 		s.AnswerDupSimilarity = 0.6
 	}, nil)
 
-	res, err := ic.store.SearchFilesHybrid(context.Background(), genRunNS, genRunProject, q.Text, "content", 10, "", "", "")
+	res, err := ic.store.SearchFilesHybrid(context.Background(), genRunNS, genRunProject, q.Text, "content", 10, "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded)
 	require.GreaterOrEqual(t, len(res.Matches), 6, "the land's question retrieves a set worth measuring")
@@ -319,7 +319,7 @@ func TestStageLand_RRF_TheHalvesDisagreeAndBothReachTheRows(t *testing.T) {
 		plantDoc(c, meaning, mlines)
 	})
 
-	res, err := ic.store.SearchFilesHybrid(context.Background(), genRunNS, genRunProject, q.Text, "content", 12, "", "", "")
+	res, err := ic.store.SearchFilesHybrid(context.Background(), genRunNS, genRunProject, q.Text, "content", 12, "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded)
 
@@ -447,7 +447,7 @@ func TestStageLand_Rerank_TheJudgeMovesTheOrderItWasGiven(t *testing.T) {
 	// The retrieval order, BEFORE the judge exists: quoted, and the land is only
 	// built when the answering document is not already first — a first-placed
 	// answer poses the reranker nothing.
-	before, err := ic.store.SearchFilesHybrid(context.Background(), genRunNS, genRunProject, q.Text, "content", limit, "", "", "")
+	before, err := ic.store.SearchFilesHybrid(context.Background(), genRunNS, genRunProject, q.Text, "content", limit, "", "")
 	require.NoError(t, err)
 	for _, m := range before.Matches {
 		lex, sim := -1.0, -1.0
@@ -480,7 +480,7 @@ func TestStageLand_Rerank_TheJudgeMovesTheOrderItWasGiven(t *testing.T) {
 	ic.store.SetRerankJudge(judge)
 	defer ic.store.SetRerankJudge(nil)
 
-	after, err := ic.store.SearchFilesHybrid(context.Background(), genRunNS, genRunProject, q.Text, "content", limit, "", "", "")
+	after, err := ic.store.SearchFilesHybrid(context.Background(), genRunNS, genRunProject, q.Text, "content", limit, "", "")
 	require.NoError(t, err)
 	got := keysOf(after.Matches)
 

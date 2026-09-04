@@ -49,6 +49,14 @@ func ListFilesSinceHandler(s storage.StorageService) func(context.Context, *mcp.
 	}
 }
 
+// SearchFilesInput carries no `band`, and its absence is enforced rather than assumed:
+// the input schema is inferred from this struct and forbids additional properties, so a
+// request naming `band` is REFUSED at the MCP layer before this handler runs
+// (TestMCP_SearchFiles_TakesNoBand). It carried one for a day and gave it up on
+// 2026-09-04 (open.md BB): this tool returns rows, and a caller that sees every row's
+// score and provenance needs nothing from the product to help it ignore one. The band
+// is `ask_the_librarian`'s, whose reader never sees a row. What this tool searches at
+// is unchanged — storage.SearchFilesHybrid says which band and why.
 type SearchFilesInput struct {
 	Namespace   string `json:"namespace,omitempty" jsonschema:"optional, the namespace for the project (defaults to 'default')"`
 	ProjectName string `json:"project_name" jsonschema:"required, the name of the project"`
@@ -56,7 +64,6 @@ type SearchFilesInput struct {
 	SearchIn    string `json:"search_in,omitempty" jsonschema:"optional, one of 'filename', 'content', or 'both' (default 'both')"`
 	Mode        string `json:"mode,omitempty" jsonschema:"optional, 'exact' (default; substring search only, no embedding call) or 'hybrid' (also returns semantically similar files, each result labeled match: exact/semantic/both with a cosine similarity score)"`
 	Limit       int    `json:"limit,omitempty" jsonschema:"optional, max number of semantic-only additions in hybrid mode (default 10); exact substring matches are always returned in full"`
-	Band        string `json:"band,omitempty" jsonschema:"optional, hybrid only; one of 'strong', 'normal' (default) or 'loose': how far from the question a document may sit and still be offered by the meaning half. 'strong' narrows (fewer results is the point of asking for it); 'loose' admits every document the index holds, bounded by the seats; anything else is an error"`
 	From        string `json:"from,omitempty" jsonschema:"optional, YYYY-MM-DD; only documents on or after this day are searched, where a document's day is the date in its FILENAME when it has one and the day its last commit landed (UTC) when it does not. Absent means no lower bound. A document with neither is outside every range."`
 	To          string `json:"to,omitempty" jsonschema:"optional, YYYY-MM-DD; only documents on or before this day are searched, where a document's day is the date in its FILENAME when it has one and the day its last commit landed (UTC) when it does not. Absent means no upper bound."`
 }
@@ -152,7 +159,7 @@ func SearchFilesHandler(s storage.StorageService) func(context.Context, *mcp.Cal
 			}
 			return nil, out, nil
 		case "hybrid":
-			res, err := s.SearchFilesHybrid(ctx, input.Namespace, input.ProjectName, input.Query, input.SearchIn, input.Limit, input.From, input.To, input.Band)
+			res, err := s.SearchFilesHybrid(ctx, input.Namespace, input.ProjectName, input.Query, input.SearchIn, input.Limit, input.From, input.To)
 			if err != nil {
 				return &mcp.CallToolResult{
 					Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("search failed: %v", err)}},

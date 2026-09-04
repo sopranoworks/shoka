@@ -102,7 +102,7 @@ func TestSearchFilesHybrid_LiveNomic(t *testing.T) {
 	q := "how are repositories stored on disk"
 	exact, err := exactSearch(s, "gitcote", "development", textQuery(t, q), "content")
 	require.NoError(t, err)
-	res, err := s.SearchFilesHybrid(context.Background(), "gitcote", "development", q, "content", 10, "", "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), "gitcote", "development", q, "content", 10, "", "")
 	require.NoError(t, err)
 	require.False(t, res.Degraded)
 

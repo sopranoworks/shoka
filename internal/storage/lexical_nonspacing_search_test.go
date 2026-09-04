@@ -36,7 +36,7 @@ func nsWrite(t *testing.T, s *FSGitStorage, ns, proj, path, body string) {
 // whether the path was scored at all.
 func nsScore(t *testing.T, s *FSGitStorage, ns, proj, query, path string) (float64, bool) {
 	t.Helper()
-	res, err := s.SearchFilesHybrid(context.Background(), ns, proj, query, "both", 20, "", "", "")
+	res, err := s.SearchFilesHybrid(context.Background(), ns, proj, query, "both", 20, "", "")
 	require.NoError(t, err)
 	for _, m := range res.Matches {
 		if m.Path == path && m.Lexical != nil {
