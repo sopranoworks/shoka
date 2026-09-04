@@ -52,6 +52,47 @@ The command underneath is `go run ./cmd/bench-datasets`, which calls `libbench`'
 downloaders — the same URLs, the same row counts, the same cache files the gates read.
 There is no second definition of the corpus.
 
+## The long-line material — one file you put somewhere, for the windows measurement
+
+`internal/librariansrc/longline_windows_diag_test.go` asks whether a chunk's several windows
+differ enough for the maximum over them to choose between them. Windows only exist when the
+embedding endpoint REFUSES a chunk, so the test needs material that produces a refusal, and
+material that does is not something this repository carries.
+
+It reads exactly one file, at exactly one place:
+
+```
+$TMPDIR/shoka-longline/source.txt
+```
+
+resolved by `os.TempDir()` — `/tmp` when nothing names another, the same answer the benchmark
+cache above is resolved with. **Nothing fetches it and nothing generates it: you put it
+there.** Like the cache, that directory is reaped; unlike the cache there is no script that
+can refill it, so put it back when it goes.
+
+**What the file must be.** UTF-8 text laid out for print — paragraphs separated by blank
+lines, lines hard-wrapped inside a paragraph — with at least one paragraph longer than the
+chunk bound the configured embedder derives, and dense enough in tokens that the endpoint
+refuses a chunk cut from it. The test measures the file to find everything else: it joins each
+paragraph's wrapped lines into one line, cuts the document at the bound the endpoint gave, and
+reports what it found in counts before it sends anything.
+
+**Nothing of the text is recorded.** Not by the test, not in its log, not in its failure
+message. What it prints is counts, byte offsets, lengths, cosines and ranks. The queries it
+asks are substrings of the file taken at computed offsets, and only the offsets are reported.
+
+```sh
+go test ./internal/librariansrc/ \
+    -run '^TestLongLineWindowsOnRealProse$' -count=1 -v -timeout 60m
+```
+
+**It never skips.** With no file there, or with a file that does not pose the condition, it
+FAILS on the ladder's terms — naming the directory it looked in, the filename it wanted, the
+property the file must have, and, when the file is present, the numbers that say which half of
+the property is missing. An operator who wants a skip declares the standing opt-out in the
+invocation, `SHOKA_GATE_ALLOW_SKIP=1`, and gets one that still says what it did not check;
+nothing in the tree ever sets that variable for itself.
+
 ## `break-and-restore.sh` — prove a fix with a break, and get the file back
 
 `manifest/always-hold.md` requires every fix to be proved by a break: make the change,
