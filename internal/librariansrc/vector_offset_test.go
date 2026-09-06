@@ -90,7 +90,7 @@ func TestLineBasesAgree(t *testing.T) {
 	const doc = "line0\nline1\nline2\nline3"
 
 	// chunking.Chunk.StartLine is 0-based inclusive...
-	chunks := chunking.SplitHeadings(doc, 0)
+	chunks := chunking.SplitHeadings(doc)
 	require.NotEmpty(t, chunks)
 	assert.Equal(t, 0, chunks[0].StartLine, "chunking must stay 0-based")
 

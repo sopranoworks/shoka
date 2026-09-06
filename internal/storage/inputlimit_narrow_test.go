@@ -217,10 +217,14 @@ func TestVectorIndex_TheNarrowingUsesTheLengthOfTheTextThatWasRefused(t *testing
 	files := map[string]string{"a.md": oversizedDoc("alpha", 6, 60, 7)}
 	s := narrowStore(t, e, files)
 
+	// The widest text SENT: since 2026-09-06 a chunk's indexes at the width, which for
+	// sections this far under it are the sections themselves.
 	widest := 0
-	for _, c := range chunking.SplitHeadings(files["a.md"], s.vectorMaxBytes()) {
-		if len(c.Text) > widest {
-			widest = len(c.Text)
+	for _, c := range chunking.SplitHeadings(files["a.md"]) {
+		for _, w := range chunking.Indexes(c.Text, s.vectorMaxBytes()) {
+			if w.Len > widest {
+				widest = w.Len
+			}
 		}
 	}
 	require.Greater(t, e.tokens(strings.Repeat("x", widest)), e.maxTokens,
@@ -294,16 +298,18 @@ func TestVectorIndex_AnEndpointThatStatesNothingIsRetriedAndStillMayFail(t *test
 		"the project's derived bound moved on a refusal that stated nothing to derive it from; "+
 			"the narrowing is per file and per attempt and never rewrites the bound")
 
-	// It was RETRIED, which is the half that changed. Without a retry the endpoint is
+	// It is RETRIED. Without a retry the endpoint is
 	// asked once per chunk and then not again — embedTexts stops at the first error — so
 	// the count of requests against the count of chunks is what says a retry happened,
 	// and the widths after that count descend.
-	chunks := chunking.SplitHeadings(files["a.md"], before)
-	require.Greater(t, e.calls, len(chunks),
-		"the endpoint was asked %d time(s) for a document of %d chunk(s): it was refused once "+
-			"and never tried again", e.calls, len(chunks))
+	// The first pass is one request per INDEX at the derived bound, which
+	// for this document is one per chunk.
+	_, first := chunkWindows(chunking.SplitHeadings(files["a.md"]), before)
+	require.Greater(t, e.calls, len(first),
+		"the endpoint was asked %d time(s) for a document of %d index(es): it was refused once "+
+			"and never tried again", e.calls, len(first))
 	widest := 0
-	for _, n := range e.tried[len(chunks):] {
+	for _, n := range e.tried[len(first):] {
 		if n > widest {
 			widest = n
 		}

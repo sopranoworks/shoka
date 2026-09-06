@@ -10,11 +10,13 @@ import (
 	"unicode/utf8"
 )
 
-// The bound is a bound.
+// The width is a width.
 //
-// SplitHeadings' documented guarantee is that no chunk ever exceeds maxBytes, a source
-// line longer than the bound included. These assert it over the shapes a line can
-// actually have, with no one body of material as the reference.
+// What is sent to the embedder never exceeds its width, a source line longer than the
+// width included. The guarantee is the INDEX rule's (indexes.go), not the splitter's:
+// a chunk is not sized to a request, and no index of a chunk exceeds the width. These
+// assert that over the shapes a line can actually have, with no one body of material
+// as the reference. Every pin below names what it asserts.
 
 // oneLine wraps a single long line as a document with a heading, which is the shape the
 // splitter meets: a section whose body is one paragraph.
@@ -40,92 +42,110 @@ var indivisibleLines = map[string]string{
 	"mixed scripts":      strings.Repeat("実装ImplementationじっそうImplementierung実装", 60),
 }
 
-// TestALineLongerThanTheBoundIsDivided: a single line longer than the bound is divided,
-// so the endpoint is never handed a chunk larger than the size it was asked to accept.
-func TestALineLongerThanTheBoundIsDivided(t *testing.T) {
+// covered reports whether the indexes cover [0,n) with no gap, in order.
+func covered(ws []IndexSpan, n int) bool {
+	if len(ws) == 0 || ws[0].Off != 0 || ws[len(ws)-1].End() != n {
+		return false
+	}
+	for i := 1; i < len(ws); i++ {
+		if ws[i].Off > ws[i-1].End() {
+			return false
+		}
+	}
+	return true
+}
+
+// TestALineLongerThanTheWidthIsDividedIntoIndexes: a single line longer than the width
+// is one CHUNK, whole, and it is its INDEXES that are within the width, so the
+// endpoint is never handed a text larger than the size it was asked to accept.
+func TestALineLongerThanTheWidthIsDividedIntoIndexes(t *testing.T) {
 	for name, line := range indivisibleLines {
 		t.Run(name, func(t *testing.T) {
 			doc := oneLine(name, line)
-			for _, bound := range []int{64, 400, 1382, 5529} {
-				chunks := SplitHeadings(doc, bound)
-				if len(chunks) == 0 {
-					t.Fatalf("bound %d: the document produced no chunks at all", bound)
-				}
-				// The line's own pieces: chunks whose span lies on line 2, which is
-				// the line. A bound wide enough to hold the whole section produces no
-				// such chunk (the section is one chunk spanning every line), and that
-				// is the case this assertion has nothing to say about.
-				var pieces []Chunk
-				for _, c := range chunks {
-					if len(c.Text) > bound {
-						t.Fatalf("bound %d: chunk %d is %d bytes — the bound is not a bound",
-							bound, c.Ordinal, len(c.Text))
+			chunks := SplitHeadings(doc)
+			if len(chunks) == 0 {
+				t.Fatal("the document produced no chunks at all")
+			}
+			// The line's chunk: the one whose span is line 2. It is whole, with its
+			// heading prefix in front; a line is never divided into chunks.
+			var lineChunk *Chunk
+			for i := range chunks {
+				if chunks[i].StartLine == 2 && chunks[i].EndLine == 3 {
+					if lineChunk != nil {
+						t.Fatal("the line is divided into chunks; it must be one chunk")
 					}
-					if !utf8.ValidString(c.Text) {
-						t.Fatalf("bound %d: chunk %d is not valid UTF-8: a rune was cut in half",
-							bound, c.Ordinal)
+					lineChunk = &chunks[i]
+				}
+			}
+			if lineChunk == nil || doc[lineChunk.StartByte:lineChunk.EndByte] != line {
+				t.Fatal("no chunk is the line, whole")
+			}
+			for _, width := range []int{64, 400, 1382, 5529} {
+				ws := Indexes(lineChunk.Text, width)
+				for i, w := range ws {
+					piece := lineChunk.Text[w.Off:w.End()]
+					if w.Len > width && utf8.RuneCountInString(piece) > 1 {
+						t.Fatalf("width %d: index %d is %d bytes — the width is not a width", width, i, w.Len)
 					}
-					if c.StartLine == 2 && c.EndLine == 3 {
-						pieces = append(pieces, c)
+					if !utf8.ValidString(piece) {
+						t.Fatalf("width %d: index %d is not valid UTF-8: a rune was cut in half", width, i)
 					}
 				}
-				if len(line) > bound && len(pieces) < 2 {
-					t.Fatalf("bound %d: a %d-byte line produced %d pieces — it was not divided",
-						bound, len(line), len(pieces))
+				if len(lineChunk.Text) > width && len(ws) < 2 {
+					t.Fatalf("width %d: a %d-byte text produced %d indexes — it was not divided", width, len(lineChunk.Text), len(ws))
 				}
-				// Nothing of the line is lost and nothing is repeated: the pieces of
-				// the line, in order, are the line.
-				var rebuilt strings.Builder
-				for _, c := range pieces {
-					rebuilt.WriteString(doc[c.StartByte:c.EndByte])
-				}
-				if len(pieces) > 0 && rebuilt.String() != line {
-					t.Fatalf("bound %d: the %d pieces do not reassemble the line (%d bytes vs %d)",
-						bound, len(pieces), rebuilt.Len(), len(line))
+				// Nothing of the line is lost: the indexes, in order, cover the text
+				// with no gap (they may overlap by a sentence, which is the rule).
+				if !covered(ws, len(lineChunk.Text)) {
+					t.Fatalf("width %d: the %d indexes do not cover the text", width, len(ws))
 				}
 			}
 		})
 	}
 }
 
-// TestADocumentOfOneLineAndNoWhitespaceStillChunks is the shape with nothing at all to
-// break on: no heading, no blank line, no space, one line. The splitter must still produce
-// chunks under the bound rather than refusing the document or emitting it whole.
-func TestADocumentOfOneLineAndNoWhitespaceStillChunks(t *testing.T) {
+// TestADocumentOfOneLineAndNoWhitespaceStillIndexes (was …StillChunks) is the shape with
+// nothing at all to break on: no heading, no blank line, no space, one line. It is one
+// chunk, and the index rule must still produce indexes under the width rather than
+// refusing the document or sending it whole.
+func TestADocumentOfOneLineAndNoWhitespaceStillIndexes(t *testing.T) {
 	for name, doc := range map[string]string{
 		"ascii":    strings.Repeat("x", 3000),
 		"japanese": strings.Repeat("灯", 1000),
 		"base64":   base64.StdEncoding.EncodeToString([]byte(strings.Repeat("q", 2000))),
 	} {
 		t.Run(name, func(t *testing.T) {
-			for _, bound := range []int{64, 400, 1382} {
-				chunks := SplitHeadings(doc, bound)
-				if len(chunks) < 2 {
-					t.Fatalf("bound %d: %d chunks — a %d-byte line was not divided",
-						bound, len(chunks), len(doc))
+			chunks := SplitHeadings(doc)
+			if len(chunks) != 1 {
+				t.Fatalf("%d chunks — a document of one line is one chunk", len(chunks))
+			}
+			for _, width := range []int{64, 400, 1382} {
+				ws := Indexes(chunks[0].Text, width)
+				if len(ws) < 2 {
+					t.Fatalf("width %d: %d indexes — a %d-byte line was not divided", width, len(ws), len(doc))
 				}
-				joined := ""
-				for _, c := range chunks {
-					if len(c.Text) > bound {
-						t.Fatalf("bound %d: chunk %d is %d bytes", bound, c.Ordinal, len(c.Text))
+				for i, w := range ws {
+					if w.Len > width {
+						t.Fatalf("width %d: index %d is %d bytes", width, i, w.Len)
 					}
-					if !utf8.ValidString(c.Text) {
-						t.Fatalf("bound %d: chunk %d is not valid UTF-8", bound, c.Ordinal)
+					if !utf8.ValidString(doc[w.Off:w.End()]) {
+						t.Fatalf("width %d: index %d is not valid UTF-8", width, i)
 					}
-					joined += doc[c.StartByte:c.EndByte]
 				}
-				if joined != doc {
-					t.Fatalf("bound %d: the chunks do not reassemble the document", bound)
+				if !covered(ws, len(doc)) {
+					t.Fatalf("width %d: the indexes do not cover the document", width)
 				}
 			}
 		})
 	}
 }
 
-// TestTheDivisionLandsOnABoundaryRatherThanAnOffset is what makes the piece a chunk rather
-// than a fragment. If this fails the splitter still honours the bound, so the endpoint is
+// TestTheDivisionLandsOnABoundaryRatherThanAnOffset is what makes the piece an index rather
+// than a fragment. If this fails the rule still honours the width, so the endpoint is
 // still happy — and every vector is of half a word. The rank ladder is the whole argument
-// in linesplit.go, and without this pin it is a comment.
+// in linesplit.go, and without this pin it is a comment. It asserts the index rule's
+// ends — a sentence end where the line has them (the packing), the ladder's best rank
+// where it has none.
 func TestTheDivisionLandsOnABoundaryRatherThanAnOffset(t *testing.T) {
 	cases := map[string]struct {
 		line string
@@ -146,11 +166,12 @@ func TestTheDivisionLandsOnABoundaryRatherThanAnOffset(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			cuts := lineCuts(tc.line, 400)
-			if len(cuts) < 3 {
-				t.Fatalf("only %d pieces: the fixture is not exercising repeated division", len(cuts))
+			ws := Indexes(tc.line, 400)
+			if len(ws) < 3 {
+				t.Fatalf("only %d pieces: the fixture is not exercising repeated division", len(ws))
 			}
-			for _, at := range cuts[:len(cuts)-1] {
+			for _, w := range ws[:len(ws)-1] {
+				at := w.End()
 				prev, _ := utf8.DecodeLastRuneInString(tc.line[:at])
 				next, _ := utf8.DecodeRuneInString(tc.line[at:])
 				if !tc.want(prev, next) {
@@ -162,15 +183,15 @@ func TestTheDivisionLandsOnABoundaryRatherThanAnOffset(t *testing.T) {
 	}
 }
 
-// TestAnIndivisibleRuneIsNeverCut states the one thing the bound does NOT survive, so it is
-// a recorded property rather than a surprise: when the budget leaves less room than a single
-// rune needs, that rune is emitted whole and the chunk is wider than the bound by less than
+// TestAnIndivisibleRuneIsNeverCut states the one thing the width does NOT survive, so it is
+// a recorded property rather than a surprise: when the width leaves less room than a single
+// rune needs, that rune is emitted whole and the index is wider than the width by less than
 // one rune. Nothing below a rune boundary exists to cut at, and cutting one produces bytes
 // that are not text.
 func TestAnIndivisibleRuneIsNeverCut(t *testing.T) {
 	line := strings.Repeat("灯", 40) // 3 bytes per rune
 	for _, budget := range []int{1, 2, 3, 4} {
-		cuts := lineCuts(line, budget)
+		cuts := sentenceCuts(line, budget)
 		prev := 0
 		for _, at := range cuts {
 			piece := line[prev:at]
@@ -189,20 +210,27 @@ func TestAnIndivisibleRuneIsNeverCut(t *testing.T) {
 	}
 }
 
-func TestNoChunkExceedsTheBoundOverGeneratedShapes(t *testing.T) {
+// TestNoIndexExceedsTheWidthOverGeneratedShapes is
+// the guarantee over documents built from the shapes a line can have, at the widths an
+// endpoint can state — the property asserted where it is a property of TEXT rather than of
+// one operator's Markdown. Over every chunk of every document, no index exceeds the width
+// (a single rune wider than it excepted).
+func TestNoIndexExceedsTheWidthOverGeneratedShapes(t *testing.T) {
 	var docs []string
 	for name, line := range indivisibleLines {
 		docs = append(docs, oneLine(name, line))
 		// The same line inside a document that also has ordinary sections, so the
-		// division is reached through the group loop rather than as the only branch.
+		// line is a section's body rather than a one-chunk document's paragraph.
 		docs = append(docs, goldenFixture+"\n\n## "+name+"\n\n"+line+"\n")
 	}
-	docs = append(docs, goldenFixture)
-	for _, bound := range []int{64, 400, 1382, 5529, 8191} {
+	docs = append(docs, goldenFixture, goldenOneChunkFixture)
+	for _, width := range []int{64, 400, 1382, 5529, 8191} {
 		for i, doc := range docs {
-			for _, c := range SplitHeadings(doc, bound) {
-				if len(c.Text) > bound {
-					t.Fatalf("doc %d at bound %d: chunk %d is %d bytes", i, bound, c.Ordinal, len(c.Text))
+			for _, c := range SplitHeadings(doc) {
+				for j, w := range Indexes(c.Text, width) {
+					if w.Len > width && utf8.RuneCountInString(c.Text[w.Off:w.End()]) > 1 {
+						t.Fatalf("doc %d at width %d: chunk %d index %d is %d bytes", i, width, c.Ordinal, j, w.Len)
+					}
 				}
 			}
 		}

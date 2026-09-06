@@ -331,13 +331,14 @@ func TestNarrowAndRetry_TheWinningWindowOfAnUnguidedNarrowingReachesR(t *testing
 // width its own arithmetic gives, which here is far narrower than a halving. That is the
 // whole value of keeping the hint, and it is all the hint does.
 //
-// The document is ONE chunk on purpose, so that the second request the endpoint sees is the
-// first RETRY and not the next chunk of the first pass. The line
-// count is what keeps the fixture posed, and the require below is what says so.
+// The document is ONE chunk and ONE index on purpose, so that the second request the
+// endpoint sees is the first RETRY and not the next text of the first pass. It is one
+// paragraph with no heading, because a document of one section is divided at its
+// paragraphs and a heading would be a paragraph of its own — a second request. The
+// require below is what says the fixture is posed.
 func TestNarrowAndRetry_AStatedLimitIsTakenAtTheFirstRetryRatherThanAHalving(t *testing.T) {
 	e := &limitedEmbedder{maxTokens: 120, bytesPerToken: 3, dims: 8}
 	var body strings.Builder
-	body.WriteString("# alpha\n\n")
 	for l := 0; l < 30; l++ {
 		body.WriteString(strings.Repeat(fmt.Sprintf("alpha%d ", l), 7))
 		body.WriteString("\n")
@@ -345,9 +346,10 @@ func TestNarrowAndRetry_AStatedLimitIsTakenAtTheFirstRetryRatherThanAHalving(t *
 	files := map[string]string{"a.md": body.String()}
 	s := narrowStore(t, e, files)
 	bound := s.vectorMaxBytes()
-	require.Len(t, chunking.SplitHeadings(files["a.md"], bound), 1,
-		"the fixture is not posed: the document is more than one chunk, so the second request "+
-			"is the first pass's and not the first retry")
+	_, sent := chunkWindows(chunking.SplitHeadings(files["a.md"]), bound)
+	require.Len(t, sent, 1,
+		"the fixture is not posed: the document is more than one index at the bound, so the "+
+			"second request is the first pass's and not the first retry")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

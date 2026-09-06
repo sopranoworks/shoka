@@ -27,11 +27,15 @@ import (
 //
 //   - the span is inside the document;
 //   - the span is the chunk's source text — Text ENDS WITH it, and what precedes it is
-//     either nothing or the section heading and a newline (the one decoration the
-//     splitter applies);
+//     either nothing or the heading and a newline (the one decoration the splitter
+//     applies);
 //   - the line span CONTAINS the byte span, and equals it exactly whenever the chunk
 //     begins at a line start and ends at a line end — which is every chunk that is a
 //     whole number of lines, i.e. the entire set a plain equality covers.
+//
+// Every chunk is a whole number of lines — a line is divided into INDEXES, not
+// chunks — so the equality holds for every chunk; the direct statement is used
+// because it is what the invariant IS.
 
 // checkSpans asserts the invariant for every chunk of one split, and returns how many it
 // checked so a caller can refuse a fixture that exercised nothing.
@@ -69,22 +73,33 @@ func checkSpans(t *testing.T, what, content string, chunks []Chunk) int {
 	return len(chunks)
 }
 
-// TestByteSpansAreTheSourceBytes runs the invariant over the golden fixture, which is
-// built to exercise every branch: frontmatter, a preamble, several heading levels, a
-// lone heading, a section too short to merge and one large enough to force the
-// sub-split.
+// TestByteSpansAreTheSourceBytes runs the invariant over both golden fixtures, which
+// between them exercise every branch: frontmatter, a preamble, several heading levels, a
+// lone heading, a section too short to merge, a large section kept whole — and the
+// one-chunk document divided at paragraphs.
 //
-// The sub-split is the branch that matters most here. Its continuation pieces get the
-// section's heading prefixed to Text, so for those chunks len(Text) is NOT the span's
-// width — and a byte span derived from the text rather than from the source lines would
-// pass on every other chunk in the document and be wrong on exactly these.
+// The paragraph branch is the one that matters most here (until RuleVersion 4 it was the
+// sub-split, the same shape under a budget). Its pieces after the first get the heading
+// prefixed to Text, so for those chunks len(Text) is NOT the span's width — and a byte
+// span derived from the text rather than from the source lines would pass on every other
+// chunk in the document and be wrong on exactly these.
 func TestByteSpansAreTheSourceBytes(t *testing.T) {
-	n := checkSpans(t, "SplitHeadings", goldenFixture, SplitHeadings(goldenFixture, 400))
-	if n < 10 {
-		t.Fatalf("only %d chunks checked; the fixture is not exercising the sub-split", n)
+	if n := checkSpans(t, "SplitHeadings", goldenFixture, SplitHeadings(goldenFixture)); n < 6 {
+		t.Fatalf("only %d chunks checked; the fixture is not exercising the sections", n)
 	}
-	// Unbounded, so nothing sub-splits: the other side of the same branch.
-	checkSpans(t, "SplitHeadings/unbounded", goldenFixture, SplitHeadings(goldenFixture, 0))
+	chunks := SplitHeadings(goldenOneChunkFixture)
+	if n := checkSpans(t, "SplitHeadings/one chunk", goldenOneChunkFixture, chunks); n < 4 {
+		t.Fatalf("only %d chunks checked; the fixture is not exercising the paragraphs", n)
+	}
+	prefixed := 0
+	for _, c := range chunks {
+		if len(c.Text) > c.EndByte-c.StartByte {
+			prefixed++
+		}
+	}
+	if prefixed == 0 {
+		t.Fatal("no paragraph carries a prefix, so the branch this exists for was not exercised")
+	}
 }
 
 // TestByteSpansOverAwkwardDocuments covers the shapes the running sum could get wrong at
@@ -107,14 +122,12 @@ func TestByteSpansOverAwkwardDocuments(t *testing.T) {
 			// run confirms nothing about it — and it is a failure in its own right:
 			// a document that chunks to nothing is indexed as nothing and can never
 			// be retrieved. checkSpans returns its count precisely so the caller can
-			// refuse such a fixture.
-			if n := checkSpans(t, name, content, SplitHeadings(content, 0)); n == 0 {
-				t.Fatalf("SplitHeadings(%q, 0) produced no chunks: no span was checked for this shape, "+
+			// refuse such a fixture. The splitter takes no bound; the shapes that are
+			// one chunk are divided at their paragraphs, and every shape is checked
+			// once.
+			if n := checkSpans(t, name, content, SplitHeadings(content)); n == 0 {
+				t.Fatalf("SplitHeadings(%q) produced no chunks: no span was checked for this shape, "+
 					"and a document that splits to nothing is indexed as nothing", content)
-			}
-			if n := checkSpans(t, name+"/bounded", content, SplitHeadings(content, 16)); n == 0 {
-				t.Fatalf("SplitHeadings(%q, 16) produced no chunks: the bounded split checked no span "+
-					"for this shape", content)
 			}
 		})
 	}
@@ -129,7 +142,7 @@ func TestByteSpansOverAwkwardDocuments(t *testing.T) {
 // separator byte between adjacent chunks, and the whitespace-only sections SplitHeadings
 // deliberately drops.
 func TestEveryByteOfADocumentIsResolvable(t *testing.T) {
-	chunks := SplitHeadings(goldenFixture, 400)
+	chunks := SplitHeadings(goldenFixture)
 	if len(chunks) < 2 {
 		t.Fatal("the fixture must produce several chunks for overlap to mean anything")
 	}
@@ -151,7 +164,9 @@ func TestEveryByteOfADocumentIsResolvable(t *testing.T) {
 		// directly instead, and it is the stronger statement: every byte a search can
 		// hold a position on is in exactly one chunk, and what falls outside every
 		// chunk is only ever whitespace — the separators, and the whitespace-only
-		// sections SplitHeadings deliberately drops.
+		// sections SplitHeadings deliberately drops. (Since RuleVersion 4 a line is no
+		// longer divided into chunks, so adjacency without a separator does not
+		// occur; the direct statement still holds and is kept.)
 		if n == 0 && !unicode.IsSpace(rune(goldenFixture[i])) {
 			t.Fatalf("byte %d (%q) falls in no chunk and is not whitespace: it is content the index lost",
 				i, goldenFixture[i])
