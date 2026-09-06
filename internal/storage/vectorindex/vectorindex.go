@@ -2,12 +2,12 @@
 // single bbolt database at <base_dir>/<namespace>/@<project>.vector.db (one per
 // project, a sibling alongside the catalog, index, and deleted-log DBs).
 //
-// Schema v4 is CHUNK-keyed (heading-level chunk indexing): a file is split into
+// Schema v5 is CHUNK-keyed (heading-level chunk indexing): a file is split into
 // chunks and each chunk's vectors are stored under K = "<path>\x1f<ordinal:be32>",
-// V = a magic-tagged header (the span as four be32 words, then how many windows and how
-// wide) ++ one sub-record per window (its offset and length, the float64 vector, its
-// norm) — see encodeChunk for the layout and why it is tagged. One key is one chunk
-// however many vectors it carries. A `filemeta`
+// V = a magic-tagged header (the span as four be32 words, how many windows and how
+// wide, and a flags word) ++ one sub-record per window (its offset and length, the
+// float64 vector, its norm) — see encodeChunk for the layout and why it is tagged. One
+// key is one chunk however many vectors it carries. A `filemeta`
 // bucket maps K = "<path>" to V = content-hash ++ chunk-count(be32) for staleness
 // detection. The `_meta` bucket stores the schema version plus the caller's
 // BuildConditions (model identity, dimensions, chunker version, max_bytes, …) so
@@ -53,20 +53,30 @@ const (
 	MetaDimensions    = "dimensions"
 )
 
-// CurrentSchemaVersion is "4": chunk-keyed storage whose records carry SEVERAL vectors
+// CurrentSchemaVersion is "5": chunk-keyed storage whose records carry SEVERAL vectors
 // per chunk — one per window of the chunk's text — each with the window's offset and
-// length, beside the line span and the byte span. A store at an older version (or newer
-// than this code) is treated as a mismatch and rebuilt.
+// length, beside the line span, the byte span and a FLAGS word. A store at an older
+// version (or newer than this code) is treated as a mismatch and rebuilt.
 //
-// "4" is a FORMAT BREAK, as "3" was: the schema-3 record was a 24-byte header and ONE
-// vector whose length was derived from the record's length, so there was no field a
-// second vector could go in (reports/2026-09-02-ag-overlap-or-gse.md §3.5). The header
-// now carries the window count and the width, and the record's length must equal what
-// they imply. It is also BuildConditions.SchemaVersion (vector_store.go), so the bump
-// both refuses the store at Open and names schema_version as the condition that changed
-// — which is what makes the existing repair discard the file and re-embed rather than
-// leave it half-readable.
-const CurrentSchemaVersion = "4"
+// "5" (2026-09-06) is a FORMAT BREAK, as "4" and "3" were: the header widens by one word,
+// the flags, whose first bit says the chunk is CLOSED — its ends are marks its author
+// made, so an excerpt of it does not grow past them (document.Chunk.Closed;
+// reports/progress/2026-09-06-growth-stops-at-a-structured-chunk.md §2.3). The record's
+// own rule is that a widened header changes the magic, so a schema-4 record meeting this
+// decoder is refused by the record itself and never read at the wrong width; and the
+// schema version is bumped beside it so that a store of schema-4 records is refused at
+// Open and named as the condition that changed, before any record is reached. It lands
+// in the same rebuild as chunking.RuleVersion 4.
+//
+// "4" was the record carrying several windows: the schema-3 record was a 24-byte header
+// and ONE vector whose length was derived from the record's length, so there was no
+// field a second vector could go in (reports/2026-09-02-ag-overlap-or-gse.md §3.5). The
+// header carries the window count and the width, and the record's length must equal
+// what they imply. It is also BuildConditions.SchemaVersion (vector_store.go), so the
+// bump both refuses the store at Open and names schema_version as the condition that
+// changed — which is what makes the existing repair discard the file and re-embed
+// rather than leave it half-readable.
+const CurrentSchemaVersion = "5"
 
 var (
 	ErrNotFound       = errors.New("vectorindex: not found")
@@ -491,7 +501,7 @@ func (st *Store) meta(key string) (string, error) {
 
 // The chunk record layout.
 //
-//	 0 ..  4   magic          uint32, chunkRecMagic ("SHK4")
+//	 0 ..  4   magic          uint32, chunkRecMagic ("SHK5")
 //	 4 ..  8   layout         uint32 big-endian, chunkRecLayout
 //	 8 .. 12   StartLine      uint32 big-endian
 //	12 .. 16   EndLine        uint32 big-endian
@@ -499,7 +509,9 @@ func (st *Store) meta(key string) (string, error) {
 //	20 .. 24   EndByte        uint32 big-endian
 //	24 .. 28   K              uint32 big-endian, how many windows follow; at least one
 //	28 .. 32   n              uint32 big-endian, the width of every vector; at least one
-//	32 ..      K sub-records, each:
+//	32 .. 36   flags          uint32 big-endian; bit 0 (chunkFlagClosed) = the chunk is
+//	                          closed: its ends are its author's marks (document.Chunk.Closed)
+//	36 ..      K sub-records, each:
 //	             0 ..  4   Offset   uint32 big-endian, bytes from the part's start
 //	             4 ..  8   Length   uint32 big-endian
 //	             8 .. -8   the vector, n float64 little-endian, one after another
@@ -531,7 +543,9 @@ func (st *Store) meta(key string) (string, error) {
 // floats as spans, lose dimensions, and hand back something that still looks exactly
 // like a vector. Nothing downstream could tell: a cosine of the wrong vector is a number.
 // The schema-3 layout (magic "SHK3", a 24-byte header, one vector) has the same shape
-// of misread waiting in it, and it is refused by the magic too.
+// of misread waiting in it, and it is refused by the magic too — and so is the schema-4
+// layout (magic "SHK4", a 32-byte header), whose first window's offset word sits exactly
+// where this header's flags word does.
 //
 // Open already rejects a store whose schema_version is not CurrentSchemaVersion, so in
 // the running system an old record is never reached. The magic is what makes that a
@@ -548,10 +562,12 @@ func (st *Store) meta(key string) (string, error) {
 // against them, so a record that is not a whole number of windows of a whole number of
 // floats is refused by the check rather than read at some other width.
 const (
-	chunkRecMagic   = 0x53484B34 // "SHK4"
+	chunkRecMagic   = 0x53484B35 // "SHK5"
 	chunkRecLayout  = 1          // the norm-bearing layout; 0 was the norm-less reserved word
-	chunkRecHeader  = 32
+	chunkRecHeader  = 36
 	windowRecHeader = 8
+	// chunkFlagClosed is bit 0 of the flags word: the chunk is closed (document.Chunk.Closed).
+	chunkFlagClosed = 1 << 0
 )
 
 // encodeChunk writes one chunk — its span and every one of its windows — as one record.
@@ -576,6 +592,11 @@ func encodeChunk(c document.Chunk) []byte {
 	binary.BigEndian.PutUint32(buf[20:], uint32(span.EndByte))
 	binary.BigEndian.PutUint32(buf[24:], uint32(len(ws)))
 	binary.BigEndian.PutUint32(buf[28:], uint32(n))
+	var flags uint32
+	if c.Closed() {
+		flags |= chunkFlagClosed
+	}
+	binary.BigEndian.PutUint32(buf[32:], flags)
 	at := chunkRecHeader
 	for _, w := range ws {
 		binary.BigEndian.PutUint32(buf[at:], uint32(w.Offset))
@@ -659,10 +680,11 @@ func decodeChunk(a *headerArena, wa *windowArena, file *document.FileRef, ordByt
 		*hdr = *ev
 		windows[w] = document.Window{Offset: off, Length: length, Vec: hdr}
 	}
+	closed := binary.BigEndian.Uint32(v[32:])&chunkFlagClosed != 0
 	// No text: a record holds a span and vectors and no words. What comes out of
 	// here is a RECORD, and a retrieval that offers one as a candidate adds the words
 	// it read (document.Chunk.Worded).
-	ch, err := document.NewStoredChunk(file, ordinal, span, windows, "")
+	ch, err := document.NewStoredChunk(file, ordinal, span, windows, "", closed)
 	if err != nil {
 		return document.Chunk{}, false
 	}

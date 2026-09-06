@@ -17,7 +17,7 @@ func mustStoredChunk(t testing.TB, path string, ordinal int, span document.Span,
 	if err != nil {
 		t.Fatalf("fixture vector for %s[%d]: %v", path, ordinal, err)
 	}
-	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, span, []document.Window{{Vec: ev}}, "")
+	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, span, []document.Window{{Vec: ev}}, "", false)
 	if err != nil {
 		t.Fatalf("fixture chunk for %s[%d]: %v", path, ordinal, err)
 	}

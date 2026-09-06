@@ -841,12 +841,13 @@ what the old arithmetic did was assume it.
 same ratio, so an endpoint that answered `2048` tokens was chunked at 5529 bytes and is now
 chunked at 2048. The rebuild happens there too, and nothing needs to be edited for it.
 
-**The chunking decisions (2026-09-06) — one rebuild, `chunker_version` 3 → 4.** What a
-chunk *is* changed, and so did how a wide one is embedded, so every project's vector
-index is discarded and rebuilt on the first start after the upgrade. The `WARN vector
-index rebuild: build condition changed field=chunker_version old=3 new=4` line names it;
-hybrid search serves its term half until the sweep finishes, as for every rebuild. What
-changed:
+**The chunking decisions (2026-09-06) — one rebuild, `chunker_version` 3 → 4 and
+`schema_version` 4 → 5.** What a chunk *is* changed, how a wide one is embedded changed,
+and the chunk record gained a word, so every project's vector index is discarded and
+rebuilt on the first start after the upgrade. The `WARN vector index rebuild: build
+condition changed` line names it (`schema_version` if the store is opened first,
+`chunker_version` otherwise); hybrid search serves its term half until the sweep
+finishes, as for every rebuild. What changed:
 
 - **A chunk is not sized to a request any more.** A section is one chunk however long it
   is; a document whose sections yield one chunk (a title and a body, or no heading at all)
@@ -859,6 +860,9 @@ changed:
 - **The resting width is 8191 tokens.** A deployment whose endpoint states nothing and
   whose key is unset was bounded at an assumed `2048`; it is now asked at 8191 and takes
   what the endpoint accepts. Set the key only where the endpoint cannot be asked.
+- **A chunk record carries whether the chunk is closed** — its ends are its author's own
+  marks (a JSON member, a YAML element), so an excerpt of it never grows past them. A
+  Markdown chunk is never closed. Nothing to configure.
 
 **`librarian.classifier.min_similarity` (removed 2026-09-04).** It was a query-time
 cosine floor: a file whose best-matching chunk sat below it was discarded by the vector

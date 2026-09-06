@@ -115,7 +115,7 @@ func TestProvisionalIsLegibleFromTheValue(t *testing.T) {
 func TestTheVectorIsSharedNotCopied(t *testing.T) {
 	v := []float64{1, 2, 3}
 	ev := mustVec(v)
-	ch, err := NewStoredChunk(NewFileRef("a.md"), 0, Span{}, []Window{{Vec: ev}}, "")
+	ch, err := NewStoredChunk(NewFileRef("a.md"), 0, Span{}, []Window{{Vec: ev}}, "", false)
 	require.NoError(t, err)
 	require.Same(t, ev, ch.Vector(), "NewStoredChunk takes the vector; it does not copy it")
 	require.Same(t, &v[0], &ch.Vector().Values()[0],

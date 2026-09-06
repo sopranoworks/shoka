@@ -135,7 +135,7 @@ func benchChunkVec(doc string, ordinal, startLine, endLine int, v []float64) doc
 	}
 	ch, err := document.NewStoredChunk(document.NewFileRef("bench.md"), ordinal, document.Span{
 		StartLine: startLine, EndLine: endLine, StartByte: sb, EndByte: eb,
-	}, []document.Window{{Vec: ev}}, "")
+	}, []document.Window{{Vec: ev}}, "", false)
 	if err != nil {
 		panic(err)
 	}

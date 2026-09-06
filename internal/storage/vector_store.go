@@ -836,7 +836,7 @@ func (s *FSGitStorage) vectorWrite(ctx context.Context, namespace, projectName s
 			EndLine:   ch.EndLine,
 			StartByte: ch.StartByte,
 			EndByte:   ch.EndByte,
-		}, windows, "")
+		}, windows, "", ch.Closed)
 		if scErr != nil {
 			s.vecFailedEmbed.Add(1)
 			return dims, fmt.Errorf("vectorindex: chunk %d of %q: %w", ch.Ordinal, rel, scErr)
