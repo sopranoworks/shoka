@@ -390,15 +390,20 @@ func buildtimeCensus(files map[string][]byte, maxBytes, batch int) ([]buildtimeD
 	docs := make([]buildtimeDoc, 0, len(files))
 	byKey := make(map[string]buildtimeBatchRef)
 	for path, content := range files {
-		chunks := chunking.SplitHeadings(string(content), maxBytes)
-		d := buildtimeDoc{path: path, bytes: len(content), chunks: len(chunks)}
-		nb := (len(chunks) + batch - 1) / batch
-		for start := 0; start < len(chunks); start += batch {
-			end := min(start+batch, len(chunks))
-			texts := make([]string, 0, end-start)
-			for _, ch := range chunks[start:end] {
-				texts = append(texts, ch.Text)
+		// The texts the worker sends: each chunk's indexes at the width (since
+		// 2026-09-06 a chunk is not sized to the width; its indexes are).
+		var sent []string
+		for _, ch := range chunking.SplitHeadings(string(content)) {
+			for _, w := range chunking.Indexes(ch.Text, maxBytes) {
+				sent = append(sent, ch.Text[w.Off:w.End()])
 			}
+		}
+		d := buildtimeDoc{path: path, bytes: len(content), chunks: len(sent)}
+		nb := (len(sent) + batch - 1) / batch
+		for start := 0; start < len(sent); start += batch {
+			end := min(start+batch, len(sent))
+			texts := make([]string, 0, end-start)
+			texts = append(texts, sent[start:end]...)
 			k := buildtimeKey(texts)
 			d.keys = append(d.keys, k)
 			byKey[k] = buildtimeBatchRef{path: path, batch: start/batch + 1, of: nb}
@@ -780,7 +785,9 @@ func buildtimeMeasure(t *testing.T, ctx context.Context, arm string, e llm.Embed
 	t0 = time.Now()
 	nChunks := 0
 	for _, content := range again {
-		nChunks += len(chunking.SplitHeadings(string(content), status.MaxBytes))
+		for _, ch := range chunking.SplitHeadings(string(content)) {
+			nChunks += len(chunking.Indexes(ch.Text, status.MaxBytes))
+		}
 	}
 	tChunk := time.Since(t0)
 	t0 = time.Now()

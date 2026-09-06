@@ -73,8 +73,10 @@ func TestEmbedBatchIdentity(t *testing.T) {
 	// --- 1. The vectors, on this corpus's own chunk texts ---------------------------
 	var texts []string
 	for _, d := range corpus.Docs {
-		for _, ch := range chunking.SplitHeadings(d.Text(), 5529) {
-			texts = append(texts, ch.Text)
+		for _, ch := range chunking.SplitHeadings(d.Text()) {
+			for _, w := range chunking.Indexes(ch.Text, 5529) {
+				texts = append(texts, ch.Text[w.Off:w.End()])
+			}
 			if len(texts) >= 64 {
 				break
 			}

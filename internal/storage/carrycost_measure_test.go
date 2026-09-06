@@ -175,28 +175,41 @@ func carryCostStages(t *testing.T, s *FSGitStorage, ns, proj, query string, limi
 	return samples
 }
 
-// partBytesAt returns the byte length of the part containing line, under bound b.
+// widestIndex is the widest index of a part at width b: since 2026-09-06 a part is not
+// sized to a bound, and what a request carries of it is an index.
+func widestIndex(text string, b int) int {
+	m := 0
+	for _, w := range chunking.Indexes(text, b) {
+		if w.Len > m {
+			m = w.Len
+		}
+	}
+	return m
+}
+
+// partBytesAt returns the widest index of the part containing line, at width b (until
+// RuleVersion 4, the byte length of the part the bound made).
 func partBytesAt(content string, b, line int) int {
-	parts := chunking.SplitHeadings(content, b)
+	parts := chunking.SplitHeadings(content)
 	for _, c := range parts {
 		if line >= c.StartLine && line < c.EndLine {
-			return len(c.Text)
+			return widestIndex(c.Text, b)
 		}
 	}
 	if len(parts) > 0 {
-		return len(parts[0].Text)
+		return widestIndex(parts[0].Text, b)
 	}
 	return 0
 }
 
-// maxPartBytes is the largest part the document has under bound b — what a candidate
-// from it could carry at worst, independent of which part a search at another bound
-// happened to select.
+// maxPartBytes is the widest index any part of the document has at width b — what a
+// request from it could carry at worst, independent of which part a search at another
+// width happened to select.
 func maxPartBytes(content string, b int) int {
 	m := 0
-	for _, c := range chunking.SplitHeadings(content, b) {
-		if len(c.Text) > m {
-			m = len(c.Text)
+	for _, c := range chunking.SplitHeadings(content) {
+		if n := widestIndex(c.Text, b); n > m {
+			m = n
 		}
 	}
 	return m
@@ -333,8 +346,10 @@ func measureCorpus(t *testing.T, corpus string) {
 		bb := boundBytes(b.tokens)
 		var sizes []int
 		for _, body := range content {
-			for _, c := range chunking.SplitHeadings(body, bb) {
-				sizes = append(sizes, len(c.Text))
+			for _, c := range chunking.SplitHeadings(body) {
+				for _, w := range chunking.Indexes(c.Text, bb) {
+					sizes = append(sizes, w.Len)
+				}
 			}
 		}
 		summarize(t, fmt.Sprintf("%s/corpus-parts/B=%s(%dB)", corpus, b.name, bb), sizes)

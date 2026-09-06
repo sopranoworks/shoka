@@ -62,7 +62,7 @@ func TestWindows_AChunkTheEmbedderRefusesIsStoredAsSeveralWindowsUnderOneKey(t *
 	st := s.vectorForRead("ns", "proj")
 	require.NotNil(t, st)
 
-	want := chunking.SplitHeadings(files["long.md"], s.vectorMaxBytes())
+	want := chunking.SplitHeadings(files["long.md"])
 	got, err := st.FileChunks("long.md")
 	require.NoError(t, err)
 	require.Equal(t, len(want), len(got),

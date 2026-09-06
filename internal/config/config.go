@@ -674,7 +674,7 @@ type ClassifierConfig struct {
 	// exactly was the number Shoka estimated over.
 	//
 	// The UNIT is tokens because that is what a model's limit IS, what a backend states,
-	// and what an operator knows. Bytes are Shoka's own business — the splitter cuts
+	// and what an operator knows. Bytes are Shoka's own business — the index rule cuts
 	// bytes, chunkWindows slices bytes — and the conversion needs no ratio: a token
 	// spans at least one byte, so a text of N bytes is at most N tokens and sending at
 	// most N bytes satisfies a bound of N tokens, exactly, for every tokeniser and every

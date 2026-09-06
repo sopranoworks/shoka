@@ -9,10 +9,12 @@ import (
 //
 // # Why this exists
 //
-// SplitHeadings promises that no chunk exceeds the bound it is given. Until RuleVersion 3
-// it broke that promise on one input: a single source line longer than the bound. subSplit
-// breaks a section at line boundaries, so a line it cannot place was emitted whole, and the
-// endpoint was handed a chunk larger than the size it had just been asked to accept.
+// The embedder is handed indexes no wider than its width (indexes.go). Until RuleVersion 3
+// the splitter broke that promise on one input: a single source line longer than the bound
+// was emitted whole, and the endpoint was handed a chunk larger than the size it had just
+// been asked to accept. Since RuleVersion 4 a chunk is never sized to a request at all, and
+// this ladder is reached from Indexes for a SENTENCE wider than the width — the same input
+// one level down: a line, a URL, a blob, a paragraph of Japanese prose with no space in it.
 //
 // A line longer than the bound is ORDINARY INPUT, not an exception. A URL, a base64 blob,
 // a minified file, a Markdown table row — and every paragraph of Japanese prose, which is
@@ -22,7 +24,7 @@ import (
 //
 // # Where it divides, and why that is not arbitrary
 //
-// A chunk is the unit a vector is made of. Cut at a meaning boundary and the things near
+// An index is the unit a vector is made of. Cut at a meaning boundary and the things near
 // each other in the text stay near each other in the space; cut arbitrarily and the vector
 // is of half a sentence. MMR, RRF and the judge all run on whatever this produces, so the
 // choice of boundary is the input quality of every ranking stage above it.
@@ -68,9 +70,9 @@ import (
 //   - **It removes no requirement.** An analyser says nothing about a URL, a base64 blob, a
 //     minified file, Thai or Khmer, so the rune-boundary last resort has to exist either
 //     way. The analyser could only ever narrow the set of inputs that reach it.
-//   - **It is reached only when a line does not fit**, so the comparison is not "analyser vs
-//     analyser-quality". It is against what happens today, which is an oversized chunk handed
-//     to an endpoint that refuses it and a project that does not index.
+//   - **It is reached only when a sentence does not fit**, so the comparison is not "analyser
+//     vs analyser-quality". It is against what happened before it existed, which was an
+//     oversized text handed to an endpoint that refuses it and a project that does not index.
 //
 // Is this a worse version of the same refusal? The earlier one left the splitter with rank 3
 // alone — a rule that divides English and cannot divide Japanese. This one's FIRST TWO rungs
@@ -80,34 +82,9 @@ import (
 //
 // # What it does not promise
 //
-// A single RUNE wider than the budget yields a piece wider than the budget: the last resort
+// A single RUNE wider than the width yields a piece wider than the width: the last resort
 // respects rune boundaries and there is nothing below it. The excess is at most three bytes,
-// and a bound that small is not one any endpoint states.
-
-// lineCuts returns the exclusive end offsets at which one source line is divided so that
-// every piece is at most budget bytes — the last entry is always len(line). A line that
-// already fits yields exactly one entry.
-//
-// Progress is guaranteed: bestCut never returns an offset at or before where the piece
-// started, so the loop terminates on any input.
-func lineCuts(line string, budget int) []int {
-	if budget < 1 {
-		budget = 1
-	}
-	var cuts []int
-	p := 0
-	for len(line)-p > budget {
-		n := bestCut(line, p, p+budget)
-		if n >= len(line) {
-			// The last resort had to take a whole rune wider than the window, and it
-			// reached the end of the line doing so. There is no cut left to make.
-			break
-		}
-		cuts = append(cuts, n)
-		p = n
-	}
-	return append(cuts, len(line))
-}
+// and a width that small is not one any endpoint states.
 
 // bestCut returns the offset in (lo,hi] at which to divide, which is the last boundary of
 // the best rank occurring in that window.

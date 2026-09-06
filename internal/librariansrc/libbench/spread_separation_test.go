@@ -197,6 +197,16 @@ func TestSpread_TheAnswersFigureSeparatesAFewRestatementsFromNone(t *testing.T) 
 		spec.NearMissLevels = []int{0}
 		spec.MinLines = 40
 		spec.MaxLines = 40
+		//   - ONE DOCUMENT SHAPE on the headings facet (2026-09-06). Since
+		//     chunking.RuleVersion 4 a document with `##` headings is chunked by
+		//     them and a document without is one section divided at its
+		//     paragraphs — a heading-only row, a body row — so the generator's
+		//     balanced facet made two populations on an axis the pin does not
+		//     vary, and the separation stopped being disjoint (green at c4b3337e,
+		//     red at the granularity commit; 30 of 60 documents had no headings).
+		//     Every document has headings here, and the require below holds it:
+		//     every document is chunked by its headings alone.
+		spec.HeadingsLevels = []bool{true}
 		if answerDups > 0 {
 			spec.AnswerDupLevels = []int{answerDups}
 			spec.AnswerDupSimilarity = 0.97
@@ -205,20 +215,33 @@ func TestSpread_TheAnswersFigureSeparatesAFewRestatementsFromNone(t *testing.T) 
 		require.NoError(t, err)
 		require.Len(t, corpus.Questions, 1)
 		require.True(t, corpus.Questions[0].Answerable)
-		//   - ONE CHUNK BOUND, stated by the stand-in rather than inherited. The
-		//     bound decides whether a document is one chunk or several, and a
-		//     document cut into several is a different population from one that is
-		//     not. The require below is the pose: at this bound no document gains a
-		//     chunk it would not have at any bound at all.
+		//   - ONE REQUEST WIDTH, stated by the stand-in rather than inherited. The
+		//     width decides whether a chunk is one index or several, and a chunk
+		//     embedded as several is a different population from one that is not.
+		//     The require below is the pose: at this width no chunk of any document
+		//     carries more than one index. (Until 2026-09-06 the bound sub-split the
+		//     chunks themselves and this compared chunk counts; a chunk is unbounded
+		//     now and it is the indexes that the width decides.)
 		cfg := Config{Vector: true, EmbedModel: "pin-tf-256", EmbedInputTokens: spreadPinInputTokens}
 		for _, d := range corpus.Docs {
-			txt := d.Text()
-			require.Equal(t,
-				len(chunking.SplitHeadings(txt, 1<<20)),
-				len(chunking.SplitHeadings(txt, spreadPinInputTokens)),
-				"the fixture is not posed: %s is sub-split at the pin's bound (%d), so the "+
-					"background is not one population and the spread carries the chunker's "+
-					"structure as well as the answer's", d.Path, spreadPinInputTokens)
+			headings, sections := 0, 0
+			for _, l := range strings.Split(d.Text(), "\n") {
+				if strings.HasPrefix(l, "# ") || strings.HasPrefix(l, "## ") {
+					headings++
+				}
+			}
+			for _, ch := range chunking.SplitHeadings(d.Text()) {
+				if !ch.IsFrontmatter {
+					sections++
+				}
+				require.Len(t, chunking.Indexes(ch.Text, spreadPinInputTokens), 1,
+					"the fixture is not posed: a chunk of %s carries several indexes at the pin's "+
+						"width (%d), so the background is not one population and the spread carries "+
+						"the index rule's structure as well as the answer's", d.Path, spreadPinInputTokens)
+			}
+			require.Equal(t, headings, sections,
+				"the fixture is not posed: %s is not chunked by its headings alone (%d headings, %d chunks), "+
+					"so the background carries the paragraph rule's structure as well as the answer's", d.Path, headings, sections)
 		}
 		ic, err := buildIndexedCorpus(context.Background(), cfg, corpus,
 			nil, llm.Embedder(spreadTFEmbedder{dims: 256}), 5*time.Minute, nil)

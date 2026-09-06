@@ -326,20 +326,22 @@ func TestInputBound_AnEndpointThatStatesNothingUntilItIsAsked(t *testing.T) {
 func TestInputBound_AProjectIndexesAgainstAnEndpointThatStatesNothing(t *testing.T) {
 	e := &askEndpoint{bytesPerToken: 4, maxTokens: 500, silent: true}
 	// Sections wider than this endpoint takes, so that the bound is what decides whether
-	// the project indexes. At the blind bound the splitter leaves them whole and every
-	// one of them is refused; at a bound the endpoint accepted they are sub-split and
-	// every one fits. Verified below before anything is measured with it.
+	// the project indexes. At the resting width their indexes are the sections whole and
+	// every one is refused; at a width the endpoint accepted they are several indexes
+	// and every one fits. Verified below before anything is measured with it.
 	files := map[string]string{"a.md": plainDoc("alpha", 2, 60), "b.md": plainDoc("bravo", 2, 70)}
 	blindWidest := 0
 	for _, body := range files {
-		for _, c := range chunking.SplitHeadings(body, boundBytes(llm.RestingInputTokens())) {
-			if len(c.Text) > blindWidest {
-				blindWidest = len(c.Text)
+		for _, c := range chunking.SplitHeadings(body) {
+			for _, w := range chunking.Indexes(c.Text, boundBytes(llm.RestingInputTokens())) {
+				if w.Len > blindWidest {
+					blindWidest = w.Len
+				}
 			}
 		}
 	}
 	require.Greater(t, e.tokens(blindWidest), e.maxTokens,
-		"the fixture is not posed: at the blind bound its widest chunk (%d bytes) already fits "+
+		"the fixture is not posed: at the resting width its widest index (%d bytes) already fits "+
 			"the %d tokens this endpoint takes, so the project would index without the probe",
 		blindWidest, e.maxTokens)
 

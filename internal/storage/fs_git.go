@@ -206,7 +206,9 @@ type FSGitStorage struct {
 	rerankJ search.Judge
 
 	// Derived vector settings, recomputed on SetVectorConfig (guarded by vecMu):
-	// vecMaxBytes is the chunk-size bound derived from the configured embedder;
+	// vecMaxBytes is the request width derived from the configured embedder — what one
+	// embedding request carries, not a chunk bound (a chunk is unbounded since
+	// 2026-09-06 and is embedded as several indexes when wider);
 	// vecPass holds what the last CONCLUDED sweep pass found for each project — that it concluded, which is the
 	// migration-degrade path's readiness, and how many of the project's documents the
 	// index does not hold; vecIdentityWarned makes the unknown-identity warning fire

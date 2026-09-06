@@ -78,14 +78,18 @@ func TestTheBoundIsABound_AProjectWithAnIndivisibleLineIndexes(t *testing.T) {
 	require.Greater(t, longestLine(files["mixed.md"]), bound.MaxBytes,
 		"the second document does not pose the case either")
 
-	// The splitter's side of it, at the bound the store installed. ASSERT rather than
-	// REQUIRE: this is a second observation of the same defect, and stopping here would
-	// mean a break is noticed by the splitter check and the end-to-end half — the one
-	// this pin exists for — never runs at all.
+	// The index rule's side of it, at the bound the store installed: no INDEX of any
+	// chunk exceeds it (until RuleVersion 4 this checked the chunks, which the splitter
+	// then sized to the bound; a chunk is unbounded now and its indexes are what is
+	// sent). ASSERT rather than REQUIRE: this is a second observation of the same defect,
+	// and stopping here would mean a break is noticed by the rule check and the
+	// end-to-end half — the one this pin exists for — never runs at all.
 	for path, body := range files {
-		for _, c := range chunking.SplitHeadings(body, bound.MaxBytes) {
-			assert.LessOrEqual(t, len(c.Text), bound.MaxBytes,
-				"%s: a chunk of %d bytes was made against a bound of %d", path, len(c.Text), bound.MaxBytes)
+		for _, c := range chunking.SplitHeadings(body) {
+			for _, w := range chunking.Indexes(c.Text, bound.MaxBytes) {
+				assert.LessOrEqual(t, w.Len, bound.MaxBytes,
+					"%s: an index of %d bytes was made against a bound of %d", path, w.Len, bound.MaxBytes)
+			}
 		}
 	}
 
@@ -142,24 +146,33 @@ func currentBuildConditions() BuildConditions {
 	}
 }
 
-// AA §4: what a reader is told when a chunk still exceeds the bound.
+// AA §4: what a reader is told when a text still exceeds the bound.
 //
 // The backstop WARN in vectorSubmit was the whole of the old answer to an oversized chunk:
 // it logged and embedded anyway. It stays, because a bound can still be mis-set by
-// configuration — but it must now be unreachable through the splitter, which is what this
-// asserts over the shape that used to reach it.
+// configuration — but it must be unreachable through the rule, which is what this asserts
+// over the shape that used to reach it. RESTATED 2026-09-06: the WARN is predicated on an
+// INDEX now (a chunk is not sized to a request), so it is the index rule that must never
+// produce a text the backstop would name.
 func TestTheBoundIsABound_TheBackstopIsNoLongerReachedThroughTheSplitter(t *testing.T) {
 	for _, bound := range []int{300, 810, 1382, 5529} {
 		doc := longLineDoc("灯台", 60)
-		for _, c := range chunking.SplitHeadings(doc, bound) {
-			require.LessOrEqual(t, len(c.Text), bound,
-				"bound %d: the splitter produced a chunk the backstop would WARN about", bound)
+		chunks := chunking.SplitHeadings(doc)
+		_, texts := chunkWindows(chunks, bound)
+		for _, text := range texts {
+			require.LessOrEqual(t, len(text), bound,
+				"bound %d: the rule produced an index the backstop would WARN about", bound)
 		}
 	}
 }
 
 // AA §4: the readiness the project reaches is a real one, so the pin above cannot pass on a
 // project that indexed nothing. Kept separate because it is a different claim.
+//
+// RESTATED 2026-09-06. It asserted that the store held the line's PIECES as chunks —
+// more than two records for the document. A line is not divided into chunks any more:
+// the document is its heading paragraph and the line, whole, and the line's record
+// carries several WINDOWS, each within the bound; that is what is asserted.
 func TestTheBoundIsABound_TheIndexedProjectHoldsThePiecesOfTheLine(t *testing.T) {
 	e := &askEndpoint{bytesPerToken: 4, maxTokens: 300}
 	files := map[string]string{"long.md": longLineDoc("灯台", 24)}
@@ -186,33 +199,45 @@ func TestTheBoundIsABound_TheIndexedProjectHoldsThePiecesOfTheLine(t *testing.T)
 	require.NotNil(t, st, "the project is ready and has no store")
 	chunks, err := st.FileChunks("long.md")
 	require.NoError(t, err)
-	want := len(chunking.SplitHeadings(files["long.md"], bound.MaxBytes))
-	require.Equal(t, want, len(chunks),
-		"the store holds %d chunks for a document the splitter divides into %d", len(chunks), want)
-	require.Greater(t, len(chunks), 2,
-		"the document was stored as one or two chunks, so its line was never divided")
+	want := chunking.SplitHeadings(files["long.md"])
+	require.Equal(t, len(want), len(chunks),
+		"the store holds %d chunks for a document the splitter divides into %d", len(chunks), len(want))
+	several := 0
+	for i, c := range chunks {
+		k := 0
+		c.EachWindow(func(w document.Window) {
+			k++
+			require.LessOrEqual(t, w.Length, bound.MaxBytes, "chunk %d: a stored window is wider than the bound", i)
+		})
+		if k > 1 {
+			several++
+		}
+	}
+	require.Equal(t, 1, several,
+		"the line's chunk must be the one record carrying several windows; %d do", several)
 }
 
-// AA §4: the excerpt a reader is shown is the PIECE's text, not the whole line's.
+// AA §4: the excerpt a reader is shown is the CHUNK's own text, read from its byte span.
 //
 // projectCorpus.chunkText read a chunk's excerpt by LINE. That was the same bytes for every
 // chunk that existed before a line could be divided — a chunk was a whole number of lines —
 // and it would have shown the second piece of a divided line the text of the first, which is
 // a snippet of material the chunk's vector is not of. It reads the byte span now.
+//
+// RESTATED 2026-09-06. A line is not divided into chunks any more, so the pieces this
+// asserted over do not exist; what remains true, and is asserted, is that each chunk's
+// excerpt is its own source bytes — the heading paragraph's and the line's — and that the
+// prefix a paragraph piece carries in its Text is NOT in its excerpt, since the excerpt is
+// read from the span and the prefix is not at that place in the file.
 func TestTheBoundIsABound_TheExcerptIsThePiecesOwnText(t *testing.T) {
 	dir := t.TempDir()
 	doc := longLineDoc("灯台", 24)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "long.md"), []byte(doc), 0o600))
 
 	c := &projectCorpus{dir: dir}
-	chunks := chunking.SplitHeadings(doc, 810)
-	var pieces []chunking.Chunk
-	for _, ch := range chunks {
-		if ch.EndLine-ch.StartLine == 1 && ch.StartLine == 2 {
-			pieces = append(pieces, ch)
-		}
-	}
-	require.Greater(t, len(pieces), 2, "the fixture does not divide a line, so this asserts nothing")
+	pieces := chunking.SplitHeadings(doc)
+	require.Len(t, pieces, 2, "the fixture is a heading paragraph and the line")
+	require.True(t, strings.HasPrefix(pieces[1].Text, "# 灯台\n"), "the line's chunk carries the heading prefix in its text")
 
 	seen := map[string]bool{}
 	for i, ch := range pieces {
@@ -227,5 +252,8 @@ func TestTheBoundIsABound_TheExcerptIsThePiecesOwnText(t *testing.T) {
 		require.False(t, seen[got], "piece %d shows the same text as an earlier piece: the "+
 			"excerpt is being read by line and every piece of a divided line looks alike", i)
 		seen[got] = true
+		if i > 0 {
+			require.False(t, strings.HasPrefix(got, "# 灯台"), "the prefix is in the excerpt: it was read from Text, not from the span")
+		}
 	}
 }

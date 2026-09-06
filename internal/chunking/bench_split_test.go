@@ -38,22 +38,41 @@ func BenchmarkSplitHeadings(b *testing.B) {
 	b.ReportAllocs()
 	b.SetBytes(int64(len(doc)))
 	for b.Loop() {
-		if len(SplitHeadings(doc, 0)) == 0 {
+		if len(SplitHeadings(doc)) == 0 {
 			b.Fatal("no chunks")
 		}
 	}
 }
 
-// BenchmarkSplitHeadingsSubSplit drives the sub-split branch, where a section exceeds
-// the embedder's bound and is broken into line groups — the branch with the most chunks
+// BenchmarkSplitHeadingsParagraphs drives the paragraph branch (was
+// BenchmarkSplitHeadingsSubSplit, which drove the sub-split until RuleVersion 4): a
+// document of one section, broken at its blank lines — the branch with the most chunks
 // per document and therefore the most spans to fill.
-func BenchmarkSplitHeadingsSubSplit(b *testing.B) {
-	doc := benchSplitDoc()
+func BenchmarkSplitHeadingsParagraphs(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteString("# One heading\n\n")
+	for line := 0; line < 170; line++ {
+		fmt.Fprintf(&sb, "Paragraph %d, carrying a realistic quantity of prose text.\n\n", line)
+	}
+	doc := sb.String()
 	b.ReportAllocs()
 	b.SetBytes(int64(len(doc)))
 	for b.Loop() {
-		if len(SplitHeadings(doc, 256)) == 0 {
-			b.Fatal("no chunks")
+		if len(SplitHeadings(doc)) < 100 {
+			b.Fatal("not divided at paragraphs")
+		}
+	}
+}
+
+// BenchmarkIndexes is the index rule over a section wider than a request: the sentence
+// walk, the packing and the overlap.
+func BenchmarkIndexes(b *testing.B) {
+	text := strings.Repeat("The keeper writes the record. The harbour follows it. ", 200)
+	b.ReportAllocs()
+	b.SetBytes(int64(len(text)))
+	for b.Loop() {
+		if len(Indexes(text, 2048)) < 2 {
+			b.Fatal("one index")
 		}
 	}
 }

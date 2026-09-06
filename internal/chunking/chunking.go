@@ -4,13 +4,15 @@
 // layering cycle: the splitter lives below the storage layer.
 //
 // One splitter is provided: SplitHeadings, heading-anchored chunks for the
-// persistent chunk index. One chunk per Markdown ATX heading; this is the
+// persistent chunk index. One chunk per Markdown ATX heading, whatever its length; a
+// document of one chunk is divided at paragraphs (2026-09-06). This is the
 // granularity the measurement recommended (see
 // design/2026-07-25-embedding-and-semantic-search-findings.md). A second,
 // paragraph/size splitter (SplitParagraphs) existed for the librarian's
 // chunk filter until 2026-08; the filter's production gate had been
 // unsatisfiable since the day the filter was added, so the filter and the
-// paragraph splitter were removed together.
+// paragraph splitter were removed together. How a chunk's text is divided into the
+// INDEXES it is embedded as is this package's rule too (indexes.go).
 package chunking
 
 import "strings"
@@ -59,11 +61,12 @@ const RuleVersion = 4
 // begins and EndByte is exclusive: content[StartByte:EndByte] IS the chunk's source
 // text, on every branch.
 //
-// It is a span of the SOURCE, not of Text. The two differ for a sub-split continuation
-// piece, which gets its section's heading prefixed to Text so it keeps its topical
-// anchor; the heading is not at that place in the file and the span does not claim it
-// is. So the standing relation is that Text ENDS WITH the span's bytes, and what
-// precedes them is either nothing or the section heading and a newline.
+// It is a span of the SOURCE, not of Text. The two differ for a paragraph piece of a
+// one-chunk document (until RuleVersion 4, for a sub-split continuation piece), which
+// gets its chunk's heading prefixed to Text so it keeps its topical anchor; the heading
+// is not at that place in the file and the span does not claim it is. So the standing
+// relation is that Text ENDS WITH the span's bytes, and what precedes them is either
+// nothing or the heading and a newline.
 //
 // CORRECTED 2026-09-02 (RuleVersion 3). This comment used to state the invariant as
 //
@@ -143,13 +146,34 @@ func frontmatterEnd(lines []string) int {
 // is chunk 0; a preamble before the first heading is its own chunk; each ATX
 // heading starts a new chunk spanning to the next heading. Empty/whitespace-only
 // sections are skipped, but small non-empty chunks are KEPT (no min-size merging —
-// a short heading/title is signal, not noise). A section whose byte length exceeds
-// maxBytes is sub-split (paragraph, then newline, then WITHIN a line) so no chunk
-// ever exceeds maxBytes — the no-truncation guarantee; maxBytes is the CONFIGURED
-// embedder's derived input bound, never a hardcoded constant. maxBytes <= 0 means
-// "no bound" (sections are never sub-split). Deterministic: identical content
+// a short heading/title is signal, not noise). Deterministic: identical content
 // yields identical spans and ordinals.
-func SplitHeadings(content string, maxBytes int) []Chunk {
+//
+// # A section is a chunk, whatever its length (2026-09-06, RuleVersion 4)
+//
+// Until RuleVersion 4 this took the configured embedder's derived input bound and
+// sub-split a section that exceeded it — at blank lines, then at lines, then inside a
+// line — so that no chunk exceeded a request. That made an endpoint's limit size a
+// section: a fact about the endpoint deciding a statement about meaning. A chunk is not
+// sized to a request any more. A section is one chunk however long it is, and a chunk
+// wider than a request is EMBEDDED as several indexes of its text (Indexes), each
+// within the width; the chunk stays one row. The bound left this function with its job.
+// reports/progress/2026-09-05-where-the-width-starts.md §2.
+//
+// # One chunk means no pointer: a document of one chunk is divided at paragraphs
+//
+// A document whose sections yield exactly one non-frontmatter chunk is a document
+// covered whole — a question that matches it is pointed at byte 0 of everything — so
+// that one chunk is divided at its blank lines instead (paragraphs), and every piece
+// after the first carries the chunk's heading, if it has one, as a prefix, exactly as a
+// sub-split piece did. The test is the splitter's own output and not a predicate over
+// the document's syntax (a heading count, a heading below the title): the splitter has
+// already applied every rule it has, and the question is only whether what came out is
+// a pointer. The frontmatter chunk does not count and is not divided; a document that
+// is frontmatter and nothing else is not divided either. A document of two or more
+// chunks keeps them, however large one of them is.
+// reports/progress/2026-09-06-one-chunk-and-the-other-formats.md §1.
+func SplitHeadings(content string) []Chunk {
 	if content == "" {
 		return nil
 	}
@@ -164,15 +188,11 @@ func SplitHeadings(content string, maxBytes int) []Chunk {
 		if strings.TrimSpace(text) == "" {
 			return
 		}
-		heading := ""
-		if isATXHeading(lines[startLine]) {
-			heading = lines[startLine]
-		}
-		for _, seg := range subSplit(lines, starts, startLine, endLine, heading, maxBytes) {
-			seg.Ordinal = len(out)
-			seg.IsFrontmatter = isFM
-			out = append(out, seg)
-		}
+		out = append(out, Chunk{
+			Text: text, StartLine: startLine, EndLine: endLine,
+			StartByte: starts[startLine], EndByte: starts[endLine] - 1,
+			IsFrontmatter: isFM,
+		})
 	}
 
 	body := frontmatterEnd(lines)
@@ -197,112 +217,63 @@ func SplitHeadings(content string, maxBytes int) []Chunk {
 		}
 		emit(start, i, false)
 	}
+
+	// The one-chunk test, read off the output above.
+	if last := len(out) - 1; last >= 0 && !out[last].IsFrontmatter && (last == 0 || out[last-1].IsFrontmatter) {
+		one := out[last]
+		heading := ""
+		if isATXHeading(lines[one.StartLine]) {
+			heading = lines[one.StartLine]
+		}
+		out = append(out[:last], paragraphs(lines, starts, one.StartLine, one.EndLine, heading)...)
+	}
+	for i := range out {
+		out[i].Ordinal = i
+	}
 	return out
 }
 
-// subSplit returns the chunks for one section [startLine,endLine). If the section
-// fits within maxBytes (or maxBytes<=0) it is a single chunk. Otherwise it is
-// split on blank-line paragraph boundaries, then any still-oversize paragraph on
-// single newlines, and finally — for a line that is longer than the budget on its
-// own — WITHIN the line (linesplit.go). Every piece after the first is prefixed
-// with the section heading (if any) so each sub-chunk keeps its topical anchor.
+// paragraphs divides one chunk [startLine,endLine) at its blank lines: a group is
+// flushed at a line whose TrimSpace is empty, the blank is dropped, and a whitespace-only
+// group is not emitted. Every piece after the first is prefixed with the chunk's heading
+// (if any) and a newline, so each keeps its topical anchor. It is the first rung of the
+// ladder subSplit used to apply under a budget, applied to the whole chunk with none.
 //
-// # It is the only place a Chunk is made
+// # It and emit are the only places a Chunk is made
 //
-// So the byte span is set here rather than derived afterwards. Until RuleVersion 3 a
-// separate pass (fillByteSpans) computed every span from the line span at the end of
-// SplitHeadings, which was one rule for every emit path — but that rule only exists
-// while a chunk is a whole number of lines, and an intra-line piece has a byte span
-// its line span cannot express. Setting it here keeps the one-rule property for the
-// reason the pass had it: this function is the sole producer, so there is no path
-// that can emit a chunk and forget its bytes.
-//
-// A whole-line piece's span is starts[first] to starts[last+1]-1: the joined text
-// stops one byte short of the following line's start, and that byte is the separator.
-func subSplit(lines []string, starts []int, startLine, endLine int, heading string, maxBytes int) []Chunk {
-	whole := strings.Join(lines[startLine:endLine], "\n")
-	if maxBytes <= 0 || len(whole) <= maxBytes {
-		return []Chunk{{
-			Text: whole, StartLine: startLine, EndLine: endLine,
-			StartByte: starts[startLine], EndByte: starts[endLine] - 1,
-		}}
-	}
-
-	// Budget for the piece body, leaving room for a prefixed heading on
-	// continuation pieces.
-	budget := maxBytes
-	if heading != "" {
-		budget = maxBytes - len(heading) - 1
-	}
-	if budget < 1 {
-		budget = 1
-	}
-
-	// Break the section into line-groups no larger than budget bytes, breaking at
-	// blank lines where possible and otherwise at every line.
+// So the byte span is set here rather than derived afterwards. A whole-line piece's span
+// is starts[first] to starts[last+1]-1: the joined text stops one byte short of the
+// following line's start, and that byte is the separator.
+func paragraphs(lines []string, starts []int, startLine, endLine int, heading string) []Chunk {
 	var groups [][2]int // [start,end) line ranges
 	gStart := startLine
-	cur := 0
-	flush := func(end int) {
-		if end > gStart {
-			groups = append(groups, [2]int{gStart, end})
-		}
-		gStart = end
-		cur = 0
-	}
 	for ln := startLine; ln < endLine; ln++ {
-		lb := len(lines[ln])
 		if strings.TrimSpace(lines[ln]) == "" {
-			// Prefer to break at the blank line if we already have content.
-			if cur > 0 {
-				flush(ln)
+			if ln > gStart {
+				groups = append(groups, [2]int{gStart, ln})
 			}
 			gStart = ln + 1 // drop the blank separator
-			continue
 		}
-		if cur > 0 && cur+1+lb > budget {
-			flush(ln)
-		}
-		if cur > 0 {
-			cur++ // the '\n'
-		}
-		cur += lb
 	}
-	flush(endLine)
-
-	// A group exceeds the budget only by being ONE line: a line joins a group only
-	// when the group is empty or the line fits in what is left, so a group of two or
-	// more lines is within budget by construction. That line is divided inside itself;
-	// every other group is emitted exactly as it was at RuleVersion 2.
+	if endLine > gStart {
+		groups = append(groups, [2]int{gStart, endLine})
+	}
 	out := make([]Chunk, 0, len(groups))
-	add := func(text string, sl, el, sb, eb int) {
+	for _, g := range groups {
+		text := strings.Join(lines[g[0]:g[1]], "\n")
 		if strings.TrimSpace(text) == "" {
-			return
+			continue
 		}
 		if len(out) > 0 && heading != "" {
 			text = heading + "\n" + text
 		}
-		out = append(out, Chunk{Text: text, StartLine: sl, EndLine: el, StartByte: sb, EndByte: eb})
-	}
-	for _, g := range groups {
-		if g[1]-g[0] == 1 && len(lines[g[0]]) > budget {
-			ln := g[0]
-			base, prev := starts[ln], 0
-			for _, cut := range lineCuts(lines[ln], budget) {
-				add(lines[ln][prev:cut], ln, ln+1, base+prev, base+cut)
-				prev = cut
-			}
-			continue
-		}
-		add(strings.Join(lines[g[0]:g[1]], "\n"), g[0], g[1], starts[g[0]], starts[g[1]]-1)
+		out = append(out, Chunk{Text: text, StartLine: g[0], EndLine: g[1], StartByte: starts[g[0]], EndByte: starts[g[1]] - 1})
 	}
 	if len(out) == 0 {
-		// Every group was whitespace-only, so the section has nothing to embed but is
-		// not empty (SplitHeadings already rejected that). Keep it whole rather than
-		// lose it; it is within the bound or the section would have had a non-blank
-		// line to divide.
+		// Every group was whitespace-only, so the chunk has nothing to divide but is not
+		// empty (SplitHeadings already rejected that). Keep it whole rather than lose it.
 		out = append(out, Chunk{
-			Text: whole, StartLine: startLine, EndLine: endLine,
+			Text: strings.Join(lines[startLine:endLine], "\n"), StartLine: startLine, EndLine: endLine,
 			StartByte: starts[startLine], EndByte: starts[endLine] - 1,
 		})
 	}

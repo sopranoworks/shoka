@@ -127,13 +127,14 @@ func TestWindows_EveryJoinRepeatsOneSentence(t *testing.T) {
 	}
 }
 
-// TestWindows_TheOffsetIsOfTheSourceNotOfThePrefixedText: a continuation piece is
-// embedded with its section heading in front (chunking.subSplit), and the window offset
-// the store records is measured from the chunk's SOURCE bytes, so StartByte + Offset is
-// a byte of the document. A window that begins inside the prefix records 0.
+// TestWindows_TheOffsetIsOfTheSourceNotOfThePrefixedText: a paragraph piece of a
+// one-chunk document is embedded with its heading in front (chunking.paragraphs; until
+// RuleVersion 4, a sub-split continuation piece was), and the window offset the store
+// records is measured from the chunk's SOURCE bytes, so StartByte + Offset is a byte of
+// the document. A window that begins inside the prefix records 0.
 func TestWindows_TheOffsetIsOfTheSourceNotOfThePrefixedText(t *testing.T) {
-	doc := "# Heading here\n\n" + strings.Repeat("灯台の記録は港の実装に従う。", 40) + "\n"
-	chunks := chunking.SplitHeadings(doc, 300)
+	doc := "# Heading here\n\nA first paragraph.\n\n" + strings.Repeat("灯台の記録は港の実装に従う。", 40) + "\n"
+	chunks := chunking.SplitHeadings(doc)
 	var pieces []chunking.Chunk
 	for _, c := range chunks {
 		if strings.HasPrefix(c.Text, "# Heading here\n") && c.StartByte > len("# Heading here\n\n") {
@@ -162,7 +163,7 @@ func TestWindows_TheOffsetIsOfTheSourceNotOfThePrefixedText(t *testing.T) {
 		}
 	}
 	// A chunk with no prefix: the identity.
-	plain := chunking.SplitHeadings("one line of text", 0)[0]
+	plain := chunking.SplitHeadings("one line of text")[0]
 	for _, w := range chunking.Indexes(plain.Text, 5) {
 		off, length := sourceWindow(plain, w)
 		require.Equal(t, w.Off, off)
