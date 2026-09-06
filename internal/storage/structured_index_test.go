@@ -19,9 +19,17 @@ import (
 // reports/progress/2026-09-06-growth-stops-at-a-structured-chunk.md §2.
 func TestStructured_AProjectOfJSONAndYAMLIndexesClosedChunks(t *testing.T) {
 	e := &limitedEmbedder{maxTokens: 4000, bytesPerToken: 3, dims: 8}
-	yaml := "# Server settings, explained for the reader.\nserver:\n  host: \"lighthouse.example\" # the host name\n  port: 8080\n\n# The librarian block.\nlibrarian:\n  model: harbour-keeper\n  steps:\n    - one\n    - two\n"
+	// The YAML holds every shape of unit: elements with head comments, and a trailing
+	// comment run with no key path, whose first window begins at its first retained
+	// byte and is still stored at 0 (chunking.Chunk.SourceOffset). The prose file named
+	// .yaml is one unit per line with no prefix at all.
+	yaml := "# Server settings, explained for the reader.\nserver:\n  host: \"lighthouse.example\" # the host name\n  port: 8080\n\n# The librarian block.\nlibrarian:\n  model: harbour-keeper\n  steps:\n    - one\n    - two\n\n# A trailing note that belongs to no key.\n# It is a unit of its own.\n"
 	json := "{\n  \"name\": \"ans-one\",\n  \"docs\": [{\"id\": 1, \"text\": \"the keeper writes the record\"}],\n  \"count\": 3\n}\n"
-	files := map[string]string{"cfg.yaml": yaml, "land.json": json, "note.md": "# Note\n\nA Markdown document beside them.\n"}
+	files := map[string]string{
+		"cfg.yaml": yaml, "land.json": json,
+		"prose.yaml": "Just some prose that somebody saved with the wrong extension.\nA second line of it.\n",
+		"note.md":    "# Note\n\nA Markdown document beside them.\n",
+	}
 	s := narrowStore(t, e, files)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

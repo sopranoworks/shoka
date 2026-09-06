@@ -573,8 +573,11 @@ catalog: {}
 # --- The chunk-index keys. All optional; ALL OF THEM ARE ORDINARILY LEFT UNSET. ---
 #
 #   embedding_input_tokens: 0   # (int, optional) OVERRIDE of the largest text sent to the
-#                               # EMBEDDING endpoint in one request, in TOKENS. It IS the
-#                               # chunk-size bound. No bytes-per-token ratio and no safety
+#                               # EMBEDDING endpoint in one request, in TOKENS: the REQUEST
+#                               # WIDTH, not a chunk bound — a chunk is a section, or a
+#                               # paragraph, whatever its length, and one wider than a
+#                               # request is embedded as several indexes of its text, each
+#                               # cut at a sentence. No bytes-per-token ratio and no safety
 #                               # margin: a token spans at least one byte, so N tokens is
 #                               # satisfied by chunking at N BYTES, exactly. That ceiling is
 #                               # what every rung of the derivation below uses too.
