@@ -17,7 +17,12 @@ func mustStoredChunk(t testing.TB, path string, ordinal int, span document.Span,
 	if err != nil {
 		t.Fatalf("fixture vector for %s[%d]: %v", path, ordinal, err)
 	}
-	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, span, []document.Window{{Vec: ev}}, "", false)
+	// One window over the whole part — the store's ordinary shape, whose length the
+	// encoder records from the splitter. A fixture that gives a byte span gets the window
+	// that covers it; one that gives none gets a window of no length, which is a record
+	// the store never writes and an excerpt of nothing.
+	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, span,
+		[]document.Window{{Length: max(span.EndByte-span.StartByte, 0), Vec: ev}}, "", false)
 	if err != nil {
 		t.Fatalf("fixture chunk for %s[%d]: %v", path, ordinal, err)
 	}

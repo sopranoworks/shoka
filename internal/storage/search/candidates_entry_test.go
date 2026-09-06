@@ -72,11 +72,14 @@ var (
 	chunkMakers = map[string]bool{
 		"NewChunk":       true,
 		"NewStoredChunk": true,
-		// Two RE-EMISSIONS of a chunk that already names something (one chunk, several
-		// vectors). Neither invents a chunk: each takes a validated one and returns it
-		// with ONE thing decided — Meets with the window the question chose as its
-		// representative, Worded with the words a retrieval read for it — and both are
-		// literals rather than field writes precisely because R9 forbids the write.
+		// Two RE-EMISSIONS of a chunk that already names something, for
+		// the windows (one chunk, several vectors). Neither invents a chunk: each
+		// takes a validated one and returns it with ONE thing decided — Meets with the
+		// window the question chose as its representative, Worded with the words a
+		// retrieval read for it — and both are literals rather than field writes
+		// precisely because R9 forbids the write. They are the only places `rep` and
+		// `scores` are set to anything, and R9 governs `rep`, `scores` and `windows`
+		// everywhere else.
 		"Chunk.Meets":  true,
 		"Chunk.Worded": true,
 	}
@@ -240,6 +243,7 @@ func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
 		"r9WritesThroughTheSharedFile",      // R9: the shared reference written through, reaching every chunk of the file
 		"r4WritesTheWindows",                // R4: the chunk's window set replaced, relevance left standing
 		"r9WritesTheRepresentative",         // R9: which window represents the chunk chosen from outside Meets
+		"r9WritesTheScores",                 // R9: what the windows scored written by something that measured nothing
 	} {
 		require.Contains(t, joined, want,
 			"the scanner did not flag %s; the rule it exercises has stopped working", want)
@@ -424,7 +428,7 @@ func scanEntryRules(t *testing.T, dir string) (violations []string, scanned int)
 							}
 							note(node.Pos(), where, what+"; vectors are immutable after admission and re-emissions share them")
 						case "file", "chunk", "ordinal", "byteOffset", "part", "known", "offset", "span", "text",
-							"path", "date", "dated", "rep":
+							"path", "date", "dated", "rep", "scores":
 							// R9: NO function may rewrite what a candidate REFERS TO. It
 							// is R4's rule for the other half of the same fact: a
 							// candidate's vector and its chunk are one measurement, and a

@@ -348,6 +348,13 @@ func r9WritesTheRepresentative(c *Candidate, i int) {
 	c.chunk.rep = i
 }
 
+// r9WritesTheScores writes what the windows scored from outside Meets — numbers nothing
+// measured, under which the excerpt would then grow toward a neighbour no question
+// preferred. Meets is the one place a score is computed and the one place it is kept.
+func r9WritesTheScores(c *Candidate, s []float64) {
+	c.chunk.scores = s
+}
+
 // r9WritesTheSpan moves the part's coordinates under a stored measurement. The file,
 // the ordinal and the vector all still agree; the span now points the resolution —
 // and every byte-containment answer derived from it — at lines nothing measured.
