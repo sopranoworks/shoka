@@ -20,12 +20,12 @@ import (
 //
 // # What went wrong
 //
-// With no answer from the endpoint, `deriveMaxBytes` bounds a chunk from
-// `fallbackMaxTokens`, which is an assumption about an endpoint that was never asked. When
-// the endpoint serves less than the assumption (512 tokens against 2048, say) and nothing
-// reads the refusal, every chunk is refused, three consecutive refusals abort the project
-// sweep, and NOTHING indexes. The endpoint states its context in the refusal, so the bound
-// has to read it.
+// With no answer from the endpoint, `deriveMaxBytes` bounds a chunk at the resting width —
+// llm.RestingInputTokens, the widest limit the repository documents — which is an
+// assumption about an endpoint that was never asked. When the endpoint serves less than
+// the assumption (512 tokens against 2048, say) and nothing reads the refusal, every chunk
+// is refused, three consecutive refusals abort the project sweep, and NOTHING indexes. The
+// endpoint states its context in the refusal, so the bound has to read it.
 //
 // # What these pin
 //
@@ -264,8 +264,9 @@ func TestVectorIndex_TheNarrowingUsesTheLengthOfTheTextThatWasRefused(t *testing
 // embedNarrowed's comment. narrowandretry_test.go is the same endpoint with a limit the
 // halving reaches, where the file indexes.
 //
-// The derived bound is 2048, and the endpoint's limit is set so that
-// an eighth of the bound is still past what this endpoint takes.
+// The derived bound is the resting width (8191, the published table's widest figure), and
+// the endpoint's limit is set so that an eighth of the bound is still past what this
+// endpoint takes; the require below is what says so rather than this comment.
 func TestVectorIndex_AnEndpointThatStatesNothingIsRetriedAndStillMayFail(t *testing.T) {
 	e := &limitedEmbedder{maxTokens: 60, bytesPerToken: 3, dims: 8, silent: true}
 	files := map[string]string{"a.md": oversizedDoc("alpha", 2, 60, 40)}

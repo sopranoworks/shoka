@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/chunking"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/stretchr/testify/require"
 )
 
@@ -48,11 +49,17 @@ func TestThePartitionIsNotAPropertyOfTheDocument(t *testing.T) {
 	})
 
 	t.Run("the bound is the configured embedder's, and differs between embedders", func(t *testing.T) {
-		official := deriveMaxBytes(&VectorIndexConfig{Model: "text-embedding-3-small", EndpointKind: "official"})
-		local := deriveMaxBytes(&VectorIndexConfig{Model: "nomic-embed-text", EndpointKind: "local"})
-		require.NotEqual(t, official, local,
+		// A runtime that answers nothing rests at the resting width, which IS the
+		// published table's widest figure, so a managed API's published figure and a
+		// silent local runtime's coincide — and what makes bounds differ between
+		// embedders is what each ANSWERS. The operator's rung is the answer that needs
+		// no endpoint to give.
+		resting := deriveMaxBytes(&VectorIndexConfig{Model: "nomic-embed-text", EndpointKind: "local"})
+		stated := deriveMaxBytes(&VectorIndexConfig{Model: "nomic-embed-text", EndpointKind: "local", MaxInputTokens: 512})
+		require.Equal(t, llm.RestingInputTokens(), resting, "a runtime that answered nothing rests at the resting width")
+		require.NotEqual(t, resting, stated,
 			"two embedders, two bounds, from vectorbuild.go's deriveMaxBytes")
-		require.NotEqual(t, chunking.SplitHeadings(doc, official), chunking.SplitHeadings(doc, local),
+		require.NotEqual(t, chunking.SplitHeadings(doc, resting), chunking.SplitHeadings(doc, stated),
 			"and therefore two partitions of the same document")
 	})
 
