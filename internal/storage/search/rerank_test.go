@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -203,4 +204,37 @@ func TestRerank_ResultCarriesTheGuarantee(t *testing.T) {
 	sel, err := out.MMR(1.0, 0)
 	require.NoError(t, err)
 	require.Equal(t, out.Keys(), sel.Keys())
+}
+
+// TestTheJudgeIsHandedTheLocatedWords (2026-09-06, directives/2026-09-06-the-excerpt-lands.md
+// §3): the reranker's passage is the excerpt Locate attached — the grown span every
+// reader is handed — and not the words a candidate carried into the derivation. The
+// derivation locates the seated candidates and re-admits them before it asks the judge
+// (C.located, then C.rerank), so the passage the judge scores is the text the row will
+// be served with, which what-reaches-the-reader §4.5 decided.
+func TestTheJudgeIsHandedTheLocatedWords(t *testing.T) {
+	corpus := &testCorpus{name: "located-passages", located: map[string]document.Chunk{}, vec: mustVec([]float64{1, 1, 1})}
+	judge := &fakeJudge{}
+	corpus.judge = judge
+	keys := []string{"a.md", "b.md", "c.md"}
+	for i, k := range keys {
+		v := make([]float64, len(keys))
+		v[i] = 1
+		ch, err := document.NewStoredChunk(document.NewFileRef(k), 0, document.Span{},
+			[]document.Window{{Vec: mustVec(v)}}, "the head of "+k, false)
+		require.NoError(t, err)
+		corpus.meanings = append(corpus.meanings, ch)
+		// What Locate hands back: the same chunk, worded with the grown excerpt.
+		corpus.located[k] = ch.Worded("the grown excerpt of " + k)
+	}
+	judge.scores = []float64{0.1, 0.2, 0.3}
+	q := askOf(t, corpus, "a question", len(keys))
+	_, outcome, err := q.ToCvec(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, outcome.Calls, "the judge was not asked")
+	require.Equal(t, len(keys), len(judge.gotPass))
+	for _, p := range judge.gotPass {
+		require.True(t, strings.HasPrefix(p, "the grown excerpt of "),
+			"the judge was handed %q, which is not the located excerpt", p)
+	}
 }

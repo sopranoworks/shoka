@@ -203,9 +203,10 @@ type Span struct {
 //     redundancy, spread's resemblance — takes it against that. Nothing outside the path
 //     chooses it and nothing re-derives it: it is decided where the question meets the
 //     chunk and travels with the chunk;
-//   - WindowOffset is where the representative starts within the part, for whatever
-//     serves the part's text and wants to grow it outward from the passage that matched
-//     rather than truncate it from the head;
+//   - WindowOffset is where the representative starts within the part, and Excerpt is
+//     the passage grown outward from it — one index at a time toward whichever
+//     neighbouring index scored higher, on the scores Meets kept (excerpt.go) — for
+//     whatever serves the part's text;
 //   - a chunk of ONE window answers all three identically, and no caller can branch on
 //     how many windows a chunk has, because no caller can see.
 //
@@ -261,6 +262,19 @@ type Chunk struct {
 	// chunk from there; it is 0 — the first window — for a chunk no question has met, and
 	// for a one-window chunk it can be nothing else.
 	rep int
+	// scores is what every window scored against the question that met the chunk
+	// (Meets): index-aligned with windows, scores[i] is windows[i]'s cosine, and nil for
+	// a chunk no question has met. They are the numbers Meets computes to find the
+	// maximum, KEPT rather than discarded, because the excerpt grows from the winner
+	// toward whichever neighbouring index scored higher (Excerpt) and that comparison is
+	// the chunk's own: nothing outside it measures again, and no exported slice, index or
+	// accessor hands a score out.
+	//
+	// They are the QUESTION's and not the window's, which is why they are not on Window:
+	// windows is shared, never copied, and a score written into it would be written by
+	// whichever question met the chunk last. Written in Meets, copied by Worded, and
+	// governed by the entry anchor's R9 everywhere else, as rep is.
+	scores []float64
 	// text is what this chunk SAYS: the words at the position it names, taken by
 	// whatever produced it, at the moment it produced it.
 	//
@@ -395,8 +409,9 @@ func NewStoredChunk(file *FileRef, ordinal int, span Span, windows []Window, tex
 // a one-window chunk out of a several-window one and lose which window won. So the words
 // are added to the chunk as it stands, and nothing else about it moves — R9 holds that no
 // function writes a chunk's fields, so this is a literal in a maker, like the constructors.
+// The scores the question left on it travel too, by the same rule that every field does.
 func (c Chunk) Worded(text string) Chunk {
-	return Chunk{file: c.file, part: c.part, span: c.span, windows: c.windows, rep: c.rep, text: text, closed: c.closed}
+	return Chunk{file: c.file, part: c.part, span: c.span, windows: c.windows, rep: c.rep, scores: c.scores, text: text, closed: c.closed}
 }
 
 // Meets is the chunk's similarity to a question — the best its windows score against what
@@ -414,21 +429,32 @@ func (c Chunk) Worded(text string) Chunk {
 // and the question alone. The refusals are vector.Cosine's, unchanged: a question with no
 // vector, a width that does not match, a chunk with no windows — an error, never a
 // number, and the chunk comes back as it was.
+//
+// # Every score is kept
+//
+// The number per window that finding the maximum computes is kept on the chunk that
+// comes back (the scores field), index-aligned with the windows. It is what the excerpt
+// grows by (Excerpt): from the winner toward whichever adjacent index scored higher.
+// Nothing measures again to know that, and nothing outside the chunk reads the numbers.
+// One allocation of a float per window, per meeting, is what keeping them costs beyond
+// computing them.
 func (c Chunk) Meets(q *vector.EvaluationVector) (Chunk, float64, error) {
 	if len(c.windows) == 0 {
 		return c, 0, vector.ErrNilVector
 	}
 	best, at := 0.0, -1
+	scores := make([]float64, len(c.windows))
 	for i := range c.windows {
 		sim, err := vector.Cosine(q, c.windows[i].Vec)
 		if err != nil {
 			return c, 0, err
 		}
+		scores[i] = sim
 		if at < 0 || sim > best {
 			best, at = sim, i
 		}
 	}
-	return Chunk{file: c.file, part: c.part, span: c.span, windows: c.windows, rep: at, text: c.text, closed: c.closed}, best, nil
+	return Chunk{file: c.file, part: c.part, span: c.span, windows: c.windows, rep: at, scores: scores, text: c.text, closed: c.closed}, best, nil
 }
 
 // EachWindow calls fn for every window of this chunk, in text order.

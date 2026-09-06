@@ -1247,6 +1247,14 @@ type pathChunkView struct {
 	// over.
 	Found    bool
 	Resolved bool
+	// Parts is every stored part of the file, in document order, each as Meets returned
+	// it — its scores and its representative on it — or as it was read where the
+	// question could not meet it. They are what the excerpt grows through: the winner's
+	// neighbours are the adjacent indexes of these parts, and their scores are already
+	// here because this same read measured them (document.Chunk.Excerpt). The chunks
+	// were decoded regardless; what this keeps is the slice the decode made, instead of
+	// dropping every part but the best after the loop.
+	Parts []document.Chunk
 }
 
 // chunkVecsForPath reads a path's chunk records once and answers both questions.
@@ -1271,20 +1279,23 @@ func (s *FSGitStorage) chunkVecsForPath(st *vectorindex.Store, path string, quer
 	// An empty Key IS a chunk that names nothing — the same one fact the ranking's
 	// admission reads, and the state every "no position here" caller passes.
 	resolve, at := pos.Key() != "", pos.Span().StartLine
-	out := pathChunkView{Best: VectorSearchResult{Path: path}}
-	for _, c := range chunks {
+	out := pathChunkView{Best: VectorSearchResult{Path: path}, Parts: chunks}
+	for i, c := range chunks {
 		// The chunk's own answer to the question: the best of its windows, and the
-		// chunk with the window that won as its representative. It is THAT chunk that
-		// is kept — the one the ranking will compare by, and the one whose window
-		// offset the answer reports.
+		// chunk with the window that won as its representative and every window's
+		// score kept. It is THAT chunk that is kept — in its place among the parts,
+		// the one the ranking will compare by, the one whose window offset the answer
+		// reports, and the one the excerpt grows from and through.
 		met, sim, cerr := c.Meets(query.Vector())
 		if cerr != nil {
 			// Not comparable — a query of a different width, or none at all. Found
 			// stays false, so the caller reports NO similarity rather than a
-			// fabricated zero. (A stored chunk with no usable vector never gets
-			// here: decode refused its record.)
+			// fabricated zero; the part stays as read, with no score, so no excerpt
+			// enters it. (A stored chunk with no usable vector never gets here:
+			// decode refused its record.)
 			continue
 		}
+		chunks[i] = met
 		span := met.Span()
 		if !out.Found || sim > out.Best.Similarity {
 			out.Best = VectorSearchResult{Path: path, Similarity: sim, StartLine: span.StartLine, EndLine: span.EndLine}

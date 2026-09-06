@@ -75,4 +75,27 @@ func TestStructured_AProjectOfJSONAndYAMLIndexesClosedChunks(t *testing.T) {
 		}
 	}
 	require.True(t, found, "the YAML document did not reach a row: %+v", res.Matches)
+
+	// A closed part's excerpt stays inside it (document.Chunk.Excerpt, 2026-09-06): the
+	// element is far under the cap, and a Markdown part this short would be served with
+	// its neighbours; a YAML element is served alone, because a wall stands at its ends.
+	// The question is the element's own indexed text — the key path and its values,
+	// which is not a substring of the file — so the row is a MEANING row and its
+	// snippet the excerpt, not a substring hit's context.
+	elements := chunking.Split("cfg.yaml", yaml, s.vectorMaxBytes())
+	require.NotContains(t, strings.ToLower(yaml), strings.ToLower(elements[0].Text), "the fixture is not posed")
+	res, err = s.SearchFilesHybrid(ctx, "ns", "proj", elements[0].Text, "both", 10, "", "")
+	require.NoError(t, err)
+	found = false
+	for _, m := range res.Matches {
+		if m.Path != "cfg.yaml" {
+			continue
+		}
+		found = true
+		require.Equal(t, "semantic", m.Match)
+		require.Contains(t, m.Snippet, "host:", "the excerpt is not the element's raw source")
+		require.NotContains(t, m.Snippet, "librarian:", "the excerpt grew past the element's end into the next element")
+		require.NotContains(t, m.Snippet, "trailing note", "the excerpt grew past the element's end")
+	}
+	require.True(t, found, "the YAML document did not reach a row: %+v", res.Matches)
 }
