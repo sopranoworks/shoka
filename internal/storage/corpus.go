@@ -278,12 +278,20 @@ func (c *projectCorpus) Locate(q search.Q, at document.Chunk) (document.Chunk, e
 	if !v.Found {
 		return document.NewChunk(document.NewFileRef(path), document.Part{}, 0, c.headText(path))
 	}
-	// The part the question chose, as it stands — its windows and the representative
-	// the question settled among them — carrying the words its span covers. It is not
-	// rebuilt through the constructor: a chunk of several windows rebuilt from the one
-	// vector a caller can see would be a one-window chunk that had forgotten which
-	// window won.
-	return v.BestChunk.Worded(c.chunkText(path, v.BestChunk.Span())), nil
+	// The part the question chose, as it stands — its windows, the representative the
+	// question settled among them and the scores it left — carrying the excerpt grown
+	// from that representative: toward whichever neighbouring index scored higher,
+	// through the file's other parts where no wall stands, to the cap
+	// (document.Chunk.Excerpt; reports/progress/2026-09-06-growing-toward-the-neighbour.md).
+	// The neighbours are the parts the same read met, kept on the view; the document is
+	// read here, once, because the chunk holds no document. It is not rebuilt through
+	// the constructor: a chunk of several windows rebuilt from the one vector a caller
+	// can see would be a one-window chunk that had forgotten which window won.
+	//
+	// Rune-aware: this corpus holds Japanese documents, and a byte slice at 300 would
+	// cut one in half. makeSnippet is rune-aware for the same reason.
+	const maxRunes = 300
+	return v.BestChunk.Worded(v.BestChunk.Excerpt(c.documentBytes(path), v.Parts, maxRunes)), nil
 }
 
 // Compare is the corpus's own order over two documents, newest first — the port's side
@@ -566,66 +574,25 @@ func (c *projectCorpus) readBestChunk(q search.Q, path string) pathChunkView {
 	return c.s.chunkVecsForPath(c.st, path, dq, document.Chunk{})
 }
 
-// chunkText reads the bytes a chunk's span names and returns a trimmed, length-capped
-// excerpt. Best-effort: "" on any read error.
+// documentBytes is the document a located part is served from, read once per location
+// for the excerpt to grow through. Best-effort: nil on any read error, and an excerpt of
+// nothing is "".
 //
-// # It reads the BYTE span, not the line span (2026-09-02, chunking.RuleVersion 3)
+// # It used to be chunkText, which read one span
 //
-// It used to take [startLine,endLine) and join those lines. That was the same bytes for
-// every chunk that existed at the time — a chunk was a whole number of lines and the two
-// spans coincided. A line longer than the embedder's bound is now divided inside itself,
-// so several chunks can share one line span, and reading by line would show the SECOND
-// piece of a divided line the text of the FIRST. Reading the byte span is the same text
-// as before for every whole-line chunk, and the right text for the pieces.
-func (c *projectCorpus) chunkText(rel string, span document.Span) string {
+// The excerpt was the bytes of the chunk's own span, trimmed and capped from the head
+// (chunkText), with a fallback for a record carrying a line span and no byte span
+// (lineSpanBytes) — the chunker_version 1 shape. Neither has a caller now: the excerpt
+// is the chunk's own (document.Chunk.Excerpt), grown from the winning index over the
+// byte ranges the record holds, and a record with no byte span cannot leave the store —
+// every record decoded carries the span its header holds, and a store written before
+// the byte span was recorded is refused at Open by its schema version.
+func (c *projectCorpus) documentBytes(rel string) []byte {
 	data, err := os.ReadFile(filepath.Join(c.dir, filepath.FromSlash(rel)))
 	if err != nil {
-		return ""
+		return nil
 	}
-	start, end := span.StartByte, span.EndByte
-	if end <= start {
-		// A record that names no bytes. Chunks written before the byte span existed
-		// (chunker_version 1) carry a line span and zeroes, and a reader must show
-		// their text rather than nothing; so must a caller that built a span by hand.
-		// The line span is what those records DO name, and for them it is exact.
-		start, end = lineSpanBytes(data, span)
-	}
-	if start < 0 {
-		start = 0
-	}
-	if end > len(data) {
-		end = len(data)
-	}
-	if start >= end {
-		return ""
-	}
-	text := strings.TrimSpace(string(data[start:end]))
-	// Rune-aware: this corpus holds Japanese documents, and a byte slice at 300 would
-	// cut one in half. makeSnippet is rune-aware for the same reason.
-	const maxRunes = 300
-	if r := []rune(text); len(r) > maxRunes {
-		text = string(r[:maxRunes]) + "…"
-	}
-	return text
-}
-
-// lineSpanBytes is the byte range a LINE span names, for a record that carries no byte
-// span of its own. It is what chunkText did for every chunk before RuleVersion 2 recorded
-// the bytes, kept for the records that were written then.
-func lineSpanBytes(data []byte, span document.Span) (int, int) {
-	lines := strings.Split(string(data), "\n")
-	off := 0
-	for i := 0; i < span.StartLine && i < len(lines); i++ {
-		off += len(lines[i]) + 1
-	}
-	start := off
-	for i := span.StartLine; i < span.EndLine && i < len(lines); i++ {
-		off += len(lines[i]) + 1
-	}
-	if off <= start {
-		return 0, 0
-	}
-	return start, off - 1
+	return data
 }
 
 // headText gives a document with no determined passage something to show: its head,

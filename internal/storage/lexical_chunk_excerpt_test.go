@@ -76,6 +76,21 @@ func chunkIndex(t *testing.T, s *FSGitStorage, e *chunkEmbedder, path string, sp
 	st, err := s.vectorFor("ns", "proj")
 	require.NoError(t, err)
 	require.NotNil(t, st, "vector store must be available")
+	// The record carries the part's BYTE span beside its line span — every record the
+	// store writes does, from the splitter — and the excerpt is grown over the bytes
+	// (document.Chunk.Excerpt). This fixture used to write the line span alone, which was
+	// a record shape the store never produced and one the old reader papered over by
+	// converting lines to bytes at read time; it names the bytes the lines cover now.
+	content, err := s.ReadFile("ns", "proj", path)
+	require.NoError(t, err)
+	lines := strings.SplitAfter(content, "\n")
+	byteAt := func(line int) int {
+		off := 0
+		for i := 0; i < line && i < len(lines); i++ {
+			off += len(lines[i])
+		}
+		return off
+	}
 	chunks := make([]document.Chunk, 0, len(spans))
 	for i, sp := range spans {
 		v, verr := e.raw(context.Background(), texts[i])
@@ -92,7 +107,7 @@ func chunkIndex(t *testing.T, s *FSGitStorage, e *chunkEmbedder, path string, sp
 		// zero made every chunk overwrite the last, so a fixture that meant to store two
 		// stored one — which is a fixture silently weaker than it reads.
 		chunks = append(chunks, mustStoredChunk(t, path, i,
-			document.Span{StartLine: sp[0], EndLine: sp[1]}, ev.Values()))
+			document.Span{StartLine: sp[0], EndLine: sp[1], StartByte: byteAt(sp[0]), EndByte: byteAt(sp[1])}, ev.Values()))
 	}
 	require.NoError(t, st.PutFileChunks(path, []byte("hash"), chunks))
 }

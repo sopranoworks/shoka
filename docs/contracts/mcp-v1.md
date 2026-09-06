@@ -616,10 +616,16 @@ Apply to every tool unless noted:
     `similarity` is the **best** of its windows; this names the window that won. It
     is decided where the question meets the chunk and carried, never re-derived by a
     consumer. **Present exactly when `chunk_offset` is**, and absent — not `0` —
-    when no part was measured. What serves a part's text may grow it outward from
-    here instead of truncating it from the head; nothing does yet. Its scale is
-    bytes of the document's own text, the same unit `read_file` returns.
+    when no part was measured. Its scale is bytes of the document's own text, the
+    same unit `read_file` returns. **The `snippet` of a `semantic` or `lexical` row
+    begins here** (since 2026-09-06): it is the passage that scored, grown one
+    index at a time toward whichever neighbouring index scored higher against the
+    query — across chunk boundaries for Markdown, never past the ends of a chunk
+    the document's own structure closes (a JSON member, a YAML element), never
+    into text the query was not measured against — to the same rune cap as before.
+    An `exact` row's `snippet` is still the substring's own context.
     (Source: `internal/storage/document/chunk.go` (`Meets`, `WindowOffset`);
+    `internal/storage/document/excerpt.go` (`Excerpt`);
     `internal/storage/search/answer.go` (`rows`).)
   - <a id="clause-search-lexical"></a>
     `lexical` — the file's BM25 score for the query's **terms**. Unbounded, so

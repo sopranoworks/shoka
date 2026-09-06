@@ -5,8 +5,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,6 +16,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // AA: the bound is a bound.
@@ -275,26 +274,43 @@ func TestTheBoundIsABound_TheIndexedProjectHoldsThePiecesOfTheLine(t *testing.T)
 // excerpt is its own source bytes — the heading paragraph's and the line's — and that the
 // prefix a paragraph piece carries in its Text is NOT in its excerpt, since the excerpt is
 // read from the span and the prefix is not at that place in the file.
+//
+// RESTATED AGAIN 2026-09-06, the same day, when the excerpt began to grow
+// (document.Chunk.Excerpt; directives/2026-09-06-the-excerpt-lands.md). It asserted that
+// the excerpt was a HEAD of the piece's own bytes, through chunkText, which read one span
+// and capped it. That is no longer right for a piece under the cap: its excerpt begins
+// with its own bytes and then grows into its neighbour, so the relation is that the
+// excerpt is a head of the piece's bytes (a piece at the cap) OR the piece's bytes are a
+// head of the excerpt (a piece under it). The prefix is still in neither, and the two
+// pieces still show different text. It asks the chunk, which is where the excerpt is.
 func TestTheBoundIsABound_TheExcerptIsThePiecesOwnText(t *testing.T) {
-	dir := t.TempDir()
 	doc := longLineDoc("灯台", 24)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "long.md"), []byte(doc), 0o600))
-
-	c := &projectCorpus{dir: dir}
 	pieces := chunking.SplitHeadings(doc)
 	require.Len(t, pieces, 2, "the fixture is a heading paragraph and the line")
 	require.True(t, strings.HasPrefix(pieces[1].Text, "# 灯台\n"), "the line's chunk carries the heading prefix in its text")
 
+	// The parts as the store holds them — one window each over the piece's own source
+	// bytes — met by one question, so every index is scored and the walk can cross.
+	file := document.NewFileRef("long.md")
+	one, err := vector.New([]float64{1})
+	require.NoError(t, err)
+	parts := make([]document.Chunk, len(pieces))
+	for i, ch := range pieces {
+		c, err := document.NewStoredChunk(file, ch.Ordinal, document.Span{
+			StartLine: ch.StartLine, EndLine: ch.EndLine, StartByte: ch.StartByte, EndByte: ch.EndByte,
+		}, []document.Window{{Length: ch.EndByte - ch.StartByte, Vec: one}}, "", ch.Closed)
+		require.NoError(t, err)
+		parts[i], _, err = c.Meets(one)
+		require.NoError(t, err)
+	}
+
 	seen := map[string]bool{}
 	for i, ch := range pieces {
-		got := c.chunkText("long.md", document.Span{
-			StartLine: ch.StartLine, EndLine: ch.EndLine,
-			StartByte: ch.StartByte, EndByte: ch.EndByte,
-		})
+		got := parts[i].Excerpt([]byte(doc), parts, 300)
 		require.NotEmpty(t, got, "piece %d has no excerpt", i)
-		require.True(t, strings.HasPrefix(doc[ch.StartByte:ch.EndByte], got) ||
-			strings.HasPrefix(strings.TrimSpace(doc[ch.StartByte:ch.EndByte]), strings.TrimSuffix(got, "\u2026")),
-			"piece %d's excerpt is not its own bytes", i)
+		own := strings.TrimSpace(doc[ch.StartByte:ch.EndByte])
+		require.True(t, strings.HasPrefix(own, strings.TrimSuffix(got, "\u2026")) || strings.HasPrefix(got, own),
+			"piece %d's excerpt does not begin with its own bytes", i)
 		require.False(t, seen[got], "piece %d shows the same text as an earlier piece: the "+
 			"excerpt is being read by line and every piece of a divided line looks alike", i)
 		seen[got] = true

@@ -863,6 +863,11 @@ finishes, as for every rebuild. What changed:
 - **A chunk record carries whether the chunk is closed** — its ends are its author's own
   marks (a JSON member, a YAML element), so an excerpt of it never grows past them. A
   Markdown chunk is never closed. Nothing to configure.
+- **The excerpt a row carries grows from the passage that scored it**, one index at a
+  time toward whichever neighbouring index scored higher against the query, across
+  chunk boundaries for Markdown and never past a closed chunk's ends, to the same cap as
+  before. A reader is handed the winning passage and what the document says around it,
+  rather than the chunk's head. Nothing stored changes for this and nothing to configure.
 
 **`librarian.classifier.min_similarity` (removed 2026-09-04).** It was a query-time
 cosine floor: a file whose best-matching chunk sat below it was discarded by the vector
