@@ -72,7 +72,7 @@ func snapshot(chunks []Chunk) string {
 // MUST regenerate goldenSnapshot AND bump BOTH chunking.RuleVersion and this
 // constant. That coupling is what makes RuleVersion impossible to forget (the
 // vector store keys its rebuild on RuleVersion — see design-vector-invalidation).
-const wantRuleVersion = 3
+const wantRuleVersion = 4
 
 // goldenSnapshot is the expected output for goldenFixture at maxBytes=400.
 //

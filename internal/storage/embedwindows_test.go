@@ -1,8 +1,6 @@
 package storage
 
 import (
-	"fmt"
-	"math/rand"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -12,78 +10,80 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 )
 
-// The window rule (embedwindows.go), pinned as PROPERTIES over generated shapes and never
-// as numbers: §5's first pin. "A chunk over the bound is embedded as several windows, at
-// the derived width, with the stride §2.1 argues — and the guarantee holds: a passage of
-// W − S + 1 bytes at any offset is inside some window. Assert the property, not a number."
+// The window rule (embedwindows.go), pinned at the STORE's side: what a file's chunks
+// are laid out as, and how an index maps back to the chunk's source. The rule itself —
+// P1–P3, the one-sentence overlap, the ladder — is chunking.Indexes' and is pinned in
+// internal/chunking (indexes_test.go); what is asserted here is that the store's layout
+// IS that rule's output, over the store's own shapes, and that the texts sent are the
+// spans' own bytes.
+//
+// RESTATED 2026-09-06. Until then these pinned the ARITHMETIC — stride W/2 and the
+// guarantee that every passage of W − S + 1 bytes lies in some window — as
+// TestWindows_TheGuaranteeHoldsAtEveryOffset and TestWindows_TheStrideIsHalfTheWidth. An
+// index is cut at a sentence now (reports/progress/2026-09-06-a-chunk-is-a-paragraph.md
+// §3), so those two are re-pinned below as the sentence properties; the guarantee they
+// asserted no longer exists and is not asserted. None is deleted: each old name is given
+// beside the pin that replaces it.
 
-// shapes are the texts the properties are asserted over: ASCII, three-byte runes, four-byte
-// runes, a mixture, and a pseudo-random mixture — so a window that cut a rune, or a
-// snapped start that broke the guarantee, has somewhere to show.
+// shapes are the texts the layout is asserted over: prose in two writing systems, a text
+// with no sentence at all, four-byte runes, and a text under the width.
 func shapes() map[string]string {
-	rng := rand.New(rand.NewSource(20260902))
-	alphabet := []rune("ab cd\nef、灯台の記録は港の実装に従う😀🚀é")
-	var mixed strings.Builder
-	for i := 0; i < 900; i++ {
-		mixed.WriteRune(alphabet[rng.Intn(len(alphabet))])
-	}
 	return map[string]string{
-		"ascii":   strings.Repeat("the bound is a bound ", 60),
-		"han":     strings.Repeat("灯台の記録は港の実装に従うものであり", 40),
+		"ascii":   strings.Repeat("the bound is a bound. it is a bound! ", 60),
+		"han":     strings.Repeat("灯台の記録は港の実装に従うものであり。", 40),
 		"emoji":   strings.Repeat("😀🚀", 300),
-		"mixed":   strings.Repeat("a灯😀b台🚀", 150),
-		"random":  mixed.String(),
+		"none":    strings.Repeat("x", 700),
 		"short":   "under the width",
 		"exactly": strings.Repeat("x", 64),
 		"empty":   "",
 	}
 }
 
-// TestWindows_TheGuaranteeHoldsAtEveryOffset is the geometry, asserted by brute force:
-// over every shape and several widths, every window is within the width, starts and ends
-// on a rune boundary, the first starts at 0 and the last ends at the end — and every
-// whole-rune passage of W − S + 1 bytes or fewer, at EVERY offset, lies inside some
-// window. The width and the passage length are related by the rule's own stride, so
-// nothing measured is written here.
-func TestWindows_TheGuaranteeHoldsAtEveryOffset(t *testing.T) {
+// TestWindows_EverySentenceAndAdjacentPairIsWholeInSomeIndex (was
+// TestWindows_TheGuaranteeHoldsAtEveryOffset): the layout the store makes for a chunk is
+// chunking.Indexes' own output — within the width, rune-aligned, first at 0, last at the
+// end, no gap — and it holds P1 and P2 over the chunk's sentences. The guarantee the old
+// name asserted, a passage of W − S + 1 bytes at every offset, is gone with the stride.
+func TestWindows_EverySentenceAndAdjacentPairIsWholeInSomeIndex(t *testing.T) {
 	for name, text := range shapes() {
 		for _, width := range []int{7, 16, 64, 100, 257} {
-			ws := windowsOver(text, width)
-			stride := windowStride(width)
+			ch := chunking.Chunk{Text: text, EndByte: len(text)}
+			layout, texts := chunkWindows([]chunking.Chunk{ch}, width)
+			require.Len(t, layout, 1)
+			ws := layout[0]
+			require.Equal(t, chunking.Indexes(text, width), ws, "%s @%d: the layout is not the rule's output", name, width)
 			require.NotEmpty(t, ws, "%s @%d", name, width)
-			require.Equal(t, 0, ws[0].off, "%s @%d: the first window starts at 0", name, width)
+			require.Equal(t, 0, ws[0].Off, "%s @%d: the first index starts at 0", name, width)
 			last := ws[len(ws)-1]
-			require.Equal(t, len(text), last.off+last.length, "%s @%d: the last window ends at the end", name, width)
+			require.Equal(t, len(text), last.End(), "%s @%d: the last index ends at the end", name, width)
+			require.Len(t, texts, len(ws))
 			for i, w := range ws {
-				require.LessOrEqual(t, w.length, width, "%s @%d: window %d is wider than the width", name, width, i)
-				require.True(t, w.off == 0 || utf8.RuneStart(text[w.off]), "%s @%d: window %d starts inside a rune", name, width, i)
-				end := w.off + w.length
-				require.True(t, end == len(text) || utf8.RuneStart(text[end]), "%s @%d: window %d ends inside a rune", name, width, i)
+				require.Equal(t, text[w.Off:w.End()], texts[i], "%s @%d: the text sent is not the span's bytes", name, width)
+				if utf8.RuneCountInString(texts[i]) > 1 {
+					require.LessOrEqual(t, w.Len, width, "%s @%d: index %d is wider than the width", name, width, i)
+				}
+				require.True(t, w.Off == 0 || utf8.RuneStart(text[w.Off]), "%s @%d: index %d starts inside a rune", name, width, i)
+				require.True(t, w.End() == len(text) || utf8.RuneStart(text[w.End()]), "%s @%d: index %d ends inside a rune", name, width, i)
 				if i > 0 {
-					require.Greater(t, w.off, ws[i-1].off, "%s @%d: windows advance", name, width)
-					require.LessOrEqual(t, w.off, ws[i-1].off+ws[i-1].length, "%s @%d: a gap between windows %d and %d", name, width, i-1, i)
+					require.Greater(t, w.Off, ws[i-1].Off, "%s @%d: indexes advance", name, width)
+					require.LessOrEqual(t, w.Off, ws[i-1].End(), "%s @%d: a gap between indexes %d and %d", name, width, i-1, i)
 				}
 			}
-			// The guarantee. Every whole-rune passage of at most W − S + 1 bytes, at
-			// every rune offset, is inside some window.
-			guarantee := width - stride + 1
-			for start := 0; start < len(text); start++ {
-				if !utf8.RuneStart(text[start]) {
-					continue
+			held := func(start, end int) bool {
+				for _, w := range ws {
+					if w.Off <= start && end <= w.End() {
+						return true
+					}
 				}
-				for end := start + 1; end <= len(text) && end-start <= guarantee; end++ {
-					if end < len(text) && !utf8.RuneStart(text[end]) {
-						continue
-					}
-					held := false
-					for _, w := range ws {
-						if w.off <= start && end <= w.off+w.length {
-							held = true
-							break
-						}
-					}
-					require.Truef(t, held, "%s @%d: the passage [%d,%d) of %d bytes (≤ W−S+1 = %d) is in no window",
-						name, width, start, end, end-start, guarantee)
+				return false
+			}
+			sents := chunking.Sentences(text)
+			for i, s := range sents {
+				if s.Len <= width {
+					require.Truef(t, held(s.Off, s.End()), "%s @%d: P1: sentence %d is in no index", name, width, i)
+				}
+				if i > 0 && sents[i-1].Len+s.Len <= width {
+					require.Truef(t, held(sents[i-1].Off, s.End()), "%s @%d: P2: sentences %d and %d are whole in no index", name, width, i-1, i)
 				}
 			}
 		}
@@ -92,42 +92,38 @@ func TestWindows_TheGuaranteeHoldsAtEveryOffset(t *testing.T) {
 
 // TestWindows_OneWindowIsWhatTheRuleProducesForAChunkThatFits is §2.1's question,
 // answered: there is no branch on fitting. The same function, at the same width, gives
-// one window for a text under the width, one for a text exactly at it, and several past
-// it — and the one window IS the whole text at offset 0.
+// one index for a text under the width, one for a text exactly at it, and several past
+// it — and the one index IS the whole text at offset 0.
 func TestWindows_OneWindowIsWhatTheRuleProducesForAChunkThatFits(t *testing.T) {
 	for _, text := range []string{"", "x", strings.Repeat("y", 63), strings.Repeat("z", 64), "灯台の記録"} {
-		ws := windowsOver(text, 64)
-		require.Len(t, ws, 1, "%q at 64", text)
-		require.Equal(t, textWindow{off: 0, length: len(text)}, ws[0])
+		layout, _ := chunkWindows([]chunking.Chunk{{Text: text, EndByte: len(text)}}, 64)
+		require.Len(t, layout[0], 1, "%q at 64", text)
+		require.Equal(t, chunking.IndexSpan{Off: 0, Len: len(text)}, layout[0][0])
 	}
-	require.Greater(t, len(windowsOver(strings.Repeat("z", 65), 64)), 1, "one byte over: several")
-	// No bound at all is one window too, whatever the length.
-	require.Len(t, windowsOver(strings.Repeat("z", 10000), 0), 1)
+	layout, _ := chunkWindows([]chunking.Chunk{{Text: strings.Repeat("z", 65), EndByte: 65}}, 64)
+	require.Greater(t, len(layout[0]), 1, "one byte over: several")
+	// No bound at all is one index too, whatever the length.
+	layout, _ = chunkWindows([]chunking.Chunk{{Text: strings.Repeat("z", 10000), EndByte: 10000}}, 0)
+	require.Len(t, layout[0], 1)
 }
 
-// TestWindows_TheStrideIsHalfTheWidth pins the ratio §2.1 argues: S = W/2, so the
-// guarantee is W − W/2 + 1 — at least half the width plus one — and it is a FUNCTION of
-// the width, moving with it, never a constant. Asserted as the relation, over widths.
-func TestWindows_TheStrideIsHalfTheWidth(t *testing.T) {
-	for _, w := range []int{2, 3, 16, 17, 512, 1382, 5529, 22000} {
-		s := windowStride(w)
-		require.Equal(t, w/2, s, "width %d", w)
-		require.GreaterOrEqual(t, w-s+1, w/2+1, "width %d: the guarantee reaches half the width", w)
-	}
-	require.Equal(t, 1, windowStride(1), "a width of one still advances")
-	require.Equal(t, 1, windowStride(0), "and so does no bound")
-	// The consequence over a text: at half-width stride every byte past the first
-	// half-window and before the last is in exactly two windows.
-	text := strings.Repeat("a", 1000)
-	ws := windowsOver(text, 100)
-	for b := 50; b < 950; b++ {
-		in := 0
-		for _, w := range ws {
-			if w.off <= b && b < w.off+w.length {
-				in++
-			}
+// TestWindows_EveryJoinRepeatsOneSentence (was TestWindows_TheStrideIsHalfTheWidth): the
+// consequence over a text is no longer "every byte in exactly two windows" but "every
+// join repeats exactly one sentence, and no byte is in more than two indexes". The stride
+// function the old pin named is gone, and a grep for it in production sources finds
+// nothing.
+func TestWindows_EveryJoinRepeatsOneSentence(t *testing.T) {
+	text := strings.Repeat("one sentence here. and another one. ", 60)
+	layout, _ := chunkWindows([]chunking.Chunk{{Text: text, EndByte: len(text)}}, 100)
+	ws := layout[0]
+	require.Greater(t, len(ws), 2, "the fixture is not posed: fewer than two joins")
+	for i := 1; i < len(ws); i++ {
+		a, b := ws[i-1], ws[i]
+		require.Less(t, b.Off, a.End(), "join %d carries no overlap although the sentences are short", i)
+		require.Len(t, chunking.Sentences(text[b.Off:a.End()]), 1, "join %d repeats more than one sentence", i)
+		if i+1 < len(ws) {
+			require.GreaterOrEqual(t, ws[i+1].Off, a.End(), "a byte is in three indexes")
 		}
-		require.Equal(t, 2, in, "byte %d", b)
 	}
 }
 
@@ -148,29 +144,28 @@ func TestWindows_TheOffsetIsOfTheSourceNotOfThePrefixedText(t *testing.T) {
 	for _, ch := range pieces {
 		prefix := len(ch.Text) - (ch.EndByte - ch.StartByte)
 		require.Equal(t, len("# Heading here\n"), prefix, "the prefix is the heading and a newline")
-		for _, w := range windowsOver(ch.Text, 120) {
+		for _, w := range chunking.Indexes(ch.Text, 120) {
 			off, length := sourceWindow(ch, w)
 			require.GreaterOrEqual(t, off, 0)
 			require.LessOrEqual(t, off+length, ch.EndByte-ch.StartByte, "a window ends inside the source")
-			if w.off >= prefix {
-				require.Equal(t, w.off-prefix, off, "a window past the prefix is shifted by it")
-				require.Equal(t, w.length, length)
+			if w.Off >= prefix {
+				require.Equal(t, w.Off-prefix, off, "a window past the prefix is shifted by it")
+				require.Equal(t, w.Len, length)
 			} else {
 				require.Equal(t, 0, off, "a window beginning inside the prefix starts at the source's start")
 			}
 			// And the bytes named ARE the document's: the window's source text is a
 			// suffix of the window's embedded text.
 			src := doc[ch.StartByte+off : ch.StartByte+off+length]
-			require.True(t, strings.HasSuffix(ch.Text[w.off:w.off+w.length], src),
+			require.True(t, strings.HasSuffix(ch.Text[w.Off:w.End()], src),
 				"the source window %q is not the tail of the embedded window", src)
 		}
 	}
 	// A chunk with no prefix: the identity.
 	plain := chunking.SplitHeadings("one line of text", 0)[0]
-	for _, w := range windowsOver(plain.Text, 5) {
+	for _, w := range chunking.Indexes(plain.Text, 5) {
 		off, length := sourceWindow(plain, w)
-		require.Equal(t, w.off, off)
-		require.Equal(t, w.length, length)
+		require.Equal(t, w.Off, off)
+		require.Equal(t, w.Len, length)
 	}
-	_ = fmt.Sprint
 }

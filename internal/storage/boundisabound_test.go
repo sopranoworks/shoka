@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -117,8 +118,12 @@ func TestTheBoundIsABound_AnIndexBuiltUnderTheOldRuleIsDiscarded(t *testing.T) {
 	field, oldV, newV, differs := stored.firstDiff(currentBuildConditions())
 	require.True(t, differs, "an index built under the previous rule is not detected as stale")
 	assert.Equal(t, "chunker_version", field)
-	assert.Equal(t, "2", oldV)
-	assert.Equal(t, "3", newV)
+	// Asserted "2" and "3" until 2026-09-06, when the rule moved to 4 (the chunking
+	// decisions landing as one rebuild); it asserts the rule's own integer and the one
+	// before it, so the next bump moves it without a hand edit and a bump nobody
+	// intended is still caught by the golden snapshot's coupling.
+	assert.Equal(t, strconv.Itoa(chunking.RuleVersion-1), oldV)
+	assert.Equal(t, strconv.Itoa(chunking.RuleVersion), newV)
 }
 
 // currentBuildConditions is what a store records today, with the fields this pin does not
