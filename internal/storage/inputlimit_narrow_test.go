@@ -23,8 +23,10 @@ import (
 //
 // # What went wrong
 //
-// `deriveMaxBytes` bounded a chunk from `fallbackMaxTokens × charsPerToken × margin` (it is
-// `fallbackMaxTokens` alone since 2026-09-05, the ceiling having replaced the ratio), and
+// `deriveMaxBytes` bounded a chunk from `fallbackMaxTokens × charsPerToken × margin` (it was
+// `fallbackMaxTokens` alone from 2026-09-05, the ceiling having replaced the ratio, and it is
+// the resting width — llm.RestingInputTokens, the widest limit the repository documents —
+// since 2026-09-06, the constant having gone), and
 // every factor there is an assumption about an endpoint that was never asked. Measured against a
 // real 113-document project on the configured backend: the assumption is 2048 tokens, the
 // endpoint serves 512, every chunk is refused, three consecutive refusals abort the project
@@ -275,8 +277,10 @@ func TestVectorIndex_TheNarrowingUsesTheLengthOfTheTextThatWasRefused(t *testing
 // halving reaches, where the file indexes.
 //
 // maxTokens was 120 until 2026-09-05, against a derived bound of 5529 whose eighth was 691.
-// The bound is 2048 now, so the endpoint's limit moves with it and the pose is unchanged:
-// an eighth of the bound is still past what this endpoint takes.
+// The bound was 2048 from then, and is the resting width (8191, the published table's widest
+// figure) from 2026-09-06; the endpoint's limit moves with it and the pose is unchanged:
+// an eighth of the bound is still past what this endpoint takes, and the require below is
+// what says so rather than this comment.
 func TestVectorIndex_AnEndpointThatStatesNothingIsRetriedAndStillMayFail(t *testing.T) {
 	e := &limitedEmbedder{maxTokens: 60, bytesPerToken: 3, dims: 8, silent: true}
 	files := map[string]string{"a.md": oversizedDoc("alpha", 2, 60, 40)}

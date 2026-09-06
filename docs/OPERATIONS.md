@@ -686,8 +686,9 @@ semantically related documents even when the query uses different terminology.
 
 Shoka does not guess the embedder's input limit: at configuration time it **asks** —
 the endpoint's own metadata first, then a published-name table for a managed API, then a
-probe at exactly the size it would otherwise chunk at, and only then a conservative
-fallback. Which rung answered is logged once per configuration:
+probe at the **resting width** — the widest input limit Shoka documents, the published
+table's own largest figure — and only when nothing answered, that resting width itself.
+Which rung answered is logged once per configuration:
 
 ```
 level=INFO msg="vector index: the embedder's input bound" max_bytes=… source=… stated_tokens=…

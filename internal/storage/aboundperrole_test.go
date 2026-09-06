@@ -81,8 +81,19 @@ func TestABoundPerRole_AnAcceptedWidthIsUsedUnchanged(t *testing.T) {
 
 	require.Equal(t, llm.InputSourceAccepted, bound.Source,
 		"this fixture is meant to reach the probe and have it accepted; it did not")
-	assert.Equal(t, boundBytes(fallbackMaxTokens), bound.MaxBytes,
+	assert.Equal(t, boundBytes(llm.RestingInputTokens()), bound.MaxBytes,
 		"the accepted width is the size the probe asked about, and it is adopted whole")
+	// The probe asks at the RESTING width, and an accepted width above the constant the
+	// probe used to ask about is used: `fallbackMaxTokens = 2048` is gone, and the size the
+	// endpoint took is the widest limit the repository documents — the published table's
+	// own figure, derived and not restated (reports/progress/2026-09-05-where-the-width-starts.md §1).
+	tableWidest, ok := llm.ManagedEmbedderInput("text-embedding-3-large")
+	require.True(t, ok)
+	require.Equal(t, tableWidest, llm.RestingInputTokens(),
+		"the resting width is not the widest figure in the published table")
+	require.Greater(t, bound.MaxBytes, 2048,
+		"the accepted width is no wider than the constant the probe used to ask about, so an "+
+			"endpoint that takes more was never asked to")
 	assert.Equal(t, bound.MaxBytes, s.vectorMaxBytes())
 
 	indexes(t, s, files)

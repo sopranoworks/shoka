@@ -309,9 +309,9 @@ func TestInputBound_AnEndpointThatStatesNothingUntilItIsAsked(t *testing.T) {
 	assert.Equal(t, 300, bound.Tokens, "the bound followed a number the endpoint did not state")
 	assert.Equal(t, boundBytes(300), bound.MaxBytes)
 
-	blind := boundBytes(fallbackMaxTokens)
+	blind := boundBytes(llm.RestingInputTokens())
 	assert.Equal(t, []int{blind}, e.seen(),
-		"the probe is a probe OF THE BOUND: one question, at the size the store was about to chunk at")
+		"the probe is a probe OF THE RESTING WIDTH: one question, at the widest size the repository documents")
 	probeRefusals := e.refusedCount()
 	require.Equal(t, 1, probeRefusals, "the one refusal should be the probe's own")
 
@@ -332,7 +332,7 @@ func TestInputBound_AProjectIndexesAgainstAnEndpointThatStatesNothing(t *testing
 	files := map[string]string{"a.md": plainDoc("alpha", 2, 60), "b.md": plainDoc("bravo", 2, 70)}
 	blindWidest := 0
 	for _, body := range files {
-		for _, c := range chunking.SplitHeadings(body, boundBytes(fallbackMaxTokens)) {
+		for _, c := range chunking.SplitHeadings(body, boundBytes(llm.RestingInputTokens())) {
 			if len(c.Text) > blindWidest {
 				blindWidest = len(c.Text)
 			}
@@ -349,13 +349,13 @@ func TestInputBound_AProjectIndexesAgainstAnEndpointThatStatesNothing(t *testing
 		"nothing the endpoint said could be read, so the bound had to be one it demonstrably took")
 	assert.Zero(t, bound.Tokens, "a token limit was reported by an endpoint that stated none")
 
-	blind := boundBytes(fallbackMaxTokens)
+	blind := boundBytes(llm.RestingInputTokens())
 	seen := e.seen()
 	// assert, not require: what this pin is FOR is the line after the bound assertions —
 	// that the project builds. A break in the narrowing must be seen to cost the index,
 	// not merely to change a source string.
 	assert.Greater(t, len(seen), 1, "the probe never narrowed: it asked once and gave up")
-	assert.Equal(t, blind, seen[len(seen)-1], "the first question was not asked at the bound")
+	assert.Equal(t, blind, seen[len(seen)-1], "the first question was not asked at the resting width")
 	assert.Equal(t, bound.MaxBytes, seen[0], "the bound is not the size the endpoint accepted")
 	assert.LessOrEqual(t, e.tokens(bound.MaxBytes), e.maxTokens,
 		"the bound adopted is past the context this endpoint enforces")
@@ -372,7 +372,7 @@ func TestInputBound_AnEndpointThatRefusesEvenTheSmallestProbe(t *testing.T) {
 	files := map[string]string{"a.md": plainDoc("alpha", 2, 8)}
 	s, bound := askedStore(t, e, files)
 
-	blind := boundBytes(fallbackMaxTokens)
+	blind := boundBytes(llm.RestingInputTokens())
 	assert.Equal(t, llm.InputSourceFallback, bound.Source,
 		"an endpoint that refused every probe produced a bound that claims to have been asked")
 	assert.Equal(t, blind, bound.MaxBytes, "a bound was invented from refusals that stated nothing")
@@ -410,7 +410,7 @@ func TestInputBound_ThePublishedNameStillAnswersForAManagedAPI(t *testing.T) {
 	// lookup. It has no embedder to ask either, so it falls where it always fell.
 	local := deriveInputBound(&VectorIndexConfig{Model: "text-embedding-3-large", EndpointKind: "local"})
 	assert.Equal(t, llm.InputSourceFallback, local.Source)
-	assert.Equal(t, boundBytes(fallbackMaxTokens), local.MaxBytes)
+	assert.Equal(t, boundBytes(llm.RestingInputTokens()), local.MaxBytes)
 
 	// And the operator's own answer outranks every rung, which is what keeps
 	// embedding_input_tokens no harder to use than max_input_tokens was.

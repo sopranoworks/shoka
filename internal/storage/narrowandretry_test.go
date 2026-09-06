@@ -149,13 +149,16 @@ func TestNarrowAndRetry_TheWidthRuleHalvesAndTakesAHintOnlyWhenItNarrows(t *test
 // taken — so the fixture asserts something about the loop and not only about its first step.
 func bareRefusalProject(t *testing.T) (*FSGitStorage, *limitedEmbedder, map[string]string) {
 	t.Helper()
-	// maxTokens was 700 until 2026-09-05, posed against a derived bound of 5529. The
-	// bound is 2048 now (the ceiling replaced the bytes-per-token ratio), so the
-	// endpoint's limit moves with it to keep the same three-way pose the requires below
-	// state: past the bound, past its first halving, inside its second.
-	e := &limitedEmbedder{maxTokens: 250, bytesPerToken: 3, dims: 8, bare: true}
+	// maxTokens was 700 until 2026-09-05, posed against a derived bound of 5529, and 250
+	// from then against a bound of 2048 (the ceiling replaced the bytes-per-token ratio).
+	// The bound is the RESTING width now — 8191, the widest limit the repository documents
+	// (2026-09-06, the fallback constant gone) — so the endpoint's limit moves with it to
+	// keep the same three-way pose the requires below state: past the bound, past its
+	// first halving, inside its second. The document's sections grow with it, so that a
+	// section is wider than what the endpoint takes and is refused at all.
+	e := &limitedEmbedder{maxTokens: 1000, bytesPerToken: 3, dims: 8, bare: true}
 	files := map[string]string{
-		"long.md":  oversizedDoc("alpha", 3, 60, 40),
+		"long.md":  oversizedDoc("alpha", 3, 60, 70),
 		"short.md": "# Short\n\nA document the endpoint takes whole.\n",
 	}
 	s := narrowStore(t, e, files)

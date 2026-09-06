@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,8 +22,14 @@ import (
 // an estimate. It is `Equal` rather than `InDelta` for the same reason: there is nothing
 // left to be approximately right about.
 func TestDeriveMaxBytes(t *testing.T) {
+	// A local runtime with nothing to say — no asker, no stable name — rests at the RESTING
+	// width: the widest limit the repository documents. This line asserted 2048 until
+	// 2026-09-06, the constant `fallbackMaxTokens`, whose provenance was one backend's
+	// observed cap; the constant is gone and the resting width is derived from the
+	// published table (llm.RestingInputTokens), so it is asserted as that derivation and
+	// not as a number. reports/progress/2026-09-05-where-the-width-starts.md §1.
 	ollama := &VectorIndexConfig{Model: "nomic-embed-text", Provider: "openai", BaseURL: "http://localhost:11434/v1"}
-	assert.Equal(t, 2048, deriveMaxBytes(ollama), "ollama+nomic: the fallback's 2048 tokens")
+	assert.Equal(t, llm.RestingInputTokens(), deriveMaxBytes(ollama), "ollama+nomic, nothing answered: the resting width")
 
 	openai := &VectorIndexConfig{Model: "text-embedding-3-large", Provider: "openai", BaseURL: ""}
 	assert.Equal(t, 8191, deriveMaxBytes(openai), "OpenAI 3-large: the published 8191 tokens")

@@ -18,10 +18,23 @@ import (
 // changes — it is part of BuildConditions, so a change invalidates stored vectors.
 const embedInputVersion = 1
 
-// Chunk-size derivation constants (portability, per revise-chunking-portability
-// §2.2). maxBytes is NEVER hardcoded — it derives from what the configured embedder
-// answered, so the same code yields 2048 B on ollama+nomic (~2048 tok) and 8191 B on
-// OpenAI text-embedding-3-large (8191 tok).
+// The request width is NEVER hardcoded — it derives from what the configured embedder
+// answered (deriveInputBound's ladder), and where nothing answered it is the RESTING
+// WIDTH, llm.RestingInputTokens: the widest limit the repository documents, derived from
+// the published table rather than restated.
+//
+// # There is no conservative fallback constant here any more
+//
+// Until 2026-09-06 a `fallbackMaxTokens = 2048` stood here, and its own comment gave its
+// provenance: "it also matches ollama's realized ~2048-token cap" — one backend's observed
+// behaviour standing as a constant in code. It had three jobs (the size the probe asked
+// about, the bound when nothing answered, the bound when there is no endpoint to ask) and
+// was wrong for the first: the probe was asked about the blind constant, so the accepted
+// rung could never report more than the constant below it — a rung that cannot report
+// more than the rung below it is not a rung. The resting width takes all three jobs, and
+// why it is the WIDEST documented figure is argued at llm.RestingInputTokens: every
+// correction descends and nothing ascends, so starting wide is nearly free and starting
+// narrow is never corrected. reports/progress/2026-09-05-where-the-width-starts.md §1.
 //
 // # There is no bytes-per-token ratio here any more
 //
@@ -45,12 +58,6 @@ const embedInputVersion = 1
 // for a small constant k, typically 2. No margin is added for it — the refusal-and-narrow
 // path (embedNarrowed) already covers a miss of that size, and a percentage discount on an
 // otherwise exact bound would cost every chunk to insure against two tokens.
-const (
-	// fallbackMaxTokens is the conservative small limit assumed when the embedder's
-	// real limit is unknown — erring small only costs a few extra sub-splits;
-	// erring large would truncate. It also matches ollama's realized ~2048-token cap.
-	fallbackMaxTokens = 2048
-)
 
 // officialHosts is a SMALL convenience set for auto-classification only; the
 // operator's explicit EndpointKind / ModelIdentity always wins (see
@@ -140,21 +147,25 @@ type inputBound struct {
 //     The 8191 itself lives beside the chat window's table in llm, so there is one home
 //     for "what a vendor publishes about a model" and no second copy.
 //
-//  4. A PROBE (llm.InputCapacityAsker.ProbeInputCapacity), asked about exactly the size
-//     this would otherwise have chunked at. This is the rung the whole change is for: the
-//     endpoint is asked a question at construction instead of being handed a document and
-//     refusing it.
+//  4. A PROBE (llm.InputCapacityAsker.ProbeInputCapacity), asked about the RESTING WIDTH —
+//     the widest limit the repository documents. This is the rung the whole change is for:
+//     the endpoint is asked a question at construction instead of being handed a document
+//     and refusing it. A backend that states its own context ends the probe at the first
+//     refusal, exactly, with its own number; one that refuses without saying why is halved
+//     from the resting width; one that takes the resting width gets it, which is the case
+//     that was unreachable while the probe asked about a small constant.
 //
-//  5. The conservative FALLBACK, unchanged, for an endpoint that answered nothing at all.
+//  5. The RESTING WIDTH itself, for an endpoint that answered nothing at all — and for an
+//     embedder that is not an asker, which has no endpoint to refuse.
 //
 // # A wrong answer here is corrected, not fatal
 //
 // Rungs 3 and 5 can still overstate — a local runtime serving a model NAMED
-// text-embedding-3, an endpoint that answers nothing and takes less than the fallback
-// assumes. What happens then is what happened before this existed and no worse: the file
-// is refused and re-split at a bound the refusal gives (embedNarrowed). Asking first
-// removes the need for that in the common case; it does not remove the case, which is why
-// the narrowing stays.
+// text-embedding-3, an endpoint that answers nothing and takes less than the resting
+// width. What happens then is what happened before this existed and no worse: the file's
+// chunks are embedded again as narrower windows at a width the refusal gives
+// (embedNarrowed). Asking first removes the need for that in the common case; it does not
+// remove the case, which is why the narrowing stays.
 func deriveInputBound(cfg *VectorIndexConfig) inputBound {
 	// The CEILING. A token spans at least one byte, so at most N bytes is at most N
 	// tokens — there is no ratio and no discount, and every rung that states a token
@@ -188,7 +199,7 @@ func deriveInputBound(cfg *VectorIndexConfig) inputBound {
 		}
 	}
 
-	blind := bytesFor(fallbackMaxTokens)
+	blind := bytesFor(llm.RestingInputTokens())
 	if asker != nil {
 		switch c := asker.ProbeInputCapacity(ctx, blind.MaxBytes); {
 		case c.Tokens > 0:
