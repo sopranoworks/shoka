@@ -227,10 +227,14 @@ func TestVectorIndex_TheNarrowingUsesTheLengthOfTheTextThatWasRefused(t *testing
 	files := map[string]string{"a.md": oversizedDoc("alpha", 6, 60, 7)}
 	s := narrowStore(t, e, files)
 
+	// The widest text SENT: since 2026-09-06 a chunk's indexes at the width, which for
+	// sections this far under it are the sections themselves.
 	widest := 0
-	for _, c := range chunking.SplitHeadings(files["a.md"], s.vectorMaxBytes()) {
-		if len(c.Text) > widest {
-			widest = len(c.Text)
+	for _, c := range chunking.SplitHeadings(files["a.md"]) {
+		for _, w := range chunking.Indexes(c.Text, s.vectorMaxBytes()) {
+			if w.Len > widest {
+				widest = w.Len
+			}
 		}
 	}
 	require.Greater(t, e.tokens(strings.Repeat("x", widest)), e.maxTokens,
@@ -312,12 +316,14 @@ func TestVectorIndex_AnEndpointThatStatesNothingIsRetriedAndStillMayFail(t *test
 	// asked once per chunk and then not again — embedTexts stops at the first error — so
 	// the count of requests against the count of chunks is what says a retry happened,
 	// and the widths after that count descend.
-	chunks := chunking.SplitHeadings(files["a.md"], before)
-	require.Greater(t, e.calls, len(chunks),
-		"the endpoint was asked %d time(s) for a document of %d chunk(s): it was refused once "+
-			"and never tried again", e.calls, len(chunks))
+	// The first pass is one request per INDEX at the derived bound (2026-09-06), which
+	// for this document is one per chunk.
+	_, first := chunkWindows(chunking.SplitHeadings(files["a.md"]), before)
+	require.Greater(t, e.calls, len(first),
+		"the endpoint was asked %d time(s) for a document of %d index(es): it was refused once "+
+			"and never tried again", e.calls, len(first))
 	widest := 0
-	for _, n := range e.tried[len(chunks):] {
+	for _, n := range e.tried[len(first):] {
 		if n > widest {
 			widest = n
 		}
@@ -361,14 +367,16 @@ func TestVectorIndex_TheFiveDocumentsThatFailedAreStored(t *testing.T) {
 	s := narrowStore(t, e, files)
 	widestChunk := 0
 	for _, text := range files {
-		for _, c := range chunking.SplitHeadings(text, s.vectorMaxBytes()) {
-			if len(c.Text) > widestChunk {
-				widestChunk = len(c.Text)
+		for _, c := range chunking.SplitHeadings(text) {
+			for _, w := range chunking.Indexes(c.Text, s.vectorMaxBytes()) {
+				if w.Len > widestChunk {
+					widestChunk = w.Len
+				}
 			}
 		}
 	}
 	require.Greater(t, widestChunk, e.maxTokens*e.bytesPerToken,
-		"the five no longer produce a chunk this endpoint would refuse, so nothing is posed")
+		"the five no longer produce an index this endpoint would refuse, so nothing is posed")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

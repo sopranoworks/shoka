@@ -253,14 +253,17 @@ func TestEmbedBreakdown(t *testing.T) {
 	t.Logf("  16 per request,  4 in flight     %6.2fs  %5.1f chunks/s", w.Seconds(), float64(len(sample))/w.Seconds())
 }
 
-// embreakChunks re-derives the corpus's chunk texts with the SAME splitter and the SAME
-// derived bound the indexer used, so the backend measurement is on the real payloads.
+// embreakChunks re-derives the corpus's embedded texts with the SAME splitter and the SAME
+// index rule at the SAME derived width the indexer used, so the backend measurement is on
+// the real payloads: since 2026-09-06 what is sent is a chunk's indexes, not the chunk.
 func embreakChunks(corpus *libbench.GenCorpus, s *storage.FSGitStorage) []string {
 	maxBytes := s.VectorStatus().MaxBytes
 	var out []string
 	for _, d := range corpus.Docs {
-		for _, ch := range chunking.SplitHeadings(d.Text(), maxBytes) {
-			out = append(out, ch.Text)
+		for _, ch := range chunking.SplitHeadings(d.Text()) {
+			for _, w := range chunking.Indexes(ch.Text, maxBytes) {
+				out = append(out, ch.Text[w.Off:w.End()])
+			}
 		}
 	}
 	return out
@@ -270,7 +273,11 @@ func embreakChunkCounts(corpus *libbench.GenCorpus, s *storage.FSGitStorage) []i
 	maxBytes := s.VectorStatus().MaxBytes
 	out := make([]int, 0, len(corpus.Docs))
 	for _, d := range corpus.Docs {
-		out = append(out, len(chunking.SplitHeadings(d.Text(), maxBytes)))
+		n := 0
+		for _, ch := range chunking.SplitHeadings(d.Text()) {
+			n += len(chunking.Indexes(ch.Text, maxBytes))
+		}
+		out = append(out, n)
 	}
 	return out
 }

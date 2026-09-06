@@ -173,7 +173,9 @@ func TestEmbedBatch_IndexIsIdenticalToTheOnePerRequestPath(t *testing.T) {
 	docs := map[string]string{
 		"a.md": sectionedDoc("alpha", 20), // 21 chunks: crosses the batch bound twice
 		"b.md": sectionedDoc("beta", 3),   // 4 chunks: one short batch
-		"c.md": "# gamma\n\nA single-chunk document with no headings at all.\n",
+		// One section, which is divided at its paragraphs (2026-09-06): the heading and the
+		// body, two chunks. Until then it was the one chunk its comment named.
+		"c.md": "# gamma\n\nA document of one section, divided at its two paragraphs.\n",
 	}
 	paths := []string{"a.md", "b.md", "c.md"}
 
@@ -188,8 +190,8 @@ func TestEmbedBatch_IndexIsIdenticalToTheOnePerRequestPath(t *testing.T) {
 	// And the batching really happened — otherwise the equality above is trivial.
 	sizes, singles := batchEmb.stat()
 	assert.Zero(t, singles, "a batching embedder must never be driven one text at a time")
-	assert.ElementsMatch(t, []int{16, 5, 4, 1}, sizes,
-		"29 chunks over three files in four requests: 21 split 16+5, then 4, then 1")
+	assert.ElementsMatch(t, []int{16, 5, 4, 2}, sizes,
+		"30 chunks over three files in four requests: 21 split 16+5, then 4, then 2")
 	assert.Greater(t, singleEmb.callCount(), len(sizes),
 		"the fallback path really did send one request per chunk")
 

@@ -100,6 +100,19 @@ type Spec struct {
 	MinLines int `json:"min_lines"`
 	MaxLines int `json:"max_lines"`
 
+	// HeadingsLevels are the values the HEADINGS facet may draw — whether a document has
+	// `## Section` headings below its title — balanced over the documents like every other
+	// facet. Nil or empty is the default, both values: half the documents with headings,
+	// half a title over an unbroken body.
+	//
+	// It is a LEVEL LIST for the same reason OverlapLevels is, and it exists because the
+	// facet decides a document's CHUNKING since chunking.RuleVersion 4 (2026-09-06): a
+	// document with headings is chunked by them, and a document without is one section,
+	// which the splitter divides at its paragraphs. A pin that holds its background to one
+	// population in the embedding space states one value here, as it states one document
+	// length; nothing else changes what the facet does.
+	HeadingsLevels []bool `json:"headings_levels"`
+
 	// MinAnswerGap/MaxAnswerGap set how far the answer sits from the PLANTED MENTION —
 	// the sentence carrying the question's own words. This is the shape a week of
 	// 2026-08-08 was spent on: the search hit lands on the literal match and the answer
@@ -837,7 +850,11 @@ func assignShapes(spec Spec, r *rand.Rand) []genShape {
 	n := spec.Documents
 	fm := balanced([]bool{false, true}, n, r)
 	lead := balanced([]string{leadNone, leadSummary, leadConclusion}, n, r)
-	headings := balanced([]bool{false, true}, n, r)
+	headingsLevels := spec.HeadingsLevels
+	if len(headingsLevels) == 0 {
+		headingsLevels = []bool{false, true}
+	}
+	headings := balanced(headingsLevels, n, r)
 	restate := balanced([]bool{false, true}, n, r)
 	out := make([]genShape, n)
 	for i := range out {

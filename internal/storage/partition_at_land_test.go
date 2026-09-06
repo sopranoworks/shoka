@@ -14,38 +14,37 @@ import (
 //
 // The line is: a document's line boundaries are a function of its bytes and of nothing
 // else, so the scan that reads it when it lands can settle them once and every later
-// question is a lookup. The part is not. SplitHeadings takes the CONFIGURED embedder's
-// derived byte bound, so the same bytes partition differently under different embedders,
-// and — the case that decides it — a document that lands before any embedder is
-// configured has no bound at all.
+// question is a lookup. The part is not. Until 2026-09-06 SplitHeadings took the
+// CONFIGURED embedder's derived byte bound, so the same bytes partitioned differently
+// under different embedders; a chunk is unbounded now, and what the partition depends on
+// beyond the bytes is the RULE — chunking.RuleVersion, a build condition — and, for a
+// JSON or YAML document, the request width, which drives that rule's descent. And — the
+// case that decides it — a document that lands before any embedder is configured has no
+// width at all.
 //
 // The stored partition is the one the vector worker used, because the part's vector is
-// what a cosine is measured against; a part recorded at land under a different bound
+// what a cosine is measured against; a part recorded at land under a different rule
 // would name a part that has no vector, and the resolution would find nothing there. So
 // the ordinal cannot be written down when the document lands: at that moment it is not
 // yet determined by anything the document contains.
 func TestThePartitionIsNotAPropertyOfTheDocument(t *testing.T) {
-	// One heading whose section is long enough to be sub-split under a small bound
-	// and not under a large one. The body has no blank lines, because a blank line is
-	// a break subSplit takes whatever the bound is — it is the bound that has to be
-	// the only thing varying.
+	// One heading whose section is long. Until RuleVersion 4 it was sub-split under a
+	// small bound and not under a large one, and this asserted that; a section is one
+	// chunk whatever its length now, and this asserts THAT, over the same document.
 	doc := "# one\n\n" + strings.Repeat("a line of body text that goes on.\n", 400) + "\n# two\n\nshort\n"
 
-	t.Run("the same bytes partition differently under different bounds", func(t *testing.T) {
-		unbounded := chunking.SplitHeadings(doc, 0)
-		small := chunking.SplitHeadings(doc, 400)
-		large := chunking.SplitHeadings(doc, 1200)
-
-		require.Len(t, unbounded, 2, "heading-anchored only: one part per heading")
-		require.Greater(t, len(small), len(large), "a smaller bound sub-splits more")
-		require.Greater(t, len(large), len(unbounded), "and both sub-split more than none")
-
-		// Not merely a different count: the part a given position falls in has a
-		// different ordinal, which is what a candidate would have named.
+	t.Run("the same bytes partition the same way whatever the width, and the rule is what the store records", func(t *testing.T) {
+		parts := chunking.SplitHeadings(doc)
+		require.Len(t, parts, 2, "heading-anchored only: one part per heading, however long")
 		const at = 900
-		require.Equal(t, 0, partAt(unbounded, at))
-		require.NotEqual(t, partAt(small, at), partAt(large, at),
-			"the same byte is in different-numbered parts under the two bounds")
+		require.Equal(t, 0, partAt(parts, at))
+		// The width does not enter the Markdown partition at all; it enters the INDEXES
+		// of a part, which is a different thing from which part a byte is in.
+		require.Greater(t, len(chunking.Indexes(parts[0].Text, 400)), len(chunking.Indexes(parts[0].Text, 1200)),
+			"a smaller width makes more indexes of the same part")
+		// The rule IS a build condition, so a partition recorded at land under one rule
+		// cannot be read against an index built under another.
+		require.Equal(t, chunking.RuleVersion, currentBuildConditions().ChunkerVersion)
 	})
 
 	t.Run("the bound is the configured embedder's, and differs between embedders", func(t *testing.T) {
@@ -60,8 +59,11 @@ func TestThePartitionIsNotAPropertyOfTheDocument(t *testing.T) {
 		require.Equal(t, llm.RestingInputTokens(), resting, "a runtime that answered nothing rests at the resting width")
 		require.NotEqual(t, resting, stated,
 			"two embedders, two bounds, from vectorbuild.go's deriveMaxBytes")
-		require.NotEqual(t, chunking.SplitHeadings(doc, resting), chunking.SplitHeadings(doc, stated),
-			"and therefore two partitions of the same document")
+		// And therefore two INDEX layouts of the same part — not two partitions: since
+		// RuleVersion 4 the Markdown partition is the document's and the rule's alone.
+		part := chunking.SplitHeadings(doc)[0]
+		require.NotEqual(t, chunking.Indexes(part.Text, resting), chunking.Indexes(part.Text, stated),
+			"and therefore two index layouts of the same part")
 	})
 
 	t.Run("a document that lands with no embedder configured has no bound", func(t *testing.T) {

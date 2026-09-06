@@ -245,7 +245,7 @@ func TestEachDocumentIsReadOnceWhenItIsWritten(t *testing.T) {
 
 		stored, ferr := st.FileChunks(path)
 		require.NoError(t, ferr)
-		split := chunking.SplitHeadings(string(data), 0)
+		split := chunking.SplitHeadings(string(data))
 		require.Len(t, stored, len(split))
 		for i, c := range stored {
 			span := c.Span()
@@ -290,7 +290,7 @@ func bytePositionFixture(t *testing.T) (*FSGitStorage, *vectorindex.Store, map[s
 		_, werr := s.Write(context.Background(), "sess", "ns", "proj", path, body, nil)
 		require.NoError(t, werr)
 
-		split := chunking.SplitHeadings(body, 0)
+		split := chunking.SplitHeadings(body)
 		require.Len(t, split, 3)
 		parts[path] = split[where]
 

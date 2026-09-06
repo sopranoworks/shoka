@@ -411,11 +411,15 @@ type VectorStatusInfo struct {
 	Provider   string
 	Model      string
 	BaseURL    string
-	// MaxBytes is the DERIVED chunk-size bound the worker is splitting with. It is
-	// reported because it is derived rather than configured — from the embedder's
-	// context window, chars-per-token and a margin — so "how finely is this corpus
-	// being split" is otherwise only answerable by re-deriving it outside the store
-	// and hoping the two agree.
+	// MaxBytes is the DERIVED request width the worker embeds at: the largest text one
+	// embedding request carries, from the ladder in vectorbuild.go (the operator's
+	// tokens, the endpoint's metadata, a published name, a probe, the resting width). It
+	// is reported because it is derived rather than configured, so "how wide is an index
+	// of this corpus" is otherwise only answerable by re-deriving it outside the store
+	// and hoping the two agree. It is NOT a chunk bound: since 2026-09-06 a chunk is a
+	// section or a paragraph whatever its length, and a chunk wider than this is
+	// embedded as several indexes of its text (embedwindows.go). Until 2026-09-05 this
+	// comment also said the number came from chars-per-token and a margin; it does not.
 	MaxBytes int
 	// ModelIdentity is the derived identity a stored vector belongs to — the same value
 	// the BuildConditions comparison rebuilds an index on, including a local endpoint's
@@ -752,21 +756,26 @@ func (s *FSGitStorage) vectorSubmit(ctx context.Context, namespace, projectName,
 		return nil, fmt.Errorf("vectorindex: not configured")
 	}
 	maxBytes := s.vectorMaxBytes()
-	chunks := chunking.SplitHeadings(string(content), maxBytes)
+	chunks := chunking.SplitHeadings(string(content))
 
-	for _, ch := range chunks {
-		if maxBytes > 0 && len(ch.Text) > maxBytes {
-			s.log().Warn("vector: chunk exceeds embedder max_bytes; embedder may truncate it",
+	// What is SENT, per chunk: its indexes at the request width — whole sentences packed
+	// to the width, one repeated at each join (chunking.Indexes) — so a chunk wider than a
+	// request is several texts here and one under it is one. The rule is the same one a
+	// narrower width applies (embedwindows.go); nothing branches on whether a chunk fits.
+	layout, texts := chunkWindows(chunks, maxBytes)
+	// The backstop. Until 2026-09-06 this WARNed on a CHUNK over the width, which the
+	// splitter then guaranteed never to make; a chunk is not sized to a request any more,
+	// so the predicate moved to what is sent. An index exceeds the width only where a
+	// single rune is wider than it (chunking.Indexes never cuts a rune), so this names a
+	// misconfigured bound and nothing else. (a-chunk-is-a-paragraph §2.1 offered
+	// re-predicating or removing it; re-predicated, so the operator keeps the line.)
+	for _, text := range texts {
+		if maxBytes > 0 && len(text) > maxBytes {
+			s.log().Warn("vector: an index exceeds the request width; embedder may truncate it",
 				"namespace", namespace, "project", projectName, "path", rel,
-				"chunk_bytes", len(ch.Text), "max_bytes", maxBytes)
+				"index_bytes", len(text), "max_bytes", maxBytes)
 		}
 	}
-
-	// What is SENT, per chunk: its windows at the derived width — which is the width
-	// the splitter divided at, so every chunk is one window here and the texts are the
-	// chunks' own. The rule is the same one a narrower width applies (embedwindows.go);
-	// nothing branches on whether a chunk fits.
-	layout, texts := chunkWindows(chunks, maxBytes)
 	p := &vectorPending{rel: rel, content: content, chunks: chunks, cfg: cfg, layout: layout, texts: texts}
 	if d, ok := cfg.Embedder.(llm.Dispatcher); ok {
 		p.dispatched = true

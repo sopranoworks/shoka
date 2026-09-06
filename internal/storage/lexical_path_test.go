@@ -438,7 +438,7 @@ func TestATermCandidatePointsAtThePartThatAnswers(t *testing.T) {
 
 	parts := map[string][]chunking.Chunk{}
 	for path, body := range bodies {
-		split := chunking.SplitHeadings(body, 0)
+		split := chunking.SplitHeadings(body)
 		require.Len(t, split, 3, "%s: the fixture is three heading sections", path)
 		parts[path] = split
 		chunks := make([]document.Chunk, len(split))

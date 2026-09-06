@@ -437,10 +437,12 @@ func longlineRun(t *testing.T, raw []byte, path, unchecked string) {
 	var budget []budgetChunk
 	for i, p := range paras {
 		// The document is the paragraph with its final newline — exactly what is written
-		// below — so the offline cut and the store's cut are of the same bytes.
-		for _, ch := range chunking.SplitHeadings(p+"\n", bound) {
+		// below — so the offline division and the store's are of the same bytes. Since
+		// 2026-09-06 a paragraph is one chunk whatever its length, and "at the budget"
+		// means wider than the bound: a chunk the rule embeds as several indexes.
+		for _, ch := range chunking.SplitHeadings(p + "\n") {
 			chunksTotal++
-			if len(ch.Text)*10 >= bound*9 {
+			if len(ch.Text) > bound {
 				atBudget++
 				budget = append(budget, budgetChunk{i, ch.Ordinal, len(ch.Text), len(strings.Fields(ch.Text))})
 			}
@@ -469,7 +471,7 @@ func longlineRun(t *testing.T, raw []byte, path, unchecked string) {
 		widest.para, widest.ordinal, widest.bytes, widest.words)
 	widestText := ""
 	widestSpan := [2]int{}
-	for _, ch := range chunking.SplitHeadings(paras[widest.para]+"\n", bound) {
+	for _, ch := range chunking.SplitHeadings(paras[widest.para] + "\n") {
 		if ch.Ordinal == widest.ordinal {
 			widestText, widestSpan = ch.Text, [2]int{ch.StartByte, ch.EndByte}
 		}

@@ -41,6 +41,14 @@ import (
 // So the exclusion below is by KIND: a newline separator, or a byte on a line that holds
 // more than one part. The test refuses a run in which the second kind never occurred, so
 // the exclusion cannot quietly become vacuous.
+//
+// # RESTATED 2026-09-06 (RuleVersion 4): the second difference is gone again
+//
+// A line is divided into INDEXES now (indexes.go) and never into chunks, so no line holds
+// several parts and byte containment and line containment agree everywhere but on the
+// separators. The divided-line exclusion is kept as code and asserted to be EMPTY — a
+// positive statement that the splitter emits whole lines — rather than deleted, so that a
+// splitter that began dividing lines into chunks again would fail here and say so.
 func TestByteContainmentPicksTheSamePartLineContainmentDid(t *testing.T) {
 	for name, content := range map[string]string{
 		"golden fixture":   goldenFixture,
@@ -50,39 +58,33 @@ func TestByteContainmentPicksTheSamePartLineContainmentDid(t *testing.T) {
 		"no final newline": "# a\nbody\n\n# b\nlast line without a newline",
 	} {
 		t.Run(name, func(t *testing.T) {
-			for _, maxBytes := range []int{0, 400, 64} {
-				chunks := SplitHeadings(content, maxBytes)
-				if len(chunks) == 0 {
+			chunks := SplitHeadings(content)
+			if len(chunks) == 0 {
+				return
+			}
+			lineOfByte := lineIndexPerByte(content)
+			divided := linesHoldingSeveralParts(chunks)
+			if len(divided) > 0 {
+				t.Fatalf("lines %v hold several parts: since RuleVersion 4 a line is divided into "+
+					"indexes and never into chunks", divided)
+			}
+			separators := 0
+			for b := 0; b < len(content); b++ {
+				byBytes := partContainingByte(chunks, b)
+				byLines := partContainingLine(chunks, lineOfByte[b])
+				if byBytes == byLines {
 					continue
 				}
-				lineOfByte := lineIndexPerByte(content)
-				divided := linesHoldingSeveralParts(chunks)
-				separators, onDividedLines := 0, 0
-				for b := 0; b < len(content); b++ {
-					byBytes := partContainingByte(chunks, b)
-					byLines := partContainingLine(chunks, lineOfByte[b])
-					if byBytes == byLines {
-						continue
-					}
-					if content[b] == '\n' {
-						separators++
-						continue
-					}
-					if divided[lineOfByte[b]] {
-						onDividedLines++
-						continue
-					}
-					t.Fatalf("maxBytes=%d: byte %d (%q, line %d) resolves to part %d by bytes and part %d by lines",
-						maxBytes, b, content[b], lineOfByte[b], byBytes, byLines)
+				if content[b] == '\n' {
+					separators++
+					continue
 				}
-				if separators == 0 && len(chunks) > 1 {
-					t.Fatalf("maxBytes=%d: no separator byte differed, so the assertion above "+
-						"never had anything to exclude and is weaker than it looks", maxBytes)
-				}
-				if len(divided) > 0 && onDividedLines == 0 {
-					t.Fatalf("maxBytes=%d: a line holds several parts and yet no byte on it "+
-						"resolved differently, so the divided-line exclusion is asserting nothing", maxBytes)
-				}
+				t.Fatalf("byte %d (%q, line %d) resolves to part %d by bytes and part %d by lines",
+					b, content[b], lineOfByte[b], byBytes, byLines)
+			}
+			if separators == 0 && len(chunks) > 1 {
+				t.Fatal("no separator byte differed, so the assertion above " +
+					"never had anything to exclude and is weaker than it looks")
 			}
 		})
 	}
@@ -151,9 +153,19 @@ func linesHoldingSeveralParts(chunks []Chunk) map[int]bool {
 // with no byte in between, so the statement is now the disjunction it always meant: a
 // chunk ends at the document's end, at a separator, or exactly where the next chunk
 // starts. Nothing is skipped between two parts.
+//
+// RESTATED 2026-09-06 (RuleVersion 4). A line is not divided into chunks any more, so the
+// third arm — two parts adjacent with no byte between — does not occur, and the test
+// says so: over both golden fixtures no two parts are adjacent, and every non-final
+// chunk ends on a separator. The arm stays in the code as the fault it would report.
 func TestTheSeparatorIsTheOnlyByteInNoPart(t *testing.T) {
-	content := goldenFixture
-	chunks := SplitHeadings(content, 400)
+	for _, content := range []string{goldenFixture, goldenOneChunkFixture} {
+		testSeparatorIsTheOnlyByteInNoPart(t, content)
+	}
+}
+
+func testSeparatorIsTheOnlyByteInNoPart(t *testing.T, content string) {
+	chunks := SplitHeadings(content)
 	lines := strings.Split(content, "\n")
 	starts := lineStarts(lines)
 	adjacent := 0
@@ -177,8 +189,8 @@ func TestTheSeparatorIsTheOnlyByteInNoPart(t *testing.T) {
 			t.Fatalf("part %d: %q != %q", c.Ordinal, got, want)
 		}
 	}
-	if len(linesHoldingSeveralParts(chunks)) > 0 && adjacent == 0 {
-		t.Fatal("the fixture divides a line and yet no two parts were adjacent, so the " +
-			"no-separator case above was never exercised")
+	if adjacent > 0 || len(linesHoldingSeveralParts(chunks)) > 0 {
+		t.Fatalf("%d adjacent parts and %d divided lines: a line was divided into chunks, "+
+			"which RuleVersion 4 does not do", adjacent, len(linesHoldingSeveralParts(chunks)))
 	}
 }
