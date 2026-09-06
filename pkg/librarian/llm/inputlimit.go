@@ -12,7 +12,7 @@ import (
 //
 // # Why this exists
 //
-// The chunk-size bound Shoka embeds with is DERIVED. A derivation from a
+// The request width Shoka embeds with is DERIVED. A derivation from a
 // constant — an assumed token limit times an assumed characters-per-token ratio — rests on
 // two assumptions about the endpoint, neither of them asked of it. When they are
 // wrong the endpoint refuses every chunk and the project does not index at all: a bound

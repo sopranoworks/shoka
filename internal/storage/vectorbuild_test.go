@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestDeriveMaxBytes proves the portability property: the chunk-size bound derives
+// TestDeriveMaxBytes proves the portability property: the request width derives
 // from the configured embedder — 2048 B for ollama+nomic (~2048 tok) and 8191 B for
 // OpenAI text-embedding-3-large (8191 tok) — never a hardcoded 6000.
 //

@@ -14,8 +14,8 @@ import (
 //
 // # What this replaces
 //
-// The chunk-size bound had two branches: one official model family got its published
-// limit, and every other endpoint in the world got one constant.
+// The request width (formerly the chunk-size bound) had two branches: one official model family got
+// its published limit, and every other endpoint in the world got one constant.
 //
 // **A guess that is corrected is
 // still a guess**, and it costs a refused request per file on every backend that is not
