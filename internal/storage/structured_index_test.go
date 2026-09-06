@@ -1,0 +1,70 @@
+package storage
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/sopranoworks/shoka/internal/chunking"
+	"github.com/sopranoworks/shoka/internal/storage/document"
+)
+
+// A JSON and a YAML document each divide as their note says, through the real write
+// path: the store holds one record per unit the rule makes, every record is CLOSED,
+// every span is inside the file, and a search reaches a value's words with a window
+// offset. reports/progress/2026-09-06-dividing-json-and-yaml.md §1;
+// reports/progress/2026-09-06-growth-stops-at-a-structured-chunk.md §2.
+func TestStructured_AProjectOfJSONAndYAMLIndexesClosedChunks(t *testing.T) {
+	e := &limitedEmbedder{maxTokens: 4000, bytesPerToken: 3, dims: 8}
+	yaml := "# Server settings, explained for the reader.\nserver:\n  host: \"lighthouse.example\" # the host name\n  port: 8080\n\n# The librarian block.\nlibrarian:\n  model: harbour-keeper\n  steps:\n    - one\n    - two\n"
+	json := "{\n  \"name\": \"ans-one\",\n  \"docs\": [{\"id\": 1, \"text\": \"the keeper writes the record\"}],\n  \"count\": 3\n}\n"
+	files := map[string]string{"cfg.yaml": yaml, "land.json": json, "note.md": "# Note\n\nA Markdown document beside them.\n"}
+	s := narrowStore(t, e, files)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.StartVectorWorker(ctx, 0)
+	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
+	defer wcancel()
+	short, werr := s.WaitVectorReady(wctx, "ns", "proj")
+	require.NoError(t, werr)
+	require.Zero(t, short)
+	st := s.vectorForRead("ns", "proj")
+	require.NotNil(t, st)
+
+	for path, content := range files {
+		want := chunking.Split(path, content, s.vectorMaxBytes())
+		got, err := st.FileChunks(path)
+		require.NoError(t, err)
+		require.Equal(t, len(want), len(got), "%s: the store holds %d chunks for a document the rule divides into %d", path, len(got), len(want))
+		for i, c := range got {
+			require.Equal(t, want[i].Closed, c.Closed(), "%s chunk %d: closed did not travel", path, i)
+			require.Equal(t, document.Span{StartLine: want[i].StartLine, EndLine: want[i].EndLine, StartByte: want[i].StartByte, EndByte: want[i].EndByte}, c.Span())
+			require.LessOrEqual(t, c.Span().EndByte, len(content))
+			var ws []document.Window
+			c.EachWindow(func(w document.Window) { ws = append(ws, w) })
+			for j, w := range ws {
+				require.LessOrEqual(t, w.Offset+w.Length, c.Span().EndByte-c.Span().StartByte, "%s chunk %d window %d ends past the span", path, i, j)
+			}
+		}
+		if strings.HasSuffix(path, ".md") {
+			require.False(t, got[0].Closed(), "a Markdown chunk is closed")
+		} else {
+			require.True(t, got[0].Closed(), "%s: a structured chunk is open", path)
+		}
+	}
+
+	// The values' words reach a row, and the excerpt is the raw source of the element.
+	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", "lighthouse.example", "both", 10, "", "")
+	require.NoError(t, err)
+	found := false
+	for _, m := range res.Matches {
+		if m.Path == "cfg.yaml" {
+			found = true
+			require.Contains(t, m.Snippet, "host:", "the excerpt is not the element's raw source")
+		}
+	}
+	require.True(t, found, "the YAML document did not reach a row: %+v", res.Matches)
+}
