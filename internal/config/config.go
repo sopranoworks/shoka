@@ -653,7 +653,7 @@ type ClassifierConfig struct {
 	EmbeddingBaseURL string `yaml:"embedding_base_url"`
 
 	// EmbeddingInputTokens is the largest text Shoka sends the EMBEDDING endpoint in
-	// one request, in TOKENS. It is the operator's override of the chunk-size bound
+	// one request, in TOKENS. It is the operator's override of the request width
 	// (storage.deriveInputBound rung 1).
 	//
 	// # The name, and the unit

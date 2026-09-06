@@ -297,6 +297,9 @@ func TestSplit_ThePointerMapsBackToSourceThroughAStrippedChunk(t *testing.T) {
 			s := tc.content[c.StartByte:c.EndByte]
 			for _, r := range c.runs {
 				for i := 0; i < r.textLen; i++ {
+					if r.textOff+i == 0 {
+						continue // the part's start: held at 0 whatever byte the first run begins on
+					}
 					so := c.SourceOffset(r.textOff + i)
 					if so < r.srcOff || so >= r.srcOff+r.srcLen {
 						t.Fatalf("%s %q: text byte %d maps outside its run's source", tc.path, c.Text, r.textOff+i)
@@ -307,6 +310,17 @@ func TestSplit_ThePointerMapsBackToSourceThroughAStrippedChunk(t *testing.T) {
 				}
 			}
 		}
+	}
+	// A chunk with no prefix — a comment run before nothing — begins at its first
+	// retained byte, which sits past the comment marker; text offset 0 still maps to 0,
+	// the part's start (the store requires the first window there), and offset 1 maps
+	// to the marker-stripped text's second byte.
+	run := Split("a.yaml", yamlFixture, 0)[2] // "trailing run\nmore" from "# trailing run\n# more"
+	if got := run.SourceOffset(0); got != 0 {
+		t.Fatalf("a prefix-less chunk's offset 0 maps to %d, not the part's start", got)
+	}
+	if got := run.SourceOffset(1); got != len("# t") {
+		t.Fatalf("a prefix-less chunk's offset 1 maps to %d, want %d", got, len("# t"))
 	}
 	// A YAML single-quoted scalar's '' is one quote, and the quote maps to its pair.
 	cert := Split("a.yaml", yamlFixture, 40)[3] // "server.tls.cert\nc'ert.pem"

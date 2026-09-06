@@ -25,7 +25,7 @@ import (
 //
 // The fields below Dimensions carry the portability + identity inputs
 // (revise-chunking-portability, refine-model-identity): Provider/BaseURL identify
-// the backend; MaxInputTokens overrides the derived chunk-size bound (0 = ask the
+// the backend; MaxInputTokens overrides the derived request width (0 = ask the
 // endpoint); EndpointKind / ModelIdentity let the operator assert model identity
 // explicitly rather than relying on Shoka's auto-classification.
 //
@@ -142,7 +142,8 @@ func (s *FSGitStorage) SetVectorConfig(cfg *VectorIndexConfig) {
 	}
 }
 
-// vectorMaxBytes returns the derived chunk-size bound under the lock.
+// vectorMaxBytes returns the derived request width under the lock — what one embedding
+// request carries; not a chunk bound, since 2026-09-06.
 func (s *FSGitStorage) vectorMaxBytes() int {
 	s.vecMu.Lock()
 	defer s.vecMu.Unlock()

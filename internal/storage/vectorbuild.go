@@ -113,7 +113,7 @@ func isOfficialEndpoint(cfg *VectorIndexConfig) bool {
 // blind fallback bound, which is exactly where this rung stood before it was asked.
 const inputAskBudget = 30 * time.Second
 
-// inputBound is the chunk-size bound and where it came from. The source is carried rather
+// inputBound is the request width and where it came from. The source is carried rather
 // than reconstructed because a wrong bound is diagnosed by knowing which rung supplied it,
 // and every rung answers with the same number shape.
 type inputBound struct {
@@ -123,7 +123,7 @@ type inputBound struct {
 }
 
 // deriveInputBound ASKS the configured embedder what it will take, and derives the
-// chunk-size bound from the answer.
+// request width from the answer.
 //
 // # The ladder
 //

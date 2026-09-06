@@ -57,6 +57,13 @@ func Split(filePath, content string, width int) []Chunk {
 // and an offset inside the prefix — which is in the source nowhere — maps to 0, the
 // element's start, exactly as a Markdown window inside a heading prefix does. An
 // offset past the last run maps to the last run's source end. The map is monotone.
+//
+// Text offset 0 maps to 0 for every chunk: the first index begins where the part
+// begins, which is the store's own invariant (document.NewStoredChunk requires the first
+// window at 0) and what a reader is pointed at for the whole part. For a chunk with a
+// prefix that is the prefix rule above; for a chunk with none — a comment run before
+// anything, a prose line — the first retained byte may sit a marker past the part's
+// start, and the part's start is the pointer anyway.
 func (c Chunk) SourceOffset(off int) int {
 	if c.runs == nil {
 		prefix := len(c.Text) - (c.EndByte - c.StartByte)
@@ -68,7 +75,7 @@ func (c Chunk) SourceOffset(off int) int {
 		}
 		return off - prefix
 	}
-	if off < 0 {
+	if off <= 0 {
 		return 0
 	}
 	// The last run whose text offset is at or before off.

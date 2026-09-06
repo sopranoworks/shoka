@@ -1,8 +1,10 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -164,6 +166,50 @@ func TestTheBoundIsABound_TheBackstopIsNoLongerReachedThroughTheSplitter(t *test
 				"bound %d: the rule produced an index the backstop would WARN about", bound)
 		}
 	}
+}
+
+// open.md BU (2026-09-05; closed 2026-09-06): the oversize WARN was predicated on the CHUNK,
+// and the chunk is not what is sent. Over a chunk wider than the width the log is silent —
+// the predicate is on the index now, and an index is within the width by construction —
+// while the vectors are still produced: the chunk is stored as several windows.
+func TestTheBoundIsABound_TheBackstopIsSilentOnAChunkWiderThanTheWidth(t *testing.T) {
+	e := &limitedEmbedder{maxTokens: 1 << 20, bytesPerToken: 3, dims: 8}
+	files := map[string]string{"wide.md": oversizedDoc("alpha", 1, 60, 220)}
+	s := narrowStore(t, e, files)
+	var logs bytes.Buffer
+	s.SetLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	width := s.vectorMaxBytes()
+	posed := false
+	for _, c := range chunking.SplitHeadings(files["wide.md"]) {
+		if len(c.Text) > width {
+			posed = true
+		}
+	}
+	require.True(t, posed, "the fixture is not posed: no chunk is wider than the width %d", width)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.StartVectorWorker(ctx, 0)
+	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
+	defer wcancel()
+	short, werr := s.WaitVectorReady(wctx, "ns", "proj")
+	require.NoError(t, werr)
+	require.Zero(t, short)
+	require.NotContains(t, logs.String(), "exceeds the request width", "the backstop fired on a chunk that was sent as indexes within the width")
+	require.NotContains(t, logs.String(), "exceeds embedder max_bytes")
+	st := s.vectorForRead("ns", "proj")
+	require.NotNil(t, st)
+	chunks, err := st.FileChunks("wide.md")
+	require.NoError(t, err)
+	several := 0
+	for _, c := range chunks {
+		k := 0
+		c.EachWindow(func(document.Window) { k++ })
+		if k > 1 {
+			several++
+		}
+	}
+	require.Greater(t, several, 0, "the wide chunk was not stored as several windows")
 }
 
 // AA §4: the readiness the project reaches is a real one, so the pin above cannot pass on a

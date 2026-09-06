@@ -14,7 +14,7 @@ import (
 //
 // # What this replaces
 //
-// The chunk-size bound had two branches: one official model family got its published
+// The request width (until 2026-09-06 the chunk-size bound) had two branches: one official model family got its published
 // limit, and every other endpoint in the world got one constant. The configured backend is
 // "everything else", and on 2026-09-02 a 113-document project failed to index against it
 // because that constant was four times what the endpoint would take (`61c5a1c1` §5.1).
