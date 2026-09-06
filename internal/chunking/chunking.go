@@ -18,6 +18,10 @@ import "strings"
 // A golden snapshot test (chunking_golden_test.go) fails when the output changes
 // without a bump, so this is enforced rather than merely remembered.
 //
+// It covers the INDEX rule too (indexes.go): how a chunk's text is divided into the
+// indexes it is embedded as is a rule of this package, a stored vector is a function of
+// it, and it is invalidated by the same integer.
+//
 // 2 adds the byte span (StartByte/EndByte) to every emitted chunk.
 //
 // 3 divides INSIDE a line. Until 3, a single source line longer than the bound was
@@ -29,7 +33,11 @@ import "strings"
 // derived bound is itself a BuildCondition (storage.BuildConditions.MaxBytes), and the
 // bound moved on every endpoint that states or reveals a limit, so the same open
 // already invalidates the same indexes.
-const RuleVersion = 3
+//
+// 4: an index is cut at a sentence instead of at a stride (indexes.go), a section is
+// a chunk whatever its length and a document of one chunk is divided at paragraphs,
+// and JSON and YAML divide at their own structure.
+const RuleVersion = 4
 
 // Chunk is one unit of content to embed. StartLine is the 0-based inclusive line
 // of the chunk's first source line; EndLine is exclusive. Ordinal is the chunk's
