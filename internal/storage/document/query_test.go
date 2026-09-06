@@ -48,7 +48,7 @@ func TestAQueryCarriesItsTextAndOptionallyItsVector(t *testing.T) {
 func TestCosineOfAQueryAndAChunkBoxesNothing(t *testing.T) {
 	q, err := NewQuery("the question", mustVec([]float64{1, 2, 2}))
 	require.NoError(t, err)
-	c, err := NewStoredChunk(NewFileRef("a.md"), 0, Span{}, []Window{{Vec: mustVec([]float64{2, 1, 2})}}, "")
+	c, err := NewStoredChunk(NewFileRef("a.md"), 0, Span{}, []Window{{Vec: mustVec([]float64{2, 1, 2})}}, "", false)
 	require.NoError(t, err)
 
 	var sim float64

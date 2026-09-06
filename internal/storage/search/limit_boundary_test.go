@@ -15,7 +15,7 @@ func locatedChunk(t *testing.T, path string) document.Chunk {
 	t.Helper()
 	v, err := vector.New([]float64{1, 0})
 	require.NoError(t, err)
-	at, err := document.NewStoredChunk(document.NewFileRef(path), 0, document.Span{}, []document.Window{{Vec: v}}, path)
+	at, err := document.NewStoredChunk(document.NewFileRef(path), 0, document.Span{}, []document.Window{{Vec: v}}, path, false)
 	require.NoError(t, err)
 	return at
 }

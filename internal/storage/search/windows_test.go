@@ -24,7 +24,7 @@ func windowedChunk(t *testing.T, path string, offsets []int, vecs ...[]float64) 
 	for i, v := range vecs {
 		ws[i] = document.Window{Offset: offsets[i], Length: 100, Vec: mustVec(v)}
 	}
-	ch, err := document.NewStoredChunk(document.NewFileRef(path), 0, document.Span{EndLine: 1, EndByte: 400}, ws, "")
+	ch, err := document.NewStoredChunk(document.NewFileRef(path), 0, document.Span{EndLine: 1, EndByte: 400}, ws, "", false)
 	require.NoError(t, err)
 	return ch
 }

@@ -18,7 +18,7 @@ import (
 // the state a ranked candidate is in when the answer is made from it.
 func storedChunk(t *testing.T, path string, v []float64, text string) document.Chunk {
 	t.Helper()
-	ch, err := document.NewStoredChunk(document.NewFileRef(path), 0, document.Span{}, []document.Window{{Vec: mustVec(v)}}, text)
+	ch, err := document.NewStoredChunk(document.NewFileRef(path), 0, document.Span{}, []document.Window{{Vec: mustVec(v)}}, text, false)
 	require.NoError(t, err)
 	return ch
 }
