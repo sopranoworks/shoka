@@ -170,3 +170,45 @@ func TestWindows_TheOffsetIsOfTheSourceNotOfThePrefixedText(t *testing.T) {
 		require.Equal(t, w.Len, length)
 	}
 }
+
+// TestWindows_TheOffsetOfAStrippedChunkIsItsSourceByte (2026-09-06): a chunk of the YAML
+// or JSON rule embeds its key path and its retained text — shorter than its span, with
+// escapes decoded — and the window the store records for it is where, in the SOURCE,
+// the index's first retained byte was taken from: inside the chunk's span, at a byte of
+// the run the index begins in, and monotone across the indexes. Until 2026-09-06
+// sourceWindow subtracted a prefix computed as len(Text) − span, which is negative for
+// a stripped chunk and was clamped to 0, so a stripped offset went through unshifted.
+func TestWindows_TheOffsetOfAStrippedChunkIsItsSourceByte(t *testing.T) {
+	var y strings.Builder
+	y.WriteString("# The comment run explaining the key, sentence by sentence.\n")
+	for i := 0; i < 40; i++ {
+		y.WriteString("# Sentence number " + strings.Repeat("x", i%9) + " of the run. It says something.\n")
+	}
+	y.WriteString("key: \"a value with an escaped \\u00e9 in it\"\n")
+	doc := y.String()
+	chunks := chunking.Split("a.yaml", doc, 0)
+	require.Len(t, chunks, 1)
+	ch := chunks[0]
+	require.True(t, ch.Closed)
+	span := doc[ch.StartByte:ch.EndByte]
+	require.Less(t, len(ch.Text), len(span), "the fixture is not posed: the chunk is not stripped")
+	ws := chunking.Indexes(ch.Text, 300)
+	require.Greater(t, len(ws), 2, "the fixture is not posed: one index")
+	prev := -1
+	for i, w := range ws {
+		off, length := sourceWindow(ch, w)
+		require.GreaterOrEqual(t, off, 0)
+		require.LessOrEqual(t, off+length, len(span), "index %d's window ends past the source", i)
+		require.GreaterOrEqual(t, off, prev, "index %d's window is before the previous one's", i)
+		prev = off
+		if i == 0 {
+			require.Equal(t, 0, off, "the first window begins inside the prefix and is held at 0")
+			continue
+		}
+		// The index begins on a retained byte, and that byte's source is where the
+		// window begins: for this fixture every index begins inside a comment line, so
+		// the source there is the comment's own text.
+		first := ch.Text[w.Off : w.Off+1]
+		require.Equal(t, first, span[off:off+1], "index %d: the window's first source byte is not the index's first text byte", i)
+	}
+}

@@ -66,6 +66,24 @@ func TestThePartitionIsNotAPropertyOfTheDocument(t *testing.T) {
 			"and therefore two index layouts of the same part")
 	})
 
+	t.Run("a structured document's partition depends on the width, through the descent", func(t *testing.T) {
+		// A YAML element wider than the width descends to its children; a Markdown
+		// section never does. So for a .yaml the request width IS in the partition —
+		// which is one more reason the part cannot be recorded at land, when no width
+		// is configured.
+		var y strings.Builder
+		y.WriteString("server:\n")
+		for i := 0; i < 30; i++ {
+			y.WriteString("  key" + strings.Repeat("x", i%5) + ": \"a string value of some length, number " + strings.Repeat("v", i%7) + "\"\n")
+		}
+		doc := y.String()
+		wide := chunking.Split("s.yaml", doc, 1<<20)
+		narrow := chunking.Split("s.yaml", doc, 200)
+		require.Len(t, wide, 1, "at a width the element fits, it is one chunk")
+		require.Greater(t, len(narrow), 1, "at a width it exceeds, its children are the chunks")
+		require.NotEqual(t, partAt(wide, 300), partAt(narrow, 300), "the same byte is in different-numbered parts under the two widths")
+	})
+
 	t.Run("a document that lands with no embedder configured has no bound", func(t *testing.T) {
 		s, _ := newStore(t, Options{})
 		require.NoError(t, s.CreateProject("ns", "proj"))

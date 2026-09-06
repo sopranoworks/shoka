@@ -756,7 +756,12 @@ func (s *FSGitStorage) vectorSubmit(ctx context.Context, namespace, projectName,
 		return nil, fmt.Errorf("vectorindex: not configured")
 	}
 	maxBytes := s.vectorMaxBytes()
-	chunks := chunking.SplitHeadings(string(content))
+	// The splitter's entry recognises the file's format by its extension — the ONE
+	// place a format is recognised — and divides by that rule: Markdown at its
+	// sections, JSON at its members, YAML at its elements (chunking.Split). The width
+	// is the request width, which the structured rules descend by; nothing here or
+	// after here knows which rule made a chunk.
+	chunks := chunking.Split(rel, string(content), maxBytes)
 
 	// What is SENT, per chunk: its indexes at the request width — whole sentences packed
 	// to the width, one repeated at each join (chunking.Indexes) — so a chunk wider than a

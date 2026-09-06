@@ -53,21 +53,17 @@ func chunkWindows(chunks []chunking.Chunk, width int) (layout [][]chunking.Index
 	return layout, texts
 }
 
-// sourceWindow is a text index as a window of the chunk's SOURCE span: the text a
-// continuation piece is embedded as carries its section heading in front
-// (chunking.subSplit), which is not at that place in the file, so the offset a reader
-// grows text from is the text offset less that prefix, held at zero for a window that
-// begins inside the prefix. For every chunk that carries no prefix — and every first
-// window — it is the identity.
+// sourceWindow is a text index as a window of the chunk's SOURCE span: where, in the
+// chunk's own bytes, the text the index is of begins and ends. It is a question put to
+// the chunk (chunking.Chunk.SourceOffset), which owns the map from its Text to its
+// source — the heading-prefix shift for a Markdown chunk, the run table the strip walk
+// recorded for a JSON or YAML chunk — and this function no longer knows how the map is
+// made. Until 2026-09-06 it subtracted the prefix here, which was the Markdown map
+// written into the store; a stripped chunk's text offset would have gone through
+// unshifted (reports/progress/2026-09-06-the-pointer-is-the-index.md §2.6).
 func sourceWindow(ch chunking.Chunk, w chunking.IndexSpan) (offset, length int) {
-	prefix := len(ch.Text) - (ch.EndByte - ch.StartByte)
-	if prefix < 0 {
-		prefix = 0
-	}
-	start, end := w.Off-prefix, w.End()-prefix
-	if start < 0 {
-		start = 0
-	}
+	start := ch.SourceOffset(w.Off)
+	end := ch.SourceOffset(w.End())
 	if end < start {
 		end = start
 	}

@@ -65,8 +65,12 @@ const RuleVersion = 4
 // one-chunk document (until RuleVersion 4, for a sub-split continuation piece), which
 // gets its chunk's heading prefixed to Text so it keeps its topical anchor; the heading
 // is not at that place in the file and the span does not claim it is. So the standing
-// relation is that Text ENDS WITH the span's bytes, and what precedes them is either
-// nothing or the heading and a newline.
+// relation for a MARKDOWN chunk is that Text ENDS WITH the span's bytes, and what
+// precedes them is either nothing or the heading and a newline. A chunk of the JSON or
+// YAML rule (structured.go) does not have that relation: its Text is a key-path prefix
+// and the retained runs, shorter than the span. What is claimed for EVERY chunk is the
+// weaker and sufficient thing — the chunk can name the source offset of any offset in
+// its Text (SourceOffset) — and storage.sourceWindow no longer knows how.
 //
 // CORRECTED 2026-09-02 (RuleVersion 3). This comment used to state the invariant as
 //
@@ -105,6 +109,15 @@ type Chunk struct {
 	// growth may not cross this chunk's ends, and not in the format's.
 	// reports/progress/2026-09-06-growth-stops-at-a-structured-chunk.md §2.
 	Closed bool
+
+	// runs is the map from Text to the source for a chunk of the JSON or YAML rule: one
+	// entry per retained run, recorded by the strip walk as it emitted the run
+	// (split.go, SourceOffset). nil for a Markdown chunk, whose map is the prefix
+	// shift and needs no table. Transient: it lives on the chunk until the windows are
+	// laid out and is never stored. source is the chunk's own source bytes,
+	// content[StartByte:EndByte], which the map re-walks; nil with runs.
+	runs   []textRun
+	source string
 }
 
 // lineStarts returns the byte offset at which each line begins, with one extra
