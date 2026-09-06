@@ -232,9 +232,18 @@ func TestNarrowAndRetry_ARefusalWithNoFieldsAtAllStillNarrowsAndIndexes(t *testi
 // TestNarrowAndRetry_TheWindowsOfAnUnguidedNarrowingAreTheSameWindows is §5's fourth pin: a
 // narrowing no message guided produces the same window structure as one a refusal supplied a
 // width for — several windows per refused chunk, covering it from first byte to last, and the
-// coverage the stride guarantees.
+// properties the index rule promises.
+//
+// RESTATED 2026-09-06. It used to read the width off the widest stored window, take the
+// stride as half of it, and check the arithmetic guarantee — a passage of W − S + 1 bytes
+// at every offset lies in some window. An index is cut at a sentence now
+// (reports/progress/2026-09-06-a-chunk-is-a-paragraph.md §3, §3a), so it reads the STORED
+// spans and checks the sentence properties over the chunk's own text: every index ends at
+// a sentence boundary unless its last sentence is wider than the width (P3), and every pair
+// of adjacent sentences that fits the width is whole in some index (P2). The stride is not
+// computed anywhere in this file any more.
 func TestNarrowAndRetry_TheWindowsOfAnUnguidedNarrowingAreTheSameWindows(t *testing.T) {
-	s, e, _ := bareRefusalProject(t)
+	s, e, files := bareRefusalProject(t)
 	st := s.vectorForRead("ns", "proj")
 	require.NotNil(t, st)
 
@@ -254,30 +263,44 @@ func TestNarrowAndRetry_TheWindowsOfAnUnguidedNarrowingAreTheSameWindows(t *test
 			continue
 		}
 		several++
-		// The width and the stride, read off the windows themselves rather than assumed:
-		// the widest window IS the width the narrowing settled on (a window is cut at the
-		// width or at the end of the text), and the stride is half of it.
+		// The width, read off the windows themselves rather than assumed: the widest
+		// window is at most the width the narrowing settled on, and every window is within
+		// what the endpoint takes.
 		width := 0
 		for _, w := range ws {
 			if w.Length > width {
 				width = w.Length
 			}
 		}
-		guaranteed := width - windowStride(width) + 1
-		require.Positive(t, guaranteed)
-		// The guarantee, checked over every offset of this real chunk: a passage of
-		// `guaranteed` bytes anywhere in it lies wholly inside some window.
-		for p := 0; p+guaranteed <= span; p++ {
-			inside := false
+		require.LessOrEqual(t, width, e.maxTokens*e.bytesPerToken, "chunk %d: a stored window is wider than the endpoint takes", i)
+		// The chunk's own text — its source span; these chunks carry no heading prefix, so
+		// the stored offsets are offsets into it — and its sentences by the rule's own
+		// predicate.
+		text := files["long.md"][c.Span().StartByte:c.Span().EndByte]
+		sents := chunking.Sentences(text)
+		ends := map[int]bool{}
+		for _, sn := range sents {
+			ends[sn.End()] = true
+		}
+		held := func(start, end int) bool {
 			for _, w := range ws {
-				if w.Offset <= p && p+guaranteed <= w.Offset+w.Length {
-					inside = true
-					break
+				if w.Offset <= start && end <= w.Offset+w.Length {
+					return true
 				}
 			}
-			require.Truef(t, inside,
-				"chunk %d: the passage at %d of %d bytes is in no window; the windows are %v",
-				i, p, guaranteed, ws)
+			return false
+		}
+		for j, w := range ws {
+			require.Truef(t, ends[w.Offset+w.Length] || w.Length >= width,
+				"chunk %d: window %d ends at %d, which is not a sentence boundary; the windows are %v", i, j, w.Offset+w.Length, ws)
+		}
+		for j, sn := range sents {
+			if sn.Len <= width {
+				require.Truef(t, held(sn.Off, sn.End()), "chunk %d: P1: sentence %d is in no window", i, j)
+			}
+			if j > 0 && sents[j-1].Len+sn.Len <= width {
+				require.Truef(t, held(sents[j-1].Off, sn.End()), "chunk %d: P2: sentences %d and %d are whole in no window", i, j-1, j)
+			}
 		}
 	}
 	require.Greater(t, several, 0,

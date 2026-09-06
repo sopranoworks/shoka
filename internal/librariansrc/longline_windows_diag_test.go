@@ -310,25 +310,14 @@ func (w *longlineWatch) read() (bound string, narrowed, warns []string) {
 	return w.boundLine, append([]string(nil), w.narrowed...), append([]string(nil), w.warns...)
 }
 
-// longlineWindowsOf is windowsOver's rule, restated here for the OFFLINE prediction only:
-// how many windows a chunk of n bytes gets at a width. It is not the store's function — that
-// one is unexported — and nothing it computes is used as a result: every window reported
-// after the build is read from the index as stored, and this exists so §1's verification can
-// say how many windows a chunk WILL produce before anything is sent.
-func longlineWindowsOf(n, width int) int {
-	if width <= 0 || n <= width {
-		return 1
-	}
-	stride := width / 2
-	if stride < 1 {
-		stride = 1
-	}
-	k := 1
-	for start := stride; start+width < n; start += stride {
-		k++
-	}
-	return k + 1
-}
+// The OFFLINE prediction of a chunk's windows is chunking.Indexes itself — the store's
+// rule, exported — and not a restatement of it. RESTATED 2026-09-06: until then this file
+// restated the half-width stride three times (longlineWindowsOf, and the stride and the
+// guarantee computed in §2), and every one of those became false when an index began to
+// be cut at a sentence (reports/progress/2026-09-06-a-chunk-is-a-paragraph.md §3a). Nothing
+// the prediction computes is used as a result: every window reported after the build is
+// read from the index as stored, and the prediction exists so §1's verification can say
+// how many windows a chunk WILL produce before anything is sent.
 
 // longlineAt is a rune-aligned slice of length about want, starting at or after off. A
 // substring cut mid-rune is not text, and the same rule the splitter's last resort applies
@@ -478,17 +467,6 @@ func longlineRun(t *testing.T, raw []byte, path, unchecked string) {
 	}
 	t.Logf("    the widest full-budget chunk: paragraph %d ordinal %d, %d bytes, %d words",
 		widest.para, widest.ordinal, widest.bytes, widest.words)
-	for _, w := range []int{bound / 2, bound / 4, bound / 8} {
-		t.Logf("        at width %d it would carry %d windows", w, longlineWindowsOf(widest.bytes, w))
-	}
-	// The token count is the ONE half of the property offline arithmetic cannot settle. A
-	// word-piece tokeniser emits at least one token per whitespace-separated word and at most
-	// one per byte, so the interval is [words, bytes] and a plausible context sits inside it.
-	// The endpoint is asked directly, once, before anything is built.
-	t.Logf("    its token count lies in [%d, %d] — at least one token per word, at most one per byte — "+
-		"so offline arithmetic cannot say whether a plausible context is exceeded; the endpoint is asked",
-		widest.words, widest.bytes)
-
 	widestText := ""
 	widestSpan := [2]int{}
 	for _, ch := range chunking.SplitHeadings(paras[widest.para]+"\n", bound) {
@@ -497,6 +475,16 @@ func longlineRun(t *testing.T, raw []byte, path, unchecked string) {
 		}
 	}
 	require.Len(t, []byte(widestText), widest.bytes)
+	for _, w := range []int{bound / 2, bound / 4, bound / 8} {
+		t.Logf("        at width %d it would carry %d windows", w, len(chunking.Indexes(widestText, w)))
+	}
+	// The token count is the ONE half of the property offline arithmetic cannot settle. A
+	// word-piece tokeniser emits at least one token per whitespace-separated word and at most
+	// one per byte, so the interval is [words, bytes] and a plausible context sits inside it.
+	// The endpoint is asked directly, once, before anything is built.
+	t.Logf("    its token count lies in [%d, %d] — at least one token per word, at most one per byte — "+
+		"so offline arithmetic cannot say whether a plausible context is exceeded; the endpoint is asked",
+		widest.words, widest.bytes)
 	counting.reset()
 	_, denseErr := counting.Embed(ctx, widestText)
 	t.Logf("    the endpoint, asked for that one chunk of %d bytes: err=%v", widest.bytes, denseErr)
@@ -579,29 +567,27 @@ func longlineRun(t *testing.T, raw []byte, path, unchecked string) {
 	// chosen before the build and before any query.
 	//
 	// The width is the store's own, taken from the line it logs when a narrowing succeeds,
-	// not from an assumption here. The stride and the guarantee follow from it by the rule
-	// embedwindows.go states: windows of width W start at multiples of S = W/2, so a passage
-	// of W − S + 1 bytes or fewer lies wholly inside some window whatever its offset, and the
-	// windows that can hold a passage at [p, p+L) are those with start ≤ p and start+W ≥ p+L.
-	// Every one of those numbers is checked against the windows the INDEX holds afterwards,
-	// so nothing here is trusted for being computed here.
+	// not from an assumption here. The windows follow from it by the rule chunking.Indexes
+	// states: whole sentences packed to the width with one sentence repeated at each join,
+	// so the windows that can hold a passage at [p, p+L) are those whose stored span
+	// contains it. Every one of those is checked against the windows the INDEX holds
+	// afterwards, so nothing here is trusted for being computed here. There is no
+	// arithmetic guarantee any more: a passage that is not a sentence may lie in no window,
+	// and a query below with an empty prediction is reported as that rather than asserted
+	// away.
 	width := watch.narrowWidth()
 	require.Positive(t, width, "no file was narrowed, so there is no width and no window to measure")
-	stride := width / 2
-	guarantee := width - stride + 1
-	// The substring length, argued from the width and the stride and nothing else. The
-	// guarantee is W − S + 1, so a passage at or under it lies wholly inside SOME window
-	// whatever its offset; an eighth of the width is a quarter of that, which leaves room at
-	// both ends however the offset falls. At the narrowest width this path can reach — an
-	// eighth of the chunk bound — an eighth of that is still tens of words, longer than any
-	// phrase prose repeats, so it is distinctive in a corpus of this size.
+	predicted := chunking.Indexes(widestText, width)
+	// The substring length, argued from the width and nothing else: an eighth of the width
+	// is, at the narrowest width this path can reach — an eighth of the chunk bound — still
+	// tens of words, longer than any phrase prose repeats, so it is distinctive in a corpus
+	// of this size.
 	qlen := width / 8
-	require.LessOrEqual(t, qlen, guarantee)
 	targetPath := docPath(widest.para)
 	t.Logf("\n§2 THE CHUNK THE QUERIES ARE DRAWN FROM: %s, ordinal %d, %d bytes of text",
 		targetPath, widest.ordinal, len(widestText))
-	t.Logf("    width=%d stride=%d guarantee=%d; query length = width/8 = %d bytes",
-		width, stride, guarantee, qlen)
+	t.Logf("    width=%d, %d windows predicted by the rule; query length = width/8 = %d bytes",
+		width, len(predicted), qlen)
 
 	names := []string{"head", "middle", "tail"}
 	offsets := []int{0, len(widestText) / 2, len(widestText) - qlen}
@@ -609,16 +595,9 @@ func longlineRun(t *testing.T, raw []byte, path, unchecked string) {
 	for i, off := range offsets {
 		start, ln := longlineAt(widestText, off, qlen)
 		var pred []int
-		for j, ws := 0, 0; ws < len(widestText); j, ws = j+1, ws+stride {
-			end := ws + width
-			if end > len(widestText) {
-				end = len(widestText)
-			}
-			if ws <= start && start+ln <= end {
+		for j, w := range predicted {
+			if w.Off <= start && start+ln <= w.End() {
 				pred = append(pred, j)
-			}
-			if end >= len(widestText) {
-				break
 			}
 		}
 		queries = append(queries, longlineQuery{names[i], start, ln, pred, widestText[start : start+ln]})
@@ -656,7 +635,7 @@ func longlineRun(t *testing.T, raw []byte, path, unchecked string) {
 	s.Close()
 	closed = true
 	longlineIndexReport(t, ctx, indexPath, counting, targetPath, widestSpan, widestText,
-		width, guarantee, queries, results)
+		width, predicted, queries, results)
 }
 
 // longlineQuery is one query drawn from the material: where in the chunk it was taken, how
@@ -751,7 +730,7 @@ func longlineQueryReport(t *testing.T, q longlineQuery, res storage.HybridSearch
 // recomputation must agree with, and a disagreement is the finding.
 func longlineIndexReport(t *testing.T, ctx context.Context, indexPath string,
 	counting *longlineCounting, targetPath string, wantSpan [2]int, text string,
-	width, guarantee int, queries []longlineQuery, results []longlineResult) {
+	width int, predicted []chunking.IndexSpan, queries []longlineQuery, results []longlineResult) {
 	t.Helper()
 	st, err := vectorindex.Open(indexPath)
 	require.NoError(t, err)
@@ -812,28 +791,21 @@ func longlineIndexReport(t *testing.T, ctx context.Context, indexPath string,
 			stored = w.Length
 		}
 	}
-	require.Equal(t, width, stored,
-		"the width the store logged and the widest window it stored are not the same number")
+	require.LessOrEqual(t, stored, width,
+		"the widest window the store holds is wider than the width it logged")
 	require.Equal(t, 0, ws[0].Offset, "the first window does not start where the chunk does")
 	last := ws[len(ws)-1]
 	require.Equal(t, len(text), last.Offset+last.Length, "the last window does not end where the chunk does")
 
-	bad := 0
-	for p := 0; p+guarantee <= len(text); p++ {
-		inside := false
-		for _, w := range ws {
-			if w.Offset <= p && p+guarantee <= w.Offset+w.Length {
-				inside = true
-				break
-			}
-		}
-		if !inside {
-			bad++
-		}
+	// The stored windows ARE the rule's output over the chunk's text: offset for offset,
+	// length for length. This is what replaced the arithmetic guarantee on 2026-09-06 —
+	// the spans are read back and compared with the rule, not re-derived from a stride.
+	require.Len(t, ws, len(predicted), "the store holds %d windows and the rule predicts %d", len(ws), len(predicted))
+	for i, w := range ws {
+		require.Equal(t, predicted[i].Off, w.Offset, "window %d: stored offset vs the rule's", i)
+		require.Equal(t, predicted[i].Len, w.Length, "window %d: stored length vs the rule's", i)
 	}
-	t.Logf("    the guarantee (%d bytes) checked at every one of the %d offsets of this chunk: %d failure(s)",
-		guarantee, len(text)-guarantee+1, bad)
-	require.Zero(t, bad, "the overlap guarantee does not hold over this chunk")
+	t.Logf("    the %d stored windows are the rule's own spans, offset and length alike", len(ws))
 
 	for _, q := range queries {
 		var actual []int

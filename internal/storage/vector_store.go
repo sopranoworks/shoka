@@ -662,7 +662,7 @@ type vectorPending struct {
 	// every chunk (chunkWindows). At the derived width every chunk is one window, so
 	// texts is the chunks' own texts; the vectors that come back map to layout by
 	// position either way.
-	layout [][]textWindow
+	layout [][]chunking.IndexSpan
 	texts  []string
 
 	dispatched bool
@@ -1046,7 +1046,7 @@ func narrowedWidth(width int, hint *llm.InputTooLarge) int {
 // attributes it to ONE known text: a batch's refusal names a token count without saying
 // which of sixteen inputs it counted, and a ratio computed against the wrong length is a
 // width derived from nothing.
-func (s *FSGitStorage) embedNarrowed(ctx context.Context, cfg *VectorIndexConfig, chunks []chunking.Chunk, cause error) ([][]textWindow, []*vector.EvaluationVector, error) {
+func (s *FSGitStorage) embedNarrowed(ctx context.Context, cfg *VectorIndexConfig, chunks []chunking.Chunk, cause error) ([][]chunking.IndexSpan, []*vector.EvaluationVector, error) {
 	width := s.vectorMaxBytes()
 	for attempt := 0; attempt < vectorNarrowAttempts; attempt++ {
 		next := narrowedWidth(width, llm.InputLimitFrom(cause))
