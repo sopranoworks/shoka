@@ -16,6 +16,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/storage/document"
 	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -235,7 +236,7 @@ var carryCostBounds = []struct {
 }{
 	{"unbounded(no embedder)", 0},
 	{"small-local(512tok)", 512},
-	{"fallback(2048tok)", fallbackMaxTokens},
+	{"resting(8191tok)", llm.RestingInputTokens()},
 	{"official-te3(8191tok)", 8191},
 	{"large-context(32768tok)", 32768},
 }
@@ -339,11 +340,11 @@ func measureCorpus(t *testing.T, corpus string) {
 		summarize(t, fmt.Sprintf("%s/corpus-parts/B=%s(%dB)", corpus, b.name, bb), sizes)
 	}
 
-	// One vector index, built at the fallback bound, for the stage populations.
+	// One vector index, built at the resting width, for the stage populations.
 	emb := &hashEmbedder{dims: 16}
 	s.SetVectorConfig(&VectorIndexConfig{
 		Embedder: emb, Model: "hash-16", Provider: "test", Dimensions: 16,
-		MaxInputTokens: fallbackMaxTokens,
+		MaxInputTokens: llm.RestingInputTokens(),
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

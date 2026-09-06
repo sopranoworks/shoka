@@ -162,6 +162,34 @@ var managedEmbedderInputs = []struct {
 	{"text-embedding-3", 8191},
 }
 
+// RestingInputTokens is the RESTING WIDTH: the widest input limit this repository
+// documents, read off the published table above rather than restated — so there is no
+// second spelling of 8191, and adding a row to the table cannot leave this behind.
+//
+// It is one value with three uses that used to be a constant pretending to be one
+// (storage's `fallbackMaxTokens = 2048`, whose own comment gave its provenance as one
+// backend's observed cap): the size the probe ASKS about before anything has answered;
+// the bound when nothing answered; and the bound when the embedder cannot be asked at
+// all. Why the widest, argued from what an endpoint is: every correction in the design
+// descends — the probe halves on a refusal that states nothing, the per-file narrowing
+// halves or takes the endpoint's ratio — and nothing ascends. So an overstatement is
+// corrected automatically and an understatement never is; asking at the widest
+// documented figure costs at most three extra requests, once, at construction, and is
+// the only way an endpoint that would take more than a small constant is ever asked to.
+//
+// It is NOT a claim that any endpoint takes this many tokens, and it is not a
+// measurement: nothing in this repository measured it and nothing may.
+// reports/progress/2026-09-05-where-the-width-starts.md §1.
+func RestingInputTokens() int {
+	widest := 0
+	for _, e := range managedEmbedderInputs {
+		if e.tokens > widest {
+			widest = e.tokens
+		}
+	}
+	return widest
+}
+
 // ManagedEmbedderInput looks a published embedding-model name up. ok is false when the
 // name is unrecognised, and the caller must then ask the endpoint rather than guess.
 //

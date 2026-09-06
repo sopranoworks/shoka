@@ -683,8 +683,9 @@ type ClassifierConfig struct {
 	// discounted: there is no safety margin on this value.
 	//
 	// **Absent is the normal case**: the ladder asks the endpoint (metadata, a
-	// published-name table for a managed API, a probe), and only what nothing answered
-	// falls back to a conservative assumed token limit.
+	// published-name table for a managed API, a probe at the resting width — the widest
+	// limit the repository documents), and only what nothing answered is bounded at that
+	// resting width itself (llm.RestingInputTokens).
 	//
 	// It is a BUILD CONDITION (BuildConditions.MaxBytes): changing it discards and
 	// rebuilds every project's vector index. Negative is rejected at load.
