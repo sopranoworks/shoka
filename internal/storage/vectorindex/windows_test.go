@@ -22,7 +22,7 @@ func windowedChunk(t *testing.T, path string, ordinal int, span document.Span, o
 		require.NoError(t, err)
 		ws[i] = document.Window{Offset: offsets[i], Length: lengths[i], Vec: ev}
 	}
-	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, span, ws, "")
+	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, span, ws, "", false)
 	require.NoError(t, err)
 	return ch
 }
@@ -53,6 +53,36 @@ func TestAChunkUnderTheBoundIsOneVectorAndRoundTripsAsItDid(t *testing.T) {
 	n, err := st.ChunkCount()
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
+}
+
+// TestAClosedChunkRoundTripsClosed (2026-09-06): the flags word carries the chunk's one
+// stored fact beside its windows — closed, or not — through the store's own API, so a
+// consumer reading the chunk back asks it and is answered, and is never told a format.
+func TestAClosedChunkRoundTripsClosed(t *testing.T) {
+	st, err := Create(filepath.Join(t.TempDir(), "closed.vector.db"), "ns", "proj", "m", 3)
+	require.NoError(t, err)
+	defer st.Close()
+
+	ev, err := vector.New([]float64{0.25, -1, 4})
+	require.NoError(t, err)
+	open, err := document.NewStoredChunk(document.NewFileRef("a.yaml"), 0, document.Span{EndLine: 3, EndByte: 90}, []document.Window{{Length: 90, Vec: ev}}, "", false)
+	require.NoError(t, err)
+	closed, err := document.NewStoredChunk(document.NewFileRef("a.yaml"), 1, document.Span{StartLine: 3, EndLine: 6, StartByte: 91, EndByte: 240}, []document.Window{{Length: 149, Vec: ev}}, "", true)
+	require.NoError(t, err)
+	require.NoError(t, st.PutFileChunks("a.yaml", []byte("h"), []document.Chunk{open, closed}))
+
+	got, err := st.FileChunks("a.yaml")
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.False(t, got[0].Closed(), "an open chunk came back closed")
+	require.True(t, got[1].Closed(), "a closed chunk came back open")
+	require.Equal(t, closed.Span(), got[1].Span())
+	seen := 0
+	require.NoError(t, st.ForEachChunk(func(c document.Chunk) {
+		seen++
+		require.Equal(t, c.Part().Ordinal() == 1, c.Closed())
+	}))
+	require.Equal(t, 2, seen)
 }
 
 // TestSeveralWindowsRoundTripUnderOneKey: a chunk of K windows is ONE record under ONE

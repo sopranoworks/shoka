@@ -55,7 +55,11 @@ var longLineBody = "灯台の記録は港の実装に従うものであり、実
 	"この製品には許されていない。"
 
 // snapshot renders the split deterministically: one line per chunk with its
-// ordinal, both spans, frontmatter flag, and a short text hash.
+// ordinal, both spans, frontmatter flag, closed flag, and a short text hash.
+//
+// The CLOSED column is the pin that a Markdown chunk is never closed: every line of
+// both Markdown snapshots reads closed=false, and a chunk that became closed would move
+// the snapshot (reports/progress/2026-09-06-growth-stops-at-a-structured-chunk.md §3.1).
 //
 // The BYTE span is in the snapshot, not only the line span, because it is stored and
 // searched against: a change that moved a byte span while leaving the line span alone
@@ -64,8 +68,8 @@ func snapshot(chunks []Chunk) string {
 	var b strings.Builder
 	for _, c := range chunks {
 		h := sha256.Sum256([]byte(c.Text))
-		fmt.Fprintf(&b, "#%d [%d,%d) b[%d,%d) fm=%v %s\n",
-			c.Ordinal, c.StartLine, c.EndLine, c.StartByte, c.EndByte, c.IsFrontmatter, hex.EncodeToString(h[:])[:12])
+		fmt.Fprintf(&b, "#%d [%d,%d) b[%d,%d) fm=%v closed=%v %s\n",
+			c.Ordinal, c.StartLine, c.EndLine, c.StartByte, c.EndByte, c.IsFrontmatter, c.Closed, hex.EncodeToString(h[:])[:12])
 	}
 	return b.String()
 }
@@ -113,13 +117,13 @@ const wantRuleVersion = 4
 // section always was) where RuleVersion 3 at a width of 400 made seven; #6 is the
 // long-line section, one chunk where 3 made three. There is no width in this snapshot
 // any more: the splitter takes none.
-const goldenSnapshot = `#0 [0,4) b[0,35) fm=true aa3663b4529c
-#1 [4,7) b[36,97) fm=false 4f26ab9d7bae
-#2 [7,10) b[98,137) fm=false 11953e9c95e3
-#3 [10,13) b[138,157) fm=false ba2112b52a87
-#4 [13,17) b[158,211) fm=false ffbcba690c21
-#5 [17,79) b[212,2739) fm=false 2e8c85573816
-#6 [79,81) b[2740,3250) fm=false 1a7eca837da7
+const goldenSnapshot = `#0 [0,4) b[0,35) fm=true closed=false aa3663b4529c
+#1 [4,7) b[36,97) fm=false closed=false 4f26ab9d7bae
+#2 [7,10) b[98,137) fm=false closed=false 11953e9c95e3
+#3 [10,13) b[138,157) fm=false closed=false ba2112b52a87
+#4 [13,17) b[158,211) fm=false closed=false ffbcba690c21
+#5 [17,79) b[212,2739) fm=false closed=false 2e8c85573816
+#6 [79,81) b[2740,3250) fm=false closed=false 1a7eca837da7
 `
 
 // goldenOneChunkSnapshot is the expected output for goldenOneChunkFixture: the
@@ -127,12 +131,12 @@ const goldenSnapshot = `#0 [0,4) b[0,35) fm=true aa3663b4529c
 // the prose paragraph, the list, the third paragraph, the long line — each piece after
 // the first prefixed with the heading (which the text hash reflects and the byte span
 // does not claim).
-const goldenOneChunkSnapshot = `#0 [0,3) b[0,24) fm=true 3533581b1186
-#1 [3,4) b[25,43) fm=false 0b0ac27b850e
-#2 [5,7) b[45,91) fm=false 0a2411b4345b
-#3 [8,11) b[93,139) fm=false 152961a46831
-#4 [14,15) b[143,186) fm=false 35b0f93b812b
-#5 [16,17) b[188,686) fm=false 4c4599106c1a
+const goldenOneChunkSnapshot = `#0 [0,3) b[0,24) fm=true closed=false 3533581b1186
+#1 [3,4) b[25,43) fm=false closed=false 0b0ac27b850e
+#2 [5,7) b[45,91) fm=false closed=false 0a2411b4345b
+#3 [8,11) b[93,139) fm=false closed=false 152961a46831
+#4 [14,15) b[143,186) fm=false closed=false 35b0f93b812b
+#5 [16,17) b[188,686) fm=false closed=false 4c4599106c1a
 `
 
 func TestSplitHeadingsGolden(t *testing.T) {

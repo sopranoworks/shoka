@@ -94,6 +94,17 @@ type Chunk struct {
 	EndByte       int
 	Ordinal       int
 	IsFrontmatter bool
+	// Closed is set when the chunk's ends are marks its AUTHOR made — a JSON member's
+	// delimiters, a YAML element's return to column 0 — rather than the splitter's
+	// division of a text whose sense runs across the join. An excerpt of a closed chunk
+	// does not grow past its ends; a Markdown chunk is never closed, and an excerpt of it
+	// may leave it in either direction. It is decided here, where the chunk is made,
+	// because the splitter is the one place that knows which rule produced a chunk, and
+	// it is carried with the chunk's record so that no consumer has to be told — or may
+	// ask — which format the chunk came from. The fact is stated in the chunk's terms,
+	// growth may not cross this chunk's ends, and not in the format's.
+	// reports/progress/2026-09-06-growth-stops-at-a-structured-chunk.md §2.
+	Closed bool
 }
 
 // lineStarts returns the byte offset at which each line begins, with one extra

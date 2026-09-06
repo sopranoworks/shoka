@@ -81,7 +81,7 @@ func TestDatelessIsAnAnswerAndTheZeroValueIsIt(t *testing.T) {
 func TestTheConstructorsCarryTheReferenceNotACopy(t *testing.T) {
 	f := NewFileRef("2026-08-15-a.md")
 	v := mustVec([]float64{1, 2})
-	stored, err := NewStoredChunk(f, 0, Span{EndLine: 1, EndByte: 8}, []Window{{Vec: v}}, "")
+	stored, err := NewStoredChunk(f, 0, Span{EndLine: 1, EndByte: 8}, []Window{{Vec: v}}, "", false)
 	require.NoError(t, err)
 	require.Same(t, f, stored.File(), "a stored chunk holds the reference it was handed")
 
@@ -93,7 +93,7 @@ func TestTheConstructorsCarryTheReferenceNotACopy(t *testing.T) {
 	// and the zero Chunk's accessors answer, they do not panic.
 	_, err = NewChunk(nil, Part{}, 0, "")
 	require.ErrorIs(t, err, ErrUnnamedChunk)
-	_, err = NewStoredChunk(nil, 0, Span{}, []Window{{Vec: v}}, "")
+	_, err = NewStoredChunk(nil, 0, Span{}, []Window{{Vec: v}}, "", false)
 	require.ErrorIs(t, err, ErrUnnamedChunk)
 	var zero Chunk
 	require.Empty(t, zero.Key())

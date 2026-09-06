@@ -94,7 +94,7 @@ func TestLambdaSelectionSweep(t *testing.T) {
 	for i, d := range docs {
 		ev, verr := vector.New(vecs[i+1])
 		require.NoError(t, verr)
-		ch, cerr := document.NewStoredChunk(document.NewFileRef(d.path), 0, document.Span{}, []document.Window{{Vec: ev}}, d.head)
+		ch, cerr := document.NewStoredChunk(document.NewFileRef(d.path), 0, document.Span{}, []document.Window{{Vec: ev}}, d.head, false)
 		require.NoError(t, cerr)
 		sim, serr := document.Cosine(q, ch)
 		require.NoError(t, serr)

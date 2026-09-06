@@ -22,7 +22,7 @@ func windowed(t *testing.T, path string, offsets []int, vecs ...[]float64) Chunk
 	for i, v := range vecs {
 		ws[i] = Window{Offset: offsets[i], Length: 10, Vec: mustVec(v)}
 	}
-	ch, err := NewStoredChunk(NewFileRef(path), 0, Span{EndLine: 1, EndByte: 100}, ws, "")
+	ch, err := NewStoredChunk(NewFileRef(path), 0, Span{EndLine: 1, EndByte: 100}, ws, "", false)
 	require.NoError(t, err)
 	return ch
 }
@@ -79,7 +79,7 @@ func TestMeetsKeepsTheEarliestWindowOnATie(t *testing.T) {
 // were, because nothing can.
 func TestAOneWindowChunkAnswersIdentically(t *testing.T) {
 	v := mustVec([]float64{0.3, 0.4, 0.5})
-	one, err := NewStoredChunk(NewFileRef("a.md"), 3, Span{StartLine: 2, EndLine: 3}, []Window{{Vec: v}}, "")
+	one, err := NewStoredChunk(NewFileRef("a.md"), 3, Span{StartLine: 2, EndLine: 3}, []Window{{Vec: v}}, "", false)
 	require.NoError(t, err)
 	q := mustVec([]float64{1, 1, 0})
 	met, sim, err := one.Meets(q)
@@ -128,18 +128,40 @@ func TestWordedKeepsTheRepresentative(t *testing.T) {
 func TestNewStoredChunkRequiresAnOrderedWindowSet(t *testing.T) {
 	f := NewFileRef("a.md")
 	v := mustVec([]float64{1})
-	_, err := NewStoredChunk(f, 0, Span{}, nil, "")
+	_, err := NewStoredChunk(f, 0, Span{}, nil, "", false)
 	require.ErrorIs(t, err, vector.ErrNilVector, "no windows is no vector")
-	_, err = NewStoredChunk(f, 0, Span{}, []Window{{Vec: v}, {Offset: 5}}, "")
+	_, err = NewStoredChunk(f, 0, Span{}, []Window{{Vec: v}, {Offset: 5}}, "", false)
 	require.ErrorIs(t, err, vector.ErrNilVector, "a window with no vector")
-	_, err = NewStoredChunk(f, 0, Span{}, []Window{{Offset: 3, Vec: v}}, "")
+	_, err = NewStoredChunk(f, 0, Span{}, []Window{{Offset: 3, Vec: v}}, "", false)
 	require.ErrorIs(t, err, ErrWindowOrder, "the first window must start where the part does")
-	_, err = NewStoredChunk(f, 0, Span{}, []Window{{Vec: v}, {Offset: 9, Vec: v}, {Offset: 4, Vec: v}}, "")
+	_, err = NewStoredChunk(f, 0, Span{}, []Window{{Vec: v}, {Offset: 9, Vec: v}, {Offset: 4, Vec: v}}, "", false)
 	require.ErrorIs(t, err, ErrWindowOrder, "windows are in text order")
-	_, err = NewStoredChunk(f, 0, Span{}, []Window{{Vec: v}, {Offset: -1, Vec: v}}, "")
+	_, err = NewStoredChunk(f, 0, Span{}, []Window{{Vec: v}, {Offset: -1, Vec: v}}, "", false)
 	require.ErrorIs(t, err, ErrNegativeOffset)
-	_, err = NewStoredChunk(f, 0, Span{}, []Window{{Vec: v}, {Offset: 4, Vec: v}, {Offset: 4, Vec: v}}, "")
+	_, err = NewStoredChunk(f, 0, Span{}, []Window{{Vec: v}, {Offset: 4, Vec: v}, {Offset: 4, Vec: v}}, "", false)
 	require.NoError(t, err, "two windows starting alike — a prefix clamped to 0 twice — are in order")
+}
+
+// TestClosedIsTheChunksAndEveryMakerKeepsIt (2026-09-06): closed is a fact of the part,
+// entered by the store's constructor and by nothing else, and every maker that produces a
+// chunk from a chunk — Meets, Worded — carries it; a provisional chunk, which has no ends,
+// is never closed.
+func TestClosedIsTheChunksAndEveryMakerKeepsIt(t *testing.T) {
+	v := mustVec([]float64{1, 0})
+	closed, err := NewStoredChunk(NewFileRef("a.yaml"), 2, Span{EndLine: 1, EndByte: 40}, []Window{{Length: 40, Vec: v}}, "", true)
+	require.NoError(t, err)
+	require.True(t, closed.Closed())
+	open, err := NewStoredChunk(NewFileRef("a.md"), 2, Span{EndLine: 1, EndByte: 40}, []Window{{Length: 40, Vec: v}}, "", false)
+	require.NoError(t, err)
+	require.False(t, open.Closed())
+
+	met, _, err := closed.Meets(mustVec([]float64{0, 1}))
+	require.NoError(t, err)
+	require.True(t, met.Closed(), "Meets dropped the fact")
+	require.True(t, closed.Worded("the words").Closed(), "Worded dropped the fact")
+	require.True(t, met.Worded("the words").Closed())
+	require.False(t, open.Worded("the words").Closed(), "Worded invented the fact")
+	require.False(t, provisionalOf("b.md", 0).Closed(), "a provisional chunk has no ends to be closed at")
 }
 
 // TestEachWindowIsInTextOrder is the store's view, the one exported walk: every window,

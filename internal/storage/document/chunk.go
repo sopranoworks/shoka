@@ -277,6 +277,13 @@ type Chunk struct {
 	// none. Such a chunk is a RECORD, not a candidate — a retrieval that offers it as
 	// one builds it again through this constructor, with the text it read.
 	text string
+	// closed is whether the part's ends are marks its author made, so that an excerpt
+	// of it does not grow past them (chunking.Chunk.Closed). It is a fact of the PART,
+	// decided by the splitter and stored with the record, and it is the one thing a
+	// consumer of the excerpt may ask about a boundary: never the format the part came
+	// from, which nothing on this side is told. False for every provisional chunk — a
+	// line with no extent has no ends to be closed at — and for every Markdown part.
+	closed bool
 }
 
 // NewChunk names a position in a document, and which part that position falls in when
@@ -338,8 +345,12 @@ type Window struct {
 // embedder took whole is one window at offset 0, and a part embedded as several has its
 // first at 0 by construction — and the windows are in text order.
 //
+// closed is the part's own fact (see the field): whether its ends are marks the author
+// made, which the splitter decided and the record carries. It is a parameter here and
+// nowhere else, because this is the one road by which a stored fact enters a chunk.
+//
 // The slice is taken, not copied, on the same terms as the vectors in it.
-func NewStoredChunk(file *FileRef, ordinal int, span Span, windows []Window, text string) (Chunk, error) {
+func NewStoredChunk(file *FileRef, ordinal int, span Span, windows []Window, text string, closed bool) (Chunk, error) {
 	if len(windows) == 0 {
 		return Chunk{}, fmt.Errorf("%w: %q part %d has no vector to store", vector.ErrNilVector, file.Path(), ordinal)
 	}
@@ -371,7 +382,7 @@ func NewStoredChunk(file *FileRef, ordinal int, span Span, windows []Window, tex
 	if file.Path() == "" {
 		return Chunk{}, ErrUnnamedChunk
 	}
-	return Chunk{file: file, part: part, span: span, windows: windows, text: text}, nil
+	return Chunk{file: file, part: part, span: span, windows: windows, text: text, closed: closed}, nil
 }
 
 // Worded is this same chunk carrying the words its span covers — the same file, part,
@@ -385,7 +396,7 @@ func NewStoredChunk(file *FileRef, ordinal int, span Span, windows []Window, tex
 // are added to the chunk as it stands, and nothing else about it moves — R9 holds that no
 // function writes a chunk's fields, so this is a literal in a maker, like the constructors.
 func (c Chunk) Worded(text string) Chunk {
-	return Chunk{file: c.file, part: c.part, span: c.span, windows: c.windows, rep: c.rep, text: text}
+	return Chunk{file: c.file, part: c.part, span: c.span, windows: c.windows, rep: c.rep, text: text, closed: c.closed}
 }
 
 // Meets is the chunk's similarity to a question — the best its windows score against what
@@ -417,7 +428,7 @@ func (c Chunk) Meets(q *vector.EvaluationVector) (Chunk, float64, error) {
 			best, at = sim, i
 		}
 	}
-	return Chunk{file: c.file, part: c.part, span: c.span, windows: c.windows, rep: at, text: c.text}, best, nil
+	return Chunk{file: c.file, part: c.part, span: c.span, windows: c.windows, rep: at, text: c.text, closed: c.closed}, best, nil
 }
 
 // EachWindow calls fn for every window of this chunk, in text order.
@@ -490,6 +501,12 @@ func (c Chunk) Span() Span { return c.span }
 // produced it. It is empty for a chunk decoded from an index record, which holds no
 // words — see the field.
 func (c Chunk) Text() string { return c.text }
+
+// Closed reports whether this part's ends are marks its author made, so that an excerpt
+// of it may not grow past them. It is the chunk's answer to the one boundary question a
+// consumer of the excerpt may ask; a consumer is never told the part's format, and this
+// is not it. False for a provisional chunk and for every Markdown part.
+func (c Chunk) Closed() bool { return c.closed }
 
 // Key is the file's path, which is a candidate's identity in a ranking. It is derived
 // rather than stored, on the same reasoning that keeps Candidate.Key derived: a key

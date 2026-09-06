@@ -24,7 +24,7 @@ func storedChunk(t *testing.T, path string, ordinal int, span document.Span, val
 	if err != nil {
 		t.Fatalf("fixture vector: %v", err)
 	}
-	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, span, []document.Window{{Vec: ev}}, "")
+	ch, err := document.NewStoredChunk(document.NewFileRef(path), ordinal, span, []document.Window{{Vec: ev}}, "", false)
 	if err != nil {
 		t.Fatalf("fixture chunk: %v", err)
 	}
@@ -79,14 +79,14 @@ func TestAnOldRecordIsRefusedAndNotMisread(t *testing.T) {
 	}
 
 	// What refusing prevented: the old bytes read by a length-deriving arithmetic over
-	// this header would have produced a shorter vector that still looks like one.
+	// this header would have produced a SHORTER vector that still looks like one. (Until
+	// 2026-09-06 this asserted the exact misread width; the header is 36 bytes now, which
+	// is not a whole number of floats past the old 8, so the misread would floor — what
+	// matters, and what is asserted, is that it is silent: some dimensions, fewer.)
 	misreadN := (len(old) - chunkRecHeader) / 8
-	if misreadN != len(vec)-(chunkRecHeader-8)/8 {
-		t.Fatalf("misread would give %d dimensions, expected %d — the premise has changed",
-			misreadN, len(vec)-(chunkRecHeader-8)/8)
-	}
-	if misreadN <= 0 {
-		t.Fatal("the fixture's vector is too short for the misread to be silent; use a wider one")
+	if misreadN <= 0 || misreadN >= len(vec) {
+		t.Fatalf("the misread would give %d dimensions of %d; the fixture no longer poses a silent misread",
+			misreadN, len(vec))
 	}
 
 	// And a record this build wrote round-trips, so the refusal is about the format and
@@ -156,6 +156,80 @@ func TestASchema3RecordIsRefusedAndNotMisread(t *testing.T) {
 	binary.BigEndian.PutUint32(forged[0:], chunkRecMagic)
 	if _, ok := decodeChunk(&headerArena{}, &windowArena{}, document.NewFileRef("a.md"), ord[:], forged); ok {
 		t.Fatal("a schema-3 record with a forged magic was decoded; the length check is not holding")
+	}
+}
+
+// schema4EncodeChunk is the schema-4 record layout, verbatim: the "SHK4" magic, the
+// layout word, the two spans, K and n in a 32-byte header, then K windows of offset,
+// length, floats and norm — everything this record has EXCEPT the flags word. Kept here,
+// in a test, for the reason the two older encoders are: the only way to assert that the
+// reader refuses it is to be able to write one.
+func schema4EncodeChunk(span document.Span, vec []float64, norm float64) []byte {
+	const hdr = 32
+	buf := make([]byte, hdr+windowRecHeader+len(vec)*8+8)
+	binary.BigEndian.PutUint32(buf[0:], 0x53484B34) // "SHK4"
+	binary.BigEndian.PutUint32(buf[4:], chunkRecLayout)
+	binary.BigEndian.PutUint32(buf[8:], uint32(span.StartLine))
+	binary.BigEndian.PutUint32(buf[12:], uint32(span.EndLine))
+	binary.BigEndian.PutUint32(buf[16:], uint32(span.StartByte))
+	binary.BigEndian.PutUint32(buf[20:], uint32(span.EndByte))
+	binary.BigEndian.PutUint32(buf[24:], 1)
+	binary.BigEndian.PutUint32(buf[28:], uint32(len(vec)))
+	binary.BigEndian.PutUint32(buf[hdr:], 0)              // the window's offset
+	binary.BigEndian.PutUint32(buf[hdr+4:], uint32(1382)) // its length
+	at := hdr + windowRecHeader
+	for i, f := range vec {
+		binary.LittleEndian.PutUint64(buf[at+i*8:], math.Float64bits(f))
+	}
+	binary.LittleEndian.PutUint64(buf[at+len(vec)*8:], math.Float64bits(norm))
+	return buf
+}
+
+// TestASchema4RecordIsRefusedAndNotMisread is the format break of 2026-09-06 (a flags
+// word; the chunk is closed or it is not), asserted the way the two before it are.
+//
+// # What would go wrong without it
+//
+// The schema-5 header is the schema-4 header plus one word, and that word sits exactly
+// where a schema-4 record's FIRST WINDOW OFFSET sits. A decoder that took a SHK4 record
+// at the new width would read that offset as the flags — 0 for the ordinary window, so a
+// perfectly plausible "open" — then the window's length as the next window's offset, and
+// the floats one word out of step. The cosine of a vector one word out of step is a
+// number. So the record is refused by its magic, and a record whose magic is forged is
+// refused by the length check, since a 32-byte header's total is never what a 36-byte
+// header's K and n imply.
+func TestASchema4RecordIsRefusedAndNotMisread(t *testing.T) {
+	vec := []float64{0.5, -0.25, 0.125, 1}
+	ev, err := vector.New(vec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := schema4EncodeChunk(document.Span{StartLine: 3, EndLine: 9, StartByte: 40, EndByte: 130}, vec, ev.Norm())
+	var ord [4]byte
+	binary.BigEndian.PutUint32(ord[:], 7)
+	if _, ok := decodeChunk(&headerArena{}, &windowArena{}, document.NewFileRef("a.md"), ord[:], old); ok {
+		t.Fatal("a schema-4 record was decoded; it must be refused")
+	}
+	forged := append([]byte(nil), old...)
+	binary.BigEndian.PutUint32(forged[0:], chunkRecMagic)
+	if _, ok := decodeChunk(&headerArena{}, &windowArena{}, document.NewFileRef("a.md"), ord[:], forged); ok {
+		t.Fatal("a schema-4 record with a forged magic was decoded; the length check is not holding")
+	}
+	// And the same chunk written by this build round-trips, closed and open alike.
+	for _, closed := range []bool{false, true} {
+		want, err := document.NewStoredChunk(document.NewFileRef("a.md"), 7,
+			document.Span{StartLine: 3, EndLine: 9, StartByte: 40, EndByte: 130},
+			[]document.Window{{Length: 90, Vec: ev}}, "", closed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh, ok := decodeChunk(&headerArena{}, &windowArena{}, document.NewFileRef("a.md"), ord[:], encodeChunk(want))
+		if !ok {
+			t.Fatal("a record written by this build was refused")
+		}
+		if fresh.Closed() != closed {
+			t.Fatalf("closed=%v did not round-trip: got %v", closed, fresh.Closed())
+		}
 	}
 }
 
