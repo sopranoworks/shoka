@@ -578,8 +578,9 @@ Apply to every tool unless noted:
   > The one client that parses the shape ignores unknown properties; `ExactRows`
   > exists only to keep this clause and has no other caller; its guard exists only
   > to guard it. The clause's only dependants are its own mechanism and its own
-  > test. The guard's golden detects change in the behaviour it was authored from
-  > and is **not** a record of the v1 wire bytes.
+  > test. The guard's golden detects a change from the behaviour it was authored
+  > from and is **not** a record of
+  > the v1 wire bytes.
 - **Output (`mode: "hybrid"`):** the same `matches` rows, each additionally
   carrying provenance (`match`), up to two orthogonal scores (`similarity`,
   `lexical`), a second position (`chunk_offset`) and where within that part the
@@ -617,9 +618,9 @@ Apply to every tool unless noted:
     the document's own structure closes (a JSON member, a YAML element), never
     into text the query was not measured against — up to the rune cap.
     An `exact` row's `snippet` is the substring's own context.
-    (Source: `internal/storage/document/chunk.go` (`Meets`, `WindowOffset`);
-    `internal/storage/document/excerpt.go` (`Excerpt`);
-    `internal/storage/search/answer.go` (`rows`).)
+    (Source: `pkg/document/chunk.go` (`Meets`, `WindowOffset`);
+    `pkg/document/excerpt.go` (`Excerpt`);
+    `pkg/search/answer.go` (`rows`).)
   - <a id="clause-search-lexical"></a>
     `lexical` — the file's BM25 score for the query's **terms**. Unbounded, so
     comparable only against other `lexical` values for the same query. Absent when
@@ -654,8 +655,8 @@ Apply to every tool unless noted:
     - The web UI's search (the `SEARCH_RESULT` frame) carries the same rows;
       that frame is `mode:"exact"`-only, so the field is absent there, and
       the web client does **not** render it.
-    (Source: `internal/storage/search/spread.go` (`resemblance`);
-    `internal/storage/search/answer.go` (`MakeResult`).)
+    (Source: `pkg/search/spread.go` (`resemblance`);
+    `pkg/search/answer.go` (`MakeResult`).)
   - **Ordering** has **three tiers**, in this order:
     1. **ranked** — the rows reciprocal-rank fusion of the similarity ranking and
        the lexical ranking placed, in RRF order. Two signals agreeing outranks one
@@ -667,7 +668,7 @@ Apply to every tool unless noted:
 
     When **no row carries a lexical signal at all** there is nothing to fuse, and
     the scored rows are ordered by **similarity alone** rather than by RRF.
-    (Source: `internal/storage/search/answer.go` (`orderByRanking`).)
+    (Source: `pkg/search/answer.go` (`orderByRanking`).)
   - <a id="clause-search-superset"></a>
     **Substring matches are never dropped by `limit`**, so hybrid recall is a strict
     superset of exact recall: `limit` bounds the non-substring additions only, and the
@@ -675,9 +676,9 @@ Apply to every tool unless noted:
     `mode: "exact"` has. What both modes now have is that ceiling — see `truncated`.
     > **This is a promise, not merely a consequence.** Half of it is architecture:
     > both modes raise the same substring derivation with the same single exported
-    > ceiling (`internal/storage/search/field.go` (`PhraseSeats`)), so there are not
+    > ceiling (`pkg/search/field.go` (`PhraseSeats`)), so there are not
     > two numbers that could drift apart. The other half is one conditional:
-    > `internal/storage/search/candidates.go` (`arranged`) counts a row against
+    > `pkg/search/candidates.go` (`arranged`) counts a row against
     > `limit` only when the row is not `exempt`, and a row the substring walk found
     > is exempt — nothing structural stops that condition being deleted. A statement
     > a client may rely on, half of which is held by a single condition, is a
@@ -765,11 +766,10 @@ Apply to every tool unless noted:
   - `mode:"exact"` never carries it (that mode never embeds, so no row carries
     a value to measure), which keeps the exact-mode output shape unchanged.
   - The web UI's `SEARCH_RESULT` frame carries the field structurally; that
-    frame's route is `mode:"exact"`-only today, so it is absent there, and the
-    web client does **not** render it — stated plainly rather than left as a
-    wired field nobody shows.
-  (Source: `internal/storage/search/spread.go` (`spreadOf`);
-  `internal/storage/search/answer.go` (`MakeResult`);
+    frame's route is `mode:"exact"`-only, so it is absent there, and the
+    web client does **not** render it.
+  (Source: `pkg/search/spread.go` (`spreadOf`);
+  `pkg/search/answer.go` (`MakeResult`);
   `internal/tools/discovery.go` (`SearchFilesHandler`).)
 <a id="clause-search-truncated"></a>
 
@@ -802,8 +802,8 @@ Apply to every tool unless noted:
   (Source: `internal/tools/discovery.go` (`SearchFilesHandler`);
   `internal/storage/discovery.go` (`SearchFiles`);
   `internal/storage/hybrid_search.go` (`SearchFilesHybrid`);
-  `internal/storage/search/candidates.go` (`C.admit`, `C.Then`);
-  `internal/storage/search/rrf.go` (`C.RRF`).)
+  `pkg/search/candidates.go` (`C.admit`, `C.Then`);
+  `pkg/search/rrf.go` (`C.RRF`).)
 - **Side effects:** none. `hybrid` embeds the query **once**; `exact` never
   embeds.
 
@@ -1281,8 +1281,8 @@ Apply to every tool unless noted:
     the three, and a numeric override, a fourth band or a per-embedder table would each
     claim a precision the quantity does not have. The product holds no cosine threshold
     of its own.
-  (Source: `internal/storage/search/band.go` (`Band`, `ParseBand`, `Floor`);
-  `internal/storage/search/question.go` (`AtBand`); `internal/storage/corpus.go`
+  (Source: `pkg/search/band.go` (`Band`, `ParseBand`, `Floor`);
+  `pkg/search/question.go` (`AtBand`); `internal/storage/corpus.go`
   (`Meanings`); `internal/storage/hybrid_search.go` (`SearchFilesForAnswer`);
   `internal/librariansrc/corpus.go` (`Corpus`); `internal/tools/librarian.go`
   (`AskTheLibrarianInput`).)

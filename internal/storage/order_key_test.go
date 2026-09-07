@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sopranoworks/shoka/internal/storage/recency"
+	"github.com/sopranoworks/shoka/pkg/recency"
 	"github.com/sopranoworks/shoka/internal/storage/wal"
 )
 

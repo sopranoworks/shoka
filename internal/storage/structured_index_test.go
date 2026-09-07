@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/chunking"
-	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/document"
 )
 
 // A JSON and a YAML document each divide by their format's rule, through the real write

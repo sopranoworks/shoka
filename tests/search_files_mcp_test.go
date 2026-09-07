@@ -11,7 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/vector"
@@ -25,8 +25,8 @@ import (
 //
 // docs/contracts/mcp-v1.md § 4.12 makes promises about this tool's WIRE SHAPE —
 // which fields are present, which are omitted, and what an omission means.
-// Tests of the handler (internal/tools) and of the derivation (internal/storage/search)
-// do not cover the boundary between them and a client, and
+// Tests of the handler (internal/tools) and of the derivation (pkg/search) do
+// not cover the boundary between them and a client, and
 // that is exactly where the promises live: `snippet` omitted for a filename-only
 // match, `offset` omitted at 0, `chunk_offset` absent meaning "no position was
 // determined" rather than line 0 — every one of them is a statement about

@@ -31,7 +31,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/vector"
@@ -41,7 +41,7 @@ import (
 // endpoint: the order that comes out of the door is the order of the scores the
 // endpoint itself returned, under the stage's own rule. The offline side of the
 // same rule — every position, the pool bound, the unscored-candidate rule — is
-// held beside the stage (internal/storage/search/stages_arithmetic_test.go) and on
+// held beside the stage (pkg/search/stages_arithmetic_test.go) and on
 // the reranker land (libbench stages_lands_test.go); this rung is the one thing
 // only the deployment can answer: that the CONFIGURED judge's verdicts reach the
 // order, unmangled, through the real door.
@@ -145,11 +145,11 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 	require.NoError(t, s.CreateProject("ns", "rerankgate"), "CreateProject")
 	docs := map[string]string{
-		"notes/lunch.md":          "The cafeteria rotates its lunch menu weekly, repository of soups and layout of trays decided by the kitchen.",
-		"notes/colours.md":        "The office walls are painted in bare neutral colours, stored decision from the facilities survey.",
-		"notes/travel.md":         "Travel bookings are stored in the shared calendar, and the layout of the itinerary is decided per trip.",
-		"notes/naming.md":         "Service naming follows the repository conventions; a bare name is rejected by the linter.",
-		"notes/backup.md":         "Backups are stored nightly; the repository layout of the backup volume is decided by the operators.",
+		"notes/lunch.md":        "The cafeteria rotates its lunch menu weekly, repository of soups and layout of trays decided by the kitchen.",
+		"notes/colours.md":      "The office walls are painted in bare neutral colours, stored decision from the facilities survey.",
+		"notes/travel.md":       "Travel bookings are stored in the shared calendar, and the layout of the itinerary is decided per trip.",
+		"notes/naming.md":       "Service naming follows the repository conventions; a bare name is rejected by the linter.",
+		"notes/backup.md":       "Backups are stored nightly; the repository layout of the backup volume is decided by the operators.",
 		"design/sample-layout.md": "Harbor repositories are stored bare, and that is decided in the storage layer's repository layout, documented here.",
 	}
 	for path, content := range docs {

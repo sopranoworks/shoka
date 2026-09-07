@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/document"
 )
 
 // phraseFound is what a substring walk hands the gate: a document, the line the words

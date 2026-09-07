@@ -33,7 +33,7 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 

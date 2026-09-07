@@ -11,7 +11,7 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/sopranoworks/shoka/internal/storage/index"
-	"github.com/sopranoworks/shoka/internal/storage/recency"
+	"github.com/sopranoworks/shoka/pkg/recency"
 )
 
 // The index repair worker: a periodic single-goroutine sweep like StartDriftScan and

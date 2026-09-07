@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sopranoworks/shoka/internal/storage/recency"
+	"github.com/sopranoworks/shoka/pkg/recency"
 )
 
 // TestASearchDoesNotDeadlockAgainstAConcurrentWrite is the deadlock, made a test.

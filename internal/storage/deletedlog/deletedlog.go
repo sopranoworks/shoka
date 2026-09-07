@@ -36,7 +36,7 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/document"
 )
 
 // DeletedRecord is the per-path record of a currently-deleted file. DeletionCommit

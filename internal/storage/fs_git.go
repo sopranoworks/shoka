@@ -24,7 +24,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/filelock"
 	"github.com/sopranoworks/shoka/internal/storage/index"
 	"github.com/sopranoworks/shoka/internal/storage/nsregistry"
-	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/internal/storage/wal"
 	"github.com/sopranoworks/shoka/internal/storage/walworker"
@@ -490,6 +490,10 @@ func (s *FSGitStorage) SetChangeHandler(h ChangeHandler) { s.changeHandler = h }
 // rerank_provider and no rerank_url has no judge, the owner installs nil, and
 // search.rerank returns the fused order untouched. That is the shipped behaviour and a
 // supported configuration, not a degraded one.
+//
+// Any llm.Ranker satisfies search.Judge; the interface is declared in
+// pkg/search because the dependency cannot run the other way (Anchor 4,
+// internal/archlint/pkg_module_boundary_test.go).
 func (s *FSGitStorage) SetRerankJudge(j search.Judge) {
 	s.vecMu.Lock()
 	s.rerankJ = j

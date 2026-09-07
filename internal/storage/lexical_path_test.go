@@ -9,8 +9,8 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/chunking"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/recency"
+	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/recency"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

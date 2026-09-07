@@ -11,10 +11,10 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 )
 
-// The excerpt grows toward the higher-scoring neighbour, through the door. The walk
-// itself is pinned on the chunk (internal/storage/document, excerpt_test.go); these hold
-// that what the door hands a reader IS the walk's answer: the winner's text where the
-// winner is not the head, and a crossing where the parts are open.
+// The excerpt grows toward the higher-scoring neighbour, through the door. The walk itself
+// is pinned on the chunk (pkg/document, excerpt_test.go); these hold that what the door
+// hands a reader IS the walk's answer: the winner's text where the winner is not the head,
+// and a crossing where the parts are open.
 
 // TestExcerpt_TheWinnersTextReachesTheRow: a chunk whose winning index is not its first
 // yields, on the wire, an excerpt that begins with the winner's own text at its pointer
@@ -77,7 +77,7 @@ func head(s string, n int) string {
 // reaches a MEANING row rather than a substring hit, whose snippet is a different thing.
 // A section's text is its own source bytes, which no question can equal without also
 // being a substring; the walk across sections is pinned on the chunk
-// (internal/storage/document) and over real chunks (internal/chunking).
+// (pkg/document) and over real chunks (internal/chunking).
 func TestExcerpt_MarkdownCrossesThePartBoundary(t *testing.T) {
 	e := &limitedEmbedder{maxTokens: 4000, bytesPerToken: 3, dims: 8}
 	long := strings.Repeat("The long paragraph carries the argument the short one only names. ", 8)

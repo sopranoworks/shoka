@@ -29,7 +29,7 @@ var ErrEmptyQuery = errors.New("document: query has no text")
 //
 // On the same grounds Chunk and Cosine live here: the lowest layer every consumer
 // reaches, and no lower. The store (internal/storage) asks with it and the search
-// path (internal/storage/search) measures against it; the path cannot import
+// path (pkg/search) measures against it; the path cannot import
 // storage back, and the floor they share is this package. A package below this
 // one would be lower than any consumer requires — and it would split the two
 // operand types of one comparison across two packages while the comparison and

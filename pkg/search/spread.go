@@ -3,7 +3,7 @@ package search
 import (
 	"math"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/document"
 )
 
 // How spread out the answer is: each row says how alike it is to the rows ABOVE

@@ -13,8 +13,8 @@ import (
 	"unicode"
 
 	"github.com/sopranoworks/shoka/internal/storage/index"
-	"github.com/sopranoworks/shoka/internal/storage/recency"
-	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/pkg/recency"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
 
 // Term-level lexical scoring (BM25), the signal a substring match over the whole
