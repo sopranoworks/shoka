@@ -31,9 +31,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -132,7 +132,7 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 				"an empty key here means someone emptied it rather than that none is known",
 			backend.Source, backend.Source), unchecked)
 	}
-	ce := crossEncoderJudge(t, backend.RerankURL, backend.RerankModel)
+	ce := crossEncoderService(t, backend.RerankURL, backend.RerankModel)
 	require.NotNil(t, ce, "a non-empty rerank_url constructs the cross-encoder")
 
 	// A small store the search retrieves from OFFLINE — the judge is this gate's
@@ -145,11 +145,11 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 	require.NoError(t, s.CreateProject("ns", "rerankgate"), "CreateProject")
 	docs := map[string]string{
-		"notes/lunch.md":        "The cafeteria rotates its lunch menu weekly, repository of soups and layout of trays decided by the kitchen.",
-		"notes/colours.md":      "The office walls are painted in bare neutral colours, stored decision from the facilities survey.",
-		"notes/travel.md":       "Travel bookings are stored in the shared calendar, and the layout of the itinerary is decided per trip.",
-		"notes/naming.md":       "Service naming follows the repository conventions; a bare name is rejected by the linter.",
-		"notes/backup.md":       "Backups are stored nightly; the repository layout of the backup volume is decided by the operators.",
+		"notes/lunch.md":          "The cafeteria rotates its lunch menu weekly, repository of soups and layout of trays decided by the kitchen.",
+		"notes/colours.md":        "The office walls are painted in bare neutral colours, stored decision from the facilities survey.",
+		"notes/travel.md":         "Travel bookings are stored in the shared calendar, and the layout of the itinerary is decided per trip.",
+		"notes/naming.md":         "Service naming follows the repository conventions; a bare name is rejected by the linter.",
+		"notes/backup.md":         "Backups are stored nightly; the repository layout of the backup volume is decided by the operators.",
 		"design/sample-layout.md": "Harbor repositories are stored bare, and that is decided in the storage layer's repository layout, documented here.",
 	}
 	for path, content := range docs {
@@ -182,7 +182,7 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 
 	// The live judge, through the stage's own seam.
 	rec := &recordingCrossEncoder{ce: ce}
-	s.SetRerankJudge(rec)
+	s.SetRerankJudge(search.Sending(rec))
 	defer s.SetRerankJudge(nil)
 
 	after, err := s.SearchFilesHybrid(context.Background(), "ns", "rerankgate", question, "content", 10, "", "")
@@ -252,6 +252,9 @@ func matchPaths(ms []storage.SearchMatch) []string {
 	return out
 }
 
-// The seam's shape is the stage's contract: the wrapper above must BE a
-// search.Judge, and a compile-time statement keeps that from drifting silently.
-var _ search.Judge = (*recordingCrossEncoder)(nil)
+// The seam's shape is the SERVICE's contract: the wrapper above stands in for a ranking
+// service, so it must BE a search.Passages — the seam llm.Ranker satisfies and the one
+// search.Sending turns a set of candidates into. A compile-time statement keeps that from
+// drifting silently. It used to say search.Judge, when the stage's own seam and the
+// service's were one shape; they are two now, and this wrapper is the service's.
+var _ search.Passages = (*recordingCrossEncoder)(nil)

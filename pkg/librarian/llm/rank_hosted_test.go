@@ -487,6 +487,26 @@ func TestNewRanker_RefusesWhatItCannotBuild(t *testing.T) {
 	}
 }
 
+// TestNewRanker_RefusesSelfBecauseItIsNotARankingService. `self` is a value of
+// `librarian.rerank_provider` and it is not one of RankProviders: the judge it names
+// ranks with the deployment's own chat model and embedder, reads the candidates' own
+// vectors, and is therefore built where the candidates are (pkg/search) rather than in
+// the ranking role.
+//
+// The refusal names WHY rather than reporting an unknown word, because a configuration
+// that says `self` is not a typo — it is a correct configuration reaching the wrong
+// constructor, and the message is what tells the two apart.
+func TestNewRanker_RefusesSelfBecauseItIsNotARankingService(t *testing.T) {
+	_, err := NewRanker(LLMConfig{Provider: RankProviderSelf})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), RankProviderSelf)
+	assert.Contains(t, err.Error(), "not a ranking service")
+	assert.Contains(t, err.Error(), "pkg/search")
+
+	assert.NotContains(t, RankProviders(), RankProviderSelf,
+		"it is not one of the ranking services, and nothing that lists them may offer it")
+}
+
 // TestRankError_ClassifiesByStatus is the classifier's reading of the role's own errors.
 func TestRankError_ClassifiesByStatus(t *testing.T) {
 	assert.Equal(t, HealthUnreachable, classifyError(&RankError{Provider: "voyage", StatusCode: 503}).Kind)

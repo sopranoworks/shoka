@@ -276,6 +276,66 @@ func TestRerankProvider_EachProvidersRequiredKeyIsRefusedAtLoad(t *testing.T) {
 // TestRerankProvider_IsValidatedWhateverTheChatToolIs: the judge applies to every search,
 // with the librarian off and no classifier included, so its keys are checked in that cell
 // too — the way the classifier's are checked alone in its own.
+// TestRerankProviderSelf_NeedsTheVectorsAndOwnsItsOwnKey. `self` ranks by the cosine
+// between the hypothetical answer and the vectors the INDEX measured, so a deployment
+// with no embedder has nothing for it to compare against — a configuration fact, known at
+// load, refused there rather than degrading every search. And `rerank_chat_provider` is
+// that provider's alone, the way `rerank_project` is google's.
+func TestRerankProviderSelf_NeedsTheVectorsAndOwnsItsOwnKey(t *testing.T) {
+	on := func() ClassifierConfig {
+		return ClassifierConfig{Enabled: true, EmbeddingModel: "embed-m"}
+	}
+
+	t.Run("it is a judge, and it is never inferred", func(t *testing.T) {
+		c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "self", Classifier: on()}
+		require.NoError(t, c.Validate())
+		assert.True(t, c.JudgeConfigured())
+		assert.Equal(t, "self", c.ResolvedRerankProvider())
+
+		// A chat model and an embedder do NOT make a self judge. Absent is still
+		// crossencoder, and with no address that is no judge at all.
+		implied := LLMConfig{Provider: "openai", Model: "m", Classifier: on()}
+		require.NoError(t, implied.Validate())
+		assert.False(t, implied.JudgeConfigured(),
+			"a deployment does not acquire a judge it never asked for")
+	})
+
+	t.Run("without an enabled classifier it is refused at load", func(t *testing.T) {
+		c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "self"}
+		err := c.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "classifier.enabled")
+	})
+
+	t.Run("rerank_chat_provider is self's alone", func(t *testing.T) {
+		c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "voyage",
+			RerankModel: "rerank-2.5", RerankChatProvider: "openai"}
+		err := c.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "rerank_chat_provider")
+	})
+
+	t.Run("and it must name a chat style", func(t *testing.T) {
+		c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "self",
+			RerankChatProvider: "voyage", Classifier: on()}
+		err := c.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "rerank_chat_provider")
+
+		ok := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "self",
+			RerankChatProvider: "gemini", Classifier: on()}
+		require.NoError(t, ok.Validate(), "a chat style is what the writer takes")
+	})
+
+	t.Run("rerank_project has no meaning for it", func(t *testing.T) {
+		c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "self",
+			RerankProject: "p", Classifier: on()}
+		err := c.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "rerank_project")
+	})
+}
+
 func TestRerankProvider_IsValidatedWhateverTheChatToolIs(t *testing.T) {
 	off := false
 	c := baseValidConfig()

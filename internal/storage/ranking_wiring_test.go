@@ -77,7 +77,13 @@ func TestNewlyWrittenFileIsFindableBySubstringAndByBM25(t *testing.T) {
 // rows_pins_test.go, together with the case a reversal cannot make: a document the
 // RETRIEVAL puts last and the judge scores highest opens the answer.
 
-// judgeFunc adapts a function to search.Judge.
+// judgeFunc adapts a function to search.Passages — the ranking SERVICE's seam, a query
+// and passages in and a score per passage out.
+//
+// It does not adapt one to search.Judge. The stage's seam is
+// the candidates now (search.Judge, Rank over []Candidate), and a stand-in for a ranking
+// service is a stand-in for a SERVICE: it is installed the way a real one is, through
+// search.Sending, which is the one place a set becomes the request such a service takes.
 type judgeFunc func(ctx context.Context, query string, passages []string) ([]float64, error)
 
 func (f judgeFunc) Rerank(ctx context.Context, query string, passages []string) ([]float64, error) {

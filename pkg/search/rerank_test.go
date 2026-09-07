@@ -11,23 +11,55 @@ import (
 	"github.com/sopranoworks/shoka/pkg/document"
 )
 
-// fakeJudge stands in for a cross-encoder. It records what it was asked so the
-// tests can assert the request shape as well as the response handling.
+// fakeJudge stands in for a ranking judge. It records what it was asked — the phrase, the
+// candidates themselves, and the words it would have sent a service — so the tests can
+// assert the request shape as well as the response handling.
+//
+// It used to implement the old seam, `Rerank(ctx, query string, passages []string)
+// ([]float64, error)`, and hand back one number per passage. That seam could not show a
+// judge what it was ranking and could not express a verdict about SOME of the candidates,
+// so it is Judge now. `scores` is still one number per candidate in the order they were
+// given — which is what every assertion written against the old seam was about — and
+// `verdict` is what the old shape had no way to say.
 type fakeJudge struct {
 	scores   []float64
+	verdict  []Score
 	err      error
 	calls    int
 	gotQuery string
 	gotPass  []string
+	gotCands []Candidate
 }
 
-func (f *fakeJudge) Rerank(_ context.Context, query string, passages []string) ([]float64, error) {
+func (f *fakeJudge) Rank(_ context.Context, phrase string, cs []Candidate) ([]Score, error) {
 	f.calls++
-	f.gotQuery, f.gotPass = query, passages
+	f.gotQuery, f.gotCands = phrase, cs
+	f.gotPass = nil
+	for _, it := range cs {
+		f.gotPass = append(f.gotPass, it.Chunk().Text())
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
-	return f.scores, nil
+	if f.verdict != nil {
+		return f.verdict, nil
+	}
+	out := make([]Score, len(f.scores))
+	for i, v := range f.scores {
+		out[i] = Score{At: i, Value: v}
+	}
+	return out, nil
+}
+
+// judged installs a judge on a fixture's corpus. The stage reaches its judge through CTX
+// — the field, whose corpus answers Judge() — rather than taking one as an argument, so a
+// test that wants a judge puts it where the shipped path finds it.
+func judged(t *testing.T, c C, j Judge) C {
+	t.Helper()
+	tc, ok := c.q.in.corpus.(*testCorpus)
+	require.True(t, ok, "the fixture's corpus is the one this helper installs on")
+	tc.judge = j
+	return c
 }
 
 // rerankFixture opens a field wide enough for the keys it is given and seats them,
@@ -63,7 +95,7 @@ func TestRerank_PromotesTheJudgesPicksAndKeepsTheRest(t *testing.T) {
 	// The judge likes the tail. Only the top rerankPicks are promoted.
 	j := &fakeJudge{scores: []float64{1, 2, 3, 4, 5, 6, 7}}
 
-	out, res := c.rerank(context.Background(), j)
+	out, res := judged(t, c, j).rerank(context.Background())
 	require.Equal(t, 1, res.Calls)
 	require.Equal(t, 0, res.Degraded)
 	require.NoError(t, res.Err)
@@ -87,7 +119,7 @@ func TestRerank_EqualScoresReproduceTheInputRanking(t *testing.T) {
 	c := rerankFixture(t, "a.md", "b.md", "c.md", "d.md")
 	j := &fakeJudge{scores: []float64{0.5, 0.5, 0.5, 0.5}}
 
-	out, res := c.rerank(context.Background(), j)
+	out, res := judged(t, c, j).rerank(context.Background())
 	require.Equal(t, 0, res.Degraded)
 	require.Equal(t, c.Keys(), out.Keys())
 }
@@ -103,21 +135,48 @@ func TestRerank_AJudgeThatRefusesKeepsTheCallersOrder(t *testing.T) {
 	t.Run("the judge errors", func(t *testing.T) {
 		c := rerankFixture(t, "a.md", "b.md", "c.md")
 		j := &fakeJudge{err: boom}
-		out, res := c.rerank(context.Background(), j)
+		out, res := judged(t, c, j).rerank(context.Background())
 		require.Equal(t, c.Keys(), out.Keys())
 		require.Equal(t, 1, res.Calls)
 		require.Equal(t, 1, res.Degraded)
 		require.ErrorIs(t, res.Err, boom, "the reason survives for the trace")
 	})
 
-	t.Run("the judge scores the wrong number of passages", func(t *testing.T) {
+	// It used to assert that a verdict of two scores for three passages is a degrade,
+	// under a seam where a verdict was one dense []float64 and a short one could only be
+	// a mistake. A judge may now say something about SOME of the candidates — the
+	// hypothetical judge scores what the vector index measured and nothing else — so a
+	// short verdict is no longer wrong by itself. What is still wrong, and what this
+	// re-pins, is a verdict that is not ABOUT the set it was asked about. The service
+	// providers' count check did not go away: it moved to where the promise is, and
+	// TestSending_RefusesAServiceThatScoresTheWrongNumber holds it.
+	t.Run("the judge names a candidate it was not given", func(t *testing.T) {
 		c := rerankFixture(t, "a.md", "b.md", "c.md")
-		j := &fakeJudge{scores: []float64{1, 2}}
-		out, res := c.rerank(context.Background(), j)
+		j := &fakeJudge{verdict: []Score{{At: 0, Value: 1}, {At: 7, Value: 2}}}
+		out, res := judged(t, c, j).rerank(context.Background())
 		require.Equal(t, c.Keys(), out.Keys())
 		require.Equal(t, 1, res.Calls)
 		require.Equal(t, 1, res.Degraded)
-		require.Error(t, res.Err)
+		require.ErrorContains(t, res.Err, "scored candidate 7 of 3")
+	})
+
+	t.Run("the judge names one twice", func(t *testing.T) {
+		c := rerankFixture(t, "a.md", "b.md", "c.md")
+		j := &fakeJudge{verdict: []Score{{At: 1, Value: 1}, {At: 1, Value: 2}}}
+		out, res := judged(t, c, j).rerank(context.Background())
+		require.Equal(t, c.Keys(), out.Keys())
+		require.Equal(t, 1, res.Degraded)
+		require.ErrorContains(t, res.Err, "scored candidate 1 twice")
+	})
+
+	t.Run("the judge scores none of them", func(t *testing.T) {
+		c := rerankFixture(t, "a.md", "b.md", "c.md")
+		j := &fakeJudge{verdict: []Score{}}
+		out, res := judged(t, c, j).rerank(context.Background())
+		require.Equal(t, c.Keys(), out.Keys())
+		require.Equal(t, 1, res.Degraded)
+		require.ErrorContains(t, res.Err, "scored none of 3 candidates",
+			"a judge that ranked nothing did not rank, and the verdict is not cached")
 	})
 }
 
@@ -134,7 +193,7 @@ func TestRerank_JudgeNotReproducibleIsADegradeAndNotAnOrdering(t *testing.T) {
 	c := rerankFixture(t, "a.md", "b.md", "c.md")
 	j := &fakeJudge{err: errNotReproducible}
 
-	out, res := c.rerank(context.Background(), j)
+	out, res := judged(t, c, j).rerank(context.Background())
 	require.Equal(t, c.Keys(), out.Keys(), "the retrieval order stands")
 	require.Equal(t, 1, res.Degraded)
 	require.ErrorIs(t, res.Err, errNotReproducible)
@@ -146,13 +205,13 @@ func TestRerank_JudgeNotReproducibleIsADegradeAndNotAnOrdering(t *testing.T) {
 func TestRerank_NothingToRank(t *testing.T) {
 	c := rerankFixture(t, "a.md", "b.md", "c.md")
 
-	out, res := c.rerank(context.Background(), nil)
+	out, res := c.rerank(context.Background())
 	require.Equal(t, c.Keys(), out.Keys())
 	require.Equal(t, RerankOutcome{}, res)
 
 	one := rerankFixture(t, "a.md")
 	j := &fakeJudge{scores: []float64{1}}
-	out, res = one.rerank(context.Background(), j)
+	out, res = judged(t, one, j).rerank(context.Background())
 	require.Equal(t, one.Keys(), out.Keys())
 	require.Equal(t, RerankOutcome{}, res)
 	require.Equal(t, 0, j.calls)
@@ -160,7 +219,7 @@ func TestRerank_NothingToRank(t *testing.T) {
 	// A set with no field has no corpus to ask for a passage, so it is not an
 	// attempt either — the same shape as a nil judge, and the state a zero C is in.
 	var none C
-	out, res = none.rerank(context.Background(), j)
+	out, res = none.rerank(context.Background())
 	require.Equal(t, 0, out.Len())
 	require.Equal(t, RerankOutcome{}, res)
 	require.Equal(t, 0, j.calls)
@@ -185,7 +244,7 @@ func TestTheJudgeIsShownWhatTheAnswerCanHoldAndNoMore(t *testing.T) {
 
 	scores := make([]float64, limit)
 	j := &fakeJudge{scores: scores}
-	out, res := c.rerank(context.Background(), j)
+	out, res := judged(t, c, j).rerank(context.Background())
 	require.Equal(t, 0, res.Degraded, "the pool and the score list must agree in length")
 	require.Len(t, j.gotPass, limit,
 		"the answer offers ten rows, so ten is what the judge is shown — the other five cannot reach a reader")
@@ -198,7 +257,7 @@ func TestRerank_ResultCarriesTheGuarantee(t *testing.T) {
 	c := rerankFixture(t, "a.md", "b.md", "c.md")
 	j := &fakeJudge{scores: []float64{1, 3, 2}}
 
-	out, _ := c.rerank(context.Background(), j)
+	out, _ := judged(t, c, j).rerank(context.Background())
 	require.Equal(t, []string{"b.md", "c.md", "a.md"}, out.Keys())
 
 	sel, err := out.MMR(1.0, 0)

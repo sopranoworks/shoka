@@ -136,7 +136,7 @@ func TestAblationLive(t *testing.T) {
 		// baseline trajectory shape reported under the wrong name.
 		if cfg.RerankURL != "" {
 			probeCtx, probeCancel := context.WithTimeout(context.Background(), time.Minute)
-			probe, perr := crossEncoderJudge(t, cfg.RerankURL, cfg.RerankModel).
+			probe, perr := crossEncoderService(t, cfg.RerankURL, cfg.RerankModel).
 				Rerank(probeCtx, "probe", []string{"alpha", "beta"})
 			probeCancel()
 			require.NoError(t, perr, "arm %s: reranker at %s did not answer — nothing is substituted for it",
