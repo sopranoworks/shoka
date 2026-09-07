@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
+	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

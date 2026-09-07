@@ -8,9 +8,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sopranoworks/shoka/pkg/doctime"
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/recency"
-	"github.com/sopranoworks/shoka/pkg/doctime"
 )
 
 // How often step 2 runs, counted rather than claimed.

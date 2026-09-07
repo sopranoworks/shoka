@@ -11,10 +11,10 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/chunking"
-	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/internal/storage/index"
-	"github.com/sopranoworks/shoka/pkg/recency"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
+	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/recency"
 	"github.com/stretchr/testify/require"
 )
 

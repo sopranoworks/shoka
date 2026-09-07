@@ -8,10 +8,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sopranoworks/shoka/internal/storage/wal"
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/recency"
 	"github.com/sopranoworks/shoka/pkg/search"
-	"github.com/sopranoworks/shoka/internal/storage/wal"
 )
 
 // markComplete forces the commit-times completeness marker, so a fixture that then edits
