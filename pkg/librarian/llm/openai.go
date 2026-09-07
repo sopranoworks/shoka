@@ -218,7 +218,7 @@ func (e *openaiEmbedder) statedInputCapacity(ctx context.Context) InputCapacity 
 
 func (e *openaiEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	// The ceiling starts HERE, when the request is issued, and not when the caller asked
-	// for it: a wait in the embedder's queue (embedqueue.go) is bounded by the caller's
+	// for it: a wait in the embedding pool (pool.go) is bounded by the caller's
 	// context alone, and a request that had to wait its turn still gets the whole ceiling.
 	rctx, cancel := requestBound(ctx, e.requestTimeout)
 	defer cancel()

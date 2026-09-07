@@ -459,5 +459,5 @@ func sameModel(a, b string) bool {
 // is exported for the librarian package's hermetic tests; nothing in production
 // calls it.
 func NewOpenAICompatibleForTest(baseURL, model string) Client {
-	return newOpenAIClient(LLMConfig{Provider: ProviderOpenAI, BaseURL: baseURL, Model: model})
+	return pooled(newOpenAIClient(LLMConfig{Provider: ProviderOpenAI, BaseURL: baseURL, Model: model}))
 }

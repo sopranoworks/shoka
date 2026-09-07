@@ -811,16 +811,84 @@ func TestResolveClassifierCarriesTheInFlightCountToTheSeam(t *testing.T) {
 	t.Run("a declared count reaches the seam unchanged", func(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian.Classifier.InFlight = 5
-		require.Equal(t, 5, o.ResolveClassifier(cfg).EmbedInFlight,
+		require.Equal(t, 5, o.ResolveClassifier(cfg).InFlight,
 			"ResolveClassifier dropped librarian.classifier.in_flight; NewEmbedder would then "+
 				"start the default number of consumers whatever the operator set")
 	})
 
 	t.Run("an absent count is the argued default, not zero", func(t *testing.T) {
 		cfg := &config.Config{}
-		got := o.ResolveClassifier(cfg).EmbedInFlight
+		got := o.ResolveClassifier(cfg).InFlight
 		require.Equal(t, llm.DefaultEmbedInFlight, got,
 			"an absent key reached the seam as %d; the owner resolves it to llm.DefaultEmbedInFlight", got)
+	})
+}
+
+// TestResolveCarriesTheChatInFlightCountToTheSeam (2026-09-07, the request pool) is the
+// same hop for the chat role's key: `librarian.in_flight` reaches LLMConfig.InFlight on
+// the chat client's configuration, and an absent one reaches it as llm.DefaultChatInFlight.
+func TestResolveCarriesTheChatInFlightCountToTheSeam(t *testing.T) {
+	o, _, _, _ := owned(t)
+
+	t.Run("a declared count reaches the seam unchanged", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.Librarian.InFlight = 4
+		require.Equal(t, 4, o.Resolve(cfg).InFlight,
+			"Resolve dropped librarian.in_flight; NewClient would then size the chat pool at "+
+				"its default whatever the operator set")
+	})
+
+	t.Run("an absent count is the argued default, not zero", func(t *testing.T) {
+		cfg := &config.Config{}
+		got := o.Resolve(cfg).InFlight
+		require.Equal(t, llm.DefaultChatInFlight, got,
+			"an absent key reached the seam as %d; the owner resolves it to llm.DefaultChatInFlight", got)
+	})
+
+	t.Run("the chat key does not move the embedder's", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.Librarian.InFlight = 4
+		require.Equal(t, llm.DefaultEmbedInFlight, o.ResolveClassifier(cfg).InFlight,
+			"librarian.in_flight reached the embedding role: the three keys are three bounds")
+	})
+}
+
+// TestResolveJudgeCarriesTheRerankInFlightCountToTheSeam (2026-09-07) is the hop for the
+// third key: `librarian.rerank_in_flight` reaches the judge's resolved configuration
+// unchanged, an absent one reaches it as llm.DefaultRerankInFlight, and neither moves the
+// chat or embedding seam. That the count then reaches the pool is pinned where the
+// constructor is (pkg/librarian, TestCrossEncoder_RankingsInFlightReachesThePool); that
+// the owner is the only caller of the constructor is internal/archlint's.
+func TestResolveJudgeCarriesTheRerankInFlightCountToTheSeam(t *testing.T) {
+	o, _, _, _ := owned(t)
+
+	t.Run("a declared count reaches the seam unchanged", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.Librarian.RerankURL = "http://127.0.0.1:1/v1/rerank"
+		cfg.Librarian.RerankInFlight = 3
+		require.Equal(t, 3, o.ResolveJudge(cfg).InFlight,
+			"ResolveJudge dropped librarian.rerank_in_flight; the judge would then be built at "+
+				"the default whatever the operator set")
+		require.Equal(t, llm.DefaultChatInFlight, o.Resolve(cfg).InFlight, "the rerank key moved the chat seam")
+		require.Equal(t, llm.DefaultEmbedInFlight, o.ResolveClassifier(cfg).InFlight, "the rerank key moved the embedding seam")
+	})
+
+	t.Run("an absent count is the argued default, not zero", func(t *testing.T) {
+		cfg := &config.Config{}
+		got := o.ResolveJudge(cfg).InFlight
+		require.Equal(t, llm.DefaultRerankInFlight, got,
+			"an absent key reached the seam as %d; the owner resolves it to llm.DefaultRerankInFlight", got)
+	})
+
+	t.Run("the other two keys travel with it", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.Librarian.RerankURL = " http://127.0.0.1:1/v1/rerank "
+		cfg.Librarian.RerankModel = " m "
+		cfg.Librarian.RerankInputTokens = 512
+		jc := o.ResolveJudge(cfg)
+		require.Equal(t, "http://127.0.0.1:1/v1/rerank", jc.URL)
+		require.Equal(t, "m", jc.Model)
+		require.Equal(t, 512, jc.PassageTokens)
 	})
 }
 
