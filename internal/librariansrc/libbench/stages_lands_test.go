@@ -13,6 +13,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -477,7 +478,7 @@ func TestStageLand_Rerank_TheJudgeMovesTheOrderItWasGiven(t *testing.T) {
 	// land was generated at answer-gap zero.
 	require.NotEmpty(t, q.MustContain)
 	judge := &recordingJudge{needle: q.MustContain[0]}
-	ic.store.SetRerankJudge(judge)
+	ic.store.SetRerankJudge(search.Sending(judge))
 	defer ic.store.SetRerankJudge(nil)
 
 	after, err := ic.store.SearchFilesHybrid(context.Background(), genRunNS, genRunProject, q.Text, "content", limit, "", "")

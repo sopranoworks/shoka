@@ -239,7 +239,7 @@ func TestRedundancySweep(t *testing.T) {
 	diagKey(t)
 
 	probeCtx, probeCancel := context.WithTimeout(context.Background(), time.Minute)
-	probe, perr := crossEncoderJudge(t, cfg.RerankURL, cfg.RerankModel).
+	probe, perr := crossEncoderService(t, cfg.RerankURL, cfg.RerankModel).
 		Rerank(probeCtx, "probe", []string{"alpha", "beta"})
 	probeCancel()
 	require.NoError(t, perr, "the judge at %s did not answer", cfg.RerankURL)

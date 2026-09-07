@@ -33,6 +33,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
 
 func TestGenReplay(t *testing.T) {
@@ -100,7 +101,7 @@ func TestGenReplay(t *testing.T) {
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)
 	timed := libbench.NewTimedStore(s, corpus.Times())
-	ce := crossEncoderJudge(t, rerankURL, "")
+	ce := crossEncoderService(t, rerankURL, "")
 
 	for _, q := range corpus.Questions {
 		if !replayHas(wantQ, q.ID) {
@@ -130,7 +131,7 @@ func TestGenReplay(t *testing.T) {
 				// The arm, on the STORE: re-ranking is a stage of the search
 				// derivation now, so an arm with the judge off installs none.
 				if arm {
-					s.SetRerankJudge(ce)
+					s.SetRerankJudge(search.Sending(ce))
 				} else {
 					s.SetRerankJudge(nil)
 				}

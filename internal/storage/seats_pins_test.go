@@ -144,7 +144,7 @@ func TestTheJudgeIsNotAskedAboutADocumentTheAnswerCannotHold(t *testing.T) {
 	// A judge that scores ONE passage — seatPinUnseen's — above everything else, and is
 	// indifferent between the rest. If it is shown that document it promotes it to the
 	// head of the answer; the pin is that it is never shown it.
-	s.SetRerankJudge(judgeFunc(func(_ context.Context, _ string, passages []string) ([]float64, error) {
+	s.SetRerankJudge(search.Sending(judgeFunc(func(_ context.Context, _ string, passages []string) ([]float64, error) {
 		out := make([]float64, len(passages))
 		for i, p := range passages {
 			if strings.Contains(p, seatPinUnseen) {
@@ -152,7 +152,7 @@ func TestTheJudgeIsNotAskedAboutADocumentTheAnswerCannotHold(t *testing.T) {
 			}
 		}
 		return out, nil
-	}))
+	})))
 
 	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", seatPinQuery, "content", limit, "", "")
 	require.NoError(t, err)

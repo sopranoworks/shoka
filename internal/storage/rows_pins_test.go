@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -376,11 +377,11 @@ func TestTheJudgesChoiceOpensTheAnswer(t *testing.T) {
 	t.Run("the judge's pick opens the answer", func(t *testing.T) {
 		// A judge that scores one passage — the retrieval's LAST — above everything
 		// else, and is indifferent between the rest.
-		s.SetRerankJudge(judgeFunc(func(_ context.Context, _ string, passages []string) ([]float64, error) {
+		s.SetRerankJudge(search.Sending(judgeFunc(func(_ context.Context, _ string, passages []string) ([]float64, error) {
 			out := make([]float64, len(passages))
 			out[len(passages)-1] = 1
 			return out, nil
-		}))
+		})))
 		judged, jerr := s.SearchFilesHybrid(ctx, "ns", "proj", pinRedundantQuery, "content", 10, "", "")
 		require.NoError(t, jerr)
 		rows := pinRows(judged)
@@ -398,9 +399,9 @@ func TestTheJudgesChoiceOpensTheAnswer(t *testing.T) {
 	})
 
 	t.Run("a judge that refuses keeps the caller's order", func(t *testing.T) {
-		s.SetRerankJudge(judgeFunc(func(context.Context, string, []string) ([]float64, error) {
+		s.SetRerankJudge(search.Sending(judgeFunc(func(context.Context, string, []string) ([]float64, error) {
 			return nil, errPinJudge
-		}))
+		})))
 		res, rerr := s.SearchFilesHybrid(ctx, "ns", "proj", pinRedundantQuery, "content", 10, "", "")
 		require.NoError(t, rerr)
 		require.Equal(t, retrieval, pinRows(res), "the search neither fails nor empties")

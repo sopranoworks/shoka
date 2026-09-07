@@ -518,6 +518,6 @@ func (q Q) ToCvec(ctx context.Context) (C, RerankOutcome, error) {
 	if err != nil {
 		return C{}, RerankOutcome{}, err
 	}
-	ranked, outcome := worded.rerank(ctx, qv.in.corpus.Judge())
+	ranked, outcome := worded.rerank(ctx)
 	return ranked, outcome, nil
 }

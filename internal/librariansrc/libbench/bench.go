@@ -30,6 +30,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
 )
@@ -475,7 +476,7 @@ func RunTrialWithClient(ctx context.Context, cfg Config, c Case, client llm.Clie
 type StandIn struct {
 	Client   llm.Client
 	Embedder llm.Embedder
-	Judge    llm.Ranker
+	Judge    search.Judge
 }
 
 // RunTrialWithStandIn is RunTrial with the model-facing dependencies supplied.
@@ -1105,10 +1106,29 @@ func waitEmbeddings(s *storage.FSGitStorage, target int, ceiling time.Duration) 
 // configuration's keys are rerank_url and rerank_model (testdata/embedder.yaml), which is
 // that provider's shape, and a hosted provider's credential is not something a gate may
 // go looking for.
-func Judge(cfg Config) (llm.Ranker, error) {
+func Judge(cfg Config) (search.Judge, error) {
 	if strings.TrimSpace(cfg.RerankURL) == "" {
 		return nil, nil
 	}
+	// The provider speaks the ranking SERVICE's seam — a query and passages in, a score
+	// per passage out — and search.Sending is what turns a set into that request and the
+	// dense answer back into a verdict about candidates. Same wrapping as the server's
+	// (internal/libconfig, installJudge), so a trial installs what production installs.
+	ranker, err := RankingService(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return search.Sending(ranker), nil
+}
+
+// RankingService is the provider itself, unwrapped: the thing that speaks the ranking
+// service's own seam, a query and passages in and a score per passage out. Judge wraps it
+// for the store (search.Sending); this is for the callers that need the seam the SERVICE
+// takes rather than the one the stage takes — CanonicalizeJudgeState, which displaces the
+// SERVER's evaluation state by sending the shipped request shape, and a diagnostic that
+// probes the endpoint or records what it was asked. A set of candidates is not something
+// any of those can build.
+func RankingService(cfg Config) (llm.Ranker, error) {
 	return llm.NewRanker(llm.LLMConfig{
 		Provider:       llm.RankProviderCrossEncoder,
 		BaseURL:        cfg.RerankURL,

@@ -367,7 +367,7 @@ func askOne(
 			return row
 		}
 		if cfg.RerankURL != "" {
-			probe, jerr := Judge(cfg)
+			probe, jerr := RankingService(cfg)
 			if jerr == nil {
 				jerr = CanonicalizeJudgeState(ctx, probe)
 			}

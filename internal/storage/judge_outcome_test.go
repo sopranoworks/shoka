@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
 
 // What a gate can — and cannot — establish about the ranking judge from the door.
@@ -151,11 +152,11 @@ func TestAStoppedJudgeIsToldApartFromNoJudgeAtAll(t *testing.T) {
 
 	t.Run("a judge that answers is a Debug and moves the order", func(t *testing.T) {
 		// The retrieval's LAST document, scored above everything else.
-		s.SetRerankJudge(judgeFunc(func(_ context.Context, _ string, passages []string) ([]float64, error) {
+		s.SetRerankJudge(search.Sending(judgeFunc(func(_ context.Context, _ string, passages []string) ([]float64, error) {
 			out := make([]float64, len(passages))
 			out[len(passages)-1] = 1
 			return out, nil
-		}))
+		})))
 		defer s.SetRerankJudge(nil)
 
 		res, lines := run(t)
@@ -171,9 +172,9 @@ func TestAStoppedJudgeIsToldApartFromNoJudgeAtAll(t *testing.T) {
 	})
 
 	t.Run("a judge that refuses is a Warn and is not the answer's degrade", func(t *testing.T) {
-		s.SetRerankJudge(judgeFunc(func(context.Context, string, []string) ([]float64, error) {
+		s.SetRerankJudge(search.Sending(judgeFunc(func(context.Context, string, []string) ([]float64, error) {
 			return nil, errPinJudge
-		}))
+		})))
 		defer s.SetRerankJudge(nil)
 
 		var lines []judgeLogRecord

@@ -51,6 +51,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -277,7 +278,7 @@ func TestGradeVarianceCapture(t *testing.T) {
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)
 	timed := libbench.NewTimedStore(s, corpus.Times())
-	ce := &recCE{inner: crossEncoderJudge(t, rerankURL, "")}
+	ce := &recCE{inner: crossEncoderService(t, rerankURL, "")}
 	chatCfg := llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.Model, Temperature: cfg.Temperature}
 
 	var summary []string
@@ -301,7 +302,7 @@ func TestGradeVarianceCapture(t *testing.T) {
 		lib := librarian.New(cc, cfg.MaxSteps).WithLogger(slog.New(slog.DiscardHandler))
 		// The arm, on the STORE: re-ranking is a stage of the search derivation now.
 		if ask.arm == "rerank" {
-			s.SetRerankJudge(ce)
+			s.SetRerankJudge(search.Sending(ce))
 		} else {
 			s.SetRerankJudge(nil)
 		}

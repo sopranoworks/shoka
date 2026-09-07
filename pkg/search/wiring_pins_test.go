@@ -70,10 +70,10 @@ func TestTheAnswersRowsAreTheRankingsOrder(t *testing.T) {
 		}
 		// A judge that reverses whatever it is given, so the ranking the answer must
 		// carry is not the retrieval's own and cannot be reproduced by accident.
-		corpus.judge = judgePin(func(_ context.Context, _ string, passages []string) ([]float64, error) {
-			out := make([]float64, len(passages))
+		corpus.judge = judgePin(func(_ context.Context, _ string, cs []Candidate) ([]Score, error) {
+			out := make([]Score, len(cs))
 			for i := range out {
-				out[i] = float64(i)
+				out[i] = Score{At: i, Value: float64(i)}
 			}
 			return out, nil
 		})
@@ -205,8 +205,11 @@ func TestABoundedAnswerCountsEveryRowAndStillKeepsTheNewest(t *testing.T) {
 }
 
 // judgePin adapts a function to Judge, so a pin can install one the way the store does.
-type judgePin func(ctx context.Context, query string, passages []string) ([]float64, error)
+//
+// Its signature used to be the old string seam's; it is the stage's own now, so a pin can
+// see what a judge is shown — the candidates, with the words and the vector each carries.
+type judgePin func(ctx context.Context, phrase string, cs []Candidate) ([]Score, error)
 
-func (f judgePin) Rerank(ctx context.Context, query string, passages []string) ([]float64, error) {
-	return f(ctx, query, passages)
+func (f judgePin) Rank(ctx context.Context, phrase string, cs []Candidate) ([]Score, error) {
+	return f(ctx, phrase, cs)
 }

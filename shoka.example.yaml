@@ -461,9 +461,11 @@ catalog: {}
 # one with the librarian off. It stays keyed here because this is where it has
 # always been written and moving it would break every existing config for a rename.
 #
-# THE JUDGE IS PROVIDER-SHAPED (2026-09-07). Four providers; docs/OPERATIONS.md,
+# THE JUDGE IS PROVIDER-SHAPED (2026-09-07). Four ranking services, and since
+# 2026-09-08 a fifth value that is not a service at all; docs/OPERATIONS.md,
 # "Ranking providers", is the table to choose from. A deployment with no inference
-# host of its own picks a hosted one; one that runs a cross-encoder picks that.
+# host of its own picks a hosted one; one that runs a cross-encoder picks that; one
+# that wants neither picks `self` and ranks with the models it already has.
 #
 #   rerank_provider: "crossencoder"
 #                                      # (string) Which service the judge is:
@@ -476,13 +478,36 @@ catalog: {}
 #                                      #   google        Google Cloud's Ranking API,
 #                                      #                 under rerank_project (NOT the
 #                                      #                 Gemini API key: it ranks nothing).
+#                                      #   self          NO ranking service: your chat
+#                                      #                 model writes the answer the
+#                                      #                 question would have, and the
+#                                      #                 candidates are ordered by how
+#                                      #                 close each is to it, using the
+#                                      #                 vectors the index already holds.
+#                                      #                 Needs classifier.enabled: true
+#                                      #                 (that is where the vectors come
+#                                      #                 from) and no new credential.
 #                                      # ABSENT => crossencoder, not the chat
 #                                      # `provider` above: none of anthropic, openai
 #                                      # or gemini has a ranking service under its
 #                                      # key, so an absent value is the provider every
-#                                      # existing rerank_url configuration runs.
+#                                      # existing rerank_url configuration runs. `self`
+#                                      # is never inferred either — a deployment that
+#                                      # has a chat model and an embedder does not
+#                                      # thereby acquire a judge it never asked for.
 #                                      # Any other name, or a provider missing the key
 #                                      # it needs, is refused at load.
+#   rerank_chat_provider: ""
+#                                      # (string, self only) The chat style that writes
+#                                      # the hypothetical answer: anthropic, openai or
+#                                      # gemini. ABSENT => the `provider` above, which
+#                                      # is the usual case: the same style, a smaller
+#                                      # model. Set it when the writer is a different
+#                                      # KIND of endpoint from the chat model — a hosted
+#                                      # model answering the user, a local one writing
+#                                      # the hypothetical. Refused for every other
+#                                      # rerank_provider, the way rerank_project is
+#                                      # google's alone.
 #   rerank_url: "http://127.0.0.1:8090/v1/rerank"
 #                                      # (string) The judge's address. REQUIRED for
 #                                      # crossencoder — the whole address of the
@@ -493,6 +518,8 @@ catalog: {}
 #                                      # provider. OPTIONAL for a hosted provider:
 #                                      # absent => the service's documented endpoint;
 #                                      # set => an override (a proxy), like base_url.
+#                                      # For self it is the WRITER's address and
+#                                      # absent => `base_url` above.
 #                                      # A judge that does not answer degrades to the
 #                                      # unreranked order rather than failing the
 #                                      # query, and the server logs that it did.
@@ -505,7 +532,11 @@ catalog: {}
 #                                      # OPTIONAL for crossencoder, and OMITTED FROM
 #                                      # THE REQUEST when empty — a single-model
 #                                      # server needs no model and may reject one; set
-#                                      # it only for a server serving several.
+#                                      # it only for a server serving several. For self
+#                                      # it is the model that WRITES the hypothetical
+#                                      # answer — the reason to set it is that a smaller
+#                                      # and cheaper model will do — and absent => the
+#                                      # `model` above.
 #   rerank_project: ""
 #                                      # (string, google only) The Google Cloud
 #                                      # project the Ranking API is called under and

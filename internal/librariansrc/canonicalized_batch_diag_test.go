@@ -64,7 +64,7 @@ func TestCanonicalizedBatch(t *testing.T) {
 	under := field[0]
 	t.Logf("passage under test: %d bytes; field of %d", len(under), len(field))
 
-	ce := crossEncoderJudge(t, url, model)
+	ce := crossEncoderService(t, url, model)
 	n := func(i int) *int { return &i }
 
 	// displace resets the judge's state before a measurement. "onepair" is the shipped

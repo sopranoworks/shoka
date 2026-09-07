@@ -38,7 +38,7 @@ func TestDerivedSetIsNotDisturbedByItsSource(t *testing.T) {
 	require.NoError(t, err)
 	viaRRF, err := src.RRF(other)
 	require.NoError(t, err)
-	viaRerank, _ := src.rerank(context.Background(), judgeStub([]float64{3, 1, 2}))
+	viaRerank, _ := judged(t, src, judgeStub([]float64{3, 1, 2})).rerank(context.Background())
 
 	wantMMR, wantRRF, wantRerank := viaMMR.Keys(), viaRRF.Keys(), viaRerank.Keys()
 	// Behaviour, not just shape: a lambda below 1 reads every vector.
@@ -57,7 +57,7 @@ func TestDerivedSetIsNotDisturbedByItsSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = src.RRF(other)
-	_, _ = src.rerank(context.Background(), judgeStub([]float64{1, 2, 3, 4, 5}))
+	_, _ = judged(t, src, judgeStub([]float64{1, 2, 3, 4, 5})).rerank(context.Background())
 	_ = src.Keys()
 
 	require.Equal(t, wantMMR, viaMMR.Keys(), "an MMR selection must not follow its source")
@@ -159,13 +159,22 @@ func TestADerivativeDoesNotPinWhatItDidNotSelect(t *testing.T) {
 	require.True(t, holds(src, dropped), "the source still holds it, for as long as the source lives")
 }
 
-// judgeStub returns fixed scores. Distinct from rerank_test.go's fakeJudge, which
-// records what it was asked; here only the reordering matters.
+// judgeStub returns fixed scores, one per candidate in the order it was given them, and
+// as many as it has. Distinct from rerank_test.go's fakeJudge, which records what it was
+// asked; here only the reordering matters.
+//
+// It used to implement the old string seam and hand back a []float64; a verdict now names
+// the candidate it is about, which is what lets a judge score some of them.
 type judgeStub []float64
 
-func (j judgeStub) Rerank(_ context.Context, _ string, passages []string) ([]float64, error) {
-	if len(j) < len(passages) {
-		return j, nil
+func (j judgeStub) Rank(_ context.Context, _ string, cs []Candidate) ([]Score, error) {
+	n := len(cs)
+	if len(j) < n {
+		n = len(j)
 	}
-	return j[:len(passages)], nil
+	out := make([]Score, n)
+	for i := 0; i < n; i++ {
+		out[i] = Score{At: i, Value: j[i]}
+	}
+	return out, nil
 }

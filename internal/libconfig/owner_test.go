@@ -1121,3 +1121,89 @@ func TestAJudgeTheConstructorRefusesIsAFailureAndNoJudgeIsInstalled(t *testing.T
 	require.False(t, store.RerankJudgeInstalled(),
 		"the previous judge stayed installed under a configuration that no longer names it")
 }
+
+// TestTheSelfJudgeIsBuiltWhereTheCandidatesAreAndTakesTheIndexsEmbedder (2026-09-08) is
+// the wiring pin for the fifth value of `librarian.rerank_provider`.
+//
+// `self` is not a ranking service, so llm.NewRanker does not build it: the owner builds a
+// pkg/search judge out of two tools — a writer over the chat client, and THE CLASSIFIER'S
+// EMBEDDER, which is the one the vector index was built with. That is why the classifier
+// is installed before the judge, and this pin is what says the order is load-bearing.
+//
+// BREAK AND RESTORE: with `apply` restored to installing the judge before the classifier,
+// the embedder is nil at the moment the judge is built —
+//
+//	--- FAIL: TestTheSelfJudgeIsBuiltWhereTheCandidatesAreAndTakesTheIndexsEmbedder
+//	    Error: Should be true
+//	    Messages: a self judge is installed for a deployment with an embedder
+func TestTheSelfJudgeIsBuiltWhereTheCandidatesAreAndTakesTheIndexsEmbedder(t *testing.T) {
+	ctx := context.Background()
+
+	selfCfg := func(classifier bool) *config.Config {
+		c := cfgWith("gpt", deadEndpoint(t), "", classifier)
+		c.Librarian.RerankProvider = "self"
+		return c
+	}
+
+	t.Run("it is installed, and it is not a ranking service", func(t *testing.T) {
+		o, _, store, _ := owned(t)
+		st := o.Apply(ctx, selfCfg(true))
+		require.Empty(t, st.Failures)
+		require.True(t, store.RerankJudgeInstalled(),
+			"a self judge is installed for a deployment with an embedder")
+		require.Equal(t, "self", st.JudgeProvider)
+		require.Equal(t, "gpt", st.JudgeModel,
+			"an absent rerank_model is the chat model's: the writer is the deployment's own")
+
+		// And it really is not built through the ranking role's constructor.
+		_, err := llm.NewRanker(o.ResolveJudge(selfCfg(true)).llmConfig())
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "not a ranking service")
+	})
+
+	t.Run("without the classifier's embedder no judge is installed", func(t *testing.T) {
+		o, _, store, _ := owned(t)
+		st := o.Apply(ctx, selfCfg(false))
+		require.False(t, store.RerankJudgeInstalled(),
+			"there are no vectors to rank by, so there is no judge — not one that degrades every search")
+		require.NotEmpty(t, st.Failures)
+		require.Contains(t, strings.Join(st.Failures, " | "), "embedder")
+	})
+
+	t.Run("the writer's own keys are the rerank block's, over the chat model's", func(t *testing.T) {
+		o, _, _, _ := owned(t)
+		cfg := selfCfg(true)
+		cfg.Librarian.BaseURL = "http://chat.invalid/v1"
+		cfg.Librarian.RerankChatProvider = "gemini"
+		cfg.Librarian.RerankModel = "small-writer"
+		cfg.Librarian.RerankURL = "http://writer.invalid/v1"
+		cfg.Librarian.InFlight = 5
+
+		jc := o.ResolveJudge(cfg)
+		require.Equal(t, "gemini", jc.Writer.Provider)
+		require.Equal(t, "small-writer", jc.Writer.Model)
+		require.Equal(t, "http://writer.invalid/v1", jc.Writer.BaseURL)
+		require.Equal(t, 5, jc.Writer.InFlight,
+			"the RESOLVED chat in-flight travels with it: llm.NewClient sizes the chat pool "+
+				"from it, so a zero here would silently reset librarian.in_flight to the default")
+
+		// Absent, each of the three is the chat model's own.
+		bare := selfCfg(true)
+		bare.Librarian.BaseURL = "http://chat.invalid/v1"
+		jc = o.ResolveJudge(bare)
+		require.Equal(t, "openai", jc.Writer.Provider)
+		require.Equal(t, "gpt", jc.Writer.Model)
+		require.Equal(t, "http://chat.invalid/v1", jc.Writer.BaseURL)
+	})
+
+	t.Run("the four ranking services are still built through the role", func(t *testing.T) {
+		o, _, store, _ := owned(t)
+		cfg := cfgWith("gpt", deadEndpoint(t), "http://rerank:8080/v1/rerank", false)
+		st := o.Apply(ctx, cfg)
+		require.Empty(t, st.Failures)
+		require.True(t, store.RerankJudgeInstalled())
+		require.Equal(t, llm.RankProviderCrossEncoder, st.JudgeProvider)
+		require.Empty(t, o.ResolveJudge(cfg).Writer.Provider,
+			"a ranking service has no writer: that field is the self provider's alone")
+	})
+}

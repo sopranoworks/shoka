@@ -138,7 +138,7 @@ func TestRerankCost(t *testing.T) {
 	defer cancel()
 
 	passages := costPassages(costCandidates)
-	ce := crossEncoderJudge(t, url, "")
+	ce := crossEncoderService(t, url, "")
 	require.NotNil(t, ce)
 	plain := &http.Client{Timeout: 5 * time.Minute}
 

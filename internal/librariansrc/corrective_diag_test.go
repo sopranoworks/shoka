@@ -40,6 +40,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
 
 // corrDeviation is the score movement measured in de3b01b §5.4 — four concurrent rankings
@@ -122,7 +123,7 @@ func TestCorrectiveGaps(t *testing.T) {
 	question := slotEnv("SHOKA_DIAG_QUESTION", theBareQuestion)
 	target := slotEnv("SHOKA_DIAG_TARGET", theBareCorrective)
 	rerankURL := slotEnv("SHOKA_DIAG_RERANK_URL", diagRerankURL())
-	ce := crossEncoderJudge(t, rerankURL, "")
+	ce := crossEncoderService(t, rerankURL, "")
 	require.NotNil(t, ce)
 	probe, perr := ce.Rerank(ctx, "probe", []string{"alpha", "beta"})
 	require.NoError(t, perr, "the judge at %s did not answer — nothing is substituted for it", rerankURL)
@@ -384,14 +385,14 @@ func TestCorrectiveSynthesis(t *testing.T) {
 	outDir := slotEnv("SHOKA_DIAG_OUT", t.TempDir())
 	require.NoError(t, os.MkdirAll(outDir, 0o755))
 
-	ce := crossEncoderJudge(t, rerankURL, rerankModel)
+	ce := crossEncoderService(t, rerankURL, rerankModel)
 	require.NotNil(t, ce)
 	_, perr := ce.Rerank(ctx, "probe", []string{"alpha", "beta"})
 	require.NoError(t, perr, "the judge at %s did not answer", rerankURL)
 	// The judge is the STORE's, exactly as the server installs it (cmd/shoka/main.go):
 	// re-ranking is a stage of the search derivation, not something a librarian does to
 	// a result it received.
-	s.SetRerankJudge(ce)
+	s.SetRerankJudge(search.Sending(ce))
 
 	run := func(name, q string, hits []librarian.Hit) (seats []string, answer string, calls, degraded int) {
 		var c librarian.Corpus = corpus

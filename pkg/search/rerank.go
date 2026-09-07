@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"sync"
 )
@@ -21,17 +22,115 @@ import (
 // expression's, and it is `limit`. See rerank.
 const rerankPicks = 5
 
-// Judge scores passages against a query, one score per passage in passage order,
-// higher being more relevant.
+// Judge is the last word on the ORDER of a set's candidates: it is shown the candidates
+// the answer can hold and says how relevant each is.
 //
-// It is the same shape as llm.Ranker (pkg/librarian/llm, ranking.go), and every
-// llm.Ranker satisfies it — deliberately, because this package must not import the
-// librarian and cannot: internal/storage is in the root module and pkg/ is a separate
-// module whose Anchor 4 invariant (internal/archlint/pkg_module_boundary_test.go)
-// forbids the reverse edge. An interface named where it is USED is the seam that lets
-// one implementation serve both without either package depending on the other.
+// # It is shown the CANDIDATES, and that is the whole of this seam's history
+//
+// Until 2026-09-08 this was `Rerank(ctx, query string, passages []string) ([]float64,
+// error)`: the stage flattened its candidates to strings, handed the strings over, and
+// read numbers back by position. A judge could therefore not see what it was ranking —
+// not the document, not the part, and not the vector the index had already measured for
+// that part — and a judge that ranks by MEANING was obliged to embed every passage again
+// to recover what the set was already carrying.
+//
+// The stage's real signature is Rerank(CTX, C) → C (see C.rerank), so this is what a
+// stage of that shape can offer a provider: the candidates themselves. What each
+// implementation reads of one is its own business — the four ranking services read the
+// words (see Sending), the hypothetical judge reads the vector (see Hypothetical) — and
+// a seam carrying both, as one struct with a field one of them ignores, would be a union
+// rather than an abstraction.
+//
+// # What it returns, and why it is not one number per candidate
+//
+// A judgement about a set is a set of judgements about candidates, and a judge may
+// legitimately have nothing to say about one of them: the hypothetical judge scores what
+// the vector index measured, and a document the index does not hold is not a document it
+// can rank. A dense []float64 cannot say "I did not score this one" without inventing a
+// number that looks measured. So a Score names its candidate.
+//
+// The rules the stage holds, whatever the judge:
+//
+//   - every Score names a candidate that was GIVEN, and no candidate twice;
+//   - a scale is the judge's own — the numbers are compared only with one another, inside
+//     one verdict, so a logit and a cosine rank the same set the same way;
+//   - an error means "keep the order you had", and no scores at all is one: a judge that
+//     ranked nothing did not rank.
 type Judge interface {
+	Rank(ctx context.Context, phrase string, cs []Candidate) ([]Score, error)
+}
+
+// Score is what a judge said about one candidate: which one, and how relevant.
+//
+// At is the candidate's position in the slice the judge was given — not a rank, not a
+// place in an output order. The judge may return its scores in any order it likes; the
+// stage reads At and nothing else about the arrangement.
+type Score struct {
+	At    int
+	Value float64
+}
+
+// Passages is a service that scores TEXT against a query: one score per passage, in
+// passage order, higher being more relevant. It is llm.Ranker's shape
+// (pkg/librarian/llm, ranking.go) and it is named here because this is where it is used —
+// this package declares what it needs and Shoka satisfies it.
+//
+// It is the seam of the four ranking SERVICES, and it is the old Judge unchanged, because
+// for them it was never wrong: a cross-encoder server, Voyage, Cohere and Google's Ranking
+// API all take a query and a list of documents and return a number per document. What was
+// wrong was that this was also the STAGE's signature.
+type Passages interface {
 	Rerank(ctx context.Context, query string, passages []string) ([]float64, error)
+}
+
+// Sending is the judge that sends a set's words to such a service: it projects each
+// candidate to the words at the position it names, calls the service, and pairs the dense
+// answer back with the positions it was asked about.
+//
+// It is written once, here, so that "these providers need the text and nothing else" is a
+// fact stated in one place rather than a field four implementations ignore. A nil service
+// is no judge at all, which is the shipped configuration, and is returned as a nil Judge
+// so that the stage's own "absent, not broken" test keeps working.
+func Sending(p Passages) Judge {
+	if p == nil {
+		return nil
+	}
+	return sending{to: p}
+}
+
+type sending struct{ to Passages }
+
+// Rank projects, sends and pairs back. The service's contract is one score per passage in
+// passage order, so a reply of any other length is refused here — the count check is the
+// SERVICE's, because it promised all of them, and it stays where the promise is.
+func (s sending) Rank(ctx context.Context, phrase string, cs []Candidate) ([]Score, error) {
+	passages := make([]string, len(cs))
+	for i, it := range cs {
+		passages[i] = it.chunk.Text()
+	}
+	values, err := s.to.Rerank(ctx, phrase, passages)
+	if err != nil {
+		return nil, err
+	}
+	if len(values) != len(passages) {
+		return nil, fmt.Errorf("search: the ranking service scored %d passages of %d", len(values), len(passages))
+	}
+	scores := make([]Score, len(values))
+	for i, v := range values {
+		scores[i] = Score{At: i, Value: v}
+	}
+	return scores, nil
+}
+
+// Close retires the service behind this judge, when it is the kind of thing that has one.
+// The owner that replaces a judge on a reload calls Close on what it is replacing, and
+// what needs retiring is the pooled ranker inside — a ranking still queued through it
+// fails without being sent.
+func (s sending) Close() error {
+	if c, ok := s.to.(io.Closer); ok {
+		return c.Close()
+	}
+	return nil
 }
 
 // RerankOutcome is what happened, for a trace. A degrade is NOT an error the query
@@ -58,8 +157,19 @@ type RerankOutcome struct {
 	Err error
 }
 
-// rerank asks the judge to reorder the set, and returns the caller's order
-// unchanged if it will not.
+// rerank asks the judge to reorder the set, and returns the caller's order unchanged if
+// it will not.
+//
+//	Rerank(CTX, C) → C
+//
+// # CTX is the receiver's, not a parameter
+//
+// The stage takes the context and the candidate set and returns the candidate set. CTX —
+// the field (field.go) — is what the receiver already carries, and it is where the judge
+// comes from: `c.q.in.corpus.Judge()`, the way every other stage reaches outward. Passing
+// CTX beside C would let a caller hand a set from one field to another field's stage,
+// which is the one mistake this package is built to refuse (sameField, ErrNoCorpus, an
+// unexported gate), so the two travel as one value that cannot disagree with itself.
 //
 // # It is unexported, and that is deliberate
 //
@@ -77,66 +187,63 @@ type RerankOutcome struct {
 // same. `rerankCandidates = 30` stood here and was exactly that: a width that let the
 // judge see past the answer's own bound, three times over at the shipped default.
 //
-// # Where the passages come from
+// # The candidates are handed over as they are
 //
-// From the candidates. Each one carries the words at the position it names — taken by
-// the retrieval that found it, from the document it had open — so the judge is shown
-// the passage the candidate IS, and nothing is read, resolved or asked for here.
+// Each one carries the words at the position it names — taken by the retrieval that found
+// it, from the document it had open — and the vector the index measured for that position,
+// when the index holds the document (document.Chunk.Vector). Nothing is read, resolved,
+// asked for or embedded here.
 //
-// It used to be a function the caller supplied, which in practice reached into the
-// result set the caller was assembling on the side: the judge was shown the ANSWER's
-// excerpt for a file rather than the excerpt of the part the candidate names. Then it
-// was a method on the corpus, which re-opened the document to answer a question the
-// candidate had already been read for.
+// It used to be a []string built from those same candidates, which is why a judge that
+// ranks by meaning had to embed them all over again; and before that it was a function the
+// caller supplied, which reached into the result set the caller was assembling on the side.
 //
 // # The gate this preserves
 //
-// The judge's own contract lives with the ranking role (pkg/librarian/llm, ranking.go):
-// a ranking is one job on the ranking pool, bounded by the operator's request ceiling,
-// and every unhappy path is an error rather than a partial result. What a particular
+// The judge's own contract is Judge, above: every Score names a candidate that was given,
+// no candidate twice, and any error means "keep the order you had". What a particular
 // provider does inside that — the cross-encoder provider's ONE pair per request and its
 // verification re-read, which fails the call with llm.ErrJudgeNotReproducible when the
 // server does not reproduce its own score — is that provider's. This method is the other
 // half of the gate — the half that decides what a refusal MEANS — and it is unchanged in
-// behaviour: on any refusal at all, the caller's order is kept and the degrade is
-// counted.
+// behaviour: on any refusal at all, the caller's order is kept and the degrade is counted.
 //
-// The failure paths are the same three: the judge errors; the judge returns a number
-// of scores that does not match the number of passages; or there was nothing to rank.
-// Each returns the receiver.
+// The failure paths are the same three: the judge errors; the judge's scores do not name
+// the candidates it was given, or name one twice, or name none at all; or there was
+// nothing to rank. Each returns the receiver.
 //
-// The whole set is returned, never a subset: the top rerankPicks by score first, in
-// the judge's order, then every remaining candidate in the receiver's order. A
-// reranker modifies a candidate list, it does not select one, and it must never empty
-// a result set or fail a search.
-func (c C) rerank(ctx context.Context, j Judge) (C, RerankOutcome) {
+// The whole set is returned, never a subset: the top rerankPicks BY SCORE first, in the
+// judge's order, then every remaining candidate in the receiver's order — a candidate the
+// judge scored and did not promote, one it did not score at all, and one past the pool
+// alike. A reranker modifies a candidate list, it does not select one, and it must never
+// empty a result set or fail a search.
+func (c C) rerank(ctx context.Context) (C, RerankOutcome) {
 	// Fewer than two candidates cannot be reordered, and a nil judge is the shipped
 	// configuration: absent, not broken. Neither is an attempt, so neither is counted.
-	if j == nil || c.Len() < 2 || c.q.in.corpus == nil {
+	if c.q.in.corpus == nil || c.Len() < 2 {
+		return c, RerankOutcome{}
+	}
+	j := c.q.in.corpus.Judge()
+	if j == nil {
 		return c, RerankOutcome{}
 	}
 	pool := c.head(additions(c.q.in.limit))
-	passages := make([]string, 0, len(pool))
-	for _, it := range pool {
-		passages = append(passages, it.chunk.Text())
-	}
 
 	// What the judge already said about exactly this, in this field. A hit is not an
 	// attempt: the outcome counts asks of the judge, and this did not ask.
-	key := verdictKey(c.q.in.phrase, passages)
+	key := verdictKey(c.q.in.phrase, pool)
 	scores, hit := c.q.in.verdicts.lookup(key)
 	out := RerankOutcome{}
 	if !hit {
 		out.Calls = 1
 		var err error
-		scores, err = j.Rerank(ctx, c.q.in.phrase, passages)
+		scores, err = j.Rank(ctx, c.q.in.phrase, pool)
 		if err != nil {
 			out.Degraded, out.Err = 1, err
 			return c, out
 		}
-		if len(scores) != len(pool) {
-			out.Degraded = 1
-			out.Err = fmt.Errorf("search: judge scored %d passages of %d", len(scores), len(pool))
+		if err := scoresName(scores, len(pool)); err != nil {
+			out.Degraded, out.Err = 1, err
 			return c, out
 		}
 		// A VERDICT is kept; a refusal is not. Both failures above return before this
@@ -145,24 +252,24 @@ func (c C) rerank(ctx context.Context, j Judge) (C, RerankOutcome) {
 		c.q.in.verdicts.keep(key, scores)
 	}
 
-	idx := make([]int, len(pool))
-	for i := range idx {
-		idx[i] = i
-	}
-	// A stable sort, so equal scores keep the retrieval order rather than an
-	// arbitrary one: a backend that scores everything alike must reproduce the
-	// input ranking exactly.
-	sort.SliceStable(idx, func(a, b int) bool { return scores[idx[a]] > scores[idx[b]] })
+	// The judge's order over what it scored. Sorted by position first so that the
+	// stable sort below has the RECEIVER's order to be stable about — a judge may
+	// return its scores in any arrangement, and two candidates it scored alike must
+	// keep the retrieval order rather than the reply's.
+	ranked := make([]Score, len(scores))
+	copy(ranked, scores)
+	sort.SliceStable(ranked, func(a, b int) bool { return ranked[a].At < ranked[b].At })
+	sort.SliceStable(ranked, func(a, b int) bool { return ranked[a].Value > ranked[b].Value })
 	n := rerankPicks
-	if n > len(idx) {
-		n = len(idx)
+	if n > len(ranked) {
+		n = len(ranked)
 	}
 
 	promoted := make(map[string]bool, n)
 	reordered := make([]Candidate, 0, c.Len())
-	for _, i := range idx[:n] {
-		promoted[pool[i].Key()] = true
-		reordered = append(reordered, pool[i])
+	for _, s := range ranked[:n] {
+		promoted[pool[s.At].Key()] = true
+		reordered = append(reordered, pool[s.At])
 	}
 	for _, it := range c.items {
 		if !promoted[it.Key()] {
@@ -183,6 +290,30 @@ func (c C) rerank(ctx context.Context, j Judge) (C, RerankOutcome) {
 	return judged, out
 }
 
+// scoresName checks that a verdict is about the set it was asked about: every score names
+// a candidate that was given, no candidate is named twice, and at least one was scored.
+//
+// Partial is legitimate and complete is not required — a judge that ranks by a measurement
+// the index made has nothing to say about a document the index has not measured — but
+// EMPTY is not: a judge that scored none of them did not rank, and treating that as a
+// verdict would cache an empty answer and report a degrade as a success.
+func scoresName(scores []Score, given int) error {
+	if len(scores) == 0 {
+		return fmt.Errorf("search: judge scored none of %d candidates", given)
+	}
+	seen := make([]bool, given)
+	for _, s := range scores {
+		if s.At < 0 || s.At >= given {
+			return fmt.Errorf("search: judge scored candidate %d of %d", s.At, given)
+		}
+		if seen[s.At] {
+			return fmt.Errorf("search: judge scored candidate %d twice", s.At)
+		}
+		seen[s.At] = true
+	}
+	return nil
+}
+
 // verdicts is what the judge has already said, in one field.
 //
 // # What it is for
@@ -194,57 +325,81 @@ func (c C) rerank(ctx context.Context, j Judge) (C, RerankOutcome) {
 //
 // # What makes two lookups the same
 //
-// The FIELD and the PASSAGES. The field is implicit: this value is the field's own, so
+// The FIELD and the CANDIDATES. The field is implicit: this value is the field's own, so
 // two questions of different corpora, different phrasings or different date ranges never
 // reach the same one — there is no key for that because there is no way to ask. What is
-// keyed is the exact sequence of passages the judge would be shown, in the order it would
-// be shown them, under the phrase it would be shown them with.
+// keyed is the exact sequence of candidates the judge would be SHOWN, in the order it
+// would be shown them, under the phrase it would be shown them with — and a candidate as
+// a judge sees it is its words AND the vector the index measured for it (verdictKey).
 //
 // That is the whole of what determines a verdict, so it is the whole of the key. A
 // question whose candidate set differs — one more document indexed between two asks, a
-// narrower window, a different half's contribution — produces a different sequence and
-// therefore a different key, and the judge is asked again. It has to be: the verdict is
-// over a SET, one score per passage in passage order, and reusing it for a set of a
+// narrower window, a different half's contribution, a document re-embedded between two
+// asks — produces a different sequence and therefore a different key, and the judge is
+// asked again. It has to be: the verdict is over a SET, and reusing it for a set of a
 // different shape would be attributing scores to documents nothing scored.
 //
 // # Only a verdict is kept
 //
-// A refusal is not cached. A judge that errored, or that scored the wrong number of
-// passages, degraded THIS attempt; caching that would turn one unreachable moment into a
-// field-long outage, which is the opposite of what a degrade means here.
+// A refusal is not cached. A judge that errored, or whose scores did not name the
+// candidates it was given, degraded THIS attempt; caching that would turn one unreachable
+// moment into a field-long outage, which is the opposite of what a degrade means here.
 type verdicts struct {
 	mu sync.Mutex
-	by map[string][]float64
+	by map[string][]Score
 }
 
-// verdictKey is the sequence of passages the judge would be shown, under the phrase it
-// would be shown them with, reduced to a digest.
+// verdictKey is the sequence of candidates the judge would be shown, as it would see
+// them, under the phrase it would be shown them with, reduced to a digest.
 //
-// Length-prefixed, so no arrangement of passage boundaries can be spelled two ways: two
-// different sets whose concatenations happen to coincide would otherwise share a key and
-// one would be answered with the other's scores.
-func verdictKey(phrase string, passages []string) string {
+// # Text and vector both, because both are what a judge is shown
+//
+// It used to key the passages alone, which was the whole of what the seam then carried.
+// A judge is now shown the vector the index measured too, and a verdict is a function of
+// everything the judge is shown: a document re-embedded between two asks — same words,
+// new vector — would otherwise be answered with the verdict taken before the re-embedding,
+// which is a score attributed to a measurement that no longer exists.
+//
+// Length-prefixed, so no arrangement of boundaries can be spelled two ways: two different
+// sets whose concatenations happen to coincide would otherwise share a key and one would be
+// answered with the other's scores. A vector is written as its width and then its values as
+// IEEE-754 bits, big-endian — canonical, so two equal vectors always hash alike — and a
+// candidate carrying none is written as a width of zero, which no vector has.
+func verdictKey(phrase string, cs []Candidate) string {
 	h := sha256.New()
 	var n [8]byte
-	write := func(s string) {
-		binary.BigEndian.PutUint64(n[:], uint64(len(s)))
+	writeUint := func(v uint64) {
+		binary.BigEndian.PutUint64(n[:], v)
 		h.Write(n[:])
+	}
+	write := func(s string) {
+		writeUint(uint64(len(s)))
 		io.WriteString(h, s)
 	}
 	write(phrase)
-	for _, p := range passages {
-		write(p)
+	for _, it := range cs {
+		write(it.chunk.Text())
+		v := it.chunk.Vector()
+		if v == nil {
+			writeUint(0)
+			continue
+		}
+		values := v.Values()
+		writeUint(uint64(len(values)))
+		for _, f := range values {
+			writeUint(math.Float64bits(f))
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// lookup is what the judge said about this exact question and these exact passages, if it
-// has already said it in this field.
+// lookup is what the judge said about this exact question and these exact candidates, if
+// it has already said it in this field.
 //
-// The returned slice is a copy. The caller sorts an index over it and nothing more, but a
-// cache that handed out its own storage would be one aliasing bug away from a second ask
-// being answered with a mutated verdict.
-func (v *verdicts) lookup(key string) ([]float64, bool) {
+// The returned slice is a copy. The caller sorts it and nothing more, but a cache that
+// handed out its own storage would be one aliasing bug away from a second ask being
+// answered with a mutated verdict.
+func (v *verdicts) lookup(key string) ([]Score, bool) {
 	if v == nil {
 		return nil, false
 	}
@@ -254,22 +409,22 @@ func (v *verdicts) lookup(key string) ([]float64, bool) {
 	if !ok {
 		return nil, false
 	}
-	out := make([]float64, len(got))
+	out := make([]Score, len(got))
 	copy(out, got)
 	return out, true
 }
 
 // keep records a verdict. It copies for the same reason lookup does.
-func (v *verdicts) keep(key string, scores []float64) {
+func (v *verdicts) keep(key string, scores []Score) {
 	if v == nil {
 		return
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.by == nil {
-		v.by = make(map[string][]float64, 4)
+		v.by = make(map[string][]Score, 4)
 	}
-	held := make([]float64, len(scores))
+	held := make([]Score, len(scores))
 	copy(held, scores)
 	v.by[key] = held
 }
