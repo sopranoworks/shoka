@@ -1,84 +1,268 @@
 package llm
 
-import "context"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+)
 
-// The rerank role's door onto the pool (pool.go). The client that uses it lives in
-// pkg/librarian (HTTPCrossEncoder), which cannot reach an unexported pool, so this is the
-// one role whose door is an exported type: what it exports is submit-and-resolve (Rank)
-// and retire (Close), and nothing of the pool.
+// The ranking role: the third of the librarian's three clients, beside chat (chat.go) and
+// embedding (embedding.go). It is what the search path's last stage calls
+// (internal/storage/search, C.rerank, through the search.Judge seam), and this file is the
+// ROLE — what every provider has in common — and nothing of any one provider.
 //
-// # What a ranking is, and why it is the unit
+// # What the role needs, from the path
 //
-// A ranking is N one-pair requests and one verification re-read, issued in order by ONE
-// worker. It is one job, not N: with the pair as the unit two rankings' pairs would
-// interleave on the slots, and the re-read would be separated from the reading it
-// verifies — which is the condition the re-read exists to detect. It is not one request
-// either: the endpoint was measured scoring a pair as a function of its position inside a
-// batch request, twice and in ten fresh processes, while a pair sent alone is bit-stable
-// (progress/2026-09-07-rerank-is-one-request.md §2.2). The one-pair form is the fix and
-// the job is what keeps a ranking together.
+// The stage hands it a query and the passages of the candidates the answer can hold —
+// each one a chunk's own text, at most the answer's width of them — and needs one score
+// per passage, in passage order, higher meaning more relevant, or an error. The scores
+// are compared only with one another inside that one call (a stable sort, then the top
+// few promoted), so their scale is nobody's business but the provider's: a logit and a
+// probability rank the same set the same way. Any error means "keep the order you had";
+// the stage counts the degrade and asks again next time. A ranking runs inside a tool
+// call, so it is one job on the ranking pool and it is bounded by the operator's request
+// ceiling like every other request. That is the whole of the contract, and every hosted
+// ranking service and every self-hosted cross-encoder server meets it the same way: a
+// query and a list of documents in, a score per document out, keyed by position or by id.
 //
-// Until 2026-09-07 this was `rerankGate` in pkg/librarian/crossencoder.go: a process-wide
-// one-place channel held for the whole ranking — a semaphore over shared state, a second
-// mechanism beside the queue, with a constant bound. It is deleted; the rerank pool at its
-// default is the same guarantee with the pool's properties, and no lock replaces it.
+// # What the role is NOT
+//
+// Until 2026-09-07 this role was pkg/librarian/crossencoder.go: one client, speaking one
+// server family's wire (`/v1/rerank`, one pair per request, a verification re-read), with
+// a bare http.Client, a five-minute constant, no credential, string statuses and no
+// provider selection. Every one of those was an accommodation of one unauthenticated
+// cross-encoder on localhost, and the role was defined by it — a deployment that could not
+// host such a server could not rank at all. That shape is now ONE provider,
+// RankProviderCrossEncoder (rank_crossencoder.go), chosen by configuration, and its wire,
+// its one-pair form, its re-read and its pool default of one are carried there and nowhere
+// else. The hosted services are providers beside it, each with the credential its vendor
+// documents, and a deployment with no inference host of its own selects one of them.
+//
+// What the role holds for every provider: the pool (one ranking is one job), the passage
+// bound (`rerank_input_tokens`, boundPassage), the request ceiling (`request_timeout`,
+// rankTransport), typed statuses (RankError), and no retry of its own — the dispatcher's
+// retry is the only retry (progress/2026-09-07-the-dispatcher-retries.md), and nothing in
+// this role's request layer re-issues a request.
 
-// DefaultRerankInFlight is how many rankings this process has at the rerank endpoint at
-// once when the configuration does not say. The setting is `librarian.rerank_in_flight`
-// (internal/config), read by the configuration owner (internal/libconfig) where the judge
-// is installed; an absent, zero or negative value resolves to this.
+// Ranker scores passages against a query: one score per passage, in the order the
+// passages were given, a higher score being more relevant. It is search.Judge's shape
+// (internal/storage/search/rerank.go), deliberately, because that package cannot import
+// this module and an interface named where it is used is the seam that lets one value
+// serve both.
 //
-// One, argued from what a cross-encoder endpoint is on the family measured: a server that
-// fills one decode from every slot that is processing. Two of this process's requests in
-// flight are two sequences in one ubatch, and each score is then a function of the
-// other's presence — four rankings issued at once gave four distinct score vectors, none
-// of them the quiet one, and the same four serialised gave one (2026-08-11). The
-// embedding argument's "never idle" clause does not apply: a job issues its N+1 requests
-// back to back on one worker, so the endpoint is never waiting on this process between
-// pairs beyond one round trip. The chat argument's "a second client beside a running
-// call" applies with the sign reversed: a second ranking beside a running one adds no
-// throughput on this family (the server walks pairs serially) and does move scores.
-//
-// Above one is a claim that the endpoint isolates slots, which this package has no basis
-// for and the operator may have. An operator who raises it is told, in the key's
-// documentation, that the verification re-read is what will tell them if they were wrong,
-// and that a refusal costs a search its ranking and not its results.
-const DefaultRerankInFlight = 1
-
-// rankingPool is the rerank role's pool: one per process, as wide as the last judge
-// asked for.
-var rankingPool = newPool("ranking", DefaultRerankInFlight)
-
-// RankingDoor is what a cross-encoder client holds to have its rankings issued through
-// the rerank pool. One per client; a door is a value, and a client that is never closed
-// leaks nothing.
-type RankingDoor struct {
-	d *door
+// What NewRanker returns is also an io.Closer: the owner that replaces a ranker on a
+// reload calls Close, after which a ranking still queued through it fails without being
+// sent and nothing further is sent through it.
+type Ranker interface {
+	Rerank(ctx context.Context, query string, passages []string) ([]float64, error)
 }
 
-// NewRankingDoor opens a door onto the rerank pool, first handing the pool the count the
-// caller was configured with (a value below one is DefaultRerankInFlight). The count is
-// the pool's — a second client built with another count changes it for every client —
-// because the bound is a property of the endpoint and not of a client.
-func NewRankingDoor(inFlight int) *RankingDoor {
-	if inFlight < 1 {
-		inFlight = DefaultRerankInFlight
+// Ranking provider names accepted by NewRanker. They are the values of
+// `librarian.rerank_provider` (internal/config), where an absent key is
+// RankProviderCrossEncoder — the one provider every deployment that has set
+// `rerank_url` since 2026-08-07 is already running.
+const (
+	// RankProviderCrossEncoder is a self-hosted cross-encoder server speaking the
+	// `/v1/rerank` shape (llama.cpp, TEI, vLLM), addressed by `rerank_url`. See
+	// rank_crossencoder.go for what is that server family's and not the role's.
+	RankProviderCrossEncoder = "crossencoder"
+	// RankProviderVoyage is Voyage AI's hosted reranker, the service Anthropic's own
+	// documentation delegates reranking to. See rank_voyage.go.
+	RankProviderVoyage = "voyage"
+	// RankProviderCohere is Cohere's hosted reranker. See rank_cohere.go.
+	RankProviderCohere = "cohere"
+	// RankProviderGoogle is Google Cloud's Ranking API (Discovery Engine). See
+	// rank_google.go.
+	RankProviderGoogle = "google"
+)
+
+// RankProviders is every provider name NewRanker accepts, in the order the documentation
+// lists them, for a message that has to name them.
+func RankProviders() []string {
+	return []string{RankProviderCrossEncoder, RankProviderVoyage, RankProviderCohere, RankProviderGoogle}
+}
+
+// DefaultRankInFlight is how many rankings this process has at the ranking endpoint at
+// once when `librarian.rerank_in_flight` does not say. It is the PROVIDER's, not the
+// role's, because the argument for it is about what the endpoint does with two rankings
+// at once, and that is a property of the endpoint.
+//
+// For RankProviderCrossEncoder it is one, argued from the server family measured: a
+// server that fills one decode from every slot that is processing scores each pair as a
+// function of the other slot's presence — four rankings issued at once gave four distinct
+// score vectors, none of them the quiet one, and the same four serialised gave one
+// (2026-08-11). Two of this process's rankings in flight are two sequences in one ubatch.
+// Above one is a claim that the server isolates its slots, which the operator may have
+// and this package does not; the verification re-read (rank_crossencoder.go) is what
+// tells an operator who raised it that they were wrong.
+//
+// For the hosted providers it is two, by the chat role's argument (DefaultChatInFlight):
+// a hosted service scores each request on its own, so the smallest count at which a
+// second caller's search is at the service beside a running one is two, and above two is
+// a claim about the service's quota that only the operator can make. The measurement
+// that argues one for the cross-encoder family was taken against one server family and
+// is not carried to services it was never taken against.
+func DefaultRankInFlight(provider string) int {
+	if provider == RankProviderCrossEncoder {
+		return 1
 	}
-	rankingPool.setConsumers(inFlight)
-	return &RankingDoor{d: rankingPool.door()}
+	return 2
 }
 
-// Rank submits fn — the whole ranking: every pair and the re-read — as one job and waits
-// for its scores. A caller whose context ends while the ranking is queued gets the
-// pool's error and nothing is sent; one whose context ends mid-ranking gets the pair
-// that was in flight aborted and the rest never issued.
-func (r *RankingDoor) Rank(ctx context.Context, fn func(context.Context) ([]float64, error)) ([]float64, error) {
-	return submit(r.d, ctx, fn).Resolve(ctx)
+// rankProvider is what a provider implements: ONE ranking of passages already cut to the
+// role's bound, issued however that provider's service takes them. It is unexported, and
+// every implementation is unexported, so a provider value exists only behind the pool.
+type rankProvider interface {
+	rank(ctx context.Context, query string, passages []string) ([]float64, error)
 }
 
-// Close retires the door: a ranking still queued through it fails without being sent,
-// nothing more is accepted through it, and one in flight finishes.
-func (r *RankingDoor) Close() error {
-	r.d.close()
+// rankingPool is the ranking role's pool: one per process, as wide as the last ranker
+// NewRanker built asked for. It is created at the cross-encoder provider's default and
+// resized by every NewRanker call to the provider it builds for.
+var rankingPool = newPool("ranking", DefaultRankInFlight(RankProviderCrossEncoder))
+
+// NewRanker builds the ranking judge for cfg.Provider, one of RankProviders, BEHIND THE
+// RANKING POOL: every ranking the returned value issues is one job that waits its turn,
+// and at most cfg.InFlight of this process's rankings (DefaultRankInFlight for the
+// provider when unset) are at the endpoint at once. The provider types are unexported and
+// this is their only constructor, so there is no way to a ranking endpoint from outside
+// the package around the pool.
+//
+// cfg.BaseURL is `rerank_url`: the whole address for the cross-encoder provider, where it
+// is required, and an optional override of the documented endpoint for a hosted one.
+// cfg.Model is `rerank_model`, cfg.Project is `rerank_project`, cfg.InputTokens is
+// `rerank_input_tokens` and cfg.RequestTimeout is `request_timeout` — the same ceiling
+// the chat and embedding roles take, applied to each request the provider issues. A
+// provider whose configuration is incomplete is an error here, before anything is
+// installed; a provider whose CREDENTIAL is absent is not — the credential is read where
+// the SDK-backed roles read theirs, from the environment, and its absence is reported by
+// the first ranking as a MissingCredentialError, which the health classifier reads as
+// auth_failed.
+func NewRanker(cfg LLMConfig) (Ranker, error) {
+	var inner rankProvider
+	var err error
+	switch cfg.Provider {
+	case RankProviderCrossEncoder:
+		inner, err = newCrossEncoderRanker(cfg)
+	case RankProviderVoyage:
+		inner, err = newVoyageRanker(cfg)
+	case RankProviderCohere:
+		inner, err = newCohereRanker(cfg)
+	case RankProviderGoogle:
+		inner, err = newGoogleRanker(cfg)
+	default:
+		return nil, fmt.Errorf("unknown ranking provider %q (want one of %s)", cfg.Provider, strings.Join(RankProviders(), ", "))
+	}
+	if err != nil {
+		return nil, err
+	}
+	rankingPool.setConsumers(orDefault(cfg.InFlight, DefaultRankInFlight(cfg.Provider)))
+	return ranked(cfg.Provider, inner, rankingPool.door(), cfg.InputTokens), nil
+}
+
+// queuedRanker is what NewRanker returns: a provider behind a door onto the ranking pool.
+// Rerank bounds the passages, submits the whole ranking as one job and resolves it; the
+// inner provider is reached by the pool's workers alone.
+//
+// # Why a ranking is the unit
+//
+// A ranking is one job, not one job per request the provider makes of it. For a hosted
+// provider the two coincide — one request carries the list. For the cross-encoder
+// provider they do not: N one-pair requests and a verification re-read, and if the pair
+// were the unit two rankings' pairs would interleave on the server's slots and the
+// re-read would be separated from the reading it verifies, which is the condition the
+// re-read exists to detect. The job is what keeps a ranking together, and it is the
+// role's so that no provider has to know.
+type queuedRanker struct {
+	provider  string
+	inner     rankProvider
+	door      *door
+	maxTokens int
+}
+
+// ranked puts a provider behind a door onto the ranking pool.
+func ranked(provider string, inner rankProvider, d *door, maxTokens int) Ranker {
+	return &queuedRanker{provider: provider, inner: inner, door: d, maxTokens: maxTokens}
+}
+
+// Rerank scores every passage and returns the scores in passage order, or an error on
+// every unhappy path — never a partial or invented result, because the caller's contract
+// is that an error means "keep the ranking you had" and a ranking assembled from some
+// real scores and some zeros looks measured and is not.
+//
+// No passages is no ranking: nothing is submitted, so nothing queues behind whatever the
+// pool is holding.
+func (r *queuedRanker) Rerank(ctx context.Context, query string, passages []string) ([]float64, error) {
+	if len(passages) == 0 {
+		return nil, nil
+	}
+	bounded := make([]string, len(passages))
+	for i, p := range passages {
+		bounded[i] = boundPassage(p, r.maxTokens)
+	}
+	h := submit(r.door, ctx, func(ctx context.Context) ([]float64, error) {
+		scores, err := r.inner.rank(ctx, query, bounded)
+		if err != nil {
+			return nil, err
+		}
+		if len(scores) != len(bounded) {
+			return nil, &RankError{Provider: r.provider, StatusCode: http.StatusOK, Problem: fmt.Sprintf("scored %d passages of %d", len(scores), len(bounded))}
+		}
+		return scores, nil
+	})
+	return h.Resolve(ctx)
+}
+
+// Close retires this ranker's door: a ranking still queued through it fails without
+// being sent, nothing more is accepted through it, and one in flight finishes. It is the
+// io.Closer the configuration owner calls when a reload replaces the judge. The pool and
+// every other ranker are unaffected.
+func (r *queuedRanker) Close() error {
+	r.door.close()
 	return nil
 }
+
+// boundPassage cuts a passage to the role's limit at a RUNE boundary, or returns it
+// unchanged when there is no limit or it already fits. It is the role's and not a
+// provider's: `rerank_input_tokens` bounds what Shoka SENDS, whichever service it sends
+// it to.
+//
+// The limit is in TOKENS and the cut is in BYTES, and one number serves both because a
+// token spans at least one byte: a passage of at most N bytes is at most N tokens. That
+// is the CEILING the embedder's bound uses too (internal/storage/vectorbuild.go), so an
+// operator states one kind of number for every role and nothing here multiplies it by a
+// bytes-per-token guess. The cut therefore errs SMALL — it sends no more than asked, and
+// possibly less — which is the safe direction for a bound whose purpose is to avoid a
+// refusal.
+//
+// A rune boundary for the reason the splitter has one (internal/chunking, linesplit.go,
+// TestAnIndivisibleRuneIsNeverCut): half a rune is not text, and an endpoint tokenises
+// bytes. Cutting from the HEAD keeps the beginning of the passage, which is where a
+// chunk's heading and its topical anchor are.
+//
+// What it costs when it fires is stated rather than hidden: the judge scores a prefix and
+// the tail is not read. That is a worse score than the whole passage would have got, and
+// it is better than the alternative — a refusal fails the WHOLE ranking.
+func boundPassage(p string, maxTokens int) string {
+	if maxTokens <= 0 || len(p) <= maxTokens {
+		return p
+	}
+	end := maxTokens
+	for end > 0 && !utf8.RuneStart(p[end]) {
+		end--
+	}
+	return p[:end]
+}
+
+// ErrJudgeNotReproducible reports that a cross-encoder server gave two different scores
+// for one byte-identical pair within a single ranking. It is a distinct error rather than
+// a generic failure because it means something specific: the server is evaluating pairs
+// in company — with another caller's requests, since the provider sends one pair at a
+// time — and the scores of this ranking were therefore not all measured under the same
+// conditions. The remedy is not Shoka's: it is the server's slot configuration. It is
+// raised by the cross-encoder provider only (rank_crossencoder.go, verify); a hosted
+// service scores a list in one call and has no reading to reproduce.
+var ErrJudgeNotReproducible = errors.New("ranking: the cross-encoder did not reproduce its own score")

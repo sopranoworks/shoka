@@ -307,7 +307,7 @@ func (c xrerankConfig) score(ctx context.Context, query string, docs []string) (
 	return s, took, 0, err
 }
 
-// scoreRerank mirrors the SHIPPED client's shape (pkg/librarian/crossencoder.go): one
+// scoreRerank mirrors the SHIPPED provider's shape (pkg/librarian/llm/rank_crossencoder.go): one
 // (query, passage) pair per request, sequentially. It changed 2026-08-10 when the
 // shipped client did, because this harness measures the shipped shape and a harness
 // still batching would measure the position artefact the fix removed.

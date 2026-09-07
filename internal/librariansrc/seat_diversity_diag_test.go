@@ -87,7 +87,7 @@ func (s *seatScript) CreateMessage(_ context.Context, _ llm.CreateMessageParams)
 // librarian's trace and no longer exist there; the endpoint probe at the top of each test
 // is what proves the judge answers.
 func seatRun(ctx context.Context, t *testing.T, s *storage.FSGitStorage,
-	c *librariansrc.Corpus, ce librarian.CrossEncoder,
+	c *librariansrc.Corpus, ce llm.Ranker,
 	root, question, query string, rerank bool) (seats []string) {
 	t.Helper()
 	if rerank {
@@ -191,7 +191,7 @@ func TestSeatDiversity(t *testing.T) {
 		cache[text] = v.Values()
 		return v.Values()
 	}
-	ce := librarian.NewHTTPCrossEncoder(rerankURL, "")
+	ce := crossEncoderJudge(t, rerankURL, "")
 
 	// --- A. the pinned live-shaped set ---
 	t.Run("pinned", func(t *testing.T) {

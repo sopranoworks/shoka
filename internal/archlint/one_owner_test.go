@@ -56,15 +56,15 @@ var judgeOwners = []string{
 // means, which is the decision the reload route used to make on its own (apply nothing) and
 // which the owner now makes for every write path at once.
 //
-// They are matched PACKAGE-QUALIFIED (llm.NewClient, librarian.NewHTTPCrossEncoder), which
+// They are matched PACKAGE-QUALIFIED (llm.NewClient, llm.NewRanker), which
 // is what keeps the SDK's unrelated NewClients — mcp, uiws — out of it, and which also
 // exempts each package's own internal use of its own constructor.
 var clientConstructors = map[string]string{
-	"NewHTTPCrossEncoder": "librarian",
-	"NewClient":           "llm",
-	"NewEmbedder":         "llm",
-	"CheckHealth":         "llm",
-	"CheckEmbedHealth":    "llm",
+	"NewRanker":        "llm",
+	"NewClient":        "llm",
+	"NewEmbedder":      "llm",
+	"CheckHealth":      "llm",
+	"CheckEmbedHealth": "llm",
 }
 
 // configInstallers are the setters that PUT a piece of a librarian configuration into the
@@ -138,7 +138,7 @@ func inOwner(rel string) bool {
 // TestTheRankingJudgeIsInstalledByItsOwnerOnly is the first half, and since 2026-08-28 it
 // covers the whole set rather than the judge alone.
 //
-// `NewHTTPCrossEncoder` builds a judge and `SetRerankJudge` installs one. Both were called
+// `llm.NewRanker` builds a judge and `SetRerankJudge` installs one. Both were called
 // from cmd/shoka's startup path, once, which is exactly why an edited rerank_url did not
 // survive a reload: a second write path (the reload, the base-URL change) had no reason to
 // know it had to repeat a call it could not see.
@@ -184,7 +184,8 @@ func TestTheRankingJudgeIsInstalledByItsOwnerOnly(t *testing.T) {
 }
 
 // TestNoCallerNilChecksAConstructorToAskIfItIsConfigured is the second half, and it is the
-// shape §1 named: `judge := librarian.NewHTTPCrossEncoder(url, model); … judge != nil`.
+// shape §1 named: `judge := librarian.NewHTTPCrossEncoder(url, model); … judge != nil`
+// (the constructor of the day; it is llm.NewRanker since 2026-09-07).
 //
 // The question that comparison is asking is "did the operator configure one", and the
 // configuration answers it. Asking the POINTER instead puts the answer wherever the pointer
@@ -263,7 +264,7 @@ func TestNoCallerNilChecksAConstructorToAskIfItIsConfigured(t *testing.T) {
 }
 
 // calleeName is the function's own name, whether it is called plainly or through a package
-// or a receiver: llm.NewClient, librarian.NewHTTPCrossEncoder and s.SetRerankJudge all
+// or a receiver: llm.NewClient, llm.NewRanker and s.SetRerankJudge all
 // answer with their last component.
 func calleeName(fun ast.Expr) string {
 	switch v := fun.(type) {

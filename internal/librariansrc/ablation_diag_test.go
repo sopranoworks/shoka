@@ -42,7 +42,6 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
-	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/stretchr/testify/require"
 )
 
@@ -139,7 +138,7 @@ func TestAblationLive(t *testing.T) {
 		// what happened to every ablation before 2026-08-10.
 		if cfg.RerankURL != "" {
 			probeCtx, probeCancel := context.WithTimeout(context.Background(), time.Minute)
-			probe, perr := librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel).
+			probe, perr := crossEncoderJudge(t, cfg.RerankURL, cfg.RerankModel).
 				Rerank(probeCtx, "probe", []string{"alpha", "beta"})
 			probeCancel()
 			require.NoError(t, perr, "arm %s: reranker at %s did not answer — nothing is substituted for it",

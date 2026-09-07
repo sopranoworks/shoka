@@ -367,9 +367,13 @@ func askOne(
 			return row
 		}
 		if cfg.RerankURL != "" {
-			if err := CanonicalizeJudgeState(ctx, librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel)); err != nil {
+			probe, jerr := Judge(cfg)
+			if jerr == nil {
+				jerr = CanonicalizeJudgeState(ctx, probe)
+			}
+			if jerr != nil {
 				row.Excluded = true
-				row.Error = "canonicalize judge state: " + err.Error()
+				row.Error = "canonicalize judge state: " + jerr.Error()
 				return row
 			}
 		}
@@ -378,7 +382,13 @@ func askOne(
 	// The judge, on the STORE, exactly as the server installs it: re-ranking is a stage
 	// of the search derivation, so an arm that wants one installs it where the
 	// derivation reaches it. An empty RerankURL is a nil judge — the "reranker off" arm.
-	s.SetRerankJudge(librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel))
+	judge, jerr := Judge(cfg)
+	if jerr != nil {
+		row.Excluded = true
+		row.Error = "judge: " + jerr.Error()
+		return row
+	}
+	s.SetRerankJudge(judge)
 
 	c := librariansrc.NewCorpus(store, ns, proj).WithLogger(discardLogger())
 	if embedder != nil {

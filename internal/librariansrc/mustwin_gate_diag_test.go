@@ -29,7 +29,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
-	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
 // mustWinGate3Questions is how many questions gate 3 asks. Four, per the directive — the point
@@ -114,7 +113,7 @@ func TestMustWin(t *testing.T) {
 	t.Logf("\n=================== GATE 3 — %d QUESTIONS UNDER THE MODEL ===================", len(ids))
 
 	probeCtx, probeCancel := context.WithTimeout(context.Background(), time.Minute)
-	probe, perr := librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel).
+	probe, perr := crossEncoderJudge(t, cfg.RerankURL, cfg.RerankModel).
 		Rerank(probeCtx, "probe", []string{"alpha", "beta"})
 	probeCancel()
 	require.NoError(t, perr, "the judge at %s did not answer", cfg.RerankURL)

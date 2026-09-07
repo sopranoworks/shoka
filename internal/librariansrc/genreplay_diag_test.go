@@ -100,7 +100,7 @@ func TestGenReplay(t *testing.T) {
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)
 	timed := libbench.NewTimedStore(s, corpus.Times())
-	ce := librarian.NewHTTPCrossEncoder(rerankURL, "")
+	ce := crossEncoderJudge(t, rerankURL, "")
 
 	for _, q := range corpus.Questions {
 		if !replayHas(wantQ, q.ID) {

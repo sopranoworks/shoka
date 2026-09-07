@@ -32,8 +32,8 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/storage/search"
-	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -86,7 +86,7 @@ func (e gateTFEmbedder) Embed(_ context.Context, text string) (*vector.Evaluatio
 // check is against what the endpoint actually said, not against anything asserted
 // about the model.
 type recordingCrossEncoder struct {
-	ce      librarian.CrossEncoder
+	ce      llm.Ranker
 	calls   int
 	gotPass []string
 	scores  []float64
@@ -133,7 +133,7 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 				"(reports/2026-08-27-the-address-was-in-a-report.md)",
 			backend.Source, backend.Source), unchecked)
 	}
-	ce := librarian.NewHTTPCrossEncoder(backend.RerankURL, backend.RerankModel)
+	ce := crossEncoderJudge(t, backend.RerankURL, backend.RerankModel)
 	require.NotNil(t, ce, "a non-empty rerank_url constructs the cross-encoder")
 
 	// A small store the search retrieves from OFFLINE — the judge is this gate's

@@ -610,28 +610,48 @@ type LLMConfig struct {
 	// greedy behavior every existing deployment already has; set it deliberately
 	// only when variance is wanted.
 	Temperature float64 `yaml:"temperature"`
-	// RerankURL addresses a dedicated cross-encoder rerank endpoint (the
-	// /v1/rerank shape that llama.cpp, TEI and the hosted rerank APIs share).
+	// RerankProvider selects the ranking judge's service: one of pkg/librarian/llm's
+	// ranking providers — `crossencoder` (a self-hosted /v1/rerank server, addressed by
+	// rerank_url), `voyage` (Voyage AI's hosted reranker), `cohere` (Cohere's) or `google`
+	// (Google Cloud's Ranking API, under rerank_project). See RankProviders.
 	//
-	// It is a THIRD API shape — neither chat nor embeddings — so Shoka's configured
-	// LLM style cannot reach it and it needs its own address. Absent, which is the
-	// default, no judge is installed and the search ranking is its fusion's own order.
+	// ABSENT MEANS `crossencoder`, not the parent's `provider`. The chat provider names
+	// a style (anthropic, openai, gemini) and none of the three publishes a ranking
+	// service under that credential — Anthropic's own documentation sends reranking to
+	// Voyage AI, Google's ranking service is a Cloud service under OAuth and a project,
+	// OpenAI has none — so inheriting the parent would make every deployment that has
+	// set rerank_url since 2026-08-07 fail at load for a key it never had. An absent
+	// value resolves to the one provider every such deployment is running.
 	//
-	// It is the WHOLE of the reranking configuration. There used to be a second key,
-	// `rerank`, which switched on a reranker the librarian ran over results the ranking
-	// had already produced; that stage is gone and the cross-encoder is now the judge of
-	// the ranking itself (internal/storage/search.C.rerank), reached by every tool that
-	// searches rather than by one of them.
+	// Until 2026-09-07 the local server's shape WAS the role: the only way to rank was
+	// to host a cross-encoder, and a deployment that could not host one could not rank.
+	// The role is provider-shaped now, and the ranking judge is configured by this key
+	// or by rerank_url: a provider named here, or an address for the default one, is a
+	// judge; neither is none, which is the shipped default (the ranking is its fusion's
+	// own order). The judge is the ranking's — reached by every tool that searches
+	// (internal/storage/search.C.rerank) — and it stays under `librarian:` because that
+	// is where it has always been written and moving it would break every config.
 	//
-	// It stays under `librarian:` because that is where it has always been written and
-	// moving it would break every deployment's config for a rename.
-	//
-	// A configured endpoint that does not answer degrades to the unreranked order
-	// rather than failing the query, and the door logs that it degraded.
+	// A judge that does not answer degrades to the unreranked order rather than failing
+	// the query, and the store logs that it degraded, whichever provider it is.
+	RerankProvider string `yaml:"rerank_provider"`
+	// RerankURL is the ranking judge's address. For the `crossencoder` provider it is
+	// REQUIRED and is the whole address of the /v1/rerank server (the shape llama.cpp,
+	// TEI and vLLM serve); setting it alone, with no rerank_provider, is that provider —
+	// what every existing configuration means by it. For a hosted provider it is
+	// OPTIONAL: absent, the service's documented endpoint is used; set, it overrides it
+	// (a proxy or gateway), the way base_url does for the chat model.
 	RerankURL string `yaml:"rerank_url"`
-	// RerankModel is sent as the model field when set. A single-model rerank server
-	// needs no model and may reject one, so it is omitted when empty.
+	// RerankModel is the model the judge is asked for. `voyage` and `cohere` require one
+	// (their services do); `google` defaults to the service's own when it is empty;
+	// `crossencoder` sends it only when set, because a single-model server needs no model
+	// and may reject one.
 	RerankModel string `yaml:"rerank_model"`
+	// RerankProject is the Google Cloud project the `google` provider calls the Ranking
+	// API under, and the project the request is billed to. Required by that provider,
+	// refused for every other. It is configuration, not a secret, but it is sent in a
+	// header and a path and it appears in no log or error the judge produces.
+	RerankProject string `yaml:"rerank_project"`
 	// RerankInputTokens is the largest PASSAGE Shoka sends the rerank endpoint in one
 	// request, in TOKENS. A passage longer than the bound is cut at a rune boundary
 	// before it is sent.
@@ -648,7 +668,9 @@ type LLMConfig struct {
 	// which is what every deployment does today. Set it only for a rerank endpoint that
 	// refuses or truncates a passage the embedder's bound allows — a refusal there
 	// costs the whole ranking, since the judge's contract is that any error means "keep
-	// the order you had" (pkg/librarian/crossencoder.go).
+	// the order you had" (pkg/librarian/llm/ranking.go). The hosted providers truncate
+	// a long document themselves, at the limit their documentation states; a
+	// self-hosted server may refuse instead, and this is the key for it.
 	//
 	// In TOKENS, and reached through the CEILING: a token spans at least one byte, so a
 	// passage of N bytes is at most N tokens, and cutting at N bytes satisfies a bound
@@ -659,19 +681,21 @@ type LLMConfig struct {
 	// Negative is rejected at load. It is not a build condition — nothing stored depends
 	// on it.
 	RerankInputTokens int `yaml:"rerank_input_tokens"`
-	// RerankInFlight is how many RANKINGS Shoka has at the rerank endpoint at once — the
-	// consumer count of the rerank role's pool (pkg/librarian/llm, ranking.go). A ranking
-	// is one job: every pair of one search and its verification re-read, issued by one
-	// worker as one uninterrupted run. Absent or zero resolves to the client's argued
-	// default (llm.DefaultRerankInFlight, 1: on the server family measured, two rankings
-	// in flight share one decode and each score is then a function of the other's
-	// presence); the resolution is the configuration owner's (internal/libconfig).
-	// Negative is rejected at load. No effect without rerank_url.
+	// RerankInFlight is how many RANKINGS Shoka has at the ranking endpoint at once — the
+	// consumer count of the ranking role's pool (pkg/librarian/llm, ranking.go). A
+	// ranking is one job — for the `crossencoder` provider every pair of one search and
+	// its verification re-read, issued by one worker as one uninterrupted run; for a
+	// hosted provider one request carrying the list. Absent or zero resolves to the
+	// PROVIDER's argued default (llm.DefaultRankInFlight: 1 for `crossencoder`, where on
+	// the server family measured two rankings in flight share one decode and each score
+	// is then a function of the other's presence; 2 for a hosted service, by the chat
+	// role's argument); the resolution is the configuration owner's (internal/libconfig).
+	// Negative is rejected at load. No effect without a judge.
 	//
-	// Raising it is a claim that the endpoint isolates its slots. If the claim is wrong
-	// the verification re-read says so — a ranking whose first pair does not reproduce
-	// is refused, and the search keeps the order it had — so the cost of being wrong is
-	// a search's ranking, never its results.
+	// Raising it for `crossencoder` is a claim that the server isolates its slots. If
+	// the claim is wrong the verification re-read says so — a ranking whose first pair
+	// does not reproduce is refused, and the search keeps the order it had — so the cost
+	// of being wrong is a search's ranking, never its results.
 	RerankInFlight int              `yaml:"rerank_in_flight"`
 	Classifier     ClassifierConfig `yaml:"classifier"`
 }
@@ -807,10 +831,73 @@ func (c LLMConfig) Validate() error {
 	if c.RerankInFlight < 0 {
 		return fmt.Errorf("librarian.rerank_in_flight must not be negative, got %d", c.RerankInFlight)
 	}
+	if err := c.validateRerank(); err != nil {
+		return err
+	}
 	if c.Classifier.Enabled {
 		if err := c.Classifier.validate(c.Provider); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// JudgeConfigured reports whether the ranking has a judge: a provider named, or an
+// address for the default one. Whitespace is neither. It is the ONE reading of the
+// question, made from the configuration alone — internal/libconfig answers it from here,
+// and nothing asks a constructor's pointer.
+func (c LLMConfig) JudgeConfigured() bool {
+	return strings.TrimSpace(c.RerankProvider) != "" || strings.TrimSpace(c.RerankURL) != ""
+}
+
+// ResolvedRerankProvider is the ranking provider a judge is built for: the key's value,
+// or `crossencoder` when it is absent (see RerankProvider for why not the parent's).
+func (c LLMConfig) ResolvedRerankProvider() string {
+	if p := strings.TrimSpace(c.RerankProvider); p != "" {
+		return p
+	}
+	return rankProviderCrossEncoder
+}
+
+// validateRerank checks the ranking judge's keys against what its provider requires,
+// so a judge that cannot be built is refused at load rather than at the first search.
+// With no judge configured every rerank key is inert and none is checked, which is what
+// "no effect without a judge" means.
+func (c LLMConfig) validateRerank() error {
+	if !c.JudgeConfigured() {
+		return nil
+	}
+	prov := c.ResolvedRerankProvider()
+	model := strings.TrimSpace(c.RerankModel) != ""
+	project := strings.TrimSpace(c.RerankProject) != ""
+	switch prov {
+	case rankProviderCrossEncoder:
+		if strings.TrimSpace(c.RerankURL) == "" {
+			return fmt.Errorf("librarian.rerank_url is required for rerank_provider %q: the address of the /v1/rerank server", prov)
+		}
+	case rankProviderVoyage, rankProviderCohere:
+		if !model {
+			return fmt.Errorf("librarian.rerank_model is required for rerank_provider %q: the service requires one", prov)
+		}
+	case rankProviderGoogle:
+		if !project {
+			return fmt.Errorf("librarian.rerank_project is required for rerank_provider %q: the Google Cloud project the Ranking API is called under", prov)
+		}
+	case llmProviderAnthropic, llmProviderOpenAI, llmProviderGemini:
+		// A chat provider's name is not a ranking provider's: none of the three
+		// publishes a ranking service under the credential Shoka holds for it. The
+		// message names the absence and what to use instead — Anthropic's own
+		// documentation sends reranking to Voyage AI; Google's ranking service is the
+		// Cloud Ranking API under a project; OpenAI has none.
+		return fmt.Errorf("librarian.rerank_provider %q is a chat provider with no ranking service under its key; "+
+			"rerank_provider must be %q (a /v1/rerank server at rerank_url), %q, %q or %q",
+			prov, rankProviderCrossEncoder, rankProviderVoyage, rankProviderCohere, rankProviderGoogle)
+	default:
+		return fmt.Errorf("librarian.rerank_provider must be %q, %q, %q or %q, got %q",
+			rankProviderCrossEncoder, rankProviderVoyage, rankProviderCohere, rankProviderGoogle, prov)
+	}
+	if project && prov != rankProviderGoogle {
+		return fmt.Errorf("librarian.rerank_project is the %q provider's and has no meaning for %q", rankProviderGoogle, prov)
 	}
 	return nil
 }
@@ -862,6 +949,15 @@ const (
 	llmProviderAnthropic = "anthropic"
 	llmProviderOpenAI    = "openai"
 	llmProviderGemini    = "gemini"
+)
+
+// Ranking provider names, kept in sync with pkg/librarian/llm.RankProviders for the same
+// reason.
+const (
+	rankProviderCrossEncoder = "crossencoder"
+	rankProviderVoyage       = "voyage"
+	rankProviderCohere       = "cohere"
+	rankProviderGoogle       = "google"
 )
 
 type Config struct {
@@ -1185,6 +1281,9 @@ func (c *Config) Validate() error {
 		if err := c.Librarian.Classifier.validate(c.Librarian.Provider); err != nil {
 			return err
 		}
+		if err := c.Librarian.validateRerank(); err != nil {
+			return err
+		}
 	case c.Librarian.Enabled == nil && c.Librarian.librarianFieldsSet():
 		// Neither capability is active, but the block is partially filled and was
 		// never explicitly disabled — the long-standing guardrail against a
@@ -1192,6 +1291,13 @@ func (c *Config) Validate() error {
 		// An explicit `enabled: false` silences it: the operator has said they mean
 		// the block to be inert.
 		if err := c.Librarian.Validate(); err != nil {
+			return err
+		}
+	default:
+		// The chat tool is off and there is no classifier. The ranking judge is still
+		// independent of both — it applies to every search — so its keys are checked
+		// on their own, the way the classifier's are in the cell above.
+		if err := c.Librarian.validateRerank(); err != nil {
 			return err
 		}
 	}

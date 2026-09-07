@@ -24,12 +24,12 @@ const rerankPicks = 5
 // Judge scores passages against a query, one score per passage in passage order,
 // higher being more relevant.
 //
-// It is the same shape as librarian.CrossEncoder, and librarian.CrossEncoder
-// satisfies it — deliberately, because this package must not import the librarian
-// and cannot: internal/storage is in the root module and pkg/ is a separate module
-// whose Anchor 4 invariant (internal/archlint/pkg_module_boundary_test.go) forbids
-// the reverse edge. An interface named where it is USED is the seam that lets one
-// implementation serve both without either package depending on the other.
+// It is the same shape as llm.Ranker (pkg/librarian/llm, ranking.go), and every
+// llm.Ranker satisfies it — deliberately, because this package must not import the
+// librarian and cannot: internal/storage is in the root module and pkg/ is a separate
+// module whose Anchor 4 invariant (internal/archlint/pkg_module_boundary_test.go)
+// forbids the reverse edge. An interface named where it is USED is the seam that lets
+// one implementation serve both without either package depending on the other.
 type Judge interface {
 	Rerank(ctx context.Context, query string, passages []string) ([]float64, error)
 }
@@ -91,13 +91,15 @@ type RerankOutcome struct {
 //
 // # The gate this preserves
 //
-// The judge's own contract is unchanged and lives where it always did, in
-// pkg/librarian/crossencoder.go: ONE (query, passage) pair per request, the whole
-// ranking held under a process-wide gate, and a verification re-read afterwards that
-// fails the call with ErrJudgeNotReproducible when the endpoint does not reproduce its
-// own score. This method is the other half of that gate — the half that decides what a
-// refusal MEANS — and it is unchanged in behaviour: on any refusal at all, the
-// caller's order is kept and the degrade is counted.
+// The judge's own contract lives with the ranking role (pkg/librarian/llm, ranking.go):
+// a ranking is one job on the ranking pool, bounded by the operator's request ceiling,
+// and every unhappy path is an error rather than a partial result. What a particular
+// provider does inside that — the cross-encoder provider's ONE pair per request and its
+// verification re-read, which fails the call with llm.ErrJudgeNotReproducible when the
+// server does not reproduce its own score — is that provider's. This method is the other
+// half of the gate — the half that decides what a refusal MEANS — and it is unchanged in
+// behaviour: on any refusal at all, the caller's order is kept and the degrade is
+// counted.
 //
 // The failure paths are the same three: the judge errors; the judge returns a number
 // of scores that does not match the number of passages; or there was nothing to rank.

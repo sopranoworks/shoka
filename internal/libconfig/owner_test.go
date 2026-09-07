@@ -855,9 +855,9 @@ func TestResolveCarriesTheChatInFlightCountToTheSeam(t *testing.T) {
 
 // TestResolveJudgeCarriesTheRerankInFlightCountToTheSeam (2026-09-07) is the hop for the
 // third key: `librarian.rerank_in_flight` reaches the judge's resolved configuration
-// unchanged, an absent one reaches it as llm.DefaultRerankInFlight, and neither moves the
+// unchanged, an absent one reaches it as the provider's llm.DefaultRankInFlight, and neither moves the
 // chat or embedding seam. That the count then reaches the pool is pinned where the
-// constructor is (pkg/librarian, TestCrossEncoder_RankingsInFlightReachesThePool); that
+// constructor is (pkg/librarian/llm, TestCrossEncoder_InFlightReachesThePool); that
 // the owner is the only caller of the constructor is internal/archlint's.
 func TestResolveJudgeCarriesTheRerankInFlightCountToTheSeam(t *testing.T) {
 	o, _, _, _ := owned(t)
@@ -876,8 +876,8 @@ func TestResolveJudgeCarriesTheRerankInFlightCountToTheSeam(t *testing.T) {
 	t.Run("an absent count is the argued default, not zero", func(t *testing.T) {
 		cfg := &config.Config{}
 		got := o.ResolveJudge(cfg).InFlight
-		require.Equal(t, llm.DefaultRerankInFlight, got,
-			"an absent key reached the seam as %d; the owner resolves it to llm.DefaultRerankInFlight", got)
+		require.Equal(t, llm.DefaultRankInFlight(llm.RankProviderCrossEncoder), got,
+			"an absent key reached the seam as %d; the owner resolves it to the provider's llm.DefaultRankInFlight", got)
 	})
 
 	t.Run("the other two keys travel with it", func(t *testing.T) {
@@ -1044,4 +1044,80 @@ func TestABoundPerRole_TheRerankKeyReachesTheJudgeAndNoOther(t *testing.T) {
 		require.LessOrEqualf(t, len(d), bound,
 			"request %d carried %d bytes against librarian.rerank_input_tokens = %d", i+1, len(d), bound)
 	}
+}
+
+// The ranking judge is provider-shaped (2026-09-07). These pin the owner's part of it: the
+// question "is a judge configured" is answered from the provider OR the address; every key
+// of the block reaches the seam the judge is built from; and a provider the constructor
+// refuses is a recorded failure with NO judge installed, never the previous judge left
+// ranking under a configuration that is gone.
+
+func TestAProviderNamedAloneConfiguresAJudge(t *testing.T) {
+	o, _, store, _ := owned(t)
+	t.Setenv("VOYAGE_API_KEY", "")
+	cfg := cfgWith("gpt", deadEndpoint(t), "", false)
+	cfg.Librarian.RerankProvider = "voyage"
+	cfg.Librarian.RerankModel = "rerank-2.5"
+
+	st := o.Apply(context.Background(), cfg)
+	require.True(t, st.JudgeConfigured, "a hosted provider needs no address: the provider configures the judge")
+	require.Equal(t, "voyage", st.JudgeProvider)
+	require.Empty(t, st.Failures)
+	require.True(t, store.RerankJudgeInstalled(), "the judge was built and installed")
+	require.True(t, o.JudgeConfigured())
+}
+
+func TestResolveJudgeCarriesEveryKeyOfTheBlockToTheSeam(t *testing.T) {
+	o, _, _, _ := owned(t)
+	cfg := &config.Config{}
+	cfg.Librarian.RerankProvider = " google "
+	cfg.Librarian.RerankURL = " http://proxy.invalid/rank "
+	cfg.Librarian.RerankModel = " semantic-ranker-fast-004 "
+	cfg.Librarian.RerankProject = " my-project "
+	cfg.Librarian.RerankInputTokens = 512
+	cfg.Librarian.RerankInFlight = 3
+	cfg.Librarian.RequestTimeout = config.Duration(45 * time.Second)
+
+	jc := o.ResolveJudge(cfg)
+	require.Equal(t, "google", jc.Provider)
+	require.Equal(t, "http://proxy.invalid/rank", jc.URL)
+	require.Equal(t, "semantic-ranker-fast-004", jc.Model)
+	require.Equal(t, "my-project", jc.Project)
+	require.Equal(t, 512, jc.PassageTokens)
+	require.Equal(t, 3, jc.InFlight)
+	require.Equal(t, 45*time.Second, jc.RequestTimeout,
+		"the judge's ceiling is librarian.request_timeout; until 2026-09-07 it was a constant no key reached")
+
+	t.Run("an absent provider is crossencoder and its default in-flight is the provider's", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.Librarian.RerankURL = "http://127.0.0.1:1/v1/rerank"
+		jc := o.ResolveJudge(cfg)
+		require.Equal(t, llm.RankProviderCrossEncoder, jc.Provider)
+		require.Equal(t, llm.DefaultRankInFlight(llm.RankProviderCrossEncoder), jc.InFlight)
+
+		cfg.Librarian.RerankProvider = "cohere"
+		jc = o.ResolveJudge(cfg)
+		require.Equal(t, llm.DefaultRankInFlight("cohere"), jc.InFlight,
+			"a hosted provider's absent count is ITS default, not the cross-encoder's")
+		require.NotEqual(t, llm.DefaultRankInFlight(llm.RankProviderCrossEncoder), jc.InFlight)
+	})
+}
+
+func TestAJudgeTheConstructorRefusesIsAFailureAndNoJudgeIsInstalled(t *testing.T) {
+	o, _, store, _ := owned(t)
+	ep := deadEndpoint(t)
+
+	// A judge first, so that the refusal below has a previous judge it could wrongly
+	// leave in force.
+	o.Apply(context.Background(), cfgWith("gpt", ep, "http://rerank:8080/v1/rerank", false))
+	require.True(t, store.RerankJudgeInstalled())
+
+	cfg := cfgWith("gpt", ep, "", false)
+	cfg.Librarian.RerankProvider = "voyage" // no rerank_model: the service requires one
+	st := o.Apply(context.Background(), cfg)
+	require.True(t, st.JudgeConfigured, "the configuration names a judge")
+	require.NotEmpty(t, st.Failures, "and the owner could not put it in force")
+	require.Contains(t, st.Failures[0], "rerank_model")
+	require.False(t, store.RerankJudgeInstalled(),
+		"the previous judge stayed installed under a configuration that no longer names it")
 }

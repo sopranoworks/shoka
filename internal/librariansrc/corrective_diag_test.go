@@ -122,7 +122,7 @@ func TestCorrectiveGaps(t *testing.T) {
 	question := slotEnv("SHOKA_DIAG_QUESTION", theBareQuestion)
 	target := slotEnv("SHOKA_DIAG_TARGET", theBareCorrective)
 	rerankURL := slotEnv("SHOKA_DIAG_RERANK_URL", diagRerankURL())
-	ce := librarian.NewHTTPCrossEncoder(rerankURL, "")
+	ce := crossEncoderJudge(t, rerankURL, "")
 	require.NotNil(t, ce)
 	probe, perr := ce.Rerank(ctx, "probe", []string{"alpha", "beta"})
 	require.NoError(t, perr, "the judge at %s did not answer — nothing is substituted for it", rerankURL)
@@ -384,7 +384,7 @@ func TestCorrectiveSynthesis(t *testing.T) {
 	outDir := slotEnv("SHOKA_DIAG_OUT", t.TempDir())
 	require.NoError(t, os.MkdirAll(outDir, 0o755))
 
-	ce := librarian.NewHTTPCrossEncoder(rerankURL, rerankModel)
+	ce := crossEncoderJudge(t, rerankURL, rerankModel)
 	require.NotNil(t, ce)
 	_, perr := ce.Rerank(ctx, "probe", []string{"alpha", "beta"})
 	require.NoError(t, perr, "the judge at %s did not answer", rerankURL)

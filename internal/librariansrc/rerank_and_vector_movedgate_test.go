@@ -47,6 +47,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 // reversingJudge is a stand-in cross-encoder: it scores the passages it is shown by
@@ -67,7 +68,7 @@ func (reversingJudge) Rerank(_ context.Context, _ string, passages []string) ([]
 	return out, nil
 }
 
-var _ librarian.CrossEncoder = reversingJudge{}
+var _ llm.Ranker = reversingJudge{}
 
 // TestGate_TheOrderOutOfTheDoorIsTheJudgesScoresOrder is
 // TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder's our-code half.

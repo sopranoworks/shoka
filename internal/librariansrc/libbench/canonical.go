@@ -26,7 +26,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
@@ -62,7 +61,7 @@ func CanonicalizeBackendState(ctx context.Context, client llm.Client) error {
 // lag was measured 2026-08-08), so a comparison that pins the chat backend's state and
 // not the judge's is only half pinned. Four distinct (query, passage) pairs, fixed text,
 // one passage per request — the shipped request shape.
-func CanonicalizeJudgeState(ctx context.Context, ce librarian.CrossEncoder) error {
+func CanonicalizeJudgeState(ctx context.Context, ce llm.Ranker) error {
 	for _, topic := range canonicalTopics {
 		if _, err := ce.Rerank(ctx, "displacing query about the "+topic,
 			[]string{"A passage recounting the " + topic + " at bureaucratic length."}); err != nil {

@@ -475,7 +475,7 @@ func RunTrialWithClient(ctx context.Context, cfg Config, c Case, client llm.Clie
 type StandIn struct {
 	Client   llm.Client
 	Embedder llm.Embedder
-	Judge    librarian.CrossEncoder
+	Judge    llm.Ranker
 }
 
 // RunTrialWithStandIn is RunTrial with the model-facing dependencies supplied.
@@ -767,7 +767,11 @@ func runTrial(ctx context.Context, cfg Config, c Case, in StandIn) TrialRecord {
 	if in.Judge != nil {
 		s.SetRerankJudge(in.Judge)
 	} else {
-		s.SetRerankJudge(librarian.NewHTTPCrossEncoder(cfg.RerankURL, cfg.RerankModel))
+		judge, jerr := Judge(cfg)
+		if jerr != nil {
+			return excluded(rec, "judge: "+jerr.Error())
+		}
+		s.SetRerankJudge(judge)
 	}
 	if cfg.SystemSuffix != "" {
 		lib.WithSystemSuffix(cfg.SystemSuffix)
@@ -1088,4 +1092,27 @@ func waitEmbeddings(s *storage.FSGitStorage, target int, ceiling time.Duration) 
 		}
 		time.Sleep(embeddingWaitPoll)
 	}
+}
+
+// Judge is the ranking judge a trial installs for cfg's reranker: the `crossencoder`
+// provider of the ranking role (pkg/librarian/llm, NewRanker) at cfg.RerankURL, built
+// exactly as the server builds it (internal/libconfig, installJudge) — through the one
+// constructor, behind the ranking pool, under cfg's request ceiling. An empty RerankURL
+// is NO judge, nil, and the trial ranks by the fusion alone, which is the "reranker off"
+// arm.
+//
+// The bench addresses a self-hosted cross-encoder and nothing else: the test
+// configuration's keys are rerank_url and rerank_model (testdata/embedder.yaml), which is
+// that provider's shape, and a hosted provider's credential is not something a gate may
+// go looking for.
+func Judge(cfg Config) (llm.Ranker, error) {
+	if strings.TrimSpace(cfg.RerankURL) == "" {
+		return nil, nil
+	}
+	return llm.NewRanker(llm.LLMConfig{
+		Provider:       llm.RankProviderCrossEncoder,
+		BaseURL:        cfg.RerankURL,
+		Model:          cfg.RerankModel,
+		RequestTimeout: cfg.RequestTimeout,
+	})
 }

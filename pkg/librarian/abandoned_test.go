@@ -155,90 +155,12 @@ func TestHolds_NothingInTheLibrarianQueuesASecondGeneration(t *testing.T) {
 	}
 }
 
-// TestHolds_TheRerankPoolIsTheSerialisationAndAnAbandonedCallerHoldsIt names the one
-// place in this package where a second caller demonstrably waits for a first, and
-// shows that a caller whose agent has gone is exactly the caller that holds it
-// longest: a ranking is one job on the rerank pool (pkg/librarian/llm, ranking.go),
-// the pool's one worker is held for the whole of it, an abandoned call's context is
-// not done so nothing ends it early — and a second ranking waits in the pool's queue,
-// which its own context CAN end.
-//
-// Until 2026-09-07 this pinned `rerankGate`, a process-wide one-place channel, and it
-// held the gate directly; that is gone, so the held ranking is a real one whose first
-// pair the stand-in holds.
-func TestHolds_TheRerankPoolIsTheSerialisationAndAnAbandonedCallerHoldsIt(t *testing.T) {
-	s := newHoldingRerankServer(t)
-	ce := s.encoder()
-
-	// The abandoned ranking: its caller is gone but its context is alive, so nothing
-	// releases the worker early.
-	abandoned := make(chan error, 1)
-	go func() {
-		_, err := ce.Rerank(context.Background(), "q", []string{"abandoned"})
-		abandoned <- err
-	}()
-	if ev := s.next(t); !ev.enter || ev.doc != "abandoned" {
-		t.Fatalf("expected the abandoned ranking's pair to enter, got %+v", ev)
-	}
-
-	// A second agent's ranking, with a live context of its own: it waits.
-	entered := make(chan time.Time, 1)
-	go func() {
-		start := time.Now()
-		_, _ = ce.Rerank(context.Background(), "q", []string{"second"})
-		entered <- start
-	}()
-	select {
-	case ev := <-s.events:
-		t.Fatalf("a second ranking reached the endpoint while the first still held the worker (%+v). "+
-			"If the pool has stopped serialising, pkg/librarian/llm/ranking.go's whole argument "+
-			"about two rankings sharing one decode no longer holds", ev)
-	case <-time.After(200 * time.Millisecond):
-	}
-
-	// A third, whose context ends while it waits: it leaves at once, and was never sent.
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err := ce.Rerank(ctx, "q", []string{"third"})
-	require.ErrorIs(t, err, context.Canceled)
-	require.Contains(t, err.Error(), "ranking abandoned by its caller")
-
-	held := 200 * time.Millisecond
-	// Release the abandoned ranking's pair and its re-read; the second then enters.
-	for i := 0; i < 2; i++ {
-		s.release <- struct{}{}
-		if ev := s.next(t); ev.enter {
-			t.Fatalf("expected an exit, got %+v", ev)
-		}
-		if ev := s.next(t); !ev.enter {
-			t.Fatalf("expected an entry, got %+v", ev)
-		}
-	}
-	require.NoError(t, <-abandoned)
-	select {
-	case start := <-entered:
-		t.Fatalf("the second ranking returned before its pairs were released (waited %v)", time.Since(start))
-	default:
-	}
-	for i := 0; i < 2; i++ {
-		s.release <- struct{}{}
-		if ev := s.next(t); ev.enter {
-			t.Fatalf("expected an exit, got %+v", ev)
-		}
-		if i == 0 {
-			if ev := s.next(t); !ev.enter {
-				t.Fatalf("expected the re-read to enter, got %+v", ev)
-			}
-		}
-	}
-	select {
-	case start := <-entered:
-		t.Logf("second ranking waited %v for a worker held by a caller that had gone (held ~%v)",
-			time.Since(start).Round(time.Millisecond), held)
-	case <-time.After(5 * time.Second):
-		t.Fatalf("the second ranking never completed after the first was released")
-	}
-}
+// The pin that stood here until 2026-09-07 — a second caller waits for a first on the
+// ranking pool, and a caller whose agent has gone is the one that holds it longest — is
+// pkg/librarian/llm's now (rank_serial_test.go,
+// TestHolds_TheRankingPoolIsTheSerialisationAndAnAbandonedCallerHoldsIt): this package
+// holds no ranking client any more, so the one place a second caller demonstrably waits
+// for a first is where the role is.
 
 // TestHolds_ADeadContextStopsTheLoopBeforeItsNextStep answers "does the loop take
 // its next step after its context is dead?".

@@ -1,24 +1,13 @@
-package librarian
+package llm
 
-// One pair per request removed the co-tenancy this client CREATED inside a request. It did
-// not remove the co-tenancy this client creates BETWEEN its own concurrent rankings: two
-// rankings in flight occupy two slots, and llama-server fills one batch from every slot
-// that is processing. These tests pin what closes that since 2026-09-07: a ranking is ONE
-// JOB on the rerank pool (pkg/librarian/llm, ranking.go), the pool is the process's and
-// shared by every client instance, and at its default of one the endpoint never sees two
-// of this process's rankings at once.
-//
-// Until 2026-09-07 the same was pinned on `rerankGate`, a process-wide semaphore. Of the
-// six pins that stood here: three are re-pinned below on the pool's wiring (no overlap,
-// one uninterrupted run, shared between client instances); one is re-pinned without the
-// gate helper it used (an empty ranking submits nothing); and two are RETIRED at this
-// role in favour of the generic pins over the pool itself —
-// TestCrossEncoder_TheGateSurvivesAFailedRanking (a 500 and a not-reproducible ranking
-// both released the gate; a leak would have hung every later ranking) is
-// llm.TestPool_AFailedJobFreesItsConsumer, since there is no acquire/release pair left to
-// leak; TestCrossEncoder_AWaitingCallerLeavesWhenItsContextEnds (a cancelled caller
-// behind a held gate issued nothing) is llm.TestPool_ACancelledCallerNeverReachesTheEndpoint,
-// and its setup called acquireRerankGate directly, which is gone with the gate.
+// One pair per request removed the co-tenancy the cross-encoder client CREATED inside a
+// request. It did not remove the co-tenancy this process creates BETWEEN its own
+// concurrent rankings: two rankings in flight occupy two slots, and llama-server fills one
+// batch from every slot that is processing. These pin what closes that: a ranking is ONE
+// JOB on the ranking pool (ranking.go), the pool is the process's and shared by every
+// ranker, and at the cross-encoder provider's default of one the endpoint never sees two
+// of this process's rankings at once. Carried from pkg/librarian/crossencoder_serial_test.go
+// on 2026-09-07, when the role moved here.
 //
 // Every assertion here is on a RECORDING of what the endpoint saw, never on elapsed time.
 // A timing-based test would pass on a slow machine for the wrong reason.
@@ -39,13 +28,9 @@ import (
 )
 
 // overlapServer answers /v1/rerank and records what it saw: how many requests were inside
-// the handler at once, and the arrival order of the documents.
-//
-// The handler pauses briefly while it holds the count. That pause is NOT what any
-// assertion reads — it only widens the window in which a second request would be visible,
-// so that a missing bound is caught rather than merely being possible to catch. With the
-// pool in place no pause can produce an overlap; without it, one request per goroutine is
-// enough.
+// the handler at once, and the arrival order of the documents. The handler pauses briefly
+// while it holds the count; that pause is NOT what any assertion reads — it only widens
+// the window in which a second request would be visible.
 type overlapServer struct {
 	*httptest.Server
 	mu          sync.Mutex
@@ -90,8 +75,9 @@ func newOverlapServer(t *testing.T) *overlapServer {
 	return s
 }
 
-func (s *overlapServer) encoder() CrossEncoder {
-	return NewHTTPCrossEncoder(s.URL+"/v1/rerank", "")
+func (s *overlapServer) ranker(t *testing.T) Ranker {
+	t.Helper()
+	return crossEncoderAt(t, s.URL+"/v1/rerank", "")
 }
 
 func (s *overlapServer) recorded() (int, []string) {
@@ -107,9 +93,8 @@ type holdEvent struct {
 }
 
 // holdingRerankServer answers /v1/rerank and HOLDS every request until the test releases
-// it, reporting each entry and exit over one channel to the test's goroutine — the same
-// shape llm's recording stand-in has, so that what is inside the endpoint at once is
-// decided by the test and not by timing.
+// it, reporting each entry and exit over one channel to the test's goroutine, so that
+// what is inside the endpoint at once is decided by the test and not by timing.
 type holdingRerankServer struct {
 	*httptest.Server
 	events  chan holdEvent
@@ -141,8 +126,9 @@ func newHoldingRerankServer(t *testing.T) *holdingRerankServer {
 	return s
 }
 
-func (s *holdingRerankServer) encoder() CrossEncoder {
-	return NewHTTPCrossEncoder(s.URL+"/v1/rerank", "")
+func (s *holdingRerankServer) ranker(t *testing.T) Ranker {
+	t.Helper()
+	return crossEncoderAt(t, s.URL+"/v1/rerank", "")
 }
 
 func (s *holdingRerankServer) next(t *testing.T) holdEvent {
@@ -175,10 +161,10 @@ func rankingOf(doc string) string {
 
 // TestCrossEncoder_ConcurrentRankingsDoNotOverlap is the requirement in one line: however
 // many callers a process has, the judge is never asked to score two of this process's
-// pairs at once — through NewHTTPCrossEncoder at the rerank pool's default.
+// pairs at once — through NewRanker at the cross-encoder provider's default.
 func TestCrossEncoder_ConcurrentRankingsDoNotOverlap(t *testing.T) {
 	s := newOverlapServer(t)
-	ce := s.encoder()
+	ce := s.ranker(t)
 
 	var wg sync.WaitGroup
 	for k := 0; k < 6; k++ {
@@ -193,21 +179,16 @@ func TestCrossEncoder_ConcurrentRankingsDoNotOverlap(t *testing.T) {
 
 	maxInFlight, arrivals := s.recorded()
 	assert.Equal(t, 1, maxInFlight, "two rerank requests were inside the endpoint at once")
-	// 6 rankings x (3 pairs + 1 verification re-read).
 	assert.Len(t, arrivals, 6*4)
 }
 
-// TestCrossEncoder_ARankingIsIssuedAsOneUninterruptedRun covers the part that a bare
-// no-overlap check would miss: requests could take strict turns and still interleave
-// ranking A's pairs with ranking B's. They must not — in particular the verification
-// re-read must not be separated from the reading it verifies, or it measures the traffic
-// the pool exists to exclude. This is the pin of "a ranking is one job": at the pool's
-// default of one the endpoint's log is one worker's, and one worker issues one job at a
-// time. (At a raised bound the runs are per worker and the endpoint's log interleaves
-// them; the property holds per worker and this pin states it at the default.)
+// TestCrossEncoder_ARankingIsIssuedAsOneUninterruptedRun: requests could take strict
+// turns and still interleave ranking A's pairs with ranking B's. They must not — in
+// particular the verification re-read must not be separated from the reading it
+// verifies. This is the pin of "a ranking is one job".
 func TestCrossEncoder_ARankingIsIssuedAsOneUninterruptedRun(t *testing.T) {
 	s := newOverlapServer(t)
-	ce := s.encoder()
+	ce := s.ranker(t)
 
 	var wg sync.WaitGroup
 	for k := 0; k < 5; k++ {
@@ -243,27 +224,25 @@ func TestCrossEncoder_ARankingIsIssuedAsOneUninterruptedRun(t *testing.T) {
 	require.Equal(t, 5, runLen, "the last ranking was cut short: %v", arrivals)
 	require.Len(t, seen, 5)
 
-	// The last request of each run is the verification re-read of that ranking's first
-	// passage — inside the run, which is the property §3.2 asks for.
 	for i := 4; i < len(arrivals); i += 5 {
 		require.Equal(t, arrivals[i-4], arrivals[i], "the re-read did not close its own ranking's run")
 	}
 }
 
-// TestCrossEncoder_TwoClientsShareTheRerankPool pins the decision that the pool is the
-// process's and not a client's. More than one HTTPCrossEncoder exists in a real process
-// (the server builds one per application; the benchmark runner builds one to canonicalise
-// the judge and another for the librarian), and two of them pointed at one judge are
-// exactly the case a per-instance bound would wave through.
-func TestCrossEncoder_TwoClientsShareTheRerankPool(t *testing.T) {
+// TestCrossEncoder_TwoRankersShareThePool pins the decision that the pool is the process's
+// and not a ranker's: more than one ranker exists in a real process (the server builds
+// one per application; the benchmark runner builds one to canonicalise the judge and
+// another for the librarian), and two of them pointed at one judge are exactly the case
+// a per-instance bound would wave through.
+func TestCrossEncoder_TwoRankersShareThePool(t *testing.T) {
 	s := newOverlapServer(t)
-	first, second := s.encoder(), s.encoder()
+	first, second := s.ranker(t), s.ranker(t)
 	require.NotSame(t, first, second)
 
 	var wg sync.WaitGroup
-	for k, ce := range []CrossEncoder{first, second, first, second} {
+	for k, ce := range []Ranker{first, second, first, second} {
 		wg.Add(1)
-		go func(k int, ce CrossEncoder) {
+		go func(k int, ce Ranker) {
 			defer wg.Done()
 			_, err := ce.Rerank(context.Background(), "q", rankingPassages(k, 2))
 			assert.NoError(t, err)
@@ -272,18 +251,18 @@ func TestCrossEncoder_TwoClientsShareTheRerankPool(t *testing.T) {
 	wg.Wait()
 
 	maxInFlight, arrivals := s.recorded()
-	assert.Equal(t, 1, maxInFlight, "two client instances issued rerank requests at the same time")
+	assert.Equal(t, 1, maxInFlight, "two ranker instances issued rerank requests at the same time")
 	assert.Len(t, arrivals, 4*3)
 }
 
-// TestCrossEncoder_RankingsInFlightReachesThePool is the setting's wiring for this role:
-// a client built with RankingsInFlight(n) has n rankings inside the endpoint at once —
-// exactly n, and never n+1 — and one built without it has the default, one, again.
-func TestCrossEncoder_RankingsInFlightReachesThePool(t *testing.T) {
+// TestCrossEncoder_InFlightReachesThePool is the setting's wiring for this role: a ranker
+// built with InFlight n has n rankings inside the endpoint at once — exactly n, and never
+// n+1 — and one built without it has the provider's default, one, again.
+func TestCrossEncoder_InFlightReachesThePool(t *testing.T) {
 	s := newHoldingRerankServer(t)
 	const set = 3
-	ce := NewHTTPCrossEncoder(s.URL+"/v1/rerank", "", RankingsInFlight(set))
-	t.Cleanup(func() { _ = ce.(*HTTPCrossEncoder).Close() })
+	t.Setenv(CrossEncoderKeyEnv, "")
+	ce := mustRanker(t, LLMConfig{Provider: RankProviderCrossEncoder, BaseURL: s.URL + "/v1/rerank", InFlight: set})
 
 	var wg sync.WaitGroup
 	for k := 0; k < 6; k++ {
@@ -294,8 +273,6 @@ func TestCrossEncoder_RankingsInFlightReachesThePool(t *testing.T) {
 			assert.NoError(t, err)
 		}(k)
 	}
-	// Six rankings of one pair each: with three in flight, three first pairs enter and
-	// the fourth cannot until one is released.
 	for i := 0; i < set; i++ {
 		if ev := s.next(t); !ev.enter {
 			t.Fatalf("expected an entry, got %+v", ev)
@@ -303,11 +280,9 @@ func TestCrossEncoder_RankingsInFlightReachesThePool(t *testing.T) {
 	}
 	select {
 	case ev := <-s.events:
-		t.Fatalf("a fourth request entered with RankingsInFlight(%d): %+v", set, ev)
+		t.Fatalf("a fourth request entered with InFlight %d: %+v", set, ev)
 	case <-time.After(200 * time.Millisecond):
 	}
-	// Drain: every release lets one out and one in, until the twelve (six pairs and
-	// six re-reads) have all been seen.
 	inside := set
 	for entered := set; entered < 12 || inside > 0; {
 		s.release <- struct{}{}
@@ -325,9 +300,8 @@ func TestCrossEncoder_RankingsInFlightReachesThePool(t *testing.T) {
 	}
 	wg.Wait()
 
-	// Unset: back to the default, measured the same way.
-	def := NewHTTPCrossEncoder(s.URL+"/v1/rerank", "")
-	t.Cleanup(func() { _ = def.(*HTTPCrossEncoder).Close() })
+	// Unset: back to the provider's default, measured the same way.
+	def := s.ranker(t)
 	for k := 0; k < 2; k++ {
 		wg.Add(1)
 		go func(k int) {
@@ -363,7 +337,7 @@ func TestCrossEncoder_RankingsInFlightReachesThePool(t *testing.T) {
 // passages returns at once.
 func TestCrossEncoder_AnEmptyRankingSubmitsNothing(t *testing.T) {
 	s := newHoldingRerankServer(t)
-	ce := s.encoder()
+	ce := s.ranker(t)
 
 	held := make(chan error, 1)
 	go func() {
@@ -398,4 +372,90 @@ func TestCrossEncoder_AnEmptyRankingSubmitsNothing(t *testing.T) {
 		}
 	}
 	require.NoError(t, <-held)
+}
+
+// TestHolds_TheRankingPoolIsTheSerialisationAndAnAbandonedCallerHoldsIt names the one
+// place where a second caller demonstrably waits for a first, and
+// shows that a caller whose agent has gone is exactly the caller that holds it
+// longest: a ranking is one job on the rerank pool (ranking.go),
+// the pool's one worker is held for the whole of it, an abandoned call's context is
+// not done so nothing ends it early — and a second ranking waits in the pool's queue,
+// which its own context CAN end.
+//
+// Until 2026-09-07 this pinned `rerankGate`, a process-wide one-place channel, and it
+// held the gate directly; that is gone, so the held ranking is a real one whose first
+// pair the stand-in holds. It stood in pkg/librarian until the same day, when the role
+// moved here.
+func TestHolds_TheRankingPoolIsTheSerialisationAndAnAbandonedCallerHoldsIt(t *testing.T) {
+	s := newHoldingRerankServer(t)
+	ce := s.ranker(t)
+
+	// The abandoned ranking: its caller is gone but its context is alive, so nothing
+	// releases the worker early.
+	abandoned := make(chan error, 1)
+	go func() {
+		_, err := ce.Rerank(context.Background(), "q", []string{"abandoned"})
+		abandoned <- err
+	}()
+	if ev := s.next(t); !ev.enter || ev.doc != "abandoned" {
+		t.Fatalf("expected the abandoned ranking's pair to enter, got %+v", ev)
+	}
+
+	// A second agent's ranking, with a live context of its own: it waits.
+	entered := make(chan time.Time, 1)
+	go func() {
+		start := time.Now()
+		_, _ = ce.Rerank(context.Background(), "q", []string{"second"})
+		entered <- start
+	}()
+	select {
+	case ev := <-s.events:
+		t.Fatalf("a second ranking reached the endpoint while the first still held the worker (%+v). "+
+			"If the pool has stopped serialising, ranking.go's whole argument "+
+			"about two rankings sharing one decode no longer holds", ev)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	// A third, whose context ends while it waits: it leaves at once, and was never sent.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := ce.Rerank(ctx, "q", []string{"third"})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Contains(t, err.Error(), "ranking abandoned by its caller")
+
+	held := 200 * time.Millisecond
+	// Release the abandoned ranking's pair and its re-read; the second then enters.
+	for i := 0; i < 2; i++ {
+		s.release <- struct{}{}
+		if ev := s.next(t); ev.enter {
+			t.Fatalf("expected an exit, got %+v", ev)
+		}
+		if ev := s.next(t); !ev.enter {
+			t.Fatalf("expected an entry, got %+v", ev)
+		}
+	}
+	require.NoError(t, <-abandoned)
+	select {
+	case start := <-entered:
+		t.Fatalf("the second ranking returned before its pairs were released (waited %v)", time.Since(start))
+	default:
+	}
+	for i := 0; i < 2; i++ {
+		s.release <- struct{}{}
+		if ev := s.next(t); ev.enter {
+			t.Fatalf("expected an exit, got %+v", ev)
+		}
+		if i == 0 {
+			if ev := s.next(t); !ev.enter {
+				t.Fatalf("expected the re-read to enter, got %+v", ev)
+			}
+		}
+	}
+	select {
+	case start := <-entered:
+		t.Logf("second ranking waited %v for a worker held by a caller that had gone (held ~%v)",
+			time.Since(start).Round(time.Millisecond), held)
+	case <-time.After(5 * time.Second):
+		t.Fatalf("the second ranking never completed after the first was released")
+	}
 }

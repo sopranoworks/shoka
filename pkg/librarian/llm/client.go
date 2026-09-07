@@ -199,25 +199,53 @@ const (
 	ProviderGemini    = "gemini"
 )
 
-// LLMConfig configures the LLM client. The provider selects the SDK; the model
-// is required (the SDKs have no model env var); BaseURL is optional (omitted ⇒
-// the SDK's production endpoint; set only for ollama/proxy).
+// LLMConfig configures one of the librarian's three clients — chat (NewClient), embedding
+// (NewEmbedder) and ranking (NewRanker). The provider selects the SDK or, for the ranking
+// role, the service (RankProviders); the model is required where the service requires one
+// (the SDKs have no model env var); BaseURL is optional (omitted ⇒ the SDK's or the
+// service's documented endpoint; set for ollama, a proxy, or a self-hosted server).
 //
-// The API key is DELIBERATELY absent: secrets do not belong in config. Each SDK
-// auto-reads its key from the environment — ANTHROPIC_API_KEY for the anthropic
-// provider, OPENAI_API_KEY for the openai provider, GEMINI_API_KEY or
-// GOOGLE_API_KEY for the gemini provider (for ollama debugging the env key is the
-// ignored placeholder "ollama"). Shoka never reads or handles the key.
+// The API key is DELIBERATELY absent from configuration: secrets do not belong in the
+// config file, and a strict decode refuses an `api_key:` line. Every credential is read
+// from the ENVIRONMENT, and which variable depends on the provider. For the three
+// SDK-backed providers the SDK reads it and Shoka does not — ANTHROPIC_API_KEY for
+// anthropic, OPENAI_API_KEY for openai, GEMINI_API_KEY or GOOGLE_API_KEY for gemini (for
+// ollama debugging the env key is the ignored placeholder "ollama"); Shoka checks only
+// whether the variable is SET, to phrase a health message (health.go, apiKeyEnvVars). For
+// the ranking providers, which have no SDK here, Shoka reads the variable itself and puts
+// its value in the request's Authorization header and nowhere else: VOYAGE_API_KEY for
+// voyage, CO_API_KEY for cohere, SHOKA_RERANK_API_KEY (optional) for crossencoder, and
+// for google the Application Default Credentials that GOOGLE_APPLICATION_CREDENTIALS or
+// the gcloud application-default file provide (rank_google.go). What holds for every
+// provider is the narrower statement: a credential is read from the environment at
+// construction or first use, sent only as a request header, and appears in no log, error
+// or health card — the errors this package composes (RankError, MissingCredentialError,
+// classifyError) carry a status, a variable's NAME, or a reply's body, never a header.
 //
 //	prod (anthropic):  {Provider:"anthropic", Model:"claude-…"}                              + ANTHROPIC_API_KEY in env
 //	prod (openai):     {Provider:"openai",    Model:"gpt-…"}                                 + OPENAI_API_KEY in env
 //	prod (gemini):     {Provider:"gemini",    Model:"gemini-…"}                              + GEMINI_API_KEY (or GOOGLE_API_KEY) in env
 //	debug (ollama):    {Provider:"anthropic", BaseURL:"http://localhost:11434", Model:"…"}   + ANTHROPIC_API_KEY=ollama
+//	ranking (voyage):  {Provider:"voyage",    Model:"rerank-2.5"}                            + VOYAGE_API_KEY in env
+//	ranking (local):   {Provider:"crossencoder", BaseURL:"http://127.0.0.1:8090/v1/rerank"}   (+ SHOKA_RERANK_API_KEY if the server wants one)
 type LLMConfig struct {
-	Provider string // "anthropic" | "openai" | "gemini"
-	BaseURL  string // "" => SDK production default; "http://localhost:11434" => local ollama
-	Model    string // required; "claude-…" / "gpt-…" / an ollama tag
+	Provider string // chat/embedding: "anthropic" | "openai" | "gemini"; ranking: one of RankProviders
+	BaseURL  string // "" => SDK production default; "http://localhost:11434" => local ollama; the ranking role's rerank_url
+	Model    string // required by the SDKs; "claude-…" / "gpt-…" / an ollama tag; the ranking role's rerank_model
 	MaxSteps int    // tool-call loop budget (max model round-trips)
+
+	// Project is the Google Cloud project the google RANKING provider calls the Ranking
+	// API under (`librarian.rerank_project`). Read by that provider and no other; the
+	// chat and embedding roles address Gemini through an API key and have no project.
+	Project string
+
+	// InputTokens is the largest input this client sends in one request, in TOKENS,
+	// spent at the CEILING (a token spans at least one byte, so at most N bytes is at
+	// most N tokens). It is the ranking role's `librarian.rerank_input_tokens`, applied
+	// to each passage before the provider sees it (ranking.go, boundPassage). Zero is
+	// absent: the input goes whole. The embedding role's bound is spent where its text
+	// is cut (internal/storage), and the chat role's is a window, not an input bound.
+	InputTokens int
 
 	// Temperature is the sampling temperature sent on every request. The
 	// zero value (0) — the default for any caller that does not set it — pins
@@ -242,10 +270,11 @@ type LLMConfig struct {
 	//
 	// It is the longest request on the path and the only one whose duration is
 	// unpredictable, and until 2026-08-21 it was the only one with no bound: the
-	// cross-encoder bounds itself at 5 minutes (crossencoder.go,
-	// `crossEncoderTimeout`) and window derivation at 3 seconds (window.go,
-	// `windowHTTPTimeout`), while a generation ran for as long as its caller allowed
-	// — and an MCP caller that set no deadline allowed forever.
+	// cross-encoder client of the day bounded itself at a five-minute constant (a
+	// number no key reached — it is this ceiling since 2026-09-07, rankhttp.go) and
+	// window derivation at 3 seconds (window.go, `windowHTTPTimeout`), while a
+	// generation ran for as long as its caller allowed — and an MCP caller that set no
+	// deadline allowed forever.
 	//
 	// "For as long as its caller allowed" turned out to be stronger than it sounded.
 	// Measured the same day (pkg/mcpserve/disconnect_test.go): a caller that hangs up,
@@ -272,10 +301,12 @@ type LLMConfig struct {
 
 	// InFlight is how many requests the client built from this configuration has at its
 	// endpoint at once — the consumer count of the ROLE's pool (pool.go): NewEmbedder hands
-	// it to the embedding pool, NewClient to the chat pool. Zero or negative resolves to
-	// the role's argued default (DefaultEmbedInFlight, DefaultChatInFlight), which is what
+	// it to the embedding pool, NewClient to the chat pool, NewRanker to the ranking pool.
+	// Zero or negative resolves to the role's argued default (DefaultEmbedInFlight,
+	// DefaultChatInFlight, DefaultRankInFlight for the ranking provider), which is what
 	// every caller that does not set it gets; the SERVER sets it from
-	// `librarian.classifier.in_flight` and `librarian.in_flight` through internal/libconfig.
+	// `librarian.classifier.in_flight`, `librarian.in_flight` and
+	// `librarian.rerank_in_flight` through internal/libconfig.
 	// The pool is the process's, so the count is the last one handed in: two clients
 	// against one role share the bound, and a reload does not double it.
 	InFlight int

@@ -100,7 +100,7 @@ func TestRerankLandingDiag(t *testing.T) {
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: emb, Model: embedModel,
 		Provider: "openai", BaseURL: baseURL})
 
-	ce := librarian.NewHTTPCrossEncoder(rerankURL, rerankModel)
+	ce := crossEncoderJudge(t, rerankURL, rerankModel)
 	require.NotNil(t, ce, "the cross-encoder client must be configured")
 	probe, perr := ce.Rerank(ctx, "probe", []string{"alpha", "beta"})
 	require.NoError(t, perr, "the cross-encoder at %s did not answer — nothing is substituted for it", rerankURL)
