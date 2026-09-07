@@ -300,7 +300,7 @@ func (c *timedCorpus) List(ctx context.Context, dir string) ([]librarian.Entry, 
 }
 
 type timedCrossEncoder struct {
-	inner librarian.CrossEncoder
+	inner llm.Ranker
 	rec   *phaseRecorder
 }
 

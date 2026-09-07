@@ -87,8 +87,7 @@ func TestDeterminismCapture(t *testing.T) {
 	}
 	// The judge is the STORE's, exactly as the server installs it.
 	if os.Getenv("SHOKA_DET_RERANK") == "1" {
-		s.SetRerankJudge(librarian.NewHTTPCrossEncoder(
-			os.Getenv("SHOKA_DET_RERANK_URL"), os.Getenv("SHOKA_DET_RERANK_MODEL")))
+		s.SetRerankJudge(crossEncoderJudge(t, os.Getenv("SHOKA_DET_RERANK_URL"), os.Getenv("SHOKA_DET_RERANK_MODEL")))
 	}
 	lib.DeriveWindow(ctx)
 

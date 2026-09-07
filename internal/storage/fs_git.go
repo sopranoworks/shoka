@@ -486,8 +486,8 @@ func (s *FSGitStorage) SetChangeHandler(h ChangeHandler) { s.changeHandler = h }
 // used to own a cross-encoder and rerank its own hits after receiving them; it does
 // not, and pkg/librarian is now only the client.
 //
-// It is ABSENT by default, and absent means absent: NewHTTPCrossEncoder returns nil
-// for an empty address, so a deployment that sets no rerank_url installs no judge and
+// It is ABSENT by default, and absent means absent: a deployment that names no
+// rerank_provider and no rerank_url has no judge, the owner installs nil, and
 // search.rerank returns the fused order untouched. That is the shipped behaviour and a
 // supported configuration, not a degraded one.
 func (s *FSGitStorage) SetRerankJudge(j search.Judge) {

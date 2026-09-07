@@ -573,8 +573,7 @@ func TestCancelledIsNotABackendVerdict(t *testing.T) {
 // on a generation.
 //
 // The generation is the longest and least predictable model call on the librarian's
-// path. The cross-encoder allows itself 5 minutes
-// (pkg/librarian/crossencoder.go, `crossEncoderTimeout`) and window derivation 3
+// path. `request_timeout` bounds the ranking role, and window derivation allows itself 3
 // seconds (pkg/librarian/llm/window.go, `windowHTTPTimeout`). A generation with no
 // bound of its own would take whatever its caller allowed, and an MCP caller
 // that sets no deadline allows forever.

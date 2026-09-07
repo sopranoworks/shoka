@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
 // What a gate can — and cannot — establish about the ranking judge from the door.
@@ -128,9 +127,9 @@ func TestAStoppedJudgeIsToldApartFromNoJudgeAtAll(t *testing.T) {
 	var noJudge, refused HybridSearchResult
 
 	t.Run("no judge configured says nothing and the answer is the fusion's", func(t *testing.T) {
-		// The shipped configuration: NewHTTPCrossEncoder returns nil for an empty address, so the
-		// judge is absent rather than broken.
-		s.SetRerankJudge(librarian.NewHTTPCrossEncoder("", ""))
+		// The shipped configuration, and the complement: with no provider and no address the
+		// owner installs no judge, so this is absent rather than broken.
+		s.SetRerankJudge(nil)
 		require.Nil(t, s.rerankJudge(), "an empty rerank_url installs no judge")
 
 		var lines []judgeLogRecord

@@ -248,6 +248,18 @@ func classifyError(err error) HealthResult {
 		}
 		return result(kind, detailFromGemini(&gerr))
 	}
+	// The ranking role's own errors (rankhttp.go). A service's status is a value here,
+	// which is what lets a 401 from a reranker be read as auth_failed and a 503 as
+	// unreachable rather than both being text; a credential that was never there is
+	// auth_failed with the variable's NAME, no request having been made.
+	var rerr *RankError
+	if errors.As(err, &rerr) {
+		return result(classifyStatus(rerr.StatusCode, rerr.Problem+" "+rerr.Body), clip(rerr.Error()))
+	}
+	var merr *MissingCredentialError
+	if errors.As(err, &merr) {
+		return result(HealthAuthFailed, clip(merr.Error()))
+	}
 	// No HTTP status reached us: a dial/timeout/DNS or a local SDK error (e.g. a
 	// missing key surfaced without a round-trip). Surface its raw text verbatim.
 	return result(HealthUnreachable, clip(err.Error()))
