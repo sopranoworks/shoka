@@ -80,7 +80,7 @@ func TestABoundPerRole_ARerankPassageIsCutToTheBound(t *testing.T) {
 	require.False(t, utf8.RuneStart(long[bound]),
 		"this fixture must put the bound inside a rune, or it proves nothing about rune boundaries")
 
-	ce := NewHTTPCrossEncoder(s.URL+"/v1/rerank", "", bound)
+	ce := NewHTTPCrossEncoder(s.URL+"/v1/rerank", "", PassageTokens(bound))
 	_, err := ce.Rerank(context.Background(), "q", []string{long})
 	require.NoError(t, err)
 
@@ -118,7 +118,7 @@ func TestABoundPerRole_APassageWithinTheBoundIsUntouched(t *testing.T) {
 	short := "a passage well inside any bound"
 	s.scores[short] = 0.25
 
-	ce := NewHTTPCrossEncoder(s.URL+"/v1/rerank", "", 4096)
+	ce := NewHTTPCrossEncoder(s.URL+"/v1/rerank", "", PassageTokens(4096))
 	scores, err := ce.Rerank(context.Background(), "q", []string{short})
 	require.NoError(t, err)
 	require.Len(t, scores, 1)
@@ -141,7 +141,7 @@ func TestABoundPerRole_TheVerificationReReadsWhatWasSent(t *testing.T) {
 	s.scores[long[:bound]] = 0.75
 	s.scores[long] = 0.11 // a DIFFERENT score for the whole passage
 
-	ce := NewHTTPCrossEncoder(s.URL+"/v1/rerank", "", bound)
+	ce := NewHTTPCrossEncoder(s.URL+"/v1/rerank", "", PassageTokens(bound))
 	scores, err := ce.Rerank(context.Background(), "q", []string{long})
 	require.NoError(t, err, "the verification re-read a pair that was never sent")
 	require.Len(t, scores, 1)
