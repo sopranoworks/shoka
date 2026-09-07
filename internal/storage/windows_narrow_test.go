@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/chunking"
-	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
+	"github.com/sopranoworks/shoka/pkg/document"
 )
 
 // One chunk, several vectors, end to end (2026-09-02, AH §5): through the real store,

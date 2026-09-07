@@ -7,8 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sopranoworks/shoka/pkg/recency"
 	"github.com/sopranoworks/shoka/internal/storage/wal"
+	"github.com/sopranoworks/shoka/pkg/recency"
 )
 
 // The ordering key in the postings is written TWICE, and both writes are the record's

@@ -3,10 +3,10 @@ package storage
 import (
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/doctime"
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/recency"
 	"github.com/sopranoworks/shoka/pkg/search"
-	"github.com/sopranoworks/shoka/pkg/doctime"
 )
 
 // THE RULE for a document's time is doctime.Of, and this is what this package does

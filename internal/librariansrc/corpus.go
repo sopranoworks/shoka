@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
 
 // Store is the minimal slice of the storage layer the adapter needs.
