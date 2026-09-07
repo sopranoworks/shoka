@@ -162,12 +162,15 @@ type Owner struct {
 	health    llm.HealthResult
 	checkedAt time.Time
 
-	// classifier is the embedder currently installed in the store, kept so that the
-	// next installation can CLOSE it. llm.NewEmbedder returns an embedder behind a queue
-	// of its own (pkg/librarian/llm/embedqueue.go), and a queue that is replaced without
-	// being closed keeps its goroutines for the life of the process. Under mu, like the
-	// installation it belongs to.
+	// classifier, chat and judge are the three clients currently installed, kept so that
+	// the next installation can RETIRE each. The three constructors return doors onto the
+	// process's pools (pkg/librarian/llm/pool.go); closing a door fails what that client
+	// still had queued, sends nothing more through it, and lets what was in flight
+	// finish — so a reload never has the old client's backlog and the new client's
+	// requests at the endpoint together. Under mu, like the installation they belong to.
 	classifier io.Closer
+	chat       io.Closer
+	judge      io.Closer
 }
 
 // New builds the owner over the file it reads and the things a configuration is applied to.
@@ -211,6 +214,7 @@ func (o *Owner) Resolve(cfg *config.Config) llm.LLMConfig {
 		MaxSteps:       cfg.Librarian.MaxSteps,
 		Temperature:    cfg.Librarian.Temperature,
 		RequestTimeout: cfg.Librarian.RequestTimeout.Std(),
+		InFlight:       inFlightOr(cfg.Librarian.InFlight, llm.DefaultChatInFlight),
 	}
 	if o.settings != nil {
 		s := o.settings.Get()
@@ -237,23 +241,52 @@ func (o *Owner) Resolve(cfg *config.Config) llm.LLMConfig {
 // things depending on which path last ran.
 //
 // It also resolves how many requests the embedder has at the endpoint at once
-// (`librarian.classifier.in_flight` → LLMConfig.EmbedInFlight). The key is a property of
-// the endpoint, so it is read beside the endpoint's address and model; an absent key is
-// the client's argued default, llm.DefaultEmbedInFlight, and the resolution is made HERE,
+// (`librarian.classifier.in_flight` → LLMConfig.InFlight). The key is a property of the
+// endpoint, so it is read beside the endpoint's address and model; an absent key is the
+// client's argued default, llm.DefaultEmbedInFlight, and the resolution is made HERE,
 // once, rather than in internal/config — which carries no dependency on pkg/librarian and
-// so cannot name the constant — or in each caller of NewEmbedder.
+// so cannot name the constant — or in each caller of NewEmbedder. Resolve does the same
+// for the chat key and installJudge for the rerank key, through inFlightOr.
 func (o *Owner) ResolveClassifier(cfg *config.Config) llm.LLMConfig {
 	cc := cfg.Librarian.Classifier
-	inFlight := cc.InFlight
-	if inFlight <= 0 {
-		inFlight = llm.DefaultEmbedInFlight
-	}
 	return llm.LLMConfig{
-		Provider:      cc.ResolvedProvider(cfg.Librarian.Provider),
-		BaseURL:       cc.ResolvedBaseURL(o.Resolve(cfg).BaseURL),
-		Model:         cc.EmbeddingModel,
-		EmbedInFlight: inFlight,
+		Provider: cc.ResolvedProvider(cfg.Librarian.Provider),
+		BaseURL:  cc.ResolvedBaseURL(o.Resolve(cfg).BaseURL),
+		Model:    cc.EmbeddingModel,
+		InFlight: inFlightOr(cc.InFlight, llm.DefaultEmbedInFlight),
 	}
+}
+
+// JudgeConfig is what the rerank role's block resolves to: the address and model the
+// judge is built with, and its two keys — the passage bound and the in-flight count —
+// resolved the way ResolveClassifier resolves the embedder's.
+type JudgeConfig struct {
+	URL           string
+	Model         string
+	PassageTokens int
+	InFlight      int
+}
+
+// ResolveJudge is the judge cfg would install. It installs nothing. An absent or zero
+// `librarian.rerank_in_flight` is the client's argued default, llm.DefaultRerankInFlight,
+// resolved HERE like the other two roles' counts.
+func (o *Owner) ResolveJudge(cfg *config.Config) JudgeConfig {
+	return JudgeConfig{
+		URL:           strings.TrimSpace(cfg.Librarian.RerankURL),
+		Model:         strings.TrimSpace(cfg.Librarian.RerankModel),
+		PassageTokens: cfg.Librarian.RerankInputTokens,
+		InFlight:      inFlightOr(cfg.Librarian.RerankInFlight, llm.DefaultRerankInFlight),
+	}
+}
+
+// inFlightOr is the one resolution rule for the three in_flight keys: absent or zero is
+// the role's argued default, which lives in pkg/librarian/llm and which internal/config
+// cannot name.
+func inFlightOr(set, def int) int {
+	if set <= 0 {
+		return def
+	}
+	return set
 }
 
 // CheckBackend asks whether a chat backend answers. It records nothing.
@@ -370,6 +403,7 @@ func (o *Owner) installLoop(ctx context.Context, cfg *config.Config, next *State
 		return
 	}
 	o.lib.SetClient(client)
+	o.retireChat(client)
 	o.lib.SetMaxSteps(lc.MaxSteps)
 	o.lib.SetContextWindow(cfg.Librarian.ContextTokens, lc.Model)
 	o.lib.SetFingerprint(librarian.Fingerprint{
@@ -419,6 +453,7 @@ func (o *Owner) installJudge(cfg *config.Config, next *State) {
 	}
 	if !next.JudgeConfigured {
 		o.store.SetRerankJudge(nil)
+		o.retireJudge(nil)
 		return
 	}
 	// A judge is addressed by URL alone; NewHTTPCrossEncoder returns a typed nil for an
@@ -429,9 +464,13 @@ func (o *Owner) installJudge(cfg *config.Config, next *State) {
 	// in_flight travels with the embedder's queue — and NOT with the chunk bound,
 	// which is the embedding endpoint's number and was bounding this model's requests
 	// by accident (a passage is a chunk's text).
-	o.store.SetRerankJudge(librarian.NewHTTPCrossEncoder(
-		strings.TrimSpace(cfg.Librarian.RerankURL), next.JudgeModel,
-		cfg.Librarian.RerankInputTokens))
+	// And the judge's own in-flight count, from the judge's own key, resolved
+	// (ResolveJudge) the way the other two roles' are.
+	jc := o.ResolveJudge(cfg)
+	judge := librarian.NewHTTPCrossEncoder(jc.URL, jc.Model,
+		librarian.PassageTokens(jc.PassageTokens), librarian.RankingsInFlight(jc.InFlight))
+	o.store.SetRerankJudge(judge)
+	o.retireJudge(judge)
 }
 
 // installClassifier builds the classifier's embedder and installs the vector index it
@@ -455,6 +494,15 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 		o.retireClassifier(nil)
 		return
 	}
+	// The previous embedder is retired BEFORE the store is pointed at the new one, and
+	// before the new one probes. Both embedders are doors onto the one embedding pool,
+	// so what the retired one had queued is failed rather than sent, and the new one's
+	// input-bound probe (SetVectorConfig → deriveInputBound) waits behind at most one
+	// request per slot — the old embedder's requests in flight, which finish — and never
+	// behind its backlog. A sweep embed that arrives in the gap meets a retired door,
+	// fails without being sent, is logged by the worker, and is re-embedded by the next
+	// sweep, exactly as one that was already queued on it.
+	o.retireClassifier(emb)
 	o.store.SetVectorConfig(&storage.VectorIndexConfig{
 		Embedder:       emb,
 		Model:          ec.Model,
@@ -464,26 +512,42 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 		EndpointKind:   cc.EndpointKind,
 		ModelIdentity:  cc.ModelIdentity,
 	})
-	o.retireClassifier(emb)
 	o.store.StartVectorWorker(ctx, vectorSweepInterval)
 	next.ClassifierEnabled = true
 	next.ClassifierModel = ec.Model
 }
 
 // retireClassifier closes the embedder the store was using and remembers the one it uses
-// now, which may be nil. It runs AFTER the store has been pointed at the replacement, so a
-// vector embed that arrives during the swap meets the new queue and not a closed one; an
-// embed that was already queued on the old one resolves to an error, the worker logs it,
-// and the next sweep re-embeds the file. Close does not wait for requests in flight, so
-// this holds mu for no longer than the store's own setter does.
+// now, which may be nil. Close retires a door onto the embedding pool: it does not wait
+// for requests in flight, so this holds mu for no longer than the store's own setter
+// does. See installClassifier for why it runs before the store is pointed at the
+// replacement.
 func (o *Owner) retireClassifier(now llm.Embedder) {
 	if o.classifier != nil {
 		_ = o.classifier.Close()
 	}
-	o.classifier = nil
-	if c, ok := now.(io.Closer); ok {
-		o.classifier = c
+	o.classifier, _ = now.(io.Closer)
+}
+
+// retireChat is the same for the chat loop's client: the retired client's queued steps
+// fail and are not sent, a step in flight on it finishes, and an Ask that snapshotted it
+// gets a "client closed" error at its next step rather than a round trip to a backend
+// the configuration no longer names.
+func (o *Owner) retireChat(now llm.Client) {
+	if o.chat != nil {
+		_ = o.chat.Close()
 	}
+	o.chat, _ = now.(io.Closer)
+}
+
+// retireJudge is the same for the ranking judge. A nil judge (no rerank_url) retires
+// the previous one; HTTPCrossEncoder.Close accepts a nil receiver, so the typed nil an
+// empty address produces is safe to remember and to close.
+func (o *Owner) retireJudge(now librarian.CrossEncoder) {
+	if o.judge != nil {
+		_ = o.judge.Close()
+	}
+	o.judge, _ = now.(io.Closer)
 }
 
 // vectorSweepInterval is how often the vector worker re-sweeps. It was written twice,

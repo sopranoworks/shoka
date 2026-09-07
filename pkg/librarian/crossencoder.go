@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 // A cross-encoder is a THIRD API shape, and that is the whole reason this file exists.
@@ -62,40 +64,6 @@ const (
 	crossEncoderTimeout = 5 * time.Minute
 )
 
-// rerankGate admits ONE ranking at a time, PROCESS-WIDE.
-//
-// It is a package-level value and not a field, because the thing being serialised is not
-// this client's use of a connection: it is the arrival of pairs at a judge that scores
-// whatever it finds in one decode. A per-instance guard would be no guard at all here —
-// more than one HTTPCrossEncoder demonstrably exists in a single process (the benchmark
-// runner builds one to canonicalise the judge and another for the librarian; the server
-// builds one per configured librarian), and two instances pointed at one endpoint are the
-// exact case that must not overlap. The guard is unconditional rather than keyed by URL
-// for the same reason the client does not read /props: two addresses may be one server,
-// and the client is not entitled to assume otherwise.
-//
-// A one-place channel rather than a sync.Mutex, so a caller whose context is cancelled
-// while it waits leaves rather than blocking to the end of somebody else's ranking. The
-// cost of the gate is queueing, never a lost request: rerank work was already serial at
-// the backend (9194dd1), so what waits here would have waited there.
-var rerankGate = make(chan struct{}, 1)
-
-// acquireRerankGate blocks until this process may issue rerank requests, or until ctx
-// ends. It returns ctx.Err() in the latter case and the gate is NOT held.
-func acquireRerankGate(ctx context.Context) error {
-	select {
-	case rerankGate <- struct{}{}:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-// releaseRerankGate hands the gate to the next waiter. Every acquire must be paired with
-// exactly one release on every path, including the error paths — a leaked gate does not
-// degrade this process, it stops every later ranking in it.
-func releaseRerankGate() { <-rerankGate }
-
 // HTTPCrossEncoder speaks the /v1/rerank request shape that llama.cpp, TEI and the
 // hosted rerank APIs share: {query, documents, top_n} in, {results:[{index, relevance_score}]}
 // out — with a ONE-ELEMENT document list per request; see Rerank for why the batch
@@ -106,6 +74,35 @@ type HTTPCrossEncoder struct {
 	model     string
 	maxTokens int
 	client    *http.Client
+	inFlight  int
+	door      *llm.RankingDoor
+}
+
+// CrossEncoderOption is a setting NewHTTPCrossEncoder accepts beside the address and the
+// model: each one is a configuration key of the rerank role, carried by the configuration
+// owner (internal/libconfig, installJudge) and by nobody else in production.
+type CrossEncoderOption func(*HTTPCrossEncoder)
+
+// PassageTokens is librarian.rerank_input_tokens: the largest passage this endpoint is
+// sent in one request, in TOKENS. Absent is what every caller but the configuration
+// owner means, and absent means absent — the passage goes whole, which is what this
+// client has always done. The bound is stated in tokens and reached by the CEILING: a
+// token spans at least one byte, so a passage cut to N bytes is at most N tokens. See
+// `bound`. A value below one is absent.
+func PassageTokens(n int) CrossEncoderOption {
+	return func(c *HTTPCrossEncoder) {
+		if n > 0 {
+			c.maxTokens = n
+		}
+	}
+}
+
+// RankingsInFlight is librarian.rerank_in_flight: how many rankings this process has at
+// the rerank endpoint at once. It is handed to the rerank pool (pkg/librarian/llm,
+// ranking.go), which is the process's, so the last client built decides it for every
+// client; a value below one is llm.DefaultRerankInFlight, argued there.
+func RankingsInFlight(n int) CrossEncoderOption {
+	return func(c *HTTPCrossEncoder) { c.inFlight = n }
 }
 
 // NewHTTPCrossEncoder returns a client for url, or nil when url is empty.
@@ -115,38 +112,42 @@ type HTTPCrossEncoder struct {
 // keep in sync with the first. A constructor that returned a non-nil client which always
 // errored would turn a missing configuration into a degraded query.
 //
-// # maxPassageTokens, and why it is optional here
+// The options are the rerank role's two other keys (PassageTokens, RankingsInFlight).
+// They are options rather than parameters, and that is a trade rather than a
+// convenience: a required parameter is the shape a compiler enforces, and it would put
+// forty-odd test call sites in the commit that adds one configuration key. What bounds
+// the cost of the softer shape is that this constructor is already held to ONE
+// production caller outside libbench (internal/archlint/one_owner_test.go,
+// TestTheRankingJudgeIsInstalledByItsOwnerOnly), so there is exactly one place a key
+// could be forgotten and a standing check names it.
 //
-// It is librarian.rerank_input_tokens: the largest passage this endpoint is sent in one
-// request, in TOKENS, or absent. Absent is what every caller but the configuration owner
-// means, and absent means absent — the passage goes whole, which is what this client has
-// always done.
-//
-// The bound is stated in tokens and reached by the CEILING: a token spans at least one
-// byte, so a passage cut to N bytes is at most N tokens. See `bound`.
-//
-// It is variadic rather than a third parameter, and that is a trade rather than a
-// convenience. A required parameter is the shape a compiler enforces, and it would put
-// forty-two test call sites and four production ones in the commit that adds one
-// configuration key. What bounds the cost of the softer shape is that this constructor
-// is already held to ONE production caller outside libbench
-// (internal/archlint/one_owner_test.go, TestTheRankingJudgeIsInstalledByItsOwnerOnly),
-// so there is exactly one place a bound could be forgotten and a standing check names it.
-// Only the first value is read; more than one is a caller error and the rest are ignored.
-func NewHTTPCrossEncoder(url, model string, maxPassageTokens ...int) CrossEncoder {
+// What it returns is a client whose rankings go through the rerank pool: at most the
+// configured count of this process's rankings (llm.DefaultRerankInFlight when unset) are
+// at the endpoint at once, each issued as one uninterrupted run by one worker. It is also
+// an io.Closer — the owner that replaces it calls Close, after which a ranking still
+// queued through it fails and nothing further is sent through it.
+func NewHTTPCrossEncoder(url, model string, opts ...CrossEncoderOption) CrossEncoder {
 	if strings.TrimSpace(url) == "" {
 		return nil
 	}
-	limit := 0
-	if len(maxPassageTokens) > 0 && maxPassageTokens[0] > 0 {
-		limit = maxPassageTokens[0]
+	c := &HTTPCrossEncoder{
+		url:    strings.TrimSpace(url),
+		model:  strings.TrimSpace(model),
+		client: &http.Client{Timeout: crossEncoderTimeout},
 	}
-	return &HTTPCrossEncoder{
-		url:       strings.TrimSpace(url),
-		model:     strings.TrimSpace(model),
-		maxTokens: limit,
-		client:    &http.Client{Timeout: crossEncoderTimeout},
+	for _, opt := range opts {
+		opt(c)
 	}
+	c.door = llm.NewRankingDoor(c.inFlight)
+	return c
+}
+
+// Close retires this client's door onto the rerank pool; see llm.RankingDoor.Close.
+func (c *HTTPCrossEncoder) Close() error {
+	if c == nil {
+		return nil
+	}
+	return c.door.Close()
 }
 
 // bound cuts a passage to the configured limit at a RUNE boundary, or returns it unchanged
@@ -235,19 +236,23 @@ type crossEncoderReply struct {
 // other pair can pass under it.
 //
 // The requests are issued SEQUENTIALLY, which is a decision rather than an accident: the
-// measured backend serialises scoring regardless of request shape (9194dd1), so
-// concurrent requests would buy queueing rather than speed, and a burst of parallel
-// calls is the one client behaviour that could pressure a single-model server into
-// evicting what it has resident. Sequential requests cost the same total compute and
-// keep the client incapable of that.
+// measured backend serialises scoring regardless of request shape (54e79061: two
+// concurrent single-pair requests take the same wall as two sequential), so concurrent
+// requests would buy queueing rather than speed, and a burst of parallel calls is the
+// one client behaviour that could pressure a single-model server into evicting what it
+// has resident. Sequential requests cost the same total compute and keep the client
+// incapable of that.
 //
-// Sequential WITHIN a ranking is not enough, and that is what rerankGate adds: two
-// concurrent rankings in this process would occupy two slots and share a decode exactly
-// as two documents of one request did. The gate is held for the whole ranking — every
-// pair and the verification re-read — because a re-read that races the next ranking's
-// first pair is measuring the condition it exists to detect. What it cannot close is a
-// SECOND PROCESS or an external client on the same endpoint; that exposure is real, it is
-// what the verification re-read is for, and it is not a client's to remove.
+// Sequential WITHIN a ranking is not enough, and that is what the rerank pool adds
+// (pkg/librarian/llm, ranking.go): a ranking is ONE JOB on it — every pair and the
+// verification re-read, issued by one worker as one run — and at the pool's default of
+// one ranking in flight, two concurrent rankings in this process never occupy two slots
+// and share a decode as two documents of one request did. A re-read that races the next
+// ranking's first pair would be measuring the condition it exists to detect; the job is
+// what keeps the two apart. What the pool cannot close is a SECOND PROCESS or an external
+// client on the same endpoint — and this process's own overlap, if the operator raises
+// the bound above one; both are real, both are what the verification re-read is for, and
+// neither is a client's to remove.
 //
 // It returns an error rather than a partial or invented result on every unhappy path —
 // unreachable endpoint, non-200, unparseable body, no score, more than one score, an
@@ -261,25 +266,24 @@ func (c *HTTPCrossEncoder) Rerank(ctx context.Context, query string, passages []
 	if len(passages) == 0 {
 		return nil, nil
 	}
-	if err := acquireRerankGate(ctx); err != nil {
-		return nil, fmt.Errorf("rerank %s: waiting to issue: %w", c.url, err)
-	}
-	defer releaseRerankGate()
-	out := make([]float64, len(passages))
-	for i, p := range passages {
-		score, err := c.scorePair(ctx, query, c.bound(p))
-		if err != nil {
-			return nil, fmt.Errorf("rerank %s: passage %d of %d: %w", c.url, i+1, len(passages), err)
+	return c.door.Rank(ctx, func(ctx context.Context) ([]float64, error) {
+		out := make([]float64, len(passages))
+		for i, p := range passages {
+			score, err := c.scorePair(ctx, query, c.bound(p))
+			if err != nil {
+				return nil, fmt.Errorf("rerank %s: passage %d of %d: %w", c.url, i+1, len(passages), err)
+			}
+			out[i] = score
 		}
-		out[i] = score
-	}
-	// The verification re-reads the pair that was SENT, not the one that was given: a
-	// bounded passage and its whole form are different pairs, and comparing scores of
-	// two different pairs would report company that never happened.
-	if err := c.verify(ctx, query, c.bound(passages[0]), out[0]); err != nil {
-		return nil, err
-	}
-	return out, nil
+		// The verification re-reads the pair that was SENT, not the one that was
+		// given: a bounded passage and its whole form are different pairs, and
+		// comparing scores of two different pairs would report company that never
+		// happened.
+		if err := c.verify(ctx, query, c.bound(passages[0]), out[0]); err != nil {
+			return nil, err
+		}
+		return out, nil
+	})
 }
 
 // ErrJudgeNotReproducible reports that the endpoint gave two different scores for one

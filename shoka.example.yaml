@@ -434,6 +434,21 @@ catalog: {}
 #                                      # timeout (a per-server "timeout" in
 #                                      # .mcp.json, or MCP_TOOL_TIMEOUT), or Shoka
 #                                      # will cut calls your client still wants.
+#   in_flight: 2                       # (int, optional) How many CHAT requests this
+#                                      # process has at the chat endpoint at once —
+#                                      # the consumer count of the chat role's pool
+#                                      # (pkg/librarian/llm). Within one question the
+#                                      # loop is sequential, so this bounds how many
+#                                      # agents' QUESTIONS are at the endpoint at once;
+#                                      # until 2026-09-07 nothing did. Absent/0 => the
+#                                      # argued default of 2 (a second client's question
+#                                      # beside a running call); negative is rejected.
+#                                      # A property of the ENDPOINT: state what yours
+#                                      # serves. A step that finds the bound full
+#                                      # waits, in arrival order, and that wait is NOT
+#                                      # under request_timeout — only the caller's own
+#                                      # deadline ends it, and the error then says
+#                                      # "queued", not "unreachable".
 #
 # RERANKING — the judge that gets the last word on a search ranking. OPTIONAL, and
 # ABSENT BY DEFAULT: with no rerank_url there is no reranker, the ranking is its
@@ -491,6 +506,22 @@ catalog: {}
 #                                      # run. Negative is rejected at load; nothing
 #                                      # stored depends on it, so no index is
 #                                      # rebuilt. No effect without rerank_url.
+#   rerank_in_flight: 1
+#                                      # (int, optional) How many RANKINGS this
+#                                      # process has at the rerank endpoint at once.
+#                                      # A ranking is ONE job — every pair of one
+#                                      # search and its verification re-read, issued
+#                                      # by one worker as one uninterrupted run.
+#                                      # Absent/0 => the argued default of 1: on the
+#                                      # server family measured, two rankings in
+#                                      # flight share one decode and each score then
+#                                      # depends on the other's presence. Raise it
+#                                      # ONLY for an endpoint you know isolates its
+#                                      # slots; if you are wrong, the verification
+#                                      # re-read refuses the ranking and the search
+#                                      # keeps its order — the cost is a search's
+#                                      # ranking, never its results. Negative is
+#                                      # rejected. No effect without rerank_url.
 #
 # There was also a `rerank:` bool here until 2026-08-22. It is REMOVED, and because
 # decoding is strict a config file that still carries it FAILS TO START. See
@@ -540,8 +571,8 @@ catalog: {}
 #     enabled: true
 #     embedding_model: "text-embedding-nomic-embed-text-v1.5"
 #     embedding_base_url: "http://localhost:1234/v1"   # LM Studio / local server
-#     in_flight: 2      # requests at the endpoint at once; the endpoint's capacity
-#                       # is yours to state — absent means the argued default of 2
+#     in_flight: 2      # embedding requests at the endpoint at once; the endpoint's
+#                       # capacity is yours to state — absent means the argued default of 2
 #
 # Semantic search WITHOUT the chat tool (librarian off, classifier on): no chat
 # `model` is needed, only a provider the classifier can resolve + an
@@ -567,7 +598,9 @@ catalog: {}
 #   provider: ""                # (string, optional) "openai" or "gemini"; defaults to parent librarian.provider
 #   embedding_model: ""         # (string, REQUIRED when enabled) embedding model id
 #   embedding_base_url: ""      # (string, optional) custom endpoint; defaults to parent librarian.base_url
-#   in_flight: 2                # (int, optional) embedding requests at this endpoint at once;
+#   in_flight: 2                # (int, optional) embedding requests at this endpoint at once —
+#                               # the embedding role's pool, one per process, shared by every
+#                               # embedder built (a reload does not double it);
 #                               # absent/0 = the argued default of 2, negative is rejected
 #
 # --- The chunk-index keys. All optional; ALL OF THEM ARE ORDINARILY LEFT UNSET. ---

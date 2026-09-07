@@ -270,13 +270,15 @@ type LLMConfig struct {
 	// time across nine calls is not a hung backend.
 	RequestTimeout time.Duration
 
-	// EmbedInFlight is how many embedding requests the embedder NewEmbedder builds has
-	// at its endpoint at once — the number of consumers behind its queue (embedqueue.go).
-	// Zero or negative resolves to DefaultEmbedInFlight, which is what every caller that
-	// does not set it gets; the SERVER sets it from `librarian.classifier.in_flight`
-	// through internal/libconfig. It means nothing to NewClient: a chat client issues
-	// one request per round-trip and holds no queue.
-	EmbedInFlight int
+	// InFlight is how many requests the client built from this configuration has at its
+	// endpoint at once — the consumer count of the ROLE's pool (pool.go): NewEmbedder hands
+	// it to the embedding pool, NewClient to the chat pool. Zero or negative resolves to
+	// the role's argued default (DefaultEmbedInFlight, DefaultChatInFlight), which is what
+	// every caller that does not set it gets; the SERVER sets it from
+	// `librarian.classifier.in_flight` and `librarian.in_flight` through internal/libconfig.
+	// The pool is the process's, so the count is the last one handed in: two clients
+	// against one role share the bound, and a reload does not double it.
+	InFlight int
 }
 
 // requestBound applies a per-request ceiling to ctx. A non-positive duration
@@ -317,7 +319,27 @@ func (c LLMConfig) IsConfigured() bool {
 // NewClient builds the LLM client for the configured provider. An unknown
 // provider is a clear error, never a silent fallback. Neither client is given
 // an explicit key option — the SDK reads its key from the environment.
+//
+// What it returns is the provider's client BEHIND THE CHAT POOL (pool.go, chat.go): every
+// round trip the returned value issues waits its turn, and at most cfg.InFlight of this
+// process's chat requests (DefaultChatInFlight when unset) are at the endpoint at once.
+// The provider types are unexported and this is their only constructor, so there is no
+// way to a chat endpoint from outside the package around the pool. The returned value is
+// also an io.Closer — an owner that replaces it calls Close, after which anything still
+// queued through it fails and nothing further is sent through it.
 func NewClient(cfg LLMConfig) (Client, error) {
+	inner, err := newProviderClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	chatPool.setConsumers(orDefault(cfg.InFlight, DefaultChatInFlight))
+	return pooled(inner), nil
+}
+
+// newProviderClient is the provider switch: the one place a provider's chat client is
+// built. Its result never leaves this package except behind a door (NewClient,
+// NewCapturingClient).
+func newProviderClient(cfg LLMConfig) (Client, error) {
 	switch cfg.Provider {
 	case ProviderAnthropic:
 		return newAnthropicClient(cfg), nil
@@ -328,6 +350,15 @@ func NewClient(cfg LLMConfig) (Client, error) {
 	default:
 		return nil, fmt.Errorf("unknown llm provider %q (want %q, %q or %q)", cfg.Provider, ProviderAnthropic, ProviderOpenAI, ProviderGemini)
 	}
+}
+
+// orDefault is the resolution every constructor makes: a count below one is the role's
+// default.
+func orDefault(n, def int) int {
+	if n < 1 {
+		return def
+	}
+	return n
 }
 
 // Embedder produces embedding vectors from text via an LLM provider.
@@ -361,23 +392,27 @@ type BatchEmbedder interface {
 
 // NewEmbedder builds an Embedder for the configured provider.
 //
-// What it returns is the provider's embedder BEHIND A QUEUE (embedqueue.go): every
-// request the returned value issues waits its turn, and at most cfg.EmbedInFlight of them
-// (DefaultEmbedInFlight when unset) are at the endpoint at once. There is no other
-// constructor and the provider types are unexported, so this is the only way to an
-// embedding endpoint from outside the package, and there is no way around the queue. The
-// returned value is also an io.Closer — an owner that replaces or discards it calls Close,
-// after which anything still queued resolves to an error and nothing further is sent —
-// and a Dispatcher, for a caller with more than one request to make.
+// What it returns is the provider's embedder BEHIND THE EMBEDDING POOL (pool.go,
+// embedding.go): every request the returned value issues waits its turn, and at most
+// cfg.InFlight of this process's embedding requests (DefaultEmbedInFlight when unset) are
+// at the endpoint at once. There is no other constructor and the provider types are
+// unexported, so this is the only way to an embedding endpoint from outside the package,
+// and there is no way around the pool. The returned value is also an io.Closer — an owner
+// that replaces or discards it calls Close, after which anything still queued through it
+// resolves to an error and nothing further is sent through it — and a Dispatcher, for a
+// caller with more than one request to make.
 func NewEmbedder(cfg LLMConfig) (Embedder, error) {
+	var inner Embedder
 	switch cfg.Provider {
 	case ProviderOpenAI:
-		return queued(newOpenAIEmbedder(cfg), cfg.EmbedInFlight), nil
+		inner = newOpenAIEmbedder(cfg)
 	case ProviderGemini:
-		return queued(newGeminiEmbedder(cfg), cfg.EmbedInFlight), nil
+		inner = newGeminiEmbedder(cfg)
 	case ProviderAnthropic:
 		return nil, fmt.Errorf("provider %q does not support embeddings", ProviderAnthropic)
 	default:
 		return nil, fmt.Errorf("unknown llm provider %q (want %q, %q or %q)", cfg.Provider, ProviderAnthropic, ProviderOpenAI, ProviderGemini)
 	}
+	embedPool.setConsumers(orDefault(cfg.InFlight, DefaultEmbedInFlight))
+	return queued(inner, embedPool.door()), nil
 }

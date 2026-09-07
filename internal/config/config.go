@@ -568,10 +568,10 @@ type LLMConfig struct {
 	// idle-session reap cannot help because session.Close WAITS for an active request
 	// rather than cutting it. Only MCP's own cancellation notification reaches a
 	// handler, and only a client that sends one. Without this ceiling, a generation
-	// whose agent gave up runs to completion — holding the process-wide rerank gate
-	// (pkg/librarian/crossencoder.go, rerankGate) and a share of the backend's
-	// throughput — and, against a backend that accepted the request and then stopped
-	// answering, runs forever.
+	// whose agent gave up runs to completion — holding a slot of the chat pool and,
+	// while it searches, the rerank pool's worker (pkg/librarian/llm, pool.go) and a
+	// share of the backend's throughput — and, against a backend that accepted the
+	// request and then stopped answering, runs forever.
 	//
 	// It is a CEILING, not a budget: a caller whose own deadline is sooner keeps it,
 	// and it can only ever cut a call short. It applies PER REQUEST — a loop of eight
@@ -585,6 +585,26 @@ type LLMConfig struct {
 	// default must raise this with it — see defaultLibrarianRequestTimeout, which
 	// takes its number from how long a client waits, not from how fast a model is.
 	RequestTimeout Duration `yaml:"request_timeout"`
+	// InFlight is how many chat requests Shoka has at the chat endpoint at once — the
+	// consumer count of the chat role's pool (pkg/librarian/llm, pool.go, chat.go). It is
+	// a property of the ENDPOINT, which is why it sits beside the endpoint's address and
+	// model and is unprefixed like every other chat key under `librarian:`; the rerank
+	// role's is `rerank_in_flight` beside `rerank_model`, and the embedder's is
+	// `classifier.in_flight` beside `embedding_model`.
+	//
+	// Within one call the librarian's loop is sequential — one round trip at a time —
+	// so this bounds CALLS: how many agents' questions are at the endpoint at once. An
+	// MCP client that asks five questions at once puts five loops on the endpoint, and
+	// until 2026-09-07 nothing bounded that. Absent or zero resolves to the client's
+	// argued default (llm.DefaultChatInFlight, 2 — the smallest count at which a second
+	// client's question is at the endpoint beside a running call); the resolution is
+	// the configuration owner's (internal/libconfig). Negative is rejected at load.
+	//
+	// What a caller sees when the bound is full: its step waits, in arrival order, and
+	// that wait is NOT under request_timeout — the ceiling starts when the request is
+	// issued — so the only bound on it is the caller's own deadline, and the error a
+	// caller gets when that ends names the queued interval.
+	InFlight int `yaml:"in_flight"`
 	// Temperature is the sampling temperature for the librarian's LLM. The zero
 	// value (0, the default when the key is absent) keeps the deterministic,
 	// greedy behavior every existing deployment already has; set it deliberately
@@ -638,8 +658,22 @@ type LLMConfig struct {
 	//
 	// Negative is rejected at load. It is not a build condition — nothing stored depends
 	// on it.
-	RerankInputTokens int              `yaml:"rerank_input_tokens"`
-	Classifier        ClassifierConfig `yaml:"classifier"`
+	RerankInputTokens int `yaml:"rerank_input_tokens"`
+	// RerankInFlight is how many RANKINGS Shoka has at the rerank endpoint at once — the
+	// consumer count of the rerank role's pool (pkg/librarian/llm, ranking.go). A ranking
+	// is one job: every pair of one search and its verification re-read, issued by one
+	// worker as one uninterrupted run. Absent or zero resolves to the client's argued
+	// default (llm.DefaultRerankInFlight, 1: on the server family measured, two rankings
+	// in flight share one decode and each score is then a function of the other's
+	// presence); the resolution is the configuration owner's (internal/libconfig).
+	// Negative is rejected at load. No effect without rerank_url.
+	//
+	// Raising it is a claim that the endpoint isolates its slots. If the claim is wrong
+	// the verification re-read says so — a ranking whose first pair does not reproduce
+	// is refused, and the search keeps the order it had — so the cost of being wrong is
+	// a search's ranking, never its results.
+	RerankInFlight int              `yaml:"rerank_in_flight"`
+	Classifier     ClassifierConfig `yaml:"classifier"`
 }
 
 // ClassifierConfig configures the optional classifier (vector embedding +
@@ -704,7 +738,7 @@ type ClassifierConfig struct {
 	ModelIdentity        string `yaml:"model_identity"`
 
 	// InFlight is how many embedding requests Shoka has at this endpoint at once — the
-	// number of consumers behind the embedder's queue (pkg/librarian/llm, embedqueue.go).
+	// number of consumers behind the embedding role's pool (pkg/librarian/llm, pool.go).
 	// It is a property of the ENDPOINT, which is why it lives beside the endpoint's
 	// address and model: one local runner with one parallel slot answers two requests no
 	// faster than one, a served model behind a balancer answers eight, and the operator
@@ -766,6 +800,12 @@ func (c LLMConfig) Validate() error {
 	}
 	if c.RerankInputTokens < 0 {
 		return fmt.Errorf("librarian.rerank_input_tokens must not be negative, got %d", c.RerankInputTokens)
+	}
+	if c.InFlight < 0 {
+		return fmt.Errorf("librarian.in_flight must not be negative, got %d", c.InFlight)
+	}
+	if c.RerankInFlight < 0 {
+		return fmt.Errorf("librarian.rerank_in_flight must not be negative, got %d", c.RerankInFlight)
 	}
 	if c.Classifier.Enabled {
 		if err := c.Classifier.validate(c.Provider); err != nil {

@@ -24,9 +24,12 @@ func stubBackend(t *testing.T, modelIDs []string, promptTokens int, modelsStatus
 		_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
 	})
 	mux.HandleFunc("/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		// The shape the product's client parses: id, object, model, one choice, usage.
+		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"choices": []map[string]any{{"message": map[string]string{"role": "assistant", "content": ""}, "finish_reason": "length"}},
-			"usage":   map[string]int{"prompt_tokens": promptTokens},
+			"id": "probe", "object": "chat.completion", "model": "m",
+			"choices": []map[string]any{{"index": 0, "message": map[string]string{"role": "assistant", "content": ""}, "finish_reason": "length"}},
+			"usage":   map[string]int{"prompt_tokens": promptTokens, "completion_tokens": 1, "total_tokens": promptTokens + 1},
 		})
 	})
 	srv := httptest.NewServer(mux)
@@ -61,6 +64,9 @@ func TestModelPresent_Unreachable(t *testing.T) {
 }
 
 func TestProbeContextWindow_TruncatedAndNot(t *testing.T) {
+	// The probe goes through the product's client (2026-09-07), whose SDK reads its key
+	// from the environment; a loopback stand-in ignores the value.
+	t.Setenv("OPENAI_API_KEY", "placeholder-for-a-loopback-stand-in")
 	ctx := context.Background()
 
 	// A tiny reported prompt_tokens vs a ~16k-token needle => truncation observed.

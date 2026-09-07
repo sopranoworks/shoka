@@ -139,3 +139,72 @@ func TestABoundPerRole_ANegativeBoundIsRejected(t *testing.T) {
 		assert.Contains(t, err.Error(), "rerank_input_tokens")
 	})
 }
+
+// The request pool (2026-09-07): three in_flight keys, one per role, in the same shape as
+// the three input bounds above — each lands in its own field and moves no other, absent
+// is zero (the role's default is pkg/librarian/llm's and is resolved by the owner), and
+// negative is rejected naming the key.
+
+func TestInFlightPerRole_EachRolesKeyBoundsThatRoleAndNoOther(t *testing.T) {
+	cfg, err := loadYAML(t, aboundPerRoleBase+`
+librarian:
+  enabled: true
+  provider: openai
+  model: gpt-4o
+  in_flight: 5
+  rerank_url: "http://127.0.0.1:8090/v1/rerank"
+  rerank_in_flight: 6
+  classifier:
+    enabled: true
+    embedding_model: nomic-embed-text
+    in_flight: 7
+`)
+	require.NoError(t, err)
+	assert.Equal(t, 5, cfg.Librarian.InFlight, "the chat count is the chat role's")
+	assert.Equal(t, 6, cfg.Librarian.RerankInFlight, "the ranking count is the rerank role's")
+	assert.Equal(t, 7, cfg.Librarian.Classifier.InFlight, "the embedding count is the embedder's")
+}
+
+func TestInFlightPerRole_OneRolesKeySetAloneMovesNoOther(t *testing.T) {
+	for _, tc := range []struct {
+		role, key string
+		read      func(*Config) (int, int, int)
+	}{
+		{"chat", "  in_flight: 4",
+			func(c *Config) (int, int, int) {
+				return c.Librarian.InFlight, c.Librarian.RerankInFlight, c.Librarian.Classifier.InFlight
+			}},
+		{"rerank", "  rerank_url: \"http://127.0.0.1:8090/v1/rerank\"\n  rerank_in_flight: 4",
+			func(c *Config) (int, int, int) {
+				return c.Librarian.RerankInFlight, c.Librarian.InFlight, c.Librarian.Classifier.InFlight
+			}},
+		{"embedder", "  classifier:\n    enabled: true\n    embedding_model: m\n    in_flight: 4",
+			func(c *Config) (int, int, int) {
+				return c.Librarian.Classifier.InFlight, c.Librarian.InFlight, c.Librarian.RerankInFlight
+			}},
+	} {
+		t.Run(tc.role, func(t *testing.T) {
+			cfg, err := loadYAML(t, aboundPerRoleBase+"librarian:\n  enabled: true\n  provider: openai\n  model: gpt-4o\n"+tc.key+"\n")
+			require.NoError(t, err)
+			set, otherA, otherB := tc.read(cfg)
+			assert.Equal(t, 4, set, "the %s's own key did not land in the %s's field", tc.role, tc.role)
+			assert.Zero(t, otherA, "setting the %s's key moved another role's count", tc.role)
+			assert.Zero(t, otherB, "setting the %s's key moved another role's count", tc.role)
+		})
+	}
+}
+
+func TestInFlightPerRole_ANegativeCountIsRejectedNamingTheKey(t *testing.T) {
+	t.Run("chat", func(t *testing.T) {
+		c := LLMConfig{Provider: "openai", Model: "m", InFlight: -1}
+		err := c.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "librarian.in_flight")
+	})
+	t.Run("rerank", func(t *testing.T) {
+		c := LLMConfig{Provider: "openai", Model: "m", RerankInFlight: -1}
+		err := c.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "librarian.rerank_in_flight")
+	})
+}

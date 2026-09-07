@@ -40,6 +40,12 @@ const (
 	// with a backend too slow to serve the request in the time it was given — the work
 	// may well succeed with more of it — so it stays a measurement, stays
 	// "unreachable", and stays retryable.
+	//
+	// EXCEPT a deadline, or any error, that ended a request BEFORE IT WAS SENT: one
+	// abandoned while it waited in the role's pool (pool.go), or one whose client was
+	// retired by a reload while it was queued. Nothing reached the endpoint, so nothing
+	// was measured about it, whichever context error the pool's error wraps. Since
+	// 2026-09-07 those are this kind too.
 	HealthCancelled HealthKind = "cancelled"
 )
 
@@ -203,6 +209,14 @@ func classifyError(err error) HealthResult {
 	// arm below and stays HealthUnreachable: see HealthCancelled for why the two are
 	// not the same case.
 	if errors.Is(err, context.Canceled) {
+		return result(HealthCancelled, clip(err.Error()))
+	}
+	// A request the pool never sent — abandoned while queued, or queued through a
+	// client that was then retired — is answered before the transport arm too, and by
+	// TYPE rather than by the context error it wraps: a queued deadline wraps
+	// DeadlineExceeded, and the arm below would call that unreachable.
+	var u *unsent
+	if errors.As(err, &u) {
 		return result(HealthCancelled, clip(err.Error()))
 	}
 	var aerr *anthropic.Error
