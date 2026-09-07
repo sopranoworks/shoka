@@ -13,8 +13,8 @@ package librariansrc_test
 // number and a path.
 
 import (
-	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
 
 // slotRow is a hit as the rule reads it: its path and the one number eligibility turns on.
