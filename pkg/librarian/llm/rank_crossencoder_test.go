@@ -255,7 +255,7 @@ func TestCrossEncoder_EveryFailureDegradesRatherThanFails(t *testing.T) {
 			assert.True(t, errors.As(err, &re), "every answer that is not a ranking is a RankError: %v", err)
 			assert.Equal(t, tc.calls, s.calls, "the failing request was issued more than once: nothing here retries")
 			// What the ranking DOES with that refusal is the ranking's, and it is
-			// pinned where the stage is: internal/storage/search, C.rerank — on any
+			// pinned where the stage is: pkg/search, C.rerank — on any
 			// refusal at all the caller's order is kept and the degrade is counted.
 		})
 	}

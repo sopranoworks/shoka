@@ -3,7 +3,7 @@ package search
 import (
 	"sort"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/document"
 )
 
 // The ANSWER: what a set becomes when the search is over.

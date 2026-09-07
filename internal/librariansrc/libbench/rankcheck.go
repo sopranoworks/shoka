@@ -50,7 +50,7 @@ import (
 //     green". This file held that second spelling for two days.
 //   - `rankCandidates` is NOT a mirror of anything any more, and saying it was is worse than
 //     saying nothing. `rerankCandidates = 30` was deleted from production
-//     (internal/storage/search/rerank.go records the removal: "that is the expression's, and
+//     (pkg/search/rerank.go records the removal: "that is the expression's, and
 //     it is `limit`") — the width is now whatever a caller passes, so there is no declaration
 //     to read. 30 is what this check has always used and what its recorded runs mean; it is
 //     kept, restated as the check's OWN number rather than a copy of a constant that is gone,

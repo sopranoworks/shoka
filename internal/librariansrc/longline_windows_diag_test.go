@@ -68,8 +68,8 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"

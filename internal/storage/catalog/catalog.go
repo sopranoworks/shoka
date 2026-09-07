@@ -40,7 +40,7 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/document"
 )
 
 // FileEntry is what the catalog stores for each managed file.

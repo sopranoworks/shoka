@@ -11,7 +11,7 @@ import (
 
 // The ranking role: the third of the librarian's three clients, beside chat (chat.go) and
 // embedding (embedding.go). It is what the search path's last stage calls
-// (internal/storage/search, C.rerank, through the search.Judge seam), and this file is the
+// (pkg/search, C.rerank, through the search.Judge seam), and this file is the
 // ROLE — what every provider has in common — and nothing of any one provider.
 //
 // # What the role needs, from the path
@@ -49,7 +49,7 @@ import (
 
 // Ranker scores passages against a query: one score per passage, in the order the
 // passages were given, a higher score being more relevant. It is search.Judge's shape
-// (internal/storage/search/rerank.go), deliberately, because that package cannot import
+// (pkg/search/rerank.go), deliberately, because that package cannot import
 // this module and an interface named where it is used is the seam that lets one value
 // serve both.
 //

@@ -229,7 +229,7 @@ func docDateLabel(h Hit) string { return DateLabel(h) }
 // # It decides nothing
 //
 // `said` is what the ANSWER said to read, in the order to read it — the outcome of
-// internal/storage/search.C.reading, which is where the rule lives now. This translates
+// pkg/search.C.reading, which is where the rule lives now. This translates
 // it: each path is looked up in the set the guard left standing, and one that is not
 // there (dropped as out-of-root, ignored or a symlink) is passed over rather than
 // substituted for. A duplicate is passed over too, because a place spent twice on one
@@ -243,7 +243,7 @@ func docDateLabel(h Hit) string { return DateLabel(h) }
 // # What went, and where it went
 //
 // recencySlotReads, and the four rules under it (SlotSimilarityTop, SlotEligible,
-// SlotEvictee, the relevance band). They are internal/storage/search.C.reading now,
+// SlotEvictee, the relevance band). They are pkg/search.C.reading now,
 // unchanged in substance and with two things they did not have here: the set of rows the
 // JUDGE promoted — which a Hit does not carry and must not — and the meaning retrieval's
 // measurements across the whole answer. The first is why they moved: `protected` was lost
@@ -368,7 +368,7 @@ func searchDispatch(g *Guard, c Corpus, sx *searchExhaustion, mem *servedMemo) t
 
 		// The caller's limit, as asked. There is no widened fetch here any more: the
 		// stage that needed a wider set to promote from is inside the ranking now
-		// (internal/storage/search.C.rerank), where it sees each half's full seats
+		// (pkg/search.C.rerank), where it sees each half's full seats
 		// whatever number this asks for, so widening here would only fetch rows that
 		// would then have to be trimmed back out.
 		//

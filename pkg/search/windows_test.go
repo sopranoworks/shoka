@@ -7,14 +7,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // One chunk, several vectors (2026-09-02, AH): what the PATH does with a chunk that
 // carries several. Every pin here goes through the door — Ask, then the derivation — and
 // judges what comes out, never a stage called on its own; the chunk's own answers are
-// pinned in internal/storage/document.
+// pinned in pkg/document.
 
 // windowedChunk is a stored chunk of several windows: each vector unit and along an axis,
 // each window at a stated offset within the part.

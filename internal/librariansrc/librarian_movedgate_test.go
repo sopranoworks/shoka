@@ -82,7 +82,7 @@ import (
 //
 // RerankURL is empty, so the judge is nil and the ranking is the fusion's own. That is
 // a real limit of these gates and it is stated rather than hidden: the reranked arm's
-// arithmetic is pinned offline beside the stage (internal/storage/search) and on the
+// arithmetic is pinned offline beside the stage (pkg/search) and on the
 // reranker land, and against the deployment's own endpoint by
 // TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder, which stays on the ladder.
 func standInConfig(name string, vector bool) libbench.Config {

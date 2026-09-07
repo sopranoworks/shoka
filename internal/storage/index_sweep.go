@@ -11,7 +11,7 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/sopranoworks/shoka/internal/storage/index"
-	"github.com/sopranoworks/shoka/internal/storage/recency"
+	"github.com/sopranoworks/shoka/pkg/recency"
 )
 
 // The index repair worker (the 2026-06-04 I1 directive): the fourth periodic

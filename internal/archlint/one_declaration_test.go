@@ -168,7 +168,7 @@ func scanForRuneTable(t *testing.T, root string, fam []rune, scanned *int) []run
 }
 
 // pathRuleHome is the one declaration of "the slash-form within-project path".
-const pathRuleHome = "internal/storage/document"
+const pathRuleHome = "pkg/document"
 
 // TestTheWithinProjectPathRuleIsDeclaredOnce scans for a second copy of NormalizePath.
 //

@@ -76,8 +76,8 @@ func TestDateLabel(t *testing.T) {
 
 // The §2.3 bound rule itself — which rows are read, which place a promotion spends, and
 // the relevance band that decides who may take one — is no longer this package's. It is
-// internal/storage/search.C.reading (2026-08-22 §2b), and its tests moved with it
-// (internal/storage/search/reading_test.go): a rule that must not spend a place the JUDGE
+// pkg/search.C.reading (2026-08-22 §2b), and its tests moved with it
+// (pkg/search/reading_test.go): a rule that must not spend a place the JUDGE
 // won has to be able to see what the judge promoted, and a Hit does not carry that.
 //
 // What stays here is what this package still decides about a document's time — TestHitLater

@@ -3,7 +3,7 @@ package librariansrc_test
 // The slot rule, where it lives.
 //
 // SlotSimilarityTop, SlotEligible and SlotEvictee were pkg/librarian's; they are
-// internal/storage/search's now, because the DECISION they serve moved there — a rule that
+// pkg/search's now, because the DECISION they serve moved there — a rule that
 // chooses read places has to see which rows the judge promoted, and a librarian.Hit does
 // not carry that and must not (2026-08-22 §2b).
 //
@@ -13,7 +13,7 @@ package librariansrc_test
 // number and a path.
 
 import (
-	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 

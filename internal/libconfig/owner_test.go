@@ -1023,7 +1023,7 @@ func TestABoundPerRole_TheRerankKeyReachesTheJudgeAndNoOther(t *testing.T) {
 	require.True(t, store.RerankJudgeInstalled())
 
 	// The judge is reached through the MEANING path and only through it
-	// (internal/storage/search, Q.ToCvec): a hybrid search whose vector half has
+	// (pkg/search, Q.ToCvec): a hybrid search whose vector half has
 	// degraded ranks lexically and asks no judge. So the index has to be built, and a
 	// pin that skipped this would observe nothing and say the wiring was fine.
 	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)

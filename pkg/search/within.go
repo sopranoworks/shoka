@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/sopranoworks/shoka/internal/storage/recency"
+	"github.com/sopranoworks/shoka/pkg/recency"
 )
 
 // ErrDateRange is a date that is not a date, or a range whose ends are the wrong way

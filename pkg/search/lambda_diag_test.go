@@ -15,7 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -53,7 +53,7 @@ import (
 //
 //	SHOKA_LAMBDA=1 SHOKA_LAMBDA_EMBED_URL=http://.../v1/embeddings \
 //	SHOKA_LAMBDA_EMBED_MODEL=... \
-//	  go test ./internal/storage/search/ -run TestLambdaSelectionSweep -v -count=1
+//	  go test ./pkg/search/ -run TestLambdaSelectionSweep -v -count=1
 func TestLambdaSelectionSweep(t *testing.T) {
 	if os.Getenv("SHOKA_LAMBDA") == "" {
 		t.Skip("SHOKA_LAMBDA unset — the lambda measurement, not part of the gate")

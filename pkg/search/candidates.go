@@ -60,7 +60,7 @@ import (
 	"fmt"
 	"iter"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/document"
 )
 
 // ErrDuplicateKey is a key already in the set. Keys ARE unique here — that is the

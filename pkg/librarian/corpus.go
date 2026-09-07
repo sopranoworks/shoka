@@ -63,7 +63,7 @@ type Hit struct {
 	// never seen it.
 	//
 	// NOTHING IN THIS PACKAGE READS IT NOW. Re-ranking is a stage of the search
-	// derivation (internal/storage/search.C.rerank) and the judge there is shown the
+	// derivation (pkg/search.C.rerank) and the judge there is shown the
 	// passage the CANDIDATE is, taken by the retrieval that found it — so the problem
 	// this field solved does not arise on that side of the boundary. It is still carried
 	// because it is the wire contract's `chunk_offset`
@@ -129,7 +129,7 @@ func recordOf(h Hit) func() (time.Time, bool) {
 // (Phase 2), so they never disagree.
 //
 // The rule itself is not here. It is doctime.Of — the same function the store derives
-// its ordering key with (internal/storage/recency.go) — so "filename first, commit
+// its ordering key with (pkg/recency.go) — so "filename first, commit
 // time as the fallback, neither is an answer" is one derivation with two callers
 // rather than two implementations kept in step by a parity test. What is here is what
 // this caller DOES with the answer: renders it as a day. The store renders the same
@@ -206,7 +206,7 @@ type Corpus interface {
 // one of those places given to a newer row from further down. Two of the three facts that
 // choice turns on are not in a Hit and must not be — which rows the cross-encoder
 // PROMOTED, and what the meaning retrieval measured across the WHOLE answer — so once the
-// judge became a stage of the ranking (internal/storage/search.C.rerank) the rule was
+// judge became a stage of the ranking (pkg/search.C.rerank) the rule was
 // choosing without them, and could spend its one recency place on a seat the judge had won
 // by reading the query and the passage together.
 //

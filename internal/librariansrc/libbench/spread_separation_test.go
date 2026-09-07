@@ -18,7 +18,7 @@ import (
 // The corpus-scale resemblance pin: at R, in the ordinary suite, on the
 // generator's corpora — a redundant shape and a diverse one, the same question
 // shape, and the figure separates them. The semantics pins live beside the
-// answer (internal/storage/search/spread_test.go) and the wire pin beside the
+// answer (pkg/search/spread_test.go) and the wire pin beside the
 // MCP session (tests/search_files_mcp_test.go).
 
 // spreadTFEmbedder embeds a text as its term frequencies, feature-hashed into a
