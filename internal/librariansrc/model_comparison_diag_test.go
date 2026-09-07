@@ -339,9 +339,9 @@ func TestModelComparison(t *testing.T) {
 	// run, and fail naming what was configured: a two-arm comparison whose "on" arm was
 	// silently degraded to "off" would report that reranking changes nothing, which is a
 	// conclusion this directive could otherwise reach by accident.
-	var rerankCE librarian.CrossEncoder
+	var rerankCE llm.Ranker
 	if u := os.Getenv("SHOKA_CMP_RERANK_URL"); u != "" {
-		rerankCE = librarian.NewHTTPCrossEncoder(u, os.Getenv("SHOKA_CMP_RERANK_MODEL"))
+		rerankCE = crossEncoderJudge(t, u, os.Getenv("SHOKA_CMP_RERANK_MODEL"))
 		probe, perr := rerankCE.Rerank(ctx, "probe", []string{"alpha", "beta"})
 		require.NoError(t, perr, "rerank endpoint %q (model %q) did not answer — refusing to run "+
 			"a reranked arm that is silently unreranked", u, os.Getenv("SHOKA_CMP_RERANK_MODEL"))

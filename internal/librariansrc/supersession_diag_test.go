@@ -120,7 +120,7 @@ func TestSupersessionContextDiag(t *testing.T) {
 		Provider: "openai", BaseURL: baseURL})
 
 	// The judge is the STORE's, exactly as the server installs it (cmd/shoka/main.go).
-	s.SetRerankJudge(librarian.NewHTTPCrossEncoder(rerankURL, rerankModel))
+	s.SetRerankJudge(crossEncoderJudge(t, rerankURL, rerankModel))
 
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)
@@ -298,7 +298,7 @@ func TestSupersessionSynthesisDiag(t *testing.T) {
 	require.True(t, found, "the pinned set must contain the corrective, or this measures nothing")
 
 	// The judge is the STORE's, exactly as the server installs it (cmd/shoka/main.go).
-	s.SetRerankJudge(librarian.NewHTTPCrossEncoder(rerankURL, rerankModel))
+	s.SetRerankJudge(crossEncoderJudge(t, rerankURL, rerankModel))
 
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)

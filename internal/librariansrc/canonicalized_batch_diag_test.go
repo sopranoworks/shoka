@@ -35,7 +35,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
-	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
 func TestCanonicalizedBatch(t *testing.T) {
@@ -65,7 +64,7 @@ func TestCanonicalizedBatch(t *testing.T) {
 	under := field[0]
 	t.Logf("passage under test: %d bytes; field of %d", len(under), len(field))
 
-	ce := librarian.NewHTTPCrossEncoder(url, model)
+	ce := crossEncoderJudge(t, url, model)
 	n := func(i int) *int { return &i }
 
 	// displace resets the judge's state before a measurement. "onepair" is the shipped

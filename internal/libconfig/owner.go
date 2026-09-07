@@ -23,7 +23,7 @@
 // them — and it is the shape every gap the inventory found was an instance of.
 //
 // So the construction is here. `llm.NewClient`, `llm.NewEmbedder` and
-// `librarian.NewHTTPCrossEncoder` are called in this file and nowhere else outside the
+// `llm.NewRanker` are called in this file and nowhere else outside the
 // benchmark harness, and `internal/archlint`'s Anchor-7 rules say so over every non-test
 // file in the module. What crosses the boundary is a DESTINATION — which librarian, which
 // store, which settings file — never a piece: New takes the three concrete things a
@@ -97,10 +97,14 @@ type State struct {
 	Model               string
 	MaxSteps            int
 	ContextTokens       int
-	// JudgeConfigured is whether the ranking has a judge. An empty rerank_url is no
-	// judge — absent, not broken — and this is that question answered once, here,
-	// instead of at each caller that happens to hold the pointer.
+	// JudgeConfigured is whether the ranking has a judge: a rerank_provider named, or a
+	// rerank_url for the default one. Neither is no judge — absent, not broken — and
+	// this is that question answered once, here, instead of at each caller that happens
+	// to hold the pointer. JudgeProvider and JudgeModel describe it; a provider whose
+	// keys the constructor refused is configured AND in Failures, and no judge is
+	// installed.
 	JudgeConfigured bool
+	JudgeProvider   string
 	JudgeModel      string
 	// ClassifierEnabled is whether the vector index has an embedder: switched on AND
 	// built. It is what the search path cares about, where "off" and "broken" mean the
@@ -257,25 +261,49 @@ func (o *Owner) ResolveClassifier(cfg *config.Config) llm.LLMConfig {
 	}
 }
 
-// JudgeConfig is what the rerank role's block resolves to: the address and model the
-// judge is built with, and its two keys — the passage bound and the in-flight count —
-// resolved the way ResolveClassifier resolves the embedder's.
+// JudgeConfig is what the ranking role's block resolves to: the provider, and what the
+// provider is built with — the address, the model, the project, the passage bound, the
+// in-flight count and the request ceiling — resolved the way ResolveClassifier resolves
+// the embedder's. It is the ranking role's llm.LLMConfig under this package's names.
 type JudgeConfig struct {
-	URL           string
-	Model         string
-	PassageTokens int
-	InFlight      int
+	Provider       string
+	URL            string
+	Model          string
+	Project        string
+	PassageTokens  int
+	InFlight       int
+	RequestTimeout time.Duration
 }
 
-// ResolveJudge is the judge cfg would install. It installs nothing. An absent or zero
-// `librarian.rerank_in_flight` is the client's argued default, llm.DefaultRerankInFlight,
-// resolved HERE like the other two roles' counts.
+// ResolveJudge is the judge cfg would install. It installs nothing. An absent
+// `librarian.rerank_provider` is `crossencoder` (config.LLMConfig.ResolvedRerankProvider
+// says why not the parent's); an absent or zero `librarian.rerank_in_flight` is that
+// PROVIDER's argued default, llm.DefaultRankInFlight, resolved HERE like the other two
+// roles' counts; the ceiling is `librarian.request_timeout`, the same one the chat role
+// takes — the operator's patience is one number for every request on the path.
 func (o *Owner) ResolveJudge(cfg *config.Config) JudgeConfig {
+	prov := cfg.Librarian.ResolvedRerankProvider()
 	return JudgeConfig{
-		URL:           strings.TrimSpace(cfg.Librarian.RerankURL),
-		Model:         strings.TrimSpace(cfg.Librarian.RerankModel),
-		PassageTokens: cfg.Librarian.RerankInputTokens,
-		InFlight:      inFlightOr(cfg.Librarian.RerankInFlight, llm.DefaultRerankInFlight),
+		Provider:       prov,
+		URL:            strings.TrimSpace(cfg.Librarian.RerankURL),
+		Model:          strings.TrimSpace(cfg.Librarian.RerankModel),
+		Project:        strings.TrimSpace(cfg.Librarian.RerankProject),
+		PassageTokens:  cfg.Librarian.RerankInputTokens,
+		InFlight:       inFlightOr(cfg.Librarian.RerankInFlight, llm.DefaultRankInFlight(prov)),
+		RequestTimeout: cfg.Librarian.RequestTimeout.Std(),
+	}
+}
+
+// llmConfig is the JudgeConfig as the constructor takes it.
+func (jc JudgeConfig) llmConfig() llm.LLMConfig {
+	return llm.LLMConfig{
+		Provider:       jc.Provider,
+		BaseURL:        jc.URL,
+		Model:          jc.Model,
+		Project:        jc.Project,
+		InputTokens:    jc.PassageTokens,
+		InFlight:       jc.InFlight,
+		RequestTimeout: jc.RequestTimeout,
 	}
 }
 
@@ -368,7 +396,8 @@ func (o *Owner) resolved(cfg *config.Config) State {
 		Model:               lc.Model,
 		MaxSteps:            lc.MaxSteps,
 		ContextTokens:       cfg.Librarian.ContextTokens,
-		JudgeConfigured:     strings.TrimSpace(cfg.Librarian.RerankURL) != "",
+		JudgeConfigured:     cfg.Librarian.JudgeConfigured(),
+		JudgeProvider:       cfg.Librarian.ResolvedRerankProvider(),
 		JudgeModel:          strings.TrimSpace(cfg.Librarian.RerankModel),
 		ClassifierDeclared:  cfg.Librarian.Classifier.Enabled,
 	}
@@ -443,10 +472,21 @@ func describeLoop(at State) string {
 	return at.Model + " (" + at.Provider + ", " + at.BaseURL + ")"
 }
 
-// installJudge builds the ranking judge and installs it, or removes it. An empty address is
-// no judge, and that is decided from the CONFIGURATION — not by looking at what the
-// constructor returned, which is the comparison that used to state the fact once, at
+// installJudge builds the ranking judge and installs it, or removes it. No provider and no
+// address is no judge, and that is decided from the CONFIGURATION — not by looking at what
+// the constructor returned, which is the comparison that used to state the fact once, at
 // startup, in a caller with no way of hearing about a reload.
+//
+// The judge is built through llm.NewRanker, the one constructor for the ranking role,
+// with every key of the rerank block: the provider, the address, the model, the project,
+// the passage bound (the judge's own, NOT the chunk bound — that is the embedding
+// endpoint's number and was bounding this model's requests by accident), the in-flight
+// count and the ceiling. A provider whose keys the constructor refuses — a hosted provider
+// with no model, google with no project, crossencoder with no address — is recorded in
+// Failures and NO judge is installed, the way a client that will not build is handled: the
+// previous judge does not stay in force describing a configuration that is gone. Load-time
+// validation (internal/config, validateRerank) refuses the same combinations first, so this
+// branch is reached only by a configuration that passed it.
 func (o *Owner) installJudge(cfg *config.Config, next *State) {
 	if o.store == nil {
 		return
@@ -456,19 +496,14 @@ func (o *Owner) installJudge(cfg *config.Config, next *State) {
 		o.retireJudge(nil)
 		return
 	}
-	// A judge is addressed by URL alone; NewHTTPCrossEncoder returns a typed nil for an
-	// empty one, which the branch above has already excluded, so what reaches the store
-	// is a judge or nothing and never an interface holding nil.
-	// The judge's own passage bound, from the judge's own key. It is the rerank
-	// endpoint's property and it travels with the client that addresses it, the way
-	// in_flight travels with the embedder's queue — and NOT with the chunk bound,
-	// which is the embedding endpoint's number and was bounding this model's requests
-	// by accident (a passage is a chunk's text).
-	// And the judge's own in-flight count, from the judge's own key, resolved
-	// (ResolveJudge) the way the other two roles' are.
 	jc := o.ResolveJudge(cfg)
-	judge := librarian.NewHTTPCrossEncoder(jc.URL, jc.Model,
-		librarian.PassageTokens(jc.PassageTokens), librarian.RankingsInFlight(jc.InFlight))
+	judge, err := llm.NewRanker(jc.llmConfig())
+	if err != nil {
+		next.Failures = append(next.Failures, "ranking judge: "+err.Error())
+		o.store.SetRerankJudge(nil)
+		o.retireJudge(nil)
+		return
+	}
 	o.store.SetRerankJudge(judge)
 	o.retireJudge(judge)
 }
@@ -540,14 +575,23 @@ func (o *Owner) retireChat(now llm.Client) {
 	o.chat, _ = now.(io.Closer)
 }
 
-// retireJudge is the same for the ranking judge. A nil judge (no rerank_url) retires
-// the previous one; HTTPCrossEncoder.Close accepts a nil receiver, so the typed nil an
-// empty address produces is safe to remember and to close.
-func (o *Owner) retireJudge(now librarian.CrossEncoder) {
+// retireJudge is the same for the ranking judge. A nil judge (none configured, or one
+// that would not build) retires the previous one and remembers nothing.
+func (o *Owner) retireJudge(now llm.Ranker) {
 	if o.judge != nil {
 		_ = o.judge.Close()
 	}
 	o.judge, _ = now.(io.Closer)
+}
+
+// judgeDescription names a configured judge for a message: its provider, and its model
+// when one is named. Never its address or project — the address is the operator's file's,
+// and a project is sent in a header and appears in no line the owner writes.
+func judgeDescription(st State) string {
+	if st.JudgeModel == "" {
+		return st.JudgeProvider
+	}
+	return st.JudgeProvider + ", " + st.JudgeModel
 }
 
 // vectorSweepInterval is how often the vector worker re-sweeps. It was written twice,
@@ -562,6 +606,7 @@ func (o *Owner) report(st State) {
 		slog.Uint64("generation", st.Generation),
 		slog.Bool("librarian_configured", st.LibrarianConfigured),
 		slog.Bool("judge_configured", st.JudgeConfigured),
+		slog.String("judge_provider", st.JudgeProvider),
 		slog.Bool("classifier_enabled", st.ClassifierEnabled),
 		slog.Int("max_steps", st.MaxSteps),
 		slog.String("model", st.Model),
@@ -647,7 +692,7 @@ func (o *Owner) reload(ctx context.Context) libstatus.Snapshot {
 func chatToolOffDetail(st State) string {
 	parts := []string{"the chat tool is off in the config file"}
 	if st.JudgeConfigured {
-		parts = append(parts, "the ranking judge was reconfigured ("+st.JudgeModel+")")
+		parts = append(parts, "the ranking judge was reconfigured ("+judgeDescription(st)+")")
 	} else {
 		parts = append(parts, "the ranking judge was removed")
 	}

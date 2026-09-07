@@ -208,3 +208,82 @@ func TestInFlightPerRole_ANegativeCountIsRejectedNamingTheKey(t *testing.T) {
 		assert.Contains(t, err.Error(), "librarian.rerank_in_flight")
 	})
 }
+
+// The ranking judge is provider-shaped (2026-09-07): `rerank_provider` selects the service,
+// an absent value is `crossencoder`, and each provider's required key is refused at load.
+// What these pin is the CONFIGURATION's reading of the block — what is a judge, which
+// provider it is, and what is refused before anything is built.
+
+func TestRerankProvider_AbsentIsCrossEncoderAndAnAddressAloneIsAJudge(t *testing.T) {
+	c := LLMConfig{Provider: "openai", Model: "m", RerankURL: "http://127.0.0.1:8090/v1/rerank"}
+	require.NoError(t, c.Validate())
+	assert.True(t, c.JudgeConfigured(), "an address alone is a judge, as it has been since 2026-08-07")
+	assert.Equal(t, "crossencoder", c.ResolvedRerankProvider(),
+		"an absent rerank_provider is the provider every existing rerank_url configuration runs")
+
+	none := LLMConfig{Provider: "openai", Model: "m", RerankModel: "m"}
+	require.NoError(t, none.Validate())
+	assert.False(t, none.JudgeConfigured(), "a model alone is no judge: the other keys have no effect without one")
+
+	ws := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "  ", RerankURL: " "}
+	assert.False(t, ws.JudgeConfigured(), "whitespace is neither a provider nor an address")
+}
+
+func TestRerankProvider_AProviderNamedAloneIsAJudge(t *testing.T) {
+	c := LLMConfig{Provider: "anthropic", Model: "m", RerankProvider: "voyage", RerankModel: "rerank-2.5"}
+	require.NoError(t, c.Validate())
+	assert.True(t, c.JudgeConfigured(), "a hosted provider needs no address: the judge is configured by the provider")
+	assert.Equal(t, "voyage", c.ResolvedRerankProvider())
+}
+
+func TestRerankProvider_EachProvidersRequiredKeyIsRefusedAtLoad(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  LLMConfig
+		want string
+	}{
+		{"crossencoder needs rerank_url", LLMConfig{Provider: "openai", Model: "m", RerankProvider: "crossencoder"}, "rerank_url"},
+		{"voyage needs rerank_model", LLMConfig{Provider: "openai", Model: "m", RerankProvider: "voyage"}, "rerank_model"},
+		{"cohere needs rerank_model", LLMConfig{Provider: "openai", Model: "m", RerankProvider: "cohere"}, "rerank_model"},
+		{"google needs rerank_project", LLMConfig{Provider: "gemini", Model: "m", RerankProvider: "google"}, "rerank_project"},
+		{"rerank_project is google's alone", LLMConfig{Provider: "openai", Model: "m", RerankProvider: "voyage", RerankModel: "m", RerankProject: "p"}, "rerank_project"},
+		{"an unknown provider names the four", LLMConfig{Provider: "openai", Model: "m", RerankProvider: "openai"}, "crossencoder"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.cfg.Validate()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+	t.Run("the chat provider names are not ranking providers", func(t *testing.T) {
+		for _, p := range []string{"anthropic", "openai", "gemini"} {
+			c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: p, RerankModel: "m"}
+			err := c.Validate()
+			require.Error(t, err, "rerank_provider %q", p)
+			assert.Contains(t, err.Error(), "no ranking service", "the refusal names the absence")
+			for _, want := range []string{"crossencoder", "voyage", "cohere", "google"} {
+				assert.Contains(t, err.Error(), want, "the refusal names what to use instead")
+			}
+		}
+	})
+	t.Run("google with its project passes", func(t *testing.T) {
+		c := LLMConfig{Provider: "gemini", Model: "m", RerankProvider: "google", RerankProject: "my-project"}
+		require.NoError(t, c.Validate())
+		assert.Equal(t, "google", c.ResolvedRerankProvider())
+	})
+}
+
+// TestRerankProvider_IsValidatedWhateverTheChatToolIs: the judge applies to every search,
+// with the librarian off and no classifier included, so its keys are checked in that cell
+// too — the way the classifier's are checked alone in its own.
+func TestRerankProvider_IsValidatedWhateverTheChatToolIs(t *testing.T) {
+	off := false
+	c := baseValidConfig()
+	c.Librarian = LLMConfig{Enabled: &off, RerankProvider: "voyage"}
+	err := c.Validate()
+	require.Error(t, err, "a judge that cannot be built must be refused at load, chat tool or no chat tool")
+	assert.Contains(t, err.Error(), "rerank_model")
+
+	c.Librarian = LLMConfig{Enabled: &off, RerankProvider: "voyage", RerankModel: "rerank-2.5"}
+	require.NoError(t, c.Validate())
+}

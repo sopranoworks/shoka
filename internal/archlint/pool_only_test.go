@@ -27,17 +27,17 @@ package archlint
 //     exists outside one.
 //  3. In pkg/librarian/llm, every call through a door's `inner` field is inside a func
 //     literal handed to `submit`, except the metadata reads that cost no decode
-//     (`statedInputCapacity`, `ContextWindow`); and in pkg/librarian, `scorePair` is
-//     called only from `verify` and from the closure `Rank` receives, and `verify` only
-//     from that closure.
+//     (`statedInputCapacity`, `ContextWindow`). The ranking providers' request methods
+//     are reached through the same rule: the role's queued ranker calls `inner.rank`
+//     inside its submit closure, and nothing else calls a provider.
 //
 // What this cannot see: a dynamic dispatch through an interface value is invisible to a
 // parser, so the rule reads the SHAPE (provider values live only behind doors; doors reach
 // them only inside submit closures) rather than proving the call graph. The dynamic half
 // is the wiring pins in pkg/librarian/llm (TestNewClientIsPooled, TestNewEmbedderIsQueued,
 // TestTheChatBoundIsTheSettingAndTwoClientsShareIt, TestTheConsumerCountIsTheSetting) and
-// pkg/librarian (TestCrossEncoder_ConcurrentRankingsDoNotOverlap), which measure the peak
-// at a stand-in through the constructors.
+// (TestCrossEncoder_ConcurrentRankingsDoNotOverlap, TestHosted_TwoRankingsAreAtTheServiceAtOnceByDefault),
+// which measure the peak at a stand-in through the constructors.
 
 import (
 	"go/ast"
@@ -58,7 +58,7 @@ var sdkRequestSuffixes = []string{
 
 // inferencePaths are the path fragments a raw HTTP request toward an inference endpoint
 // carries. `/models` alone is a catalogue read and is not one.
-var inferencePaths = []string{"chat/completions", "/embeddings", "/rerank", "/messages", "generateContent", "embedContent"}
+var inferencePaths = []string{"chat/completions", "/embeddings", "/rerank", ":rank", "/messages", "generateContent", "embedContent"}
 
 // providerRequestMethods are the only functions in the tree that may issue an inference
 // request, as "receiver type.method".
@@ -69,27 +69,38 @@ var providerRequestMethods = map[string]bool{
 	"openaiEmbedder.Embed":          true,
 	"openaiEmbedder.EmbedBatch":     true,
 	"geminiEmbedder.Embed":          true,
-	"HTTPCrossEncoder.scorePair":    true,
+	"crossEncoderRanker.scorePair":  true,
+	"voyageRanker.rank":             true,
+	"cohereRanker.rank":             true,
+	"googleRanker.rank":             true,
 }
 
 // providerTypes are the types those methods hang off, and the constructor each may be
 // built in. A composite literal of one of these anywhere else is an offence.
 var providerTypes = map[string]string{
-	"openaiClient":    "newOpenAIClient|NewCapturingClient",
-	"anthropicClient": "newAnthropicClient",
-	"geminiClient":    "newGeminiClient",
-	"openaiEmbedder":  "newOpenAIEmbedder",
-	"geminiEmbedder":  "newGeminiEmbedder",
+	"openaiClient":       "newOpenAIClient|NewCapturingClient",
+	"anthropicClient":    "newAnthropicClient",
+	"geminiClient":       "newGeminiClient",
+	"openaiEmbedder":     "newOpenAIEmbedder",
+	"geminiEmbedder":     "newGeminiEmbedder",
+	"crossEncoderRanker": "newCrossEncoderRanker",
+	"voyageRanker":       "newVoyageRanker",
+	"cohereRanker":       "newCohereRanker",
+	"googleRanker":       "newGoogleRanker",
 }
 
 // providerConstructors are the calls whose result must go straight to a door, and the
 // door each must go to.
 var providerConstructors = map[string]string{
-	"newOpenAIClient":    "pooled",
-	"newAnthropicClient": "pooled",
-	"newGeminiClient":    "pooled",
-	"newOpenAIEmbedder":  "queued",
-	"newGeminiEmbedder":  "queued",
+	"newOpenAIClient":       "pooled",
+	"newAnthropicClient":    "pooled",
+	"newGeminiClient":       "pooled",
+	"newOpenAIEmbedder":     "queued",
+	"newGeminiEmbedder":     "queued",
+	"newCrossEncoderRanker": "ranked",
+	"newVoyageRanker":       "ranked",
+	"newCohereRanker":       "ranked",
+	"newGoogleRanker":       "ranked",
 }
 
 // innerReadsWithoutADecode are the calls through a door's inner that cost the endpoint
@@ -169,7 +180,6 @@ func TestNoInferenceRequestIsIssuedOutsideAPoolWorker(t *testing.T) {
 
 	walkProduction(t, func(rel string, f *ast.File) {
 		inLLM := strings.HasPrefix(rel, "pkg/librarian/llm/")
-		inLibrarian := strings.HasPrefix(rel, "pkg/librarian/") && !inLLM
 
 		for _, decl := range f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
@@ -237,17 +247,15 @@ func TestNoInferenceRequestIsIssuedOutsideAPoolWorker(t *testing.T) {
 							offend(rel, x.Pos(), nil, name+" calls "+chain+" outside a submit closure")
 						}
 					}
-					// 3. In pkg/librarian, scorePair and verify only from inside Rank's closure
-					// (or, for scorePair, from verify).
-					if inLibrarian {
+					// 3. A ranking provider's request method (scorePair, rank) only from
+					// inside a provider — where it is that provider's own loop — or from
+					// a submit closure. pkg/librarian holds no ranking code since
+					// 2026-09-07; the rule is stated for llm.
+					if inLLM && !strings.HasSuffix(name, "Ranker.rank") && !strings.HasSuffix(name, "Ranker.verify") {
 						switch calleeName(x.Fun) {
 						case "scorePair":
-							if name != "HTTPCrossEncoder.verify" && !insideSubmit(x.Pos()) {
-								offend(rel, x.Pos(), nil, name+" calls scorePair outside the ranking's closure")
-							}
-						case "verify":
 							if !insideSubmit(x.Pos()) {
-								offend(rel, x.Pos(), nil, name+" calls verify outside the ranking's closure")
+								offend(rel, x.Pos(), nil, name+" calls scorePair outside a provider or the ranking's closure")
 							}
 						}
 					}

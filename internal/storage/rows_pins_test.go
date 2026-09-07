@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage/document"
-	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -391,7 +390,7 @@ func TestTheJudgesChoiceOpensTheAnswer(t *testing.T) {
 	})
 
 	t.Run("an empty rerank_url is no judge, not a broken one", func(t *testing.T) {
-		s.SetRerankJudge(librarian.NewHTTPCrossEncoder("", ""))
+		s.SetRerankJudge(nil)
 		require.Nil(t, s.rerankJudge())
 		res, rerr := s.SearchFilesHybrid(ctx, "ns", "proj", pinRedundantQuery, "content", 10, "", "")
 		require.NoError(t, rerr)

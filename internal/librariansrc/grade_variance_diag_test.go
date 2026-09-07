@@ -131,7 +131,7 @@ func (h *hashEmb) dump(path string) error {
 // recCE records every cross-encoder call: the query, each passage's hash, and the score
 // it got, in call order.
 type recCE struct {
-	inner librarian.CrossEncoder
+	inner llm.Ranker
 	mu    sync.Mutex
 	lines []string
 }
@@ -277,7 +277,7 @@ func TestGradeVarianceCapture(t *testing.T) {
 	root, err := s.ProjectPath(ns, proj)
 	require.NoError(t, err)
 	timed := libbench.NewTimedStore(s, corpus.Times())
-	ce := &recCE{inner: librarian.NewHTTPCrossEncoder(rerankURL, "")}
+	ce := &recCE{inner: crossEncoderJudge(t, rerankURL, "")}
 	chatCfg := llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.Model, Temperature: cfg.Temperature}
 
 	var summary []string

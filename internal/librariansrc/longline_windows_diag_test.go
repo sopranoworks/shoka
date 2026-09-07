@@ -609,7 +609,7 @@ func longlineRun(t *testing.T, raw []byte, path, unchecked string) {
 	}
 
 	// --- the judge, and the queries ---------------------------------------------------
-	ce := librarian.NewHTTPCrossEncoder(bcfg.RerankURL, bcfg.RerankModel)
+	ce := crossEncoderJudge(t, bcfg.RerankURL, bcfg.RerankModel)
 	require.NotNil(t, ce, "the cross-encoder client could not be built from %s", source)
 	if _, perr := ce.Rerank(ctx, "probe", []string{"alpha", "beta"}); perr != nil {
 		t.Fatalf("STOP (never.md, Stopping): the reranker at %s did not answer a two-passage probe: %v",

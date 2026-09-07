@@ -43,7 +43,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 // costCandidates and costChars mirror the shipped reranker's candidate count and passage
@@ -138,7 +138,7 @@ func TestRerankCost(t *testing.T) {
 	defer cancel()
 
 	passages := costPassages(costCandidates)
-	ce := librarian.NewHTTPCrossEncoder(url, "")
+	ce := crossEncoderJudge(t, url, "")
 	require.NotNil(t, ce)
 	plain := &http.Client{Timeout: 5 * time.Minute}
 
@@ -165,7 +165,7 @@ func TestRerankCost(t *testing.T) {
 		start = time.Now()
 		_, err := ce.Rerank(ctx, costQuery, passages)
 		elapsed := time.Since(start)
-		if errors.Is(err, librarian.ErrJudgeNotReproducible) {
+		if errors.Is(err, llm.ErrJudgeNotReproducible) {
 			// A refusal still paid for all 31 requests, so it is a valid cost sample and
 			// an invalidating condition for nothing but the score.
 			refused++
@@ -199,7 +199,7 @@ func TestRerankCost(t *testing.T) {
 			start := time.Now()
 			_, err := ce.Rerank(ctx, costQuery, passages)
 			each[i] = time.Since(start)
-			if errors.Is(err, librarian.ErrJudgeNotReproducible) {
+			if errors.Is(err, llm.ErrJudgeNotReproducible) {
 				mu.Lock()
 				concRefused++
 				mu.Unlock()

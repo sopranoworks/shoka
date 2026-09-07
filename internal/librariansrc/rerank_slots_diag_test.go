@@ -8,7 +8,7 @@ package librariansrc_test
 // position artefact. What it cannot remove is a second caller: llama-server fills one
 // batch from every slot that is processing (server-context.cpp:3115), so another client's
 // pair shares the decode exactly as a second document of Shoka's own request would. This
-// probe measures that through `librarian.HTTPCrossEncoder` itself — the code that ships.
+// probe measures that through the ranking role's `crossencoder` provider itself (pkg/librarian/llm) — the code that ships.
 //
 // # It measures an endpoint AS IT IS RUNNING, and never varies it
 //
@@ -49,7 +49,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
 const (
@@ -206,7 +206,7 @@ func TestRerankSlotCount(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 
-	ce := librarian.NewHTTPCrossEncoder(url, "")
+	ce := crossEncoderJudge(t, url, "")
 	require.NotNil(t, ce)
 
 	reads := slotsInt("SHOKA_SLOTS_READS", 10)
@@ -231,7 +231,7 @@ func TestRerankSlotCount(t *testing.T) {
 	quietRefused := 0
 	for i := 0; i < reads; i++ {
 		scores, err := ce.Rerank(ctx, slotsQuery, passages)
-		if errors.Is(err, librarian.ErrJudgeNotReproducible) {
+		if errors.Is(err, llm.ErrJudgeNotReproducible) {
 			// The shipped client refusing to hand back a ranking it could not reproduce
 			// is a RESULT, not a test failure: it is the behaviour under measurement.
 			quietRefused++
@@ -272,7 +272,7 @@ func TestRerankSlotCount(t *testing.T) {
 		busyReads = 2 * reads
 		for i := 0; i < busyReads; i++ {
 			scores, err := ce.Rerank(ctx, slotsQuery, passages)
-			if errors.Is(err, librarian.ErrJudgeNotReproducible) {
+			if errors.Is(err, llm.ErrJudgeNotReproducible) {
 				refused++
 				continue
 			}
@@ -315,7 +315,7 @@ func TestRerankSlotCount(t *testing.T) {
 			scores, err := ce.Rerank(ctx, slotsQuery, passages)
 			cmu.Lock()
 			defer cmu.Unlock()
-			if errors.Is(err, librarian.ErrJudgeNotReproducible) {
+			if errors.Is(err, llm.ErrJudgeNotReproducible) {
 				concRefused++
 				return
 			}

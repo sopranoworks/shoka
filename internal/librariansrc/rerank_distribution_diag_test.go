@@ -337,7 +337,7 @@ func TestRerankDistribution(t *testing.T) {
 	// Prove the operator's reranker answers through the proxy BEFORE anything runs, and
 	// fail naming what was configured: a distribution collected from a dead endpoint is
 	// not a null result, it is no result.
-	probe, perr := librarian.NewHTTPCrossEncoder(p.srv.URL, model).
+	probe, perr := crossEncoderJudge(t, p.srv.URL, model).
 		Rerank(context.Background(), "probe", []string{"alpha", "beta"})
 	require.NoError(t, perr, "rerank endpoint %q (model %q) did not answer through the proxy",
 		upstream, model)
@@ -426,7 +426,7 @@ func rdistRealCorpus(t *testing.T, p *rdistProxy, dataDir, base, synth, model st
 		require.NoError(t, cerr)
 		lib := librarian.New(client, 8)
 		// The judge is the STORE's, exactly as the server installs it.
-		s.SetRerankJudge(librarian.NewHTTPCrossEncoder(p.srv.URL, model))
+		s.SetRerankJudge(crossEncoderJudge(t, p.srv.URL, model))
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		lib.DeriveWindow(ctx)
 		root, rerr := s.ProjectPath(q.ns, q.proj)
@@ -592,7 +592,7 @@ func TestRerankAnchor(t *testing.T) {
 	p := newRdistProxy(t, upstream)
 	p.anchor = true
 
-	probe, perr := librarian.NewHTTPCrossEncoder(p.srv.URL, model).
+	probe, perr := crossEncoderJudge(t, p.srv.URL, model).
 		Rerank(context.Background(), "probe", []string{"alpha", "beta"})
 	require.NoError(t, perr, "rerank endpoint %q (model %q) did not answer through the proxy",
 		upstream, model)
