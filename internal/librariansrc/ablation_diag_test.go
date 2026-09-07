@@ -201,7 +201,7 @@ func TestAblationLive(t *testing.T) {
 		// have been CONSULTED and never have degraded, read off the trace's per-row
 		// counters. Those counters were the LIBRARIAN's, and the librarian no longer
 		// reranks — the judge is a stage of the search derivation now
-		// (internal/storage/search.C.rerank) and what it did is in the door's log
+		// (pkg/search.C.rerank) and what it did is in the door's log
 		// (search.RerankOutcome), not in a row. The probe above still proves the
 		// endpoint answers; what an arm cannot re-derive from a recording, it does not
 		// claim.

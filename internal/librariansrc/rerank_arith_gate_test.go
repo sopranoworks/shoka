@@ -31,7 +31,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/vector"
@@ -41,7 +41,7 @@ import (
 // endpoint: the order that comes out of the door is the order of the scores the
 // endpoint itself returned, under the stage's own rule. The offline side of the
 // same rule — every position, the pool bound, the unscored-candidate rule — is
-// held beside the stage (internal/storage/search/stages_arithmetic_test.go) and on
+// held beside the stage (pkg/search/stages_arithmetic_test.go) and on
 // the reranker land (libbench stages_lands_test.go); this rung is the one thing
 // only the deployment can answer: that the CONFIGURED judge's verdicts reach the
 // order, unmangled, through the real door.

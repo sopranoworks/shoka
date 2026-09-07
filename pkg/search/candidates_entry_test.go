@@ -61,7 +61,7 @@ var (
 	// miss would be manufacturing the value the type exists to keep out of a ranking
 	// rather than reporting that it found nothing.
 	//
-	// The type and its constructors live in internal/storage/document now — the
+	// The type and its constructors live in pkg/document now — the
 	// scanner walks that package's sources alongside this one's (TestAddIsTheOnlyWayIn
 	// runs it over both dirs), so the rule moved WITH the type rather than lapsing
 	// into vacuity here. In this package a chunk literal can only be spelled
@@ -88,7 +88,7 @@ var (
 	// R10 applied to the other operand of the same comparison — EVERY Query literal
 	// is governed, including the zero value, which is exactly the meaningless
 	// query-shaped value ("query", no fields that mean anything) this type was
-	// declared to end. The scanner walks internal/storage/document too, and
+	// declared to end. The scanner walks pkg/document too, and
 	// typeNameOf resolves the qualified spelling, so `document.Query{}` written in
 	// THIS package is caught by the same case.
 	queryMakers = map[string]bool{"NewQuery": true}
@@ -185,7 +185,7 @@ func TestAddIsTheOnlyWayIn(t *testing.T) {
 		"the scan found %d source files; the package has candidates.go, derive.go, field.go, question.go, sentinels.go, mmr.go, rrf.go and rerank.go — the walker is broken", scanned)
 	require.Empty(t, violations)
 
-	// The chunk moved to internal/storage/document, and the rules that govern it —
+	// The chunk moved to pkg/document, and the rules that govern it —
 	// R4's vector writes, R9's field rewrites, R10's literals, R11's parts — moved
 	// what they walk: the same scanner runs over that package's sources, so a helper
 	// added THERE that assembled a chunk past its constructors is caught by the same
@@ -495,7 +495,7 @@ func receiverTypeOf(fn *ast.FuncDecl) string {
 // typeNameOf returns the bare type name of a composite literal's or a field's type,
 // for the shapes that occur here: `T{…}`, `[]T{…}`, `*T` — and `pkg.T{…}`, which is
 // how a governed type is spelled from outside its package now that Chunk and Part
-// live in internal/storage/document. Resolving the qualified spelling to the bare
+// live in pkg/document. Resolving the qualified spelling to the bare
 // name is what keeps `document.Chunk{}` written in THIS package governed by the same
 // R10 that governs `Chunk{}` written in that one; without it, moving the type would
 // have quietly narrowed the rule to one of the two spellings.

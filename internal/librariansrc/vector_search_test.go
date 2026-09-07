@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -71,7 +71,7 @@ func TestSearch_WithoutVector_FulltextOnly(t *testing.T) {
 //
 // The dedup this test's predecessor also covered (a file found by both halves appearing
 // once) is the gate's and is pinned where the merge happens:
-// internal/storage/search/exact_test.go's TestThenIsTheGatesOwnMerge.
+// pkg/search/exact_test.go's TestThenIsTheGatesOwnMerge.
 func TestSearch_ReadsWhatThePathAnswered(t *testing.T) {
 	s := newStore(t)
 	project(t, s, "ns", "proj")

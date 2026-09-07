@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/document"
 )
 
 // Dropping is what the seats are FOR; saying so is the rest of the specification. These

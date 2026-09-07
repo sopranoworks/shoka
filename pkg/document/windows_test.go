@@ -11,7 +11,7 @@ import (
 
 // One chunk, several vectors (2026-09-02, open.md AG decided, AH built): the pins on the
 // type that owns them. Each is a statement about document.Chunk alone; what the path does
-// with the answers is pinned where the path is (internal/storage/search, windows_test.go)
+// with the answers is pinned where the path is (pkg/search, windows_test.go)
 // and what the store keeps is pinned in internal/storage/vectorindex.
 
 // windowed is a chunk of several windows, for these pins: each vector is unit and lies

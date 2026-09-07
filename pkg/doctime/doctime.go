@@ -20,7 +20,7 @@
 // # Why it is here, and not in either caller
 //
 // Two callers ask this question. The search orders documents by it and bounds a date
-// range with it (internal/storage/recency.go); the librarian shows it beside a hit and
+// range with it (pkg/recency.go); the librarian shows it beside a hit and
 // orders its recency slot by it (pkg/librarian). Each used to derive it with its own
 // code — the same two facts, the same order, the same fallback, written twice, kept in
 // step by a parity test that could only say the two agreed on the cases it happened to

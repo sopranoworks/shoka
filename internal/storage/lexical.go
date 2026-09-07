@@ -13,8 +13,8 @@ import (
 	"unicode"
 
 	"github.com/sopranoworks/shoka/internal/storage/index"
-	"github.com/sopranoworks/shoka/internal/storage/recency"
-	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/pkg/recency"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
 
 // Term-level lexical scoring (BM25), the signal the 2026-08-04 C5 design measured

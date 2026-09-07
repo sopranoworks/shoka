@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/stretchr/testify/require"
 )

@@ -24,7 +24,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/filelock"
 	"github.com/sopranoworks/shoka/internal/storage/index"
 	"github.com/sopranoworks/shoka/internal/storage/nsregistry"
-	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/internal/storage/wal"
 	"github.com/sopranoworks/shoka/internal/storage/walworker"
@@ -499,7 +499,7 @@ func (s *FSGitStorage) SetChangeHandler(h ChangeHandler) { s.changeHandler = h }
 // supported configuration, not a degraded one.
 //
 // Any llm.Ranker satisfies search.Judge; the interface is declared in
-// internal/storage/search because the dependency cannot run the other way (Anchor 4,
+// pkg/search because the dependency cannot run the other way (Anchor 4,
 // internal/archlint/pkg_module_boundary_test.go).
 func (s *FSGitStorage) SetRerankJudge(j search.Judge) {
 	s.vecMu.Lock()

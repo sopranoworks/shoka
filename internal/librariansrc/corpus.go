@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
@@ -473,7 +473,7 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 //
 // It does, and the reason is structural rather than a matter of taste. `pkg/` is its own Go
 // module (`github.com/sopranoworks/shoka/pkg`) and it does not require the root module;
-// `internal/storage/search` lives in the root module and is `internal/` besides. So
+// `pkg/search` lives in the root module and is `internal/` besides. So
 // librarian.Hit cannot be an alias of search.Match without inverting the module dependency
 // — the librarian would have to depend on the product it is injected into.
 //

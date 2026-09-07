@@ -34,7 +34,7 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/sopranoworks/shoka/internal/storage/document"
+	"github.com/sopranoworks/shoka/pkg/document"
 )
 
 // IndexRecord is the per-file derived record. I1 held only the content etag; I2

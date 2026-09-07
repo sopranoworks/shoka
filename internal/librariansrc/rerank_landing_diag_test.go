@@ -32,7 +32,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/internal/storage/search"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
@@ -310,7 +310,7 @@ func applyPicksLocal(hits []librarian.Hit, picked []string) []librarian.Hit {
 }
 
 // landKeepNewest mirrors the reservation the ranking now applies at the answer's cut
-// (internal/storage/search.C.keptAdditions): the first limit-1 in the order given, plus
+// (pkg/search.C.keptAdditions): the first limit-1 in the order given, plus
 // the newest across the WHOLE set. It was librarian.TruncatePreservingRecency, applied by
 // consumers of an answer; the rule moved inside the derivation, and this diagnostic keeps
 // a local mirror because it reconstructs the pipeline stage by stage over Hits.

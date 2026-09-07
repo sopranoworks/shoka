@@ -30,7 +30,7 @@ import (
 // comparison.
 //
 // The wording is the search path's, because these ARE that path's sentinels
-// moved one layer down; internal/storage/search aliases them so its callers and
+// moved one layer down; pkg/search aliases them so its callers and
 // tests hold.
 var (
 	// ErrNilVector is no vector at all: nothing was produced or looked up.

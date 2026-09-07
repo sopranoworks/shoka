@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/sopranoworks/shoka/internal/storage/index"
-	"github.com/sopranoworks/shoka/internal/storage/recency"
+	"github.com/sopranoworks/shoka/pkg/recency"
 )
 
 // The storage-side accessors for the per-project derivative index (the

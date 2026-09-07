@@ -24,7 +24,7 @@ import (
 //
 // The arithmetic itself — the objective's argmax step by step, every fused score's
 // reciprocal-rank sum, the judge's score order over the pool — is held beside the
-// stages (internal/storage/search/stages_arithmetic_test.go), where the halves and
+// stages (pkg/search/stages_arithmetic_test.go), where the halves and
 // the pools are visible. What these lands hold is the part no hand case can: that the
 // generator can pose each stage's question in a corpus, that the property is there
 // before anything is concluded, and — where the door exposes the stage's effect —

@@ -14,7 +14,7 @@ import (
 //
 // Two rules, and both of them are STATIC — they read the source, not a running search —
 // because what they are about is a call site existing or not existing, which no run can
-// report. The dynamic pins are elsewhere (internal/storage/search, internal/storage).
+// report. The dynamic pins are elsewhere (pkg/search, internal/storage).
 
 // judgeInstaller is the seam a reranking judge is installed through.
 const judgeInstaller = "SetRerankJudge"
@@ -106,7 +106,7 @@ func TestNoConsumerSortsWhatItWasGiven(t *testing.T) {
 			}
 			t.Errorf("%s calls %s at %s:%d.\n"+
 				"A consumer of a search answer does not sort, filter, re-rank or repair it — the "+
-				"order was decided in internal/storage/search and R carries it.\n"+
+				"order was decided in pkg/search and R carries it.\n"+
 				"If this sorts something that is NOT a search answer, add it to sortAllowlist "+
 				"with the reason.", pkg, found.fn, found.file, found.line)
 		}

@@ -137,7 +137,7 @@ func (m *servedMemo) held(path string) bool { return m.provenance().Holds(path) 
 //
 // It is the same fact `held` answers, as data rather than as a question, because that is
 // what crosses the boundary: the recency place is chosen inside the search derivation now
-// (internal/storage/search.C.reading), and a question's field is a value — a predicate
+// (pkg/search.C.reading), and a question's field is a value — a predicate
 // handed across would let this memo change under a derivation that had already begun.
 //
 // Sorted, because what crosses is a request's field and the object's order is the order the

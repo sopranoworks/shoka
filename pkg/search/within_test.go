@@ -3,7 +3,7 @@ package search
 import (
 	"testing"
 
-	"github.com/sopranoworks/shoka/internal/storage/recency"
+	"github.com/sopranoworks/shoka/pkg/recency"
 	"github.com/stretchr/testify/require"
 )
 

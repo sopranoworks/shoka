@@ -629,7 +629,7 @@ type LLMConfig struct {
 	// or by rerank_url: a provider named here, or an address for the default one, is a
 	// judge; neither is none, which is the shipped default (the ranking is its fusion's
 	// own order). The judge is the ranking's — reached by every tool that searches
-	// (internal/storage/search.C.rerank) — and it stays under `librarian:` because that
+	// (pkg/search.C.rerank) — and it stays under `librarian:` because that
 	// is where it has always been written and moving it would break every config.
 	//
 	// A judge that does not answer degrades to the unreranked order rather than failing
@@ -659,7 +659,7 @@ type LLMConfig struct {
 	// # Why the reranker needs one of its own
 	//
 	// Because it already had one and it was the wrong model's. A passage is a chunk's
-	// own text (internal/storage/search/rerank.go, C.rerank), a chunk's text is what
+	// own text (pkg/search/rerank.go, C.rerank), a chunk's text is what
 	// the splitter cut at max_bytes, and max_bytes is derived from the EMBEDDING
 	// endpoint's input limit. Two different models, two different limits, one number —
 	// set by whichever of them happens to be the embedder.
