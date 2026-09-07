@@ -77,6 +77,19 @@ const (
 	// RankProviderGoogle is Google Cloud's Ranking API (Discovery Engine). See
 	// rank_google.go.
 	RankProviderGoogle = "google"
+	// RankProviderSelf is NOT one of RankProviders and this constructor does not build
+	// it. It names the judge that ranks with the deployment's own models — a chat model
+	// writes the answer the question would have, and the candidates are ordered by the
+	// cosine between that answer's embedding and the vector the index already measured
+	// for each of them — and that is not a client of a ranking service at all. It reads
+	// the candidates rather than sending text to something, so it lives where the
+	// candidates are (pkg/search, Hypothetical) and takes a chat client and an embedder
+	// as tools.
+	//
+	// The name is here so that this constructor can refuse it by name rather than as an
+	// unknown word, and so that the one place that branches on it (internal/libconfig,
+	// installJudge) has one spelling to branch on.
+	RankProviderSelf = "self"
 )
 
 // RankProviders is every provider name NewRanker accepts, in the order the documentation
@@ -153,6 +166,9 @@ func NewRanker(cfg LLMConfig) (Ranker, error) {
 		inner, err = newCohereRanker(cfg)
 	case RankProviderGoogle:
 		inner, err = newGoogleRanker(cfg)
+	case RankProviderSelf:
+		return nil, fmt.Errorf("ranking provider %q is not a ranking service: it ranks with the deployment's own chat model and embedder, "+
+			"and it is built where the candidates are (pkg/search) rather than here", RankProviderSelf)
 	default:
 		return nil, fmt.Errorf("unknown ranking provider %q (want one of %s)", cfg.Provider, strings.Join(RankProviders(), ", "))
 	}

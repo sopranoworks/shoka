@@ -206,7 +206,7 @@ func TestRerankSlotCount(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 
-	ce := crossEncoderJudge(t, url, "")
+	ce := crossEncoderService(t, url, "")
 	require.NotNil(t, ce)
 
 	reads := slotsInt("SHOKA_SLOTS_READS", 10)

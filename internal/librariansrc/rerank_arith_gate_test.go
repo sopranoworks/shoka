@@ -31,9 +31,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -133,7 +133,7 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 				"(reports/2026-08-27-the-address-was-in-a-report.md)",
 			backend.Source, backend.Source), unchecked)
 	}
-	ce := crossEncoderJudge(t, backend.RerankURL, backend.RerankModel)
+	ce := crossEncoderService(t, backend.RerankURL, backend.RerankModel)
 	require.NotNil(t, ce, "a non-empty rerank_url constructs the cross-encoder")
 
 	// A small store the search retrieves from OFFLINE — the judge is this gate's
@@ -183,7 +183,7 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 
 	// The live judge, through the stage's own seam.
 	rec := &recordingCrossEncoder{ce: ce}
-	s.SetRerankJudge(rec)
+	s.SetRerankJudge(search.Sending(rec))
 	defer s.SetRerankJudge(nil)
 
 	after, err := s.SearchFilesHybrid(context.Background(), "ns", "rerankgate", question, "content", 10, "", "")
@@ -253,6 +253,9 @@ func matchPaths(ms []storage.SearchMatch) []string {
 	return out
 }
 
-// The seam's shape is the stage's contract: the wrapper above must BE a
-// search.Judge, and a compile-time statement keeps that from drifting silently.
-var _ search.Judge = (*recordingCrossEncoder)(nil)
+// The seam's shape is the SERVICE's contract: the wrapper above stands in for a ranking
+// service, so it must BE a search.Passages — the seam llm.Ranker satisfies and the one
+// search.Sending turns a set of candidates into. A compile-time statement keeps that from
+// drifting silently. It used to say search.Judge, when the stage's own seam and the
+// service's were one shape; they are two now, and this wrapper is the service's.
+var _ search.Passages = (*recordingCrossEncoder)(nil)

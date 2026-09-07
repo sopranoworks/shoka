@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
 
 // The judge these arms install is `reversingJudge`, declared once in
@@ -89,7 +90,7 @@ func runNFTrial(t *testing.T, arm nfArm, name string) libbench.TrialRecord {
 	cfg := standInConfig("nf-"+arm.name, arm.vector)
 	in := libbench.StandInOf(&libbench.ServedReader{Query: c.Question(), Searches: 2})
 	if arm.judge {
-		in.Judge = reversingJudge{}
+		in.Judge = search.Sending(reversingJudge{})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Second)
 	defer cancel()

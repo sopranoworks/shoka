@@ -42,11 +42,11 @@ func TestTheJudgeIsNotAskedTwiceForOneQuestion(t *testing.T) {
 		// A judge that reverses what it is shown, so the order it produces cannot be
 		// reproduced by accident and a second call would be visible in the result if
 		// the verdict were not the same one.
-		corpus.judge = judgePin(func(_ context.Context, _ string, passages []string) ([]float64, error) {
+		corpus.judge = judgePin(func(_ context.Context, _ string, cs []Candidate) ([]Score, error) {
 			asked++
-			out := make([]float64, len(passages))
+			out := make([]Score, len(cs))
 			for i := range out {
-				out[i] = float64(i)
+				out[i] = Score{At: i, Value: float64(i)}
 			}
 			return out, nil
 		})
@@ -90,17 +90,45 @@ func TestTheJudgeIsNotAskedTwiceForOneQuestion(t *testing.T) {
 		require.Contains(t, ranked.Keys(), "late.md")
 	})
 
+	// The key covers the VECTOR as well as the words, and this is the case that says
+	// so: one document re-embedded between two asks, with its text untouched. Under the
+	// old key — the phrase and the passages — the second ask would be answered with a
+	// verdict taken before the re-embedding, which is a score attributed to a
+	// measurement that no longer exists. The judge here reads what it is shown, so its
+	// verdict differs when the vectors do.
+	t.Run("the same words over a re-embedded document", func(t *testing.T) {
+		corpus, asked := build()
+		q := askOf(t, corpus, "a question", 0)
+
+		_, _, err := q.ToCvec(context.Background())
+		require.NoError(t, err)
+		require.Equal(t, 1, *asked)
+
+		// Same path, same words, a new vector: the sweep re-embedded d3.md.
+		for i, m := range corpus.meanings {
+			if m.Key() == "d3.md" {
+				corpus.meanings[i] = chunkWithVec("d3.md", 0, unit(1, 0.99, 0, 0, 0, 0, 0, 0))
+			}
+		}
+
+		_, outcome, err := q.ToCvec(context.Background())
+		require.NoError(t, err)
+		require.Equal(t, 2, *asked,
+			"a verdict is a function of everything the judge is shown, and it is shown the vector")
+		require.Equal(t, 1, outcome.Calls)
+	})
+
 	t.Run("a refusal is not remembered as one", func(t *testing.T) {
 		corpus, _ := build()
 		asked, refuse := 0, true
-		corpus.judge = judgePin(func(_ context.Context, _ string, passages []string) ([]float64, error) {
+		corpus.judge = judgePin(func(_ context.Context, _ string, cs []Candidate) ([]Score, error) {
 			asked++
 			if refuse {
 				return nil, errFixtureJudge
 			}
-			out := make([]float64, len(passages))
+			out := make([]Score, len(cs))
 			for i := range out {
-				out[i] = float64(i)
+				out[i] = Score{At: i, Value: float64(i)}
 			}
 			return out, nil
 		})

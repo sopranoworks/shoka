@@ -68,13 +68,13 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/pkg/document"
-	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
+	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -609,13 +609,13 @@ func longlineRun(t *testing.T, raw []byte, path, unchecked string) {
 	}
 
 	// --- the judge, and the queries ---------------------------------------------------
-	ce := crossEncoderJudge(t, bcfg.RerankURL, bcfg.RerankModel)
+	ce := crossEncoderService(t, bcfg.RerankURL, bcfg.RerankModel)
 	require.NotNil(t, ce, "the cross-encoder client could not be built from %s", source)
 	if _, perr := ce.Rerank(ctx, "probe", []string{"alpha", "beta"}); perr != nil {
 		t.Fatalf("STOP (never.md, Stopping): the reranker at %s did not answer a two-passage probe: %v",
 			livecfg.Origin(bcfg.RerankURL), perr)
 	}
-	s.SetRerankJudge(ce)
+	s.SetRerankJudge(search.Sending(ce))
 	require.True(t, s.RerankJudgeInstalled())
 
 	places := librarian.AutoReadPlaces()

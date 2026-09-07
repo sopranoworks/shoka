@@ -337,7 +337,7 @@ func TestRerankDistribution(t *testing.T) {
 	// Prove the operator's reranker answers through the proxy BEFORE anything runs, and
 	// fail naming what was configured: a distribution collected from a dead endpoint is
 	// not a null result, it is no result.
-	probe, perr := crossEncoderJudge(t, p.srv.URL, model).
+	probe, perr := crossEncoderService(t, p.srv.URL, model).
 		Rerank(context.Background(), "probe", []string{"alpha", "beta"})
 	require.NoError(t, perr, "rerank endpoint %q (model %q) did not answer through the proxy",
 		upstream, model)
@@ -592,7 +592,7 @@ func TestRerankAnchor(t *testing.T) {
 	p := newRdistProxy(t, upstream)
 	p.anchor = true
 
-	probe, perr := crossEncoderJudge(t, p.srv.URL, model).
+	probe, perr := crossEncoderService(t, p.srv.URL, model).
 		Rerank(context.Background(), "probe", []string{"alpha", "beta"})
 	require.NoError(t, perr, "rerank endpoint %q (model %q) did not answer through the proxy",
 		upstream, model)

@@ -137,15 +137,24 @@ func TestMMR_SelectsTheObjectivesArgmaxAtEveryStep(t *testing.T) {
 // captureJudge records what it is shown and refuses, so the fused order comes back
 // unchanged (a degrade keeps the caller's order) and the capture is a window onto
 // the real derivation's fused, located head.
+//
+// It used to implement the old string seam and be handed a []string; it is handed the
+// candidates now, and the words it records are read off them — which is what the seam
+// carried before and what the four ranking services still send.
 type captureJudge struct {
 	gotQuery string
 	gotPass  []string
+	gotCands []Candidate
 	calls    int
 }
 
-func (j *captureJudge) Rerank(_ context.Context, query string, passages []string) ([]float64, error) {
+func (j *captureJudge) Rank(_ context.Context, phrase string, cs []Candidate) ([]Score, error) {
 	j.calls++
-	j.gotQuery, j.gotPass = query, passages
+	j.gotQuery, j.gotCands = phrase, cs
+	j.gotPass = nil
+	for _, it := range cs {
+		j.gotPass = append(j.gotPass, it.Chunk().Text())
+	}
 	return nil, errors.New("capture only")
 }
 
@@ -296,7 +305,7 @@ func TestRerank_TheOrderOutIsTheScoresOrderOverThePoolItWasGiven(t *testing.T) {
 	// Seven scores for the seven the answer can hold; h.md and i.md are beyond the
 	// pool. The scores put the pool's tail on top and tie two in the middle.
 	j := &fakeJudge{scores: []float64{1, 4, 2, 6, 4, 7, 3}}
-	out, res := c.rerank(context.Background(), j)
+	out, res := judged(t, c, j).rerank(context.Background())
 	require.Equal(t, 1, res.Calls)
 	require.Equal(t, 0, res.Degraded)
 	require.Len(t, j.gotPass, limit, "the pool is what the answer can hold; h.md and i.md were never scored")

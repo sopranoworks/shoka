@@ -48,6 +48,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
 
 // seatScript is a client that issues one search and then answers. It exists so the seats
@@ -91,9 +92,9 @@ func seatRun(ctx context.Context, t *testing.T, s *storage.FSGitStorage,
 	root, question, query string, rerank bool) (seats []string) {
 	t.Helper()
 	if rerank {
-		s.SetRerankJudge(ce)
+		s.SetRerankJudge(search.Sending(ce))
 	} else {
-		s.SetRerankJudge(nil)
+		s.SetRerankJudge(search.Sending(nil))
 	}
 	lib := librarian.New(&seatScript{query: query}, 4).WithLogger(slog.New(slog.DiscardHandler))
 	res, err := lib.Ask(ctx, librarian.Request{
@@ -191,7 +192,7 @@ func TestSeatDiversity(t *testing.T) {
 		cache[text] = v.Values()
 		return v.Values()
 	}
-	ce := crossEncoderJudge(t, rerankURL, "")
+	ce := crossEncoderService(t, rerankURL, "")
 
 	// --- A. the pinned live-shaped set ---
 	t.Run("pinned", func(t *testing.T) {

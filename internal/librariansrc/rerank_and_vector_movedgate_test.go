@@ -48,6 +48,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
 
 // reversingJudge is a stand-in cross-encoder: it scores the passages it is shown by
@@ -130,8 +131,8 @@ func TestGate_TheOrderOutOfTheDoorIsTheJudgesScoresOrder(t *testing.T) {
 	require.GreaterOrEqual(t, len(pre), 3, "enough rows for an order to be a subject at all")
 
 	rec := &recordingCrossEncoder{ce: reversingJudge{}}
-	s.SetRerankJudge(rec)
-	defer s.SetRerankJudge(nil)
+	s.SetRerankJudge(search.Sending(rec))
+	defer s.SetRerankJudge(search.Sending(nil))
 
 	after, err := s.SearchFilesHybrid(context.Background(), "ns", "rerankmoved", question, "content", 10, "", "")
 	require.NoError(t, err)

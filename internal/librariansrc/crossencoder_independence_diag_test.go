@@ -215,7 +215,7 @@ func TestCrossEncoderClientPositionIndependence(t *testing.T) {
 	}
 	url := os.Getenv("SHOKA_CEINDEP_URL")
 	require.NotEmpty(t, url, "SHOKA_CEINDEP_URL must address the cross-encoder")
-	ce := crossEncoderJudge(t, url, os.Getenv("SHOKA_CEINDEP_MODEL"))
+	ce := crossEncoderService(t, url, os.Getenv("SHOKA_CEINDEP_MODEL"))
 	require.NotNil(t, ce)
 	question := slotEnv("SHOKA_CEINDEP_QUESTION",
 		"Is the Handler agent selectable per Order, or is it a single fixed configuration?")

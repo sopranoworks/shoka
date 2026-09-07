@@ -59,6 +59,8 @@ package libconfig
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -71,6 +73,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/uisettings"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
 
 // State is what the Owner will say about itself: a description, not a handle.
@@ -273,6 +276,25 @@ type JudgeConfig struct {
 	PassageTokens  int
 	InFlight       int
 	RequestTimeout time.Duration
+	// Writer is the chat model that writes the hypothetical answer, and it is filled
+	// for the `self` provider alone: the resolved CHAT configuration with the rerank
+	// block's own provider, address and model laid over it.
+	//
+	// It is the resolved one and not the raw block, deliberately. llm.NewClient ends by
+	// sizing the chat pool from cfg.InFlight, so building the writer from a
+	// configuration whose in-flight count was left at zero would silently reset the
+	// operator's `librarian.in_flight` to the role default. Resolving it here — where
+	// the resolution already happens, once — makes that call idempotent.
+	Writer llm.LLMConfig
+}
+
+// judgeModel is the model to describe this judge by: the ranking service's for the four,
+// and the WRITER's for `self`, which is the only model that provider names.
+func (jc JudgeConfig) judgeModel() string {
+	if jc.Provider == llm.RankProviderSelf {
+		return jc.Writer.Model
+	}
+	return jc.Model
 }
 
 // ResolveJudge is the judge cfg would install. It installs nothing. An absent
@@ -283,7 +305,26 @@ type JudgeConfig struct {
 // takes — the operator's patience is one number for every request on the path.
 func (o *Owner) ResolveJudge(cfg *config.Config) JudgeConfig {
 	prov := cfg.Librarian.ResolvedRerankProvider()
+	var writer llm.LLMConfig
+	if prov == llm.RankProviderSelf {
+		// The chat block, resolved, with this provider's own keys over it.
+		// rerank_chat_provider, rerank_url and rerank_model are the WRITER's here —
+		// each absent means "the chat model's own", which is the asymmetry
+		// internal/config's RerankChatProvider argues: the parent's `provider` names
+		// a chat style, and a chat style is exactly what the writer wants.
+		writer = o.Resolve(cfg)
+		if p := strings.TrimSpace(cfg.Librarian.RerankChatProvider); p != "" {
+			writer.Provider = p
+		}
+		if u := strings.TrimSpace(cfg.Librarian.RerankURL); u != "" {
+			writer.BaseURL = u
+		}
+		if m := strings.TrimSpace(cfg.Librarian.RerankModel); m != "" {
+			writer.Model = m
+		}
+	}
 	return JudgeConfig{
+		Writer:         writer,
 		Provider:       prov,
 		URL:            strings.TrimSpace(cfg.Librarian.RerankURL),
 		Model:          strings.TrimSpace(cfg.Librarian.RerankModel),
@@ -373,8 +414,13 @@ func (o *Owner) apply(ctx context.Context, cfg *config.Config, backendUsable boo
 	default:
 		o.keepLoop(&next)
 	}
-	o.installJudge(cfg, &next)
-	o.installClassifier(ctx, cfg, &next)
+	// The classifier is installed BEFORE the judge, and the order is load-bearing since
+	// 2026-09-08: the `self` judge ranks by the cosine between its hypothetical answer
+	// and the vectors the index measured, so it is handed THE EMBEDDER THE INDEX IS
+	// BUILT WITH — a cosine between two models' vectors is not a number. Both are
+	// rebuilt on every apply, so the judge never holds a retired door.
+	emb := o.installClassifier(ctx, cfg, &next)
+	o.installJudge(cfg, emb, &next)
 	o.at = next
 	if next.LibrarianConfigured && backendUsable {
 		o.inForce = o.Resolve(cfg)
@@ -487,7 +533,7 @@ func describeLoop(at State) string {
 // previous judge does not stay in force describing a configuration that is gone. Load-time
 // validation (internal/config, validateRerank) refuses the same combinations first, so this
 // branch is reached only by a configuration that passed it.
-func (o *Owner) installJudge(cfg *config.Config, next *State) {
+func (o *Owner) installJudge(cfg *config.Config, emb llm.Embedder, next *State) {
 	if o.store == nil {
 		return
 	}
@@ -497,29 +543,80 @@ func (o *Owner) installJudge(cfg *config.Config, next *State) {
 		return
 	}
 	jc := o.ResolveJudge(cfg)
-	judge, err := llm.NewRanker(jc.llmConfig())
+	judge, retire, err := buildJudge(jc, emb)
 	if err != nil {
 		next.Failures = append(next.Failures, "ranking judge: "+err.Error())
 		o.store.SetRerankJudge(nil)
 		o.retireJudge(nil)
 		return
 	}
+	next.JudgeModel = jc.judgeModel()
 	o.store.SetRerankJudge(judge)
-	o.retireJudge(judge)
+	o.retireJudge(retire)
+}
+
+// buildJudge makes the judge jc describes, and hands back what has to be retired when it
+// is replaced.
+//
+// Two kinds of thing, because the work divides in two. The four ranking SERVICES are
+// clients of something that ranks text: llm.NewRanker builds one behind the ranking pool,
+// and search.Sending is what turns a set of candidates into the request it takes and its
+// dense answer back into a verdict about candidates. The `self` judge is not a client of
+// anything that ranks — it reads the vectors the candidates already carry — so it is built
+// where the candidates are, out of two tools: a writer over the chat client, and the
+// classifier's embedder.
+//
+// A judge that cannot be built is an error here, before anything is installed, exactly as
+// a client that will not build is: the previous judge does not stay in force describing a
+// configuration that is gone.
+func buildJudge(jc JudgeConfig, emb llm.Embedder) (search.Judge, io.Closer, error) {
+	if jc.Provider != llm.RankProviderSelf {
+		ranker, err := llm.NewRanker(jc.llmConfig())
+		if err != nil {
+			return nil, nil, err
+		}
+		judge := search.Sending(ranker)
+		closer, _ := judge.(io.Closer)
+		return judge, closer, nil
+	}
+	if emb == nil {
+		// Load-time validation refuses `self` without an enabled classifier
+		// (internal/config, validateRerank), so this is the embedder that was
+		// declared and would not build — a failure already in Failures, said again
+		// here because the judge cannot stand without it.
+		return nil, nil, errors.New("provider \"self\" needs the classifier's embedder, which is not installed")
+	}
+	writer, err := llm.NewClient(jc.Writer)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the writer of the hypothetical answer: %w", err)
+	}
+	judge, err := search.Hypothetical(chatWriter{to: writer}, emb)
+	if err != nil {
+		if c, ok := writer.(io.Closer); ok {
+			_ = c.Close()
+		}
+		return nil, nil, err
+	}
+	// The writer is what this judge owns and what a reload must retire — a chat request
+	// still queued through it then fails without being sent. The embedder is the
+	// classifier's and is retired by retireClassifier; retiring it here would close a
+	// door the vector worker is still using.
+	closer, _ := writer.(io.Closer)
+	return judge, closer, nil
 }
 
 // installClassifier builds the classifier's embedder and installs the vector index it
 // feeds, or deactivates it. A disabled classifier and an embedder that could not be built
 // end in the same place, because they mean the same thing to everything downstream.
-func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next *State) {
+func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next *State) llm.Embedder {
 	if o.store == nil {
-		return
+		return nil
 	}
 	cc := cfg.Librarian.Classifier
 	if !cc.Enabled {
 		o.store.SetVectorConfig(nil)
 		o.retireClassifier(nil)
-		return
+		return nil
 	}
 	ec := o.ResolveClassifier(cfg)
 	emb, err := llm.NewEmbedder(ec)
@@ -527,7 +624,7 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 		next.Failures = append(next.Failures, "classifier embedder: "+err.Error())
 		o.store.SetVectorConfig(nil)
 		o.retireClassifier(nil)
-		return
+		return nil
 	}
 	// The previous embedder is retired BEFORE the store is pointed at the new one, and
 	// before the new one probes. Both embedders are doors onto the one embedding pool,
@@ -550,6 +647,10 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 	o.store.StartVectorWorker(ctx, vectorSweepInterval)
 	next.ClassifierEnabled = true
 	next.ClassifierModel = ec.Model
+	// Returned so the judge can be handed it: the `self` judge scores against the
+	// vectors THIS embedder produced, and there is no second way to reach the one the
+	// index is built with.
+	return emb
 }
 
 // retireClassifier closes the embedder the store was using and remembers the one it uses
@@ -577,11 +678,11 @@ func (o *Owner) retireChat(now llm.Client) {
 
 // retireJudge is the same for the ranking judge. A nil judge (none configured, or one
 // that would not build) retires the previous one and remembers nothing.
-func (o *Owner) retireJudge(now llm.Ranker) {
+func (o *Owner) retireJudge(now io.Closer) {
 	if o.judge != nil {
 		_ = o.judge.Close()
 	}
-	o.judge, _ = now.(io.Closer)
+	o.judge = now
 }
 
 // judgeDescription names a configured judge for a message: its provider, and its model

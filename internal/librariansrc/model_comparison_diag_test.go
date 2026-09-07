@@ -55,6 +55,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
 
 // cmpRedact are the headers whose VALUES must never reach disk.
@@ -341,7 +342,7 @@ func TestModelComparison(t *testing.T) {
 	// conclusion this directive could otherwise reach by accident.
 	var rerankCE llm.Ranker
 	if u := os.Getenv("SHOKA_CMP_RERANK_URL"); u != "" {
-		rerankCE = crossEncoderJudge(t, u, os.Getenv("SHOKA_CMP_RERANK_MODEL"))
+		rerankCE = crossEncoderService(t, u, os.Getenv("SHOKA_CMP_RERANK_MODEL"))
 		probe, perr := rerankCE.Rerank(ctx, "probe", []string{"alpha", "beta"})
 		require.NoError(t, perr, "rerank endpoint %q (model %q) did not answer — refusing to run "+
 			"a reranked arm that is silently unreranked", u, os.Getenv("SHOKA_CMP_RERANK_MODEL"))
@@ -385,7 +386,7 @@ func TestModelComparison(t *testing.T) {
 		// now, so the arm is installed where the derivation reaches it. Absent, this is
 		// byte-for-byte the harness that produced every previous measurement; present,
 		// the only thing that differs between the two arms is the ranking's own order.
-		s.SetRerankJudge(rerankCE)
+		s.SetRerankJudge(search.Sending(rerankCE))
 		lib.SetFingerprint(librarian.Fingerprint{Provider: provider, BaseURL: p.srv.URL + style, Model: model})
 		lib.DeriveWindow(ctx)
 

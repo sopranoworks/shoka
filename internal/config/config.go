@@ -647,6 +647,23 @@ type LLMConfig struct {
 	// `crossencoder` sends it only when set, because a single-model server needs no model
 	// and may reject one.
 	RerankModel string `yaml:"rerank_model"`
+	// RerankChatProvider is the chat style that writes the hypothetical answer for the
+	// `self` provider: `anthropic`, `openai` or `gemini`. It belongs to that provider
+	// and is REFUSED for every other, the way rerank_project is `google`'s alone.
+	//
+	// **Absent it inherits `librarian.provider`**, and the asymmetry with
+	// rerank_provider — which deliberately does NOT inherit the parent — is the point:
+	// the parent's value names a CHAT STYLE, which is exactly what this key wants and
+	// the same kind of thing, whereas rerank_provider wants a ranking service, of which
+	// none of the three publishes one. Set it when the writer is not the chat model's
+	// own style: a hosted chat model answering the user, a small local one writing the
+	// hypothetical.
+	//
+	// The model is `rerank_model` and the address is `rerank_url`, which for this
+	// provider are the writer's and inherit `librarian.model` and `librarian.base_url`
+	// when absent — the ranking's requests go to the chat endpoint because that is where
+	// this judge's requests go.
+	RerankChatProvider string `yaml:"rerank_chat_provider"`
 	// RerankProject is the Google Cloud project the `google` provider calls the Ranking
 	// API under, and the project the request is billed to. Required by that provider,
 	// refused for every other. It is configuration, not a secret, but it is sent in a
@@ -870,6 +887,7 @@ func (c LLMConfig) validateRerank() error {
 	prov := c.ResolvedRerankProvider()
 	model := strings.TrimSpace(c.RerankModel) != ""
 	project := strings.TrimSpace(c.RerankProject) != ""
+	writer := strings.TrimSpace(c.RerankChatProvider)
 	switch prov {
 	case rankProviderCrossEncoder:
 		if strings.TrimSpace(c.RerankURL) == "" {
@@ -883,6 +901,20 @@ func (c LLMConfig) validateRerank() error {
 		if !project {
 			return fmt.Errorf("librarian.rerank_project is required for rerank_provider %q: the Google Cloud project the Ranking API is called under", prov)
 		}
+	case rankProviderSelf:
+		// It ranks by the cosine between the hypothetical answer and the vector the
+		// index measured, so a deployment with no embedder has nothing for it to
+		// compare against and no index for it to compare with. That is a configuration
+		// fact, known here, and refusing it at load is better than a judge that
+		// degrades every search.
+		if !c.Classifier.Enabled {
+			return fmt.Errorf("librarian.classifier.enabled must be true for rerank_provider %q: "+
+				"it ranks by the vectors the index measured, and without an embedder there are none", prov)
+		}
+		if writer != "" && writer != llmProviderAnthropic && writer != llmProviderOpenAI && writer != llmProviderGemini {
+			return fmt.Errorf("librarian.rerank_chat_provider must be %q, %q or %q, got %q",
+				llmProviderAnthropic, llmProviderOpenAI, llmProviderGemini, writer)
+		}
 	case llmProviderAnthropic, llmProviderOpenAI, llmProviderGemini:
 		// A chat provider's name is not a ranking provider's: none of the three
 		// publishes a ranking service under the credential Shoka holds for it. The
@@ -890,14 +922,17 @@ func (c LLMConfig) validateRerank() error {
 		// documentation sends reranking to Voyage AI; Google's ranking service is the
 		// Cloud Ranking API under a project; OpenAI has none.
 		return fmt.Errorf("librarian.rerank_provider %q is a chat provider with no ranking service under its key; "+
-			"rerank_provider must be %q (a /v1/rerank server at rerank_url), %q, %q or %q",
-			prov, rankProviderCrossEncoder, rankProviderVoyage, rankProviderCohere, rankProviderGoogle)
+			"rerank_provider must be %q (a /v1/rerank server at rerank_url), %q, %q, %q, or %q to rank with this deployment's own models",
+			prov, rankProviderCrossEncoder, rankProviderVoyage, rankProviderCohere, rankProviderGoogle, rankProviderSelf)
 	default:
-		return fmt.Errorf("librarian.rerank_provider must be %q, %q, %q or %q, got %q",
-			rankProviderCrossEncoder, rankProviderVoyage, rankProviderCohere, rankProviderGoogle, prov)
+		return fmt.Errorf("librarian.rerank_provider must be %q, %q, %q, %q or %q, got %q",
+			rankProviderCrossEncoder, rankProviderVoyage, rankProviderCohere, rankProviderGoogle, rankProviderSelf, prov)
 	}
 	if project && prov != rankProviderGoogle {
 		return fmt.Errorf("librarian.rerank_project is the %q provider's and has no meaning for %q", rankProviderGoogle, prov)
+	}
+	if writer != "" && prov != rankProviderSelf {
+		return fmt.Errorf("librarian.rerank_chat_provider is the %q provider's and has no meaning for %q", rankProviderSelf, prov)
 	}
 	return nil
 }
@@ -958,6 +993,13 @@ const (
 	rankProviderVoyage       = "voyage"
 	rankProviderCohere       = "cohere"
 	rankProviderGoogle       = "google"
+	// rankProviderSelf is the judge that is not a ranking service: the deployment's own
+	// chat model writes the answer the question would have, and the candidates are
+	// ordered by the cosine between that answer's embedding and the vector the index
+	// already measured for each of them. It needs no ranking endpoint and no credential
+	// beyond the two the deployment already holds, and it is built where the candidates
+	// are (pkg/search, Hypothetical) rather than in the ranking role.
+	rankProviderSelf = "self"
 )
 
 type Config struct {

@@ -33,9 +33,10 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/search"
 )
 
-// refusingJudge is a cross-encoder that will not answer — the endpoint that is configured,
+// refusingJudge is a ranking SERVICE that will not answer — the endpoint that is configured,
 // reachable at wiring time, and returning an error by the time a search asks it.
 type refusingJudge struct{ asked atomic.Int64 }
 
@@ -44,7 +45,8 @@ func (j *refusingJudge) Rerank(_ context.Context, _ string, _ []string) ([]float
 	return nil, errors.New("pinned refusal: the reranker would not answer")
 }
 
-// answeringJudge scores by position, descending, which is the fused order restated. It
+// answeringJudge is a ranking service that scores by position, descending, which is the
+// fused order restated. It
 // asserts nothing about ranking; it exists so the refusal column is pinned against a run
 // where the judge was asked the same number of times and did NOT refuse.
 type answeringJudge struct{ asked atomic.Int64 }
@@ -88,7 +90,7 @@ func judgeTrial(t *testing.T, name string, judge libbench.StandIn) libbench.Tria
 func TestGate_ARefusingJudgeIsOnTheTrialRecord(t *testing.T) {
 	t.Run("it refused", func(t *testing.T) {
 		j := &refusingJudge{}
-		rec := judgeTrial(t, "judge-refusal-gate", libbench.StandIn{Judge: j})
+		rec := judgeTrial(t, "judge-refusal-gate", libbench.StandIn{Judge: search.Sending(j)})
 
 		asked := j.asked.Load()
 		if asked == 0 {
@@ -114,7 +116,7 @@ func TestGate_ARefusingJudgeIsOnTheTrialRecord(t *testing.T) {
 
 	t.Run("it answered", func(t *testing.T) {
 		j := &answeringJudge{}
-		rec := judgeTrial(t, "judge-answering-gate", libbench.StandIn{Judge: j})
+		rec := judgeTrial(t, "judge-answering-gate", libbench.StandIn{Judge: search.Sending(j)})
 
 		if j.asked.Load() == 0 {
 			t.Fatalf("FIXTURE: the search path never reached the judge")
