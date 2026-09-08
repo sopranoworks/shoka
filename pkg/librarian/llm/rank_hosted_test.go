@@ -622,14 +622,48 @@ func TestHosted_TwoRankingsAreAtTheServiceAtOnceByDefault(t *testing.T) {
 	wg.Wait()
 }
 
-// TestNewRanker_RefusesWhatItCannotBuild: an unknown provider names the four; a provider
-// missing what its service requires says which key.
+// TestNewRanker_RefusesWhatItCannotBuild: a provider whose WIRE this module does not speak
+// names the wires it does; a provider missing what its service requires says which key.
+//
+// **What the first assertion used to make**: `NewRanker(LLMConfig{Provider: "openai"})`
+// was the "unknown provider" case, and the refusal listed the four. That is no longer
+// right on both halves — `openai` is one of the names that rank with the deployment's own
+// models (RankProviderAliases) and is refused for THAT reason, and the unknown case is now
+// a name whose wire is unknown, not a name that is. The list is still named, and it is now
+// what it always was in fact: the wires this module speaks.
 func TestNewRanker_RefusesWhatItCannotBuild(t *testing.T) {
-	_, err := NewRanker(LLMConfig{Provider: "openai"})
+	_, err := NewRanker(LLMConfig{Provider: "rank-box", BaseURL: "http://127.0.0.1:1/v1/rerank", Model: "m"})
 	require.Error(t, err)
+	assert.Contains(t, err.Error(), "rank-box", "the refusal names the operator's own word for the service")
+	assert.Contains(t, err.Error(), "rerank_wire", "and the key that says what it speaks")
 	for _, p := range RankProviders() {
 		assert.Contains(t, err.Error(), p)
 	}
+
+	// A name whose wire IS served is built, whatever the name is: the free word reaches
+	// a wire, and every error it produces carries the operator's word rather than the
+	// wire's. The stand-in refuses, in this process, so the refusal is the role's typed
+	// one and the name in it is the only thing under test.
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer s.Close()
+	r, err := NewRanker(LLMConfig{Provider: "rank-box", Wire: RankProviderCrossEncoder,
+		BaseURL: s.URL, Model: "m"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = r.(io.Closer).Close() })
+	_, err = r.Rerank(context.Background(), "q", []string{"p"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "rank-box")
+	assert.NotContains(t, err.Error(), RankProviderCrossEncoder,
+		"the operator read a wire's name for a service they called something else")
+
+	// And a wire named explicitly is what is built, not the provider's name.
+	_, err = NewRanker(LLMConfig{Provider: RankProviderCrossEncoder, Wire: RankProviderVoyage,
+		BaseURL: s.URL})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "rerank_model", "the voyage wire's requirement, under the crossencoder name")
+
 	for _, tc := range []struct {
 		cfg LLMConfig
 		key string
@@ -655,14 +689,38 @@ func TestNewRanker_RefusesWhatItCannotBuild(t *testing.T) {
 // that says `self` is not a typo — it is a correct configuration reaching the wrong
 // constructor, and the message is what tells the two apart.
 func TestNewRanker_RefusesSelfBecauseItIsNotARankingService(t *testing.T) {
-	_, err := NewRanker(LLMConfig{Provider: RankProviderSelf})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), RankProviderSelf)
-	assert.Contains(t, err.Error(), "not a ranking service")
-	assert.Contains(t, err.Error(), "pkg/search")
+	// `self` and each of the three CHAT VENDOR names, which are that same judge with the
+	// vendor supplying the writer. None of them is a ranking service, and no ranking
+	// request is ever sent for one — which is what this constructor's refusal is: the
+	// only door in this module to a ranking endpoint, shut for all four.
+	for _, prov := range append([]string{RankProviderSelf}, RankProviderAliases()...) {
+		t.Run(prov, func(t *testing.T) {
+			// A complete configuration in every other respect, so that what is
+			// refused is the NAME and not a missing key.
+			_, err := NewRanker(LLMConfig{Provider: prov, BaseURL: "http://127.0.0.1:1/v1",
+				Model: "a-writer", Project: "p"})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), prov)
+			assert.Contains(t, err.Error(), "not a ranking service")
+			assert.Contains(t, err.Error(), "pkg/search")
 
-	assert.NotContains(t, RankProviders(), RankProviderSelf,
-		"it is not one of the ranking services, and nothing that lists them may offer it")
+			assert.NotContains(t, RankProviders(), prov,
+				"it is not one of the wires, and nothing that lists them may offer it")
+			assert.True(t, RanksWithOwnModels(prov))
+
+			// And naming a wire does not get one of them through: the name is
+			// refused before any wire is looked at.
+			_, err = NewRanker(LLMConfig{Provider: prov, Wire: RankProviderCrossEncoder,
+				BaseURL: "http://127.0.0.1:1/v1/rerank", Model: "m"})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "not a ranking service")
+		})
+	}
+	assert.False(t, RanksWithOwnModels(RankProviderGoogle),
+		"the Cloud Ranking API is a ranking service; only the CHAT spelling of that vendor is an alias")
+	for _, w := range RankProviders() {
+		assert.False(t, RanksWithOwnModels(w), "wire %q", w)
+	}
 }
 
 // TestRankError_ClassifiesByStatus is the classifier's reading of the role's own errors.

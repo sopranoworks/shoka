@@ -98,14 +98,81 @@ const (
 	// The name is here so that this constructor can refuse it by name rather than as an
 	// unknown word, and so that the one place that branches on it (internal/libconfig,
 	// installJudge) has one spelling to branch on.
+	//
+	// It is the BARE form of that judge: it names no vendor, so the writer's address and
+	// model are stated (`rerank_url`, `rerank_model`) and the chat wire that address
+	// speaks is `rerank_chat_provider`. Naming a CHAT VENDOR instead is the same judge
+	// with the vendor supplying those — see RankProviderAliases.
 	RankProviderSelf = "self"
 )
 
-// RankProviders is every provider name NewRanker accepts, in the order the documentation
-// lists them, for a message that has to name them.
+// RankProviderAliases are the CHAT provider names accepted as `librarian.rerank_provider`,
+// and each of them is RankProviderSelf with that vendor's chat wire as the writer's.
+//
+// # Why a chat vendor's name means this and can mean nothing else
+//
+// None of the three publishes a ranking service: Anthropic's own documentation delegates
+// reranking to Voyage AI, OpenAI's API has no rerank endpoint, and the Gemini Developer
+// API publishes none (Google's ranking service is a Cloud service under a project, whose
+// provider name in this module is RankProviderGoogle and whose chat style is spelled
+// differently — the two are different words in disjoint sets, so neither can be read as
+// the other). So there is no ranking request one of these names could select, and what it
+// does select is the judge that needs none: a chat model writes the answer the question
+// would have, and the candidates are ordered by the cosine between that answer's embedding
+// and the vector the index already measured.
+//
+// **The name is a WIRE, not a vendor.** `openai` with an address of the operator's selects
+// the OpenAI chat wire spoken by whoever is at that address — a gateway, a third party, a
+// local server — and that is a supported configuration: the alias says which API shape the
+// writer is asked in and the address says who answers. It is still chat-based ranking,
+// because the shape has no ranking endpoint in it whatever is behind the address.
+//
+// They are spelled exactly as `librarian.provider` is spelled, so "the rerank vendor is the
+// chat vendor" is string equality and the two keys never need mapping onto each other.
+// Nothing here builds one: like RankProviderSelf they are refused by NewRanker and built
+// where the candidates are (internal/libconfig, buildJudge; pkg/search, Hypothetical).
+func RankProviderAliases() []string {
+	return []string{ProviderAnthropic, ProviderOpenAI, ProviderGemini}
+}
+
+// RanksWithOwnModels reports whether provider names the judge that ranks with the
+// deployment's own chat model and embedder rather than a ranking service: RankProviderSelf
+// and every name in RankProviderAliases. It is the one reading of that question, so that
+// the places which branch on it — NewRanker's refusal, the owner's build, the model a judge
+// is described by — cannot come to differ about which names are which.
+func RanksWithOwnModels(provider string) bool {
+	switch strings.TrimSpace(provider) {
+	case RankProviderSelf, ProviderAnthropic, ProviderOpenAI, ProviderGemini:
+		return true
+	}
+	return false
+}
+
+// RankProviders is every WIRE this module speaks, in the order the documentation lists
+// them, for a message that has to name them. It is not a list of the ranking services that
+// exist, and no configuration is validated against it: a deployment names its ranking
+// service whatever it likes (`librarian.rerank_provider`) and says which of these shapes
+// that service speaks (`librarian.rerank_wire`), so the closed list is a fact about this
+// module and about nothing else.
 func RankProviders() []string {
 	return []string{RankProviderCrossEncoder, RankProviderVoyage, RankProviderCohere, RankProviderGoogle}
 }
+
+// rankWire is the wire a ranking configuration selects: `librarian.rerank_wire` when the
+// operator gave one, and otherwise the provider's own name — which is why the four names
+// above need no second key and why a deployment that predates the key is unaffected.
+func rankWire(cfg LLMConfig) string {
+	if w := strings.TrimSpace(cfg.Wire); w != "" {
+		return w
+	}
+	return strings.TrimSpace(cfg.Provider)
+}
+
+// rankName is the name the operator gave this ranking service, which is the name every
+// error and every status about it carries. It is the operator's word and not the wire's:
+// an operator who called their own server `rank-box` reads `rank-box` in a failure, not
+// the shape it happens to speak.
+func rankName(cfg LLMConfig) string { return strings.TrimSpace(cfg.Provider) }
 
 // DefaultRankInFlight is how many rankings this process has at the ranking endpoint at
 // once when `librarian.rerank_in_flight` does not say. It is the PROVIDER's, not the
@@ -127,8 +194,12 @@ func RankProviders() []string {
 // a claim about the service's quota that only the operator can make. The measurement
 // that argues one for the cross-encoder family was taken against one server family and
 // is not carried to services it was never taken against.
-func DefaultRankInFlight(provider string) int {
-	if provider == RankProviderCrossEncoder {
+//
+// Its argument is the WIRE (rankWire), not the operator's name for the service: the
+// argument for the number is about what a server of that family does with two rankings at
+// once, and a server of that family is what a wire names.
+func DefaultRankInFlight(wire string) int {
+	if wire == RankProviderCrossEncoder {
 		return 1
 	}
 	return 2
@@ -146,12 +217,21 @@ type rankProvider interface {
 // resized by every NewRanker call to the provider it builds for.
 var rankingPool = newPool("ranking", DefaultRankInFlight(RankProviderCrossEncoder))
 
-// NewRanker builds the ranking judge for cfg.Provider, one of RankProviders, BEHIND THE
-// RANKING POOL: every ranking the returned value issues is one job that waits its turn,
-// and at most cfg.InFlight of this process's rankings (DefaultRankInFlight for the
-// provider when unset) are at the endpoint at once. The provider types are unexported and
-// this is their only constructor, so there is no way to a ranking endpoint from outside
-// the package around the pool.
+// NewRanker builds the ranking judge for cfg.Provider BEHIND THE RANKING POOL: every
+// ranking the returned value issues is one job that waits its turn, and at most
+// cfg.InFlight of this process's rankings (DefaultRankInFlight for the wire when unset)
+// are at the endpoint at once. The provider types are unexported and this is their only
+// constructor, so there is no way to a ranking endpoint from outside the package around
+// the pool.
+//
+// **cfg.Provider is a free word and cfg.Wire is what is built.** The service is whatever
+// the operator stood up and called something; the wire is which of RankProviders' shapes
+// it speaks, and an absent cfg.Wire is the provider's own name, which is why the four
+// wire names work as provider names with nothing else said. A name whose wire this module
+// does not speak is refused HERE — the layer that cannot serve it — and by no
+// configuration layer above, which is why an operator's own ranker needs no permission
+// from a list to exist. RanksWithOwnModels' names are refused here too, and for the
+// opposite reason: they are servable, but not by anything that sends a ranking request.
 //
 // cfg.BaseURL is `rerank_url`: the whole address for the cross-encoder provider, where it
 // is required, and an optional override of the documented endpoint for a hosted one.
@@ -175,9 +255,15 @@ var rankingPool = newPool("ranking", DefaultRankInFlight(RankProviderCrossEncode
 // operator state the address and the model for every provider — and these are the
 // library's own minima, for a caller of this module that is not a configuration file.
 func NewRanker(cfg LLMConfig) (Ranker, error) {
+	name := rankName(cfg)
+	if RanksWithOwnModels(name) {
+		return nil, fmt.Errorf("ranking provider %q is not a ranking service: it ranks with the deployment's own chat model and embedder, "+
+			"and it is built where the candidates are (pkg/search) rather than here", name)
+	}
 	var inner rankProvider
 	var err error
-	switch cfg.Provider {
+	wire := rankWire(cfg)
+	switch wire {
 	case RankProviderCrossEncoder:
 		inner, err = newCrossEncoderRanker(cfg)
 	case RankProviderVoyage:
@@ -186,17 +272,20 @@ func NewRanker(cfg LLMConfig) (Ranker, error) {
 		inner, err = newCohereRanker(cfg)
 	case RankProviderGoogle:
 		inner, err = newGoogleRanker(cfg)
-	case RankProviderSelf:
-		return nil, fmt.Errorf("ranking provider %q is not a ranking service: it ranks with the deployment's own chat model and embedder, "+
-			"and it is built where the candidates are (pkg/search) rather than here", RankProviderSelf)
 	default:
-		return nil, fmt.Errorf("unknown ranking provider %q (want one of %s)", cfg.Provider, strings.Join(RankProviders(), ", "))
+		// The name reached here because no configuration layer refuses a name: a
+		// ranking service is whatever the operator stood up and called something.
+		// THIS is the layer that cannot serve it, so this is where it is refused, and
+		// the list it names is what this module speaks rather than what exists.
+		return nil, fmt.Errorf("ranking provider %q speaks wire %q, which this module does not serve (want one of %s); "+
+			"a ranking server of your own is named by librarian.rerank_provider and its shape by librarian.rerank_wire",
+			name, wire, strings.Join(RankProviders(), ", "))
 	}
 	if err != nil {
 		return nil, err
 	}
-	rankingPool.setConsumers(orDefault(cfg.InFlight, DefaultRankInFlight(cfg.Provider)))
-	return ranked(cfg.Provider, inner, rankingPool.door(), cfg.InputTokens), nil
+	rankingPool.setConsumers(orDefault(cfg.InFlight, DefaultRankInFlight(wire)))
+	return ranked(name, inner, rankingPool.door(), cfg.InputTokens), nil
 }
 
 // queuedRanker is what NewRanker returns: a provider behind a door onto the ranking pool.
