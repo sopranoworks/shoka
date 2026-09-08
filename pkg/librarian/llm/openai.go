@@ -44,6 +44,15 @@ func newOpenAIClient(cfg LLMConfig) Client {
 	if cfg.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
 	}
+	// The SDK's own two retries are OFF, and the dispatcher's one replaces them
+	// (progress/2026-09-07-the-dispatcher-retries.md §1.2). With them on, a request
+	// that reached this client was one, two or three attempts at the endpoint and
+	// nothing above could tell which: the pool's handle closes Started once, the
+	// worker saw one call and one outcome, and RequestTimeout — documented as the
+	// ceiling on ONE round trip — bounded all three of them together. The retry is
+	// now the pool worker's, where it is one decision for the three roles, visible,
+	// and countable by a pin.
+	opts = append(opts, option.WithMaxRetries(0))
 	return &openaiClient{
 		client:         openai.NewClient(opts...),
 		model:          cfg.Model,
@@ -180,6 +189,15 @@ func newOpenAIEmbedder(cfg LLMConfig) Embedder {
 	if cfg.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
 	}
+	// The SDK's own two retries are OFF, and the dispatcher's one replaces them
+	// (progress/2026-09-07-the-dispatcher-retries.md §1.2). With them on, a request
+	// that reached this client was one, two or three attempts at the endpoint and
+	// nothing above could tell which: the pool's handle closes Started once, the
+	// worker saw one call and one outcome, and RequestTimeout — documented as the
+	// ceiling on ONE round trip — bounded all three of them together. The retry is
+	// now the pool worker's, where it is one decision for the three roles, visible,
+	// and countable by a pin.
+	opts = append(opts, option.WithMaxRetries(0))
 	return &openaiEmbedder{
 		client:         openai.NewClient(opts...),
 		model:          cfg.Model,

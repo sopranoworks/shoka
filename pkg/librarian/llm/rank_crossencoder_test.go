@@ -218,14 +218,30 @@ func TestCrossEncoder_TheKeyIsSentOnlyWhenSet(t *testing.T) {
 
 // TestCrossEncoder_EveryFailureDegradesRatherThanFails is the §1.2 property. Each case is
 // a distinct way a real endpoint goes wrong, and every one of them must cost the query its
-// reranking and nothing else — and be reported ONCE: the request layer retries nothing.
+// reranking and nothing else.
+//
+// # calls, RE-PINNED 2026-09-08
+//
+// It used to assert 1 for every case but the last, under the message "the failing request
+// was issued more than once: nothing here retries" — true of this role's request layer,
+// which still retries nothing, and true of everything above it until the dispatcher gained
+// its one retry (pool.go, job.exec).
+//
+// What the counts say now is sharper than "nothing retries", and it is the distinction the
+// dispatcher's whole reading turns on: a reply that ARRIVED and was not a ranking is the
+// endpoint serving, and is issued ONCE however wrong it is; a 5xx is the endpoint not
+// serving, and is issued twice before the pool decides it has stopped. Five of these seven
+// cases are the first kind — a 200 whose body is not a ranking — and they are the reason
+// the reading recognises "not served" positively instead of treating every unrecognised
+// error as one (service.go, didNotServe).
 func TestCrossEncoder_EveryFailureDegradesRatherThanFails(t *testing.T) {
 	cases := []struct {
 		name  string
 		setup func(*rerankServer)
 		calls int
 	}{
-		{"non-200", func(s *rerankServer) { s.status = http.StatusInternalServerError; s.body = "boom" }, 1},
+		// A 5xx: the endpoint did not serve it, so the dispatcher sends it once more.
+		{"non-200", func(s *rerankServer) { s.status = http.StatusInternalServerError; s.body = "boom" }, 2},
 		{"unparseable body", func(s *rerankServer) { s.body = "not json" }, 1},
 		{"backend error field", func(s *rerankServer) { s.body = `{"error":{"message":"model not loaded"}}` }, 1},
 		{"no score for the pair", func(s *rerankServer) { s.body = `{"results":[]}` }, 1},
@@ -238,11 +254,14 @@ func TestCrossEncoder_EveryFailureDegradesRatherThanFails(t *testing.T) {
 		// The per-pair loop's own failure shape: two pairs answer and the third does
 		// not. The candidate must keep the caller's existing order — the two real
 		// scores must not become a partial ranking.
+		// Three pairs, the third refused with a 5xx; the dispatcher then sends the
+		// whole ranking again and its FIRST pair is refused too (failFrom is a call
+		// count, not a pair index), so the endpoint sees four requests.
 		{"failure on the LAST pair only", func(s *rerankServer) {
 			s.failFrom = 3
 			s.status = http.StatusInternalServerError
 			s.body = "boom"
-		}, 3},
+		}, 4},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -253,7 +272,8 @@ func TestCrossEncoder_EveryFailureDegradesRatherThanFails(t *testing.T) {
 			require.Error(t, err, "the client reports the failure to its caller")
 			var re *RankError
 			assert.True(t, errors.As(err, &re), "every answer that is not a ranking is a RankError: %v", err)
-			assert.Equal(t, tc.calls, s.calls, "the failing request was issued more than once: nothing here retries")
+			assert.Equal(t, tc.calls, s.calls,
+				"a reply that arrived is issued once whatever is wrong with it; a 5xx is issued twice and no more")
 			// What the ranking DOES with that refusal is the ranking's, and it is
 			// pinned where the stage is: pkg/search, C.rerank — on any
 			// refusal at all the caller's order is kept and the degrade is counted.

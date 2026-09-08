@@ -297,6 +297,23 @@ type LLMConfig struct {
 	// because the thing being bounded is a backend that stopped answering, which is a
 	// property of one request; a loop that legitimately needs nine minutes of model
 	// time across nine calls is not a hung backend.
+	//
+	// # "One round trip" was false by up to three attempts until 2026-09-08
+	//
+	// openai-go and anthropic-sdk-go both retried twice inside the context handed to
+	// them, which is this ceiling — so against an endpoint that dropped connections
+	// three 30 s dials filled a 90 s ceiling exactly, and nothing above the SDK could
+	// tell a first attempt from a third. That was `open.md` item CP. The SDKs' retries
+	// are now off (WithMaxRetries(0), openai.go and anthropic.go), the genai SDK and
+	// the ranking role never retried, and the ONE retry is the pool worker's — a second
+	// attempt of the same request, which takes its own ceiling. So this bounds one round
+	// trip in every role, and a caller reading "the request exceeded its 90s
+	// request_timeout ceiling" now knows it was one request the endpoint held.
+	//
+	// It is also what the pool waits between probes while an endpoint is failing
+	// (pool.clientBuilt): the operator has stated how long an unanswered request may
+	// cost, and a second key saying it again was rejected in
+	// progress/2026-09-07-the-dispatcher-retries.md §2.4.
 	RequestTimeout time.Duration
 
 	// InFlight is how many requests the client built from this configuration has at its
@@ -335,10 +352,31 @@ func requestBound(ctx context.Context, d time.Duration) (context.Context, contex
 // was; otherwise the error is returned as it came, because it is the caller's own.
 func ceilingError(parent context.Context, ceiling time.Duration, err error) error {
 	if ceiling > 0 && errors.Is(err, context.DeadlineExceeded) && parent.Err() == nil {
-		return fmt.Errorf("the request exceeded its %s request_timeout ceiling: %w", ceiling, err)
+		return &ceilingExceeded{ceiling: ceiling, err: err}
 	}
 	return err
 }
+
+// ceilingExceeded is what ceilingError composes, and it is a TYPE rather than a wrapped
+// message since 2026-09-08.
+//
+// The text is unchanged and is still the whole of what a reader sees. What the type adds
+// is a reader that is not a person: the dispatcher's reading of an outcome (service.go)
+// has to tell "the endpoint took this request and did not finish it" from "this caller's
+// own deadline expired", and those are the same context.DeadlineExceeded under any number
+// of wrappings. ceilingError is the one place that already knows which — it holds the
+// parent context — so it says so in a form errors.As can find, instead of a later reader
+// guessing from a message.
+type ceilingExceeded struct {
+	ceiling time.Duration
+	err     error
+}
+
+func (c *ceilingExceeded) Error() string {
+	return fmt.Sprintf("the request exceeded its %s request_timeout ceiling: %s", c.ceiling, c.err)
+}
+
+func (c *ceilingExceeded) Unwrap() error { return c.err }
 
 // IsConfigured reports whether the librarian should be enabled: a provider and a
 // model. Whether the env key is present/valid is what the health-check verifies
@@ -364,6 +402,7 @@ func NewClient(cfg LLMConfig) (Client, error) {
 		return nil, err
 	}
 	chatPool.setConsumers(orDefault(cfg.InFlight, DefaultChatInFlight))
+	chatPool.clientBuilt(cfg.RequestTimeout)
 	return pooled(inner), nil
 }
 
@@ -445,5 +484,6 @@ func NewEmbedder(cfg LLMConfig) (Embedder, error) {
 		return nil, fmt.Errorf("unknown llm provider %q (want %q, %q or %q)", cfg.Provider, ProviderAnthropic, ProviderOpenAI, ProviderGemini)
 	}
 	embedPool.setConsumers(orDefault(cfg.InFlight, DefaultEmbedInFlight))
-	return queued(inner, embedPool.door()), nil
+	embedPool.clientBuilt(cfg.RequestTimeout)
+	return queued(inner, embedPool.door(serviceOf)), nil
 }

@@ -449,15 +449,31 @@ func TestTransport_ConnectionRefused(t *testing.T) {
 	assert.True(t, out.Retryable, "an agent should retry a backend that is merely down")
 	assert.NotEmpty(t, out.Detail)
 
-	// The SDK's default is MaxRetries: 2 — three attempts, with ~0.5s and ~1s of
-	// backoff between them (requestconfig.go, `retryDelay`). Shoka sets no retry
-	// policy of its own, so this is the policy in force. It is pinned here because
-	// it is the difference between ask_the_librarian failing fast against a dead
-	// backend and taking well over a second to say so, and because a future
-	// option.WithMaxRetries would silently change it.
-	assert.Greater(t, elapsed, 900*time.Millisecond,
-		"three attempts with backoff take about 1.1-1.5s; a sub-second failure would mean "+
-			"the retry policy changed")
+	// RE-PINNED 2026-09-08, and this pin is why the change was not silent.
+	//
+	// It used to assert `elapsed > 900ms`, on the reading that the SDK's own
+	// MaxRetries: 2 was the policy in force — three attempts with ~0.5s and ~1s of
+	// backoff (requestconfig.go, `retryDelay`) — and it said in as many words that "a
+	// future option.WithMaxRetries would silently change it". That option is now set
+	// to 0 on both SDK-backed roles, so the assertion is exactly inverted, and the
+	// reason it was set is the reason the floor was never right: three attempts inside
+	// one request_timeout meant "the CEILING on one model round-trip" bounded up to
+	// three of them and nothing above the SDK could tell which (`open.md` item CP).
+	//
+	// The policy in force is the DISPATCHER's: one further attempt of the same
+	// request, on the same slot, with no wait unless the endpoint states one — and a
+	// refused connection states nothing. So two immediate dials, and the caller is
+	// told inside a few milliseconds instead of a second and a half.
+	//
+	// The floor becomes a ceiling. What is NOT asserted here is the number of
+	// attempts: nothing is listening, so there is nothing to count them. That count is
+	// pinned where a server exists to make it —
+	// pkg/librarian/llm.TestTheShippedRolesRetryOnceAndTheSDKsDoNot, which counts the
+	// requests that arrive and fails at one (nothing retries) and at six (the SDK
+	// still does).
+	assert.Less(t, elapsed, 900*time.Millisecond,
+		"two immediate dials against a closed port are milliseconds; a wait of a second or more "+
+			"means an SDK's backoff is back, or the dispatcher invented a wait the endpoint never stated")
 }
 
 // --- 5. The backend answers, past the caller's cancellation ------------------

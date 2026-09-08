@@ -97,7 +97,16 @@ func (t *rankTransport) send(ctx context.Context, endpoint string, headers http.
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, rankReplyMax))
 	if resp.StatusCode != http.StatusOK {
-		return nil, &RankError{Provider: t.provider, StatusCode: resp.StatusCode, Body: snippet(raw)}
+		return nil, &RankError{
+			Provider:   t.provider,
+			StatusCode: resp.StatusCode,
+			Body:       snippet(raw),
+			// The wait the service stated, if it stated one. It is read HERE
+			// because this is the only place the reply's headers exist: the
+			// error is what leaves, and the dispatcher's retry honours the
+			// endpoint's own word and no other (service.go, serviceOf).
+			RetryAfter: statedWait(resp),
+		}
 	}
 	return raw, nil
 }
@@ -136,6 +145,12 @@ type RankError struct {
 	Problem string
 	// Body is a clipped snippet of the reply, for the log.
 	Body string
+	// RetryAfter is how long the service said to wait, from the reply's Retry-After
+	// header, and zero when it said nothing. It is the ONE duration the dispatcher's
+	// retry honours for this role; the two SDK-backed roles reach the same header
+	// through their error's *http.Response, and this role has no SDK to reach it
+	// through. It is not part of the message: a wait is not what went wrong.
+	RetryAfter time.Duration
 }
 
 func (e *RankError) Error() string {
