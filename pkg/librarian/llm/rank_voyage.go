@@ -36,7 +36,6 @@ const (
 )
 
 type voyageRanker struct {
-	name  string
 	url   string
 	model string
 	cred  credential
@@ -45,23 +44,18 @@ type voyageRanker struct {
 // newVoyageRanker builds the provider. `rerank_model` is required (the service requires
 // it); `rerank_url` overrides the documented endpoint and is otherwise unset.
 func newVoyageRanker(cfg LLMConfig) (*listRanker, error) {
-	// The OPERATOR's name for the service, not this wire's, is what every error and
-	// status carries: a deployment that stood up its own server speaking this shape
-	// called it something, and that is the word it reads back.
-	name := rankName(cfg)
-	model, err := requireModel(name, cfg.Model, "rerank-2.5, rerank-2.5-lite, …")
+	model, err := requireModel(RankProviderVoyage, cfg.Model, "rerank-2.5, rerank-2.5-lite, …")
 	if err != nil {
 		return nil, err
 	}
 	return &listRanker{
-		provider: name,
+		provider: RankProviderVoyage,
 		svc: &voyageRanker{
-			name:  name,
 			url:   endpointOr(cfg.BaseURL, voyageRerankURL),
 			model: model,
-			cred:  credentialFor(cfg, fromEnv(name, VoyageKeyEnv)),
+			cred:  credentialFor(cfg, fromEnv(RankProviderVoyage, VoyageKeyEnv)),
 		},
-		t: newRankTransport(name, cfg.RequestTimeout),
+		t: newRankTransport(RankProviderVoyage, cfg.RequestTimeout),
 	}, nil
 }
 
@@ -82,7 +76,7 @@ type voyageReply struct {
 
 func (v *voyageRanker) read(raw []byte) ([]scoredAt, error) {
 	var reply voyageReply
-	if err := decodeReply(v.name, raw, &reply); err != nil {
+	if err := decodeReply(RankProviderVoyage, raw, &reply); err != nil {
 		return nil, err
 	}
 	out := make([]scoredAt, len(reply.Data))

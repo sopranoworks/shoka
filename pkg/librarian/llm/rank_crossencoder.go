@@ -48,7 +48,6 @@ import (
 // The requests are issued sequentially by one pool worker.
 
 type crossEncoderRanker struct {
-	name  string
 	url   string
 	model string
 	cred  credential
@@ -58,14 +57,11 @@ type crossEncoderRanker struct {
 // newCrossEncoderRanker builds the provider for `rerank_url`, which is required: this
 // provider has no documented endpoint of its own to default to.
 func newCrossEncoderRanker(cfg LLMConfig) (*crossEncoderRanker, error) {
-	// The operator's name for the service, as in rank_voyage.go.
-	name := rankName(cfg)
 	u := strings.TrimSpace(cfg.BaseURL)
 	if u == "" {
-		return nil, fmt.Errorf("ranking provider %q needs rerank_url: the address of the /v1/rerank server", name)
+		return nil, fmt.Errorf("ranking provider %q needs rerank_url: the address of the /v1/rerank server", RankProviderCrossEncoder)
 	}
 	return &crossEncoderRanker{
-		name:  name,
 		url:   u,
 		model: strings.TrimSpace(cfg.Model),
 		// This provider has no documented endpoint, so `rerank_url` is required and
@@ -74,7 +70,7 @@ func newCrossEncoderRanker(cfg LLMConfig) (*crossEncoderRanker, error) {
 		// rule (rank_credential.go) — the same one voyage, cohere and google meet at
 		// an address the operator gave.
 		cred: credentialFor(cfg, nil),
-		t:    newRankTransport(name, cfg.RequestTimeout),
+		t:    newRankTransport(RankProviderCrossEncoder, cfg.RequestTimeout),
 	}, nil
 }
 
@@ -143,13 +139,13 @@ func (c *crossEncoderRanker) scorePair(ctx context.Context, query, passage strin
 		return 0, err
 	}
 	if len(reply.Error) > 0 && string(reply.Error) != "null" {
-		return 0, &RankError{Provider: c.name, StatusCode: http.StatusOK, Problem: "backend error", Body: snippet(reply.Error)}
+		return 0, &RankError{Provider: RankProviderCrossEncoder, StatusCode: http.StatusOK, Problem: "backend error", Body: snippet(reply.Error)}
 	}
 	if len(reply.Results) != 1 {
-		return 0, &RankError{Provider: c.name, StatusCode: http.StatusOK, Problem: fmt.Sprintf("scored %d results for 1 passage", len(reply.Results))}
+		return 0, &RankError{Provider: RankProviderCrossEncoder, StatusCode: http.StatusOK, Problem: fmt.Sprintf("scored %d results for 1 passage", len(reply.Results))}
 	}
 	if reply.Results[0].Index != 0 {
-		return 0, &RankError{Provider: c.name, StatusCode: http.StatusOK, Problem: fmt.Sprintf("index %d out of range for 1 passage", reply.Results[0].Index)}
+		return 0, &RankError{Provider: RankProviderCrossEncoder, StatusCode: http.StatusOK, Problem: fmt.Sprintf("index %d out of range for 1 passage", reply.Results[0].Index)}
 	}
 	return reply.Results[0].Score, nil
 }
