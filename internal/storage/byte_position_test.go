@@ -307,7 +307,7 @@ func bytePositionFixture(t *testing.T) (*FSGitStorage, *vectorindex.Store, map[s
 		}
 		require.NoError(t, st.PutFileChunks(path, []byte(path), chunks))
 	}
-	s.concludeVectorPass("ns", "proj", 0)
+	s.concludeVectorPass("ns", "proj", 0, 0)
 	return s, st, parts
 }
 

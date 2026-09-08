@@ -925,8 +925,11 @@ exception, because in both of them the endpoint cannot be asked:
   (`docs/contracts/mcp-v1.md`, *unindexed*). The field is absent when the index is whole.
 - **The log names the file and quotes the endpoint.** `vector embed failed` (write path) or
   `vector sweep embed failed` (periodic sweep) carries the `path` and the endpoint's own
-  refusal text as `err`; three consecutive failures in one project also log `vector sweep:
-  aborting project after consecutive failures`.
+  refusal text as `err`. A refusal does not stop the sweep: the endpoint answered, and the
+  pass goes on to the next document. What stops a pass is the endpoint having **stopped
+  serving** — logged as `vector sweep: the endpoint has stopped serving; this project's pass
+  ends here`, carrying `cause`, `failing_since` and `never_reached`, the number of the
+  project's documents that pass never looked at.
 
 **What to set it to is not in this document, deliberately.** The number belongs to the
 backend you run — its context, its batching, its truncation point — and no number written

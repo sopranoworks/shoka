@@ -10,12 +10,18 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
+	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
 
-const (
-	vectorQueueSize            = 256
-	vectorSweepConsecFailLimit = 3
-)
+// vectorQueueSize is how many written files wait for the write path's embedder.
+//
+// vectorSweepConsecFailLimit stood beside it until 2026-09-08: three consecutive failures
+// abandoned a project's pass. It is GONE and is not replaced by another number — a larger
+// limit is the same defect with more patience and a smaller one is the same defect sooner.
+// What replaces it is a condition the pool holds and the sweep ASKS for (llm.Held), which
+// no configuration expresses as a number at all. The decision, and what the count was
+// actually deciding on, is progress/2026-09-08-what-the-sweep-stops-on.md §1 and §5.1.
+const vectorQueueSize = 256
 
 // vectorWorkItem is a file queued for background vectorization.
 type vectorWorkItem struct {
@@ -134,8 +140,13 @@ func (s *FSGitStorage) recountUnindexed(namespace, projectName string) {
 	if err != nil {
 		return
 	}
+	// The pass's own reach is carried through unchanged. This is not a pass: it looked
+	// at ONE document, on the write path, and what the last pass never reached is still
+	// what it never reached. Writing zero here would tell a reader that a pass which
+	// stopped had considered the whole corpus.
 	s.concludeVectorPass(namespace, projectName,
-		unindexedIn(s.vectorForRead(namespace, projectName), workingTreePaths(projectPath)))
+		unindexedIn(s.vectorForRead(namespace, projectName), workingTreePaths(projectPath)),
+		s.vectorNeverReached(namespace, projectName))
 	s.notifyVecProgress()
 }
 
@@ -240,6 +251,19 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 	// A CANCELLED sweep concludes nothing. A pass ending because the worker is shutting
 	// down has established nothing about the index, and a waiter on that same context is
 	// ending too.
+	// unvisited is this pass's corpus less every document it has CONSIDERED — skipped,
+	// handed in, or failed. What is left in it when the pass ends is what the pass never
+	// reached, which is the second count the conclusion carries. A pass that walks the
+	// whole corpus empties it.
+	//
+	// It is a second set of the same names rather than a counter because the gone-file
+	// case removes a document from the corpus as well as from the walk, and a count would
+	// have to be corrected for it in a second place.
+	unvisited := make(map[string]bool, len(files))
+	for rel := range files {
+		unvisited[rel] = true
+	}
+
 	concluded := false
 	conclude := func() {
 		if concluded || ctx.Err() != nil {
@@ -247,33 +271,58 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 		}
 		concluded = true
 		s.concludeVectorPass(namespace, projectName,
-			unindexedIn(s.vectorForRead(namespace, projectName), names))
+			unindexedIn(s.vectorForRead(namespace, projectName), names), len(unvisited))
 		// Broadcast AFTER the state is written, so a waiter woken here observes the
 		// concluded state rather than the state one statement before it.
 		s.notifyVecProgress()
 	}
 	defer conclude()
 
-	consecFail := 0
-	// failed applies the sweep's failure rule to one file and reports whether the sweep
-	// stops. The rule is the one this loop always had; it is a function because a file
-	// can now fail at the hand-in as well as at the write.
+	// failed applies the sweep's failure rule to one file and reports whether the pass
+	// stops. Until 2026-09-08 the rule was a count of consecutive failures; it is now the
+	// one condition §5.1 of the decision note states, and the sweep does not compute it:
+	//
+	//	A pass ends early only when the endpoint has stopped serving: the request it
+	//	most recently did not serve was sent again and was not served again, and it has
+	//	served nothing since.
+	//
+	// That is the DISPATCHER'S observation, and the dispatcher is the only place it can be
+	// made — one pool per role, holding every caller's outcomes, where this sees one
+	// project's files. So the sweep ASKS (llm.Held) and reads the answer. Deriving it here
+	// from error values would be `manifest/never.md`'s *Shape* twice over: a second
+	// derivation of one fact, and the storage layer reaching for a property of a client it
+	// does not own.
+	//
+	// Everything else goes on. A document the endpoint refused, a span the store would not
+	// take, a credential that is wrong, a project store that will not open: none of them is
+	// the endpoint having stopped, and three of them in a row is three facts about three
+	// files and no fact about the fourth. What bounds the repetition instead is content
+	// identity — vectorWrite records the endpoint's verdict and the loop below does not
+	// hand the same content in again.
 	failed := func(rel string, eerr error) bool {
 		if errors.Is(eerr, vectorindex.ErrModelMismatch) {
 			s.removeVectorFile(namespace, projectName)
 			s.vecRebuilds.Add(1)
 			return true
 		}
-		consecFail++
 		s.log().Warn("vector sweep embed failed",
 			"namespace", namespace, "project", projectName, "path", rel, "err", eerr)
-		if consecFail >= vectorSweepConsecFailLimit {
-			s.vecSweepAborts.Add(1)
-			s.log().Warn("vector sweep: aborting project after consecutive failures",
-				"namespace", namespace, "project", projectName, "consecutive", consecFail)
-			return true
+		f, holding := endpointHolding(cfg)
+		if !holding {
+			return false
 		}
-		return false
+		s.vecSweepAborts.Add(1)
+		// The line names what stopped the pass and how much of the project it did not
+		// look at. It named a consecutive count until 2026-09-08, which was the one
+		// thing about it a reader could not act on: the three files were a different
+		// three every pass (the hash skip does not reset a counter, so the rule bit
+		// hardest when the index was most complete), and the hundred the pass never
+		// reached left no line anywhere. That is open.md's BM.
+		s.log().Warn("vector sweep: the endpoint has stopped serving; this project's pass ends here",
+			"namespace", namespace, "project", projectName, "path", rel,
+			"failing_since", f.Since, "cause", f.Cause,
+			"never_reached", len(unvisited))
+		return true
 	}
 	// write commits one held file — waiting for its vectors if they are not in yet —
 	// and reports whether the sweep stops.
@@ -281,7 +330,6 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 		if _, eerr := s.vectorWrite(sctx, namespace, projectName, p); eerr != nil {
 			return failed(p.rel, eerr)
 		}
-		consecFail = 0
 		if st == nil {
 			st = s.vectorForRead(namespace, projectName) // now created
 		}
@@ -292,10 +340,27 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 		if ctx.Err() != nil {
 			return
 		}
+		delete(unvisited, rel)
+		hash := contentHash(content)
 		if st != nil {
-			if h, ok, _ := st.FileHash(rel); ok && bytes.Equal(h, contentHash(content)) {
+			if h, ok, _ := st.FileHash(rel); ok && bytes.Equal(h, hash) {
 				continue
 			}
+		}
+		// The endpoint has already answered about exactly this content and its answer
+		// was not a vector. The same request would get the same answer, so it is not
+		// sent again — the same rule the hash skip above applies to a file the store
+		// HOLDS, applied to one it does not. The document stays out of the index and
+		// unindexedIn counts it, so nothing about what a caller is told changes; what
+		// changes is that the pass stops paying the derived width plus three narrowing
+		// attempts for it every five minutes for as long as the file says what it says.
+		//
+		// A verdict is remembered and a request that was NOT SERVED is not: the record
+		// is written only where llm.Served says the endpoint answered (vectorWrite), so
+		// a transport failure, a 5xx or the request ceiling leaves nothing here and the
+		// next pass hands the document in again.
+		if s.verdictStands(namespace, projectName, rel, hash) {
+			continue
 		}
 		p, perr := s.vectorSubmit(sctx, namespace, projectName, rel, content)
 		if perr != nil {
@@ -368,6 +433,34 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 	// waiter's doc claims. Same shape as the second notify after the ErrModelMismatch
 	// discard above, whose reason is recorded there.
 	conclude()
+}
+
+// endpointHolding asks the configured embedder's door whether its endpoint has stopped
+// serving, and reads back since when and with what cause.
+//
+// It is a QUESTION and not a derivation, and that distinction is the whole of why it is
+// three lines. The state it reads is the dispatcher's: one pool per role, holding every
+// caller's outcomes, which observed that the request it most recently did not serve was
+// sent again and not served again and that it has served nothing since. Nothing in this
+// package could observe that — a sweep sees one project's files through one embedder and
+// would have to infer an endpoint's health from error values, per project, which is a
+// second derivation of a fact the pool is the one place that can hold.
+//
+// # An embedder with no pool is never holding
+//
+// llm.Held is asked by type assertion, the way llm.Dispatcher and llm.BatchEmbedder are.
+// A stand-in embedder in a test binary implements none of it and answers false, so a pass
+// behind one never ends early — which is right: there is no endpoint for it to be a fact
+// about, and the failures such an embedder produces are the stand-in's own.
+func endpointHolding(cfg *VectorIndexConfig) (llm.Failing, bool) {
+	if cfg == nil {
+		return llm.Failing{}, false
+	}
+	h, ok := cfg.Embedder.(llm.Held)
+	if !ok {
+		return llm.Failing{}, false
+	}
+	return h.Holding()
 }
 
 // workingTreeFiles walks a project's working tree and returns a map of

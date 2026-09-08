@@ -115,7 +115,7 @@ func pinRedundancyCorpus(t *testing.T) *FSGitStorage {
 		put(fmt.Sprintf("differ-%02d.md", j),
 			fmt.Sprintf("a separate matter entirely, subject %d, sharing nothing", j), pinDifferingVec(j))
 	}
-	s.concludeVectorPass("ns", "proj", 0)
+	s.concludeVectorPass("ns", "proj", 0, 0)
 	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
 	return s
 }
@@ -273,7 +273,7 @@ func TestBothHalvesReachTheRowsAndNeitherOrderIsTheAnswer(t *testing.T) {
 	index("both-b.md", 0.80, 3)
 	index("both-c.md", 0.70, 4)
 	index("only-meaning.md", 0.98, 5)
-	s.concludeVectorPass("ns", "proj", 0)
+	s.concludeVectorPass("ns", "proj", 0, 0)
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 
 	fused, err := s.SearchFilesHybrid(ctx, "ns", "proj", pinFusionQuery, "content", 10, "", "")
@@ -363,7 +363,7 @@ func TestTheJudgesChoiceOpensTheAnswer(t *testing.T) {
 			[]document.Chunk{mustStoredChunk(t, p, 0, document.Span{StartLine: 0, EndLine: 1},
 				pinConeVec(dims, 2+i, 0.95-0.05*float64(i)))}))
 	}
-	s.concludeVectorPass("ns", "proj", 0)
+	s.concludeVectorPass("ns", "proj", 0, 0)
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 
 	require.Nil(t, s.rerankJudge(), "absent by default")

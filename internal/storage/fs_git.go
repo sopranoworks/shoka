@@ -216,6 +216,26 @@ type FSGitStorage struct {
 	vecMaxBytes       int
 	vecPass           map[string]vecPassResult
 	vecIdentityWarned atomic.Bool
+	// vecVerdict holds, per project, the content hash of every document the ENDPOINT
+	// gave a verdict on — it answered, and its answer was about that document rather
+	// than a failure to serve it (llm.Served). A document in here is not handed in
+	// again until its content changes, so a pass stops paying the narrowing's four
+	// requests per unembeddable file every five minutes and pays them once per version
+	// of the file (progress/2026-09-08-what-the-sweep-stops-on.md §5.2).
+	//
+	// It is guarded by vecStoreMu, with vecStores and vecPass, because what invalidates
+	// it is what invalidates the store: every discard — a changed build condition
+	// (storedBuildConditions.firstDiff), an unreadable store, a model mismatch — goes
+	// through removeVectorFile, and a model change on reload goes through
+	// discardAllVectorStores. Both drop this with the handle.
+	//
+	// It is in memory and not in the store's own file, and that is a decision with a
+	// cost: a restart forgets it and the first pass after one pays each refusal again.
+	// What it buys is the case the record exists for — a project NO document of which
+	// can be embedded has no store to write into (and no resolved dimensions to create
+	// one with), so a record living in the store would be unavailable exactly where the
+	// repetition is worst. A restart is not every five minutes.
+	vecVerdict map[string]map[string]string
 	// vecCond is the current BuildConditions (Dimensions may be 0 until resolved);
 	// vecExtraMeta is its non-Create-owned meta keys, written to a store on Create.
 	vecCond      BuildConditions
@@ -600,6 +620,7 @@ func NewFSGitStorageWithOptions(baseDir string, opts Options) (*FSGitStorage, er
 		deletedLogs:      make(map[string]*deletedlog.Store),
 		vecStores:        make(map[string]*vectorindex.Store),
 		vecPass:          make(map[string]vecPassResult),
+		vecVerdict:       make(map[string]map[string]string),
 		vecQueue:         make(chan vectorWorkItem, vectorQueueSize),
 		vecProgressCh:    make(chan struct{}),
 		fixLinksKicks:    make(chan fixLinksKick, fixLinksKickBuffer),
