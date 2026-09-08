@@ -301,43 +301,177 @@ func TestRerank_ADedicatedRankingServiceTakesBothKeys(t *testing.T) {
 	}
 }
 
-// TestRerank_TheChatVendorsOwnRankingInheritsOnlyFromThatVendor is the second branch.
-// Google is the one chat vendor that publishes a ranking service — Anthropic's own
-// documentation delegates reranking to Voyage and OpenAI's API has no rerank endpoint —
-// and its ranking provider is `google` while its chat style is `gemini`: one vendor, two
-// key names. Under that chat provider the two keys may be absent and mean the chat
-// block's; under any other they are required like a dedicated service's.
-func TestRerank_TheChatVendorsOwnRankingInheritsOnlyFromThatVendor(t *testing.T) {
-	t.Run("its own vendor's chat block: neither key is required", func(t *testing.T) {
+// TestRerank_TheCloudRankingApiIsADedicatedServiceAndInheritsNothing (2026-09-08) replaces
+// TestRerank_TheChatVendorsOwnRankingInheritsOnlyFromThatVendor.
+//
+// **What that test used to assert**: that `google` was "the chat vendor's own ranking
+// service", so that under `librarian.provider: gemini` both `rerank_url` and `rerank_model`
+// could be absent and mean the chat block's own, and under any other chat provider both
+// were required.
+//
+// **Why that is no longer right**: the three names that mean "this deployment's own vendor"
+// are the CHAT provider names — anthropic, openai, gemini — and naming one of them is
+// self-rerank with that vendor's chat model as the writer. `google` is not one of them: it
+// is the Cloud Ranking API, a ranking service, and it is nobody's chat block. So it
+// inherits nothing, and the inheritance that was there could hand the Ranking API a Gemini
+// CHAT model's name.
+func TestRerank_TheCloudRankingApiIsADedicatedServiceAndInheritsNothing(t *testing.T) {
+	const addr = "https://discoveryengine.example.invalid/v1:rank"
+	t.Run("both keys are required under its own vendor's chat block too", func(t *testing.T) {
 		c := LLMConfig{Provider: "gemini", Model: "gemini-2.5-flash", RerankProvider: "google", RerankProject: "my-project"}
+		err := c.Validate()
+		require.Error(t, err, "a gemini chat block stood in for the Ranking API's address")
+		assert.Contains(t, err.Error(), "librarian.rerank_url")
+
+		c.RerankURL = addr
+		err = c.Validate()
+		require.Error(t, err, "a gemini chat block stood in for the Ranking API's model")
+		assert.Contains(t, err.Error(), "librarian.rerank_model")
+
+		c.RerankModel = "semantic-ranker-fast-004"
 		require.NoError(t, c.Validate())
 		assert.Equal(t, "google", c.ResolvedRerankProvider())
 	})
-	t.Run("another vendor's chat block: no address is refused naming rerank_url", func(t *testing.T) {
-		c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "google", RerankProject: "p", RerankModel: "rm"}
-		err := c.Validate()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "librarian.rerank_url")
-		assert.Contains(t, err.Error(), "gemini", "the message says which chat provider makes it optional")
-	})
-	t.Run("another vendor's chat block: no model is refused naming rerank_model", func(t *testing.T) {
+	t.Run("and under any other chat block, the same two", func(t *testing.T) {
 		c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "google", RerankProject: "p",
-			RerankURL: "https://rank.example.invalid"}
-		err := c.Validate()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "librarian.rerank_model")
-	})
-	t.Run("another vendor's chat block: with both keys it loads", func(t *testing.T) {
-		c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "google", RerankProject: "p",
-			RerankURL: "https://rank.example.invalid", RerankModel: "semantic-ranker-fast-004"}
+			RerankURL: addr, RerankModel: "semantic-ranker-fast-004"}
 		require.NoError(t, c.Validate())
 	})
-	t.Run("the project is required whatever the address", func(t *testing.T) {
+	t.Run("the project is required, and by the WIRE rather than the name", func(t *testing.T) {
 		c := LLMConfig{Provider: "gemini", Model: "m", RerankProvider: "google",
-			RerankURL: "https://rank.example.invalid", RerankModel: "rm"}
+			RerankURL: addr, RerankModel: "rm"}
 		err := c.Validate()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "librarian.rerank_project")
+
+		// A server of the operator's speaking that wire needs it for the same reason:
+		// the project is a header and a path segment of that request.
+		own := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "rank-box", RerankWire: "google",
+			RerankURL: addr, RerankModel: "rm"}
+		err = own.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "librarian.rerank_project")
+		own.RerankProject = "p"
+		require.NoError(t, own.Validate())
+	})
+	t.Run("gemini as a rerank provider is the chat model, not the Ranking API", func(t *testing.T) {
+		// The two spellings are different words in disjoint sets, which is what keeps
+		// either from quietly becoming the other.
+		c := LLMConfig{Provider: "gemini", Model: "gemini-2.5-flash", RerankProvider: "gemini",
+			Classifier: ClassifierConfig{Enabled: true, EmbeddingModel: "embed-m"}}
+		require.NoError(t, c.Validate(), "the chat vendor's own name is self-rerank and needs no ranking key")
+		require.Error(t, LLMConfig{Provider: "gemini", Model: "m", RerankProvider: "gemini",
+			RerankProject: "p", Classifier: ClassifierConfig{Enabled: true, EmbeddingModel: "e"}}.Validate(),
+			"rerank_project reached a provider that sends no ranking request")
+	})
+}
+
+// TestRerank_AChatVendorNamedIsSelfWithThatVendorsModel (2026-09-08) is the reading itself:
+// anthropic, openai and gemini are aliases for `self`, so each of them needs the vectors
+// the index measured and none of them needs a ranking key.
+func TestRerank_AChatVendorNamedIsSelfWithThatVendorsModel(t *testing.T) {
+	// The classifier names its own provider: it inherits the chat one otherwise, and
+	// anthropic has no embeddings, which is a fact about that block and not about this
+	// rule.
+	on := ClassifierConfig{Enabled: true, Provider: "openai", EmbeddingModel: "embed-m"}
+	for _, alias := range []string{"anthropic", "openai", "gemini"} {
+		t.Run(alias+": the same vendor as the chat block needs no key at all", func(t *testing.T) {
+			c := LLMConfig{Provider: alias, Model: "chat-m", RerankProvider: alias, Classifier: on}
+			require.NoError(t, c.Validate())
+			assert.True(t, c.JudgeConfigured(), "a vendor named is a judge")
+		})
+		t.Run(alias+": a different vendor states the writer's model", func(t *testing.T) {
+			chat := "openai"
+			if alias == "openai" {
+				chat = "gemini"
+			}
+			c := LLMConfig{Provider: chat, Model: "chat-m", RerankProvider: alias, Classifier: on}
+			err := c.Validate()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "librarian.rerank_model")
+			assert.Contains(t, err.Error(), alias, "the message names the vendor whose model is wanted")
+
+			c.RerankModel = "a-small-model"
+			require.NoError(t, c.Validate(),
+				"the ADDRESS stays optional: absent is that vendor's own documented endpoint")
+		})
+		t.Run(alias+": without the classifier it is refused, exactly as bare self is", func(t *testing.T) {
+			c := LLMConfig{Provider: alias, Model: "chat-m", RerankProvider: alias}
+			err := c.Validate()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "classifier.enabled")
+		})
+		t.Run(alias+": rerank_chat_provider has nothing to say", func(t *testing.T) {
+			c := LLMConfig{Provider: alias, Model: "chat-m", RerankProvider: alias,
+				RerankChatProvider: "openai", Classifier: on}
+			err := c.Validate()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "rerank_chat_provider")
+		})
+		t.Run(alias+": rerank_wire has nothing to say either", func(t *testing.T) {
+			c := LLMConfig{Provider: alias, Model: "chat-m", RerankProvider: alias,
+				RerankWire: "voyage", Classifier: on}
+			err := c.Validate()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "rerank_wire")
+		})
+		t.Run(alias+": an address of the operator's is a supported configuration", func(t *testing.T) {
+			// The name selects that vendor's chat WIRE; the address says who speaks
+			// it. Nothing infers the deployment from the address.
+			c := LLMConfig{Provider: "openai", Model: "chat-m", RerankProvider: alias,
+				RerankURL: "http://127.0.0.1:11434/v1", RerankModel: "a-small-model", Classifier: on}
+			require.NoError(t, c.Validate())
+		})
+	}
+}
+
+// TestRerank_TheProviderNameIsAFreeWord (2026-09-08) is §2b: the dedicated arm is defined
+// negatively, so a name this repository has never heard of is a ranking service and is
+// checked for what a ranking service needs — not against a list of the ones that exist.
+// An operator who stands up their own ranking server has no vendor's name to write.
+func TestRerank_TheProviderNameIsAFreeWord(t *testing.T) {
+	const addr = "http://rank-box.internal:8080/v1/rerank"
+	t.Run("a name nothing knows loads with an address and a model", func(t *testing.T) {
+		c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "rank-box",
+			RerankURL: addr, RerankModel: "bge-reranker-v2-m3"}
+		require.NoError(t, c.Validate())
+		assert.Equal(t, "rank-box", c.ResolvedRerankProvider())
+	})
+	t.Run("and is held to both keys like any other ranking service", func(t *testing.T) {
+		err := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "rank-box", RerankModel: "x"}.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "librarian.rerank_url")
+		err = LLMConfig{Provider: "openai", Model: "m", RerankProvider: "rank-box", RerankURL: addr}.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "librarian.rerank_model")
+	})
+	t.Run("rerank_wire says which shape it speaks, and absent is its own name", func(t *testing.T) {
+		c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "rank-box",
+			RerankURL: addr, RerankModel: "m", RerankWire: "cohere"}
+		require.NoError(t, c.Validate())
+		assert.Equal(t, "cohere", c.ResolvedRerankWire())
+		assert.Equal(t, "rank-box", c.ResolvedRerankProvider(), "the wire did not become the name")
+
+		bare := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "voyage",
+			RerankURL: addr, RerankModel: "m"}
+		assert.Equal(t, "voyage", bare.ResolvedRerankWire(), "an absent wire is the provider's own name")
+	})
+	t.Run("a wire this repository does not serve is NOT refused at load", func(t *testing.T) {
+		// The refusal belongs to the layer that cannot serve the name
+		// (pkg/librarian/llm, NewRanker). The file is valid; the judge is a
+		// recorded failure rather than a server that will not start.
+		c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "rank-box",
+			RerankURL: addr, RerankModel: "m", RerankWire: "no-such-shape"}
+		require.NoError(t, c.Validate())
+	})
+	t.Run("no message enumerates the ranking services that exist", func(t *testing.T) {
+		// A list of known names in prose is the closed list again.
+		err := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "rank-box"}.Validate()
+		require.Error(t, err)
+		for _, name := range []string{"voyage", "cohere", "crossencoder"} {
+			assert.NotContains(t, err.Error(), name,
+				"the refusal of a missing key named the providers Shoka happens to know")
+		}
 	})
 }
 
@@ -351,9 +485,8 @@ func TestRerankProvider_EachProvidersRequiredKeyIsRefusedAtLoad(t *testing.T) {
 		{"crossencoder needs rerank_url", LLMConfig{Provider: "openai", Model: "m", RerankProvider: "crossencoder", RerankModel: "m"}, "rerank_url"},
 		{"voyage needs rerank_model", LLMConfig{Provider: "openai", Model: "m", RerankProvider: "voyage", RerankURL: addr}, "rerank_model"},
 		{"cohere needs rerank_model", LLMConfig{Provider: "openai", Model: "m", RerankProvider: "cohere", RerankURL: addr}, "rerank_model"},
-		{"google needs rerank_project", LLMConfig{Provider: "gemini", Model: "m", RerankProvider: "google"}, "rerank_project"},
-		{"rerank_project is google's alone", LLMConfig{Provider: "openai", Model: "m", RerankProvider: "voyage", RerankURL: addr, RerankModel: "m", RerankProject: "p"}, "rerank_project"},
-		{"an unknown provider names the four", LLMConfig{Provider: "openai", Model: "m", RerankProvider: "openai"}, "crossencoder"},
+		{"google needs rerank_project", LLMConfig{Provider: "gemini", Model: "m", RerankProvider: "google", RerankURL: addr, RerankModel: "rm"}, "rerank_project"},
+		{"rerank_project is the google wire's alone", LLMConfig{Provider: "openai", Model: "m", RerankProvider: "voyage", RerankURL: addr, RerankModel: "m", RerankProject: "p"}, "rerank_project"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.cfg.Validate()
@@ -361,19 +494,26 @@ func TestRerankProvider_EachProvidersRequiredKeyIsRefusedAtLoad(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.want)
 		})
 	}
-	t.Run("the chat provider names are not ranking providers", func(t *testing.T) {
+	// **What this subtest used to assert** (as "the chat provider names are not ranking
+	// providers"): that `rerank_provider: anthropic|openai|gemini` was REFUSED at load,
+	// with a message naming "no ranking service" and listing the four to use instead.
+	//
+	// **Why that is no longer right**: those three names are aliases for `self` — naming a
+	// chat vendor means self-rerank whose writer is that vendor's chat model — so each of
+	// them loads, and the four-name list was the closed list the free word replaces.
+	t.Run("the chat provider names are self-rerank with that vendor", func(t *testing.T) {
+		on := ClassifierConfig{Enabled: true, EmbeddingModel: "embed-m"}
 		for _, p := range []string{"anthropic", "openai", "gemini"} {
-			c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: p, RerankURL: addr, RerankModel: "m"}
-			err := c.Validate()
-			require.Error(t, err, "rerank_provider %q", p)
-			assert.Contains(t, err.Error(), "no ranking service", "the refusal names the absence")
-			for _, want := range []string{"crossencoder", "voyage", "cohere", "google"} {
-				assert.Contains(t, err.Error(), want, "the refusal names what to use instead")
-			}
+			c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: p,
+				RerankModel: "a-writer", Classifier: on}
+			require.NoError(t, c.Validate(), "rerank_provider %q", p)
+			assert.True(t, c.JudgeConfigured())
+			assert.Equal(t, p, c.ResolvedRerankProvider())
 		}
 	})
-	t.Run("google with its project passes", func(t *testing.T) {
-		c := LLMConfig{Provider: "gemini", Model: "m", RerankProvider: "google", RerankProject: "my-project"}
+	t.Run("google with its project, address and model passes", func(t *testing.T) {
+		c := LLMConfig{Provider: "gemini", Model: "m", RerankProvider: "google", RerankProject: "my-project",
+			RerankURL: addr, RerankModel: "semantic-ranker-fast-004"}
 		require.NoError(t, c.Validate())
 		assert.Equal(t, "google", c.ResolvedRerankProvider())
 	})

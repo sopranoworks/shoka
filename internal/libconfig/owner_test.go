@@ -1216,37 +1216,43 @@ func TestTheSelfJudgeIsBuiltWhereTheCandidatesAreAndTakesTheIndexsEmbedder(t *te
 		require.Empty(t, jc.Writer.BaseURL, "the chat address stood in for the writer's")
 	})
 
-	// The other resolution the rule leaves: google under its own vendor's chat block.
-	t.Run("the chat vendor's own ranking inherits that vendor's address and model", func(t *testing.T) {
+	// **What this subtest used to assert** (as "the chat vendor's own ranking inherits that
+	// vendor's address and model"): that `google` under `librarian.provider: gemini` took
+	// the chat block's address and model when `rerank_url` and `rerank_model` were absent.
+	//
+	// **Why that is no longer right**: `google` is the Cloud Ranking API, a ranking service
+	// that is nobody's chat block — the names that mean "this deployment's own vendor" are
+	// the CHAT provider names, and gemini is one of them while google is not. The
+	// inheritance came from reading google as that vendor's own ranking, and what it could
+	// do is hand the Ranking API a Gemini CHAT model's name.
+	t.Run("a ranking service inherits nothing, whatever the chat block is", func(t *testing.T) {
 		o, _, _, _ := owned(t)
+		for _, prov := range []string{"google", "voyage", "rank-box"} {
+			cfg := cfgWith("gemini-2.5-flash", deadEndpoint(t), "", false)
+			cfg.Librarian.Provider = "gemini"
+			cfg.Librarian.BaseURL = "http://gateway.invalid/v1"
+			cfg.Librarian.RerankProvider = prov
+			jc := o.ResolveJudge(cfg)
+			require.Empty(t, jc.URL, "a chat address stood in for %q's", prov)
+			require.Empty(t, jc.Model, "a chat model stood in for %q's", prov)
+			require.Empty(t, jc.Writer.Provider, "a ranking service acquired a writer")
+		}
+
+		// Stated, each key is its own.
 		cfg := cfgWith("gemini-2.5-flash", deadEndpoint(t), "", false)
 		cfg.Librarian.Provider = "gemini"
-		cfg.Librarian.BaseURL = "http://gateway.invalid/v1"
 		cfg.Librarian.RerankProvider = "google"
 		cfg.Librarian.RerankProject = "my-project"
-		require.NoError(t, cfg.Librarian.Validate())
-
-		jc := o.ResolveJudge(cfg)
-		require.Equal(t, "http://gateway.invalid/v1", jc.URL, "an absent rerank_url is the chat vendor's own")
-		require.Equal(t, "gemini-2.5-flash", jc.Model, "an absent rerank_model is the chat vendor's own")
-
-		// Stated, each key is its own and nothing is inherited.
 		cfg.Librarian.RerankURL = "http://rank.invalid/v1:rank"
 		cfg.Librarian.RerankModel = "semantic-ranker-fast-004"
-		jc = o.ResolveJudge(cfg)
+		require.NoError(t, cfg.Librarian.Validate())
+		jc := o.ResolveJudge(cfg)
 		require.Equal(t, "http://rank.invalid/v1:rank", jc.URL)
 		require.Equal(t, "semantic-ranker-fast-004", jc.Model)
-
-		// And a dedicated ranking service inherits neither, whatever the chat block
-		// says: it is nobody's chat vendor.
-		ded := cfgWith("gpt", deadEndpoint(t), "", false)
-		ded.Librarian.BaseURL = "http://chat.invalid/v1"
-		ded.Librarian.RerankProvider = "voyage"
-		require.Empty(t, o.ResolveJudge(ded).URL, "a chat address stood in for a dedicated service's")
-		require.Empty(t, o.ResolveJudge(ded).Model, "a chat model stood in for a dedicated service's")
+		require.Equal(t, "google", jc.Wire, "an absent rerank_wire is the provider's own name")
 	})
 
-	t.Run("the four ranking services are still built through the role", func(t *testing.T) {
+	t.Run("a ranking service is still built through the role", func(t *testing.T) {
 		o, _, store, _ := owned(t)
 		cfg := cfgWith("gpt", deadEndpoint(t), "http://rerank:8080/v1/rerank", false)
 		cfg.Librarian.RerankModel = "bge-reranker"
@@ -1256,5 +1262,144 @@ func TestTheSelfJudgeIsBuiltWhereTheCandidatesAreAndTakesTheIndexsEmbedder(t *te
 		require.Equal(t, llm.RankProviderCrossEncoder, st.JudgeProvider)
 		require.Empty(t, o.ResolveJudge(cfg).Writer.Provider,
 			"a ranking service has no writer: that field is the self provider's alone")
+	})
+}
+
+// TestAChatVendorNamedIsSelfWithThatVendorsWriter (2026-09-08) is the wiring pin for the
+// three CHAT VENDOR values of `librarian.rerank_provider`. Naming a vendor means the same
+// judge bare `self` names, with that vendor supplying the writer's wire, its documented
+// endpoint and its credential — so what this asserts is that the alias arm resolves to a
+// WRITER and never to a ranking service.
+//
+// BREAK AND RESTORE: with ResolveJudge's alias arm removed (the `if` narrowed back to
+// llm.RankProviderSelf), an alias falls through to the ranking arm —
+//
+//	--- FAIL: TestAChatVendorNamedIsSelfWithThatVendorsWriter/openai/the_vendor_is_the_writer's_wire
+//	    Error: Not equal: expected: "openai" actual: ""
+func TestAChatVendorNamedIsSelfWithThatVendorsWriter(t *testing.T) {
+	ctx := context.Background()
+
+	// A deployment that chats with openai and has an embedder, so only the rerank block
+	// is in question.
+	aliased := func(alias string) *config.Config {
+		c := cfgWith("gpt-4o", "http://chat.invalid/v1", "", true)
+		c.Librarian.Provider = "openai"
+		c.Librarian.RerankProvider = alias
+		return c
+	}
+
+	for _, alias := range llm.RankProviderAliases() {
+		t.Run(alias, func(t *testing.T) {
+			o, _, store, _ := owned(t)
+			cfg := aliased(alias)
+			if alias != "openai" {
+				// A vendor that is not this deployment's chat vendor has no
+				// block to fall back to, so the model is stated.
+				cfg.Librarian.RerankModel = "a-small-writer"
+			}
+			require.NoError(t, cfg.Librarian.Validate())
+
+			t.Run("the vendor is the writer's wire", func(t *testing.T) {
+				require.Equal(t, alias, o.ResolveJudge(cfg).Writer.Provider)
+			})
+			t.Run("no ranking wire is resolved for it", func(t *testing.T) {
+				require.Empty(t, o.ResolveJudge(cfg).Wire,
+					"an alias acquired a ranking wire, and a wire is the only thing a ranking request can be sent over")
+			})
+			t.Run("and the role's constructor refuses it", func(t *testing.T) {
+				_, err := llm.NewRanker(o.ResolveJudge(cfg).llmConfig())
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "not a ranking service")
+			})
+			t.Run("the judge installed is the one built from the writer", func(t *testing.T) {
+				st := o.Apply(ctx, cfg)
+				require.Empty(t, st.Failures)
+				require.True(t, store.RerankJudgeInstalled())
+				require.Equal(t, alias, st.JudgeProvider)
+				require.Equal(t, o.ResolveJudge(cfg).Writer.Model, st.JudgeModel,
+					"the model this judge is described by is the WRITER's, as it is for bare self")
+			})
+			t.Run("and it needs the classifier's embedder, exactly as bare self does", func(t *testing.T) {
+				o2, _, store2, _ := owned(t)
+				off := aliased(alias)
+				off.Librarian.Classifier.Enabled = false
+				if alias != "openai" {
+					off.Librarian.RerankModel = "a-small-writer"
+				}
+				st := o2.Apply(ctx, off)
+				require.False(t, store2.RerankJudgeInstalled())
+				require.Contains(t, strings.Join(st.Failures, " | "), "embedder")
+			})
+		})
+	}
+
+	// Inheritance is a FALLBACK, per key, and never a mandate: it is reached only when
+	// the alias is the vendor this deployment already chats with, and only for the key
+	// that is absent. The case an operator wants is the second one — a smaller and
+	// cheaper writer of the same vendor, named alone.
+	t.Run("the same vendor: each key falls back on its own", func(t *testing.T) {
+		o, _, _, _ := owned(t)
+		const chatURL, chatModel = "http://chat.invalid/v1", "gpt-4o"
+		const ownURL, ownModel = "http://writer.invalid/v1", "gpt-4o-mini"
+		for _, tc := range []struct {
+			name             string
+			url, model       string
+			wantURL, wantMod string
+		}{
+			{"neither given: both inherit", "", "", chatURL, chatModel},
+			{"the model alone: that model at the chat address", "", ownModel, chatURL, ownModel},
+			{"the address alone: the chat model at that address", ownURL, "", ownURL, chatModel},
+			{"both given: both used", ownURL, ownModel, ownURL, ownModel},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				cfg := aliased("openai")
+				cfg.Librarian.BaseURL = chatURL
+				cfg.Librarian.Model = chatModel
+				cfg.Librarian.RerankURL = tc.url
+				cfg.Librarian.RerankModel = tc.model
+				require.NoError(t, cfg.Librarian.Validate())
+				w := o.ResolveJudge(cfg).Writer
+				require.Equal(t, tc.wantURL, w.BaseURL)
+				require.Equal(t, tc.wantMod, w.Model)
+			})
+		}
+	})
+
+	// A different vendor has no matching chat block, so nothing of the chat block reaches
+	// its writer: the model was required at load, and the absent address is that vendor's
+	// own documented endpoint, which llm.NewClient reads as an empty BaseURL.
+	t.Run("a different vendor inherits neither key", func(t *testing.T) {
+		o, _, _, _ := owned(t)
+		cfg := aliased("gemini")
+		cfg.Librarian.BaseURL = "http://chat.invalid/v1"
+		cfg.Librarian.Model = "gpt-4o"
+		cfg.Librarian.RerankModel = "gemini-2.5-flash-lite"
+		require.NoError(t, cfg.Librarian.Validate())
+		w := o.ResolveJudge(cfg).Writer
+		require.Equal(t, "gemini", w.Provider)
+		require.Equal(t, "gemini-2.5-flash-lite", w.Model)
+		require.Empty(t, w.BaseURL, "the chat address stood in for another vendor's documented endpoint")
+
+		// The model is refused at load, so it can never be the chat model's.
+		bare := aliased("gemini")
+		bare.Librarian.Model = "gpt-4o"
+		require.Error(t, bare.Librarian.Validate())
+
+		// An address of the operator's is a supported configuration: the name selects
+		// the vendor's chat wire and this says who speaks it.
+		own := aliased("gemini")
+		own.Librarian.RerankModel = "a-local-model"
+		own.Librarian.RerankURL = "http://127.0.0.1:11434/v1"
+		require.NoError(t, own.Librarian.Validate())
+		require.Equal(t, "http://127.0.0.1:11434/v1", o.ResolveJudge(own).Writer.BaseURL)
+	})
+
+	// The resolved chat block travels with the writer whichever arm built it, for the
+	// reason bare self's does: llm.NewClient sizes the chat pool from InFlight.
+	t.Run("the resolved chat in-flight count travels with it", func(t *testing.T) {
+		o, _, _, _ := owned(t)
+		cfg := aliased("openai")
+		cfg.Librarian.InFlight = 5
+		require.Equal(t, 5, o.ResolveJudge(cfg).Writer.InFlight)
 	})
 }
