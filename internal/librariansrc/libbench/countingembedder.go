@@ -28,9 +28,15 @@ type CountingEmbedder struct {
 	// Calls is how many requests have reached this embedder, whatever their outcome.
 	Calls atomic.Int64
 	// Refuse, when non-empty, is the marker whose texts the endpoint refuses. One
-	// document's worth, deliberately: the sweep's circuit breaker aborts the whole pass
-	// after vectorSweepConsecFailLimit consecutive failures, and an aborted sweep is a
-	// different fault from a corpus SHORT ONE VECTOR.
+	// document's worth, deliberately: a corpus SHORT ONE VECTOR is the fault this is
+	// posing, and it is a different fault from a pass that stopped.
+	//
+	// Until 2026-09-08 that separation was load-bearing for a second reason as well —
+	// three consecutive refusals abandoned the whole pass, so refusing more than one
+	// document changed which fault was being posed. That count is gone (open.md CN): a
+	// pass now ends early only when the endpoint has STOPPED SERVING, which this
+	// embedder never does, so refusing more documents here would now simply leave the
+	// index shorter.
 	Refuse string
 }
 

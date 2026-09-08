@@ -235,3 +235,35 @@ func statedWait(resp *http.Response) time.Duration {
 	}
 	return 0
 }
+
+// Served reports whether the endpoint ANSWERED about the request that produced err — its
+// answer was a verdict on that request — as opposed to the request never having been
+// served at all.
+//
+// It is the one reading, exported. A caller outside this package that needs to tell a
+// document the endpoint refused from a document the endpoint never received asks THIS,
+// rather than unwrapping the error a second time somewhere else: `manifest/never.md`'s
+// *Shape* forbids a second derivation of one fact, and the enumeration didNotServe holds
+// is the fact.
+//
+// # Its one caller, and what that caller does with the answer
+//
+// The vector sweep (internal/storage). A document the endpoint gave a VERDICT on is
+// remembered by its content hash and is not handed in again until its content changes —
+// so a pass stops paying the narrowing's four requests per unembeddable file every five
+// minutes. A document that was NOT SERVED is not remembered and is handed in again by the
+// next pass, exactly as before. The two classes must not blur, and this is where they are
+// told apart (progress/2026-09-08-what-the-sweep-stops-on.md §5.2).
+//
+// # What it says about an error no endpoint produced
+//
+// True. A nil error is the endpoint serving; and an error composed ABOVE the transport for
+// a reply that arrived and was not usable is the endpoint serving too, which is exactly
+// what serviceOf's fall-through decides and why that direction is the one it takes. An
+// error that never went near an endpoint — a configuration that was cleared, a store that
+// would not open — is NOT this function's subject: a caller asks it about the outcome of a
+// request it made, and asking it about anything else gets a true that means nothing.
+func Served(err error) bool {
+	reading, _ := serviceOf(err)
+	return reading == endpointServed
+}

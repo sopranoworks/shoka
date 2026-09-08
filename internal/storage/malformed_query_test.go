@@ -63,7 +63,7 @@ func malformedQueryFixture(t *testing.T, emb llm.Embedder) *FSGitStorage {
 		[]document.Chunk{mustStoredChunk(t, "beacon.md", 0,
 			document.Span{StartLine: 0, EndLine: 1, StartByte: 0, EndByte: 42},
 			[]float64{1, 0, 0, 0})}))
-	s.concludeVectorPass("ns", "proj", 0)
+	s.concludeVectorPass("ns", "proj", 0, 0)
 	return s
 }
 

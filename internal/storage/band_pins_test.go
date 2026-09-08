@@ -76,7 +76,7 @@ func bandFixture(t *testing.T) *FSGitStorage {
 		require.NoError(t, cerr)
 		t.Logf("FIXTURE %s cosine to the query: %.4f", d.path, cos)
 	}
-	s.concludeVectorPass("ns", "proj", 0)
+	s.concludeVectorPass("ns", "proj", 0, 0)
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 	markComplete(t, s)
 	return s

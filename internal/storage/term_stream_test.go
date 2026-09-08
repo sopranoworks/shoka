@@ -255,7 +255,7 @@ func TestThePostingsRebuildRecomputesNoVector(t *testing.T) {
 		[]string{"the beacon was rebuilt", "the harbour with it"})
 	chunkIndex(t, s, e, "2025-01-01-b.md", [][2]int{{0, 3}, {3, 6}},
 		[]string{"the harbour wall", "and the beacon again"})
-	s.concludeVectorPass("ns", "proj", 0)
+	s.concludeVectorPass("ns", "proj", 0, 0)
 
 	st := s.vectorForRead("ns", "proj")
 	require.NotNil(t, st, "the fixture must really have vectors")

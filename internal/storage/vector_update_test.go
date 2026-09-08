@@ -483,11 +483,24 @@ func TestVector_InitialSweep_VectorizesPreExistingFiles(t *testing.T) {
 	assert.True(t, found2, "doc2.md should be vectorized")
 }
 
-func TestVector_SweepAbortsAfterConsecutiveFailures(t *testing.T) {
+// RE-PINNED 2026-09-08 (open.md CN), and renamed with what it now asserts.
+//
+// It was TestVector_SweepAbortsAfterConsecutiveFailures, and it asserted the count: over
+// an endpoint failing every request, the pass stopped after exactly
+// `vectorSweepConsecFailLimit` files at `1 + vectorNarrowAttempts` requests each, and
+// `VectorSweepAborts` was 1. That is no longer right, and the reason is the fixture's own:
+// this embedder ANSWERS every request — `errors.New("simulated persistent failure")` is a
+// verdict, not a failure to serve — and an endpoint that answers has not stopped serving.
+// Stopping was the right response to exactly one of the five kinds of failure that reached
+// that count (progress/2026-09-08-what-the-sweep-stops-on.md §1.2) and this is not it.
+//
+// What it pins instead is the price the count used to cap and the corpus it used to cut
+// short: every file is handed in, once, at the derived width plus the narrowing's bounded
+// attempts, and the pass ends ordinarily having looked at the whole corpus.
+func TestVector_ARefusingEndpointCostsOnePassOverTheWholeCorpus(t *testing.T) {
 	s, embedder := setupVectorStore(t)
 
-	// Write more files than the consecutive failure limit
-	fileCount := vectorSweepConsecFailLimit + 5
+	fileCount := 8
 	for i := range fileCount {
 		_, err := s.Write(context.Background(), "sess", "ns", "proj",
 			fmt.Sprintf("file%d.md", i), fmt.Sprintf("content %d", i), nil)
@@ -503,21 +516,24 @@ func TestVector_SweepAbortsAfterConsecutiveFailures(t *testing.T) {
 	// Run the sweep directly (not via the worker, to avoid the initial reconcile)
 	s.reconcileProjectVectors(context.Background(), "ns", "proj")
 
-	// The sweep should have aborted after vectorSweepConsecFailLimit consecutive failures.
-	//
-	// RESTATED 2026-09-04 (narrow-and-retry, open.md BK): the count is per FILE and the
-	// embedder is asked more than once per file now. Each file is one chunk, so it costs
-	// one request and then one per narrowing attempt before it is called a failure —
-	// which is the price stated in embedNarrowed's comment, counted here.
+	// The per-file price is unchanged and is still counted here: each file is one chunk,
+	// so it costs one request and then one per narrowing attempt before it is called a
+	// failure — the price stated in embedNarrowed's comment (2026-09-04, open.md BK).
 	perFile := 1 + vectorNarrowAttempts
 	calls := embedder.callCount()
-	assert.Equal(t, vectorSweepConsecFailLimit*perFile, calls,
-		"sweep should abort after %d consecutive failing files, at %d requests each, got %d calls",
-		vectorSweepConsecFailLimit, perFile, calls)
-	assert.Equal(t, int64(1), s.VectorSweepAborts(),
-		"sweep abort counter should be incremented")
+	assert.Equal(t, fileCount*perFile, calls,
+		"the pass stopped short of the corpus: %d files at %d requests each is %d, got %d",
+		fileCount, perFile, fileCount*perFile, calls)
+	assert.Equal(t, int64(0), s.VectorSweepAborts(),
+		"the pass was abandoned over an endpoint that answered every request")
+	assert.Zero(t, s.vectorNeverReached("ns", "proj"),
+		"the pass reported documents it never looked at, having looked at all of them")
 }
 
+// The complement, kept under its own name: a pass over an endpoint that serves everything
+// asks it once per file and ends with nothing to report. It was written to pin that a
+// success RESET the consecutive counter; there is no counter to reset, and what survives
+// of its subject is that a healthy pass costs one request per file and abandons nothing.
 func TestVector_SweepConsecFailResetOnSuccess(t *testing.T) {
 	s, embedder := setupVectorStore(t)
 
@@ -543,7 +559,22 @@ func TestVector_SweepConsecFailResetOnSuccess(t *testing.T) {
 		"no aborts when all embeds succeed")
 }
 
-func TestVector_FailedEmbed_RetriedOnNextSweep(t *testing.T) {
+// RE-PINNED 2026-09-08 (open.md CN), and renamed.
+//
+// It was TestVector_FailedEmbed_RetriedOnNextSweep: a file the endpoint refused was handed
+// in again by the next sweep, unchanged. That was right when every failure was one kind of
+// thing; it is not right now, and the fixture is again what decides it. `failAll` returns
+// `errors.New("simulated persistent failure")`, which is the endpoint ANSWERING — a verdict
+// on that request. The same request would get the same answer, so it is not sent again, and
+// paying the derived width plus three narrowing attempts for it every five minutes buys
+// nothing (progress/2026-09-08-what-the-sweep-stops-on.md §5.2).
+//
+// The half of its subject that survives is the half that was about the store: a file the
+// endpoint would not take is NOT in the index, and it is handed in again the moment the
+// endpoint's answer stops applying to it. Here that is the endpoint changing its mind
+// together with the file's content; the two classes' own pin — a verdict is remembered, a
+// request that was not served is not — is in sweep_asks_the_door_test.go.
+func TestVector_AnEndpointsVerdictStandsUntilTheContentChanges(t *testing.T) {
 	s, embedder := setupVectorStore(t)
 
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "retry.md", "will retry", nil)
@@ -561,17 +592,28 @@ func TestVector_FailedEmbed_RetriedOnNextSweep(t *testing.T) {
 		assert.False(t, found, "file should not be in vector store after failed sweep")
 	}
 
-	// Second sweep: embeds succeed
+	// Second sweep: the endpoint would serve now, and is not asked — its verdict on this
+	// content stands.
 	embedder.mu.Lock()
 	embedder.failAll = false
 	embedder.calls = 0
 	embedder.mu.Unlock()
 	s.reconcileProjectVectors(context.Background(), "ns", "proj")
 
-	calls := embedder.callCount()
-	assert.Equal(t, 1, calls, "retry.md should be re-attempted on second sweep")
+	assert.Zero(t, embedder.callCount(),
+		"the endpoint was asked again about content it had already given its verdict on")
+
+	// The content changes, so the verdict is about a document this project no longer has.
+	_, werr := s.Write(context.Background(), "sess", "ns", "proj", "retry.md", "rewritten entirely", nil)
+	require.NoError(t, werr)
+	embedder.mu.Lock()
+	embedder.calls = 0
+	embedder.mu.Unlock()
+	s.reconcileProjectVectors(context.Background(), "ns", "proj")
+
+	assert.Equal(t, 1, embedder.callCount(), "the rewritten file was not handed in")
 	st = s.vectorForRead("ns", "proj")
 	require.NotNil(t, st)
 	_, found, _ := st.FileHash("retry.md")
-	assert.True(t, found, "file should be in vector store after successful retry")
+	assert.True(t, found, "file should be in vector store after the content changed")
 }

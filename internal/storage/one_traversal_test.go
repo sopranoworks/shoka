@@ -152,7 +152,7 @@ func TestTheScanReturnsWhatRecomputingTheNormWouldReturn(t *testing.T) {
 		stored[path] = vals
 		require.NoError(t, st.PutFileChunks(path, []byte(path), chunks))
 	}
-	s.concludeVectorPass("ns", "proj", 0)
+	s.concludeVectorPass("ns", "proj", 0, 0)
 
 	// The reference: every quantity re-derived from the raw values, in the producers'
 	// own order — ascending-index sums, one sqrt per vector, dot/(|a|·|b|).

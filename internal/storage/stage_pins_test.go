@@ -70,7 +70,7 @@ func stagePinCorpus(t *testing.T) *FSGitStorage {
 	index("meaning-only.md", 0.95, 2)
 	index("filler-a.md", 0.70, 3)
 	index("filler-b.md", 0.60, 4)
-	s.concludeVectorPass("ns", "proj", 0)
+	s.concludeVectorPass("ns", "proj", 0, 0)
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 	return s
 }
@@ -215,7 +215,7 @@ func TestADocumentOnlyTheWalkCanFindIsInTheRows(t *testing.T) {
 			[]document.Chunk{mustStoredChunk(t, p, 0,
 				document.Span{StartLine: 0, EndLine: 1}, pinConeVec(stagePinDims, 2, 0.8))}))
 	}
-	s.concludeVectorPass("ns", "proj", 0)
+	s.concludeVectorPass("ns", "proj", 0, 0)
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 
 	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", stageWalkQuery, "content", 10, "", "")
@@ -306,7 +306,7 @@ func TestTheAnswerStopsAtTheLimitAndTheWalkIsExemptFromIt(t *testing.T) {
 			[]document.Chunk{mustStoredChunk(t, p, 0, document.Span{StartLine: 0, EndLine: 1},
 				pinConeVec(stagePinDims, 2, 0.95-0.01*float64(i)))}))
 	}
-	s.concludeVectorPass("ns", "proj", 0)
+	s.concludeVectorPass("ns", "proj", 0, 0)
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 
 	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", stageLimitQuery, "content", limit, "", "")
@@ -413,7 +413,7 @@ func TestTheRowsAreInTheCorpusOwnOrderWhereTheScoreCannotSeparate(t *testing.T) 
 		_, werr := s.Write(ctx, "sess", "ns", "proj", p, text, nil)
 		require.NoError(t, werr)
 	}
-	s.concludeVectorPass("ns", "proj", 0)
+	s.concludeVectorPass("ns", "proj", 0, 0)
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 
 	markComplete(t, s)

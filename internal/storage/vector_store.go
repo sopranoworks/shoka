@@ -195,6 +195,29 @@ func (s *FSGitStorage) currentExtraMeta() map[string]string {
 type vecPassResult struct {
 	concluded bool
 	unindexed int
+	// neverReached is how many of this project's documents the pass NEVER LOOKED AT: it
+	// ended early — the endpoint had stopped serving — and these are the names it had
+	// not handed in when it did. Zero for every pass that considered every document.
+	//
+	// It is a SECOND COUNT beside unindexed and not a second spelling of it, because the
+	// two are different quantities of different things and neither can be derived from
+	// the other: a pass that finished over a corpus with two refused documents leaves
+	// `unindexed 2, neverReached 0`, and a pass that stopped after four of 113 leaves
+	// `unindexed 109, neverReached 106`. One number over both is what left a reader
+	// unable to tell a SHORT index from one that STOPPED BEING BUILT
+	// (progress/2026-09-08-what-the-sweep-stops-on.md §3, §5.4).
+	//
+	// A boolean *the pass stopped* was considered and rejected there: it asserts the
+	// conclusion where a count states the fact, and it says nothing about the size of
+	// what is unknown. The precedent for the pair is in this same struct — `concluded`
+	// sits beside `unindexed` for the same reason — and at the door, where `Degraded`
+	// sits beside `Unindexed`.
+	//
+	// A document that was handed in and whose vectors were still coming when the pass
+	// stopped was REACHED, and is not counted here; it is counted in unindexed, which
+	// the store does not hold it. That the work already dispatched for it is discarded
+	// and counted nowhere is a separate defect, recorded in open.md and not this one.
+	neverReached int
 }
 
 // vectorProjectReady reports whether a project's chunk index has completed its
@@ -310,17 +333,83 @@ func (s *FSGitStorage) WaitVectorReady(ctx context.Context, namespace, projectNa
 }
 
 // concludeVectorPass records that a sweep pass over this project is OVER and what it left:
-// how many of the project's documents the chunk index does not hold.
+// how many of the project's documents the chunk index does not hold, and how many the pass
+// never reached.
 //
-// It is the ONE place either fact is written. Every exit of reconcileProjectVectors that is
+// It is the ONE place any of the three facts is written. Every exit of reconcileProjectVectors that is
 // not a cancellation reaches it, so "the pass concluded" and "the pass finished everything"
 // stop being the same statement — which is what let an aborted sweep leave a waiter with
 // nothing to wait for (X) and a completed one report readiness over a corpus it knew was
 // short (AJ).
-func (s *FSGitStorage) concludeVectorPass(namespace, projectName string, unindexed int) {
+func (s *FSGitStorage) concludeVectorPass(namespace, projectName string, unindexed, neverReached int) {
 	key := projectKey(namespace, projectName)
 	s.vecStoreMu.Lock()
-	s.vecPass[key] = vecPassResult{concluded: true, unindexed: unindexed}
+	s.vecPass[key] = vecPassResult{concluded: true, unindexed: unindexed, neverReached: neverReached}
+	s.vecStoreMu.Unlock()
+}
+
+// vectorNeverReached reads back what the last concluded pass never looked at.
+//
+// Its readers are the write path's recount — which re-establishes the shortfall outside a
+// pass and must not overwrite what a pass established about its own reach — and the pins
+// that assert the two counts are distinguishable. Both run on the vector worker's own
+// goroutine or in a test that owns the store, so the read and the write around it are not
+// concurrent with a pass.
+func (s *FSGitStorage) vectorNeverReached(namespace, projectName string) int {
+	key := projectKey(namespace, projectName)
+	s.vecStoreMu.Lock()
+	defer s.vecStoreMu.Unlock()
+	return s.vecPass[key].neverReached
+}
+
+// recordVerdict remembers that the endpoint answered about this document's content and
+// its answer was not a vector. The document is not handed in again until its content
+// changes.
+//
+// The hash is the SAME content hash the store keeps for a document it holds
+// (PutFileChunks), so the skip this feeds is the skip the sweep already applies to an
+// unchanged indexed file, applied to a file the index does not hold.
+func (s *FSGitStorage) recordVerdict(namespace, projectName, rel string, hash []byte) {
+	key := projectKey(namespace, projectName)
+	s.vecStoreMu.Lock()
+	byPath := s.vecVerdict[key]
+	if byPath == nil {
+		byPath = make(map[string]string)
+		s.vecVerdict[key] = byPath
+	}
+	byPath[rel] = string(hash)
+	s.vecStoreMu.Unlock()
+}
+
+// verdictStands reports whether the endpoint has already given its verdict on exactly
+// this content of exactly this document.
+func (s *FSGitStorage) verdictStands(namespace, projectName, rel string, hash []byte) bool {
+	key := projectKey(namespace, projectName)
+	s.vecStoreMu.Lock()
+	defer s.vecStoreMu.Unlock()
+	got, ok := s.vecVerdict[key][rel]
+	return ok && got == string(hash)
+}
+
+// forgetVerdict drops one document's verdict: it was written, or it left the corpus.
+func (s *FSGitStorage) forgetVerdict(namespace, projectName, rel string) {
+	key := projectKey(namespace, projectName)
+	s.vecStoreMu.Lock()
+	if byPath := s.vecVerdict[key]; byPath != nil {
+		delete(byPath, rel)
+	}
+	s.vecStoreMu.Unlock()
+}
+
+// forgetVerdicts drops a project's whole verdict record. It is called wherever the
+// project's STORE is discarded, because the record is only as good as the conditions the
+// store was built under: a reconfiguration that changes the model, the provider, the
+// bound or the schema makes every one of those answers an answer from a different
+// endpoint, and re-embedding everything is what firstDiff already decided.
+func (s *FSGitStorage) forgetVerdicts(namespace, projectName string) {
+	key := projectKey(namespace, projectName)
+	s.vecStoreMu.Lock()
+	delete(s.vecVerdict, key)
 	s.vecStoreMu.Unlock()
 }
 
@@ -358,6 +447,13 @@ func (s *FSGitStorage) transferVectorReady(oldNs, oldProj, newNs, newProj string
 		// short by n for the old key is short by the same n for the new one.
 		s.vecPass[newKey] = was
 	}
+	// So do the endpoint's verdicts, and for the same reason again: the documents are
+	// the same documents under a new project key, and an endpoint that refused their
+	// content refuses it under either name.
+	if v, ok := s.vecVerdict[oldKey]; ok {
+		delete(s.vecVerdict, oldKey)
+		s.vecVerdict[newKey] = v
+	}
 	s.vecStoreMu.Unlock()
 }
 
@@ -393,6 +489,10 @@ func (s *FSGitStorage) discardAllVectorStores() {
 			_ = st.Close()
 		}
 		delete(s.vecStores, key)
+		// The endpoint's verdicts go with the stores they were recorded beside: this
+		// runs on a MODEL CHANGE, and what one model would not embed says nothing
+		// about what another will.
+		delete(s.vecVerdict, key)
 	}
 }
 
@@ -541,6 +641,12 @@ func (s *FSGitStorage) removeVectorFile(namespace, projectName string) {
 		_ = old.Close()
 		delete(s.vecStores, key)
 	}
+	// Every discard reaches here — a changed build condition, an unreadable store, a
+	// model mismatch — and the endpoint's verdicts are discarded with it. That is what
+	// invalidates the record: it is only as good as the conditions the answers were
+	// given under, and firstDiff has already decided that a change to any of them
+	// re-embeds everything.
+	delete(s.vecVerdict, key)
 	s.vecStoreMu.Unlock()
 	if err := os.Remove(s.vectorPath(namespace, projectName)); err != nil && !os.IsNotExist(err) {
 		s.log().Warn("vector index file remove failed",
@@ -554,6 +660,9 @@ func (s *FSGitStorage) vectorDelete(namespace, projectName, rel string) {
 	if !s.VectorConfigured() {
 		return
 	}
+	// The document is gone from the working tree, so any verdict the endpoint gave on
+	// its content is about a document this project no longer has.
+	s.forgetVerdict(namespace, projectName, rel)
 	st := s.vectorForRead(namespace, projectName)
 	if st == nil {
 		return
@@ -605,8 +714,14 @@ func (s *FSGitStorage) VectorCounters() (enqueued, dropped, embedded, failedEmbe
 // VectorSweepRuns returns the number of vector reconcile passes.
 func (s *FSGitStorage) VectorSweepRuns() int64 { return s.vecSweepRuns.Load() }
 
-// VectorSweepAborts returns the number of project sweeps aborted early due to
-// consecutive embedding failures (circuit breaker).
+// VectorSweepAborts returns the number of project passes that ENDED EARLY because the
+// endpoint had stopped serving — the sweep asked the role's door and it said so.
+//
+// Until 2026-09-08 it counted a different thing: a pass abandoned after three consecutive
+// files failed, whatever they failed of. Five kinds of failure of four different kinds of
+// cause reached that count — the endpoint's health, the operator's configuration, one
+// document's content, and the project's own store — and stopping was the right response
+// to exactly one of them (progress/2026-09-08-what-the-sweep-stops-on.md §1.2).
 func (s *FSGitStorage) VectorSweepAborts() int64 { return s.vecSweepAborts.Load() }
 
 // notifyVecProgress broadcasts that a vector worker counter changed: it closes
@@ -811,6 +926,17 @@ func (s *FSGitStorage) vectorWrite(ctx context.Context, namespace, projectName s
 		narrowLayout, narrowVecs, nerr := s.embedNarrowed(ctx, cfg, chunks, err)
 		if nerr != nil {
 			s.vecFailedEmbed.Add(1)
+			// Which of the two classes this is decides whether the document is ever
+			// handed in again unchanged, and the reading is ASKED rather than
+			// repeated here: llm.Served answers whether the endpoint gave a verdict
+			// on this request or never served it. A verdict is remembered by content
+			// — the same request would get the same answer, so paying the derived
+			// width and three narrowing attempts for it every five minutes buys
+			// nothing. A request that was NOT SERVED is remembered by nothing and the
+			// next pass hands it in again, exactly as before 2026-09-08.
+			if llm.Served(nerr) {
+				s.recordVerdict(namespace, projectName, rel, contentHash(content))
+			}
 			return 0, nerr
 		}
 		layout, vecs = narrowLayout, narrowVecs
@@ -845,6 +971,12 @@ func (s *FSGitStorage) vectorWrite(ctx context.Context, namespace, projectName s
 		}, windows, "", ch.Closed)
 		if scErr != nil {
 			s.vecFailedEmbed.Add(1)
+			// A span the store refuses is a fact about THIS document's content and
+			// nothing else: the vectors came back, and the chunk they are of will be
+			// refused identically for as long as the file says what it says. It is
+			// remembered like a verdict — the endpoint is not asked about it, because
+			// the endpoint is not what refused it.
+			s.recordVerdict(namespace, projectName, rel, contentHash(content))
 			return dims, fmt.Errorf("vectorindex: chunk %d of %q: %w", ch.Ordinal, rel, scErr)
 		}
 		cvs = append(cvs, sc)
@@ -876,6 +1008,9 @@ func (s *FSGitStorage) vectorWrite(ctx context.Context, namespace, projectName s
 		s.vecFailedEmbed.Add(1)
 		return dims, err
 	}
+	// It is in the index, so whatever the endpoint once said about it is spent: the
+	// hash the store now holds is what decides whether it is handed in again.
+	s.forgetVerdict(namespace, projectName, rel)
 	s.vecEmbedded.Add(1)
 	return dims, nil
 }
