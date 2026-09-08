@@ -278,7 +278,8 @@ type JudgeConfig struct {
 	RequestTimeout time.Duration
 	// Writer is the chat model that writes the hypothetical answer, and it is filled
 	// for the `self` provider alone: the resolved CHAT configuration with the rerank
-	// block's own provider, address and model laid over it.
+	// block's own provider laid over it, and its own address and model — which are
+	// required and never the chat model's — put in place of them.
 	//
 	// It is the resolved one and not the raw block, deliberately. llm.NewClient ends by
 	// sizing the chat pool from cfg.InFlight, so building the writer from a
@@ -303,31 +304,56 @@ func (jc JudgeConfig) judgeModel() string {
 // PROVIDER's argued default, llm.DefaultRankInFlight, resolved HERE like the other two
 // roles' counts; the ceiling is `librarian.request_timeout`, the same one the chat role
 // takes — the operator's patience is one number for every request on the path.
+//
+// It also holds the two resolutions of internal/config's rerank rule (validateRerank,
+// 2026-09-08) — the only two an absent key still has, both of them a chat block's value
+// standing in for a rerank one, and each of them reached only when that function has
+// already decided the key may be absent.
 func (o *Owner) ResolveJudge(cfg *config.Config) JudgeConfig {
 	prov := cfg.Librarian.ResolvedRerankProvider()
+	url := strings.TrimSpace(cfg.Librarian.RerankURL)
+	model := strings.TrimSpace(cfg.Librarian.RerankModel)
 	var writer llm.LLMConfig
-	if prov == llm.RankProviderSelf {
-		// The chat block, resolved, with this provider's own keys over it.
-		// rerank_chat_provider, rerank_url and rerank_model are the WRITER's here —
-		// each absent means "the chat model's own", which is the asymmetry
-		// internal/config's RerankChatProvider argues: the parent's `provider` names
-		// a chat style, and a chat style is exactly what the writer wants.
+	switch prov {
+	case llm.RankProviderSelf:
+		// The chat block, resolved, with this provider's own keys over it — and the
+		// address and the model are laid over it UNCONDITIONALLY, because they are
+		// required (internal/config, validateRerank) and because inheriting them is
+		// exactly what this stopped doing on 2026-09-08. What is still inherited is
+		// the STYLE: rerank_chat_provider absent means the chat provider's, which is
+		// the asymmetry internal/config's RerankChatProvider argues — the parent's
+		// `provider` names a chat style, and a chat style is what the writer wants.
+		//
+		// Everything else of the chat block is carried on purpose: the in-flight
+		// count, the ceiling, the temperature. llm.NewClient ends by sizing the chat
+		// pool from cfg.InFlight, so building the writer from a block whose count was
+		// left at zero would silently reset the operator's `librarian.in_flight`.
 		writer = o.Resolve(cfg)
 		if p := strings.TrimSpace(cfg.Librarian.RerankChatProvider); p != "" {
 			writer.Provider = p
 		}
-		if u := strings.TrimSpace(cfg.Librarian.RerankURL); u != "" {
-			writer.BaseURL = u
+		writer.BaseURL = url
+		writer.Model = model
+	case llm.RankProviderGoogle:
+		// The one ranking provider that is also this deployment's possible chat
+		// vendor. When it is — `librarian.provider: gemini`, one vendor with two key
+		// names in this tree — an absent address or model means the chat block's own,
+		// which is the second half of internal/config's rule and lives here because
+		// resolution is what this function is. When it is not that vendor, both keys
+		// were required at load and there is nothing to fall back to.
+		chat := o.Resolve(cfg)
+		if url == "" {
+			url = strings.TrimSpace(chat.BaseURL)
 		}
-		if m := strings.TrimSpace(cfg.Librarian.RerankModel); m != "" {
-			writer.Model = m
+		if model == "" {
+			model = strings.TrimSpace(chat.Model)
 		}
 	}
 	return JudgeConfig{
 		Writer:         writer,
 		Provider:       prov,
-		URL:            strings.TrimSpace(cfg.Librarian.RerankURL),
-		Model:          strings.TrimSpace(cfg.Librarian.RerankModel),
+		URL:            url,
+		Model:          model,
 		Project:        strings.TrimSpace(cfg.Librarian.RerankProject),
 		PassageTokens:  cfg.Librarian.RerankInputTokens,
 		InFlight:       inFlightOr(cfg.Librarian.RerankInFlight, llm.DefaultRankInFlight(prov)),
