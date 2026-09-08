@@ -85,7 +85,7 @@ func TestSearchFilesHybrid(t *testing.T) {
 	putVec("semantic.md", "conceptually the same theme entirely", []float64{1, 0, 0, 0}) // cos 1.0
 	putVec("offtopic.md", "nothing whatsoever to do with it", []float64{0, 0, 0, 1})     // cos 0.0
 	// notembedded.md: intentionally no chunks.
-	s.concludeVectorPass("ns", "proj", 0) // vectors populated directly; mark ready
+	s.concludeVectorPass("ns", "proj", 0, 0) // vectors populated directly; mark ready
 
 	// semantic.md and notembedded.md tie on the fused score, and NEITHER carries a date
 	// in its name — so the rule's second step decides between them, from the record.

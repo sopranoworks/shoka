@@ -49,7 +49,7 @@ func TestATermOnlyRowCarriesTheCosineMeasuredForIt(t *testing.T) {
 	// STORED, which is what makes its missing similarity a defect rather than an
 	// honest absence.
 	putVec("lamp.md", "the lantern hangs quietly here", []float64{0, 0, 0, 1})
-	s.concludeVectorPass("ns", "proj", 0)
+	s.concludeVectorPass("ns", "proj", 0, 0)
 	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
 	markComplete(t, s)
 

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -19,11 +20,12 @@ import (
 //
 // Two halves of one fault, and the fault is that both READ AS PROGRESS:
 //
-//   - a sweep that aborts after vectorSweepConsecFailLimit consecutive failures and
-//     returns before it marks the project ready leaves WaitVectorReady waiting for a
-//     readiness that can never arrive. In a deployment the periodic sweep aborts
-//     identically every pass and hybrid search says "Semantic index is still building"
-//     for the life of the project.
+//   - a sweep that ends a project's pass early and returns before it marks the
+//     project ready leaves WaitVectorReady waiting for a readiness that can never arrive.
+//     In a deployment the periodic sweep ends identically every pass and hybrid search
+//     says "Semantic index is still building" for the life of the project. (A pass ends
+//     early when the endpoint has stopped serving; the fault is an exit that concludes
+//     nothing, whichever exit it is.)
 //   - a sweep that COMPLETES and marks the project ready whatever failed, while
 //     Degraded's four conditions do not include a document that failed to embed. So a
 //     build ends ready=true with a document missing, and every ranking after it is
@@ -47,6 +49,10 @@ type refusingEmbedder struct {
 
 	mu    sync.Mutex
 	calls int
+	// stopped is what the door reports: nil is an endpoint that is serving, however
+	// many of its answers are refusals.
+	stopped error
+	since   time.Time
 }
 
 func (e *refusingEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
@@ -65,7 +71,28 @@ func (e *refusingEmbedder) Embed(_ context.Context, text string) (*vector.Evalua
 	return vector.New(vec)
 }
 
-var _ llm.Embedder = (*refusingEmbedder)(nil)
+// Holding is the door the sweep asks. A refusingEmbedder is ANSWERING by default — a
+// refusal is an endpoint being used — so it says it has not stopped serving unless a test
+// tells it otherwise, which is the distinction the pass's one early end now rests on.
+func (e *refusingEmbedder) Holding() (llm.Failing, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stopped == nil {
+		return llm.Failing{}, false
+	}
+	return llm.Failing{Since: e.since, Cause: e.stopped}, true
+}
+
+func (e *refusingEmbedder) stopServing(cause error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.stopped, e.since = cause, time.Now()
+}
+
+var (
+	_ llm.Embedder = (*refusingEmbedder)(nil)
+	_ llm.Held     = (*refusingEmbedder)(nil)
+)
 
 // notWholeDocs is a corpus of `n` documents about one subject, of which the ones named in
 // `mark` carry an extra word an embedder can be told to refuse. Every document shares the
@@ -119,31 +146,58 @@ func sweepOnce(t *testing.T, s *FSGitStorage) int {
 
 // A project whose files cannot be embedded makes WaitVectorReady RETURN.
 //
-// The break this exists for is an aborted pass returning before
-// it concludes anything. Under it this test does not fail with a wrong number — it fails
-// by running to its own 60-second bound, which is what every caller of this wait would
-// have to budget for.
+// The break this exists for is a pass that ends early returning
+// before it concludes anything. Under it this test does not fail with a wrong number — it
+// fails by running to its own 60-second bound, which is what every caller of this wait
+// would have to budget for.
+//
+// The early end is posed as the endpoint's DOOR saying it has stopped, which is the
+// condition that ends a pass early. An endpoint that REFUSES everything is not an
+// endpoint that has stopped serving: it answers every request, so the pass walks the
+// whole corpus and ends ordinarily, and a count of consecutive failures plays no part.
+// The subject is that the wait returns, and it returns the shortfall: it was never
+// about which exit ends the pass, only that every exit concludes.
 func TestAnAbortedSweepLetsTheWaiterGoAndSaysWhatItLeft(t *testing.T) {
+	files := notWholeDocs(5, nil)
+	e := &refusingEmbedder{dims: 4}
+	e.stopServing(errors.New("dial tcp 127.0.0.1:1: connect: connection refused"))
+	s := notWholeStore(t, e, files)
+
+	short := sweepOnce(t, s)
+
+	// The fixture, before the number is read: this must be the pass that ENDS EARLY and
+	// not an ordinary pass that happened to fail everything.
+	require.EqualValues(t, 1, s.VectorSweepAborts(),
+		"the pass did not end early, so this asserts nothing about the pass that returns early")
+	_, _, embedded, _, _, _ := s.VectorCounters()
+	require.Zero(t, embedded, "a document was stored by an endpoint that refuses everything")
+
+	assert.Equal(t, len(files), short,
+		"the wait returned, but not with the shortfall: the pass stopped at its first file and "+
+			"the files it never reached are missing too")
+	assert.True(t, s.vectorProjectReady("ns", "proj"),
+		"the pass concluded, so the project is no longer 'still building' — which is the sentence "+
+			"a deployment used to read for the life of the project")
+}
+
+// The complement of the test above: an endpoint that
+// REFUSES everything does not end a pass at all. It is answering — a refusal is an
+// endpoint being used — so the pass walks the whole corpus, hands every document in, and
+// concludes short by all of them.
+func TestAnEndpointThatRefusesEverythingStillFinishesThePass(t *testing.T) {
 	files := notWholeDocs(5, nil)
 	s := notWholeStore(t, &refusingEmbedder{dims: 4}, files)
 
 	short := sweepOnce(t, s)
 
-	// The fixture, before the number is read: this must be the ABORT and not an
-	// ordinary pass that happened to fail everything.
-	require.EqualValues(t, 1, s.VectorSweepAborts(),
-		"the sweep did not abort, so this asserts nothing about the pass that returns early")
-	_, _, embedded, failed, _, _ := s.VectorCounters()
-	require.Zero(t, embedded, "a document was stored by an endpoint that refuses everything")
-	require.EqualValues(t, vectorSweepConsecFailLimit, failed,
-		"the pass did not stop at the consecutive-failure limit")
-
-	assert.Equal(t, len(files), short,
-		"the wait returned, but not with the shortfall: the pass stopped after %d failures and "+
-			"the files it never reached are missing too", vectorSweepConsecFailLimit)
-	assert.True(t, s.vectorProjectReady("ns", "proj"),
-		"the pass concluded, so the project is no longer 'still building' — which is the sentence "+
-			"a deployment used to read for the life of the project")
+	assert.Zero(t, s.VectorSweepAborts(),
+		"the pass was abandoned by a rule that counts refusals, over an endpoint that answered every one")
+	assert.Equal(t, len(files), short)
+	assert.Zero(t, s.vectorNeverReached("ns", "proj"),
+		"the pass reported documents it never looked at, having looked at all of them")
+	_, _, _, failed, _, _ := s.VectorCounters()
+	assert.EqualValues(t, len(files), failed,
+		"the pass stopped before the corpus: only %d of %d documents were handed in", failed, len(files))
 }
 
 // A project with one failed document is distinguishable from a whole one, at the
