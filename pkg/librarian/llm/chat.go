@@ -49,7 +49,7 @@ type pooledClient struct {
 // that does not is not made to look as if it had it — the same rule queued applies to a
 // provider's array input.
 func pooled(inner Client) Client {
-	base := pooledClient{inner: inner, door: chatPool.door()}
+	base := pooledClient{inner: inner, door: chatPool.door(serviceOf)}
 	if w, ok := inner.(ContextWindower); ok {
 		return &pooledWindowClient{pooledClient: base, window: w}
 	}
@@ -62,6 +62,11 @@ func (c *pooledClient) CreateMessage(ctx context.Context, params CreateMessagePa
 	})
 	return h.Resolve(ctx)
 }
+
+// Holding implements Held: whether the chat endpoint has stopped serving. A caller that
+// asks before submitting can answer now instead of spending a ceiling to learn what the
+// pool already measured.
+func (c *pooledClient) Holding() (Failing, bool) { return c.door.holding() }
 
 // Close retires this client's door: a step still queued through it fails without being
 // sent, nothing more is accepted through it, and what was in flight finishes. It is the

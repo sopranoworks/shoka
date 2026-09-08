@@ -59,12 +59,25 @@ func (r *recordingEmbedder) Embed(ctx context.Context, text string) (*vector.Eva
 }
 
 // testPool is a pool of the test's own, closed at cleanup, with one door open on it.
+//
+// Its door reads every outcome as THE ENDPOINT SERVING (alwaysServed), which is what
+// these pins were written against and what they still assert: they are about the bound,
+// the arrival order, withdrawal, retirement and shutdown, and none of them is about an
+// endpoint's health. A door that read a stand-in's plain error as "not served" would
+// retry it and hold the pool, which would change what
+// TestPool_AFailedJobFreesItsConsumer counts without changing what it means to assert.
+// The holding pins open their own doors with their own readings (holding_test.go), and
+// the wiring pins go through the constructors, which supply the real one (serviceOf).
 func testPool(t *testing.T, consumers int) (*pool, *door) {
 	t.Helper()
 	p := newPool("embedding request", consumers)
 	t.Cleanup(p.close)
-	return p, p.door()
+	return p, p.door(alwaysServed)
 }
+
+// alwaysServed is the reading under which nothing ever holds: every outcome, error or
+// not, is the endpoint having answered.
+func alwaysServed(error) (endpointReading, time.Duration) { return endpointServed, 0 }
 
 // drive reads the stand-in's events on the test goroutine until `total` requests have
 // left, releasing one whenever the bound is full (or when nothing more can arrive), and
@@ -608,8 +621,8 @@ func TestPool_AFailedJobFreesItsConsumer(t *testing.T) {
 func TestPool_ARetiredClientsQueuedWorkFailsAndItsReplacementIsSent(t *testing.T) {
 	rec := newRecordingEmbedder()
 	p, _ := testPool(t, DefaultEmbedInFlight)
-	old := queued(rec, p.door())
-	replacement := queued(rec, p.door())
+	old := queued(rec, p.door(alwaysServed))
+	replacement := queued(rec, p.door(alwaysServed))
 
 	type done struct {
 		text string

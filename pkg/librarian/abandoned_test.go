@@ -253,10 +253,14 @@ func TestHolds_AnAbandonedAskRunsToCompletionAndLeavesNothing(t *testing.T) {
 			"be a different defect and must not be filed under this one", more, after-baseline)
 }
 
-// TestHolds_TheSDKRetryTurnsOneSlowFailureIntoThree measures what the transport
-// multiplies. The SDK's default MaxRetries is 2 — three attempts — and it retries a
-// 5xx, so a backend that is slow AND failing costs three generations for one Ask.
-func TestHolds_TheSDKRetryTurnsOneSlowFailureIntoThree(t *testing.T) {
+// TestHolds_OneSlowFailureCostsTwoGenerations measures what the transport multiplies.
+//
+// The retry policy is the dispatcher's: ONE further attempt of the same
+// request, in the pool's worker, where it is one decision for the three roles and can be
+// counted (pool.go, job.exec); the SDKs' own are off (WithMaxRetries(0)). So one Ask
+// against a slow, failing backend costs TWO generations: a transport multiplies what an
+// abandoned Ask costs.
+func TestHolds_OneSlowFailureCostsTwoGenerations(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "stand-in-placeholder")
 
 	var attempts atomic.Int32
@@ -282,7 +286,9 @@ func TestHolds_TheSDKRetryTurnsOneSlowFailureIntoThree(t *testing.T) {
 	n := attempts.Load()
 	t.Logf("one Ask against a slow, failing backend cost %d backend attempts in %v "+
 		"(%v of backend work each)", n, elapsed.Round(time.Millisecond), perAttempt)
-	require.EqualValues(t, 3, n,
-		"the SDK's retry policy is Shoka's, unstated: %d attempts, not the 3 measured. If "+
-			"this changed, the cost of one abandoned Ask changed with it", n)
+	require.EqualValues(t, 2, n,
+		"the retry policy in force is the dispatcher's one further attempt: %d attempts, not 2. "+
+			"Three would mean an SDK's own retries are back inside each of ours; one would mean "+
+			"nothing retries at all, and a slow backend's every failure would reach the caller "+
+			"on its first refusal", n)
 }
