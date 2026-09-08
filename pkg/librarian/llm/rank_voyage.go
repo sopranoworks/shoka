@@ -2,11 +2,7 @@ package llm
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/http"
-	"os"
-	"strings"
 )
 
 // The Voyage AI provider: the hosted reranker Anthropic's own documentation delegates
@@ -26,39 +22,49 @@ import (
 // of the rest are what this role wants.
 //
 // One request carries the whole list: the service scores each document on its own, so the
-// cross-encoder provider's one-pair form and re-read are not inherited.
+// cross-encoder provider's one-pair form and re-read are not inherited. Everything that
+// follows from that — the request, the scatter back into passage order, the refusals — is
+// the shared list path's (rank_list.go); what is HERE is the four things this wire is.
 
 const (
 	voyageRerankURL = "https://api.voyageai.com/v1/rerank"
-	// VoyageKeyEnv is the environment variable the Voyage provider reads its key from —
-	// the name Voyage's own documentation uses.
+	// VoyageKeyEnv is the environment variable the Voyage provider reads its key from at
+	// VOYAGE'S OWN endpoint — the name Voyage's own documentation uses. At an address
+	// the operator gave, RerankKeyEnv is read instead and this one is never touched:
+	// see rank_credential.go for the rule and why it is not the provider's to decide.
 	VoyageKeyEnv = "VOYAGE_API_KEY"
 )
 
 type voyageRanker struct {
 	url   string
 	model string
-	key   string
-	t     *rankTransport
+	cred  credential
 }
 
 // newVoyageRanker builds the provider. `rerank_model` is required (the service requires
 // it); `rerank_url` overrides the documented endpoint and is otherwise unset.
-func newVoyageRanker(cfg LLMConfig) (*voyageRanker, error) {
-	model := strings.TrimSpace(cfg.Model)
-	if model == "" {
-		return nil, errors.New("ranking provider voyage needs rerank_model: the service requires one (rerank-2.5, rerank-2.5-lite, …)")
+func newVoyageRanker(cfg LLMConfig) (*listRanker, error) {
+	model, err := requireModel(RankProviderVoyage, cfg.Model, "rerank-2.5, rerank-2.5-lite, …")
+	if err != nil {
+		return nil, err
 	}
-	u := strings.TrimSpace(cfg.BaseURL)
-	if u == "" {
-		u = voyageRerankURL
-	}
-	return &voyageRanker{
-		url:   u,
-		model: model,
-		key:   os.Getenv(VoyageKeyEnv),
-		t:     newRankTransport(RankProviderVoyage, cfg.RequestTimeout),
+	return &listRanker{
+		provider: RankProviderVoyage,
+		svc: &voyageRanker{
+			url:   endpointOr(cfg.BaseURL, voyageRerankURL),
+			model: model,
+			cred:  credentialFor(cfg, fromEnv(RankProviderVoyage, VoyageKeyEnv)),
+		},
+		t: newRankTransport(RankProviderVoyage, cfg.RequestTimeout),
 	}, nil
+}
+
+func (v *voyageRanker) endpoint() string { return v.url }
+
+func (v *voyageRanker) headers(ctx context.Context) (http.Header, error) { return v.cred.headers(ctx) }
+
+func (v *voyageRanker) body(query string, passages []string) any {
+	return map[string]any{"query": query, "documents": passages, "model": v.model}
 }
 
 type voyageReply struct {
@@ -68,26 +74,14 @@ type voyageReply struct {
 	} `json:"data"`
 }
 
-func (v *voyageRanker) rank(ctx context.Context, query string, passages []string) ([]float64, error) {
-	if v.key == "" {
-		return nil, &MissingCredentialError{Provider: RankProviderVoyage, Vars: []string{VoyageKeyEnv}}
-	}
-	body := map[string]any{"query": query, "documents": passages, "model": v.model}
+func (v *voyageRanker) read(raw []byte) ([]scoredAt, error) {
 	var reply voyageReply
-	if err := v.t.post(ctx, v.url, bearer(v.key), body, &reply); err != nil {
+	if err := decodeReply(RankProviderVoyage, raw, &reply); err != nil {
 		return nil, err
 	}
-	out := make([]float64, len(passages))
-	seen := make([]bool, len(passages))
-	for _, d := range reply.Data {
-		if d.Index < 0 || d.Index >= len(passages) || seen[d.Index] {
-			return nil, &RankError{Provider: RankProviderVoyage, StatusCode: http.StatusOK, Problem: fmt.Sprintf("index %d out of range or repeated for %d passages", d.Index, len(passages))}
-		}
-		seen[d.Index] = true
-		out[d.Index] = d.Score
-	}
-	if len(reply.Data) != len(passages) {
-		return nil, &RankError{Provider: RankProviderVoyage, StatusCode: http.StatusOK, Problem: fmt.Sprintf("scored %d passages of %d", len(reply.Data), len(passages))}
+	out := make([]scoredAt, len(reply.Data))
+	for i, d := range reply.Data {
+		out[i] = scoredAt{At: d.Index, Value: d.Score}
 	}
 	return out, nil
 }

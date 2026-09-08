@@ -2,11 +2,7 @@ package llm
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/http"
-	"os"
-	"strings"
 )
 
 // The Cohere provider: Cohere's hosted reranker, a service with no host of the operator's
@@ -22,39 +18,47 @@ import (
 // (https://github.com/cohere-ai/cohere-python).
 //
 // One request carries the whole list; the cross-encoder provider's one-pair form and
-// re-read are not inherited.
+// re-read are not inherited. The middle — the request, the scatter back into passage
+// order, the refusals — is the shared list path's (rank_list.go).
 
 const (
 	cohereRerankURL = "https://api.cohere.com/v2/rerank"
-	// CohereKeyEnv is the environment variable the Cohere provider reads its key from —
-	// the name Cohere's SDKs read.
+	// CohereKeyEnv is the environment variable the Cohere provider reads its key from at
+	// COHERE'S OWN endpoint — the name Cohere's SDKs read. At an address the operator
+	// gave, RerankKeyEnv is read instead (rank_credential.go).
 	CohereKeyEnv = "CO_API_KEY"
 )
 
 type cohereRanker struct {
 	url   string
 	model string
-	key   string
-	t     *rankTransport
+	cred  credential
 }
 
 // newCohereRanker builds the provider. `rerank_model` is required (the service requires
 // it); `rerank_url` overrides the documented endpoint and is otherwise unset.
-func newCohereRanker(cfg LLMConfig) (*cohereRanker, error) {
-	model := strings.TrimSpace(cfg.Model)
-	if model == "" {
-		return nil, errors.New("ranking provider cohere needs rerank_model: the service requires one (rerank-v3.5, rerank-v4.0-pro, …)")
+func newCohereRanker(cfg LLMConfig) (*listRanker, error) {
+	model, err := requireModel(RankProviderCohere, cfg.Model, "rerank-v3.5, rerank-v4.0-pro, …")
+	if err != nil {
+		return nil, err
 	}
-	u := strings.TrimSpace(cfg.BaseURL)
-	if u == "" {
-		u = cohereRerankURL
-	}
-	return &cohereRanker{
-		url:   u,
-		model: model,
-		key:   os.Getenv(CohereKeyEnv),
-		t:     newRankTransport(RankProviderCohere, cfg.RequestTimeout),
+	return &listRanker{
+		provider: RankProviderCohere,
+		svc: &cohereRanker{
+			url:   endpointOr(cfg.BaseURL, cohereRerankURL),
+			model: model,
+			cred:  credentialFor(cfg, fromEnv(RankProviderCohere, CohereKeyEnv)),
+		},
+		t: newRankTransport(RankProviderCohere, cfg.RequestTimeout),
 	}, nil
+}
+
+func (c *cohereRanker) endpoint() string { return c.url }
+
+func (c *cohereRanker) headers(ctx context.Context) (http.Header, error) { return c.cred.headers(ctx) }
+
+func (c *cohereRanker) body(query string, passages []string) any {
+	return map[string]any{"model": c.model, "query": query, "documents": passages}
 }
 
 type cohereReply struct {
@@ -64,26 +68,14 @@ type cohereReply struct {
 	} `json:"results"`
 }
 
-func (c *cohereRanker) rank(ctx context.Context, query string, passages []string) ([]float64, error) {
-	if c.key == "" {
-		return nil, &MissingCredentialError{Provider: RankProviderCohere, Vars: []string{CohereKeyEnv}}
-	}
-	body := map[string]any{"model": c.model, "query": query, "documents": passages}
+func (c *cohereRanker) read(raw []byte) ([]scoredAt, error) {
 	var reply cohereReply
-	if err := c.t.post(ctx, c.url, bearer(c.key), body, &reply); err != nil {
+	if err := decodeReply(RankProviderCohere, raw, &reply); err != nil {
 		return nil, err
 	}
-	out := make([]float64, len(passages))
-	seen := make([]bool, len(passages))
-	for _, r := range reply.Results {
-		if r.Index < 0 || r.Index >= len(passages) || seen[r.Index] {
-			return nil, &RankError{Provider: RankProviderCohere, StatusCode: http.StatusOK, Problem: fmt.Sprintf("index %d out of range or repeated for %d passages", r.Index, len(passages))}
-		}
-		seen[r.Index] = true
-		out[r.Index] = r.Score
-	}
-	if len(reply.Results) != len(passages) {
-		return nil, &RankError{Provider: RankProviderCohere, StatusCode: http.StatusOK, Problem: fmt.Sprintf("scored %d passages of %d", len(reply.Results), len(passages))}
+	out := make([]scoredAt, len(reply.Results))
+	for i, r := range reply.Results {
+		out[i] = scoredAt{At: r.Index, Value: r.Score}
 	}
 	return out, nil
 }
