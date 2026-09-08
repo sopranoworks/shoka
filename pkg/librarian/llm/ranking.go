@@ -43,9 +43,18 @@ import (
 //
 // What the role holds for every provider: the pool (one ranking is one job), the passage
 // bound (`rerank_input_tokens`, boundPassage), the request ceiling (`request_timeout`,
-// rankTransport), typed statuses (RankError), and no retry of its own — the dispatcher's
-// retry is the only retry (progress/2026-09-07-the-dispatcher-retries.md), and nothing in
-// this role's request layer re-issues a request.
+// rankTransport), typed statuses (RankError), the credential rule (rank_credential.go),
+// and no retry of its own — the dispatcher's retry is the only retry
+// (progress/2026-09-07-the-dispatcher-retries.md), and nothing in this role's request
+// layer re-issues a request.
+//
+// And one thing more, added 2026-09-08: what "a service that scores a whole list in one
+// request" IS (rank_list.go). Three of the four providers are that service, and each
+// carried the same middle — the scatter of a reply's (index, score) pairs back into the
+// caller's order, the refusal of an index that was not sent or that repeats, the count
+// check, and the error wrapping around them. It is written once now; a provider supplies
+// its endpoint, its credential, its request body and the reading of its own reply, and
+// nothing else.
 
 // Ranker scores passages against a query: one score per passage, in the order the
 // passages were given, a higher score being more relevant. It is search.Judge's shape
@@ -154,6 +163,17 @@ var rankingPool = newPool("ranking", DefaultRankInFlight(RankProviderCrossEncode
 // the SDK-backed roles read theirs, from the environment, and its absence is reported by
 // the first ranking as a MissingCredentialError, which the health classifier reads as
 // auth_failed.
+//
+// **Which credential is one rule for every provider** (rank_credential.go): a documented
+// vendor endpoint carries that vendor's credential, and an address the operator gave —
+// cfg.BaseURL, `rerank_url` — carries the operator's, which may be none. Nothing here
+// reads the address to decide; the question is only whether one was given.
+//
+// What this constructor requires of a configuration is what a SERVICE cannot do without:
+// voyage and cohere a model, google a project, crossencoder an address. A Shoka
+// deployment is held to more than that — internal/config's validateRerank has the
+// operator state the address and the model for every provider — and these are the
+// library's own minima, for a caller of this module that is not a configuration file.
 func NewRanker(cfg LLMConfig) (Ranker, error) {
 	var inner rankProvider
 	var err error

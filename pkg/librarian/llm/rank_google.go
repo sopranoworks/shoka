@@ -38,14 +38,22 @@ import (
 // (https://docs.cloud.google.com/docs/authentication/application-default-credentials, in
 // this order): the JSON file GOOGLE_APPLICATION_CREDENTIALS names; the file
 // `gcloud auth application-default login` writes; the attached service account of a
-// Google Cloud host. The project is `rerank_project` — configuration, not a secret, but
-// it is sent in a header and a path and it appears in no error this provider returns.
-// The token source is looked up on the first ranking, kept on success (it refreshes
-// itself), and looked up again after a failure, so a credential put in place after the
-// process started is found without a restart.
+// Google Cloud host. The token source is looked up on the first ranking, kept on success
+// (it refreshes itself), and looked up again after a failure, so a credential put in
+// place after the process started is found without a restart.
+//
+// **That is the credential at GOOGLE'S OWN endpoint.** At an address the operator gave,
+// the operator's key is read and the ADC lookup does not run at all — the one rule in
+// rank_credential.go, which this provider meets like the other three.
+//
+// The project is `rerank_project` — configuration, not a secret, but it is sent in a
+// header and a path and it appears in no error this provider returns. It is required
+// whatever the address, because `X-Goog-User-Project` is part of this wire.
 //
 // One request carries the whole list; the cross-encoder provider's one-pair form and
-// re-read are not inherited.
+// re-read are not inherited. The middle is the shared list path's (rank_list.go); what is
+// here is the wire — and the one thing that makes this wire its own, which is that its
+// reply names a record by an ID rather than by a position.
 
 const (
 	googleRankURL       = "https://discoveryengine.googleapis.com/v1/projects/%s/locations/global/rankingConfigs/default_ranking_config:rank"
@@ -65,35 +73,36 @@ type googleRanker struct {
 	url     string
 	model   string
 	project string
-	t       *rankTransport
+	cred    credential
 
 	mu  sync.Mutex
 	src oauth2.TokenSource
 }
 
 // newGoogleRanker builds the provider. `rerank_project` is required — the endpoint is
-// under the project and the request is billed to it; `rerank_model` is optional and
-// omitted from the request when empty so the service's default applies; `rerank_url`
-// overrides the documented endpoint (a proxy) and is otherwise the one built from the
-// project.
-func newGoogleRanker(cfg LLMConfig) (*googleRanker, error) {
+// under the project and the request is billed to it; `rerank_model` is optional to this
+// constructor and omitted from the request when empty so the service's default applies;
+// `rerank_url` overrides the documented endpoint (a proxy) and is otherwise the one built
+// from the project.
+func newGoogleRanker(cfg LLMConfig) (*listRanker, error) {
 	project := strings.TrimSpace(cfg.Project)
 	if project == "" {
 		return nil, errors.New("ranking provider google needs rerank_project: the Google Cloud project the Ranking API is called under")
 	}
-	u := strings.TrimSpace(cfg.BaseURL)
-	if u == "" {
-		u = fmt.Sprintf(googleRankURL, url.PathEscape(project))
-	}
-	return &googleRanker{
-		url:     u,
+	g := &googleRanker{
+		url:     endpointOr(cfg.BaseURL, fmt.Sprintf(googleRankURL, url.PathEscape(project))),
 		model:   strings.TrimSpace(cfg.Model),
 		project: project,
-		t:       newRankTransport(RankProviderGoogle, cfg.RequestTimeout),
+	}
+	g.cred = credentialFor(cfg, g.token)
+	return &listRanker{
+		provider: RankProviderGoogle,
+		svc:      g,
+		t:        newRankTransport(RankProviderGoogle, cfg.RequestTimeout),
 	}, nil
 }
 
-// token is the bearer token for one request.
+// token is the bearer token for one request, at Google's own endpoint.
 func (g *googleRanker) token(ctx context.Context) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -114,23 +123,25 @@ func (g *googleRanker) token(ctx context.Context) (string, error) {
 	return tok.AccessToken, nil
 }
 
+func (g *googleRanker) endpoint() string { return g.url }
+
+// headers are the credential's, plus the project the request is billed to, which is part
+// of this wire and not of the credential.
+func (g *googleRanker) headers(ctx context.Context) (http.Header, error) {
+	h, err := g.cred.headers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	h.Set("X-Goog-User-Project", g.project)
+	return h, nil
+}
+
 type googleRecord struct {
 	ID      string `json:"id"`
 	Content string `json:"content,omitempty"`
 }
 
-type googleReply struct {
-	Records []struct {
-		ID    string  `json:"id"`
-		Score float64 `json:"score"`
-	} `json:"records"`
-}
-
-func (g *googleRanker) rank(ctx context.Context, query string, passages []string) ([]float64, error) {
-	tok, err := g.token(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (g *googleRanker) body(query string, passages []string) any {
 	records := make([]googleRecord, len(passages))
 	for i, p := range passages {
 		records[i] = googleRecord{ID: strconv.Itoa(i), Content: p}
@@ -144,24 +155,33 @@ func (g *googleRanker) rank(ctx context.Context, query string, passages []string
 	if g.model != "" {
 		body["model"] = g.model
 	}
-	h := bearer(tok)
-	h.Set("X-Goog-User-Project", g.project)
+	return body
+}
+
+type googleReply struct {
+	Records []struct {
+		ID    string  `json:"id"`
+		Score float64 `json:"score"`
+	} `json:"records"`
+}
+
+// read turns this service's record ids back into the positions they were sent as. The id
+// is the only thing about this reply that is not shared: an id that is not a number is
+// not one of the ids sent, and it is refused here because nothing else knows how this
+// service names a record.
+func (g *googleRanker) read(raw []byte) ([]scoredAt, error) {
 	var reply googleReply
-	if err := g.t.post(ctx, g.url, h, body, &reply); err != nil {
+	if err := decodeReply(RankProviderGoogle, raw, &reply); err != nil {
 		return nil, err
 	}
-	out := make([]float64, len(passages))
-	seen := make([]bool, len(passages))
-	for _, r := range reply.Records {
-		i, convErr := strconv.Atoi(r.ID)
-		if convErr != nil || i < 0 || i >= len(passages) || seen[i] {
-			return nil, &RankError{Provider: RankProviderGoogle, StatusCode: http.StatusOK, Problem: fmt.Sprintf("record id %q is not one of the %d sent, or is repeated", r.ID, len(passages))}
+	out := make([]scoredAt, len(reply.Records))
+	for i, r := range reply.Records {
+		at, err := strconv.Atoi(r.ID)
+		if err != nil {
+			return nil, &RankError{Provider: RankProviderGoogle, StatusCode: http.StatusOK,
+				Problem: fmt.Sprintf("record id %q is not one of the ids sent", r.ID)}
 		}
-		seen[i] = true
-		out[i] = r.Score
-	}
-	if len(reply.Records) != len(passages) {
-		return nil, &RankError{Provider: RankProviderGoogle, StatusCode: http.StatusOK, Problem: fmt.Sprintf("scored %d passages of %d", len(reply.Records), len(passages))}
+		out[i] = scoredAt{At: at, Value: r.Score}
 	}
 	return out, nil
 }

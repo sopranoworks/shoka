@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 )
 
@@ -21,11 +20,14 @@ import (
 //   - the ONE-PAIR-PER-REQUEST form and the VERIFICATION RE-READ (rank, verify), both
 //     measured on llama-server and argued from its source, and neither carried to a
 //     service that scores a list in one call;
-//   - the pool default of ONE (DefaultRankInFlight), argued from the same family's decode;
-//   - a credential that is OPTIONAL, because most such servers run without one: the
-//     Authorization header is sent when CrossEncoderKeyEnv is set (llama.cpp's
-//     `--api-key`, vLLM's `--api-key`) and omitted when it is not, which is what every
-//     deployment that has set `rerank_url` since 2026-08-07 does.
+//   - the pool default of ONE (DefaultRankInFlight), argued from the same family's decode.
+//
+// Its CREDENTIAL used to be here too — optional, because most such servers run without
+// one — and since 2026-09-08 that is the ROLE's rule for every provider at an address the
+// operator gave (rank_credential.go, RerankKeyEnv): the Authorization header is sent when
+// the key is set (llama.cpp's `--api-key`, vLLM's `--api-key`) and omitted when it is not,
+// which is what every deployment that has set `rerank_url` since 2026-08-07 does. This
+// provider is simply always on that arm, because it has no other endpoint to be at.
 //
 // # What the measurements established, and what they did not
 //
@@ -61,17 +63,10 @@ import (
 // queueing rather than speed; and the pool is what keeps two of this process's rankings
 // from occupying two slots at once (DefaultRankInFlight).
 
-// CrossEncoderKeyEnv is the environment variable the cross-encoder provider reads its
-// bearer key from. Optional: absent, no Authorization header is sent. It is Shoka's name
-// rather than a server's because the family has no common one (llama.cpp reads
-// LLAMA_API_KEY for its OWN flag; vLLM has VLLM_API_KEY; TEI has none), and what it
-// authenticates is Shoka's request to whichever of them is configured.
-const CrossEncoderKeyEnv = "SHOKA_RERANK_API_KEY"
-
 type crossEncoderRanker struct {
 	url   string
 	model string
-	key   string
+	cred  credential
 	t     *rankTransport
 }
 
@@ -85,16 +80,15 @@ func newCrossEncoderRanker(cfg LLMConfig) (*crossEncoderRanker, error) {
 	return &crossEncoderRanker{
 		url:   u,
 		model: strings.TrimSpace(cfg.Model),
-		key:   os.Getenv(CrossEncoderKeyEnv),
-		t:     newRankTransport(RankProviderCrossEncoder, cfg.RequestTimeout),
+		// This provider has no documented endpoint, so `rerank_url` is required and
+		// the operator's arm of the credential rule is the only one it can be on:
+		// RerankKeyEnv when set, no Authorization header when not. That was this
+		// provider's peculiarity until 2026-09-08 and is now the role's rule
+		// (rank_credential.go) — the same one voyage, cohere and google meet at an
+		// address the operator gave.
+		cred: credentialFor(cfg, nil),
+		t:    newRankTransport(RankProviderCrossEncoder, cfg.RequestTimeout),
 	}, nil
-}
-
-func (c *crossEncoderRanker) headers() http.Header {
-	if c.key == "" {
-		return nil
-	}
-	return bearer(c.key)
 }
 
 type crossEncoderResult struct {
@@ -153,8 +147,12 @@ func (c *crossEncoderRanker) scorePair(ctx context.Context, query, passage strin
 	if c.model != "" {
 		body["model"] = c.model
 	}
+	h, err := c.cred.headers(ctx)
+	if err != nil {
+		return 0, err
+	}
 	var reply crossEncoderReply
-	if err := c.t.post(ctx, c.url, c.headers(), body, &reply); err != nil {
+	if err := c.t.post(ctx, c.url, h, body, &reply); err != nil {
 		return 0, err
 	}
 	if len(reply.Error) > 0 && string(reply.Error) != "null" {

@@ -124,6 +124,14 @@ func cohereReplyFor(body map[string]any) string {
 	return `{"id":"x","results":[` + strings.Join(parts, ",") + `],"meta":{}}`
 }
 
+// crossEncoderReplyForOnePair is the /v1/rerank family's reply to the one-pair request
+// that provider sends. It is here rather than in rank_crossencoder_test.go because the
+// credential rule is the ROLE's and its pin ranges over all four providers.
+func crossEncoderReplyForOnePair(body map[string]any) string {
+	docs := documents(body)
+	return fmt.Sprintf(`{"results":[{"index":0,"relevance_score":%g}]}`, scoreOf(docs[0]))
+}
+
 func googleReplyFor(body map[string]any) string {
 	docs := documents(body)
 	var parts []string
@@ -153,8 +161,10 @@ var hostedPassages = []string{"first c", "second a", "third b"}
 
 func TestVoyage_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder(t *testing.T) {
 	s := newHostedServer(t, voyageReplyFor)
-	const key = "voyage-key-that-must-not-leak"
-	t.Setenv(VoyageKeyEnv, key)
+	const key = "operator-key-that-must-not-leak"
+	const vendorKey = "voyage-key-that-must-not-leak"
+	t.Setenv(RerankKeyEnv, key)
+	t.Setenv(VoyageKeyEnv, vendorKey)
 	r := mustRanker(t, LLMConfig{Provider: RankProviderVoyage, BaseURL: s.URL, Model: "rerank-2.5"})
 
 	got, err := r.Rerank(context.Background(), "q", hostedPassages)
@@ -162,7 +172,10 @@ func TestVoyage_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder(t 
 	assert.Equal(t, []float64{scoreOf("first c"), scoreOf("second a"), scoreOf("third b")}, got,
 		"score i belongs to passage i, whatever order the service listed them in")
 	assert.Equal(t, 1, s.calls, "one ranking is ONE request: the list goes whole")
-	assert.Equal(t, "Bearer "+key, s.headers.Get("Authorization"))
+	assert.Equal(t, "Bearer "+key, s.headers.Get("Authorization"),
+		"the address is the operator's, so the credential is the operator's")
+	assert.NotContains(t, fmt.Sprint(s.headers), vendorKey,
+		"a vendor's key left for an address the vendor does not own")
 	assert.Equal(t, "q", s.got["query"])
 	assert.Equal(t, "rerank-2.5", s.got["model"])
 	assert.Equal(t, hostedPassages, documents(s.got))
@@ -170,8 +183,10 @@ func TestVoyage_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder(t 
 
 func TestCohere_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder(t *testing.T) {
 	s := newHostedServer(t, cohereReplyFor)
-	const key = "cohere-key-that-must-not-leak"
-	t.Setenv(CohereKeyEnv, key)
+	const key = "operator-key-that-must-not-leak"
+	const vendorKey = "cohere-key-that-must-not-leak"
+	t.Setenv(RerankKeyEnv, key)
+	t.Setenv(CohereKeyEnv, vendorKey)
 	r := mustRanker(t, LLMConfig{Provider: RankProviderCohere, BaseURL: s.URL, Model: "rerank-v3.5"})
 
 	got, err := r.Rerank(context.Background(), "q", hostedPassages)
@@ -179,6 +194,8 @@ func TestCohere_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder(t 
 	assert.Equal(t, []float64{scoreOf("first c"), scoreOf("second a"), scoreOf("third b")}, got)
 	assert.Equal(t, 1, s.calls)
 	assert.Equal(t, "Bearer "+key, s.headers.Get("Authorization"))
+	assert.NotContains(t, fmt.Sprint(s.headers), vendorKey,
+		"a vendor's key left for an address the vendor does not own")
 	assert.Equal(t, "q", s.got["query"])
 	assert.Equal(t, "rerank-v3.5", s.got["model"])
 	assert.Equal(t, hostedPassages, documents(s.got))
@@ -189,14 +206,19 @@ func TestGoogle_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder(t 
 	const token = "ya29.access-token-that-must-not-leak"
 	const project = "my-cloud-project-that-must-not-leak"
 	stubGoogleTokens(t, token, nil)
+	t.Setenv(RerankKeyEnv, "")
 	r := mustRanker(t, LLMConfig{Provider: RankProviderGoogle, BaseURL: s.URL, Project: project})
 
 	got, err := r.Rerank(context.Background(), "q", hostedPassages)
 	require.NoError(t, err)
 	assert.Equal(t, []float64{scoreOf("first c"), scoreOf("second a"), scoreOf("third b")}, got)
 	assert.Equal(t, 1, s.calls)
-	assert.Equal(t, "Bearer "+token, s.headers.Get("Authorization"))
-	assert.Equal(t, project, s.headers.Get("X-Goog-User-Project"))
+	assert.Empty(t, s.headers.Get("Authorization"),
+		"the address is the operator's and no operator key is set, so no credential is sent — "+
+			"and Application Default Credentials were never looked up for it")
+	assert.NotContains(t, fmt.Sprint(s.headers), token, "an OAuth token left for an address Google does not serve")
+	assert.Equal(t, project, s.headers.Get("X-Goog-User-Project"),
+		"the project is this WIRE's and is sent whatever the address")
 	assert.Equal(t, "q", s.got["query"])
 	assert.Equal(t, float64(len(hostedPassages)), s.got["topN"])
 	assert.Equal(t, true, s.got["ignoreRecordDetailsInResponse"])
@@ -222,56 +244,148 @@ func TestGoogle_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder(t 
 func TestGoogle_TheDocumentedEndpointIsBuiltFromTheProject(t *testing.T) {
 	g, err := newGoogleRanker(LLMConfig{Provider: RankProviderGoogle, Project: "proj-1"})
 	require.NoError(t, err)
-	assert.Equal(t, "https://discoveryengine.googleapis.com/v1/projects/proj-1/locations/global/rankingConfigs/default_ranking_config:rank", g.url)
+	assert.Equal(t, "https://discoveryengine.googleapis.com/v1/projects/proj-1/locations/global/rankingConfigs/default_ranking_config:rank", g.svc.endpoint())
 
 	v, err := newVoyageRanker(LLMConfig{Provider: RankProviderVoyage, Model: "m"})
 	require.NoError(t, err)
-	assert.Equal(t, "https://api.voyageai.com/v1/rerank", v.url)
+	assert.Equal(t, "https://api.voyageai.com/v1/rerank", v.svc.endpoint())
 
 	c, err := newCohereRanker(LLMConfig{Provider: RankProviderCohere, Model: "m"})
 	require.NoError(t, err)
-	assert.Equal(t, "https://api.cohere.com/v2/rerank", c.url)
+	assert.Equal(t, "https://api.cohere.com/v2/rerank", c.svc.endpoint())
 }
 
-// TestHosted_AMissingCredentialIsNamedAndNothingIsSent: with the variable empty the
-// ranking is refused before any request, naming the VARIABLE and never a value, and the
-// classifier reads it as auth_failed.
-func TestHosted_AMissingCredentialIsNamedAndNothingIsSent(t *testing.T) {
+// refusingTransport fails the test if a request is issued through it. It is how a pin
+// about a provider at its OWN documented endpoint proves that nothing was sent: the
+// address of a vendor is not a stand-in in this process, so the only safe way to exercise
+// that arm is to make a request impossible.
+type refusingTransport struct{ t *testing.T }
+
+func (r refusingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.t.Fatalf("a request was issued to %s: nothing may leave for a vendor's endpoint from a test", req.URL.Host)
+	return nil, nil
+}
+
+// atItsOwnEndpoint builds a list provider addressed at nothing — its vendor's documented
+// endpoint — with a transport that refuses to send.
+func atItsOwnEndpoint(t *testing.T, build func(LLMConfig) (*listRanker, error), cfg LLMConfig) *listRanker {
+	t.Helper()
+	require.Empty(t, cfg.BaseURL, "this helper is for the vendor's own endpoint")
+	l, err := build(cfg)
+	require.NoError(t, err)
+	l.t.client = &http.Client{Transport: refusingTransport{t: t}}
+	return l
+}
+
+// TestHosted_TheVendorsCredentialIsRequiredAtTheVendorsOwnEndpoint: with no `rerank_url`
+// the provider is at the endpoint its vendor documents, the credential is that vendor's,
+// and its absence is refused BEFORE any request — naming the VARIABLE and never a value,
+// and read by the classifier as auth_failed.
+//
+// **What this used to assert, and why it no longer holds.** Until 2026-09-08 the same pin
+// stood with `BaseURL` pointing at a stand-in server: the vendor's variable was required
+// wherever the provider was addressed. That is wrong against an address the operator gave
+// — it refuses a Voyage-shaped service that needs no key, and if the vendor's variable
+// happens to be set for something else it sends a vendor's key to an address the vendor
+// does not own. The requirement is the vendor endpoint's, so the pin is now taken there,
+// and the second arm is TestHosted_AnOperatorsAddressCarriesTheOperatorsCredential.
+func TestHosted_TheVendorsCredentialIsRequiredAtTheVendorsOwnEndpoint(t *testing.T) {
 	t.Run("voyage", func(t *testing.T) {
-		s := newHostedServer(t, voyageReplyFor)
 		t.Setenv(VoyageKeyEnv, "")
-		r := mustRanker(t, LLMConfig{Provider: RankProviderVoyage, BaseURL: s.URL, Model: "m"})
-		_, err := r.Rerank(context.Background(), "q", hostedPassages)
+		t.Setenv(RerankKeyEnv, "an-operator-key-that-is-not-voyages")
+		l := atItsOwnEndpoint(t, newVoyageRanker, LLMConfig{Provider: RankProviderVoyage, Model: "m"})
+		_, err := l.rank(context.Background(), "q", hostedPassages)
 		var me *MissingCredentialError
 		require.True(t, errors.As(err, &me), "%v", err)
 		assert.Contains(t, err.Error(), VoyageKeyEnv)
-		assert.Equal(t, 0, s.calls, "a request left without a credential")
 		assert.Equal(t, HealthAuthFailed, classifyError(err).Kind)
 	})
 	t.Run("cohere", func(t *testing.T) {
-		s := newHostedServer(t, cohereReplyFor)
 		t.Setenv(CohereKeyEnv, "")
-		r := mustRanker(t, LLMConfig{Provider: RankProviderCohere, BaseURL: s.URL, Model: "m"})
-		_, err := r.Rerank(context.Background(), "q", hostedPassages)
+		t.Setenv(RerankKeyEnv, "an-operator-key-that-is-not-coheres")
+		l := atItsOwnEndpoint(t, newCohereRanker, LLMConfig{Provider: RankProviderCohere, Model: "m"})
+		_, err := l.rank(context.Background(), "q", hostedPassages)
 		var me *MissingCredentialError
 		require.True(t, errors.As(err, &me), "%v", err)
 		assert.Contains(t, err.Error(), CohereKeyEnv)
-		assert.Equal(t, 0, s.calls)
 		assert.Equal(t, HealthAuthFailed, classifyError(err).Kind)
 	})
 	t.Run("google", func(t *testing.T) {
-		s := newHostedServer(t, googleReplyFor)
 		stubGoogleTokens(t, "", errors.New("google: could not find default credentials"))
+		t.Setenv(RerankKeyEnv, "an-operator-key-that-is-not-an-oauth-token")
 		const project = "project-that-must-not-leak"
-		r := mustRanker(t, LLMConfig{Provider: RankProviderGoogle, BaseURL: s.URL, Project: project})
-		_, err := r.Rerank(context.Background(), "q", hostedPassages)
+		l := atItsOwnEndpoint(t, newGoogleRanker, LLMConfig{Provider: RankProviderGoogle, Project: project})
+		_, err := l.rank(context.Background(), "q", hostedPassages)
 		var me *MissingCredentialError
 		require.True(t, errors.As(err, &me), "%v", err)
 		assert.Contains(t, err.Error(), "GOOGLE_APPLICATION_CREDENTIALS")
 		assert.NotContains(t, err.Error(), project, "the project reached an error message")
-		assert.Equal(t, 0, s.calls)
 		assert.Equal(t, HealthAuthFailed, classifyError(err).Kind)
 	})
+	t.Run("the vendor's key is read where the vendor's endpoint is, and nowhere else", func(t *testing.T) {
+		// The same provider, at an address the operator gave, with the vendor's
+		// variable set and the operator's unset: the ranking is attempted, so the
+		// vendor's variable was not consulted at all.
+		s := newHostedServer(t, voyageReplyFor)
+		t.Setenv(VoyageKeyEnv, "voyage-key-that-must-not-leak")
+		t.Setenv(RerankKeyEnv, "")
+		r := mustRanker(t, LLMConfig{Provider: RankProviderVoyage, BaseURL: s.URL, Model: "m"})
+		_, err := r.Rerank(context.Background(), "q", hostedPassages)
+		require.NoError(t, err)
+		assert.Equal(t, 1, s.calls)
+		assert.Empty(t, s.headers.Get("Authorization"))
+	})
+}
+
+// TestHosted_AnOperatorsAddressCarriesTheOperatorsCredential: every provider, at an
+// address the operator gave, reads RerankKeyEnv and nothing else — set, it is the bearer;
+// unset, no Authorization header is sent and THE REQUEST IS MADE ANYWAY, because a
+// service the operator runs may need no credential at all.
+//
+// That is how an operator says "this one needs no key" (set the address, leave the
+// variable) and "this one needs a different key" (set both). It is the rule the
+// cross-encoder provider has had since 2026-09-07, stated once for every provider instead
+// of being that one's peculiarity, and nothing about it reads the address: no localhost
+// check, no hostname match, no scheme test.
+func TestHosted_AnOperatorsAddressCarriesTheOperatorsCredential(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reply func(map[string]any) string
+		cfg   func(url string) LLMConfig
+	}{
+		{"crossencoder", crossEncoderReplyForOnePair, func(u string) LLMConfig {
+			return LLMConfig{Provider: RankProviderCrossEncoder, BaseURL: u}
+		}},
+		{"voyage", voyageReplyFor, func(u string) LLMConfig {
+			return LLMConfig{Provider: RankProviderVoyage, BaseURL: u, Model: "m"}
+		}},
+		{"cohere", cohereReplyFor, func(u string) LLMConfig {
+			return LLMConfig{Provider: RankProviderCohere, BaseURL: u, Model: "m"}
+		}},
+		{"google", googleReplyFor, func(u string) LLMConfig {
+			return LLMConfig{Provider: RankProviderGoogle, BaseURL: u, Project: "p"}
+		}},
+	} {
+		t.Run(tc.name+" with no key", func(t *testing.T) {
+			s := newHostedServer(t, tc.reply)
+			t.Setenv(RerankKeyEnv, "")
+			stubGoogleTokens(t, "adc-token-that-must-not-leak", nil)
+			r := mustRanker(t, tc.cfg(s.URL))
+			_, err := r.Rerank(context.Background(), "q", hostedPassages[:1])
+			require.NoError(t, err, "a service the operator runs may need no credential")
+			assert.Empty(t, s.headers.Get("Authorization"))
+		})
+		t.Run(tc.name+" with the operator's key", func(t *testing.T) {
+			s := newHostedServer(t, tc.reply)
+			const key = "operator-key"
+			t.Setenv(RerankKeyEnv, key)
+			stubGoogleTokens(t, "adc-token-that-must-not-leak", nil)
+			r := mustRanker(t, tc.cfg(s.URL))
+			_, err := r.Rerank(context.Background(), "q", hostedPassages[:1])
+			require.NoError(t, err)
+			assert.Equal(t, "Bearer "+key, s.headers.Get("Authorization"))
+		})
+	}
 }
 
 // TestHosted_ARefusalIsAStatusAndCarriesNoSecret: a 401 is a RankError with the status a
@@ -284,15 +398,15 @@ func TestHosted_ARefusalIsAStatusAndCarriesNoSecret(t *testing.T) {
 		build func(t *testing.T, s *hostedServer) Ranker
 	}{
 		{"voyage", func(t *testing.T, s *hostedServer) Ranker {
-			t.Setenv(VoyageKeyEnv, secret)
+			t.Setenv(RerankKeyEnv, secret)
 			return mustRanker(t, LLMConfig{Provider: RankProviderVoyage, BaseURL: s.URL, Model: "m"})
 		}},
 		{"cohere", func(t *testing.T, s *hostedServer) Ranker {
-			t.Setenv(CohereKeyEnv, secret)
+			t.Setenv(RerankKeyEnv, secret)
 			return mustRanker(t, LLMConfig{Provider: RankProviderCohere, BaseURL: s.URL, Model: "m"})
 		}},
 		{"google", func(t *testing.T, s *hostedServer) Ranker {
-			stubGoogleTokens(t, secret, nil)
+			t.Setenv(RerankKeyEnv, secret)
 			return mustRanker(t, LLMConfig{Provider: RankProviderGoogle, BaseURL: s.URL, Project: project})
 		}},
 	} {
@@ -320,37 +434,84 @@ func TestHosted_ARefusalIsAStatusAndCarriesNoSecret(t *testing.T) {
 }
 
 // TestHosted_AShortOrMisindexedReplyIsRefused: a reply with fewer scores than passages, or
-// one that names a position twice, is not a ranking. The caller's contract is that an error
-// means "keep the order you had", so a half-answer never becomes an order.
+// one that names a position twice, or one that names a position that was never sent, is not
+// a ranking. The caller's contract is that an error means "keep the order you had", so a
+// half-answer never becomes an order.
+//
+// **It runs over all three list services, and that is the point.** The refusal is written
+// once, above the wire (rank_list.go, scatter), so a break in it is a break in three
+// providers at once and this pin says so in three subtests rather than one. Before
+// 2026-09-08 the same eight lines stood in each provider's own rank method, and a defect
+// repaired in one copy stayed in the other two.
 func TestHosted_AShortOrMisindexedReplyIsRefused(t *testing.T) {
-	for _, tc := range []struct {
-		name, body string
+	// Each service's spelling of the same three broken replies. Only the field name and
+	// the way a position is written differ; what is wrong with them does not.
+	for _, svc := range []struct {
+		name         string
+		cfg          func(url string) LLMConfig
+		reply        func(map[string]any) string
+		short, twice string
+		outOfRange   string
+		unparseable  string
 	}{
-		{"voyage short", `{"data":[{"index":0,"relevance_score":1}]}`},
-		{"voyage repeated", `{"data":[{"index":0,"relevance_score":1},{"index":0,"relevance_score":2},{"index":1,"relevance_score":3}]}`},
-		{"voyage out of range", `{"data":[{"index":7,"relevance_score":1},{"index":1,"relevance_score":3},{"index":2,"relevance_score":3}]}`},
-		{"voyage not json", `<html>`},
+		{
+			name:        "voyage",
+			cfg:         func(u string) LLMConfig { return LLMConfig{Provider: RankProviderVoyage, BaseURL: u, Model: "m"} },
+			reply:       voyageReplyFor,
+			short:       `{"data":[{"index":0,"relevance_score":1}]}`,
+			twice:       `{"data":[{"index":0,"relevance_score":1},{"index":0,"relevance_score":2},{"index":1,"relevance_score":3}]}`,
+			outOfRange:  `{"data":[{"index":7,"relevance_score":1},{"index":1,"relevance_score":3},{"index":2,"relevance_score":3}]}`,
+			unparseable: `<html>`,
+		},
+		{
+			name:        "cohere",
+			cfg:         func(u string) LLMConfig { return LLMConfig{Provider: RankProviderCohere, BaseURL: u, Model: "m"} },
+			reply:       cohereReplyFor,
+			short:       `{"results":[{"index":0,"relevance_score":1}]}`,
+			twice:       `{"results":[{"index":0,"relevance_score":1},{"index":0,"relevance_score":2},{"index":1,"relevance_score":3}]}`,
+			outOfRange:  `{"results":[{"index":7,"relevance_score":1},{"index":1,"relevance_score":3},{"index":2,"relevance_score":3}]}`,
+			unparseable: `<html>`,
+		},
+		{
+			name:        "google",
+			cfg:         func(u string) LLMConfig { return LLMConfig{Provider: RankProviderGoogle, BaseURL: u, Project: "p"} },
+			reply:       googleReplyFor,
+			short:       `{"records":[{"id":"0","score":1}]}`,
+			twice:       `{"records":[{"id":"0","score":1},{"id":"0","score":2},{"id":"1","score":3}]}`,
+			outOfRange:  `{"records":[{"id":"7","score":1},{"id":"1","score":3},{"id":"2","score":3}]}`,
+			unparseable: `<html>`,
+		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := newHostedServer(t, voyageReplyFor)
-			s.body = tc.body
-			t.Setenv(VoyageKeyEnv, "k")
-			r := mustRanker(t, LLMConfig{Provider: RankProviderVoyage, BaseURL: s.URL, Model: "m"})
-			_, err := r.Rerank(context.Background(), "q", hostedPassages)
-			require.Error(t, err)
-			var re *RankError
-			assert.True(t, errors.As(err, &re), "%v", err)
-		})
+		for _, tc := range []struct{ what, body string }{
+			{"short", svc.short},
+			{"a position twice", svc.twice},
+			{"a position never sent", svc.outOfRange},
+			{"not the reply at all", svc.unparseable},
+		} {
+			t.Run(svc.name+": "+tc.what, func(t *testing.T) {
+				s := newHostedServer(t, svc.reply)
+				s.body = tc.body
+				t.Setenv(RerankKeyEnv, "")
+				r := mustRanker(t, svc.cfg(s.URL))
+				_, err := r.Rerank(context.Background(), "q", hostedPassages)
+				require.Error(t, err)
+				var re *RankError
+				assert.True(t, errors.As(err, &re), "%v", err)
+			})
+		}
 	}
-	t.Run("google unknown id", func(t *testing.T) {
+	// The one refusal that is NOT shared: this service names a record by an id, so an id
+	// that is not a position at all is refused where the id is read.
+	t.Run("google: an id that is not one of the ids sent", func(t *testing.T) {
 		s := newHostedServer(t, googleReplyFor)
 		s.body = `{"records":[{"id":"0","score":1},{"id":"1","score":1},{"id":"nine","score":1}]}`
-		stubGoogleTokens(t, "tok", nil)
+		t.Setenv(RerankKeyEnv, "")
 		r := mustRanker(t, LLMConfig{Provider: RankProviderGoogle, BaseURL: s.URL, Project: "p"})
 		_, err := r.Rerank(context.Background(), "q", hostedPassages)
 		require.Error(t, err)
 		var re *RankError
-		assert.True(t, errors.As(err, &re), "%v", err)
+		require.True(t, errors.As(err, &re), "%v", err)
+		assert.Contains(t, re.Problem, "record id")
 	})
 }
 
@@ -358,7 +519,6 @@ func TestHosted_AShortOrMisindexedReplyIsRefused(t *testing.T) {
 // sees it, not only the cross-encoder.
 func TestHosted_TheBoundIsTheRoles(t *testing.T) {
 	s := newHostedServer(t, cohereReplyFor)
-	t.Setenv(CohereKeyEnv, "k")
 	long := strings.Repeat("words ", 100)
 	r := mustRanker(t, LLMConfig{Provider: RankProviderCohere, BaseURL: s.URL, Model: "m", InputTokens: 32})
 	_, err := r.Rerank(context.Background(), "q", []string{long, "short"})
@@ -382,7 +542,6 @@ func TestHosted_TheCeilingIsRequestTimeoutAndNamesItself(t *testing.T) {
 		}
 	}))
 	t.Cleanup(func() { close(stop); srv.Close() })
-	t.Setenv(VoyageKeyEnv, "k")
 
 	const ceiling = 100 * time.Millisecond
 	r := mustRanker(t, LLMConfig{Provider: RankProviderVoyage, BaseURL: srv.URL, Model: "m", RequestTimeout: ceiling})
@@ -426,7 +585,6 @@ func TestHosted_TwoRankingsAreAtTheServiceAtOnceByDefault(t *testing.T) {
 		}
 	}
 
-	t.Setenv(VoyageKeyEnv, "k")
 	r := mustRanker(t, LLMConfig{Provider: RankProviderVoyage, BaseURL: srv.URL, Model: "m"})
 	require.Equal(t, 2, DefaultRankInFlight(RankProviderVoyage))
 	require.Equal(t, 1, DefaultRankInFlight(RankProviderCrossEncoder))

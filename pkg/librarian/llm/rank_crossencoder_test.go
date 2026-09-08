@@ -95,7 +95,7 @@ func mustRanker(t *testing.T, cfg LLMConfig) Ranker {
 // environment: what every deployment that has set rerank_url runs.
 func crossEncoderAt(t *testing.T, url, model string) Ranker {
 	t.Helper()
-	t.Setenv(CrossEncoderKeyEnv, "")
+	t.Setenv(RerankKeyEnv, "")
 	return mustRanker(t, LLMConfig{Provider: RankProviderCrossEncoder, BaseURL: url, Model: model})
 }
 
@@ -198,7 +198,7 @@ func TestCrossEncoder_TheKeyIsSentOnlyWhenSet(t *testing.T) {
 	t.Run("set: a bearer, and never in an error", func(t *testing.T) {
 		s := newRerankServer(t)
 		const key = "local-server-key-that-must-not-leak"
-		t.Setenv(CrossEncoderKeyEnv, key)
+		t.Setenv(RerankKeyEnv, key)
 		ce := mustRanker(t, LLMConfig{Provider: RankProviderCrossEncoder, BaseURL: s.URL + "/v1/rerank"})
 		_, err := ce.Rerank(context.Background(), "q", []string{"a"})
 		require.NoError(t, err)
@@ -321,7 +321,7 @@ func TestCrossEncoder_TheCeilingIsRequestTimeoutAndNamesItself(t *testing.T) {
 		}
 	}))
 	t.Cleanup(func() { close(stop); srv.Close() })
-	t.Setenv(CrossEncoderKeyEnv, "")
+	t.Setenv(RerankKeyEnv, "")
 
 	const ceiling = 100 * time.Millisecond
 	ce := mustRanker(t, LLMConfig{Provider: RankProviderCrossEncoder, BaseURL: srv.URL + "/v1/rerank", RequestTimeout: ceiling})
@@ -410,7 +410,7 @@ func TestABoundPerRole_ARerankPassageIsCutToTheBound(t *testing.T) {
 	require.False(t, utf8.RuneStart(long[bound]),
 		"this fixture must put the bound inside a rune, or it proves nothing about rune boundaries")
 
-	t.Setenv(CrossEncoderKeyEnv, "")
+	t.Setenv(RerankKeyEnv, "")
 	ce := mustRanker(t, LLMConfig{Provider: RankProviderCrossEncoder, BaseURL: s.URL + "/v1/rerank", InputTokens: bound})
 	_, err := ce.Rerank(context.Background(), "q", []string{long})
 	require.NoError(t, err)
@@ -441,7 +441,7 @@ func TestABoundPerRole_APassageWithinTheBoundIsUntouched(t *testing.T) {
 	short := "a passage well inside any bound"
 	s.scores[short] = 0.25
 
-	t.Setenv(CrossEncoderKeyEnv, "")
+	t.Setenv(RerankKeyEnv, "")
 	ce := mustRanker(t, LLMConfig{Provider: RankProviderCrossEncoder, BaseURL: s.URL + "/v1/rerank", InputTokens: 4096})
 	scores, err := ce.Rerank(context.Background(), "q", []string{short})
 	require.NoError(t, err)
@@ -464,7 +464,7 @@ func TestABoundPerRole_TheVerificationReReadsWhatWasSent(t *testing.T) {
 	s.scores[long[:bound]] = 0.75
 	s.scores[long] = 0.11 // a DIFFERENT score for the whole passage
 
-	t.Setenv(CrossEncoderKeyEnv, "")
+	t.Setenv(RerankKeyEnv, "")
 	ce := mustRanker(t, LLMConfig{Provider: RankProviderCrossEncoder, BaseURL: s.URL + "/v1/rerank", InputTokens: bound})
 	scores, err := ce.Rerank(context.Background(), "q", []string{long})
 	require.NoError(t, err, "the verification re-read a pair that was never sent")

@@ -58,18 +58,31 @@ func newRankTransport(provider string, ceiling time.Duration) *rankTransport {
 // into out. Every other outcome is an error: a transport failure (wrapped without its URL),
 // the ceiling (named), a non-200 status (a RankError carrying it), or a reply that does not
 // parse (a RankError saying so).
+//
+// It is send followed by decodeReply, and the two are separable because a provider that
+// scores a whole list reads its OWN reply (rank_list.go, listService.read): the bytes are
+// the service's to parse, the sending is not.
 func (t *rankTransport) post(ctx context.Context, endpoint string, headers http.Header, body any, out any) error {
+	raw, err := t.send(ctx, endpoint, headers, body)
+	if err != nil {
+		return err
+	}
+	return decodeReply(t.provider, raw, out)
+}
+
+// send issues one request and returns the bytes of a 200 reply, read under the size cap.
+func (t *rankTransport) send(ctx context.Context, endpoint string, headers http.Header, body any) ([]byte, error) {
 	parent := ctx
 	ctx, cancel := requestBound(ctx, t.ceiling)
 	defer cancel()
 
 	buf, err := json.Marshal(body)
 	if err != nil {
-		return fmt.Errorf("%s ranking: encode request: %w", t.provider, err)
+		return nil, fmt.Errorf("%s ranking: encode request: %w", t.provider, err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(buf))
 	if err != nil {
-		return fmt.Errorf("%s ranking: %w", t.provider, withoutURL(err))
+		return nil, fmt.Errorf("%s ranking: %w", t.provider, withoutURL(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -79,15 +92,22 @@ func (t *rankTransport) post(ctx context.Context, endpoint string, headers http.
 
 	resp, err := t.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s ranking at %s: %w", t.provider, req.URL.Host, ceilingError(parent, t.ceiling, withoutURL(err)))
+		return nil, fmt.Errorf("%s ranking at %s: %w", t.provider, req.URL.Host, ceilingError(parent, t.ceiling, withoutURL(err)))
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, rankReplyMax))
 	if resp.StatusCode != http.StatusOK {
-		return &RankError{Provider: t.provider, StatusCode: resp.StatusCode, Body: snippet(raw)}
+		return nil, &RankError{Provider: t.provider, StatusCode: resp.StatusCode, Body: snippet(raw)}
 	}
+	return raw, nil
+}
+
+// decodeReply reads a service's reply into its own shape, and says which provider's reply
+// would not parse. A 200 that is not the documented body is a misconfiguration — most
+// often an address that answers something else — and the classifier reads it as one.
+func decodeReply(provider string, raw []byte, out any) error {
 	if err := json.Unmarshal(raw, out); err != nil {
-		return &RankError{Provider: t.provider, StatusCode: resp.StatusCode, Problem: "unparseable reply: " + err.Error(), Body: snippet(raw)}
+		return &RankError{Provider: provider, StatusCode: http.StatusOK, Problem: "unparseable reply: " + err.Error(), Body: snippet(raw)}
 	}
 	return nil
 }
