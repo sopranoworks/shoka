@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // A pool is the bound on how many requests this process has at one endpoint at once, and
@@ -41,10 +42,40 @@ import (
 //     hands workers a nil to make them exit.
 //   - retire:   a door being closed. The owner closes the door's channel and fails
 //     every queued job that came through it.
+//   - served:   what a worker learned about the endpoint from the job it just ran. The
+//     worker sends, the owner receives; it is how the outcome of a request
+//     reaches the one goroutine entitled to decide anything from it. Before
+//     2026-09-08 the worker discarded it and the pool knew nothing about any
+//     endpoint at all.
+//   - cadence:  how long to wait between probes while holding, from the role's
+//     `request_timeout`. Configuration, like the consumer count, and sent from
+//     the same place at the same time.
+//   - ask:      a caller asking, before it submits, whether the endpoint is failing. The
+//     asker sends a reply channel of its own; the owner answers on it.
 //   - closeReq: shut the pool down. Tests and harnesses; never production.
 //   - done:     closed by the owner alone when it returns.
 //
 // There is no mutex, no atomic and no semaphore in this file.
+//
+// # Holding: what the pool does with an endpoint that has stopped serving
+//
+// Decided in progress/2026-09-07-the-dispatcher-retries.md and built on 2026-09-08. Two
+// mechanisms, and the first is what makes the second's condition observable:
+//
+//   - **The retry is the worker's**, inside job.exec: one further attempt of the SAME
+//     request, on the same slot, for the same caller, when the role's reading of the
+//     outcome says the endpoint did not serve it. Once — not a budget of tries, but the
+//     number of observations that separate an event from a state.
+//   - **The failing condition is the endpoint's last answers, and it is not a count**:
+//     the request it most recently did not serve was sent again and was not served again,
+//     and it has served nothing since. The first half is the worker's retry; the second is
+//     any other job reporting that it WAS served, which clears the state.
+//
+// While holding, the owner dispatches nothing but the head of the queue, one at a time,
+// as the probe — a real request a caller asked for, whose answer goes to that caller.
+// Recovery is the probe being served. Queued jobs are not failed: their own contexts are
+// the bound they always had, and a caller that gives up while held is told the request was
+// HELD, not sent, and what the endpoint's last answer was.
 //
 // # The queue, and its depth
 //
@@ -87,13 +118,35 @@ import (
 // withdrawn, retired or the pool closes, or the worker that received it. Each delivers
 // the outcome once, and the handle's done channel is closed by that delivery and nothing
 // else.
+//
+// exec RETURNS what the attempt established about the endpoint, which the worker carries
+// to the owner. It is the job's own reading of its own outcome, taken through the door's
+// predicate, so nothing in this file has to know what an SDK error is.
 type job struct {
 	ctx      context.Context
 	retired  <-chan struct{}
 	admitted chan struct{}
 	bound    int
-	exec     func()
+	exec     func() report
 	fail     func(error)
+}
+
+// report is what a worker tells the owner after running one job.
+//
+// It carries a verdict about the ENDPOINT and nothing about the request: not the value,
+// not the caller, not which door it came through. The owner is entitled to decide from
+// this and the queue, and to nothing else.
+//
+// measured false is a job that established nothing — its caller stopped, or it was never
+// sent. It leaves the pool's belief exactly as it was; in particular it does not clear a
+// hold, because a request nobody sent is not the endpoint serving something.
+type report struct {
+	measured bool
+	served   bool
+	// cause is the endpoint's last answer, kept only when the report says the endpoint
+	// is not serving. It is what a held caller is told and what a caller asking the
+	// pool reads.
+	cause error
 }
 
 // pool is the bound. See the file comment for what each channel carries.
@@ -102,10 +155,50 @@ type pool struct {
 	submit   chan *job
 	withdraw chan withdrawal
 	ready    chan *job
+	served   chan report
+	cadence  chan time.Duration
+	ask      chan chan<- state
 	resize   chan int
 	retire   chan *door
 	closeReq chan struct{}
 	done     chan struct{}
+}
+
+// state is the owner's answer to a caller that asked whether the endpoint is failing.
+type state struct {
+	Failing
+	holding bool
+}
+
+// Failing is what the dispatcher has measured about a role's endpoint: it has stopped
+// serving, since when, and what its last answer was.
+//
+// It is a MEASUREMENT and not a status card. The card (health.go) is the operator's view
+// of whether a configuration is usable; this is what one caller asks one pool before it
+// decides whether to submit at all. Cause is the endpoint's own last error, unwrapped no
+// further than the role wrapped it.
+type Failing struct {
+	Since time.Time
+	Cause error
+}
+
+// Held is asked of a role's client — by type assertion, the way Dispatcher and
+// BatchEmbedder are asked — before submitting.
+//
+// It exists for the caller with something better to do than wait: a search whose query
+// embedding would be held can degrade to its term half AT ONCE, with the endpoint's own
+// cause, instead of spending its whole ceiling to learn what the pool already knows. A
+// caller with nothing better to do — an index build — does not ask, and waits, which
+// against an endpoint that comes back is the right thing: its files are written when the
+// endpoint returns.
+//
+// It is deliberately not a method on Client, Embedder or Ranker: those are the shapes a
+// provider implements, and an endpoint's health is not a provider's business.
+type Held interface {
+	// Holding reports whether the role's pool is holding work because its endpoint has
+	// stopped serving. The second return is false when it is dispatching normally, and
+	// the Failing value is then zero.
+	Holding() (Failing, bool)
 }
 
 // withdrawal is a withdraw message: the job and the reason its caller gave up.
@@ -117,9 +210,16 @@ type withdrawal struct {
 // door is one client's way onto a pool. Closing it retires that client's work; the pool
 // and every other door are unaffected. A door is a value, not a goroutine, so a client
 // that is never closed leaks nothing.
+//
+// reading is the role's predicate: what one attempt's outcome says about the endpoint,
+// and the wait the endpoint stated. The ROLE supplies it, the same way the role supplies
+// the closure a worker runs, so that the pool decides when to send and never what an SDK
+// error is. All three roles supply the same function (serviceOf, service.go) — one
+// endpoint's 503 means the same thing whichever role asked it — and the pool cannot tell.
 type door struct {
 	p       *pool
 	retired chan struct{}
+	reading func(error) (endpointReading, time.Duration)
 }
 
 // newPool starts a pool whose requests are called subject in messages, with consumers
@@ -133,6 +233,9 @@ func newPool(subject string, consumers int) *pool {
 		submit:   make(chan *job),
 		withdraw: make(chan withdrawal),
 		ready:    make(chan *job),
+		served:   make(chan report),
+		cadence:  make(chan time.Duration),
+		ask:      make(chan chan<- state),
 		resize:   make(chan int),
 		retire:   make(chan *door),
 		closeReq: make(chan struct{}),
@@ -142,10 +245,81 @@ func newPool(subject string, consumers int) *pool {
 	return p
 }
 
-// door opens a new door onto the pool.
-func (p *pool) door() *door {
-	return &door{p: p, retired: make(chan struct{})}
+// door opens a new door onto the pool, with the role's reading of an outcome.
+func (p *pool) door(reading func(error) (endpointReading, time.Duration)) *door {
+	return &door{p: p, retired: make(chan struct{}), reading: reading}
 }
+
+// clientBuilt tells the owner that a client for this role has been built, and hands it the
+// probe cadence to use while holding.
+//
+// # It forgets what the pool believed about the endpoint, and that is decided rather than
+// convenient
+//
+// A pool outlives every client, and a client is rebuilt when the configuration is applied
+// or reloaded — which is the one moment the ADDRESS its requests go to may have changed.
+// A hold is a measurement OF AN ENDPOINT: carried across a rebuild that re-pointed the
+// role, it would hold requests to an endpoint nothing has measured, which is the fault
+// HealthCancelled exists to prevent, stated the other way round.
+//
+// Carried across a rebuild that did NOT re-point it, the cost of forgetting is exactly one
+// probe: the first request becomes the head of the queue, is sent, and if the endpoint is
+// still not serving the hold is back after that request's two attempts. One request's
+// worth of information, bounded, against a belief that might be about somewhere else.
+//
+// The tree already reasons this way about a stored derivation whose conditions changed
+// (internal/storage, storedBuildConditions.firstDiff discards a vector store when the
+// model, provider or bound moves): what was measured under other conditions is not
+// evidence about these.
+//
+// progress/2026-09-07-the-dispatcher-retries.md is SILENT on reconfiguration — it argues
+// the state within one client's life — so this is a reading taken here and named, not one
+// quoted from it.
+//
+// # Where the cadence comes from, and why there is no key for it
+//
+// It is the operator's `request_timeout` — the ceiling they already stated on one round
+// trip — handed in beside the consumer count by the same constructor call. A probe
+// against a refusing endpoint is sent, refused, and the next is sent one ceiling later; a
+// probe against a hung one costs that interval by construction. So the failing state
+// costs ONE request per ceiling whatever the endpoint does, and no second operator
+// statement about how long an unanswered request may cost enters the configuration
+// (progress/2026-09-07-the-dispatcher-retries.md §2.4, which considered a `retry_after`
+// key beside the three `in_flight` keys and rejected it for exactly that reason).
+//
+// Zero is what a caller that set no ceiling gets, and it means no wait between probes —
+// the same posture LLMConfig.RequestTimeout's own zero takes, and for the same reason:
+// the offline tests in this package rely on it, and the SERVER always sets it. A zero
+// cadence still holds: while failing, the pool dispatches ONE request at a time and only
+// after the previous one's verdict is in, so what zero removes is the interval, not the
+// hold.
+func (p *pool) clientBuilt(d time.Duration) {
+	select {
+	case p.cadence <- d:
+	case <-p.done:
+	}
+}
+
+// holding asks the owner whether the endpoint has stopped serving. The reply channel is
+// the asker's own and is buffered, so the owner's answer never blocks on a caller that
+// went away between asking and reading.
+func (p *pool) holding() (Failing, bool) {
+	reply := make(chan state, 1)
+	select {
+	case p.ask <- (chan<- state)(reply):
+	case <-p.done:
+		return Failing{}, false
+	}
+	select {
+	case st := <-reply:
+		return st.Failing, st.holding
+	case <-p.done:
+		return Failing{}, false
+	}
+}
+
+// holding is the same question asked through a door, which is what a role's client holds.
+func (d *door) holding() (Failing, bool) { return d.p.holding() }
 
 // setConsumers hands the owner a new consumer count. It returns once the owner has taken
 // the message, so a submission made after it is bounded by the new count. A count below
@@ -181,6 +355,49 @@ func (p *pool) own(consumers int) {
 	admitted := 0 // the queue's admitted prefix: submitters returned, handles held
 	shrink := 0   // workers still to be told to exit after a resize downward
 
+	// The endpoint's state, owned here and nowhere else. holding is the condition of
+	// progress/2026-09-07-the-dispatcher-retries.md §2.3, and it is a BELIEF the owner
+	// holds rather than anything it computes: a worker establishes it (job.exec's one
+	// retry is the "sent again" half) and reports it, and any worker reporting that the
+	// endpoint served something clears it — which is the condition's "and it has served
+	// nothing since".
+	//
+	// There is no count here, no window and no rate. holding is a bool, since is when it
+	// became true, and cause is the endpoint's last answer.
+	holding := false
+	var since time.Time
+	var cause error
+
+	// inFlight is how many jobs this owner has handed to workers and not yet had a
+	// report for. It is the owner's own count of its own dispatches, not a measurement:
+	// while holding it is what keeps the probe to ONE request at a time, and jobs that
+	// were already in flight when the hold began are allowed to finish rather than being
+	// cut short.
+	inFlight := 0
+
+	// cadence is the probe interval (clientBuilt); wait is non-nil while it has not
+	// elapsed, and timer is what will close it. A fresh timer per interval, stopped when
+	// the hold clears, so a Reset can never race a fire.
+	cadence := time.Duration(0)
+	var timer *time.Timer
+	var wait <-chan time.Time
+	stopWaiting := func() {
+		if timer != nil {
+			timer.Stop()
+			timer = nil
+		}
+		wait = nil
+	}
+	waitOneCadence := func() {
+		stopWaiting()
+		if cadence <= 0 {
+			return
+		}
+		timer = time.NewTimer(cadence)
+		wait = timer.C
+	}
+	defer stopWaiting()
+
 	// admit closes the admission channel of every job now within the depth.
 	admit := func() {
 		for admitted < consumers && admitted < len(queue) {
@@ -208,7 +425,13 @@ func (p *pool) own(consumers int) {
 		switch {
 		case shrink > 0:
 			ready = p.ready
-		case len(queue) > 0:
+		// While holding, the head of the queue is the PROBE and it is the only thing
+		// dispatched: one at a time (inFlight == 0), and not before the cadence has
+		// elapsed (wait == nil). It is a real request a real caller asked for — a
+		// synthetic probe would be a request nobody wanted, answered by a different
+		// path than the one being watched — and when it is served its answer goes to
+		// the caller who submitted it, like any other job.
+		case len(queue) > 0 && (!holding || (inFlight == 0 && wait == nil)):
 			ready = p.ready
 			item = queue[0]
 			item.bound = consumers
@@ -224,19 +447,67 @@ func (p *pool) own(consumers int) {
 			}
 			queue = queue[1:]
 			admitted--
+			inFlight++
 			admit()
 		case w := <-p.withdraw:
 			for i, j := range queue {
 				if j != w.job {
 					continue
 				}
-				if i < admitted {
+				switch {
+				// A caller that gave up while the pool was HOLDING did not
+				// merely wait behind other work: it waited behind an endpoint
+				// that had been measured not serving, and the measurement is
+				// the probe's. So it is told that, and not that its request was
+				// abandoned in a queue — the two are classified differently and
+				// only one of them is a fact about the backend (health.go).
+				case holding:
+					drop(i, p.heldBack(since, cause, w.cause))
+				case i < admitted:
 					drop(i, p.abandonedQueued(consumers, w.cause))
-				} else {
+				default:
 					drop(i, p.abandonedAtTheDoor(consumers, i, w.cause))
 				}
 				admit()
 				break
+			}
+		case r := <-p.served:
+			inFlight--
+			switch {
+			case !r.measured:
+				// The request established nothing about the endpoint.
+			case r.served:
+				// "and it has served nothing since" — it has, so the state
+				// clears. Recovery is exactly this, and there is no half-open
+				// count and no ramp: the consumer count is already the
+				// operator's statement of what the endpoint takes.
+				holding = false
+				cause = nil
+				stopWaiting()
+			default:
+				if !holding {
+					holding = true
+					since = time.Now()
+				}
+				cause = r.cause
+				waitOneCadence()
+			}
+		case <-wait:
+			// The cadence has elapsed; the next head may go as the probe.
+			stopWaiting()
+		case d := <-p.cadence:
+			// A client for this role was built. See clientBuilt for why the
+			// endpoint's state is forgotten here and not merely re-cadenced.
+			cadence = d
+			holding = false
+			cause = nil
+			since = time.Time{}
+			stopWaiting()
+		case reply := <-p.ask:
+			if holding {
+				reply <- state{Failing: Failing{Since: since, Cause: cause}, holding: true}
+			} else {
+				reply <- state{}
 			}
 		case n := <-p.resize:
 			switch {
@@ -300,7 +571,14 @@ func (p *pool) work() {
 		if j == nil {
 			return
 		}
-		j.exec()
+		// The outcome goes to the owner, which is the only goroutine entitled to
+		// decide anything from it. The done arm is the shutdown case: the owner has
+		// returned, so there is nobody to tell and nothing left to decide.
+		select {
+		case p.served <- j.exec():
+		case <-p.done:
+			return
+		}
 	}
 }
 
@@ -354,24 +632,57 @@ func submit[T any](d *door, ctx context.Context, fn func(context.Context) (T, er
 	h := &handle[T]{p: p, done: make(chan struct{}), started: make(chan struct{})}
 	j := &job{ctx: ctx, retired: d.retired, admitted: make(chan struct{})}
 	h.job = j
-	j.exec = func() {
+	j.exec = func() report {
 		// Dispatched, but the caller or its client has gone: the request is not sent.
 		// The owner makes the same decision on a withdraw or a retire; this is kept
 		// because dispatch and either of those can be ready in the same instant and
 		// the owner chooses one.
 		if err := ctx.Err(); err != nil {
 			h.deliver(outcome[T]{err: p.abandonedQueued(j.bound, err)})
-			return
+			return report{}
 		}
 		select {
 		case <-d.retired:
 			h.deliver(outcome[T]{err: p.closed(errClientClosed)})
-			return
+			return report{}
 		default:
 		}
 		close(h.started)
 		v, err := fn(ctx)
+		read, stated := d.read(ctx, err)
+		if read == endpointUnserved {
+			// ONE further observation of the SAME request, on the same slot, for
+			// the same caller. Not a budget of tries: one failure is an event, and
+			// the difference between "that request was unlucky" and "the endpoint
+			// is not serving" is exactly one further observation of the same
+			// request. A third would ask HOW OFTEN, which manifest/never.md
+			// forbids reading, and after the second the question is no longer this
+			// request's — it is the pool's.
+			//
+			// The slot is HELD across it rather than re-queued: a retry that went
+			// back into the queue has already paid its turn and would pay it again
+			// under load, with its caller's context — the only bound on a queued
+			// wait — ticking. A wait the endpoint STATED is spent here too, because
+			// an endpoint that says "not for another n seconds" would not serve a
+			// different request in that interval either.
+			if !sleepUntil(ctx, stated) {
+				h.deliver(outcome[T]{v: v, err: err})
+				return report{}
+			}
+			v, err = fn(ctx)
+			read, _ = d.read(ctx, err)
+			if read == endpointUnserved {
+				read = endpointNotServing
+			}
+		}
 		h.deliver(outcome[T]{v: v, err: err})
+		switch read {
+		case endpointServed:
+			return report{measured: true, served: true}
+		case endpointNotServing:
+			return report{measured: true, cause: err}
+		}
+		return report{}
 	}
 	j.fail = func(err error) { h.deliver(outcome[T]{err: err}) }
 
@@ -451,6 +762,39 @@ func (h *handle[T]) Resolve(ctx context.Context) (T, error) {
 	}
 }
 
+// read takes the role's reading of one attempt's outcome, with one thing decided here
+// that the role's predicate cannot see: WHOSE deadline ended the attempt.
+//
+// A context.DeadlineExceeded is the same error whether the caller's own deadline fired or
+// the request ceiling did — the observation ceilingError was written for — and only this
+// side holds the caller's context. If the caller's context is over, the attempt measured
+// nothing about the endpoint: the caller stopped waiting, and what an endpoint does with a
+// request its caller abandoned is not evidence that it has stopped serving.
+func (d *door) read(ctx context.Context, err error) (endpointReading, time.Duration) {
+	if ctx.Err() != nil {
+		return nothingMeasured, 0
+	}
+	return d.reading(err)
+}
+
+// sleepUntil waits out the endpoint's stated wait, and reports whether the caller is still
+// there afterwards. A zero wait returns at once — an endpoint that refused a connection is
+// not made ready by a wait of a length this process can invent, so where it stated nothing
+// the retry is immediate.
+func sleepUntil(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // errClientClosed and errPoolClosed are the causes an unsent request carries when the
 // door it came through was retired, or the pool it was queued on was closed. The second
 // is only ever seen by a test.
@@ -510,4 +854,43 @@ func (p *pool) abandonedBeforeQueued(cause error) error {
 // with an abandoned request is a fact about the endpoint.
 func (p *pool) abandonedInFlight(cause error) error {
 	return fmt.Errorf("%s abandoned by its caller while in flight: %w", p.subject, cause)
+}
+
+// held is a request the pool did NOT send because the endpoint had stopped serving, whose
+// caller then stopped waiting for it.
+//
+// It is its own type, and it is deliberately not an unsent, because the two say opposite
+// things about the evidence. An unsent measured nothing — a queue that was merely full, a
+// client retired by a reload — and classifies as HealthCancelled. This one is the
+// opposite: something WAS measured, by the probe, and the reason this caller's request
+// never left is that measurement. So it classifies as HealthUnreachable carrying the
+// probe's cause, is a backend verdict, and reaches the status card
+// (progress/2026-09-07-the-dispatcher-retries.md §2.4). The caller is entitled to the
+// probe's answer; it is why its request was held.
+//
+// It unwraps to the caller's OWN cause, so errors.Is still finds whichever context error
+// ended its wait, and it names the endpoint's last answer in its text rather than
+// wrapping it — a reader chasing errors.Is should not walk from one caller's deadline
+// into another request's 503.
+type held struct {
+	subject string
+	since   time.Time
+	probe   error
+	cause   error
+}
+
+func (h *held) Error() string {
+	probe := "none"
+	if h.probe != nil {
+		probe = h.probe.Error()
+	}
+	return fmt.Sprintf("%s held, not sent: the endpoint has not served for %s (its last answer: %s): %s",
+		h.subject, time.Since(h.since).Round(time.Second), probe, h.cause)
+}
+
+func (h *held) Unwrap() error { return h.cause }
+
+// heldBack names a request that was held rather than queued behind other work.
+func (p *pool) heldBack(since time.Time, probe, cause error) error {
+	return &held{subject: p.subject, since: since, probe: probe, cause: cause}
 }

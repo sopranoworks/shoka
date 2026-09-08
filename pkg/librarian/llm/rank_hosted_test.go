@@ -422,13 +422,31 @@ func TestHosted_ARefusalIsAStatusAndCarriesNoSecret(t *testing.T) {
 			assert.Equal(t, HealthAuthFailed, classifyError(err).Kind)
 			assert.NotContains(t, err.Error(), secret)
 			assert.NotContains(t, err.Error(), project)
-			assert.Equal(t, 1, s.calls, "the refused request was issued more than once: nothing here retries")
+			// A 401 is the service's VERDICT on the request: the same request
+			// would get the same answer, so it is issued once. This assertion is
+			// unchanged; what changed under it is that "once" is now a decision
+			// the dispatcher makes about a verdict rather than the absence of any
+			// retry anywhere (service.go, byStatus).
+			assert.Equal(t, 1, s.calls, "a refusal is the service's verdict and is not issued again")
 
+			// RE-PINNED 2026-09-08. It used to assert that a 503 also cost exactly
+			// ONE further call — `assert.Equal(t, 2, s.calls)` — on the premise
+			// that "nothing here retries": the ranking role's request layer has no
+			// retry, and until 2026-09-08 nothing above it had one either.
+			//
+			// That premise is no longer true and the assertion would now freeze the
+			// defect it was written beside. A 503 is the endpoint NOT SERVING, and
+			// the dispatcher sends the same request once more before it decides the
+			// endpoint has stopped serving (pool.go, job.exec). So a 503 costs two
+			// calls, and the pin says the sharper thing: a verdict is issued once
+			// and a failure to serve is issued twice, through the shipped ranking
+			// wiring, which is the distinction the whole reading turns on.
+			before := s.calls
 			s.status, s.body = http.StatusServiceUnavailable, "down"
 			_, err = r.Rerank(context.Background(), "q", hostedPassages)
 			require.True(t, errors.As(err, &re))
 			assert.Equal(t, HealthUnreachable, classifyError(err).Kind)
-			assert.Equal(t, 2, s.calls)
+			assert.Equal(t, before+2, s.calls, "a 503 is the endpoint not serving: the dispatcher sends it once more, and only once")
 		})
 	}
 }

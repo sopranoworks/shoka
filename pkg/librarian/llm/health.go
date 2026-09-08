@@ -199,6 +199,20 @@ func missingKeyDetail(envs []string) string {
 // included: it lives only in the Authorization header, which none of these fields
 // expose. result() guarantees Detail is never empty on a non-ready kind.
 func classifyError(err error) HealthResult {
+	// A request the pool HELD is answered before everything, including the caller's own
+	// cancellation, and this is the one place in this function where the caller's own
+	// context does not win.
+	//
+	// It is deliberate. A held request never left, so it looks like a cancellation and
+	// used to be classified as one — right for a queue that was merely full, wrong here:
+	// the reason it never left is that the PROBE measured the endpoint not serving, and
+	// that measurement is a fact about the backend whichever way this caller's own wait
+	// ended. The caller is entitled to it, the status card is entitled to it, and calling
+	// it "cancelled" would throw away the only thing that was learned.
+	var hb *held
+	if errors.As(err, &hb) {
+		return result(HealthUnreachable, clip(hb.Error()))
+	}
 	// The caller's own cancellation is answered BEFORE any SDK error is unwrapped,
 	// because it is not a classification of a response — there is no response. It is
 	// checked with errors.Is so it is found however deep the SDK, the http transport

@@ -263,7 +263,8 @@ func NewRanker(cfg LLMConfig) (Ranker, error) {
 		return nil, err
 	}
 	rankingPool.setConsumers(orDefault(cfg.InFlight, DefaultRankInFlight(wire)))
-	return ranked(wire, inner, rankingPool.door(), cfg.InputTokens), nil
+	rankingPool.clientBuilt(cfg.RequestTimeout)
+	return ranked(wire, inner, rankingPool.door(serviceOf), cfg.InputTokens), nil
 }
 
 // queuedRanker is what NewRanker returns: a provider behind a door onto the ranking pool.
@@ -318,6 +319,9 @@ func (r *queuedRanker) Rerank(ctx context.Context, query string, passages []stri
 	})
 	return h.Resolve(ctx)
 }
+
+// Holding implements Held: whether the ranking endpoint has stopped serving.
+func (r *queuedRanker) Holding() (Failing, bool) { return r.door.holding() }
 
 // Close retires this ranker's door: a ranking still queued through it fails without
 // being sent, nothing more is accepted through it, and one in flight finishes. It is the

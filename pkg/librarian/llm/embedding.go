@@ -213,6 +213,12 @@ func queued(inner Embedder, d *door) Embedder {
 	return &base
 }
 
+// Holding implements Held: whether the embedding endpoint has stopped serving. This is
+// the role the question is asked of most — a search whose query embedding would be held
+// has its term half to fall back on, and can degrade at once with the endpoint's own
+// cause instead of waiting out a ceiling for it.
+func (e *queuedEmbedder) Holding() (Failing, bool) { return e.door.holding() }
+
 func (e *queuedEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
 	h := submit(e.door, ctx, func(ctx context.Context) (*vector.EvaluationVector, error) {
 		return e.inner.Embed(ctx, text)
