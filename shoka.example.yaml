@@ -507,40 +507,54 @@ catalog: {}
 #                                      # model answering the user, a local one writing
 #                                      # the hypothetical. Refused for every other
 #                                      # rerank_provider, the way rerank_project is
-#                                      # google's alone.
+#                                      # google's alone. NOTE its two siblings do NOT
+#                                      # inherit: rerank_url and rerank_model are the
+#                                      # writer's own and are REQUIRED (2026-09-08).
 #   rerank_url: "http://127.0.0.1:8090/v1/rerank"
-#                                      # (string) The judge's address. REQUIRED for
-#                                      # crossencoder — the whole address of the
-#                                      # /v1/rerank server, a THIRD API shape that
-#                                      # `base_url` above cannot serve, so it needs
-#                                      # its own address even on the same host; set
-#                                      # alone, with no rerank_provider, it IS that
-#                                      # provider. OPTIONAL for a hosted provider:
-#                                      # absent => the service's documented endpoint;
-#                                      # set => an override (a proxy), like base_url.
-#                                      # For self it is the WRITER's address and
-#                                      # absent => `base_url` above.
+#                                      # (string) The address the ranking request is
+#                                      # sent to. REQUIRED for every provider since
+#                                      # 2026-09-08: YOU say where the ranking goes.
+#                                      # Set alone, with no rerank_provider, it IS the
+#                                      # crossencoder provider — the /v1/rerank server,
+#                                      # a THIRD API shape that `base_url` above cannot
+#                                      # serve, so it needs its own address even on the
+#                                      # same host. THE ONE EXCEPTION: google on a
+#                                      # gemini deployment — one vendor serving both —
+#                                      # where absent => `base_url` above. For self it
+#                                      # is the WRITER's address and does NOT fall back
+#                                      # to `base_url` any more.
+#                                      # IT ALSO DECIDES THE CREDENTIAL: an address you
+#                                      # gave carries SHOKA_RERANK_API_KEY (optional —
+#                                      # unset means no Authorization header at all,
+#                                      # because a service you run may need none); a
+#                                      # vendor's own documented endpoint carries that
+#                                      # vendor's key and requires it. Nothing infers
+#                                      # anything from the address itself.
 #                                      # A judge that does not answer degrades to the
 #                                      # unreranked order rather than failing the
 #                                      # query, and the server logs that it did.
 #   rerank_model: "bge-reranker-v2-m3"
 #                                      # (string) The model the judge is asked for.
-#                                      # REQUIRED for voyage (rerank-2.5, rerank-2.5-lite,
-#                                      # …) and cohere (rerank-v3.5, rerank-v4.0-pro):
-#                                      # their services require one. OPTIONAL for
-#                                      # google (absent => the service's default).
-#                                      # OPTIONAL for crossencoder, and OMITTED FROM
-#                                      # THE REQUEST when empty — a single-model
-#                                      # server needs no model and may reject one; set
-#                                      # it only for a server serving several. For self
-#                                      # it is the model that WRITES the hypothetical
-#                                      # answer — the reason to set it is that a smaller
-#                                      # and cheaper model will do — and absent => the
-#                                      # `model` above.
+#                                      # REQUIRED for every provider since 2026-09-08,
+#                                      # with the same one exception as rerank_url:
+#                                      # google on a gemini deployment, where absent
+#                                      # => the `model` above. For self it is the model
+#                                      # that WRITES the hypothetical answer — a smaller
+#                                      # and cheaper one is the reason to have this key
+#                                      # — and it does NOT fall back to `model`.
+#                                      # A KEY YOU STATE IS NOT A VALUE THAT IS SENT:
+#                                      # crossencoder still OMITS it from the request
+#                                      # when empty (a single-model server may reject
+#                                      # one) and so does google (absent => the
+#                                      # service's own default); voyage (rerank-2.5,
+#                                      # rerank-2.5-lite, …) and cohere (rerank-v3.5,
+#                                      # rerank-v4.0-pro) require one of their own.
 #   rerank_project: ""
 #                                      # (string, google only) The Google Cloud
 #                                      # project the Ranking API is called under and
-#                                      # billed to. Required for google; refused for
+#                                      # billed to. Required for google WHATEVER THE
+#                                      # ADDRESS — it is sent as X-Goog-User-Project
+#                                      # and is part of that wire — and refused for
 #                                      # every other provider. Not a secret, but it
 #                                      # reaches no log or error.
 #

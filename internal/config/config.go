@@ -635,17 +635,32 @@ type LLMConfig struct {
 	// A judge that does not answer degrades to the unreranked order rather than failing
 	// the query, and the store logs that it degraded, whichever provider it is.
 	RerankProvider string `yaml:"rerank_provider"`
-	// RerankURL is the ranking judge's address. For the `crossencoder` provider it is
-	// REQUIRED and is the whole address of the /v1/rerank server (the shape llama.cpp,
-	// TEI and vLLM serve); setting it alone, with no rerank_provider, is that provider —
-	// what every existing configuration means by it. For a hosted provider it is
-	// OPTIONAL: absent, the service's documented endpoint is used; set, it overrides it
-	// (a proxy or gateway), the way base_url does for the chat model.
+	// RerankURL is the address the ranking request is sent to, and setting it alone,
+	// with no rerank_provider, is the `crossencoder` provider — what every existing
+	// configuration means by it.
+	//
+	// **REQUIRED for every provider but one** (validateRerank, 2026-09-08): the operator
+	// says where the ranking goes. The exception is `google` on a deployment whose chat
+	// provider is `gemini` — one vendor serving both — where an absent value means
+	// `base_url`'s. For `self` it is the address of the chat model that writes the
+	// hypothetical answer.
+	//
+	// Each service's documented endpoint remains pkg/librarian/llm's default, for a
+	// caller of that module that is not a Shoka configuration file; what changed is that
+	// a deployment states its address rather than inheriting a vendor's silently. The
+	// address is also what decides which credential is sent — the vendor's at the
+	// vendor's own endpoint, the operator's at the operator's (llm, rank_credential.go).
 	RerankURL string `yaml:"rerank_url"`
-	// RerankModel is the model the judge is asked for. `voyage` and `cohere` require one
-	// (their services do); `google` defaults to the service's own when it is empty;
-	// `crossencoder` sends it only when set, because a single-model server needs no model
-	// and may reject one.
+	// RerankModel is the model the judge is asked for, and, like RerankURL, it is
+	// **REQUIRED for every provider but one** (validateRerank, 2026-09-08) — the
+	// exception being `google` under a `gemini` chat provider, where an absent value
+	// means `model`'s. For `self` it is the model that writes the hypothetical answer.
+	//
+	// What each service does with it is still the service's: `voyage` and `cohere`
+	// require one of their own; `google` omits it from the request when empty so the
+	// service's default applies; `crossencoder` sends it only when set, because a
+	// single-model server needs no model and may reject one. A key that must be stated
+	// is not the same as a value that must be sent.
 	RerankModel string `yaml:"rerank_model"`
 	// RerankChatProvider is the chat style that writes the hypothetical answer for the
 	// `self` provider: `anthropic`, `openai` or `gemini`. It belongs to that provider
@@ -660,9 +675,12 @@ type LLMConfig struct {
 	// hypothetical.
 	//
 	// The model is `rerank_model` and the address is `rerank_url`, which for this
-	// provider are the writer's and inherit `librarian.model` and `librarian.base_url`
-	// when absent — the ranking's requests go to the chat endpoint because that is where
-	// this judge's requests go.
+	// provider are the WRITER's and are **both required** — they do not inherit
+	// `librarian.model` and `librarian.base_url`, and until 2026-09-08 they did. Silent
+	// inheritance meant a deployment that set neither had its answering model writing a
+	// hypothetical for every search, at the answering model's price, with nothing in the
+	// configuration saying so; the writer is a deliberate choice and this key's siblings
+	// are how it is made.
 	RerankChatProvider string `yaml:"rerank_chat_provider"`
 	// RerankProject is the Google Cloud project the `google` provider calls the Ranking
 	// API under, and the project the request is billed to. Required by that provider,
@@ -880,24 +898,88 @@ func (c LLMConfig) ResolvedRerankProvider() string {
 // so a judge that cannot be built is refused at load rather than at the first search.
 // With no judge configured every rerank key is inert and none is checked, which is what
 // "no effect without a judge" means.
+//
+// # The rule (2026-09-08), and the two branches it has
+//
+// **The operator says where the ranking goes and which model it asks — except when the
+// ranking service is the SAME VENDOR as the chat model, where the chat block's own
+// address and model stand in.** Written out:
+//
+//	if provider is not `self`:
+//	    if the provider is a dedicated ranking service (crossencoder, voyage, cohere):
+//	        rerank_url empty   → error
+//	        rerank_model empty → error
+//	        the credential is the provider's, and its rule is llm's (rank_credential.go)
+//	    else (google — a chat vendor's own ranking service):
+//	        rerank_url empty   and the vendor is not the chat provider's → error
+//	        rerank_model empty and the vendor is not the chat provider's → error
+//	        otherwise each inherits the chat block's (internal/libconfig, ResolveJudge)
+//	else (`self`):
+//	    rerank_url empty   → error
+//	    rerank_model empty → error
+//	    the credential is the chat client's own, and Shoka reads none
+//
+// # The mapping onto this tree's keys
+//
+// The three CHAT vendors are anthropic, openai and Google, and of the three **only Google
+// publishes a ranking service**: Anthropic's own documentation delegates reranking to
+// Voyage AI and OpenAI's API has no rerank endpoint, which is why `rerank_provider:
+// anthropic` and `rerank_provider: openai` are refused below rather than given a branch.
+// Google's ranking service is the Cloud Ranking API and its `rerank_provider` value is
+// `google`, while its CHAT style is spelled `gemini` — one vendor, two key names — so
+// "the ranking provider is the chat provider's vendor" is `rerank_provider: google` with
+// `librarian.provider: gemini`, and that is the one configuration that may leave both
+// keys unset.
+//
+// # Where each check lives, and why it is not all in one place
+//
+// **Here**: everything that is a fact about the CONFIGURATION FILE — which keys are
+// present. An operator meets these at load, with the key named, and never needs the
+// source.
+//
+// **internal/libconfig (ResolveJudge)**: the two `:=` lines, because resolution is what
+// that package does and it is where the chat block is already resolved once.
+//
+// **pkg/librarian/llm**: the credential, because a credential is an environment fact read
+// where the request is made, and because that module is a library whose caller need not
+// be a Shoka configuration file at all. Its constructors still refuse what a SERVICE
+// cannot do without (a model voyage and cohere require, a project google is called under,
+// an address the cross-encoder has no default for); this function is stricter, and
+// deliberately, because those defaults are the library's and the operator's deployment
+// says where it sends.
 func (c LLMConfig) validateRerank() error {
 	if !c.JudgeConfigured() {
 		return nil
 	}
 	prov := c.ResolvedRerankProvider()
+	url := strings.TrimSpace(c.RerankURL) != ""
 	model := strings.TrimSpace(c.RerankModel) != ""
 	project := strings.TrimSpace(c.RerankProject) != ""
 	writer := strings.TrimSpace(c.RerankChatProvider)
 	switch prov {
-	case rankProviderCrossEncoder:
-		if strings.TrimSpace(c.RerankURL) == "" {
-			return fmt.Errorf("librarian.rerank_url is required for rerank_provider %q: the address of the /v1/rerank server", prov)
+	case rankProviderCrossEncoder, rankProviderVoyage, rankProviderCohere:
+		// A dedicated ranking service: it is nobody's chat vendor, so there is no
+		// block for it to inherit from and the operator states both.
+		if !url {
+			return fmt.Errorf("librarian.rerank_url is required for rerank_provider %q: set it to the address the ranking request is sent to — "+
+				"the service's own documented endpoint, or your own server speaking its wire", prov)
 		}
-	case rankProviderVoyage, rankProviderCohere:
 		if !model {
-			return fmt.Errorf("librarian.rerank_model is required for rerank_provider %q: the service requires one", prov)
+			return fmt.Errorf("librarian.rerank_model is required for rerank_provider %q: set it to the model the ranking service is asked for", prov)
 		}
 	case rankProviderGoogle:
+		// The one chat vendor with a ranking service. When it is this deployment's
+		// chat vendor too, an absent key means the chat block's own value; when it is
+		// not, there is nothing to mean and the operator states it.
+		ownVendor := strings.TrimSpace(c.Provider) == llmProviderGemini
+		if !url && !ownVendor {
+			return fmt.Errorf("librarian.rerank_url is required for rerank_provider %q when librarian.provider is not %q: "+
+				"set it to the address the ranking request is sent to, or leave both to a %s chat model's own", prov, llmProviderGemini, llmProviderGemini)
+		}
+		if !model && !ownVendor {
+			return fmt.Errorf("librarian.rerank_model is required for rerank_provider %q when librarian.provider is not %q: "+
+				"set it to the model the ranking service is asked for", prov, llmProviderGemini)
+		}
 		if !project {
 			return fmt.Errorf("librarian.rerank_project is required for rerank_provider %q: the Google Cloud project the Ranking API is called under", prov)
 		}
@@ -911,6 +993,18 @@ func (c LLMConfig) validateRerank() error {
 			return fmt.Errorf("librarian.classifier.enabled must be true for rerank_provider %q: "+
 				"it ranks by the vectors the index measured, and without an embedder there are none", prov)
 		}
+		// The two keys are the WRITER's, and they are required for the same reason
+		// they are required of a dedicated service: the operator says which model
+		// writes the hypothetical answer and where it is. Until 2026-09-08 both
+		// inherited the chat model's silently, so a deployment that named neither got
+		// its answering model writing hypotheticals at whatever its chat block said —
+		// a cost nobody asked for and nothing stated.
+		if !url {
+			return fmt.Errorf("librarian.rerank_url is required for rerank_provider %q: set it to the address of the chat model that writes the hypothetical answer", prov)
+		}
+		if !model {
+			return fmt.Errorf("librarian.rerank_model is required for rerank_provider %q: set it to the model that writes the hypothetical answer", prov)
+		}
 		if writer != "" && writer != llmProviderAnthropic && writer != llmProviderOpenAI && writer != llmProviderGemini {
 			return fmt.Errorf("librarian.rerank_chat_provider must be %q, %q or %q, got %q",
 				llmProviderAnthropic, llmProviderOpenAI, llmProviderGemini, writer)
@@ -920,7 +1014,8 @@ func (c LLMConfig) validateRerank() error {
 		// publishes a ranking service under the credential Shoka holds for it. The
 		// message names the absence and what to use instead — Anthropic's own
 		// documentation sends reranking to Voyage AI; Google's ranking service is the
-		// Cloud Ranking API under a project; OpenAI has none.
+		// Cloud Ranking API under a project, whose provider name is `google`; OpenAI
+		// has none.
 		return fmt.Errorf("librarian.rerank_provider %q is a chat provider with no ranking service under its key; "+
 			"rerank_provider must be %q (a /v1/rerank server at rerank_url), %q, %q, %q, or %q to rank with this deployment's own models",
 			prov, rankProviderCrossEncoder, rankProviderVoyage, rankProviderCohere, rankProviderGoogle, rankProviderSelf)
