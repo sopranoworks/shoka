@@ -70,9 +70,11 @@ var providerRequestMethods = map[string]bool{
 	"openaiEmbedder.EmbedBatch":     true,
 	"geminiEmbedder.Embed":          true,
 	"crossEncoderRanker.scorePair":  true,
-	"voyageRanker.rank":             true,
-	"cohereRanker.rank":             true,
-	"googleRanker.rank":             true,
+	// The three services that score a whole list in one request share ONE request
+	// method (pkg/librarian/llm, rank_list.go, listRanker.rank): what each of them is —
+	// the address, the credential, the body, the reading of its own reply — is supplied
+	// to it, and none of those four issues anything.
+	"listRanker.rank": true,
 }
 
 // providerTypes are the types those methods hang off, and the constructor each may be
@@ -87,6 +89,7 @@ var providerTypes = map[string]string{
 	"voyageRanker":       "newVoyageRanker",
 	"cohereRanker":       "newCohereRanker",
 	"googleRanker":       "newGoogleRanker",
+	"listRanker":         "newVoyageRanker|newCohereRanker|newGoogleRanker",
 }
 
 // providerConstructors are the calls whose result must go straight to a door, and the

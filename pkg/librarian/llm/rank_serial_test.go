@@ -261,7 +261,7 @@ func TestCrossEncoder_TwoRankersShareThePool(t *testing.T) {
 func TestCrossEncoder_InFlightReachesThePool(t *testing.T) {
 	s := newHoldingRerankServer(t)
 	const set = 3
-	t.Setenv(CrossEncoderKeyEnv, "")
+	t.Setenv(RerankKeyEnv, "")
 	ce := mustRanker(t, LLMConfig{Provider: RankProviderCrossEncoder, BaseURL: s.URL + "/v1/rerank", InFlight: set})
 
 	var wg sync.WaitGroup
