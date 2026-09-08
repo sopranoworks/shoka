@@ -69,7 +69,6 @@ var googleTokens = func(ctx context.Context) (oauth2.TokenSource, error) {
 }
 
 type googleRanker struct {
-	name    string
 	url     string
 	model   string
 	project string
@@ -85,23 +84,20 @@ type googleRanker struct {
 // `rerank_url` overrides the documented endpoint (a proxy) and is otherwise the one built
 // from the project.
 func newGoogleRanker(cfg LLMConfig) (*listRanker, error) {
-	// The operator's name for the service, as in rank_voyage.go.
-	name := rankName(cfg)
 	project := strings.TrimSpace(cfg.Project)
 	if project == "" {
-		return nil, fmt.Errorf("ranking provider %q needs rerank_project: the Google Cloud project the Ranking API is called under", name)
+		return nil, fmt.Errorf("ranking provider %q needs rerank_project: the Google Cloud project the Ranking API is called under", RankProviderGoogle)
 	}
 	g := &googleRanker{
-		name:    name,
 		url:     endpointOr(cfg.BaseURL, fmt.Sprintf(googleRankURL, url.PathEscape(project))),
 		model:   strings.TrimSpace(cfg.Model),
 		project: project,
 	}
 	g.cred = credentialFor(cfg, g.token)
 	return &listRanker{
-		provider: name,
+		provider: RankProviderGoogle,
 		svc:      g,
-		t:        newRankTransport(name, cfg.RequestTimeout),
+		t:        newRankTransport(RankProviderGoogle, cfg.RequestTimeout),
 	}, nil
 }
 
@@ -114,14 +110,14 @@ func (g *googleRanker) token(ctx context.Context) (string, error) {
 		// the request's context would refresh through a context that has since ended.
 		src, err := googleTokens(context.WithoutCancel(ctx))
 		if err != nil {
-			return "", &MissingCredentialError{Provider: g.name,
+			return "", &MissingCredentialError{Provider: RankProviderGoogle,
 				Detail: "no Application Default Credentials (" + googleCredentialEnv + ", the gcloud application-default file, or an attached service account): " + err.Error()}
 		}
 		g.src = src
 	}
 	tok, err := g.src.Token()
 	if err != nil {
-		return "", &MissingCredentialError{Provider: g.name, Detail: "Application Default Credentials did not yield a token: " + err.Error()}
+		return "", &MissingCredentialError{Provider: RankProviderGoogle, Detail: "Application Default Credentials did not yield a token: " + err.Error()}
 	}
 	return tok.AccessToken, nil
 }
@@ -174,14 +170,14 @@ type googleReply struct {
 // service names a record.
 func (g *googleRanker) read(raw []byte) ([]scoredAt, error) {
 	var reply googleReply
-	if err := decodeReply(g.name, raw, &reply); err != nil {
+	if err := decodeReply(RankProviderGoogle, raw, &reply); err != nil {
 		return nil, err
 	}
 	out := make([]scoredAt, len(reply.Records))
 	for i, r := range reply.Records {
 		at, err := strconv.Atoi(r.ID)
 		if err != nil {
-			return nil, &RankError{Provider: g.name, StatusCode: http.StatusOK,
+			return nil, &RankError{Provider: RankProviderGoogle, StatusCode: http.StatusOK,
 				Problem: fmt.Sprintf("record id %q is not one of the ids sent", r.ID)}
 		}
 		out[i] = scoredAt{At: at, Value: r.Score}

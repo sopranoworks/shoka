@@ -239,13 +239,6 @@ type LLMConfig struct {
 	// embedding roles address Gemini through an API key and have no project.
 	Project string
 
-	// Wire is the ranking role's alone (`librarian.rerank_wire`): which of RankProviders'
-	// SHAPES the service named by Provider speaks. Empty is Provider itself, so a
-	// configuration that names one of those four shapes as its provider says nothing
-	// here. It exists because Provider is a free word — an operator's own ranking server
-	// has no vendor's name to be called by, and something has to say what it speaks.
-	Wire string
-
 	// InputTokens is the largest input this client sends in one request, in TOKENS,
 	// spent at the CEILING (a token spans at least one byte, so at most N bytes is at
 	// most N tokens). It is the ranking role's `librarian.rerank_input_tokens`, applied
