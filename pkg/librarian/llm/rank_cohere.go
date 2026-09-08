@@ -30,7 +30,6 @@ const (
 )
 
 type cohereRanker struct {
-	name  string
 	url   string
 	model string
 	cred  credential
@@ -39,21 +38,18 @@ type cohereRanker struct {
 // newCohereRanker builds the provider. `rerank_model` is required (the service requires
 // it); `rerank_url` overrides the documented endpoint and is otherwise unset.
 func newCohereRanker(cfg LLMConfig) (*listRanker, error) {
-	// The operator's name for the service, as in rank_voyage.go.
-	name := rankName(cfg)
-	model, err := requireModel(name, cfg.Model, "rerank-v3.5, rerank-v4.0-pro, …")
+	model, err := requireModel(RankProviderCohere, cfg.Model, "rerank-v3.5, rerank-v4.0-pro, …")
 	if err != nil {
 		return nil, err
 	}
 	return &listRanker{
-		provider: name,
+		provider: RankProviderCohere,
 		svc: &cohereRanker{
-			name:  name,
 			url:   endpointOr(cfg.BaseURL, cohereRerankURL),
 			model: model,
-			cred:  credentialFor(cfg, fromEnv(name, CohereKeyEnv)),
+			cred:  credentialFor(cfg, fromEnv(RankProviderCohere, CohereKeyEnv)),
 		},
-		t: newRankTransport(name, cfg.RequestTimeout),
+		t: newRankTransport(RankProviderCohere, cfg.RequestTimeout),
 	}, nil
 }
 
@@ -74,7 +70,7 @@ type cohereReply struct {
 
 func (c *cohereRanker) read(raw []byte) ([]scoredAt, error) {
 	var reply cohereReply
-	if err := decodeReply(c.name, raw, &reply); err != nil {
+	if err := decodeReply(RankProviderCohere, raw, &reply); err != nil {
 		return nil, err
 	}
 	out := make([]scoredAt, len(reply.Results))

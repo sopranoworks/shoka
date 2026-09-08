@@ -268,12 +268,11 @@ func (o *Owner) ResolveClassifier(cfg *config.Config) llm.LLMConfig {
 // in-flight count and the request ceiling — resolved the way ResolveClassifier resolves
 // the embedder's. It is the ranking role's llm.LLMConfig under this package's names.
 type JudgeConfig struct {
-	Provider string
-	// Wire is which SHAPE the service named by Provider speaks (`librarian.rerank_wire`,
-	// resolved: the key when given, else Provider itself). It is what pkg/librarian/llm
-	// builds on, while Provider is the operator's name for the service and is what every
-	// error about it carries. Empty for a provider that sends no ranking request.
-	Wire           string
+	// Provider is `librarian.rerank_provider`, and it IS the wire: one of
+	// llm.RankProviders' four ranking shapes, or one of llm.RankChatWires' three chat
+	// shapes. There is no second field saying which shape it speaks, because the name
+	// says it; `librarian.rerank_wire` was that field for one commit and is gone.
+	Provider       string
 	URL            string
 	Model          string
 	Project        string
@@ -281,12 +280,10 @@ type JudgeConfig struct {
 	InFlight       int
 	RequestTimeout time.Duration
 	// Writer is the chat model that writes the hypothetical answer, and it is filled for
-	// every provider that ranks with the deployment's own models — `self` and the three
-	// chat vendors' names — and for no other: the resolved CHAT configuration with the
-	// writer's own style, address and model laid over it. For bare `self` those are the
-	// rerank block's and never the chat model's; for a vendor's name the style is the
-	// name itself and each of the other two falls back, per key, to the chat block's when
-	// this is the vendor the deployment already chats with.
+	// a CHAT wire — the three names that rank with the deployment's own models — and for
+	// no other: the resolved CHAT configuration with the name as its wire and each of the
+	// address and the model falling back, per key, to the chat block's when this is the
+	// wire the deployment already chats with.
 	//
 	// It is the resolved one and not the raw block, deliberately. llm.NewClient ends by
 	// sizing the chat pool from cfg.InFlight, so building the writer from a
@@ -297,8 +294,8 @@ type JudgeConfig struct {
 }
 
 // judgeModel is the model to describe this judge by: the ranking service's when there is
-// one, and the WRITER's for every provider that ranks with the deployment's own models —
-// `self` and the three chat vendors' names — where the writer's is the only model named.
+// one, and the WRITER's for a CHAT wire — the three names that rank with the deployment's
+// own models — where the writer's is the only model named.
 func (jc JudgeConfig) judgeModel() string {
 	if llm.RanksWithOwnModels(jc.Provider) {
 		return jc.Writer.Model
@@ -318,76 +315,62 @@ func (jc JudgeConfig) judgeModel() string {
 // one, for a writer of a hypothetical answer — and each of them is reached only when that
 // function has already decided the key may be absent.
 //
-// A RANKING SERVICE inherits nothing, whatever it is called and whatever wire it speaks:
-// it is nobody's chat vendor, so there is no block of its own for an absent key to mean.
-// Until 2026-09-08 `google` inherited a `gemini` chat block's address and model, on the
-// reading that it was that vendor's own ranking service rather than a dedicated one, and
-// that inheritance could hand the Cloud Ranking API a chat model's name.
+// A RANKING WIRE inherits nothing, whatever address it is served at: it is nobody's chat
+// block, so there is nothing of its own for an absent key to mean. Until 2026-09-08
+// `google` inherited a `gemini` chat block's address and model, on the reading that it was
+// that vendor's own ranking service rather than a shape like the other three, and that
+// inheritance could hand the Cloud Ranking API a chat model's name.
 func (o *Owner) ResolveJudge(cfg *config.Config) JudgeConfig {
 	prov := cfg.Librarian.ResolvedRerankProvider()
 	url := strings.TrimSpace(cfg.Librarian.RerankURL)
 	model := strings.TrimSpace(cfg.Librarian.RerankModel)
-	wire := cfg.Librarian.ResolvedRerankWire()
 	var writer llm.LLMConfig
 	if llm.RanksWithOwnModels(prov) {
-		// This judge sends no ranking request, so there is no wire and no service
-		// address: what it has is a WRITER, built from the chat block, resolved.
+		// A CHAT wire. This judge sends no ranking request: what it has is a WRITER,
+		// built from the chat block, resolved, with the name as its wire.
 		//
 		// Everything of that block that is not overridden is carried on purpose: the
 		// in-flight count, the ceiling, the temperature. llm.NewClient ends by sizing
 		// the chat pool from cfg.InFlight, so building the writer from a block whose
 		// count was left at zero would silently reset `librarian.in_flight`.
-		wire = ""
+		//
+		// Each of the other two keys falls back — PER KEY, never as a pair — to the
+		// chat block's own when this is the wire the deployment already chats with.
+		// That is the case an operator wants when the writer should be a smaller and
+		// cheaper model of the same vendor: name the model alone and the address
+		// comes with it. When it is a different wire there is no matching block, so
+		// an absent address is that vendor's own documented endpoint (empty, which is
+		// what llm.NewClient reads as the SDK's default) and an absent model was
+		// refused at load.
+		//
+		// Until 2026-09-08 this arm had a second sub-arm for `self`, which laid both
+		// keys over the block unconditionally and took its wire from
+		// `rerank_chat_provider`. Both are gone: `self` with an address and a chat
+		// wire IS the name with an address, written twice.
+		own := prov == strings.TrimSpace(cfg.Librarian.Provider)
 		writer = o.Resolve(cfg)
-		if prov == llm.RankProviderSelf {
-			// Bare `self` names no vendor, so the address and the model are laid
-			// over the block UNCONDITIONALLY: they are required
-			// (internal/config, validateRerank) and inheriting them is exactly
-			// what this stopped doing on 2026-09-08. What is still inherited is
-			// the STYLE — rerank_chat_provider absent means the chat provider's,
-			// the asymmetry internal/config's RerankChatProvider argues.
-			if p := strings.TrimSpace(cfg.Librarian.RerankChatProvider); p != "" {
-				writer.Provider = p
-			}
+		writer.Provider = prov
+		switch {
+		case url != "":
 			writer.BaseURL = url
+		case !own:
+			writer.BaseURL = ""
+		}
+		switch {
+		case model != "":
 			writer.Model = model
-		} else {
-			// A chat vendor's name. The name IS the wire the writer is asked in,
-			// and each of the other two keys falls back — PER KEY, never as a
-			// pair — to the chat block's own when this is the vendor the
-			// deployment already chats with. That is the case an operator wants
-			// when the writer should be a smaller and cheaper model of the same
-			// vendor: name the model alone and the address comes with it.
-			//
-			// When it is a different vendor there is no matching block, so an
-			// absent address is the vendor's own documented endpoint (empty, which
-			// is what llm.NewClient reads as the SDK's default) and an absent
-			// model was refused at load.
-			own := prov == strings.TrimSpace(cfg.Librarian.Provider)
-			writer.Provider = prov
-			switch {
-			case url != "":
-				writer.BaseURL = url
-			case !own:
-				writer.BaseURL = ""
-			}
-			switch {
-			case model != "":
-				writer.Model = model
-			case !own:
-				writer.Model = ""
-			}
+		case !own:
+			writer.Model = ""
 		}
 	}
 	return JudgeConfig{
 		Writer:         writer,
 		Provider:       prov,
-		Wire:           wire,
 		URL:            url,
 		Model:          model,
 		Project:        strings.TrimSpace(cfg.Librarian.RerankProject),
 		PassageTokens:  cfg.Librarian.RerankInputTokens,
-		InFlight:       inFlightOr(cfg.Librarian.RerankInFlight, llm.DefaultRankInFlight(wire)),
+		InFlight:       inFlightOr(cfg.Librarian.RerankInFlight, llm.DefaultRankInFlight(prov)),
 		RequestTimeout: cfg.Librarian.RequestTimeout.Std(),
 	}
 }
@@ -396,7 +379,6 @@ func (o *Owner) ResolveJudge(cfg *config.Config) JudgeConfig {
 func (jc JudgeConfig) llmConfig() llm.LLMConfig {
 	return llm.LLMConfig{
 		Provider:       jc.Provider,
-		Wire:           jc.Wire,
 		BaseURL:        jc.URL,
 		Model:          jc.Model,
 		Project:        jc.Project,
@@ -620,8 +602,8 @@ func (o *Owner) installJudge(cfg *config.Config, emb llm.Embedder, next *State) 
 // operator called it, on whichever wire — is a client of something that ranks text:
 // llm.NewRanker builds one behind the ranking pool, and search.Sending is what turns a set
 // of candidates into the request it takes and its dense answer back into a verdict about
-// candidates. The judge that ranks with the deployment's OWN models (`self`, and each of
-// the three chat vendors' names, llm.RanksWithOwnModels) is not a client of anything that
+// candidates. The judge that ranks with the deployment's OWN models (a CHAT wire's name,
+// llm.RanksWithOwnModels) is not a client of anything that
 // ranks — it reads the vectors the candidates already carry — so it is built where the
 // candidates are, out of two tools: a writer over the chat client, and the classifier's
 // embedder.
