@@ -461,155 +461,149 @@ catalog: {}
 # one with the librarian off. It stays keyed here because this is where it has
 # always been written and moving it would break every existing config for a rename.
 #
-# THE JUDGE IS PROVIDER-SHAPED (2026-09-07), and rerank_provider names one of two
-# KINDS of thing (2026-09-08). docs/OPERATIONS.md, "Ranking providers", is the table
-# to choose from.
+# THE JUDGE IS WIRE-SHAPED. `rerank_provider` names **the API shape the request is
+# made in** — never the vendor the shape came from. Seven names, in two kinds.
+# docs/OPERATIONS.md, "Ranking wires", is the table to choose from and carries two
+# worked configurations for a server of your own.
 #
-#   A RANKING SERVICE — something that takes your query and a list of passages and
-#   scores each one. It has an address and a model, and its credential follows its
-#   address. THE NAME IS A FREE WORD: if you run your own ranking server, call it
-#   whatever you call it and say which wire it speaks in rerank_wire. Nothing checks
-#   the name against a list.
+#   A RANKING WIRE — crossencoder, voyage, cohere, google — takes your query and a
+#   list of passages and scores each one. It has an address, sometimes a model, and a
+#   credential that follows its address.
 #
-#   A CHAT VENDOR — anthropic, openai or gemini, spelled exactly as `provider` above.
-#   That means SELF-RERANK with that vendor's chat model as the writer: no ranking
-#   request is sent at all. Your chat model writes the answer the question would have
-#   and the candidates are ordered by how close each is to it, using the vectors the
-#   index already holds. None of the three publishes a ranking service under the key
-#   Shoka holds for it, so there is nothing else such a name could mean.
+#   A CHAT WIRE — anthropic, openai, gemini, spelled exactly as `provider` above —
+#   ranks with the models you already have: your chat model writes the answer the
+#   question would have, and the candidates are ordered by how close each is to it,
+#   using the vectors the index already holds. No ranking request is sent and no
+#   ranking credential is read. None of those three publishes a ranking service under
+#   the key Shoka holds for it, so there is nothing else the name could mean.
+#
+# THE NAME IS THE WIRE, SO A SERVER OF YOUR OWN NEEDS NO WORD OF ITS OWN. With
+# rerank_url given, the address is not a vendor's endpoint — it is yours, served with
+# your key and your model — so the name carries the shape and nothing else. Your own
+# /v1/rerank server is `crossencoder` plus your address; your own chat server writing
+# the hypothetical answer is `openai` (or whichever chat shape it speaks) plus your
+# address. A SHAPE NONE OF THE SEVEN SPEAK CANNOT BE EXPRESSED: there is no name to
+# give and no key to describe it with.
 #
 #   rerank_provider: "crossencoder"
-#                                      # (string) Which judge this is.
-#                                      # RANKING SERVICES — Shoka speaks four wires:
-#                                      #   crossencoder  a /v1/rerank server YOU run
+#                                      # (string) Which wire this judge speaks.
+#                                      # RANKING WIRES:
+#                                      #   crossencoder  the plain /v1/rerank shape
 #                                      #                 (llama.cpp --reranking, TEI,
-#                                      #                 vLLM), at rerank_url.
-#                                      #   voyage        Voyage AI's hosted reranker —
-#                                      #                 what Anthropic's docs point to.
-#                                      #   cohere        Cohere's hosted reranker.
+#                                      #                 vLLM). One pair per request
+#                                      #                 plus a verification re-read.
+#                                      #   voyage        {query,documents,model} ->
+#                                      #                 data:[{index,relevance_score}].
+#                                      #                 Voyage AI's own address is the
+#                                      #                 documented one; what Anthropic's
+#                                      #                 docs point to.
+#                                      #   cohere        the same body -> results:[...].
 #                                      #   google        Google Cloud's Ranking API,
-#                                      #                 under rerank_project. This is
-#                                      #                 NOT the Gemini API key, and NOT
-#                                      #                 the name `gemini` below — the
-#                                      #                 two are different words on
-#                                      #                 purpose, so neither can quietly
-#                                      #                 become the other.
-#                                      #   <your own>    any name at all, with
-#                                      #                 rerank_wire saying which of the
-#                                      #                 four shapes it speaks.
-#                                      # Each needs rerank_url and rerank_model, and
-#                                      # inherits nothing from the chat block above.
-#                                      # SELF-RERANK — no ranking service, no ranking
+#                                      #                 under rerank_project. NOT the
+#                                      #                 Gemini API key, and NOT the name
+#                                      #                 `gemini` below — two different
+#                                      #                 words on purpose, so neither can
+#                                      #                 quietly become the other.
+#                                      # CHAT WIRES — no ranking request, no ranking
 #                                      # credential, needs classifier.enabled: true
 #                                      # (that is where the vectors come from):
-#                                      #   anthropic |   that vendor's chat model writes
-#                                      #   openai    |   the hypothetical answer, at that
-#                                      #   gemini    |   vendor's own endpoint, with that
-#                                      #                 vendor's own chat key. Name the
-#                                      #                 same vendor as `provider` above
-#                                      #                 and rerank_model alone gives you
-#                                      #                 a smaller, cheaper writer of the
-#                                      #                 same vendor; name a different
-#                                      #                 one and state rerank_model.
-#                                      #   self          the same judge with no vendor:
-#                                      #                 YOUR chat server writes it.
-#                                      #                 rerank_url, rerank_model and
-#                                      #                 rerank_chat_provider say where,
-#                                      #                 which, and in what wire.
+#                                      #   anthropic |   that shape's chat model writes
+#                                      #   openai    |   the hypothetical answer. Name the
+#                                      #   gemini    |   same wire as `provider` above and
+#                                      #                 rerank_model alone gives you a
+#                                      #                 smaller, cheaper writer of the
+#                                      #                 same vendor; name a different one
+#                                      #                 and state rerank_model.
 #                                      # ABSENT => crossencoder, not the chat `provider`
-#                                      # above — an absent value is the provider every
-#                                      # existing rerank_url configuration runs. Nothing
-#                                      # is ever inferred: a deployment that has a chat
-#                                      # model and an embedder does not thereby acquire
-#                                      # a judge it never asked for.
-#   rerank_wire: ""
-#                                      # (string, ranking services only) Which SHAPE the
-#                                      # service above speaks: crossencoder, voyage,
-#                                      # cohere or google. ABSENT => the provider's own
-#                                      # name, which is why the four names above need
-#                                      # nothing here. Set it when you named your own
-#                                      # ranking server something of your own:
-#                                      #   rerank_provider: "rank-box"
-#                                      #   rerank_wire: "crossencoder"
-#                                      #   rerank_url: "http://rank-box:8080/v1/rerank"
-#                                      # A wire Shoka does not speak is NOT refused at
-#                                      # load — the file is valid and the judge is a
-#                                      # recorded failure. Refused for self and for a
-#                                      # chat vendor's name, which send no ranking
-#                                      # request; the CHAT wire a self writer speaks is
-#                                      # rerank_chat_provider.
-#   rerank_chat_provider: ""
-#                                      # (string, `self` only) The chat wire spoken at
-#                                      # rerank_url: anthropic, openai or gemini.
-#                                      # ABSENT => the `provider` above.
-#                                      # THIS IS THE KEY FOR A CHAT SERVER OF YOUR OWN
-#                                      # AS THE WRITER — a hosted model answering the
-#                                      # user, a small local one writing the
-#                                      # hypothetical. Its credential is optional,
-#                                      # because a server you run may need none.
-#                                      # Refused for every other rerank_provider: a
-#                                      # chat VENDOR's name already IS the wire, and a
-#                                      # ranking service has no writer at all.
-#                                      # NOTE bare self's two siblings do NOT inherit:
-#                                      # rerank_url and rerank_model are the writer's
-#                                      # own and are REQUIRED (2026-09-08).
+#                                      # above — it is the wire every existing rerank_url
+#                                      # configuration already speaks. Nothing is ever
+#                                      # inferred: a deployment with a chat model and an
+#                                      # embedder does not thereby acquire a judge.
+#                                      # A ranking name outside the four is NOT refused at
+#                                      # load: the file is valid and the judge is a
+#                                      # recorded failure, because the refusal belongs to
+#                                      # the layer that cannot serve the shape.
 #   rerank_url: "http://127.0.0.1:8090/v1/rerank"
 #                                      # (string) Where the request goes.
-#                                      # REQUIRED for a ranking service and for bare
-#                                      # self: YOU say where the ranking goes, and for
-#                                      # self where the WRITER is. Set alone, with no
-#                                      # rerank_provider, it IS the crossencoder
-#                                      # provider — the /v1/rerank server, a THIRD API
-#                                      # shape that `base_url` above cannot serve, so it
-#                                      # needs its own address even on the same host.
-#                                      # OPTIONAL for a chat vendor's name: absent means
-#                                      # that vendor's own documented endpoint, or the
-#                                      # `base_url` above when it is the same vendor you
-#                                      # chat with. Present, it means the vendor's chat
-#                                      # WIRE spoken by whoever is at that address — a
-#                                      # gateway, a third party, a local server. That is
-#                                      # supported, and it is still self-rerank: the
-#                                      # shape has no ranking endpoint in it.
-#                                      # IT ALSO DECIDES A RANKING SERVICE'S CREDENTIAL:
-#                                      # an address you gave carries SHOKA_RERANK_API_KEY
+#                                      # REQUIRED for a ranking wire: YOU say where the
+#                                      # ranking goes. Set alone, with no rerank_provider,
+#                                      # it IS the crossencoder wire — a THIRD API shape
+#                                      # that `base_url` above cannot serve, so it needs
+#                                      # its own address even on the same host.
+#                                      # OPTIONAL for a chat wire: absent means that
+#                                      # vendor's own documented endpoint, or the
+#                                      # `base_url` above when it is the wire you already
+#                                      # chat with.
+#                                      # GIVEN, IT IS NOT A VENDOR'S ENDPOINT. It is
+#                                      # yours, and what is used is that address, the
+#                                      # stated model and your own key — nothing about the
+#                                      # vendor is in play. That is what makes all seven
+#                                      # wires self-hostable with no second key.
+#                                      # IT ALSO DECIDES A RANKING WIRE'S CREDENTIAL: an
+#                                      # address you gave carries SHOKA_RERANK_API_KEY
 #                                      # (optional — unset means no Authorization header
-#                                      # at all, because a service you run may need
-#                                      # none); a vendor's own documented endpoint
-#                                      # carries that vendor's key and requires it.
-#                                      # Nothing infers anything from the address
-#                                      # itself: no localhost check, no hostname match.
+#                                      # at all, because a service you run may need none);
+#                                      # a vendor's own documented endpoint carries that
+#                                      # vendor's key and requires it. Nothing infers
+#                                      # anything from the address itself: no localhost
+#                                      # check, no hostname match, no scheme test.
 #                                      # A judge that does not answer degrades to the
-#                                      # unreranked order rather than failing the
-#                                      # query, and the server logs that it did.
+#                                      # unreranked order rather than failing the query,
+#                                      # and the server logs that it did.
 #   rerank_model: "bge-reranker-v2-m3"
 #                                      # (string) The model asked for — the ranking
-#                                      # service's model, or for self and a chat
-#                                      # vendor's name the model that WRITES the
-#                                      # hypothetical answer.
-#                                      # REQUIRED, with ONE fallback: a chat vendor's
-#                                      # name equal to `provider` above falls back to
-#                                      # `model` above. That is the case to know — name
-#                                      # a smaller, cheaper model of the same vendor
-#                                      # here and nothing else changes. Bare self does
-#                                      # NOT fall back, and neither does any ranking
-#                                      # service.
-#                                      # A KEY YOU STATE IS NOT A VALUE THAT IS SENT:
-#                                      # crossencoder still OMITS it from the request
-#                                      # when empty (a single-model server may reject
-#                                      # one) and so does google (absent => the
-#                                      # service's own default); voyage (rerank-2.5,
-#                                      # rerank-2.5-lite, …) and cohere (rerank-v3.5,
-#                                      # rerank-v4.0-pro) require one of their own.
+#                                      # service's, or for a chat wire the model that
+#                                      # WRITES the hypothetical answer.
+#                                      # REQUIRED in exactly three places:
+#                                      #   - a chat wire that DIFFERS from `provider`
+#                                      #     above (a matching one falls back to `model`
+#                                      #     above, which is the case to know: name a
+#                                      #     smaller, cheaper model of the same vendor
+#                                      #     here and nothing else changes);
+#                                      #   - voyage and cohere, whose services take a
+#                                      #     model in every request and publish none.
+#                                      # MAY BE OMITTED for crossencoder (a single-model
+#                                      # server ranks with what it loaded and may reject a
+#                                      # model it was not built for) and for google (the
+#                                      # Ranking API applies its own current default).
+#                                      # SHOKA NEVER CHOOSES A MODEL: an absent key means
+#                                      # the `model` field is left OUT of the request and
+#                                      # the service decides. At an address the vendor
+#                                      # does not own, this is just a string your server
+#                                      # understands — nothing checks it against any
+#                                      # vendor's catalogue.
 #   rerank_project: ""
-#                                      # (string, the google WIRE only) The Google Cloud
+#                                      # (string, the google wire only) The Google Cloud
 #                                      # project the Ranking API is called under and
-#                                      # billed to. Required by whatever provider speaks
-#                                      # that wire — the name `google`, or a name of
-#                                      # your own with rerank_wire: "google" — WHATEVER
-#                                      # THE ADDRESS, because it is sent as
+#                                      # billed to. Required by rerank_provider: google
+#                                      # WHATEVER THE ADDRESS, because it is sent as
 #                                      # X-Goog-User-Project and is part of that wire.
 #                                      # Refused for every other. Not a secret, but it
 #                                      # reaches no log or error.
+#
+# A SERVER OF YOUR OWN — the name is the wire it speaks, not the vendor it came from:
+#
+#   # a ranking server you run (llama.cpp --reranking, TEI, vLLM):
+#   rerank_provider: "crossencoder"
+#   rerank_url: "http://rank-box.internal:8080/v1/rerank"
+#   # rerank_model omitted: a single-model server ranks with what it loaded.
+#   # SHOKA_RERANK_API_KEY only if your server wants one.
+#
+#   # a chat server you run, writing the hypothetical answer, beside a hosted answerer:
+#   provider: anthropic
+#   model: claude-sonnet-4-6
+#   rerank_provider: "openai"          # the chat shape YOUR server speaks
+#   rerank_url: "http://127.0.0.1:11434/v1"
+#   rerank_model: "a-small-local-model"
+#   classifier: {enabled: true, embedding_model: "text-embedding-3-small"}
+#
+# REMOVED, and rejected at load if a config carries them (they existed on one unmerged
+# branch and never shipped, so there is no *Removed keys* entry for either):
+#   rerank_wire           — the name IS the wire; write the wire in rerank_provider.
+#   rerank_chat_provider  — it named the chat wire a `self` writer spoke; write that
+#                           wire in rerank_provider.
+#   rerank_provider: self — write the chat wire your writer speaks (`openai` for a
+#                           server speaking the OpenAI chat shape) with rerank_url.
 #
 #   rerank_input_tokens: 0
 #                                      # (int, optional) The largest PASSAGE sent to

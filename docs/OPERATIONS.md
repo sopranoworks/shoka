@@ -427,12 +427,10 @@ a hard load error (the guardrail against committing a secret).
 | `librarian.startup_probe_timeout` | duration | no | `90s` | How long a **declared** capability whose backend is merely *unreachable* is retried before startup aborts. A one-shot startup wait, never a recurring health poll. It covers a backend that is **present but slow to become ready** (a model server still loading); it is **not** the remedy for a backend that starts *after* Shoka — that is unit ordering, see *Starting Shoka after a local backend*. |
 | `librarian.request_timeout` | duration | no | `90s` | **Ceiling on one model round-trip** of the librarian's tool-call loop — the generation itself. A caller whose own deadline is sooner keeps it: this can only ever cut a call short, never extend one. It applies **per request**, so a loop of eight round-trips gets the ceiling eight times rather than sharing one. An absent, zero or negative value resolves to `90s`; there is deliberately no way to spell *unbounded*, which is the state this key was added (2026-08-21) to end. **The number is your client's patience, not your model's speed.** An agent that gives up does not necessarily tell Shoka — closing or abandoning the connection does not close the tool handler's context, and the MCP session reap waits for an active call rather than cutting it (measured 2026-08-21) — so a generation still running past the point the client gave up is producing an answer nobody can receive, while holding a slot of the chat pool and, while it searches, the rerank pool's worker (`librarian.in_flight`, `librarian.rerank_in_flight`). Shoka sends no byte of a response until it has an answer, so the client limit that binds is the **first-byte timer: 60 seconds** for a Claude Code MCP tool call to an HTTP server (not the longer 5-minute idle window, and not the ~28-hour wall clock). `90s` is that 60s plus a margin, so Shoka is never the first of the two to give up. **If you raise your client's timeout** (a per-server `timeout` in `.mcp.json`, or `MCP_TOOL_TIMEOUT`), raise this with it, or Shoka will cut calls your client is still waiting on. |
 | `librarian.in_flight` | int | no | `2` | **How many CHAT requests this process has at the chat endpoint at once** — the consumer count of the chat role's pool (`pkg/librarian/llm`, `pool.go`, `chat.go`). Within one question the librarian's loop is sequential (one round trip, then reads and searches, then the next), so this bounds how many agents' **questions** are at the endpoint at once; until 2026-09-07 nothing did — an MCP client that asked five questions at once put five loops on the endpoint, each `max_steps` round trips. Unprefixed because every chat key under `librarian:` is; the rerank role's is `rerank_in_flight` and the embedder's is `classifier.in_flight`, each beside its own model key. **A property of the endpoint**, which you know and Shoka cannot: a one-slot server queues the second request itself, a served model behind a balancer takes more. Absent or `0` is the argued default, `2` — the smallest count at which a second client's question is at the endpoint beside a running call; `1` would serialise every agent behind whichever call is running; above `2` is a claim about the endpoint's slots that only you can make. Negative is rejected at load. **What a caller sees when the bound is full:** its step waits, in arrival order, and that wait is **not** under `request_timeout` (the ceiling starts when a request is issued), so only the caller's own deadline ends it, and the error then names the queued interval rather than blaming the backend. The pool is the **process's**, not the client's: a reload builds a new client onto the same pool, retires the old one (its queued steps fail without being sent; a step in flight finishes), and at no instant is more than this many at the endpoint. |
-| `librarian.rerank_provider` | string | no | `crossencoder` | **Which judge the ranking has**, and it names one of two kinds of thing. **A ranking service** — something that takes your query and a list of passages and scores each one: `crossencoder` (a `/v1/rerank` server you host — llama.cpp `--reranking`, text-embeddings-inference, vLLM), `voyage`, `cohere`, `google` (Google Cloud's Ranking API, under `rerank_project`), **or any name at all**, because this value is a free word: a ranking server of your own has no vendor's name to be called by, so name it what you call it and say which wire it speaks in `rerank_wire`. Nothing checks the name against a list. **A chat vendor** — `anthropic`, `openai` or `gemini`, spelled exactly as the chat `provider` is — which means **self-rerank with that vendor's chat model as the writer**: no ranking request is sent, your chat model writes the answer the question would have, and the candidates are ordered by the cosine against the vectors the index already holds. None of the three publishes a ranking service under the credential Shoka holds for it, so there is nothing else such a name could mean; `self` is the same judge with no vendor, where you state the writer's address, model and chat wire. `google` is **not** one of the vendor names and never becomes one — this tree spells that vendor's chat style `gemini`, so the two are different words in disjoint sets. See *Ranking providers* below. **Absent means `crossencoder`**, not the chat `provider`: an absent value is the provider every configuration that has set `rerank_url` since 2026-08-07 already runs. **A judge is configured by this key or by `rerank_url`**: name a provider, or an address for the default one; set neither and there is no reranker, which is the shipped default and a supported configuration — the ranking is its fusion's own order. **Nothing is ever inferred**: a deployment that has a chat model and an embedder does not thereby acquire a judge it never asked for. |
-| `librarian.rerank_wire` | string | no | the provider's own name | **Which SHAPE the ranking service named by `rerank_provider` speaks** — one of `crossencoder`, `voyage`, `cohere`, `google`, the four wires this repository serves. **Absent it is the provider's own name**, which is why naming one of those four says nothing here and why this key (added 2026-09-08) breaks no existing configuration. It exists because `rerank_provider` is a free word: an operator who runs their own ranking server has no vendor's name to call it by, but its wire is one of the shapes that already exist, and something has to say which — `rerank_provider: rank-box` with `rerank_wire: crossencoder` and your `rerank_url`. The alternative, letting an unrecognised name default to the `/v1/rerank` shape, was rejected: a typo would then silently become a self-hosted server pointed at whatever address you gave. **A wire this repository does not serve is not refused at load** — the file is valid and the judge is a recorded failure, because the refusal belongs to the layer that cannot serve the name rather than to the configuration. Refused for `self` and for a chat vendor's name, which send no ranking request; the **chat** wire a `self` writer speaks is `rerank_chat_provider`. |
-| `librarian.rerank_url` | string | **yes, except for a chat vendor's name** | `""` | **Where the request goes**, and setting it alone, with no `rerank_provider`, is the `crossencoder` provider — what every existing configuration means by it. **Required for a ranking service and for bare `self`** since 2026-09-08: you say where the ranking goes, and for `self` where the model that **writes the hypothetical answer** is (it no longer falls back to `base_url`). **Optional for a chat vendor's name**: absent means that vendor's own documented endpoint, or `librarian.base_url` when it is the vendor you already chat with; present, it means that vendor's chat **wire** spoken by whoever is at that address — a gateway, a third party, a local server — which is a supported configuration and still self-rerank, because the shape has no ranking endpoint in it. Each service's documented endpoint is still the default inside `pkg/librarian/llm` for a Go caller of that module; a Shoka configuration states its address, because **which credential a ranking service sends depends on whose address it is** (see *Ranking providers*). **Despite living under `librarian:`, the judge applies to every search** — `search_files` in `hybrid` mode and `ask_the_librarian` rank the same corpus through the same judge. A judge that does not answer degrades to the unreranked order rather than failing the query, and the server logs that it degraded. |
-| `librarian.rerank_model` | string | **yes, with one fallback** | `""` | **The model the judge is asked for** — the ranking service's model, or for `self` and a chat vendor's name the model that **writes the hypothetical answer**. **Required**, with one fallback: a chat vendor's name equal to the chat `provider` falls back to `librarian.model`. That is the case to know — naming a smaller and cheaper model of the same vendor here is the whole point of the key, and the address comes with it. Bare `self` does not fall back (until 2026-09-08 it did, which meant a deployment that named neither key had its **answering** model writing a hypothetical for every search, at that model's price, with nothing in the file saying so), and neither does any ranking service. **A key you must state is not the same as a value that is sent**: `crossencoder` still omits it from the request when it is empty (a single-model server may reject one), `google` omits it so the service's default (`semantic-ranker-default@latest`) applies, and `voyage` (`rerank-2.5`, `rerank-2.5-lite`, …) and `cohere` (`rerank-v3.5`, `rerank-v4.0-pro`, …) require one of their own. |
-| `librarian.rerank_chat_provider` | string | `self` only | `librarian.provider` | **The chat wire spoken at `rerank_url`** for `rerank_provider: self` — `anthropic`, `openai` or `gemini`. **This is the key for a chat server of your own as the ranker's writer**, which is what bare `self` is for: the model that answers the user and the model that writes a hypothetical answer per search need not be the same, and the second may be a small local one — `rerank_url` addresses it, `rerank_model` names it, its credential is optional because a server you run may need none, and this says which wire it speaks. **Absent it inherits the chat `provider`**, which is the usual case; the asymmetry with `rerank_provider`, which deliberately does not inherit, is the point: the parent's value names a **chat style**, which is exactly what this key wants. **Refused for every other `rerank_provider`** — a chat **vendor's** name already *is* the wire and this would have nothing left to say, and a ranking service has no writer at all. |
-| `librarian.rerank_project` | string | the `google` **wire** only | `""` | **The Google Cloud project the Ranking API is called under**, and billed to (`X-Goog-User-Project`). Required by whatever provider speaks that wire — the name `google`, or a name of your own with `rerank_wire: google` — **whatever the address**, because it is a header and a path segment of that request; refused for every other. It is configuration, not a secret, but it appears in no log or error the judge produces. The credential is **not** a key: see *Ranking providers*. |
+| `librarian.rerank_provider` | string | no | `crossencoder` | **Which judge the ranking has, named by the WIRE it speaks** — the API shape the request is made in, never the vendor it came from. Seven names, in two kinds. **Ranking wires**, which take a query and a list of passages and score each one: `crossencoder` (the plain `/v1/rerank` shape that llama.cpp `--reranking`, text-embeddings-inference and vLLM serve), `voyage`, `cohere`, `google` (the Cloud Ranking API's, under `rerank_project`). **Chat wires**, which rank with the models you already have and send no ranking request at all: `anthropic`, `openai`, `gemini`, spelled exactly as the chat `provider` is — a chat model writes the answer the question would have and the candidates are ordered by the cosine against the vectors the index already holds. None of those three publishes a ranking service under the credential Shoka holds for it, so there is nothing else such a name could mean; `google` is not one of them and never becomes one, because this tree spells that vendor's chat style `gemini`. **A name is a shape, so a server of your own needs no word of its own**: with `rerank_url` given, the address is not a vendor's endpoint but yours, served with your key and your model, and the name is carrying the shape and nothing else — see *A server of your own* below for a worked configuration of each. **A shape none of the seven speak cannot be expressed**: a ranking name outside the four is refused by the layer that cannot serve it, so the file still loads and the judge is a recorded failure rather than a server that will not start. **Absent means `crossencoder`**, the wire every configuration that has set `rerank_url` since 2026-08-07 already speaks. **A judge is configured by this key or by `rerank_url`**; neither is no reranker, which is the shipped default and a supported configuration — the ranking is its fusion's own order. **Nothing is ever inferred**: a deployment that has a chat model and an embedder does not thereby acquire a judge it never asked for. |
+| `librarian.rerank_url` | string | **yes for a ranking wire** | `""` | **Where the request goes**, and setting it alone, with no `rerank_provider`, is the `crossencoder` wire — what every existing configuration means by it. **Required for a ranking wire**: you say where the ranking goes. **Optional for a chat wire**, where absent means that vendor's own documented endpoint, or `librarian.base_url` when it is the wire you already chat with. **Given, it is not a vendor's endpoint**: it is yours, and what is used is that address, the stated model and your own key — nothing about the vendor is in play, which is exactly what makes all seven wires self-hostable with no second key. Each wire's documented endpoint is still the default inside `pkg/librarian/llm` for a Go caller of that module. For a ranking wire the address is also what decides the credential (see *Ranking wires*). Nothing reads the address to decide anything else: no localhost check, no hostname match, no scheme test. **Despite living under `librarian:`, the judge applies to every search** — `search_files` in `hybrid` mode and `ask_the_librarian` rank the same corpus through the same judge. A judge that does not answer degrades to the unreranked order rather than failing the query, and the server logs that it degraded. |
+| `librarian.rerank_model` | string | **only where nothing can stand in** | `""` | **The model the judge is asked for** — the ranking service's model, or for a chat wire the model that **writes the hypothetical answer**. Required in exactly three places and nowhere else: a **chat wire that differs** from your chat `provider` (a matching one falls back to `librarian.model`, which is the case this key is for — name a smaller, cheaper model of the same vendor and the address comes with it); **`voyage`**; and **`cohere`** — those two take a model in every request and publish no default. It may be **omitted** for `crossencoder`, where a single-model server ranks with what it loaded and may reject a model it was not built for, and for `google`, where the Ranking API applies its own current default. **Shoka never chooses a model**: an absent key means the `model` field is left out of the request body and the service decides. There is no model name in this repository standing in for one, because such a name is a measured value in code that goes stale on a vendor's schedule. |
+| `librarian.rerank_project` | string | `google` only | `""` | **The Google Cloud project the Ranking API is called under**, and billed to (`X-Goog-User-Project`). Asked of `rerank_provider: google` — the wire, which since a name *is* a wire is the same thing as the name — **whatever the address**, because it is a header and a path segment of that request; refused for every other. It is configuration, not a secret, but it appears in no log or error the judge produces. The credential is **not** a key: see *Ranking wires*. |
 | `librarian.rerank_input_tokens` | int | no | `0` (passages sent whole) | **The largest passage Shoka sends the judge in one request, in TOKENS**, whichever provider it is. A longer passage is cut at a rune boundary before it is sent — at that many BYTES, which satisfies that many tokens exactly, since a token spans at least one byte (the same ceiling `embedding_input_tokens` uses; no ratio, no margin). **Absent is the normal case and absent means absent** — passages go whole. The hosted providers truncate a long document themselves at the limit their documentation states (Voyage: `truncation` on by default; Cohere: `max_tokens_per_doc`, 4096; Google: 512 or 1024 tokens per record by model); a self-hosted server may refuse instead, and a refusal there costs the **whole ranking**, because any error from the judge means "keep the order you had", so a bounded passage scored slightly worse is the better of the two outcomes. **What a passage is** matters here: it is a chunk's own text (`pkg/search/rerank.go`), and a chunk was cut at the bound derived from the **embedding** endpoint — so until this key existed, one model's limit set another model's request size by accident. Nothing stored depends on it, so **no index is rebuilt**; negative is rejected at load; no effect without a judge. |
 | `librarian.rerank_in_flight` | int | no | the provider's: `1` for `crossencoder`, `2` for the hosted providers | **How many RANKINGS this process has at the judge at once** — the consumer count of the ranking role's pool (`pkg/librarian/llm`, `pool.go`, `ranking.go`). A ranking is **one job**: for `crossencoder`, every pair of one search, sent one pair per request, and the verification re-read, issued by one worker as one uninterrupted run; for a hosted provider, one request carrying the list. **The default is the provider's, because the argument for it is about what the endpoint does with two rankings at once.** `crossencoder`: one, from what a cross-encoder endpoint is on the server family measured — it fills one decode from every slot that is processing, so two rankings in flight are two sequences in one batch and each score is then a function of the other's presence (four rankings issued at once gave four distinct score vectors; the same four in turn gave one). **Raise it only for a server you know isolates its slots**; if you are wrong the verification re-read says so — a ranking whose first pair does not reproduce is refused and the search keeps the order it had — so the cost of being wrong is a search's **ranking, never its results**, and the server logs the refusal. Hosted providers: two, by the chat role's argument — a second caller's search beside a running one — and above two is a claim about the service's quota only you can make. Absent or `0` is the default; negative is rejected at load; no effect without a judge. |
 
@@ -441,83 +439,145 @@ switch: a provider named, or an address for the default one, means a reranker; n
 means none. A `librarian.rerank` key existed until 2026-08-22 and was removed — see
 *Removed keys* below if an existing config still carries it.
 
-#### Ranking providers — what each one takes, and what it costs you
+#### Ranking wires — what each one takes, and what it costs you
 
-The ranking judge is **provider-shaped** (since 2026-09-07): the role is a query and a
-list of passages in, a score per passage out, and each provider is one service that does
-that. **A deployment that cannot host an inference server ranks through a hosted
-provider**; one that hosts a cross-encoder selects it. Choose from this table; nothing
-here requires a vendor's site to read.
+The ranking judge is **wire-shaped**: the role is a query and a list of passages in, a
+score per passage out, and `rerank_provider` names **the API shape the request is made
+in** — never the vendor it came from. Seven names, in two kinds:
 
-**`rerank_provider` names one of two kinds of thing**, and which one decides everything
-else:
+- **A ranking wire** — `crossencoder`, `voyage`, `cohere`, `google` — takes your query and
+  a list of passages and scores each one. It has an address, sometimes a model, and a
+  credential that follows its address.
+- **A chat wire** — `anthropic`, `openai`, `gemini`, spelled exactly as the chat `provider`
+  is — **ranks with the models you already have**. A chat model writes the answer the
+  question would have, the candidates are ordered by the cosine against the vectors the
+  index already holds, and no ranking request is sent at all. Shoka reads no ranking
+  credential for one.
 
-- **A ranking service** — `crossencoder`, `voyage`, `cohere`, `google`, or a name of your
-  own with `rerank_wire` — takes your query and a list of passages and scores each one.
-  It has an address, a model and a credential that follows its address.
-- **A chat vendor** — `anthropic`, `openai`, `gemini`, spelled exactly as the chat
-  `provider` is — is **self-rerank with that vendor's chat model as the writer**. No
-  ranking request is sent, and Shoka reads no ranking credential. `self` is the same
-  judge with no vendor named, which is why it states everything the vendor would supply.
+**The name is the wire, so a server of your own needs no word of its own.** Consider what
+an address does:
 
-**Two rules hold across the ranking SERVICES** (2026-09-08), so read them once rather than
-four times:
+- **`rerank_url` absent** — the request goes to that wire's documented endpoint, with that
+  vendor's credential. The name is the wire.
+- **`rerank_url` given** — the address is **not a vendor's endpoint**. It is yours, and
+  what is used is your address, your model and your key. **Nothing about the vendor is in
+  play**, so the name is carrying the API shape and nothing else. The name is the wire.
 
-1. **You say where the ranking goes and which model it asks.** `rerank_url` and
-   `rerank_model` are required of every ranking service, whatever it is called and
-   whatever wire it speaks. None of them inherits anything from the chat block: a ranking
-   service is nobody's chat vendor.
-2. **The credential follows the address, and never the provider.** At the **vendor's own
+So there is no third thing to say and no second key to say it with. (`librarian.rerank_wire`
+existed for one commit to say which shape a "freely named" provider spoke; the premise was
+wrong — the name was already the shape — and both it and `rerank_chat_provider` are gone.
+See *Troubleshooting* if a config still carries either.)
+
+**A shape none of the seven speak cannot be expressed.** If your server speaks something
+else, Shoka cannot address it — there is no name to give and no key to describe it with.
+A ranking name outside the four is refused by the layer that cannot serve it, so the file
+loads and the judge is recorded as failed rather than the server refusing to start.
+
+**Two rules hold across the ranking wires**, so read them once rather than four times:
+
+1. **You say where the ranking goes.** `rerank_url` is required of every ranking wire.
+   None of them inherits anything from the chat block: a ranking wire is nobody's chat
+   block. `rerank_model` is required only where the service applies no default of its own
+   — `voyage` and `cohere` — and may be omitted for `crossencoder` and `google`.
+2. **The credential follows the address, and never the name.** At the **vendor's own
    documented endpoint** (no `rerank_url`, which a Shoka config file never leaves unset —
-   it is the arm a Go caller of `pkg/librarian/llm` reaches) the vendor's own credential
-   is read and **required**. At
-   **an address you gave**, Shoka reads **`SHOKA_RERANK_API_KEY`** and nothing else: set,
-   it is sent as `Authorization: Bearer`; unset, **no `Authorization` header is sent and
-   the request is made anyway**, because a service you run may need no credential.
+   it is the arm a Go caller of `pkg/librarian/llm` reaches) the vendor's own credential is
+   read and **required**. At **an address you gave**, Shoka reads **`SHOKA_RERANK_API_KEY`**
+   and nothing else: set, it is sent as `Authorization: Bearer`; unset, **no
+   `Authorization` header is sent and the request is made anyway**, because a service you
+   run may need no credential.
 
    So: *"this one needs no key"* — give the address, leave the variable unset. *"this one
    needs a different key"* — give both. A vendor's variable is **never** read for an
    address the vendor does not own, which is what stops a Voyage key leaving for your own
    Voyage-shaped server. Nothing infers anything from the address itself: there is no
-   localhost check, no hostname match and no scheme test — the question is only whether
-   you gave one.
+   localhost check, no hostname match and no scheme test — the question is only whether you
+   gave one.
 
-**Every wire is self-hostable**, and that is what rule 2 and `rerank_wire` are for: a
-Voyage-compatible or Cohere-compatible server, a gateway in front of a vendor, or an
-internal service speaking one of the four shapes is that **wire addressed elsewhere**, and
-you may call it whatever you call it. The wire is what a service *is*; where it is served,
-and what you name it, are yours.
+| `rerank_provider` | What the wire is | Keys | Credential (environment) | What it costs you to set up |
+|---|---|---|---|---|
+| `crossencoder` (the default) | The plain `/v1/rerank` shape: `{query, documents, top_n, model?}` → `{results:[{index, relevance_score}]}`. llama.cpp with `--reranking`, text-embeddings-inference and vLLM serve it. **One pair per request**, plus a verification re-read. | `rerank_url` **required**. `rerank_model` **optional** — omitted from the request when empty, which is what a single-model server wants and may in fact require. | **`SHOKA_RERANK_API_KEY`, optional.** This wire has no documented vendor endpoint, so it is always at an address you gave: sent as `Authorization: Bearer` when set (llama.cpp `--api-key`, vLLM `--api-key`), no header at all when unset, which is what every existing deployment does. | A host with the model resident: a cross-encoder such as `bge-reranker-v2-m3` at ~0.6 GB, and a process you keep up. No account, no per-request charge. A search of thirty candidates is thirty-one requests to your server. |
+| `voyage` | `POST {rerank_url}` with `{query, documents, model}` → `data:[{index, relevance_score}]`. Voyage AI's own address is `https://api.voyageai.com/v1/rerank`; Anthropic's own documentation delegates reranking here. | `rerank_url` and `rerank_model` **required** (`rerank-2.5`, `rerank-2.5-lite`, `rerank-2`, `rerank-2-lite`, `rerank-1`, `rerank-lite-1`) — this service takes a model in every request and publishes no default. | **`SHOKA_RERANK_API_KEY`, optional** — because your `rerank_url` is an address you gave, even when you gave Voyage's own. `VOYAGE_API_KEY` is read only at Voyage's documented endpoint, which a Shoka configuration no longer leaves unaddressed; a Go caller of `pkg/librarian/llm` that omits the address gets that arm, where the variable is **required**. | A Voyage AI account and a key; billed per token by Voyage. No host of your own. One request per search carries every candidate (up to 1000). |
+| `cohere` | `POST {rerank_url}` with `{model, query, documents}` → `results:[{index, relevance_score}]`. Cohere's own address is `https://api.cohere.com/v2/rerank`. | `rerank_url` and `rerank_model` **required** (`rerank-v3.5`, `rerank-v4.0-pro`) — as for `voyage`, no default to fall back to. | **`SHOKA_RERANK_API_KEY`, optional**, exactly as for `voyage`. `CO_API_KEY` — the name Cohere's own SDKs read — is the credential at Cohere's documented endpoint and is required there. | A Cohere account and a key; billed per search by Cohere. No host of your own. One request per search. |
+| `google` | Google Cloud's **Ranking API** (Discovery Engine). `POST {rerank_url}` with `{query, records:[{id, content}], topN}` → `records:[{id, score}]`, plus `X-Goog-User-Project`. Google's own address is `https://discoveryengine.googleapis.com/v1/projects/<project>/locations/global/rankingConfigs/default_ranking_config:rank`. **Not** the Gemini Developer API: the Gemini API key ranks nothing. | `rerank_url` **required**, `rerank_project` **required whatever the address**. `rerank_model` **optional** — omitted when empty, and the service applies its own current default. | **Both arms exist, and from a Shoka config file only the second is reachable.** With no `rerank_url` (a Go caller of `pkg/librarian/llm`): **Application Default Credentials**, an OAuth credential with the `cloud-platform` scope — the JSON file **`GOOGLE_APPLICATION_CREDENTIALS`** names, else the file `gcloud auth application-default login` writes, else the attached service account of a Google Cloud host — and **required**. With a `rerank_url`: `SHOKA_RERANK_API_KEY`, optional, and **the ADC lookup does not run at all**. | A Google Cloud project with the Discovery Engine API enabled, a principal permitted to call `rankingConfigs.rank`, and one of the three credential forms; billed by Google Cloud to `rerank_project`. No host of your own. One request per search (up to 1000 records, 512 or 1024 tokens each by model; longer records are truncated by the service). |
+| `anthropic` / `openai` / `gemini` | **Not a ranking service — a CHAT wire.** The chat model writes the passage that would answer the question, and the candidates are ordered by the cosine between that answer's embedding and the vector the index already measured for each of them. None of the three publishes a ranking service under the key Shoka holds for it, so there is nothing else the name could mean. With a `rerank_url` of your own the name selects that vendor's chat *shape* spoken by whoever answers there — a gateway, a third party, your own server — which is supported and is still chat-based ranking. | `classifier.enabled: true` **required** (that is where the vectors come from). `rerank_model` **required** unless the wire is your chat `provider`, where it falls back to `librarian.model`. `rerank_url` **optional**: absent is that vendor's own documented endpoint, or `base_url` when it is your chat wire. | **None of its own.** The writer is a chat client and reads that vendor's key by its SDK as always: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`. When it is the wire you already chat with, that key is already set; when it is not, set that vendor's key as you would to chat with it, and **an absent one does exactly what an absent chat key does** — Shoka adds no load-time check of its own. At a server of your own the key may legitimately be absent. `SHOKA_RERANK_API_KEY` has no part in it. | No account beyond the vendor's, no host, no new **kind** of credential. What it costs is **one chat generation per ranking, on the writer's endpoint**, plus one embedding of that answer. Nothing else is embedded: the candidates' vectors are the index's. A document the vector index does not yet hold is not scored — it keeps its fused place — and a set in which nothing is indexed degrades to the fused order. |
 
-**A ranking server of your own, end to end.** Nothing here is special-cased and no name is
-blessed:
+##### How far the four ranking wires actually differ
+
+Read off the request bodies and reply structs (`pkg/librarian/llm/rank_*.go`), because it
+decides which name to write for a server of your own:
+
+| | Request body | Reply | Cardinality | Headers |
+|---|---|---|---|---|
+| `crossencoder` | `{query, documents, top_n, model?}` | `{results:[{index, relevance_score}]}` | **one document per request**, then a re-read | — |
+| `cohere` | `{model, query, documents}` | `{results:[{index, relevance_score}]}` | the whole list, once | — |
+| `voyage` | `{query, documents, model}` | `{data:[{index, relevance_score}]}` | the whole list, once | — |
+| `google` | `{query, records:[{id, content}], topN, …}` | `{records:[{id, score}]}` | the whole list, once | `X-Goog-User-Project` |
+
+All four `POST` to `rerank_url` exactly as given — no path is appended — with
+`Content-Type: application/json`, `Accept: application/json` and the credential in
+`Authorization: Bearer`.
+
+Three of them are **one family**. `cohere`'s request body and `voyage`'s carry the same
+three fields under the same names; they differ only in **which key the reply array sits
+under**, `results` against `data`. `crossencoder` sends that same body (plus `top_n`) and
+reads `cohere`'s reply exactly. So for **your own `/v1/rerank` server** the choice between
+`crossencoder` and `cohere` is not about the shape at all — it is about **cardinality**:
+`crossencoder` sends one pair per request and verifies its own first reading (which is what
+a llama.cpp-family server needs, see below), `cohere` sends the whole list in one request
+and requires a model. `google` is the one genuinely different shape.
+
+#### A server of your own — two worked configurations
+
+Nothing here is special-cased and no name is blessed. **The name you write is the wire your
+server speaks, not the vendor the wire came from.**
+
+**A ranking server you run.** Say it serves `bge-reranker-v2-m3` behind llama.cpp
+`--reranking` on your own host:
 
 ```yaml
 librarian:
-  rerank_provider: "rank-box"                      # your name for it; nothing checks it
-  rerank_wire: "crossencoder"                      # which of the four shapes it speaks
-  rerank_url: "http://rank-box.internal:8080/v1/rerank"
-  rerank_model: "bge-reranker-v2-m3"
-# SHOKA_RERANK_API_KEY only if your server wants one; unset sends no Authorization header
+  rerank_provider: "crossencoder"   # the wire: the plain /v1/rerank shape your server speaks
+  rerank_url: "http://rank-box.internal:8080/v1/rerank"   # the whole address, as-is
+  # rerank_model: omitted — a single-model server ranks with what it loaded, and the
+  # `model` field is left out of the request entirely. State one only if your server
+  # serves several and wants to be told which.
+# SHOKA_RERANK_API_KEY in the environment ONLY if your server wants one (llama.cpp
+# --api-key, vLLM --api-key). Unset means no Authorization header is sent at all.
 ```
 
-Every error and every status card then names `rank-box`, not the wire — it is your service
-and your word for it. Name a wire this repository does not serve and the **file still
-loads**: the judge fails to install, is recorded as a failure, and the server starts.
+If your server instead scores a whole list in one request and requires a model, write
+`rerank_provider: "cohere"` (same body and reply) or `"voyage"` (same body, reply under
+`data`) with your address and `rerank_model` set to whatever your server calls its model.
+The vendor's key is never read for your address.
 
-| `rerank_provider` | What it is | Keys | Credential (environment) | What it costs you to set up |
-|---|---|---|---|---|
-| `crossencoder` (the default) | A `/v1/rerank` server you run: llama.cpp with `--reranking`, text-embeddings-inference, vLLM, or any server speaking `{query, documents, top_n, model?}` → `{results:[{index, relevance_score}]}`. | `rerank_url` and `rerank_model` **required**. The model is sent only when the server needs one — it is omitted from the request when empty, and a single-model server may reject one — but the key is stated like every other provider's. | **`SHOKA_RERANK_API_KEY`, optional.** This provider has no documented endpoint, so it is always at an address you gave and rule 2 puts it on the operator's arm: sent as `Authorization: Bearer` when set (llama.cpp `--api-key`, vLLM `--api-key`), no header at all when unset, which is what every existing deployment does. | A host with the model resident: a cross-encoder such as `bge-reranker-v2-m3` at ~0.6 GB, and a process you keep up. No account, no per-request charge. One pair per request and a verification re-read, so a search of thirty candidates is thirty-one requests to your server. |
-| `voyage` | Voyage AI's hosted reranker — the service Anthropic's own documentation delegates reranking to. Its wire is `POST {rerank_url}` with `{query, documents, model}` → `data:[{index, relevance_score}]`; Voyage's own address is `https://api.voyageai.com/v1/rerank`. | `rerank_url` and `rerank_model` **required** (`rerank-2.5`, `rerank-2.5-lite`, `rerank-2`, `rerank-2-lite`, `rerank-1`, `rerank-lite-1`). | **`SHOKA_RERANK_API_KEY`, optional** — because your `rerank_url` is an address you gave, even when you gave Voyage's own. `VOYAGE_API_KEY` is read only at Voyage's documented endpoint, which a Shoka configuration no longer leaves unaddressed; a Go caller of `pkg/librarian/llm` that omits the address gets that arm, where the variable is **required**. | A Voyage AI account and a key; billed per token by Voyage. No host of your own. One request per search carries every candidate (up to 1000). |
-| `cohere` | Cohere's hosted reranker. `POST {rerank_url}` with `{model, query, documents}` → `results:[{index, relevance_score}]`; Cohere's own address is `https://api.cohere.com/v2/rerank`. | `rerank_url` and `rerank_model` **required** (`rerank-v3.5`, `rerank-v4.0-pro`). | **`SHOKA_RERANK_API_KEY`, optional**, exactly as for `voyage`. `CO_API_KEY` — the name Cohere's own SDKs read — is the credential at Cohere's documented endpoint and is required there. | A Cohere account and a key; billed per search by Cohere. No host of your own. One request per search. |
-| `google` | Google Cloud's **Ranking API** (Discovery Engine). `POST {rerank_url}` with `{query, records:[{id, content}], topN}` → `records:[{id, score}]`; Google's own address is `https://discoveryengine.googleapis.com/v1/projects/<project>/locations/global/rankingConfigs/default_ranking_config:rank`, built from your project. **Not** the Gemini Developer API: the Gemini API key ranks nothing, and this is the ranking service Google offers. | `rerank_project` **required, whatever the address** — it is sent as `X-Goog-User-Project` and is part of this wire. `rerank_url` and `rerank_model` **required**, like every other ranking service: it is nobody's chat block, and until 2026-09-08 it inherited a `gemini` deployment's `base_url` and `model`, which could hand the Ranking API a **chat** model's name. | **Both arms exist, and from a Shoka config file only the second is reachable.** With no `rerank_url` (a Go caller of `pkg/librarian/llm`): **Application Default Credentials**, an OAuth credential with the `cloud-platform` scope, found the way Google's libraries find it — the JSON file **`GOOGLE_APPLICATION_CREDENTIALS`** names, else the file `gcloud auth application-default login` writes, else the attached service account of a Google Cloud host — and **required**. With a `rerank_url`: `SHOKA_RERANK_API_KEY`, optional, and **the ADC lookup does not run at all**. | A Google Cloud project with the Discovery Engine API enabled, a principal permitted to call `rankingConfigs.rank`, and one of the three credential forms; billed by Google Cloud to `rerank_project`. No host of your own. One request per search (up to 1000 records, 512 or 1024 tokens each by model; longer records are truncated by the service). |
-| *any name of your own* | **A ranking server you run**, speaking one of the four wires above. The name is yours and nothing validates it. | `rerank_wire` **required** (which of the four shapes), plus `rerank_url` and `rerank_model` like every other ranking service — and `rerank_project` too if the wire is `google`. | **`SHOKA_RERANK_API_KEY`, optional**, by rule 2: you gave the address. | Whatever your server costs you. Everything the wire you named costs — the request shape, the reply reading, the pool default — is that wire's, and every error names **your** word for the service. |
-| `anthropic` / `openai` / `gemini` | **Not a ranking service.** Naming a chat vendor means self-rerank with **that vendor's chat model** as the writer: it writes the passage that would answer the question, and the candidates are ordered by the cosine between that answer's embedding and the vector the index already measured for each of them. None of the three publishes a ranking service under the key Shoka holds for it, so there is nothing else the name could mean. **The name is a wire**: with a `rerank_url` of your own it selects that vendor's chat *shape* spoken by whoever answers there, which is supported and is still self-rerank. | `classifier.enabled: true` **required** (that is where the vectors come from). `rerank_model` **required**, unless the vendor is your chat `provider`, where it falls back to `librarian.model` — naming a smaller, cheaper model of the same vendor is the case this is for. `rerank_url` **optional**: absent is that vendor's own documented endpoint, or `base_url` when it is your chat vendor. `rerank_wire` and `rerank_chat_provider` are refused — the name already *is* the wire. | **None of its own.** The writer is a chat client and reads that vendor's key by its SDK as always: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`. When the vendor is the one you already chat with, that key is already set; when it is not, set that vendor's key as you would to chat with it, and **an absent one does exactly what an absent chat key does** — Shoka adds no load-time check of its own. Shoka reads no ranking key for these: `SHOKA_RERANK_API_KEY` has no part in it. | No account beyond the vendor's, no host, no new **kind** of credential. What it costs is **one chat generation per ranking, on the writer's endpoint**, plus one embedding of that answer. Nothing else is embedded: the candidates' vectors are the index's. A document the vector index does not yet hold is not scored — it keeps its fused place — and a set in which nothing is indexed degrades to the fused order. |
-| `self` | **The same judge with no vendor named** — for a **chat server of your own** as the writer. Use it when the model that answers your users and the model that writes a hypothetical answer per search are different kinds of endpoint: a hosted model answering, a small local one writing. | `classifier.enabled: true` **required**. `rerank_url` and `rerank_model` **required** and are the **writer's** — it names no vendor, so there is no block for an absent key to mean, and since 2026-09-08 they do **not** fall back to `base_url` and `model`. `rerank_chat_provider` says which chat wire that address speaks and inherits `provider`. | **None of its own**, as above; its credential is whatever that chat wire reads, and **optional in practice** because a server you run may need none. | No account, no new credential. One chat generation per ranking on the writer's endpoint, plus one embedding — and on a one-slot endpoint that generation queues beside the agent's own turns. |
+**A chat server you run, as the writer.** The model that answers your users and the model
+that writes a hypothetical answer per search need not be the same, and the second may be a
+small local one:
 
-**What is common to every ranking SERVICE**, because it is the role's and not a provider's: a ranking
+```yaml
+librarian:
+  provider: anthropic                # your users' model
+  model: claude-sonnet-4-6
+  rerank_provider: "openai"          # the wire: your local server speaks the OpenAI chat shape
+  rerank_url: "http://127.0.0.1:11434/v1"
+  rerank_model: "a-small-local-model"   # what YOUR server calls it, not a vendor's catalogue name
+  classifier:
+    enabled: true                    # the vectors it ranks by
+    embedding_model: text-embedding-3-small
+# OPENAI_API_KEY only if your server checks one — many local servers do not. No ranking
+# key is read for a chat wire, ever.
+```
+
+**At an address the vendor does not own, `rerank_model` is just a string your server
+understands.** Shoka sends it and reads nothing into it; it is not checked against any
+vendor's catalogue, and where a wire allows it to be omitted the field is left out of the
+request entirely rather than filled in with a name of Shoka's choosing.
+
+**What is common to every ranking WIRE**, because it is the role's and not a wire's: a ranking
 is one job on the ranking pool (`rerank_in_flight`); each request is bounded by
 `request_timeout`, the same ceiling the chat model's round trips get; a passage is cut to
-`rerank_input_tokens` before any provider sees it; a refusal from the service is read by
+`rerank_input_tokens` before any wire sees it; a refusal from the service is read by
 its **status** (a `401` is `auth_failed`, a `503` is `unreachable`) rather than as text;
 a missing credential refuses the ranking **before any request is made**, naming the
 variable and never a value; **the three that score a whole list in one request share one
@@ -526,9 +586,9 @@ names twice, and a reply that scores fewer documents than were sent are refused 
 way for all three; and **nothing is retried** — one attempt per request, so a refusal is
 seen once. **No key, token or project reaches a log, an error or the status
 card**: a credential is read from the environment and put in a request header, and the
-errors the judge produces name the provider and the host.
+errors the judge produces name the wire and the host.
 
-**What is the self-rerank arm's alone** (`self` and the three chat vendors' names): it sends no request of its own to anything that ranks. Its
+**What is a CHAT wire's alone**: it sends no request of its own to anything that ranks. Its
 chat request goes through the chat role's pool and its one embedding through the
 embedding role's, so `librarian.in_flight` and `classifier.in_flight` bound them; the
 ranking pool still admits one ranking at a time per slot as it does for every provider.
@@ -537,7 +597,7 @@ separately — a cosine between two models' vectors is not a number. It scores o
 candidates the index has measured: an unindexed document gets no score rather than a zero,
 and keeps the place the fusion gave it.
 
-**What is the `crossencoder` provider's alone**: the `/v1/rerank` wire; one pair per
+**What is the `crossencoder` wire's alone**: one pair per
 request (two byte-identical pairs in one request were measured scoring differently by
 position on llama-server); the verification re-read that refuses a ranking whose first
 pair does not reproduce (the server packs every processing slot's pairs into one batch,
@@ -548,9 +608,9 @@ service scores a list in one call and inherits none of those.
 
 | Chat `provider` | Its own ranking service under that key? | Ranking options |
 |---|---|---|
-| `anthropic` | none — Anthropic offers no ranking or embedding API; its documentation names Voyage AI | `rerank_provider: anthropic` — **self-rerank with your own Claude model**, or a smaller one named in `rerank_model`, with no new credential; or `voyage` (hosted, no host of yours); or `crossencoder` on a server you run |
-| `openai` | none — the OpenAI API has no rerank endpoint | `rerank_provider: openai` — self-rerank with your own GPT model, or a cheaper one named in `rerank_model`; or `voyage`/`cohere` (hosted); or `crossencoder` on a server you run (an OpenAI-compatible local server such as llama.cpp often serves both the chat model and `/v1/rerank`) |
-| `gemini` | none under the Gemini API key — Google's ranking service is a Cloud service under OAuth and a project | `rerank_provider: gemini` — self-rerank with your own Gemini model, or a Flash-Lite named in `rerank_model`; or `google`, the **Cloud Ranking API** under your project (a different word on purpose, and a different credential); or `voyage`/`cohere`; or `crossencoder` |
+| `anthropic` | none — Anthropic offers no ranking or embedding API; its documentation names Voyage AI | `rerank_provider: anthropic` — **rank with your own Claude model**, or a smaller one named in `rerank_model`, with no new credential; or `voyage` (hosted, no host of yours); or `crossencoder` on a server you run |
+| `openai` | none — the OpenAI API has no rerank endpoint | `rerank_provider: openai` — rank with your own GPT model, or a cheaper one named in `rerank_model`; or `voyage`/`cohere` (hosted); or `crossencoder` on a server you run (an OpenAI-compatible local server such as llama.cpp often serves both the chat model and `/v1/rerank`) |
+| `gemini` | none under the Gemini API key — Google's ranking service is a Cloud service under OAuth and a project | `rerank_provider: gemini` — rank with your own Gemini model, or a Flash-Lite named in `rerank_model`; or `google`, the **Cloud Ranking API** under your project (a different word on purpose, and a different credential); or `voyage`/`cohere`; or `crossencoder` |
 
 **Every deployment can rank**, and the cheapest way in is the chat vendor you already have:
 name it in `rerank_provider`, enable the classifier, and there is no new account, no new
@@ -567,19 +627,21 @@ librarian:
 ```
 
 The same deployment with **no new service at all**, ranking with a cheaper model of the
-chat vendor it already uses:
+chat wire it already uses:
 
 ```yaml
 librarian:
   provider: openai
   model: gpt-4o
-  rerank_provider: openai          # self-rerank; no ranking request is sent
+  rerank_provider: openai          # a chat wire; no ranking request is sent
   rerank_model: gpt-4o-mini        # the writer; the address comes from base_url
   classifier:
     enabled: true                  # the vectors it ranks by
     embedding_model: text-embedding-3-small
 # OPENAI_API_KEY only — Shoka reads no ranking key here
 ```
+
+For a chat or ranking server of **your own**, see *A server of your own* above.
 
 A minimal production config:
 
@@ -1428,6 +1490,9 @@ upgrade compatibility policy.
 |---------|--------------------|
 | Server exits immediately with `... is required` | Missing `storage.base_dir` or `server.http.listen`. (`internal/config/config.go`.) |
 | Server exits with `field rerank not found in type config.LLMConfig` | The config still carries `librarian.rerank`, removed 2026-08-22. Delete the line — and if it had no `rerank_url` beside it, see *Removed keys* for what that combination did. |
+| Server exits with `field rerank_wire not found in type config.LLMConfig` | `librarian.rerank_wire` existed on one unmerged branch and is gone: `rerank_provider` **is** the wire. Delete the line and put the wire's name in `rerank_provider` — if you had `rerank_provider: rank-box` with `rerank_wire: crossencoder`, write `rerank_provider: crossencoder` and keep your `rerank_url`. (No *Removed keys* entry: it never shipped.) |
+| Server exits with `field rerank_chat_provider not found in type config.LLMConfig` | `librarian.rerank_chat_provider` existed on one unmerged branch and is gone: it named the chat wire a `self` writer spoke, and `rerank_provider` names that wire directly now. Delete the line and write its value in `rerank_provider` — `rerank_chat_provider: openai` beside `rerank_provider: self` becomes `rerank_provider: openai`, with the same `rerank_url` and `rerank_model`. (No *Removed keys* entry: it never shipped.) |
+| Server exits with `librarian.rerank_provider "self" is not a name` | `self` existed on one unmerged branch and is gone. It meant "rank with a chat model I will describe"; a name **is** the wire, so write the chat wire your writer speaks — `openai` for a server speaking the OpenAI chat shape, which is what `self` addressed — and keep `rerank_url`, `rerank_model` and `classifier.enabled: true`. |
 | Server exits with `field min_similarity not found in type config.ClassifierConfig` | The config still carries `librarian.classifier.min_similarity`, removed 2026-09-04. Delete the line; see *Removed keys*. The cosine floor is `ask_the_librarian`'s caller's `band` now. |
 | Server exits with `at least one MCP transport must be configured` | Neither `server.mcp.plain.listen` nor `server.mcp.oauth.listen` is set; set at least one. (`internal/config/config.go`.) |
 | HTTP **401** on the MCP endpoint | Auth enabled; request lacks a valid `Authorization: Bearer`. Note `?token=` is **not** accepted on the MCP endpoint — header only. |
