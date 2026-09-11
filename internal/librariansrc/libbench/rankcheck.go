@@ -137,6 +137,12 @@ type RankReport struct {
 	EmbedTexts    int    `json:"embed_texts"`
 	EmbedComputed int    `json:"embed_computed"`
 	ModelIdentity string `json:"model_identity"`
+
+	// IndexBytes is the vector index DB's size on disk once the probe's writes and
+	// embedding have finished — the fourth thing a chunking change trades, beside Rows,
+	// EmbedTexts/EmbedComputed and the wall clocks. 0 if it could not
+	// be stat'd (the index was never built, e.g. every document failed to embed).
+	IndexBytes int64 `json:"index_bytes"`
 }
 
 // RankOptions are the knobs the probe needs. There is deliberately no Client field: this
@@ -214,6 +220,9 @@ func RankProbe(ctx context.Context, cfg Config, corpus *GenCorpus, opts RankOpti
 	}
 	rep.SearchWall = time.Since(searchStart)
 	rep.TotalWall = time.Since(overall)
+	if fi, statErr := os.Stat(ic.store.VectorIndexPath(genRunNS, genRunProject)); statErr == nil {
+		rep.IndexBytes = fi.Size()
+	}
 	return rep, nil
 }
 
