@@ -139,7 +139,7 @@ type Trace struct {
 	BudgetChars   int          // the admissible bound for retrieved material
 	BudgetTokens  int          // the window the bound was derived from
 	BudgetSource  BudgetSource // configured | table | probed | fallback
-	AdmittedChars int          // retrieved material actually admitted
+	AdmittedChars int          // the budget's own count: retrieved material PLUS per-tool-result scaffolding overhead — a size, not a count of retrieved material alone
 	Strategy      Strategy     // direct | tightened | reduced | refused
 
 	// SearchExhausted reports that retrieval ran, converged with nothing admitted, and
