@@ -83,7 +83,7 @@ func writeMatrixConfig(t *testing.T, baseDir string, httpPort, mcpPort int, back
 	}
 	classifier := ""
 	if classifierOn {
-		classifier = "  classifier:\n    enabled: true\n    embedding_model: \"stub-embed\"\n"
+		classifier = "  embedding:\n    enabled: true\n    embedding_model: \"stub-embed\"\n"
 	}
 	cfg := fmt.Sprintf(`server:
   http:

@@ -429,7 +429,7 @@ func TestRerank_AChatWireNamedRanksWithThatWiresModel(t *testing.T) {
 			c := LLMConfig{Provider: wire, Model: "chat-m", RerankProvider: wire}
 			err := c.Validate()
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), "classifier.enabled")
+			assert.Contains(t, err.Error(), "embedding.enabled")
 		})
 		t.Run(wire+": an address of the operator's is a supported configuration", func(t *testing.T) {
 			// The name selects the SHAPE; the address says who speaks it. This is

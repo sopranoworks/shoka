@@ -8,6 +8,84 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestClassifier_EmbeddingKeyLoads proves open.md item BT's rename: the CURRENT
+// spelling, `librarian.embedding`, decodes into the same struct the old
+// `librarian.classifier` spelling always did.
+func TestClassifier_EmbeddingKeyLoads(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifier_EmbeddingKeyLoads")()
+	cfg, err := loadYAML(t, llmBaseYAML+`
+librarian:
+  provider: openai
+  model: gpt-4o
+  embedding:
+    enabled: true
+    embedding_model: text-embedding-nomic-embed-text-v1.5
+    embedding_base_url: http://localhost:1234/v1
+`)
+	require.NoError(t, err)
+	assert.True(t, cfg.Librarian.Classifier.Enabled)
+	assert.Equal(t, "text-embedding-nomic-embed-text-v1.5", cfg.Librarian.Classifier.EmbeddingModel)
+	assert.Equal(t, "http://localhost:1234/v1", cfg.Librarian.Classifier.EmbeddingBaseURL)
+}
+
+// TestClassifier_OldSpellingStillLoads_NoWarning proves the other half of BT's
+// decision: the OLD `librarian.classifier` spelling is accepted at load, not
+// refused, with no warning mechanism invoked — Load returns a plain nil error,
+// which is the only channel a warning could ride on here.
+func TestClassifier_OldSpellingStillLoads_NoWarning(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifier_OldSpellingStillLoads_NoWarning")()
+	cfg, err := loadYAML(t, llmBaseYAML+`
+librarian:
+  provider: openai
+  model: gpt-4o
+  classifier:
+    enabled: true
+    embedding_model: text-embedding-3-small
+`)
+	require.NoError(t, err)
+	assert.True(t, cfg.Librarian.Classifier.Enabled)
+	assert.Equal(t, "text-embedding-3-small", cfg.Librarian.Classifier.EmbeddingModel)
+}
+
+// TestClassifier_BothSpellingsAtOnceIsRejected proves acceptLegacyClassifierKey's
+// narrow scope: it is a silent RENAME, not a merge, so a file spelling the block
+// both ways is left for strict decoding to reject `classifier` as unknown.
+func TestClassifier_BothSpellingsAtOnceIsRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifier_BothSpellingsAtOnceIsRejected")()
+	_, err := loadYAML(t, llmBaseYAML+`
+librarian:
+  provider: openai
+  model: gpt-4o
+  embedding:
+    enabled: true
+    embedding_model: text-embedding-3-small
+  classifier:
+    enabled: true
+    embedding_model: text-embedding-3-small
+`)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "classifier")
+}
+
+// TestAcceptLegacyClassifierKey_NoOpCases pins the function to data it must
+// leave untouched: malformed YAML (so strict decoding's own error, with its
+// own line number, is what a genuine mistake ever produces) and a file with
+// no librarian block, no classifier key, or nothing to rename at all.
+func TestAcceptLegacyClassifierKey_NoOpCases(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAcceptLegacyClassifierKey_NoOpCases")()
+	cases := []string{
+		"not: [valid: yaml",
+		"",
+		"server:\n  http:\n    listen: \":8080\"\n",
+		"librarian:\n  provider: openai\n",
+		"librarian:\n  embedding:\n    enabled: true\n",
+	}
+	for _, in := range cases {
+		out := acceptLegacyClassifierKey([]byte(in))
+		assert.Equal(t, in, string(out), "input: %q", in)
+	}
+}
+
 func TestClassifier_AbsentIsDisabled(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestClassifier_AbsentIsDisabled")()
 	cfg, err := loadYAML(t, llmBaseYAML+`
@@ -145,5 +223,5 @@ librarian:
     in_flight: -1
 `)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "librarian.classifier.in_flight")
+	assert.Contains(t, err.Error(), "librarian.embedding.in_flight")
 }

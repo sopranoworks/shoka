@@ -835,7 +835,7 @@ func TestTheClassifierInheritsTheEndpointInForce(t *testing.T) {
 
 // TestResolveClassifierCarriesTheInFlightCountToTheSeam (2026-08-30, "dispatch the work")
 // is the same hop as the ceiling's, for the number of requests the embedder has at the
-// endpoint at once: a declared `librarian.classifier.in_flight` reaches the seam
+// endpoint at once: a declared `librarian.embedding.in_flight` reaches the seam
 // unchanged, and an absent one reaches it as the client's argued default rather than as
 // the seam's zero — the resolution is the owner's, made once here, because internal/config
 // cannot name pkg/librarian's constant and no caller of NewEmbedder should have to.
@@ -847,7 +847,7 @@ func TestResolveClassifierCarriesTheInFlightCountToTheSeam(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Librarian.Classifier.InFlight = 5
 		require.Equal(t, 5, o.ResolveClassifier(cfg).InFlight,
-			"ResolveClassifier dropped librarian.classifier.in_flight; NewEmbedder would then "+
+			"ResolveClassifier dropped librarian.embedding.in_flight; NewEmbedder would then "+
 				"start the default number of consumers whatever the operator set")
 	})
 
@@ -1026,7 +1026,7 @@ func TestABoundPerRole_TheEmbeddersKeyReachesTheStoresLiveBound(t *testing.T) {
 	st := store.VectorStatus()
 	require.True(t, st.Configured, "the classifier was declared and no vector configuration was installed")
 	require.Equal(t, 4321, st.MaxBytes,
-		"librarian.classifier.embedding_input_tokens did not reach the store as written")
+		"librarian.embedding.embedding_input_tokens did not reach the store as written")
 }
 
 // TestABoundPerRole_TheRerankKeyReachesTheJudgeAndNoOther: the passage bound is observed in

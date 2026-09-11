@@ -25,7 +25,7 @@ import (
 //
 //  2. **Each role's bound sits beside that role's model key.** Not "all three at the root":
 //     a limit is only useful next to the address it applies to, and the embedder's address
-//     lives in the classifier block with five other properties of that endpoint.
+//     lives in the embedding block with five other properties of that endpoint.
 //
 // What is NOT pinned, because it is a judgement and not a rule: that chat's key is
 // unprefixed. Under `librarian:` the chat model's keys are all unprefixed — `provider`,
@@ -58,7 +58,7 @@ func TestOneShape_EveryBoundAtThisBoundaryIsStatedInTokens(t *testing.T) {
 		typ  reflect.Type
 	}{
 		{"librarian", reflect.TypeOf(LLMConfig{})},
-		{"librarian.classifier", reflect.TypeOf(ClassifierConfig{})},
+		{"librarian.embedding", reflect.TypeOf(ClassifierConfig{})},
 	} {
 		for _, k := range yamlKeys(block.typ) {
 			assert.False(t, strings.HasSuffix(k, "_bytes"),
@@ -72,7 +72,7 @@ func TestOneShape_EveryBoundAtThisBoundaryIsStatedInTokens(t *testing.T) {
 
 // TestOneShape_EachRolesBoundSitsBesideThatRolesModel is § 4's static pin, second rule, and
 // it is the answer to "why would a reader looking for the embedder's limit look under
-// `classifier`": because that is where the embedder's model is, and they cannot have
+// `embedding`": because that is where the embedder's model is, and they cannot have
 // configured the endpoint without having been there.
 //
 // A key moved to another block — the embedder's limit hoisted to the root, say — passes

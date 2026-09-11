@@ -364,15 +364,15 @@ catalog: {}
 # There is no `api_key:` config key — including one is a hard load error.
 #
 # DECLARE enablement explicitly with `enabled`. It is independent of the
-# classifier's own `enabled` below, so all four combinations work:
-#   librarian on  + classifier on  -> ask_the_librarian with semantic search
-#   librarian on  + classifier off -> ask_the_librarian, full-text corpus only
-#   librarian off + classifier on  -> semantic search only (search_files
+# embedding's own `enabled` below, so all four combinations work:
+#   librarian on  + embedding on  -> ask_the_librarian with semantic search
+#   librarian on  + embedding off -> ask_the_librarian, full-text corpus only
+#   librarian off + embedding on  -> semantic search only (search_files
 #                                     mode:"hybrid"); ask_the_librarian is NOT
-#                                     registered. The classifier then needs its
+#                                     registered. Embedding then needs its
 #                                     own provider (or one on this block) plus an
 #                                     embedding_model — no chat `model` required.
-#   librarian off + classifier off -> neither; hybrid degrades to exact matches
+#   librarian off + embedding off -> neither; hybrid degrades to exact matches
 #
 # `enabled: true` also means DECLARED: at startup Shoka verifies the backend
 # BEFORE opening any port, and REFUSES TO START if it is unusable (a wrong model,
@@ -515,7 +515,7 @@ catalog: {}
 #                                      #                 words on purpose, so neither can
 #                                      #                 quietly become the other.
 #                                      # CHAT WIRES — no ranking request, no ranking
-#                                      # credential, needs classifier.enabled: true
+#                                      # credential, needs embedding.enabled: true
 #                                      # (that is where the vectors come from):
 #                                      #   anthropic |   that shape's chat model writes
 #                                      #   openai    |   the hypothetical answer. Name the
@@ -605,7 +605,7 @@ catalog: {}
 #   rerank_provider: "openai"          # the chat shape YOUR server speaks
 #   rerank_url: "http://127.0.0.1:11434/v1"
 #   rerank_model: "a-small-local-model"
-#   classifier: {enabled: true, embedding_model: "text-embedding-3-small"}
+#   embedding: {enabled: true, embedding_model: "text-embedding-3-small"}
 #
 # REMOVED, and rejected at load if a config carries them (they existed on one unmerged
 # branch and never shipped, so there is no *Removed keys* entry for either):
@@ -706,7 +706,7 @@ catalog: {}
 # Per-project vector indices live at <base_dir>/<namespace>/<project>.vector.db
 # (a disposable derivative — deleted and rebuilt on model change).
 #
-# A declared classifier is probed at startup exactly like the librarian (one tiny
+# A declared embedding block is probed at startup exactly like the librarian (one tiny
 # embedding call) and refuses to start if the embedder is unusable.
 #
 # Example with LM Studio (local embedding server):
@@ -714,20 +714,20 @@ catalog: {}
 #   enabled: true
 #   provider: "openai"
 #   model: "gpt-4o"
-#   classifier:
+#   embedding:
 #     enabled: true
 #     embedding_model: "text-embedding-nomic-embed-text-v1.5"
 #     embedding_base_url: "http://localhost:1234/v1"   # LM Studio / local server
 #     in_flight: 2      # embedding requests at the endpoint at once; the endpoint's
 #                       # capacity is yours to state — absent means the argued default of 2
 #
-# Semantic search WITHOUT the chat tool (librarian off, classifier on): no chat
-# `model` is needed, only a provider the classifier can resolve + an
+# Semantic search WITHOUT the chat tool (librarian off, embedding on): no chat
+# `model` is needed, only a provider embedding can resolve + an
 # embedding_model. search_files mode:"hybrid" works; ask_the_librarian is absent.
 # librarian:
 #   enabled: false
-#   provider: "openai"                                 # inherited by the classifier
-#   classifier:
+#   provider: "openai"                                 # inherited by embedding
+#   embedding:
 #     enabled: true
 #     embedding_model: "text-embedding-3-small"
 #
@@ -735,12 +735,12 @@ catalog: {}
 # librarian:
 #   provider: "openai"
 #   model: "gpt-4o"
-#   classifier:
+#   embedding:
 #     enabled: true
 #     embedding_model: "text-embedding-3-small"        # OpenAI embedding model
 #     # embedding_base_url omitted = use OpenAI's default endpoint
 #
-# Classifier config reference:
+# Embedding config reference (old spelling `classifier:` still accepted, silently — open.md item BT):
 #   enabled: false              # (bool) set to true to enable; default false
 #   provider: ""                # (string, optional) "openai" or "gemini"; defaults to parent librarian.provider
 #   embedding_model: ""         # (string, REQUIRED when enabled) embedding model id

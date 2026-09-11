@@ -23,7 +23,7 @@ import (
 // scores ~0.60.
 //
 // Gated behind SHOKA_HYBRID_LIVE=1, so the hermetic -race gate stays LLM-free. The
-// embedder is the one the DEPLOYMENT configures under librarian.classifier, read
+// embedder is the one the DEPLOYMENT configures under librarian.embedding, read
 // from the server's own config file; it used to be `nomic-embed-text:latest` at
 // localhost:11434 written down here, which happened to match and had no way of
 // continuing to. Run explicitly:
