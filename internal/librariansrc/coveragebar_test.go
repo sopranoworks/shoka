@@ -144,8 +144,8 @@ func TestGate_ASmallProjectAnswersAQuestionAboutItsOwnContents(t *testing.T) {
 	t.Run("a question its own documents answer is ANSWERED", func(t *testing.T) {
 		const q = "Which port does the deployment listen on?"
 		c := p.coverage(t, q)
-		t.Logf("%q over %d documents: covered=%d/%d idfPresent=%.4f half=%.4f",
-			q, p.docs, c.Covered, c.Total, c.IDFPresent, c.IDFHalf)
+		t.Logf("%q over %d documents: covered=%d/%d",
+			q, p.docs, c.Covered, c.Total)
 
 		res := ask(t, q)
 		t.Logf("  answer: %q", res.Answer)

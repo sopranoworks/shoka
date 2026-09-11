@@ -112,64 +112,6 @@ type Coverage struct {
 	Present []string // query terms that occur somewhere in the corpus
 	Absent  []string // query terms that occur nowhere in it
 	Known   bool     // false ⇒ no measurement was possible; the slices mean nothing
-
-	// IDFPresent is the most informative PRESENT term's idf, and IDFAbsent is the idf
-	// a term this corpus does not hold at all carries. Both are the ranker's own
-	// instrument (lexical.go, idfOf) — no second notion of importance is introduced —
-	// and they are here because Present alone cannot answer what a reader of coverage
-	// actually asks.
-	//
-	// # Why the term LISTS are not enough
-	//
-	// "Which terms does the corpus hold" and "does the corpus hold anything this
-	// question is ABOUT" are different questions, and function words make them diverge:
-	// an UNANSWERABLE question commonly has
-	// present terms — "the", "to", "and", "it", and a
-	// content word that every document happens to carry — so a rule reading only
-	// len(Present) sees it as covered.
-	//
-	// A caller comparing the two therefore compares a question's own terms against each
-	// other, on this corpus's own scale, rather than against a constant fitted to one
-	// corpus's df distribution — which is the shape QueryTermStats was written for and
-	// the reason an idf cut is not used.
-	//
-	// IDFPresent is 0 when the corpus holds none of the terms, which is the same thing
-	// the empty Present slice says and is the strongest form of the signal. Both are 0
-	// when Known is false, where they mean nothing, exactly as the slices do.
-	IDFPresent float64
-	IDFAbsent  float64
-
-	// IDFHalf is what a term occurring in HALF this corpus's documents would carry, on
-	// the same instrument. It is the bar the informativeness rule compares IDFPresent
-	// against, and it says, in the ranker's own units, "most of the corpus does not use
-	// this word".
-	//
-	// # Why the bar is not IDFAbsent
-	//
-	// The bar is not IDFAbsent, which would be a square-root law nobody chose. idf(d) is
-	// log((N+1)/(d+0.5)), so `2*IDFPresent > IDFAbsent` is exactly `(d+0.5)^2 < (N+1)/2` —
-	// the corpus must hold one of the query's terms in fewer than sqrt((N+1)/2) DOCUMENTS.
-	// Below four documents nothing
-	// could clear it at all.
-	//
-	// IDFHalf is scale-free: it is this corpus's own median document frequency, so the
-	// question it poses — is the best present term in a minority of documents — means the
-	// same thing at every size. It is ALSO the reason no number appears in the consumer:
-	// the producer computes it from N through idfForDFf.
-	//
-	// Zero means the bar was never computed — a hand-built value, an older producer, a
-	// wrapper that copied the counts and not the scale — and the rule refuses to compare
-	// against it, exactly as Known and IDFAbsent already require. On the real path it
-	// cannot be zero for any corpus.
-	IDFHalf float64
-
-	// IDFTop is what a term in exactly ONE document would carry: the ceiling for any
-	// term this corpus HOLDS. It is carried so the rule can tell an answered question
-	// from an unanswerable one — on one or two documents nothing can sit in a minority,
-	// so no present term could clear IDFHalf and the comparison measures nothing. That
-	// is the hazard Known and IDFHalf are already carried for, arriving a third time:
-	// an input that cannot produce a "yes" must not be read as a "no".
-	IDFTop float64
 }
 
 // or is this coverage, or the other one when this is no measurement.
