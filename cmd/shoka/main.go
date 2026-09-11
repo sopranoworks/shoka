@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"syscall"
 	"time"
 
@@ -148,7 +149,7 @@ func main() {
 	// profiling rates are enabled only when the flag is set, so production runs
 	// pay nothing. (Used by cmd/stress for the storage write-path investigation.)
 	if *profileAddr != "" {
-		startProfileServer(ctx, *profileAddr, logger)
+		startProfileServer(ctx, *profileAddr, logger, cfg.Server.ShutdownGrace.Std())
 	}
 
 	// In-process notification center: records recent storage activity for
@@ -560,7 +561,7 @@ func main() {
 		if oauthStore != nil {
 			extras = append(extras, oauthStore)
 		}
-		startMetricsServer(ctx, cfg.Metrics.Addr, s, logger, extras...)
+		startMetricsServer(ctx, cfg.Metrics.Addr, cfg.Server.ShutdownGrace.Std(), s, logger, extras...)
 	}
 
 	mcpServer, librarianInst := setupMCPServer(ctx, cfg, s, logger, notifyCenter, newCallHealthReporter(libOwner))
@@ -689,7 +690,7 @@ func main() {
 		// Web already bound above (before the WebAuthn engine); serve on it. Its
 		// port was reported via portRep.onBound at bind time, so it is not
 		// re-reported here.
-		return serveListener(ctx, "Web", webLn, cfg.Server.HTTP.TLS, tracedWeb, logger)
+		return serveListener(ctx, "Web", webLn, cfg.Server.HTTP.TLS, tracedWeb, logger, cfg.Server.ShutdownGrace.Std())
 	})
 
 	// MCP transports (B-50 phase 2): open up to two MCP listeners over ONE shared
@@ -767,7 +768,7 @@ func main() {
 		plainHandler := tracedHandler(logger, "mcp-plain", dumpHTTP,
 			httplog.Middleware(logger)(plainAuth.Middleware(reqtrace.Route("mcp-dispatch", newMCPHandler()))))
 		g.Go(func() error {
-			return runServer(ctx, "MCP-plain", plainSettings, plainHandler, logger, portRep.onBound)
+			return runServer(ctx, "MCP-plain", plainSettings, plainHandler, logger, portRep.onBound, cfg.Server.ShutdownGrace.Std())
 		})
 	}
 
@@ -788,7 +789,7 @@ func main() {
 		oauthHandler := tracedHandler(logger, "mcp-oauth", dumpHTTP,
 			httplog.Middleware(logger)(oauth.ListenerHandler(discoveryCfg, authServer, newMCPHandler(), oauthAuth, "mcp-dispatch")))
 		g.Go(func() error {
-			return runServer(ctx, "MCP-oauth", oauthSettings, oauthHandler, logger, portRep.onBound)
+			return runServer(ctx, "MCP-oauth", oauthSettings, oauthHandler, logger, portRep.onBound, cfg.Server.ShutdownGrace.Std())
 		})
 	}
 
@@ -1269,7 +1270,7 @@ func isLoopbackHost(host string) bool {
 // localhost with a WARN) so profiling is never reachable off-box. Block and
 // mutex profiling are enabled here — and only here — so they cost nothing when
 // the --profile-addr flag is absent. The server shuts down when ctx is done.
-func startProfileServer(ctx context.Context, addr string, logger *slog.Logger) {
+func startProfileServer(ctx context.Context, addr string, logger *slog.Logger, grace time.Duration) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		logger.Error("invalid --profile-addr; pprof endpoint not started", "addr", addr, "error", err)
@@ -1292,13 +1293,12 @@ func startProfileServer(ctx context.Context, addr string, logger *slog.Logger) {
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
 
 	srv := &http.Server{Addr: addr, Handler: mux}
+	unstarted := trackUnstarted(srv)
 	logger.Info("pprof profiling endpoint enabled", "addr", addr)
 
 	go func() {
 		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
+		_ = stopGracefully(srv, unstarted, "pprof", grace, logger)
 	}()
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -1313,7 +1313,7 @@ func startProfileServer(ctx context.Context, addr string, logger *slog.Logger) {
 // metrics.addr config is non-empty. The server shuts down when ctx is done. The
 // variadic extras are optional bridge sources (e.g. the UI manager for the
 // notify-drop counter) passed through to metrics.Handler; a nil extra is safe.
-func startMetricsServer(ctx context.Context, addr string, src metrics.Source, logger *slog.Logger, extras ...any) {
+func startMetricsServer(ctx context.Context, addr string, grace time.Duration, src metrics.Source, logger *slog.Logger, extras ...any) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		logger.Error("invalid metrics.addr; metrics endpoint not started", "addr", addr, "error", err)
@@ -1328,19 +1328,104 @@ func startMetricsServer(ctx context.Context, addr string, src metrics.Source, lo
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", metrics.Handler(src, extras...))
 	srv := &http.Server{Addr: addr, Handler: mux}
+	unstarted := trackUnstarted(srv)
 	logger.Info("metrics endpoint enabled", "addr", addr)
 
 	go func() {
 		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
+		_ = stopGracefully(srv, unstarted, "metrics", grace, logger)
 	}()
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("metrics server error", "error", err)
 		}
 	}()
+}
+
+// unstartedConns tracks the connections a server has ACCEPTED but which have not begun a
+// request, so that a shutdown can close them itself instead of waiting on them.
+//
+// WHY IT HAS TO. net/http will not close such a connection for five seconds.
+// Server.Shutdown polls closeIdleConns, which treats a connection in StateNew as idle only
+// once it is more than five seconds old (net/http/server.go, "Issue 22682"). Until then a
+// socket that was accepted and has sent no byte keeps the whole server non-quiescent.
+//
+// MEASURED, 2026-09-11, and this is why the type exists. Every live MCP test that paid a
+// five-second shutdown was blocked by exactly one such connection: six of six failing
+// shutdowns in a reproduction run, each stuck on a single conn in state `new` whose last
+// request was the empty string, closed at age 5.007s. Its origin was named from the client
+// side — Go's own http.Transport had dialed it speculatively for a request that a freed
+// connection served first, so it entered the client's idle pool having written nothing.
+// Nothing is wrong with that client; every keep-alive client does it. The server must not
+// spend its shutdown budget on it.
+type unstartedConns struct {
+	mu sync.Mutex
+	m  map[net.Conn]struct{}
+}
+
+// trackUnstarted installs the ConnState hook. It must be called before the server serves.
+func trackUnstarted(srv *http.Server) *unstartedConns {
+	u := &unstartedConns{m: make(map[net.Conn]struct{})}
+	srv.ConnState = func(c net.Conn, st http.ConnState) {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		if st == http.StateNew {
+			u.m[c] = struct{}{}
+			return
+		}
+		delete(u.m, c)
+	}
+	return u
+}
+
+// closeAll closes every connection that has not begun a request and returns how many.
+//
+// A connection with no request on it has no request to preserve, so closing it is exactly
+// the policy Shutdown already applies to an idle one. The race with a request arriving in
+// the same instant is the ordinary shutdown race: net/http closes idle connections out from
+// under a request the client is about to send too, and http.Transport retries an idempotent
+// request on a connection that closed before it was written.
+func (u *unstartedConns) closeAll() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	n := len(u.m)
+	for c := range u.m {
+		_ = c.Close()
+	}
+	clear(u.m)
+	return n
+}
+
+// stopGracefully is what every Shoka HTTP listener does when the stop signal arrives:
+// close the connections that never spoke, give the requests that ARE running the grace,
+// and end whatever is still running when it expires.
+//
+// CONFIGURED. The grace is `server.shutdown_grace`, whose default is derived where the
+// constant lives (internal/config's defaultShutdownGrace: four times the slowest request
+// ever measured against a live Shoka server, rounded up to the next whole second). Every
+// listener in this binary — Web, both MCP transports, pprof and metrics — takes it from
+// that one key, so there is no second number to keep in step. The two seconds the pprof and
+// metrics servers used to spend here were a third and fourth figure with no argument at
+// all, and a debug listener is not a different promise from a serving one.
+func stopGracefully(srv *http.Server, unstarted *unstartedConns, name string, grace time.Duration, logger *slog.Logger) error {
+	closed := unstarted.closeAll()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), grace)
+	defer cancel()
+	err := srv.Shutdown(shutdownCtx)
+	if err != nil {
+		// The grace is spent and something is STILL running. End it deliberately rather
+		// than leaving it to the process exit: Shutdown having returned, the only thing
+		// left holding a connection is a handler that is still writing — a streaming
+		// response. The SDK offers no exported way to end an MCP session from outside
+		// (mcp.StreamableHTTPHandler.closeAll is unexported), so the HTTP layer is where a
+		// stream gets closed, and it gets closed here.
+		logger.Warn("shutdown grace expired; closing what is left",
+			"name", name, "grace", grace, "error", err)
+		_ = srv.Close()
+	}
+	logger.Info("server stopped", "name", name,
+		"unstarted_connections_closed", closed, "graceful", err == nil)
+	return err
 }
 
 // tracedHandler applies the outermost reqtrace layer (B-53) to a listener's
@@ -1377,8 +1462,9 @@ func bindListener(name, listen string, onBound func(name string, addr net.Addr))
 // serveListener serves handler on an already-bound listener until ctx is
 // cancelled (graceful shutdown) or Serve returns a non-close error. Behaviour is
 // identical to the pre-split runServer's serve half.
-func serveListener(ctx context.Context, name string, ln net.Listener, tls config.TLSConfig, handler http.Handler, logger *slog.Logger) error {
+func serveListener(ctx context.Context, name string, ln net.Listener, tls config.TLSConfig, handler http.Handler, logger *slog.Logger, grace time.Duration) error {
 	srv := &http.Server{Handler: handler}
+	unstarted := trackUnstarted(srv)
 
 	errChan := make(chan error, 1)
 	go func() {
@@ -1398,9 +1484,7 @@ func serveListener(ctx context.Context, name string, ln net.Listener, tls config
 	select {
 	case <-ctx.Done():
 		logger.Info("shutting down server", "name", name)
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		return srv.Shutdown(shutdownCtx)
+		return stopGracefully(srv, unstarted, name, grace, logger)
 	case err := <-errChan:
 		return err
 	}
@@ -1410,12 +1494,12 @@ func serveListener(ctx context.Context, name string, ln net.Listener, tls config
 // not need their bound port before construction of other components (the MCP
 // transports). The Web listener instead binds early via bindListener and serves
 // via serveListener, so its bound origin can feed the WebAuthn config.
-func runServer(ctx context.Context, name string, settings config.ServerSettings, handler http.Handler, logger *slog.Logger, onBound func(name string, addr net.Addr)) error {
+func runServer(ctx context.Context, name string, settings config.ServerSettings, handler http.Handler, logger *slog.Logger, onBound func(name string, addr net.Addr), grace time.Duration) error {
 	ln, err := bindListener(name, settings.Listen, onBound)
 	if err != nil {
 		return err
 	}
-	return serveListener(ctx, name, ln, settings.TLS, handler, logger)
+	return serveListener(ctx, name, ln, settings.TLS, handler, logger, grace)
 }
 
 // maxStepsOwner stood here and is gone (2026-08-28). It adapted the owner to a web-UI

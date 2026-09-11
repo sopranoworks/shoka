@@ -35,6 +35,21 @@ import (
 // probeInterval is the delay between "unreachable" retry attempts. It is a fixed,
 // short cadence rather than a growing backoff: the budget is already bounded and
 // small, and a steady beat gives the operator a predictable progress line.
+//
+// DERIVED, and it sits between two measured ends.
+//
+// Below it is the cost of one failed probe. An "unreachable" verdict is a refused connect or
+// a dial that never completed; a refused loopback connect returns in microseconds, and the
+// slowest complete HTTP round trip ever measured against a live Shoka server on this machine
+// is 35.363ms (2026-09-11, 51 trips). A cadence near either would be a busy loop against an
+// address that is not answering. Five seconds is two to five orders of magnitude above them.
+//
+// Above it is the budget the retries spend: `librarian.startup_probe_timeout`, resolved by
+// internal/config's defaultStartupProbeTimeout to 90 s. The cadence has to divide that into
+// enough attempts that a backend which comes up part-way through is caught rather than
+// missed, and few enough that the operator reads a progress line rather than a scroll. Five
+// seconds gives eighteen attempts in the default budget, and it is a cadence and not a
+// ceiling: it ALWAYS costs its whole length on every retry, which is why it is not larger.
 const probeInterval = 5 * time.Second
 
 // capabilityProbe is one declared capability to verify before serving.
@@ -169,6 +184,12 @@ func verifyOne(
 
 // sleepCtx is the production sleep: interruptible by shutdown so a Ctrl-C during
 // the retry window exits promptly instead of waiting out the budget.
+//
+// DERIVED, by the caller. There is no number in this function: d is probeInterval, or the
+// remaining budget when that is smaller, and probeInterval says where its own figure came
+// from. What this function contributes is that the wait is interruptible at all — the
+// alternative, time.Sleep, is a wait a Ctrl-C cannot reach, which is the defect the census
+// exists to find.
 func sleepCtx(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
 	defer t.Stop()

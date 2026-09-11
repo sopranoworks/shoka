@@ -7,6 +7,16 @@
 # Everything else is optional.
 
 server:
+  # Graceful-shutdown grace. When the stop signal arrives, each listener closes
+  # every connection that has not begun a request, then gives the requests that
+  # are ALREADY RUNNING this long to finish; whatever is still running after it
+  # is ended. It is NOT a wait for clients to disconnect. Default (unset) is 1s,
+  # which is 28x the slowest request ever measured against a live Shoka server
+  # (35.363ms, 2026-09-11). A librarian call in flight when you stop the server
+  # is cut by this grace rather than being waited out for its own
+  # librarian.request_timeout; raise this if you would rather wait for it.
+  # shutdown_grace: "1s"
+
   # Human-facing web UI + WebSocket endpoints (/, /ws/ui, /drafts/...).
   http:
     listen: ":8080"

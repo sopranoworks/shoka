@@ -1145,6 +1145,12 @@ type Config struct {
 		Auth  AuthConfig     `yaml:"auth"`
 		Log   LogConfig      `yaml:"log"`
 		Debug DebugConfig    `yaml:"debug"`
+		// ShutdownGrace is how long a listener waits, after the stop signal, for the
+		// requests that are ALREADY RUNNING to finish before it ends them. It is not a
+		// wait for clients to go away: a connection that has not begun a request is
+		// closed at once (see serveListener in cmd/shoka), so this bounds in-flight
+		// work only. Absent, zero or negative resolves to defaultShutdownGrace.
+		ShutdownGrace Duration `yaml:"shutdown_grace"`
 	} `yaml:"server"`
 	Identity IdentityConfig `yaml:"identity"`
 	Storage  struct {
@@ -1234,6 +1240,36 @@ const defaultLibrarianRequestTimeout = Duration(livecfg.DefaultRequestTimeout)
 // prose drifts. See defaultLibrarianRequestTimeout.
 const callerFirstByteTimeout = 60 * time.Second
 
+// defaultShutdownGrace is how long a listener gives the requests already running
+// when the stop signal arrives, if `server.shutdown_grace` is absent, zero or negative.
+//
+// **DERIVED from the slowest request a live Shoka server was measured to serve.** On
+// 2026-09-11 the live suite's own instrumentation (pkg/testspan's Trip spans, 51 round
+// trips across TestLiveHTTPInterop_*, TestLiveHTTPSessionCalls, TestEnablementMatrix_*
+// and TestLiveMCP_TwoTransports_*) recorded a slowest round trip of 35.363 ms — a
+// standalone-SSE `GET /mcp` — and a slowest tool dispatch (`POST /mcp`) of 15.999 ms.
+// Four times the slowest measurement is 142 ms: the same factor cmd/shoka-test's
+// -deadline-factor argues, that four times what a thing took is not slow but stuck. The
+// constant is one second, the next whole second above it, because a bound written in tens
+// of milliseconds is one a loaded machine turns into a false cut — and a second is still
+// 28 times the slowest request ever measured here.
+//
+// **What it deliberately does NOT cover.** `ask_the_librarian` is bounded by
+// `librarian.request_timeout` (90 s by default — see defaultLibrarianRequestTimeout), and
+// a librarian call in flight when the operator stops the server IS cut by this grace. That
+// is the intended trade and it is stated rather than discovered: the alternative is a
+// process that ignores Ctrl-C for a minute and a half, and `signal.NotifyContext` keeps
+// the handler registered, so a second Ctrl-C would not rescue the operator either. A
+// deployment that would rather wait sets `server.shutdown_grace` to its own number.
+const defaultShutdownGrace = Duration(time.Second)
+
+// DefaultShutdownGrace is defaultShutdownGrace as a time.Duration, exported so that
+// anything which has to OUTLAST a Shoka listener's shutdown derives its own bound from
+// this one number instead of writing a second copy of it. Its only consumer today is the
+// live test harness's stop(), whose five seconds used to equal the server's five seconds —
+// a promise and its check being the same literal, which is not a check at all.
+const DefaultShutdownGrace = time.Duration(defaultShutdownGrace)
+
 // defaultMCPSessionTimeout is the idle-reap timeout for MCP sessions when
 // server.mcp.session_timeout is unset (see MCPConfig.SessionTimeout). 72h clears
 // the longest realistic idle gap in Shoka's single-operator workflow — a coder
@@ -1277,6 +1313,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.WALWorker.BackoffMax == 0 {
 		c.WALWorker.BackoffMax = Duration(30 * time.Second)
+	}
+	if c.Server.ShutdownGrace <= 0 {
+		c.Server.ShutdownGrace = defaultShutdownGrace
 	}
 	// WebUI login session lifetime (B-28 stage 1): default 30 days.
 	if c.Server.Auth.Users.SessionTTL == 0 {
