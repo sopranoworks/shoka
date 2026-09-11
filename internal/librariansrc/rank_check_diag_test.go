@@ -47,6 +47,11 @@ import (
 // "Substantial majority" is three quarters. It is written down as a constant rather than
 // applied by eye at the end, because a threshold chosen after seeing the distribution is not a
 // threshold.
+//
+// This certifies that a CORPUS is hard enough to study
+// diversification on — not a quality score comparing two ranking pipelines. It prefers the
+// arm that ranks the answering document LOWER, so a higher pass count between two indexes is
+// not a claim that one ranks better.
 const rankPassFraction = 0.75
 
 // rankAttempt is one corpus to try. Each names what it changes and why, so the output can say
