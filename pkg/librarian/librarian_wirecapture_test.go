@@ -36,9 +36,9 @@ var wireCaptureRan atomic.Bool
 //
 // Every precondition this test needs from outside — the repository's test
 // configuration, a model, a local base_url, a credential (or a loopback endpoint
-// that authorises none), a reachable endpoint, a resident model — is a FAILURE
-// when absent, via livegate, because a run that lacked one confirmed nothing and
-// must not be counted beside runs that did.
+// that authorises none), a reachable endpoint — is a FAILURE when absent, via
+// livegate, because a run that lacked one confirmed nothing and must not be
+// counted beside runs that did.
 //
 // The provider check is the one thing here that is genuinely different. It is not
 // a precondition that is MISSING; it is one that does not APPLY. The capturing
@@ -98,10 +98,10 @@ func TestAsk_ConfiguredBackendWireCapture(t *testing.T) {
 	})
 	if err != nil {
 		dumpExchanges(t, client)
-		// The endpoint was reachable and the model resident when the preconditions
-		// ran. A backend that goes away mid-call is a live gate FAILING, not one
-		// that could not run — and "connection refused" is precisely what a broken
-		// deployment looks like, so excusing it was excusing the finding.
+		// The endpoint was reachable when the preconditions ran. A backend that
+		// goes away mid-call is a live gate FAILING, not one that could not run —
+		// and "connection refused" is precisely what a broken deployment looks
+		// like, so excusing it was excusing the finding.
 		t.Fatalf("LIVE GATE FAIL: Ask against the configured backend %q (from %s) failed: %v",
 			backend.Model, backend.Source, err)
 	}

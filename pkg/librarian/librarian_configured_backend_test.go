@@ -79,11 +79,11 @@ var configuredE2ERan atomic.Bool
 //     no key (Shoka never handles one), so the environment IS the key's
 //     configuration, for this gate exactly as for the server.
 //   - the endpoint is unreachable.
-//   - the endpoint states residency and the configured model is NOT resident —
-//     the gate must not be the thing that loads a model. Residency is read from
-//     the endpoint's own listing; asking issues no generation. An endpoint that
-//     states no residency at all (anything but ollama) leaves the precondition
-//     INAPPLICABLE, not unmet, and the run proceeds.
+//
+// CORRECTED 2026-09-11 (open.md item AS): a fifth precondition used to sit here —
+// the endpoint states residency and the configured model is NOT resident. `40a9f99f`
+// removed the residency route from both modules; no rung reads it and none is
+// evaluated here any more.
 func TestAsk_ConfiguredBackendEndToEnd(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestAsk_ConfiguredBackendEndToEnd")()
 	if !configuredE2ERan.CompareAndSwap(false, true) {
@@ -118,13 +118,13 @@ func TestAsk_ConfiguredBackendEndToEnd(t *testing.T) {
 		IgnorePatterns: ignore,
 	})
 	if err != nil {
-		// The endpoint was reachable and the model resident: this is a live gate
-		// that RAN and errored, not one that could not run. It was a skip until
-		// 2026-08-20, which meant the one condition the gate exists to detect —
-		// ask_the_librarian returning an error against the deployment's own
-		// backend — was the condition under which it reported nothing.
-		t.Fatalf("LIVE GATE FAIL: the configured backend %q (from %s) met every precondition — reachable, "+
-			"credentialled, and resident where the endpoint states residency — and the Ask call failed: %v",
+		// The endpoint was reachable: this is a live gate that RAN and errored, not
+		// one that could not run. It was a skip until 2026-08-20, which meant the
+		// one condition the gate exists to detect — ask_the_librarian returning an
+		// error against the deployment's own backend — was the condition under
+		// which it reported nothing.
+		t.Fatalf("LIVE GATE FAIL: the configured backend %q (from %s) met every precondition — reachable "+
+			"and credentialled — and the Ask call failed: %v",
 			backend.Model, backend.Source, err)
 	}
 
