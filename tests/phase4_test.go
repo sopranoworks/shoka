@@ -1,5 +1,17 @@
 package tests
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED. Every sleep here is a SETTLE: the notification path is deliberately asynchronous
+// (the Center dispatches, a per-session drain goroutine delivers), so there is no signal a
+// test can wait on for "the broadcast has been delivered", and what is being observed is
+// often an ABSENCE — that a scoped broadcast did NOT reach a client. The floor is
+// testspan.InProcessLatency, the worst goroutine start-to-run ever measured in this
+// repository: 81µs under the race detector. Fifty milliseconds is 617 times it, a hundred
+// is 1,234 times it, and the ten-millisecond one is 123 times it. None of them is a bound on
+// anything — a settle always costs its whole length — so their total cost is fixed and
+// visible, and it is the price of a path that announces nothing.
+
 import (
 	"net/http/httptest"
 	"os"
@@ -10,10 +22,12 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/sopranoworks/shoka/internal/drafts"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 )
 
 func TestDraftingIntegration(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDraftingIntegration")()
 	tempDir, err := os.MkdirTemp("", "shoka-phase4-test-*")
 	assert.NoError(t, err)
 	defer os.RemoveAll(tempDir)

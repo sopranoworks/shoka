@@ -1,5 +1,19 @@
 package tests
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the thirty-second `time.After` and the sixty-second `context.WithTimeout` bound
+// a wait for the in-process index worker to finish embedding a fixture corpus against a
+// stand-in embedder that answers immediately. What is underneath them is one WAL drain,
+// whose worst measured value in this repository is storage.walDrainMeasured (9.581s, from
+// 738 instrumented drains on 2026-09-11), plus goroutine handoffs whose worst measured
+// latency is testspan.InProcessLatency (81µs under -race). A minute is 6.3 times that worst
+// drain; both are HANG bounds and neither has fired in a recorded run.
+//
+// DERIVED — the twenty-millisecond poll sleep is the RESOLUTION of those ceilings, 247 times
+// that same 81µs: small enough that the ceiling is the number that matters, large enough not
+// to spin.
+
 import (
 	"context"
 	"crypto/sha256"
@@ -14,6 +28,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -99,7 +114,7 @@ func (x *searchSession) write(t *testing.T, path, content string) {
 
 func (x *searchSession) settle(t *testing.T) {
 	t.Helper()
-	require.True(t, x.s.WaitForWAL(30*time.Second), "WAL drain")
+	require.True(t, x.s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 }
 
 // call issues one search_files call and returns the answer as the CLIENT decoded
@@ -168,6 +183,7 @@ func seedDated(t *testing.T, x *searchSession) {
 // --- exact mode: docs/contracts/mcp-v1.md#clause-search-exact-output ----------
 
 func TestMCP_SearchFiles_ExactOutputShape(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_ExactOutputShape")()
 	x := newSearchSession(t, nil)
 	seedDated(t, x)
 
@@ -229,6 +245,7 @@ func TestMCP_SearchFiles_ExactOutputShape(t *testing.T) {
 // --- hybrid with no backend: the degraded path -------------------------------
 
 func TestMCP_SearchFiles_HybridDegradesWithoutABackend(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_HybridDegradesWithoutABackend")()
 	x := newSearchSession(t, nil) // no embedder at all
 	seedDated(t, x)
 
@@ -260,6 +277,7 @@ func TestMCP_SearchFiles_HybridDegradesWithoutABackend(t *testing.T) {
 // --- truncated: docs/contracts/mcp-v1.md#clause-search-truncated -------------
 
 func TestMCP_SearchFiles_Truncated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_Truncated")()
 	x := newSearchSession(t, nil)
 	// One document past the substring derivation's seats. That ceiling — not the
 	// caller's `limit` — is what truncates an exact answer: substring matches are
@@ -292,6 +310,7 @@ func TestMCP_SearchFiles_Truncated(t *testing.T) {
 // --- from / to: the date range ----------------------------------------------
 
 func TestMCP_SearchFiles_DateRange(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_DateRange")()
 	x := newSearchSession(t, nil)
 	seedDated(t, x)
 
@@ -345,6 +364,7 @@ func TestMCP_SearchFiles_DateRange(t *testing.T) {
 // one a report states its outcome in — so a zero sentinel would discard exactly the
 // case the field exists for.
 func TestMCP_SearchFiles_ChunkOffsetPresenceRule(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_ChunkOffsetPresenceRule")()
 	x := newSearchSession(t, &hashEmbedder{})
 	x.write(t, "2026-02-02-note.md", "the opening line names "+fruit+"\nand a second line follows\n")
 	x.write(t, "2026-02-03-other.md", "an unrelated document about pomelo trees\n")
@@ -434,6 +454,7 @@ func (x *searchSession) waitIndexed(t *testing.T) int {
 // clause-search-unindexed, on the wire: a project whose index is short SAYS so, in a
 // field that is not `degraded` — because both halves of the derivation ran.
 func TestMCP_SearchFiles_UnindexedOnTheWire(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_UnindexedOnTheWire")()
 	x := newSearchSession(t, quarantineEmbedder{})
 	x.write(t, "2026-02-02-note.md", "the opening line names "+fruit+"\nand a second line follows\n")
 	x.write(t, "2026-02-03-other.md", "an unrelated document about "+fruit+" trees\n")
@@ -459,6 +480,7 @@ func TestMCP_SearchFiles_UnindexedOnTheWire(t *testing.T) {
 // clause-search-unindexed: absent when the index holds every document. The complement,
 // so present-and-1 is a statement rather than a field that is always there.
 func TestMCP_SearchFiles_UnindexedAbsentWhenTheIndexIsWhole(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_UnindexedAbsentWhenTheIndexIsWhole")()
 	x := newSearchSession(t, &hashEmbedder{})
 	x.write(t, "2026-02-02-note.md", "the opening line names "+fruit+"\nand a second line follows\n")
 	x.write(t, "2026-02-03-other.md", "an unrelated document about "+fruit+" trees\n")
@@ -519,6 +541,7 @@ func newMarkerSession(t *testing.T) *searchSession {
 // still PRESENT (measured is not absent); the first row and every degraded or
 // exact row carry nothing.
 func TestMCP_SearchFiles_ResemblesOnTheWire(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_ResemblesOnTheWire")()
 	x := newMarkerSession(t)
 	// Two restatements of one profile (apple apple banana), one orthogonal
 	// document (cherry only). Every text contains the query word so all three
@@ -608,6 +631,7 @@ func TestMCP_SearchFiles_ResemblesOnTheWire(t *testing.T) {
 // no cosines at all, and the field's ABSENCE — not a zero — is what crosses the
 // wire, on every row.
 func TestMCP_SearchFiles_ResemblesAbsentOnTheDegradedRoute(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_ResemblesAbsentOnTheDegradedRoute")()
 	x := newSearchSession(t, nil) // no embedder at all
 	seedDated(t, x)
 
@@ -631,6 +655,7 @@ func TestMCP_SearchFiles_ResemblesAbsentOnTheDegradedRoute(t *testing.T) {
 // response's own rows carry — and it equals what those rows imply, computed
 // here from the same serialized answer. Exact mode never carries it.
 func TestMCP_SearchFiles_SpreadOnTheWire(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_SpreadOnTheWire")()
 	x := newMarkerSession(t)
 	x.write(t, "2026-01-01-original.md", "apple apple banana kumquat\n")
 	x.write(t, "2026-01-02-restated.md", "apple apple banana kumquat too\n")
@@ -687,6 +712,7 @@ func TestMCP_SearchFiles_SpreadOnTheWire(t *testing.T) {
 // absence — a degraded answer and a one-row answer serialize NO `spread` key,
 // which is not a spread of 0.0.
 func TestMCP_SearchFiles_SpreadAbsentWhenNothingWasMeasured(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_SpreadAbsentWhenNothingWasMeasured")()
 	t.Run("the degraded route", func(t *testing.T) {
 		x := newSearchSession(t, nil) // no embedder at all
 		seedDated(t, x)

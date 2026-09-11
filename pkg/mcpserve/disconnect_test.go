@@ -1,5 +1,18 @@
 package mcpserve
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// Every `time.After(3 * time.Second)` here is a HANG bound on one in-process HTTP round trip
+// to an httptest server in the same process, and it is DERIVED twice over. Below it is what
+// the round trip costs: the slowest HTTP round trip ever measured against a live Shoka
+// server on this machine is 35.363ms (2026-09-11, 51 trips; see internal/config's
+// defaultShutdownGrace, which is derived from the same figure), and a loopback httptest
+// server is faster than that. Three seconds is 85 times it. Above it is what the bound is
+// FOR: these tests establish that a caller going away does NOT close a handler's context, so
+// the wait has to be long enough that "nothing happened" means nothing happened — and every
+// one of them is a NEGATIVE observation, so the bound is also the length of the claim. It
+// has never fired in a recorded run.
+
 // What closes a tool handler's context, measured through the real transport.
 //
 // The question these answer is not "what happens when a caller cancels" — that is
@@ -27,6 +40,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // observeWindow is how long the probe waits for its context to close before
@@ -170,6 +184,7 @@ func session(t *testing.T, ts *httptest.Server) *mcp.ClientSession {
 // first case: the client hangs up mid-call, at TCP level, having sent no MCP
 // cancellation.
 func TestDisconnect_ClosingTheConnectionDoesNotCloseTheHandlersContext(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDisconnect_ClosingTheConnectionDoesNotCloseTheHandlersContext")()
 	p := newProbe()
 	ts := probeServer(t, p, 0)
 	sess := session(t, ts)
@@ -202,6 +217,7 @@ func TestDisconnect_ClosingTheConnectionDoesNotCloseTheHandlersContext(t *testin
 // case: the client stops reading and stops caring, but leaves the socket open —
 // what an agent that simply moved on looks like from the server's side.
 func TestDisconnect_AnOpenButAbandonedConnectionClosesNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDisconnect_AnOpenButAbandonedConnectionClosesNothing")()
 	p := newProbe()
 	ts := probeServer(t, p, 0)
 	sess := session(t, ts)
@@ -233,6 +249,7 @@ func TestDisconnect_AnOpenButAbandonedConnectionClosesNothing(t *testing.T) {
 // worth measuring separately — a polite client cancels, and the question is what
 // happens when a client is not polite.
 func TestDisconnect_TheCancellationNotificationDoesCloseIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDisconnect_TheCancellationNotificationDoesCloseIt")()
 	p := newProbe()
 	ts := probeServer(t, p, 0)
 	sess := session(t, ts)
@@ -274,6 +291,7 @@ func TestDisconnect_TheCancellationNotificationDoesCloseIt(t *testing.T) {
 // makes the first measurement matter: hanging up does not end the session either,
 // so the work the abandoned call started is still owned by a live session.
 func TestDisconnect_TheSessionSurvivesTheConnection(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDisconnect_TheSessionSurvivesTheConnection")()
 	p := newProbe()
 	ts := probeServer(t, p, 0)
 	sess := session(t, ts)
@@ -305,6 +323,7 @@ func TestDisconnect_TheSessionSurvivesTheConnection(t *testing.T) {
 // in-flight handler; it waits for it. So an abandoned generation is not bounded by
 // session_timeout either — the reap queues up behind it.
 func TestDisconnect_TheIdleReapWaitsForTheCallItCannotCut(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDisconnect_TheIdleReapWaitsForTheCallItCannotCut")()
 	const reap = 300 * time.Millisecond
 	p := newProbe()
 	ts := probeServer(t, p, reap)
@@ -337,6 +356,7 @@ func TestDisconnect_TheIdleReapWaitsForTheCallItCannotCut(t *testing.T) {
 // question about concurrency rather than about elapsed time: neither call can return
 // until both have been entered, so the test can only finish if they overlap.
 func TestHandler_TwoCallsOnOneSessionOverlap(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHandler_TwoCallsOnOneSessionOverlap")()
 	const n = 2
 	entered := make(chan struct{}, n)
 	release := make(chan struct{})
@@ -394,6 +414,7 @@ func TestHandler_TwoCallsOnOneSessionOverlap(t *testing.T) {
 // before it has an answer. That decides the number in internal/config's
 // defaultLibrarianRequestTimeout, so it is measured rather than assumed.
 func TestHandler_NothingReachesTheClientUntilTheToolAnswers(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHandler_NothingReachesTheClientUntilTheToolAnswers")()
 	p := newProbe()
 	ts := probeServer(t, p, 0)
 	sess := session(t, ts)

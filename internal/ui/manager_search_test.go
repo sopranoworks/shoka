@@ -2,10 +2,12 @@ package ui
 
 import (
 	"encoding/json"
+	"github.com/sopranoworks/shoka/internal/storage"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -27,6 +29,7 @@ func decodeSearch(t *testing.T, resp uiws.WSMessage) SearchResultPayload {
 }
 
 func TestWSUI_SearchByContent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SearchByContent")()
 	conn, _, _, _ := versioningFixture(t)
 
 	resp := roundTrip(t, conn, MsgSearchFiles,
@@ -42,6 +45,7 @@ func TestWSUI_SearchByContent(t *testing.T) {
 }
 
 func TestWSUI_SearchByFilename(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SearchByFilename")()
 	conn, _, _, _ := versioningFixture(t)
 
 	resp := roundTrip(t, conn, MsgSearchFiles,
@@ -54,6 +58,7 @@ func TestWSUI_SearchByFilename(t *testing.T) {
 }
 
 func TestWSUI_SearchNoResultsReturnsEmptySlice(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SearchNoResultsReturnsEmptySlice")()
 	conn, _, _, _ := versioningFixture(t)
 
 	resp := roundTrip(t, conn, MsgSearchFiles,
@@ -70,6 +75,7 @@ func TestWSUI_SearchNoResultsReturnsEmptySlice(t *testing.T) {
 }
 
 func TestWSUI_SearchDefaultsToBoth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SearchDefaultsToBoth")()
 	conn, _, _, _ := versioningFixture(t)
 
 	// No search_in: storage defaults to "both", so a filename substring matches.
@@ -99,12 +105,13 @@ func mustField(t *testing.T, payload json.RawMessage, field string) json.RawMess
 // date at all, which under the old rule was the reason it was excluded from every range
 // and is now no reason for anything.
 func TestWSUI_SearchWithinADateRange(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SearchWithinADateRange")()
 	conn, s, _, _ := versioningFixture(t)
 	// The range is over the LANDED instant, and the fixture's write lands
 	// asynchronously — so the drain is part of the fixture this test needs, not a
 	// convenience. Without it the document is unlanded, which is inside no range, and
 	// the test would be asserting the unlanded rule by accident.
-	if !s.WaitForWAL(60 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL did not drain")
 	}
 
@@ -134,6 +141,7 @@ func TestWSUI_SearchWithinADateRange(t *testing.T) {
 // TestWSUI_SearchRefusesAnImpossibleRange: a mistyped date is an error, not a silently
 // widened search.
 func TestWSUI_SearchRefusesAnImpossibleRange(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SearchRefusesAnImpossibleRange")()
 	conn, _, _, _ := versioningFixture(t)
 
 	resp := roundTrip(t, conn, MsgSearchFiles,
@@ -147,6 +155,7 @@ func TestWSUI_SearchRefusesAnImpossibleRange(t *testing.T) {
 // payload: `truncated` is omitted for a complete answer, so a client that predates the
 // field sees exactly what it saw before.
 func TestWSUI_SearchResultCarriesNoCutMarkWhenItEnded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_SearchResultCarriesNoCutMarkWhenItEnded")()
 	conn, _, _, _ := versioningFixture(t)
 
 	resp := roundTrip(t, conn, MsgSearchFiles,

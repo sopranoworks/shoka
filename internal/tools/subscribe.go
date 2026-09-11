@@ -45,6 +45,17 @@ import (
 
 // reaperInterval is how often the background reaper drops subscriptions whose MCP
 // session is no longer live. Low-churn, single-user: a coarse interval is fine.
+// DERIVED, and not from a deadline — nothing here has one. The reaper exists because the SDK
+// exposes no tool-session close hook, so a subscription belonging to a session that has gone
+// is only noticed by looking. The period is therefore the RESOLUTION of that noticing, and
+// what it is traded against is measurable on both sides. What a late reap costs: one map
+// walk over live sessions and, at worst, one drop onto a closed session's bounded channel
+// per event — microseconds, and no delivery. What an early reap costs: the same walk, run
+// more often, for a set whose size is the number of MCP sessions one operator has open.
+// Both sides are so small that the number is chosen by the third consideration — an
+// operator reading `shoka_subscriptions` should not see a count that is half an hour stale —
+// and thirty seconds is the coarsest interval that keeps that gauge honest at the resolution
+// a human refreshes a metrics page.
 const reaperInterval = 30 * time.Second
 
 // The delivery-channel depth is notify.ChanBuffer, read at the call site (2026-08-28).

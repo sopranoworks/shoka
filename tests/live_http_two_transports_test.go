@@ -20,6 +20,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
 	"github.com/sopranoworks/shoka/pkg/serverurl"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -129,7 +130,7 @@ func getStatus(t *testing.T, port int, path, bearer string) int {
 	// happens to land on the same recycled port, surfacing as a spurious
 	// "connection reset by peer". A fresh, non-pooling client dials anew every
 	// call, so no stale connection can be reused.
-	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	client := &http.Client{Transport: testspan.Transport(t, "status", &http.Transport{DisableKeepAlives: true})}
 	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	require.NoError(t, err)
@@ -140,6 +141,7 @@ func getStatus(t *testing.T, port int, path, bearer string) int {
 // TestLiveMCP_PlainOnly_Presence: plain.listen set, oauth.listen absent → only the
 // plain port binds; no OAuth discovery is served on it.
 func TestLiveMCP_PlainOnly_Presence(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLiveMCP_PlainOnly_Presence")()
 	baseDir := t.TempDir()
 	var httpPort, plainPort int
 	var logPath string
@@ -171,6 +173,7 @@ func TestLiveMCP_PlainOnly_Presence(t *testing.T) {
 // TestLiveMCP_OAuthOnly_Presence: oauth.listen set, plain.listen absent → only the
 // OAuth port binds; discovery + AS endpoints are reachable on it unauthenticated.
 func TestLiveMCP_OAuthOnly_Presence(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLiveMCP_OAuthOnly_Presence")()
 	baseDir := t.TempDir()
 	var httpPort, oauthPort int
 	var logPath string
@@ -199,6 +202,7 @@ func TestLiveMCP_OAuthOnly_Presence(t *testing.T) {
 
 // TestLiveMCP_BothPorts_Presence: both listen addresses set → both ports bind.
 func TestLiveMCP_BothPorts_Presence(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLiveMCP_BothPorts_Presence")()
 	baseDir := t.TempDir()
 	var httpPort, plainPort, oauthPort int
 	cleanup := startLiveServer(t, func() liveLaunch {
@@ -224,6 +228,7 @@ func TestLiveMCP_BothPorts_Presence(t *testing.T) {
 // TestLiveMCP_PlainPort_BearerAuth: with bearer_auth:true the plain port rejects an
 // absent/wrong bearer and accepts the configured static token.
 func TestLiveMCP_PlainPort_BearerAuth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLiveMCP_PlainPort_BearerAuth")()
 	const token = "plain-static-token"
 	baseDir := t.TempDir()
 	var httpPort, plainPort int
@@ -243,13 +248,14 @@ func TestLiveMCP_PlainPort_BearerAuth(t *testing.T) {
 		"plain port with bearer_auth must reject a wrong token")
 
 	// The correct token lets the full MCP round-trip through.
-	httpClient := &http.Client{Transport: bearerRT{base: http.DefaultTransport, token: token}}
+	httpClient := &http.Client{Transport: testspan.Transport(t, "mcp-plain", bearerRT{base: http.DefaultTransport, token: token})}
 	runLifecycle(t, mcpEndpoint(plainPort), httpClient, "plain-bearer")
 }
 
 // TestLiveMCP_PlainPort_NoAuth: with bearer_auth:false the plain port accepts a
 // request that carries no credential.
 func TestLiveMCP_PlainPort_NoAuth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLiveMCP_PlainPort_NoAuth")()
 	baseDir := t.TempDir()
 	var httpPort, plainPort int
 	cleanup := startLiveServer(t, func() liveLaunch {
@@ -272,6 +278,7 @@ func TestLiveMCP_PlainPort_NoAuth(t *testing.T) {
 // token and a static bearer (server.auth.tokens) are both rejected, discovery is
 // reachable unauthenticated, and a valid seeded OAuth access token passes.
 func TestLiveMCP_OAuthPort_Auth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLiveMCP_OAuthPort_Auth")()
 	const staticToken = "a-static-bearer-not-oauth"
 	baseDir := t.TempDir()
 
@@ -304,6 +311,6 @@ func TestLiveMCP_OAuthPort_Auth(t *testing.T) {
 		"oauth port must reject a static server.auth.tokens bearer")
 
 	// A valid OAuth access token passes the full MCP round-trip.
-	httpClient := &http.Client{Transport: bearerRT{base: http.DefaultTransport, token: accessToken}}
+	httpClient := &http.Client{Transport: testspan.Transport(t, "mcp-oauth", bearerRT{base: http.DefaultTransport, token: accessToken})}
 	runLifecycle(t, mcpEndpoint(oauthPort), httpClient, "oauth-valid")
 }

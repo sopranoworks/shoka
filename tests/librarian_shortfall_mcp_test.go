@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
@@ -31,6 +30,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -87,7 +87,7 @@ func newShortfallSession(t *testing.T, refuse string) (*mcp.ClientSession, int) 
 	write("guide/envelopes.md",
 		"# Envelopes "+shortfallRefusalToken+"\n\nAn envelope carries the routing address, "+
 			"the office it is bound for and the receipt it will produce.\n")
-	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
 	s.SetVectorConfig(&storage.VectorIndexConfig{
 		Embedder:   refusingHashEmbedder{refuse: refuse},
@@ -138,6 +138,7 @@ func askShortfall(t *testing.T, sess *mcp.ClientSession) map[string]any {
 //
 // docs/contracts/mcp-v1.md#clause-ask-unindexed.
 func TestMCP_AskTheLibrarian_UnindexedOnTheWire(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCP_AskTheLibrarian_UnindexedOnTheWire")()
 	sess, short := newShortfallSession(t, shortfallRefusalToken)
 	require.Equal(t, 1, short,
 		"FIXTURE: the sweep was meant to leave exactly the refused document out, and left %d", short)
@@ -166,6 +167,7 @@ func TestMCP_AskTheLibrarian_UnindexedOnTheWire(t *testing.T) {
 // door, so the field above cannot be satisfied by something always present: the same
 // fixture with nothing refused omits the key entirely.
 func TestMCP_AskTheLibrarian_UnindexedAbsentWhenTheIndexIsWhole(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCP_AskTheLibrarian_UnindexedAbsentWhenTheIndexIsWhole")()
 	sess, short := newShortfallSession(t, "")
 	require.Zero(t, short,
 		"FIXTURE: nothing was refused, so the index holds every document; the store says %d", short)

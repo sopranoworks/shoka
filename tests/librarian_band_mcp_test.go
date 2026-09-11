@@ -40,6 +40,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -129,7 +130,7 @@ func newBandSession(t *testing.T) *bandSession {
 		_, werr := s.WriteFileVersioned("ns", "proj", d.path, d.body, "")
 		require.NoError(t, werr)
 	}
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
 	emb := bandEmbedder()
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: emb, Model: "marked-8", Dimensions: 8})
@@ -178,6 +179,7 @@ func gathered(t *testing.T, band string) []string {
 // TestMCP_AskTheLibrarian_BandOnTheWire: the band the caller names reaches the
 // librarian's own search, and loose gathers a document strong does not.
 func TestMCP_AskTheLibrarian_BandOnTheWire(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCP_AskTheLibrarian_BandOnTheWire")()
 	absent := gathered(t, "")
 	normal := gathered(t, "normal")
 	strong := gathered(t, "strong")
@@ -215,6 +217,7 @@ func TestMCP_AskTheLibrarian_BandOnTheWire(t *testing.T) {
 // is the answer to "refused or ignored": a caller that sends a band is told, and never
 // left believing a search was narrowed when it was not.
 func TestMCP_SearchFiles_TakesNoBand(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCP_SearchFiles_TakesNoBand")()
 	x := newSearchSession(t, hashEmbedder{})
 	x.write(t, "one.md", "a document about "+fruit+"\n")
 	x.settle(t)

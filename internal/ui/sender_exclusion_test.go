@@ -1,5 +1,17 @@
 package ui
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED. Every sleep here is a SETTLE: the notification path is deliberately asynchronous
+// (the Center dispatches, a per-session drain goroutine delivers), so there is no signal a
+// test can wait on for "the broadcast has been delivered", and what is being observed is
+// often an ABSENCE — that a scoped broadcast did NOT reach a client. The floor is
+// testspan.InProcessLatency, the worst goroutine start-to-run ever measured in this
+// repository: 81µs under the race detector. Fifty milliseconds is 617 times it, a hundred
+// is 1,234 times it, and the ten-millisecond one is 123 times it. None of them is a bound on
+// anything — a settle always costs its whole length — so their total cost is fixed and
+// visible, and it is the price of a path that announces nothing.
+
 import (
 	"context"
 	"encoding/json"
@@ -13,6 +25,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/storage"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -105,6 +118,7 @@ func expectNotify(t *testing.T, conn *websocket.Conn, kind, path string, within 
 // completion criterion: a SAVE_FILE from one /ws/ui connection does not dispatch
 // the resulting file.write NOTIFY back to that connection, but does reach others.
 func TestSenderExclusion_SaveFileNotEchoedToOriginator(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSenderExclusion_SaveFileNotEchoedToOriginator")()
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("ns", "proj"); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -135,6 +149,7 @@ func TestSenderExclusion_SaveFileNotEchoedToOriginator(t *testing.T) {
 // operator expanded the directive to include: a CREATE_PROJECT from one
 // connection does not echo project.create back to it, but reaches others.
 func TestSenderExclusion_CreateProjectNotEchoedToOriginator(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSenderExclusion_CreateProjectNotEchoedToOriginator")()
 	m, _, _ := newSharedCenterManager(t)
 	srv := httptest.NewServer(m)
 	defer srv.Close()
@@ -159,6 +174,7 @@ func TestSenderExclusion_CreateProjectNotEchoedToOriginator(t *testing.T) {
 // is an MCP session id (never a ws-<seq>) reaches every /ws/ui connection: no
 // /ws/ui connection is the originator of an MCP write.
 func TestSenderExclusion_MCPWriteReachesAllConnections(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSenderExclusion_MCPWriteReachesAllConnections")()
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("ns", "proj"); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -186,6 +202,7 @@ func TestSenderExclusion_MCPWriteReachesAllConnections(t *testing.T) {
 // path: a write with no sender on its context (the legacy non-ctx wrappers /
 // background reconciliation) dispatches to every connection.
 func TestSenderExclusion_LegacyNoSenderReachesAll(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSenderExclusion_LegacyNoSenderReachesAll")()
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("ns", "proj"); err != nil {
 		t.Fatalf("create project: %v", err)

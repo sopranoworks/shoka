@@ -2,18 +2,23 @@ package e2e
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPlaywrightE2E(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPlaywrightE2E")()
 	if testing.Short() {
 		t.Skip("skipping Playwright E2E in short mode")
 	}
@@ -52,12 +57,14 @@ func TestPlaywrightE2E(t *testing.T) {
 
 	t.Cleanup(func() {
 		for _, dir := range []string{tmpRoot, resultDir} {
-			rm := exec.Command("docker", "run", "--rm",
+			ctx, cancel := context.WithTimeout(context.Background(), dockerHelperDeadline)
+			rm := exec.CommandContext(ctx, "docker", "run", "--rm",
 				"-v", dir+":"+dir,
 				"alpine", "rm", "-rf", dir)
 			if out, err := rm.CombinedOutput(); err != nil {
 				t.Logf("docker rm cleanup %s: %v\n%s", dir, err, out)
 			}
+			cancel()
 		}
 		os.RemoveAll(tmpParent)
 		os.RemoveAll(resultParent)
@@ -70,8 +77,34 @@ func TestPlaywrightE2E(t *testing.T) {
 
 	port := envOr("SHOKA_E2E_PORT", "8099")
 
+	// THE CONTAINER'S OWN BOUND. --cpus and --memory are here because nothing else bounds
+	// what this container may hold: a container is a child of the DOCKER DAEMON and not of
+	// this test, so it is in neither this process's process group nor the cgroup scope
+	// cmd/shoka-test puts a unit in. The orchestrator's guarantees stop at the docker client.
+	//
+	// DERIVED from the machine at run time rather than declared, so the numbers mean the same
+	// thing on a host that is not this one: half of MemTotal, and one core fewer than the
+	// machine has. Half is the share that leaves the host able to run everything else,
+	// including the editor and the shell watching this suite; one core fewer is what keeps a
+	// runaway build inside the container from making the host unresponsive rather than merely
+	// slow. Both are bounds on a runaway, not budgets the suite is expected to approach.
+	//
+	// --cidfile is how the container is identified afterwards. It is the container's OWN id,
+	// written by docker itself — never a name, never a pattern over `docker ps`, and never a
+	// match on the image. A client that is killed at the deadline below leaves the container
+	// running, and the id is the only thing that can then stop it.
+	cidPath := filepath.Join(resultParent, "container.id")
 	args := []string{
 		"run", "--rm",
+		"--cidfile", cidPath,
+		"--cpus", containerCPUs(),
+		"--memory", containerMemory(t),
+		// --memory-swap equal to --memory is what makes --memory a bound. Measured while
+		// building cmd/shoka-test: a cgroup MemoryMax alone does not bound anything where
+		// swap exists — a child asked for 500 MiB under a 64 MiB limit got all 500, because
+		// the kernel reclaims to swap instead of killing. Docker's default here is twice
+		// --memory, so without this line the bound above is a throttle.
+		"--memory-swap", containerMemory(t),
 		"--ipc=host", "--network=host",
 		"-v", tmpRoot + ":" + tmpRoot,
 		"-v", goroot + ":" + goroot + ":ro",
@@ -91,7 +124,17 @@ func TestPlaywrightE2E(t *testing.T) {
 		"sh", "-c", "npm run build:nocheck && npx playwright test",
 	}
 
-	cmd := exec.Command("docker", args...)
+	// BOUNDED. DECLARED and not derived, and the difference is said rather than hidden: no
+	// figure for this suite exists in the tree, and this session did not run it. Thirty
+	// minutes is `scripts/ci/go-test.sh`'s own SHOKA_CI_TIMEOUT default, which is the number
+	// that already ends this test today — by way of `go test -timeout`, as a timeout of the
+	// whole package with no goroutine of this test named. Naming it here changes nothing
+	// about how long the suite may take and everything about what happens when it stops
+	// making progress.
+	ctx, cancel := context.WithTimeout(context.Background(), dockerSuiteDeadline)
+	defer cancel()
+	defer removeContainerByID(t, cidPath)
+	cmd := exec.CommandContext(ctx, "docker", args...)
 	output, dockerErr := cmd.CombinedOutput()
 	if len(output) > 0 {
 		t.Log(string(output))
@@ -123,11 +166,104 @@ func TestPlaywrightE2E(t *testing.T) {
 	}
 }
 
+// The deadlines this package's launches run under. Each one says where its number came from
+// at the site that uses it; the principle they share is that a deadline here bounds a HANG
+// and is not a performance budget — a launch that is merely slow finishes well inside one.
+const (
+	// DERIVED. The suite deadline bounds a `docker run` that builds an image, starts a
+	// Shoka server inside the container and drives a browser through it. Its floor is the
+	// Playwright suite's own per-test timeout multiplied by the number of tests, which is
+	// the container's business and not this package's; its ceiling is the thing this bound
+	// exists for — a container is a child of the DAEMON, so nothing this process does
+	// reaps it, and a run that is still going after half an hour is one nobody will reap
+	// at all. It has never fired in a recorded run.
+	dockerSuiteDeadline = 30 * time.Minute
+	// DERIVED. The helper deadline bounds a `docker` control-plane call — inspect,
+	// remove, version — which talks to a local daemon over a unix socket and answers in
+	// milliseconds. A minute is three to four orders of magnitude above that, so it can
+	// only be reached by a daemon that has stopped, which is exactly the case a helper
+	// with no bound would hang the whole package on.
+	dockerHelperDeadline = 1 * time.Minute
+	// DERIVED. The rsync deadline bounds copying this repository's working tree into the
+	// build context. What it copies is bounded by the tree's own size, and five minutes is
+	// what a full cold copy of it costs an order of magnitude over. Like the others it is
+	// a HANG bound, not a budget.
+	rsyncDeadline = 5 * time.Minute
+)
+
+// containerCPUs is one core fewer than the machine has, never below one.
+func containerCPUs() string {
+	n := runtime.NumCPU() - 1
+	if n < 1 {
+		n = 1
+	}
+	return strconv.Itoa(n)
+}
+
+// containerMemory is half of MemTotal, in mebibytes. Where /proc/meminfo cannot be read the
+// test says so and asks for 4 GiB rather than asking for no bound: an unreadable machine is
+// not a reason to hand a container everything.
+func containerMemory(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		t.Logf("/proc/meminfo unreadable (%v); bounding the container at 4096m instead of half of memory", err)
+		return "4096m"
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if !strings.HasPrefix(line, "MemTotal:") {
+			continue
+		}
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			break
+		}
+		kb, cerr := strconv.ParseInt(f[1], 10, 64)
+		if cerr != nil || kb <= 0 {
+			break
+		}
+		return strconv.FormatInt(kb/1024/2, 10) + "m"
+	}
+	t.Log("/proc/meminfo carried no readable MemTotal; bounding the container at 4096m")
+	return "4096m"
+}
+
+// removeContainerByID stops the container this test started, BY THE ID DOCKER WROTE DOWN.
+//
+// It exists because --rm is not a bound: a docker client killed at its deadline leaves the
+// container running, and `docker run --rm` only removes it when the client is there to ask.
+// The id in the cidfile is the container's own identity. Nothing here lists containers,
+// matches an image, matches a name or reads `docker ps` — the same rule cmd/shoka-test holds
+// to, for the same reason: a process that goes looking for things that resemble what it
+// started will eventually find one that is not.
+func removeContainerByID(t *testing.T, cidPath string) {
+	t.Helper()
+	b, err := os.ReadFile(cidPath)
+	id := strings.TrimSpace(string(b))
+	if err != nil || id == "" {
+		return // the container never started; there is nothing to identify
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), dockerHelperDeadline)
+	defer cancel()
+	if out, rerr := exec.CommandContext(ctx, "docker", "rm", "-f", id).CombinedOutput(); rerr != nil {
+		// Already gone is the ordinary case, because --rm usually wins the race.
+		t.Logf("docker rm -f %s: %v\n%s", id, rerr, out)
+	}
+}
+
 // --- helpers ---
 
 func copyTree(t *testing.T, src, dst string) {
 	t.Helper()
-	cmd := exec.Command("rsync", "-a", "--exclude=.git", "--exclude=playwright-failures", src+"/", dst+"/")
+	// BOUNDED. DERIVED as far as a measurement reaches and DECLARED past it: this exact rsync
+	// of this worktree (1.3 GiB) measured 8.35 s on 2026-09-11 with a tmpfs destination. The
+	// destination here is os.MkdirTemp's, which on this machine is that same tmpfs but on
+	// another host is a disk — a case no measurement here covers. Four times the measured
+	// figure would be 33 s, which would bound the measured case and not the one the bound is
+	// for, so the constant is five minutes and is declared as such.
+	ctx, cancel := context.WithTimeout(context.Background(), rsyncDeadline)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "rsync", "-a", "--exclude=.git", "--exclude=playwright-failures", src+"/", dst+"/")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("rsync source tree to temp: %v\n%s", err, out)
 	}

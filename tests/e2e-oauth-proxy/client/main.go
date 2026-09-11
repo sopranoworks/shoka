@@ -36,6 +36,18 @@
 // consent credential supplied by the harness) — no operator deployment value.
 package main
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED. The ninety-second budget bounds the WHOLE OAuth exchange against a proxy and a
+// Shoka both started by the harness — discovery, registration, authorize, token, one MCP
+// call. Each leg is an HTTP round trip whose slowest measured value against a live Shoka on
+// this machine is 35.363ms (2026-09-11, 51 trips), so ninety seconds is three orders of
+// magnitude of headroom over the legs and is a HANG bound on a harness that did not come up.
+//
+// The one-second readiness sleep is the RESOLUTION of the sixty-second readiness wait
+// beneath it, not a wait of its own: it is how late this loop can notice the proxy is
+// serving, one sixtieth of the window it polls.
+
 import (
 	"bytes"
 	"context"

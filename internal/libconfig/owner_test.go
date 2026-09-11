@@ -1,5 +1,16 @@
 package libconfig
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the five- and thirty-second `time.After` in a select are HANG bounds on an
+// in-process handoff, whose worst measured latency here is testspan.InProcessLatency (81µs
+// under -race): five seconds is 61,000 times it and thirty is 370,000 times it. The
+// sixty-second `context.WithTimeout` bounds a stand-in-backed ask that makes no network call
+// at all. None has fired in a recorded run.
+//
+// NOT A CEILING — the ten-millisecond `time.After` that follows a negative check is how long
+// the test is willing to say a reader was NOT blocked. That number is the claim itself.
+
 import (
 	"context"
 	"encoding/json"
@@ -23,6 +34,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/uisettings"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -184,6 +196,7 @@ func libBlock(enabled bool, model, baseURL, rerankURL string, classifier bool) s
 //	--- FAIL: TestAReloadChangesWhatTheOwnerAnswers
 //	    owner_test.go: Error: Not equal: expected: 0x1 actual: 0x0
 func TestAReloadChangesWhatTheOwnerAnswers(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAReloadChangesWhatTheOwnerAnswers")()
 	o, lib, _, _ := owned(t)
 	ctx := context.Background()
 	a, b := deadEndpoint(t), deadEndpoint(t)
@@ -230,6 +243,7 @@ func TestAReloadChangesWhatTheOwnerAnswers(t *testing.T) {
 //	    Error: Should be true
 //	    Messages: the reload installed a judge for the address the configuration names
 func TestTheJudgeFollowsAReload(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheJudgeFollowsAReload")()
 	ctx := context.Background()
 
 	t.Run("not configured, then configured", func(t *testing.T) {
@@ -268,6 +282,7 @@ func TestTheJudgeFollowsAReload(t *testing.T) {
 // find out. The answer is read from the ADDRESS now, and what is installed agrees with it
 // at every row, whitespace included.
 func TestJudgeConfiguredIsAnsweredFromTheConfiguration(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestJudgeConfiguredIsAnsweredFromTheConfiguration")()
 	for _, c := range []struct {
 		url  string
 		want bool
@@ -294,6 +309,7 @@ func TestJudgeConfiguredIsAnsweredFromTheConfiguration(t *testing.T) {
 // the same variable. It answers with the whole card now, so the manager has nothing left to
 // overlay onto a snapshot from somewhere else.
 func TestTheStepBudgetHasOneWriter(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheStepBudgetHasOneWriter")()
 	o, lib, _, _ := owned(t)
 	cfg := cfgWith("gpt", deadEndpoint(t), "", false)
 	o.Apply(context.Background(), cfg)
@@ -318,6 +334,7 @@ func TestTheStepBudgetHasOneWriter(t *testing.T) {
 // each destination's own lock, so a search in flight sees the old judge or the new one and
 // never a torn pair. Run with -race.
 func TestApplyIsAtomicUnderReadersAndReloads(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestApplyIsAtomicUnderReadersAndReloads")()
 	o, _, store, _ := owned(t)
 	ctx := context.Background()
 	ep := deadEndpoint(t)
@@ -378,6 +395,7 @@ func TestApplyIsAtomicUnderReadersAndReloads(t *testing.T) {
 // a caller that could decide for itself whether one was configured, which is the shape the
 // whole package replaces.
 func TestNothingIsHandedOutToNilCheck(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNothingIsHandedOutToNilCheck")()
 	o, _, _, _ := owned(t)
 	o.Apply(context.Background(), cfgWith("gpt", deadEndpoint(t), "http://r", true))
 	st := o.State()
@@ -415,6 +433,7 @@ func TestNothingIsHandedOutToNilCheck(t *testing.T) {
 //	    Error: Not equal: expected: "gpt-good" actual: "gpt-typo"
 //	    Messages: the loop was switched to a backend that did not answer its own check
 func TestAFailedCheckVetoesTheClientAndNothingElse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAFailedCheckVetoesTheClientAndNothingElse")()
 	o, lib, store, path := owned(t)
 	ctx := context.Background()
 	good, _ := liveEndpoint(t)
@@ -452,6 +471,7 @@ func TestAFailedCheckVetoesTheClientAndNothingElse(t *testing.T) {
 // anything is configured, "unknown" before anything is observed) are decided from the
 // configuration.
 func TestTheStatusIsTheOwnersOwnAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheStatusIsTheOwnersOwnAnswer")()
 	o, _, _, path := owned(t)
 	ctx := context.Background()
 
@@ -480,6 +500,7 @@ func TestTheStatusIsTheOwnersOwnAnswer(t *testing.T) {
 // test carried: a refresh with no chat backend configured answers from what is known and
 // does not reach for one.
 func TestRefreshOnAnUnconfiguredOwnerMakesNoCall(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRefreshOnAnUnconfiguredOwnerMakesNoCall")()
 	o, _, _, path := owned(t)
 	ep, calls := liveEndpoint(t)
 
@@ -507,6 +528,7 @@ func TestRefreshOnAnUnconfiguredOwnerMakesNoCall(t *testing.T) {
 //	    Error: Should be true
 //	    Messages: the chat tool being off kept an edited rerank_url from taking
 func TestAReloadWithTheChatToolOffStillReconfiguresTheJudge(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAReloadWithTheChatToolOffStillReconfiguresTheJudge")()
 	o, _, store, path := owned(t)
 	ctx := context.Background()
 	ep, calls := liveEndpoint(t)
@@ -543,6 +565,7 @@ func TestAReloadWithTheChatToolOffStillReconfiguresTheJudge(t *testing.T) {
 //	--- FAIL: TestAHangingCheckDoesNotBlockAReader
 //	    Error: Received unexpected error: a reader waited on a health check
 func TestAHangingCheckDoesNotBlockAReader(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAHangingCheckDoesNotBlockAReader")()
 	o, _, _, path := owned(t)
 	ctx := context.Background()
 
@@ -600,6 +623,7 @@ func TestAHangingCheckDoesNotBlockAReader(t *testing.T) {
 //	    Error: Not equal: expected: "gpt-b" actual: "gpt-a"
 //	    Messages: one route installed the file's model and the other did not
 func TestTheTwoWritePathsReachTheSamePlace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheTwoWritePathsReachTheSamePlace")()
 	type installed struct {
 		fingerprint librarian.Fingerprint
 		maxSteps    int
@@ -664,6 +688,7 @@ func mustLoad(t *testing.T, path string) *config.Config {
 // has one. Neither notices if this function stops passing it along — the whole path would
 // go silently unbounded again, which is exactly the state the key was added to end.
 func TestResolveCarriesTheGenerationsCeilingToTheSeam(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolveCarriesTheGenerationsCeilingToTheSeam")()
 	o, _, _, path := owned(t)
 
 	t.Run("a declared ceiling reaches the seam unchanged", func(t *testing.T) {
@@ -701,6 +726,7 @@ func TestResolveCarriesTheGenerationsCeilingToTheSeam(t *testing.T) {
 // one snapshot the owner answers with rather than a fourth collaborator the manager
 // assembles onto it.
 func TestTheClassifierCardReadsTheLiveIndex(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheClassifierCardReadsTheLiveIndex")()
 	o, _, _, path := owned(t)
 	ctx := context.Background()
 	first, second := deadEndpoint(t), deadEndpoint(t)
@@ -738,6 +764,7 @@ func TestTheClassifierCardReadsTheLiveIndex(t *testing.T) {
 // `misconfigured` is one that is broken — and reading `classifier.enabled` from a captured
 // config was that consumer's last reason to hold one.
 func TestOffAndBrokenAreDifferentQuestions(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOffAndBrokenAreDifferentQuestions")()
 	ctx := context.Background()
 
 	t.Run("off", func(t *testing.T) {
@@ -784,6 +811,7 @@ func TestOffAndBrokenAreDifferentQuestions(t *testing.T) {
 // the file's when the operator pressed reload, and which one was in force depended on
 // which path had run last.
 func TestTheClassifierInheritsTheEndpointInForce(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheClassifierInheritsTheEndpointInForce")()
 	o, _, store, path := owned(t)
 	ctx := context.Background()
 	file, _ := liveEndpoint(t)
@@ -812,6 +840,7 @@ func TestTheClassifierInheritsTheEndpointInForce(t *testing.T) {
 // the seam's zero — the resolution is the owner's, made once here, because internal/config
 // cannot name pkg/librarian's constant and no caller of NewEmbedder should have to.
 func TestResolveClassifierCarriesTheInFlightCountToTheSeam(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolveClassifierCarriesTheInFlightCountToTheSeam")()
 	o, _, _, _ := owned(t)
 
 	t.Run("a declared count reaches the seam unchanged", func(t *testing.T) {
@@ -834,6 +863,7 @@ func TestResolveClassifierCarriesTheInFlightCountToTheSeam(t *testing.T) {
 // same hop for the chat role's key: `librarian.in_flight` reaches LLMConfig.InFlight on
 // the chat client's configuration, and an absent one reaches it as llm.DefaultChatInFlight.
 func TestResolveCarriesTheChatInFlightCountToTheSeam(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolveCarriesTheChatInFlightCountToTheSeam")()
 	o, _, _, _ := owned(t)
 
 	t.Run("a declared count reaches the seam unchanged", func(t *testing.T) {
@@ -866,6 +896,7 @@ func TestResolveCarriesTheChatInFlightCountToTheSeam(t *testing.T) {
 // constructor is (pkg/librarian/llm, TestCrossEncoder_InFlightReachesThePool); that
 // the owner is the only caller of the constructor is internal/archlint's.
 func TestResolveJudgeCarriesTheRerankInFlightCountToTheSeam(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolveJudgeCarriesTheRerankInFlightCountToTheSeam")()
 	o, _, _, _ := owned(t)
 
 	t.Run("a declared count reaches the seam unchanged", func(t *testing.T) {
@@ -986,6 +1017,7 @@ func flatEmbedEndpoint(t *testing.T) string {
 // was spelled in bytes), and a wiring that reached the wrong field would install the
 // endpoint's own.
 func TestABoundPerRole_TheEmbeddersKeyReachesTheStoresLiveBound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABoundPerRole_TheEmbeddersKeyReachesTheStoresLiveBound")()
 	o, _, store, _ := owned(t)
 	cfg := cfgWith("gpt", deadEndpoint(t), "", true)
 	cfg.Librarian.Classifier.EmbeddingInputTokens = 4321
@@ -1006,6 +1038,7 @@ func TestABoundPerRole_TheEmbeddersKeyReachesTheStoresLiveBound(t *testing.T) {
 // it is spent: a bound of 96 tokens must put no more than 96 bytes on the wire. A wiring
 // that multiplied it by any ratio above one sends more and fails here.
 func TestABoundPerRole_TheRerankKeyReachesTheJudgeAndNoOther(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABoundPerRole_TheRerankKeyReachesTheJudgeAndNoOther")()
 	o, _, store, _ := owned(t)
 	rr := newBoundedRerankServer(t)
 
@@ -1016,7 +1049,7 @@ func TestABoundPerRole_TheRerankKeyReachesTheJudgeAndNoOther(t *testing.T) {
 			fmt.Sprintf("# Doc %d\n\n%s\n", i, long), "")
 		require.NoError(t, err)
 	}
-	require.True(t, store.WaitForWAL(60*time.Second))
+	require.True(t, store.WaitForWAL(storage.WALDrainCeiling))
 
 	const bound = 96
 	cfg := cfgWith("gpt", deadEndpoint(t), rr.URL+"/v1/rerank", true)
@@ -1059,6 +1092,7 @@ func TestABoundPerRole_TheRerankKeyReachesTheJudgeAndNoOther(t *testing.T) {
 // ranking under a configuration that is gone.
 
 func TestAProviderNamedAloneConfiguresAJudge(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAProviderNamedAloneConfiguresAJudge")()
 	o, _, store, _ := owned(t)
 	t.Setenv("VOYAGE_API_KEY", "")
 	cfg := cfgWith("gpt", deadEndpoint(t), "", false)
@@ -1074,6 +1108,7 @@ func TestAProviderNamedAloneConfiguresAJudge(t *testing.T) {
 }
 
 func TestResolveJudgeCarriesEveryKeyOfTheBlockToTheSeam(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolveJudgeCarriesEveryKeyOfTheBlockToTheSeam")()
 	o, _, _, _ := owned(t)
 	cfg := &config.Config{}
 	cfg.Librarian.RerankProvider = " google "
@@ -1110,6 +1145,7 @@ func TestResolveJudgeCarriesEveryKeyOfTheBlockToTheSeam(t *testing.T) {
 }
 
 func TestAJudgeTheConstructorRefusesIsAFailureAndNoJudgeIsInstalled(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAJudgeTheConstructorRefusesIsAFailureAndNoJudgeIsInstalled")()
 	o, _, store, _ := owned(t)
 	ep := deadEndpoint(t)
 
@@ -1169,6 +1205,7 @@ func TestAJudgeTheConstructorRefusesIsAFailureAndNoJudgeIsInstalled(t *testing.T
 //	    Error: Should be true
 //	    Messages: a chat-wire judge is installed for a deployment with an embedder
 func TestAChatWireJudgeIsBuiltWhereTheCandidatesAreAndTakesTheIndexsEmbedder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAChatWireJudgeIsBuiltWhereTheCandidatesAreAndTakesTheIndexsEmbedder")()
 	ctx := context.Background()
 
 	// A chat wire that is NOT the chat provider's, with the writer's own address and
@@ -1269,6 +1306,7 @@ func TestAChatWireJudgeIsBuiltWhereTheCandidatesAreAndTakesTheIndexsEmbedder(t *
 //	--- FAIL: TestAChatWireNamedIsTheWriter/openai/the_name_is_the_writer's_wire
 //	    Error: Not equal: expected: "openai" actual: ""
 func TestAChatWireNamedIsTheWriter(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAChatWireNamedIsTheWriter")()
 	ctx := context.Background()
 
 	// A deployment that chats with openai and has an embedder, so only the rerank block

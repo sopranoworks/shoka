@@ -199,6 +199,13 @@ func resolveCases(csv string) ([]libbench.Case, error) {
 // preflight confirms every distinct chat model (and any embed model) is already
 // present on its backend. It NEVER pulls; an absent model is a loud refusal (3).
 func preflight(ctx context.Context, configs []libbench.Config) int {
+	// DERIVED. This asks each backend to LIST what it already holds — a catalogue read, not
+	// a generation — so it is bounded by the round trip and not by a model. The slowest HTTP
+	// round trip ever measured against a live Shoka server on this machine is 35.363ms
+	// (2026-09-11, 51 trips); ten seconds is 283 times it, and it is deliberately far below
+	// one model round trip's own ceiling (pkg/librarian/livecfg's DefaultRequestTimeout,
+	// 90s) because a backend that cannot answer a list in ten seconds will not answer a
+	// question in ninety, and the refusal should be loud and early.
 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -242,6 +249,12 @@ func preflight(ctx context.Context, configs []libbench.Config) int {
 // probeEffectiveCtx measures the effective context window once per distinct model
 // and records it on every config that uses that model.
 func probeEffectiveCtx(ctx context.Context, configs []libbench.Config) {
+	// DERIVED from the per-request ceiling. Probing an effective context window sends real
+	// prompts to a real model, so each probe is bounded by what one model round trip is
+	// bounded by: `librarian.request_timeout`, resolved to pkg/librarian/livecfg's
+	// DefaultRequestTimeout (90s). Sixty seconds is two thirds of one ceiling, which is
+	// deliberate — the probe is a preflight and must not be able to spend longer than a real
+	// question would before it gives up and leaves the window unmeasured.
 	pctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 

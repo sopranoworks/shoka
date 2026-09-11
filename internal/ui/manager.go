@@ -963,6 +963,16 @@ func (m *Manager) handleServerNetworkInfo(client *uiws.Client) {
 // librarianCall is the shape of all five librarian handlers: ask the owner, send what it
 // answers. The 30-second bound is the UI's, not the owner's — a websocket handler must not
 // wait forever on a backend, and the owner's own request timeout is the configuration's.
+//
+// DERIVED from what is on the other end of the websocket: a person watching a status panel.
+// The ask behind it is a status snapshot, not a generation — the owner answers it from state
+// it already holds, and the slowest HTTP round trip ever measured against a live Shoka
+// server on this machine is 35.363ms (2026-09-11, 51 trips). Thirty seconds is 848 times
+// that, so it can only be reached by a backend that has stopped, and it is deliberately
+// well under the librarian's own 90-second request ceiling (internal/config's
+// defaultLibrarianRequestTimeout): a browser panel that has shown a spinner for half a
+// minute has already told the operator what it needs to, and waiting out the full
+// generation ceiling would tell them nothing more.
 func (m *Manager) librarianCall(client *uiws.Client, ask func(context.Context) libstatus.Snapshot) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
