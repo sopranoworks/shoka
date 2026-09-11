@@ -60,6 +60,10 @@ func TestRank_ProbeRecordsPositionsInTheReturnedList(t *testing.T) {
 	require.NotEmpty(t, rep.Rows)
 	assert.Equal(t, RankLimit(), rep.Limit)
 	assert.Equal(t, RankSeatCut(), rep.SeatCut)
+	// open.md item BX: the report states what its index costs on disk, without the
+	// caller having touched the temporary directory RankProbe built and already
+	// removed (ic.Close ran before RankProbe returned).
+	assert.Positive(t, rep.IndexBytes, "the report must state the vector index's size on disk")
 
 	factorial := 0
 	for _, q := range corpus.Questions {
