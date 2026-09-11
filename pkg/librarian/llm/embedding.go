@@ -12,7 +12,7 @@ import (
 
 // DefaultEmbedInFlight is how many embedding requests this process has at the embedding
 // endpoint at once when the configuration does not say. The setting is
-// `librarian.classifier.in_flight` (internal/config), resolved by the librarian's
+// `librarian.embedding.in_flight` (internal/config), resolved by the librarian's
 // configuration owner (internal/libconfig) into LLMConfig.InFlight, which NewEmbedder
 // reads; an absent, zero or negative value resolves to this.
 //

@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -753,7 +754,7 @@ type LLMConfig struct {
 	// does not reproduce is refused, and the search keeps the order it had — so the cost
 	// of being wrong is a search's ranking, never its results.
 	RerankInFlight int              `yaml:"rerank_in_flight"`
-	Classifier     ClassifierConfig `yaml:"classifier"`
+	Classifier     ClassifierConfig `yaml:"embedding"`
 }
 
 // ClassifierConfig configures the optional classifier (vector embedding +
@@ -1005,7 +1006,7 @@ func (c LLMConfig) validateRerank() error {
 		// here, and refusing it at load is better than a judge that degrades every
 		// search.
 		if !c.Classifier.Enabled {
-			return fmt.Errorf("librarian.classifier.enabled must be true for rerank_provider %q: "+
+			return fmt.Errorf("librarian.embedding.enabled must be true for rerank_provider %q: "+
 				"it is a chat wire, so it ranks by the vectors the index measured, and without an embedder there are none", prov)
 		}
 		// The address is optional — absent is that vendor's own documented endpoint
@@ -1075,23 +1076,23 @@ func isChatProvider(name string) bool {
 
 func (c ClassifierConfig) validate(parentProvider string) error {
 	if c.EmbeddingModel == "" {
-		return fmt.Errorf("librarian.classifier.embedding_model is required when classifier is enabled")
+		return fmt.Errorf("librarian.embedding.embedding_model is required when embedding is enabled")
 	}
 	prov := c.Provider
 	if prov == "" {
 		prov = parentProvider
 	}
 	if prov == llmProviderAnthropic {
-		return fmt.Errorf("librarian.classifier: provider %q does not support embeddings", llmProviderAnthropic)
+		return fmt.Errorf("librarian.embedding: provider %q does not support embeddings", llmProviderAnthropic)
 	}
 	if prov != llmProviderOpenAI && prov != llmProviderGemini {
-		return fmt.Errorf("librarian.classifier.provider must be %q or %q, got %q", llmProviderOpenAI, llmProviderGemini, prov)
+		return fmt.Errorf("librarian.embedding.provider must be %q or %q, got %q", llmProviderOpenAI, llmProviderGemini, prov)
 	}
 	if c.InFlight < 0 {
-		return fmt.Errorf("librarian.classifier.in_flight must not be negative, got %d", c.InFlight)
+		return fmt.Errorf("librarian.embedding.in_flight must not be negative, got %d", c.InFlight)
 	}
 	if c.EmbeddingInputTokens < 0 {
-		return fmt.Errorf("librarian.classifier.embedding_input_tokens must not be negative, got %d", c.EmbeddingInputTokens)
+		return fmt.Errorf("librarian.embedding.embedding_input_tokens must not be negative, got %d", c.EmbeddingInputTokens)
 	}
 	return nil
 }
@@ -1532,7 +1533,17 @@ func Load(path string) (*Config, error) {
 	// (D9 promotion); only the section structs + applyDefaults/Validate below are
 	// Shoka-specific. The full legitimate key set is the yaml tags on Config and its
 	// nested structs; shoka.example.yaml decodes cleanly.
-	if err := configload.Load(path, &cfg); err != nil {
+	//
+	// The file is read here, rather than left to configload.Load, so the bytes can pass
+	// through acceptLegacyClassifierKey first (open.md item BT) — the one exception to
+	// "the full legitimate key set is the yaml tags": `librarian.classifier` is the old
+	// spelling of `librarian.embedding` and is rewritten before strict decoding sees it,
+	// silently, rather than becoming a hard load error.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read config file: %w", err)
+	}
+	if err := configload.Decode(acceptLegacyClassifierKey(data), &cfg); err != nil {
 		return nil, err
 	}
 
@@ -1543,4 +1554,42 @@ func Load(path string) (*Config, error) {
 	}
 
 	return &cfg, nil
+}
+
+// acceptLegacyClassifierKey rewrites a config's `librarian.classifier` block to
+// `librarian.embedding` before strict decoding (open.md item BT: the block was
+// named for something it stopped being — nothing under it is a classifier any
+// more — and the rename must not turn an old-spelled file into a load error).
+//
+// It is a no-op, returning data unchanged, whenever there is nothing to
+// rewrite: malformed YAML, no `librarian` block, no `classifier` key under it,
+// or an `embedding` key already present beside it (an ambiguous file — both
+// spelled — is left for strict decoding to reject `classifier` as unknown,
+// naming its own line). A caller who never wrote the old spelling gets back
+// exactly the bytes it read; only a file that needs the rewrite is
+// re-marshalled, so strict decoding's own line numbers are what every other
+// mistake is reported against.
+func acceptLegacyClassifierKey(data []byte) []byte {
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return data
+	}
+	librarian, ok := doc["librarian"].(map[string]any)
+	if !ok {
+		return data
+	}
+	old, hasOld := librarian["classifier"]
+	if !hasOld {
+		return data
+	}
+	if _, hasNew := librarian["embedding"]; hasNew {
+		return data
+	}
+	librarian["embedding"] = old
+	delete(librarian, "classifier")
+	rewritten, err := yaml.Marshal(doc)
+	if err != nil {
+		return data
+	}
+	return rewritten
 }

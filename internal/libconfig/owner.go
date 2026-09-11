@@ -247,7 +247,7 @@ func (o *Owner) Resolve(cfg *config.Config) llm.LLMConfig {
 // things depending on which path last ran.
 //
 // It also resolves how many requests the embedder has at the endpoint at once
-// (`librarian.classifier.in_flight` → LLMConfig.InFlight). The key is a property of the
+// (`librarian.embedding.in_flight` → LLMConfig.InFlight). The key is a property of the
 // endpoint, so it is read beside the endpoint's address and model; an absent key is the
 // client's argued default, llm.DefaultEmbedInFlight, and the resolution is made HERE,
 // once, rather than in internal/config — which carries no dependency on pkg/librarian and

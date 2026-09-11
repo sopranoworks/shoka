@@ -26,7 +26,7 @@ librarian:
   model: "a-model:20b"
   base_url: "http://127.0.0.1:65500/v1"
   max_steps: 4
-  classifier:
+  embedding:
     enabled: true
     embedding_model: an-embedder
 `

@@ -1370,7 +1370,7 @@ Apply to every tool unless noted:
     - **Which documents are missing is not in the answer**, for the reason
       [`unindexed`](#clause-search-unindexed) gives: a search is not where that is
       known. It is the embedding backend refusing a document, reported where an
-      operator reads (`docs/OPERATIONS.md`, the classifier's `embedding_input_tokens`).
+      operator reads (`docs/OPERATIONS.md`, the embedding block's `embedding_input_tokens`).
 
   The last five exist so a calling agent can **branch** rather than parse prose: a
   `retryable` failure is worth retrying, a `searched_and_not_found` answer is not,

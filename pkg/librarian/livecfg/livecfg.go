@@ -121,7 +121,7 @@ type Doc struct {
 			Provider         string `yaml:"provider"`
 			EmbeddingModel   string `yaml:"embedding_model"`
 			EmbeddingBaseURL string `yaml:"embedding_base_url"`
-		} `yaml:"classifier"`
+		} `yaml:"embedding"`
 	} `yaml:"librarian"`
 }
 
@@ -150,11 +150,11 @@ type Backend struct {
 	// Classifier is the embedding backend, resolved: an omitted provider or
 	// base_url takes the librarian's own, which is what internal/config's
 	// ResolvedBaseURL does for the server. Zero EmbeddingModel means the
-	// deployment configures no classifier.
+	// deployment configures no embedding.
 	Classifier Embeddings
 }
 
-// Embeddings is the resolved embedding backend of the configured classifier.
+// Embeddings is the resolved embedding backend of the configured embedding block.
 type Embeddings struct {
 	Enabled  bool
 	Provider string

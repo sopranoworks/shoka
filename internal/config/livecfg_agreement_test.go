@@ -39,7 +39,7 @@ func yamlKeys(t reflect.Type) map[string]reflect.Type {
 // Only livecfg's keys are checked: every key it decodes must exist here, at the
 // same nesting and of the same kind. The reverse is NOT asserted, and that is
 // deliberate — the server's struct is much wider (enabled, temperature,
-// context_tokens, startup_probe_timeout, the classifier's four tuning keys, …) and
+// context_tokens, startup_probe_timeout, the embedding block's four tuning keys, …) and
 // livecfg has no business knowing about most of it.
 //
 // What this rule does NOT say is that everything livecfg omits is safely omitted.
@@ -77,7 +77,7 @@ func TestLivecfgReadsTheSameKeysTheServerDoes(t *testing.T) {
 			t.Errorf("livecfg decodes librarian.%s, which the server's config does not declare", key)
 			continue
 		}
-		if key == "classifier" {
+		if key == "embedding" {
 			continue // checked below, one level down
 		}
 		if serverType.Kind() != gateType.Kind() {
@@ -85,10 +85,10 @@ func TestLivecfgReadsTheSameKeysTheServerDoes(t *testing.T) {
 		}
 	}
 
-	// The classifier sub-block's keys.
-	serverCls, ok := server["classifier"]
+	// The embedding sub-block's keys.
+	serverCls, ok := server["embedding"]
 	if !ok {
-		t.Fatal("the server's librarian config has no \"classifier\" sub-block")
+		t.Fatal("the server's librarian config has no \"embedding\" sub-block")
 	}
 	gateClsField, ok := docLibrarian.Type.FieldByName("Classifier")
 	if !ok {
@@ -98,11 +98,11 @@ func TestLivecfgReadsTheSameKeysTheServerDoes(t *testing.T) {
 	for key, gateType := range yamlKeys(gateClsField.Type) {
 		serverType, ok := serverClsKeys[key]
 		if !ok {
-			t.Errorf("livecfg decodes librarian.classifier.%s, which the server's config does not declare", key)
+			t.Errorf("livecfg decodes librarian.embedding.%s, which the server's config does not declare", key)
 			continue
 		}
 		if serverType.Kind() != gateType.Kind() {
-			t.Errorf("librarian.classifier.%s: livecfg decodes %s, the server declares %s", key, gateType.Kind(), serverType.Kind())
+			t.Errorf("librarian.embedding.%s: livecfg decodes %s, the server declares %s", key, gateType.Kind(), serverType.Kind())
 		}
 	}
 
