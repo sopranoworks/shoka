@@ -245,6 +245,18 @@ func runGate(root, modelKey, displayName string) gateResult {
 		return r
 	}
 
+	// This program is a BINARY driven over whatever models LM Studio reports
+	// loadable — the whole point is sweeping a set nothing here names in advance
+	// — so neither ladder.yaml (rows are single test functions with a declared
+	// endpoint) nor calibration.yaml (entries are single-model-pinned test
+	// functions or rubric elements) can register it: there is no single "the
+	// model" for either registry's schema to hold (open.md item BF; see
+	// calibration.yaml's own header for the same statement, so a reader finds
+	// it from either side). What IS fixed, and worth naming, is the PATTERN
+	// catalogue this leak column reads: chatleak.In matches gpt-oss's harmony
+	// control-token forms, the same catalogue calibration.yaml's
+	// control-token-leak rows declare against "gpt-oss:20b" — against a model
+	// that does not use harmony, this column is calibrated to find nothing.
 	r.RawLeak = chatleak.In(res.RawAnswer).ControlToken()
 
 	answer := strings.TrimSpace(res.Answer)
