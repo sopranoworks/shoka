@@ -99,6 +99,11 @@ var sortAllowlist = map[string]string{
 // search.C.keptAdditions, the second into search.C.reading, which chooses read places and
 // permutes nothing — and neither would have been caught by this rule. It catches the shape
 // that has not happened yet.
+//
+// DECLARED SCOPE 2026-09-11 (open.md item AN): this rule scans non-test sources of the
+// consumer packages only — scanSortCalls excludes every "_test.go" file. A consumer that
+// re-orders a search answer inside a test (a fixture sorting R.Matches before asserting on
+// it, say) is invisible to this rule; its green does not cover that shape.
 func TestNoConsumerSortsWhatItWasGiven(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestNoConsumerSortsWhatItWasGiven")()
 	root := moduleRoot(t)
@@ -132,7 +137,9 @@ var sortFuncs = map[string]bool{
 	"slices.Reverse": true,
 }
 
-// scanSortCalls returns every sorting call in the non-test .go files under dir.
+// scanSortCalls returns every sorting call in the non-test .go files under dir. Test files
+// are deliberately excluded (open.md item AN); a sort call reachable only from a "_test.go"
+// file is not found by this scan.
 func scanSortCalls(t *testing.T, dir, modRoot string) []sortCall {
 	t.Helper()
 	var out []sortCall
