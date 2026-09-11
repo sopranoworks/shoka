@@ -136,11 +136,10 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Residency before and after is `residencyUnchanged`'s, beside the ladder head, as of
-	// 2026-08-28 — this gate had the only copy until ten others needed the same evidence,
-	// and two implementations of "did this evict what the deployment was serving" is one
-	// too many. `testEmbedderBackend` calls it, so it has already run by the line above.
-	// What it does and why it is a t.Cleanup is documented there.
+	// CORRECTED 2026-09-11 (open.md item AS): this comment described a residency check
+	// (`residencyUnchanged`) that `testEmbedderBackend` used to run. Item AO removed the
+	// residency route from both modules on 2026-09-03; `testEmbedderBackend` calls no such
+	// thing any more, and none is evaluated here.
 
 	// Past this line every precondition held. What follows is the subject, and the subject
 	// failing is a FAILING GATE — not a run that could not happen. This is the same
