@@ -8,8 +8,10 @@ package storage
 //
 // A word carries no information in a corpus where it is everywhere and carries a great
 // deal in one where it is not, and a list decided in advance cannot know which corpus it
-// is in. A project's own name is in nearly every one of its documents, and "an" can be the
-// most informative term of a question. This tree does the same job with df — terms
+// is in. A project's own name is in nearly every one of its documents. A question can
+// rank "an" first only because "an" is absent (df 0) and every absent term ties at the
+// same maximal idf; the term that actually carries such a case is a rare one ("before",
+// df 1 of 101). This tree does the same job with df — terms
 // are STREAMED in idf order and the seats fill (lexical.go's termStream: "No threshold on
 // df, no stop-word list, no special case") — which is scale-free and needs no vocabulary.
 //

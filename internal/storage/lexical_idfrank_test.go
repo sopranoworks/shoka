@@ -23,7 +23,9 @@ import (
 //
 // The consequence on a small planted corpus: 5 of 5 answerable questions would be refused,
 // because an ordinary English question contains function words ("does", "how", "many") that
-// such a corpus happens not to use. In one such question the top-ranked term is "an".
+// such a corpus happens not to use. In one such question the top-ranked term this way is
+// "an" — but only because "an" is absent (df 0) and ties every other absent term at the same
+// maximal idf, whichever term actually carries the question.
 
 func idfProject(t *testing.T, docs map[string]string) *FSGitStorage {
 	t.Helper()
