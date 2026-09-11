@@ -88,7 +88,8 @@ func TestLibrarianStandIn_TheIndexWaitSendsNothing(t *testing.T) {
 
 	// The site: the same case through the builder, over a counting embedder.
 	e := &libbench.CountingEmbedder{}
-	x := newStandInSessionWith(t, caseName, &libbench.ServedReader{Query: "unused", Limit: 10}, at, e)
+	x, xerr := newStandInSessionWith(t, caseName, &libbench.ServedReader{Query: "unused", Limit: 10}, at, e)
+	require.NoError(t, xerr)
 	require.Equal(t, built, e.Calls.Load(),
 		"the stand-in session builder sent %d embedding request(s) beyond the %d its corpus build needs; "+
 			"the readiness wait must send none", e.Calls.Load()-built, built)
@@ -100,6 +101,23 @@ func TestLibrarianStandIn_TheIndexWaitSendsNothing(t *testing.T) {
 	require.NoError(t, serr)
 	require.Equal(t, built+1, e.Calls.Load(),
 		"FIXTURE: one hybrid search must cost exactly one embedding request; it cost %d", e.Calls.Load()-built)
+}
+
+// TestLibrarianStandIn_ARefusedDocumentIsObservable is open.md item AY's proof: the
+// builder's readiness wait returns its shortfall as an error a caller can see, rather
+// than failing t itself. A CountingEmbedder refuses one smoke document ("fuigo",
+// present only in smokeNeedlePath) and newStandInSessionWith must come back with a
+// non-nil error naming the shortfall — deterministically, not by a break-and-restore
+// against the whole suite.
+func TestLibrarianStandIn_ARefusedDocumentIsObservable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_ARefusedDocumentIsObservable")()
+	at := time.Now().Truncate(time.Second)
+	e := &libbench.CountingEmbedder{Refuse: "fuigo"}
+
+	x, err := newStandInSessionWith(t, "smoke", &libbench.ServedReader{Query: "unused", Limit: 10}, at, e)
+	require.Error(t, err, "a refused document must be observable as an error, not silently absorbed")
+	require.Nil(t, x, "a session must not be handed back over a short index")
+	require.Contains(t, err.Error(), "short", "the error should name the shortfall")
 }
 
 // TestLibrarianStandIn_TheBuilderWaitsOnTheStoreAndSearchesNothing is the syntax tree.

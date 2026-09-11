@@ -94,7 +94,9 @@ func newStandInSession(t *testing.T, caseName string, r *libbench.ServedReader, 
 	if vector {
 		e = libbench.HashEmbedder{}
 	}
-	return newStandInSessionWith(t, caseName, r, at, e)
+	x, err := newStandInSessionWith(t, caseName, r, at, e)
+	require.NoError(t, err)
+	return x
 }
 
 // newStandInSessionWith is newStandInSession with the embedder named: nil leaves the
@@ -102,7 +104,7 @@ func newStandInSession(t *testing.T, caseName string, r *libbench.ServedReader, 
 // the seam through which librarian_standin_wait_test.go puts a COUNTING embedder under
 // this builder, so what the builder sends to an embedding endpoint is a measured number
 // and not a reading of its source.
-func newStandInSessionWith(t *testing.T, caseName string, r *libbench.ServedReader, at time.Time, embedder llm.Embedder) *standInSession {
+func newStandInSessionWith(t *testing.T, caseName string, r *libbench.ServedReader, at time.Time, embedder llm.Embedder) (*standInSession, error) {
 	t.Helper()
 	ctx := context.Background()
 
@@ -157,9 +159,19 @@ func newStandInSessionWith(t *testing.T, caseName string, r *libbench.ServedRead
 		// this builder, the count compared against the same corpus built through the store
 		// alone, and — because "it waits" cannot be observed without a clock — the syntax
 		// tree of this function read for the call.
+		// RETURNED rather than failed on t (open.md item AY): the ordinary caller
+		// (newStandInSession) still wants a hard failure and gets one, via
+		// require.NoError below; a pin that wants to OBSERVE a refusal — a
+		// CountingEmbedder{Refuse: …} standing in for a document the endpoint
+		// would not take — needs the fact as a value, not a t.FailNow it cannot
+		// see coming.
 		short, werr := s.WaitVectorReady(t.Context(), standInNS, standInProject)
-		require.NoError(t, werr, "the offline vector index did not become ready")
-		require.Zero(t, short, "the offline vector index is short %d document(s)", short)
+		if werr != nil {
+			return nil, fmt.Errorf("the offline vector index did not become ready: %w", werr)
+		}
+		if short != 0 {
+			return nil, fmt.Errorf("the offline vector index is short %d document(s)", short)
+		}
 	}
 
 	// The production handler, over the production librarian, with the stand-in as its
@@ -176,7 +188,7 @@ func newStandInSessionWith(t *testing.T, caseName string, r *libbench.ServedRead
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sess.Close() })
 
-	return &standInSession{sess: sess, s: s, corpus: w.Manifest(), reader: r}
+	return &standInSession{sess: sess, s: s, corpus: w.Manifest(), reader: r}, nil
 }
 
 // ask issues one ask_the_librarian call and returns the answer as the CLIENT decoded it
