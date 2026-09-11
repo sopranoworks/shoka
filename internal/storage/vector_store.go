@@ -427,6 +427,18 @@ func (s *FSGitStorage) WaitVectorReady(ctx context.Context, namespace, projectNa
 	}
 }
 
+// VectorProgress returns the current vector-progress broadcast channel: it closes once,
+// the next time any vector counter changes, and a fresh one is installed for the wake
+// after that. A caller outside this package that needs to wait on a COUNTER (not just
+// the project-readiness flag WaitVectorReady answers) captures this before checking the
+// counter it cares about, exactly as WaitVectorReady does internally, so a change that
+// races the check still delivers a wakeup on the channel that call captured (open.md
+// item AX — libbench's own waitEmbeddings polled VectorCounters every 200ms for lack of
+// an exported way to be woken instead).
+func (s *FSGitStorage) VectorProgress() <-chan struct{} {
+	return s.vecProgressChan()
+}
+
 // concludeVectorPass records that a sweep pass over this project is OVER and what it left:
 // how many of the project's documents the chunk index does not hold, and how many the pass
 // never reached.

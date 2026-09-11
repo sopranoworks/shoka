@@ -932,10 +932,12 @@ func waitIndexBuilt(ctx context.Context, s *storage.FSGitStorage, ns, proj strin
 	return nil
 }
 
-// embeddingWaitPoll is how often the wait looks at the counters, and it is the only thing
-// the derived wait adds to the requests' own time: the loop observes the last completion
-// up to one interval late, so a pass that finishes exactly on its budget is still seen to
-// finish. It is not a wall clock for any endpoint — it is this loop's own resolution.
+// embeddingWaitPoll is a deadline safety margin, not a poll interval any more (open.md
+// item AX — waitEmbeddings woke on storage.FSGitStorage.VectorProgress's broadcast
+// instead of polling VectorCounters since 2026-09-12). It is the only thing the derived
+// wait adds to the requests' own time, kept at its old value: a pass that finishes
+// exactly on its budget is still seen to finish, because the deadline check and the wake
+// it raced against are not the same instant. It is not a wall clock for any endpoint.
 const embeddingWaitPoll = 200 * time.Millisecond
 
 // embeddingCeiling is the per-request ceiling the derivation prices a request at: the one
@@ -1044,7 +1046,7 @@ func (o embedWaitOutcome) err() error {
 	}
 	return fmt.Errorf("vector index: %d of %d document(s) embedded after %s — %s. "+
 		"The wait is DERIVED and not written: %d document(s) × %s (one request per document, "+
-		"each priced at the per-request ceiling, one request in flight) + %s (one poll interval). "+
+		"each priced at the per-request ceiling, one request in flight) + %s (deadline margin). "+
 		"Look at %s",
 		o.embedded, o.target, o.waited.Round(time.Second), state,
 		o.docs, o.ceiling, embeddingWaitPoll, look)
@@ -1071,6 +1073,12 @@ func waitEmbeddings(s *storage.FSGitStorage, target int, ceiling time.Duration) 
 	lastMove := start
 	moved := false
 	for {
+		// Captured BEFORE reading the counters, the same rule storage.WaitVectorReady
+		// follows internally: a change that races this check still wakes the select
+		// below on the channel this iteration holds (open.md item AX —
+		// storage.FSGitStorage.VectorProgress is the exported wait this replaced a
+		// 200ms poll of VectorCounters with).
+		ch := s.VectorProgress()
 		_, _, embedded, failed, _, _ := s.VectorCounters()
 		if failed > 0 {
 			return fmt.Errorf("vector index: %d of %d document(s) failed to embed — "+
@@ -1088,14 +1096,18 @@ func waitEmbeddings(s *storage.FSGitStorage, target int, ceiling time.Duration) 
 			}
 			lastCount, lastMove = embedded, time.Now()
 		}
-		if now := time.Now(); !now.Before(deadline) {
+		now := time.Now()
+		if !now.Before(deadline) {
 			return embedWaitOutcome{
 				embedded: int(embedded), target: target,
 				docs: target, ceiling: embeddingCeiling(ceiling),
 				waited: now.Sub(start), sinceMove: now.Sub(lastMove), moved: moved,
 			}.err()
 		}
-		time.Sleep(embeddingWaitPoll)
+		select {
+		case <-ch:
+		case <-time.After(time.Until(deadline)):
+		}
 	}
 }
 
