@@ -68,25 +68,6 @@ type SearchCoverage struct {
 	// an unbounded list in a log line.
 	Present []string
 	Absent  []string
-
-	// IDFPresent is the most informative term the corpus HOLDS. IDFHalf is what a term
-	// occurring in HALF the corpus's documents would carry. IDFAbsent is what a term the
-	// corpus does not hold at all carries, and IDFTop what a term in exactly ONE document
-	// would carry.
-	//
-	// **All four are read by nothing since 2026-09-09.** IDFHalf was the BAR the deleted
-	// `Uncovered` compared IDFPresent against, IDFTop decided whether that bar was a
-	// question the corpus could answer, and IDFAbsent had already stopped deciding on
-	// 2026-09-02 (open.md item S). They are produced and carried as observation; no branch
-	// in either module reads them, and none may be written.
-	//
-	// All four are on the corpus's own instrument, the same inverse document frequency
-	// its ranker scores with. No second notion of importance is introduced and no number
-	// is computed here: they arrive already measured.
-	IDFPresent float64
-	IDFAbsent  float64
-	IDFHalf    float64
-	IDFTop     float64
 }
 
 // CoveredFraction is the share of the query's terms the corpus contains. It is what the

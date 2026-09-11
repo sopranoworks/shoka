@@ -117,8 +117,8 @@ func (p *coverageProbe) measure(t *testing.T, query string) librarian.SearchCove
 	for _, s := range stats {
 		terms += fmt.Sprintf(" %s(df=%d,idf=%.3f)", s.Term, s.DF, s.IDF)
 	}
-	t.Logf("%q over %d documents: covered=%d/%d idfPresent=%.4f idfAbsent=%.4f\n  terms:%s",
-		query, p.docs, cov.Covered, cov.Total, cov.IDFPresent, cov.IDFAbsent, terms)
+	t.Logf("%q over %d documents: covered=%d/%d\n  terms:%s",
+		query, p.docs, cov.Covered, cov.Total, terms)
 	return cov
 }
 

@@ -641,29 +641,6 @@ func (st *lexicalStats) termCoverage(qterms []string) TermCoverage {
 // source answered.
 func coverageOf(src termSource, qterms []string) TermCoverage {
 	cov := TermCoverage{Known: true}
-	// What a term this corpus does not hold at all would carry. It is the top of this
-	// question's own scale and it is the same for every absent term, because idf is a
-	// function of df and every absent term has df 0 — so one call answers it, and no
-	// constant enters.
-	cov.IDFAbsent = idfForDF(src, 0)
-	// What a term occurring in HALF this corpus's documents would carry: the point at
-	// which a term stops telling most documents apart. It is the bar the informativeness
-	// rule compares against (pkg/librarian/coverage.go, SearchCoverage.Uncovered), and it
-	// is computed here, from this corpus's own document count, on this corpus's own
-	// instrument — so no number reaches the consumer and no constant enters.
-	//
-	// It happens to be ln 2 for every corpus size, because idf(d) is log((N+1)/(d+0.5))
-	// and the half-point puts (d+0.5) at (N+1)/2. That is a property of the formula and a
-	// reason the bar is scale-free; it is NOT a licence to write the number down, here or
-	// anywhere. If the ranker's idf changes, this moves with it and the consumer does not.
-	cov.IDFHalf = idfForDFf(src, float64(nOf(src))/2)
-	// What a term in exactly ONE document would carry: the most any term this corpus
-	// HOLDS can possibly carry. It is not a second bar — it is what says whether the bar
-	// is a question this corpus can answer at all. A corpus of one or two documents has
-	// no minority for a term to sit in, so nothing it holds could clear IDFHalf, and a
-	// "no" from a comparison whose yes is unreachable is an absent measurement rather
-	// than a positive one. Same instrument, same source, one more call.
-	cov.IDFTop = idfForDF(src, 1)
 	seen := map[string]bool{}
 	for _, t := range qterms {
 		if seen[t] {
@@ -672,13 +649,6 @@ func coverageOf(src termSource, qterms []string) TermCoverage {
 		seen[t] = true
 		if src.df(t) > 0 {
 			cov.Present = append(cov.Present, t)
-			// The most informative term the corpus HOLDS. A max and not a sum: the
-			// question is whether the corpus holds anything this question is about,
-			// and one such term is enough to answer it — summing would let a handful
-			// of function words out-vote it in either direction.
-			if idf := idfOf(src, t); idf > cov.IDFPresent {
-				cov.IDFPresent = idf
-			}
 		} else {
 			cov.Absent = append(cov.Absent, t)
 		}
