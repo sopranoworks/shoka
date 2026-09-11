@@ -99,6 +99,27 @@ func (s *FSGitStorage) processVectorItem(ctx context.Context, item vectorWorkIte
 	if ctx.Err() != nil {
 		return
 	}
+	// Meet a failing endpoint the way the sweep does (open.md item DL), rather than
+	// spending one request plus vectorNarrowAttempts more against it per queued file.
+	// The sweep asks llm.Held AFTER a failure, to decide whether to stop the REST of a
+	// pass; the write path has no "rest of a pass" — one item is one call — so it asks
+	// BEFORE, and the effect is the same: a held endpoint costs this file nothing. The
+	// file is left unembedded and requeued exactly as it would be requeued by a project
+	// whose pass never reached it, with nothing recorded (not a failure — the endpoint
+	// gave no verdict on this content, so the next pass or write hands it in again).
+	if cfg := s.currentVecConfig(); cfg != nil {
+		if f, holding := endpointHolding(cfg); holding {
+			if !s.vecWriteHeldLogged {
+				s.vecWriteHeldLogged = true
+				s.log().Warn("vector write: the endpoint has stopped serving; queued files will not "+
+					"be embedded until it recovers",
+					"namespace", item.namespace, "project", item.project, "path", item.path,
+					"failing_since", f.Since, "cause", f.Cause)
+			}
+			return
+		}
+		s.vecWriteHeldLogged = false
+	}
 	_, err := s.vectorEmbed(ctx, item.namespace, item.project, item.path, item.content)
 	// The write path can change what the index holds between passes, in both directions:
 	// an embed that fails leaves one more document out of it, and one that succeeds may
