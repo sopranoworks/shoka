@@ -16,8 +16,10 @@ package storage
 //
 // A word carries no information in a corpus where it is everywhere and carries a great
 // deal in one where it is not, and a list decided in advance cannot know which corpus it
-// is in. "Shoka" is in 423 of 425 documents of one real project; "an" is the most
-// informative term of nf-poor-rank's question. This tree does the same job with df — terms
+// is in. "Shoka" is in 423 of 425 documents of one real project; nf-poor-rank's own
+// question ranks "an" first only because "an" is absent (df 0) and every absent term
+// ties at the same maximal idf — the term that actually carries that case is "before",
+// df 1 of 101 (open.md item ED). This tree does the same job with df — terms
 // are STREAMED in idf order and the seats fill (lexical.go's termStream: "No threshold on
 // df, no stop-word list, no special case") — which is scale-free and needs no vocabulary.
 //
