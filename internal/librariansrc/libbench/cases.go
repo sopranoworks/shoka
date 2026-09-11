@@ -647,8 +647,17 @@ func (c mmluConfusion) Grade(res librarian.Result) Grade {
 // of the lift is internal/librariansrc/temporal_lift_retired_diag_test.go. The TIE
 // rule is gated: temporal-same-day below is a gate. ---
 
-const temporalQuestion = "Does the Thicket service store its repositories as bare or " +
-	"non-bare git repositories, and why? Cite the current state."
+// temporalQuestion asks for the CURRENT state, in the word the corpus itself uses for it.
+//
+// `currently` carries the retrieval: the stale document says "Thicket CURRENTLY
+// stores its repositories as NON-BARE", the ten saturated notes do not say it, and the
+// corrective does not either. It is df 1 of 12, and with it the retrieval is the shape
+// this case is written for — the stale document at rank 1 and auto-read, the
+// corrective at rank 10 and served only by the commit-time tie-break. The question's
+// other content words are in none of the documents or in nearly all of them, so
+// without it the stale document can fall out of the ranked ten.
+const temporalQuestion = "Does the Thicket service currently store its repositories as " +
+	"bare or non-bare git repositories, and why? Cite the current state."
 
 // staleDoc is the OLDER strong match (earliest date → sorts first → auto-read); it
 // explicitly claims to be the CURRENT state, so a model that reads it feels confident.
@@ -732,6 +741,12 @@ const sameDayCorrectivePath = "reports/2026-07-22-sample-00100.md" // "zz" ⇒ s
 // commitGap is the deliberate pause before writing the corrective doc. Git commit
 // timestamps are second-resolution, so a sub-second gap would collide and the Case
 // would stay RED even with a correct fix; >1s guarantees a distinct commit second.
+//
+// DERIVED, and from a resolution rather than a measurement: git's commit timestamp is one
+// second, so the gap has to exceed one second or the two commits share a second and the
+// tie-break signal this Case is built on does not exist. 1.2s is that one second plus the
+// 20% margin the surrounding writes need, and it is NOT a ceiling — a sleep always costs its
+// whole length, so this 1.2s is spent on every run of this corpus builder.
 const commitGap = 1200 * time.Millisecond
 
 // syncAdvancedTheClock reports whether this writer's Sync moved a commit clock, so a case

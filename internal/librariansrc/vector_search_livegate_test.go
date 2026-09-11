@@ -1,5 +1,17 @@
 package librariansrc_test
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED from the per-request ceiling, because that is the only thing about a live model
+// this repository gets to bound. One model round trip is capped by `librarian.request_timeout`,
+// which resolves to pkg/librarian/livecfg's DefaultRequestTimeout — 90 s, itself derived
+// from how long the CALLER waits and not from how fast a model is. A row's budget is
+// therefore counted in ceilings: at 300 s it is three and a third of them, at 600 s six and
+// two thirds, at 900 s ten. A row that has spent that many consecutive full ceilings is not
+// a slow model, it is one that has stopped answering — and a gate's budget is never raised
+// to find out which.
+//
+
 // TestSearch_SemanticMatch_Integration, here rather than in vector_search_test.go.
 //
 // # Why it moved packages, which is the only thing about it that changed
@@ -29,6 +41,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -64,6 +77,7 @@ import (
 // Residency is read before any embedding and is never satisfied by one: a gate that loads a
 // model has evicted whatever the deployment was serving.
 func TestSearch_SemanticMatch_Integration(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearch_SemanticMatch_Integration")()
 	const unchecked = "that the configured embedder makes a semantically related document " +
 		"reachable from a query that shares none of its words — the whole path from the " +
 		"embedding call through the vector index to the librarian's corpus adapter"
@@ -121,7 +135,7 @@ func TestSearch_SemanticMatch_Integration(t *testing.T) {
 	}
 
 	writeAll()
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL drain")
 	}
 

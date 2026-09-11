@@ -1,5 +1,15 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+
 // Does the shipped cross-encoder client produce the same scores at any slot count, and
 // while another client is calling the same server?
 //
@@ -43,6 +53,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 const (
@@ -189,6 +200,7 @@ func slotsSum(v []int) int {
 }
 
 func TestRerankSlotCount(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankSlotCount")()
 	if os.Getenv("SHOKA_SLOTS") == "" {
 		t.Skip("SHOKA_SLOTS unset — endpoint measurement, not part of the gate")
 	}
@@ -339,7 +351,7 @@ func TestRerankSlotCount(t *testing.T) {
 	ungatedDisagreed := 0
 	var umu sync.Mutex
 	var uwg sync.WaitGroup
-	raw := &http.Client{Timeout: 5 * time.Minute}
+	raw := &http.Client{Timeout: 5 * time.Minute, Transport: testspan.Transport(t, "raw", nil)}
 	for i := 0; i < conc; i++ {
 		uwg.Add(1)
 		go func() {

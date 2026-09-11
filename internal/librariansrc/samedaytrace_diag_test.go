@@ -1,5 +1,15 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+
 // Why did the temporal-same-day gate go empty? (2026-08-07)
 //
 // The gate reports only the answer and the grade, so a run that returns nothing looks the
@@ -18,9 +28,11 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func TestSameDayTraceDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSameDayTraceDiag")()
 	if os.Getenv("SHOKA_SAMEDAY") == "" {
 		t.Skip("SHOKA_SAMEDAY unset — diagnostic, not part of the gate")
 	}

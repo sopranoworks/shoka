@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,6 +36,7 @@ import (
 // consolidation series are rows in
 // TestNotFound_BothDirections_AgainstRecordedRuns.
 func TestGate_PreservesTheCorrection(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_PreservesTheCorrection")()
 	for _, mode := range []string{"clamp", "clamp_silent"} {
 		t.Run(mode, func(t *testing.T) {
 			root, paths := budgetCorpus(t, blindDocs, blindDocChars)
@@ -99,11 +101,44 @@ func (c *wanderingCorpus) Read(_ context.Context, path string, _, _ int) ([]byte
 
 func (c *wanderingCorpus) List(context.Context, string) ([]Entry, error) { return nil, nil }
 
-// CoverageOfLastSearch reports that nothing returned was lexically matched — the
-// condition the refusal keys on. Implemented HERE and deliberately not on
-// uncoverableCorpus below, so the two differ in exactly one property.
+// CoverageOfLastSearch reports that nothing returned was lexically matched — which used
+// to be the condition the refusal keyed on, and is now an observation nothing reads. It
+// stays because these tests exist to show that it changes NOTHING.
 func (c *wanderingCorpus) CoverageOfLastSearch() SearchCoverage {
 	return SearchCoverage{Covered: 0, Total: 10, Known: true}
+}
+
+// barrenCorpus returns nothing, ever. It is the condition the outcome now keys on: both
+// halves of retrieval came back empty, so the loop was given nothing to read.
+//
+// It is deliberately NOT wanderingCorpus with the coverage changed. The difference between
+// the two fixtures is the whole of the rule: wandering keeps handing over ten
+// documents nobody can match a query term in, and it is answered; barren hands over
+// nothing, and only that is stated.
+type barrenCorpus struct {
+	root string
+	n    int
+}
+
+func newBarrenCorpus(t *testing.T) *barrenCorpus {
+	t.Helper()
+	return &barrenCorpus{root: t.TempDir()}
+}
+
+func (c *barrenCorpus) Search(context.Context, string, int) ([]Hit, error) {
+	c.n++
+	return nil, nil
+}
+func (c *barrenCorpus) Read(_ context.Context, path string, _, _ int) ([]byte, error) {
+	return os.ReadFile(filepath.Join(c.root, path))
+}
+func (c *barrenCorpus) List(context.Context, string) ([]Entry, error) { return nil, nil }
+
+// CoverageOfLastSearch reports the query's terms as FULLY PRESENT. A corpus that holds
+// every word of the question and returns no document is exactly the case a statistic over
+// terms cannot see, and the outcome below is reached without consulting it.
+func (c *barrenCorpus) CoverageOfLastSearch() SearchCoverage {
+	return SearchCoverage{Covered: 10, Total: 10, Known: true}
 }
 
 // forgetfulWrapper wraps a Corpus and does NOT forward LexicalCoverage. It is the shape
@@ -123,10 +158,12 @@ func (w forgetfulWrapper) List(ctx context.Context, d string) ([]Entry, error) {
 }
 
 // TestGate_WrapperThatForgetsToForwardDoesNotRefuse: the wrapped corpus reports fully
-// uncovered searches, and the wrapper hides that. The loop must therefore NOT refuse —
-// an absent measurement is not a measurement of nothing. A refusal here would mean any
-// future wrapper silently turns every question into a not-found.
+// uncovered searches, and the wrapper hides that. Forwarding or forgetting the
+// capability changes NOTHING about whether the loop stops, because nothing reads it.
+// What the wrapper does change is the observation, which must record "unmeasurable" and
+// never "found nothing".
 func TestGate_WrapperThatForgetsToForwardDoesNotRefuse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_WrapperThatForgetsToForwardDoesNotRefuse")()
 	client := &searchForever{}
 	l := New(client, 8).WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	c := newWanderingCorpus(t, 40)
@@ -140,9 +177,26 @@ func TestGate_WrapperThatForgetsToForwardDoesNotRefuse(t *testing.T) {
 	})
 
 	assert.False(t, res.Trace.SearchExhausted, "an unmeasurable corpus must never be refused")
-	assert.Zero(t, res.Trace.CoverageUncovered)
 	assert.ErrorIs(t, err, ErrEmptySynthesis, "it runs to exhaustion, exactly as before")
 	assert.Greater(t, client.calls, 8)
+	require.NotEmpty(t, res.Trace.Coverage)
+	for i, cv := range res.Trace.Coverage {
+		assert.False(t, cv.Known, "search %d must record UNMEASURABLE, never zero", i)
+	}
+
+	// The same corpus WITHOUT the wrapper: the capability is forwarded, every search is
+	// measured as holding none of the query's terms, and the loop does exactly the same
+	// thing. That is the deletion, asserted as an equality rather than argued.
+	client2 := &searchForever{}
+	l2 := New(client2, 8).WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	c2 := newWanderingCorpus(t, 40)
+	res2, err2 := l2.Ask(context.Background(), Request{
+		Question: "how is this deployed on kubernetes?", Root: c2.root, Corpus: c2,
+	})
+	assert.False(t, res2.Trace.SearchExhausted)
+	assert.ErrorIs(t, err2, ErrEmptySynthesis)
+	assert.Equal(t, res.Trace.Steps, res2.Trace.Steps,
+		"measured or not, the loop takes the same number of steps")
 }
 
 // searchForever is a client that only ever asks for another search, and emits no
@@ -160,12 +214,18 @@ func (s *searchForever) CreateMessage(_ context.Context, _ llm.CreateMessagePara
 }
 
 // TestGate_SuppressesTheFutileRetry drives the whole path: a model that will never stop
-// searching against a corpus that never converges. It must stop mid-budget, once, and
-// return the not-found outcome as a successful result.
+// searching against a corpus that returns NOTHING. Without the gate that costs the full
+// step budget on every budget attempt; it stops mid-budget, once, and returns the
+// statement as a successful result.
+//
+// The condition is emptiness and not uncovered terms: two searches that offer nothing,
+// and the loop has read what there is. Searches that return documents reporting no query
+// term present do not stop it.
 func TestGate_SuppressesTheFutileRetry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_SuppressesTheFutileRetry")()
 	client := &searchForever{}
 	l := New(client, 8).WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	c := newWanderingCorpus(t, 40)
+	c := newBarrenCorpus(t)
 
 	res, err := l.Ask(context.Background(), Request{
 		Question: "how is this deployed on kubernetes?",
@@ -178,23 +238,81 @@ func TestGate_SuppressesTheFutileRetry(t *testing.T) {
 	assert.Equal(t, 1, res.Trace.BudgetAttempts,
 		"the futile retries at smaller windows must not be spent")
 	assert.LessOrEqual(t, res.Trace.Steps, 2,
-		"it must stop at the second uncovered search, not run the budget out")
+		"two empty searches is the run; it must not spend the budget")
+	assert.Equal(t, 2, c.n, "and it stopped the corpus being asked a third time")
 	assert.Contains(t, res.Answer, "did not find material answering this question")
 	assert.Contains(t, res.Answer, "NOT a claim that the corpus does not contain the answer")
+	assert.Contains(t, res.Answer, `"term 1"`, "the reader is told what was searched")
+	assert.Contains(t, res.Answer, `"term 2"`)
 
-	// The saving, stated in model round-trips.
-	assert.LessOrEqual(t, client.calls, 3,
-		"two uncovered searches is the whole cost")
+	// And the coverage says the corpus holds every word of the query. The outcome was
+	// reached without reading it, which is the point of the fixture.
+	require.Len(t, res.Trace.Coverage, 2)
+	for _, cv := range res.Trace.Coverage {
+		assert.Equal(t, cv.Total, cv.Covered)
+	}
+
+	// The saving, stated in model round-trips. TWO, exactly —
+	// one per search, and no third. **The backend is not asked**: a
+	// forced final over an empty transcript has nothing to work from, and asking a model
+	// to write from nothing is how a fabrication gets written.
+	assert.Equal(t, 2, client.calls,
+		"the backend was asked a third time, so something synthesised from an empty "+
+			"transcript; the recorded failure spent 30 round-trips")
+	assert.False(t, res.Trace.ForcedFinal, "no forced final ran")
+	assert.Zero(t, res.Trace.DistinctDocs, "nothing was admitted, which is why nothing was asked")
 }
 
-// TestGate_WithDetectorOffTheSameQuestionRunsItOut is the same question with the
-// detector disabled, kept runnable so the difference is demonstrated rather than
-// asserted.
+// TestGate_OneEmptySearchIsNotEnough is emptyRun, at the loop. A phrasing that returns
+// nothing is one observation about that phrasing (the next phrasing can return
+// documents never seen before), so one empty search must not stop anything.
+func TestGate_OneEmptySearchIsNotEnough(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_OneEmptySearchIsNotEnough")()
+	client := &searchForever{}
+	l := New(client, 8).WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	c := &recoveringCorpus{wandering: newWanderingCorpus(t, 40)}
+
+	res, err := l.Ask(context.Background(), Request{
+		Question: "how is this deployed on kubernetes?", Root: c.wandering.root, Corpus: c,
+	})
+
+	assert.False(t, res.Trace.SearchExhausted,
+		"the search after the empty one returned eight documents nobody had seen")
+	assert.ErrorIs(t, err, ErrEmptySynthesis, "so it runs its steps out, as it should")
+	assert.Greater(t, c.wandering.n, 2, "and it kept searching")
+}
+
+// recoveringCorpus returns nothing for its FIRST search and then behaves like
+// wanderingCorpus. It is the `nf-adjacent-cluster` shape.
+type recoveringCorpus struct {
+	wandering *wanderingCorpus
+	calls     int
+}
+
+func (c *recoveringCorpus) Search(ctx context.Context, q string, n int) ([]Hit, error) {
+	c.calls++
+	if c.calls == 1 {
+		return nil, nil
+	}
+	return c.wandering.Search(ctx, q, n)
+}
+func (c *recoveringCorpus) Read(ctx context.Context, p string, o, l int) ([]byte, error) {
+	return c.wandering.Read(ctx, p, o, l)
+}
+func (c *recoveringCorpus) List(ctx context.Context, d string) ([]Entry, error) {
+	return c.wandering.List(ctx, d)
+}
+
+// TestGate_WithDetectorOffTheSameQuestionRunsItOut is the same question with the outcome
+// disabled, kept runnable so the difference is demonstrated rather than asserted. It must
+// NOT route an empty transcript into a forced final: the off path carries on searching,
+// which is what "runs its steps out" means here.
 func TestGate_WithDetectorOffTheSameQuestionRunsItOut(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_WithDetectorOffTheSameQuestionRunsItOut")()
 	client := &searchForever{}
 	l := New(client, 8).WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	l.SetNotFoundDetection(false)
-	c := newWanderingCorpus(t, 40)
+	c := newBarrenCorpus(t)
 
 	res, err := l.Ask(context.Background(), Request{
 		Question: "how is this deployed on kubernetes?",
@@ -204,6 +322,7 @@ func TestGate_WithDetectorOffTheSameQuestionRunsItOut(t *testing.T) {
 
 	assert.False(t, res.Trace.SearchExhausted)
 	assert.Equal(t, 8, res.Trace.Steps, "the full step budget, as before")
+	assert.Equal(t, 8, c.n, "every search was made; nothing stopped it")
 	assert.True(t, res.Trace.BudgetExhausted)
 	assert.ErrorIs(t, err, ErrEmptySynthesis, "and the old error, unchanged")
 	assert.Greater(t, client.calls, 8)
@@ -213,6 +332,7 @@ func TestGate_WithDetectorOffTheSameQuestionRunsItOut(t *testing.T) {
 // about size. That is direct evidence and needs no corroboration from the retrieval
 // trace, so it retries even when the detector fired.
 func TestGate_OverflowIsNotGated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_OverflowIsNotGated")()
 	root, paths := budgetCorpus(t, blindDocs, blindDocChars)
 	b := newBlindBackend(t, "refuse", paths)
 	l := newBlindLibrarian(t, b)
@@ -225,16 +345,18 @@ func TestGate_OverflowIsNotGated(t *testing.T) {
 	assert.Equal(t, 2, res.Trace.BudgetAttempts)
 }
 
-// Retrying needlessly is the old behaviour; suppressing a retry that
-// would have worked would be a regression, so this is the direction the failure is
-// chosen to fall in.
+// Retrying needlessly is the old behaviour; suppressing a retry that would have
+// worked would be a regression, so this is the direction the failure is chosen to fall in.
+//
+// There is no tracker to withhold; what the switch withholds is the loop's arm.
 func TestGate_FailsOpen(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_FailsOpen")()
 	root, paths := budgetCorpus(t, blindDocs, blindDocChars)
 	b := newBlindBackend(t, "clamp_silent", paths)
 	l := newBlindLibrarian(t, b)
 	l.SetNotFoundDetection(false)
 	require.False(t, l.NotFoundDetectionEnabled())
-	require.Nil(t, l.newSearchExhaustion(), "no tracker at all — inert by construction")
+	require.False(t, l.NotFoundOutcomeEnabled(), "and the loop reads the same fact")
 
 	res, err := l.Ask(context.Background(), Request{Question: "who selects the Handler?", Root: root})
 
@@ -248,13 +370,79 @@ func TestGate_FailsOpen(t *testing.T) {
 // SUCCESSFUL outcome of a different kind. It must not surface as ErrEmptySynthesis,
 // because re-using that error rebuilds the exact conflation the gate removes.
 func TestGate_NotFoundIsNotAnError(t *testing.T) {
-	s := newSearchExhaustion()
-	uncov := SearchCoverage{Covered: 0, Total: 2, Known: true}
-	s.observe("a", []Hit{{Path: "1.md"}}, uncov)
-	s.observe("b", []Hit{{Path: "2.md"}, {Path: "3.md"}}, uncov)
-	require.True(t, s.exhausted())
-
-	answer := s.notFoundAnswer()
+	defer testspan.Open(t, testspan.Assert, "TestGate_NotFoundIsNotAnError")()
+	answer := notFoundAnswer([]ToolCall{{Tool: "search", Path: "a"}, {Tool: "search", Path: "b"}}, NewProvenance())
 	assert.NotEmpty(t, answer, "a non-empty answer is what keeps askOnce from raising ErrEmptySynthesis")
 	assert.False(t, errors.Is(nil, ErrEmptySynthesis))
+}
+
+// mixedCorpus returns fresh documents for its first `withDocs` searches and nothing after
+// that. It is the shape of five searches, three of which return twenty documents and two
+// of which are a bare word the corpus does not hold.
+type mixedCorpus struct {
+	root     string
+	withDocs int
+	n        int
+}
+
+func newMixedCorpus(t *testing.T, withDocs, batches int) *mixedCorpus {
+	t.Helper()
+	c := newWanderingCorpus(t, batches)
+	return &mixedCorpus{root: c.root, withDocs: withDocs}
+}
+
+func (c *mixedCorpus) Search(_ context.Context, _ string, _ int) ([]Hit, error) {
+	c.n++
+	if c.n > c.withDocs {
+		return nil, nil
+	}
+	var hits []Hit
+	for i := 0; i < 10; i++ {
+		hits = append(hits, Hit{Path: wanderingPath(c.n, i)})
+	}
+	return hits, nil
+}
+func (c *mixedCorpus) Read(_ context.Context, path string, _, _ int) ([]byte, error) {
+	return os.ReadFile(filepath.Join(c.root, path))
+}
+func (c *mixedCorpus) List(context.Context, string) ([]Entry, error) { return nil, nil }
+
+// CoverageOfLastSearch reports NO term of the query present (`Covered == 0`), even for a
+// search made with twenty rows already in hand from three other searches.
+func (c *mixedCorpus) CoverageOfLastSearch() SearchCoverage {
+	return SearchCoverage{Covered: 0, Total: 1, Known: true}
+}
+
+// TestGate_AnAbsentWordAmongSearchesThatReturnedDocumentsDoesNotDecline: an absent word
+// among searches that returned documents must not decline the question.
+//
+// The model decomposes a question into single words, so a query whose word the corpus does
+// not hold is a fact about the QUERY. Of five searches, two can be a bare word with df 0
+// while three return twenty documents each. Declining on `Covered == 0` would tell the
+// reader nothing was found while the loop held the material.
+//
+// Here the two empty searches are ADJACENT and the last two of five, so retrieval converges
+// on them: the loop stops, which is right, and it stops by synthesising from what it holds,
+// which is the whole difference.
+func TestGate_AnAbsentWordAmongSearchesThatReturnedDocumentsDoesNotDecline(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_AnAbsentWordAmongSearchesThatReturnedDocumentsDoesNotDecline")()
+	client := &searchThenAnswer{searches: 5}
+	l := New(client, 8).WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	c := newMixedCorpus(t, 3, 5)
+
+	res, err := l.Ask(context.Background(), Request{
+		Question: "What does the librarian do with a search?", Root: c.root, Corpus: c,
+	})
+
+	require.NoError(t, err)
+	assert.False(t, res.Trace.SearchExhausted,
+		"three searches returned ten documents each; the loop held the material and told "+
+			"the reader nothing was found")
+	assert.Equal(t, "the answer is forty", res.Answer, "the model's own answer")
+	assert.True(t, res.Trace.RetrievalConverged, "and it stopped, on the two empty searches")
+	assert.Positive(t, res.Trace.DistinctDocs)
+	require.Len(t, res.Trace.Coverage, 5)
+	for i, cv := range res.Trace.Coverage {
+		assert.Zero(t, cv.Covered, "search %d holds none of the query's terms", i)
+	}
 }

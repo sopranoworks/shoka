@@ -31,6 +31,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -94,7 +95,12 @@ func slotAcceptanceCorpus(t *testing.T) (*storage.FSGitStorage, string, string) 
 
 	// The correction, committed LATER on the SAME filename date, with its reversal under
 	// a headline about something else — the property that keeps it out of the top slots.
-	time.Sleep(1200 * time.Millisecond) // git commit time is second-resolution
+	// DERIVED from a RESOLUTION and not a measurement: git commit timestamps are
+	// second-resolution, so two writes inside one second share a commit second and the
+	// later-commit tie-break this Case is built on does not exist. 1.2s is that one second
+	// plus a fifth for the writes around it. It is not a ceiling — a sleep always costs its
+	// whole length — so this is 1.2s spent on every build of this corpus, deliberately.
+	time.Sleep(1200 * time.Millisecond)
 	write(corrective, "# Unify minting ZMID\n\n"+
 		"Both minting paths now call one shared minter. The minting format gained a "+
 		"collision-avoiding suffix and the earlier independent-paths description no "+
@@ -111,7 +117,7 @@ func slotAcceptanceCorpus(t *testing.T) (*storage.FSGitStorage, string, string) 
 				"identifiers was touched in passing.\n"+
 				strings.Repeat("Envelope routing delivery receipt outbox cursor office.\n", 6), i))
 	}
-	require.True(t, s.WaitForWAL(120*time.Second))
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling))
 
 	times, err := s.LastCommitTimes(ns, proj, []string{stale, corrective})
 	require.NoError(t, err)
@@ -130,6 +136,10 @@ func slotAcceptanceCorpus(t *testing.T) (*storage.FSGitStorage, string, string) 
 		if verr == nil && len(r) >= 8 {
 			break
 		}
+		// DERIVED. The RESOLUTION of the sixty-second deadline above, not a wait of its
+		// own: 2,469 times testspan.InProcessLatency (81µs, the worst goroutine
+		// start-to-run measured in this repository under -race), so it cannot spin, and a
+		// three-hundredth of the deadline it polls, so the deadline is what decides.
 		time.Sleep(200 * time.Millisecond)
 	}
 	return s, corrective, stale
@@ -186,6 +196,7 @@ func autoReadSet(hits []librarian.Hit, readN, promoted int) []string {
 // Both directions are asserted from ONE ranked list, so the RED is not a story about a
 // previous commit — it is the old rule, run here, failing here.
 func TestSlotAcceptance_LaterUnrelatedDocumentsDoNotStealTheSlot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSlotAcceptance_LaterUnrelatedDocumentsDoNotStealTheSlot")()
 	s, corrective, stale := slotAcceptanceCorpus(t)
 	defer s.Close()
 

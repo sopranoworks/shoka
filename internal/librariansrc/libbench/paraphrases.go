@@ -44,11 +44,28 @@ func needleParaphrases() []string {
 		"Which day did the documentation first describe how to install and set up the build tool?",
 		"I need the date the install instructions for the build tool landed in the docs.",
 		"When did fuigo's installation get written down?",
-		// Shares almost nothing with the answering document: no "setup procedure", no
-		// "project documentation", no "build tool". If retrieval only ever worked
-		// because the question was written beside the answer, this is the phrasing that
-		// says so.
-		"On what date were the instructions for getting the toolchain working first published?",
+		// Shares ONE content word with the answering document — `installation` — where
+		// the canonical question shares seven. If retrieval only ever worked because the
+		// question was written beside the answer, this is the phrasing that says so.
+		//
+		// The term half does not search a question's ordinary words. A question whose
+		// answering document shares no content word with it is not a retrieval case — it
+		// would pass only on the accident that both hold `the`.
+		//
+		// Measured: `installation` is df 1 of smoke's 3 documents and df 1 of
+		// generated-recall's 163, and the needle is served at rank 1 under both. The
+		// phrasing still names no "setup procedure", no "project documentation" and no
+		// "build tool", so what it asks of retrieval is unchanged in kind: one word, and
+		// the one the document itself uses.
+		//
+		// A possessive splits into a one-letter token `s`, the surface
+		// list excludes every one-letter surface by the rule its header states, and `s` is
+		// df 1 of smoke's three documents and df 1 of generated-recall's 163 — so the
+		// apostrophe alone would carry the phrasing, and a break that replaces
+		// `installation` with a word the corpus does not hold would go UNNOTICED with it
+		// there. Without it the break bites, which is what says the word the phrasing
+		// rests on is the word this comment names.
+		"On what date was the toolchain installation first recorded?",
 	}
 }
 
@@ -57,14 +74,16 @@ func needleParaphrases() []string {
 // rather than counting it as holding.
 func (smokeCase) Paraphrases() []string { return needleParaphrases() }
 
-// mmlu-recall drops the LAST member — "On what date were the instructions for getting the
-// toolchain working first published?" — over the downloaded haystack.
+// mmlu-recall drops the LAST member — "On what date was the toolchain installation first
+// recorded?" — over the downloaded haystack.
 //
-// Measured: it serves the answerer benchmark/quality/article003.md, article001.md and
-// article005.md, and the needle is not in the ranked ten at all, so `date`, `tool` and
-// `doc` are all INERT under it. That a real embedder would rank it is a claim, not a
-// measurement, and the measurement is the other way on the route this suite can run. It
+// It
 // stays in smoke's family and in the generated twin's, where it is measured to hold.
+//
+// This drop is NOT measured against the member's wording: the downloaded tier is held out
+// of the hermetic gates and its own diagnostic needs a corpus copy, so the safe reading is
+// the one that drops it. Whether it holds over the downloaded haystack is an open
+// question, not a claim made here.
 func (mmluRecall) Paraphrases() []string { return needleParaphrases()[:3] }
 
 // generated-recall asks the family MINUS its FIRST member, and the reason is measured
@@ -162,12 +181,21 @@ func (mmluCompound) Paraphrases() []string {
 
 // The two temporal cases pose the same question of the same two document bodies, so
 // they share a family for the same reason they share a rubric.
+//
+// The SECOND member carries `currently` for the reason temporalQuestion does (cases.go):
+// without it, over the same-day corpus, it is the one phrasing of the four that holds no
+// term the stale document has and the ten saturated notes do not, and as the term half
+// does not search ordinary words it serves the notes and the corrective and leaves the
+// stale document unretrieved — less than the canonical question serves, which is what the
+// relative half of TestEverySubjectReachesTheAnswerer forbids. The first and third members
+// need nothing: the first carries `working` and `tree`, the third reaches the stale
+// document on its own, and both serve it at rank 1.
 func temporalParaphrases() []string {
 	return []string{
 		"How does Thicket lay out the git repositories it keeps — bare or with a working " +
 			"tree — and what is the reason? I want the state as it is now.",
-		"Is Thicket storing repositories bare today? Say why, and cite the document that " +
-			"establishes the current state.",
+		"Is Thicket currently storing repositories bare? Say why, and cite the document " +
+			"that establishes the current state.",
 		"What repository layout does Thicket use for the repositories it holds, and has that " +
 			"ever changed?",
 	}

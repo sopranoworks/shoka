@@ -1,5 +1,15 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+
 // # What this is for
 //
 // Prose containing a paragraph long enough to fill a chunk is the other kind
@@ -65,6 +75,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -327,6 +338,7 @@ func longlineAt(s string, off, want int) (start, length int) {
 }
 
 func TestLongLineWindowsOnRealProse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLongLineWindowsOnRealProse")()
 	const unchecked = "whether a chunk's several windows differ enough on real prose for the " +
 		"maximum over them to choose a window other than the first"
 
@@ -533,7 +545,7 @@ func longlineRun(t *testing.T, raw []byte, path, unchecked string) {
 		_, wErr := s.WriteFileVersioned(ns, proj, docPath(i), p+"\n", "")
 		require.NoError(t, wErr)
 	}
-	require.True(t, s.WaitForWAL(30*time.Minute), "the WAL did not drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeilingBulk), "the WAL did not drain")
 	t.Logf("the corpus: %d documents, one per paragraph, written in %s",
 		len(paras), time.Since(writeStart).Round(time.Millisecond))
 

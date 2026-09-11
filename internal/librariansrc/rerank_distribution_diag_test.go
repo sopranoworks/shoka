@@ -1,5 +1,15 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+
 // Does the cross-encoder's SCORE DISTRIBUTION separate answerable from unanswerable?
 // (2026-08-07)
 //
@@ -54,6 +64,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // rdistSet is one rerank call: the query the loop issued and every score returned.
@@ -112,7 +123,7 @@ func newRdistProxy(t *testing.T, upstream string) *rdistProxy {
 				r.Header.Set("X-Rdist-Original", fmt.Sprint(n))
 			}
 		}
-		resp, err := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
+		resp, err := (&http.Client{Timeout: 10 * time.Minute, Transport: testspan.Transport(t, "proxy", nil)}).Do(req)
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = io.WriteString(w, err.Error())
@@ -320,6 +331,7 @@ var rdistStats = []rdistStat{
 }
 
 func TestRerankDistribution(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankDistribution")()
 	if os.Getenv("SHOKA_RDIST") == "" {
 		t.Skip("SHOKA_RDIST unset — reranker distribution measurement, not part of the gate")
 	}
@@ -569,6 +581,7 @@ func rdistAnchorShapeOf(s rdistSet) rdistAnchorShape {
 }
 
 func TestRerankAnchor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankAnchor")()
 	if os.Getenv("SHOKA_RANCHOR") == "" {
 		t.Skip("SHOKA_RANCHOR unset — anchored reranker measurement, not part of the gate")
 	}

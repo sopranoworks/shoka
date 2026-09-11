@@ -185,17 +185,18 @@ type TrialRecord struct {
 	ForcedFinal     bool `json:"forced_final"`
 	MaxContextChars int  `json:"max_context_chars"`
 
-	// The search-exhaustion statistic. Consolidation carries the
-	// per-search VALUES rather than a verdict, because a boundary can only be judged
-	// against the distribution it has to separate — a record holding only "did it
-	// fire" cannot answer what a different boundary would have done.
+	// Whether the loop stated what it searched instead of synthesising: retrieval ran,
+	// converged, and admitted nothing.
 	SearchExhausted bool `json:"search_exhausted"`
 
-	// Lexical coverage — the statistic SearchExhausted is decided by.
-	// Recorded so the planted cases can pin the counts and the run length can be
-	// re-judged against a real distribution.
-	Coverage          []librarian.SearchCoverage `json:"coverage,omitempty"`
-	CoverageUncovered int                        `json:"coverage_uncovered"`
+	// Lexical coverage. It decides NOTHING, and the per-search values are
+	// recorded because a record holding only a verdict cannot answer what a
+	// different rule would have done, and the distribution is what a later
+	// reader needs.
+	//
+	// A record may also hold `coverage_uncovered`; nothing reads
+	// it, and it is not re-derived here.
+	Coverage []librarian.SearchCoverage `json:"coverage,omitempty"`
 
 	// Searches is the per-search record: what each search returned and
 	// what its score shape was. The per-trial summary cannot answer "how early is this
@@ -368,7 +369,7 @@ func NewStoreWriter(s *storage.FSGitStorage, ns, proj string) *StoreWriter {
 // happens after the drain, so everything written before this call keeps the instant it
 // was written under.
 func (w *benchWriter) Sync() bool {
-	drained := w.s.WaitForWAL(120 * time.Second)
+	drained := w.s.WaitForWAL(storage.WALDrainCeiling)
 	if w.clock != nil {
 		w.clock.Advance()
 	}
@@ -565,7 +566,7 @@ func buildCorpusStore(ctx context.Context, c Case) (*trialEnv, *benchWriter, err
 		env.close()
 		return nil, nil, fmt.Errorf("build corpus: %w", err)
 	}
-	if !s.WaitForWAL(120 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		env.close()
 		return nil, nil, fmt.Errorf("WAL drain timeout")
 	}
@@ -845,7 +846,6 @@ func populate(rec *TrialRecord, res librarian.Result) {
 	rec.MaxContextChars = res.Trace.MaxContextChars
 	rec.SearchExhausted = res.Trace.SearchExhausted
 	rec.Coverage = res.Trace.Coverage
-	rec.CoverageUncovered = res.Trace.CoverageUncovered
 
 	// Which documents the answer drew on is the librarian's provenance object, read here
 	// rather than re-derived from res.Calls: the object settles deduplication once, where
@@ -894,6 +894,10 @@ func waitIndexBuilt(ctx context.Context, s *storage.FSGitStorage, ns, proj strin
 	rctx := ctx
 	if readyBound > 0 {
 		var cancel context.CancelFunc
+		// DERIVED, by the caller: readyBound is stated by whoever asked for the build, and
+		// zero means the caller's own context is the only bound. There is no number here to
+		// argue — see the doc comment above, and the callers, each of which says where its
+		// figure came from.
 		rctx, cancel = context.WithTimeout(ctx, readyBound)
 		defer cancel()
 	}

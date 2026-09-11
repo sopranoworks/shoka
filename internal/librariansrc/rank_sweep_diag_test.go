@@ -1,5 +1,15 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+
 // The same ranks, under the model's own queries.
 //
 // This run measures the ranks under the model's queries.
@@ -30,6 +40,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // A corpus that does not match is not this
@@ -99,6 +110,7 @@ func rankSweepRate(v []int, seatCut int) (below, n int) {
 }
 
 func TestRankSweep(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRankSweep")()
 	if os.Getenv("SHOKA_RANKSWEEP") == "" {
 		t.Skip("SHOKA_RANKSWEEP unset — sweep, not part of the gate")
 	}

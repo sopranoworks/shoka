@@ -1,5 +1,15 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+
 // Does an answer giving a superseded value as current happen on generated corpora?
 //
 // The generator
@@ -36,6 +46,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The corpus size, chosen by CONDITION COVERAGE and not by scale.
@@ -239,6 +250,7 @@ func supAccumulate(rep *libbench.GenRunReport) supSeedResult {
 //
 //	SHOKA_SUPSWEEP_COMBINE=<dir> go test ./internal/librariansrc/ -run TestSupersessionCombine -v -count=1
 func TestSupersessionCombine(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSupersessionCombine")()
 	dir := os.Getenv("SHOKA_SUPSWEEP_COMBINE")
 	if dir == "" {
 		t.Skip("SHOKA_SUPSWEEP_COMBINE unset — reads recorded captures, not part of the gate")
@@ -264,6 +276,7 @@ func TestSupersessionCombine(t *testing.T) {
 }
 
 func TestSupersessionSweep(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSupersessionSweep")()
 	if os.Getenv("SHOKA_SUPSWEEP") == "" {
 		t.Skip("SHOKA_SUPSWEEP unset — corpus sweep, not part of the gate")
 	}

@@ -259,6 +259,11 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	testBackendCredential(t, bcfg, source, unchecked)
 
 	host := livecfg.HostPort(bcfg.BaseURL)
+	// DERIVED. This is a TCP connect to the address the configuration names, and the
+	// claim is only "something is listening there". One
+	// second is far above that whole round trip, so it can only be reached by an address that
+	// is not answering — which is the finding. It is the same number, for the same reason,
+	// as pkg/librarian/livegate's Reachable.
 	conn, derr := net.DialTimeout("tcp", host, 1*time.Second)
 	if derr != nil {
 		livegate.Unmet(t, fmt.Sprintf(

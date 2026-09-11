@@ -1,5 +1,15 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+
 // "Does this passage ANSWER the question?" — measured, not designed around.
 //
 // A RANKING always exists: the cross-encoder returns an order whether or not anything
@@ -35,6 +45,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // ansJudgeCandidates is how many of the ranked candidates the judgement is asked of.
@@ -257,6 +268,7 @@ func ansSummarise(verdicts []string) (yes, no int) {
 }
 
 func TestAnswersItDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnswersItDiag")()
 	if os.Getenv("SHOKA_ANSJUDGE") == "" {
 		t.Skip("SHOKA_ANSJUDGE unset — judgement measurement, not part of the gate")
 	}

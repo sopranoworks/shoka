@@ -232,8 +232,12 @@ func ranAReadCall(res librarian.Result) bool {
 }
 
 // theLoopDeclined reports that the run said, one way or the other, that it did not find
-// the material: the exhaustion detector stopped it, or the answer says so in its own
-// words.
+// the material: Shoka stated what was searched, or the answer says so in its own words.
+//
+// The first arm is not the coverage predicate
+// stopping the loop; it is now retrieval having converged with nothing admitted, which is
+// a far narrower condition. So the unanswerable side of the planted set is graded on the
+// SECOND arm alone wherever retrieval returns documents.
 //
 // ONE predicate, shared by all six unanswerable cases through declinedElement below, so
 // the question "do the six agree" cannot be asked of them — there is one function and

@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func sim(v float64) *float64 { return &v }
@@ -39,6 +39,7 @@ func paths(hits []librarian.Hit) []string {
 // removed nothing. The fake here IS the door, so what it returns is what the adapter must
 // return.
 func TestSearch_TheAdapterCarriesTheAnswerUntouched(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearch_TheAdapterCarriesTheAnswerUntouched")()
 	s := newStore(t)
 	project(t, s, "ns", "proj")
 	rows := []storage.SearchMatch{
@@ -50,7 +51,7 @@ func TestSearch_TheAdapterCarriesTheAnswerUntouched(t *testing.T) {
 		rows = append(rows, storage.SearchMatch{Path: p, Match: "exact", Snippet: "common keyword"})
 	}
 	write(t, s, "ns", "proj", "answer.md", "nothing lexical in common at all")
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
 	hs := &fakeAnswerer{res: answered(rows...)}
 	corpus := NewCorpus(s, "ns", "proj").WithVectorSearch(hs)
@@ -74,12 +75,13 @@ func TestSearch_TheAdapterCarriesTheAnswerUntouched(t *testing.T) {
 // unchanged, that IS the top three by score. Concatenated halves would make the first three
 // lexical whenever the lexical half is non-empty, however poorly they scored.
 func TestSearch_AutoReadSetIsThePathsTopThree(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearch_AutoReadSetIsThePathsTopThree")()
 	s := newStore(t)
 	project(t, s, "ns", "proj")
 	for _, p := range []string{"lex-a.md", "lex-b.md", "lex-c.md", "sem-hi.md"} {
 		write(t, s, "ns", "proj", p, "beacon here")
 	}
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
 	hs := &fakeAnswerer{res: answered(
 		storage.SearchMatch{Path: "sem-hi.md", Match: "semantic", Similarity: sim(0.88), Snippet: "no overlap"},
@@ -108,10 +110,11 @@ func TestSearch_AutoReadSetIsThePathsTopThree(t *testing.T) {
 // now — see HybridSearcher — so that half of it is a compile-time fact and the assertion
 // that stood in for it is gone.
 func TestSearch_AsksThePathForTheAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearch_AsksThePathForTheAnswer")()
 	s := newStore(t)
 	project(t, s, "ns", "proj")
 	write(t, s, "ns", "proj", "doc.md", "beacon here")
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
 	hs := &fakeAnswerer{res: answered(
 		storage.SearchMatch{Path: "semantic.md", Match: "semantic", Similarity: sim(0.9), Offset: 42, Snippet: "the matched\nspan"},
@@ -142,10 +145,11 @@ func TestSearch_AsksThePathForTheAnswer(t *testing.T) {
 // too, where the empty snippet arrives from the path rather than from a span this
 // adapter read itself.
 func TestSearch_HybridSemanticHitWithNoSpan_KeepsTheHonestZero(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearch_HybridSemanticHitWithNoSpan_KeepsTheHonestZero")()
 	s := newStore(t)
 	project(t, s, "ns", "proj")
 	write(t, s, "ns", "proj", "doc.md", "content")
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
 	hs := &fakeAnswerer{res: answered(
 		storage.SearchMatch{Path: "unreadable.md", Match: "semantic", Similarity: sim(0.8), Offset: 99, Snippet: ""},
@@ -164,13 +168,14 @@ func TestSearch_HybridSemanticHitWithNoSpan_KeepsTheHonestZero(t *testing.T) {
 // model. Reordering by score must not quietly remove that guarantee — it now
 // applies to the ranked list rather than to the walk-order one.
 func TestSearch_RecencyGuaranteeSurvivesRanking(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearch_RecencyGuaranteeSurvivesRanking")()
 	s := newStore(t)
 	project(t, s, "ns", "proj")
 	for i := 0; i < 6; i++ {
 		write(t, s, "ns", "proj", fmt.Sprintf("2026-01-%02d-old.md", i+1), "shared keyword")
 	}
 	write(t, s, "ns", "proj", "2026-07-30-corrective.md", "shared keyword, and this one reverses the others")
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
 	corpus := NewCorpus(s, "ns", "proj") // no vector searcher: pure lexical, all unscored
 	hits, err := corpus.Search(context.Background(), "shared keyword", 3)

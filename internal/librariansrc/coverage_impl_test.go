@@ -8,17 +8,34 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The lexical-coverage capability's arithmetic.
 //
-// It counts query TERMS that exist in the corpus at all, which answers the question the
-// detector asks, and not RETURNED DOCUMENTS carrying a BM25 score. BM25 admits a document
-// when ANY single query term matches, so by documents "helm shoka" would read 10 of 10
-// covered in a corpus where "helm" appears nowhere — every one of those documents contains
-// "shoka", and the informative half of the query would be invisible.
+// It counts query TERMS that exist in the corpus at all, not RETURNED DOCUMENTS carrying a
+// BM25 score. BM25 admits a document when ANY single query term matches, so by documents
+// "helm shoka" would read 10 of 10 covered in a corpus where "helm" appears nowhere —
+// every one of those documents contains "shoka", and the informative half of the query
+// would be invisible.
+//
+// # No verdict is asserted in this file
+//
+// The predicate over this statistic is deleted (pkg/librarian/coverage.go), so what these
+// pin is the TRANSLATION and nothing else: the counts, the named terms, the scale figures
+// and the Known distinction crossing the boundary intact. Named one by one, because none is
+// dropped in silence:
+//
+//   - A query with every term absent, and one with a term surviving, are pinned on the
+//     COUNTS, which is the fact that actually crosses.
+//   - **TestCoverageOf_CarriesTheScale** is about carriage alone: the figures cross, and
+//     nothing reads them.
+//   - A query with no terms (Total 0) is pinned on Total and CoveredFraction.
+//   - **TestCoverageOf_UnmeasuredIsUnknownNotUncovered** holds that an unmeasured
+//     coverage is the zero value and is not a measurement of zero.
 
 func TestCoverageOf_CountsTermsNotDocuments(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCoverageOf_CountsTermsNotDocuments")()
 	got := coverageOf(storage.TermCoverage{
 		Present: []string{"shoka"},
 		Absent:  []string{"helm"},
@@ -28,25 +45,24 @@ func TestCoverageOf_CountsTermsNotDocuments(t *testing.T) {
 	assert.Equal(t, 2, got.Total)
 	assert.Equal(t, 1, got.Covered, "one of the two terms exists in the corpus")
 	assert.InDelta(t, 0.5, got.CoveredFraction(), 1e-9)
-	assert.False(t, got.Uncovered(), "a query with a term present is not uncovered")
 	assert.Equal(t, []string{"helm"}, got.Absent, "and the trace names which term was missing")
 }
 
-// TestCoverageOf_UncoveredIsEveryTermAbsent pins one half of the rule:
-// NONE present, not "a majority" and not
-// "any". It needs no scale. The other half — a present term that carries no information
-// is not coverage — is pinned in TestCoverageOf_CarriesTheScale.
-func TestCoverageOf_UncoveredIsEveryTermAbsent(t *testing.T) {
+// TestCoverageOf_EveryTermAbsentIsCountedAndNamed pins what crosses when no term is
+// present: the count, the naming, and that a measured search says so.
+func TestCoverageOf_EveryTermAbsentIsCountedAndNamed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCoverageOf_EveryTermAbsentIsCountedAndNamed")()
 	got := coverageOf(storage.TermCoverage{Absent: []string{"kubernetes", "helm"}, Known: true})
 	assert.True(t, got.Known)
 	assert.Zero(t, got.Covered)
-	assert.True(t, got.Uncovered())
+	assert.Equal(t, 2, got.Total)
+	assert.Equal(t, []string{"kubernetes", "helm"}, got.Absent)
 
-	// One term present is enough to not fire.
 	got = coverageOf(storage.TermCoverage{
 		Present: []string{"shoka"}, Absent: []string{"kubernetes", "helm"}, Known: true,
 	})
-	assert.False(t, got.Uncovered(), "one surviving term means the query is not foreign to the corpus")
+	assert.Equal(t, 1, got.Covered)
+	assert.Equal(t, 3, got.Total)
 }
 
 // TestCoverageOf_UnmeasuredIsUnknownNotUncovered: absent input must never look like the
@@ -61,24 +77,23 @@ func TestCoverageOf_UncoveredIsEveryTermAbsent(t *testing.T) {
 // (Known false) is the zero value and never counts as uncovered. That is the same
 // distinction, read from the field that actually carries it.
 func TestCoverageOf_UnmeasuredIsUnknownNotUncovered(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCoverageOf_UnmeasuredIsUnknownNotUncovered")()
 	// The shape most likely to be mistaken for a real uncovered query: every term absent,
 	// and no measurement behind it.
 	got := coverageOf(storage.TermCoverage{Absent: []string{"a", "b"}})
 	assert.False(t, got.Known, "an unmeasured coverage measures nothing")
-	assert.False(t, got.Uncovered(), "and must never count as uncovered")
 	assert.Equal(t, librarian.SearchCoverage{}, got, "the zero value, i.e. no observation")
 
 	assert.Equal(t, librarian.SearchCoverage{}, coverageOf(storage.TermCoverage{}))
 }
 
-// TestCoverageOf_CarriesTheScale: the idf figures cross the boundary, because the rule
-// reads them and a coverage that arrives without them cannot be compared against anything.
+// TestCoverageOf_CarriesTheScale: the four idf figures cross the boundary intact.
 //
-// The bar is IDFHalf — the idf of this
-// corpus's median document frequency, see pkg/librarian's SearchCoverage.Uncovered — so
-// this asserts that the THIRD figure crosses too. Without it a coverage arrives at the rule
-// with the rule's own reference missing, which is the hazard the other two are carried for.
+// It asserts only that the four IDF figures are carried across the boundary. **Nothing reads
+// any of the four** (pkg/librarian/coverage.go): they are carried because they are the
+// corpus's own measurement of the question's terms and a reader of the trace may want them.
 func TestCoverageOf_CarriesTheScale(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCoverageOf_CarriesTheScale")()
 	got := coverageOf(storage.TermCoverage{
 		Present: []string{"the"}, Absent: []string{"kubernetes"}, Known: true,
 		IDFPresent: 0.005, IDFAbsent: 5.308, IDFHalf: math.Ln2, IDFTop: 4.0,
@@ -86,41 +101,34 @@ func TestCoverageOf_CarriesTheScale(t *testing.T) {
 	assert.InDelta(t, 0.005, got.IDFPresent, 1e-9)
 	assert.InDelta(t, 5.308, got.IDFAbsent, 1e-9)
 	assert.InDelta(t, math.Ln2, got.IDFHalf, 1e-9)
-	assert.True(t, got.Uncovered(),
-		"one present term that every document carries is not a term the corpus tells "+
-			"documents apart by, and the rule reads the bar rather than the count")
+	assert.InDelta(t, 4.0, got.IDFTop, 1e-9)
 
-	// The same shape with an informative present term is NOT uncovered.
-	got = coverageOf(storage.TermCoverage{
-		Present: []string{"liveness"}, Absent: []string{"kubernetes"}, Known: true,
-		IDFPresent: 4.220, IDFAbsent: 5.318, IDFHalf: math.Ln2, IDFTop: 4.220,
-	})
-	assert.False(t, got.Uncovered())
-
-	// And the bar itself is what a coverage can arrive without: an older producer that
-	// carried the two figures the rule USED to read leaves the rule nothing to compare.
+	// A producer that carries none of them is not an error and not a signal: the counts
+	// are what they are, and the figures are zero.
 	got = coverageOf(storage.TermCoverage{
 		Present: []string{"the"}, Absent: []string{"kubernetes"}, Known: true,
-		IDFPresent: 0.005, IDFAbsent: 5.308,
 	})
-	assert.False(t, got.Uncovered(),
-		"no bar crossed the boundary, so there is nothing to compare against and an "+
-			"absent measurement must never read as the firing condition")
+	assert.True(t, got.Known)
+	assert.Equal(t, 1, got.Covered)
+	assert.Zero(t, got.IDFHalf)
 }
 
-// TestCoverageOf_QueryWithNoTermsIsNotUncovered: a query that tokenizes to nothing had no
-// terms to look for. Zero terms is its own condition.
-func TestCoverageOf_QueryWithNoTermsIsNotUncovered(t *testing.T) {
+// TestCoverageOf_QueryWithNoTermsMeasuresNothing: a query that tokenizes to nothing had no
+// terms to look for. Zero terms is its own condition, and CoveredFraction refuses to divide
+// by it.
+func TestCoverageOf_QueryWithNoTermsMeasuresNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCoverageOf_QueryWithNoTermsMeasuresNothing")()
 	got := coverageOf(storage.TermCoverage{Known: true})
 	assert.True(t, got.Known)
 	assert.Zero(t, got.Total)
-	assert.False(t, got.Uncovered())
 	assert.Zero(t, got.CoveredFraction())
 }
 
-// TestCoverageOf_TraceTermsAreBounded: naming the absent terms is what makes a refusal
-// reconstructable, but a pathological query must not put an unbounded list in a log line.
+// TestCoverageOf_TraceTermsAreBounded: naming the absent terms is what makes an observation
+// readable against the question, but a pathological query must not put an unbounded list in
+// a log line.
 func TestCoverageOf_TraceTermsAreBounded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCoverageOf_TraceTermsAreBounded")()
 	many := make([]string, 100)
 	for i := range many {
 		many[i] = "t"
@@ -133,6 +141,7 @@ func TestCoverageOf_TraceTermsAreBounded(t *testing.T) {
 // TestCorpus_ImplementsTheCapability pins that the Shoka corpus satisfies the optional
 // interface — the whole design rests on this one asserting and fsCorpus not.
 func TestCorpus_ImplementsTheCapability(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorpus_ImplementsTheCapability")()
 	var c librarian.Corpus = NewCorpus(nil, "ns", "proj")
 	_, ok := c.(librarian.LexicalCoverage)
 	assert.True(t, ok)
@@ -142,6 +151,7 @@ func TestCorpus_ImplementsTheCapability(t *testing.T) {
 // a fulltext-only or degraded search must not report the PREVIOUS search's result. A stale
 // positive is worse than no signal.
 func TestCorpus_CoverageResetsBetweenSearches(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorpus_CoverageResetsBetweenSearches")()
 	c := NewCorpus(nil, "ns", "proj")
 	c.noteCoverage(librarian.SearchCoverage{Covered: 9, Total: 10, Known: true})
 	assert.True(t, c.CoverageOfLastSearch().Known)

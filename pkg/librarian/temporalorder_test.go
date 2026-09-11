@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -20,6 +21,7 @@ import (
 // what the annotation states, and just as importantly what it refuses to state.
 
 func TestTemporalRanks_OrdersNewestFirstAndTiesShareARank(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTemporalRanks_OrdersNewestFirstAndTiesShareARank")()
 	// One day with distinct commit times, plus an older day and an undated
 	// document.
 	hits := []Hit{
@@ -44,6 +46,7 @@ func TestTemporalRanks_OrdersNewestFirstAndTiesShareARank(t *testing.T) {
 // assert an ordering no fact supports, so they share one — and the rank after a tie
 // skips, the way a competition ranking does, so the numbers still count documents.
 func TestTemporalRanks_TiesShareARank(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTemporalRanks_TiesShareARank")()
 	hits := []Hit{
 		{Path: "a/2026-07-22-one.md"}, // same day, no commit time: unordered
 		{Path: "b/2026-07-22-two.md"},
@@ -57,6 +60,7 @@ func TestTemporalRanks_TiesShareARank(t *testing.T) {
 // The day still dominates the commit time here, exactly as HitLater has it: a
 // freshly-ingested old document does not become the newest.
 func TestTemporalRanks_DayDominatesCommitTime(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTemporalRanks_DayDominatesCommitTime")()
 	hits := []Hit{
 		{Path: "reports/2026-07-01-old.md", Modified: time.Date(2026, 7, 26, 0, 0, 0, 0, time.UTC)},
 		{Path: "reports/2026-07-19-new.md"},
@@ -66,6 +70,7 @@ func TestTemporalRanks_DayDominatesCommitTime(t *testing.T) {
 }
 
 func TestTemporalRanks_NoDatedHits(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTemporalRanks_NoDatedHits")()
 	ranks, dated := TemporalRanks([]Hit{{Path: "a.md"}, {Path: "b.md"}})
 	assert.Equal(t, 0, dated)
 	assert.Equal(t, []int{0, 0}, ranks)
@@ -73,6 +78,7 @@ func TestTemporalRanks_NoDatedHits(t *testing.T) {
 }
 
 func TestTemporalOrderLabel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTemporalOrderLabel")()
 	assert.Equal(t, "newest of 10", temporalOrderLabel(1, 10))
 	assert.Equal(t, "2nd newest of 10", temporalOrderLabel(2, 10))
 	assert.Equal(t, "3rd newest of 10", temporalOrderLabel(3, 10))
@@ -86,6 +92,7 @@ func TestTemporalOrderLabel(t *testing.T) {
 }
 
 func TestDateStatusMeta(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDateStatusMeta")()
 	assert.Equal(t, " [dated 2026-07-22, 3rd newest of 10, status: active]",
 		dateStatusMeta("2026-07-22", "3rd newest of 10", "active"))
 	assert.Equal(t, " [dated 2026-07-22, status: active]", dateStatusMeta("2026-07-22", "", "active"))
@@ -120,6 +127,7 @@ func (c *orderedCorpus) Read(ctx context.Context, path string, offset, limit int
 // knows the order — the commit times differ, and HitLater uses them as the same-day
 // tie-break — and it is stated to the reader.
 func TestSearchRendering_StatesTheOrderOfSameDayDocuments(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchRendering_StatesTheOrderOfSameDayDocuments")()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "reports"), 0o755))
 	// Every one of them carries the SAME filename date — the condition that made the
@@ -146,7 +154,7 @@ func TestSearchRendering_StatesTheOrderOfSameDayDocuments(t *testing.T) {
 	}
 
 	c := &orderedCorpus{inner: NewFSCorpus(root), hits: hits}
-	search := searchDispatch(NewGuard(root, nil), c, nil, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil)
 	res := search(context.Background(), json.RawMessage(`{"query":"bare"}`))
 	require.False(t, res.isError)
 
@@ -178,6 +186,7 @@ func TestSearchRendering_StatesTheOrderOfSameDayDocuments(t *testing.T) {
 // The annotation reaches the "Other results" lines too — the half of the result set the
 // model is told to read but is not handed. A corrective can appear only there.
 func TestSearchRendering_OtherResultsCarryThePosition(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchRendering_OtherResultsCarryThePosition")()
 	root := t.TempDir()
 	var hits []Hit
 	for i := 1; i <= 6; i++ {
@@ -187,7 +196,7 @@ func TestSearchRendering_OtherResultsCarryThePosition(t *testing.T) {
 		hits = append(hits, Hit{Path: name, Snippet: "body"})
 	}
 	c := &orderedCorpus{inner: NewFSCorpus(root), hits: hits}
-	search := searchDispatch(NewGuard(root, nil), c, nil, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil)
 	res := search(context.Background(), json.RawMessage(`{"query":"body"}`))
 	require.False(t, res.isError)
 	require.Contains(t, res.content, "Other results:")

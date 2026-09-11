@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -12,6 +11,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // bigDoc builds a document whose answer sits far from the top, so an offset of 0
@@ -40,13 +40,14 @@ func bigDoc(needle string, needleLine int) string {
 // two places deciding what an offset is. The promise is unchanged and so is what it is
 // asserted against: read at the hit's own offset must land on the hit's own match.
 func TestSemanticHit_OffsetReachesTheMatchedPassage(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSemanticHit_OffsetReachesTheMatchedPassage")()
 	const needle = "The Handler is launched with a fixed command and no per-Order parameter."
 	const needleLine = 400
 
 	s := newStore(t)
 	project(t, s, "ns", "proj")
 	write(t, s, "ns", "proj", "big.md", bigDoc(needle, needleLine))
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
 	// The path located the chunk containing the needle and says so in its row.
 	hs := &fakeAnswerer{res: answered(storage.SearchMatch{
@@ -87,6 +88,7 @@ func TestSemanticHit_OffsetReachesTheMatchedPassage(t *testing.T) {
 // future change to either base fails here rather than silently sending the model
 // one line away from every answer.
 func TestLineBasesAgree(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLineBasesAgree")()
 	const doc = "line0\nline1\nline2\nline3"
 
 	// chunking.Chunk.StartLine is 0-based inclusive...
@@ -109,6 +111,7 @@ func TestLineBasesAgree(t *testing.T) {
 // TestSearch_HybridSemanticHitWithNoSpan_KeepsTheHonestZero; the test that held it
 // against this adapter's own span reading went with that reading.
 func TestBothKindsOfHitMeanTheSameThing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBothKindsOfHitMeanTheSameThing")()
 	const ftNeedle = "unmistakableKeyword appears here"
 	const vecNeedle = "the semantically located passage"
 	const ftLine, vecLine = 120, 200
@@ -117,7 +120,7 @@ func TestBothKindsOfHitMeanTheSameThing(t *testing.T) {
 	project(t, s, "ns", "proj")
 	write(t, s, "ns", "proj", "ft.md", bigDoc(ftNeedle, ftLine))
 	write(t, s, "ns", "proj", "vec.md", bigDoc(vecNeedle, vecLine))
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
 	hs := &fakeAnswerer{res: answered(
 		storage.SearchMatch{Path: "vec.md", Match: "semantic", Similarity: sim(0.9),

@@ -1,5 +1,17 @@
 package librariansrc_test
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED from the per-request ceiling, because that is the only thing about a live model
+// this repository gets to bound. One model round trip is capped by `librarian.request_timeout`,
+// which resolves to pkg/librarian/livecfg's DefaultRequestTimeout — 90 s, itself derived
+// from how long the CALLER waits and not from how fast a model is. A row's budget is
+// therefore counted in ceilings: at 300 s it is three and a third of them, at 600 s six and
+// two thirds, at 900 s ten. A row that has spent that many consecutive full ceilings is not
+// a slow model, it is one that has stopped answering — and a gate's budget is never raised
+// to find out which.
+//
+
 // A gate can say whether the ranking judge was asked, and whether it refused.
 //
 // # The silence this closes
@@ -30,6 +42,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // refusingJudge is a ranking SERVICE that will not answer — the endpoint that is configured,
@@ -77,6 +90,7 @@ func judgeTrial(t *testing.T, name string, judge libbench.StandIn) libbench.Tria
 
 // TestGate_ARefusingJudgeIsOnTheTrialRecord is the pin.
 func TestGate_ARefusingJudgeIsOnTheTrialRecord(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_ARefusingJudgeIsOnTheTrialRecord")()
 	t.Run("it refused", func(t *testing.T) {
 		j := &refusingJudge{}
 		rec := judgeTrial(t, "judge-refusal-gate", libbench.StandIn{Judge: search.Sending(j)})

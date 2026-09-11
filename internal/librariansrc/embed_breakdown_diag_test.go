@@ -1,5 +1,15 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+
 // Where does the time of embedding a corpus go?
 //
 // This harness produces the breakdown before
@@ -44,6 +54,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -140,7 +151,7 @@ func embreakRun(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, model 
 		_, werr := s.WriteFileVersioned(ns, proj, d.Path, d.Text(), "")
 		require.NoError(t, werr)
 	}
-	require.True(t, s.WaitForWAL(20*time.Minute), "WAL drain timed out")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeilingBulk), "WAL drain timed out")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Minute)
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: model})
@@ -163,6 +174,7 @@ func embreakRun(t *testing.T, corpus *libbench.GenCorpus, e llm.Embedder, model 
 }
 
 func TestEmbedBreakdown(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBreakdown")()
 	if os.Getenv("SHOKA_EMBREAK") == "" {
 		t.Skip("SHOKA_EMBREAK unset — embedding-path breakdown, not part of the gate")
 	}
@@ -288,7 +300,7 @@ func embreakPostAll(t *testing.T, base, model string, texts []string, batch, con
 		}
 		groups = append(groups, texts[i:end])
 	}
-	client := &http.Client{Timeout: 20 * time.Minute}
+	client := &http.Client{Timeout: 20 * time.Minute, Transport: testspan.Transport(t, "embed", nil)}
 	var next int
 	var mu sync.Mutex
 	var wg sync.WaitGroup
