@@ -337,8 +337,7 @@ func TestVectorIndex_AnEndpointThatStatesNothingIsRetriedAndStillMayFail(t *test
 }
 
 // wFiveDocuments are five real documents of a size at which an embedding input can be
-// refused, COPIED here (never opened in place) so the decision is held against material
-// of that kind.
+// refused.
 var wFiveDocuments = []string{
 	"reports/2026-05-29-sample-00005.md",
 	"reports/2026-07-17-sample-00058.md",
