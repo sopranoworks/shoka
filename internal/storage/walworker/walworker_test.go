@@ -1,5 +1,16 @@
 package walworker
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// NOT CEILINGS — the sleeps that stand in for a slow commit, and the ones that let a worker
+// retire or a backoff elapse, are the timing the tests are ABOUT. A pool test with no delay
+// cannot tell a parallel commit from a serial one.
+//
+// DERIVED — the `time.After` in a select is a HANG bound on an in-process handoff, and its
+// floor is testspan.InProcessLatency (81µs, the worst goroutine start-to-run measured in
+// this repository under -race). One second is 12,300 times it. It has never fired in a
+// recorded run.
+
 import (
 	"context"
 	"fmt"
@@ -9,6 +20,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage/wal"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -65,6 +77,7 @@ func waitDrained(t *testing.T, l *wal.Log) {
 }
 
 func TestPool_PreservesPerProjectOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_PreservesPerProjectOrder")()
 	l := openWAL(t)
 	rec := newOrderRecorder()
 	p := NewPool(l, rec.commit, nil, fastConfig())
@@ -85,6 +98,7 @@ func TestPool_PreservesPerProjectOrder(t *testing.T) {
 }
 
 func TestPool_DifferentProjectsCommitInParallel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_DifferentProjectsCommitInParallel")()
 	l := openWAL(t)
 	const projects = 4
 	const commitTime = 100 * time.Millisecond
@@ -110,6 +124,7 @@ func TestPool_DifferentProjectsCommitInParallel(t *testing.T) {
 }
 
 func TestPool_GrowsAndShrinks(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_GrowsAndShrinks")()
 	l := openWAL(t)
 	cfg := fastConfig()
 	cfg.MinWorkers = 1
@@ -140,6 +155,7 @@ func TestPool_GrowsAndShrinks(t *testing.T) {
 }
 
 func TestPool_PersistentFailureKeepsEntry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_PersistentFailureKeepsEntry")()
 	l := openWAL(t)
 	commit := func(_ context.Context, _ wal.Entry) error {
 		return fmt.Errorf("always fails")
@@ -163,6 +179,7 @@ func TestPool_PersistentFailureKeepsEntry(t *testing.T) {
 }
 
 func TestPool_FailThenSucceedRemovesEntry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_FailThenSucceedRemovesEntry")()
 	l := openWAL(t)
 	var attempts atomic.Int64
 	commit := func(_ context.Context, _ wal.Entry) error {
@@ -183,6 +200,7 @@ func TestPool_FailThenSucceedRemovesEntry(t *testing.T) {
 }
 
 func TestPool_ShutdownWaitsForInFlight(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_ShutdownWaitsForInFlight")()
 	l := openWAL(t)
 	started := make(chan struct{})
 	var startOnce sync.Once
@@ -204,6 +222,7 @@ func TestPool_ShutdownWaitsForInFlight(t *testing.T) {
 }
 
 func TestPool_NotifyTriggersImmediateDispatch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_NotifyTriggersImmediateDispatch")()
 	l := openWAL(t)
 	cfg := fastConfig()
 	cfg.ScanInterval = 5 * time.Second // only Notify should trigger promptly

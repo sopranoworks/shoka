@@ -1,5 +1,17 @@
 package walworker
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the multi-second `time.After` in every select is a HANG bound on an in-process
+// handoff: a sweep goroutine reaching a channel, whose worst measured latency here is
+// testspan.InProcessLatency (81µs under -race), after at most one WAL drain, whose worst
+// measured value is storage.walDrainMeasured (9.581s, from 738 instrumented drains on
+// 2026-09-11). It cannot be reached by a slow pass, only by one that stopped, and no
+// recorded run has reached it.
+//
+// NOT A CEILING — a sub-second `time.After` that follows a negative check is how long the
+// test is willing to say the thing did NOT happen. That number is part of the subject.
+
 import (
 	"context"
 	"errors"
@@ -11,6 +23,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage/wal"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -64,6 +77,7 @@ func (q *quarantineRecorder) deposited() []wal.Entry {
 // dispatches and commits. (Before the fix, the later entry would be head-of-line
 // blocked forever.)
 func TestPool_PermanentFailureQuarantinesDepositsRemovesReturns(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_PermanentFailureQuarantinesDepositsRemovesReturns")()
 	l := openWAL(t)
 	rec := &quarantineRecorder{}
 
@@ -112,6 +126,7 @@ func TestPool_PermanentFailureQuarantinesDepositsRemovesReturns(t *testing.T) {
 // saturates so the healthy entries never drain (this test would time out). After the
 // fix each failing entry quarantines and returns, so the pool drains fully.
 func TestPool_NotSaturatedByPermanentFailures(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_NotSaturatedByPermanentFailures")()
 	l := openWAL(t)
 	rec := &quarantineRecorder{}
 
@@ -162,6 +177,7 @@ func TestPool_NotSaturatedByPermanentFailures(t *testing.T) {
 // preserved). The worker still returns (no saturation), so a DIFFERENT project's
 // entry commits normally.
 func TestPool_DepositFailureKeepsEntry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_DepositFailureKeepsEntry")()
 	l := openWAL(t)
 	rec := &quarantineRecorder{failWith: errors.New("lost+found unwritable")}
 
@@ -197,6 +213,7 @@ func TestPool_DepositFailureKeepsEntry(t *testing.T) {
 // UNCLASSIFIED error (not ErrCommitPermanent) that keeps failing is quarantined after
 // MaxCommitAttempts, so nothing loops indefinitely.
 func TestPool_BackstopQuarantinesUnclassifiedStuckEntry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_BackstopQuarantinesUnclassifiedStuckEntry")()
 	l := openWAL(t)
 	rec := &quarantineRecorder{}
 
@@ -223,6 +240,7 @@ func TestPool_BackstopQuarantinesUnclassifiedStuckEntry(t *testing.T) {
 // TestPool_TransientWithinBackstopCommits pins that a transient failure recovering
 // WITHIN MaxCommitAttempts commits normally — no false quarantine.
 func TestPool_TransientWithinBackstopCommits(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPool_TransientWithinBackstopCommits")()
 	l := openWAL(t)
 	rec := &quarantineRecorder{}
 
