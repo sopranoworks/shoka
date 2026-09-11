@@ -19,6 +19,14 @@ import (
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
+// errVectorNotConfigured is vectorFor's and vectorSubmit's shared sentinel for
+// "there is no vector configuration to open or build against right now" — a
+// configuration cleared between a pass's own check and a given file, never the
+// endpoint having stopped serving (open.md item DR). A shared value lets a
+// caller tell this ONE cause apart from every other per-file failure with
+// errors.Is, not a string compare.
+var errVectorNotConfigured = errors.New("vectorindex: not configured")
+
 // VectorIndexConfig holds the embedder configuration needed to operate the
 // per-project vector index. When nil/zero the vector index is disabled and the
 // write path is unaffected.
@@ -42,7 +50,7 @@ type VectorIndexConfig struct {
 	Provider string
 	BaseURL  string
 	// MaxInputTokens is the operator's own bound, in TOKENS, on the largest text sent
-	// to this endpoint in one request — librarian.classifier.embedding_input_tokens.
+	// to this endpoint in one request — librarian.embedding.embedding_input_tokens.
 	// It is rung 1 of deriveInputBound and it reaches bytes by the same CEILING every
 	// rung below it uses: at most N bytes is at most N tokens, no ratio and no margin.
 	// 0 means the ladder asks the endpoint.
@@ -674,7 +682,7 @@ func (s *FSGitStorage) vectorFor(namespace, projectName string) (*vectorindex.St
 	if errors.Is(err, vectorindex.ErrNotFound) {
 		cfg := s.currentVecConfig()
 		if cfg == nil {
-			return nil, fmt.Errorf("vectorindex: not configured")
+			return nil, errVectorNotConfigured
 		}
 		dims := cfg.Dimensions
 		if dims == 0 {
@@ -948,7 +956,7 @@ func (s *FSGitStorage) vectorSubmit(ctx context.Context, namespace, projectName,
 	cfg := s.currentVecConfig()
 	if cfg == nil {
 		s.notifyVecProgress()
-		return nil, fmt.Errorf("vectorindex: not configured")
+		return nil, errVectorNotConfigured
 	}
 	maxBytes := s.vectorMaxBytes()
 	// The splitter's entry recognises the file's format by its extension — the ONE

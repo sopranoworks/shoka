@@ -13,9 +13,12 @@ package storage
 // test is willing to say the thing did NOT happen. That number is part of the subject.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -35,6 +38,11 @@ type fakeEmbedder struct {
 	failNext   bool
 	failAll    bool
 	dimensions int
+	// onCall runs after each successful call count is recorded, holding the lock
+	// released — so it may itself call back into the store (e.g. SetVectorConfig)
+	// without deadlocking. Used by TestVector_ConfigClearedMidPass_LogsOnce to
+	// clear the configuration partway through a pass (open.md item DR).
+	onCall func(n int)
 }
 
 func newFakeEmbedder(dims int) *fakeEmbedder {
@@ -43,13 +51,23 @@ func newFakeEmbedder(dims int) *fakeEmbedder {
 
 func (f *fakeEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.calls++
-	if f.failAll {
+	n := f.calls
+	onCall := f.onCall
+	failAll := f.failAll
+	failNext := f.failNext
+	if failNext {
+		f.failNext = false
+	}
+	f.mu.Unlock()
+
+	if onCall != nil {
+		onCall(n)
+	}
+	if failAll {
 		return nil, errors.New("simulated persistent failure")
 	}
-	if f.failNext {
-		f.failNext = false
+	if failNext {
 		return nil, context.DeadlineExceeded
 	}
 	vec := make([]float64, f.dimensions)
@@ -559,6 +577,43 @@ func TestVector_ARefusingEndpointCostsOnePassOverTheWholeCorpus(t *testing.T) {
 // asks it once per file and ends with nothing to report. It was written to pin that a
 // success RESET the consecutive counter; there is no counter to reset, and what survives
 // of its subject is that a healthy pass costs one request per file and abandons nothing.
+// TestVector_ConfigClearedMidPass_LogsOnce is open.md item DR's proof: a
+// configuration cleared partway through a pass, over a corpus of more than
+// three documents, says once what it says — not once per remaining document.
+func TestVector_ConfigClearedMidPass_LogsOnce(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_ConfigClearedMidPass_LogsOnce")()
+	s, embedder := setupVectorStore(t)
+
+	var buf bytes.Buffer
+	s.SetLogger(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+	// Six documents: comfortably more than three, so a per-file warning would be
+	// unmistakable from a once-per-pass one.
+	for i := range 6 {
+		_, err := s.Write(context.Background(), "sess", "ns", "proj",
+			fmt.Sprintf("f%d.md", i), fmt.Sprintf("content %d", i), nil)
+		require.NoError(t, err)
+	}
+
+	// After the second successful embed, clear the configuration — vectorSubmit
+	// embeds synchronously behind this stand-in, one file per reconcile-loop
+	// iteration, so every file from the third on hits errVectorNotConfigured at
+	// its own currentVecConfig() check.
+	embedder.onCall = func(n int) {
+		if n == 2 {
+			s.SetVectorConfig(nil)
+		}
+	}
+
+	s.reconcileProjectVectors(context.Background(), "ns", "proj")
+
+	logs := buf.String()
+	got := strings.Count(logs, "vector sweep: configuration cleared mid-pass")
+	assert.Equal(t, 1, got, "the mid-pass clear should be logged exactly once, not once per remaining document:\n%s", logs)
+	assert.Zero(t, s.VectorSweepAborts(),
+		"a cleared configuration is not the endpoint having stopped serving, and must not count as an abort")
+}
+
 func TestVector_SweepConsecFailResetOnSuccess(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestVector_SweepConsecFailResetOnSuccess")()
 	s, embedder := setupVectorStore(t)
