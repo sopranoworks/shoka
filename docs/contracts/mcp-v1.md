@@ -703,12 +703,12 @@ Apply to every tool unless noted:
 <a id="clause-search-empty-hybrid"></a>
 
   - `notice` is also present when `matches` is **empty** and the answer is not
-    `degraded`, stating that no document contains all of the query's words and none
+    `degraded`, stating that no document contains any of the query's words and none
     resembled it — `degraded` stays `false`, because both derivations ran.
 
     | cause | `notice` |
     |---|---|
-    | both derivations ran and neither returned a row | `No document contains all of the query's words, and none resembled the query closely enough to return.` |
+    | both derivations ran and neither returned a row | `No document contains any of the query's words, and none resembled the query closely enough to return.` |
 
     It is not a verdict: not *searched and not found*, and no statement about what the
     project contains. `mode:"exact"` carries its own empty-answer notice

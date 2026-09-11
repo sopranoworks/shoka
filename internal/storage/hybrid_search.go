@@ -19,7 +19,10 @@ type Answer = search.R
 
 // emptyHybridNotice is what an undegraded hybrid answer with no rows says. One sentence,
 // stating what happened: both derivations ran, neither returned a row.
-const emptyHybridNotice = "No document contains all of the query's words, and none resembled the query closely enough to return."
+//
+// The term half is the union of the query's words, not the conjunction, so an empty
+// term half means no document contains ANY of the query's words.
+const emptyHybridNotice = "No document contains any of the query's words, and none resembled the query closely enough to return."
 
 // HybridSearchResult is the result of a hybrid (lexical + semantic) search_files call.
 //
