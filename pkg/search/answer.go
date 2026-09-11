@@ -82,7 +82,8 @@ type Match struct {
 	// (document.Chunk.WindowOffset), decided where the question met it and carried on
 	// the candidate, never computed here. It is what lets whatever serves the part's
 	// text grow it outward from the passage that matched rather than truncate it from
-	// the head; nothing does yet.
+	// the head: document.Chunk.Excerpt grows it from exactly this index, via the
+	// chunk's own rep, not by reading this field.
 	//
 	// A POINTER, for exactly ChunkOffset's reason: nil means no part was measured, and
 	// that is not the same as offset 0, which is what every one-window part carries.
