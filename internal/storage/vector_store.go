@@ -68,6 +68,14 @@ func (s *FSGitStorage) vectorPath(namespace, projectName string) string {
 	return filepath.Join(s.baseDir, namespace, "@"+projectName+".vector.db")
 }
 
+// VectorIndexPath returns a project's vector index DB path on disk, so a caller that
+// needs to know what the index COSTS (its byte size) can ask without re-deriving the
+// naming scheme itself (open.md item BX). It names the path whether or not the file
+// exists yet; a caller that wants the size stats it and reads ErrNotExist as "not built".
+func (s *FSGitStorage) VectorIndexPath(namespace, projectName string) string {
+	return s.vectorPath(namespace, projectName)
+}
+
 // SetVectorConfig injects or swaps the embedder configuration. This is called
 // at startup and on config live-reload. When cfg is nil (classifier not
 // configured or deactivated), the vector index is disabled but existing stores
