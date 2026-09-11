@@ -3,8 +3,8 @@ package storage
 import (
 	"math"
 	"testing"
-	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,7 +23,7 @@ func tcProject(t *testing.T, docs map[string]string) (*FSGitStorage, string) {
 	for p, body := range docs {
 		nsWrite(t, s, "ns", "proj", p, body)
 	}
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	path, err := s.getProjectPath("ns", "proj")
 	require.NoError(t, err)
 	return s, path
@@ -41,6 +41,7 @@ func tcOf(t *testing.T, projectPath, query string) TermCoverage {
 // read 10/10 COVERED under the document-level statistic because every returned document
 // contained "shoka"; the informative half of the query was invisible.
 func TestTermCoverage_PartlyAbsentQuery(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTermCoverage_PartlyAbsentQuery")()
 	_, path := tcProject(t, map[string]string{
 		"a.md": "Shoka stores documents and serves them over MCP.",
 		"b.md": "Shoka has a web UI.",
@@ -58,6 +59,7 @@ func TestTermCoverage_PartlyAbsentQuery(t *testing.T) {
 
 // TestTermCoverage_DuplicatesCollapse: "shoka shoka" asks about one term.
 func TestTermCoverage_DuplicatesCollapse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTermCoverage_DuplicatesCollapse")()
 	_, path := tcProject(t, map[string]string{"a.md": "Shoka stores documents."})
 	cov := tcOf(t, path, "shoka shoka helm helm")
 	assert.Equal(t, []string{"shoka"}, cov.Present)
@@ -69,6 +71,7 @@ func TestTermCoverage_DuplicatesCollapse(t *testing.T) {
 // was ONE token present in no term table, so a per-term rule would have read every such
 // query as wholly absent and refused it on sight.
 func TestTermCoverage_ANonSpacingQueryIsNotWhollyAbsent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTermCoverage_ANonSpacingQueryIsNotWhollyAbsent")()
 	_, path := tcProject(t, map[string]string{
 		"ja.md": "# 設計概要\n\nタグによるフィルタ・検索が可能である。\n",
 		"th.md": "# ระบบเอกสาร\n\nระบบค้นหาเอกสารของโครงการนี้ทำงานได้ดี\n",
@@ -93,6 +96,7 @@ func TestTermCoverage_ANonSpacingQueryIsNotWhollyAbsent(t *testing.T) {
 // TestTermCoverage_UsesTheSharedTokenizer: a per-term rule that split the query its own way
 // would reintroduce the indexing/query divergence the codebase keeps one function to avoid.
 func TestTermCoverage_UsesTheSharedTokenizer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTermCoverage_UsesTheSharedTokenizer")()
 	_, path := tcProject(t, map[string]string{"a.md": "The handler agent runs per order."})
 	// handler_agent splits on the underscore exactly as the index did.
 	cov := tcOf(t, path, "handler_agent")
@@ -107,6 +111,7 @@ func TestTermCoverage_UsesTheSharedTokenizer(t *testing.T) {
 // The queries include a duplicate term, mixed case, and punctuation, because those
 // are where a second split could have quietly disagreed with the first.
 func TestPreSplitTermsComputeIdenticalCoverageAndScores(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPreSplitTermsComputeIdenticalCoverageAndScores")()
 	_, path := tcProject(t, map[string]string{
 		"a.md": "The beacon and the lighthouse share a harbour signal.",
 		"b.md": "A harbour without a beacon is a harbour in the dark.",

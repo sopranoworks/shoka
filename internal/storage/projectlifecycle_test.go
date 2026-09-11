@@ -10,6 +10,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/scopeclean"
 	"github.com/sopranoworks/shoka/pkg/authz"
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
@@ -25,6 +26,7 @@ func contains(ss []string, want string) bool {
 // #1 — namespace is a first-class object: empty-creatable, enumerated at zero projects,
 // survives deleting its last project, removed only by DeleteNamespace.
 func TestNamespaceFirstClass_Lifecycle(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNamespaceFirstClass_Lifecycle")()
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 
@@ -78,6 +80,7 @@ func TestNamespaceFirstClass_Lifecycle(t *testing.T) {
 // siblings would be stranded and the sibling check below would still pass, but the
 // stranded-sibling assertions would fail).
 func TestDeleteProject_SiblingSafe(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeleteProject_SiblingSafe")()
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 
@@ -90,7 +93,7 @@ func TestDeleteProject_SiblingSafe(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(WALDrainCeiling)
 
 	p1dir := filepath.Join(s.baseDir, "ns", "p1")
 	p1cat := s.catalogPath("ns", "p1")
@@ -145,6 +148,7 @@ func TestDeleteProject_SiblingSafe(t *testing.T) {
 // namespace (no fan-out; projects untouched), succeeds once the projects are deleted one at
 // a time, and keeps `default` delete-protected. RED on part 1's fan-out behaviour.
 func TestDeleteNamespace_EmptyOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeleteNamespace_EmptyOnly")()
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 	for _, p := range []string{"p1", "p2", "p3"} {
@@ -223,6 +227,7 @@ func userScope(t *testing.T, us *userstore.Store, email string) string {
 // purged from users + invites + token series; a `*` super-user grant is untouched; and
 // re-creating foo gives a previously-foo:admin principal NO access.
 func TestCascadeCleanup_NamespaceDelete(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCascadeCleanup_NamespaceDelete")()
 	s, us, oas := storageWithStores(t)
 	ctx := context.Background()
 	now := time.Now()
@@ -322,6 +327,7 @@ func TestCascadeCleanup_NamespaceDelete(t *testing.T) {
 // #5b — cascade cleanup on a single project delete: only namespace:foo/p1 grants are
 // purged; the namespace-wide namespace:foo grant survives.
 func TestCascadeCleanup_ProjectDelete(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCascadeCleanup_ProjectDelete")()
 	s, us, _ := storageWithStores(t)
 	ctx := context.Background()
 

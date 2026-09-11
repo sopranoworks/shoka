@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,7 +25,7 @@ func bfWriteCommit(t *testing.T, s *FSGitStorage, ns, proj, path, body string) {
 	if err := s.WriteFile(ns, proj, path, body); err != nil {
 		t.Fatalf("write %s/%s/%s: %v", ns, proj, path, err)
 	}
-	s.WaitForWAL(30 * time.Second)
+	s.WaitForWAL(WALDrainCeiling)
 }
 
 // bfDeleteCommit deletes a file and drains the WAL. A real op:"delete" is what creates the
@@ -35,13 +36,14 @@ func bfDeleteCommit(t *testing.T, s *FSGitStorage, ns, proj, path string) {
 	if err := s.DeleteFile(ns, proj, path); err != nil {
 		t.Fatalf("delete %s/%s/%s: %v", ns, proj, path, err)
 	}
-	s.WaitForWAL(30 * time.Second)
+	s.WaitForWAL(WALDrainCeiling)
 }
 
 // #1 (core) — the classifier recognises all compound-suffix siblings: a LIVE project with
 // all four sibling DBs produces NO orphaned entry; a genuine stray catalog with no project
 // dir still IS one.
 func TestBugfix_ClassifierRecognizesDeletedDB(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBugfix_ClassifierRecognizesDeletedDB")()
 	s := newEmptyStorage(t)
 	if err := s.CreateProject("ns", "p"); err != nil { // real .git + p.db
 		t.Fatal(err)
@@ -74,6 +76,7 @@ func TestBugfix_ClassifierRecognizesDeletedDB(t *testing.T) {
 
 // #2 — DeleteProject removes the deleted-log sibling too (no stranded <p>.deleted.db).
 func TestBugfix_DeleteProjectRemovesDeletedLog(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBugfix_DeleteProjectRemovesDeletedLog")()
 	s := newEmptyStorage(t)
 	if err := s.CreateProject("ns", "p"); err != nil {
 		t.Fatal(err)
@@ -102,6 +105,7 @@ func TestBugfix_DeleteProjectRemovesDeletedLog(t *testing.T) {
 
 // #2 — MoveProject relocates the deleted-log sibling to the destination namespace.
 func TestBugfix_MoveRelocatesDeletedLog(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBugfix_MoveRelocatesDeletedLog")()
 	s := newEmptyStorage(t)
 	if err := s.CreateNamespace("dst"); err != nil {
 		t.Fatal(err)
@@ -124,6 +128,7 @@ func TestBugfix_MoveRelocatesDeletedLog(t *testing.T) {
 
 // #2 — RenameProject relocates the deleted-log sibling to the new name.
 func TestBugfix_RenameRelocatesDeletedLog(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBugfix_RenameRelocatesDeletedLog")()
 	s := newEmptyStorage(t)
 	if err := s.CreateProject("ns", "old"); err != nil {
 		t.Fatal(err)
@@ -144,6 +149,7 @@ func TestBugfix_RenameRelocatesDeletedLog(t *testing.T) {
 // #2 — leftover relocation bundles the index AND deleted-log siblings (not just the catalog),
 // so a repo-less leftover never strands one.
 func TestBugfix_LeftoverBundlesAllSiblings(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBugfix_LeftoverBundlesAllSiblings")()
 	s := newEmptyStorage(t)
 	if err := s.CreateProject("ns", "p"); err != nil {
 		t.Fatal(err)
@@ -171,6 +177,7 @@ func TestBugfix_LeftoverBundlesAllSiblings(t *testing.T) {
 // #3 (core, data-loss) — CleanOrphanedSibling REFUSES a live project's .deleted.db/.index.db/
 // .vector.db sibling (the live DB survives), but still cleans a genuine stray's every sibling.
 func TestBugfix_CleanRefusesLiveSiblingButCleansStray(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBugfix_CleanRefusesLiveSiblingButCleansStray")()
 	s := newEmptyStorage(t)
 	if err := s.CreateProject("ns", "maintenance"); err != nil {
 		t.Fatal(err)
@@ -216,6 +223,7 @@ func TestBugfix_CleanRefusesLiveSiblingButCleansStray(t *testing.T) {
 // --- dbBaseName known-kind vocabulary tests ---
 
 func TestDbBaseName_KnownKindVocabulary(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDbBaseName_KnownKindVocabulary")()
 	cases := []struct {
 		file     string
 		wantBase string
@@ -278,6 +286,7 @@ func TestDbBaseName_KnownKindVocabulary(t *testing.T) {
 // (vue.js, A.index, A.index.db, etc.) produce distinct, non-colliding sibling
 // filenames, and that no sibling filename can collide with any project directory.
 func TestDisambiguation_DottedProjectNames(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDisambiguation_DottedProjectNames")()
 	s := newEmptyStorage(t)
 
 	names := []string{"A", "A-index", "vue-js", "node-js", "socket-io"}
@@ -328,6 +337,7 @@ func TestDisambiguation_DottedProjectNames(t *testing.T) {
 // TestHealthCheck_DottedProjectNoFalseOrphan: a live project with a dotted name
 // and all four sibling DBs does NOT produce any orphaned entry.
 func TestHealthCheck_DottedProjectNoFalseOrphan(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHealthCheck_DottedProjectNoFalseOrphan")()
 	s := newEmptyStorage(t)
 	for _, name := range []string{"A", "A-index"} {
 		if err := s.CreateProject("ns", name); err != nil {

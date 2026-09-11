@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The operator's rung states TOKENS and spends at most that many BYTES, and an acceptance
@@ -33,6 +34,7 @@ import (
 // with it, and the endpoint is asked NOTHING: `seen()` is empty, which is what "the first
 // rung, so nothing below it is even asked" means in requests rather than in prose.
 func TestABoundPerRole_TheOperatorsTokenBoundIsSpentAtTheCeiling(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABoundPerRole_TheOperatorsTokenBoundIsSpentAtTheCeiling")()
 	t.Setenv("OPENAI_API_KEY", "test")
 	e := &askEndpoint{bytesPerToken: 4, maxTokens: 8192, window: 8192}
 	base := e.start(t)
@@ -42,7 +44,7 @@ func TestABoundPerRole_TheOperatorsTokenBoundIsSpentAtTheCeiling(t *testing.T) {
 	const stated = 1382
 	e.reset()
 	bound := deriveInputBound(&VectorIndexConfig{
-		Embedder: emb, Model: "asked", BaseURL: base, Provider: "openai", MaxInputTokens: stated})
+		Embedder: emb, Model: "asked", BaseURL: base, Provider: "openai", MaxInputTokens: stated}, 0)
 
 	assert.Equal(t, stated, bound.MaxBytes,
 		"the operator stated %d TOKENS and the bound is not that many bytes; a ratio or a margin was applied",
@@ -74,6 +76,7 @@ func TestABoundPerRole_TheOperatorsTokenBoundIsSpentAtTheCeiling(t *testing.T) {
 // safe against a backend that might have truncated — would index just as green, so a pin
 // that only checked readiness would pass under the design this item rejected.
 func TestABoundPerRole_AnAcceptedWidthIsUsedUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABoundPerRole_AnAcceptedWidthIsUsedUnchanged")()
 	// bytesPerToken 4 and a large context: every probe and every chunk is accepted.
 	e := &askEndpoint{bytesPerToken: 4, maxTokens: 1 << 20}
 	files := map[string]string{"a.md": plainDoc("alpha", 3, 40), "b.md": plainDoc("beta", 2, 30)}

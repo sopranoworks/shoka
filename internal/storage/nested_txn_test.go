@@ -1,5 +1,17 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the multi-second `time.After` in every select is a HANG bound on an in-process
+// handoff: a sweep goroutine reaching a channel, whose worst measured latency here is
+// testspan.InProcessLatency (81µs under -race), after at most one WAL drain, whose worst
+// measured value is storage.walDrainMeasured (9.581s, from 738 instrumented drains on
+// 2026-09-11). It cannot be reached by a slow pass, only by one that stopped, and no
+// recorded run has reached it.
+//
+// NOT A CEILING — a sub-second `time.After` that follows a negative check is how long the
+// test is willing to say the thing did NOT happen. That number is part of the subject.
+
 import (
 	"context"
 	"fmt"
@@ -10,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/recency"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // TestASearchDoesNotDeadlockAgainstAConcurrentWrite is the deadlock, made a test.
@@ -35,6 +48,7 @@ import (
 // It is a HANG and not a failure, so the assertion is a deadline: the work is done in a
 // goroutine and the test fails if it has not finished in time.
 func TestASearchDoesNotDeadlockAgainstAConcurrentWrite(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestASearchDoesNotDeadlockAgainstAConcurrentWrite")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
@@ -44,7 +58,7 @@ func TestASearchDoesNotDeadlockAgainstAConcurrentWrite(t *testing.T) {
 			"the beacon and the harbour and the lantern are all mentioned here", nil)
 		require.NoError(t, err)
 	}
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	done := make(chan struct{})
 	var wg sync.WaitGroup
@@ -91,5 +105,5 @@ func TestASearchDoesNotDeadlockAgainstAConcurrentWrite(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
-	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 )
 
 // A third benchmark, for the path the other two cannot reach.
@@ -40,7 +39,7 @@ func benchDegradedFixture(b *testing.B) *FSGitStorage {
 			b.Fatalf("write: %v", werr)
 		}
 	}
-	if !s.WaitForWAL(120 * time.Second) {
+	if !s.WaitForWAL(WALDrainCeiling) {
 		b.Fatal("WAL did not drain")
 	}
 	// No SetVectorConfig: this IS the fixture.

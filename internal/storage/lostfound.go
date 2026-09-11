@@ -65,6 +65,10 @@ func (s *FSGitStorage) StartLostFoundSweep(ctx context.Context, interval time.Du
 	}
 	go func() {
 		s.sweepAllProjects()
+		// CONFIGURED: `storage.lost_found.interval`. What the sweep looks for — a file
+		// written into the tree by something that is not Shoka — arrives on no schedule
+		// this code knows, so the cadence is the operator's. A non-positive value
+		// disables it above; there is no number in code to derive.
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {
@@ -82,7 +86,7 @@ func (s *FSGitStorage) StartLostFoundSweep(ctx context.Context, interval time.Du
 // for untracked content), then sweeps every project under the base directory.
 func (s *FSGitStorage) sweepAllProjects() {
 	s.lostFoundSweeps.Add(1) // one per pass: initial + each tick, distinct from per-file actions
-	s.WaitForWAL(2 * time.Minute)
+	s.WaitForWAL(walDrainCeilingSweep)
 	projects, _ := s.discoverProjects() // leftovers are relocated post-startup, not swept here
 	for _, p := range projects {
 		s.sweepProject(p.namespace, p.name)

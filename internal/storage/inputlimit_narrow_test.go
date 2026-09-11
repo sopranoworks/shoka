@@ -1,5 +1,16 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED. Every `context.WithTimeout` here bounds a wait for the in-process index worker to
+// finish embedding a fixture corpus against a stand-in embedder that answers immediately —
+// no network, no model. What it is really waiting for is a goroutine reaching a channel,
+// whose worst measured latency in this repository is testspan.InProcessLatency (81µs under
+// -race), plus the store's own WAL drain, whose worst measured value is
+// storage.walDrainMeasured (9.581s, from 738 instrumented drains on 2026-09-11). A minute is
+// 6.3 times that worst drain and it is a HANG bound, not a budget: a run that is merely slow
+// still finishes inside it, and no recorded run has reached it.
+
 import (
 	"context"
 	"crypto/sha256"
@@ -16,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/chunking"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -129,7 +141,7 @@ func narrowStore(t *testing.T, e *limitedEmbedder, files map[string]string) *FSG
 		_, err := s.WriteFileVersioned("ns", "proj", p, files[p], "")
 		require.NoError(t, err)
 	}
-	require.True(t, s.WaitForWAL(60*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 	s.SetVectorConfig(&VectorIndexConfig{Embedder: e, Model: "limited", Dimensions: 8})
 	return s
 }
@@ -154,6 +166,7 @@ func oversizedDoc(seed string, sections, lineBytes, lines int) string {
 // context is smaller than the derived bound assumes still indexes the project, because the
 // bound is re-derived from what the endpoint itself said.
 func TestVectorIndex_TheBoundFollowsTheEndpointsStatedLimit(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorIndex_TheBoundFollowsTheEndpointsStatedLimit")()
 	e := &limitedEmbedder{maxTokens: 120, bytesPerToken: 3, dims: 8}
 	files := map[string]string{
 		"a.md": oversizedDoc("alpha", 3, 60, 40),
@@ -223,6 +236,7 @@ func TestVectorIndex_TheBoundFollowsTheEndpointsStatedLimit(t *testing.T) {
 // converges slowly enough to exhaust `vectorNarrowAttempts`. Attributed, the first
 // correction is exact and one attempt is enough.
 func TestVectorIndex_TheNarrowingUsesTheLengthOfTheTextThatWasRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorIndex_TheNarrowingUsesTheLengthOfTheTextThatWasRefused")()
 	e := &limitedEmbedder{maxTokens: 100, bytesPerToken: 3, dims: 8}
 	files := map[string]string{"a.md": oversizedDoc("alpha", 6, 60, 7)}
 	s := narrowStore(t, e, files)
@@ -286,6 +300,7 @@ func TestVectorIndex_TheNarrowingUsesTheLengthOfTheTextThatWasRefused(t *testing
 // an eighth of the bound is still past what this endpoint takes, and the require below is
 // what says so rather than this comment.
 func TestVectorIndex_AnEndpointThatStatesNothingIsRetriedAndStillMayFail(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorIndex_AnEndpointThatStatesNothingIsRetriedAndStillMayFail")()
 	e := &limitedEmbedder{maxTokens: 60, bytesPerToken: 3, dims: 8, silent: true}
 	files := map[string]string{"a.md": oversizedDoc("alpha", 2, 60, 40)}
 	s := narrowStore(t, e, files)
@@ -354,6 +369,7 @@ var wFiveDocuments = []string{
 // that a particular tokenizer counts them a particular way. The real counts are in W's
 // report; none is written here.
 func TestVectorIndex_TheFiveDocumentsThatFailedAreStored(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorIndex_TheFiveDocumentsThatFailedAreStored")()
 	const root = "../../test_data/data/rohrpost/rohrpost-dev"
 	files := map[string]string{}
 	for _, rel := range wFiveDocuments {

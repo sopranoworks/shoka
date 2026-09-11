@@ -43,6 +43,10 @@ func (s *FSGitStorage) StartIndexSweep(ctx context.Context, interval time.Durati
 	go func() {
 		defer s.idxSweepWG.Done()
 		s.reconcileAllIndexes()
+		// CONFIGURED: `storage.index.interval`. The sweep is a safety net under a
+		// path that already maintains the index synchronously, so how often the net is
+		// checked is a deployment's call. A non-positive value disables it above; there
+		// is no number in code to derive.
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {
@@ -70,7 +74,7 @@ func (s *FSGitStorage) reconcileAllIndexes() {
 	// fix_links kick drain is a separate select case and does not call this, so
 	// kicks never inflate the sweep-run count.
 	s.idxSweepRuns.Add(1)
-	s.WaitForWAL(2 * time.Minute)
+	s.WaitForWAL(walDrainCeilingSweep)
 	projects, _ := s.discoverProjects() // leftovers are relocated post-startup, not swept here
 	for _, p := range projects {
 		s.reconcileIndex(p.namespace, p.name)

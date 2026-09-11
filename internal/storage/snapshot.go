@@ -17,6 +17,14 @@ import (
 // timeout is not fatal: the current HEAD is always a consistent immutable commit
 // even if a write is still un-drained, and a slightly-stale-but-consistent
 // backup beats none.
+//
+// DERIVED, and deliberately TIGHTER than walDrainCeilingSweep even though the consequence
+// of firing is the same kind of degradation. A snapshot is an operator waiting at a tool
+// call, not a background pass: the caller's own first-byte patience is 60 s (see
+// internal/config's callerFirstByteTimeout), and spending two minutes of it on the drain
+// alone would time the caller out before the archive was written. Thirty seconds is half of
+// that patience, leaving the other half for the tar, and it is still 3.1 times the slowest
+// drain ever measured here (storage.walDrainMeasured, 9.581 s).
 const snapshotWALDrain = 30 * time.Second
 
 // snapshotModTime is the fixed modification time stamped on every archive entry.

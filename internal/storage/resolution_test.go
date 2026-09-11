@@ -11,6 +11,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/doctime"
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/recency"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // How often step 2 runs, counted rather than claimed.
@@ -55,7 +56,7 @@ func resolutionFixture(t *testing.T, n int, dated, sameDay bool) *FSGitStorage {
 			"the beacon is mentioned here and nothing else is", nil)
 		require.NoError(t, err)
 	}
-	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	markComplete(t, s)
 	return s
 }
@@ -63,6 +64,7 @@ func resolutionFixture(t *testing.T, n int, dated, sameDay bool) *FSGitStorage {
 // TestStepTwoRunsOnlyWhereTheNameCannotAnswer is §4's measurement, and the number is the
 // claim.
 func TestStepTwoRunsOnlyWhereTheNameCannotAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStepTwoRunsOnlyWhereTheNameCannotAnswer")()
 	const docs = 50
 
 	t.Run("a dated corpus", func(t *testing.T) {
@@ -105,6 +107,7 @@ func TestStepTwoRunsOnlyWhereTheNameCannotAnswer(t *testing.T) {
 
 // TestAReferenceIsResolvedOnce is the write-once property, at the type.
 func TestAReferenceIsResolvedOnce(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAReferenceIsResolvedOnce")()
 	f := document.NewFileRef("plain.md")
 	_, found, ran := f.Resolved()
 	require.False(t, ran, "a fresh reference has not been resolved")
@@ -138,6 +141,7 @@ func TestAReferenceIsResolvedOnce(t *testing.T) {
 // TestTheRuleAnswersTheNameFirst pins the two steps at the one function, without a search
 // around them.
 func TestTheRuleAnswersTheNameFirst(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRuleAnswersTheNameFirst")()
 	s := resolutionFixture(t, 1, true, false)
 	landedAt(t, s, "2026-01-01-doc000.md", time.Date(2011, 5, 6, 7, 8, 9, 0, time.UTC))
 

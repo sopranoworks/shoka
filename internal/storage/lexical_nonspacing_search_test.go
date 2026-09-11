@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -49,12 +49,13 @@ func nsScore(t *testing.T, s *FSGitStorage, ns, proj, query, path string) (float
 // TestNonSpacingSearch_JapaneseFindsItsDocument is §3.1: the query returns the document
 // containing the text and not the unrelated ones, and the same query found nothing before.
 func TestNonSpacingSearch_JapaneseFindsItsDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNonSpacingSearch_JapaneseFindsItsDocument")()
 	s, ns, proj := nsProject(t)
 	// Text of the shape this corpus actually contains.
 	nsWrite(t, s, ns, proj, "ja.md", "# 設計概要\n\nタグによるフィルタ・検索が可能である。\n")
 	nsWrite(t, s, ns, proj, "other-ja.md", "# 別の文書\n\n注文の階層は三段までとする。\n")
 	nsWrite(t, s, ns, proj, "en.md", "# Design overview\n\nFiltering and search by tag is possible.\n")
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	const query = "フィルタ・検索"
 
@@ -102,11 +103,12 @@ func TestNonSpacingSearch_JapaneseFindsItsDocument(t *testing.T) {
 // TestNonSpacingSearch_PlantedThai is §3.2 and the test that matters most: it is what
 // distinguishes a property-based rule from a CJK-shaped one.
 func TestNonSpacingSearch_PlantedThai(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNonSpacingSearch_PlantedThai")()
 	s, ns, proj := nsProject(t)
 	nsWrite(t, s, ns, proj, "th.md", "# ระบบเอกสาร\n\nระบบค้นหาเอกสารของโครงการนี้ทำงานได้ดี\n")
 	nsWrite(t, s, ns, proj, "th-other.md", "# บันทึก\n\nการประชุมประจำสัปดาห์ถูกเลื่อนออกไป\n")
 	nsWrite(t, s, ns, proj, "en.md", "# Notes\n\nThe weekly meeting was postponed.\n")
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	const query = "ค้นหาเอกสาร" // "document search"
 	require.Empty(t, intersect(preTokenize(query), preTokenize("ระบบค้นหาเอกสารของโครงการนี้ทำงานได้ดี")),
@@ -127,11 +129,12 @@ func TestNonSpacingSearch_PlantedThai(t *testing.T) {
 // text in that script sits beside English, and an English query on the same document is
 // unaffected.
 func TestNonSpacingSearch_MixedDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNonSpacingSearch_MixedDocument")()
 	s, ns, proj := nsProject(t)
 	nsWrite(t, s, ns, proj, "mixed.md",
 		"# Handler design\n\nThe Handler agent is launched per Order. 実装はRohrpostが担当する。\n")
 	nsWrite(t, s, ns, proj, "plain.md", "# Other\n\nThe Order pipeline is unrelated to this.\n")
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	ja, ok := nsScore(t, s, ns, proj, "実装", "mixed.md")
 	require.True(t, ok, "the Japanese run inside a mostly-English document is indexed")
@@ -160,10 +163,11 @@ func intersect(a, b []string) []string {
 // TestNonSpacingSearch_ExactModeUnchanged is §3.6: mode:"exact" is substring matching and
 // must be byte-identical, since it never consulted the tokenizer.
 func TestNonSpacingSearch_ExactModeUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNonSpacingSearch_ExactModeUnchanged")()
 	s, ns, proj := nsProject(t)
 	nsWrite(t, s, ns, proj, "ja.md", "# 設計概要\n\nタグによるフィルタ・検索が可能である。\n")
 	nsWrite(t, s, ns, proj, "en.md", "# Design\n\nHandler agent per Order.\n")
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	for _, q := range []string{"フィルタ", "Handler", "Handler agent per Order", "nothing here"} {
 		// SearchFiles IS mode:"exact" — the substring path, which never consulted the

@@ -6,12 +6,12 @@ import (
 	"math"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -116,7 +116,7 @@ func pinRedundancyCorpus(t *testing.T) *FSGitStorage {
 			fmt.Sprintf("a separate matter entirely, subject %d, sharing nothing", j), pinDifferingVec(j))
 	}
 	s.concludeVectorPass("ns", "proj", 0, 0)
-	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	return s
 }
 
@@ -155,6 +155,7 @@ func pinRedundancyCorpus(t *testing.T) *FSGitStorage {
 // does, and the row list in its message is the inversion the message names — the least
 // relevant of the differing documents offered first.
 func TestTheAnswerIsNotThirtyWaysOfSayingOneThing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheAnswerIsNotThirtyWaysOfSayingOneThing")()
 	s := pinRedundancyCorpus(t)
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", pinRedundantQuery, "content", 30, "", "")
 	require.NoError(t, err)
@@ -238,6 +239,7 @@ const pinFusionMeaningQuery = "azimuthal quiescence"
 //	           contain "only-terms.md"
 //	    Messages: the term half's own first document reaches the rows
 func TestBothHalvesReachTheRowsAndNeitherOrderIsTheAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBothHalvesReachTheRowsAndNeitherOrderIsTheAnswer")()
 	const dims = 6
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
@@ -274,7 +276,7 @@ func TestBothHalvesReachTheRowsAndNeitherOrderIsTheAnswer(t *testing.T) {
 	index("both-c.md", 0.70, 4)
 	index("only-meaning.md", 0.98, 5)
 	s.concludeVectorPass("ns", "proj", 0, 0)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	fused, err := s.SearchFilesHybrid(ctx, "ns", "proj", pinFusionQuery, "content", 10, "", "")
 	require.NoError(t, err)
@@ -344,6 +346,7 @@ func TestBothHalvesReachTheRowsAndNeitherOrderIsTheAnswer(t *testing.T) {
 //	    Messages: the judge scored the retrieval's LAST document highest, so the answer
 //	              opens with it
 func TestTheJudgesChoiceOpensTheAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheJudgesChoiceOpensTheAnswer")()
 	const dims, docs = 10, 8
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
@@ -364,7 +367,7 @@ func TestTheJudgesChoiceOpensTheAnswer(t *testing.T) {
 				pinConeVec(dims, 2+i, 0.95-0.05*float64(i)))}))
 	}
 	s.concludeVectorPass("ns", "proj", 0, 0)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	require.Nil(t, s.rerankJudge(), "absent by default")
 	plain, err := s.SearchFilesHybrid(ctx, "ns", "proj", pinRedundantQuery, "content", 10, "", "")

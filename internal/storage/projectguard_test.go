@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,6 +27,7 @@ import (
 // that all five mutations funnel through the single checkWritable gate. Red before
 // the §2.1 guard (the write succeeds and leaves a leftover + orphan WAL entry).
 func TestProjectGuard_WritePathRejectsRepolessProject(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProjectGuard_WritePathRejectsRepolessProject")()
 	s, dir := newStore(t, Options{})
 	ctx := context.Background()
 	// No CreateProject: "ghost/maintenance" has no .git — it is not a project.
@@ -63,6 +64,7 @@ func TestProjectGuard_WritePathRejectsRepolessProject(t *testing.T) {
 // to the WAL worker. Red before the §2.2 guard (init re-adopts the leftover and
 // marks it dangerous).
 func TestProjectGuard_CatalogInitSkipsGitlessLeftover(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProjectGuard_CatalogInitSkipsGitlessLeftover")()
 	dir := t.TempDir()
 
 	// A real, git-backed project that must stay healthy.
@@ -71,7 +73,7 @@ func TestProjectGuard_CatalogInitSkipsGitlessLeftover(t *testing.T) {
 	require.NoError(t, s1.CreateProject("shoka", "maintenance"))
 	_, err = s1.Write(context.Background(), "sess", "shoka", "maintenance", "a.md", "real", nil)
 	require.NoError(t, err)
-	require.True(t, s1.WaitForWAL(10*time.Second), "WAL must drain before close")
+	require.True(t, s1.WaitForWAL(WALDrainCeiling), "WAL must drain before close")
 	require.NoError(t, s1.Close())
 
 	// The leftover: a directory tree with content but no .git, plus a stray

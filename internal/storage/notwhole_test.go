@@ -1,5 +1,16 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED. Every `context.WithTimeout` here bounds a wait for the in-process index worker to
+// finish embedding a fixture corpus against a stand-in embedder that answers immediately —
+// no network, no model. What it is really waiting for is a goroutine reaching a channel,
+// whose worst measured latency in this repository is testspan.InProcessLatency (81µs under
+// -race), plus the store's own WAL drain, whose worst measured value is
+// storage.walDrainMeasured (9.581s, from 738 instrumented drains on 2026-09-11). A minute is
+// 6.3 times that worst drain and it is a HANG bound, not a budget: a run that is merely slow
+// still finishes inside it, and no recorded run has reached it.
+
 import (
 	"context"
 	"errors"
@@ -13,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -121,7 +133,7 @@ func notWholeStore(t *testing.T, e *refusingEmbedder, files map[string]string) *
 		_, werr := s.WriteFileVersioned("ns", "proj", p, body, "")
 		require.NoError(t, werr)
 	}
-	require.True(t, s.WaitForWAL(60*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 	// The configuration is installed AFTER the writes, so nothing is enqueued by the
 	// write path and the sweep is the only thing that embeds. The one pin that is about
 	// the write path installs it first, deliberately.
@@ -163,6 +175,7 @@ func sweepOnce(t *testing.T, s *FSGitStorage) int {
 // subject — the wait returns, and it returns the shortfall — is untouched: it was never
 // about which exit ends the pass, only that every exit concludes.
 func TestAnAbortedSweepLetsTheWaiterGoAndSaysWhatItLeft(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnAbortedSweepLetsTheWaiterGoAndSaysWhatItLeft")()
 	files := notWholeDocs(5, nil)
 	e := &refusingEmbedder{dims: 4}
 	e.stopServing(errors.New("dial tcp 127.0.0.1:1: connect: connection refused"))
@@ -190,6 +203,7 @@ func TestAnAbortedSweepLetsTheWaiterGoAndSaysWhatItLeft(t *testing.T) {
 // endpoint being used — so the pass walks the whole corpus, hands every document in, and
 // concludes short by all of them.
 func TestAnEndpointThatRefusesEverythingStillFinishesThePass(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnEndpointThatRefusesEverythingStillFinishesThePass")()
 	files := notWholeDocs(5, nil)
 	s := notWholeStore(t, &refusingEmbedder{dims: 4}, files)
 
@@ -208,6 +222,7 @@ func TestAnEndpointThatRefusesEverythingStillFinishesThePass(t *testing.T) {
 // AJ §4: a project with one failed document is distinguishable from a whole one, at the
 // DOOR — not by calling a stage, and not by reading the log.
 func TestOneUnembeddableDocumentIsToldThroughTheDoor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOneUnembeddableDocumentIsToldThroughTheDoor")()
 	files := notWholeDocs(5, map[int]string{3: "quarantine"})
 	s := notWholeStore(t, &refusingEmbedder{dims: 4, refuse: "quarantine"}, files)
 
@@ -236,6 +251,7 @@ func TestOneUnembeddableDocumentIsToldThroughTheDoor(t *testing.T) {
 // AJ §4: the complement — a whole project is not marked short, so the fact above cannot be
 // satisfied by a field that is simply always set.
 func TestAWholeProjectIsNotMarkedShort(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAWholeProjectIsNotMarkedShort")()
 	files := notWholeDocs(5, nil)
 	s := notWholeStore(t, &refusingEmbedder{dims: 4, refuse: "never-written-anywhere"}, files)
 
@@ -260,6 +276,7 @@ func TestAWholeProjectIsNotMarkedShort(t *testing.T) {
 // is told — which is the deployment's case, where the sweep is periodic and every pass
 // meets the same document.
 func TestASecondPassOverTheSameFailureTellsACallerTheSameThing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestASecondPassOverTheSameFailureTellsACallerTheSameThing")()
 	for _, tc := range []struct {
 		name  string
 		mark  map[int]string
@@ -299,6 +316,7 @@ func TestASecondPassOverTheSameFailureTellsACallerTheSameThing(t *testing.T) {
 // claim: a number that never changes satisfies it too. This is the arm that fails if a
 // pass concludes once and then keeps its first answer.
 func TestWhenTheFailingDocumentLeavesTheCorpusTheNextPassSaysWhole(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWhenTheFailingDocumentLeavesTheCorpusTheNextPassSaysWhole")()
 	files := notWholeDocs(5, map[int]string{3: "quarantine"})
 	s := notWholeStore(t, &refusingEmbedder{dims: 4, refuse: "quarantine"}, files)
 	require.Equal(t, 1, sweepOnce(t, s), "the first pass must leave the index short")
@@ -306,7 +324,7 @@ func TestWhenTheFailingDocumentLeavesTheCorpusTheNextPassSaysWhole(t *testing.T)
 	// The document the endpoint would not take is removed from the project. It is not
 	// one of this project's documents any more, so the index is not short of it.
 	require.NoError(t, s.Delete(context.Background(), "sess", "ns", "proj", "note3.md", nil))
-	require.True(t, s.WaitForWAL(60*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 
 	s.reconcileAllVectors(context.Background())
 
@@ -321,6 +339,7 @@ func TestWhenTheFailingDocumentLeavesTheCorpusTheNextPassSaysWhole(t *testing.T)
 // pass, and it is counted where it happens rather than at the next sweep — which, on a
 // store whose sweep interval is 0, never comes.
 func TestADocumentThatFailsOnTheWritePathIsCountedToo(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestADocumentThatFailsOnTheWritePathIsCountedToo")()
 	files := notWholeDocs(4, nil)
 	e := &refusingEmbedder{dims: 4, refuse: "quarantine"}
 	s := notWholeStore(t, e, files)

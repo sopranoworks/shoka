@@ -27,10 +27,10 @@ import (
 	"context"
 	"sort"
 	"testing"
-	"time"
 
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -77,7 +77,7 @@ func bandFixture(t *testing.T) *FSGitStorage {
 		t.Logf("FIXTURE %s cosine to the query: %.4f", d.path, cos)
 	}
 	s.concludeVectorPass("ns", "proj", 0, 0)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	markComplete(t, s)
 	return s
 }
@@ -99,6 +99,7 @@ func bandRows(t *testing.T, s *FSGitStorage, band search.Band) []string {
 // TestABandIsTheCallersAndLooseAdmitsWhatStrongDoesNot: strong ⊂ normal ⊂ loose, strictly
 // at each step on this fixture, through the door.
 func TestABandIsTheCallersAndLooseAdmitsWhatStrongDoesNot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABandIsTheCallersAndLooseAdmitsWhatStrongDoesNot")()
 	s := bandFixture(t)
 	strong := bandRows(t, s, search.BandStrong)
 	normal := bandRows(t, s, search.BandNormal)
@@ -117,6 +118,7 @@ func TestABandIsTheCallersAndLooseAdmitsWhatStrongDoesNot(t *testing.T) {
 // one question, row for row. That is what makes the default a property of the type rather
 // than of whichever caller remembered to fill the field in.
 func TestARequestThatNamesNoBandIsARequestAtNormal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestARequestThatNamesNoBandIsARequestAtNormal")()
 	s := bandFixture(t)
 	require.Equal(t, bandRows(t, s, search.BandNormal), bandRows(t, s, search.Band("")),
 		"a question that names no band is a question at normal")
@@ -127,6 +129,7 @@ func TestARequestThatNamesNoBandIsARequestAtNormal(t *testing.T) {
 // exactly what the band it asks at returns — and if somebody gives it a different one,
 // this goes red naming the two sets.
 func TestSearchFilesHybridStillAsksAtNormal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHybridStillAsksAtNormal")()
 	s := bandFixture(t)
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
 	require.NoError(t, err)

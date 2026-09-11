@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +20,7 @@ func writeDrainP(t *testing.T, s *FSGitStorage, ns, proj, path, content string) 
 	if _, err := s.Write(context.Background(), "", ns, proj, path, content, nil); err != nil {
 		t.Fatalf("write %s/%s/%s: %v", ns, proj, path, err)
 	}
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(WALDrainCeiling) {
 		t.Fatalf("WAL did not drain")
 	}
 }
@@ -42,6 +43,7 @@ func hasTempLeftover(t *testing.T, dir string) bool {
 // TestSnapshotProjectToDir_Single — writes <output>/<ns>/<proj>/<ts>.tar.gz,
 // matching the HEAD tree; no temp file remains.
 func TestSnapshotProjectToDir_Single(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSnapshotProjectToDir_Single")()
 	s := newTestStorage(t)
 	writeDrainP(t, s, "ns", "proj", "a.md", "alpha\n")
 	writeDrainP(t, s, "ns", "proj", "dir/b.txt", "bravo\n")
@@ -68,6 +70,7 @@ func TestSnapshotProjectToDir_Single(t *testing.T) {
 // TestSnapshotProjectToDir_AtomicNoPartialOnFailure — a failure (an already-
 // cancelled ctx aborting SnapshotProject) leaves NO final .tar.gz and NO temp.
 func TestSnapshotProjectToDir_AtomicNoPartialOnFailure(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSnapshotProjectToDir_AtomicNoPartialOnFailure")()
 	s := newTestStorage(t)
 	writeDrainP(t, s, "ns", "proj", "a.md", "alpha\n")
 	out := t.TempDir()
@@ -88,6 +91,7 @@ func TestSnapshotProjectToDir_AtomicNoPartialOnFailure(t *testing.T) {
 // TestSnapshotScope_NamespaceFanout — a namespace with ≥2 projects yields an
 // archive per project; .shoka-lostfound / non-projects are excluded.
 func TestSnapshotScope_NamespaceFanout(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSnapshotScope_NamespaceFanout")()
 	s, base := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "p1"))
 	require.NoError(t, s.CreateProject("ns", "p2"))
@@ -115,6 +119,7 @@ func TestSnapshotScope_NamespaceFanout(t *testing.T) {
 // TestSnapshotScope_WholeStoreResilient — ≥2 namespaces; one project's failure
 // (its output path is blocked by a pre-existing file) does NOT abort the rest.
 func TestSnapshotScope_WholeStoreResilient(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSnapshotScope_WholeStoreResilient")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns1", "a"))
 	require.NoError(t, s.CreateProject("ns2", "b"))
@@ -172,6 +177,7 @@ func remainingNames(t *testing.T, dir string) []string {
 
 // TestPruneSnapshots_Count — keepCount=N over N+2 snapshots ⇒ the N newest remain.
 func TestPruneSnapshots_Count(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPruneSnapshots_Count")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	out := t.TempDir()
@@ -199,6 +205,7 @@ func TestPruneSnapshots_Count(t *testing.T) {
 
 // TestPruneSnapshots_Age — maxAge removes only the too-old snapshots.
 func TestPruneSnapshots_Age(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPruneSnapshots_Age")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	out := t.TempDir()
@@ -218,6 +225,7 @@ func TestPruneSnapshots_Age(t *testing.T) {
 
 // TestPruneSnapshots_Safety — non-snapshot files are NEVER deleted.
 func TestPruneSnapshots_Safety(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPruneSnapshots_Safety")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	out := t.TempDir()
@@ -244,6 +252,7 @@ func TestPruneSnapshots_Safety(t *testing.T) {
 // TestSnapshotScope_CtxCancel — an already-cancelled context stops the fan-out
 // cleanly, returning the ctx error and (here) no partial results.
 func TestSnapshotScope_CtxCancel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSnapshotScope_CtxCancel")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "p1"))
 	require.NoError(t, s.CreateProject("ns", "p2"))

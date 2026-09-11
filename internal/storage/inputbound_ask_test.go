@@ -1,5 +1,16 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED. Every `context.WithTimeout` here bounds a wait for the in-process index worker to
+// finish embedding a fixture corpus against a stand-in embedder that answers immediately —
+// no network, no model. What it is really waiting for is a goroutine reaching a channel,
+// whose worst measured latency in this repository is testspan.InProcessLatency (81µs under
+// -race), plus the store's own WAL drain, whose worst measured value is
+// storage.walDrainMeasured (9.581s, from 738 instrumented drains on 2026-09-11). A minute is
+// 6.3 times that worst drain and it is a HANG bound, not a budget: a run that is merely slow
+// still finishes inside it, and no recorded run has reached it.
+
 import (
 	"context"
 	"crypto/sha256"
@@ -20,6 +31,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The bound is ASKED FOR, not guessed at (2026-09-02, open.md AC).
@@ -230,10 +242,10 @@ func askedStore(t *testing.T, e *askEndpoint, files map[string]string) (*FSGitSt
 		_, werr := s.WriteFileVersioned("ns", "proj", p, body, "")
 		require.NoError(t, werr)
 	}
-	require.True(t, s.WaitForWAL(60*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 
 	cfg := &VectorIndexConfig{Embedder: emb, Model: "asked", Dimensions: 8, BaseURL: base, Provider: "openai"}
-	bound := deriveInputBound(cfg)
+	bound := deriveInputBound(cfg, 0)
 	e.reset()
 	s.SetVectorConfig(cfg)
 	require.Equal(t, bound.MaxBytes, s.vectorMaxBytes(),
@@ -281,6 +293,7 @@ func indexes(t *testing.T, s *FSGitStorage, files map[string]string) {
 // AC §5, shape one: an endpoint that states its limit in metadata. The bound follows it, and
 // nothing is sent to be embedded to find that out.
 func TestInputBound_AnEndpointThatStatesItsLimitInMetadata(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInputBound_AnEndpointThatStatesItsLimitInMetadata")()
 	e := &askEndpoint{bytesPerToken: 4, maxTokens: 300, window: 300}
 	files := map[string]string{"a.md": plainDoc("alpha", 3, 12), "b.md": plainDoc("bravo", 2, 20)}
 	s, bound := askedStore(t, e, files)
@@ -300,6 +313,7 @@ func TestInputBound_AnEndpointThatStatesItsLimitInMetadata(t *testing.T) {
 // bound follows the refusal, and NO DOCUMENT is refused on the way — which is the whole
 // difference between this and W.
 func TestInputBound_AnEndpointThatStatesNothingUntilItIsAsked(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInputBound_AnEndpointThatStatesNothingUntilItIsAsked")()
 	e := &askEndpoint{bytesPerToken: 4, maxTokens: 300}
 	files := map[string]string{"a.md": plainDoc("alpha", 3, 12), "b.md": plainDoc("bravo", 2, 20)}
 	s, bound := askedStore(t, e, files)
@@ -324,6 +338,7 @@ func TestInputBound_AnEndpointThatStatesNothingUntilItIsAsked(t *testing.T) {
 // carrying neither number. It still indexes, because accept-or-refuse is a signal every
 // endpoint gives and the probe converges on it.
 func TestInputBound_AProjectIndexesAgainstAnEndpointThatStatesNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInputBound_AProjectIndexesAgainstAnEndpointThatStatesNothing")()
 	e := &askEndpoint{bytesPerToken: 4, maxTokens: 500, silent: true}
 	// Sections wider than this endpoint takes, so that the bound is what decides whether
 	// the project indexes. At the resting width their indexes are the sections whole and
@@ -370,6 +385,7 @@ func TestInputBound_AProjectIndexesAgainstAnEndpointThatStatesNothing(t *testing
 // the bound is the blind one it would have been — and the failure carries the endpoint's own
 // words rather than a bound derived from them.
 func TestInputBound_AnEndpointThatRefusesEvenTheSmallestProbe(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInputBound_AnEndpointThatRefusesEvenTheSmallestProbe")()
 	e := &askEndpoint{bytesPerToken: 4, maxTokens: 0, silent: true}
 	files := map[string]string{"a.md": plainDoc("alpha", 2, 8)}
 	s, bound := askedStore(t, e, files)
@@ -391,6 +407,7 @@ func TestInputBound_AnEndpointThatRefusesEvenTheSmallestProbe(t *testing.T) {
 // A status that states a DIFFERENT problem stops the probe instead of narrowing it. Asking
 // again with half the text would spend another request to be told the same thing.
 func TestInputBound_AProbeDoesNotNarrowOnAProblemThatIsNotSize(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInputBound_AProbeDoesNotNarrowOnAProblemThatIsNotSize")()
 	e := &askEndpoint{bytesPerToken: 4, maxTokens: 300, authFail: true}
 	_, bound := askedStore(t, e, map[string]string{"a.md": plainDoc("alpha", 1, 4)})
 
@@ -403,14 +420,15 @@ func TestInputBound_AProbeDoesNotNarrowOnAProblemThatIsNotSize(t *testing.T) {
 // only where the name is a stable identifier. This is the branch AC §2 removed, and removing
 // it must not have removed the answer.
 func TestInputBound_ThePublishedNameStillAnswersForAManagedAPI(t *testing.T) {
-	managed := deriveInputBound(&VectorIndexConfig{Model: "text-embedding-3-large"})
+	defer testspan.Open(t, testspan.Assert, "TestInputBound_ThePublishedNameStillAnswersForAManagedAPI")()
+	managed := deriveInputBound(&VectorIndexConfig{Model: "text-embedding-3-large"}, 0)
 	assert.Equal(t, llm.InputSourceTable, managed.Source)
 	assert.Equal(t, 8191, managed.Tokens)
 	assert.Equal(t, boundBytes(8191), managed.MaxBytes)
 
 	// The same NAME on an endpoint whose names are not stable identifiers is not a
 	// lookup. It has no embedder to ask either, so it falls where it always fell.
-	local := deriveInputBound(&VectorIndexConfig{Model: "text-embedding-3-large", EndpointKind: "local"})
+	local := deriveInputBound(&VectorIndexConfig{Model: "text-embedding-3-large", EndpointKind: "local"}, 0)
 	assert.Equal(t, llm.InputSourceFallback, local.Source)
 	assert.Equal(t, boundBytes(llm.RestingInputTokens()), local.MaxBytes)
 
@@ -421,7 +439,7 @@ func TestInputBound_ThePublishedNameStillAnswersForAManagedAPI(t *testing.T) {
 	// ceiling: 512 tokens is 512 bytes. This line asserted 1382 until 2026-09-05, when
 	// the ratio converted it; it asserted 512 with `Tokens` ZERO for the few hours the
 	// key was spelled in bytes and nothing had stated a token count.
-	set := deriveInputBound(&VectorIndexConfig{Model: "text-embedding-3-large", MaxInputTokens: 512})
+	set := deriveInputBound(&VectorIndexConfig{Model: "text-embedding-3-large", MaxInputTokens: 512}, 0)
 	assert.Equal(t, llm.InputSourceConfig, set.Source)
 	assert.Equal(t, 512, set.MaxBytes)
 	assert.Equal(t, 512, set.Tokens,

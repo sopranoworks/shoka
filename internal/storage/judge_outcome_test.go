@@ -7,12 +7,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // What a gate can — and cannot — establish about the ranking judge from the door.
@@ -97,6 +97,7 @@ func (l *judgeLog) hybrid() []judgeLogRecord {
 //	    --- FAIL: .../no_judge_configured_says_nothing_and_the_answer_is_the_fusions
 //	        Error: Should be empty, but was [...]
 func TestAStoppedJudgeIsToldApartFromNoJudgeAtAll(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAStoppedJudgeIsToldApartFromNoJudgeAtAll")()
 	const dims, docs = 10, 8
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
@@ -120,7 +121,7 @@ func TestAStoppedJudgeIsToldApartFromNoJudgeAtAll(t *testing.T) {
 				pinConeVec(dims, 2+i, 0.95-0.05*float64(i)))}))
 	}
 	s.concludeVectorPass("ns", "proj", 0, 0)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	// One question, asked through the real door, with the log cleared first so every
 	// record collected belongs to this search.

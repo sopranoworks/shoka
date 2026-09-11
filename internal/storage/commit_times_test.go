@@ -1,5 +1,17 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the multi-second `time.After` in every select is a HANG bound on an in-process
+// handoff: a sweep goroutine reaching a channel, whose worst measured latency here is
+// testspan.InProcessLatency (81µs under -race), after at most one WAL drain, whose worst
+// measured value is storage.walDrainMeasured (9.581s, from 738 instrumented drains on
+// 2026-09-11). It cannot be reached by a slow pass, only by one that stopped, and no
+// recorded run has reached it.
+//
+// NOT A CEILING — a sub-second `time.After` that follows a negative check is how long the
+// test is willing to say the thing did NOT happen. That number is part of the subject.
+
 import (
 	"context"
 	"os"
@@ -11,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // newCommitTimesFixture is newTestStorage with the base dir exposed, so tests
@@ -53,6 +66,7 @@ func headCommitDate(t *testing.T, s *FSGitStorage) time.Time {
 // The commit-land hook records the landed commit's instant, and it is the SAME
 // instant the git signature carries — one now, two copies, exact equality.
 func TestCommitLandRecordsThePathsInstant(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCommitLandRecordsThePathsInstant")()
 	s, _ := newCommitTimesFixture(t)
 	_, err := s.WriteFileVersioned("ns", "proj", "a.md", "v1", "")
 	require.NoError(t, err)
@@ -81,6 +95,7 @@ func TestCommitLandRecordsThePathsInstant(t *testing.T) {
 // record-vs-walk equality the whole change rests on. The fixture exercises
 // write, rewrite, move and a never-committed path.
 func TestLastCommitTimesMatchesTheWalkOnLivePaths(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLastCommitTimesMatchesTheWalkOnLivePaths")()
 	s, dir := newCommitTimesFixture(t)
 	_, err := s.WriteFileVersioned("ns", "proj", "a.md", "v1", "")
 	require.NoError(t, err)
@@ -111,6 +126,7 @@ func TestLastCommitTimesMatchesTheWalkOnLivePaths(t *testing.T) {
 // .git renamed away, present paths still answer from the record and a
 // never-committed path is absent — with no walk, because no walk is possible.
 func TestMarkedProjectAnswersWithoutGit(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMarkedProjectAnswersWithoutGit")()
 	s, dir := newCommitTimesFixture(t)
 	_, err := s.WriteFileVersioned("ns", "proj", "a.md", "v1", "")
 	require.NoError(t, err)
@@ -133,6 +149,7 @@ func TestMarkedProjectAnswersWithoutGit(t *testing.T) {
 // A delete drops the record; a move retires the source and stamps the
 // destination with the move commit's instant.
 func TestDeleteDropsAndMoveRedirectsTheRecord(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeleteDropsAndMoveRedirectsTheRecord")()
 	s, _ := newCommitTimesFixture(t)
 	_, err := s.WriteFileVersioned("ns", "proj", "a.md", "v1", "")
 	require.NoError(t, err)
@@ -158,6 +175,7 @@ func TestDeleteDropsAndMoveRedirectsTheRecord(t *testing.T) {
 // An identical rewrite lands no commit (commitEntry's newTree == baseTree
 // early return), so the recorded instant must not move.
 func TestIdenticalRewriteLeavesTheInstantUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIdenticalRewriteLeavesTheInstantUnchanged")()
 	s, _ := newCommitTimesFixture(t)
 	_, err := s.WriteFileVersioned("ns", "proj", "a.md", "same", "")
 	require.NoError(t, err)
@@ -180,6 +198,7 @@ func TestIdenticalRewriteLeavesTheInstantUnchanged(t *testing.T) {
 // commit removed it is decided-but-not-recorded, so the rebuilt record covers
 // live paths — the same shape the land hook maintains.
 func TestBackfillSkipsPathsWhoseNewestTouchRemovedThem(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBackfillSkipsPathsWhoseNewestTouchRemovedThem")()
 	s, dir := newCommitTimesFixture(t)
 	_, err := s.WriteFileVersioned("ns", "proj", "gone.md", "v1", "")
 	require.NoError(t, err)
@@ -216,6 +235,7 @@ func TestBackfillSkipsPathsWhoseNewestTouchRemovedThem(t *testing.T) {
 // marker, and the next read backfills from git, deriving the recovery
 // commit's instant. This pins that mechanism end to end.
 func TestRecoveryCommitIsCovered(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRecoveryCommitIsCovered")()
 	s, dir := newCommitTimesFixture(t)
 	_, err := s.WriteFileVersioned("ns", "proj", "a.md", "v1", "")
 	require.NoError(t, err)
@@ -254,6 +274,7 @@ func TestRecoveryCommitIsCovered(t *testing.T) {
 // is the two SOURCES agreeing and not where the rule lives) — fed once from the
 // record and once from the walk.
 func TestSearchOrdersIdenticallyFromRecordAndWalk(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchOrdersIdenticallyFromRecordAndWalk")()
 	s, dir := newCommitTimesFixture(t)
 	paths := []string{"alpha.md", "beta.md", "gamma.md", "delta.md"}
 	for _, p := range paths {

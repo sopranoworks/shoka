@@ -31,6 +31,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -53,6 +54,7 @@ var revertedStopWords = []string{
 
 // TestNoQueryTermIsDroppedForBeingACommonWord is the standing §11 check.
 func TestNoQueryTermIsDroppedForBeingACommonWord(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoQueryTermIsDroppedForBeingACommonWord")()
 	// A corpus that uses every one of them, so "the term is absent" cannot be confused
 	// with "the term was filtered".
 	body := "# Note\n\n" + strings.Join(revertedStopWords, " ") + "\n\nThe scheduler retries a failed job.\n"
@@ -83,7 +85,22 @@ func TestNoQueryTermIsDroppedForBeingACommonWord(t *testing.T) {
 // survives into the statistics, but that a search on nothing but function words still
 // retrieves. A filter applied later — in the searcher rather than the tokenizer — would
 // pass the test above and fail this one.
+//
+// # Its wiring was wrong and is corrected, 2026-09-09
+//
+// It asserted through QueryTermStats, which reports a query's terms with their df and idf.
+// That is an instrument for a reader, not the retrieval: it can say every term is present
+// while the search that would use them returns nothing, and after the flag landed that is
+// exactly what it would have done — "what is this for" is four ordinary terms, and a term
+// half with no terms yields the empty set in silence. The test would have stayed green over
+// a violated specification. never.md: a test asserts the specification, not what the code
+// does; break the wiring, not the function.
+//
+// So it asserts through the RETRIEVAL now. The statistics half is kept — it is a real
+// assertion and the test above does not make it for this query — and the retrieval half is
+// added beneath it, which is the thing §11 actually says.
 func TestACommonWordStillFindsTheDocumentThatHasIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestACommonWordStillFindsTheDocumentThatHasIt")()
 	s := idfProject(t, map[string]string{
 		"has.md": "# Has\n\nWhat is this for, and how does it work?\n",
 		"not.md": "# Not\n\nBeekeeping notes; orchard rotation; kiln temperatures.\n",
@@ -95,4 +112,40 @@ func TestACommonWordStillFindsTheDocumentThatHasIt(t *testing.T) {
 		assert.Truef(t, tm.Present, "%q is in has.md and the statistics say it is absent", tm.Term)
 		assert.Equalf(t, 1, tm.DF, "%q is in exactly one of the two documents", tm.Term)
 	}
+
+	// The half that decides. Every term of this question is ordinary, so the derived
+	// content list is empty and falls back to the whole question — which is the only
+	// reading under which §11 holds observationally, because for an all-ordinary question
+	// "dropped from the requirement" and "dropped by name from the search" are the same
+	// behaviour.
+	found := termsOf(t, s, "ns", "proj", "what is this for")
+	require.Equal(t, 1, found.Len(),
+		"a search on nothing but function words still retrieves the document that has them")
+	for cd := range found.All() {
+		assert.Equal(t, "has.md", cd.Key())
+	}
+}
+
+// TestAQuestionOfContentWordsSearchesOnThoseAlone is the other side of the same rule, and
+// it is what the fallback above must not swallow: when a question HAS content words, the
+// ordinary ones do not decide anything.
+//
+// A document holding only the question's function words scores zero for them and is not
+// returned; the document holding its subject is.
+func TestAQuestionOfContentWordsSearchesOnThoseAlone(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAQuestionOfContentWordsSearchesOnThoseAlone")()
+	s := idfProject(t, map[string]string{
+		"subject.md": "# Subject\n\nThe retention policy for the audit trail is annual.\n",
+		"grammar.md": "# Grammar\n\nWhat is the thing for, and is it the one that was here?\n",
+	})
+
+	found := termsOf(t, s, "ns", "proj", "what is the retention policy for the audit trail")
+	seen := map[string]bool{}
+	for cd := range found.All() {
+		seen[cd.Key()] = true
+	}
+	assert.True(t, seen["subject.md"], "the document holding the question's subject is found")
+	assert.False(t, seen["grammar.md"],
+		"the document holding only its function words is not: those words are not what the "+
+			"question is about, and the term half no longer scores on them")
 }

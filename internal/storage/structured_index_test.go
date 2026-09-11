@@ -1,5 +1,16 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED. Every `context.WithTimeout` here bounds a wait for the in-process index worker to
+// finish embedding a fixture corpus against a stand-in embedder that answers immediately —
+// no network, no model. What it is really waiting for is a goroutine reaching a channel,
+// whose worst measured latency in this repository is testspan.InProcessLatency (81µs under
+// -race), plus the store's own WAL drain, whose worst measured value is
+// storage.walDrainMeasured (9.581s, from 738 instrumented drains on 2026-09-11). A minute is
+// 6.3 times that worst drain and it is a HANG bound, not a budget: a run that is merely slow
+// still finishes inside it, and no recorded run has reached it.
+
 import (
 	"context"
 	"strings"
@@ -10,6 +21,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // A JSON and a YAML document each divide as their note says, through the real write
@@ -18,6 +30,7 @@ import (
 // offset. reports/progress/2026-09-06-dividing-json-and-yaml.md §1;
 // reports/progress/2026-09-06-growth-stops-at-a-structured-chunk.md §2.
 func TestStructured_AProjectOfJSONAndYAMLIndexesClosedChunks(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStructured_AProjectOfJSONAndYAMLIndexesClosedChunks")()
 	e := &limitedEmbedder{maxTokens: 4000, bytesPerToken: 3, dims: 8}
 	// The YAML holds every shape of unit: elements with head comments, and a trailing
 	// comment run with no key path, whose first window begins at its first retained

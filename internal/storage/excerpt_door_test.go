@@ -1,5 +1,16 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED. Every `context.WithTimeout` here bounds a wait for the in-process index worker to
+// finish embedding a fixture corpus against a stand-in embedder that answers immediately —
+// no network, no model. What it is really waiting for is a goroutine reaching a channel,
+// whose worst measured latency in this repository is testspan.InProcessLatency (81µs under
+// -race), plus the store's own WAL drain, whose worst measured value is
+// storage.walDrainMeasured (9.581s, from 738 instrumented drains on 2026-09-11). A minute is
+// 6.3 times that worst drain and it is a HANG bound, not a budget: a run that is merely slow
+// still finishes inside it, and no recorded run has reached it.
+
 import (
 	"context"
 	"strings"
@@ -9,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/chunking"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The excerpt grows toward the higher-scoring neighbour, through the door (2026-09-06,
@@ -26,6 +38,7 @@ import (
 // context (makeSnippet, ±100 runes), which is a different thing from the excerpt and is
 // not this pin's, so the questions are phrases the document never holds verbatim.
 func TestExcerpt_TheWinnersTextReachesTheRow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExcerpt_TheWinnersTextReachesTheRow")()
 	s, _, files := windowedProject(t)
 	ctx := context.Background()
 	doc := files["long.md"]
@@ -82,6 +95,7 @@ func head(s string, n int) string {
 // being a substring; the walk across sections is pinned on the chunk
 // (pkg/document) and over real chunks (internal/chunking).
 func TestExcerpt_MarkdownCrossesThePartBoundary(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExcerpt_MarkdownCrossesThePartBoundary")()
 	e := &limitedEmbedder{maxTokens: 4000, bytesPerToken: 3, dims: 8}
 	long := strings.Repeat("The long paragraph carries the argument the short one only names. ", 8)
 	doc := "# Doc\n\nAn introduction.\n\nOne line, and the cap is far away.\n\n" + long + "\n"

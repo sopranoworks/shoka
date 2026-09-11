@@ -78,9 +78,20 @@ func (s *FSGitStorage) SetVectorConfig(cfg *VectorIndexConfig) {
 		identity string
 		kind     string
 	)
+	var endpoint endpointIdentity
 	if cfg != nil {
-		bound = deriveInputBound(cfg)
+		// The identity first, because the remembered limit is looked up BY it, and the
+		// bound last, because rung 2 is that lookup. The order is the ladder's: what is
+		// already known about this endpoint is asked for before the endpoint is asked
+		// anything, which is what makes a restart cost no refusals.
 		identity, kind = deriveModelIdentity(cfg)
+		endpoint = endpointIdentity{
+			Provider:      cfg.Provider,
+			BaseURL:       cfg.BaseURL,
+			Model:         cfg.Model,
+			ModelIdentity: identity,
+		}
+		bound = deriveInputBound(cfg, s.rememberedInputLimit(endpoint))
 	}
 
 	var unknownIdentity string
@@ -89,6 +100,7 @@ func (s *FSGitStorage) SetVectorConfig(cfg *VectorIndexConfig) {
 	s.vecConfig = cfg
 	if cfg != nil {
 		s.vecMaxBytes = bound.MaxBytes
+		s.vecEndpoint = endpoint
 		s.vecCond = BuildConditions{
 			SchemaVersion:     vectorindex.CurrentSchemaVersion,
 			Model:             cfg.Model,
@@ -148,6 +160,73 @@ func (s *FSGitStorage) vectorMaxBytes() int {
 	s.vecMu.Lock()
 	defer s.vecMu.Unlock()
 	return s.vecMaxBytes
+}
+
+// adoptStatedInputLimit takes a limit the endpoint stated in a refusal and makes it the
+// BOUND — what every file cut after this one is cut at, on every project this deployment
+// serves, and what the next start begins with.
+//
+// # It is the endpoint's number and it is adopted whole
+//
+// Nothing is multiplied by anything. The endpoint said tokens; the ceiling that every
+// rung of deriveInputBound uses says that at most N bytes is at most N tokens, so N
+// tokens becomes N bytes and there is no ratio, no margin and no table anywhere on this
+// path. What the refusal said is what the bound is.
+//
+// # It only ever DESCENDS
+//
+// A stated limit that is not narrower than the bound in force changes nothing and is not
+// written down. That is not caution, it is the ceiling: a bound of B bytes already
+// satisfies any limit of B tokens or more, so there is nothing to correct, and widening
+// on the strength of a refusal would be reading a complaint as permission. Every
+// correction in this design descends and nothing ascends (llm.RestingInputTokens), and
+// this is that rule at the one place a number arrives from outside.
+//
+// # What happens to work already in flight
+//
+// Nothing is recalled and nothing is re-sent. The files whose requests the dispatcher is
+// already holding were cut at the old bound and are finished at it; the refused file's
+// own rescue has already run (embedNarrowed, which this is deliberately called AFTER, so
+// that what happens to a refused file is exactly what happened to it before this
+// existed). What changes is the next call to vectorSubmit, which reads vectorMaxBytes
+// per file.
+//
+// The vectors already WRITTEN at the old bound are a different matter, and they are not
+// this function's decision: max_bytes is a build condition, so lowering it makes every
+// stored chunk's conditions stale and the next sweep's storedBuildConditions.firstDiff
+// discards those stores and rebuilds them — at the new bound, against an endpoint that
+// no longer refuses. That is the existing rule for a changed bound, applied to a bound
+// that changed itself, and it is why the corpus-level cost of a wrong first guess is one
+// rebuild rather than one refusal per file per sweep for ever.
+//
+// # It is not a parse
+//
+// The number comes from llm.InputLimitFrom, which reads two named JSON fields and no
+// prose, and returns nil for every shape it does not recognise — in which case this does
+// nothing at all and the bound stands. No vendor is branched on and no message is read.
+func (s *FSGitStorage) adoptStatedInputLimit(err error) {
+	lim := llm.InputLimitFrom(err)
+	if lim == nil || lim.MaxTokens <= 0 {
+		return
+	}
+	// The same ceiling every rung of the ladder converts by, called and not restated.
+	adopted := bytesFor(lim.MaxTokens)
+	s.vecMu.Lock()
+	if s.vecConfig == nil || adopted.MaxBytes >= s.vecMaxBytes {
+		s.vecMu.Unlock()
+		return
+	}
+	was := s.vecMaxBytes
+	s.vecMaxBytes = adopted.MaxBytes
+	s.vecCond.MaxBytes = s.vecMaxBytes
+	s.vecExtraMeta = s.vecCond.extraMeta()
+	endpoint := s.vecEndpoint
+	s.vecMu.Unlock()
+
+	s.rememberInputLimit(endpoint, lim.MaxTokens)
+	s.log().Info("vector index: the endpoint stated its own input limit, and it is the bound now",
+		"max_bytes", adopted.MaxBytes, "source", llm.InputSourceRefusal,
+		"stated_tokens", adopted.Tokens, "was_max_bytes", was)
 }
 
 // currentConditions returns the cached BuildConditions with Dimensions set to the
@@ -924,7 +1003,20 @@ func (s *FSGitStorage) vectorWrite(ctx context.Context, namespace, projectName s
 		// refusal that is not about size costs those attempts and then fails as it
 		// always did, carrying the endpoint's own error.
 		narrowLayout, narrowVecs, nerr := s.embedNarrowed(ctx, cfg, chunks, err)
+		// The refusal named the endpoint's own context. That is a fact about the
+		// ENDPOINT, not about this file, so it becomes the bound and the next file is
+		// cut at it — which is the difference between paying one refusal per bound and
+		// paying one per document, for ever. It is read AFTER the narrowing so that the
+		// rescue of THIS file is byte-for-byte what it was: the width embedNarrowed
+		// starts from is the bound the file was embedded at, unchanged.
+		//
+		// Both errors are offered because they are two chances at the same number: the
+		// first refusal came back from a batch, and the last one embedNarrowed carries
+		// came back from a single attributed text. Adoption only descends, so offering
+		// the same number twice does nothing twice.
+		s.adoptStatedInputLimit(err)
 		if nerr != nil {
+			s.adoptStatedInputLimit(nerr)
 			s.vecFailedEmbed.Add(1)
 			// Which of the two classes this is decides whether the document is ever
 			// handed in again unchanged, and the reading is ASKED rather than

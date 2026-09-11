@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"sort"
 	"testing"
-	"time"
 
 	"github.com/sopranoworks/shoka/internal/chunking"
 
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/recency"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,6 +28,7 @@ import (
 // reaches the caller, in BM25's order, with BM25's score, and none of them carries an
 // invented similarity. 8cb435c is the commit that broke exactly this.
 func TestNoEmbeddingPathAppliesNoVectorRule(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoEmbeddingPathAppliesNoVectorRule")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
@@ -96,6 +97,7 @@ func TestNoEmbeddingPathAppliesNoVectorRule(t *testing.T) {
 // the shipped parameters — and it reaches the caller with no invented similarity. That
 // is strictly more than it used to get: it used to be ranked by nothing.
 func TestATermCandidateTheIndexDoesNotHoldStaysInTheRanking(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestATermCandidateTheIndexDoesNotHoldStaysInTheRanking")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
@@ -163,6 +165,7 @@ func TestATermCandidateTheIndexDoesNotHoldStaysInTheRanking(t *testing.T) {
 // matching terms are in its PATH, whose position is therefore line 0 — the position a
 // careless refusal (`at <= 0`) would drop first.
 func TestNoRankedHitIsLostBecomingACandidate(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoRankedHitIsLostBecomingACandidate")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
@@ -175,7 +178,7 @@ func TestNoRankedHitIsLostBecomingACandidate(t *testing.T) {
 	write("b.md", "a harbour without a beacon is a harbour in the dark")
 	write("beacon-notes.md", "nothing in this body matches; the path is the only match")
 	write("c.md", "no matching words live here at all")
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain: the maintained statistics must hold the writes")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain: the maintained statistics must hold the writes")
 
 	const query = "beacon harbour"
 	qterms := lexicalTokens(query)
@@ -265,6 +268,7 @@ func TestNoRankedHitIsLostBecomingACandidate(t *testing.T) {
 // and no similarity a caller sees changed, and an approximate equality would not
 // support it.
 func TestSemanticHalfRelevanceIsTheScansOwnSimilarity(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSemanticHalfRelevanceIsTheScansOwnSimilarity")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
@@ -323,6 +327,7 @@ func TestSemanticHalfRelevanceIsTheScansOwnSimilarity(t *testing.T) {
 // one the scan's argmax actually chose — the same chunk whose vector scored the file,
 // and whose span the result reports as the offset.
 func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSemanticCandidateNamesTheChunkThatScoredIt")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
@@ -397,6 +402,7 @@ func TestSemanticCandidateNamesTheChunkThatScoredIt(t *testing.T) {
 // same body the fixture wrote, which is what the embedder stores in production;
 // hand-written spans would have been a second opinion about where the sections are.
 func TestATermCandidatePointsAtThePartThatAnswers(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestATermCandidatePointsAtThePartThatAnswers")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
@@ -491,6 +497,7 @@ func TestATermCandidatePointsAtThePartThatAnswers(t *testing.T) {
 // report the line the query's terms are on: that is where the word is, not where the
 // answer is, and inventing a position out of it would be a claim nothing measured.
 func TestNoEmbeddingPathClaimsNoPosition(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoEmbeddingPathClaimsNoPosition")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()

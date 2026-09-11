@@ -60,6 +60,10 @@ func (s *FSGitStorage) vectorWorkerLoop(ctx context.Context, interval time.Durat
 	var ticker *time.Ticker
 	var tickC <-chan time.Time
 	if interval > 0 {
+		// DERIVED, and the derivation lives at the one place that chooses the number:
+		// internal/libconfig's vectorSweepInterval. There is no key for it — this is not an
+		// operator's dial — and a non-positive interval (what libbench passes) means no
+		// ticker at all rather than a default nobody argued.
 		ticker = time.NewTicker(interval)
 		defer ticker.Stop()
 		tickC = ticker.C

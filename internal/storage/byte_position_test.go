@@ -15,6 +15,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/recency"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -57,6 +58,16 @@ import (
 // document's text, never a byte offset from a search, and the line it counts is the line
 // a term begins on, recorded when the document lands.
 //
+// # It walks internal/lexeme too, with NO exception there, 2026-09-09
+//
+// The tokenizer moved behind internal/lexeme. Its tokens carry a byte SPAN and no line —
+// a line is meaningless for three of the four things the seam is handed (a path, a chunk's
+// text, a question) — so lexicalScan stayed here, deriving the line from the span, and the
+// allowlist above is unchanged. What is new is that the package the scan moved INTO is
+// walked as well and has no allowlisted name at all: if a line were ever counted there, the
+// prohibition would have stopped covering the one operation it was written for while
+// staying green. That is strictly stronger than what stood before.
+//
 // # What changed under it
 //
 // Its MESSAGE did, because the arrangement it described is gone. It used to say that a
@@ -80,20 +91,46 @@ import (
 // the truth anyway, and TestASubstringMatchNeedsNoIndexForItsPosition, which moves a file
 // under the index and requires the position to move with the file.
 func TestNoPlaceConvertsAByteOffsetToALine(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoPlaceConvertsAByteOffsetToALine")()
 	// The single function permitted to advance a position under a newline comparison.
 	const makesTheLines = "lexicalScan"
 
 	fset := token.NewFileSet()
-	entries, err := os.ReadDir(".")
-	require.NoError(t, err)
+
+	// This package, and the package the tokenizer moved into. The second has no
+	// allowlisted name: makesTheLines is compared against the file's directory as well as
+	// its function, so a function called lexicalScan in internal/lexeme would NOT be
+	// exempt.
+	type dir struct {
+		path  string
+		allow string
+	}
+	var files []struct {
+		dir   string
+		name  string
+		allow string
+	}
+	for _, d := range []dir{{".", makesTheLines}, {"../lexeme", ""}} {
+		entries, derr := os.ReadDir(d.path)
+		require.NoError(t, derr, d.path)
+		for _, e := range entries {
+			name := e.Name()
+			if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			files = append(files, struct {
+				dir   string
+				name  string
+				allow string
+			}{d.path, name, d.allow})
+		}
+	}
 
 	var found []string
 	scanned := 0
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
+	for _, e := range files {
+		name := filepath.Join(e.dir, e.name)
+		allow := e.allow
 		f, perr := parser.ParseFile(fset, name, nil, 0)
 		require.NoError(t, perr, name)
 		scanned++
@@ -124,7 +161,7 @@ func TestNoPlaceConvertsAByteOffsetToALine(t *testing.T) {
 						}
 					}
 				case *ast.IfStmt:
-					if fn.Name.Name == makesTheLines || !mentionsNewline(node.Cond) {
+					if (allow != "" && fn.Name.Name == allow) || !mentionsNewline(node.Cond) {
 						return true
 					}
 					for _, stmt := range node.Body.List {
@@ -140,7 +177,10 @@ func TestNoPlaceConvertsAByteOffsetToALine(t *testing.T) {
 	}
 
 	require.GreaterOrEqual(t, scanned, 40,
-		"the scan found %d source files under internal/storage; the walker is broken", scanned)
+		"the scan found %d source files under internal/storage and internal/lexeme; the "+
+			"walker is broken", scanned)
+	require.GreaterOrEqual(t, countIn(files, "../lexeme"), 3,
+		"the walk reaches internal/lexeme, where the tokenizer is")
 	require.Empty(t, found,
 		"nothing turns a byte position into a line: a search that reads a document finds its "+
 			"match in that document's lines and reports the line it found it on, and the only "+
@@ -190,6 +230,7 @@ func mentionsNewline(exprs ...ast.Expr) bool {
 // the candidate says so by carrying nothing rather than by pointing at a file nobody can
 // open.
 func TestTheResolutionNeedsNoDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheResolutionNeedsNoDocument")()
 	s, st, parts := bytePositionFixture(t)
 
 	projectPath, err := s.getProjectPath("ns", "proj")
@@ -235,6 +276,7 @@ func TestTheResolutionNeedsNoDocument(t *testing.T) {
 // hand-written constants, because a second opinion about where the sections are is the
 // thing the stored span exists to remove.
 func TestEachDocumentIsReadOnceWhenItIsWritten(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEachDocumentIsReadOnceWhenItIsWritten")()
 	s, st, parts := bytePositionFixture(t)
 
 	projectPath, err := s.getProjectPath("ns", "proj")
@@ -322,6 +364,7 @@ func bytePositionFixture(t *testing.T) (*FSGitStorage, *vectorindex.Store, map[s
 // move it. What survives from the predecessor is its method: an implementation that got
 // its line from somewhere else fails this, whatever the parser anchor can or cannot see.
 func TestTheWalkNamesItsLineFromTheDocumentItRead(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheWalkNamesItsLineFromTheDocumentItRead")()
 	const body = "# title\n\nfiller line\nanother filler\nthe beacon was rebuilt\nand more filler\n"
 
 	s, _ := newStore(t, Options{})
@@ -363,6 +406,7 @@ func TestTheWalkNamesItsLineFromTheDocumentItRead(t *testing.T) {
 // changed outside the write path reported NO position until a sweep re-derived its
 // boundaries. That window is closed by the walk reading the file it is reporting on.
 func TestASubstringMatchNeedsNoIndexForItsPosition(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestASubstringMatchNeedsNoIndexForItsPosition")()
 	const body = "# title\n\nfiller line\nanother filler\nthe beacon was rebuilt\n"
 
 	for _, tc := range []struct {
@@ -401,4 +445,21 @@ func TestASubstringMatchNeedsNoIndexForItsPosition(t *testing.T) {
 			require.Equal(t, tc.want, res[0].Offset, "the line the walk read the words on")
 		})
 	}
+}
+
+// countIn is how many of the walked files came from one directory, so the anchor can assert
+// that its walk actually reached the package it was widened to rather than silently
+// scanning one directory and passing.
+func countIn(files []struct {
+	dir   string
+	name  string
+	allow string
+}, dir string) int {
+	n := 0
+	for _, f := range files {
+		if f.dir == dir {
+			n++
+		}
+	}
+	return n
 }
