@@ -269,6 +269,12 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 	}
 
 	concluded := false
+	// notConfiguredLogged bounds the burst a mid-pass configuration clear would
+	// otherwise leave in the log: every remaining document in the pass hits
+	// errVectorNotConfigured, which is a PROJECT-level fact (the operator changed
+	// the configuration) said once, not a per-file failure said once per file
+	// (open.md item DR).
+	notConfiguredLogged := false
 	conclude := func() {
 		if concluded || ctx.Err() != nil {
 			return
@@ -308,6 +314,14 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 			s.removeVectorFile(namespace, projectName)
 			s.vecRebuilds.Add(1)
 			return true
+		}
+		if errors.Is(eerr, errVectorNotConfigured) {
+			if !notConfiguredLogged {
+				notConfiguredLogged = true
+				s.log().Warn("vector sweep: configuration cleared mid-pass; the rest of this pass will not embed",
+					"namespace", namespace, "project", projectName)
+			}
+			return false
 		}
 		s.log().Warn("vector sweep embed failed",
 			"namespace", namespace, "project", projectName, "path", rel, "err", eerr)
