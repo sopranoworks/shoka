@@ -35,6 +35,7 @@ package librariansrc_test
 import (
 	"context"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -145,6 +146,59 @@ func TestGeneratedCorpusCost(t *testing.T) {
 		ns, proj, readyWall.Seconds(), ready, readyErr)
 	t.Logf("TOTAL      %.1fs from Generate() to a searchable %d-document corpus",
 		genWall.Seconds()+writeWall.Seconds()+readyWall.Seconds(), len(corpus.Docs))
+}
+
+// TestGeneratedCorpusCost_StandIn is open.md item E's arm: the same instrument
+// TestGeneratedCorpusCost measures, run to completion with no endpoint at all, the way
+// buildtime_diag_test.go's hermetic arm already runs beside its own live one. It is not
+// gated on SHOKA_GENCOST — it needs nothing live to run — and it is deliberately a tiny
+// corpus: what is under test is that the generate/write/embed/ready pipeline itself
+// completes and reports a cost, not what a real embedder's numbers are.
+func TestGeneratedCorpusCost_StandIn(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGeneratedCorpusCost_StandIn")()
+
+	spec := libbench.DefaultSpec()
+	spec.Documents = 8
+	spec.Questions = 2
+
+	corpus, err := libbench.Generate(spec)
+	require.NoError(t, err)
+	require.Len(t, corpus.Docs, spec.Documents)
+
+	dir := t.TempDir()
+	s, err := storage.NewFSGitStorage(dir)
+	require.NoError(t, err)
+	defer s.Close()
+	const ns, proj = "gencost-standin", "corpus"
+	require.NoError(t, s.CreateProject(ns, proj))
+	for _, d := range corpus.Docs {
+		_, werr := s.WriteFileVersioned(ns, proj, d.Path, d.Text(), "")
+		require.NoError(t, werr)
+	}
+	require.True(t, s.WaitForWAL(storage.WALDrainCeilingBulk), "WAL drain timed out")
+
+	endpoint := &buildtimeEndpoint{}
+	srv := httptest.NewServer(endpoint)
+	defer srv.Close()
+	e, err := llm.NewEmbedder(llm.LLMConfig{
+		Provider: llm.ProviderOpenAI, BaseURL: srv.URL, Model: libbench.HashEmbedderModel,
+	})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: libbench.HashEmbedderModel})
+	s.StartVectorWorker(ctx, 0)
+
+	_, readyErr := s.WaitVectorReady(ctx, ns, proj)
+	require.NoError(t, readyErr, "the stand-in instrument must reach ready with no endpoint")
+
+	_, _, embedded, failed, _, _ := s.VectorCounters()
+	peak, total, texts := endpoint.stat()
+	require.EqualValues(t, spec.Documents, embedded, "every generated document must be embedded")
+	require.Zero(t, failed)
+	t.Logf("STAND-IN   %d documents, %d embed requests (%d texts), peak %d in flight",
+		spec.Documents, total, texts, peak)
 }
 
 func gencostEnv(key, def string) string {
