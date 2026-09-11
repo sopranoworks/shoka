@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Four synthesis models, one question (2026-08-05).
 //
 // Everything built over the past week was tuned with gpt-oss:20b as the synthesis
@@ -56,6 +70,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // cmpRedact are the headers whose VALUES must never reach disk.
@@ -101,7 +116,7 @@ func newCmpProxy(t *testing.T, upstream, outDir string, pace time.Duration) *cmp
 				req.Header.Add(k, v)
 			}
 		}
-		resp, err := (&http.Client{Timeout: 30 * time.Minute}).Do(req)
+		resp, err := (&http.Client{Timeout: 30 * time.Minute, Transport: testspan.Transport(t, "proxy", nil)}).Do(req)
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = io.WriteString(w, err.Error())
@@ -238,6 +253,7 @@ func canonicalArgs(raw json.RawMessage) string {
 }
 
 func TestModelComparison(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestModelComparison")()
 	base := os.Getenv("SHOKA_CMP_CORPUS")
 	outRoot := os.Getenv("SHOKA_CMP_OUT")
 	if base == "" || outRoot == "" {

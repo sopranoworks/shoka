@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Does the condition diversification addresses exist in anything we measure on?
 // (2026-08-11 directive "plant correct redundancy")
 //
@@ -31,6 +45,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // Corpus size, by condition coverage (directive §0).
@@ -220,6 +235,7 @@ func redAccumulate(rep *libbench.GenRunReport) redSeedResult {
 }
 
 func TestRedundancySweep(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRedundancySweep")()
 	if os.Getenv("SHOKA_REDSWEEP") == "" {
 		t.Skip("SHOKA_REDSWEEP unset — corpus sweep, not part of the gate")
 	}
@@ -301,6 +317,7 @@ func TestRedundancySweep(t *testing.T) {
 // TestRedundancyCombine re-reads recorded captures so seeds run in separate invocations are
 // still judged together. It runs no model and generates no corpus.
 func TestRedundancyCombine(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRedundancyCombine")()
 	dir := os.Getenv("SHOKA_REDSWEEP_COMBINE")
 	if dir == "" {
 		t.Skip("SHOKA_REDSWEEP_COMBINE unset — reads recorded captures, not part of the gate")

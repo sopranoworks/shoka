@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -46,7 +47,7 @@ func indexWaitStoreWith(t *testing.T, ctx context.Context, e *CountingEmbedder, 
 			fmt.Sprintf("# document %d\n\n%s the word this document holds is number %d.\n", i, mark[i], i), "")
 		require.NoError(t, werr)
 	}
-	require.True(t, s.WaitForWAL(60_000_000_000), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: HashEmbedderModel})
 	s.StartVectorWorker(ctx, 0)
 	return s, ns, proj
@@ -76,6 +77,7 @@ func settle(t *testing.T, ctx context.Context, s *storage.FSGitStorage, ns strin
 // own readiness flag. Put a search back in it and the count moves, because the door embeds
 // the query.
 func TestTheIndexWaitAsksTheStoreAndSendsNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheIndexWaitAsksTheStoreAndSendsNothing")()
 	ctx := context.Background()
 	e := &CountingEmbedder{}
 	s, ns, proj := indexWaitStore(t, ctx, e, 4)
@@ -102,6 +104,7 @@ func TestTheIndexWaitAsksTheStoreAndSendsNothing(t *testing.T) {
 // This is exactly what `embedded+failed >= docs` let through in the generated-corpus
 // runner: the failed document counted as a finished one.
 func TestTheIndexWaitFailsWhenADocumentDidNotEmbed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheIndexWaitFailsWhenADocumentDidNotEmbed")()
 	ctx := context.Background()
 	e := &CountingEmbedder{Refuse: "REFUSEME"}
 	s, ns, proj := indexWaitStoreWith(t, ctx, e, 4, map[int]string{2: "REFUSEME"})
@@ -127,6 +130,7 @@ func TestTheIndexWaitFailsWhenADocumentDidNotEmbed(t *testing.T) {
 // There is no clock in this test: if the wait does not return, the receive below does not
 // return, and the run fails on its own -timeout.
 func TestTheWaitReadsItsOwnProjectsFlagAndNotTheSweepCount(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheWaitReadsItsOwnProjectsFlagAndNotTheSweepCount")()
 	ctx := context.Background()
 	dir := t.TempDir()
 	s, err := storage.NewFSGitStorage(dir)
@@ -138,7 +142,7 @@ func TestTheWaitReadsItsOwnProjectsFlagAndNotTheSweepCount(t *testing.T) {
 	require.NoError(t, err)
 	_, err = s.WriteFileVersioned(ns, second, "one.md", "# second\n\nHOLDHERE the second project's only document.\n", "")
 	require.NoError(t, err)
-	require.True(t, s.WaitForWAL(60_000_000_000), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
 	release := make(chan struct{})
 	var released atomic.Bool

@@ -1,5 +1,18 @@
 package librariansrc_test
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED from the per-request ceiling, because that is the only thing about a live model
+// this repository gets to bound. One model round trip is capped by `librarian.request_timeout`,
+// which resolves to pkg/librarian/livecfg's DefaultRequestTimeout — 90 s, itself derived
+// from how long the CALLER waits and not from how fast a model is. A row's budget is
+// therefore counted in ceilings: at 300 s it is three and a third of them, at 600 s six and
+// two thirds, at 900 s ten. A row that has spent that many consecutive full ceilings is not
+// a slow model, it is one that has stopped answering — and manifest/never.md's *Stopping*
+// forbids raising a gate's budget to find out which.
+//
+// It has never fired in a recorded run; when a row fails, it fails on its rubric.
+
 import (
 	"context"
 	"fmt"
@@ -13,6 +26,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // configuredBackend resolves the backend a gate here asks and applies every precondition
@@ -216,6 +230,7 @@ var liveGateRan atomic.Bool
 // nothing to do with this row — a real 113-document project was declining questions it
 // answers.
 func TestLibrarianGate_LiveBackend(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianGate_LiveBackend")()
 	if !liveGateRan.CompareAndSwap(false, true) {
 		t.Skip("live-backend gate already exercised once in this process")
 	}
@@ -511,5 +526,6 @@ func runTemporalGate(t *testing.T, ran *atomic.Bool, caseName string) {
 // TestLibrarianGate_TemporalSameDay — stale and corrective share the SAME filename
 // date; only the git-commit-time tie-break (hitLater) can surface the corrective.
 func TestLibrarianGate_TemporalSameDay(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianGate_TemporalSameDay")()
 	runTemporalGate(t, &temporalSameDayRan, "temporal-same-day")
 }

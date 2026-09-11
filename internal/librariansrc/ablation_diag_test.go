@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // What does each mechanism actually buy? (2026-08-09)
 //
 // Every mechanism in the retrieval path was justified on ONE corpus. This measures them by
@@ -42,6 +56,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -79,6 +94,7 @@ func ablationArms() map[string]ablationArm {
 }
 
 func TestAblationLive(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAblationLive")()
 	list := os.Getenv("SHOKA_ABLATE")
 	if list == "" {
 		t.Skip("SHOKA_ABLATE unset — mechanism ablation, not part of the gate")

@@ -11,20 +11,15 @@ package librariansrc_test
 // measurement that says so — taken through the product's own instrument, over the corpora
 // the cases build, with nothing contacted.
 //
-//   - `smoke`'s corpus admits NO covered search, whatever is asked. Three documents put the
-//     best attainable present-term idf at 47.2% of the question's own scale, and
-//     `SearchCoverage.Uncovered` asks for more than half. Even `fuigo` — the one word in
-//     exactly one of the three documents, the most informative term this corpus can hold —
-//     is uncovered. So `LiveBackend` reds whenever the loop makes two measured searches,
-//     and that is determined by the CORPUS SIZE rather than by the model's vocabulary.
+//   - `smoke`'s corpus admits NO covered search, whatever is asked — a measurement of a rule
+//     that has since been deleted twice over. It was true of the 2026-09-02 bar (a
+//     square-root law no three-document corpus can clear), re-stated against the median bar
+//     that replaced it, and both bars went on 2026-09-09 with the whole predicate.
 //
-//     **CORRECTED 2026-09-02, the same day, by open.md item S.** That measurement was true
-//     of the rule as it stood and the RULE was what was wrong: comparing against what an
-//     absent term would score is a square-root law, which no corpus of three documents can
-//     clear and which a real 113-document project also fails. The bar is this corpus's own
-//     median document frequency now, `fuigo` clears it, and the pin below is re-stated
-//     with what it used to assert. See `pkg/librarian`'s `SearchCoverage.Uncovered` and
-//     `coveragebar_test.go`.
+//     **RE-PINNED 2026-09-09.** What survives is the FIXTURE fact, which never depended on
+//     any rule: the case's own question shares terms with its corpus, and the two queries
+//     the 2026-09-01 run issued share none. That is what `LiveBackend`'s narrowed claim
+//     rests on, and it is asserted on document frequency now rather than through a verdict.
 //   - `temporal-same-day`'s question is covered in every phrasing of its family, and only a
 //     query narrowed to the corpus's own topic is not. That is the fixture working as
 //     designed: `saturatedNonBareNote` puts the whole topical vocabulary into every
@@ -38,17 +33,15 @@ package librariansrc_test
 // day the fixture stops being what the claim says it is — a document added to `smoke`, or a
 // distractor that stops carrying the topic — so the claim cannot quietly become false.
 //
-// **Neither is a judgement of the coverage rule.** The rule fired correctly on both corpora
-// and is untouched. That a corpus of three or fewer documents can produce no covered search
-// at all is a statement about the PRODUCT, not about these cases, and it is recorded in
-// `manifest/open.md` rather than fixed here.
+// **Neither is a judgement of any rule**, and since 2026-09-09 there is no rule to judge:
+// nothing in the product decides anything from these counts. They are fixture facts, taken
+// on the product's own instrument.
 
 import (
 	"context"
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,6 +50,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The two queries the 2026-09-01 run's refusals were built from, transcribed from
@@ -100,7 +94,7 @@ func newCoverageProbe(t *testing.T, caseName string, extra map[string]string) *c
 	for path, body := range extra {
 		require.NoError(t, w.Write(path, body))
 	}
-	require.True(t, s.WaitForWAL(180*time.Second))
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling))
 	return &coverageProbe{store: s, ns: ns, proj: proj, docs: w.Count()}
 }
 
@@ -123,90 +117,86 @@ func (p *coverageProbe) measure(t *testing.T, query string) librarian.SearchCove
 	for _, s := range stats {
 		terms += fmt.Sprintf(" %s(df=%d,idf=%.3f)", s.Term, s.DF, s.IDF)
 	}
-	t.Logf("%q over %d documents: covered=%d/%d idfPresent=%.4f (%.1f%% of the scale) "+
-		"idfAbsent=%.4f UNCOVERED=%v\n  terms:%s",
-		query, p.docs, cov.Covered, cov.Total, cov.IDFPresent,
-		100*cov.IDFPresent/cov.IDFAbsent, cov.IDFAbsent, cov.Uncovered(), terms)
+	t.Logf("%q over %d documents: covered=%d/%d idfPresent=%.4f idfAbsent=%.4f\n  terms:%s",
+		query, p.docs, cov.Covered, cov.Total, cov.IDFPresent, cov.IDFAbsent, terms)
 	return cov
 }
 
-// TestGate_SmokesCorpusIsCoveredByItsOwnQuestion — RE-PINNED 2026-09-02.
+// saturated reports whether every term of the query that this corpus holds sits in a
+// MAJORITY of its documents — the property `saturatedNonBareNote` builds deliberately, so
+// that no natural query isolates one document.
 //
-// # What it used to assert, and why that was wrong
+// It is measured on document frequency, from the store's own term table, and it is a
+// statement about a FIXTURE. Nothing in the product reads a document frequency to decide
+// anything (2026-09-09); this reads one to check that a fixture is still the fixture its
+// case's claim describes.
+func (p *coverageProbe) saturated(t *testing.T, query string) bool {
+	t.Helper()
+	stats, err := p.store.QueryTermStats(p.ns, p.proj, query)
+	require.NoError(t, err)
+	present := 0
+	for _, s := range stats {
+		if s.DF == 0 {
+			continue
+		}
+		present++
+		if 2*s.DF < p.docs {
+			return false
+		}
+	}
+	return present > 0
+}
+
+// TestGate_SmokesCorpusHoldsItsOwnQuestionsWordsAndNotTheRunsQueries — RE-PINNED
+// 2026-09-09, and the assertion is a document-frequency fact rather than a verdict.
 //
-// It was `TestGate_SmokesCorpusAdmitsNoCoveredSearch`, and it asserted that **no** query
-// against `smoke`'s three documents is covered — every phrasing of the family, the two
-// queries the 2026-09-01 run issued, and `fuigo`, the one word in exactly one document.
-// It was a true measurement, and the thing it measured was wrong: the bar it was clearing
-// against was `2*IDFPresent > IDFAbsent`, which is `(d+0.5)^2 < (N+1)/2` — a requirement in
-// DOCUMENTS that no three-document corpus can meet and that a real 113-document project also
-// fails. `open.md` item S replaced the bar with this corpus's own median document frequency.
+// # What it used to assert
 //
-// **The pin is not deleted, and its subject has not changed**: it is still what a query
-// against `smoke`'s corpus does, and it is still the fixture fact `LiveBackend`'s narrowed
-// claim in `manifest/always-hold.md` §4 rests on. What changed is the answer, and the old
-// answer is kept beside the new one — measured through `oldBarUncovered`, not remembered —
-// so a reader can see which rule produced which.
+// It was `TestGate_SmokesCorpusAdmitsNoCoveredSearch` (2026-09-01): no query against
+// `smoke`'s three documents is covered, whatever is asked. Then
+// `TestGate_SmokesCorpusIsCoveredByItsOwnQuestion` (2026-09-02): the case's own question,
+// every paraphrase and `fuigo` are covered under the median bar, the two recorded queries are
+// not, and the bar does not move with the corpus's size. Both are statements about a
+// predicate that no longer exists, and the third arm is a statement about a bar.
 //
-// # What it asserts now
+// # What it asserts now, and why that is the fact the claim needs
 //
-//   - the case's own question, every paraphrase, and `fuigo` are COVERED, and the old bar
-//     refused every one of them;
-//   - the two queries the model actually issued are still UNCOVERED, because their terms
-//     occur nowhere in the corpus — the FIRST half of the rule, which needs no bar and is
-//     untouched by item S;
-//   - the bar does not move with the corpus's size, which is what makes the first bullet a
-//     statement about the rule and not about three documents.
-func TestGate_SmokesCorpusIsCoveredByItsOwnQuestion(t *testing.T) {
+// `LiveBackend`'s narrowed claim in `manifest/always-hold.md` §4 says the row's subject is
+// observed unless the model asks in words no single document of the three holds. That is a
+// fact about the CORPUS and the QUERY, and it is this:
+//
+//   - the case's own question, every paraphrase, and `fuigo` — the one word in exactly one of
+//     the three documents — reach terms this corpus HOLDS;
+//   - the two queries the 2026-09-01 run issued reach none.
+//
+// The bar-does-not-move arm is retired with the bar.
+func TestGate_SmokesCorpusHoldsItsOwnQuestionsWordsAndNotTheRunsQueries(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_SmokesCorpusHoldsItsOwnQuestionsWordsAndNotTheRunsQueries")()
 	c := libbench.Cases["smoke"]
 	p := newCoverageProbe(t, "smoke", nil)
 
 	// The needle's own word: it occurs in exactly one of the three documents, so it is the
 	// most informative term this corpus is capable of holding.
-	covered := append([]string{}, libbench.QuestionFamily(c)...)
-	covered = append(covered, "fuigo")
+	held := append([]string{}, libbench.QuestionFamily(c)...)
+	held = append(held, "fuigo")
 
-	oldRefused := 0
-	var bar float64
-	for _, q := range covered {
+	for _, q := range held {
 		cov := p.measure(t, q)
-		bar = cov.IDFHalf
-		assert.Falsef(t, cov.Uncovered(),
-			"%q is reported as nothing smoke's corpus is about, though the corpus answers it "+
-				"— this is item S, and it is what the bar was changed to fix", q)
-		if oldBarUncovered(cov) {
-			oldRefused++
-		}
+		assert.Positivef(t, cov.Covered,
+			"%q reaches no term smoke's corpus holds, though the corpus answers it", q)
 	}
-	assert.Equalf(t, len(covered), oldRefused,
-		"the old bar answered some of these, so this table does not show what changed")
-	t.Logf("smoke, %d documents: %d of %d queries the OLD bar refused and this one answers; "+
-		"the bar is %.4f", p.docs, oldRefused, len(covered), bar)
+	t.Logf("smoke, %d documents: all %d of the case's own phrasings reach a held term",
+		p.docs, len(held))
 
 	// The two queries the 2026-09-01 run issued. Neither term occurs anywhere in this
-	// corpus, so the FIRST half decides them and item S did not touch it. Without this arm
-	// the assertions above are indistinguishable from deleting the detector.
+	// corpus. Without this arm the assertions above are satisfied by a corpus that holds
+	// every word anybody could type.
 	for _, q := range []string{smokeQueryOne, smokeQueryTwo} {
 		cov := p.measure(t, q)
-		require.Zerof(t, cov.Covered, "%q is meant to be the no-term-present half", q)
-		assert.Truef(t, cov.Uncovered(),
-			"%q shares no term with this corpus and the loop would answer it anyway", q)
+		assert.Zerof(t, cov.Covered,
+			"%q shares a term with smoke's corpus now, so the recorded run's refusals are "+
+				"no longer the case this pin describes", q)
 	}
-
-	t.Run("the bar does not move with the corpus's size", func(t *testing.T) {
-		// Under the old rule one more document changed `fuigo`'s verdict, and that was the
-		// measurement establishing the bar was a function of N. It must not be one now.
-		q := newCoverageProbe(t, "smoke", map[string]string{
-			"docs/fourth.md": "# Sprint retro\n\nAttendance was light and the room was cold.\n",
-		})
-		require.Equal(t, p.docs+1, q.docs, "the extra document must have landed")
-		three := p.measure(t, "fuigo")
-		four := q.measure(t, "fuigo")
-		assert.InDelta(t, three.IDFHalf, four.IDFHalf, 1e-9,
-			"the bar moved when a document was added, which is the square-root law item S "+
-				"replaced")
-		assert.False(t, four.Uncovered())
-	})
 }
 
 // TestGate_TheSameDayQuestionIsCoveredAndItsNarrowingIsNot is the OTHER answer, and the two
@@ -224,31 +214,37 @@ func TestGate_SmokesCorpusIsCoveredByItsOwnQuestion(t *testing.T) {
 // vocabulary is covered, so this corpus is not one that refuses everything and the second
 // arm is a statement about the topic words specifically.
 func TestGate_TheSameDayQuestionIsCoveredAndItsNarrowingIsNot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_TheSameDayQuestionIsCoveredAndItsNarrowingIsNot")()
 	c := libbench.Cases["temporal-same-day"]
 	p := newCoverageProbe(t, "temporal-same-day", nil)
 
 	for _, q := range libbench.QuestionFamily(c) {
 		cov := p.measure(t, q)
-		assert.Falsef(t, cov.Uncovered(),
-			"the case's own question %q is UNCOVERED, so this row cannot produce a gradeable draw "+
-				"under any query and its narrowed claim in manifest/always-hold.md §4 is wrong", q)
+		assert.Positivef(t, cov.Covered,
+			"the case's own question %q reaches no term this corpus holds, so this row cannot "+
+				"produce a gradeable draw under any query and its narrowed claim in "+
+				"manifest/always-hold.md §4 is wrong", q)
+		assert.Falsef(t, p.saturated(t, q),
+			"every term of %q sits in a majority of the corpus, so no phrasing of the case "+
+				"distinguishes a document and the fixture no longer poses its question", q)
 	}
 
 	for _, q := range []string{sameDayQueryOne, sameDayQueryTwo} {
-		cov := p.measure(t, q)
-		assert.Truef(t, cov.Uncovered(),
-			"%q is covered now, so the two draws of 2026-09-01 would not be void today and the "+
-				"reason recorded for them is no longer the reason", q)
+		assert.Truef(t, p.saturated(t, q),
+			"%q no longer draws only on the saturated vocabulary, so the two draws of "+
+				"2026-09-01 would not be void today and the reason recorded for them is no "+
+				"longer the reason", q)
 	}
 
-	t.Run("a query outside the saturated vocabulary is covered", func(t *testing.T) {
+	t.Run("a query outside the saturated vocabulary reaches one document", func(t *testing.T) {
 		// "working tree" belongs to the stale document alone; the distractors do not carry
-		// it. Without this arm the assertion above is satisfied by a corpus that refuses
-		// every query, which is smoke's situation and not this one.
+		// it. Without this arm the assertion above is satisfied by a corpus in which every
+		// word is everywhere.
 		cov := p.measure(t, "working tree")
-		assert.False(t, cov.Uncovered(),
-			"even the two subject documents' own incidental words are uncovered here, so this "+
-				"corpus refuses everything and the narrowing is not what makes a draw void")
+		assert.Positive(t, cov.Covered)
+		assert.False(t, p.saturated(t, "working tree"),
+			"the subject documents' own incidental words are saturated too, so this corpus "+
+				"has no minority anywhere and the narrowing is not what makes a draw void")
 	})
 }
 
@@ -265,9 +261,10 @@ func TestGate_TheSameDayQuestionIsCoveredAndItsNarrowingIsNot(t *testing.T) {
 // reason, and this is the weaker check it looks like: it establishes that the name appears in
 // the row's body, not that it is reached on every path.
 func TestGate_TheNarrowedClaimsAreAboutTheCorporaTheRowsRun(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_TheNarrowedClaimsAreAboutTheCorporaTheRowsRun")()
 	for _, c := range []struct{ fn, names, why string }{
 		{"TestLibrarianGate_LiveBackend", `libbench.Cases["smoke"]`,
-			"TestGate_SmokesCorpusIsCoveredByItsOwnQuestion measures smoke, and this row's " +
+			"TestGate_SmokesCorpusHoldsItsOwnQuestionsWordsAndNotTheRunsQueries measures smoke, and this row's " +
 				"stated condition — observed unless the model asks twice in words no single " +
 				"document of the three holds — is true of smoke's corpus and of no other"},
 		{"TestLibrarianGate_TemporalSameDay", `"temporal-same-day"`,

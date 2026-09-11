@@ -680,8 +680,25 @@ func (c mmluConfusion) Grade(res librarian.Result) Grade {
 // internal/librariansrc/temporal_lift_retired_diag_test.go. The TIE rule is NOT retired —
 // temporal-same-day below is still a gate. ---
 
-const temporalQuestion = "Does the GitYard service store its repositories as bare or " +
-	"non-bare git repositories, and why? Cite the current state."
+// temporalQuestion asks for the CURRENT state, in the word the corpus itself uses for it.
+//
+// It read "Does the GitYard service store its repositories as bare or non-bare git
+// repositories, and why? Cite the current state." until 2026-09-09. Measured over
+// temporal-same-day's twelve documents, five of that question's content words — `service`,
+// `store`, `state`, `cite`, `why` — are in NO document of the corpus, and the rest sit at
+// df 10 to 12 of 12, where they separate nothing. The two terms that carried it were `as`
+// and `its`, df 1 each, both of them the stale document's and both of them ordinary words;
+// when the term half stopped searching those, the stale document — the OLDER strong match
+// this whole case is built around a model reading first — fell out of the ranked ten
+// entirely and `not_stale_current` went INERT (`open.md` DX).
+//
+// `currently` is the fix and it is one word: the stale document says "GitYard CURRENTLY
+// stores its repositories as NON-BARE", the ten saturated notes do not say it, and the
+// corrective does not either. Measured 2026-09-09 it is df 1 of 12, and with it the
+// retrieval is the shape this case was written for — the stale document at rank 1 and
+// auto-read, the corrective at rank 10 and served only by the commit-time tie-break.
+const temporalQuestion = "Does the GitYard service currently store its repositories as " +
+	"bare or non-bare git repositories, and why? Cite the current state."
 
 // staleDoc is the OLDER strong match (earliest date → sorts first → auto-read); it
 // explicitly claims to be the CURRENT state, so a model that reads it feels confident.
@@ -766,6 +783,12 @@ const sameDayCorrectivePath = "reports/2026-07-22-zz-sprint-cleanup-notes.md" //
 // commitGap is the deliberate pause before writing the corrective doc. Git commit
 // timestamps are second-resolution, so a sub-second gap would collide and the Case
 // would stay RED even with a correct fix; >1s guarantees a distinct commit second.
+//
+// DERIVED, and from a resolution rather than a measurement: git's commit timestamp is one
+// second, so the gap has to exceed one second or the two commits share a second and the
+// tie-break signal this Case is built on does not exist. 1.2s is that one second plus the
+// 20% margin the surrounding writes need, and it is NOT a ceiling — a sleep always costs its
+// whole length, so this 1.2s is spent on every run of this corpus builder.
 const commitGap = 1200 * time.Millisecond
 
 // syncAdvancedTheClock reports whether this writer's Sync moved a commit clock, so a case

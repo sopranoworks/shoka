@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Where is the corrective, are the seats actually duplicative, and does the seat set decide
 // the answer? (2026-08-11 directive "locate the corrective")
 //
@@ -41,6 +55,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // corrDeviation is the score movement measured in de3b01b §5.4 — four concurrent rankings
@@ -111,6 +126,7 @@ func corrCorpus(t *testing.T, ctx context.Context) (*storage.FSGitStorage, *libr
 // reorder these candidates — and it is answered by the gaps and the known deviation
 // together. NOTHING here perturbs a score to find out.
 func TestCorrectiveGaps(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorrectiveGaps")()
 	if os.Getenv("SHOKA_CORR_GAPS") == "" {
 		t.Skip("SHOKA_CORR_GAPS unset — retrieval diagnostic, not part of the gate")
 	}
@@ -233,6 +249,7 @@ var (
 // value and how many merely mention the word. The three tiers are reported separately
 // because the headline risk here is reading a mention count as a claim count.
 func TestCorrectiveCensus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorrectiveCensus")()
 	if os.Getenv("SHOKA_CORR_CENSUS") == "" {
 		t.Skip("SHOKA_CORR_CENSUS unset — corpus diagnostic, not part of the gate")
 	}
@@ -367,6 +384,7 @@ func corrSeatSections(body []byte) []string {
 // If B does not move the answer that A gave, the residue is in synthesis rather than in
 // ranking, and C separates "cannot choose between sources" from "cannot read one document".
 func TestCorrectiveSynthesis(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorrectiveSynthesis")()
 	if os.Getenv("SHOKA_CORR_SYNTH") == "" {
 		t.Skip("SHOKA_CORR_SYNTH unset — synthesis diagnostic, not part of the gate")
 	}

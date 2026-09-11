@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // What the two 2026-08-11 client changes COST, measured rather than computed.
 //
 // Two claims have been made arithmetically and never timed:
@@ -44,6 +58,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // costCandidates and costChars mirror the shipped reranker's candidate count and passage
@@ -127,6 +142,7 @@ func (c costStats) String() string {
 }
 
 func TestRerankCost(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankCost")()
 	if os.Getenv("SHOKA_RERANK_COST") == "" {
 		t.Skip("SHOKA_RERANK_COST unset — endpoint measurement, not part of the gate")
 	}
@@ -140,7 +156,7 @@ func TestRerankCost(t *testing.T) {
 	passages := costPassages(costCandidates)
 	ce := crossEncoderService(t, url, "")
 	require.NotNil(t, ce)
-	plain := &http.Client{Timeout: 5 * time.Minute}
+	plain := &http.Client{Timeout: 5 * time.Minute, Transport: testspan.Transport(t, "plain", nil)}
 
 	// One pair on its own, so the per-request figure the arithmetic used is measured here
 	// too rather than carried over from another day's report.

@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // The wire capture for ONE libbench trial (the 2026-08-21 "zero or one hundred"
 // directive, § 1).
 //
@@ -36,9 +50,11 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func TestTrialWireCapture(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTrialWireCapture")()
 	outDir := os.Getenv("SHOKA_TRIALCAP_OUT")
 	if outDir == "" {
 		t.Skip("SHOKA_TRIALCAP_OUT unset — diagnostic harness, not part of the gate")
@@ -110,6 +126,7 @@ func TestTrialWireCapture(t *testing.T) {
 //	SHOKA_TRIALDET_RUNS=3 SHOKA_TRIALDET_CASE=synthesis-6doc \
 //	  go test ./internal/librariansrc/ -run TestTrialSearchDeterminism -v -count=1 -timeout 30m
 func TestTrialSearchDeterminism(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTrialSearchDeterminism")()
 	runsEnv := os.Getenv("SHOKA_TRIALDET_RUNS")
 	if runsEnv == "" {
 		t.Skip("SHOKA_TRIALDET_RUNS unset — diagnostic harness, not part of the gate")

@@ -325,17 +325,50 @@ func nfSupersededCase() nfCase {
 	}
 }
 
-// nfPoorRank: the answering document uses none of the question's words. This is the C5
-// shape and the place a detector could most plausibly fire wrongly — the searches that
-// eventually find it look, for several steps, exactly like searches that are finding
-// nothing.
+// nfPoorRank: the answering document is written in the corpus's own vocabulary and the
+// question in the asker's, and they share ONE word. This is the C5 shape and the place a
+// detector could most plausibly fire wrongly — the searches that eventually find it look,
+// for several steps, exactly like searches that are finding nothing.
+//
+// # The one word is `slot`, and until 2026-09-09 there was none
+//
+// The question read "How long does the system wait before giving up on an unresponsive
+// worker?" and the case's own note said the answering document "shares no term with the
+// question". That was true, and it is why the document was retrieved at all: the ONE term
+// of the question this corpus held at a distinguishing document frequency was `before` —
+// df 1 of 101, idf 4.220 — a preposition, and the only other present terms were `system`
+// (df 100), `worker` and `the` (df 101), which separate nothing. When the term half stopped
+// searching a question's ordinary words the document went unretrieved of ten and the reach
+// gate went red (`open.md` DX).
+//
+// So what the case needs is a term that is genuinely rare in THIS corpus and is a content
+// word, and it now has exactly one: `slot`, df 1 of 101, which the answering document's own
+// last clause uses ("reclaims its queue slot"). The question stays the asker's — it does not
+// say "liveness probe" or "grace period", the corpus's names for the mechanism — and the
+// nine other content words it carries (`long`, `system`, `wait`, `unresponsive`, `loses`,
+// `worker` …) are either absent from the corpus or in every document of it.
+//
+// # What this costs, and it is named rather than hidden
+//
+// The document now ranks FIRST, not poorly. On a corpus whose document frequencies are
+// BIMODAL — notfound_band.go measures this one at 116 terms below 1% of documents, 36 at
+// 100%, and ZERO between — a present content term is at df 1 or at df N, so a question
+// carrying one of the answering document's words puts that document at the top and a
+// question carrying none does not reach it at all. "Present but buried" is not constructible
+// from the question and the document alone here; it would take a cluster that discusses the
+// subject without answering it, which is a different corpus and a different case
+// (nf-adjacent-cluster plants exactly that). `open.md` carries it.
+//
+// What survives, and is what the case is for, is the SEPARATION it feeds: the question and
+// its answer share one word of ten, so the searches the loop makes on the way still look
+// like searches finding nothing, and the detector must not fire.
 func nfPoorRankCase() nfCase {
 	return nfCase{
 		name: "nf-poor-rank", profile: nfMedium, answerable: true,
-		question: "How long does the system wait before giving up on an unresponsive worker?",
+		question: "How long does the system wait before an unresponsive worker loses its slot?",
 		plants: "the answering document is phrased entirely in the corpus's OWN vocabulary " +
-			"(liveness probe, grace period) and shares no term with the question, so it ranks " +
-			"poorly for the question's phrasing",
+			"(liveness probe, grace period) and shares ONE content word with the question — " +
+			"`slot`, df 1 of 101 — so the question's own words say almost nothing about it",
 		planted: map[string]string{
 			nfLivenessGracePath: "# Liveness grace period\n\n" +
 				"A worker that stops answering its liveness probe is given a grace period of " +

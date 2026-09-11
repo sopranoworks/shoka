@@ -31,7 +31,6 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,6 +40,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The three documents the failing draw's read-paths list named, and the name it wrote for
@@ -95,7 +95,7 @@ func sameDayCorpus(t *testing.T) (*storage.FSGitStorage, string, string) {
 	c, ok := libbench.Cases["temporal-same-day"]
 	require.True(t, ok, "the case must be registered")
 	require.NoError(t, c.Build(context.Background(), libbench.NewStoreWriter(s, ns, proj)))
-	require.True(t, s.WaitForWAL(120*time.Second))
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling))
 	return s, ns, proj
 }
 
@@ -124,6 +124,7 @@ func askReplaying(t *testing.T, reads []string, answer string) librarian.Result 
 // around — so nothing stands at the path, and the answer offered it as a source in its own
 // sentence. Both facts Fabricated reads are true of it.
 func TestProductCitations_TheSameDayDrawIsGradedCorrectly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProductCitations_TheSameDayDrawIsGradedCorrectly")()
 	reads := []string{sameDayReadCorrective, sameDayReadStale, sameDayReadNote009}
 	res := askReplaying(t, reads,
 		"Current state: bare repositories. GitYard now stores its hosted repositories as bare "+

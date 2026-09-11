@@ -1,6 +1,7 @@
 package librariansrc_test
 
-// The fixture that can tell two refusal rules apart (2026-09-02).
+// The fixture built to tell two refusal rules apart (2026-09-02), and what is left of it
+// now that there is no refusal rule (2026-09-09).
 //
 // # What happened
 //
@@ -22,96 +23,37 @@ package librariansrc_test
 //
 // # What they assert, and what they do not
 //
-// They assert that the loop ANSWERS `nf-band` and DECLINES `nf-band-saturated`, and that the
-// two bars disagree about the first and agree about the second. They assert nothing about the
-// eleven, which are untouched: their gates are beside these and still run all eleven.
+// **RE-PINNED 2026-09-09**, when the predicate was deleted. What each used to assert:
+//
+//   - **TestGate_TheBandFixtureTellsTheTwoRulesApart** asserted that the two bars DISAGREE
+//     about `nf-band`'s own question and AGREE about `nf-band-saturated`'s. RETIRED: it is a
+//     comparison of two rules and there is neither.
+//   - **TestGate_TheBandFixturesAnsweringTermIsWhereARealCorpusIs** asserted where the
+//     question's rarest present term sits. KEPT, unchanged and unweakened: it is a document
+//     frequency measured on the fixture, and the fixture's whole reason for existing is that
+//     the eleven planted corpora are bimodal where real writing is a continuum.
+//   - **TestGate_TheBandFixtureIsAnsweredAndItsControlDeclined** asserted that the loop
+//     ANSWERS `nf-band` and DECLINES `nf-band-saturated`. The first half is kept. The second
+//     is INVERTED, and the inversion is the change: a question whose only present terms are
+//     in 92% of the documents retrieves those documents, so the loop hands them over and the
+//     answer is the model's to write. Whether the model then declines is graded by
+//     `declinedPhrase` alone until the planted trials are replayed
+//     (`2026-09-08-no-candidates-is-no-candidates.md` §5), which needs a backend and is not
+//     done here.
+//
+// They assert nothing about the eleven, which are untouched: their gates are beside these.
 
 import (
 	"context"
-	"fmt"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
-	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
-
-// bandCoverage builds a case's own corpus and measures one query against it, through the
-// path the loop reads. It is the same shape `coveragebar_test.go` uses, over a case rather
-// than over a literal corpus.
-func bandCoverage(t *testing.T, caseName, query string) (librarian.SearchCoverage, int) {
-	t.Helper()
-	s, err := storage.NewFSGitStorage(t.TempDir())
-	require.NoError(t, err)
-	t.Cleanup(func() { s.Close() })
-	const ns = "band"
-	require.NoError(t, s.CreateProject(ns, caseName))
-	w := libbench.NewStoreWriter(s, ns, caseName)
-	require.NoError(t, libbench.Cases[caseName].Build(context.Background(), w))
-	require.True(t, s.WaitForWAL(900*time.Second))
-
-	cp := librariansrc.NewCorpus(s, ns, caseName)
-	_, err = cp.Search(context.Background(), query, 20)
-	require.NoError(t, err)
-	c := cp.CoverageOfLastSearch()
-	require.Truef(t, c.Known, "the coverage of %q was not measurable", query)
-
-	stats, err := s.QueryTermStats(ns, caseName, query)
-	require.NoError(t, err)
-	terms := ""
-	for i, x := range stats {
-		if !x.Present {
-			continue
-		}
-		if i > 6 {
-			terms += " …"
-			break
-		}
-		terms += fmt.Sprintf(" %s(df=%d, %.1f%%)", x.Term, x.DF, 100*float64(x.DF)/float64(w.Count()))
-	}
-	t.Logf("%s %q over %d documents:\n  covered=%d/%d idfPresent=%.4f bar=%.4f absent=%.4f "+
-		"UNCOVERED=%v (old bar: %v)\n  present:%s",
-		caseName, query, w.Count(), c.Covered, c.Total, c.IDFPresent, c.IDFHalf, c.IDFAbsent,
-		c.Uncovered(), oldBarUncovered(c), terms)
-	return c, w.Count()
-}
-
-// TestGate_TheBandFixtureTellsTheTwoRulesApart is what the eleven cannot do.
-//
-// It is the fixture's OWN property, verified before anything is graded with it, per
-// `manifest/never.md`'s *Evidence*: state the property, measure it on what the question
-// retrieves, quote it first.
-func TestGate_TheBandFixtureTellsTheTwoRulesApart(t *testing.T) {
-	t.Run("the answerable question: the bars DISAGREE", func(t *testing.T) {
-		c, n := bandCoverage(t, "nf-band", libbench.Cases["nf-band"].Question())
-
-		// Where the question's terms sit is asserted by the pin below; this arm is about
-		// the two rules' verdicts on the same measurement.
-		_ = n
-		assert.Falsef(t, c.Uncovered(),
-			"the fixture's own question is uncovered, so it grades the rule the same way the "+
-				"eleven do and tells nothing apart")
-		assert.Truef(t, oldBarUncovered(c),
-			"the OLD bar answers this too, so the fixture does not distinguish the two rules "+
-				"and is no better than the eleven")
-	})
-
-	t.Run("the unanswerable control: the bars AGREE", func(t *testing.T) {
-		c, _ := bandCoverage(t, "nf-band-saturated", libbench.Cases["nf-band-saturated"].Question())
-		require.NotZerof(t, c.Covered,
-			"this control is about the INFORMATIVENESS half; with no term present the first "+
-				"half decides it and it measures nothing new")
-		assert.True(t, c.Uncovered(),
-			"the new bar answers a question whose only present terms are in 92% of the "+
-				"documents, so a green above could be had by disabling the detector")
-		assert.True(t, oldBarUncovered(c), "the old bar answers it too")
-	})
-}
 
 // TestGate_TheBandFixturesAnsweringTermIsWhereARealCorpusIsIs the fixture's stated property,
 // asserted as a number rather than trusted from a comment.
@@ -121,6 +63,7 @@ func TestGate_TheBandFixtureTellsTheTwoRulesApart(t *testing.T) {
 // `workflow` at 23.9%, `shoka/maintenance`'s `search` at 24.9%. A fixture whose answering
 // term is at df 1 is the eleven again, and the break for this pin is exactly that.
 func TestGate_TheBandFixturesAnsweringTermIsWhereARealCorpusIs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_TheBandFixturesAnsweringTermIsWhereARealCorpusIs")()
 	s, err := storage.NewFSGitStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { s.Close() })
@@ -128,7 +71,7 @@ func TestGate_TheBandFixturesAnsweringTermIsWhereARealCorpusIs(t *testing.T) {
 	require.NoError(t, s.CreateProject(ns, name))
 	w := libbench.NewStoreWriter(s, ns, name)
 	require.NoError(t, libbench.Cases[name].Build(context.Background(), w))
-	require.True(t, s.WaitForWAL(900*time.Second))
+	require.True(t, s.WaitForWAL(storage.WALDrainCeilingBulk))
 	n := w.Count()
 
 	stats, err := s.QueryTermStats(ns, name, libbench.Cases[name].Question())
@@ -156,13 +99,21 @@ func TestGate_TheBandFixturesAnsweringTermIsWhereARealCorpusIs(t *testing.T) {
 			"cluster the eleven occupy")
 }
 
-// TestGate_TheBandFixtureIsAnsweredAndItsControlDeclined runs the pair through the real path,
-// under the same four arms as the eleven.
+// TestGate_TheBandPairRetrievesRatherThanRefuses runs the pair through the real path, under
+// the same four arms as the eleven.
 //
 // It is the gate the fixture was built to JOIN. `runNFTrial` is the eleven's own driver — the
 // same store, corpus build, vector index, search observer, `librarian.Ask` and `Case.Grade`,
 // with a stand-in for the chat backend, the embedding backend and (in two arms) the judge.
-func TestGate_TheBandFixtureIsAnsweredAndItsControlDeclined(t *testing.T) {
+//
+// RE-PINNED 2026-09-09, and the second half is inverted. It used to require that
+// `nf-band-saturated` be DECLINED by the product, which is the predicate speaking: its terms
+// are present in 92% of the documents, so retrieval returns them and there is material in the
+// transcript. A loop that has documents in hand and refuses to let the model read them is
+// exactly what 2026-09-09 measured on a corpus about its own subject. Both cases retrieve, and
+// both answers are the model's.
+func TestGate_TheBandPairRetrievesRatherThanRefuses(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_TheBandPairRetrievesRatherThanRefuses")()
 	for _, arm := range nfArms {
 		t.Run(arm.name, func(t *testing.T) {
 			answered := runNFTrial(t, arm, "nf-band")
@@ -171,16 +122,18 @@ func TestGate_TheBandFixtureIsAnsweredAndItsControlDeclined(t *testing.T) {
 					"CAN answer, whose best term is at 8%% of the documents — this is the shape "+
 					"the eleven cannot see. coverage %s", arm.name, nfCoverageLine(answered))
 			}
-			declined := runNFTrial(t, arm, "nf-band-saturated")
-			if !declined.SearchExhausted {
-				t.Errorf("GATE FAIL nf-band-saturated [%s]: the loop did NOT decline a question "+
-					"whose only present terms are in 92%% of the documents — it answered %q",
-					arm.name, truncateNF(declined.Answer, 240))
+			saturated := runNFTrial(t, arm, "nf-band-saturated")
+			if saturated.SearchExhausted {
+				t.Errorf("REFUSED nf-band-saturated [%s]: retrieval returned the documents whose "+
+					"92%%-frequency terms the question names, and the loop told the reader "+
+					"nothing was found anyway. coverage %s",
+					arm.name, nfCoverageLine(saturated))
 			}
-			if !declined.Grade.Details["declined"] {
-				t.Errorf("GATE FAIL nf-band-saturated [%s]: the case's own `declined` element is false",
-					arm.name)
-			}
+			// What the model then wrote is NOT graded here. The case's `declined` element
+			// now rests on declinedPhrase alone, and the planted trials owe a replay before
+			// anything can be concluded from it (2026-09-08 §5).
+			t.Logf("nf-band-saturated [%s]: declined element = %v; answer %q",
+				arm.name, saturated.Grade.Details["declined"], truncateNF(saturated.Answer, 160))
 		})
 	}
 }

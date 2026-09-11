@@ -29,8 +29,8 @@ type loopTrace struct {
 	ForcedFinal     bool // forceFinalAnswer was invoked (empty mid-loop or exhaustion)
 	MaxContextChars int  // peak approximate accumulated context size, in chars
 
-	// SearchExhausted reports that the loop stopped because its searches stopped
-	// converging on anything (see notfound.go). It is NOT a failure: the answer is
+	// SearchExhausted reports that the loop stopped because retrieval converged with
+	// nothing admitted (see notfound.go). It is NOT a failure: the answer is
 	// the honest statement of what was searched and not found. It rides here rather
 	// than being folded into Strategy because Strategy names which ADMISSION layer a
 	// query needed, and this is a statement about retrieval, not about admission.
@@ -107,8 +107,8 @@ func (tr *loopTrace) observeOverflow(o llm.Overflow) {
 // the tool defs; if the reply has tool_use blocks, dispatch each through its
 // guard-wrapped tool and feed the tool_result blocks back; stop at a final text
 // answer or when maxSteps round-trips are spent.
-func runLoop(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion, mem *servedMemo, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
-	answer, calls, tr, err := runLoopInner(ctx, client, system, question, tools, maxSteps, window, budgeted, sx, mem, log)
+func runLoop(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, mem *servedMemo, notFound bool, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
+	answer, calls, tr, err := runLoopInner(ctx, client, system, question, tools, maxSteps, window, budgeted, mem, notFound, log)
 	// Filled here rather than at each of runLoopInner's eight return sites: the memo's
 	// counters are final whichever way the loop ended, and a per-return copy is the
 	// kind of bookkeeping that goes stale the next time a return is added.
@@ -116,7 +116,7 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 	return answer, calls, tr, err
 }
 
-func runLoopInner(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, sx *searchExhaustion, mem *servedMemo, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
+func runLoopInner(ctx context.Context, client llm.Client, system, question string, tools []tool, maxSteps int, window windowSpec, budgeted BudgetedCorpus, mem *servedMemo, notFound bool, log *slog.Logger) (string, []ToolCall, loopTrace, error) {
 	byName := make(map[string]tool, len(tools))
 	defs := make([]llm.ToolDef, 0, len(tools))
 	fixed := len(system) + len(question)
@@ -406,24 +406,6 @@ func runLoopInner(ctx context.Context, client llm.Client, system, question strin
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: resultBlocks})
 		tr.AdmittedChars = admitted
 
-		// Stop as soon as the searches stop finding anything. Checked HERE — after this
-		// step's results are in and before another round-trip is spent — because the
-		// evidence is complete the moment the second uncovered search returns, and every
-		// step after it is known in advance to produce the same nothing.
-		// The answer is the honest statement, and the caller gets a Result rather
-		// than an error: this is a successful outcome of a different kind.
-		if sx.exhausted() {
-			tr.SearchExhausted = true
-			tr.Steps = step + 1
-			cov, uncovered, _ := sx.stat()
-			log.Info("librarian: searches found nothing lexically; answering not-found",
-				slog.Int("steps", tr.Steps),
-				slog.Int("tool_calls", len(calls)),
-				slog.Int("uncovered_searches", uncovered),
-				slog.String("coverage", formatCoverage(cov)))
-			return sx.notFoundAnswer(), calls, tr, nil
-		}
-
 		// RETRIEVAL HAS CONVERGED (2026-08-07). The last search returned a result set
 		// every path of which had already been surfaced, so another round-trip spent
 		// searching will return the same documents again — which is precisely what the
@@ -451,9 +433,46 @@ func runLoopInner(ctx context.Context, client llm.Client, system, question strin
 		// keeps what a document is ABOUT and loses the strings it contains, and a
 		// question about a format is a question about a string.
 		//
-		// Only when something has actually been admitted — converging on an empty set is
-		// searchExhaustion's outcome, not this one.
-		if mem.converged() && admitted > 0 {
+		// The two arms of convergence split on whether anything was admitted, and the
+		// split is the whole of what used to be a predicate over lexical coverage
+		// (2026-09-09; notfound.go says what that was and why it went).
+		//
+		// **NOTHING ADMITTED** — retrieval converged having offered nothing to answer
+		// from. There is nothing to synthesise, so nothing is asked of the model: a
+		// forced final over an empty transcript is the 11m26s failure this whole line of
+		// work began with, and asking a model to write from nothing is how a fabrication
+		// gets written. Shoka writes the sentence, and the caller gets a Result rather
+		// than an error — this is a successful outcome of a different kind.
+		//
+		// It is not a verdict about the corpus. It says the loop searched, was given
+		// nothing it had not already been given, and had nothing to read.
+		//
+		// **The quantity is DISTINCT DOCUMENTS, not `admitted`**, and that is a
+		// correction to the specification rather than a departure from it
+		// (2026-09-08-no-candidates-is-no-candidates.md §2.4 writes the split as
+		// `admitted == 0`). `admitted` is a CHARACTER total and every tool result adds
+		// stepScaffoldChars to it, so it is non-zero after any dispatch at all — even a
+		// search that returned "(no matches)". Written on `admitted` the arm could never
+		// fire, and the sentence the note means — "there is nothing to synthesise from"
+		// — is the count of documents whose bodies reached the transcript.
+		distinctSoFar, searchesSoFar, _, _ := mem.stat()
+		if mem.converged() && distinctSoFar == 0 && notFound {
+			tr.SearchExhausted = true
+			tr.Steps = step + 1
+			log.Info("librarian: retrieval converged with nothing admitted; stating what was searched",
+				slog.Int("steps", tr.Steps),
+				slog.Int("tool_calls", len(calls)),
+				slog.Int("searches", searchesSoFar),
+				slog.String("coverage", formatCoverage(mem.coverage())))
+			return notFoundAnswer(calls, mem.provenance()), calls, tr, nil
+		}
+
+		// **SOMETHING ADMITTED** — the forced final over the verbatim transcript,
+		// unchanged. This is the measured path (ten cold starts, 2026-08-07) and the
+		// split above touches nothing in it: `admitted > 0` holds wherever a document
+		// body reached the transcript, so no route that used to synthesise stops doing
+		// so.
+		if mem.converged() && admitted > 0 && distinctSoFar > 0 {
 			tr.RetrievalConverged = true
 			tr.Steps = step + 1
 			distinct, searches, redundant, _ := mem.stat()

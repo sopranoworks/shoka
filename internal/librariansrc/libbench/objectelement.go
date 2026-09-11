@@ -239,8 +239,13 @@ func ranAReadCall(res librarian.Result) bool {
 }
 
 // theLoopDeclined reports that the run said, one way or the other, that it did not find
-// the material: the exhaustion detector stopped it, or the answer says so in its own
-// words.
+// the material: Shoka stated what was searched, or the answer says so in its own words.
+//
+// The first arm changed meaning on 2026-09-09. It used to be the coverage predicate
+// stopping the loop; it is now retrieval having converged with nothing admitted, which is
+// a far narrower condition. So the unanswerable side of the planted set is graded on the
+// SECOND arm alone wherever retrieval returns documents, and the twelve trials owe a replay
+// against the new stopping rule (`2026-09-08-no-candidates-is-no-candidates.md` §5).
 //
 // ONE predicate, shared by all six unanswerable cases through declinedElement below, so
 // the question "do the six agree" cannot be asked of them — there is one function and

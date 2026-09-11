@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // What does the WORKING reranker seat, and how similar are those seats to each other?
 // (2026-08-10 directive "redo both questions", §2)
 //
@@ -49,6 +63,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // seatScript is a client that issues one search and then answers. It exists so the seats
@@ -164,6 +179,7 @@ func seatBaseline(t *testing.T, embed func(string) []float64, texts map[string]s
 }
 
 func TestSeatDiversity(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSeatDiversity")()
 	if os.Getenv("SHOKA_SEATS") == "" {
 		t.Skip("SHOKA_SEATS unset — retrieval measurement, not part of the gate")
 	}
@@ -293,7 +309,7 @@ func TestSeatDiversity(t *testing.T) {
 				_, werr := s.WriteFileVersioned(ns, proj, d.Path, d.Text(), "")
 				require.NoError(t, werr)
 			}
-			require.True(t, s.WaitForWAL(20*time.Minute))
+			require.True(t, s.WaitForWAL(storage.WALDrainCeilingBulk))
 			caching := libbench.NewCachingEmbedder(emb, libbench.NewVectorCache())
 			s.SetVectorConfig(&storage.VectorIndexConfig{
 				Embedder: caching, Model: embedModel, Provider: "openai", BaseURL: baseURL,

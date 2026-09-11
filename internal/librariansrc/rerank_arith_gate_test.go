@@ -34,6 +34,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -105,6 +106,7 @@ func (r *recordingCrossEncoder) Rerank(ctx context.Context, query string, passag
 }
 
 func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder")()
 	const unchecked = "that the deployment's configured cross-encoder's verdicts reach a search's " +
 		"order unmangled — the order out of the door being the endpoint's own scores' order " +
 		"under the stage's rule (top rerankPicks promoted descending, the rest in retrieval order)"
@@ -157,7 +159,7 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 		_, werr := s.WriteFileVersioned("ns", "rerankgate", path, content, "")
 		require.NoError(t, werr, path)
 	}
-	if !s.WaitForWAL(30 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL drain")
 	}
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: gateTFEmbedder{dims: 256}, Model: "gate-tf-256"})
@@ -175,6 +177,12 @@ func TestLibrarianGate_CrossEncoderOrderIsItsScoresOrder(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the offline vector index did not become ready")
 		}
+		// DERIVED. This is the RESOLUTION of the deadline above, not a wait: it is how late
+		// the loop can notice the offline vector index became ready. Two hundred
+		// milliseconds is 2,469 times testspan.InProcessLatency (81µs, the worst goroutine
+		// start-to-run measured in this repository under -race), so it cannot spin, and it
+		// is a small fraction of the deadline it polls, so the deadline is the number that
+		// decides anything.
 		time.Sleep(200 * time.Millisecond)
 	}
 	pre := matchPaths(before.Matches)

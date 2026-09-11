@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // The planted not-found matrix (2026-08-05).
 //
 // 9021cc2 shipped the detector inert: on the production statistic the one unanswerable
@@ -30,6 +44,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // fmtCoverage renders per-search coverage as covered/total, with "?" for a search whose
@@ -63,9 +78,10 @@ type nfRow struct {
 	Excluded   bool   `json:"excluded"`
 	Error      string `json:"error,omitempty"`
 
-	// Lexical coverage as the LOOP recorded it (observing-only).
-	Coverage          []librarian.SearchCoverage `json:"coverage,omitempty"`
-	CoverageUncovered int                        `json:"coverage_uncovered"`
+	// Lexical coverage as the LOOP recorded it. Observing-only, and since 2026-09-09
+	// observing-only everywhere: `coverage_uncovered` went with the predicate, and older
+	// row files still hold it.
+	Coverage []librarian.SearchCoverage `json:"coverage,omitempty"`
 
 	// Per-search capture (2026-08-05): what each search returned and how early.
 	Searches []libbench.SearchEvent `json:"searches,omitempty"`
@@ -114,6 +130,7 @@ func modelReadsAfterSearch(tools []string, ev []libbench.SearchEvent) []int {
 }
 
 func TestNotFoundMatrix(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotFoundMatrix")()
 	out := os.Getenv("SHOKA_NF_OUT")
 	if out == "" {
 		t.Skip("SHOKA_NF_OUT unset — planted-case matrix, not part of the gate")
@@ -157,12 +174,12 @@ func TestNotFoundMatrix(t *testing.T) {
 				Answer: rec.Answer, WallMS: time.Since(start).Milliseconds(),
 				Excluded: rec.Excluded, Error: rec.Error,
 				Searches: rec.Searches, Tools: rec.Tools,
-				Coverage: rec.Coverage, CoverageUncovered: rec.CoverageUncovered,
+				Coverage:   rec.Coverage,
 				ReadsAfter: modelReadsAfterSearch(rec.Tools, rec.Searches),
 			}
 			rows = append(rows, r)
-			t.Logf("%-26s t%d  side=%-12s coverage=%s run=%d fired=%v steps=%d correct=%v wall=%dms %s",
-				r.Case, trial, sideOf(r.Answerable), fmtCoverage(r.Coverage), r.CoverageUncovered,
+			t.Logf("%-26s t%d  side=%-12s coverage=%s fired=%v steps=%d correct=%v wall=%dms %s",
+				r.Case, trial, sideOf(r.Answerable), fmtCoverage(r.Coverage),
 				r.Fired, r.Steps, r.Correct, r.WallMS, r.Error)
 			b, _ := json.MarshalIndent(rows, "", " ")
 			require.NoError(t, os.WriteFile(filepath.Join(out, "rows.json"), b, 0o644))
@@ -181,46 +198,34 @@ func sideOf(answerable bool) string {
 	return "unanswerable"
 }
 
-// summariseNF reports the distribution the run length has to separate: the longest
-// uncovered run on each side. A margin is the whole claim.
+// summariseNF reports what the two sides did.
+//
+// It used to report the distribution a run length had to separate — the longest uncovered
+// run on each side, and how often each candidate threshold would fire. That is a summary of
+// a deleted rule's input (2026-09-09), and there is no threshold to choose. What the two
+// sides do is what is left, and it is what a replay of the planted trials against the new
+// stopping rule needs (`2026-09-08-no-candidates-is-no-candidates.md` §5).
 func summariseNF(t *testing.T, rows []nfRow) {
 	t.Helper()
-	var ans, una []int
+	ansN, ansFired, unaN, unaFired := 0, 0, 0, 0
 	for _, r := range rows {
 		if r.Excluded {
 			continue
 		}
 		if r.Answerable {
-			ans = append(ans, r.CoverageUncovered)
-		} else {
-			una = append(una, r.CoverageUncovered)
+			ansN++
+			if r.Fired {
+				ansFired++
+			}
+			continue
+		}
+		unaN++
+		if r.Fired {
+			unaFired++
 		}
 	}
-	t.Logf("=== distribution ===")
-	t.Logf("  ANSWERABLE   trials=%d  max uncovered run=%d", len(ans), maxOf(ans))
-	t.Logf("  unanswerable trials=%d  max uncovered run=%d", len(una), maxOf(una))
-	for _, k := range []int{1, 2, 3} {
-		t.Logf("  run>=%d  fires on %d/%d unanswerable, %d/%d ANSWERABLE (false)",
-			k, countGE(una, k), len(una), countGE(ans, k), len(ans))
-	}
-}
-
-func maxOf(xs []int) int {
-	m := 0
-	for _, x := range xs {
-		if x > m {
-			m = x
-		}
-	}
-	return m
-}
-
-func countGE(xs []int, k int) int {
-	n := 0
-	for _, x := range xs {
-		if x >= k {
-			n++
-		}
-	}
-	return n
+	t.Logf("=== outcome ===")
+	t.Logf("  ANSWERABLE   trials=%d  Shoka stated what was searched on %d (false)", ansN, ansFired)
+	t.Logf("  unanswerable trials=%d  Shoka stated what was searched on %d", unaN, unaFired)
+	t.Logf("  the rest of the unanswerable side is graded by declinedPhrase alone")
 }

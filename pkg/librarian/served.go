@@ -45,10 +45,15 @@ import (
 //
 // # Scope
 //
-// Per attempt, like searchExhaustion and for the same reason: a budget retry re-runs the
-// loop from an empty transcript, so nothing has been served yet and the memo must start
-// empty too. A nil *servedMemo is valid and inert at every call site — that is the
-// fail-open path, and with it the tools behave exactly as they did before this existed.
+// Per attempt: a budget retry re-runs the loop from an empty transcript, so nothing has
+// been served yet and the memo must start empty too. A nil *servedMemo is valid and inert
+// at every call site — that is the fail-open path, and with it the tools behave exactly as
+// they did before this existed.
+//
+// It is the loop's ONE per-attempt record since 2026-09-09, when searchExhaustion was
+// deleted. The per-search lexical coverage moved here with it: that observation is a fact
+// about a search, this object is already called once per search at the same seam, and a
+// second per-attempt type holding one slice is what manifest/never.md's *Shape* forbids.
 //
 // # What it is now, and what it stopped being (2026-08-26)
 //
@@ -66,9 +71,15 @@ type servedMemo struct {
 	prov *Provenance
 
 	searches   int // searches observed
-	barren     int // consecutive searches that surfaced nothing new
+	barren     int // consecutive searches that surfaced nothing new, empty or not
+	returned   int // how many of that consecutive run returned any document at all
 	redundant  int // admissions suppressed
 	suppressed int // characters not sent because of those suppressions
+
+	// cov is each search's lexical coverage, in order. Observation only: it is
+	// Trace.Coverage and the "librarian: lexical coverage" log line, and no branch
+	// anywhere reads it (coverage.go says what used to).
+	cov []SearchCoverage
 }
 
 func newServedMemo() *servedMemo { return &servedMemo{prov: NewProvenance()} }
@@ -158,21 +169,27 @@ func (m *servedMemo) suppress() {
 	m.redundant++
 }
 
-// noteSearch records one search's ranked result set and returns how many of its paths
-// retrieval had never surfaced before.
+// noteSearch records one search's ranked result set and its lexical coverage, and returns
+// how many of its paths retrieval had never surfaced before.
 //
-// A search is BARREN when that count is zero AND the search returned something: every
-// document it found was already known. That is a statement about retrieval, not about the
-// model's wording — two different paraphrases that reach the same ten documents are the
-// same search as far as the transcript is concerned.
+// A search is BARREN when that count is zero: every document it found was already known.
+// That is a statement about retrieval, not about the model's wording — two different
+// paraphrases that reach the same ten documents are the same search as far as the
+// transcript is concerned.
 //
-// A search that returned NOTHING is excluded, for the reason searchExhaustion.observe
-// excludes it too: an empty result set says the corpus has no match, which is a different
-// condition with a different and better outcome (the not-found answer, naming what was
-// searched for). Reading it as convergence would answer "here is what I found" over a
-// transcript holding nothing found, and would reach that conclusion FASTER than the
-// not-found rule it would pre-empt.
-func (m *servedMemo) noteSearch(paths []string) int {
+// # An empty result set is barren too (2026-09-09)
+//
+// It used to be excluded, in its own words: "an empty result set says the corpus has no
+// match, which is a different condition with a different and better outcome (the not-found
+// answer)". That outcome was the deleted predicate's, so the exclusion has no reason left —
+// and the case it excluded is the STRONGEST instance of what this counts, a search that
+// offered nothing new because it offered nothing. So the switch is now two-way: no new
+// paths, whether or not there were any.
+//
+// What the empty case does NOT get is barrenRun. `returned` counts how many of the current
+// run returned a document, so converged() can ask for two of the empty kind and one of the
+// other — see emptyRun for the measurement that separates them.
+func (m *servedMemo) noteSearch(paths []string, cov SearchCoverage) int {
 	if m == nil {
 		return 0
 	}
@@ -180,17 +197,28 @@ func (m *servedMemo) noteSearch(paths []string) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.searches++
+	m.cov = append(m.cov, cov)
 	switch {
-	case len(paths) == 0:
-		// Says nothing about convergence. It must not extend a run — and it must not
-		// break one either, for the same reason an unmeasurable coverage observation
-		// does not: the searches on each side of it stay adjacent.
 	case novel == 0:
 		m.barren++
+		if len(paths) > 0 {
+			m.returned++
+		}
 	default:
 		m.barren = 0
+		m.returned = 0
 	}
 	return novel
+}
+
+// coverage is the per-search lexical coverage, in order, for the trace and the log line.
+func (m *servedMemo) coverage() []SearchCoverage {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]SearchCoverage(nil), m.cov...)
 }
 
 // barrenRun is how many consecutive barren searches mean retrieval has converged.
@@ -206,25 +234,45 @@ func (m *servedMemo) noteSearch(paths []string) int {
 // barren search through a phrasing it had never used before.
 const barrenRun = 1
 
+// emptyRun is how many consecutive searches returning NOTHING mean retrieval has
+// converged, and it is two.
+//
+// barrenRun = 1 does not cover the empty case, and its own justification says why: the
+// strictness that makes one enough is that EVERY path of a ten-result set had already been
+// surfaced, and an empty set is the absence of a set rather than a strict version of one.
+// Measured on `nf-adjacent-cluster` (2026-09-08): under the term half's union the second
+// phrasing returns nothing and the THIRD returns eight documents never seen before. One
+// empty search is a fact about the phrasing, not about the corpus.
+//
+// This is the one number carried over from the deleted cross-search rule, and it is carried
+// for a different reason and in a different place: not "more than one search said the corpus
+// holds nothing", which is a verdict, but "one phrasing returning nothing is one observation
+// about that phrasing". It is the minimum that covers the case.
+const emptyRun = 2
+
 // minSearchesBeforeConverged keeps the very first search from ever being read as
-// convergence. A single search has nothing to be redundant with, so this can only
-// matter if a corpus returns an empty set — and "found nothing" is searchExhaustion's
-// question, not this one.
+// convergence. A single search has nothing to be redundant with.
 const minSearchesBeforeConverged = 2
 
-// converged reports that further searching cannot add material: retrieval has returned
-// only already-surfaced documents for barrenRun consecutive searches.
+// converged reports that further searching cannot add material: retrieval has offered no
+// document the loop had not already been given, for barrenRun consecutive searches that
+// returned something or emptyRun consecutive searches whichever way.
 //
 // It says nothing about whether the answer is present — that is what the documents
-// themselves say. It says the loop has everything the corpus is going to give it, which
-// is the moment to synthesise rather than to spend another round-trip re-asking.
+// themselves say, and where there are none the loop says so itself (loop.go). It says the
+// loop has read what there is, which is the moment to stop spending round-trips on
+// re-asking. It is the WHOLE of the stop since 2026-09-09: no verdict about a corpus is
+// taken anywhere.
 func (m *servedMemo) converged() bool {
 	if m == nil {
 		return false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.searches >= minSearchesBeforeConverged && m.barren >= barrenRun
+	if m.searches < minSearchesBeforeConverged {
+		return false
+	}
+	return m.returned >= barrenRun || m.barren >= emptyRun
 }
 
 // stat returns the counters for the trace and the log line. `distinct` is the object's —

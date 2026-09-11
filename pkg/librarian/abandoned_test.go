@@ -1,5 +1,19 @@
 package librarian
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the ten-second `time.After` in a select is a HANG bound on an in-process
+// handoff, 123,000 times testspan.InProcessLatency (81µs, the worst goroutine start-to-run
+// measured in this repository under -race). It cannot be reached by a slow generation, only
+// by one that has stopped.
+//
+// DERIVED — the twenty-millisecond settle sleep is 247 times that same 81µs, and it exists
+// because the thing being waited for is an ABSENCE (nothing was queued), which no signal
+// announces.
+//
+// NOT A CEILING — the backend stand-in's own delay (120ms, 200ms, and the `delay` parameter
+// of newSlowBackend) is the slowness the test is ABOUT. Those numbers are the subject.
+
 // What a generation holds while nobody is waiting for it.
 //
 // pkg/mcpserve/disconnect_test.go establishes the premise these measure against: a
@@ -25,6 +39,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,14 +67,19 @@ func newSlowBackend(t *testing.T, delay time.Duration) *slowBackend {
 	b.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		b.mu.Lock()
 		b.arrivals = append(b.arrivals, time.Now())
+		// hold and gate are read under the lock because a test may set them
+		// BETWEEN requests — the two-at-once pin warms the chat pool's level with
+		// one phase and measures with the next, and reading these fields bare
+		// would be a race between the handler and that switch.
+		hold, gate, delay := b.hold, b.gate, b.delay
 		b.mu.Unlock()
-		if b.gate != nil {
-			b.gate <- struct{}{}
+		if gate != nil {
+			gate <- struct{}{}
 		}
-		if b.hold != nil {
-			<-b.hold
+		if hold != nil {
+			<-hold
 		} else {
-			time.Sleep(b.delay)
+			time.Sleep(delay)
 		}
 		b.mu.Lock()
 		b.answers = append(b.answers, time.Now())
@@ -116,15 +136,43 @@ func ask(t *testing.T, ctx context.Context, lib *Librarian) (Result, error) {
 // Since 2026-09-07 the chat client is a door onto the chat pool (pkg/librarian/llm,
 // chat.go), whose default admits exactly this: a second client's generation beside a
 // running one. A THIRD would wait in the pool — that is the bound's whole purpose, and
-// llm.TestTheChatBoundIsTheSettingAndTwoClientsShareIt pins it; this pin still holds
-// what it held, that the second is not queued behind the first.
+// llm.TestTheChatBoundIsTheSettingAndTwoClientsShareIt pins it.
+//
+// AMENDED 2026-09-10 with a first phase, and the amendment is the whole of the change.
+// The default is now a CEILING rather than a running level: the pool starts at one and
+// widens only when the endpoint has served a request the level itself was holding work
+// back from (pkg/librarian/llm, pool.go). So two generations are not at the backend at
+// once until the backend has answered one, and a pin that expected them from the first
+// request would deadlock — the backend answers neither until both arrive, and only one
+// can arrive. What the pin ASSERTS is unchanged and is still about this package: nothing
+// in the librarian's own loop serialises generations. The warm-up is what the pool's own
+// pins do in llm (atTheBound), through the same door, with no state set.
 func TestHolds_NothingInTheLibrarianQueuesASecondGeneration(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHolds_NothingInTheLibrarianQueuesASecondGeneration")()
 	t.Setenv("OPENAI_API_KEY", "stand-in-placeholder")
 	b := newSlowBackend(t, 0)
+	lib := b.librarian(t)
+
+	// Phase one: four generations against a backend that answers at once. There is
+	// always more queued than the level allows, so the endpoint serves requests the
+	// level was holding work back from and the level reaches the chat default.
+	var warm sync.WaitGroup
+	for range 4 {
+		warm.Add(1)
+		go func() {
+			defer warm.Done()
+			_, err := ask(t, context.Background(), lib)
+			require.NoError(t, err)
+		}()
+	}
+	warm.Wait()
+
+	// Phase two: the measurement. Neither request is answered until both have arrived.
+	b.mu.Lock()
 	b.hold = make(chan struct{})
 	b.gate = make(chan struct{}, 2)
+	b.mu.Unlock()
 
-	lib := b.librarian(t)
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
 	for i := range 2 {
@@ -148,7 +196,10 @@ func TestHolds_NothingInTheLibrarianQueuesASecondGeneration(t *testing.T) {
 				"abandoned call blocks the next agent", arrived, i+1)
 		}
 	}
-	close(b.hold)
+	b.mu.Lock()
+	hold := b.hold
+	b.mu.Unlock()
+	close(hold)
 	wg.Wait()
 	for i, err := range errs {
 		require.NoError(t, err, "concurrent Ask %d", i)
@@ -165,10 +216,13 @@ func TestHolds_NothingInTheLibrarianQueuesASecondGeneration(t *testing.T) {
 // TestHolds_ADeadContextStopsTheLoopBeforeItsNextStep answers "does the loop take
 // its next step after its context is dead?".
 func TestHolds_ADeadContextStopsTheLoopBeforeItsNextStep(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHolds_ADeadContextStopsTheLoopBeforeItsNextStep")()
 	t.Setenv("OPENAI_API_KEY", "stand-in-placeholder")
 	b := newSlowBackend(t, 0)
+	b.mu.Lock()
 	b.hold = make(chan struct{})
 	b.gate = make(chan struct{}, 4)
+	b.mu.Unlock()
 
 	lib := b.librarian(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -180,7 +234,10 @@ func TestHolds_ADeadContextStopsTheLoopBeforeItsNextStep(t *testing.T) {
 
 	<-b.gate // the first generation has reached the backend
 	cancel()
-	close(b.hold)
+	b.mu.Lock()
+	hold := b.hold
+	b.mu.Unlock()
+	close(hold)
 
 	select {
 	case err := <-done:
@@ -207,6 +264,7 @@ func TestHolds_ADeadContextStopsTheLoopBeforeItsNextStep(t *testing.T) {
 // connection, the transport's read and write loops — and that cost is not a leak. The
 // question is whether each FURTHER abandoned call adds to it.
 func TestHolds_AnAbandonedAskRunsToCompletionAndLeavesNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHolds_AnAbandonedAskRunsToCompletionAndLeavesNothing")()
 	t.Setenv("OPENAI_API_KEY", "stand-in-placeholder")
 
 	settle := func() int {
@@ -272,6 +330,7 @@ func TestHolds_AnAbandonedAskRunsToCompletionAndLeavesNothing(t *testing.T) {
 // The name goes because it asserted the opposite of what it now asserts; it is recorded
 // here rather than lost, per the directive's §2.
 func TestHolds_OneSlowFailureCostsTwoGenerations(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHolds_OneSlowFailureCostsTwoGenerations")()
 	t.Setenv("OPENAI_API_KEY", "stand-in-placeholder")
 
 	var attempts atomic.Int32

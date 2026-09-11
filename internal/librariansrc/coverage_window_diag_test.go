@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Does the FETCH WIDTH change lexical coverage for the same query? (2026-08-07)
 //
 // a10282e recorded the not-found detector reaching uncovered_run=2 unreranked and never
@@ -10,6 +24,10 @@ package librariansrc_test
 //
 // This asks the corpus directly, with no model in the loop: the same queries, at both
 // widths, and the coverage each reports.
+//
+// The verdict column went on 2026-09-09 with the predicate it named (`UNCOVERED` / `covered`
+// per query). What it printed was a rule reading these counts; the counts are what the
+// diagnostic was ever able to establish, and they are still printed.
 //
 //	SHOKA_COVWIN=1 SHOKA_DIAG_DATA=<copy>/data SHOKA_DIAG_NS=shoka SHOKA_DIAG_PROJ=maintenance \
 //	  go test ./internal/librariansrc/ -run TestCoverageWindowDiag -v -count=1 -timeout 20m
@@ -27,9 +45,11 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func TestCoverageWindowDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCoverageWindowDiag")()
 	if os.Getenv("SHOKA_COVWIN") == "" {
 		t.Skip("SHOKA_COVWIN unset — retrieval diagnostic, not part of the gate")
 	}
@@ -95,11 +115,7 @@ func TestCoverageWindowDiag(t *testing.T) {
 			if !c.Known {
 				return "unmeasurable"
 			}
-			s := "covered"
-			if c.Uncovered() {
-				s = "UNCOVERED"
-			}
-			out := itoa(c.Covered) + "/" + itoa(c.Total) + " " + s
+			out := itoa(c.Covered) + "/" + itoa(c.Total)
 			if len(c.Absent) > 0 {
 				out += " absent=" + strings.Join(c.Absent, ",")
 			}

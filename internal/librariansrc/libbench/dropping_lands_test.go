@@ -11,6 +11,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // Dropping is what the seats are FOR; saying so is the rest of the specification. These
@@ -94,11 +95,32 @@ func aWordEveryDocumentHolds(t *testing.T, c *GenCorpus) string {
 
 // refusingLand is the corpus both truncation lands are asked of: small enough that the
 // arithmetic is checkable by hand, and generated at a stated seed.
+//
+// # Every document but the answering one discusses the question's topic (2026-09-09)
+//
+// The land's whole premise is that the TERM instrument scores more documents than a ranked
+// half has seats — the halves open 2*landLimit = 6 — and the two requires below read that
+// count off the answer rather than asserting it about the corpus. Until 2026-09-09 the
+// corpus carried no near-misses at all and all fourteen documents scored anyway, because
+// the question's ORDINARY words (`what`, `is`, `the`, `of`) are in every generated document
+// and the term half searched them. Its two content words are the topic's minted subject and
+// relation, which no other document holds at any overlap level — measured at 0, 0.25, 0.5,
+// 0.75 and 1.0, exactly one document scores — so when the term half stopped searching
+// ordinary words the count fell to ONE, the answer came back thirteen rows and the land
+// stopped posing anything (`open.md` DX).
+//
+// NearMissLevels is the generator's own axis for "documents that discuss the topic and do
+// not answer it", and the level is Documents-1 rather than a number chosen for its effect:
+// every document but the answering one is about the question's subject, which is the
+// condition a ranked half is asked to refuse a seat under. Measured 2026-09-09 at that
+// level: 14 documents, 14 rows asked wide, all 14 scored, 8 refused, and `truncated` at
+// limit 3.
 func refusingLand(t *testing.T) (*indexedCorpus, GenQuestion, *GenCorpus) {
 	t.Helper()
 	return stageLand(t, 0x0D0DA001, func(s *Spec) {
 		s.Documents = 14
 		s.MinLines, s.MaxLines = 10, 14
+		s.NearMissLevels = []int{s.Documents - 1}
 	}, nil)
 }
 
@@ -128,6 +150,7 @@ func ask(t *testing.T, ic *indexedCorpus, phrase string, limit int) storage.Hybr
 // TestDroppingLand_ARefusedSeatIsNotWhatTheAnswerSays, which is the same corpus asked so
 // the two come apart, and the report for the code path.
 func TestDroppingLand_ARankedHalfRefusesAndTheAnswerSaysSo(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDroppingLand_ARankedHalfRefusesAndTheAnswerSaysSo")()
 	ic, q, corpus := refusingLand(t)
 
 	// ---- the land, verified, before any `truncated` is read ----
@@ -198,6 +221,7 @@ func TestDroppingLand_ARankedHalfRefusesAndTheAnswerSaysSo(t *testing.T) {
 // shape the defect had, and a suite that was green over it is why the requirement went
 // unimplemented.
 func TestDroppingLand_ARefusedSeatIsWhatTheAnswerSays(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDroppingLand_ARefusedSeatIsWhatTheAnswerSays")()
 	ic, _, corpus := refusingLand(t)
 	word := aWordEveryDocumentHolds(t, corpus)
 
@@ -288,6 +312,7 @@ const (
 // scores from the door's own instrument, shown equal; the two days the rule reads from
 // their names, shown different; and the path order.
 func TestDroppingLand_TheTieGoesToTheNewerDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDroppingLand_TheTieGoesToTheNewerDocument")()
 	var phrase string
 	ic, _, _ := stageLand(t, 0x0D0DA003, func(s *Spec) {
 		s.Documents = 12

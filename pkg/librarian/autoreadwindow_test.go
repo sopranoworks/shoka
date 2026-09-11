@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -20,6 +21,7 @@ import (
 // buys, that it never buys more than the cap, and that the gap is stated.
 
 func TestComposeAutoRead_SpendsTheLeftoverOnTheOpening(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestComposeAutoRead_SpendsTheLeftoverOnTheOpening")()
 	lead := "---\ntitle: the report\nsummary: the value is now TRUE\n---\n" +
 		strings.Repeat("filler line that says nothing\n", 200)
 	span := "## 7. Commit\n- the commit subject\n"
@@ -39,6 +41,7 @@ func TestComposeAutoRead_SpendsTheLeftoverOnTheOpening(t *testing.T) {
 // delivered exactly as it was before this existed — 2026-08-01 established that reading AT
 // the match is what rescues a large document.
 func TestComposeAutoRead_AFullWindowIsUntouched(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestComposeAutoRead_AFullWindowIsUntouched")()
 	span := strings.Repeat("x", 1500)
 	out, fromHead := composeAutoRead("---\ntitle: t\n---\n", span, 10, 1500)
 	assert.Equal(t, span, out)
@@ -54,6 +57,7 @@ func TestComposeAutoRead_AFullWindowIsUntouched(t *testing.T) {
 // A gap of zero is not announced: when the opening reaches the match the delivery is
 // contiguous, and a marker claiming an omission would be false.
 func TestComposeAutoRead_ContiguousDeliveryCarriesNoMarker(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestComposeAutoRead_ContiguousDeliveryCarriesNoMarker")()
 	lead := "---\ntitle: t\nsummary: the value is now TRUE\n---\n# Heading\n\nA short opening paragraph that runs on for a while so it clears the minimum.\n"
 	span := "the matched passage\n"
 	out, fromHead := composeAutoRead(lead, span, strings.Count(lead, "\n"), 1500)
@@ -66,6 +70,7 @@ func TestComposeAutoRead_ContiguousDeliveryCarriesNoMarker(t *testing.T) {
 // unmarked excerpt is what made this invisible: a reader handed a document's tail has no
 // way to know that is what happened.
 func TestComposeAutoRead_TooLittleRoomStillMarksTheCut(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestComposeAutoRead_TooLittleRoomStillMarksTheCut")()
 	lead := strings.Repeat("a line of the opening\n", 60)
 	span := strings.Repeat("z", 1450) // leaves 50 — a marker fits, an opening does not
 	out, fromHead := composeAutoRead(lead, span, 60, 1500)
@@ -83,6 +88,7 @@ func TestComposeAutoRead_TooLittleRoomStillMarksTheCut(t *testing.T) {
 
 // The count in the marker is the number of lines actually skipped, not the offset.
 func TestComposeAutoRead_TheOmittedCountIsTrue(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestComposeAutoRead_TheOmittedCountIsTrue")()
 	var b strings.Builder
 	for i := 0; i < 100; i++ {
 		fmt.Fprintf(&b, "line %03d padded out so the opening is not free\n", i)
@@ -102,6 +108,7 @@ func TestComposeAutoRead_TheOmittedCountIsTrue(t *testing.T) {
 }
 
 func TestComposeAutoRead_NoLeadIsAPassThrough(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestComposeAutoRead_NoLeadIsAPassThrough")()
 	span := "the matched passage\n"
 	out, fromHead := composeAutoRead("", span, 0, 1500)
 	assert.Equal(t, span, out)
@@ -113,6 +120,7 @@ func TestComposeAutoRead_NoLeadIsAPassThrough(t *testing.T) {
 // match is in its trailer, beside a short document that states the superseded value in
 // full. Before this change the long one delivered its trailer alone.
 func TestAutoRead_TheCorrectiveArrivesWithItsStatement(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAutoRead_TheCorrectiveArrivesWithItsStatement")()
 	root := t.TempDir()
 	var b strings.Builder
 	b.WriteString("---\ntitle: convert to bare repositories — complete\n" +
@@ -134,7 +142,7 @@ func TestAutoRead_TheCorrectiveArrivesWithItsStatement(t *testing.T) {
 		{Path: "superseded.md", Offset: 0, Snippet: "PlainInit(projPath, false)"},
 		{Path: "corrective.md", Offset: trailerLine, Snippet: "convert repositories to bare"},
 	}}
-	search := searchDispatch(NewGuard(root, nil), c, nil, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil)
 	res := search(context.Background(), json.RawMessage(`{"query":"bare"}`))
 	require.False(t, res.isError)
 
