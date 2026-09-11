@@ -315,6 +315,13 @@ and its default. The schema has **eleven top-level sections**: `server`,
 and/or `server.mcp.oauth.listen` — neither set is a startup error); every other
 section is optional and falls back to a built-in default.
 
+**The tables below are prose for the keys that need explaining, not a second
+enumeration of the schema (open.md item AL).** A key absent from a table here and
+present in `shoka.example.yaml` is not undocumented — it is a key whose name and
+default spoke for themselves. The two exceptions are named where they occur:
+`consent_credential` and `trusted_client_metadata_domains`, deprecated keys kept
+here and deliberately dropped from the example.
+
 ### `server` — listeners, auth, logging
 
 | Key | Type | Required | Default | Meaning |
