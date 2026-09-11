@@ -23,7 +23,10 @@ import (
 //
 // Measured consequence on the planted matrix: 5 of 5 answerable questions would be refused,
 // because an ordinary English question contains function words ("does", "how", "many") that
-// a small planted corpus happens not to use. nf-poor-rank's top-ranked term is "an".
+// a small planted corpus happens not to use. nf-poor-rank's own top-ranked term this way is
+// "an" — but only because "an" is absent (df 0) and ties every other absent term at the same
+// maximal idf; the term that actually carries that case is "before", df 1 of 101 (open.md
+// item ED).
 
 func idfProject(t *testing.T, docs map[string]string) *FSGitStorage {
 	t.Helper()
