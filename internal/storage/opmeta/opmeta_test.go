@@ -1,10 +1,14 @@
 package opmeta
 
-import "testing"
+import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"testing"
+)
 
 // TestFormatGate covers the format gate (Valid): the schema's accepted and
 // rejected shapes.
 func TestFormatGate(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFormatGate")()
 	cases := []struct {
 		name string
 		m    Meta
@@ -29,6 +33,7 @@ func TestFormatGate(t *testing.T) {
 // TestTrailerRoundTrip: a rendered trailer parses back to the same Meta, even
 // embedded in a realistic multi-line message with identity trailers above it.
 func TestTrailerRoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTrailerRoundTrip")()
 	for _, m := range []Meta{
 		{Op: OpDelete, Path: "docs/a.md"},
 		{Op: OpMove, Path: "docs/b.md", From: "docs/a.md"},
@@ -51,6 +56,7 @@ func TestTrailerRoundTrip(t *testing.T) {
 // TestParseIgnoresBadMetadata: absent, malformed, and schema-violating trailers
 // all parse as "absent" (ok=false) — the caller then falls back to raw diff.
 func TestParseIgnoresBadMetadata(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestParseIgnoresBadMetadata")()
 	cases := []string{
 		"Update x.md\n\nShoka-User: Op <op@shoka.local>\n",              // no Shoka-Op line
 		"Update x.md\n\nShoka-Op: {not valid json\n",                    // malformed JSON

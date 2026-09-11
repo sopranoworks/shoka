@@ -167,6 +167,10 @@ func (p *Pool) Notify() {
 
 // Shutdown stops accepting new work and waits for in-flight commits to finish,
 // up to timeout. After Shutdown, Notify is a no-op.
+//
+// The timeout is the CALLER'S, and every caller states where its number came from — there is
+// no default here, because a pool embedded in a test that commits three files and a pool
+// draining a deployment's queue are not waiting for the same thing.
 func (p *Pool) Shutdown(timeout time.Duration) error {
 	p.stopOnce.Do(func() { p.stopCancel() })
 	done := make(chan struct{})
@@ -174,6 +178,8 @@ func (p *Pool) Shutdown(timeout time.Duration) error {
 	select {
 	case <-done:
 		return nil
+	// DERIVED, by the caller — see the doc comment above: every caller states where its
+	// number came from, and there is no default here to argue.
 	case <-time.After(timeout):
 		return fmt.Errorf("walworker: shutdown timed out after %s", timeout)
 	}
@@ -196,6 +202,11 @@ func (p *Pool) Stats() Stats {
 
 func (p *Pool) dispatcher() {
 	defer p.wg.Done()
+	// CONFIGURED: `wal_worker.scan_interval`, resolved to 100 ms by internal/config's
+	// applyDefaults. The ticker is the FALLBACK path and not the normal one — Append calls
+	// Notify and the dispatcher wakes on notifyCh immediately — so the interval bounds only
+	// the case where a notify was coalesced away or lost, and it is the worst-case latency
+	// of that case.
 	ticker := time.NewTicker(p.cfg.ScanInterval)
 	defer ticker.Stop()
 	for {
@@ -279,6 +290,10 @@ func (p *Pool) worker() {
 	defer p.wg.Done()
 	for {
 		p.idleWorkers.Add(1)
+		// CONFIGURED: `wal_worker.idle_timeout`, resolved to 30 s by internal/config's
+		// applyDefaults. It is how long a worker above the minimum waits for work before
+		// retiring, so it trades a goroutine against the cost of starting one, and neither
+		// side of that trade is something this package can measure for a deployment.
 		timer := time.NewTimer(p.cfg.IdleTimeout)
 		select {
 		case <-p.stopCtx.Done():
@@ -366,6 +381,11 @@ func (p *Pool) process(head wal.EntryHead) {
 			// slot still frees on return, so the pool is not saturated.
 			select {
 			case <-p.stopCtx.Done():
+			// CONFIGURED: the backoff starts at `wal_worker.backoff_initial` (100 ms) and
+			// doubles to `wal_worker.backoff_max` (30 s); both defaults are resolved in
+			// internal/config's applyDefaults. What it throttles is a retry against a
+			// failure this package cannot classify, so the shape is exponential and the two
+			// ends are the operator's.
 			case <-time.After(backoff):
 			}
 			return
@@ -374,6 +394,8 @@ func (p *Pool) process(head wal.EntryHead) {
 		select {
 		case <-p.stopCtx.Done():
 			return
+		// CONFIGURED: the same `wal_worker.backoff_initial` / `backoff_max` pair as the
+		// quarantine path above, on the ordinary retry.
 		case <-time.After(backoff):
 		}
 		if backoff < p.cfg.BackoffMax {

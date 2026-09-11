@@ -2,12 +2,14 @@ package wal
 
 import (
 	"encoding/base64"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"strings"
 	"testing"
 )
 
 func TestWAL_MoveEntryRoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWAL_MoveEntryRoundTrip")()
 	dir, err := os.MkdirTemp("", "wal-move-*")
 	if err != nil {
 		t.Fatal(err)
@@ -61,6 +63,7 @@ func TestWAL_MoveEntryRoundTrip(t *testing.T) {
 // exactly like the primary content: a tampered aux content (without an updated
 // version) fails the read and the entry is quarantined.
 func TestWAL_CorruptAuxIsQuarantined(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWAL_CorruptAuxIsQuarantined")()
 	dir, err := os.MkdirTemp("", "wal-aux-corrupt-*")
 	if err != nil {
 		t.Fatal(err)
