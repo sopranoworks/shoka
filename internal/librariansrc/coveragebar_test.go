@@ -146,8 +146,8 @@ func TestGate_ARealProjectAnswersAQuestionAboutItsOwnSubject(t *testing.T) {
 			Corpus: librariansrc.NewCorpus(p.s, p.ns, p.proj)})
 		require.NoError(t, err)
 
-		t.Logf("%-3d documents  covered=%d/%d idfPresent=%.4f half=%.4f  answered=%v",
-			p.docs, c.Covered, c.Total, c.IDFPresent, c.IDFHalf, !res.Trace.SearchExhausted)
+		t.Logf("%-3d documents  covered=%d/%d  answered=%v",
+			p.docs, c.Covered, c.Total, !res.Trace.SearchExhausted)
 		assert.Falsef(t, res.Trace.SearchExhausted,
 			"%d documents: a real project told the reader nothing was found, for a question "+
 				"it answers", p.docs)
@@ -215,8 +215,8 @@ func TestGate_ASmallProjectAnswersAQuestionAboutItsOwnContents(t *testing.T) {
 	t.Run("a question its own documents answer is ANSWERED", func(t *testing.T) {
 		const q = "Which port does the deployment listen on?"
 		c := p.coverage(t, q)
-		t.Logf("%q over %d documents: covered=%d/%d idfPresent=%.4f half=%.4f",
-			q, p.docs, c.Covered, c.Total, c.IDFPresent, c.IDFHalf)
+		t.Logf("%q over %d documents: covered=%d/%d",
+			q, p.docs, c.Covered, c.Total)
 
 		res := ask(t, q)
 		t.Logf("  answer: %q", res.Answer)

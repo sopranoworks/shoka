@@ -84,8 +84,7 @@ func nfCoverageLine(rec libbench.TrialRecord) string {
 			parts = append(parts, "?")
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("%d/%d idf %.3f of %.3f",
-			c.Covered, c.Total, c.IDFPresent, c.IDFAbsent))
+		parts = append(parts, fmt.Sprintf("%d/%d", c.Covered, c.Total))
 	}
 	if len(parts) == 0 {
 		return "-"

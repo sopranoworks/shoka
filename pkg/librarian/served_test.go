@@ -155,7 +155,7 @@ func TestServed_EmptySearchesNeedARunOfTwo(t *testing.T) {
 func TestServed_ConvergenceReadsNoTermStatistic(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestServed_ConvergenceReadsNoTermStatistic")()
 	uncovered := SearchCoverage{Covered: 0, Total: 10, Known: true}
-	covered := SearchCoverage{Covered: 10, Total: 10, Known: true, IDFPresent: 9, IDFHalf: 0.69, IDFTop: 9}
+	covered := SearchCoverage{Covered: 10, Total: 10, Known: true}
 	unknown := SearchCoverage{}
 
 	for _, seq := range [][][]string{

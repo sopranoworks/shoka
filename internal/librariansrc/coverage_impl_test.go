@@ -1,7 +1,6 @@
 package librariansrc
 
 import (
-	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -38,6 +37,15 @@ import (
 //     **TestCoverageOf_UnmeasuredIsUnknownNotUncovered** went the same way; both tests keep
 //     everything else they asserted, and the second keeps its whole point — an unmeasured
 //     coverage is the zero value and is not a measurement of zero.
+//
+// # TestCoverageOf_CarriesTheScale is RETIRED, 2026-09-12 (open.md item EK)
+//
+// It pinned that the four idf figures (IDFPresent, IDFAbsent, IDFHalf, IDFTop) crossed the
+// storage/librarian boundary intact. Nothing read any of them since 2026-09-09, and open.md
+// item EK's closing condition was either a reader or the producer's computation removed too
+// — the fields are gone from both `storage.TermCoverage` (`search.Coverage`) and
+// `librarian.SearchCoverage`, and `coverageOf` in both packages copies only Covered, Total,
+// Known, Present and Absent now. There is nothing left for this test to carry.
 
 func TestCoverageOf_CountsTermsNotDocuments(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCoverageOf_CountsTermsNotDocuments")()
@@ -96,36 +104,6 @@ func TestCoverageOf_UnmeasuredIsUnknownNotUncovered(t *testing.T) {
 	assert.Equal(t, librarian.SearchCoverage{}, got, "the zero value, i.e. no observation")
 
 	assert.Equal(t, librarian.SearchCoverage{}, coverageOf(storage.TermCoverage{}))
-}
-
-// TestCoverageOf_CarriesTheScale: the four idf figures cross the boundary intact.
-//
-// RE-PINNED 2026-09-09, and it is now the only thing this asserts. It used to read the
-// verdict off IDFHalf three ways — one present term every document carries is uncovered, an
-// informative one is not, and a coverage arriving without the bar is neither. **Nothing
-// reads any of the four now** (pkg/librarian/coverage.go): they are carried because they are
-// the corpus's own measurement of the question's terms and a reader of the trace may want
-// them. That they are still produced for no reader is on the record in open.md, not repaired
-// here.
-func TestCoverageOf_CarriesTheScale(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestCoverageOf_CarriesTheScale")()
-	got := coverageOf(storage.TermCoverage{
-		Present: []string{"the"}, Absent: []string{"kubernetes"}, Known: true,
-		IDFPresent: 0.005, IDFAbsent: 5.308, IDFHalf: math.Ln2, IDFTop: 4.0,
-	})
-	assert.InDelta(t, 0.005, got.IDFPresent, 1e-9)
-	assert.InDelta(t, 5.308, got.IDFAbsent, 1e-9)
-	assert.InDelta(t, math.Ln2, got.IDFHalf, 1e-9)
-	assert.InDelta(t, 4.0, got.IDFTop, 1e-9)
-
-	// A producer that carries none of them is not an error and not a signal: the counts
-	// are what they are, and the figures are zero.
-	got = coverageOf(storage.TermCoverage{
-		Present: []string{"the"}, Absent: []string{"kubernetes"}, Known: true,
-	})
-	assert.True(t, got.Known)
-	assert.Equal(t, 1, got.Covered)
-	assert.Zero(t, got.IDFHalf)
 }
 
 // TestCoverageOf_QueryWithNoTermsMeasuresNothing: a query that tokenizes to nothing had no
