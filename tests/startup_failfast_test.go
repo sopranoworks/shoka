@@ -1,5 +1,23 @@
 package tests
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the `context.WithTimeout` around a live MCP session is a HANG bound on a real
+// HTTP round trip to a server in another process. The slowest such round trip ever measured
+// on this machine is 35.363ms (2026-09-11, 51 trips through pkg/testspan's Trip spans; the
+// same measurement derives internal/config's defaultShutdownGrace). Every budget here is
+// three to four orders of magnitude above it, so it cannot be reached by a slow server, only
+// by one that stopped answering.
+//
+// DERIVED — the settle sleeps (20ms, 50ms, 100ms) exist where the thing being waited for
+// announces nothing, and their floor is testspan.InProcessLatency (81µs, the worst goroutine
+// start-to-run measured here under -race): fifty milliseconds is 617 times it.
+//
+// DERIVED — the sub-second net.DialTimeout is a bound on a LOOPBACK connect, not on a
+// server: a connect to 127.0.0.1 completes in microseconds or is refused immediately, so
+// 100–200ms is three orders of magnitude of headroom and a longer value would only make a
+// port probe slower to say "nothing is there".
+
 // Live proof of the two ADDED REQUIREMENTS of the 2026-07-30 enablement directive,
 // against the REAL Shoka binary (built by TestMain in live_http_interop_test.go):
 //
@@ -12,7 +30,9 @@ package tests
 // continuously for the whole probe window and fails if either ever accepts.
 
 import (
+	"context"
 	"fmt"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"net"
 	"os"
 	"os/exec"
@@ -115,11 +135,20 @@ func foreignListener(port int) bool {
 
 // TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero is the core proof.
 func TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero")()
 	baseDir := t.TempDir()
 	httpPort, mcpPort := freePort(t), freePort(t)
 	cfgPath := writeFailFastConfig(t, baseDir, httpPort, mcpPort, true, "6s")
 
-	cmd := exec.Command(builtServerBin, "-config", cfgPath)
+	// BOUNDED. This test's whole subject is that the server EXITS, and until now it waited
+	// for that exit with a bare cmd.Wait(): a server that instead hung was caught half an
+	// hour later by `go test -timeout`, as a timeout of the package rather than as this
+	// test's own failure. DERIVED: the retry budget written into the config on the line
+	// above is 6s, so the longest this start may legitimately take is that budget plus the
+	// process's own start; four times the budget is 24s, and that is the bound.
+	ctx, cancel := context.WithTimeout(context.Background(), 4*6*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, builtServerBin, "-config", cfgPath)
 	// A present (dummy) key forces the probe past the no-key shortcut so this test
 	// exercises the UNREACHABLE path — the one kind that is retried. The missing-key
 	// case is auth_failed and aborts immediately; that is covered separately.
@@ -193,13 +222,22 @@ func TestStartup_DeclaredUnreachable_NeverBindsAndExitsNonZero(t *testing.T) {
 // table, live: a permanent kind (here a missing API key ⇒ auth_failed) must fail
 // the start at once rather than burning the retry budget, and still bind nothing.
 func TestStartup_DeclaredAuthFailed_AbortsImmediately(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartup_DeclaredAuthFailed_AbortsImmediately")()
 	baseDir := t.TempDir()
 	httpPort, mcpPort := freePort(t), freePort(t)
 	// A long budget: if the permanent kind were (wrongly) retried, this would take
 	// 60s instead of returning at once — so the elapsed check below is meaningful.
 	cfgPath := writeFailFastConfig(t, baseDir, httpPort, mcpPort, true, "60s")
 
-	cmd := exec.Command(builtServerBin, "-config", cfgPath)
+	// BOUNDED, and deliberately LOOSER than the assertion below. DERIVED: the config's retry
+	// budget is 60s, and the whole point of this test is that a permanent kind must NOT burn
+	// it — so the bound must sit above 60s or it would kill the very run that demonstrates
+	// the failure, and the `elapsed > 20*time.Second` check further down would never get to
+	// fail. Four times the budget is 4 minutes. The context bounds a hang; the assertion
+	// bounds the behaviour, and they are not the same instrument.
+	ctx, cancel := context.WithTimeout(context.Background(), 4*60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, builtServerBin, "-config", cfgPath)
 	// Explicitly EMPTY the key so the classification is auth_failed.
 	cmd.Env = append(os.Environ(), "OPENAI_API_KEY=")
 	var out strings.Builder
@@ -244,6 +282,7 @@ func TestStartup_DeclaredAuthFailed_AbortsImmediately(t *testing.T) {
 // guarantee: an existing config (no `librarian.enabled`) still starts even with an
 // unreachable backend, warns actionably, and does NOT fail-fast or delay serving.
 func TestStartup_UndeclaredLibrarian_StartsAnywayWithDeprecationWarn(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartup_UndeclaredLibrarian_StartsAnywayWithDeprecationWarn")()
 	baseDir := t.TempDir()
 	var httpPort, mcpPort int
 	var logPath string
