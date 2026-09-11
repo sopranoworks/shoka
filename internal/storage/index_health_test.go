@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -13,6 +14,7 @@ import (
 // open and its marker equals HEAD.
 
 func TestIndexHealthy_FalseWhenAbsent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexHealthy_FalseWhenAbsent")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "x", nil)
@@ -26,6 +28,7 @@ func TestIndexHealthy_FalseWhenAbsent(t *testing.T) {
 }
 
 func TestIndexHealthy_FalseWhenStale(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexHealthy_FalseWhenStale")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "x", nil)
@@ -37,6 +40,7 @@ func TestIndexHealthy_FalseWhenStale(t *testing.T) {
 }
 
 func TestIndexHealthy_TrueWhenCurrent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexHealthy_TrueWhenCurrent")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "x", nil)
@@ -49,6 +53,7 @@ func TestIndexHealthy_TrueWhenCurrent(t *testing.T) {
 }
 
 func TestIndexHealthy_FalseWhenCorrupt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexHealthy_FalseWhenCorrupt")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "x", nil)
@@ -63,6 +68,7 @@ func TestIndexHealthy_FalseWhenCorrupt(t *testing.T) {
 // Inertness: the substring search fallback is untouched and works the same with the
 // index present.
 func TestIndexInert_SearchFallbackUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexInert_SearchFallbackUnchanged")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "note.md", "the quick brown fox", nil)

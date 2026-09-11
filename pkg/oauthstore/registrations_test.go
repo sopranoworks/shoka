@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -14,6 +15,7 @@ import (
 // round-trip preserves registration_mode PER ENTRY — a "domain" entry and a "confidential"
 // entry coexist with distinct modes.
 func TestRegistrations_CRUDPerEntryMode(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistrations_CRUDPerEntryMode")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 
@@ -80,6 +82,7 @@ func TestRegistrations_CRUDPerEntryMode(t *testing.T) {
 // nothing (atomic-tx discipline — no partial entry). Update on an unknown id is ErrNotFound
 // and also writes nothing.
 func TestRegistrations_InvalidModeRejectedNoWrite(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistrations_InvalidModeRejectedNoWrite")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 
@@ -120,6 +123,7 @@ func TestRegistrations_InvalidModeRejectedNoWrite(t *testing.T) {
 // RED proof: make GetRegistration's decode strict (DisallowUnknownFields) → the future
 // record fails to decode → this test fails.
 func TestRegistrations_LenientDecodeReservedFields(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistrations_LenientDecodeReservedFields")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 
@@ -180,6 +184,7 @@ func TestRegistrations_LenientDecodeReservedFields(t *testing.T) {
 // an empty list. RED proof: drop the marker guard in SeedDomainRegistrationsFromDomains → a
 // second run duplicates the entries → this test fails.
 func TestRegistrations_SeedIdempotent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistrations_SeedIdempotent")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 
@@ -225,6 +230,7 @@ func TestRegistrations_SeedIdempotent(t *testing.T) {
 // TestRegistrations_SeedEmptyConfigSafe: seeding an empty domain list is a no-op that still
 // marks the store seeded (so it stays a no-op), with no entries created.
 func TestRegistrations_SeedEmptyConfigSafe(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistrations_SeedEmptyConfigSafe")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	if err := s.SeedDomainRegistrationsFromDomains(nil, "", time.Hour, 90*24*time.Hour, now); err != nil {

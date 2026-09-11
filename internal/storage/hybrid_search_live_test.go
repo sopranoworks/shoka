@@ -11,6 +11,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,6 +29,7 @@ import (
 //	SHOKA_HYBRID_LIVE=1 SHOKA_HYBRID_LIVE_CORPUS=<corpus dir> SHOKA_CONFIG=<the server's config> OPENAI_API_KEY=… \
 //	  go test ./internal/storage/ -run TestSearchFilesHybrid_LiveNomic -v -count=1 -timeout 900s
 func TestSearchFilesHybrid_LiveNomic(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHybrid_LiveNomic")()
 	if os.Getenv("SHOKA_HYBRID_LIVE") != "1" {
 		t.Skip("set SHOKA_HYBRID_LIVE=1 to run the live embedding demo")
 	}

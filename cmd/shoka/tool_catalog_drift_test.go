@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -21,6 +22,7 @@ import (
 // (e.g. the retired `translate_file`, mcp-v1.md § 4.17) is allowed, so retiring a
 // tool does not force an immediate doc deletion.
 func TestToolCatalogHasNoDrift(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToolCatalogHasNoDrift")()
 	registered := registeredToolNames(t, "main.go")
 	if len(registered) < 20 {
 		t.Fatalf("parsed only %d registered tools from main.go — the AST matcher likely broke; refusing to pass vacuously", len(registered))

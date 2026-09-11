@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,6 +22,7 @@ func loadWorkspace(t *testing.T, path string) workspaceConfig {
 // .claude/shoka-workspace.json (relative to the working dir) with the exact shape
 // the onboarding skill reads, and omits an empty environment.
 func TestWorkspaceSetWritesJSON(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWorkspaceSetWritesJSON")()
 	work := t.TempDir()
 	t.Chdir(work)
 
@@ -41,6 +43,7 @@ func TestWorkspaceSetWritesJSON(t *testing.T) {
 // TestWorkspaceSetEnvironmentAndGemini: --environment is recorded and --runtime
 // gemini writes under .gemini/.
 func TestWorkspaceSetEnvironmentAndGemini(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWorkspaceSetEnvironmentAndGemini")()
 	work := t.TempDir()
 	t.Chdir(work)
 
@@ -61,6 +64,7 @@ func TestWorkspaceSetEnvironmentAndGemini(t *testing.T) {
 // TestWorkspaceSetRefusesOverwriteWithoutForce: existing-JSON behaviour — an
 // existing assignment is protected; only --force overwrites it.
 func TestWorkspaceSetRefusesOverwriteWithoutForce(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWorkspaceSetRefusesOverwriteWithoutForce")()
 	work := t.TempDir()
 	t.Chdir(work)
 
@@ -86,6 +90,7 @@ func TestWorkspaceSetRefusesOverwriteWithoutForce(t *testing.T) {
 
 // TestWorkspaceSetRequiresNsProj: both --namespace and --project are required.
 func TestWorkspaceSetRequiresNsProj(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWorkspaceSetRequiresNsProj")()
 	t.Chdir(t.TempDir())
 	if err := cmdWorkspaceSet([]string{"--namespace", "acme"}); err == nil {
 		t.Fatal("missing --project must error")
@@ -98,6 +103,7 @@ func TestWorkspaceSetRequiresNsProj(t *testing.T) {
 // TestWorkspaceSetUnknownRuntime: an unknown runtime is rejected (shared
 // convention-dir resolver).
 func TestWorkspaceSetUnknownRuntime(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWorkspaceSetUnknownRuntime")()
 	t.Chdir(t.TempDir())
 	if err := cmdWorkspaceSet([]string{"--namespace", "a", "--project", "b", "--runtime", "emacs"}); err == nil {
 		t.Fatal("unknown runtime must error")

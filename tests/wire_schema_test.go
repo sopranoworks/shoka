@@ -9,6 +9,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -76,6 +77,7 @@ func wireStructString(res *mcp.CallToolResult, key string) string {
 // field documented as optional must be omittable over the wire. If any silently
 // becomes required again, the corresponding sub-assertion fails.
 func TestWireSchema_OptionalFieldsMayBeOmitted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWireSchema_OptionalFieldsMayBeOmitted")()
 	sess, cleanup := wireStart(t)
 	defer cleanup()
 

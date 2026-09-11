@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -31,6 +32,7 @@ func buildProject(t *testing.T, s *FSGitStorage) {
 // the question a document may sit is the caller's band, carried in the question and
 // never a build condition, which the compiler now says rather than a test.
 func TestVectorInvalidation_Rebuilds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorInvalidation_Rebuilds")()
 	cases := []struct {
 		name        string
 		newCfg      func(emb *fakeEmbedder) *VectorIndexConfig
@@ -64,6 +66,7 @@ func TestVectorInvalidation_Rebuilds(t *testing.T) {
 // TestVectorInvalidation_Downgrade: a store whose schema is newer than the running
 // code (or otherwise unreadable) is treated as a mismatch and rebuilt, not served.
 func TestVectorInvalidation_Downgrade(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorInvalidation_Downgrade")()
 	s, _ := setupVectorStore(t)
 	// Plant a store with a newer schema version at the project's path.
 	p := s.vectorPath("ns", "proj")
@@ -89,6 +92,7 @@ func TestVectorInvalidation_Downgrade(t *testing.T) {
 // TestVectorInvalidation_ContentHashStaleness: an unchanged file is NOT re-embedded
 // on a sweep (its content hash matches); an edited file IS.
 func TestVectorInvalidation_ContentHashStaleness(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorInvalidation_ContentHashStaleness")()
 	s, emb := setupVectorStore(t)
 	buildProject(t, s)
 	callsAfterBuild := emb.callCount()

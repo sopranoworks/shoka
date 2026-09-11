@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -15,6 +16,7 @@ import (
 var _ HasVector = Query{}
 
 func TestNewQueryRefusesTheQueryThatAsksNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNewQueryRefusesTheQueryThatAsksNothing")()
 	_, err := NewQuery("", nil)
 	require.ErrorIs(t, err, ErrEmptyQuery)
 	_, err = NewQuery("", mustVec([]float64{1, 2, 3}))
@@ -23,6 +25,7 @@ func TestNewQueryRefusesTheQueryThatAsksNothing(t *testing.T) {
 }
 
 func TestAQueryCarriesItsTextAndOptionallyItsVector(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAQueryCarriesItsTextAndOptionallyItsVector")()
 	// The no-embedding path's state: a question, not yet embedded. nil is
 	// ordinary, spelled once, judged inside vector.Cosine.
 	q, err := NewQuery("how are drafts persisted", nil)
@@ -46,6 +49,7 @@ func TestAQueryCarriesItsTextAndOptionallyItsVector(t *testing.T) {
 // concrete wrapper past the inline budget — fails a test instead of putting two
 // heap boxes back on every comparison.
 func TestCosineOfAQueryAndAChunkBoxesNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCosineOfAQueryAndAChunkBoxesNothing")()
 	q, err := NewQuery("the question", mustVec([]float64{1, 2, 2}))
 	require.NoError(t, err)
 	c, err := NewStoredChunk(NewFileRef("a.md"), 0, Span{}, []Window{{Vec: mustVec([]float64{2, 1, 2})}}, "", false)

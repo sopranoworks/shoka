@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/authz"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -17,6 +18,7 @@ import (
 // as before. expectedCombined / expectedSuper below are the frozen pre-extraction
 // tables, transcribed verbatim (values unchanged); the test fails if any row drifts.
 func TestGateTables_MatchPreExtraction(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGateTables_MatchPreExtraction")()
 	expectedCombined := map[MessageType]uiws.Op{
 		// --- document rows (unchanged; never moved) ---
 		GetProjects:    {Level: authz.LevelRead, Global: true},

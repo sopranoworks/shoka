@@ -51,6 +51,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // downloadedFor pairs a generated case with the downloaded one it stands in for, and
@@ -84,6 +85,7 @@ func downloadedGatePairs() []downloadedFor {
 }
 
 func TestDiagTheMovedGatesOverTheDownloadedHaystack(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiagTheMovedGatesOverTheDownloadedHaystack")()
 	cached, what := libbench.DatasetCached()
 	if !cached {
 		t.Fatalf("NOT RUN, and a check that could not run is not a check that passed.\n"+

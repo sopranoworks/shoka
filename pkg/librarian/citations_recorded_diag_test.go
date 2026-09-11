@@ -26,6 +26,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,6 +38,7 @@ type recordedAnswer struct {
 }
 
 func TestCitationsRecordedAnswers(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitationsRecordedAnswers")()
 	path := os.Getenv("SHOKA_CITEFIX")
 	if path == "" {
 		t.Skip("SHOKA_CITEFIX unset — replay of recorded answers, not part of the gate")

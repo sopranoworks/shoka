@@ -2,6 +2,7 @@ package oauthstore
 
 import (
 	"encoding/json"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,6 +25,7 @@ const (
 )
 
 func TestNewHandle_UniqueAndOpaque(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNewHandle_UniqueAndOpaque")()
 	seen := map[string]bool{}
 	for i := 0; i < 100; i++ {
 		h, err := NewHandle()
@@ -44,6 +46,7 @@ func TestNewHandle_UniqueAndOpaque(t *testing.T) {
 // (case-insensitive), leaves other principals untouched, and is idempotent — the
 // cross-store access cut for user disable/delete.
 func TestRevokeByPrincipalEmail(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRevokeByPrincipalEmail")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	alice := Principal{Name: "Alice", Email: "alice@example.com"}
@@ -87,6 +90,7 @@ func TestRevokeByPrincipalEmail(t *testing.T) {
 // A DCR-registered client round-trips: PutClient persists it, GetClient
 // resolves it, and an unknown id is ErrNotFound (the /token re-register signal).
 func TestRegisteredClient_PutGetAndUnknown(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegisteredClient_PutGetAndUnknown")()
 	s := openTemp(t)
 	issued := time.Unix(1_700_000_000, 0).UTC()
 	rec := RegisteredClient{
@@ -118,6 +122,7 @@ func TestRegisteredClient_PutGetAndUnknown(t *testing.T) {
 // A registered client survives a store reopen — a hard constraint. /authorize and
 // /token on a later process must resolve it.
 func TestRegisteredClient_DurableAcrossReopen(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegisteredClient_DurableAcrossReopen")()
 	path := filepath.Join(t.TempDir(), "oauth.db")
 	s, err := Open(path)
 	if err != nil {
@@ -153,6 +158,7 @@ func TestRegisteredClient_DurableAcrossReopen(t *testing.T) {
 // Multiple connections produce multiple independent series, each enumerable and
 // individually revocable; revoking one leaves the others intact.
 func TestMultipleSeries_EnumerateAndRevokeIndividually(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMultipleSeries_EnumerateAndRevokeIndividually")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	p := Principal{Name: "Op", Email: "op@example.test"}
@@ -205,6 +211,7 @@ func TestMultipleSeries_EnumerateAndRevokeIndividually(t *testing.T) {
 // A rotated refresh invalidates only its own predecessor and rolls the access
 // token; other series are untouched and rotation is per-series.
 func TestRotate_InvalidatesPredecessorOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRotate_InvalidatesPredecessorOnly")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	p := Principal{Name: "Op", Email: "op@example.test"}
@@ -250,6 +257,7 @@ func TestRotate_InvalidatesPredecessorOnly(t *testing.T) {
 }
 
 func TestRotate_ExpiredRefreshRevokesSeries(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRotate_ExpiredRefreshRevokesSeries")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	r, err := s.NewSeries("c", Principal{}, "res", "*", "", now, accessTTL, refreshTTL)
@@ -267,6 +275,7 @@ func TestRotate_ExpiredRefreshRevokesSeries(t *testing.T) {
 }
 
 func TestLookup_ExpiredAccess(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLookup_ExpiredAccess")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	r, err := s.NewSeries("c", Principal{}, "res", "*", "", now, accessTTL, refreshTTL)
@@ -279,6 +288,7 @@ func TestLookup_ExpiredAccess(t *testing.T) {
 }
 
 func TestLookup_BindingReturned(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLookup_BindingReturned")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	p := Principal{Name: "Alice", Email: "alice@example.test"}
@@ -298,6 +308,7 @@ func TestLookup_BindingReturned(t *testing.T) {
 // Authorization codes are single-use: a second exchange of the same code fails,
 // even back-to-back (delete-on-read).
 func TestCode_SingleUse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCode_SingleUse")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	code, _ := NewHandle()
@@ -326,6 +337,7 @@ func TestCode_SingleUse(t *testing.T) {
 }
 
 func TestCode_Expired(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCode_Expired")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	code, _ := NewHandle()
@@ -343,6 +355,7 @@ func TestCode_Expired(t *testing.T) {
 
 // Series survive reopening the store (durable, go-git-free).
 func TestPersistenceAcrossReopen(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPersistenceAcrossReopen")()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "oauth.db")
 	now := time.Unix(1_700_000_000, 0).UTC()
@@ -368,6 +381,7 @@ func TestPersistenceAcrossReopen(t *testing.T) {
 }
 
 func TestExtraPermissions_RoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExtraPermissions_RoundTrip")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	p := Principal{Name: "Op", Email: "op@example.test"}
@@ -399,6 +413,7 @@ func TestExtraPermissions_RoundTrip(t *testing.T) {
 }
 
 func TestExtraPermissions_NilBackwardCompat(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExtraPermissions_NilBackwardCompat")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	p := Principal{Name: "Op", Email: "op@example.test"}
@@ -418,6 +433,7 @@ func TestExtraPermissions_NilBackwardCompat(t *testing.T) {
 }
 
 func TestExtraPermissions_SurvivesRotation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExtraPermissions_SurvivesRotation")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	p := Principal{Name: "Op", Email: "op@example.test"}
@@ -447,6 +463,7 @@ func TestExtraPermissions_SurvivesRotation(t *testing.T) {
 }
 
 func TestExtraPermissions_OmittedFromJSON_WhenNil(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExtraPermissions_OmittedFromJSON_WhenNil")()
 	rec := SeriesRecord{
 		SeriesID: "test",
 		Scope:    "*",

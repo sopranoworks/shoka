@@ -10,6 +10,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/sopranoworks/shoka/pkg/auth"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -40,6 +41,7 @@ func firstFrameType(t *testing.T, conn *websocket.Conn) MessageType {
 // admin RECOVER_PROJECT are refused with PERMISSION_DENIED — through the SAME
 // authz.Authorize the MCP middleware uses.
 func TestWSUI_AuthzFlip_ReadOnlyScope(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AuthzFlip_ReadOnlyScope")()
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("foo", "proj"); err != nil {
 		t.Fatalf("create foo/proj: %v", err)
@@ -80,6 +82,7 @@ func TestWSUI_AuthzFlip_ReadOnlyScope(t *testing.T) {
 // no-principal connection (the empty-store / single-operator no-lockout path) is
 // treated as super-user — neither is denied.
 func TestWSUI_AuthzFlip_SuperUserAndNoLockout(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AuthzFlip_SuperUserAndNoLockout")()
 	// Super-user principal.
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("foo", "proj"); err != nil {

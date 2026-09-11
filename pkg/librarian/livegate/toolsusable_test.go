@@ -11,6 +11,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The tool-usability rung's two branches, over a stand-in endpoint in this process.
@@ -108,6 +109,7 @@ func standInBackend(baseURL string) livecfg.Backend {
 // An example is a model answering "the answer is 42" from the question alone, with zero tool
 // calls.
 func TestTheToolRungFailsWhenTheBackendAsksForNoTool(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheToolRungFailsWhenTheBackendAsksForNoTool")()
 	t.Setenv("OPENAI_API_KEY", "loopback-placeholder")
 	url, requests := chatEndpoint(t, false)
 
@@ -144,6 +146,7 @@ func TestTheToolRungFailsWhenTheBackendAsksForNoTool(t *testing.T) {
 // the check above being satisfiable by any endpoint at all. A rung that never clears is not a
 // rung; it is an outage.
 func TestTheToolRungClearsWhenTheBackendAsksForTheTool(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheToolRungClearsWhenTheBackendAsksForTheTool")()
 	t.Setenv("OPENAI_API_KEY", "loopback-placeholder")
 	url, requests := chatEndpoint(t, true)
 
@@ -163,6 +166,7 @@ func TestTheToolRungClearsWhenTheBackendAsksForTheTool(t *testing.T) {
 // verdict: an endpoint listening on the port and refusing the request is as unusable as one
 // that answers without tools. The dial rung above it cannot see this — something IS listening.
 func TestTheToolRungFailsWhenTheBackendDoesNotAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheToolRungFailsWhenTheBackendDoesNotAnswer")()
 	t.Setenv("OPENAI_API_KEY", "loopback-placeholder")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"message":"model not found"}}`, http.StatusNotFound)
@@ -188,6 +192,7 @@ func TestTheToolRungFailsWhenTheBackendDoesNotAnswer(t *testing.T) {
 // it did, an endpoint answering without a tool call would be answering correctly and the
 // failing branch would be wrong rather than red.
 func TestTheProbeCannotBeAnsweredFromItself(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheProbeCannotBeAnsweredFromItself")()
 	probe := livegate.CreateToolProbe()
 
 	if len(probe.Tools) != 1 {

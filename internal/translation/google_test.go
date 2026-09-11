@@ -4,14 +4,17 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 )
 
 func TestGoogleTranslationService_ImplementsInterface(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGoogleTranslationService_ImplementsInterface")()
 	var _ TranslationService = (*GoogleTranslationService)(nil)
 }
 
 func TestNewGoogleTranslationService(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNewGoogleTranslationService")()
 	ctx := context.Background()
 	// We don't provide credentials, so it might fail or succeed depending on environment.
 	// The goal here is to ensure the function is callable and returns the expected type.

@@ -6,6 +6,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -75,6 +76,7 @@ func malformedQueryFixture(t *testing.T, emb llm.Embedder) *FSGitStorage {
 // A nil Similarity is a distinguishable absence; a *float64 pointing at 0.0 is a
 // measurement that never happened.
 func TestAMalformedQueryReportsAbsenceNotZero(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAMalformedQueryReportsAbsenceNotZero")()
 	for _, tc := range []struct {
 		name string
 		emb  llm.Embedder
@@ -127,6 +129,7 @@ func TestAMalformedQueryReportsAbsenceNotZero(t *testing.T) {
 // come back as a measured 0.0 — present, not nil — or the fix would have replaced one
 // wrong answer with another.
 func TestAComparableQueryStillReportsAGenuineZero(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAComparableQueryStillReportsAGenuineZero")()
 	s := malformedQueryFixture(t, &brokenEmbedder{values: []float64{0, 1, 0, 0}})
 
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj",
@@ -154,6 +157,7 @@ func TestAComparableQueryStillReportsAGenuineZero(t *testing.T) {
 // seam is what removed it: there is now exactly one place the pointer is read, and it
 // checks.
 func TestANilEmbeddingVectorDoesNotPanic(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestANilEmbeddingVectorDoesNotPanic")()
 	s := malformedQueryFixture(t, &brokenEmbedder{nilVec: true})
 
 	require.NotPanics(t, func() {

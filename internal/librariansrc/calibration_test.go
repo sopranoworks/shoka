@@ -30,6 +30,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // testCalibrationPath is the tuning registry, relative to this package's directory —
@@ -88,6 +89,7 @@ func requireCalibrated(t *testing.T, role libbench.Role, unchecked string) {
 // the test supplies. Nothing is written and no file is edited — what varies is the argument,
 // which is the point of the decision being a function.
 func TestTheCalibrationRungRefusesAModelItWasNotCalibratedAgainst(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheCalibrationRungRefusesAModelItWasNotCalibratedAgainst")()
 	cal, err := libbench.LoadCalibration(testCalibrationPath)
 	require.NoError(t, err, "the committed registry must load")
 

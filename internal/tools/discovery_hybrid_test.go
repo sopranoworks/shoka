@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -51,6 +52,7 @@ func newSearchStorage(t *testing.T) (*storage.FSGitStorage, *recordingEmbedder) 
 // byte-identical to the pre-feature output (no match/similarity/degraded/notice)
 // AND makes no embed call — even though semantic search is configured.
 func TestSearchFilesHandler_DefaultUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHandler_DefaultUnchanged")()
 	s, emb := newSearchStorage(t)
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "beacon here", nil)
 	require.NoError(t, err)
@@ -68,6 +70,7 @@ func TestSearchFilesHandler_DefaultUnchanged(t *testing.T) {
 // TestSearchFilesHandler_EmptyExactNotice: exact mode finding nothing, with
 // semantic configured, adds the discoverability notice — and still no embed call.
 func TestSearchFilesHandler_EmptyExactNotice(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHandler_EmptyExactNotice")()
 	s, emb := newSearchStorage(t)
 
 	_, out, err := SearchFilesHandler(s)(context.Background(), nil,
@@ -86,6 +89,7 @@ func TestSearchFilesHandler_EmptyExactNotice(t *testing.T) {
 // similarity/provenance/ordering behavior over real vectors is covered
 // deterministically in internal/storage (TestSearchFilesHybrid).
 func TestSearchFilesHandler_HybridRoutes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHandler_HybridRoutes")()
 	s, emb := newSearchStorage(t)
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "beacon here", nil)
 	require.NoError(t, err)
@@ -104,6 +108,7 @@ func TestSearchFilesHandler_HybridRoutes(t *testing.T) {
 
 // TestSearchFilesHandler_InvalidMode: an unknown mode is a tool error.
 func TestSearchFilesHandler_InvalidMode(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHandler_InvalidMode")()
 	s, _ := newSearchStorage(t)
 	res, _, err := SearchFilesHandler(s)(context.Background(), nil,
 		SearchFilesInput{Namespace: "ns", ProjectName: "proj", Query: "beacon", Mode: "bogus"})

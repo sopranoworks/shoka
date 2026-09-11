@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -54,6 +55,7 @@ import (
 // `Vector` names other things (librariansrc's config has a `Vector bool`), and a
 // rule that fired on those would be noise a reader learns to ignore.
 func TestVectorsAreNeverWritten(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorsAreNeverWritten")()
 	violations, scanned := scanVectorWrites(t, ".")
 	require.GreaterOrEqual(t, scanned, 40,
 		"the scan found %d source files under internal/storage; the walker is broken", scanned)
@@ -66,6 +68,7 @@ func TestVectorsAreNeverWritten(t *testing.T) {
 // must be flagged — including the one that is legitimate only because of WHERE it is,
 // which must still be flagged when it appears anywhere else.
 func TestVectorsAreNeverWritten_DetectsWrites(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorsAreNeverWritten_DetectsWrites")()
 	violations, scanned := scanVectorWrites(t, filepath.Join("testdata", "vecwrite"))
 	require.Equal(t, 1, scanned, "the fixture is one file; the walker is broken")
 

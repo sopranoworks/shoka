@@ -3,6 +3,7 @@ package chunking
 import (
 	"encoding/base64"
 	"fmt"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,6 +60,7 @@ func covered(ws []IndexSpan, n int) bool {
 // is one CHUNK, whole, and it is its INDEXES that are within the width, so the
 // endpoint is never handed a text larger than the size it was asked to accept.
 func TestALineLongerThanTheWidthIsDividedIntoIndexes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestALineLongerThanTheWidthIsDividedIntoIndexes")()
 	for name, line := range indivisibleLines {
 		t.Run(name, func(t *testing.T) {
 			doc := oneLine(name, line)
@@ -109,6 +111,7 @@ func TestALineLongerThanTheWidthIsDividedIntoIndexes(t *testing.T) {
 // chunk, and the index rule must still produce indexes under the width rather than
 // refusing the document or sending it whole.
 func TestADocumentOfOneLineAndNoWhitespaceStillIndexes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestADocumentOfOneLineAndNoWhitespaceStillIndexes")()
 	for name, doc := range map[string]string{
 		"ascii":    strings.Repeat("x", 3000),
 		"japanese": strings.Repeat("灯", 1000),
@@ -147,6 +150,7 @@ func TestADocumentOfOneLineAndNoWhitespaceStillIndexes(t *testing.T) {
 // ends — a sentence end where the line has them (the packing), the ladder's best rank
 // where it has none.
 func TestTheDivisionLandsOnABoundaryRatherThanAnOffset(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDivisionLandsOnABoundaryRatherThanAnOffset")()
 	cases := map[string]struct {
 		line string
 		want func(prev, next rune) bool
@@ -189,6 +193,7 @@ func TestTheDivisionLandsOnABoundaryRatherThanAnOffset(t *testing.T) {
 // one rune. Nothing below a rune boundary exists to cut at, and cutting one produces bytes
 // that are not text.
 func TestAnIndivisibleRuneIsNeverCut(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnIndivisibleRuneIsNeverCut")()
 	line := strings.Repeat("灯", 40) // 3 bytes per rune
 	for _, budget := range []int{1, 2, 3, 4} {
 		cuts := sentenceCuts(line, budget)
@@ -216,6 +221,7 @@ func TestAnIndivisibleRuneIsNeverCut(t *testing.T) {
 // one operator's Markdown. Over every chunk of every document, no index exceeds the width
 // (a single rune wider than it excepted).
 func TestNoIndexExceedsTheWidthOverGeneratedShapes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoIndexExceedsTheWidthOverGeneratedShapes")()
 	var docs []string
 	for name, line := range indivisibleLines {
 		docs = append(docs, oneLine(name, line))

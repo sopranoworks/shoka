@@ -3,6 +3,7 @@ package config
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,6 +23,7 @@ import (
 // Without the struct fields this load fails with an unknown-field error, which would
 // strand a deployment that still carries the keys, so the test holds that they parse.
 func TestOAuth_DeprecatedMigrationKeysStillParse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOAuth_DeprecatedMigrationKeysStillParse")()
 	withKeys := `server:
   http:
     listen: ":8080"

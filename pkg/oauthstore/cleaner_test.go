@@ -2,6 +2,7 @@ package oauthstore
 
 import (
 	"encoding/json"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"testing"
 	"time"
 )
@@ -11,6 +12,7 @@ import (
 // fully-dead series the moment refresh expires.
 
 func TestNewSeries_ScopeRoundTrips(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNewSeries_ScopeRoundTrips")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	p := Principal{Name: "Op", Email: "op@example.test"}
@@ -54,6 +56,7 @@ func TestNewSeries_ScopeRoundTrips(t *testing.T) {
 // path and the authz gate both interpret "" as "*", so such a token stays
 // all-access — no migration is needed.
 func TestSeriesRecord_OldRecordDecodesEmptyScope(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSeriesRecord_OldRecordDecodesEmptyScope")()
 	// A hand-written pre-field record: note the absence of any "scope" key.
 	oldJSON := `{
 		"series_id": "sid",
@@ -84,6 +87,7 @@ func TestSeriesRecord_OldRecordDecodesEmptyScope(t *testing.T) {
 // connection) are kept; a series whose refresh expired a minute ago is deleted (under a
 // 24h grace it would have lingered a day).
 func TestDeleteDeadSeries_DeletesRefreshExpiredImmediately(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeleteDeadSeries_DeletesRefreshExpiredImmediately")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	p := Principal{Name: "Op"}
@@ -129,6 +133,7 @@ func TestDeleteDeadSeries_DeletesRefreshExpiredImmediately(t *testing.T) {
 // RefreshExpiry.Add(grace) for any grace>0, the just-past-expiry series would survive →
 // this test fails.
 func TestDeleteDeadSeries_BoundaryIsRefreshExpiry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeleteDeadSeries_BoundaryIsRefreshExpiry")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	p := Principal{Name: "Op"}
@@ -213,6 +218,7 @@ func remainingIDs(t *testing.T, s *Store) map[string]bool {
 // RED proof: remove the `sweep()` boot call in StartCleaner and the dead series is
 // still present immediately after StartCleaner returns → this test fails.
 func TestStartCleaner_BootSweepRemovesDeadSeriesWithoutTick(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartCleaner_BootSweepRemovesDeadSeriesWithoutTick")()
 	s := openTemp(t)
 	liveID, accID, deadID := seedSeriesByAge(t, s)
 
@@ -238,6 +244,7 @@ func TestStartCleaner_BootSweepRemovesDeadSeriesWithoutTick(t *testing.T) {
 // purges an already-dead series at boot — so the default path starts a working
 // cleaner, not a dormant one.
 func TestStartCleaner_DefaultConfigSweepsAtBoot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartCleaner_DefaultConfigSweepsAtBoot")()
 	s := openTemp(t)
 	// The documented config defaults (Enabled=true, 1h; no grace).
 	defaults := CleanerConfig{Enabled: true, Interval: time.Hour}
@@ -256,6 +263,7 @@ func TestStartCleaner_DefaultConfigSweepsAtBoot(t *testing.T) {
 // `sweep()` above the guard (so it always runs) and the dead series is deleted here
 // → this test fails.
 func TestStartCleaner_DisabledOrZeroIntervalNoOp(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartCleaner_DisabledOrZeroIntervalNoOp")()
 	for _, tc := range []struct {
 		name string
 		cfg  CleanerConfig

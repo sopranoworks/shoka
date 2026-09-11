@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -27,6 +28,7 @@ import (
 // So: read a file's chunks, keep ONE, drop the rest, collect, and require that the
 // survivor still compares exactly as it did while its batch was alive.
 func TestAChunkOutlivingItsBatchStillHoldsAUsableVector(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAChunkOutlivingItsBatchStillHoldsAUsableVector")()
 	dir := t.TempDir()
 	st, err := Create(filepath.Join(dir, "survivor.vector.db"), "ns", "proj", "m", 3)
 	require.NoError(t, err)
@@ -95,6 +97,7 @@ func TestAChunkOutlivingItsBatchStillHoldsAUsableVector(t *testing.T) {
 // allocations per search come back, and none of them looks like an allocation in a
 // diff.
 func TestABatchAllocatesOneArrayOfHeaders(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABatchAllocatesOneArrayOfHeaders")()
 	const k = 16
 	recs := make([][]byte, k)
 	ords := make([][4]byte, k)

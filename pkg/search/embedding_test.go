@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -39,6 +40,7 @@ func nv(key string, v []float64) document.Chunk { return chunkWithVec(key, 0, v)
 // checks nil — and a mismatched width is the other error. A genuine zero is still a
 // number, distinguishable from both only because they are not numbers.
 func TestCosineJudgesSoNoCallerChecks(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCosineJudgesSoNoCallerChecks")()
 	a := nv("a.md", []float64{1, 0})
 
 	_, cerr := document.Cosine(a, chunkOf("b.md", 0))
@@ -59,6 +61,7 @@ func TestCosineJudgesSoNoCallerChecks(t *testing.T) {
 // TestCosineAgreesWithTheThreePassForm pins that settling the norms at creation
 // changed the arithmetic's cost and not its result.
 func TestCosineAgreesWithTheThreePassForm(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCosineAgreesWithTheThreePassForm")()
 	threePass := func(a, b []float64) float64 {
 		var dot, na, nb float64
 		for i := range a {
@@ -84,6 +87,7 @@ func TestCosineAgreesWithTheThreePassForm(t *testing.T) {
 // are applied where a vector comes into existence, so no chunk can ever carry a
 // vector that fails them.
 func TestAVectorWithNoCosineCannotBeMade(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAVectorWithNoCosineCannotBeMade")()
 	for _, tc := range []struct {
 		name   string
 		values []float64

@@ -2,6 +2,7 @@ package httplog
 
 import (
 	"bytes"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 // the response).
 
 func TestMiddleware_INFO_LogsInitializeAndAssignedSession(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_INFO_LogsInitializeAndAssignedSession")()
 	var buf bytes.Buffer
 	lg := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	h := Middleware(lg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -35,6 +37,7 @@ func TestMiddleware_INFO_LogsInitializeAndAssignedSession(t *testing.T) {
 // A session-bearing POST is NOT an initialize handshake: no "mcp initialize
 // received" line (gated to the empty-session request).
 func TestMiddleware_INFO_NoInitializeLineWhenSessionPresent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_INFO_NoInitializeLineWhenSessionPresent")()
 	var buf bytes.Buffer
 	lg := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	h := Middleware(lg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))

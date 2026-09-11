@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -63,6 +64,7 @@ func postingsOf(idx *Index, term string) []LexPosting {
 // on: df is never stored, so it cannot disagree with the postings. Everything below
 // asserts it by asking for the postings.
 func TestDocumentFrequencyIsTheSizeOfThePostingRange(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDocumentFrequencyIsTheSizeOfThePostingRange")()
 	idx := lexIndex(t)
 	if err := idx.PutRecord("a.md", IndexRecord{Etag: "1"}, doc(10, "beacon", "lamp")); err != nil {
 		t.Fatalf("put a: %v", err)
@@ -106,6 +108,7 @@ func TestDocumentFrequencyIsTheSizeOfThePostingRange(t *testing.T) {
 // wrong, at the level it is implemented: a term dropped from a document must lose its
 // posting, or it goes on being findable and goes on inflating its own df.
 func TestARewriteDeletesThePostingsOfDepartedTerms(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestARewriteDeletesThePostingsOfDepartedTerms")()
 	idx := lexIndex(t)
 	if err := idx.PutRecord("a.md", IndexRecord{Etag: "1"}, doc(10, "beacon", "lamp")); err != nil {
 		t.Fatalf("put: %v", err)
@@ -128,6 +131,7 @@ func TestARewriteDeletesThePostingsOfDepartedTerms(t *testing.T) {
 
 // TestDeleteTakesThePostingsWithIt covers the delete path and its idempotence.
 func TestDeleteTakesThePostingsWithIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeleteTakesThePostingsWithIt")()
 	idx := lexIndex(t)
 	if err := idx.PutRecord("a.md", IndexRecord{Etag: "1"}, doc(10, "beacon", "lamp")); err != nil {
 		t.Fatalf("put: %v", err)
@@ -151,6 +155,7 @@ func TestDeleteTakesThePostingsWithIt(t *testing.T) {
 // way the statistics can go stale falls back to, so it has to be a replacement and not a
 // merge: a posting written by a since-corrected incremental update must not survive it.
 func TestReplaceAllDropsEveryStalePosting(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReplaceAllDropsEveryStalePosting")()
 	idx := lexIndex(t)
 	if err := idx.PutRecord("stale.md", IndexRecord{Etag: "1"}, doc(99, "ghost")); err != nil {
 		t.Fatalf("put: %v", err)
@@ -184,6 +189,7 @@ func TestReplaceAllDropsEveryStalePosting(t *testing.T) {
 // reads that tell them apart are asserted here; storage.lexStatisticsMissing is the
 // caller.
 func TestAnIndexWrittenBeforeTheStatisticsIsDistinguishable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnIndexWrittenBeforeTheStatisticsIsDistinguishable")()
 	empty := lexIndex(t)
 	c, err := empty.LexCorpus()
 	if err != nil {
@@ -229,6 +235,7 @@ func TestAnIndexWrittenBeforeTheStatisticsIsDistinguishable(t *testing.T) {
 // none — so the fixture writes them directly, smallest meaning "arrives first". Written in
 // path order and in a scrambled key order, so a stream that fell back to the path fails.
 func TestATermsDocumentsArriveInOrderingKeyOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestATermsDocumentsArriveInOrderingKeyOrder")()
 	idx := lexIndex(t)
 	// path order:  a.md  b.md  c.md  d.md
 	// key order:   c.md  a.md  d.md  b.md
@@ -274,6 +281,7 @@ func TestATermsDocumentsArriveInOrderingKeyOrder(t *testing.T) {
 // TestAStreamStopsWhereTheConsumerStops. The source is never told how many are wanted;
 // what decides is the consumer letting go, and what is decoded is what was pulled.
 func TestAStreamStopsWhereTheConsumerStops(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAStreamStopsWhereTheConsumerStops")()
 	idx := lexIndex(t)
 	for i := 0; i < 50; i++ {
 		path := string(rune('a'+i/26)) + string(rune('a'+i%26)) + ".md"
@@ -301,6 +309,7 @@ func TestAStreamStopsWhereTheConsumerStops(t *testing.T) {
 // so a document whose key changed has its postings somewhere else — and the old ones must
 // go, or the term's range holds it twice and df counts it twice.
 func TestARewriteMovesEveryPostingWhenTheOrderChanges(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestARewriteMovesEveryPostingWhenTheOrderChanges")()
 	idx := lexIndex(t)
 	if err := idx.PutRecord("a.md", IndexRecord{Etag: "1"}, dated("50000000", 10, "beacon")); err != nil {
 		t.Fatalf("put: %v", err)
@@ -338,6 +347,7 @@ func TestARewriteMovesEveryPostingWhenTheOrderChanges(t *testing.T) {
 // not reached and not decoded. The bounds are opaque bytes here: this package neither
 // derives them nor knows they came from a date.
 func TestTheKeyRangeBoundsWhatIsWalked(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheKeyRangeBoundsWhatIsWalked")()
 	idx := lexIndex(t)
 
 	// Five documents at five ordering keys, ascending — which is the order a cursor
@@ -386,6 +396,7 @@ func postingPaths(seq iter.Seq2[LexPosting, func() map[string]LexPosting]) []str
 // So a lookup resolves the document's current key when the one it was given finds
 // nothing, in the same read transaction, and the hint stays a hint.
 func TestAStaleOrderingKeyStillFindsTheDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAStaleOrderingKeyStillFindsTheDocument")()
 	idx := lexIndex(t)
 	if err := idx.PutRecord("a.md", IndexRecord{Etag: "1"}, dated("50000000", 10, "beacon", "harbour")); err != nil {
 		t.Fatalf("put: %v", err)

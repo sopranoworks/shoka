@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -14,6 +15,7 @@ import (
 // index_fulltext_test.go / fixlinks_test.go and is unchanged.
 
 func TestIndexSweepRuns_CountsPassesNotRebuilds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexSweepRuns_CountsPassesNotRebuilds")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "hello", nil)
@@ -36,6 +38,7 @@ func TestIndexSweepRuns_CountsPassesNotRebuilds(t *testing.T) {
 }
 
 func TestSearchFastpathStats_CountsContentQueriesByOutcome(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFastpathStats_CountsContentQueriesByOutcome")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "alpha beta", nil)
@@ -79,6 +82,7 @@ func TestSearchFastpathStats_CountsContentQueriesByOutcome(t *testing.T) {
 }
 
 func TestFixLinksKickStats_EnqueuedAndDropped(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFixLinksKickStats_EnqueuedAndDropped")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "src.md", "body", nil)
@@ -105,6 +109,7 @@ func TestFixLinksKickStats_EnqueuedAndDropped(t *testing.T) {
 }
 
 func TestFixLinksRepairStats_RewritesAndIndexLookup(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFixLinksRepairStats_RewritesAndIndexLookup")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "ref.md", "see [t](old.md)", nil)
@@ -126,6 +131,7 @@ func TestFixLinksRepairStats_RewritesAndIndexLookup(t *testing.T) {
 }
 
 func TestFixLinksRepairStats_TruthscanLookupWhenUnhealthy(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFixLinksRepairStats_TruthscanLookupWhenUnhealthy")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "ref.md", "see [t](old.md)", nil)
@@ -151,6 +157,7 @@ func TestFixLinksRepairStats_TruthscanLookupWhenUnhealthy(t *testing.T) {
 }
 
 func TestIndexHealthStates_ReflectsPerProjectHealth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexHealthStates_ReflectsPerProjectHealth")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "hello", nil)

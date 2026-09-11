@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func bufLogger(t *testing.T) (*slog.Logger, *bytes.Buffer) {
@@ -19,6 +20,7 @@ func bufLogger(t *testing.T) (*slog.Logger, *bytes.Buffer) {
 }
 
 func TestLoggedTool_ReceivedAndCompleted_OK(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoggedTool_ReceivedAndCompleted_OK")()
 	lg, buf := bufLogger(t)
 	h := func(_ context.Context, _ *mcp.CallToolRequest, in WriteFileInput) (*mcp.CallToolResult, WriteFileOutput, error) {
 		return nil, WriteFileOutput{Message: "ok"}, nil
@@ -41,6 +43,7 @@ func TestLoggedTool_ReceivedAndCompleted_OK(t *testing.T) {
 }
 
 func TestLoggedTool_NeverLogsContent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoggedTool_NeverLogsContent")()
 	lg, buf := bufLogger(t)
 	h := func(_ context.Context, _ *mcp.CallToolRequest, in WriteFileInput) (*mcp.CallToolResult, WriteFileOutput, error) {
 		return nil, WriteFileOutput{Message: "ok"}, nil
@@ -54,6 +57,7 @@ func TestLoggedTool_NeverLogsContent(t *testing.T) {
 }
 
 func TestLoggedTool_ClassifiesErrors(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoggedTool_ClassifiesErrors")()
 	cases := []struct {
 		name, text, wantClass string
 	}{
@@ -79,6 +83,7 @@ func TestLoggedTool_ClassifiesErrors(t *testing.T) {
 }
 
 func TestLoggedTool_RecoversPanic(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoggedTool_RecoversPanic")()
 	lg, buf := bufLogger(t)
 	h := func(_ context.Context, _ *mcp.CallToolRequest, in ReadFileInput) (*mcp.CallToolResult, ReadFileOutput, error) {
 		panic("boom")
@@ -98,6 +103,7 @@ func TestLoggedTool_RecoversPanic(t *testing.T) {
 }
 
 func TestLoggedTool_NilLoggerSafe(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoggedTool_NilLoggerSafe")()
 	h := func(_ context.Context, _ *mcp.CallToolRequest, in ReadFileInput) (*mcp.CallToolResult, ReadFileOutput, error) {
 		return nil, ReadFileOutput{Content: "x"}, nil
 	}
@@ -111,6 +117,7 @@ func TestLoggedTool_NilLoggerSafe(t *testing.T) {
 // ERROR via "tool handler returned an error", while the completed line still
 // records outcome=error with the class.
 func TestLoggedTool_GoErrorPath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoggedTool_GoErrorPath")()
 	t.Run("plain error -> internal", func(t *testing.T) {
 		lg, buf := bufLogger(t)
 		h := func(_ context.Context, _ *mcp.CallToolRequest, in ReadFileInput) (*mcp.CallToolResult, ReadFileOutput, error) {

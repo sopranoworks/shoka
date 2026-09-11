@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -180,6 +181,7 @@ var (
 // non-vacuity floor: a scan that suddenly finds no files has broken, and a rule that
 // passes because its detector stopped working is worse than no rule.
 func TestAddIsTheOnlyWayIn(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAddIsTheOnlyWayIn")()
 	violations, scanned := scanEntryRules(t, ".")
 	require.GreaterOrEqual(t, scanned, 7,
 		"the scan found %d source files; the package has candidates.go, derive.go, field.go, question.go, sentinels.go, mmr.go, rrf.go and rerank.go — the walker is broken", scanned)
@@ -204,6 +206,7 @@ func TestAddIsTheOnlyWayIn(t *testing.T) {
 //
 // The go tool ignores testdata, so the fixture never reaches a build.
 func TestAddIsTheOnlyWayIn_DetectsBypasses(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAddIsTheOnlyWayIn_DetectsBypasses")()
 	violations, scanned := scanEntryRules(t, filepath.Join("testdata", "bypass"))
 	require.Equal(t, 1, scanned, "the fixture is one file; the walker is broken")
 
@@ -546,6 +549,7 @@ func assignedField(lhs ast.Expr) (field string, elem bool) {
 // says so about the base by parsing; this says it about the leaves' declared fields,
 // which is the same property approached from the type that would have inherited.
 func TestTheInternalPathCannotInventACandidate(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheInternalPathCannotInventACandidate")()
 	fset := token.NewFileSet()
 	pkg, err := parser.ParseDir(fset, ".", func(fi os.FileInfo) bool {
 		return !strings.HasSuffix(fi.Name(), "_test.go")

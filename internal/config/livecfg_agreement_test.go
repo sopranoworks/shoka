@@ -8,6 +8,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/config"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // yamlKeys maps a struct's yaml key -> the field's type, for one level.
@@ -50,6 +51,7 @@ func yamlKeys(t reflect.Type) map[string]reflect.Type {
 // make it for you. This one only guarantees that what livecfg does read, it reads
 // by the right name.
 func TestLivecfgReadsTheSameKeysTheServerDoes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLivecfgReadsTheSameKeysTheServerDoes")()
 	// The top-level key.
 	docLibrarian, ok := reflect.TypeOf(livecfg.Doc{}).FieldByName("Librarian")
 	if !ok {
@@ -142,6 +144,7 @@ func TestLivecfgReadsTheSameKeysTheServerDoes(t *testing.T) {
 // request_timeout, loaded — rather than against the constant. The constant is one way the
 // server might arrive at the number; what a gate must match is where it arrives.
 func TestLivecfgResolvesTheSameRequestTimeoutDefault(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLivecfgResolvesTheSameRequestTimeoutDefault")()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "shoka.yaml")
 	// No librarian.request_timeout: the case every existing deployment is in.

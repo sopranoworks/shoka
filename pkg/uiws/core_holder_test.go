@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
@@ -83,6 +84,7 @@ func dialCore(t *testing.T, core *CoreHandlers, scope string) *websocket.Conn {
 // (session identity), an ADMIN op (admin-gated), and an OAUTH/DOMAIN op
 // (admin-gated), with the same gating as on the full Manager.
 func TestCoreHandlers_OperateWithoutStorageService(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCoreHandlers_OperateWithoutStorageService")()
 	us := testUserStore(t)
 	ph, _ := userstore.HashPassword("hunter2hunter2")
 	// withScope injects principal email "u@example.com"; make that user the first admin.

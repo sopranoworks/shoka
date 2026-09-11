@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"reflect"
 	"testing"
 )
@@ -11,6 +12,7 @@ import (
 // index's "R links to T" agrees with the rewriter's "R's link resolves to
 // movedSrc" by construction.
 func TestScanOutboundLinks(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestScanOutboundLinks")()
 	cases := []struct {
 		name     string
 		content  string
@@ -112,6 +114,7 @@ func TestScanOutboundLinks(t *testing.T) {
 // healthy index lookup and the truth-scan rewrite never disagree about who
 // references what.
 func TestScanOutboundLinks_AgreesWithRewriter(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestScanOutboundLinks_AgreesWithRewriter")()
 	corpus := []struct {
 		referrer string
 		content  string

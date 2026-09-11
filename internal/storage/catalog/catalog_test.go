@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,6 +32,7 @@ func entry(content string) FileEntry {
 }
 
 func TestCreateOpenRoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreateOpenRoundTrip")()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "proj.db")
 
@@ -75,6 +77,7 @@ func TestCreateOpenRoundTrip(t *testing.T) {
 }
 
 func TestPutGetHasRoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPutGetHasRoundTrip")()
 	c := newCatalog(t)
 	e := entry("hello")
 	if err := c.PutFile("directives/foo.md", e); err != nil {
@@ -102,6 +105,7 @@ func TestPutGetHasRoundTrip(t *testing.T) {
 }
 
 func TestPutThenDeleteLeavesEmpty(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPutThenDeleteLeavesEmpty")()
 	c := newCatalog(t)
 	if err := c.PutFile("a.md", entry("x")); err != nil {
 		t.Fatal(err)
@@ -125,6 +129,7 @@ func TestPutThenDeleteLeavesEmpty(t *testing.T) {
 }
 
 func TestDeleteIsIdempotent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeleteIsIdempotent")()
 	c := newCatalog(t)
 	if err := c.DeleteFile("never/existed.md"); err != nil {
 		t.Errorf("DeleteFile on absent path: %v", err)
@@ -132,6 +137,7 @@ func TestDeleteIsIdempotent(t *testing.T) {
 }
 
 func TestNestedPutCreatesIntermediates(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNestedPutCreatesIntermediates")()
 	c := newCatalog(t)
 	if err := c.PutFile("reports/progress/x.md", entry("y")); err != nil {
 		t.Fatal(err)
@@ -147,6 +153,7 @@ func TestNestedPutCreatesIntermediates(t *testing.T) {
 }
 
 func TestNestedDeleteCleansUpToRoot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNestedDeleteCleansUpToRoot")()
 	c := newCatalog(t)
 	if err := c.PutFile("reports/progress/x.md", entry("y")); err != nil {
 		t.Fatal(err)
@@ -164,6 +171,7 @@ func TestNestedDeleteCleansUpToRoot(t *testing.T) {
 }
 
 func TestNestedDeleteStopsAtNonEmptyAncestor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNestedDeleteStopsAtNonEmptyAncestor")()
 	c := newCatalog(t)
 	_ = c.PutFile("reports/a.md", entry("a"))
 	_ = c.PutFile("reports/progress/x.md", entry("x"))
@@ -185,6 +193,7 @@ func TestNestedDeleteStopsAtNonEmptyAncestor(t *testing.T) {
 }
 
 func TestListRootFilesAndSubdirs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListRootFilesAndSubdirs")()
 	c := newCatalog(t)
 	_ = c.PutFile("backlog.md", entry("b"))
 	_ = c.PutFile("readme.md", entry("r"))
@@ -204,6 +213,7 @@ func TestListRootFilesAndSubdirs(t *testing.T) {
 }
 
 func TestListSubdirFilesAndSubdirs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListSubdirFilesAndSubdirs")()
 	c := newCatalog(t)
 	_ = c.PutFile("reports/r1.md", entry("a"))
 	_ = c.PutFile("reports/r2.md", entry("b"))
@@ -222,6 +232,7 @@ func TestListSubdirFilesAndSubdirs(t *testing.T) {
 }
 
 func TestListNoBucketIsEmpty(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListNoBucketIsEmpty")()
 	c := newCatalog(t)
 	files, subdirs, err := c.List("does/not/exist")
 	if err != nil {
@@ -233,6 +244,7 @@ func TestListNoBucketIsEmpty(t *testing.T) {
 }
 
 func TestListRootWithDeepNesting(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListRootWithDeepNesting")()
 	c := newCatalog(t)
 	_ = c.PutFile("root.md", entry("r"))
 	_ = c.PutFile("dir1/a.md", entry("a"))
@@ -251,6 +263,7 @@ func TestListRootWithDeepNesting(t *testing.T) {
 }
 
 func TestMetaSetGet(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMetaSetGet")()
 	c := newCatalog(t)
 	if err := c.SetMeta("custom", "value"); err != nil {
 		t.Fatal(err)
@@ -265,6 +278,7 @@ func TestMetaSetGet(t *testing.T) {
 }
 
 func TestVerifyInvariant(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerifyInvariant")()
 	c := newCatalog(t)
 	wt := t.TempDir()
 
@@ -312,6 +326,7 @@ func TestVerifyInvariant(t *testing.T) {
 }
 
 func TestStats(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStats")()
 	c := newCatalog(t)
 	st, _ := c.Stats()
 	if st.FileCount != 0 || st.DirCount != 1 || st.SchemaVer != CurrentSchemaVersion {
@@ -329,6 +344,7 @@ func TestStats(t *testing.T) {
 }
 
 func TestOpenNotFound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpenNotFound")()
 	_, err := Open(filepath.Join(t.TempDir(), "absent.db"))
 	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("Open(absent) err = %v, want ErrNotFound", err)
@@ -336,6 +352,7 @@ func TestOpenNotFound(t *testing.T) {
 }
 
 func TestOpenSchemaMismatch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpenSchemaMismatch")()
 	p := filepath.Join(t.TempDir(), "proj.db")
 	c, err := Create(p, "ns", "proj")
 	if err != nil {
@@ -353,6 +370,7 @@ func TestOpenSchemaMismatch(t *testing.T) {
 }
 
 func TestOpenCorruptFile(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpenCorruptFile")()
 	p := filepath.Join(t.TempDir(), "corrupt.db")
 	garbage := make([]byte, 16384) // 4 pages of zero bytes: invalid bbolt magic
 	if err := os.WriteFile(p, garbage, 0o600); err != nil {
@@ -369,6 +387,7 @@ func TestOpenCorruptFile(t *testing.T) {
 }
 
 func TestCreateExistingErrors(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreateExistingErrors")()
 	p := filepath.Join(t.TempDir(), "proj.db")
 	c, err := Create(p, "ns", "proj")
 	if err != nil {

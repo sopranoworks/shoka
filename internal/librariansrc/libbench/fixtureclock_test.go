@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -41,6 +42,7 @@ func commitTimesOf(t *testing.T, caseName string) (map[string]time.Time, []strin
 // TestFixtureCommitTimesAreOneInstant: an ordinary case's documents all land together, so
 // no pair of them can be ordered by the clock and the tie-break is the path.
 func TestFixtureCommitTimesAreOneInstant(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFixtureCommitTimesAreOneInstant")()
 	// nf-single-passage-large is in the list deliberately, and it is the case that
 	// makes this test capable of failing. A six-document corpus is written inside one
 	// second whatever clock is in force, so it cannot tell a fixed clock from a real
@@ -62,6 +64,7 @@ func TestFixtureCommitTimesAreOneInstant(t *testing.T) {
 // The absolute instant is the real now and moves between them; what must not move is the
 // ORDER the instants impose, which is what reaches a ranking.
 func TestFixtureCommitOrderIsDetermined(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFixtureCommitOrderIsDetermined")()
 	// rank renders each path's position in the newest-first order the times impose,
 	// with ties (the ordinary case) collapsing to one rank.
 	rank := func(times map[string]time.Time, paths []string) []string {
@@ -85,6 +88,7 @@ func TestFixtureCommitOrderIsDetermined(t *testing.T) {
 // its own: the stale and corrective documents share a filename date, so only the commit
 // time can separate them, and the case asks for the separation by calling Sync.
 func TestTemporalSameDayCorrectiveIsStrictlyLater(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTemporalSameDayCorrectiveIsStrictlyLater")()
 	times, _ := commitTimesOf(t, "temporal-same-day")
 	stale, corrective := times[sameDayStalePath], times[sameDayCorrectivePath]
 	require.False(t, stale.IsZero())

@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func rankProbeSpec(seed uint64) Spec {
@@ -47,6 +48,7 @@ func rankProbeSpec(seed uint64) Spec {
 // signals those candidates carry. A rank that does not correspond to the list is a number
 // about nothing.
 func TestRank_ProbeRecordsPositionsInTheReturnedList(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRank_ProbeRecordsPositionsInTheReturnedList")()
 	spec := rankProbeSpec(0x2A11)
 	corpus, err := Generate(spec)
 	require.NoError(t, err)
@@ -104,6 +106,7 @@ func TestRank_ProbeRecordsPositionsInTheReturnedList(t *testing.T) {
 // probe that silently measured the lexical half alone would produce numbers that look
 // comparable with them and are not.
 func TestRank_ProbeRefusesWithoutTheVectorHalf(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRank_ProbeRefusesWithoutTheVectorHalf")()
 	corpus, err := Generate(rankProbeSpec(0x2A12))
 	require.NoError(t, err)
 
@@ -118,6 +121,7 @@ func TestRank_ProbeRefusesWithoutTheVectorHalf(t *testing.T) {
 // position is by score, best first, and a document without the signal gets no position at
 // all rather than the last one.
 func TestRank_HalfRanksFollowTheSignal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRank_HalfRanksFollowTheSignal")()
 	f := func(v float64) *float64 { return &v }
 	hits := []librarian.Hit{
 		{Path: "b.md", Similarity: f(0.2), Lexical: f(9)},

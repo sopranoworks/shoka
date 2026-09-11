@@ -69,6 +69,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // testBackendConfigPath is the repository's test configuration, relative to this package's
@@ -293,6 +294,7 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 //
 // It asserts the three keys are PRESENT and does not assert their values.
 func TestTheTestConfigurationIsReachableFromThisModule(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheTestConfigurationIsReachableFromThisModule")()
 	arm, source := testBackendConfig(t, "nothing — this is an offline pin, not a gate")
 
 	if source != testBackendConfigPath {
@@ -321,6 +323,7 @@ func TestTheTestConfigurationIsReachableFromThisModule(t *testing.T) {
 // do and why that was wrong — so only code is looked at, by taking the line without its
 // comment.
 func TestNeitherRowReadsTheDeploymentsConfigFile(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNeitherRowReadsTheDeploymentsConfigFile")()
 	for _, file := range []string{
 		"librarian_configured_backend_test.go",
 		"librarian_wirecapture_test.go",

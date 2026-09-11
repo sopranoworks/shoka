@@ -1,6 +1,7 @@
 package mcpclient
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -17,6 +18,7 @@ func (c *captureRT) RoundTrip(r *http.Request) (*http.Response, error) {
 // TestBearerTransportInjectsHeader asserts the token lands on the outbound
 // request as an Authorization: Bearer header.
 func TestBearerTransportInjectsHeader(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBearerTransportInjectsHeader")()
 	cap := &captureRT{}
 	rt := NewBearerTransport("tok-123", cap)
 
@@ -38,6 +40,7 @@ func TestBearerTransportInjectsHeader(t *testing.T) {
 // caller's shared *http.Request. A transport that mutates in place would leak the
 // header onto the original — this asserts it does not.
 func TestBearerTransportDoesNotMutateCaller(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBearerTransportDoesNotMutateCaller")()
 	cap := &captureRT{}
 	rt := NewBearerTransport("secret", cap)
 
@@ -60,6 +63,7 @@ func TestBearerTransportDoesNotMutateCaller(t *testing.T) {
 // TestBearerTransportNilBaseDefaults verifies a nil base falls back to
 // http.DefaultTransport and performs a real round trip.
 func TestBearerTransportNilBaseDefaults(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBearerTransportNilBaseDefaults")()
 	var seen string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = r.Header.Get("Authorization")

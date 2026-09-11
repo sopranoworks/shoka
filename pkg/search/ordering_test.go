@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -45,6 +46,7 @@ func f64(v float64) *float64 { return &v }
 //
 // The fixture is deliberately awkward for exactly that reason.
 func TestTheOrderIsTheRankingsOwnOutput(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheOrderIsTheRankingsOwnOutput")()
 	// The fixture is places and not rows because the ordering's subject is the
 	// CANDIDATE: it runs before any row is made, over every candidate the set holds.
 	// What each entry says is now only that SOMETHING measured a number for it — the
@@ -136,6 +138,7 @@ func TestTheOrderIsTheRankingsOwnOutput(t *testing.T) {
 // The similarities below descend AGAINST the ranking on purpose. If a cosine comparator
 // ever returns here, this fixture inverts and the test says so.
 func TestWithNoTermSignalTheOrderIsStillTheRankings(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWithNoTermSignalTheOrderIsStillTheRankings")()
 	// Every candidate is RANKED and none carries a term score: this is the one-axis
 	// search, exactly as the vector half hands it over.
 	ps := []place{
@@ -201,6 +204,7 @@ func (c *wiringCorpus) Compare(a, b *document.FileRef) int {
 // zero set — which belongs to no field — makes no answer at all rather than panicking on
 // a corpus it does not have.
 func TestTheAnswerIsTheSetsAndTakesNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheAnswerIsTheSetsAndTakesNothing")()
 	var zero C
 	require.Equal(t, R{}, zero.MakeResult(),
 		"a set with no field names no corpus, so there is nothing to ask and nothing to report")
@@ -253,6 +257,7 @@ func TestTheAnswerIsTheSetsAndTakesNothing(t *testing.T) {
 // proposition the name states — a FULL pool is not a cut answer — now tested on a pool
 // that is full rather than on one that overflowed.
 func TestAFullPoolIsNotACutAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAFullPoolIsNotACutAnswer")()
 	corpus := &testCorpus{name: "cut"}
 	q := askOf(t, corpus, "beacon", 0)
 
@@ -295,6 +300,7 @@ func TestAFullPoolIsNotACutAnswer(t *testing.T) {
 // reads: the receiver's candidates come first, all of them, so a row's rank IS its index
 // while that index is below the count — and nothing looks a path up in anything.
 func TestTheRankingIsTheAnswersLeadingPrefix(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRankingIsTheAnswersLeadingPrefix")()
 	corpus := &testCorpus{name: "prefix"}
 	q := askOf(t, corpus, "beacon", 0)
 

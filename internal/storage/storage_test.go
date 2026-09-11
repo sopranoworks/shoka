@@ -1,10 +1,12 @@
 package storage
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"testing"
 )
 
 func TestPathTraversalAndAbsoluteRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPathTraversalAndAbsoluteRejected")()
 	s := newTestStorage(t) // helper from version_test.go (same package)
 	bad := []string{
 		"../outside.md",
@@ -30,6 +32,7 @@ func TestPathTraversalAndAbsoluteRejected(t *testing.T) {
 }
 
 func TestPathNormalization(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPathNormalization")()
 	s := newTestStorage(t)
 	if _, err := s.WriteFileVersioned("ns", "proj", "./sub/note.md", "hi", ""); err != nil {
 		t.Fatalf("write with ./ prefix should be accepted: %v", err)
@@ -44,6 +47,7 @@ func TestPathNormalization(t *testing.T) {
 }
 
 func TestFailedWriteLeavesNoCommit(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFailedWriteLeavesNoCommit")()
 	s := newTestStorage(t)
 	if _, err := s.WriteFileVersioned("ns", "proj", "a.md", "v1", ""); err != nil {
 		t.Fatal(err)
@@ -63,6 +67,7 @@ func TestFailedWriteLeavesNoCommit(t *testing.T) {
 }
 
 func TestHistoryRetrievableByHash(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHistoryRetrievableByHash")()
 	s := newTestStorage(t)
 	for _, v := range []string{"v1", "v2", "v3"} {
 		if _, err := s.WriteFileVersioned("ns", "proj", "h.md", v, ""); err != nil {

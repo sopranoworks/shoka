@@ -9,9 +9,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func TestCreateAndOpen(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreateAndOpen")()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "test.vector.db")
 
@@ -38,11 +40,13 @@ func TestCreateAndOpen(t *testing.T) {
 }
 
 func TestOpenNotFound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpenNotFound")()
 	_, err := Open("/nonexistent/path.db")
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
 func TestPutFileChunksRoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPutFileChunksRoundTrip")()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "test.vector.db")
 	st, err := Create(p, "ns", "proj", "model-a", 3)
@@ -89,6 +93,7 @@ func TestPutFileChunksRoundTrip(t *testing.T) {
 }
 
 func TestForEachChunkAndCount(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestForEachChunkAndCount")()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "test.vector.db")
 	st, err := Create(p, "ns", "proj", "m", 2)
@@ -120,6 +125,7 @@ func TestForEachChunkAndCount(t *testing.T) {
 }
 
 func TestCheckModel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCheckModel")()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "test.vector.db")
 	st, err := Create(p, "ns", "proj", "model-a", 768)
@@ -132,6 +138,7 @@ func TestCheckModel(t *testing.T) {
 }
 
 func TestCorruptDB(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorruptDB")()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "bad.vector.db")
 	require.NoError(t, os.WriteFile(p, []byte("not a bbolt db"), 0o600))
@@ -141,6 +148,7 @@ func TestCorruptDB(t *testing.T) {
 }
 
 func TestNormalizePath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNormalizePath")()
 	cases := []struct {
 		in, out string
 	}{

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -31,6 +32,7 @@ func windowedChunk(t *testing.T, path string, ordinal int, span document.Span, o
 // one window is one record, one key, one vector, offset 0 — everything a schema-3
 // reader could have asked of it, answered the same.
 func TestAChunkUnderTheBoundIsOneVectorAndRoundTripsAsItDid(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAChunkUnderTheBoundIsOneVectorAndRoundTripsAsItDid")()
 	st, err := Create(filepath.Join(t.TempDir(), "one.vector.db"), "ns", "proj", "m", 3)
 	require.NoError(t, err)
 	defer st.Close()
@@ -59,6 +61,7 @@ func TestAChunkUnderTheBoundIsOneVectorAndRoundTripsAsItDid(t *testing.T) {
 // stored fact beside its windows — closed, or not — through the store's own API, so a
 // consumer reading the chunk back asks it and is answered, and is never told a format.
 func TestAClosedChunkRoundTripsClosed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAClosedChunkRoundTripsClosed")()
 	st, err := Create(filepath.Join(t.TempDir(), "closed.vector.db"), "ns", "proj", "m", 3)
 	require.NoError(t, err)
 	defer st.Close()
@@ -90,6 +93,7 @@ func TestAClosedChunkRoundTripsClosed(t *testing.T) {
 // comes back with its offset, its length, its vector and its norm, bit for bit, in
 // order.
 func TestSeveralWindowsRoundTripUnderOneKey(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSeveralWindowsRoundTripUnderOneKey")()
 	st, err := Create(filepath.Join(t.TempDir(), "k.vector.db"), "ns", "proj", "m", 3)
 	require.NoError(t, err)
 	defer st.Close()
@@ -152,6 +156,7 @@ func TestSeveralWindowsRoundTripUnderOneKey(t *testing.T) {
 // ordinary path — allocates nothing of its own: k value arrays, one header array, one
 // window array.
 func TestABatchOfWindowedRecordsAllocatesLikeABatchOfPlainOnes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABatchOfWindowedRecordsAllocatesLikeABatchOfPlainOnes")()
 	const k = 16
 	recs := make([][]byte, k)
 	ords := make([][4]byte, k)

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -71,6 +72,7 @@ func statusOf(cites []Citation, path string) CitationStatus {
 
 // TestCitations_TheRecordedFabrications covers two fabricated paths.
 func TestCitations_TheRecordedFabrications(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_TheRecordedFabrications")()
 	// A real file of another repository, cited as if it were in the corpus.
 	answer := "The verbatim HTTP debug output is described in docs/OPERATIONS.md, " +
 		"which covers the logging configuration."
@@ -95,6 +97,7 @@ func TestCitations_TheRecordedFabrications(t *testing.T) {
 // TestCitations_NothingCorrectIsSuppressed is the other direction and the one that keeps
 // this from being a wholesale strip: every real citation survives untouched.
 func TestCitations_NothingCorrectIsSuppressed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_NothingCorrectIsSuppressed")()
 	answer := "Both paths call the shared minter. See " +
 		"`reports/2026-07-22-sample-00094.md` and " +
 		"[the report](reports/2026-07-22-sample-00093.md), plus backlog.md."
@@ -116,6 +119,7 @@ func TestCitations_NothingCorrectIsSuppressed(t *testing.T) {
 // must not be collapsed into either neighbour. The path is real, so the prose is left
 // alone; the record says the loop never opened it.
 func TestCitations_ExistsButNeverRead(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_ExistsButNeverRead")()
 	answer := "The change is recorded in reports/2026-06-12-sample-00033.md."
 	marked, cites := verify(t, answer, []string{"backlog.md"})
 
@@ -130,6 +134,7 @@ func TestCitations_ExistsButNeverRead(t *testing.T) {
 // path-shaped; none is a citation; a corpus of .md documents teaches nothing that would
 // make them one.
 func TestCitations_CodeIdentifiersAreNotCitations(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_CodeIdentifiersAreNotCitations")()
 	answer := "Both call sites now use internal/orderid.New, seeded via " +
 		"t.UnixNano()/time.Microsecond, and store.Create remains the sole arbiter. " +
 		"The ratio is 3/4 and the flag is and/or. Node.js is not involved. " +
@@ -146,6 +151,7 @@ func TestCitations_CodeIdentifiersAreNotCitations(t *testing.T) {
 // extension, so nothing is checked — and nothing is REPORTED as checked either. Absence of
 // evidence must not read as verification, which is the same discipline coverage follows.
 func TestCitations_NoCorpusEvidenceMeansNoClaim(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_NoCorpusEvidenceMeansNoClaim")()
 	answer := "See docs/OPERATIONS.md."
 	marked, cites := verify(t, answer, nil)
 	assert.Equal(t, answer, marked)
@@ -167,6 +173,7 @@ func citedLookups(answer string, exts map[string]bool) []string {
 }
 
 func TestCitations_ExtractionIsIndependentOfMarkup(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_ExtractionIsIndependentOfMarkup")()
 	exts := map[string]bool{"md": true}
 	for _, form := range []string{
 		"see docs/OPERATIONS.md now",
@@ -184,6 +191,7 @@ func TestCitations_ExtractionIsIndependentOfMarkup(t *testing.T) {
 }
 
 func TestCitations_ExtensionSetComesFromTheCorpus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_ExtensionSetComesFromTheCorpus")()
 	assert.Equal(t, map[string]bool{"md": true},
 		citationExtensions([]string{"a/b.md", "c.md"}))
 	assert.Equal(t, map[string]bool{"txt": true, "json": true},
@@ -204,6 +212,7 @@ func TestCitations_ExtensionSetComesFromTheCorpus(t *testing.T) {
 // maximal run of path characters, so `x/a/b.md` and `a/b.md` are never the same
 // occurrence and no rule has to notice that they are not.
 func TestCitations_MarkingIsBounded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_MarkingIsBounded")()
 	answer := "x/a/b.md and a/b.md and a/b.md"
 	cited, order := extractCitedPaths(answer, map[string]bool{"md": true})
 
@@ -225,6 +234,7 @@ func TestCitations_MarkingIsBounded(t *testing.T) {
 // TestCitations_ParentTraversalIsNotACitation: a path that cannot resolve in a corpus is
 // not a candidate at all, so it is neither checked nor marked.
 func TestCitations_ParentTraversalIsNotACitation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_ParentTraversalIsNotACitation")()
 	assert.Empty(t, citedLookups("see ../other/x.md", map[string]bool{"md": true}))
 }
 
@@ -236,6 +246,7 @@ func TestCitations_ParentTraversalIsNotACitation(t *testing.T) {
 // object as it serves, and every consumer reads it. What is pinned is therefore the
 // object's own rule.
 func TestCitations_TheSourcesAreTheObjects(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_TheSourcesAreTheObjects")()
 	p := NewProvenance()
 	p.Admit("a.md", "first body")
 	p.Admit("a.md", "first body")   // the same bytes twice is one admission
@@ -264,6 +275,7 @@ func TestCitations_TheSourcesAreTheObjects(t *testing.T) {
 // A document the run has read must not be reported absent because of the dash its name
 // was typed with.
 func TestCitations_ATypographicHyphenIsStillTheSamePath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_ATypographicHyphenIsStillTheSamePath")()
 	const real = "reports/2026-07-22-sample-00094.md"
 
 	for name, dash := range map[string]string{
@@ -291,6 +303,7 @@ func TestCitations_ATypographicHyphenIsStillTheSamePath(t *testing.T) {
 // And the leniency must not invent a document: a path that does not exist is still absent
 // however it is typed, and is still marked in the prose exactly as the model wrote it.
 func TestCitations_ATypographicHyphenDoesNotExcuseAFabrication(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_ATypographicHyphenDoesNotExcuseAFabrication")()
 	typed := strings.ReplaceAll("reports/2026-01-01-sample-00001.md", "-", "‑")
 	answer := "See " + typed + " for details."
 
@@ -311,6 +324,7 @@ func TestCitations_ATypographicHyphenDoesNotExcuseAFabrication(t *testing.T) {
 // checked at all. A citation silently dropped is worse than one wrongly marked — nothing
 // reports it.
 func TestCitations_APunctuatingDashDoesNotSwallowTheCitation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_APunctuatingDashDoesNotSwallowTheCitation")()
 	exts := map[string]bool{"md": true}
 
 	for name, answer := range map[string]string{

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,6 +21,7 @@ import (
 // The literals are the wire, written out. A JSONEq would pass on a body whose key order or
 // absent-key set had changed, and both are part of what a subscriber parsed.
 func TestWebhookBodyForEveryEventType(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWebhookBodyForEveryEventType")()
 	at := time.Date(2026, 8, 20, 11, 22, 33, 44, time.UTC)
 
 	cases := []struct {
@@ -93,6 +95,7 @@ func TestWebhookBodyForEveryEventType(t *testing.T) {
 // TestWebhookBodyCarriesEveryFieldOfTheChange is the rule the defect broke, as a rule: a
 // field the change carries and the body cannot state is a fact a subscriber cannot learn.
 func TestWebhookBodyCarriesEveryFieldOfTheChange(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWebhookBodyCarriesEveryFieldOfTheChange")()
 	full := storage.ChangeEvent{
 		Event: "project_moved", Namespace: "newns", Project: "proj", Path: "p.md",
 		CommitHash: "deadbeef", Timestamp: time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC),

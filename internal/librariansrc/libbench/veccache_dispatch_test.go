@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -60,6 +61,7 @@ func (d *dispatchingStandIn) Submit(ctx context.Context, texts []string) llm.Pen
 }
 
 func TestTheCachingEmbedderForwardsSubmit(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheCachingEmbedderForwardsSubmit")()
 	inner := &dispatchingStandIn{}
 	cache := NewVectorCache()
 	e := NewCachingEmbedder(inner, cache)

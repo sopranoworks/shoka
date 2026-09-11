@@ -25,6 +25,7 @@ package archlint
 // interior are unexported, and `C` exposes no mutator, so no caller CAN reach into one.
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -56,6 +57,7 @@ const minDerivationFilesScanned = 15
 // TestTheDerivationNamesNoClient is the first half: nothing under pkg/search, pkg/document
 // or pkg/recency imports the package where inference clients are built.
 func TestTheDerivationNamesNoClient(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDerivationNamesNoClient")()
 	root := moduleRoot(t)
 	fset := token.NewFileSet()
 	var violations []string
@@ -109,6 +111,7 @@ func TestTheDerivationNamesNoClient(t *testing.T) {
 // TestNoPackageLevelVariableInTheDerivationHoldsASeam is the second half: the path
 // reaches a corpus, a judge or an embedder through the FIELD and through nothing else.
 func TestNoPackageLevelVariableInTheDerivationHoldsASeam(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoPackageLevelVariableInTheDerivationHoldsASeam")()
 	root := moduleRoot(t)
 	fset := token.NewFileSet()
 	var violations []string

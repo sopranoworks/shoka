@@ -4,9 +4,11 @@ import (
 	"testing"
 
 	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func TestCeremonyCache_SingleUseAndUnknown(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCeremonyCache_SingleUseAndUnknown")()
 	c := newCeremonyCache()
 	c.put("id1", "a@x.com", webauthn.SessionData{Challenge: "ch"})
 

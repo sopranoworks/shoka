@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -64,6 +65,7 @@ func writeCorpus(t *testing.T, s *FSGitStorage, files map[string]string) {
 // fast path == fallback full scan, for every query, including matches, order, and
 // snippets.
 func TestSearchFiles_FastPathIdenticalToFallback(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFiles_FastPathIdenticalToFallback")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	writeCorpus(t, s, fulltextCorpus)
@@ -97,6 +99,7 @@ func TestSearchFiles_FastPathIdenticalToFallback(t *testing.T) {
 // (a failed best-effort update, while IndexHealthy is still true) is still read and
 // matched, because an absent record falls through to the truth scan.
 func TestSearchFiles_FastPathFindsUnindexedFile(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFiles_FastPathFindsUnindexedFile")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	writeCorpus(t, s, map[string]string{"tracked.md": "alpha needle here", "ghost.md": "beta needle there"})
@@ -123,6 +126,7 @@ func TestSearchFiles_FastPathFindsUnindexedFile(t *testing.T) {
 // TestSearchFiles_DegradesToFallbackWhenIndexCorrupt proves a corrupt index never
 // breaks search: it degrades to the full scan and returns the correct matches.
 func TestSearchFiles_DegradesToFallbackWhenIndexCorrupt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFiles_DegradesToFallbackWhenIndexCorrupt")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	writeCorpus(t, s, map[string]string{"a.md": "findme please"})
@@ -144,6 +148,7 @@ func TestSearchFiles_DegradesToFallbackWhenIndexCorrupt(t *testing.T) {
 // fallback (and the index corpus) skip .tmp-write-* staging files, so a
 // half-written staging file is never a search hit on either path.
 func TestSearchFiles_SkipsTransientStagingFiles(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFiles_SkipsTransientStagingFiles")()
 	s, dir := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	writeCorpus(t, s, map[string]string{"real.md": "the keyword is here"})

@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"fmt"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"sync"
 	"testing"
 )
@@ -11,6 +12,7 @@ import (
 // concurrent readers; this asserts no panics, no data races (run under -race),
 // and that every written entry is readable afterward.
 func TestConcurrentPutGetList(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConcurrentPutGetList")()
 	c := newCatalog(t)
 	const writers = 20
 	const perWriter = 50
@@ -52,6 +54,7 @@ func TestConcurrentPutGetList(t *testing.T) {
 // writes and deletes from many goroutines. The only guarantee is no panic / no
 // race and a self-consistent terminal state (present-and-readable or absent).
 func TestConcurrentWriteDeleteSamePath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConcurrentWriteDeleteSamePath")()
 	c := newCatalog(t)
 	const goroutines = 30
 	const iters = 50

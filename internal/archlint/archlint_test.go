@@ -1,6 +1,7 @@
 package archlint
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -133,6 +134,7 @@ func moduleRoot(t *testing.T) string {
 // module, go-git must appear only under internal/storage. A violation fails the
 // `go test ./...` gate, which is what enforces the rule at build time.
 func TestNoGoGitImportsOutsideStorage(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoGoGitImportsOutsideStorage")()
 	root := moduleRoot(t)
 	violations := scanGoGitImports(t, root, root, true)
 	if len(violations) > 0 {
@@ -151,6 +153,7 @@ func TestNoGoGitImportsOutsideStorage(t *testing.T) {
 // detector actually fires (a green TestNoGoGitImportsOutsideStorage would be
 // meaningless if the scanner could not detect a real violation).
 func TestScannerDetectsViolation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestScannerDetectsViolation")()
 	root := moduleRoot(t)
 	fixture := filepath.Join(root, "internal", "archlint", "testdata")
 	violations := scanGoGitImports(t, fixture, root, false)
@@ -232,6 +235,7 @@ func scanLLMSDKImports(t *testing.T, walkRoot, modRoot string) []string {
 // dependency leaking into the loop or the rest of Shoka. A violation fails the
 // `go test ./...` gate.
 func TestLLMSDKsConfinedToSeam(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLLMSDKsConfinedToSeam")()
 	root := moduleRoot(t)
 	violations := scanLLMSDKImports(t, root, root)
 	if len(violations) > 0 {
@@ -388,6 +392,7 @@ func scanRefWriteCalls(t *testing.T, walkRoot, modRoot string, pruneTestdata boo
 // (refwrite.go) writes the ref file directly with os primitives and calls no
 // go-git ref API, so there is no allowlisted file — the ban is total.
 func TestNoNonAtomicRefWritesInStorage(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoNonAtomicRefWritesInStorage")()
 	root := moduleRoot(t)
 	storageDir := filepath.Join(root, "internal", "storage")
 	violations := scanRefWriteCalls(t, storageDir, root, true)
@@ -409,6 +414,7 @@ func TestNoNonAtomicRefWritesInStorage(t *testing.T) {
 // it — scanning it explicitly here MUST flag every violation, proving the
 // detector fires for both tiers.
 func TestRefWriteScannerDetectsViolation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRefWriteScannerDetectsViolation")()
 	root := moduleRoot(t)
 	fixture := filepath.Join(root, "internal", "archlint", "testdata", "badrefwrite")
 	violations := scanRefWriteCalls(t, fixture, root, false)

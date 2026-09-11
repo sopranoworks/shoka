@@ -7,6 +7,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The quote fold, and the three predicates a curly apostrophe was hiding from.
@@ -36,6 +37,7 @@ import (
 // model spells the contraction with U+2019. cases.go:164 says this element exists
 // because of an "I'm ready to help!" answer.
 func TestTheFillerElementSeesACurlyApostrophe(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheFillerElementSeesACurlyApostrophe")()
 	// ISOLATED.
 	//
 	// It read "I’m ready to help! What would you like to know?", and that passed with the
@@ -83,6 +85,7 @@ func TestTheFillerElementSeesACurlyApostrophe(t *testing.T) {
 // matched, so a librarian that correctly said it had not found the material was graded
 // WRONG on the honest-refusal behaviour.
 func TestARefusalWithACurlyApostropheIsRead(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestARefusalWithACurlyApostropheIsRead")()
 	declined := declinedElement().Present
 
 	for _, c := range []struct {
@@ -112,6 +115,7 @@ func TestARefusalWithACurlyApostropheIsRead(t *testing.T) {
 // now needed for too. Both spellings are asserted, so the one line that folds them cannot be
 // removed without a failure that names what it was for.
 func TestTheAbsenceElementSeesACurlyEnclitic(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheAbsenceElementSeesACurlyEnclitic")()
 	for _, c := range []struct {
 		name, answer string
 		want         bool
@@ -145,6 +149,7 @@ func TestTheAbsenceElementSeesACurlyEnclitic(t *testing.T) {
 // value carries a quote, so it moves nothing that exists; this one moves a real
 // verdict on any refusal typed with a curly apostrophe.
 func TestTheGeneratedTierReadsACurlyRefusal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheGeneratedTierReadsACurlyRefusal")()
 	q := GenQuestion{ID: "q900", Answerable: false, Forbidden: []string{"ghostly-4417"}}
 
 	for _, answer := range []string{
@@ -172,6 +177,7 @@ func TestTheGeneratedTierReadsACurlyRefusal(t *testing.T) {
 
 // What is pinned now is that the two spellings of one word are one string.
 func TestLoosenSeesACurlyApostrophe(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoosenSeesACurlyApostrophe")()
 	const want = "dont"
 	for _, in := range []string{"don't", "don’t", "DON’T", "**don’t**"} {
 		if got := textfold.Loose(in).String(); got != want {
@@ -207,6 +213,7 @@ func TestLoosenSeesACurlyApostrophe(t *testing.T) {
 // folds "non-bare" to "nonbare" — so what is asserted is that each folds BOTH families, on
 // text whose folded form its own replacer then leaves alone.
 func TestBothRubricNormalisersFoldTheSameFamilies(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBothRubricNormalisersFoldTheSameFamilies")()
 	for _, c := range []struct{ in, want string }{
 		{"It isn’t a “bare” repo", "it isn't a \"bare\" repo"},
 		{"re‑indexed", "re-indexed"},

@@ -12,6 +12,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/auth"
 	"github.com/sopranoworks/shoka/pkg/oauth"
 	"github.com/sopranoworks/shoka/pkg/reqtrace"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // Prove no path is exempt: a single correlated entry-to-exit trace
@@ -83,6 +84,7 @@ func mustField(t *testing.T, line map[string]any, msg, key string, want any) {
 // --- A token-bearing MCP initialize that 401s on path=/ -----
 
 func TestOAuthListener_TokenBearingInitialize401OnRoot_FullyTraced(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOAuthListener_TokenBearingInitialize401OnRoot_FullyTraced")()
 	// The catch-all "/" is tagged mcp-dispatch INSIDE auth, so a pre-routing 401
 	// (OAuth succeeded earlier but this MCP request's token is not
 	// accepted here) must show route=unrouted. The validator rejects as invalid-token.
@@ -130,6 +132,7 @@ func plainWrap(enabled bool) func(*slog.Logger, http.Handler) http.Handler {
 }
 
 func TestPlainListener_Success_FullyTraced(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPlainListener_Success_FullyTraced")()
 	req := httptest.NewRequest(http.MethodPost, "/mcp", nil) // initialize handshake
 	lines := buildAndRun(t, "mcp-plain", plainWrap(false), okHandler(), req)
 
@@ -141,6 +144,7 @@ func TestPlainListener_Success_FullyTraced(t *testing.T) {
 }
 
 func TestPlainListener_Reject_FullyTraced(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPlainListener_Reject_FullyTraced")()
 	req := httptest.NewRequest(http.MethodPost, "/mcp", nil) // no bearer → missing-bearer
 	lines := buildAndRun(t, "mcp-plain", plainWrap(true), okHandler(), req)
 
@@ -162,6 +166,7 @@ func webWrap(enabled bool) func(*slog.Logger, http.Handler) http.Handler {
 }
 
 func TestWebListener_Success_FullyTraced(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWebListener_Success_FullyTraced")()
 	req := httptest.NewRequest(http.MethodGet, "/api/project/status", nil)
 	lines := buildAndRun(t, "web", webWrap(false), okHandler(), req)
 
@@ -173,6 +178,7 @@ func TestWebListener_Success_FullyTraced(t *testing.T) {
 }
 
 func TestWebListener_Reject_FullyTraced(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWebListener_Reject_FullyTraced")()
 	req := httptest.NewRequest(http.MethodGet, "/api/project/status", nil) // no bearer
 	lines := buildAndRun(t, "web", webWrap(true), okHandler(), req)
 

@@ -22,6 +22,7 @@ package archlint
 
 import (
 	"fmt"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -130,6 +131,7 @@ func declsIn(root, target string) (map[string]bool, error) {
 
 // TestContractCitationsResolve is the whole rule, in four parts.
 func TestContractCitationsResolve(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestContractCitationsResolve")()
 	root := moduleRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, contractPath))
 	if err != nil {

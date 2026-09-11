@@ -3,11 +3,13 @@ package applog
 import (
 	"bytes"
 	"errors"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 )
 
 func TestNew_RespectsLevel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNew_RespectsLevel")()
 	var buf bytes.Buffer
 	lg, err := New("info", "text", &buf)
 	if err != nil {
@@ -25,6 +27,7 @@ func TestNew_RespectsLevel(t *testing.T) {
 }
 
 func TestNew_DebugEmitsDebug(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNew_DebugEmitsDebug")()
 	var buf bytes.Buffer
 	lg, err := New("debug", "text", &buf)
 	if err != nil {
@@ -37,6 +40,7 @@ func TestNew_DebugEmitsDebug(t *testing.T) {
 }
 
 func TestNew_DefaultsAndFormat(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNew_DefaultsAndFormat")()
 	var buf bytes.Buffer
 	lg, err := New("", "json", &buf) // "" level -> info
 	if err != nil {
@@ -50,6 +54,7 @@ func TestNew_DefaultsAndFormat(t *testing.T) {
 }
 
 func TestNew_InvalidValues(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNew_InvalidValues")()
 	if _, err := New("loud", "text", &bytes.Buffer{}); err == nil {
 		t.Error("expected error for invalid level")
 	}
@@ -64,6 +69,7 @@ type errWriter struct{}
 func (errWriter) Write([]byte) (int, error) { return 0, errors.New("sink closed") }
 
 func TestNew_WriterErrorDoesNotPropagate(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNew_WriterErrorDoesNotPropagate")()
 	lg, err := New("info", "text", errWriter{})
 	if err != nil {
 		t.Fatalf("New: %v", err)

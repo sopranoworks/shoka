@@ -8,6 +8,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/config"
 	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func mcpProbe(t *testing.T, h http.Handler, path string) int {
@@ -37,6 +38,7 @@ func okHandler() http.Handler {
 // paths fall through to the auth gate; with bearer_auth off (the zero Config) it
 // is unauthenticated.
 func TestPlainPortHandlerAuthAndNoDiscovery(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPlainPortHandlerAuthAndNoDiscovery")()
 	// bearer_auth: true — static-bearer enforced, no discovery served.
 	withAuth := auth.New(auth.Config{Enabled: true, Tokens: []string{"secret"}}).Middleware(okHandler())
 	if code := mcpProbe(t, withAuth, "/.well-known/oauth-protected-resource/mcp"); code != http.StatusUnauthorized {
@@ -63,6 +65,7 @@ func TestPlainPortHandlerAuthAndNoDiscovery(t *testing.T) {
 // through, since ValidateToken supersedes static-bearer), while a non-configured
 // token (e.g. an OAuth access token) is not.
 func TestWebAuthConfigHasNoOAuthClosure(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWebAuthConfigHasNoOAuthClosure")()
 	wc := webAuthConfig(config.AuthConfig{
 		Enabled:        true,
 		Tokens:         []string{"web-secret"},
@@ -92,6 +95,7 @@ func TestWebAuthConfigHasNoOAuthClosure(t *testing.T) {
 // a browser with NO token can reach /api/ (the recovery dialog): an OAuth-wrapped
 // /api/ would lock the browser out whenever the OAuth transport is configured.
 func TestWebAuthConfigDisabledIsOpen(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWebAuthConfigDisabledIsOpen")()
 	gate := auth.New(webAuthConfig(config.AuthConfig{Enabled: false})).Middleware(okHandler())
 	if code := mcpProbe(t, gate, "/api/recover"); code != http.StatusOK {
 		t.Fatalf("with server.auth disabled the Web /api path must be open, got %d", code)
@@ -102,6 +106,7 @@ func TestWebAuthConfigDisabledIsOpen(t *testing.T) {
 // webAuth. Their gate carries the ?token= query fallback (browsers cannot
 // set an Authorization header on a WS handshake) and the WS origin policy.
 func TestWebAuthConfigCarriesWSPolicyUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWebAuthConfigCarriesWSPolicyUnchanged")()
 	a := auth.New(webAuthConfig(config.AuthConfig{
 		Enabled:        true,
 		Tokens:         []string{"web-secret"},
@@ -134,6 +139,7 @@ func TestWebAuthConfigCarriesWSPolicyUnchanged(t *testing.T) {
 // static-bearer per server.auth.enabled). The MCP ports appear only when their
 // listen is set; the Web UI always appears.
 func TestDescribeStartupPostures(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDescribeStartupPostures")()
 	posture := func(ps []startupPosture, surface string) (startupPosture, bool) {
 		for _, p := range ps {
 			if p.Surface == surface {
@@ -222,6 +228,7 @@ func TestDescribeStartupPostures(t *testing.T) {
 // external_url, token, or trusted-domain value. We seed the config with sentinel
 // secrets/addresses and assert NONE of them appears in any posture field.
 func TestDescribeStartupPostures_NoAddressOrSecret(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDescribeStartupPostures_NoAddressOrSecret")()
 	const (
 		plainAddr   = "10.1.2.3:7777"
 		oauthAddr   = "0.0.0.0:8443"

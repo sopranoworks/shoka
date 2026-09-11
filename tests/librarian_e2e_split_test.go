@@ -27,6 +27,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -59,6 +60,7 @@ var e2eTransportCalls = []string{"testConfiguredBackend", "CallTool", "wireText"
 //     make the tuned claim.
 //  3. No transport call is inside it. The round trip runs whatever the rung decides.
 func TestTheTransportRunsUncalibratedAndTheLeakClaimDoesNot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheTransportRunsUncalibratedAndTheLeakClaimDoesNot")()
 	src, err := os.ReadFile(e2eRowFile)
 	require.NoError(t, err)
 	fset := token.NewFileSet()

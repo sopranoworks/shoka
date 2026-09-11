@@ -29,6 +29,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/auth"
 	"github.com/sopranoworks/shoka/pkg/mcpserve"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The two callers. Their scopes are disjoint, so a call authorized for one is
@@ -100,7 +101,7 @@ func (c *mcpCaller) post(token, body string) (int, string) {
 	if c.sessionID != "" {
 		req.Header.Set("Mcp-Session-Id", c.sessionID)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testspan.Client(c.t, "http").Do(req)
 	if err != nil {
 		c.t.Fatalf("post: %v", err)
 	}
@@ -189,6 +190,7 @@ func newPrincipalCaller(t *testing.T) *mcpCaller {
 // TestStalePrincipal_ObservedIdentity is the core reproduction: one session, two
 // tokens, and the tool must observe the principal of the CALLING request.
 func TestStalePrincipal_ObservedIdentity(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStalePrincipal_ObservedIdentity")()
 	c := newPrincipalCaller(t)
 	c.initialize(tokenAlice)
 
@@ -216,6 +218,7 @@ func TestStalePrincipal_ObservedIdentity(t *testing.T) {
 // grant on nsA, but the pinned principal is alice (nsA:admin), so a write bob must
 // not be allowed to perform is authorized.
 func TestStalePrincipal_AuthorizationEscalation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStalePrincipal_AuthorizationEscalation")()
 	c := newPrincipalCaller(t)
 	c.initialize(tokenAlice) // session created by alice (nsA:admin)
 
@@ -230,6 +233,7 @@ func TestStalePrincipal_AuthorizationEscalation(t *testing.T) {
 // TestStalePrincipal_AuthorizationDenial is the mirror: bob IS entitled to nsB, but
 // the pinned alice principal has no nsB grant, so a legitimate call is refused.
 func TestStalePrincipal_AuthorizationDenial(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStalePrincipal_AuthorizationDenial")()
 	c := newPrincipalCaller(t)
 	c.initialize(tokenAlice)
 
@@ -243,6 +247,7 @@ func TestStalePrincipal_AuthorizationDenial(t *testing.T) {
 // TestStalePrincipal_SingleTokenUnaffected is the common path: one client, one token.
 // It must keep working identically — this is the regression guard for the fix.
 func TestStalePrincipal_SingleTokenUnaffected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStalePrincipal_SingleTokenUnaffected")()
 	c := newPrincipalCaller(t)
 	c.initialize(tokenAlice)
 
@@ -265,6 +270,7 @@ func TestStalePrincipal_SingleTokenUnaffected(t *testing.T) {
 // without mcpserve.PrincipalMiddleware and asserts the defect returns — so the fix
 // cannot be removed, or reordered behind the authz gate, without a test failing.
 func TestStalePrincipal_MiddlewareIsLoadBearing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStalePrincipal_MiddlewareIsLoadBearing")()
 	a := auth.New(auth.Config{Enabled: true, ValidateToken: testValidateToken, Logger: slog.New(slog.DiscardHandler)})
 	srv := principalServer(t) // no authenticators => the middleware is not installed at all
 	handler := mcpserve.NewHandler(srv, mcpserve.Options{})
