@@ -316,10 +316,10 @@ func AskTheLibrarianHandler(s *storage.FSGitStorage, lib *librarian.Librarian, h
 					"namespace", input.Namespace, "project", input.ProjectName,
 					"steps", res.Trace.Steps,
 					"tool_calls", len(res.Calls),
-					// What the searching ran over. A not-found verdict is not weakened by
-					// this — the decision reads term coverage and a document missing from
-					// the chunk index is still in the term half — but an operator reading
-					// "did not find" over a short project wants to know it was short.
+					// What the searching ran over. This is not weakened by a short index
+					// — it says retrieval returned nothing to answer from, which is a
+					// fact about what came back — but an operator reading "did not find"
+					// over a short project wants to know it was short.
 					"unindexed", res.Trace.Unindexed,
 					"sources", len(res.Provenance.Documents()))
 			}

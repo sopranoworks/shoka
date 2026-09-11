@@ -5,14 +5,15 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func TestPhase2Tools_Integration(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPhase2Tools_Integration")()
 	tmpDir, err := os.MkdirTemp("", "shoka-phase2-test-*")
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)
@@ -97,7 +98,7 @@ func TestPhase2Tools_Integration(t *testing.T) {
 
 		// Commits are asynchronous; wait for the delete (and the earlier writes)
 		// to land before inspecting git HEAD.
-		if !s.WaitForWAL(10 * time.Second) {
+		if !s.WaitForWAL(storage.WALDrainCeiling) {
 			t.Fatal("WAL did not drain")
 		}
 
@@ -121,7 +122,7 @@ func TestPhase2Tools_Integration(t *testing.T) {
 		// Create/Update a file multiple times
 		s.WriteFile(namespace, projectName, "history.txt", "v1")
 		s.WriteFile(namespace, projectName, "history.txt", "v2")
-		if !s.WaitForWAL(10 * time.Second) {
+		if !s.WaitForWAL(storage.WALDrainCeiling) {
 			t.Fatal("WAL did not drain")
 		}
 

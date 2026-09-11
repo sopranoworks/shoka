@@ -7,14 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func TestMCPTools_Integration(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCPTools_Integration")()
 	tmpDir, err := os.MkdirTemp("", "shoka-tools-test-*")
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)
@@ -126,6 +127,7 @@ func TestMCPTools_Integration(t *testing.T) {
 }
 
 func TestFSGitStorage_Integration(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFSGitStorage_Integration")()
 	// 1. Initialize a FSGitStorage in a temporary directory.
 	tmpDir, err := os.MkdirTemp("", "shoka-test-*")
 	if err != nil {
@@ -180,7 +182,7 @@ func TestFSGitStorage_Integration(t *testing.T) {
 		}
 
 		// Commits are asynchronous; wait for the background worker to commit.
-		if !s.WaitForWAL(10 * time.Second) {
+		if !s.WaitForWAL(storage.WALDrainCeiling) {
 			t.Fatal("WAL did not drain")
 		}
 

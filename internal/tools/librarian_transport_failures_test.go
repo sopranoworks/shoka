@@ -1,5 +1,21 @@
 package tools
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// This file is ABOUT waiting, so most of its numbers are the subject and not bounds on it.
+//
+// NOT CEILINGS — the stand-in's own `delay` (the field, and the `d` parameter of
+// deadlineAfterArrival), the 150ms sleeps, and the sub-second `context.WithTimeout` that a
+// test hands the transport. Each is a stated slowness or a stated caller deadline, and what
+// the test establishes is what the transport does when they meet. Changing any of them
+// changes what is being asserted.
+//
+// DERIVED — the ten- and thirty-second `context.WithTimeout` in the tests whose subject is
+// NOT the deadline. Those bound a loopback HTTP round trip, or a connect that is refused
+// immediately; the slowest HTTP round trip ever measured against a live Shoka server on this
+// machine is 35.363ms (2026-09-11, 51 trips), so ten seconds is 283 times it and thirty is
+// 848 times it. They are HANG bounds and have never fired in a recorded run.
+
 import (
 	"context"
 	"encoding/json"
@@ -16,6 +32,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -286,7 +303,7 @@ func askAgainst(t *testing.T, ctx context.Context, baseURL string, opts ...askOp
 	require.NoError(t, s.CreateProject("default", "transport"))
 	_, err = s.WriteFileVersioned("default", "transport", "doc.md", "# Doc\n\nthe answer is 42\n", "")
 	require.NoError(t, err)
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
 	client, err := llm.NewClient(llm.LLMConfig{
 		Provider: "openai", BaseURL: baseURL, Model: "stand-in",
@@ -317,6 +334,7 @@ func askAgainst(t *testing.T, ctx context.Context, baseURL string, opts ...askOp
 // TestTransport_SlowAnswerInsideTheDeadline: a backend that is merely slow is not
 // a failure. Nothing shortens the caller's deadline on its behalf.
 func TestTransport_SlowAnswerInsideTheDeadline(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTransport_SlowAnswerInsideTheDeadline")()
 	b := newStandIn(t, "answer", 150*time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -332,6 +350,7 @@ func TestTransport_SlowAnswerInsideTheDeadline(t *testing.T) {
 // deadline shorter than it. The deadline is the CALLER's — see
 // TestTransport_NothingBoundsAGenerationExceptItsCaller for what that means.
 func TestTransport_SlowAnswerPastTheDeadline(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTransport_SlowAnswerPastTheDeadline")()
 	b := newStandIn(t, "answer", 2*time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
@@ -357,6 +376,7 @@ func TestTransport_SlowAnswerPastTheDeadline(t *testing.T) {
 // and that is the point: the classification is the same, so an agent's branch is
 // the same.
 func TestTransport_NoAnswerUntilTheDeadline(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTransport_NoAnswerUntilTheDeadline")()
 	b := newStandIn(t, "hang", 0)
 	// The deadline is 200 ms after the stand-in HAS the request (see arrivalDeadline),
 	// so the one thing this pin counts — that the request went out once and was not
@@ -385,6 +405,7 @@ func TestTransport_NoAnswerUntilTheDeadline(t *testing.T) {
 // context's creation it would fire before the handler ran, and the count would be zero —
 // which is what the break of this test shows.
 func TestTransport_TheDeadlineStartsWhenTheRequestArrives(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTransport_TheDeadlineStartsWhenTheRequestArrives")()
 	b := newStandInWith(t, "hang", 0, 300*time.Millisecond)
 	ctx, cancel := deadlineAfterArrival(b, 200*time.Millisecond)
 	defer cancel()
@@ -407,6 +428,7 @@ func TestTransport_TheDeadlineStartsWhenTheRequestArrives(t *testing.T) {
 // The backend said it was answering and then stopped, which is what a killed or
 // OOM-ed model server looks like.
 func TestTransport_StreamCutMidResponse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTransport_StreamCutMidResponse")()
 	b := newStandIn(t, "cut", 0)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -431,6 +453,7 @@ func TestTransport_StreamCutMidResponse(t *testing.T) {
 // from a real closed port, so it also pins what the SDK does on the way: it
 // RETRIES.
 func TestTransport_ConnectionRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTransport_ConnectionRefused")()
 	// Bind and release, so the port is real and certainly closed.
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -499,30 +522,33 @@ func TestTransport_ConnectionRefused(t *testing.T) {
 // (`HealthCancelled`, `IsBackendVerdict`) and internal/tools/librarian.go
 // (`backendErrResult`).
 func TestTransport_AnswerArrivesPastTheCallersCancellation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTransport_AnswerArrivesPastTheCallersCancellation")()
 	b := newStandIn(t, "answer", 2*time.Second)
-	card := &countingReporter{}
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(150 * time.Millisecond)
-		cancel()
-	}()
-	defer cancel()
+	testspan.Repeatable(t, "TestTransport_AnswerArrivesPastTheCallersCancellation", func() {
+		card := &countingReporter{}
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			time.Sleep(150 * time.Millisecond)
+			cancel()
+		}()
+		defer cancel()
 
-	out, isErr := askAgainst(t, ctx, b.baseURL(), askOpts{health: card})
+		out, isErr := askAgainst(t, ctx, b.baseURL(), askOpts{health: card})
 
-	assert.True(t, isErr, "the caller still gets a failure — it just gets an honest one")
-	assert.Equal(t, string(llm.HealthCancelled), out.Kind,
-		"a caller's own cancellation is classified as what it is, not as an unhealthy backend")
-	assert.False(t, out.Retryable,
-		"the party being advised is the one that just decided to stop; there is nothing to "+
-			"advise it to retry, and no evidence that a retry would differ")
-	assert.Contains(t, out.Detail, "context canceled",
-		"the detail names the true cause, and now so does the kind")
+		assert.True(t, isErr, "the caller still gets a failure — it just gets an honest one")
+		assert.Equal(t, string(llm.HealthCancelled), out.Kind,
+			"a caller's own cancellation is classified as what it is, not as an unhealthy backend")
+		assert.False(t, out.Retryable,
+			"the party being advised is the one that just decided to stop; there is nothing to "+
+				"advise it to retry, and no evidence that a retry would differ")
+		assert.Contains(t, out.Detail, "context canceled",
+			"the detail names the true cause, and now so does the kind")
 
-	// The health card is the second half, and it is the half a caller cannot see.
-	assert.Empty(t, card.results,
-		"a cancellation must not reach the status card: it is not a verdict about the "+
-			"backend, and the backend was never shown to be unwell")
+		// The health card is the second half, and it is the half a caller cannot see.
+		assert.Empty(t, card.results,
+			"a cancellation must not reach the status card: it is not a verdict about the "+
+				"backend, and the backend was never shown to be unwell")
+	})
 }
 
 // TestTransport_ADeadlineIsNotACancellation decides the pair the fix had to
@@ -542,32 +568,35 @@ func TestTransport_AnswerArrivesPastTheCallersCancellation(t *testing.T) {
 // The two are asserted side by side against the SAME stand-in and the same delay,
 // so the only difference between the runs is which context error ends them.
 func TestTransport_ADeadlineIsNotACancellation(t *testing.T) {
-	t.Run("deadline: a measurement, and it reaches the card", func(t *testing.T) {
-		b := newStandIn(t, "answer", 2*time.Second)
-		card := &countingReporter{}
-		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		defer cancel()
+	defer testspan.Open(t, testspan.Assert, "TestTransport_ADeadlineIsNotACancellation")()
+	testspan.Repeatable(t, "TestTransport_ADeadlineIsNotACancellation", func() {
+		t.Run("deadline: a measurement, and it reaches the card", func(t *testing.T) {
+			b := newStandIn(t, "answer", 2*time.Second)
+			card := &countingReporter{}
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
 
-		out, isErr := askAgainst(t, ctx, b.baseURL(), askOpts{health: card})
-		assert.True(t, isErr)
-		assert.Equal(t, string(llm.HealthUnreachable), out.Kind)
-		assert.True(t, out.Retryable)
-		require.Len(t, card.results, 1, "a deadline IS evidence about the backend")
-		assert.Equal(t, llm.HealthUnreachable, card.results[0].Kind)
-	})
+			out, isErr := askAgainst(t, ctx, b.baseURL(), askOpts{health: card})
+			assert.True(t, isErr)
+			assert.Equal(t, string(llm.HealthUnreachable), out.Kind)
+			assert.True(t, out.Retryable)
+			require.Len(t, card.results, 1, "a deadline IS evidence about the backend")
+			assert.Equal(t, llm.HealthUnreachable, card.results[0].Kind)
+		})
 
-	t.Run("cancellation: no measurement, and it does not", func(t *testing.T) {
-		b := newStandIn(t, "answer", 2*time.Second)
-		card := &countingReporter{}
-		ctx, cancel := context.WithCancel(context.Background())
-		go func() { time.Sleep(150 * time.Millisecond); cancel() }()
-		defer cancel()
+		t.Run("cancellation: no measurement, and it does not", func(t *testing.T) {
+			b := newStandIn(t, "answer", 2*time.Second)
+			card := &countingReporter{}
+			ctx, cancel := context.WithCancel(context.Background())
+			go func() { time.Sleep(150 * time.Millisecond); cancel() }()
+			defer cancel()
 
-		out, isErr := askAgainst(t, ctx, b.baseURL(), askOpts{health: card})
-		assert.True(t, isErr)
-		assert.Equal(t, string(llm.HealthCancelled), out.Kind)
-		assert.False(t, out.Retryable)
-		assert.Empty(t, card.results)
+			out, isErr := askAgainst(t, ctx, b.baseURL(), askOpts{health: card})
+			assert.True(t, isErr)
+			assert.Equal(t, string(llm.HealthCancelled), out.Kind)
+			assert.False(t, out.Retryable)
+			assert.Empty(t, card.results)
+		})
 	})
 }
 
@@ -578,6 +607,7 @@ func TestTransport_ADeadlineIsNotACancellation(t *testing.T) {
 // It is here rather than in pkg/librarian/llm because the rule's one PRODUCTION
 // reader is backendErrResult, three files up the call path from this line.
 func TestCancelledIsNotABackendVerdict(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCancelledIsNotABackendVerdict")()
 	for _, k := range []llm.HealthKind{
 		llm.HealthReady, llm.HealthModelNotFound, llm.HealthAuthFailed,
 		llm.HealthUnreachable, llm.HealthMisconfigured,
@@ -610,6 +640,7 @@ func TestCancelledIsNotABackendVerdict(t *testing.T) {
 // CreateMessage via `requestBound`). This is the same caller as before — no
 // deadline at all — and it is now cut off.
 func TestTransport_TheDeploymentsCeilingBoundsAGeneration(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTransport_TheDeploymentsCeilingBoundsAGeneration")()
 	b := newStandIn(t, "answer", 5*time.Second)
 
 	start := time.Now()
@@ -660,6 +691,7 @@ func TestTransport_TheDeploymentsCeilingBoundsAGeneration(t *testing.T) {
 // matter what deadline the agent set, which is a worse behaviour than the unbounded
 // one it was meant to fix.
 func TestTransport_TheCallersShorterDeadlineStillWins(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTransport_TheCallersShorterDeadlineStillWins")()
 	b := newStandIn(t, "answer", 5*time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
@@ -686,6 +718,7 @@ func TestTransport_TheCallersShorterDeadlineStillWins(t *testing.T) {
 // each after a delay, so the whole Ask exceeds the ceiling while no single request
 // does — and it must succeed.
 func TestTransport_TheCeilingIsPerRequestNotPerAsk(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTransport_TheCeilingIsPerRequestNotPerAsk")()
 	b := newStandIn(t, "two", 250*time.Millisecond)
 
 	start := time.Now()
@@ -719,6 +752,7 @@ func TestTransport_TheCeilingIsPerRequestNotPerAsk(t *testing.T) {
 // The two arms run the SAME stand-in with the SAME delay and differ only in the
 // ceiling, so what is being demonstrated is the ceiling and nothing else.
 func TestTransport_TheSeamsZeroIsForOfflineCallersOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTransport_TheSeamsZeroIsForOfflineCallersOnly")()
 	const backendTakes = 600 * time.Millisecond
 
 	t.Run("zero: nothing of the client's own bounds it", func(t *testing.T) {

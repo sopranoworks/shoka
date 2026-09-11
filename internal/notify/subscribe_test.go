@@ -1,6 +1,15 @@
 package notify
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED. The five-second `time.After` is a HANG bound on a publisher returning while a
+// subscriber is deliberately not draining — the whole claim of the test. What it waits for is
+// a goroutine in this process reaching a channel, whose worst measured latency in this
+// repository is testspan.InProcessLatency: 81µs under the race detector. Five seconds is
+// 61,000 times it. It has never fired in a recorded run.
+
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -28,6 +37,7 @@ func drainCollector() (cb func(Event), get func() []Event) {
 }
 
 func TestSubscribe_ReceivesEveryEventInOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSubscribe_ReceivesEveryEventInOrder")()
 	c := NewCenter(10)
 	cb, get := drainCollector()
 	unsub := c.Subscribe(cb)
@@ -53,6 +63,7 @@ func TestSubscribe_ReceivesEveryEventInOrder(t *testing.T) {
 }
 
 func TestSubscribe_MultipleSubscribersEachReceiveAll(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSubscribe_MultipleSubscribersEachReceiveAll")()
 	c := NewCenter(10)
 	cb1, get1 := drainCollector()
 	cb2, get2 := drainCollector()
@@ -68,6 +79,7 @@ func TestSubscribe_MultipleSubscribersEachReceiveAll(t *testing.T) {
 }
 
 func TestSubscribe_UnsubscribeStopsDelivery(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSubscribe_UnsubscribeStopsDelivery")()
 	c := NewCenter(10)
 	cb1, get1 := drainCollector()
 	cb2, get2 := drainCollector()
@@ -90,70 +102,77 @@ func TestSubscribe_UnsubscribeStopsDelivery(t *testing.T) {
 // subscriber pattern: a buffered channel drained slowly, dropping on full. The
 // publisher loop must complete well within a tight bound regardless.
 func TestSubscribe_SlowSubscriberDoesNotStallPublisher(t *testing.T) {
-	c := NewCenter(10)
-	var dropped atomic.Int64
-	events := make(chan Event, 4) // tiny buffer
-	unsub := c.Subscribe(func(e Event) {
+	defer testspan.Open(t, testspan.Assert, "TestSubscribe_SlowSubscriberDoesNotStallPublisher")()
+	testspan.Repeatable(t, "TestSubscribe_SlowSubscriberDoesNotStallPublisher", func() {
+		c := NewCenter(10)
+		var dropped atomic.Int64
+		events := make(chan Event, 4) // tiny buffer
+		unsub := c.Subscribe(func(e Event) {
+			select {
+			case events <- e:
+			default:
+				dropped.Add(1) // full — drop, never block
+			}
+		})
+		defer unsub()
+		// Never drain `events`, so it fills and the rest are dropped.
+
+		const n = 1000
+		done := make(chan struct{})
+		go func() {
+			for i := 0; i < n; i++ {
+				c.Notify("file.write", "ns/proj", "x")
+			}
+			close(done)
+		}()
+
 		select {
-		case events <- e:
-		default:
-			dropped.Add(1) // full — drop, never block
+		case <-done:
+			// Good: the publisher finished despite the un-drained subscriber.
+		case <-time.After(5 * time.Second):
+			t.Fatal("publisher stalled on a slow/full subscriber")
+		}
+		if got := dropped.Load(); got == 0 {
+			t.Errorf("expected some drops with an un-drained buffer, got 0")
 		}
 	})
-	defer unsub()
-	// Never drain `events`, so it fills and the rest are dropped.
-
-	const n = 1000
-	done := make(chan struct{})
-	go func() {
-		for i := 0; i < n; i++ {
-			c.Notify("file.write", "ns/proj", "x")
-		}
-		close(done)
-	}()
-
-	select {
-	case <-done:
-		// Good: the publisher finished despite the un-drained subscriber.
-	case <-time.After(5 * time.Second):
-		t.Fatal("publisher stalled on a slow/full subscriber")
-	}
-	if got := dropped.Load(); got == 0 {
-		t.Errorf("expected some drops with an un-drained buffer, got 0")
-	}
 }
 
 // TestSubscribe_ConcurrentWithNotifyAndUnsubscribe is a race-detector exercise:
 // subscribers come and go while events are published concurrently.
 func TestSubscribe_ConcurrentWithNotifyAndUnsubscribe(t *testing.T) {
-	c := NewCenter(100)
-	var wg sync.WaitGroup
+	defer testspan.Open(t, testspan.Assert, "TestSubscribe_ConcurrentWithNotifyAndUnsubscribe")()
+	testspan.Repeatable(t, "TestSubscribe_ConcurrentWithNotifyAndUnsubscribe", func() {
+		c := NewCenter(100)
+		var wg sync.WaitGroup
 
-	// Publishers.
-	for p := 0; p < 4; p++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 200; i++ {
-				c.Notify("file.write", "ns/proj", "x")
-			}
-		}()
-	}
-	// Churning subscribers.
-	for s := 0; s < 8; s++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 50; i++ {
-				unsub := c.Subscribe(func(Event) {})
-				unsub()
-			}
-		}()
-	}
-	wg.Wait()
+		// Publishers.
+		for p := 0; p < 4; p++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < 200; i++ {
+					c.Notify("file.write", "ns/proj", "x")
+				}
+			}()
+		}
+		// Churning subscribers.
+		for s := 0; s < 8; s++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < 50; i++ {
+					unsub := c.Subscribe(func(Event) {})
+					unsub()
+				}
+			}()
+		}
+		wg.Wait()
+	})
 }
 
 func TestSubscribe_NilReceiverReturnsNoopUnsubscribe(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSubscribe_NilReceiverReturnsNoopUnsubscribe")()
 	var c *Center
 	unsub := c.Subscribe(func(Event) {})
 	if unsub == nil {
@@ -164,6 +183,7 @@ func TestSubscribe_NilReceiverReturnsNoopUnsubscribe(t *testing.T) {
 }
 
 func TestSubscribe_NilCallbackIsNoop(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSubscribe_NilCallbackIsNoop")()
 	c := NewCenter(10)
 	unsub := c.Subscribe(nil)
 	unsub()                                   // must not panic

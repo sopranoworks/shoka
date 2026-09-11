@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"sync"
 	"testing"
 )
@@ -10,6 +11,7 @@ import (
 // subscriber that declared an identity does not receive an event whose sender is
 // that same identity, while every other subscriber does.
 func TestNotifyFrom_ExcludesOriginator(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyFrom_ExcludesOriginator")()
 	c := NewCenter(10)
 	cbA, getA := drainCollector()
 	cbB, getB := drainCollector()
@@ -35,6 +37,7 @@ func TestNotifyFrom_ExcludesOriginator(t *testing.T) {
 // unidentified sender (the legacy Notify path) reaches everyone, including
 // identified subscribers.
 func TestNotifyFrom_EmptySenderDispatchesToAll(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyFrom_EmptySenderDispatchesToAll")()
 	c := NewCenter(10)
 	cbA, getA := drainCollector()
 	cbB, getB := drainCollector()
@@ -57,6 +60,7 @@ func TestNotifyFrom_EmptySenderDispatchesToAll(t *testing.T) {
 // declared no identity (Subscribe) receives even an identified sender's event:
 // "" never matches a non-empty sender.
 func TestNotifyFrom_UnidentifiedSubscriberNeverExcluded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyFrom_UnidentifiedSubscriberNeverExcluded")()
 	c := NewCenter(10)
 	cb, get := drainCollector()
 	defer c.Subscribe(cb)()
@@ -72,6 +76,7 @@ func TestNotifyFrom_UnidentifiedSubscriberNeverExcluded(t *testing.T) {
 // per-identity: conn-A's write reaches conn-B and vice versa (the multi-tab
 // case — each tab is a separate writer from the other's perspective).
 func TestNotifyFrom_DistinctSendersDoNotCrossSuppress(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyFrom_DistinctSendersDoNotCrossSuppress")()
 	c := NewCenter(10)
 	cbA, getA := drainCollector()
 	cbB, getB := drainCollector()
@@ -95,6 +100,7 @@ func TestNotifyFrom_DistinctSendersDoNotCrossSuppress(t *testing.T) {
 // dispatch and never leaks into the Event the subscriber observes (§2.3: the
 // wire shape is unchanged).
 func TestNotifyFrom_EventCarriesNoSender(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyFrom_EventCarriesNoSender")()
 	c := NewCenter(10)
 	cb, get := drainCollector()
 	defer c.SubscribeAs("conn-B", cb)()
@@ -120,6 +126,7 @@ func TestNotifyFrom_EventCarriesNoSender(t *testing.T) {
 // TestNotifyFrom_NilCenterSafe confirms the nil-receiver no-op contract holds for
 // the new identified form too.
 func TestNotifyFrom_NilCenterSafe(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyFrom_NilCenterSafe")()
 	var c *Center
 	c.NotifyFrom("conn-A", "file.write", "ns/proj", "a.md") // must not panic
 	unsub := c.SubscribeAs("conn-A", func(Event) {})
@@ -129,6 +136,7 @@ func TestNotifyFrom_NilCenterSafe(t *testing.T) {
 // TestWithSender_RoundTrip confirms the ctx helpers carry the sender and default
 // to "" when absent.
 func TestWithSender_RoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWithSender_RoundTrip")()
 	if got := SenderFrom(context.Background()); got != "" {
 		t.Errorf("absent sender should be empty, got %q", got)
 	}
@@ -141,19 +149,22 @@ func TestWithSender_RoundTrip(t *testing.T) {
 // TestNotifyFrom_ConcurrentSafe runs identified publishes and subscribes under
 // the race detector to confirm the added identity field did not break locking.
 func TestNotifyFrom_ConcurrentSafe(t *testing.T) {
-	c := NewCenter(1000)
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func(n int) {
-			defer wg.Done()
-			unsub := c.SubscribeAs("conn", func(Event) {})
-			for j := 0; j < 50; j++ {
-				c.NotifyFrom("conn", "file.write", "ns/proj", "x")
-				c.NotifyFrom("other", "file.write", "ns/proj", "y")
-			}
-			unsub()
-		}(i)
-	}
-	wg.Wait()
+	defer testspan.Open(t, testspan.Assert, "TestNotifyFrom_ConcurrentSafe")()
+	testspan.Repeatable(t, "TestNotifyFrom_ConcurrentSafe", func() {
+		c := NewCenter(1000)
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func(n int) {
+				defer wg.Done()
+				unsub := c.SubscribeAs("conn", func(Event) {})
+				for j := 0; j < 50; j++ {
+					c.NotifyFrom("conn", "file.write", "ns/proj", "x")
+					c.NotifyFrom("other", "file.write", "ns/proj", "y")
+				}
+				unsub()
+			}(i)
+		}
+		wg.Wait()
+	})
 }

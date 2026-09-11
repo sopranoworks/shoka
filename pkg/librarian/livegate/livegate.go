@@ -204,6 +204,15 @@ func Reachable(t Reporter, backend livecfg.Backend, unchecked string) bool {
 	t.Helper()
 
 	host := livecfg.HostPort(backend.BaseURL)
+	// DERIVED. This is a TCP connect to an address the operator's own config names, and the
+	// gate's whole claim is "the backend is reachable" — so the bound is on the connect, not
+	// on the backend's work. A loopback connect completes in microseconds and a connect
+	// across a LAN in under a millisecond; the slowest HTTP round trip ever measured
+	// against a live Shoka server on this machine, which includes the connect, is 35.363ms
+	// (2026-09-11, 51 trips). One second is 28 times that whole round trip, so it can only
+	// be reached by an address that is not answering — which is the finding the gate is
+	// there to report. Raising it would only make an unreachable backend take longer to say
+	// so.
 	conn, derr := net.DialTimeout("tcp", host, 1*time.Second)
 	if derr != nil {
 		Unmet(t, fmt.Sprintf(
@@ -296,9 +305,16 @@ func ToolsUsable(t Reporter, backend livecfg.Backend, unchecked string) bool {
 		return false
 	}
 
+	// CONFIGURED: `librarian.request_timeout`, carried here in backend.RequestTimeout and
+	// resolved by pkg/librarian/livecfg to DefaultRequestTimeout (90s) when the operator
+	// states none. The derivation of that default lives on the constant. The gate uses the
+	// SERVER'S number on purpose: a probe held to a tighter bound than the server would use
+	// reports a backend unusable that the server would have been content with.
 	ctx := context.Background()
 	if backend.RequestTimeout > 0 {
 		var cancel context.CancelFunc
+		// CONFIGURED, as the block comment above says: the number is the operator's
+		// `librarian.request_timeout`, never one chosen here.
 		ctx, cancel = context.WithTimeout(ctx, backend.RequestTimeout)
 		defer cancel()
 	}

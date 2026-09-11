@@ -739,6 +739,16 @@ func judgeDescription(st State) string {
 
 // vectorSweepInterval is how often the vector worker re-sweeps. It was written twice,
 // identically, in the startup path and the reload hook.
+//
+// DERIVED from what the sweep is FOR, which is not keeping the index fresh — the write path
+// embeds synchronously and the queue is drained as it fills. The sweep exists to pick up the
+// files an embedder REFUSED while it was unhealthy, so the interval is a retry cadence
+// against an endpoint that may be coming back, and its floor is the endpoint's own recovery:
+// internal/config's defaultStartupProbeTimeout gives a declared-but-unreachable backend 90 s
+// to appear at startup, so a sweep faster than that would re-ask an endpoint that has not
+// had time to return. Five minutes is 3.3 times that floor, and its ceiling is the operator:
+// five minutes is how long a file can be missing from search after the endpoint recovers,
+// which is a wait a person notices once and not twice.
 const vectorSweepInterval = 5 * time.Minute
 
 // report says what is now in force. It is called on EVERY application, the first included,

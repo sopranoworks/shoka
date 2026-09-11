@@ -5,6 +5,15 @@
 // records pass/fail, and unloads. Outputs a summary table.
 package main
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED from the per-request ceiling, counted in ceilings. One model round trip is capped
+// by `librarian.request_timeout`, resolved to pkg/librarian/livecfg's DefaultRequestTimeout
+// (90 s — derived from the caller's patience, not the model's speed). This gate's budget is
+// a small multiple of that: a run that has spent several consecutive full ceilings is not a
+// slow model but one that has stopped answering, and manifest/never.md's *Stopping* forbids
+// raising a gate's budget to find out which.
+
 import (
 	"bytes"
 	"context"

@@ -707,6 +707,21 @@ Apply to every tool unless noted:
     no `similarity`; the fourth is set **after** a successful meaning retrieval, so
     a still-building answer's rows **do** carry `similarity`.
     (Source: `internal/storage/hybrid_search.go` (`SearchFilesHybrid`).)
+<a id="clause-search-empty-hybrid"></a>
+
+  - `notice` is also present when `matches` is **empty** and the answer is not
+    `degraded`, stating that no document contains all of the query's words and none
+    resembled it — `degraded` stays `false`, because both derivations ran.
+
+    | cause | `notice` |
+    |---|---|
+    | both derivations ran and neither returned a row | `No document contains all of the query's words, and none resembled the query closely enough to return.` |
+
+    It is not a verdict: not *searched and not found*, and no statement about what the
+    project contains. `mode:"exact"` has carried its own empty-answer notice since
+    2026-07-26 and is untouched by this clause.
+    (Source: `internal/storage/hybrid_search.go` (`SearchFilesHybrid`,
+    `emptyHybridNotice`).)
 <a id="clause-search-unindexed"></a>
 
 - **`unindexed` (hybrid only).** How many of the project's documents the **semantic
@@ -1324,8 +1339,12 @@ Apply to every tool unless noted:
   - `detail` (string) — a short, secret-free explanation of `kind`; never carries
     an API key.
   - `retryable` (bool) — `true` only for a transient failure (`unreachable`).
-  - `searched_and_not_found` (bool) — `true` when retrieval ran and the corpus
-    genuinely does not answer the question, as distinct from a failure to look.
+  - `searched_and_not_found` (bool) — `true` when retrieval ran, returned nothing to
+    answer from, and `answer` is Shoka's statement of what was searched rather than a
+    synthesis. It said "`true` when retrieval ran and the corpus genuinely does not
+    answer the question" until 2026-09-09; that was a claim about the corpus's
+    contents, which nothing in this design is entitled to make, and the predicate that
+    made it is deleted.
 <a id="clause-ask-unindexed"></a>
 
   - `unindexed` (int, omitted when zero) — **how many of the project's documents
@@ -1345,10 +1364,9 @@ Apply to every tool unless noted:
       the index holds every document, or no build has concluded, or the deployment
       has no semantic half. Absent is never a statement that the index is whole.
     - **It does not weaken `searched_and_not_found`, and is not folded into it.**
-      That verdict is decided on term coverage, and a document the chunk index does
-      not hold is still in the term half — so a short index does not make "the
-      corpus does not answer this" weaker evidence. The two are reported side by
-      side and a caller may read both.
+      That flag is not a verdict about the corpus: it says retrieval returned nothing
+      to answer from. A short index cannot weaken a statement about what came back,
+      and the two are reported side by side for a caller to read both.
     - **Which documents are missing is not in the answer**, for the reason
       [`unindexed`](#clause-search-unindexed) gives: a search is not where that is
       known. It is the embedding backend refusing a document, reported where an

@@ -1,5 +1,17 @@
 package ui
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED. Every sleep here is a SETTLE: the notification path is deliberately asynchronous
+// (the Center dispatches, a per-session drain goroutine delivers), so there is no signal a
+// test can wait on for "the broadcast has been delivered", and what is being observed is
+// often an ABSENCE — that a scoped broadcast did NOT reach a client. The floor is
+// testspan.InProcessLatency, the worst goroutine start-to-run ever measured in this
+// repository: 81µs under the race detector. Fifty milliseconds is 617 times it, a hundred
+// is 1,234 times it, and the ten-millisecond one is 123 times it. None of them is a bound on
+// anything — a settle always costs its whole length — so their total cost is fixed and
+// visible, and it is the price of a path that announces nothing.
+
 import (
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +22,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // scopedUIServer wraps the manager so each upgrade request carries a session
@@ -44,6 +57,7 @@ func dialScopedUI(t *testing.T, serverURL, scope string) *websocket.Conn {
 // connection — which must not learn that a file exists in nsA (the target/path
 // leak this fix closes, the same class as GitCote's PR_STATE_CHANGED).
 func TestNotifyWS_ScopedByCanRead(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyWS_ScopedByCanRead")()
 	m, center := newNotifyManager(t)
 	srv := scopedUIServer(t, m)
 
@@ -67,6 +81,7 @@ func TestNotifyWS_ScopedByCanRead(t *testing.T) {
 // pseudo-namespace "oauth" would wrongly suppress it for a namespace-admin who can
 // reach the OAuth surface.
 func TestNotifyWS_GlobalOAuthEventNotScoped(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyWS_GlobalOAuthEventNotScoped")()
 	m, center := newNotifyManager(t)
 	srv := scopedUIServer(t, m)
 

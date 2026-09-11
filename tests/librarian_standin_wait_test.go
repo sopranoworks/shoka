@@ -39,6 +39,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,6 +57,7 @@ const (
 // waited on by the same store flag the libbench pin established sends nothing — so the
 // number is the corpus's, not a constant.
 func TestLibrarianStandIn_TheIndexWaitSendsNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_TheIndexWaitSendsNothing")()
 	ctx := context.Background()
 	at := time.Now().Truncate(time.Second)
 	const caseName = "smoke"
@@ -71,7 +73,7 @@ func TestLibrarianStandIn_TheIndexWaitSendsNothing(t *testing.T) {
 		s.SetCommitClock(func() time.Time { return at })
 		w := libbench.NewStoreWriter(s, standInNS, standInProject)
 		require.NoError(t, libbench.Cases[caseName].Build(ctx, w))
-		require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
+		require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 		s.SetVectorConfig(&storage.VectorIndexConfig{
 			Embedder: ref, Model: libbench.HashEmbedderModel, Dimensions: libbench.HashEmbedderDims,
 		})
@@ -105,6 +107,7 @@ func TestLibrarianStandIn_TheIndexWaitSendsNothing(t *testing.T) {
 // the tree and not the text, so the comment above the call — which names both — cannot
 // satisfy it, and a call moved into a comment fails it.
 func TestLibrarianStandIn_TheBuilderWaitsOnTheStoreAndSearchesNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_TheBuilderWaitsOnTheStoreAndSearchesNothing")()
 	src, err := os.ReadFile(standInBuilderFile)
 	require.NoError(t, err)
 	fset := token.NewFileSet()

@@ -1,5 +1,19 @@
 package search
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 import (
 	"bytes"
 	"context"
@@ -16,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -55,6 +70,7 @@ import (
 //	SHOKA_LAMBDA_EMBED_MODEL=... \
 //	  go test ./pkg/search/ -run TestLambdaSelectionSweep -v -count=1
 func TestLambdaSelectionSweep(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLambdaSelectionSweep")()
 	if os.Getenv("SHOKA_LAMBDA") == "" {
 		t.Skip("SHOKA_LAMBDA unset — the lambda measurement, not part of the gate")
 	}
@@ -220,7 +236,7 @@ func lambdaEmbed(t *testing.T, ctx context.Context, url, model string, texts []s
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(blob))
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testspan.Client(t, "lambda").Do(req)
 		require.NoError(t, err, "embedding text %d", i)
 		var parsed struct {
 			Data []struct {

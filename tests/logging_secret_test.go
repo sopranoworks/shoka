@@ -8,13 +8,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/httplog"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -56,6 +56,7 @@ func (rt bearerRT) RoundTrip(r *http.Request) (*http.Response, error) {
 // logger + tool wrapper) at DEBUG level and asserts neither secret appears in any
 // log.
 func TestLogging_NeverLeaksContentOrToken(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLogging_NeverLeaksContentOrToken")()
 	const (
 		token   = "SUPER-SECRET-BEARER-TOKEN-a1b2c3"
 		content = "TOP-SECRET-DOCUMENT-BODY-do-not-log-9f3a7c"
@@ -82,7 +83,7 @@ func TestLogging_NeverLeaksContentOrToken(t *testing.T) {
 	httpSrv := httptest.NewServer(handler)
 	defer httpSrv.Close()
 
-	client := &http.Client{Transport: bearerRT{base: http.DefaultTransport, token: token}}
+	client := &http.Client{Transport: testspan.Transport(t, "mcp", bearerRT{base: http.DefaultTransport, token: token})}
 	cli := mcp.NewClient(&mcp.Implementation{Name: "secret-test-client", Version: "0.0.0"}, nil)
 	sess, err := cli.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: httpSrv.URL, HTTPClient: client}, nil)
 	require.NoError(t, err, "authenticated Streamable HTTP connect must succeed (proves auth+flusher survive logging)")
@@ -102,7 +103,7 @@ func TestLogging_NeverLeaksContentOrToken(t *testing.T) {
 
 	// Let the background commit finish so its log line is included in the
 	// leak check (the commit logs the hash+path, never the content).
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(storage.WALDrainCeiling)
 
 	logs := sink.String()
 	require.NotEmpty(t, logs, "expected DEBUG logs to be produced")

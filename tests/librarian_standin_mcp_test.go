@@ -48,6 +48,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -113,7 +114,7 @@ func newStandInSessionWith(t *testing.T, caseName string, r *libbench.ServedRead
 
 	w := libbench.NewStoreWriter(s, standInNS, standInProject)
 	require.NoError(t, libbench.Cases[caseName].Build(ctx, w), "build the corpus for case "+caseName)
-	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
 	// The vector half, when a gate asks for it.
 	if embedder != nil {
@@ -285,6 +286,7 @@ func truncateWire(s string, n int) string {
 // on are the documents the loop served, and a path the answer credits is `admitted` and
 // is one of those documents.
 func TestLibrarianStandIn_MCP_ItAnswersAndTheAnswerIsOfWhatItRead(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_ItAnswersAndTheAnswerIsOfWhatItRead")()
 	c := libbench.Cases[standInCase]
 	r := &libbench.ServedReader{Query: c.Question(), Limit: 10}
 	x := newStandInSession(t, standInCase, r, time.Now().Truncate(time.Second), false)
@@ -328,6 +330,7 @@ func TestLibrarianStandIn_MCP_ItAnswersAndTheAnswerIsOfWhatItRead(t *testing.T) 
 // three separate runs cited on 2026-08-05, a real file of Shoka's SOURCE tree and of no
 // corpus any of those questions were asked about.
 func TestLibrarianStandIn_MCP_AnInventedSourceIsMarked(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_AnInventedSourceIsMarked")()
 	const invented = "docs/OPERATIONS.md"
 	c := libbench.Cases[standInCase]
 	r := &libbench.ServedReader{Query: c.Question(), Limit: 10, Invent: invented}
@@ -358,6 +361,7 @@ func TestLibrarianStandIn_MCP_AnInventedSourceIsMarked(t *testing.T) {
 // there, its status is `absent` because the path does not resolve, and `fabricated` is
 // absent from the wire object entirely — which is what "omitted when false" means.
 func TestLibrarianStandIn_MCP_ACarriedNameIsNotMarked(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_ACarriedNameIsNotMarked")()
 	c := libbench.Cases[standInCase]
 	r := &libbench.ServedReader{Query: c.Question(), Limit: 10}
 	x := newStandInSession(t, standInCase, r, time.Now().Truncate(time.Second), false)
@@ -401,6 +405,7 @@ func TestLibrarianStandIn_MCP_ACarriedNameIsNotMarked(t *testing.T) {
 // librarian_shortfall_mcp_test.go, where it must be present; between them the field is
 // held from both sides.
 func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds")()
 	// The eight fields § 4.33 declares, and nothing else may appear beside them.
 	declared := map[string]bool{
 		"answer": true, "sources": true, "citations": true,
@@ -497,6 +502,7 @@ func TestLibrarianStandIn_MCP_TheDeclaredOutputShapeHolds(t *testing.T) {
 // The whole decoded wire object is compared, not a chosen field, so a change anywhere in
 // what the caller receives is a failure here.
 func TestLibrarianStandIn_MCP_IsDeterministic(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianStandIn_MCP_IsDeterministic")()
 	c := libbench.Cases[standInCase]
 	at := time.Now().Truncate(time.Second)
 

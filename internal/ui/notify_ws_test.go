@@ -1,5 +1,17 @@
 package ui
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED. Every sleep here is a SETTLE: the notification path is deliberately asynchronous
+// (the Center dispatches, a per-session drain goroutine delivers), so there is no signal a
+// test can wait on for "the broadcast has been delivered", and what is being observed is
+// often an ABSENCE — that a scoped broadcast did NOT reach a client. The floor is
+// testspan.InProcessLatency, the worst goroutine start-to-run ever measured in this
+// repository: 81µs under the race detector. Fifty milliseconds is 617 times it, a hundred
+// is 1,234 times it, and the ten-millisecond one is 123 times it. None of them is a bound on
+// anything — a settle always costs its whole length — so their total cost is fixed and
+// visible, and it is the price of a path that announces nothing.
+
 import (
 	"context"
 	"encoding/json"
@@ -15,6 +27,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/storage"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -54,6 +67,7 @@ func dialWS(t *testing.T, serverURL string) *websocket.Conn {
 // names the written file. Storage and the UI share one center (as main() wires
 // them).
 func TestNotifyWS_EndToEndStorageWrite(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyWS_EndToEndStorageWrite")()
 	tmpDir, err := os.MkdirTemp("", "shoka-ui-e2e-*")
 	if err != nil {
 		t.Fatalf("temp dir: %v", err)
@@ -111,6 +125,7 @@ func TestNotifyWS_EndToEndStorageWrite(t *testing.T) {
 }
 
 func TestNotifyWS_DeliversEventToClient(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyWS_DeliversEventToClient")()
 	m, center := newNotifyManager(t)
 	srv := httptest.NewServer(m)
 	defer srv.Close()
@@ -140,6 +155,7 @@ func TestNotifyWS_DeliversEventToClient(t *testing.T) {
 }
 
 func TestNotifyWS_MultipleClientsEachReceive(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyWS_MultipleClientsEachReceive")()
 	m, center := newNotifyManager(t)
 	srv := httptest.NewServer(m)
 	defer srv.Close()
@@ -165,6 +181,7 @@ func TestNotifyWS_MultipleClientsEachReceive(t *testing.T) {
 }
 
 func TestNotifyWS_CloseUnsubscribesNoGoroutineLeak(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyWS_CloseUnsubscribesNoGoroutineLeak")()
 	m, center := newNotifyManager(t)
 	srv := httptest.NewServer(m)
 	defer srv.Close()
@@ -197,6 +214,7 @@ func TestNotifyWS_CloseUnsubscribesNoGoroutineLeak(t *testing.T) {
 }
 
 func TestNotifyWS_SlowClientDoesNotStallPublisher(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifyWS_SlowClientDoesNotStallPublisher")()
 	m, center := newNotifyManager(t)
 	srv := httptest.NewServer(m)
 	defer srv.Close()
