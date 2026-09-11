@@ -249,6 +249,26 @@ func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
 		t.Logf("  %s", m)
 	}
 	require.NotZero(t, sweep.rows, "no element row was measured: the sweep ran over nothing")
+	sort.Strings(sweep.noSubject)
+	t.Logf("no subject elements (%d): %s", len(sweep.noSubject), strings.Join(sweep.noSubject, ", "))
+	// open.md item AW. wantNoSubject is every case known, today, to have a rubric with
+	// nothing for retrieval to reach — the same set libbench/elementcheck_test.go's
+	// TestEverySubjectReachesTheAnswerer pins by name, for the same reason: a case moving
+	// into or out of this list, unannounced, is either a rubric change or
+	// SubjectElementNames under-reporting, and a bare count cannot tell those apart from a
+	// case that always had nothing to measure.
+	wantNoSubject := []string{
+		"nf-adjacent-cluster", "nf-band-saturated", "nf-no-overlap",
+		"nf-scattered-large", "nf-scattered-medium", "nf-scattered-small", "nf-tiny-corpus",
+		"synthesis-6doc",
+	}
+	require.ElementsMatch(t, wantNoSubject, sweep.noSubject,
+		"the set of cases with no subject element changed on the fused route — either a "+
+			"rubric gained or lost one, or SubjectElementNames under-reported for a case "+
+			"that has one (open.md AW)")
+	require.Equal(t, len(libbench.CaseNames())-len(sweep.heldOut), len(sweep.measured)+len(sweep.noSubject),
+		"every case not held out must be either measured or a known no-subject case; a case "+
+			"here fell through both without being named in NOT CHECKED HERE (open.md item AW)")
 
 	// The dataset cache is a PRECONDITION, and one that did not hold is not a note.
 	//
@@ -293,17 +313,42 @@ type fusedReachSweep struct {
 	fusedRows int
 	moved     []string
 	heldOut   []string
+
+	// measured is one entry per case that produced at least one row (open.md item AW): a
+	// case handed to sweep.run whose questions ALL come back with zero subject elements —
+	// SubjectElementNames under-reporting, or a probe returning an empty table — logs
+	// "no subject elements" and returns without ever appearing here, which is exactly the
+	// silent drop this guards against.
+	measured []string
+
+	// noSubject is the other side of the same split: a case that WAS handed to sweep.run
+	// but produced zero rows, because its rubric genuinely has no subject element (an
+	// answer/result-object-only rubric — the same condition libbench/elementcheck_test.go's
+	// TestEverySubjectReachesTheAnswerer names). A count alone cannot tell that apart from
+	// SubjectElementNames under-reporting for a case that DOES have one — both are "zero"
+	// the same way — so this is checked by NAME against the known set below, not by count.
+	noSubject []string
 }
 
 func (s *fusedReachSweep) run(t *testing.T, c libbench.Case, questions []string) {
+	any := false
+	defer func() {
+		if any {
+			s.measured = append(s.measured, c.Name())
+		}
+	}()
 	for _, q := range questions {
 		pairs, termCorpus, fusedCorpus, err := libbench.CheckSubjectsReachOnBothRoutes(
 			s.ctx, s.cfg, c, s.in, q, fusedReachLimit)
 		require.NoError(t, err)
 		if len(pairs) == 0 {
 			t.Logf("no subject elements")
+			if !any {
+				s.noSubject = append(s.noSubject, c.Name())
+			}
 			return
 		}
+		any = true
 		require.Equalf(t, termCorpus.Hash, fusedCorpus.Hash,
 			"the two routes ranked different corpora (%d vs %d documents): a side-by-side table "+
 				"over two corpora is not a comparison", termCorpus.Docs, fusedCorpus.Docs)
