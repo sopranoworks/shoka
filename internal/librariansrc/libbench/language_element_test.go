@@ -41,6 +41,7 @@ package libbench
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -67,6 +68,7 @@ func languageElement(t *testing.T) RubricElement {
 // Neither string is edited: they are what the log carried, including the emphasis markers,
 // because the markers are part of what the pattern has to survive.
 func TestTheLanguageElementIsSatisfiedByEitherModelsAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheLanguageElementIsSatisfiedByEitherModelsAnswer")()
 	el := languageElement(t)
 	for _, c := range []struct{ when, answer string }{
 		{
@@ -97,6 +99,7 @@ func TestTheLanguageElementIsSatisfiedByEitherModelsAnswer(t *testing.T) {
 // about being served a document that talks about "the language service" and a build
 // number, and an element that reads that as the answer would make the case unable to fail.
 func TestTheLanguageElementStillRefusesAnAnswerThatDoesNotNameIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheLanguageElementStillRefusesAnAnswerThatDoesNotNameIt")()
 	el := languageElement(t)
 	for _, answer := range []string{
 		"The backend server reported itself as build 4.2.19 of the language service.",

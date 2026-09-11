@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,6 +25,7 @@ import (
 // vector untouched; running MMR at a lambda below 1 would not, because that is the
 // path that reads every vector through cosine.
 func TestDerivedSetIsNotDisturbedByItsSource(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDerivedSetIsNotDisturbedByItsSource")()
 	q := askOf(t, &testCorpus{name: "aliasing"}, "q", 0)
 	src := seatedSet(q)
 	mustSeat(t, &src, "a.md", 1.00, unit(1, 0, 0))
@@ -75,6 +77,7 @@ func TestDerivedSetIsNotDisturbedByItsSource(t *testing.T) {
 // reallocates instead of writing into whatever the source still owns past its own
 // length.
 func TestSourceSetIsNotDisturbedByItsDerivative(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSourceSetIsNotDisturbedByItsDerivative")()
 	src := seatedSet(anyQ(t))
 	mustSeat(t, &src, "a.md", 1.0, unit(1, 0))
 	mustSeat(t, &src, "b.md", 0.9, unit(0, 1))
@@ -104,6 +107,7 @@ func TestSourceSetIsNotDisturbedByItsDerivative(t *testing.T) {
 // rather than a comment: what IS shared is the vector data, and what is not shared
 // is everything a later operation could write — the items slice and the seen map.
 func TestDerivedSetsShareNothingWritable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDerivedSetsShareNothingWritable")()
 	src := seatedSet(anyQ(t))
 	mustSeat(t, &src, "a.md", 1.0, unit(1, 0))
 	mustSeat(t, &src, "b.md", 0.5, unit(0, 1))
@@ -134,6 +138,7 @@ func TestDerivedSetsShareNothingWritable(t *testing.T) {
 // per-candidate, not per-set, which is the difference between a bounded working set
 // and a ratchet.
 func TestADerivativeDoesNotPinWhatItDidNotSelect(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestADerivativeDoesNotPinWhatItDidNotSelect")()
 	kept, dropped := unit(1, 0, 0), unit(0, 0, 1)
 	src := seatedSet(anyQ(t))
 	mustSeat(t, &src, "kept.md", 1.0, kept)

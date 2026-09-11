@@ -5,12 +5,14 @@ import (
 	"math/rand"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
 // TestNewSettlesTheNormAtCreation is the type's central promise: the norm is computed
 // once, when the vector is produced, and is the norm of exactly these values.
 func TestNewSettlesTheNormAtCreation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNewSettlesTheNormAtCreation")()
 	e, err := New([]float64{3, 4})
 	require.NoError(t, err)
 	require.Equal(t, 2, e.Width())
@@ -20,6 +22,7 @@ func TestNewSettlesTheNormAtCreation(t *testing.T) {
 // TestNewRefusesEveryVectorWithNoCosine covers the conditions in their fixed order,
 // so a vector failing more than one always reports the same reason.
 func TestNewRefusesEveryVectorWithNoCosine(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNewRefusesEveryVectorWithNoCosine")()
 	for _, tc := range []struct {
 		name   string
 		values []float64
@@ -44,6 +47,7 @@ func TestNewRefusesEveryVectorWithNoCosine(t *testing.T) {
 // TestTheVectorIsSharedNotCopied is the promise every holder depends on, asserted at
 // both producers.
 func TestTheVectorIsSharedNotCopied(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheVectorIsSharedNotCopied")()
 	v := []float64{1, 2, 3}
 	e, err := New(v)
 	require.NoError(t, err)
@@ -58,6 +62,7 @@ func TestTheVectorIsSharedNotCopied(t *testing.T) {
 // stored norm through untouched — that is the point of storing it — while still
 // refusing a norm that cannot describe any vector.
 func TestDecodedReadsTheNormAndDoesNotRecomputeIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDecodedReadsTheNormAndDoesNotRecomputeIt")()
 	// A deliberately "wrong" norm round-trips bit-for-bit: Decoded trusts the record,
 	// because the only writer of a record is the encoder and the encoder's input had
 	// its norm settled by a producer. The trust boundary is the disk, stated plainly.
@@ -90,6 +95,7 @@ func TestDecodedReadsTheNormAndDoesNotRecomputeIt(t *testing.T) {
 // vector on either side and a mismatched width are errors decided HERE, and a genuine
 // zero is still a number.
 func TestCosineJudgesInsideSoNoCallerChecks(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCosineJudgesInsideSoNoCallerChecks")()
 	a, err := New([]float64{1, 0})
 	require.NoError(t, err)
 	b, err := New([]float64{1, 0, 0})
@@ -119,6 +125,7 @@ func TestCosineJudgesInsideSoNoCallerChecks(t *testing.T) {
 // reference computes the same quantities in the same order from raw slices. Zero
 // tolerance: the floats are compared as bits.
 func TestCosineIsBitIdenticalToTheSettledNormForm(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCosineIsBitIdenticalToTheSettledNormForm")()
 	reference := func(a, b []float64) float64 {
 		var dot, sqA, sqB float64
 		for i := range a {
@@ -180,6 +187,7 @@ func TestCosineIsBitIdenticalToTheSettledNormForm(t *testing.T) {
 // It asserts about the CONSTRUCTOR, not about the index: the values slice is made
 // once, outside the measured function, because sharing it is the point.
 func TestTheDecodedHeaderDoesNotEscape(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDecodedHeaderDoesNotEscape")()
 	values := []float64{3, 4}
 	var dst EvaluationVector
 

@@ -1,6 +1,7 @@
 package chatleak
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 )
@@ -13,6 +14,7 @@ import (
 // first because Strip applies them in slice order and the control-token sweep has to run
 // after the four harmony passes have each taken a whole artifact.
 func TestTheCatalogueIsWellFormed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheCatalogueIsWellFormed")()
 	seen := map[string]bool{}
 	lastRemovable := -1
 	firstReportOnly := len(forms)
@@ -62,6 +64,7 @@ func TestTheCatalogueIsWellFormed(t *testing.T) {
 // this is what keeps that true of the FIXTURES too, so the property and the behaviour cannot
 // drift apart in the way the two old patterns did.
 func TestEveryRemovableFormIsAlsoReported(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryRemovableFormIsAlsoReported")()
 	for _, c := range []struct{ form, text string }{
 		{"angle-channel", "Answer. <|start|>assistant<|channel|>commentary to=functions.read<|constrain|>json"},
 		{"bracket-routing", `Answer 【commentary to=functions.read <|message|>{"x":1}】`},

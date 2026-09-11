@@ -8,6 +8,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // TestListProjects_CrossNamespace covers the namespace-surface directive
@@ -15,6 +16,7 @@ import (
 // all namespaces as "<ns>/<name>" strings (sorted); with an explicit namespace
 // it returns only that namespace's projects, in the same string shape.
 func TestListProjects_CrossNamespace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListProjects_CrossNamespace")()
 	tmpDir, err := os.MkdirTemp("", "shoka-ns-surface-*")
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)

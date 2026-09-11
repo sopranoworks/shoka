@@ -5,12 +5,14 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // TestAsk_TracePopulated pins P2: Result.Trace carries the loop's structural facts
 // (steps, budget exhaustion, forced-final, peak context size, strip patterns) for
 // every distinct outcome, driven hermetically by the scripted client — no backend.
 func TestAsk_TracePopulated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAsk_TracePopulated")()
 	root, ignore, _ := fixtureCorpus(t)
 	ask := func(c llm.Client, maxSteps int) Result {
 		t.Helper()

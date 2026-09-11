@@ -6,6 +6,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,6 +29,7 @@ import (
 // the ordinal cannot be written down when the document lands: at that moment it is not
 // yet determined by anything the document contains.
 func TestThePartitionIsNotAPropertyOfTheDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestThePartitionIsNotAPropertyOfTheDocument")()
 	// One heading whose section is long. Until RuleVersion 4 it was sub-split under a
 	// small bound and not under a large one, and this asserted that; a section is one
 	// chunk whatever its length now, and this asserts THAT, over the same document.

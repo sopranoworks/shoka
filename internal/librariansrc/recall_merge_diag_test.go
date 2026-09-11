@@ -20,6 +20,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc"
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func renv(key, def string) string {
@@ -30,6 +31,7 @@ func renv(key, def string) string {
 }
 
 func TestRecallMergeDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRecallMergeDiag")()
 	base := os.Getenv("SHOKA_RECALL_CORPUS")
 	if base == "" {
 		t.Skip("SHOKA_RECALL_CORPUS unset — diagnostic harness, not part of the gate")

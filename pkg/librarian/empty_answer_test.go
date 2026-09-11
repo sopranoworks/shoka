@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The silent-empty-answer failure (2026-07-31). ask_the_librarian was observed
@@ -43,6 +44,7 @@ func (c *emptyAfter) CreateMessage(_ context.Context, _ llm.CreateMessageParams)
 // mid-loop with no tool calls and no text, forceFinalAnswer is invoked, and both
 // of its attempts also come back empty. runLoop then returns ("", nil).
 func TestAsk_EmptySynthesisIsAnError_MidLoop(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAsk_EmptySynthesisIsAnError_MidLoop")()
 	root, ignore, _ := fixtureCorpus(t)
 	c := &emptyAfter{}
 
@@ -72,6 +74,7 @@ func TestAsk_EmptySynthesisIsAnError_MidLoop(t *testing.T) {
 // only ever issues tool calls, the step budget runs out, the forced synthesis is
 // empty, and the fallback to intermediate text finds nothing either.
 func TestAsk_EmptySynthesisIsAnError_BudgetExhausted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAsk_EmptySynthesisIsAnError_BudgetExhausted")()
 	root, ignore, _ := fixtureCorpus(t)
 	c := &emptyAfter{prelude: []llm.Message{
 		{Role: llm.RoleAssistant, Content: []llm.Block{toolUse("t1", "list", listArgs{})}},
@@ -103,6 +106,7 @@ func TestAsk_EmptySynthesisIsAnError_BudgetExhausted(t *testing.T) {
 // TestAsk_NonEmptyAnswerStillSucceeds is the regression guard: making the empty
 // case loud must not make the ordinary case noisy.
 func TestAsk_NonEmptyAnswerStillSucceeds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAsk_NonEmptyAnswerStillSucceeds")()
 	root, ignore, _ := fixtureCorpus(t)
 	c := &scriptedClient{replies: []llm.Message{
 		{Role: llm.RoleAssistant, Content: []llm.Block{{Type: llm.BlockText, Text: "The answer is 42."}}},
@@ -123,6 +127,7 @@ func TestAsk_NonEmptyAnswerStillSucceeds(t *testing.T) {
 // sees the same empty string, so it must get the same signal — and RawAnswer must
 // keep the removed bytes so the cause is recoverable.
 func TestAsk_StrippedToNothingIsAlsoAnError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAsk_StrippedToNothingIsAlsoAnError")()
 	root, ignore, _ := fixtureCorpus(t)
 	c := &scriptedClient{replies: []llm.Message{
 		{Role: llm.RoleAssistant, Content: []llm.Block{{Type: llm.BlockText, Text: "<|channel|>analysis<|message|>"}}},

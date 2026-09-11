@@ -12,6 +12,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/identity"
 	"github.com/sopranoworks/shoka/internal/storage"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -65,6 +66,7 @@ func newOAuthIssueSelfManager(t *testing.T, scope string, store uiws.OAuthConnec
 }
 
 func TestWSUI_OAuthIssueSelfReturnsToken(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthIssueSelfReturnsToken")()
 	const want = "fresh-access-token-value"
 	exp := time.Date(2026, 6, 6, 12, 0, 0, 0, time.UTC)
 	var gotReq bool
@@ -103,6 +105,7 @@ func TestWSUI_OAuthIssueSelfReturnsToken(t *testing.T) {
 // finite expiry reaches the issuer; a NEGATIVE value is rejected. RED proof: drop the
 // validity_seconds threading (always pass the old fixed TTL) → gotTTL != the chosen value → fail.
 func TestWSUI_OAuthIssueSelfThreadsChosenExpiry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthIssueSelfThreadsChosenExpiry")()
 	var gotTTL time.Duration
 	issuer := uiws.OAuthSelfIssuerFunc(func(_ *http.Request, _, _ string, accessTTL time.Duration, _ map[string]any) (string, time.Time, error) {
 		gotTTL = accessTTL
@@ -129,6 +132,7 @@ func TestWSUI_OAuthIssueSelfThreadsChosenExpiry(t *testing.T) {
 }
 
 func TestWSUI_OAuthIssueSelfRefusedForNonAdmin(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthIssueSelfRefusedForNonAdmin")()
 	var called bool
 	issuer := uiws.OAuthSelfIssuerFunc(func(*http.Request, string, string, time.Duration, map[string]any) (string, time.Time, error) {
 		called = true
@@ -147,6 +151,7 @@ func TestWSUI_OAuthIssueSelfRefusedForNonAdmin(t *testing.T) {
 }
 
 func TestWSUI_OAuthIssueSelfRefusedWhenDisabled(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthIssueSelfRefusedWhenDisabled")()
 	// No store and no issuer wired (OAuth off) but admin is the default single-user
 	// (true), so the refusal must be "oauth_disabled", not "forbidden".
 	conn := newOAuthIssueSelfManager(t, "", nil, nil)
@@ -158,6 +163,7 @@ func TestWSUI_OAuthIssueSelfRefusedWhenDisabled(t *testing.T) {
 }
 
 func TestWSUI_OAuthIssueSelfDeniedWhenIssuerMissing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthIssueSelfDeniedWhenIssuerMissing")()
 	// A store is wired (the capability check passes) but no issuer — a defensive path: the
 	// action reports oauth_disabled rather than nil-panicking.
 	conn := newOAuthIssueSelfManager(t, "", &fakeOAuthStore{}, nil)

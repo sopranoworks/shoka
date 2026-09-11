@@ -3,6 +3,7 @@ package chunking
 import (
 	"encoding/base64"
 	"fmt"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,6 +64,7 @@ func covered(ws []IndexSpan, n int) bool {
 // asked to accept. The line is one CHUNK now, whole, and it is its INDEXES that are
 // within the width; what is asserted is the same guarantee one level down.
 func TestALineLongerThanTheWidthIsDividedIntoIndexes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestALineLongerThanTheWidthIsDividedIntoIndexes")()
 	for name, line := range indivisibleLines {
 		t.Run(name, func(t *testing.T) {
 			doc := oneLine(name, line)
@@ -113,6 +115,7 @@ func TestALineLongerThanTheWidthIsDividedIntoIndexes(t *testing.T) {
 // chunk, and the index rule must still produce indexes under the width rather than
 // refusing the document or sending it whole.
 func TestADocumentOfOneLineAndNoWhitespaceStillIndexes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestADocumentOfOneLineAndNoWhitespaceStillIndexes")()
 	for name, doc := range map[string]string{
 		"ascii":    strings.Repeat("x", 3000),
 		"japanese": strings.Repeat("灯", 1000),
@@ -151,6 +154,7 @@ func TestADocumentOfOneLineAndNoWhitespaceStillIndexes(t *testing.T) {
 // RuleVersion 4; it asserts the index rule's ends now — a sentence end where the line has
 // them (the packing), the ladder's best rank where it has none.
 func TestTheDivisionLandsOnABoundaryRatherThanAnOffset(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDivisionLandsOnABoundaryRatherThanAnOffset")()
 	cases := map[string]struct {
 		line string
 		want func(prev, next rune) bool
@@ -193,6 +197,7 @@ func TestTheDivisionLandsOnABoundaryRatherThanAnOffset(t *testing.T) {
 // one rune. Nothing below a rune boundary exists to cut at, and cutting one produces bytes
 // that are not text.
 func TestAnIndivisibleRuneIsNeverCut(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnIndivisibleRuneIsNeverCut")()
 	line := strings.Repeat("灯", 40) // 3 bytes per rune
 	for _, budget := range []int{1, 2, 3, 4} {
 		cuts := sentenceCuts(line, budget)
@@ -220,6 +225,7 @@ func TestAnIndivisibleRuneIsNeverCut(t *testing.T) {
 // one operator's Markdown. Over every chunk of every document, no index exceeds the width
 // (a single rune wider than it excepted).
 func TestNoIndexExceedsTheWidthOverGeneratedShapes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoIndexExceedsTheWidthOverGeneratedShapes")()
 	var docs []string
 	for name, line := range indivisibleLines {
 		docs = append(docs, oneLine(name, line))
@@ -253,6 +259,7 @@ func TestNoIndexExceedsTheWidthOverGeneratedShapes(t *testing.T) {
 // It is one point among the generated shapes above, not the reference. When the tree is not
 // on the machine this reports what it did not check rather than passing quietly.
 func TestNoIndexExceedsTheWidthOverTheOperatorsProjects(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoIndexExceedsTheWidthOverTheOperatorsProjects")()
 	src := filepath.Join("..", "..", "test_data", "data")
 	if _, err := os.Stat(src); err != nil {
 		t.Skipf("NOT CHECKED: %s is absent, so the guarantee is asserted over the generated "+

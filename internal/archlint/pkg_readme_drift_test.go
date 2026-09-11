@@ -19,6 +19,7 @@ package archlint
 // under both Identity and Web); duplicates are fine, absence is not.
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -69,6 +70,7 @@ func pkgDirsWithGoFiles(t *testing.T, pkgDir string) []string {
 // network — so it runs in the ordinary suite where a drift failure is immediate and
 // cheap.
 func TestPkgReadmeHasNoDrift(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPkgReadmeHasNoDrift")()
 	root := moduleRoot(t)
 	pkgDir := filepath.Join(root, "pkg")
 

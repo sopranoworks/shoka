@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The blind correction (2026-08-04). ONE implementation has to be right against
@@ -244,6 +245,7 @@ func newBlindLibrarian(t *testing.T, b *blindBackend) *Librarian {
 // TestBlindCorrection_FiveFailureShapes is the acceptance criterion: one
 // implementation, five backends that fail differently, Shoka told nothing.
 func TestBlindCorrection_FiveFailureShapes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindCorrection_FiveFailureShapes")()
 	for _, tc := range []struct {
 		name string
 		mode string
@@ -339,6 +341,7 @@ func TestBlindCorrection_FiveFailureShapes(t *testing.T) {
 // worth having. Once a backend has answered at a smaller budget, the next query must
 // start there rather than paying the failed attempt again.
 func TestBlindCorrection_SecondQueryDoesNotRepeatTheDiscovery(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindCorrection_SecondQueryDoesNotRepeatTheDiscovery")()
 	root, paths := budgetCorpus(t, blindDocs, blindDocChars)
 	b := newBlindBackend(t, "clamp", paths)
 	l := newBlindLibrarian(t, b)
@@ -372,6 +375,7 @@ func TestBlindCorrection_SecondQueryDoesNotRepeatTheDiscovery(t *testing.T) {
 // ceiling learned from experience only comes off when the backend itself states a
 // number, or when the fingerprint changes and every belief is discarded.
 func TestBlindCorrection_NeverWidens(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindCorrection_NeverWidens")()
 	fp := Fingerprint{Provider: "openai", BaseURL: "http://localhost:1/v1", Model: "m"}
 	l := New(&scriptedClient{}, 8).WithFingerprint(0, fp)
 	l.mu.Lock()
@@ -408,6 +412,7 @@ func TestBlindCorrection_NeverWidens(t *testing.T) {
 // budget must stop, not spin. The bound is the fixed retry count and the floor,
 // whichever is reached first.
 func TestBlindCorrection_TerminatesAtTheFloor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindCorrection_TerminatesAtTheFloor")()
 	root, ignore, _ := fixtureCorpus(t)
 	fp := Fingerprint{Provider: "openai", BaseURL: "http://localhost:1/v1", Model: "m"}
 	c := &emptyAfter{}

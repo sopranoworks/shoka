@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -40,6 +41,7 @@ func windowedChunk(t *testing.T, path string, offsets []int, vecs ...[]float64) 
 // meanings, D first, MMR's second pick is A at its best window's cosine and E at A's first
 // window's, because A's first window scores nothing.
 func TestTheMaximumPicksTheWindowThroughTheDoor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheMaximumPicksTheWindowThroughTheDoor")()
 	q := mustVec(unit(0, 1, 0, 0))
 	d := windowedChunk(t, "d.md", []int{0}, unit(0, 0.5, 0, 0.866))
 	a := windowedChunk(t, "a.md", []int{0, 150},
@@ -85,6 +87,7 @@ func TestTheMaximumPicksTheWindowThroughTheDoor(t *testing.T) {
 // about 0.77, 0.79 and 0.71, and among themselves A.rep·B.rep ≈ 1, C·A.rep ≈ 0.1,
 // e1·e2 = 0, C·e1 = 0.
 func TestMMRAndSpreadCompareByTheRepresentative(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMRAndSpreadCompareByTheRepresentative")()
 	q := mustVec(unit(0, 0, 1, 1))
 	a := windowedChunk(t, "a.md", []int{0, 200}, unit(1, 0, 0, 0), unit(0, 0, 1, 0.1))
 	b := windowedChunk(t, "b.md", []int{0, 200}, unit(0, 1, 0, 0), unit(0, 0, 1, 0.12))
@@ -133,6 +136,7 @@ func TestMMRAndSpreadCompareByTheRepresentative(t *testing.T) {
 // offset reaches R on a meaning row, on a term row resolved to its best part, and on a
 // substring row scored by its best part — and is ABSENT, not 0, on a row nothing measured.
 func TestTheOffsetReachesEveryKindOfRow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheOffsetReachesEveryKindOfRow")()
 	q := mustVec(unit(0, 1, 0))
 	// Every document's best part is a two-window chunk whose SECOND window wins.
 	part := func(path string) document.Chunk {

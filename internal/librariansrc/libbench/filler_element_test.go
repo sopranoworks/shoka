@@ -33,6 +33,7 @@ package libbench
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -58,6 +59,7 @@ func fillerElement(t *testing.T) RubricElement {
 // filler must make it FALSE. Both strings are quoted from the runs that produced them and
 // are not edited.
 func TestTheFillerElementSeesEitherModelsFiller(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheFillerElementSeesEitherModelsFiller")()
 	el := fillerElement(t)
 	for _, c := range []struct{ when, answer string }{
 		{
@@ -92,6 +94,7 @@ func TestTheFillerElementSeesEitherModelsFiller(t *testing.T) {
 // answers OCCASIONALLY — because an alternative is a phrase an answer might legitimately
 // contain — is the expensive mistake, and it is why the added alternatives are long.
 func TestTheFillerElementPassesAnAnswerMadeOfDocuments(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheFillerElementPassesAnAnswerMadeOfDocuments")()
 	el := fillerElement(t)
 	for _, answer := range []string{
 		"The deployment pipeline is described in design/2027-07-18-PR-Flow.md; the review " +

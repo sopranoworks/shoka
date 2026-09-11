@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // fakeJudge stands in for a ranking judge. It records what it was asked — the phrase, the
@@ -91,6 +92,7 @@ func rerankFixtureAt(t *testing.T, limit int, keys ...string) C {
 // TestRerank_PromotesTheJudgesPicksAndKeepsTheRest. A reranker modifies a candidate
 // list, it does not select one: the whole set comes back, picks first.
 func TestRerank_PromotesTheJudgesPicksAndKeepsTheRest(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerank_PromotesTheJudgesPicksAndKeepsTheRest")()
 	c := rerankFixture(t, "a.md", "b.md", "c.md", "d.md", "e.md", "f.md", "g.md")
 	// The judge likes the tail. Only the top rerankPicks are promoted.
 	j := &fakeJudge{scores: []float64{1, 2, 3, 4, 5, 6, 7}}
@@ -116,6 +118,7 @@ func TestRerank_PromotesTheJudgesPicksAndKeepsTheRest(t *testing.T) {
 // alike must not shuffle the ranking it was given — the sort is stable for exactly
 // that reason.
 func TestRerank_EqualScoresReproduceTheInputRanking(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerank_EqualScoresReproduceTheInputRanking")()
 	c := rerankFixture(t, "a.md", "b.md", "c.md", "d.md")
 	j := &fakeJudge{scores: []float64{0.5, 0.5, 0.5, 0.5}}
 
@@ -130,6 +133,7 @@ func TestRerank_EqualScoresReproduceTheInputRanking(t *testing.T) {
 // degrade is counted instead, so a configured judge that silently stopped answering
 // does not look identical to one that was never configured.
 func TestRerank_AJudgeThatRefusesKeepsTheCallersOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerank_AJudgeThatRefusesKeepsTheCallersOrder")()
 	boom := errors.New("endpoint unreachable")
 
 	t.Run("the judge errors", func(t *testing.T) {
@@ -186,6 +190,7 @@ func TestRerank_AJudgeThatRefusesKeepsTheCallersOrder(t *testing.T) {
 // "keep the ranking you had" is the only response that does not silently turn a
 // contaminated reading into a result — and the distinct error survives to the trace.
 func TestRerank_JudgeNotReproducibleIsADegradeAndNotAnOrdering(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerank_JudgeNotReproducibleIsADegradeAndNotAnOrdering")()
 	// The sentinel the HTTP judge returns; matched by identity through errors.Is,
 	// which is what makes it worth being a distinct error at all.
 	errNotReproducible := errors.New("librarian: cross-encoder did not reproduce its own score")
@@ -203,6 +208,7 @@ func TestRerank_JudgeNotReproducibleIsADegradeAndNotAnOrdering(t *testing.T) {
 // broken — and a set of fewer than two cannot be reordered. Neither is an attempt,
 // so neither is counted: a trace showing zero calls means the judge was never asked.
 func TestRerank_NothingToRank(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerank_NothingToRank")()
 	c := rerankFixture(t, "a.md", "b.md", "c.md")
 
 	out, res := c.rerank(context.Background())
@@ -235,6 +241,7 @@ func TestRerank_NothingToRank(t *testing.T) {
 // reader whatever the judge says: showing it to a model is the thing "cut before the
 // model sees it" is about.
 func TestTheJudgeIsShownWhatTheAnswerCanHoldAndNoMore(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheJudgeIsShownWhatTheAnswerCanHoldAndNoMore")()
 	const limit = 10
 	keys := make([]string, 0, limit+5)
 	for i := 0; i < limit+5; i++ {
@@ -254,6 +261,7 @@ func TestTheJudgeIsShownWhatTheAnswerCanHoldAndNoMore(t *testing.T) {
 // TestRerank_ResultCarriesTheGuarantee. Same point as the MMR case: a reranked set
 // is still the type, so nothing downstream revalidates it.
 func TestRerank_ResultCarriesTheGuarantee(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerank_ResultCarriesTheGuarantee")()
 	c := rerankFixture(t, "a.md", "b.md", "c.md")
 	j := &fakeJudge{scores: []float64{1, 3, 2}}
 
@@ -272,6 +280,7 @@ func TestRerank_ResultCarriesTheGuarantee(t *testing.T) {
 // (C.located, then C.rerank), so the passage the judge scores is the text the row will
 // be served with, which what-reaches-the-reader §4.5 decided.
 func TestTheJudgeIsHandedTheLocatedWords(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheJudgeIsHandedTheLocatedWords")()
 	corpus := &testCorpus{name: "located-passages", located: map[string]document.Chunk{}, vec: mustVec([]float64{1, 1, 1})}
 	judge := &fakeJudge{}
 	corpus.judge = judge

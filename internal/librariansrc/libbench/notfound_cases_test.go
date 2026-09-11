@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,6 +41,7 @@ func buildNF(t *testing.T, name string) *countingWriter {
 // TestNF_TinyCorpusIsBelowTheSearchLimit: the whole point of that case is that a search
 // cannot return a fresh set because there is no fresh set to return.
 func TestNF_TinyCorpusIsBelowTheSearchLimit(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNF_TinyCorpusIsBelowTheSearchLimit")()
 	w := buildNF(t, "nf-tiny-corpus")
 	assert.Less(t, w.Count(), 10, "must be below the search limit or the case tests nothing")
 }
@@ -47,6 +49,7 @@ func TestNF_TinyCorpusIsBelowTheSearchLimit(t *testing.T) {
 // TestNF_ScatteredPlantsTheVocabularyWithoutTheAnswer is q8's shape: the question's
 // domain words are everywhere, its subject nowhere.
 func TestNF_ScatteredPlantsTheVocabularyWithoutTheAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNF_ScatteredPlantsTheVocabularyWithoutTheAnswer")()
 	w := buildNF(t, "nf-scattered-medium")
 	all := strings.ToLower(strings.Join(valuesOf(w.files), "\n"))
 	for _, term := range []string{"pipeline", "deployment", "service", "operator", "rollout"} {
@@ -63,6 +66,7 @@ func TestNF_ScatteredPlantsTheVocabularyWithoutTheAnswer(t *testing.T) {
 // TestNF_NoOverlapPlantsDisjointTopics: nothing shares vocabulary, so an off-domain
 // query ranks nothing and the list cannot churn.
 func TestNF_NoOverlapPlantsDisjointTopics(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNF_NoOverlapPlantsDisjointTopics")()
 	w := buildNF(t, "nf-no-overlap")
 	all := strings.ToLower(strings.Join(valuesOf(w.files), "\n"))
 	for _, absent := range []string{"pipeline", "scheduler", "worker", "queue", "retry"} {
@@ -74,6 +78,7 @@ func TestNF_NoOverlapPlantsDisjointTopics(t *testing.T) {
 // does not hold the answer is an unanswerable case wearing the wrong label, and it
 // would silently invert the both-directions check.
 func TestNF_AnswerableCasesActuallyContainTheirAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNF_AnswerableCasesActuallyContainTheirAnswer")()
 	for _, c := range NotFoundCases() {
 		if !c.Answerable() {
 			continue
@@ -99,6 +104,7 @@ func TestNF_AnswerableCasesActuallyContainTheirAnswer(t *testing.T) {
 
 // TestNF_UnanswerableCasesDoNotContainAnAnswer is the same guard from the other side.
 func TestNF_UnanswerableCasesDoNotContainAnAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNF_UnanswerableCasesDoNotContainAnAnswer")()
 	for _, c := range NotFoundCases() {
 		if c.Answerable() {
 			continue
@@ -113,6 +119,7 @@ func TestNF_UnanswerableCasesDoNotContainAnAnswer(t *testing.T) {
 // TestNF_BothSidesArePresent: a matrix that lost one side would still run and would
 // still report a margin, and the margin would be meaningless.
 func TestNF_BothSidesArePresent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNF_BothSidesArePresent")()
 	ans, una := 0, 0
 	for _, c := range NotFoundCases() {
 		if c.Answerable() {

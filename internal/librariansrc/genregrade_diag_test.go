@@ -21,10 +21,12 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
 func TestGenRegradeRecorded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRegradeRecorded")()
 	list := os.Getenv("SHOKA_REGRADE")
 	if list == "" {
 		t.Skip("SHOKA_REGRADE unset — offline re-grade of a recorded run, not part of the gate")

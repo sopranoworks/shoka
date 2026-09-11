@@ -3,6 +3,7 @@ package libbench
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,6 +27,7 @@ func vocabSpec(docs int, seed uint64) Spec {
 // everywhere, and the range between them populated. The capped generator could do
 // none of these past a few hundred documents — every term occurred nearly everywhere.
 func TestGenVocab_DFSpansOrdersOfMagnitude(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenVocab_DFSpansOrdersOfMagnitude")()
 	c := mustGen(t, vocabSpec(1000, 0xF00D_0001))
 	for _, line := range c.VocabReport() {
 		t.Logf("%s", line)
@@ -55,6 +57,7 @@ func TestGenVocab_DFSpansOrdersOfMagnitude(t *testing.T) {
 
 // The vocabulary SCALES with the corpus: more documents, more observed distinct words.
 func TestGenVocab_VocabularyScalesWithTheCorpus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenVocab_VocabularyScalesWithTheCorpus")()
 	small := mustGen(t, vocabSpec(150, 0xF00D_0002))
 	large := mustGen(t, vocabSpec(1200, 0xF00D_0002))
 	sv, lv := len(small.DocFrequencies()), len(large.DocFrequencies())
@@ -66,6 +69,7 @@ func TestGenVocab_VocabularyScalesWithTheCorpus(t *testing.T) {
 // The distribution is the SPEC's, not a hardcoded one: a smaller Heaps K asks for a
 // smaller vocabulary and gets one, and a steeper Zipf exponent concentrates df's head.
 func TestGenVocab_DistributionIsControllable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenVocab_DistributionIsControllable")()
 	base := vocabSpec(600, 0xF00D_0003)
 
 	smallK := base
@@ -103,6 +107,7 @@ func TestGenVocab_DistributionIsControllable(t *testing.T) {
 // duplicates, their pairwise similarity tracks the stated similarity, and both sit
 // far above what unrelated fillers score.
 func TestGenVocab_NearDupsAreControlledAtAStatedSimilarity(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenVocab_NearDupsAreControlledAtAStatedSimilarity")()
 	spec := vocabSpec(800, 0xF00D_0004)
 	spec.NearDupFraction = 0.3
 	spec.NearDupSimilarity = 0.9
@@ -154,6 +159,7 @@ func TestGenVocab_NearDupsAreControlledAtAStatedSimilarity(t *testing.T) {
 // similarity is the measured one and the knob is monotone, and a spec without the
 // axis plants nothing at all.
 func TestGenVocab_AnswerDupsReachTheAnsweringDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenVocab_AnswerDupsReachTheAnsweringDocument")()
 	spec := vocabSpec(600, 0xF00D_0005)
 	spec.AnswerDupLevels = []int{0, 3, 9}
 	spec.AnswerDupSimilarity = 0.8

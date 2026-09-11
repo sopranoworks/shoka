@@ -21,11 +21,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // TestPhases_PartsSumToTheWhole — attributed + remainder must equal the measured total, on
 // every row, and the remainder must not be negative.
 func TestPhases_PartsSumToTheWhole(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPhases_PartsSumToTheWhole")()
 	spec := runnerSpec(0x71E5)
 	corpus, err := Generate(spec)
 	require.NoError(t, err)
@@ -67,6 +69,7 @@ func TestPhases_PartsSumToTheWhole(t *testing.T) {
 // TestPhases_RecorderIsPerQuestion — a recorder that accumulated across questions would make
 // every question after the first look progressively slower.
 func TestPhases_RecorderIsPerQuestion(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPhases_RecorderIsPerQuestion")()
 	spec := runnerSpec(0x71E6)
 	corpus, err := Generate(spec)
 	require.NoError(t, err)
@@ -93,6 +96,7 @@ func TestPhases_RecorderIsPerQuestion(t *testing.T) {
 // TestPhases_TimingIsOffByDefault — the wrappers must not exist for callers that did not ask
 // for them, or every earlier recorded run would have been measuring a different pipeline.
 func TestPhases_TimingIsOffByDefault(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPhases_TimingIsOffByDefault")()
 	spec := runnerSpec(0x71E7)
 	corpus, err := Generate(spec)
 	require.NoError(t, err)
@@ -133,6 +137,7 @@ func (b *budgetProbe) CoverageOfLastSearchTop(int) librarian.SearchCoverage {
 // through: dropping it leaves the loop with Known=false on every search and changes when it
 // decides a search is exhausted.
 func TestPhases_WrapperForwardsEveryAssertedCapability(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPhases_WrapperForwardsEveryAssertedCapability")()
 	probe := &budgetProbe{}
 	wrapped := &timedCorpus{inner: probe, rec: newPhaseRecorder()}
 

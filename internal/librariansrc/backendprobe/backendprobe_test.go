@@ -3,6 +3,7 @@ package backendprobe
 import (
 	"context"
 	"encoding/json"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -38,6 +39,7 @@ func stubBackend(t *testing.T, modelIDs []string, promptTokens int, modelsStatus
 }
 
 func TestModelPresent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestModelPresent")()
 	srv := stubBackend(t, []string{"gpt-oss:20b", "nomic-embed-text"}, 0, http.StatusOK)
 	ctx := context.Background()
 
@@ -50,6 +52,7 @@ func TestModelPresent(t *testing.T) {
 }
 
 func TestModelPresent_HTTPError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestModelPresent_HTTPError")()
 	srv := stubBackend(t, nil, 0, http.StatusInternalServerError)
 	if _, err := ModelPresent(context.Background(), srv.URL, "x"); err == nil {
 		t.Error("expected an error on non-200 models list, got nil")
@@ -57,6 +60,7 @@ func TestModelPresent_HTTPError(t *testing.T) {
 }
 
 func TestModelPresent_Unreachable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestModelPresent_Unreachable")()
 	// A closed port yields a transport error, never a false "present".
 	if _, err := ModelPresent(context.Background(), "http://127.0.0.1:1/v1", "x"); err == nil {
 		t.Error("expected a transport error against an unreachable backend")
@@ -64,6 +68,7 @@ func TestModelPresent_Unreachable(t *testing.T) {
 }
 
 func TestProbeContextWindow_TruncatedAndNot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProbeContextWindow_TruncatedAndNot")()
 	// The probe goes through the product's client (2026-09-07), whose SDK reads its key
 	// from the environment; a loopback stand-in ignores the value.
 	t.Setenv("OPENAI_API_KEY", "placeholder-for-a-loopback-stand-in")

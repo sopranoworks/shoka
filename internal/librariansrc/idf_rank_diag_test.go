@@ -28,6 +28,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // idfPlantedCorpus builds one planted case's corpus into a temp store and returns it.
@@ -83,6 +84,7 @@ func idfTermLine(terms []storage.TermStat) string {
 }
 
 func TestIDFRankDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIDFRankDiag")()
 	if os.Getenv("SHOKA_IDFRANK") == "" {
 		t.Skip("SHOKA_IDFRANK unset — measurement diagnostic, not part of the gate")
 	}

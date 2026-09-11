@@ -1,6 +1,7 @@
 package archlint
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -79,6 +80,7 @@ var undocumentedByDesign = map[string]string{
 const exampleFile = "shoka.example.yaml"
 
 func TestEveryConfigurableKeyIsNamedInTheExampleConfig(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryConfigurableKeyIsNamedInTheExampleConfig")()
 	root := filepath.Join("..", "..")
 	paths := configKeyPaths(t, filepath.Join(root, "internal", "config"))
 	if len(paths) < 80 {
@@ -110,6 +112,7 @@ func TestEveryConfigurableKeyIsNamedInTheExampleConfig(t *testing.T) {
 // example, one named nowhere, and one named nowhere that a fixture opt-out excuses — so
 // both halves of the mechanism are exercised, the flagging and the excusing.
 func TestEveryConfigurableKeyIsNamedInTheExampleConfig_DetectsAnUndocumentedKey(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryConfigurableKeyIsNamedInTheExampleConfig_DetectsAnUndocumentedKey")()
 	fx := filepath.Join("testdata", "configdoc")
 	paths := configKeyPaths(t, fx)
 	if want := []string{"plain", "widget.deprecated_key", "widget.in_the_example", "widget.undocumented_key"}; !equalStrings(paths, want) {

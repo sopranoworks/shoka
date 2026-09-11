@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/chunking"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The window rule (embedwindows.go), pinned at the STORE's side: what a file's chunks
@@ -45,6 +46,7 @@ func shapes() map[string]string {
 // end, no gap — and it holds P1 and P2 over the chunk's sentences. The guarantee the old
 // name asserted, a passage of W − S + 1 bytes at every offset, is gone with the stride.
 func TestWindows_EverySentenceAndAdjacentPairIsWholeInSomeIndex(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWindows_EverySentenceAndAdjacentPairIsWholeInSomeIndex")()
 	for name, text := range shapes() {
 		for _, width := range []int{7, 16, 64, 100, 257} {
 			ch := chunking.Chunk{Text: text, EndByte: len(text)}
@@ -95,6 +97,7 @@ func TestWindows_EverySentenceAndAdjacentPairIsWholeInSomeIndex(t *testing.T) {
 // one index for a text under the width, one for a text exactly at it, and several past
 // it — and the one index IS the whole text at offset 0.
 func TestWindows_OneWindowIsWhatTheRuleProducesForAChunkThatFits(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWindows_OneWindowIsWhatTheRuleProducesForAChunkThatFits")()
 	for _, text := range []string{"", "x", strings.Repeat("y", 63), strings.Repeat("z", 64), "灯台の記録"} {
 		layout, _ := chunkWindows([]chunking.Chunk{{Text: text, EndByte: len(text)}}, 64)
 		require.Len(t, layout[0], 1, "%q at 64", text)
@@ -113,6 +116,7 @@ func TestWindows_OneWindowIsWhatTheRuleProducesForAChunkThatFits(t *testing.T) {
 // function the old pin named is gone, and a grep for it in production sources finds
 // nothing.
 func TestWindows_EveryJoinRepeatsOneSentence(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWindows_EveryJoinRepeatsOneSentence")()
 	text := strings.Repeat("one sentence here. and another one. ", 60)
 	layout, _ := chunkWindows([]chunking.Chunk{{Text: text, EndByte: len(text)}}, 100)
 	ws := layout[0]
@@ -133,6 +137,7 @@ func TestWindows_EveryJoinRepeatsOneSentence(t *testing.T) {
 // records is measured from the chunk's SOURCE bytes, so StartByte + Offset is a byte of
 // the document. A window that begins inside the prefix records 0.
 func TestWindows_TheOffsetIsOfTheSourceNotOfThePrefixedText(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWindows_TheOffsetIsOfTheSourceNotOfThePrefixedText")()
 	doc := "# Heading here\n\nA first paragraph.\n\n" + strings.Repeat("灯台の記録は港の実装に従う。", 40) + "\n"
 	chunks := chunking.SplitHeadings(doc)
 	var pieces []chunking.Chunk
@@ -179,6 +184,7 @@ func TestWindows_TheOffsetIsOfTheSourceNotOfThePrefixedText(t *testing.T) {
 // sourceWindow subtracted a prefix computed as len(Text) − span, which is negative for
 // a stripped chunk and was clamped to 0, so a stripped offset went through unshifted.
 func TestWindows_TheOffsetOfAStrippedChunkIsItsSourceByte(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWindows_TheOffsetOfAStrippedChunkIsItsSourceByte")()
 	var y strings.Builder
 	y.WriteString("# The comment run explaining the key, sentence by sentence.\n")
 	for i := 0; i < 40; i++ {

@@ -2,6 +2,7 @@ package librarian
 
 import (
 	"context"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,7 @@ import (
 // missing path ever became indistinguishable from an empty one, an instruction to check
 // before citing would be an instruction to do something impossible.
 func TestReadTool_MissingPathIsDistinguishableFromAnEmptyDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReadTool_MissingPathIsDistinguishableFromAnEmptyDocument")()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "empty.md"), nil, 0o644); err != nil {
 		t.Fatalf("write empty.md: %v", err)

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -15,6 +16,7 @@ import (
 // If a decode path went back to constructing per record, contents would still be
 // equal and this would fail on identity.
 func TestAFilesChunksHoldOneReference(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAFilesChunksHoldOneReference")()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "test.vector.db")
 	st, err := Create(p, "ns", "proj", "m", 2)

@@ -9,6 +9,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 
 	"github.com/sopranoworks/shoka/internal/storage/deletedlog"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // makeMarkedDeletedLog creates a real (origin-marked) deleted-log at path via the package
@@ -65,6 +66,7 @@ func makeUnmarkedDeletedLog(t *testing.T, path, ns, proj string, withRecord bool
 
 // B3: cleanup removes ONLY unmarked + empty; marked (even empty) and any non-empty are kept.
 func TestDeletedLogCleanup_RemovesOnlyUnmarkedEmpty(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLogCleanup_RemovesOnlyUnmarkedEmpty")()
 	s := newEmptyStorage(t)
 	dir := filepath.Join(s.baseDir, "t")
 	ue := filepath.Join(dir, "ue.deleted.db") // unmarked empty  -> REMOVED
@@ -97,6 +99,7 @@ func TestDeletedLogCleanup_RemovesOnlyUnmarkedEmpty(t *testing.T) {
 
 // B3 #4: the one-time pass does NOT re-run once the done-flag exists.
 func TestDeletedLogCleanup_OnceDoesNotRepeat(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeletedLogCleanup_OnceDoesNotRepeat")()
 	s := newEmptyStorage(t)
 	// First invocation writes the done-flag (nothing to clean yet).
 	s.deletedLogCleanupOnce()

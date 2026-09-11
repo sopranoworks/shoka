@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -27,6 +28,7 @@ import (
 // offset, a match on the FILENAME only (no words in the text, so no snippet and no
 // position — docs/contracts/mcp-v1.md#clause-search-exact-output), and a file that matches neither.
 func TestExactModeJSONIsUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExactModeJSONIsUnchanged")()
 	s, emb := newSearchStorage(t)
 	ctx := context.Background()
 	// A content match whose words are not on the first line.
@@ -72,6 +74,7 @@ func TestExactModeJSONIsUnchanged(t *testing.T) {
 // moved into the path — which would make R's content depend on the door's mode, and that
 // is the thing HybridSearchResult's split exists to prevent.
 func TestExactModeRowsCarryTheirProvenance(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExactModeRowsCarryTheirProvenance")()
 	s, _ := newSearchStorage(t)
 	ctx := context.Background()
 	_, err := s.Write(ctx, "sess", "ns", "proj", "notes.md", "the beacon burns here", nil)

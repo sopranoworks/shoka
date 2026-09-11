@@ -35,6 +35,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,6 +43,7 @@ import (
 // idfIsStrictlyPositive is the premise. It is swept over the whole domain rather than
 // spot-checked, because the claim is about every term a corpus can contain.
 func TestIDFWeight_IsStrictlyPositiveForEveryDocumentFrequency(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIDFWeight_IsStrictlyPositiveForEveryDocumentFrequency")()
 	for _, n := range []int{1, 2, 3, 10, 100, 1000, 10000} {
 		st := &lexicalStats{n: n, dfs: map[string]int{}}
 		for df := 0; df <= n; df++ {
@@ -59,6 +61,7 @@ func TestIDFWeight_IsStrictlyPositiveForEveryDocumentFrequency(t *testing.T) {
 // is zero, so it refuses exactly the same searches. The rejected variant is evaluated here
 // beside the shipped rule, on the shapes that would separate them if anything could.
 func TestIDFWeight_ChangesNoRefusalTheUnweightedCountWouldNotMake(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIDFWeight_ChangesNoRefusalTheUnweightedCountWouldNotMake")()
 	const n = 500
 	st := &lexicalStats{n: n, dfs: map[string]int{
 		"ubiquitous": n,   // in EVERY document: the lowest possible weight, still > 0

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -68,6 +69,7 @@ const wellFormed = `{
 }`
 
 func TestCheckMessageFormat_PassesAWellFormedRequest(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCheckMessageFormat_PassesAWellFormedRequest")()
 	r := &recordingReporter{}
 	checkMessageFormat(r, []llm.CapturedExchange{exchange(wellFormed)})
 
@@ -85,6 +87,7 @@ func TestCheckMessageFormat_PassesAWellFormedRequest(t *testing.T) {
 //
 // The checker printed it and passed. It fails now.
 func TestCheckMessageFormat_FailsOnANullAssistantContent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCheckMessageFormat_FailsOnANullAssistantContent")()
 	// The FINAL assistant turn — the one that answers — nulled. It carries no
 	// tool_calls, so nothing is left in the message at all: this is the bare
 	// {"role":"assistant"} shape that killed the conversation.
@@ -116,6 +119,7 @@ func TestCheckMessageFormat_FailsOnANullAssistantContent(t *testing.T) {
 // The rule the product actually holds is llm/empty_message_test.go's
 // (`TestToOpenAIMessages_EmptyAssistantTurnHasContent`): content OR tool_calls.
 func TestCheckMessageFormat_ANullContentBesideToolCallsIsLegal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCheckMessageFormat_ANullContentBesideToolCallsIsLegal")()
 	nulled := strings.Replace(wellFormed,
 		`{"role":"assistant","content":"","tool_calls":[`,
 		`{"role":"assistant","content":null,"tool_calls":[`, 1)
@@ -127,6 +131,7 @@ func TestCheckMessageFormat_ANullContentBesideToolCallsIsLegal(t *testing.T) {
 }
 
 func TestCheckMessageFormat_FailsOnAResultBeforeItsCall(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCheckMessageFormat_FailsOnAResultBeforeItsCall")()
 	// The tool result answers an id no assistant turn has issued.
 	orphan := strings.Replace(wellFormed, `"tool_call_id":"call_0_0"`, `"tool_call_id":"call_9_9"`, 1)
 
@@ -138,6 +143,7 @@ func TestCheckMessageFormat_FailsOnAResultBeforeItsCall(t *testing.T) {
 }
 
 func TestCheckMessageFormat_FailsOnAMalformedRequestBody(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCheckMessageFormat_FailsOnAMalformedRequestBody")()
 	for name, body := range map[string]string{
 		"not JSON at all":    `{"model": "stand-in", "messages":`,
 		"no messages key":    `{"model": "stand-in"}`,
@@ -163,6 +169,7 @@ func TestCheckMessageFormat_FailsOnAMalformedRequestBody(t *testing.T) {
 // its reply unexpectedly — the loop handles what it can, and the rest is a
 // diagnostic for a human. Only the bytes Shoka PRODUCED are assertions.
 func TestCheckMessageFormat_IgnoresTheBackendsOwnShape(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCheckMessageFormat_IgnoresTheBackendsOwnShape")()
 	ex := exchange(wellFormed)
 	ex.ResponseBody = []byte(`{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":null}}]}`)
 

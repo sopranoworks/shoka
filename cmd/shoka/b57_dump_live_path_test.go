@@ -16,6 +16,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/auth"
 	"github.com/sopranoworks/shoka/pkg/oauth"
 	"github.com/sopranoworks/shoka/pkg/reqtrace"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // B-57 — the LIVE-PATH proof the B-56 unit test could not give.
@@ -89,6 +90,7 @@ func runThroughTracedHandler(t *testing.T, cfg *config.Config, surface string, i
 // field the middleware reads. This is the candidate the live silence pointed at —
 // pinned by a test, not assumed.
 func TestB57_ConfigParse_DumpFlagReachesField(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestB57_ConfigParse_DumpFlagReachesField")()
 	if got := loadDumpConfig(t, true).Server.Debug.DumpHTTP; got != true {
 		t.Fatalf("server.debug.dump_http: true did not parse to cfg.Server.Debug.DumpHTTP (got %v)", got)
 	}
@@ -104,6 +106,7 @@ func TestB57_ConfigParse_DumpFlagReachesField(t *testing.T) {
 // full body, status). B-59: the dump is now RAW — secrets appear VERBATIM and the
 // «redacted» marker / Authorization fingerprint substitution never appear.
 func TestB59_LivePath_OAuth_DumpFiresVerbatimNoRedaction(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestB59_LivePath_OAuth_DumpFiresVerbatimNoRedaction")()
 	cfg := loadDumpConfig(t, true)
 
 	const validToken = "LIVE-SECRET-TOKEN"
@@ -186,6 +189,7 @@ func TestB59_LivePath_OAuth_DumpFiresVerbatimNoRedaction(t *testing.T) {
 
 // All three surfaces fire the dump on the live wiring (web / mcp-plain / mcp-oauth).
 func TestB57_LivePath_AllThreeSurfaces_DumpFires(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestB57_LivePath_AllThreeSurfaces_DumpFires")()
 	cfg := loadDumpConfig(t, true)
 
 	cases := []struct {
@@ -239,6 +243,7 @@ func TestB57_LivePath_AllThreeSurfaces_DumpFires(t *testing.T) {
 // — exactly what the live log showed. This is the test that would have caught B-56's
 // silence had it existed.
 func TestB57_LivePath_DumpOff_SilentButTraceStillFires(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestB57_LivePath_DumpOff_SilentButTraceStillFires")()
 	cfg := loadDumpConfig(t, false)
 	full, lines := runThroughTracedHandler(t, cfg, "mcp-oauth",
 		httplog.Middleware(slog.Default())(okHandler()),

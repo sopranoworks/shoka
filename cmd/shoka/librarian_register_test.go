@@ -10,6 +10,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/config"
 	"github.com/sopranoworks/shoka/internal/notify"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // listToolNames builds the MCP server via setupMCPServer for the given config and
@@ -62,6 +63,7 @@ func listToolNames(t *testing.T, cfg *config.Config) map[string]bool {
 // address is now one nothing can be listening on, and the test is the same test
 // without the network.
 func TestAskTheLibrarian_ConditionalRegistration(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAskTheLibrarian_ConditionalRegistration")()
 	// Off: no llm block.
 	off := &config.Config{}
 	if listToolNames(t, off)["ask_the_librarian"] {

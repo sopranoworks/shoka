@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,6 +22,7 @@ import (
 // the invariant these pin is that Offset is untouched.
 
 func TestChunkOffset_AnExactHitCarriesBothPositions(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestChunkOffset_AnExactHitCarriesBothPositions")()
 	e := &chunkEmbedder{markers: []string{"maxdepth", "depth"}}
 	s := chunkProject(t, e, map[string]string{
 		"design-decisions.md": theQ2Shape,
@@ -51,6 +53,7 @@ func TestChunkOffset_AnExactHitCarriesBothPositions(t *testing.T) {
 // For a hit whose position was DERIVED from the best chunk, the two agree — so nothing
 // downstream builds a second window for it.
 func TestChunkOffset_AgreesWithOffsetWhenTheOffsetCameFromTheChunk(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestChunkOffset_AgreesWithOffsetWhenTheOffsetCameFromTheChunk")()
 	e := &chunkEmbedder{markers: []string{"maxdepth", "depth"}}
 	s := chunkProject(t, e, map[string]string{
 		"design-decisions.md": theQ2Shape,
@@ -79,6 +82,7 @@ func TestChunkOffset_AgreesWithOffsetWhenTheOffsetCameFromTheChunk(t *testing.T)
 // Every degrade path leaves it 0 — the same thing Offset's 0 has always meant. A position
 // is never invented, and a consumer must fall back to the single window.
 func TestChunkOffset_DegradesToZero(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestChunkOffset_DegradesToZero")()
 	docs := map[string]string{
 		"design-decisions.md": theQ2Shape,
 		"other.md":            "Orders and the store, mentioned without any decision.",
@@ -124,6 +128,7 @@ func TestChunkOffset_DegradesToZero(t *testing.T) {
 // report states its outcome. The first version of this change used a zero sentinel and
 // discarded exactly this case; the measurement caught it.
 func TestChunkOffset_LineZeroIsARealPosition(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestChunkOffset_LineZeroIsARealPosition")()
 	// A purpose-built shape: the literal the query matches appears ONLY near the end,
 	// while the opening chunk is the one closest to the query.
 	var b strings.Builder
@@ -181,6 +186,7 @@ func TestChunkOffset_LineZeroIsARealPosition(t *testing.T) {
 // closed within the walk's own callback — so nothing is read underneath anything, which
 // is why the nested-View shape has nothing to return through.
 func TestExactModeAsksTheVectorStoreNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExactModeAsksTheVectorStoreNothing")()
 	e := &chunkEmbedder{markers: []string{"maxdepth", "depth"}}
 	s := chunkProject(t, e, map[string]string{
 		"design-decisions.md": theQ2Shape,

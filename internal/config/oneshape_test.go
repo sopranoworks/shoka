@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -51,6 +52,7 @@ func yamlKeys(t reflect.Type) []string {
 // that nothing in either block is spelled `..._bytes` — the boundary states tokens, and the
 // conversion to bytes happens inside Shoka, once, at the ceiling.
 func TestOneShape_EveryBoundAtThisBoundaryIsStatedInTokens(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOneShape_EveryBoundAtThisBoundaryIsStatedInTokens")()
 	for _, block := range []struct {
 		name string
 		typ  reflect.Type
@@ -76,6 +78,7 @@ func TestOneShape_EveryBoundAtThisBoundaryIsStatedInTokens(t *testing.T) {
 // A key moved to another block — the embedder's limit hoisted to the root, say — passes
 // every other pin in this repository and fails this one.
 func TestOneShape_EachRolesBoundSitsBesideThatRolesModel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOneShape_EachRolesBoundSitsBesideThatRolesModel")()
 	llmKeys := yamlKeys(reflect.TypeOf(LLMConfig{}))
 	classifierKeys := yamlKeys(reflect.TypeOf(ClassifierConfig{}))
 

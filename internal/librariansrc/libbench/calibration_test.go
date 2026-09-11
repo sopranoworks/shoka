@@ -31,6 +31,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,6 +57,7 @@ func loadCalibrationForTest(t *testing.T) CalibrationFile {
 // TestTheRegistryIsWellFormed is the first rung: every check below is only as good as the
 // file being the thing its author believed they wrote.
 func TestTheRegistryIsWellFormed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRegistryIsWellFormed")()
 	cal := loadCalibrationForTest(t)
 	if faults := cal.Malformed(); len(faults) > 0 {
 		t.Fatalf("the tuning registry %s is malformed:\n  %s", calibrationPath, strings.Join(faults, "\n  "))
@@ -73,6 +75,7 @@ func TestTheRegistryIsWellFormed(t *testing.T) {
 // the rubrics goes green when an entry is left behind naming a case that no longer holds
 // the element, and a stale entry is what makes a count wrong.
 func TestEveryTunedElementIsRegisteredAndEveryRegisteredElementIsTuned(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryTunedElementIsRegisteredAndEveryRegisteredElementIsTuned")()
 	cal := loadCalibrationForTest(t)
 
 	// Sites → registry.
@@ -174,6 +177,7 @@ func TestEveryTunedElementIsRegisteredAndEveryRegisteredElementIsTuned(t *testin
 // This is red at the same moment the old pair was: writing an entry for a ladder row whose
 // body does not refuse fails here, before anything is built to describe the exception.
 func TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryRegisteredRowExistsAndRefusesIfItIsALadderRow")()
 	cal := loadCalibrationForTest(t)
 	lad, err := LoadLadder(ladderPath)
 	require.NoErrorf(t, err, "the committed ladder registry %s must load; without it this check "+
@@ -285,6 +289,7 @@ func funcAppliesTheRung(t *testing.T, name, src, fn string) (calls, found bool) 
 // TestNoModelInScopeIsBetterCoveredThanAnother is the skew check itself, over the file as
 // it stands.
 func TestNoModelInScopeIsBetterCoveredThanAnother(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoModelInScopeIsBetterCoveredThanAnother")()
 	cal := loadCalibrationForTest(t)
 	if skew := cal.Skew(); len(skew) > 0 {
 		t.Fatalf("the models in scope are unequally covered:\n  %s", strings.Join(skew, "\n  "))
@@ -301,6 +306,7 @@ func TestNoModelInScopeIsBetterCoveredThanAnother(t *testing.T) {
 // It is hermetic and in memory: the registry on disk is loaded, a second model is appended
 // to each role that has properties, and the same Skew is asked. Nothing is written.
 func TestASecondModelWithoutItsTestsIsRed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestASecondModelWithoutItsTestsIsRed")()
 	cal := loadCalibrationForTest(t)
 	require.Empty(t, cal.Skew(), "precondition: the file as committed is not skewed")
 
@@ -341,6 +347,7 @@ func TestASecondModelWithoutItsTestsIsRed(t *testing.T) {
 // that the comparison is well-defined: the key exists, it is one of the keys the arm
 // actually holds, and the two files can be compared at all.
 func TestTheCalibrationMatchesWhatIsConfigured(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheCalibrationMatchesWhatIsConfigured")()
 	cal := loadCalibrationForTest(t)
 	configs, err := LoadConfigs(armPath)
 	require.NoError(t, err, "the test configuration must load")
@@ -372,6 +379,7 @@ func TestTheCalibrationMatchesWhatIsConfigured(t *testing.T) {
 // to build each tuned element twice — once bare, once decorated — and compare the verdicts
 // over texts that exercise both sides of the predicate.
 func TestTheDeclarationChangesNoElementsVerdict(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDeclarationChangesNoElementsVerdict")()
 	texts := []string{
 		"",
 		"   ",
@@ -462,6 +470,7 @@ var ladderMarkers = []string{
 // hermetic literals are named in this comment and left, because narrowing a rule to what it
 // is for is not the same as excusing what it does not cover.
 func TestNoLadderFileNamesAModel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoLadderFileNamesAModel")()
 	cal := loadCalibrationForTest(t)
 	names := map[string]bool{}
 	for _, rc := range cal.Roles {

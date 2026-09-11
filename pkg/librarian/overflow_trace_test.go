@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The overflow verdict's path into Result.Trace (2026-08-01). Nothing acts on it
@@ -15,6 +16,7 @@ import (
 // no Overflow at all, which is exactly a provider that reports nothing. It must
 // surface as Unknown with no numbers, and nothing may break.
 func TestTrace_ClientWithoutOverflowYieldsUnknown(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTrace_ClientWithoutOverflowYieldsUnknown")()
 	root, ignore, _ := fixtureCorpus(t)
 	c := &scriptedClient{replies: []llm.Message{
 		{Role: llm.RoleAssistant, Content: []llm.Block{{Type: llm.BlockText, Text: "The answer is 42."}}},
@@ -38,6 +40,7 @@ func TestTrace_ClientWithoutOverflowYieldsUnknown(t *testing.T) {
 
 // TestTrace_VerdictReachesTheTrace pins that a reported verdict survives the loop.
 func TestTrace_VerdictReachesTheTrace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTrace_VerdictReachesTheTrace")()
 	root, ignore, _ := fixtureCorpus(t)
 	c := &scriptedClient{replies: []llm.Message{{
 		Role:     llm.RoleAssistant,
@@ -61,6 +64,7 @@ func TestTrace_VerdictReachesTheTrace(t *testing.T) {
 // truncated round-trip in a loop of twelve is the fact worth surfacing, and a
 // later "I cannot tell" must not erase it.
 func TestObserveOverflow_YesIsStickyAndUnknownNeverErases(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestObserveOverflow_YesIsStickyAndUnknownNeverErases")()
 	var tr loopTrace
 	tr.observeOverflow(llm.Overflow{Truncated: llm.Yes, PromptTokens: 65535, WindowTokens: 65536})
 	tr.observeOverflow(llm.Overflow{Truncated: llm.Unknown})

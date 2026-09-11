@@ -3,6 +3,7 @@ package config
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,6 +41,7 @@ storage:
 // that carries each to its own client is one call each in internal/libconfig/owner.go and
 // is held by internal/archlint/one_owner_test.go to live only there.
 func TestABoundPerRole_EachRolesKeyBoundsThatRoleAndNoOther(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABoundPerRole_EachRolesKeyBoundsThatRoleAndNoOther")()
 	cfg, err := loadYAML(t, aboundPerRoleBase+`
 librarian:
   enabled: true
@@ -69,6 +71,7 @@ librarian:
 // written, the other two roles must still read ZERO — their own "absent", not a value
 // inherited from the one that was set.
 func TestABoundPerRole_OneRolesKeySetAloneMovesNoOther(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABoundPerRole_OneRolesKeySetAloneMovesNoOther")()
 	for _, tc := range []struct {
 		role, key string
 		read      func(*Config) (int, int, int)
@@ -109,6 +112,7 @@ func TestABoundPerRole_OneRolesKeySetAloneMovesNoOther(t *testing.T) {
 // number now chunks at 2048. Same value, different bound, and the bound is a build
 // condition. docs/OPERATIONS.md's *Removed keys* carries that.
 func TestABoundPerRole_MaxInputTokensIsRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABoundPerRole_MaxInputTokensIsRejected")()
 	_, err := loadYAML(t, aboundPerRoleBase+`
 librarian:
   enabled: true
@@ -126,6 +130,7 @@ librarian:
 // TestABoundPerRole_ANegativeBoundIsRejected: a negative size is not an "absent" spelling,
 // and in_flight already established that reading here.
 func TestABoundPerRole_ANegativeBoundIsRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABoundPerRole_ANegativeBoundIsRejected")()
 	t.Run("embedder", func(t *testing.T) {
 		c := LLMConfig{Provider: "openai", Model: "m", Classifier: ClassifierConfig{
 			Enabled: true, EmbeddingModel: "e", EmbeddingInputTokens: -1}}
@@ -147,6 +152,7 @@ func TestABoundPerRole_ANegativeBoundIsRejected(t *testing.T) {
 // negative is rejected naming the key.
 
 func TestInFlightPerRole_EachRolesKeyBoundsThatRoleAndNoOther(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInFlightPerRole_EachRolesKeyBoundsThatRoleAndNoOther")()
 	cfg, err := loadYAML(t, aboundPerRoleBase+`
 librarian:
   enabled: true
@@ -168,6 +174,7 @@ librarian:
 }
 
 func TestInFlightPerRole_OneRolesKeySetAloneMovesNoOther(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInFlightPerRole_OneRolesKeySetAloneMovesNoOther")()
 	for _, tc := range []struct {
 		role, key string
 		read      func(*Config) (int, int, int)
@@ -197,6 +204,7 @@ func TestInFlightPerRole_OneRolesKeySetAloneMovesNoOther(t *testing.T) {
 }
 
 func TestInFlightPerRole_ANegativeCountIsRejectedNamingTheKey(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInFlightPerRole_ANegativeCountIsRejectedNamingTheKey")()
 	t.Run("chat", func(t *testing.T) {
 		c := LLMConfig{Provider: "openai", Model: "m", InFlight: -1}
 		err := c.Validate()
@@ -243,6 +251,7 @@ func TestInFlightPerRole_ANegativeCountIsRejectedNamingTheKey(t *testing.T) {
 //     hypothetical for every search, at that model's price, with nothing saying so.
 
 func TestRerankProvider_AbsentIsCrossEncoderAndAnAddressAloneIsAJudge(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankProvider_AbsentIsCrossEncoderAndAnAddressAloneIsAJudge")()
 	c := LLMConfig{Provider: "openai", Model: "m", RerankURL: "http://127.0.0.1:8090/v1/rerank", RerankModel: "bge-reranker"}
 	require.NoError(t, c.Validate())
 	assert.True(t, c.JudgeConfigured(), "an address alone is a judge, as it has been since 2026-08-07")
@@ -258,6 +267,7 @@ func TestRerankProvider_AbsentIsCrossEncoderAndAnAddressAloneIsAJudge(t *testing
 }
 
 func TestRerankProvider_AProviderNamedAloneIsAJudge(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankProvider_AProviderNamedAloneIsAJudge")()
 	c := LLMConfig{Provider: "anthropic", Model: "m", RerankProvider: "voyage",
 		RerankURL: "https://rerank.example.invalid/v1/rerank", RerankModel: "rerank-2.5"}
 	require.NoError(t, c.Validate())
@@ -280,6 +290,7 @@ func TestRerankProvider_AProviderNamedAloneIsAJudge(t *testing.T) {
 //
 // The ADDRESS half stands for all three, and for `google`, and is unchanged.
 func TestRerank_ARankingWireTakesAnAddress(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerank_ARankingWireTakesAnAddress")()
 	const addr = "https://rerank.example.invalid/v1/rerank"
 	for _, prov := range []string{"crossencoder", "voyage", "cohere"} {
 		t.Run(prov+": no address is refused naming rerank_url", func(t *testing.T) {
@@ -332,6 +343,7 @@ func TestRerank_ARankingWireTakesAnAddress(t *testing.T) {
 // both replacements were written for, is that NOTHING of a chat block ever stands in for a
 // ranking wire's keys.
 func TestRerank_TheCloudRankingApiIsAWireAndInheritsNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerank_TheCloudRankingApiIsAWireAndInheritsNothing")()
 	const addr = "https://discoveryengine.example.invalid/v1:rank"
 	t.Run("the address is required under its own vendor's chat block too", func(t *testing.T) {
 		c := LLMConfig{Provider: "gemini", Model: "gemini-2.5-flash", RerankProvider: "google", RerankProject: "my-project"}
@@ -387,6 +399,7 @@ func TestRerank_TheCloudRankingApiIsAWireAndInheritsNothing(t *testing.T) {
 // the configuration entirely, so a configuration carrying either is refused by the strict
 // decode rather than by this rule — see TestRerank_TheRetiredKeysAreRejectedAtLoad.
 func TestRerank_AChatWireNamedRanksWithThatWiresModel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerank_AChatWireNamedRanksWithThatWiresModel")()
 	// The classifier names its own provider: it inherits the chat one otherwise, and
 	// anthropic has no embeddings, which is a fact about that block and not about this
 	// rule.
@@ -444,6 +457,7 @@ func TestRerank_AChatWireNamedRanksWithThatWiresModel(t *testing.T) {
 // The JUDGE is untouched: it is still built out of a writer and the index's embedder
 // (pkg/search, Hypothetical), and it is still reached by naming a chat wire.
 func TestRerank_SelfIsRefusedAndNamesTheWireToWriteInstead(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerank_SelfIsRefusedAndNamesTheWireToWriteInstead")()
 	on := ClassifierConfig{Enabled: true, Provider: "openai", EmbeddingModel: "embed-m"}
 
 	t.Run("it is refused however completely it is written", func(t *testing.T) {
@@ -482,6 +496,7 @@ func TestRerank_SelfIsRefusedAndNamesTheWireToWriteInstead(t *testing.T) {
 // both existed on one unmerged branch, which is why neither has a *Removed keys* entry and
 // why the remedy is a troubleshooting row instead.
 func TestRerank_TheRetiredKeysAreRejectedAtLoad(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerank_TheRetiredKeysAreRejectedAtLoad")()
 	const base = `
 server:
   http:
@@ -525,6 +540,7 @@ librarian:
 // business, so an unknown name still lands in the ranking arm and is refused by
 // pkg/librarian/llm instead of at load.
 func TestRerank_TheNameIsTheWireSoAServerOfTheOperatorsNeedsNoOtherWord(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerank_TheNameIsTheWireSoAServerOfTheOperatorsNeedsNoOtherWord")()
 	t.Run("a ranking server of your own is a wire name and your address", func(t *testing.T) {
 		// A server speaking Cohere's shape, run by the operator, with the operator's
 		// own key: one key names the shape, one names the address.
@@ -566,6 +582,7 @@ func TestRerank_TheNameIsTheWireSoAServerOfTheOperatorsNeedsNoOtherWord(t *testi
 }
 
 func TestRerankProvider_EachProvidersRequiredKeyIsRefusedAtLoad(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankProvider_EachProvidersRequiredKeyIsRefusedAtLoad")()
 	const addr = "https://rerank.example.invalid/v1/rerank"
 	for _, tc := range []struct {
 		name string
@@ -616,6 +633,7 @@ func TestRerankProvider_EachProvidersRequiredKeyIsRefusedAtLoad(t *testing.T) {
 // with the librarian off and no classifier included, so its keys are checked in that cell
 // too — the way the classifier's are checked alone in its own.
 func TestRerankProvider_IsValidatedWhateverTheChatToolIs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankProvider_IsValidatedWhateverTheChatToolIs")()
 	off := false
 	c := baseValidConfig()
 	c.Librarian = LLMConfig{Enabled: &off, RerankProvider: "voyage", RerankURL: "https://rerank.example.invalid/v1/rerank"}

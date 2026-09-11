@@ -1,6 +1,7 @@
 package chunking
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -41,6 +42,7 @@ func equalStrings(t *testing.T, what string, got, want []string) {
 // whose content is JSON is one Markdown chunk; a `.json` that is not JSON is one unit
 // retaining its bytes.
 func TestSplit_RecognisesByExtensionAndNothingElse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSplit_RecognisesByExtensionAndNothingElse")()
 	md := "# T\n\nbody one\n\nbody two\n"
 	for _, p := range []string{"a.md", "A.MD", "notes", "dir/x.markdown", "data.txt"} {
 		got := Split(p, md, 400)
@@ -87,6 +89,7 @@ func TestSplit_RecognisesByExtensionAndNothingElse(t *testing.T) {
 // nothing of the keys, the number, the punctuation. A `#` at column 0 is a comment,
 // never a heading.
 func TestSplit_YAMLDividesAtItsElements(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSplit_YAMLDividesAtItsElements")()
 	got := Split("a.yaml", yamlFixture, 0)
 	equalStrings(t, "yaml at no width", texts(got), []string{
 		"server\nServer settings.\nTwo lines of comment.\nexample.com the host\nc'ert.pem\nfirst line\nsecond line",
@@ -122,6 +125,7 @@ func TestSplit_YAMLDividesAtItsElements(t *testing.T) {
 // unit of its own; a leaf — a scalar, a block scalar, a flow collection — is not
 // descended whatever its size; there is no depth number.
 func TestSplit_YAMLDescendsByWidthAndKeepsItsOwnCommentRun(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSplit_YAMLDescendsByWidthAndKeepsItsOwnCommentRun")()
 	got := Split("a.yaml", yamlFixture, 40)
 	equalStrings(t, "yaml at width 40", texts(got), []string{
 		"server\nServer settings.\nTwo lines of comment.",
@@ -160,6 +164,7 @@ func TestSplit_YAMLDescendsByWidthAndKeepsItsOwnCommentRun(t *testing.T) {
 // element, and the stray item opens one; a prose file named .yaml is embedded as its
 // lines; a file of nothing yields nothing.
 func TestSplit_YAMLStreamAndMalformedInput(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSplit_YAMLStreamAndMalformedInput")()
 	stream := "---\na: 1\n---\n# doc two\nb: \"x\"\n...\n"
 	got := Split("s.yml", stream, 0)
 	equalStrings(t, "stream", texts(got), []string{"[0].a", "[1].b\ndoc two\nx"})
@@ -208,6 +213,7 @@ func TestSplit_YAMLStreamAndMalformedInput(t *testing.T) {
 // file is divided as far as it reads, its last member running to the end with an open
 // string retained to the end.
 func TestSplit_JSONDividesAtItsMembers(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSplit_JSONDividesAtItsMembers")()
 	want := []string{
 		"name\nans-one",
 		"version",
@@ -263,6 +269,7 @@ func TestSplit_JSONDividesAtItsMembers(t *testing.T) {
 // start), at a run's end, and past the last run. Every answer is a byte of the chunk's
 // own source, and the map is monotone over every offset of Text.
 func TestSplit_ThePointerMapsBackToSourceThroughAStrippedChunk(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSplit_ThePointerMapsBackToSourceThroughAStrippedChunk")()
 	docs := Split("l.json", jsonFixture, 0)[2] // "docs\ncafé \"quoted\" line\nsecond"
 	src := jsonFixture[docs.StartByte:docs.EndByte]
 	at := func(sub string) int { return strings.Index(src, sub) }
@@ -335,6 +342,7 @@ func TestSplit_ThePointerMapsBackToSourceThroughAStrippedChunk(t *testing.T) {
 // less the heading prefix, held at zero inside it — over a one-chunk document's
 // paragraph pieces and over a chunk with no prefix.
 func TestSplit_TheMarkdownMapIsThePrefixShift(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSplit_TheMarkdownMapIsThePrefixShift")()
 	doc := "# Heading here\n\nA first paragraph.\n\n" + strings.Repeat("灯台の記録は港の実装に従う。", 20) + "\n"
 	for _, c := range SplitHeadings(doc) {
 		prefix := len(c.Text) - (c.EndByte - c.StartByte)

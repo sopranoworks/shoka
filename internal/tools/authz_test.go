@@ -8,6 +8,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/pkg/auth"
 	"github.com/sopranoworks/shoka/pkg/authz"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // B-28 stage-2 flip: the MCP middleware looks up each tool's required level from the
@@ -29,6 +30,7 @@ import (
 // Registration is a separate question from classification and is held separately, by
 // cmd/shoka's mcp_surface_test.go, which walks a real tools/list.
 func TestToolLevel_Registry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToolLevel_Registry")()
 	cases := map[string]authz.Level{
 		// --- read: reads a project, writes nothing -------------------------------
 		"read_file":            authz.LevelRead,
@@ -125,6 +127,7 @@ func TestToolLevel_Registry(t *testing.T) {
 // read level — a read scope on the target namespace passes, a no-access scope is
 // denied, and a foreign namespace is denied (B-73 Stage 5: scope still required).
 func TestAuthzMiddleware_AskTheLibrarian(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthzMiddleware_AskTheLibrarian")()
 	if reached, res := runGate(t, "namespace:foo:r", "ask_the_librarian", `{"namespace":"foo","project_name":"x"}`); !reached || isError(res) {
 		t.Fatal("read scope on foo must permit ask_the_librarian on foo")
 	}
@@ -165,6 +168,7 @@ func isError(res mcp.Result) bool {
 
 // TestAuthzMiddleware_NoRegression: a super-user ("*") passes every tool.
 func TestAuthzMiddleware_NoRegression(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthzMiddleware_NoRegression")()
 	for _, tool := range []string{"read_file", "write_file", "delete_file", "recover_project", "list_projects"} {
 		reached, res := runGate(t, "*", tool, `{"namespace":"bar","project_name":"x"}`)
 		if !reached || isError(res) {
@@ -177,6 +181,7 @@ func TestAuthzMiddleware_NoRegression(t *testing.T) {
 // reads foo, is DENIED write_file on foo and ALL ops on bar, and recover_project needs
 // admin. Before the flip the dormant gate *-passed everything / ignored the level.
 func TestAuthzMiddleware_ScopedFlip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthzMiddleware_ScopedFlip")()
 	const scope = "namespace:foo:r"
 
 	// read foo → allowed
@@ -203,6 +208,7 @@ func TestAuthzMiddleware_ScopedFlip(t *testing.T) {
 
 // TestAuthzMiddleware_RWCannotAdmin: a read-write token may write but not recover.
 func TestAuthzMiddleware_RWCannotAdmin(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthzMiddleware_RWCannotAdmin")()
 	const scope = "namespace:foo:rw"
 	if reached, _ := runGate(t, scope, "write_file", `{"namespace":"foo","project_name":"x"}`); !reached {
 		t.Fatal("rw foo must permit write_file on foo")
@@ -214,6 +220,7 @@ func TestAuthzMiddleware_RWCannotAdmin(t *testing.T) {
 
 // TestAuthzMiddleware_NonToolsCallPassthrough: the gate no-ops for other methods.
 func TestAuthzMiddleware_NonToolsCallPassthrough(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthzMiddleware_NonToolsCallPassthrough")()
 	var nextCalled bool
 	next := func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		nextCalled = true
@@ -232,6 +239,7 @@ func TestAuthzMiddleware_NonToolsCallPassthrough(t *testing.T) {
 // the target namespace (B-28 deleted-log). A read-write principal is denied; the
 // namespace admin and the super-user pass.
 func TestAuthzMiddleware_DeletedLogAdminOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthzMiddleware_DeletedLogAdminOnly")()
 	if got := toolLevel("list_deleted"); got != authz.LevelAdmin {
 		t.Errorf("list_deleted level = %v, want admin", got)
 	}

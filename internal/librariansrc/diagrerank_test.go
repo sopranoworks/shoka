@@ -14,12 +14,16 @@ package librariansrc_test
 // value in fourteen places is a value with no home, and a value with no home is one nobody
 // can look up.
 
-import "testing"
+import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"testing"
+)
 
 // TestTheDiagnosticsRerankAddressHasOneHome pins that the configuration supplies it, so a
 // file that loses the key does not silently turn every diagnostic into an un-reranked run
 // that still reports itself as reranked.
 func TestTheDiagnosticsRerankAddressHasOneHome(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDiagnosticsRerankAddressHasOneHome")()
 	if got := testConfigRerankURL(); got == "" {
 		t.Fatalf("%s no longer supplies rerank_url; every diagnostic that used to fall back "+
 			"to a literal now falls back to no reranker at all", testBackendConfigPath)

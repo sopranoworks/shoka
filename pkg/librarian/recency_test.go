@@ -1,6 +1,7 @@
 package librarian
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"testing"
 	"time"
 )
@@ -19,6 +20,7 @@ func clock(h, m int) time.Time { return time.Date(2026, 7, 22, h, m, 0, 0, time.
 // overrides the day — the freshly-ingested-old-doc case), commit time as the same-day
 // tie-break, strict on a true tie.
 func TestHitLater(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHitLater")()
 	// Different days: the later DAY wins even when the older-dated doc has a NEWER
 	// commit time (freshly-ingested old doc: old filename prefix, "now" commit).
 	oldFileNewCommit := hitDM("2026-07-01", time.Date(2026, 7, 26, 0, 0, 0, 0, time.UTC))
@@ -48,6 +50,7 @@ func TestHitLater(t *testing.T) {
 // and TestHitLater above.
 
 func TestDateLabel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDateLabel")()
 	// Filename prefix wins over the commit time (a freshly-ingested dated doc is
 	// committed "now", but its filename date is what it means).
 	h := Hit{Path: "reports/2026-07-19-x.md", Modified: time.Date(2026, 7, 26, 0, 0, 0, 0, time.UTC)}

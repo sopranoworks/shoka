@@ -2,6 +2,7 @@ package reqtrace
 
 import (
 	"encoding/json"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 // B-56: with the dump switch OFF, no dump line is emitted and the existing B-53
 // lines + the response are unchanged.
 func TestDump_Off_NoDumpLines_BehaviourUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDump_Off_NoDumpLines_BehaviourUnchanged")()
 	logger, buf := jsonLogger()
 	h := Middleware(logger, "web", false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
@@ -36,6 +38,7 @@ func TestDump_Off_NoDumpLines_BehaviourUnchanged(t *testing.T) {
 // (method/path/all headers/full body) and verbatim response (status/all headers/full
 // body) are emitted, correlated by ONE request_id, with no field selection.
 func TestDump_On_CompleteCapture_AllSurfaces_OneID(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDump_On_CompleteCapture_AllSurfaces_OneID")()
 	for _, surface := range []string{"web", "mcp-plain", "mcp-oauth"} {
 		t.Run(surface, func(t *testing.T) {
 			logger, buf := jsonLogger()
@@ -82,6 +85,7 @@ func TestDump_On_CompleteCapture_AllSurfaces_OneID(t *testing.T) {
 // This replaces B-56's TestDump_On_RedactionMaskedAndMinimal: the decision is reversed
 // by operator direction for this local, default-OFF debug switch.
 func TestDump_On_NoRedaction_Verbatim(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDump_On_NoRedaction_Verbatim")()
 	logger, buf := jsonLogger()
 	h := Middleware(logger, "mcp-oauth", true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The MCP/OAuth path consumes the request body first — the dump must STILL have it.
@@ -127,6 +131,7 @@ func TestDump_On_NoRedaction_Verbatim(t *testing.T) {
 // B-56 §5: behaviour-preserving — the handler receives the unmodified request body and
 // the client receives the byte-identical response whether the dump is OFF or ON.
 func TestDump_BehaviourPreserving_OnVsOff(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDump_BehaviourPreserving_OnVsOff")()
 	run := func(dump bool) (handlerSawBody string, rec *httptest.ResponseRecorder) {
 		logger, _ := jsonLogger()
 		h := Middleware(logger, "web", dump)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -163,6 +168,7 @@ func TestDump_BehaviourPreserving_OnVsOff(t *testing.T) {
 // request_id must have BOTH an `http request dump` and an `http response dump`. None
 // missing either half, regardless of method/content/parseability/status.
 func TestDump_On_NoExceptionPairing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDump_On_NoExceptionPairing")()
 	logger, buf := jsonLogger()
 	h := Middleware(logger, "mcp-oauth", true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A downstream reader consumes the body first (the MCP message path does this) —
@@ -243,6 +249,7 @@ func TestDump_On_NoExceptionPairing(t *testing.T) {
 // streamed bytes appear in the response dump — no response is dumped bodyless. This
 // replaces B-56's TestDump_SSE_NotBroken_BodyOmitted.
 func TestDump_SSE_NotBroken_BodyCaptured(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDump_SSE_NotBroken_BodyCaptured")()
 	logger, buf := jsonLogger()
 	h := Middleware(logger, "mcp-oauth", true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

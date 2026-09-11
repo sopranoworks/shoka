@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // phraseFound is what a substring walk hands the gate: a document, the line the words
@@ -27,6 +28,7 @@ func phraseFound(t *testing.T, path string, line int, text string) Retrieved {
 // (docs/contracts/mcp-v1.md#clause-search-limit). So one is far larger than the other, and both are
 // finite: a walk that found more documents than there are seats stops at the seats.
 func TestToCexactSeatsFarMoreThanAHalfAndStillStops(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToCexactSeatsFarMoreThanAHalfAndStillStops")()
 	corpus := &testCorpus{name: "walk"}
 	for i := 0; i < PhraseSeats+50; i++ {
 		corpus.phrase = append(corpus.phrase,
@@ -60,6 +62,7 @@ func TestToCexactSeatsFarMoreThanAHalfAndStillStops(t *testing.T) {
 // The numbers the three sets name are still different, because they bound different
 // things: a POOL a fusion selects from, and an ANSWER a reader is shown.
 func TestNoSetIsOpenedUnbounded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoSetIsOpenedUnbounded")()
 	corpus := &testCorpus{name: "everything"}
 	for i := 0; i < 2*additions(0)+20; i++ {
 		corpus.terms = append(corpus.terms, atNoVector(fmt.Sprintf("t%05d.md", i), float64(1000-i)))
@@ -91,6 +94,7 @@ func TestNoSetIsOpenedUnbounded(t *testing.T) {
 // that is how it decided it matched — so the words travel with the position and nothing
 // re-opens anything to show them.
 func TestAPhraseCandidateCarriesTheWordsAtItsPosition(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAPhraseCandidateCarriesTheWordsAtItsPosition")()
 	corpus := &testCorpus{name: "walk", phrase: []Retrieved{
 		phraseFound(t, "a.md", 7, "…the beacon was rebuilt…"),
 	}}
@@ -112,6 +116,7 @@ func TestAPhraseCandidateCarriesTheWordsAtItsPosition(t *testing.T) {
 // the merge — and what comes back is bounded by nothing, because one of its two sides
 // is not.
 func TestThenIsTheGatesOwnMerge(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestThenIsTheGatesOwnMerge")()
 	corpus := &testCorpus{
 		name:  "both",
 		terms: []Retrieved{atNoVector("ranked.md", 3), atNoVector("shared.md", 2)},
@@ -163,6 +168,7 @@ func TestThenIsTheGatesOwnMerge(t *testing.T) {
 // once per offered one. That is the split the whole shape exists for, and this measures
 // both halves of it against a retrieval offering ten times as many documents.
 func TestTheTermStreamIsPulledToExhaustionAndStillSeatsTheSeats(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheTermStreamIsPulledToExhaustionAndStillSeatsTheSeats")()
 	corpus := &testCorpus{name: "wide"}
 	offered := additions(0) * 10
 	for i := 0; i < offered; i++ {
@@ -185,6 +191,7 @@ func TestTheTermStreamIsPulledToExhaustionAndStillSeatsTheSeats(t *testing.T) {
 // one value on it, so walk order is the only order there is, the set keeps arrivals, and
 // the walk is abandoned the moment they run out.
 func TestTheSubstringWalkIsNeverPulledPastTheSeats(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheSubstringWalkIsNeverPulledPastTheSeats")()
 	corpus := &testCorpus{name: "wide-walk"}
 	pulled := 0
 	for i := 0; i < PhraseSeats+50; i++ {
@@ -221,6 +228,7 @@ func TestTheSubstringWalkIsNeverPulledPastTheSeats(t *testing.T) {
 // and the set that leaves holds 2n — the n MMR selected, then what it declined, which
 // the answer's own arrangement may still reach (C.diversified).
 func TestTheMeaningStreamIsNotPulledPastTheHalfsWidth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheMeaningStreamIsNotPulledPastTheHalfsWidth")()
 	corpus := &testCorpus{name: "meanings", vec: mustVec(unit(1, 0))}
 	offered := additions(0) * 4
 	for i := 0; i < offered; i++ {

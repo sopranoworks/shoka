@@ -1,11 +1,13 @@
 package utils
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 )
 
 func TestIsValidName(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIsValidName")()
 	cases := []struct {
 		desc string
 		in   string

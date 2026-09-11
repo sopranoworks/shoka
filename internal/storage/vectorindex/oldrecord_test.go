@@ -14,6 +14,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -68,6 +69,7 @@ func oldEncodeChunk(startLine, endLine int, vec []float64) []byte {
 // by the OLD rule — that the misread it prevents is a plausible-looking vector rather
 // than an obvious crash.
 func TestAnOldRecordIsRefusedAndNotMisread(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnOldRecordIsRefusedAndNotMisread")()
 	vec := []float64{0.5, -0.25, 0.125, 1, 2}
 	old := oldEncodeChunk(3, 9, vec)
 
@@ -137,6 +139,7 @@ func schema3EncodeChunk(span document.Span, vec []float64, norm float64) []byte 
 // window count and the width and go wherever those said. It is refused on its MAGIC,
 // before any of that is read, and the length check behind the magic is a second line.
 func TestASchema3RecordIsRefusedAndNotMisread(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestASchema3RecordIsRefusedAndNotMisread")()
 	vec := []float64{0.5, -0.25, 0.125, 1}
 	ev, err := vector.New(vec)
 	if err != nil {
@@ -199,6 +202,7 @@ func schema4EncodeChunk(span document.Span, vec []float64, norm float64) []byte 
 // refused by the length check, since a 32-byte header's total is never what a 36-byte
 // header's K and n imply.
 func TestASchema4RecordIsRefusedAndNotMisread(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestASchema4RecordIsRefusedAndNotMisread")()
 	vec := []float64{0.5, -0.25, 0.125, 1}
 	ev, err := vector.New(vec)
 	if err != nil {
@@ -242,6 +246,7 @@ func TestASchema4RecordIsRefusedAndNotMisread(t *testing.T) {
 // this test does deliberately: the schema bump is the first line of defence and this
 // asserts the second.
 func TestAStoreHoldingOldRecordsYieldsNoChunks(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAStoreHoldingOldRecordsYieldsNoChunks")()
 	st, err := Create(filepath.Join(t.TempDir(), "v.db"), "ns", "proj", "m", 4)
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -303,6 +308,7 @@ func normlessEncodeChunk(startLine, endLine, startByte, endByte int, vec []float
 // vector one dimension short whose every cosine is a plausible number. The layout
 // word is what makes the refusal a property of the record.
 func TestANormlessRecordIsRefusedAndNotMisread(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestANormlessRecordIsRefusedAndNotMisread")()
 	vec := []float64{0.5, -0.25, 0.125, 1}
 	normless := normlessEncodeChunk(3, 9, 40, 130, vec)
 
@@ -361,6 +367,7 @@ func TestANormlessRecordIsRefusedAndNotMisread(t *testing.T) {
 // a component was before the norm was stored — the record has no checksum, and did
 // not before. The trust level of the record did not change; only its length did.
 func TestDecodedIsCalledOnlyByTheDecoder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDecodedIsCalledOnlyByTheDecoder")()
 	root := "../../.."
 	callers := []string{}
 	scanned := 0

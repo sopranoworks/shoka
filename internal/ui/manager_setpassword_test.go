@@ -9,6 +9,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
 	"github.com/sopranoworks/shoka/pkg/userstore"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -20,6 +21,7 @@ import (
 // password no longer verifies and the new one does; bob's live session is dropped and
 // his OAuth series revoked, while an unrelated user's series is untouched.
 func TestWSUI_AdminSetUserPassword_ResetsAndCascades(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AdminSetUserPassword_ResetsAndCascades")()
 	m, _, _ := newSharedCenterManager(t)
 	us := testUserStore(t)
 	m.SetUserStore(us)
@@ -73,6 +75,7 @@ func TestWSUI_AdminSetUserPassword_ResetsAndCascades(t *testing.T) {
 // RED proof: lowering uiws.MsgAdminSetUserPassword from LevelAdmin in wsLevels lets the
 // non-admin through → this fails.
 func TestWSUI_AdminSetUserPassword_NonAdminRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AdminSetUserPassword_NonAdminRefused")()
 	m, _, _ := newSharedCenterManager(t)
 	us := testUserStore(t)
 	m.SetUserStore(us)
@@ -97,6 +100,7 @@ func TestWSUI_AdminSetUserPassword_NonAdminRefused(t *testing.T) {
 // TestWSUI_AdminSetUserPassword_PolicyEnforced: a too-short new password is rejected and
 // the target's hash is unchanged.
 func TestWSUI_AdminSetUserPassword_PolicyEnforced(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AdminSetUserPassword_PolicyEnforced")()
 	m, _, _ := newSharedCenterManager(t)
 	us := testUserStore(t)
 	m.SetUserStore(us)

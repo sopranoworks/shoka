@@ -25,6 +25,7 @@ import (
 	"unicode"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // familyFolding is DERIVED from the one declaration rather than written out, and it is
@@ -69,6 +70,7 @@ const foldDeclarationHome = "pkg/librarian/textfold"
 // that quotes the family — and several of them do, deliberately, to record what moved and
 // why — is not a violation. What is a violation is code that decides membership.
 func TestTheUnicodeFamiliesAreDeclaredOnce(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheUnicodeFamiliesAreDeclaredOnce")()
 	root := moduleRoot(t)
 	var scanned int
 	for _, fam := range []struct {
@@ -181,6 +183,7 @@ const pathRuleHome = "pkg/document"
 // The shape is what is banned, not the name: a function whose body calls filepath.ToSlash
 // and path.Clean on the same value is this rule however it is spelled.
 func TestTheWithinProjectPathRuleIsDeclaredOnce(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheWithinProjectPathRuleIsDeclaredOnce")()
 	root := moduleRoot(t)
 	var scanned int
 	fset := token.NewFileSet()
@@ -263,6 +266,7 @@ func TestTheWithinProjectPathRuleIsDeclaredOnce(t *testing.T) {
 // to delete the local name so there is nothing to disagree with, and this is what keeps a new
 // one from being written: a literal here is the copy coming back.
 func TestTheNotifyDeliveryDepthIsDeclaredOnce(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheNotifyDeliveryDepthIsDeclaredOnce")()
 	root := moduleRoot(t)
 	const home = "internal/notify"
 	var scanned int
@@ -349,6 +353,7 @@ const leakSignatureHome = "pkg/librarian/chatleak"
 // The shape is what is banned, not the name: any regexp literal that mentions the harmony
 // control-token delimiter or the harmony routing syntax is this rule however it is spelled.
 func TestTheLeakSignatureIsDeclaredOnce(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheLeakSignatureIsDeclaredOnce")()
 	root := moduleRoot(t)
 	// The two syntaxes every leak pattern in the repository has been anchored on. Written
 	// as the fragments a pattern must contain to be one, not as the patterns themselves:
@@ -462,6 +467,7 @@ var rubricConstructors = map[string]int{
 // scoring the element false on every answer forever. This reads the literals out of the
 // source and asserts each is its own folded form.
 func TestEveryRubricAlternativeIsAlreadyFolded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryRubricAlternativeIsAlreadyFolded")()
 	root := moduleRoot(t)
 	dir := filepath.Join(root, "internal", "librariansrc", "libbench")
 	fset := token.NewFileSet()

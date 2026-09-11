@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/tokenfp"
 )
 
@@ -18,6 +19,7 @@ import (
 // → store reset/split, 5a/5b) or a DIFFERENT value arrived (fingerprint differs →
 // proxy/stale token, 5c/5d). The token value is never logged.
 func TestAuthFingerprint_DiscriminatesSameVsDifferentToken(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthFingerprint_DiscriminatesSameVsDifferentToken")()
 	issued := "issued-access-token-value-AAAA"
 	issuedFP := tokenfp.Fingerprint(issued)
 
@@ -111,6 +113,7 @@ func findJSONLine(t *testing.T, buf *bytes.Buffer, msg string) map[string]any {
 }
 
 func TestMiddleware_OAuth_LogsAuthOKOnHandshake(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_OAuth_LogsAuthOKOnHandshake")()
 	lg, buf := jsonBufLogger()
 	a := New(Config{
 		Logger: lg,
@@ -155,6 +158,7 @@ func TestMiddleware_OAuth_LogsAuthOKOnHandshake(t *testing.T) {
 // B-53 §2.4: the auth stage logs ALWAYS, so a subsequent session-bearing request
 // also emits "auth ok" — but with is_handshake=false (it is not a new connect).
 func TestMiddleware_OAuth_AuthOKOnSubsequentRequestNotHandshake(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_OAuth_AuthOKOnSubsequentRequestNotHandshake")()
 	lg, buf := jsonBufLogger()
 	a := New(Config{
 		Logger: lg,
@@ -176,6 +180,7 @@ func TestMiddleware_OAuth_AuthOKOnSubsequentRequestNotHandshake(t *testing.T) {
 // The headline gap: an OAuth rejection must name a discrete reason (not a silent
 // 401). missing-bearer vs expired vs invalid-token are all distinguished.
 func TestMiddleware_OAuth_RejectionNamesDiscreteReason(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_OAuth_RejectionNamesDiscreteReason")()
 	lg, buf := jsonBufLogger()
 	a := New(Config{
 		Logger: lg,
@@ -217,6 +222,7 @@ func TestMiddleware_OAuth_RejectionNamesDiscreteReason(t *testing.T) {
 // The static-bearer path also names its rejection reason (missing vs invalid) — the
 // plain-MCP and all Web routes go through here.
 func TestMiddleware_Static_RejectionNamesReason(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_Static_RejectionNamesReason")()
 	lg, buf := jsonBufLogger()
 	a := New(Config{Logger: lg, Enabled: true, Tokens: []string{"secret"}})
 	h := a.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))

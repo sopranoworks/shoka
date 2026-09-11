@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -83,6 +84,7 @@ func hypotheticalFixture(t *testing.T, withVector, withoutVector int) C {
 // out of two kinds of number: a vector the index measured over the window a question chose,
 // and a vector taken here over the 300-rune excerpt grown around it. One judge, one basis.
 func TestTheHypotheticalJudgeScoresOnlyWhatTheIndexMeasured(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheHypotheticalJudgeScoresOnlyWhatTheIndexMeasured")()
 	c := hypotheticalFixture(t, 3, 2)
 	require.Equal(t, []string{"a.md", "b.md", "c.md", "u.md", "v.md"}, c.Keys())
 
@@ -136,6 +138,7 @@ func atsOf(scores []Score) []int {
 // It refuses BEFORE writing anything, which is why the writer's call count is the
 // assertion: a set this judge cannot rank must not cost a generation.
 func TestTheHypotheticalJudgeRefusesASetItCannotMeasure(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheHypotheticalJudgeRefusesASetItCannotMeasure")()
 	c := hypotheticalFixture(t, 0, 4)
 	w := &stubWriter{answer: "anything at all"}
 	e := &stubEmbedder{by: map[string][]float64{"anything at all": {1, 0}}}
@@ -154,6 +157,7 @@ func TestTheHypotheticalJudgeRefusesASetItCannotMeasure(t *testing.T) {
 // TestTheHypotheticalJudgesRefusals: the role's rule applied to each of this judge's own
 // unhappy paths. Any error keeps the order the caller had.
 func TestTheHypotheticalJudgesRefusals(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheHypotheticalJudgesRefusals")()
 	t.Run("the writer will not answer", func(t *testing.T) {
 		boom := errors.New("the chat endpoint is unreachable")
 		c := hypotheticalFixture(t, 3, 0)
@@ -208,6 +212,7 @@ func TestTheHypotheticalJudgesRefusals(t *testing.T) {
 // TestTheHypotheticalJudgeNeedsBothTools. A judge missing one of them could rank nothing,
 // so it is refused where it is built rather than at the first search.
 func TestTheHypotheticalJudgeNeedsBothTools(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheHypotheticalJudgeNeedsBothTools")()
 	_, err := Hypothetical(nil, &stubEmbedder{})
 	require.ErrorContains(t, err, "writer")
 	_, err = Hypothetical(&stubWriter{}, nil)
@@ -222,6 +227,7 @@ func TestTheHypotheticalJudgeNeedsBothTools(t *testing.T) {
 // through CTX — rather than by calling the stage, because what is being pinned is that the
 // path hands these over and not that a method can.
 func TestAJudgeSeesTheCandidates(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAJudgeSeesTheCandidates")()
 	corpus := &testCorpus{name: "sees", vec: mustVec(unit(1, 0, 0))}
 	for i, k := range []string{"a.md", "b.md", "c.md"} {
 		v := make([]float64, 3)
@@ -257,6 +263,7 @@ func TestAJudgeSeesTheCandidates(t *testing.T) {
 // the seam: what crosses to them is the text, one string per candidate in the order the
 // stage gave them, and what comes back is a dense list paired with those positions.
 func TestSending_ProjectsTheWordsAndPairsTheAnswerBack(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSending_ProjectsTheWordsAndPairsTheAnswerBack")()
 	c := rerankFixture(t, "a.md", "b.md", "c.md")
 	svc := &fakeService{scores: []float64{1, 3, 2}}
 	j := Sending(svc)
@@ -275,6 +282,7 @@ func TestSending_ProjectsTheWordsAndPairsTheAnswerBack(t *testing.T) {
 // It is the assertion TestRerank_AJudgeThatRefusesKeepsTheCallersOrder used to make about
 // every judge, before a judge could legitimately score some of them.
 func TestSending_RefusesAServiceThatScoresTheWrongNumber(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSending_RefusesAServiceThatScoresTheWrongNumber")()
 	c := rerankFixture(t, "a.md", "b.md", "c.md")
 	j := Sending(&fakeService{scores: []float64{1, 2}})
 
@@ -288,6 +296,7 @@ func TestSending_RefusesAServiceThatScoresTheWrongNumber(t *testing.T) {
 // TestSending_NoServiceIsNoJudge. A nil service is the shipped configuration — no judge —
 // and must stay distinguishable from one that is present and refusing.
 func TestSending_NoServiceIsNoJudge(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSending_NoServiceIsNoJudge")()
 	require.Nil(t, Sending(nil))
 }
 
@@ -311,6 +320,7 @@ func (f *fakeService) Rerank(_ context.Context, query string, passages []string)
 // question and nothing else: no corpus, no document kind, no example, no vocabulary. A
 // prompt tuned against a corpus is a measurement written into the product.
 func TestTheHypotheticalPromptNamesNothingOfACorpus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheHypotheticalPromptNamesNothingOfACorpus")()
 	for _, word := range []string{"shoka", "markdown", "directive", "report", "milestone", "namespace", "test_data"} {
 		require.False(t, strings.Contains(strings.ToLower(hypotheticalPrompt), word),
 			"the prompt names %q, which is a fact about a corpus and not about a question", word)

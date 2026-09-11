@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -192,6 +193,7 @@ var disallowedInstructions = []string{
 }
 
 func TestTheRequestCarriesWhatTheProductIntends(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRequestCarriesWhatTheProductIntends")()
 	bodies := captureConversation(t)
 
 	t.Run("the system prompt is sent, first, and says what the product means", func(t *testing.T) {

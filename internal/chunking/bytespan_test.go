@@ -1,6 +1,7 @@
 package chunking
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 	"unicode"
@@ -84,6 +85,7 @@ func checkSpans(t *testing.T, what, content string, chunks []Chunk) int {
 // span derived from the text rather than from the source lines would pass on every other
 // chunk in the document and be wrong on exactly these.
 func TestByteSpansAreTheSourceBytes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestByteSpansAreTheSourceBytes")()
 	if n := checkSpans(t, "SplitHeadings", goldenFixture, SplitHeadings(goldenFixture)); n < 6 {
 		t.Fatalf("only %d chunks checked; the fixture is not exercising the sections", n)
 	}
@@ -107,6 +109,7 @@ func TestByteSpansAreTheSourceBytes(t *testing.T) {
 // line's bytes), multi-byte runes (where a byte offset and a rune offset differ), blank
 // lines, and a document that is one line.
 func TestByteSpansOverAwkwardDocuments(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestByteSpansOverAwkwardDocuments")()
 	for name, content := range map[string]string{
 		"no trailing newline": "# a\nbody\n\n# b\nmore",
 		"trailing newline":    "# a\nbody\n\n# b\nmore\n",
@@ -146,6 +149,7 @@ func TestByteSpansOverAwkwardDocuments(t *testing.T) {
 // separator byte between adjacent chunks, and the whitespace-only sections SplitHeadings
 // deliberately drops.
 func TestEveryByteOfADocumentIsResolvable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryByteOfADocumentIsResolvable")()
 	chunks := SplitHeadings(goldenFixture)
 	if len(chunks) < 2 {
 		t.Fatal("the fixture must produce several chunks for overlap to mean anything")

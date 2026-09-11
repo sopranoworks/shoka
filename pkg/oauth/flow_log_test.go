@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/tokenfp"
 )
 
@@ -46,6 +47,7 @@ func loggedFlowAS(t *testing.T) (testAS, *bytes.Buffer) {
 // no secret — code, verifier, challenge value, consent credential, or the issued
 // access/refresh tokens — appears anywhere in the log.
 func TestFlowLog_SuccessfulFlowLegible(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFlowLog_SuccessfulFlowLegible")()
 	h, buf := loggedFlowAS(t)
 	verifier, challenge := pkcePair()
 
@@ -147,6 +149,7 @@ func TestFlowLog_SuccessfulFlowLegible(t *testing.T) {
 // A wrong consent credential logs the discrete consent-credential-mismatch
 // category (so an empty/wrong credential is visible) and never the credential.
 func TestFlowLog_ConsentCredentialMismatch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFlowLog_ConsentCredentialMismatch")()
 	h, buf := loggedFlowAS(t)
 	_, challenge := pkcePair()
 	form := baseAuthForm(h.clientID, challenge)
@@ -170,6 +173,7 @@ func TestFlowLog_ConsentCredentialMismatch(t *testing.T) {
 // An unknown/used authorization code at /token logs invalid_grant +
 // code-unknown-or-used (distinct from code-expired).
 func TestFlowLog_TokenAuthCodeUnknown(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFlowLog_TokenAuthCodeUnknown")()
 	h, buf := loggedFlowAS(t)
 	verifier, _ := pkcePair()
 	tf := url.Values{
@@ -195,6 +199,7 @@ func TestFlowLog_TokenAuthCodeUnknown(t *testing.T) {
 // A wrong PKCE verifier at /token logs invalid_grant + pkce-mismatch, never the
 // verifier value.
 func TestFlowLog_TokenPKCEMismatch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFlowLog_TokenPKCEMismatch")()
 	h, buf := loggedFlowAS(t)
 	_, challenge := pkcePair()
 	form := baseAuthForm(h.clientID, challenge)
@@ -228,6 +233,7 @@ func TestFlowLog_TokenPKCEMismatch(t *testing.T) {
 // A missing code_verifier is the §2.2 PKCE "missing" outcome — invalid_request +
 // code_verifier-missing.
 func TestFlowLog_TokenVerifierMissing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFlowLog_TokenVerifierMissing")()
 	h, buf := loggedFlowAS(t)
 	tf := url.Values{
 		"grant_type":   {"authorization_code"},

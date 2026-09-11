@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -12,6 +13,7 @@ import (
 // case bolted on for lambda = 0 — it falls out of the definition — and it is what
 // makes the top of a half's ranking survive every lambda.
 func TestMMR_FirstPickIsTheTopRankedAtEveryLambda(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMR_FirstPickIsTheTopRankedAtEveryLambda")()
 	c := seatedSet(anyQ(t))
 	// "top.md" leads and is a near-duplicate of the next two, so at a low lambda
 	// everything about it except its rank argues against picking it.
@@ -36,6 +38,7 @@ func TestMMR_FirstPickIsTheTopRankedAtEveryLambda(t *testing.T) {
 // Under a mean, clone's 0.5 would beat spread's 0.6 and the order would reverse —
 // so this test fails if the penalty is ever softened to an average.
 func TestMMR_PenaltyIsMaxNotMean(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMR_PenaltyIsMaxNotMean")()
 	c := seatedSet(anyQ(t))
 	mustSeat(t, &c, "a.md", 1.0, unit(1, 0, 0))
 	mustSeat(t, &c, "b.md", 0.9, unit(0, 1, 0))
@@ -56,6 +59,7 @@ func TestMMR_PenaltyIsMaxNotMean(t *testing.T) {
 // p.md redundant (cos 0.9) while leaving q.md alone (cos 0), and round 3 reverses
 // them. If losers were dropped, or scored once, q.md could never overtake p.md.
 func TestMMR_ALoserIsRescoredAndCanWinALaterRound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMR_ALoserIsRescoredAndCanWinALaterRound")()
 	c := seatedSet(anyQ(t))
 	mustSeat(t, &c, "a.md", 1.00, unit(1, 0, 0, 0))
 	mustSeat(t, &c, "w.md", 0.80, unit(0, 1, 0, 0))
@@ -78,6 +82,7 @@ func TestMMR_ALoserIsRescoredAndCanWinALaterRound(t *testing.T) {
 // absent from the returned set — the caller decides what to do with a document its
 // half did not rank, and this type does not decide it for them.
 func TestMMR_SelectionStopsAtN(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMR_SelectionStopsAtN")()
 	c := seatedSet(anyQ(t))
 	mustSeat(t, &c, "a.md", 1.0, unit(1, 0, 0))
 	mustSeat(t, &c, "b.md", 0.9, unit(0, 1, 0))
@@ -98,6 +103,7 @@ func TestMMR_SelectionStopsAtN(t *testing.T) {
 // different question than the one asked is how a later sweep reports a curve it
 // never measured.
 func TestMMR_ValidatesLambdaAndN(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMR_ValidatesLambdaAndN")()
 	c := seatedSet(anyQ(t))
 	mustSeat(t, &c, "a.md", 1.0, unit(1, 0))
 	mustSeat(t, &c, "b.md", 0.5, unit(0, 1))
@@ -123,6 +129,7 @@ func TestMMR_ValidatesLambdaAndN(t *testing.T) {
 // they would be reordered, so this asserts the identity rather than an accident of
 // the fixture.
 func TestMMR_LambdaOneReproducesTheReceiversOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMR_LambdaOneReproducesTheReceiversOrder")()
 	c := seatedSet(anyQ(t))
 	mustSeat(t, &c, "first.md", 0.90, unit(1, 0, 0))
 	mustSeat(t, &c, "second.md", 0.89, unit(1, 0.01, 0))
@@ -151,6 +158,7 @@ func TestMMR_LambdaOneReproducesTheReceiversOrder(t *testing.T) {
 // TestMMR_ResultCarriesTheGuarantee is the point of returning the type: a selection
 // can be fed back into MMR, or into RRF or Rerank, without anything revalidating it.
 func TestMMR_ResultCarriesTheGuarantee(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMR_ResultCarriesTheGuarantee")()
 	c := seatedSet(anyQ(t))
 	mustSeat(t, &c, "a.md", 1.0, unit(1, 0))
 	mustSeat(t, &c, "b.md", 0.5, unit(0, 1))
@@ -205,6 +213,7 @@ func benchmarkMMR(b *testing.B, lambda float64) {
 // decides. A cosine floor smuggled into the objective would change the count at some
 // lambda; a lambda that changed nothing would make the fixture's own difference vanish.
 func TestMMR_SelectsNAtEveryLambdaAndLambdaDecidesOnlyWhich(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMR_SelectsNAtEveryLambdaAndLambdaDecidesOnlyWhich")()
 	c := seatedSet(anyQ(t))
 	mustSeat(t, &c, "a.md", 0.90, unit(1, 0, 0, 0, 0))       // the top
 	mustSeat(t, &c, "b.md", 0.88, unit(0.92, 0.39, 0, 0, 0)) // near-copy of a

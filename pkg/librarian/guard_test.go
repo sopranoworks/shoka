@@ -1,6 +1,7 @@
 package librarian
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -8,6 +9,7 @@ import (
 )
 
 func TestRelWithin_Rejects(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRelWithin_Rejects")()
 	root := "/srv/corpus"
 	reject := []string{
 		"../etc/passwd",      // parent traversal
@@ -24,6 +26,7 @@ func TestRelWithin_Rejects(t *testing.T) {
 }
 
 func TestRelWithin_Accepts(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRelWithin_Accepts")()
 	root := "/srv/corpus"
 	accept := map[string]string{
 		"file.md":     "file.md",
@@ -47,6 +50,7 @@ func TestRelWithin_Accepts(t *testing.T) {
 // TestGuard_Resolve covers the full kernel: in-root accepted, escape rejected,
 // ignored rejected, and a symlink entry SKIPPED (rejected) — never resolved.
 func TestGuard_Resolve(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGuard_Resolve")()
 	root := t.TempDir()
 	// Lay out a small corpus.
 	writeFile(t, filepath.Join(root, "doc.md"), "hello")
@@ -83,6 +87,7 @@ func TestGuard_Resolve(t *testing.T) {
 }
 
 func TestGuard_SymlinkSkipped(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGuard_SymlinkSkipped")()
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink semantics differ on Windows")
 	}

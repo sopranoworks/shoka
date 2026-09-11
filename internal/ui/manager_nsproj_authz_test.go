@@ -4,6 +4,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -11,6 +12,7 @@ import (
 // namespace (CREATE_PROJECT raised from write); namespace create/delete = SUPER-USER only
 // (via authz.IsSuperUser, NOT the namespace-targeted gate a namespace-admin would satisfy).
 func TestWSUI_NamespaceProjectOps_Authz(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_NamespaceProjectOps_Authz")()
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("foo", "proj"); err != nil {
 		t.Fatalf("seed foo/proj: %v", err)

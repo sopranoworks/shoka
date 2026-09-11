@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,6 +28,7 @@ func dirExists(t *testing.T, p string) bool {
 // The grandparent (a/b) is left for a later operation or the sweep backstop — no
 // chain ascent in the same operation.
 func TestReap_DeleteRemovesEmptyParentOneLevel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReap_DeleteRemovesEmptyParentOneLevel")()
 	s := makeProjectStore(t, "proj")
 	ctx := context.Background()
 	root := projectWTRoot(s, "ns", "proj")
@@ -46,6 +48,7 @@ func TestReap_DeleteRemovesEmptyParentOneLevel(t *testing.T) {
 // B-48: moving the last file out of a/b/c reaps the SOURCE's direct parent (c),
 // one level only; the destination's directory is created and kept.
 func TestReap_MoveRemovesSourceParentOneLevel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReap_MoveRemovesSourceParentOneLevel")()
 	s := makeProjectStore(t, "proj")
 	ctx := context.Background()
 	root := projectWTRoot(s, "ns", "proj")
@@ -68,6 +71,7 @@ func TestReap_MoveRemovesSourceParentOneLevel(t *testing.T) {
 // place — the source-parent reap finds it non-empty (it now holds the target)
 // and no-ops.
 func TestReap_MoveWithinSameDirKeepsDir(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReap_MoveWithinSameDirKeepsDir")()
 	s := makeProjectStore(t, "proj")
 	ctx := context.Background()
 	root := projectWTRoot(s, "ns", "proj")
@@ -86,6 +90,7 @@ func TestReap_MoveWithinSameDirKeepsDir(t *testing.T) {
 // B-48 rm semantics: deleting one file from a directory that still holds a
 // sibling is a reap no-op (ENOTEMPTY) — the directory survives.
 func TestReap_DeleteSiblingKeepsParent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReap_DeleteSiblingKeepsParent")()
 	s := makeProjectStore(t, "proj")
 	ctx := context.Background()
 	root := projectWTRoot(s, "ns", "proj")
@@ -105,6 +110,7 @@ func TestReap_DeleteSiblingKeepsParent(t *testing.T) {
 
 // B-48: deleting a file at the project root never removes the project root.
 func TestReap_NeverRemovesProjectRoot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReap_NeverRemovesProjectRoot")()
 	s := makeProjectStore(t, "proj")
 	ctx := context.Background()
 	root := projectWTRoot(s, "ns", "proj")
@@ -118,6 +124,7 @@ func TestReap_NeverRemovesProjectRoot(t *testing.T) {
 
 // B-48: reapableDir guards the root, escapes, and derivative/quarantine dirs.
 func TestReapableDir_Guards(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReapableDir_Guards")()
 	root := filepath.Join("base", "ns", "proj")
 	assert.False(t, reapableDir(root, root), "never the project root")
 	assert.False(t, reapableDir(root, filepath.Dir(root)), "never above the root")
@@ -133,6 +140,7 @@ func TestReapableDir_Guards(t *testing.T) {
 // operation-time reap never saw, riding the existing per-project walk. A chain
 // collapses one level per pass; the root always survives.
 func TestReap_SweepBackstopRemovesEmptyDirs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReap_SweepBackstopRemovesEmptyDirs")()
 	s := makeProjectStore(t, "proj")
 	root := projectWTRoot(s, "ns", "proj")
 
@@ -156,6 +164,7 @@ func TestReap_SweepBackstopRemovesEmptyDirs(t *testing.T) {
 
 // B-48: a directory holding a real file is never reaped by the sweep.
 func TestReap_SweepKeepsNonEmptyDir(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReap_SweepKeepsNonEmptyDir")()
 	s := makeProjectStore(t, "proj")
 	root := projectWTRoot(s, "ns", "proj")
 
@@ -172,6 +181,7 @@ func TestReap_SweepKeepsNonEmptyDir(t *testing.T) {
 // hammers one shared parent by writing a unique file then deleting it, so the
 // parent oscillates empty↔non-empty under maximum contention. Run under -race.
 func TestReap_ConcurrentReapVsWriteNoSpuriousError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReap_ConcurrentReapVsWriteNoSpuriousError")()
 	// A generous WAL cap so the background commit worker is never the bottleneck —
 	// this test exercises the reap/write lock interaction, not WAL backpressure.
 	s, _ := newStore(t, Options{WALMaxEntries: 100000})

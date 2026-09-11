@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,6 +27,7 @@ func loadYAML(t *testing.T, content string) (*Config, error) {
 }
 
 func TestLoad_StrictRejectsUnknownTopLevelKey(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_StrictRejectsUnknownTopLevelKey")()
 	_, err := loadYAML(t, `
 server:
   http:
@@ -43,6 +45,7 @@ storagee:            # typo for "storage"
 }
 
 func TestLoad_StrictRejectsMisplacedKey(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_StrictRejectsMisplacedKey")()
 	// dump_http is a real key, but it belongs under server.debug — here it is one level
 	// too high (directly under server). Strict decoding must reject it by name; this is
 	// exactly the class of mistake (B-57) that previously took effect nowhere, silently.
@@ -62,6 +65,7 @@ storage:
 }
 
 func TestLoad_StrictAcceptsExampleYAML(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_StrictAcceptsExampleYAML")()
 	// The canonical annotated config must decode cleanly under strict mode — the change
 	// rejects INVALID configs, never tightens valid ones.
 	path := filepath.Join("..", "..", "shoka.example.yaml")
@@ -71,6 +75,7 @@ func TestLoad_StrictAcceptsExampleYAML(t *testing.T) {
 }
 
 func TestLoad_StrictAcceptsFullValidConfig(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_StrictAcceptsFullValidConfig")()
 	// A representative config exercising the full legitimate key set — both MCP
 	// transports incl. the relocated OAuth fields + durations, server.debug.dump_http
 	// IN ITS CORRECT PLACE, the storage workers (pointer-bool + duration), the write

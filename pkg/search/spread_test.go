@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The resemblance pins: what R carries about how spread out the answer is, held
@@ -27,6 +28,7 @@ func storedChunk(t *testing.T, path string, v []float64, text string) document.C
 // first carries the largest cosine to a row ABOVE it and the path of that row;
 // the first row carries nothing, at every shape.
 func TestResembles_PointsBackwardAtTheMostSimilarEarlierRow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResembles_PointsBackwardAtTheMostSimilarEarlierRow")()
 	corpus := &testCorpus{name: "resembles"}
 	q := askOf(t, corpus, "a question", 0)
 	c := q.candidates(4, theAnswer)
@@ -55,6 +57,7 @@ func TestResembles_PointsBackwardAtTheMostSimilarEarlierRow(t *testing.T) {
 // One row, no rows, and rows with no vectors all carry ABSENCE — never 0.0,
 // which would be a measurement that was not taken.
 func TestResembles_AbsentIsNotMeasuredAndNotZero(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResembles_AbsentIsNotMeasuredAndNotZero")()
 	corpus := &testCorpus{name: "degenerate"}
 	q := askOf(t, corpus, "a question", 0)
 
@@ -86,6 +89,7 @@ func TestResembles_AbsentIsNotMeasuredAndNotZero(t *testing.T) {
 //
 // This is the pin the "compute it over the wrong set" break turns red.
 func TestResembles_IsMeasuredOverTheAnswersRowsAndNothingWider(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResembles_IsMeasuredOverTheAnswersRowsAndNothingWider")()
 	corpus := &testCorpus{
 		name: "population",
 		// Every document was ranked by the meaning retrieval, so the ordering
@@ -172,6 +176,7 @@ func sdOfCarried(rows []Match) *float64 {
 //
 // This is the pin the "compute it over the wrong set" break turns red.
 func TestSpread_IsTheStandardDeviationOfTheCarriedValues(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSpread_IsTheStandardDeviationOfTheCarriedValues")()
 	corpus := &testCorpus{
 		name: "spread-figure",
 		// Every document was ranked by the meaning retrieval, so the ordering
@@ -231,6 +236,7 @@ func TestSpread_IsTheStandardDeviationOfTheCarriedValues(t *testing.T) {
 //
 // This is the pin the "zero the absent first row" break turns red.
 func TestSpread_AbsenceCarriesAbsence(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSpread_AbsenceCarriesAbsence")()
 	corpus := &testCorpus{name: "spread-degenerate"}
 	q := askOf(t, corpus, "a question", 0)
 

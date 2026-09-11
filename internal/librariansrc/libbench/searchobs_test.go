@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // TestSearchObserver_ForwardsEveryOptionalCapability.
@@ -17,6 +18,7 @@ import (
 // corpus look uncoverable rather than merely unmeasured. Nothing in the type system
 // catches it, so it is caught here: this fails if a capability stops being forwarded.
 func TestSearchObserver_ForwardsEveryOptionalCapability(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchObserver_ForwardsEveryOptionalCapability")()
 	var o librarian.Corpus = &searchObserver{}
 
 	_, isCoverage := o.(librarian.LexicalCoverage)
@@ -54,6 +56,7 @@ func (s *stubCorpus) List(context.Context, string) ([]librarian.Entry, error) {
 // model's, per search; and a document's position is recorded PER SEARCH, so a question whose
 // searches disagree is visible rather than collapsed into its best value.
 func TestSearchObserver_RecordsEachSearchsQueryAndRanks(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchObserver_RecordsEachSearchsQueryAndRanks")()
 	stub := &stubCorpus{paths: [][]string{
 		{"a.md", "comp.md", "b.md"}, // complement 2nd
 		{"comp.md", "a.md"},         // complement 1st

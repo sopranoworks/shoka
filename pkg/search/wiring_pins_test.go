@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -47,6 +48,7 @@ func pinAxis(dims, i int) []float64 {
 //	                      actual  : []string{"a.md","b.md","c.md","d.md","e.md","f.md"}
 //	    Messages: the rows are still the ranking's order
 func TestTheAnswersRowsAreTheRankingsOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheAnswersRowsAreTheRankingsOrder")()
 	const dims = 8
 	paths := []string{"a.md", "b.md", "c.md", "d.md", "e.md", "f.md"}
 
@@ -124,6 +126,7 @@ func TestTheAnswersRowsAreTheRankingsOrder(t *testing.T) {
 // It was pkg/librarian.TruncatePreservingRecency, applied to the answer by two consumers
 // AFTER the path had handed it over. This is the same guarantee where the cut is.
 func TestTheAnswerKeepsTheNewestDocumentWhenItCuts(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheAnswerKeepsTheNewestDocumentWhenItCuts")()
 	corpus := &testCorpus{name: "recency-pin", byTerms: map[string]float64{}}
 	q := askOf(t, corpus, "beacon", 3)
 	c := q.candidates(10, aPool)
@@ -167,6 +170,7 @@ func TestTheAnswerKeepsTheNewestDocumentWhenItCuts(t *testing.T) {
 // So the two facts are pinned together: the bound counts exempt rows, and the reservation
 // covers them.
 func TestABoundedAnswerCountsEveryRowAndStillKeepsTheNewest(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABoundedAnswerCountsEveryRowAndStillKeepsTheNewest")()
 	paths := []string{
 		"2026-01-01-a.md", "2026-01-02-b.md", "2026-01-03-c.md",
 		"2026-01-04-d.md", "2026-07-30-corrective.md",

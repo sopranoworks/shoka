@@ -36,6 +36,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/auth"
 	"github.com/sopranoworks/shoka/pkg/authz"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -217,6 +218,7 @@ var registeredTools = []string{
 
 // TestMCPSurface_TheRegisteredSetIsExactlyThis walks tools/list on the real server.
 func TestMCPSurface_TheRegisteredSetIsExactlyThis(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCPSurface_TheRegisteredSetIsExactlyThis")()
 	got := listedNames(t, surfaceSession(t, librarianConfigured(), ""))
 	sorted := append([]string(nil), got...)
 	sort.Strings(sorted)
@@ -246,6 +248,7 @@ func TestMCPSurface_TheRegisteredSetIsExactlyThis(t *testing.T) {
 // test uses stub tools of the same names, which proves the middleware reorders but
 // not that the middleware is installed HERE, on the real catalogue.
 func TestMCPSurface_TheCoreToolsComeFirstOnTheRealServer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCPSurface_TheCoreToolsComeFirstOnTheRealServer")()
 	got := listedNames(t, surfaceSession(t, librarianConfigured(), ""))
 	require.GreaterOrEqual(t, len(got), 8)
 	assert.Equal(t,
@@ -266,6 +269,7 @@ func TestMCPSurface_TheCoreToolsComeFirstOnTheRealServer(t *testing.T) {
 // classified but registered nowhere is the same drift pointing the other way, and it
 // is how a retired tool's level outlives it.
 func TestMCPSurface_EveryRegisteredToolIsClassifiedAndNothingElseIs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCPSurface_EveryRegisteredToolIsClassifiedAndNothingElseIs")()
 	declared := tools.DeclaredLevels()
 	for _, name := range listedNames(t, surfaceSession(t, librarianConfigured(), "")) {
 		lvl, ok := declared[name]
@@ -333,6 +337,7 @@ var gatedArgs = map[string]map[string]any{
 // a caller's error handling depends on and which no Go-level test of the middleware
 // can see.
 func TestMCPSurface_EveryToolAboveReadRefusesAReadOnlyPrincipal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCPSurface_EveryToolAboveReadRefusesAReadOnlyPrincipal")()
 	cs := surfaceSession(t, librarianConfigured(), "namespace:"+surfaceNS+":r")
 	schemas := schemasOf(t, cs)
 	for name, lvl := range tools.DeclaredLevels() {
@@ -390,6 +395,7 @@ func TestMCPSurface_EveryToolAboveReadRefusesAReadOnlyPrincipal(t *testing.T) {
 // cannot reach, because it hands the handler a fully-formed Go struct in which "absent"
 // and "empty" are the same value.
 func TestMCPSurface_TheGatedToolsValidateTheirArgumentsAtTheWire(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCPSurface_TheGatedToolsValidateTheirArgumentsAtTheWire")()
 	cs := surfaceSession(t, librarianConfigured(), "")
 	schemas := schemasOf(t, cs)
 	for name, extra := range gatedArgs {
@@ -415,6 +421,7 @@ func TestMCPSurface_TheGatedToolsValidateTheirArgumentsAtTheWire(t *testing.T) {
 // happens when the deployment has no model", and it is a different failure shape
 // from every other error this surface produces.
 func TestMCPSurface_AskTheLibrarianWithoutABackend(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCPSurface_AskTheLibrarianWithoutABackend")()
 	cs := surfaceSession(t, &config.Config{}, "")
 	assert.NotContains(t, listedNames(t, cs), "ask_the_librarian")
 
@@ -436,6 +443,7 @@ func TestMCPSurface_AskTheLibrarianWithoutABackend(t *testing.T) {
 // a live gate, which CI cannot run. So of this tool, CI now checks the boundary and
 // does not check the answer, and that division is deliberate rather than accidental.
 func TestMCPSurface_AskTheLibrariansBoundaryNeedsNoModel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMCPSurface_AskTheLibrariansBoundaryNeedsNoModel")()
 	cs := surfaceSession(t, librarianConfigured(), "")
 
 	var tool *mcp.Tool

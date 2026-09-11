@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/configload"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // sample is a representative per-service config struct: nested sections, a
@@ -23,6 +24,7 @@ type sample struct {
 }
 
 func TestDecode_AcceptsValidConfig(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDecode_AcceptsValidConfig")()
 	var cfg sample
 	err := configload.Decode([]byte(`
 server:
@@ -48,6 +50,7 @@ tokens:
 }
 
 func TestDecode_RejectsUnknownTopLevelKey(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDecode_RejectsUnknownTopLevelKey")()
 	var cfg sample
 	err := configload.Decode([]byte(`
 server:
@@ -64,6 +67,7 @@ serverr:            # typo for "server"
 }
 
 func TestDecode_RejectsMisplacedKey(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDecode_RejectsMisplacedKey")()
 	var cfg sample
 	// dump_http is real but belongs under server.debug; one level too high here.
 	err := configload.Decode([]byte(`
@@ -83,6 +87,7 @@ server:
 // error: it leaves the struct at its zero value so the caller's own defaulting
 // and validation run identically to an all-defaults file.
 func TestDecode_EmptyDocumentIsAllDefaults(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDecode_EmptyDocumentIsAllDefaults")()
 	var cfg sample
 	if err := configload.Decode([]byte(""), &cfg); err != nil {
 		t.Fatalf("empty document should decode to all-defaults, got %v", err)
@@ -93,6 +98,7 @@ func TestDecode_EmptyDocumentIsAllDefaults(t *testing.T) {
 }
 
 func TestLoad_ReadsFileAndDecodes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_ReadsFileAndDecodes")()
 	path := filepath.Join(t.TempDir(), "cfg.yaml")
 	if err := os.WriteFile(path, []byte("server:\n  listen: \":7000\"\n"), 0o600); err != nil {
 		t.Fatalf("write temp config: %v", err)
@@ -107,6 +113,7 @@ func TestLoad_ReadsFileAndDecodes(t *testing.T) {
 }
 
 func TestLoad_MissingFileErrors(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_MissingFileErrors")()
 	var cfg sample
 	err := configload.Load(filepath.Join(t.TempDir(), "nope.yaml"), &cfg)
 	if err == nil {

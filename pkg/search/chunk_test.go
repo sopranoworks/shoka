@@ -3,6 +3,7 @@ package search
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,6 +18,7 @@ import (
 // lambda measures no resemblance FOR it and therefore declines it for none, the fusion
 // reads positions, and the reranker reads text.
 func TestAProvisionalCandidateSurvivesEveryStage(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAProvisionalCandidateSurvivesEveryStage")()
 	q := anyQ(t)
 	lex := seatedSet(q)
 	mustSeatNoVector(t, &lex, "just-written.md", 12.0)
@@ -57,6 +59,7 @@ func TestAProvisionalCandidateSurvivesEveryStage(t *testing.T) {
 // supposed to find. The requirement is per pair instead: a candidate no cosine can be
 // taken of carries no redundancy penalty, so it is selected on its relevance.
 func TestMMRDoesNotRefuseASetItCannotFullyMeasure(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMRDoesNotRefuseASetItCannotFullyMeasure")()
 	q := anyQ(t)
 	c := seatedSet(q)
 	mustSeat(t, &c, "has.md", 0.9, unit(1, 0))

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,6 +22,7 @@ func denseSpec(fraction float64, bytes int) Spec {
 // TestASpecWithNoDenseLineGeneratesWhatItDid is the compatibility half: the condition is
 // off by default, so every land and every sweep written before it is byte-identical.
 func TestASpecWithNoDenseLineGeneratesWhatItDid(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestASpecWithNoDenseLineGeneratesWhatItDid")()
 	spec := denseSpec(0, 0)
 	a, err := Generate(spec)
 	require.NoError(t, err)
@@ -34,6 +36,7 @@ func TestASpecWithNoDenseLineGeneratesWhatItDid(t *testing.T) {
 // TestTheDenseLineIsInEveryKindAndInAShareOfIt holds the balance the condition promises:
 // the share is taken WITHIN each kind, so the answering documents carry it too.
 func TestTheDenseLineIsInEveryKindAndInAShareOfIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDenseLineIsInEveryKindAndInAShareOfIt")()
 	c, err := Generate(denseSpec(0.1, 40000))
 	require.NoError(t, err)
 
@@ -59,6 +62,7 @@ func TestTheDenseLineIsInEveryKindAndInAShareOfIt(t *testing.T) {
 // least the requested length, no newline inside it, and made of words the document already
 // used.
 func TestTheDenseLineIsOneLineOfTheDocumentsOwnWords(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDenseLineIsOneLineOfTheDocumentsOwnWords")()
 	const want = 40000
 	c, err := Generate(denseSpec(0.1, want))
 	require.NoError(t, err)
@@ -93,6 +97,7 @@ func TestTheDenseLineIsOneLineOfTheDocumentsOwnWords(t *testing.T) {
 // TestTheDenseLineIsReproducibleFromItsSeed — a land is citable only if the bytes are a
 // function of the seed.
 func TestTheDenseLineIsReproducibleFromItsSeed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDenseLineIsReproducibleFromItsSeed")()
 	a, err := Generate(denseSpec(0.1, 8000))
 	require.NoError(t, err)
 	b, err := Generate(denseSpec(0.1, 8000))
@@ -107,6 +112,7 @@ func TestTheDenseLineIsReproducibleFromItsSeed(t *testing.T) {
 
 // TestADenseLineIsRefusedBySpecOnItsOwn — the two fields are one condition.
 func TestADenseLineIsRefusedBySpecOnItsOwn(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestADenseLineIsRefusedBySpecOnItsOwn")()
 	_, err := Generate(denseSpec(0.1, 0))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "DenseLineBytes")
@@ -121,6 +127,7 @@ func TestADenseLineIsRefusedBySpecOnItsOwn(t *testing.T) {
 //
 // It asserts a RATIO of the line's own bytes and names no endpoint and no limit.
 func TestTheDenseLineIsMostlyPunctuation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDenseLineIsMostlyPunctuation")()
 	c, err := Generate(denseSpec(0.1, 40000))
 	require.NoError(t, err)
 	for _, d := range c.Docs {

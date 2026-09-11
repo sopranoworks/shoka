@@ -3,6 +3,7 @@ package search
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -62,6 +63,7 @@ func named(path string) slotDoc { return slotDoc{path: path} }
 // No document here carries a similarity, which is exactly the condition under which the
 // relevance constraint stands aside — so these assert what they always asserted.
 func TestTheRecencyPlaceFiresOnlyOnAStrictlyNewerOutsider(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRecencyPlaceFiresOnlyOnAStrictlyNewerOutsider")()
 	newest := "reports/2026-12-31-doc.md"
 
 	t.Run("fires when strictly newer outside the places", func(t *testing.T) {
@@ -115,6 +117,7 @@ func TestTheRecencyPlaceFiresOnlyOnAStrictlyNewerOutsider(t *testing.T) {
 //	    Error: Not equal: expected: []string{"…2026-01-01…","…2026-01-02…","…2026-01-03…"}
 //	                      actual  : []string{"…2026-01-01…","…2026-12-31…","…2026-01-03…"}
 func TestTheRecencyPlaceIsNotSpentOnASeatTheJudgeWon(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRecencyPlaceIsNotSpentOnASeatTheJudgeWon")()
 	newest := "reports/2026-12-31-doc.md"
 	corpus := &testCorpus{name: "reading-judge", byMeaning: map[string]Retrieved{}}
 	q := askOf(t, corpus, "a question", 0).Reading(3, nil)
@@ -144,6 +147,7 @@ func TestTheRecencyPlaceIsNotSpentOnASeatTheJudgeWon(t *testing.T) {
 // TestSlotEvicteeIsOnlyAboutRecency pins the choice of which place is spent: the
 // temporally oldest, never the first, ties advancing.
 func TestSlotEvicteeIsOnlyAboutRecency(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSlotEvicteeIsOnlyAboutRecency")()
 	later := func(days []int) func(a, b int) bool {
 		return func(a, b int) bool { return days[a] > days[b] }
 	}
@@ -161,6 +165,7 @@ func TestSlotEvicteeIsOnlyAboutRecency(t *testing.T) {
 // the best cosine IN THIS ANSWER, absent measurement standing aside entirely, and an
 // unscored row inside a scored answer refused.
 func TestSlotEligibilityIsRelativeToTheAnswersBest(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSlotEligibilityIsRelativeToTheAnswersBest")()
 	row := func(sim float64) Match { return Match{Path: "p", Similarity: &sim} }
 	bare := Match{Path: "p"}
 
@@ -197,6 +202,7 @@ func TestSlotEligibilityIsRelativeToTheAnswersBest(t *testing.T) {
 // which is the newest there is and is the honest answer for a document written moments
 // ago. So the filter has no counterpart here, exactly as it has none in C.keptAdditions.
 func TestARowWithNoDateCanStillWinTheRecencyPlace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestARowWithNoDateCanStillWinTheRecencyPlace")()
 	corpus := &testCorpus{name: "undated", byMeaning: map[string]Retrieved{}}
 	// The fixture's rule, stated: an undated document is newer than every dated one,
 	// which is what the corpus answers for a document the record cannot place.
@@ -220,6 +226,7 @@ func TestARowWithNoDateCanStillWinTheRecencyPlace(t *testing.T) {
 // which is every consumer but one: a question that named no read places gets an answer
 // that names none.
 func TestAnAnswerSaysNothingAboutReadingWhenTheCallerReadsNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnAnswerSaysNothingAboutReadingWhenTheCallerReadsNothing")()
 	read, rows := readingOf(t, 0, nil, []slotDoc{
 		dated("2026-01-01"), dated("2026-01-02"), dated("2026-12-31")})
 	require.Empty(t, read)
@@ -229,6 +236,7 @@ func TestAnAnswerSaysNothingAboutReadingWhenTheCallerReadsNothing(t *testing.T) 
 // TestTheRelevanceDistantNewestDoesNotWinThePlace is the 2026-08-06 reproduction, at R: a
 // newer document that is not about the question does not take the place a corrective needs.
 func TestTheRelevanceDistantNewestDoesNotWinThePlace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRelevanceDistantNewestDoesNotWinThePlace")()
 	read, _ := readingOf(t, 3, nil, []slotDoc{
 		datedAt("2026-07-20", 0.646),
 		datedAt("2026-07-21", 0.640),

@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,6 +26,7 @@ storage:
 // line in the librarian block is now a strict-decode error — the guardrail telling the
 // operator the secret belongs in the environment, not the config.
 func TestLLM_APIKeyLineRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLLM_APIKeyLineRejected")()
 	_, err := loadYAML(t, llmBaseYAML+`
 librarian:
   provider: anthropic
@@ -38,6 +40,7 @@ librarian:
 // TestLLM_ConfiguredLoads: a valid librarian block (provider + model, no key, no
 // base_url) loads cleanly and is configured.
 func TestLLM_ConfiguredLoads(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLLM_ConfiguredLoads")()
 	cfg, err := loadYAML(t, llmBaseYAML+`
 librarian:
   provider: openai
@@ -51,6 +54,7 @@ librarian:
 
 // TestLLM_ModelRequired: provider set but model empty is a config error.
 func TestLLM_ModelRequired(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLLM_ModelRequired")()
 	_, err := loadYAML(t, llmBaseYAML+`
 librarian:
   provider: anthropic
@@ -61,6 +65,7 @@ librarian:
 
 // TestLLM_UnknownProvider: an unknown provider is a config error.
 func TestLLM_UnknownProvider(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLLM_UnknownProvider")()
 	_, err := loadYAML(t, llmBaseYAML+`
 librarian:
   provider: cohere
@@ -72,6 +77,7 @@ librarian:
 
 // TestLLM_GeminiProviderLoads: gemini is a known provider and validates.
 func TestLLM_GeminiProviderLoads(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLLM_GeminiProviderLoads")()
 	cfg, err := loadYAML(t, llmBaseYAML+`
 librarian:
   provider: gemini
@@ -84,6 +90,7 @@ librarian:
 
 // TestLLM_AbsentIsNotConfigured: no librarian block ⇒ not configured, loads fine.
 func TestLLM_AbsentIsNotConfigured(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLLM_AbsentIsNotConfigured")()
 	cfg, err := loadYAML(t, llmBaseYAML)
 	require.NoError(t, err)
 	assert.False(t, cfg.Librarian.IsConfigured())
@@ -107,6 +114,7 @@ func TestLLM_AbsentIsNotConfigured(t *testing.T) {
 // measured rather than assumed; TestTheCeilingIsSizedByTheCallersPatience holds the
 // reasoning, and this test holds only "the default is applied".
 func TestTheGenerationsCeilingHasADefaultNobodyHasToChoose(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheGenerationsCeilingHasADefaultNobodyHasToChoose")()
 	const want = 90 * time.Second
 
 	t.Run("absent", func(t *testing.T) {
@@ -175,6 +183,7 @@ librarian:
 // the FIRST-BYTE timer and not the longer idle window that binds. When either
 // changes, this test is where the change has to be argued.
 func TestTheCeilingIsSizedByTheCallersPatience(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheCeilingIsSizedByTheCallersPatience")()
 	got := defaultLibrarianRequestTimeout.Std()
 
 	assert.GreaterOrEqual(t, got, callerFirstByteTimeout,

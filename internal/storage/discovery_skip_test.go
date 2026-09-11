@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 // for a project. Without this guard the lost+found area would be discovered as a
 // bogus project, fail git.PlainOpen, and be marked dangerous.
 func TestDiscoverProjects_SkipsDotPrefixedProjectDirs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiscoverProjects_SkipsDotPrefixedProjectDirs")()
 	dir := t.TempDir()
 	s, err := NewFSGitStorage(dir)
 	if err != nil {
@@ -49,6 +51,7 @@ func TestDiscoverProjects_SkipsDotPrefixedProjectDirs(t *testing.T) {
 // path then rejected ("invalid project name"). The ListProjects assertion below FAILS
 // against the pre-fix code (which listed every entry.IsDir()).
 func TestListProjects_ExcludesNonProjectEntries(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListProjects_ExcludesNonProjectEntries")()
 	dir := t.TempDir()
 	s, err := NewFSGitStorage(dir)
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
@@ -13,6 +14,7 @@ import (
 // the fixed email/scope; /auth/invite/redeem creates the scoped account, establishes
 // the session, and is single-use.
 func TestInviteRedeem_Flow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInviteRedeem_Flow")()
 	h, us := newTestHandler(t, true)
 	ph, _ := userstore.HashPassword("pw")
 	_ = us.CreateFirstAdmin(&userstore.UserRecord{Email: "admin@x.com", PasswordHash: ph})
@@ -56,6 +58,7 @@ func TestInviteRedeem_Flow(t *testing.T) {
 }
 
 func TestInviteRedeem_InvalidCode(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInviteRedeem_InvalidCode")()
 	h, _ := newTestHandler(t, true)
 	rec := postJSON(t, h, "/auth/invite/redeem", inviteRedeemRequest{Code: "nope", DisplayName: "X", Password: "passw0rd1"})
 	if rec.Code != http.StatusBadRequest {

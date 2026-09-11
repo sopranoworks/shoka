@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,6 +23,7 @@ import (
 // an estimate. It is `Equal` rather than `InDelta` for the same reason: there is nothing
 // left to be approximately right about.
 func TestDeriveMaxBytes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeriveMaxBytes")()
 	// A local runtime with nothing to say — no asker, no stable name — rests at the RESTING
 	// width: the widest limit the repository documents. This line asserted 2048 until
 	// 2026-09-06, the constant `fallbackMaxTokens`, whose provenance was one backend's
@@ -41,6 +43,7 @@ func TestDeriveMaxBytes(t *testing.T) {
 }
 
 func TestDeriveModelIdentity(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeriveModelIdentity")()
 	// Official — base_url omitted (SDK default): name is a stable identifier, no digest.
 	id, kind := deriveModelIdentity(&VectorIndexConfig{Model: "text-embedding-3-large"})
 	assert.Equal(t, "official", kind)
@@ -79,6 +82,7 @@ func TestDeriveModelIdentity(t *testing.T) {
 }
 
 func TestBuildConditionsFirstDiff(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBuildConditionsFirstDiff")()
 	base := BuildConditions{
 		SchemaVersion: "2", Model: "m", Dimensions: 768, Provider: "openai",
 		BaseURL: "u", ChunkerVersion: 1, MaxBytes: 5500, EmbedInputVersion: 1, ModelIdentity: "id",

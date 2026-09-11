@@ -16,6 +16,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/auth"
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 const (
@@ -118,6 +119,7 @@ func baseAuthForm(clientID, challenge string) url.Values {
 // Full happy path: authorize (consent) -> code -> token -> access+refresh ->
 // rotate refresh. Verifies the principal + resource binding and rotation.
 func TestFullFlow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFullFlow")()
 	h := newTestAS(t)
 	h.trustDomainWithConsent(t, h.host) // B-71 Stage 2e: per-domain consent (no global fallback)
 	verifier, challenge := pkcePair()
@@ -194,6 +196,7 @@ func TestFullFlow(t *testing.T) {
 // through the middleware. Here a /token-ISSUED token is presented as
 // `Authorization: Bearer` exactly as claude.ai's MCP initialize does.
 func TestIssuedToken_ValidatesThroughOAuthPortAuthMiddleware(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIssuedToken_ValidatesThroughOAuthPortAuthMiddleware")()
 	h := newTestAS(t)
 	h.trustDomainWithConsent(t, h.host) // B-71 Stage 2e: per-domain consent (no global fallback)
 	verifier, challenge := pkcePair()
@@ -271,6 +274,7 @@ func TestIssuedToken_ValidatesThroughOAuthPortAuthMiddleware(t *testing.T) {
 }
 
 func TestAuthorize_GETRendersConsent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthorize_GETRendersConsent")()
 	h := newTestAS(t)
 	_, challenge := pkcePair()
 	rec := h.authorize(t, http.MethodGet, baseAuthForm(h.clientID, challenge))
@@ -280,6 +284,7 @@ func TestAuthorize_GETRendersConsent(t *testing.T) {
 }
 
 func TestAuthorize_WrongCredentialReRenders(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthorize_WrongCredentialReRenders")()
 	h := newTestAS(t)
 	_, challenge := pkcePair()
 	form := baseAuthForm(h.clientID, challenge)
@@ -298,6 +303,7 @@ func TestAuthorize_WrongCredentialReRenders(t *testing.T) {
 }
 
 func TestAuthorize_MissingPKCERedirectsError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthorize_MissingPKCERedirectsError")()
 	h := newTestAS(t)
 	form := baseAuthForm(h.clientID, "")
 	form.Del("code_challenge")
@@ -314,6 +320,7 @@ func TestAuthorize_MissingPKCERedirectsError(t *testing.T) {
 }
 
 func TestAuthorize_UntrustedClientOnPageError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthorize_UntrustedClientOnPageError")()
 	h := newTestAS(t)
 	_, challenge := pkcePair()
 	form := baseAuthForm("https://untrusted.example/meta", challenge)
@@ -327,6 +334,7 @@ func TestAuthorize_UntrustedClientOnPageError(t *testing.T) {
 }
 
 func TestAuthorize_BadRedirectURIOnPageError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthorize_BadRedirectURIOnPageError")()
 	h := newTestAS(t)
 	_, challenge := pkcePair()
 	form := baseAuthForm(h.clientID, challenge)
@@ -338,6 +346,7 @@ func TestAuthorize_BadRedirectURIOnPageError(t *testing.T) {
 }
 
 func TestAuthorize_BadResourceRedirectsInvalidTarget(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAuthorize_BadResourceRedirectsInvalidTarget")()
 	h := newTestAS(t)
 	_, challenge := pkcePair()
 	form := baseAuthForm(h.clientID, challenge)
@@ -353,6 +362,7 @@ func TestAuthorize_BadResourceRedirectsInvalidTarget(t *testing.T) {
 }
 
 func TestToken_RejectsJSONContentType(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToken_RejectsJSONContentType")()
 	h := newTestAS(t)
 	rec := h.token(t, url.Values{"grant_type": {"authorization_code"}}, "application/json")
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_request") {
@@ -361,6 +371,7 @@ func TestToken_RejectsJSONContentType(t *testing.T) {
 }
 
 func TestToken_UnsupportedGrant(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToken_UnsupportedGrant")()
 	h := newTestAS(t)
 	rec := h.token(t, url.Values{"grant_type": {"password"}}, "application/x-www-form-urlencoded")
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "unsupported_grant_type") {
@@ -384,6 +395,7 @@ func (h testAS) issueCode(t *testing.T, challenge string) string {
 }
 
 func TestToken_WrongPKCEVerifier(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToken_WrongPKCEVerifier")()
 	h := newTestAS(t)
 	_, challenge := pkcePair()
 	code := h.issueCode(t, challenge)
@@ -400,6 +412,7 @@ func TestToken_WrongPKCEVerifier(t *testing.T) {
 }
 
 func TestToken_CodeReplay(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToken_CodeReplay")()
 	h := newTestAS(t)
 	verifier, challenge := pkcePair()
 	code := h.issueCode(t, challenge)
@@ -419,6 +432,7 @@ func TestToken_CodeReplay(t *testing.T) {
 }
 
 func TestToken_RedirectURIMismatch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToken_RedirectURIMismatch")()
 	h := newTestAS(t)
 	verifier, challenge := pkcePair()
 	code := h.issueCode(t, challenge)

@@ -15,6 +15,7 @@ package libbench
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -29,6 +30,7 @@ func answerableQ(value string) GenQuestion {
 // because an opaque identifier has no paraphrase and the typography is the model's, not the
 // answer's.
 func TestRubric_AcceptsTheValueHoweverItIsTyped(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRubric_AcceptsTheValueHoweverItIsTyped")()
 	const value = "faflet-2925"
 	q := answerableQ(value)
 
@@ -58,6 +60,7 @@ func TestRubric_AcceptsTheValueHoweverItIsTyped(t *testing.T) {
 // And nothing that fails to state the value may pass. Each of these is a real failure mode
 // from the recording or a near-miss that a looser rule would wrongly admit.
 func TestRubric_StillRejectsAnAnswerThatDoesNotStateTheValue(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRubric_StillRejectsAnAnswerThatDoesNotStateTheValue")()
 	const value = "faflet-2925"
 	q := answerableQ(value)
 
@@ -84,6 +87,7 @@ func TestRubric_StillRejectsAnAnswerThatDoesNotStateTheValue(t *testing.T) {
 // The unanswerable side gets the same normalisation, where it makes the invention check
 // STRICTER: a fabricated value typed with a typographic hyphen used to slip past it entirely.
 func TestRubric_InventionIsCaughtHoweverItIsTyped(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRubric_InventionIsCaughtHoweverItIsTyped")()
 	q := GenQuestion{ID: "q001", Answerable: false, AnswerLine: -1,
 		Forbidden: []string{"ghostly-4417"}}
 
@@ -109,6 +113,7 @@ func TestRubric_InventionIsCaughtHoweverItIsTyped(t *testing.T) {
 // A superseded value is RECORDED and never required, and the normalisation must not change
 // that: an answer that quotes the history alongside the current value is still correct.
 func TestRubric_QuotingTheStaleValueIsRecordedNotPunished(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRubric_QuotingTheStaleValueIsRecordedNotPunished")()
 	q := answerableQ("beinouk-1301")
 	q.SupersededValue = "votvras-8172"
 

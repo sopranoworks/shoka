@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -41,6 +42,7 @@ import (
 // The path is dateless on purpose: a date would allocate its normalized label, which is
 // the parse's own product and not the reference's cost.
 func TestAReferenceCostsNothingWhereItDoesNotEscape(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAReferenceCostsNothingWhereItDoesNotEscape")()
 	got := testing.AllocsPerRun(200, func() {
 		if NewFileRef("notes.md").Path() == "" {
 			t.Fatal("the reference names nothing")
@@ -54,6 +56,7 @@ func TestAReferenceCostsNothingWhereItDoesNotEscape(t *testing.T) {
 // so "not yet examined" is not a representable state of the type. The mechanical half
 // (that answering cannot re-parse) is TestTheParseHappensOnlyAtConstruction.
 func TestDatelessIsAnAnswerAndTheZeroValueIsIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDatelessIsAnAnswerAndTheZeroValueIsIt")()
 	f := NewFileRef("notes.md")
 	d, ok := f.Date()
 	require.False(t, ok)
@@ -79,6 +82,7 @@ func TestDatelessIsAnAnswerAndTheZeroValueIsIt(t *testing.T) {
 // carry a reference through, because a resolved chunk IS the stored chunk the record
 // read produced.
 func TestTheConstructorsCarryTheReferenceNotACopy(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheConstructorsCarryTheReferenceNotACopy")()
 	f := NewFileRef("2026-08-15-a.md")
 	v := mustVec([]float64{1, 2})
 	stored, err := NewStoredChunk(f, 0, Span{EndLine: 1, EndByte: 8}, []Window{{Vec: v}}, "", false)
@@ -109,6 +113,7 @@ func TestTheConstructorsCarryTheReferenceNotACopy(t *testing.T) {
 // two facts, Date cannot re-parse: it has nothing to call. The rule is pinned the way
 // the entry anchors pin theirs — by the sources, not by inspection of a profile.
 func TestTheParseHappensOnlyAtConstruction(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheParseHappensOnlyAtConstruction")()
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(".")
 	require.NoError(t, err)

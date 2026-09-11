@@ -10,6 +10,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
 	"github.com/sopranoworks/shoka/pkg/userstore"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -31,6 +32,7 @@ func testUserStore(t *testing.T) *userstore.Store {
 // scoped principal is denied by the stage-2 gate), the list omits the calling admin
 // (self), and the self-guard refuses removing one's own account.
 func TestWSUI_AdminOps_GatedAndSelfOmitted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AdminOps_GatedAndSelfOmitted")()
 	m, _, _ := newSharedCenterManager(t)
 	us := testUserStore(t)
 	m.SetUserStore(us)
@@ -84,6 +86,7 @@ func TestWSUI_AdminOps_GatedAndSelfOmitted(t *testing.T) {
 // TestWSUI_AdminSetUserEnabled_SelfGuard: an admin cannot disable their own account
 // (the server-side self-guard, defence in depth on top of self being omitted from the list).
 func TestWSUI_AdminSetUserEnabled_SelfGuard(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AdminSetUserEnabled_SelfGuard")()
 	m, _, _ := newSharedCenterManager(t)
 	us := testUserStore(t)
 	m.SetUserStore(us)
@@ -109,6 +112,7 @@ func TestWSUI_AdminSetUserEnabled_SelfGuard(t *testing.T) {
 // flag, drops their live UI sessions, and revokes their OAuth/MCP token series — leaving
 // an unrelated user's tokens untouched (the immediate-lockout decision, B-28).
 func TestWSUI_AdminSetUserEnabled_DisableRevokesSessionsAndOAuth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AdminSetUserEnabled_DisableRevokesSessionsAndOAuth")()
 	m, _, _ := newSharedCenterManager(t)
 	us := testUserStore(t)
 	m.SetUserStore(us)
@@ -153,6 +157,7 @@ func TestWSUI_AdminSetUserEnabled_DisableRevokesSessionsAndOAuth(t *testing.T) {
 // TestWSUI_AdminRemoveUser_RevokesOAuth: deleting a user (the existing path) now also
 // revokes their OAuth/MCP token series — the cross-store gap the investigation found.
 func TestWSUI_AdminRemoveUser_RevokesOAuth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AdminRemoveUser_RevokesOAuth")()
 	m, _, _ := newSharedCenterManager(t)
 	us := testUserStore(t)
 	m.SetUserStore(us)
@@ -189,6 +194,7 @@ func TestWSUI_AdminRemoveUser_RevokesOAuth(t *testing.T) {
 // TestWSUI_AdminInviteLifecycle: a super-user creates an invite (code returned) and
 // it appears in the list; revoke removes it.
 func TestWSUI_AdminInviteLifecycle(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AdminInviteLifecycle")()
 	m, _, _ := newSharedCenterManager(t)
 	us := testUserStore(t)
 	m.SetUserStore(us)
@@ -228,6 +234,7 @@ func TestWSUI_AdminInviteLifecycle(t *testing.T) {
 // TestWSUI_GetProjects_FilteredByScope: GET_PROJECTS is filtered to the principal's
 // granted namespaces; a super-user sees all.
 func TestWSUI_GetProjects_FilteredByScope(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_GetProjects_FilteredByScope")()
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("foo", "p1"); err != nil {
 		t.Fatal(err)

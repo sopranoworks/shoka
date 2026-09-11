@@ -3,11 +3,13 @@ package config
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestClassifier_AbsentIsDisabled(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifier_AbsentIsDisabled")()
 	cfg, err := loadYAML(t, llmBaseYAML+`
 librarian:
   provider: openai
@@ -18,6 +20,7 @@ librarian:
 }
 
 func TestClassifier_EnabledLoads(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifier_EnabledLoads")()
 	cfg, err := loadYAML(t, llmBaseYAML+`
 librarian:
   provider: openai
@@ -34,6 +37,7 @@ librarian:
 }
 
 func TestClassifier_EnabledMissingEmbeddingModel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifier_EnabledMissingEmbeddingModel")()
 	_, err := loadYAML(t, llmBaseYAML+`
 librarian:
   provider: openai
@@ -46,6 +50,7 @@ librarian:
 }
 
 func TestClassifier_ProviderDefaultsToParent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifier_ProviderDefaultsToParent")()
 	cfg, err := loadYAML(t, llmBaseYAML+`
 librarian:
   provider: openai
@@ -59,6 +64,7 @@ librarian:
 }
 
 func TestClassifier_ExplicitProviderOverridesParent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifier_ExplicitProviderOverridesParent")()
 	cfg, err := loadYAML(t, llmBaseYAML+`
 librarian:
   provider: gemini
@@ -73,6 +79,7 @@ librarian:
 }
 
 func TestClassifier_AnthropicProviderRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifier_AnthropicProviderRejected")()
 	_, err := loadYAML(t, llmBaseYAML+`
 librarian:
   provider: anthropic
@@ -86,6 +93,7 @@ librarian:
 }
 
 func TestClassifier_DisabledSkipsValidation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifier_DisabledSkipsValidation")()
 	cfg, err := loadYAML(t, llmBaseYAML+`
 librarian:
   provider: openai
@@ -103,6 +111,7 @@ librarian:
 // carrying no dependency on pkg/librarian — and a negative value is a load error that
 // names the key.
 func TestClassifier_InFlightIsAKeyAndNegativeIsRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifier_InFlightIsAKeyAndNegativeIsRejected")()
 	cfg, err := loadYAML(t, llmBaseYAML+`
 librarian:
   provider: openai

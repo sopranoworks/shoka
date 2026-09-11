@@ -22,9 +22,11 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func TestRowProvenanceCrossesIntoTheHit(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRowProvenanceCrossesIntoTheHit")()
 	lex, sim := 3.5, 0.75
 	chunk, window := 11, 700
 	rows := []storage.SearchMatch{
@@ -67,6 +69,7 @@ func TestRowProvenanceCrossesIntoTheHit(t *testing.T) {
 // TestRowProvenanceIsAbsentWhenTheCorpusHasNone: an empty Match is a corpus with no such
 // notion, and it is not a retrieval named "".
 func TestRowProvenanceIsAbsentWhenTheCorpusHasNone(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRowProvenanceIsAbsentWhenTheCorpusHasNone")()
 	hits := hitsFromMatches([]storage.SearchMatch{{Path: "a.md", Snippet: "x"}})
 	require.Len(t, hits, 1)
 	assert.Empty(t, hits[0].Match)

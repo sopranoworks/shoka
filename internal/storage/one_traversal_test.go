@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,6 +46,7 @@ var scanLoops = []string{"vectorSearchChunks", "chunkVecsForPath"}
 
 // TestTheScanComputesNoNorm is the caller-side half of the stored-norm anchor.
 func TestTheScanComputesNoNorm(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheScanComputesNoNorm")()
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "vector_store.go", nil, 0)
 	require.NoError(t, err)
@@ -115,6 +117,7 @@ func TestTheScanComputesNoNorm(t *testing.T) {
 // change to either side shows up as a disagreement rather than as two tests that were
 // updated together.
 func TestTheScanReturnsWhatRecomputingTheNormWouldReturn(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheScanReturnsWhatRecomputingTheNormWouldReturn")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 

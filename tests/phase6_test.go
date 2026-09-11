@@ -12,6 +12,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/internal/webhooks"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,6 +43,7 @@ func wireWebhook(s *storage.FSGitStorage, n *webhooks.Notifier) {
 }
 
 func TestPhase6_WriteEmitsWebhook(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPhase6_WriteEmitsWebhook")()
 	s := newConcreteStorage(t)
 	ctx := context.Background()
 
@@ -78,6 +80,7 @@ func TestPhase6_WriteEmitsWebhook(t *testing.T) {
 }
 
 func TestPhase6_WebhookFailureDoesNotFailWrite(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPhase6_WebhookFailureDoesNotFailWrite")()
 	s := newConcreteStorage(t)
 	ctx := context.Background()
 

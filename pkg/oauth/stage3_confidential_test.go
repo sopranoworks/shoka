@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/authz"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // B-71 Stage 3 — confidential-client (Client ID + Secret) auth at /token, REQUIRED IN ADDITION to
@@ -61,6 +62,7 @@ func (h testAS) tokenBasic(t *testing.T, clientID, secret string, form url.Value
 }
 
 func TestStage3_ConfidentialTokenAuth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStage3_ConfidentialTokenAuth")()
 	t.Run("client_secret_post + PKCE authenticates and issues with the pre-issued scope", func(t *testing.T) {
 		h := newTestAS(t)
 		clientID, secret := h.issueConfidential(t, "namespace:foo:r", time.Hour)
@@ -173,6 +175,7 @@ func TestStage3_ConfidentialTokenAuth(t *testing.T) {
 // ignored the entry scope (issued "*"), the token would be all-access and "bar" would be allowed —
 // this test would fail.
 func TestStage3_ConfidentialScopeEnforced(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStage3_ConfidentialScopeEnforced")()
 	h := newTestAS(t)
 	clientID, secret := h.issueConfidential(t, "namespace:foo:r", time.Hour)
 	code, verifier := h.confidentialCode(t, clientID)

@@ -6,11 +6,13 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // #6 (MCP gate) — namespace_health is admin-somewhere (any admin may read, filtered);
 // namespace_recover project-level needs admin on the target namespace (the AuthzMiddleware).
 func TestNamespaceHealth_Gate(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNamespaceHealth_Gate")()
 	// namespace_health: global admin target ⇒ "admin somewhere".
 	if reached, _ := runGate(t, "*", "namespace_health", "{}"); !reached {
 		t.Error("super-user must read namespace_health")
@@ -57,6 +59,7 @@ func (f *fakeNSRecoverer) AdoptForeign(ns, proj string) error {
 // #6 (MCP handler) — whole-namespace recovery actions (empty project) are SUPER-USER only;
 // the handler tightens beyond the middleware's namespace-targeted admin.
 func TestNamespaceRecover_NamespaceLevelSuperUserOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNamespaceRecover_NamespaceLevelSuperUserOnly")()
 	ctxOf := func(scope string) context.Context {
 		return auth.WithPrincipal(context.Background(), auth.Principal{Scope: scope})
 	}

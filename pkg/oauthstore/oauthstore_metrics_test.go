@@ -1,6 +1,7 @@
 package oauthstore
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"testing"
 	"time"
 )
@@ -11,6 +12,7 @@ import (
 // rotations), and revocations (actual deletions, not the idempotent no-op).
 
 func TestOAuthMetrics_TokensIssuedCountsFirstIssueNotRotation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOAuthMetrics_TokensIssuedCountsFirstIssueNotRotation")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	p := Principal{Name: "Op", Email: "op@example.test"}
@@ -42,6 +44,7 @@ func TestOAuthMetrics_TokensIssuedCountsFirstIssueNotRotation(t *testing.T) {
 }
 
 func TestOAuthMetrics_RevocationsCountActualDeletionsOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOAuthMetrics_RevocationsCountActualDeletionsOnly")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	p := Principal{Name: "Op", Email: "op@example.test"}
@@ -74,6 +77,7 @@ func TestOAuthMetrics_RevocationsCountActualDeletionsOnly(t *testing.T) {
 }
 
 func TestOAuthMetrics_ActiveConnectionsTracksLiveSet(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOAuthMetrics_ActiveConnectionsTracksLiveSet")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	p := Principal{Name: "Op", Email: "op@example.test"}
@@ -106,6 +110,7 @@ func TestOAuthMetrics_ActiveConnectionsTracksLiveSet(t *testing.T) {
 // A nil *Store (the OAuth-disabled shape) is safe to call — defence-in-depth, even
 // though cmd/shoka drops a nil store before boxing it as a metrics extra.
 func TestOAuthMetrics_NilReceiverSafe(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOAuthMetrics_NilReceiverSafe")()
 	var s *Store
 	if got := s.OAuthActiveConnections(); got != 0 {
 		t.Fatalf("nil store active: want 0, got %d", got)

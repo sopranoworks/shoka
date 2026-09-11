@@ -30,6 +30,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,6 +46,7 @@ func (s singleOnly) Embed(ctx context.Context, text string) (*vector.EvaluationV
 }
 
 func TestEmbedBatchIdentity(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBatchIdentity")()
 	if os.Getenv("SHOKA_EMBIDENT") == "" {
 		t.Skip("SHOKA_EMBIDENT unset — live batch-identity check, not part of the gate")
 	}

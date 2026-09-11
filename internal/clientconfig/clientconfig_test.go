@@ -2,6 +2,7 @@ package clientconfig
 
 import (
 	"errors"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"testing"
@@ -26,6 +27,7 @@ func withTempConfigHome(t *testing.T) string {
 }
 
 func TestSaveLoadRoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSaveLoadRoundTrip")()
 	withTempConfigHome(t)
 	in := &Config{
 		Endpoint:         "https://example.invalid/mcp",
@@ -46,6 +48,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 }
 
 func TestSaveUsesRestrictivePerms(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSaveUsesRestrictivePerms")()
 	withTempConfigHome(t)
 	if err := Save("prod", &Config{Endpoint: "https://example.invalid/mcp", Token: "t"}); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -68,6 +71,7 @@ func TestSaveUsesRestrictivePerms(t *testing.T) {
 }
 
 func TestLoadMissingIsNotExist(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoadMissingIsNotExist")()
 	withTempConfigHome(t)
 	_, err := Load("prod")
 	if err == nil {
@@ -79,6 +83,7 @@ func TestLoadMissingIsNotExist(t *testing.T) {
 }
 
 func TestEnvironmentsAreIsolated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEnvironmentsAreIsolated")()
 	withTempConfigHome(t)
 	if err := Save("a", &Config{Endpoint: "https://a.invalid/mcp", Token: "ta"}); err != nil {
 		t.Fatalf("Save a: %v", err)
@@ -100,6 +105,7 @@ func TestEnvironmentsAreIsolated(t *testing.T) {
 }
 
 func TestEmptyEnvironmentDefaults(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmptyEnvironmentDefaults")()
 	withTempConfigHome(t)
 	if err := Save("", &Config{Endpoint: "https://example.invalid/mcp", Token: "t"}); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -115,6 +121,7 @@ func TestEmptyEnvironmentDefaults(t *testing.T) {
 }
 
 func TestInvalidEnvironmentRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInvalidEnvironmentRejected")()
 	withTempConfigHome(t)
 	for _, bad := range []string{"a/b", "..", ".", `a\b`} {
 		if _, err := Path(bad); err == nil {

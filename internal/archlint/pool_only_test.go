@@ -40,6 +40,7 @@ package archlint
 // which measure the peak at a stand-in through the constructors.
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"go/ast"
 	"go/token"
 	"sort"
@@ -175,6 +176,7 @@ func namesAnInferencePath(lits []string) bool {
 
 // TestNoInferenceRequestIsIssuedOutsideAPoolWorker is the rule, in its three parts.
 func TestNoInferenceRequestIsIssuedOutsideAPoolWorker(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoInferenceRequestIsIssuedOutsideAPoolWorker")()
 	var offenders []string
 	offend := func(rel string, pos token.Pos, fset *token.FileSet, what string) {
 		offenders = append(offenders, rel+": "+what)

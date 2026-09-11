@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -48,6 +49,7 @@ func dbContainsRaw(t *testing.T, s *Store, raw string) bool {
 // appears anywhere at rest, but their hashes do (as the bucket keys). RED proof: revert
 // putSeriesTx/NewSeries to store the raw handle → the raw token is found in the db → fail.
 func TestHashAtRest_StoredValueIsHashNotRawToken(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHashAtRest_StoredValueIsHashNotRawToken")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	rec, err := s.NewSeries("https://c/meta", Principal{Name: "Op"}, "res", "*", "", now, accessTTL, refreshTTL)
@@ -92,6 +94,7 @@ func TestHashAtRest_StoredValueIsHashNotRawToken(t *testing.T) {
 // RED proof: break the hashing on the lookup side (look up by the raw handle) → a valid
 // raw token no longer resolves → fail.
 func TestHashAtRest_LookupAndRotateByRawToken(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHashAtRest_LookupAndRotateByRawToken")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	rec, err := s.NewSeries("https://c/meta", Principal{Name: "Op"}, "res", "*", "", now, accessTTL, refreshTTL)
@@ -126,6 +129,7 @@ func TestHashAtRest_LookupAndRotateByRawToken(t *testing.T) {
 // TestHashAtRest_CodeStoredHashed: an authorization code is keyed by its hash; the raw
 // code is not at rest; it is consumable once by the raw value (TakeCode hashes it).
 func TestHashAtRest_CodeStoredHashed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHashAtRest_CodeStoredHashed")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	code, err := NewHandle()
@@ -196,6 +200,7 @@ func seedOldLayoutSeries(t *testing.T, s *Store, rec oldSeriesJSON) {
 // migration, and asserts: no raw token remains at rest, the series still resolve by their
 // raw tokens, the DCR clients bucket is UNTOUCHED, and re-running the migration is a no-op.
 func TestHashAtRest_MigrationReKeysOldLayout(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHashAtRest_MigrationReKeysOldLayout")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 

@@ -11,6 +11,7 @@ package libbench
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,6 +19,7 @@ import (
 // have: a recorded seed reproduces a run exactly, and one seed does not select the same
 // position in every family.
 func TestTheDrawIsReplayableAndSpreadsOverTheFamily(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDrawIsReplayableAndSpreadsOverTheFamily")()
 	c := Cases["smoke"]
 	fam := QuestionFamily(c)
 	require.Greater(t, len(fam), 1)
@@ -58,6 +60,7 @@ func TestTheDrawIsReplayableAndSpreadsOverTheFamily(t *testing.T) {
 // TestAFailedQuestionBecomesATestCase is §10's own pin: a failure is recorded, the record
 // survives a reload, it is idempotent, and it comes back as a member of the case's family.
 func TestAFailedQuestionBecomesATestCase(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAFailedQuestionBecomesATestCase")()
 	dir := t.TempDir()
 
 	held, err := LoadRegressions(dir)

@@ -31,10 +31,12 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
 func TestDiagElementAmbiguityOverTheDownloadedHaystack(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiagElementAmbiguityOverTheDownloadedHaystack")()
 	ctx := context.Background()
 	ran := 0
 	for _, name := range libbench.CaseNames() {
@@ -75,6 +77,7 @@ func TestDiagElementAmbiguityOverTheDownloadedHaystack(t *testing.T) {
 //
 //	TMPDIR=<where the cache is> go test ./internal/librariansrc/ -run TestDiagSubjectReachOverTheDownloadedHaystack -v
 func TestDiagSubjectReachOverTheDownloadedHaystack(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiagSubjectReachOverTheDownloadedHaystack")()
 	cached, what := libbench.DatasetCached()
 	if !cached {
 		t.Fatalf("NOT RUN, and a check that could not run is not a check that passed.\n"+
@@ -140,6 +143,7 @@ func TestDiagSubjectReachOverTheDownloadedHaystack(t *testing.T) {
 //
 //	TMPDIR=<where the cache is> go test ./internal/librariansrc/ -run TestDiagSubjectReachOnBothRoutesOverTheDownloadedHaystack -v
 func TestDiagSubjectReachOnBothRoutesOverTheDownloadedHaystack(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiagSubjectReachOnBothRoutesOverTheDownloadedHaystack")()
 	cached, what := libbench.DatasetCached()
 	if !cached {
 		t.Fatalf("NOT RUN, and a check that could not run is not a check that passed.\n"+

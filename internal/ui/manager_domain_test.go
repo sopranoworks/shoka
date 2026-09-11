@@ -9,6 +9,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -41,6 +42,7 @@ func decodeDomainList(t *testing.T, resp uiws.WSMessage) uiws.DomainListPayload 
 // ops. The 2026-06-20 model: a domain is created with NO consent; the operator GENERATES a
 // plaintext consent value that is returned + listed (operator-readable, intentionally).
 func TestWSUI_DomainCRUD(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_DomainCRUD")()
 	conn := newOAuthManager(t, "", realOAuthStore(t))
 
 	// CREATE with TTL, no consent.
@@ -116,6 +118,7 @@ func TestWSUI_DomainCRUD(t *testing.T) {
 // TestWSUI_DomainDeleteRevokesTokens: deleting a domain revokes its live tokens (the stated
 // Stage 2d policy) — the CIMD/DCR series under it are cut; a self-issued series is untouched.
 func TestWSUI_DomainDeleteRevokesTokens(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_DomainDeleteRevokesTokens")()
 	store := realOAuthStore(t)
 	now := time.Now()
 	p := oauthstore.Principal{Name: "Op", Email: "op@example.test"}
@@ -146,6 +149,7 @@ func TestWSUI_DomainDeleteRevokesTokens(t *testing.T) {
 // TestWSUI_OAuthListGroupsByDomain: each connection is tagged with the trusted-domain entry it
 // groups under; a self-issued connection has an empty domain (the separate section).
 func TestWSUI_OAuthListGroupsByDomain(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthListGroupsByDomain")()
 	store := realOAuthStore(t)
 	now := time.Now()
 	p := oauthstore.Principal{Name: "Op", Email: "op@example.test"}
@@ -177,6 +181,7 @@ func TestWSUI_OAuthListGroupsByDomain(t *testing.T) {
 
 // TestWSUI_DomainCreateWithScope: creating a domain with a custom scope stores it.
 func TestWSUI_DomainCreateWithScope(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_DomainCreateWithScope")()
 	conn := newOAuthManager(t, "", realOAuthStore(t))
 	resp := roundTrip(t, conn, uiws.MsgDomainCreate,
 		`{"domain":"scoped.example","scope":"myns:myproj:rw"}`)
@@ -196,6 +201,7 @@ func TestWSUI_DomainCreateWithScope(t *testing.T) {
 
 // TestWSUI_DomainScopeChangeRevokesTokens: changing the scope on a domain revokes its live tokens.
 func TestWSUI_DomainScopeChangeRevokesTokens(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_DomainScopeChangeRevokesTokens")()
 	store := realOAuthStore(t)
 	now := time.Now()
 	p := oauthstore.Principal{Name: "Op", Email: "op@example.test"}
@@ -230,6 +236,7 @@ func TestWSUI_DomainScopeChangeRevokesTokens(t *testing.T) {
 
 // TestWSUI_DomainScopeUnchangedNoRevocation: updating with the same scope does not revoke tokens.
 func TestWSUI_DomainScopeUnchangedNoRevocation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_DomainScopeUnchangedNoRevocation")()
 	store := realOAuthStore(t)
 	now := time.Now()
 	p := oauthstore.Principal{Name: "Op", Email: "op@example.test"}
@@ -255,6 +262,7 @@ func TestWSUI_DomainScopeUnchangedNoRevocation(t *testing.T) {
 // TestWSUI_DomainOpsAdminGated: a non-admin scope is refused the DOMAIN_* ops by the dispatch
 // authz gate (PERMISSION_DENIED), before the handler runs.
 func TestWSUI_DomainOpsAdminGated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_DomainOpsAdminGated")()
 	conn := newOAuthManager(t, "namespace:foo:r", realOAuthStore(t))
 	for _, mt := range []MessageType{uiws.MsgDomainList, uiws.MsgDomainCreate, uiws.MsgDomainUpdate, uiws.MsgDomainDelete, uiws.MsgDomainGenerateConsent} {
 		resp := roundTrip(t, conn, mt, `{}`)

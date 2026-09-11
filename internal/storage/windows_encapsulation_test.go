@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,6 +40,7 @@ var (
 )
 
 func TestNothingOutsideTheStoreWalksAChunksWindows(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNothingOutsideTheStoreWalksAChunksWindows")()
 	violations, scanned := scanWindowRules(t, "../..", true)
 	require.GreaterOrEqual(t, scanned, 100, "scanned only %d files; the walker is broken and the anchor vacuous", scanned)
 	require.Empty(t, violations)
@@ -47,6 +49,7 @@ func TestNothingOutsideTheStoreWalksAChunksWindows(t *testing.T) {
 // TestNothingOutsideTheStoreWalksAChunksWindows_DetectsBypasses is the self-test: the
 // rule passing proves nothing if the detector has stopped working.
 func TestNothingOutsideTheStoreWalksAChunksWindows_DetectsBypasses(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNothingOutsideTheStoreWalksAChunksWindows_DetectsBypasses")()
 	violations, scanned := scanWindowRules(t, filepath.Join("testdata", "windowsbypass"), false)
 	require.Equal(t, 1, scanned, "the fixture is one file")
 	joined := strings.Join(violations, "\n")

@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // TestTheBenchFlagsEverythingTheLibrarianStrips is the containment, asserted on the forms
@@ -27,6 +28,7 @@ import (
 // Every form the 2026-07-24 harmony-leak investigation enumerated, plus the control-token
 // shapes: whatever the librarian would remove, the bench must report.
 func TestTheBenchFlagsEverythingTheLibrarianStrips(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheBenchFlagsEverythingTheLibrarianStrips")()
 	for _, c := range []struct{ name, text string }{
 		{"angle-bracket commentary channel",
 			"Here is the answer.<|channel|>commentary to=functions.search<|constrain|>json<|message|>{\"q\":\"x\"}"},
@@ -74,6 +76,7 @@ func TestTheBenchFlagsEverythingTheLibrarianStrips(t *testing.T) {
 // bench must still report, because on a gpt-oss answer it is usually a leak with its routing
 // already cut off.
 func TestTheBenchIsDeliberatelyWiderThanTheStripper(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheBenchIsDeliberatelyWiderThanTheStripper")()
 	const bracketedKeyword = "The answer.【commentary】"
 	if chatleak.In(bracketedKeyword).Strips() {
 		t.Errorf("a bracketed keyword with no routing syntax is now REMOVABLE; the "+
@@ -136,6 +139,7 @@ func TestTheBenchIsDeliberatelyWiderThanTheStripper(t *testing.T) {
 // copy-pasted regexp, and neither line could fail without the other. One assertion now, and
 // the second half asks the neighbouring question so the two columns are pinned apart.
 func TestTheControlTokenQuestionIsAskedOnce(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheControlTokenQuestionIsAskedOnce")()
 	for _, c := range []struct {
 		text    string
 		token   bool
@@ -181,6 +185,7 @@ func TestTheControlTokenQuestionIsAskedOnce(t *testing.T) {
 // it is a column of its own precisely because a backend can leak a control token without a
 // harmony artifact, and widening it would merge two measurements.
 func TestTheFormPredicatesReadTheWidthTheyMean(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheFormPredicatesReadTheWidthTheyMean")()
 	const bracketedKeyword = "The answer.【commentary】"
 	if noLeak(bracketedKeyword) {
 		t.Errorf("noLeak passes %q. It is reading the deleting width: that form is reported "+

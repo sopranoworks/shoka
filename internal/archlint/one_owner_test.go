@@ -15,6 +15,7 @@ package archlint
 // they returned.
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -149,6 +150,7 @@ func inOwner(rel string) bool {
 // index. Every gap the 2026-08-28 inventory found was a caller having called SOME of them,
 // so the rule is over the set: outside the owner, none of them is called at all.
 func TestTheRankingJudgeIsInstalledByItsOwnerOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRankingJudgeIsInstalledByItsOwnerOnly")()
 	var offenders []string
 	scanned := walkProduction(t, func(rel string, f *ast.File) {
 		if inOwner(rel) {
@@ -197,6 +199,7 @@ func TestTheRankingJudgeIsInstalledByItsOwnerOnly(t *testing.T) {
 // HTTPJudge, turning a typed nil into an untyped one so the sink is not handed a non-nil
 // interface holding nil.
 func TestNoCallerNilChecksAConstructorToAskIfItIsConfigured(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoCallerNilChecksAConstructorToAskIfItIsConfigured")()
 	var offenders []string
 	walkProduction(t, func(rel string, f *ast.File) {
 		if inOwner(rel) {
@@ -292,6 +295,7 @@ func calleeName(fun ast.Expr) string {
 // Exactly one, so this fails in both directions: a second librarian field, and a rename that
 // takes the last one out of view.
 func TestTheUIHasOneLibrarianCollaborator(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheUIHasOneLibrarianCollaborator")()
 	root := moduleRoot(t)
 	path := filepath.Join(root, "internal", "ui", "manager.go")
 	f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)

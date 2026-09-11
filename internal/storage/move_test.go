@@ -11,6 +11,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/sopranoworks/shoka/internal/identity"
 	"github.com/sopranoworks/shoka/internal/notify"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // mustWrite writes a file through the unchecked write path and fails on error.
@@ -75,6 +76,7 @@ func blobHashAt(t *testing.T, s *FSGitStorage, ns, proj, commitRef, path string)
 }
 
 func TestMove_BasicRenamePreservesBlobAndHistory(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMove_BasicRenamePreservesBlobAndHistory")()
 	s := newTestStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "a.md", "# A\n", nil); err != nil {
 		t.Fatal(err)
@@ -124,6 +126,7 @@ func TestMove_BasicRenamePreservesBlobAndHistory(t *testing.T) {
 }
 
 func TestMove_ConflictOnSourceWhenTargetAbsent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMove_ConflictOnSourceWhenTargetAbsent")()
 	s := newTestStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "a.md", "AAA", nil); err != nil {
 		t.Fatal(err)
@@ -148,6 +151,7 @@ func TestMove_ConflictOnSourceWhenTargetAbsent(t *testing.T) {
 }
 
 func TestMove_TargetExistsNoIfMatchRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMove_TargetExistsNoIfMatchRefused")()
 	s := newTestStorage(t)
 	mustWrite(t, s, "a.md", "AAA")
 	mustWrite(t, s, "b.md", "BBB")
@@ -167,6 +171,7 @@ func TestMove_TargetExistsNoIfMatchRefused(t *testing.T) {
 }
 
 func TestMove_TargetExistsWithIfMatchOverwrites(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMove_TargetExistsWithIfMatchOverwrites")()
 	s := newTestStorage(t)
 	mustWrite(t, s, "a.md", "AAA")
 	mustWrite(t, s, "b.md", "BBB")
@@ -187,6 +192,7 @@ func TestMove_TargetExistsWithIfMatchOverwrites(t *testing.T) {
 }
 
 func TestMove_SamePathRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMove_SamePathRejected")()
 	s := newTestStorage(t)
 	mustWrite(t, s, "a.md", "AAA")
 	drain(t, s)
@@ -204,6 +210,7 @@ func TestMove_SamePathRejected(t *testing.T) {
 // rewrite; the dormant rewriter's retained correctness is pinned separately by
 // TestMove_DormantInboundLinkRewriteSeam and TestRewriteLinks.)
 func TestMove_DoesNotRewriteInboundLinks(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMove_DoesNotRewriteInboundLinks")()
 	s := newTestStorage(t)
 	mustWrite(t, s, "old.md", "# Old\n")
 	mustWrite(t, s, "ref.md", "see [the doc](old.md) here\n")
@@ -255,6 +262,7 @@ func TestMove_DoesNotRewriteInboundLinks(t *testing.T) {
 // re-enablement seam). This is the directive §2 non-negotiable: a retained direct
 // unit test proving the rewriter still works, decoupled from the move path.
 func TestMove_DormantInboundLinkRewriteSeam(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMove_DormantInboundLinkRewriteSeam")()
 	s := newTestStorage(t)
 	mustWrite(t, s, "old.md", "# Old\n")
 	mustWrite(t, s, "ref.md", "see [the doc](old.md) here\n")
@@ -284,6 +292,7 @@ func TestMove_DormantInboundLinkRewriteSeam(t *testing.T) {
 }
 
 func TestMove_PublishesFileMoveEvent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMove_PublishesFileMoveEvent")()
 	center := notify.NewCenter(100)
 	s := newStorageWithCenter(t, center)
 	mustWrite(t, s, "old.md", "# Old\n")
@@ -315,6 +324,7 @@ func TestMove_PublishesFileMoveEvent(t *testing.T) {
 // (the /ws/ui MOVE_FILE attribution), the ui-layer half of which is asserted in
 // ui.TestWSUI_MoveAttachesOperatorIdentity.
 func TestMove_WebIsUserAuthored(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMove_WebIsUserAuthored")()
 	s := newIdentityStorage(t) // configured user: Osamu Takahashi
 	mustWrite(t, s, "a.md", "x")
 	drain(t, s)
@@ -335,6 +345,7 @@ func TestMove_WebIsUserAuthored(t *testing.T) {
 // TestMove_MCPIsAgentAuthored pins the MCP-path guarantee: a move on a context
 // carrying identity.WithAgent is committed with the declaring agent as git Author.
 func TestMove_MCPIsAgentAuthored(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMove_MCPIsAgentAuthored")()
 	s := newIdentityStorage(t)
 	mustWrite(t, s, "a.md", "x")
 	drain(t, s)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/userstore"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -23,6 +24,7 @@ func accountTestManager(t *testing.T) (*Manager, *userstore.Store) {
 // TestWSUI_AccountGet_ReturnsSelfNoSecret: ACCOUNT_GET returns the SESSION user's own
 // info (name, email, role) — and the wire payload type carries no password hash.
 func TestWSUI_AccountGet_ReturnsSelfNoSecret(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AccountGet_ReturnsSelfNoSecret")()
 	m, us := accountTestManager(t)
 	ph, _ := userstore.HashPassword("hunter2hunter2")
 	_ = us.CreateFirstAdmin(&userstore.UserRecord{Email: "u@example.com", DisplayName: "Me", PasswordHash: ph})
@@ -46,6 +48,7 @@ func TestWSUI_AccountGet_ReturnsSelfNoSecret(t *testing.T) {
 // TestWSUI_Account_RequiresSession: with no session principal (the no-lockout path)
 // there is no account to act on — the account ops return a clear error, not data.
 func TestWSUI_Account_RequiresSession(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_Account_RequiresSession")()
 	m, _ := accountTestManager(t)
 	srv := httptest.NewServer(m) // no withScope ⇒ no principal
 	defer srv.Close()
@@ -61,6 +64,7 @@ func TestWSUI_Account_RequiresSession(t *testing.T) {
 // TestWSUI_AccountSetName_Persists: a non-admin user changes their own name and it
 // persists (a reload would read the new name).
 func TestWSUI_AccountSetName_Persists(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AccountSetName_Persists")()
 	m, us := accountTestManager(t)
 	ph, _ := userstore.HashPassword("hunter2hunter2")
 	_ = us.CreateFirstAdmin(&userstore.UserRecord{Email: "admin@example.com", PasswordHash: ph})
@@ -86,6 +90,7 @@ func TestWSUI_AccountSetName_Persists(t *testing.T) {
 
 // TestWSUI_AccountSetName_EmptyRejected: an empty/whitespace name is rejected.
 func TestWSUI_AccountSetName_EmptyRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AccountSetName_EmptyRejected")()
 	m, us := accountTestManager(t)
 	ph, _ := userstore.HashPassword("hunter2hunter2")
 	_ = us.CreateFirstAdmin(&userstore.UserRecord{Email: "u@example.com", DisplayName: "Keep", PasswordHash: ph})
@@ -112,6 +117,7 @@ func TestWSUI_AccountSetName_EmptyRejected(t *testing.T) {
 // RED proof: temporarily making the handler act on a payload "email" makes this fail
 // (user A edits user B); the structural impl keeps it green.
 func TestWSUI_AccountSetName_IgnoresCallerSuppliedTarget(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AccountSetName_IgnoresCallerSuppliedTarget")()
 	m, us := accountTestManager(t)
 	ph, _ := userstore.HashPassword("hunter2hunter2")
 	_ = us.CreateFirstAdmin(&userstore.UserRecord{Email: "u@example.com", DisplayName: "Session", PasswordHash: ph})
@@ -147,6 +153,7 @@ func TestWSUI_AccountSetName_IgnoresCallerSuppliedTarget(t *testing.T) {
 // rejected (hash untouched); a correct current password + valid new password re-hashes
 // argon2id so the NEW password verifies and the OLD no longer does.
 func TestWSUI_AccountSetPassword_RequiresCurrentAndRehashes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AccountSetPassword_RequiresCurrentAndRehashes")()
 	m, us := accountTestManager(t)
 	oldHash, _ := userstore.HashPassword("oldpassword1")
 	_ = us.CreateFirstAdmin(&userstore.UserRecord{Email: "u@example.com", DisplayName: "Me", PasswordHash: oldHash})
@@ -185,6 +192,7 @@ func TestWSUI_AccountSetPassword_RequiresCurrentAndRehashes(t *testing.T) {
 // TestWSUI_AccountSetPassword_PolicyEnforced: a new password shorter than the policy
 // floor is rejected even with the correct current password.
 func TestWSUI_AccountSetPassword_PolicyEnforced(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_AccountSetPassword_PolicyEnforced")()
 	m, us := accountTestManager(t)
 	oldHash, _ := userstore.HashPassword("oldpassword1")
 	_ = us.CreateFirstAdmin(&userstore.UserRecord{Email: "u@example.com", PasswordHash: oldHash})
