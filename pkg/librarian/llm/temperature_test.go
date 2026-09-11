@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 )
@@ -16,6 +17,7 @@ import (
 // the round-trip fails, so pointing it at an unreachable endpoint still captures
 // exactly what would have gone on the wire.
 func TestOpenAIRequestPinsTemperatureZero(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpenAIRequestPinsTemperatureZero")()
 	t.Setenv("OPENAI_API_KEY", "test")
 	cc := NewCapturingClient(LLMConfig{
 		Provider: ProviderOpenAI,
@@ -39,6 +41,7 @@ func TestOpenAIRequestPinsTemperatureZero(t *testing.T) {
 // TestOpenAIRequestSendsConfiguredTemperature confirms P1: a non-zero configured
 // Temperature actually reaches the wire (not silently pinned to 0 anymore).
 func TestOpenAIRequestSendsConfiguredTemperature(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpenAIRequestSendsConfiguredTemperature")()
 	t.Setenv("OPENAI_API_KEY", "test")
 	cc := NewCapturingClient(LLMConfig{
 		Provider:    ProviderOpenAI,
@@ -62,20 +65,23 @@ func TestOpenAIRequestSendsConfiguredTemperature(t *testing.T) {
 // the zero value (the default) is preserved — the regression guard for the
 // temperature=0 behavior every existing caller relies on.
 func TestClientsThreadConfiguredTemperature(t *testing.T) {
-	for _, temp := range []float64{0, 0.7} {
-		cfg := LLMConfig{BaseURL: "http://127.0.0.1:1", Model: "m", Temperature: temp}
+	defer testspan.Open(t, testspan.Assert, "TestClientsThreadConfiguredTemperature")()
+	testspan.Repeatable(t, "TestClientsThreadConfiguredTemperature", func() {
+		for _, temp := range []float64{0, 0.7} {
+			cfg := LLMConfig{BaseURL: "http://127.0.0.1:1", Model: "m", Temperature: temp}
 
-		oc, ok := newOpenAIClient(cfg).(*openaiClient)
-		if !ok || oc.temperature != temp {
-			t.Errorf("openai client temperature = %v (ok=%v), want %v", oc.temperature, ok, temp)
+			oc, ok := newOpenAIClient(cfg).(*openaiClient)
+			if !ok || oc.temperature != temp {
+				t.Errorf("openai client temperature = %v (ok=%v), want %v", oc.temperature, ok, temp)
+			}
+			ac, ok := newAnthropicClient(cfg).(*anthropicClient)
+			if !ok || ac.temperature != temp {
+				t.Errorf("anthropic client temperature = %v (ok=%v), want %v", ac.temperature, ok, temp)
+			}
+			gc, ok := newGeminiClient(cfg).(*geminiClient)
+			if !ok || gc.cfg.Temperature != temp {
+				t.Errorf("gemini client temperature = %v (ok=%v), want %v", gc.cfg.Temperature, ok, temp)
+			}
 		}
-		ac, ok := newAnthropicClient(cfg).(*anthropicClient)
-		if !ok || ac.temperature != temp {
-			t.Errorf("anthropic client temperature = %v (ok=%v), want %v", ac.temperature, ok, temp)
-		}
-		gc, ok := newGeminiClient(cfg).(*geminiClient)
-		if !ok || gc.cfg.Temperature != temp {
-			t.Errorf("gemini client temperature = %v (ok=%v), want %v", gc.cfg.Temperature, ok, temp)
-		}
-	}
+	})
 }

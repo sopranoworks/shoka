@@ -64,8 +64,6 @@ func (g *geminiClient) ensure(ctx context.Context) (*genai.Client, error) {
 // neutral params in and the SDK reply out. It does NOT constrain tool choice; the
 // loop lets the model choose to call a tool or answer.
 func (g *geminiClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
-	ctx, cancel := requestBound(ctx, g.cfg.RequestTimeout)
-	defer cancel()
 	client, err := g.ensure(ctx)
 	if err != nil {
 		return Message{}, err
@@ -311,20 +309,19 @@ func (g *geminiEmbedder) ensure(ctx context.Context) (*genai.Client, error) {
 }
 
 func (g *geminiEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
-	// The same per-request ceiling geminiClient.CreateMessage applies, from the same
-	// field; it was absent here as it was in openaiEmbedder until 2026-08-30, and it
-	// starts when the request is issued, not when it was queued (see openaiEmbedder.Embed).
-	rctx, cancel := requestBound(ctx, g.cfg.RequestTimeout)
-	defer cancel()
-	client, err := g.ensure(rctx)
+	// No ceiling here, as there is none in geminiClient.CreateMessage or in
+	// openaiEmbedder.Embed: `request_timeout` is applied once, at submission, in the pool
+	// (pool.go, submit), and covers the door, the queue, this request and the one retry
+	// together. See LLMConfig.RequestTimeout for what it used to be and why that was wrong.
+	client, err := g.ensure(ctx)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := client.Models.EmbedContent(rctx, g.cfg.Model, []*genai.Content{
+	resp, err := client.Models.EmbedContent(ctx, g.cfg.Model, []*genai.Content{
 		{Parts: []*genai.Part{{Text: text}}},
 	}, nil)
 	if err != nil {
-		return nil, ceilingError(ctx, g.cfg.RequestTimeout, err)
+		return nil, err
 	}
 	if len(resp.Embeddings) == 0 {
 		return nil, fmt.Errorf("gemini embedding response contained no embeddings")

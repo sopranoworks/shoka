@@ -1,8 +1,6 @@
 package llm
 
 import (
-	"time"
-
 	"context"
 	"fmt"
 	"strings"
@@ -31,9 +29,6 @@ type anthropicClient struct {
 	// is the blind ladder worth a request. The SDK bakes the URL into its own
 	// client, so it is kept here too — the same reason openaiClient keeps it.
 	baseURL string
-	// requestTimeout is the per-round-trip ceiling from LLMConfig.RequestTimeout.
-	// Zero means none; see requestBound.
-	requestTimeout time.Duration
 }
 
 // newAnthropicClient builds a Client over the Anthropic SDK. A non-empty
@@ -56,12 +51,11 @@ func newAnthropicClient(cfg LLMConfig) Client {
 	// and countable by a pin.
 	opts = append(opts, option.WithMaxRetries(0))
 	return &anthropicClient{
-		client:         anthropic.NewClient(opts...),
-		model:          anthropic.Model(cfg.Model),
-		maxTokens:      defaultMaxTokens,
-		temperature:    cfg.Temperature,
-		baseURL:        cfg.BaseURL,
-		requestTimeout: cfg.RequestTimeout,
+		client:      anthropic.NewClient(opts...),
+		model:       anthropic.Model(cfg.Model),
+		maxTokens:   defaultMaxTokens,
+		temperature: cfg.Temperature,
+		baseURL:     cfg.BaseURL,
 	}
 }
 
@@ -70,8 +64,6 @@ func newAnthropicClient(cfg LLMConfig) Client {
 // ollama does not support it (design report §3.2); the loop lets the model
 // choose to call a tool or answer.
 func (a *anthropicClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
-	ctx, cancel := requestBound(ctx, a.requestTimeout)
-	defer cancel()
 	body := anthropic.MessageNewParams{
 		Model:       a.model,
 		MaxTokens:   a.maxTokens,

@@ -7,34 +7,39 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/openai/openai-go/v3"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func TestNewClient_ProviderSwitch(t *testing.T) {
-	if c, err := NewClient(LLMConfig{Provider: ProviderAnthropic, Model: "claude-x"}); err != nil || c == nil {
-		t.Errorf("anthropic: got (%v, %v), want a client", c, err)
-	}
-	if c, err := NewClient(LLMConfig{Provider: ProviderOpenAI, Model: "gpt-x"}); err != nil || c == nil {
-		t.Errorf("openai: got (%v, %v), want a client", c, err)
-	}
-	// Gemini constructs lazily, so it never fails here (a missing key surfaces at
-	// the health-check / first call), regardless of env.
-	if c, err := NewClient(LLMConfig{Provider: ProviderGemini, Model: "gemini-x"}); err != nil || c == nil {
-		t.Errorf("gemini: got (%v, %v), want a client", c, err)
-	}
-	// Providers accept a base-URL override (ollama/proxy) without error.
-	if _, err := NewClient(LLMConfig{Provider: ProviderOpenAI, Model: "m", BaseURL: "http://localhost:11434/v1"}); err != nil {
-		t.Errorf("openai with base_url: unexpected error %v", err)
-	}
-	// Unknown provider is a clear error, not a silent fallback.
-	if _, err := NewClient(LLMConfig{Provider: "cohere", Model: "m"}); err == nil {
-		t.Errorf("unknown provider must be an error")
-	}
-	if _, err := NewClient(LLMConfig{Provider: "", Model: "m"}); err == nil {
-		t.Errorf("empty provider must be an error")
-	}
+	defer testspan.Open(t, testspan.Assert, "TestNewClient_ProviderSwitch")()
+	testspan.Repeatable(t, "TestNewClient_ProviderSwitch", func() {
+		if c, err := NewClient(LLMConfig{Provider: ProviderAnthropic, Model: "claude-x"}); err != nil || c == nil {
+			t.Errorf("anthropic: got (%v, %v), want a client", c, err)
+		}
+		if c, err := NewClient(LLMConfig{Provider: ProviderOpenAI, Model: "gpt-x"}); err != nil || c == nil {
+			t.Errorf("openai: got (%v, %v), want a client", c, err)
+		}
+		// Gemini constructs lazily, so it never fails here (a missing key surfaces at
+		// the health-check / first call), regardless of env.
+		if c, err := NewClient(LLMConfig{Provider: ProviderGemini, Model: "gemini-x"}); err != nil || c == nil {
+			t.Errorf("gemini: got (%v, %v), want a client", c, err)
+		}
+		// Providers accept a base-URL override (ollama/proxy) without error.
+		if _, err := NewClient(LLMConfig{Provider: ProviderOpenAI, Model: "m", BaseURL: "http://localhost:11434/v1"}); err != nil {
+			t.Errorf("openai with base_url: unexpected error %v", err)
+		}
+		// Unknown provider is a clear error, not a silent fallback.
+		if _, err := NewClient(LLMConfig{Provider: "cohere", Model: "m"}); err == nil {
+			t.Errorf("unknown provider must be an error")
+		}
+		if _, err := NewClient(LLMConfig{Provider: "", Model: "m"}); err == nil {
+			t.Errorf("empty provider must be an error")
+		}
+	})
 }
 
 func TestLLMConfig_IsConfigured(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLLMConfig_IsConfigured")()
 	cases := []struct {
 		cfg  LLMConfig
 		want bool
@@ -54,6 +59,7 @@ func TestLLMConfig_IsConfigured(t *testing.T) {
 }
 
 func TestClassifyStatus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifyStatus")()
 	cases := []struct {
 		code int
 		msg  string
@@ -78,6 +84,7 @@ func TestClassifyStatus(t *testing.T) {
 }
 
 func TestClassifyError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifyError")()
 	// An OpenAI 404 naming the model ⇒ model_not_found.
 	oerr := &openai.Error{StatusCode: 404, Message: `the model "gpt-x" does not exist`}
 	if got := classifyError(oerr); got.Kind != HealthModelNotFound {
@@ -95,16 +102,20 @@ func TestClassifyError(t *testing.T) {
 }
 
 func TestCheckHealth_Misconfigured(t *testing.T) {
-	// No provider/model ⇒ misconfigured, with NO network call.
-	if got := CheckHealth(t.Context(), LLMConfig{}); got.Kind != HealthMisconfigured {
-		t.Errorf("empty config = %v, want misconfigured", got.Kind)
-	}
+	defer testspan.Open(t, testspan.Assert, "TestCheckHealth_Misconfigured")()
+	testspan.Repeatable(t, "TestCheckHealth_Misconfigured", func() {
+		// No provider/model ⇒ misconfigured, with NO network call.
+		if got := CheckHealth(t.Context(), LLMConfig{}); got.Kind != HealthMisconfigured {
+			t.Errorf("empty config = %v, want misconfigured", got.Kind)
+		}
+	})
 }
 
 // The diagnostic field exists to carry the WHY: every non-ready classification —
 // and ESPECIALLY the misconfigured fallback and the local/no-HTTP-status case —
 // must yield a non-empty Detail that reflects the underlying error, never "".
 func TestClassifyError_DetailAlwaysPopulated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifyError_DetailAlwaysPopulated")()
 	// The misconfigured fallback (a status that maps to no specific kind) must
 	// carry a non-empty detail naming the status — no more `misconfigured detail=""`.
 	if got := classifyError(&anthropic.Error{StatusCode: 418}); got.Kind != HealthMisconfigured {
@@ -130,6 +141,7 @@ func TestClassifyError_DetailAlwaysPopulated(t *testing.T) {
 // A body-level authentication error reads as auth_failed even when the status
 // mapping alone would not (defence in depth for a key rejected without a clean 401).
 func TestClassifyError_AuthErrorType(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifyError_AuthErrorType")()
 	var ae anthropic.Error
 	if err := ae.UnmarshalJSON([]byte(`{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`)); err != nil {
 		t.Fatalf("unmarshal synthetic anthropic error: %v", err)
@@ -154,6 +166,7 @@ func TestClassifyError_AuthErrorType(t *testing.T) {
 // A missing env key is named plainly as auth_failed with NO network call, and the
 // detail names only the variable — never any value.
 func TestCheckHealth_MissingKey(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCheckHealth_MissingKey")()
 	t.Setenv("ANTHROPIC_API_KEY", "") // force empty regardless of the host env
 	got := CheckHealth(t.Context(), LLMConfig{Provider: ProviderAnthropic, Model: "claude-x"})
 	if got.Kind != HealthAuthFailed {

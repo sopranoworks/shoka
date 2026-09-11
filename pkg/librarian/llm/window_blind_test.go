@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,6 +80,7 @@ func lmStudioShaped(w http.ResponseWriter, _ *http.Request) {
 // TestBlindSwap_OpenAIStyle is the acceptance criterion for this style: three
 // different servers behind one address, configuration untouched.
 func TestBlindSwap_OpenAIStyle(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindSwap_OpenAIStyle")()
 	for _, tc := range []struct {
 		name    string
 		handler func(http.ResponseWriter, *http.Request)
@@ -117,6 +119,7 @@ func TestBlindSwap_OpenAIStyle(t *testing.T) {
 // A server that answers the documented path with a window states it for the model
 // asked for, not for some other entry in a list.
 func TestBlindRead_DoesNotTakeAnotherModelsWindow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindRead_DoesNotTakeAnotherModelsWindow")()
 	s := newSwapServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"object": "list", "data": []any{
 			map[string]any{"id": "some-other-model", "object": "model", "max_model_len": 999999},
@@ -132,6 +135,7 @@ func TestBlindRead_DoesNotTakeAnotherModelsWindow(t *testing.T) {
 
 // A per-model resource is the more specific statement and is preferred.
 func TestBlindRead_PrefersThePerModelResource(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindRead_PrefersThePerModelResource")()
 	s := newSwapServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/models/the-model" {
 			writeJSON(w, map[string]any{"id": "the-model", "max_model_len": 4321})
@@ -149,6 +153,7 @@ func TestBlindRead_PrefersThePerModelResource(t *testing.T) {
 // floor with an honest source — never a guess, never an error the caller has to
 // interpret as a number.
 func TestBlindRead_SilentBackendLandsOnTheFloorHonestly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindRead_SilentBackendLandsOnTheFloorHonestly")()
 	s := newSwapServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	})
@@ -161,6 +166,7 @@ func TestBlindRead_SilentBackendLandsOnTheFloorHonestly(t *testing.T) {
 
 // Garbage must not become a window.
 func TestBlindRead_NeverWidensOnNonsense(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindRead_NeverWidensOnNonsense")()
 	for _, body := range []string{
 		`not json at all`,
 		`{"data":[{"id":"the-model","max_model_len":"not a number"}]}`,
@@ -182,6 +188,7 @@ func TestBlindRead_NeverWidensOnNonsense(t *testing.T) {
 // The published-name table is the LAST resort and must never override a number the
 // backend stated. A managed name behind a server that states 12345 gets 12345.
 func TestBlindRead_BackendStatementOutranksTheNameTable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindRead_BackendStatementOutranksTheNameTable")()
 	s := newSwapServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"data": []any{
 			map[string]any{"id": "gpt-4o", "max_model_len": 12345},
@@ -197,6 +204,7 @@ func TestBlindRead_BackendStatementOutranksTheNameTable(t *testing.T) {
 // …and when the backend states nothing, the table still supplies what faab784
 // established for a managed name, reported as "table" so it is diagnosable.
 func TestBlindRead_NameTableStillServesASilentManagedBackend(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindRead_NameTableStillServesASilentManagedBackend")()
 	s := newSwapServer(t, openAIShaped)
 	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "gpt-4o-2024-11-20")
 	tokens, source, err := c.ContextWindow(context.Background())
@@ -209,6 +217,7 @@ func TestBlindRead_NameTableStillServesASilentManagedBackend(t *testing.T) {
 // compatible implementation serving inputTokenLimit is read, one that does not is
 // not guessed at.
 func TestBlindRead_GeminiStyleField(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindRead_GeminiStyleField")()
 	s := newSwapServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"models": []any{
 			map[string]any{"name": "the-model", "inputTokenLimit": 1048576, "outputTokenLimit": 8192},
@@ -223,6 +232,7 @@ func TestBlindRead_GeminiStyleField(t *testing.T) {
 
 // The anthropic style's field, likewise.
 func TestBlindRead_AnthropicStyleField(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBlindRead_AnthropicStyleField")()
 	s := newSwapServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"data": []any{
 			map[string]any{"id": "the-model", "type": "model", "max_input_tokens": 200000},
@@ -263,6 +273,7 @@ func ollamaShaped(contextLength int) func(http.ResponseWriter, *http.Request) {
 // TestOrderedSwap covers every backend shape behind ONE address with the
 // configuration untouched.
 func TestOrderedSwap(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOrderedSwap")()
 	for _, tc := range []struct {
 		name    string
 		handler func(http.ResponseWriter, *http.Request)
@@ -293,6 +304,7 @@ func TestOrderedSwap(t *testing.T) {
 // case where this overstates — a local num_ctx — is what the overflow error
 // corrects, downward.
 func TestOrderedSwap_ShowIsUsedAsReported(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOrderedSwap_ShowIsUsedAsReported")()
 	s := newSwapServer(t, ollamaShaped(131072))
 	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
 	tokens, source, err := c.ContextWindow(context.Background())
@@ -306,6 +318,7 @@ func TestOrderedSwap_ShowIsUsedAsReported(t *testing.T) {
 // residency, which is the case /api/ps could never serve and which left a cloud
 // model permanently at the floor.
 func TestOrderedSwap_NonResidentOrCloudModelStillDerives(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOrderedSwap_NonResidentOrCloudModelStillDerives")()
 	s := newSwapServer(t, ollamaShaped(131072))
 	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "a-cloud-model-never-resident")
 	tokens, _, err := c.ContextWindow(context.Background())
@@ -319,6 +332,7 @@ func TestOrderedSwap_NonResidentOrCloudModelStillDerives(t *testing.T) {
 // The order is respected: a server that answers at step 1 is never asked step 2's
 // endpoints.
 func TestOrderedSwap_StepTwoIsNotAskedWhenStepOneAnswers(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOrderedSwap_StepTwoIsNotAskedWhenStepOneAnswers")()
 	s := newSwapServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/show" {
 			t.Error("/api/show must not be asked when the models endpoint answered")
@@ -334,6 +348,7 @@ func TestOrderedSwap_StepTwoIsNotAskedWhenStepOneAnswers(t *testing.T) {
 
 // A sibling key ending in "context_length" is not the window.
 func TestOrderedSwap_IgnoresTheRopeOriginalLength(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOrderedSwap_IgnoresTheRopeOriginalLength")()
 	s := newSwapServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/show" {
 			writeJSON(w, map[string]any{"model_info": map[string]any{

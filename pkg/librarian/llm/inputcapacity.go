@@ -79,6 +79,13 @@ const (
 	InputSourceTable = WindowSourceTable
 	// InputSourceRefusal is a probe the endpoint refused, naming its own context.
 	InputSourceRefusal = "refusal"
+	// InputSourceRemembered is a limit THIS endpoint stated in a refusal of real work,
+	// kept and asked again the next time a bound is derived. It is the same kind of
+	// fact as InputSourceRefusal — the endpoint's own context, in its own words — and
+	// it is spelled differently only so that a bound can be diagnosed: `refusal` means
+	// the endpoint was asked just now, `remembered` means it was asked once and has
+	// not been asked since.
+	InputSourceRemembered = "remembered"
 	// InputSourceAccepted is a probe the endpoint took. It states a SIZE that works,
 	// not a limit: the endpoint may well take more.
 	InputSourceAccepted = "accepted"

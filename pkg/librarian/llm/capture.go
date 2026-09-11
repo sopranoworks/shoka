@@ -101,12 +101,11 @@ func NewCapturingClient(cfg LLMConfig) *CapturingClient {
 		// baseURL decides HOW the window is derived. Omitting it made a capturing
 		// run derive the hosted-OpenAI path and fall to a floor, so the diagnostic
 		// measured a budget the product never uses.
-		baseURL:        cfg.BaseURL,
-		requestTimeout: cfg.RequestTimeout,
+		baseURL: cfg.BaseURL,
 	}
 	chatPool.setConsumers(orDefault(cfg.InFlight, DefaultChatInFlight))
-	chatPool.clientBuilt(cfg.RequestTimeout)
-	cc.Client = pooled(inner)
+	chatPool.builtFor(endpointID(cfg.Provider, cfg.BaseURL))
+	cc.Client = pooled(inner, cfg.RequestTimeout)
 	return cc
 }
 

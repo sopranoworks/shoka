@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -67,6 +68,7 @@ func asker(t *testing.T, base string) InputCapacityAsker {
 // The wiring pin. A stand-in Embedder must NOT be askable — that is what keeps a probe out
 // of every test that has no endpoint — and what NewEmbedder returns must be.
 func TestInputCapacity_OnlyAnEmbedderWithAnEndpointIsAskable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInputCapacity_OnlyAnEmbedderWithAnEndpointIsAskable")()
 	var stand Embedder = &recordingEmbedder{}
 	_, ok := stand.(InputCapacityAsker)
 	assert.False(t, ok, "a stand-in with no endpoint behind it would be sent a probe request")
@@ -80,6 +82,7 @@ func TestInputCapacity_OnlyAnEmbedderWithAnEndpointIsAskable(t *testing.T) {
 // against an embedder serving 512, measured 2026-09-02. Reading it would have looked like
 // asking the endpoint and made the bound sixty-four times worse.
 func TestInputCapacity_TheMetadataReadDoesNotAskForSomeoneElsesContext(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInputCapacity_TheMetadataReadDoesNotAskForSomeoneElsesContext")()
 	rec := &pathRecorder{}
 	a := asker(t, rec.start(t))
 
@@ -99,6 +102,7 @@ func TestInputCapacity_TheMetadataReadDoesNotAskForSomeoneElsesContext(t *testin
 // The published-name table: one entry, matched as a family prefix, and silent about
 // everything else. A caller that gets ok=false must ask the endpoint.
 func TestInputCapacity_ThePublishedNameTableAnswersOnlyForWhatItNames(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInputCapacity_ThePublishedNameTableAnswersOnlyForWhatItNames")()
 	for _, name := range []string{"text-embedding-3-small", "text-embedding-3-large", "TEXT-EMBEDDING-3-LARGE"} {
 		n, ok := ManagedEmbedderInput(name)
 		assert.True(t, ok, "%s is the family the table is for", name)
@@ -113,6 +117,7 @@ func TestInputCapacity_ThePublishedNameTableAnswersOnlyForWhatItNames(t *testing
 // A probe is exactly the size it says it is, because that length is the one thing the caller
 // knows about it and every derivation downstream uses it as a denominator.
 func TestInputCapacity_AProbeIsExactlyTheSizeItWasAskedFor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInputCapacity_AProbeIsExactlyTheSizeItWasAskedFor")()
 	for _, n := range []int{1, 7, len(probeFiller), len(probeFiller) + 1, 5529} {
 		assert.Len(t, probeText(n), n, "a probe of %d bytes was not %d bytes", n, n)
 	}

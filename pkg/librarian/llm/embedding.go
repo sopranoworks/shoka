@@ -52,7 +52,13 @@ import (
 // setting beside the endpoint's address and model, and this is what applies when it is
 // not set.
 //
-// Two is argued, not measured. It is the smallest number at which the endpoint is never
+// Two is argued, not measured — and since 2026-09-10 it is what an operator ALLOWS rather
+// than what the pool runs at. The pool starts at one and rises within this number only when
+// the endpoint has served a request the level itself was holding work back from (pool.go),
+// so the "always at two against a one-slot runner" case the argument below never addressed
+// no longer arises. The default therefore stands as a ceiling and the argument is kept.
+//
+// It is the smallest number at which the endpoint is never
 // left idle between two of our requests — while one is being answered the next is already
 // there, so the endpoint's own throughput is the only limit — and the smallest at which a
 // second caller's one request (a question) can be at the endpoint beside a build's. One
@@ -213,10 +219,10 @@ func queued(inner Embedder, d *door) Embedder {
 	return &base
 }
 
-// Holding implements Held: whether the embedding endpoint has stopped serving. This is
-// the role the question is asked of most — a search whose query embedding would be held
-// has its term half to fall back on, and can degrade at once with the endpoint's own
-// cause instead of waiting out a ceiling for it.
+// Holding implements Held: whether the embedding endpoint has been measured to have
+// stopped serving. This is the role the question is asked of most — a search whose query
+// embedding would wait behind that measurement has its term half to fall back on, and can
+// degrade at once with the endpoint's own cause instead of spending a ceiling for it.
 func (e *queuedEmbedder) Holding() (Failing, bool) { return e.door.holding() }
 
 func (e *queuedEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {

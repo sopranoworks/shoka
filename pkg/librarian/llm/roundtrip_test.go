@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"google.golang.org/genai"
 )
 
@@ -31,6 +32,7 @@ func geminiRespWith(parts ...*genai.Part) *genai.GenerateContentResponse {
 // TestOpaqueRoundTrip_SurvivesTheHop is the defect itself: response → neutral block →
 // next request, unchanged.
 func TestOpaqueRoundTrip_SurvivesTheHop(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpaqueRoundTrip_SurvivesTheHop")()
 	sig := []byte{0x00, 0x01, 0xfe, 0xff, 'A', 'b', 0x7f}
 	msg := fromGeminiResponse(geminiRespWith(&genai.Part{
 		FunctionCall:     &genai.FunctionCall{ID: "c1", Name: "search", Args: map[string]any{"query": "x"}},
@@ -53,6 +55,7 @@ func TestOpaqueRoundTrip_SurvivesTheHop(t *testing.T) {
 // ThoughtSignature is a field of PART (genai@v1.61.0 types.go:1490), so each call in
 // a multi-call step carries its own, and they must not be crossed or shared.
 func TestOpaqueRoundTrip_PerToolCall(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpaqueRoundTrip_PerToolCall")()
 	sigA, sigB, sigC := []byte("AAA"), []byte("BBB"), []byte("CCC")
 	msg := fromGeminiResponse(geminiRespWith(
 		&genai.Part{FunctionCall: &genai.FunctionCall{ID: "a", Name: "search"}, ThoughtSignature: sigA},
@@ -72,6 +75,7 @@ func TestOpaqueRoundTrip_PerToolCall(t *testing.T) {
 // TestOpaqueRoundTrip_AbsentStaysAbsent: a block with no token produces a part with
 // no field, so a provider that never issues one sees exactly what it saw before.
 func TestOpaqueRoundTrip_AbsentStaysAbsent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpaqueRoundTrip_AbsentStaysAbsent")()
 	msg := fromGeminiResponse(geminiRespWith(
 		&genai.Part{FunctionCall: &genai.FunctionCall{ID: "c1", Name: "search"}},
 	))
@@ -91,6 +95,7 @@ func TestOpaqueRoundTrip_AbsentStaysAbsent(t *testing.T) {
 // TestOpaqueRoundTrip_OnTextParts: a signature can ride on any part, and this loop
 // re-sends assistant text, so text carries it too.
 func TestOpaqueRoundTrip_OnTextParts(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpaqueRoundTrip_OnTextParts")()
 	sig := []byte("text-sig")
 	msg := fromGeminiResponse(geminiRespWith(&genai.Part{Text: "thinking out loud", ThoughtSignature: sig}))
 	require.Len(t, msg.Content, 1)
@@ -106,6 +111,7 @@ func TestOpaqueRoundTrip_OnTextParts(t *testing.T) {
 // converters do not read the field at all, and this asserts that rather than assuming
 // it.
 func TestOpaqueRoundTrip_NeverLeaksToAnotherProvider(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpaqueRoundTrip_NeverLeaksToAnotherProvider")()
 	foreign := []byte("gemini-only-opaque-bytes")
 	msgs := []Message{{Role: RoleAssistant, Content: []Block{
 		{Type: BlockToolUse, ID: "c1", Name: "search", Input: json.RawMessage(`{"query":"x"}`),
@@ -131,6 +137,7 @@ func TestOpaqueRoundTrip_NeverLeaksToAnotherProvider(t *testing.T) {
 // TestOpaqueRoundTrip_NotLogged: the token is opaque and must not reach a log. The
 // debug snapshot may say a signature was present; it may not carry its value.
 func TestOpaqueRoundTrip_NotLogged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpaqueRoundTrip_NotLogged")()
 	secret := []byte("SUPER-SECRET-SIGNATURE-BYTES")
 	msg := fromGeminiResponse(geminiRespWith(&genai.Part{
 		FunctionCall: &genai.FunctionCall{ID: "c1", Name: "search"}, ThoughtSignature: secret,

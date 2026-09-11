@@ -97,7 +97,7 @@ func newGoogleRanker(cfg LLMConfig) (*listRanker, error) {
 	return &listRanker{
 		provider: RankProviderGoogle,
 		svc:      g,
-		t:        newRankTransport(RankProviderGoogle, cfg.RequestTimeout),
+		t:        newRankTransport(RankProviderGoogle),
 	}, nil
 }
 

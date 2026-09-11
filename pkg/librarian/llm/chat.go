@@ -1,6 +1,9 @@
 package llm
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // The chat role's surface over the pool (pool.go): what NewClient returns. A chat client
 // used to issue every request directly — it was the one role with no bound at all, and
@@ -14,7 +17,18 @@ import "context"
 // LLMConfig.InFlight, which NewClient reads; an absent, zero or negative value resolves
 // to this.
 //
-// Two, argued from what a chat endpoint is and not measured. Within one call the loop is
+// Two, argued from what a chat endpoint is and not measured — and since 2026-09-10 it is
+// what an operator ALLOWS rather than what the pool runs at. The pool starts at one and
+// rises within this number only when the endpoint has served a request that the level
+// itself was holding work back from (pool.go). That is what settles the tension the two
+// sentences below used to carry: the concession — "a one-slot server queues the second
+// request itself, at the cost of request_timeout ticking while it waits" — was the stronger
+// half, and a queue Shoka owns is visible, ordered and withdrawable where the server's is
+// none of those. Lowering the default to one would have answered it by giving up the
+// ability to use a server with parallel slots without configuration; the level answers it
+// without giving up anything, so the default stands as a ceiling.
+//
+// Within one call the loop is
 // sequential — it issues a step, waits, reads files, searches, issues the next — so the
 // embedding argument's first clause ("the endpoint is never idle between two of our
 // requests") does not apply: there is no next request already there within one call. The
@@ -44,12 +58,12 @@ type pooledClient struct {
 	door  *door
 }
 
-// pooled puts a provider client behind a door onto the chat pool. A provider that reports
-// its context window (ContextWindower) keeps that capability through the door, and one
-// that does not is not made to look as if it had it — the same rule queued applies to a
-// provider's array input.
-func pooled(inner Client) Client {
-	base := pooledClient{inner: inner, door: chatPool.door(serviceOf)}
+// pooled puts a provider client behind a door onto the chat pool, with that client's own
+// request ceiling. A provider that reports its context window (ContextWindower) keeps that
+// capability through the door, and one that does not is not made to look as if it had it —
+// the same rule queued applies to a provider's array input.
+func pooled(inner Client, ceiling time.Duration) Client {
+	base := pooledClient{inner: inner, door: chatPool.door(serviceOf, ceiling)}
 	if w, ok := inner.(ContextWindower); ok {
 		return &pooledWindowClient{pooledClient: base, window: w}
 	}
@@ -63,9 +77,9 @@ func (c *pooledClient) CreateMessage(ctx context.Context, params CreateMessagePa
 	return h.Resolve(ctx)
 }
 
-// Holding implements Held: whether the chat endpoint has stopped serving. A caller that
-// asks before submitting can answer now instead of spending a ceiling to learn what the
-// pool already measured.
+// Holding implements Held: whether the chat endpoint has been measured to have stopped
+// serving. A caller that asks before submitting can answer now instead of spending a
+// ceiling to learn what the pool already measured.
 func (c *pooledClient) Holding() (Failing, bool) { return c.door.holding() }
 
 // Close retires this client's door: a step still queued through it fails without being
