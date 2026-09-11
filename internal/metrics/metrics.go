@@ -428,6 +428,12 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 	}
 	vecErr("embed_failed", vecFailedEmbed)
 	vecErr("delete_failed", vecFailedDelete)
+	// This counter is process-wide, with no namespace or project label (open.md
+	// item DK): cardinality here is one label pair per {subsystem,kind}, and a
+	// project label would multiply it by every project a deployment holds. The
+	// channel that says WHICH project's sweep stopped is the log line
+	// ("vector sweep: the endpoint has stopped serving...",
+	// internal/storage/vector_worker.go), not this scrape.
 	vecErr("sweep_abort", c.src.VectorSweepAborts())
 	vecErr("enqueue_dropped", vecDropped)
 	vecErr("embed_skipped_gone", c.src.VectorEmbedSkippedGone())
