@@ -53,6 +53,18 @@
 #      pattern.
 #   5. Register each one here, with the same property names and the SAME NUMBER of entries
 #      per property as the model already in scope. The check goes green when they are.
+#
+# WHAT THIS FILE CANNOT REGISTER — cmd/gate-multimodel (open.md item BF)
+#
+# cmd/gate-multimodel is a BINARY, not a test function or a libbench case/element, and it
+# sweeps whatever models LM Studio reports loadable at the time it runs — there is no single
+# "the model" for a `tuned:` entry's `model:` field to name, and no `_test.go` function or
+# rubric element for `file`/`func` or `case`/`element` to point at either. Neither this file
+# nor ladder.yaml (rows are single test functions with a declared endpoint) can admit it. Its
+# leak column reads the same `chatleak` catalogue the `control-token-leak` rows below declare
+# against "gpt-oss:20b" (harmony's control-token forms) — that catalogue, not a model, is
+# what is actually calibrated, and it is worth nothing against a model that does not use
+# harmony, whichever model LM Studio happens to be running that column against.
 
 roles:
   # ---------------------------------------------------------------------------------
