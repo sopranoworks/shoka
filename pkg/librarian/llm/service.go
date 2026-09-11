@@ -260,6 +260,11 @@ func statedWait(resp *http.Response) time.Duration {
 // error that never went near an endpoint — a configuration that was cleared, a store that
 // would not open — is NOT this function's subject: a caller asks it about the outcome of a
 // request it made, and asking it about anything else gets a true that means nothing.
+//
+// The vector sweep (internal/storage/vector_store.go)
+// is its only caller across the module boundary this crosses. A second caller is a second
+// place deciding what an endpoint's error means to something that is not the dispatcher, and
+// is worth arguing when it appears, not pre-emptively guarded against here.
 func Served(err error) bool {
 	reading, _ := serviceOf(err)
 	return reading == endpointServed
