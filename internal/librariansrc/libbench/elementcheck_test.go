@@ -221,7 +221,7 @@ func TestEverySubjectReachesTheAnswerer(t *testing.T) {
 	t.Logf("window: search limit %d, served places %d (librarian.AutoReadPlaces)",
 		probeLimit, librarian.AutoReadPlaces())
 
-	var heldOut, noSubjects, everyDocServed []string
+	var heldOut, noSubjects, everyDocServed, measured []string
 	for _, name := range CaseNames() {
 		c := Cases[name]
 		if c.Tier() == downloadedTier {
@@ -245,6 +245,7 @@ func TestEverySubjectReachesTheAnswerer(t *testing.T) {
 					"result object, so retrieval has no subject to reach")
 				return
 			}
+			measured = append(measured, name)
 
 			// ONE build for the whole family — item AV, 2026-09-03. The corpus does not
 			// depend on the question, and the probe is read-only, so the phrasings below
@@ -299,11 +300,32 @@ func TestEverySubjectReachesTheAnswerer(t *testing.T) {
 	sort.Strings(heldOut)
 	sort.Strings(noSubjects)
 	sort.Strings(everyDocServed)
+	sort.Strings(measured)
 	t.Logf("NOT CHECKED HERE (%d): %s", len(heldOut), strings.Join(heldOut, ", "))
 	t.Logf("no subject elements (%d): %s", len(noSubjects), strings.Join(noSubjects, ", "))
 	t.Logf("NOT A CONTEST — corpus no larger than the serving window (%d): %s",
 		len(everyDocServed), strings.Join(everyDocServed, ", "))
 	require.NotEmpty(t, heldOut, "nothing is held out: either the downloaded tier emptied or Retired went unread")
+	// open.md item AW: a case whose SubjectElementNames under-reports to zero lands in
+	// noSubjects exactly where a case with a genuinely subject-less rubric does — a count
+	// alone cannot tell them apart, because both are "zero" the same way. So the no-subject
+	// set is pinned by NAME, not by count: wantNoSubjects is every case whose rubric is
+	// known, today, to have nothing for retrieval to reach (an answer/result-object-only
+	// rubric). A case moving OUT of this list (gained a subject element) or INTO it
+	// (SubjectElementNames started reporting zero for a case that used to have one) is a
+	// change to what the rubric declares or a defect in the count, and either way it must
+	// be seen, not silently absorbed into "no subject elements".
+	wantNoSubjects := []string{
+		"nf-adjacent-cluster", "nf-band-saturated", "nf-no-overlap",
+		"nf-scattered-large", "nf-scattered-medium", "nf-scattered-small", "nf-tiny-corpus",
+		"synthesis-6doc",
+	}
+	require.ElementsMatch(t, wantNoSubjects, noSubjects,
+		"the set of cases with no subject element changed — either a rubric gained or lost "+
+			"one, or SubjectElementNames under-reported for a case that has one (open.md AW)")
+	require.Equal(t, len(CaseNames()), len(heldOut)+len(noSubjects)+len(measured),
+		"every case must be held out, have no subject element, or be measured — none may be "+
+			"silently neither")
 }
 
 // shortQ trims a phrasing for a log row.
