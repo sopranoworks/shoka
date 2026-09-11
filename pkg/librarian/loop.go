@@ -69,7 +69,7 @@ type loopTrace struct {
 	// majority of queries, and that is also the metric proving the direct path
 	// still costs what it always did.
 	Budget          Budget   // the derived bound, including where the window came from
-	AdmittedChars   int      // retrieved material actually admitted
+	AdmittedChars   int      // the budget's own count: retrieved material PLUS stepScaffoldChars per tool result — a size, not a count of retrieved material alone
 	Strategy        Strategy // direct | tightened | reduced | refused
 	ReduceDepth     int      // summarisation passes performed (Layer 2/3)
 	DroppedDocs     []string // paths admitted as a marker only, because the budget was spent
