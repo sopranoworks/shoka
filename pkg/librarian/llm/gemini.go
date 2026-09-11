@@ -69,8 +69,12 @@ func (g *geminiClient) CreateMessage(ctx context.Context, params CreateMessagePa
 		return Message{}, err
 	}
 
+	maxTokens := g.maxTokens
+	if params.MaxTokens > 0 {
+		maxTokens = int32(params.MaxTokens)
+	}
 	temp := float32(g.cfg.Temperature)
-	cfg := &genai.GenerateContentConfig{MaxOutputTokens: g.maxTokens, Temperature: &temp}
+	cfg := &genai.GenerateContentConfig{MaxOutputTokens: maxTokens, Temperature: &temp}
 	if params.System != "" {
 		cfg.SystemInstruction = &genai.Content{Parts: []*genai.Part{{Text: params.System}}}
 	}

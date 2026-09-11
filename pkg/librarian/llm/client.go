@@ -149,6 +149,17 @@ type CreateMessageParams struct {
 	System   string
 	Messages []Message
 	Tools    []ToolDef
+
+	// MaxTokens bounds THIS call's output, overriding the client's own
+	// defaultMaxTokens. Zero (the ordinary case) means "use the client's
+	// default" — it is a per-call override, not a second declaration of the
+	// fact: nothing in LLMConfig sets it, and every caller but one leaves it
+	// zero. It exists for backendprobe.ProbeContextWindow (open.md item CI),
+	// which asks for a context-window READING and needs no completion at
+	// all — the request just has to be well-formed enough to draw a
+	// prompt_tokens count back, so bounding it to one token stops a probe
+	// from paying up to defaultMaxTokens of generation it never reads.
+	MaxTokens int
 }
 
 // Client is the seam the tool-call loop drives. One implementation (Anthropic)
@@ -332,7 +343,7 @@ type LLMConfig struct {
 	// ranking pool. Zero or negative resolves to the role's argued default
 	// (DefaultEmbedInFlight, DefaultChatInFlight, DefaultRankInFlight for the ranking
 	// provider), which is what every caller that does not set it gets; the SERVER sets
-	// it from `librarian.classifier.in_flight`, `librarian.in_flight` and
+	// it from `librarian.embedding.in_flight`, `librarian.in_flight` and
 	// `librarian.rerank_in_flight` through internal/libconfig.
 	//
 	// **A ceiling, not a target.** Since 2026-09-10 the pool runs at a LEVEL that starts
