@@ -1,5 +1,16 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the multi-second `time.After` in every select is a HANG bound on an in-process
+// handoff: a sweep goroutine reaching a channel, whose worst measured latency here is
+// testspan.InProcessLatency (81µs under -race), after at most one WAL drain, whose worst
+// measured value is storage.walDrainMeasured (9.581s, from 738 instrumented drains).
+// It cannot be reached by a slow pass, only by one that stopped.
+//
+// NOT A CEILING — a sub-second `time.After` that follows a negative check is how long the
+// test is willing to say the thing did NOT happen. That number is part of the subject.
+
 import (
 	"context"
 	"fmt"
@@ -15,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -230,7 +242,7 @@ func doorStore(t *testing.T, e *standInEndpoint, files map[string]string) *FSGit
 		_, werr := s.WriteFileVersioned("ns", "proj", p, body, "")
 		require.NoError(t, werr)
 	}
-	require.True(t, s.WaitForWAL(60*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 	// Installed AFTER the writes, so nothing is enqueued by the write path and the
 	// sweep is the only thing that embeds.
 	s.SetVectorConfig(&VectorIndexConfig{Embedder: e, Model: "test-model", Dimensions: e.dims})
@@ -254,6 +266,7 @@ func pass(t *testing.T, s *FSGitStorage) (unindexed, neverReached int) {
 // sweep meets is not a refusal but a wait — and a wait is not a failure, so nothing here
 // even reaches the sweep's stop rule.
 func TestAPassOverAFailingEndpointDoesNotAbandonTheProject(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAPassOverAFailingEndpointDoesNotAbandonTheProject")()
 	files := doorDocs(6)
 	e := newStandInEndpoint(4)
 	for i := range 6 {
@@ -306,6 +319,7 @@ func TestAPassOverAFailingEndpointDoesNotAbandonTheProject(t *testing.T) {
 // endpoint is answering here — it is refusing, which is an endpoint being used — and its
 // door says it has not stopped serving.
 func TestThreeConsecutiveRefusalsDoNotEndAPass(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestThreeConsecutiveRefusalsDoNotEndAPass")()
 	files := doorDocs(6)
 	e := newStandInEndpoint(4)
 	for i := range 6 {
@@ -332,6 +346,7 @@ func TestThreeConsecutiveRefusalsDoNotEndAPass(t *testing.T) {
 // door is asked and the answer is read. Under a break that stops asking, the pass walks
 // the whole corpus against a dead endpoint at four requests a document.
 func TestAnEndpointThatStoppedServingEndsThePass(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnEndpointThatStoppedServingEndsThePass")()
 	files := doorDocs(10)
 	e := newStandInEndpoint(4)
 	for i := range 10 {
@@ -364,6 +379,7 @@ func TestAnEndpointThatStoppedServingEndsThePass(t *testing.T) {
 // anything. What is remembered is the content, not the file: the same rule the store's own
 // hash skip applies to a document it HOLDS, applied to one it does not.
 func TestAVerdictIsNotHandedInAgainUntilTheContentChanges(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAVerdictIsNotHandedInAgainUntilTheContentChanges")()
 	files := doorDocs(4)
 	e := newStandInEndpoint(4)
 	for i := range 4 {
@@ -398,7 +414,7 @@ func TestAVerdictIsNotHandedInAgainUntilTheContentChanges(t *testing.T) {
 	_, werr := s.WriteFileVersioned("ns", "proj", "doc02.md",
 		"The harbour rewrote this order entirely, and "+doorMarker(2)+" still names it.\n", "")
 	require.NoError(t, werr)
-	require.True(t, s.WaitForWAL(60*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 
 	e.resetCalls()
 	unindexedNow, _ := pass(t, s)
@@ -413,6 +429,7 @@ func TestAVerdictIsNotHandedInAgainUntilTheContentChanges(t *testing.T) {
 // a request that never got an answer says anything about the document, so remembering it
 // would be remembering the endpoint's weather as a property of the file.
 func TestAFileThatWasNotServedIsHandedInAgain(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAFileThatWasNotServedIsHandedInAgain")()
 	files := doorDocs(4)
 	e := newStandInEndpoint(4)
 	for i := range 4 {
@@ -439,6 +456,7 @@ func TestAFileThatWasNotServedIsHandedInAgain(t *testing.T) {
 // reset a consecutive counter, so the successes stop separating the failures the
 // moment they are in the index.
 func TestBMTheSecondPassOverAnIndexedProjectCompletes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBMTheSecondPassOverAnIndexedProjectCompletes")()
 	files := doorDocs(10)
 	e := newStandInEndpoint(4)
 	for i := range 10 {
@@ -477,6 +495,7 @@ func TestBMTheSecondPassOverAnIndexedProjectCompletes(t *testing.T) {
 // that stopped early or a finished pass over a corpus the endpoint refused document by
 // document.
 func TestTheTwoCountsAreDistinguishable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheTwoCountsAreDistinguishable")()
 	short := func(t *testing.T) (int, int) {
 		files := doorDocs(10)
 		e := newStandInEndpoint(4)
@@ -519,6 +538,7 @@ func TestTheTwoCountsAreDistinguishable(t *testing.T) {
 // endpoint's answers an answer from a different endpoint, so the store is discarded and
 // everything is embedded again — the refused documents included.
 func TestAReconfigurationDiscardsTheVerdictRecord(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAReconfigurationDiscardsTheVerdictRecord")()
 	files := doorDocs(4)
 	e := newStandInEndpoint(4)
 	for i := range 4 {
@@ -564,6 +584,7 @@ func TestAReconfigurationDiscardsTheVerdictRecord(t *testing.T) {
 // attempts, the price embedNarrowed's comment states and TestVector_ARefusingEndpointCosts…
 // counts.
 func TestARunOfRefusalsAtTheHeadOfAPassDoesNotStopTheRest(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestARunOfRefusalsAtTheHeadOfAPassDoesNotStopTheRest")()
 	const corpus = 8
 	const refusedDocs = 3
 

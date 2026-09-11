@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"testing"
-	"time"
 )
 
 // Benchmarks for the LastCommitTimes source. This file touches only the
@@ -40,7 +39,7 @@ func setupCommitTimesBench(b *testing.B) (*FSGitStorage, []string) {
 			b.Fatal(err)
 		}
 	}
-	if !s.WaitForWAL(60 * time.Second) {
+	if !s.WaitForWAL(WALDrainCeiling) {
 		b.Fatal("WAL did not drain")
 	}
 	paths := make([]string, 0, benchCommitTimesWanted)
@@ -106,7 +105,7 @@ func BenchmarkWriteLand_CommitTimeCost(b *testing.B) {
 			fmt.Sprintf("revision %d", i), ""); err != nil {
 			b.Fatal(err)
 		}
-		if !s.WaitForWAL(10 * time.Second) {
+		if !s.WaitForWAL(WALDrainCeiling) {
 			b.Fatal("WAL did not drain")
 		}
 	}

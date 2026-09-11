@@ -1,5 +1,16 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the multi-second `time.After` in every select is a HANG bound on an in-process
+// handoff: a sweep goroutine reaching a channel, whose worst measured latency here is
+// testspan.InProcessLatency (81µs under -race), after at most one WAL drain, whose worst
+// measured value is storage.walDrainMeasured (9.581s, from 738 instrumented drains).
+// It cannot be reached by a slow pass, only by one that stopped.
+//
+// NOT A CEILING — a sub-second `time.After` that follows a negative check is how long the
+// test is willing to say the thing did NOT happen. That number is part of the subject.
+
 import (
 	"context"
 	"errors"
@@ -10,6 +21,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -154,6 +166,7 @@ func waitForVectorProcessed(t *testing.T, s *FSGitStorage, n int) {
 }
 
 func TestVector_WriteEnqueuesAndWorkerProcesses(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_WriteEnqueuesAndWorkerProcesses")()
 	s, _ := setupVectorStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -174,6 +187,7 @@ func TestVector_WriteEnqueuesAndWorkerProcesses(t *testing.T) {
 }
 
 func TestVector_DeleteRemovesEntry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_DeleteRemovesEntry")()
 	s, _ := setupVectorStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -201,6 +215,7 @@ func TestVector_DeleteRemovesEntry(t *testing.T) {
 }
 
 func TestVector_MoveDeletesSourceEnqueuesDest(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_MoveDeletesSourceEnqueuesDest")()
 	s, _ := setupVectorStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -241,6 +256,7 @@ func TestVector_MoveDeletesSourceEnqueuesDest(t *testing.T) {
 }
 
 func TestVector_NotConfigured_WritePathUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_NotConfigured_WritePathUnchanged")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	// No SetVectorConfig — vector indexing disabled
@@ -254,6 +270,7 @@ func TestVector_NotConfigured_WritePathUnchanged(t *testing.T) {
 }
 
 func TestVector_EmbedFailure_DoesNotCrash(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_EmbedFailure_DoesNotCrash")()
 	s, embedder := setupVectorStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -300,6 +317,7 @@ func TestVector_EmbedFailure_DoesNotCrash(t *testing.T) {
 }
 
 func TestVector_ModelChange_DiscardsStore(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_ModelChange_DiscardsStore")()
 	s, _ := setupVectorStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -342,6 +360,7 @@ func TestVector_ModelChange_DiscardsStore(t *testing.T) {
 }
 
 func TestVector_SiblingRegistered(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_SiblingRegistered")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 
@@ -357,6 +376,7 @@ func TestVector_SiblingRegistered(t *testing.T) {
 }
 
 func TestVector_SetVectorConfig_ModelChange_DiscardsHandles(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_SetVectorConfig_ModelChange_DiscardsHandles")()
 	s, _ := setupVectorStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -397,6 +417,7 @@ func TestVector_SetVectorConfig_ModelChange_DiscardsHandles(t *testing.T) {
 }
 
 func TestVector_SetVectorConfig_Deactivate(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_SetVectorConfig_Deactivate")()
 	s, _ := setupVectorStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -423,6 +444,7 @@ func TestVector_SetVectorConfig_Deactivate(t *testing.T) {
 }
 
 func TestVector_SetVectorConfig_Activate_OnReload(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_SetVectorConfig_Activate_OnReload")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	// Not configured at startup — write should not enqueue
@@ -451,6 +473,7 @@ func TestVector_SetVectorConfig_Activate_OnReload(t *testing.T) {
 }
 
 func TestVector_InitialSweep_VectorizesPreExistingFiles(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_InitialSweep_VectorizesPreExistingFiles")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 
@@ -494,6 +517,7 @@ func TestVector_InitialSweep_VectorizesPreExistingFiles(t *testing.T) {
 // short: every file is handed in, once, at the derived width plus the narrowing's bounded
 // attempts, and the pass ends ordinarily having looked at the whole corpus.
 func TestVector_ARefusingEndpointCostsOnePassOverTheWholeCorpus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_ARefusingEndpointCostsOnePassOverTheWholeCorpus")()
 	s, embedder := setupVectorStore(t)
 
 	fileCount := 8
@@ -531,6 +555,7 @@ func TestVector_ARefusingEndpointCostsOnePassOverTheWholeCorpus(t *testing.T) {
 // success RESET the consecutive counter; there is no counter to reset, and what survives
 // of its subject is that a healthy pass costs one request per file and abandons nothing.
 func TestVector_SweepConsecFailResetOnSuccess(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_SweepConsecFailResetOnSuccess")()
 	s, embedder := setupVectorStore(t)
 
 	// Write several files
@@ -569,6 +594,7 @@ func TestVector_SweepConsecFailResetOnSuccess(t *testing.T) {
 // together with the file's content; the two classes' own pin — a verdict is remembered, a
 // request that was not served is not — is in sweep_asks_the_door_test.go.
 func TestVector_AnEndpointsVerdictStandsUntilTheContentChanges(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVector_AnEndpointsVerdictStandsUntilTheContentChanges")()
 	s, embedder := setupVectorStore(t)
 
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "retry.md", "will retry", nil)

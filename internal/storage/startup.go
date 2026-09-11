@@ -120,7 +120,7 @@ func (s *FSGitStorage) StartupInit(ctx context.Context) {
 	// WAL is global and the catalog is maintained synchronously on the live write path:
 	// draining first strictly avoids a rebuilt catalog missing a
 	// pending-but-uncommitted write.)
-	s.WaitForWAL(2 * time.Minute)
+	s.WaitForWAL(walDrainCeilingSweep)
 
 	// Auto-recover an interrupted SPECIAL op — move or ns/proj rename — BEFORE
 	// discovery/rescue: resume forward or roll back the journaled op so the managed set +

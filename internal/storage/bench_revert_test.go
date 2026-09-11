@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 )
@@ -94,7 +93,7 @@ func benchFixture(b *testing.B) (*FSGitStorage, *vectorindex.Store) {
 			b.Fatalf("write %s: %v", paths[i], werr)
 		}
 	}
-	if !s.WaitForWAL(120 * time.Second) {
+	if !s.WaitForWAL(WALDrainCeiling) {
 		b.Fatal("WAL did not drain")
 	}
 

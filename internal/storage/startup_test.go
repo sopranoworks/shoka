@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,7 +25,7 @@ func seedTwoProjects(t *testing.T) string {
 	require.NoError(t, err)
 	_, err = s.Write(context.Background(), "sess", "ns", "p2", "b.md", "bravo", nil)
 	require.NoError(t, err)
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL must drain before close")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL must drain before close")
 	require.NoError(t, s.Close())
 	return dir
 }
@@ -39,6 +39,7 @@ func freshStore(t *testing.T, dir string) *FSGitStorage {
 }
 
 func TestStartup_AllDBsPresent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartup_AllDBsPresent")()
 	dir := seedTwoProjects(t)
 	s := freshStore(t, dir)
 
@@ -53,6 +54,7 @@ func TestStartup_AllDBsPresent(t *testing.T) {
 }
 
 func TestStartup_OneDBMissing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartup_OneDBMissing")()
 	dir := seedTwoProjects(t)
 	require.NoError(t, os.Remove(filepath.Join(dir, "ns", "@p2.project.db")))
 
@@ -69,6 +71,7 @@ func TestStartup_OneDBMissing(t *testing.T) {
 }
 
 func TestStartup_OneDBCorrupted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartup_OneDBCorrupted")()
 	dir := seedTwoProjects(t)
 	// Replace p1's catalog with arbitrary garbage.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ns", "@p1.project.db"), make([]byte, 16384), 0o600))
@@ -93,6 +96,7 @@ func TestStartup_OneDBCorrupted(t *testing.T) {
 // registered dangerous phantom. (A genuinely broken project that still HAS a .git
 // is a different, still-dangerous case.)
 func TestStartup_GitlessDirectoryNotRegistered(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartup_GitlessDirectoryNotRegistered")()
 	dir := seedTwoProjects(t)
 	// Make p2 a .git-less leftover (no repo, stray working tree + catalog removed).
 	require.NoError(t, os.Remove(filepath.Join(dir, "ns", "@p2.project.db")))
@@ -116,6 +120,7 @@ func TestStartup_GitlessDirectoryNotRegistered(t *testing.T) {
 // StartupInit returns, every discovered project has a computed state (so the
 // listeners main() starts afterward never observe a project mid-initialisation).
 func TestStartup_GateComputesEveryProjectState(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartup_GateComputesEveryProjectState")()
 	dir := seedTwoProjects(t)
 	s := freshStore(t, dir)
 
@@ -133,6 +138,7 @@ func TestStartup_GateComputesEveryProjectState(t *testing.T) {
 // are automatically renamed to the @-prefixed pattern at startup. Tests both the
 // v0 catalog (<p>.db) and the v1/pre-@ siblings (<p>.<kind>.db).
 func TestStartup_MigratesLegacySiblingDBs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStartup_MigratesLegacySiblingDBs")()
 	dir := seedTwoProjects(t)
 
 	// Simulate the v0 pre-migration state: remove all @-prefixed siblings and

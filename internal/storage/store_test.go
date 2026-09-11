@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage/wal"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -33,6 +34,7 @@ func contentSHA(s string) string {
 }
 
 func TestStore_ReadReturnsContentAndETag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStore_ReadReturnsContentAndETag")()
 	s := newTestStorage(t)
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "hello", nil)
 	require.NoError(t, err)
@@ -44,6 +46,7 @@ func TestStore_ReadReturnsContentAndETag(t *testing.T) {
 }
 
 func TestStore_WriteBasicAndIfMatch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStore_WriteBasicAndIfMatch")()
 	s := newTestStorage(t)
 
 	etag1, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "v1", nil)
@@ -69,6 +72,7 @@ func TestStore_WriteBasicAndIfMatch(t *testing.T) {
 }
 
 func TestStore_ConcurrentWritesDistinctFiles(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStore_ConcurrentWritesDistinctFiles")()
 	s := newTestStorage(t) // project ns/proj exists
 	const projects = 10
 	const perProject = 2
@@ -110,6 +114,7 @@ func TestStore_ConcurrentWritesDistinctFiles(t *testing.T) {
 }
 
 func TestStore_ListFilesReturnsModTimes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStore_ListFilesReturnsModTimes")()
 	s := newTestStorage(t) // project ns/proj exists
 
 	// Write one file, then a second strictly later (explicit mtimes via Chtimes
@@ -143,6 +148,7 @@ func TestStore_ListFilesReturnsModTimes(t *testing.T) {
 }
 
 func TestStore_ListFilesModTimeIncludesDirectories(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStore_ListFilesModTimeIncludesDirectories")()
 	s := newTestStorage(t)
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "sub/inner.md", "x", nil)
 	require.NoError(t, err)
@@ -156,6 +162,7 @@ func TestStore_ListFilesModTimeIncludesDirectories(t *testing.T) {
 }
 
 func TestStore_WriteDisabledWhenWALFull(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStore_WriteDisabledWhenWALFull")()
 	s := newTestStorage(t)
 	// Stop the worker so the WAL cannot drain, then stuff it past the threshold.
 	require.NoError(t, s.pool.Shutdown(5*time.Second))
@@ -171,6 +178,7 @@ func TestStore_WriteDisabledWhenWALFull(t *testing.T) {
 }
 
 func TestStore_CorruptedStateAndRecovery(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStore_CorruptedStateAndRecovery")()
 	s, dir := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "original", nil)
@@ -204,6 +212,7 @@ func TestStore_CorruptedStateAndRecovery(t *testing.T) {
 }
 
 func TestStore_DangerousStateAndRecovery(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStore_DangerousStateAndRecovery")()
 	s, dir := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "original", nil)
@@ -237,6 +246,7 @@ func TestStore_DangerousStateAndRecovery(t *testing.T) {
 }
 
 func TestStore_WALRecoveryOnRestart(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStore_WALRecoveryOnRestart")()
 	dir := t.TempDir()
 
 	// First instance: create the project, then simulate a crash by stopping the
@@ -264,7 +274,7 @@ func TestStore_WALRecoveryOnRestart(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s2.Close() })
 
-	require.True(t, s2.WaitForWAL(10*time.Second), "WAL did not drain on restart")
+	require.True(t, s2.WaitForWAL(WALDrainCeiling), "WAL did not drain on restart")
 	assert.Equal(t, 0, s2.WALPending())
 
 	hist, err := s2.GetHistory("ns", "proj", "", 0)

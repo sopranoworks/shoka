@@ -9,6 +9,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage/wal"
 	"github.com/sopranoworks/shoka/pkg/recency"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The ordering key in the postings is written TWICE, and both writes are the record's
@@ -51,11 +52,12 @@ func recordedOrderKey(t *testing.T, s *FSGitStorage, path string) string {
 // TestTheKeyWrittenIsTheRecordsValue: after the commit lands, the key in the postings is
 // the key the record's instant names — not an instant taken from a clock beside it.
 func TestTheKeyWrittenIsTheRecordsValue(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheKeyWrittenIsTheRecordsValue")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "the beacon", nil)
 	require.NoError(t, err)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	got, had := orderInPostings(t, s, "a.md")
 	require.True(t, had)
@@ -71,6 +73,7 @@ func TestTheKeyWrittenIsTheRecordsValue(t *testing.T) {
 // from outside. So this drives them directly, in the order commit.go drives them, and
 // asserts what each leaves in the postings.
 func TestAPostingIsWrittenUnlandedAndReKeyedAtLand(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAPostingIsWrittenUnlandedAndReKeyedAtLand")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 
@@ -116,18 +119,19 @@ func TestAPostingIsWrittenUnlandedAndReKeyedAtLand(t *testing.T) {
 // the write-API key is the record's value rather than a clock reading, the postings do
 // not move either. This is the case that would break if indexPut invented an instant.
 func TestAnIdenticalRewriteMovesNoPosting(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnIdenticalRewriteMovesNoPosting")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
 	_, err := s.Write(ctx, "sess", "ns", "proj", "a.md", "the beacon", nil)
 	require.NoError(t, err)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	before, had := orderInPostings(t, s, "a.md")
 	require.True(t, had)
 
 	_, err = s.Write(ctx, "sess", "ns", "proj", "a.md", "the beacon", nil)
 	require.NoError(t, err)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	after, had := orderInPostings(t, s, "a.md")
 	require.True(t, had)
@@ -140,12 +144,13 @@ func TestAnIdenticalRewriteMovesNoPosting(t *testing.T) {
 // deleted outright — and the destination's key is the move commit's, which is what
 // "the move commit is the last commit that changed this path" means in the order.
 func TestAMoveTakesTheDestinationsLandedOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAMoveTakesTheDestinationsLandedOrder")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
 	_, err := s.Write(ctx, "sess", "ns", "proj", "a.md", "the beacon", nil)
 	require.NoError(t, err)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	// Back-date the source so the move's own instant is unmistakably different from it.
 	markComplete(t, s)
 	landedAt(t, s, "a.md", time.Date(2001, 3, 4, 5, 6, 7, 0, time.UTC))
@@ -153,7 +158,7 @@ func TestAMoveTakesTheDestinationsLandedOrder(t *testing.T) {
 
 	_, _, merr := s.Move(ctx, "sess", "ns", "proj", "a.md", "b.md", nil)
 	require.NoError(t, merr)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	_, hadSource := orderInPostings(t, s, "a.md")
 	require.False(t, hadSource, "the move source keeps no statistics at all")
@@ -167,11 +172,12 @@ func TestAMoveTakesTheDestinationsLandedOrder(t *testing.T) {
 // postings, under a COMPLETE marker — where a bucket miss IS the fact "this path has no
 // landed commit" rather than "nothing has been derived yet".
 func TestADocumentWithNoRecordSitsAtTheUnlandedKey(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestADocumentWithNoRecordSitsAtTheUnlandedKey")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "the beacon", nil)
 	require.NoError(t, err)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	markComplete(t, s)
 
 	neverLanded(t, s, "a.md")

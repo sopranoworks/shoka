@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 )
 
 // The dated-basename corpus, for the file-reference date benchmarks.
@@ -39,7 +38,7 @@ func benchDatedFixture(b *testing.B) *FSGitStorage {
 			b.Fatalf("write %s: %v", paths[i], werr)
 		}
 	}
-	if !s.WaitForWAL(120 * time.Second) {
+	if !s.WaitForWAL(WALDrainCeiling) {
 		b.Fatal("WAL did not drain")
 	}
 

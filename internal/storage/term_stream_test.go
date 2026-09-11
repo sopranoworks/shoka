@@ -11,6 +11,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/recency"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // countingSource wraps a term source and records what was pulled out of it. It changes
@@ -56,7 +57,7 @@ func termFixture(t *testing.T, n int, body func(i int) (string, string)) *FSGitS
 		_, err := s.Write(context.Background(), "sess", "ns", "proj", path, text, nil)
 		require.NoError(t, err)
 	}
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	return s
 }
 
@@ -68,6 +69,7 @@ func termFixture(t *testing.T, n int, body func(i int) (string, string)) *FSGitS
 // retrieval that built its population and then truncated would decode every one of them;
 // this one decodes what it was pulled for.
 func TestTheTermStreamDecodesOnlyWhatIsSeated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheTermStreamDecodesOnlyWhatIsSeated")()
 	const docs = 200
 	s := termFixture(t, docs, func(i int) (string, string) {
 		return fmt.Sprintf("2026-08-%02d-doc%03d.md", i%28+1, i),
@@ -105,6 +107,7 @@ func TestTheTermStreamDecodesOnlyWhatIsSeated(t *testing.T) {
 //
 // It would fail if the seats bounded a stream that arrived in any other order.
 func TestARareTermIsStillRetrievedUnderTheSeats(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestARareTermIsStillRetrievedUnderTheSeats")()
 	const docs = 200
 	s := termFixture(t, docs, func(i int) (string, string) {
 		text := "the beacon is mentioned here, and nothing else is"
@@ -151,6 +154,7 @@ func TestARareTermIsStillRetrievedUnderTheSeats(t *testing.T) {
 // order ascends a…d with the names; the landings descend against them. A retrieval that
 // ordered by the record would come back in exactly the reverse of what this asserts.
 func TestATermsDocumentsArriveNewestFirst(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestATermsDocumentsArriveNewestFirst")()
 	s := termFixture(t, 4, func(i int) (string, string) {
 		dates := []string{"2020-01-01", "2022-01-01", "2024-01-01", "2026-01-01"}
 		names := []string{"a", "b", "c", "d"}
@@ -205,6 +209,7 @@ func TestATermsDocumentsArriveNewestFirst(t *testing.T) {
 // same seam: the documents whose names say nothing are ordered among themselves, and
 // against the named ones, by when they landed.
 func TestADocumentTheNameCannotPlaceIsOrderedByItsLanding(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestADocumentTheNameCannotPlaceIsOrderedByItsLanding")()
 	s := termFixture(t, 3, func(i int) (string, string) {
 		names := []string{"alpha.md", "bravo.md", "2025-01-01-named.md"}
 		return names[i], "the beacon and nothing else"
@@ -245,12 +250,13 @@ func TestADocumentTheNameCannotPlaceIsOrderedByItsLanding(t *testing.T) {
 // vector store's records are compared before and after, so a rebuild that rewrote them
 // would be too.
 func TestThePostingsRebuildRecomputesNoVector(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestThePostingsRebuildRecomputesNoVector")()
 	e := &chunkEmbedder{markers: []string{"beacon", "harbour"}}
 	s := chunkProject(t, e, map[string]string{
 		"2026-01-01-a.md": "# title\n\nthe beacon was rebuilt\n\n# more\n\nthe harbour with it\n",
 		"2025-01-01-b.md": "# title\n\nthe harbour wall\n\n# more\n\nand the beacon again\n",
 	})
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	chunkIndex(t, s, e, "2026-01-01-a.md", [][2]int{{0, 3}, {3, 6}},
 		[]string{"the beacon was rebuilt", "the harbour with it"})
 	chunkIndex(t, s, e, "2025-01-01-b.md", [][2]int{{0, 3}, {3, 6}},

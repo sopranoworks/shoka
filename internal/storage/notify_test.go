@@ -5,9 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/sopranoworks/shoka/internal/notify"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,6 +25,7 @@ func newNotifyStore(t *testing.T) (*FSGitStorage, *notify.Center) {
 }
 
 func TestNotify_WritePublishesOneEvent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotify_WritePublishesOneEvent")()
 	nc := notify.NewCenter(100)
 	s, _ := newStore(t, Options{NotifyCenter: nc})
 	require.NoError(t, s.CreateProject("ns", "proj"))
@@ -42,6 +43,7 @@ func TestNotify_WritePublishesOneEvent(t *testing.T) {
 }
 
 func TestNotify_DeletePublishesOneEvent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotify_DeletePublishesOneEvent")()
 	s, nc := newNotifyStore(t)
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "hello", nil)
 	require.NoError(t, err)
@@ -58,6 +60,7 @@ func TestNotify_DeletePublishesOneEvent(t *testing.T) {
 }
 
 func TestNotify_CreateProjectPublishesWithEmptyPath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotify_CreateProjectPublishesWithEmptyPath")()
 	nc := notify.NewCenter(100)
 	s, _ := newStore(t, Options{NotifyCenter: nc})
 
@@ -76,6 +79,7 @@ func TestNotify_CreateProjectPublishesWithEmptyPath(t *testing.T) {
 }
 
 func TestNotify_FailedWriteByConflictPublishesNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotify_FailedWriteByConflictPublishesNothing")()
 	s, nc := newNotifyStore(t)
 	etag, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "v1", nil)
 	require.NoError(t, err)
@@ -90,6 +94,7 @@ func TestNotify_FailedWriteByConflictPublishesNothing(t *testing.T) {
 }
 
 func TestNotify_FailedWriteByCorruptedStatePublishesNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotify_FailedWriteByCorruptedStatePublishesNothing")()
 	s, nc := newNotifyStore(t)
 	// GENUINE corruption: write a tracked file, then hand-edit it off the write
 	// path so the working tree diverges from the catalog. This must be a real
@@ -98,7 +103,7 @@ func TestNotify_FailedWriteByCorruptedStatePublishesNothing(t *testing.T) {
 	// only a true divergence keeps the corrupted refusal that this test pins.
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "v1", nil)
 	require.NoError(t, err)
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL must drain before hand-editing")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL must drain before hand-editing")
 	require.NoError(t, os.WriteFile(filepath.Join(s.baseDir, "ns", "proj", "a.md"), []byte("hand-edited"), 0o644))
 	s.setState("ns", "proj", StateCorrupted)
 
@@ -110,6 +115,7 @@ func TestNotify_FailedWriteByCorruptedStatePublishesNothing(t *testing.T) {
 }
 
 func TestNotify_FailedDeleteByConflictPublishesNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotify_FailedDeleteByConflictPublishesNothing")()
 	s, nc := newNotifyStore(t)
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "v1", nil)
 	require.NoError(t, err)
@@ -123,6 +129,7 @@ func TestNotify_FailedDeleteByConflictPublishesNothing(t *testing.T) {
 }
 
 func TestNotify_NilCenterOperationsSucceed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotify_NilCenterOperationsSucceed")()
 	// Storage with no notification center: every operation must still succeed
 	// and never panic.
 	s, _ := newStore(t, Options{NotifyCenter: nil})

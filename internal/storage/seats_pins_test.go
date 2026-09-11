@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // Two arithmetic properties, pinned at R.
@@ -82,7 +82,7 @@ func seatPinCorpus(t *testing.T) *FSGitStorage {
 	}
 	markComplete(t, s)
 	s.concludeVectorPass("ns", "proj", 0, 0)
-	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	return s
 }
 
@@ -131,6 +131,7 @@ func seatPinCorpus(t *testing.T) *FSGitStorage {
 // judge sees more than the answer can hold — written at the two places that make it
 // true.
 func TestTheJudgeIsNotAskedAboutADocumentTheAnswerCannotHold(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheJudgeIsNotAskedAboutADocumentTheAnswerCannotHold")()
 	s := seatPinCorpus(t)
 	ctx := context.Background()
 	const limit = 3
@@ -216,7 +217,7 @@ func seatWalkCorpus(t *testing.T) *FSGitStorage {
 		[]document.Chunk{mustStoredChunk(t, seatWalkTarget, 0,
 			document.Span{StartLine: 0, EndLine: 1}, pinConeVec(seatPinDims, 2, 0.9))}))
 	s.concludeVectorPass("ns", "proj", 0, 0)
-	require.True(t, s.WaitForWAL(180*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	markComplete(t, s)
 	return s
 }
@@ -242,6 +243,7 @@ func seatWalkCorpus(t *testing.T) *FSGitStorage {
 // If projectCorpus.Phrase records on the way out — `c.phrase[m.Path] = found` placed
 // above `if !yield(found)` — the count of the walk's rows is one more than its seats.
 func TestProvenanceDoesNotRunPastTheSeats(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenanceDoesNotRunPastTheSeats")()
 	s := seatWalkCorpus(t)
 
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj",

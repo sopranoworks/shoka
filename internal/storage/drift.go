@@ -251,6 +251,12 @@ func (s *FSGitStorage) StartDriftScan(ctx context.Context, interval time.Duratio
 		return
 	}
 	go func() {
+		// CONFIGURED: `storage.drift_scan.interval`. The cadence is the operator's
+		// because drift is a property of the deployment, not of this code: a tree
+		// nobody touches outside Shoka drifts never, and one edited by hand drifts
+		// whenever the hand moves. There is no default in code — an absent or
+		// non-positive interval disables the scan above rather than inventing one —
+		// so there is no unargued number here to derive.
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {
@@ -267,7 +273,7 @@ func (s *FSGitStorage) StartDriftScan(ctx context.Context, interval time.Duratio
 // scanAllProjects waits for the WAL to drain, then runs DetectDrift on every
 // project under the base directory.
 func (s *FSGitStorage) scanAllProjects() {
-	s.WaitForWAL(2 * time.Minute)
+	s.WaitForWAL(walDrainCeilingSweep)
 	projects, _ := s.discoverProjects() // leftovers are relocated post-startup, not re-scanned here
 	for _, p := range projects {
 		if _, err := s.DetectDrift(p.namespace, p.name); err != nil {

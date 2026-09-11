@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -56,7 +56,7 @@ func chunkProject(t *testing.T, e *chunkEmbedder, docs map[string]string) *FSGit
 	for p, body := range docs {
 		nsWrite(t, s, "ns", "proj", p, body)
 	}
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	if e != nil {
 		s.SetVectorConfig(&VectorIndexConfig{Embedder: e, Model: "test-embed", Provider: "test",
 			Dimensions: len(e.markers)})
@@ -127,6 +127,7 @@ rejected when the new child would exceed depth 3.
 `
 
 func TestLexicalExcerpt_ComesFromTheNearestChunk(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLexicalExcerpt_ComesFromTheNearestChunk")()
 	e := &chunkEmbedder{markers: []string{"maxdepth", "depth"}}
 	s := chunkProject(t, e, map[string]string{
 		"design-decisions.md": theQ2Shape,
@@ -167,6 +168,7 @@ func TestLexicalExcerpt_ComesFromTheNearestChunk(t *testing.T) {
 // be found. Each must return the document with offset 0 — the behaviour without an
 // excerpt — and the search must still succeed. A position is never invented.
 func TestLexicalExcerpt_DegradesToOffsetZero(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLexicalExcerpt_DegradesToOffsetZero")()
 	docs := map[string]string{
 		"design-decisions.md": theQ2Shape,
 		"other.md":            "Orders and the store, mentioned without any decision.",
@@ -220,6 +222,7 @@ func TestLexicalExcerpt_DegradesToOffsetZero(t *testing.T) {
 //     the best chunk of the same document against the same query vector — and it is
 //     computed once.
 func TestLexicalExcerpt_WhoWinsWhenAHitIsMoreThanOneKind(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLexicalExcerpt_WhoWinsWhenAHitIsMoreThanOneKind")()
 	newProject := func(t *testing.T) (*FSGitStorage, *chunkEmbedder) {
 		e := &chunkEmbedder{markers: []string{"maxdepth", "depth"}}
 		s := chunkProject(t, e, map[string]string{

@@ -1,5 +1,16 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED. Every `context.WithTimeout` here bounds a wait for the in-process index worker to
+// finish embedding a fixture corpus against a stand-in embedder that answers immediately —
+// no network, no model. What it is really waiting for is a goroutine reaching a channel,
+// whose worst measured latency in this repository is testspan.InProcessLatency (81µs under
+// -race), plus the store's own WAL drain, whose worst measured value is
+// storage.walDrainMeasured (9.581s, from 738 instrumented drains). A minute is
+// 6.3 times that worst drain and it is a HANG bound, not a budget: a run that is merely slow
+// still finishes inside it.
+
 import (
 	"bytes"
 	"context"
@@ -16,6 +27,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -65,6 +77,7 @@ func longestLine(doc string) int {
 // it. Every chunk the splitter makes is then within what the endpoint accepts, and no file
 // is refused at all.
 func TestTheBoundIsABound_AProjectWithAnIndivisibleLineIndexes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheBoundIsABound_AProjectWithAnIndivisibleLineIndexes")()
 	e := &askEndpoint{bytesPerToken: 4, maxTokens: 300}
 	files := map[string]string{
 		"long.md":  longLineDoc("灯台", 24),
@@ -113,6 +126,7 @@ func TestTheBoundIsABound_AProjectWithAnIndivisibleLineIndexes(t *testing.T) {
 // before the division existed — and it is the whole migration: there is no partial one,
 // because a chunk's key is its ordinal and every ordinal after a divided line shifts.
 func TestTheBoundIsABound_AnIndexBuiltUnderTheOldRuleIsDiscarded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheBoundIsABound_AnIndexBuiltUnderTheOldRuleIsDiscarded")()
 	require.Equal(t, chunking.RuleVersion, currentBuildConditions().ChunkerVersion,
 		"the chunker's rule version is not what the store records, so a change to the "+
 			"splitter would not invalidate anything")
@@ -153,6 +167,7 @@ func currentBuildConditions() BuildConditions {
 // WARN is predicated on an INDEX (a chunk is not sized to a request), so it is the index
 // rule that must never produce a text the backstop would name.
 func TestTheBoundIsABound_TheBackstopIsNoLongerReachedThroughTheSplitter(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheBoundIsABound_TheBackstopIsNoLongerReachedThroughTheSplitter")()
 	for _, bound := range []int{300, 810, 1382, 5529} {
 		doc := longLineDoc("灯台", 60)
 		chunks := chunking.SplitHeadings(doc)
@@ -169,6 +184,7 @@ func TestTheBoundIsABound_TheBackstopIsNoLongerReachedThroughTheSplitter(t *test
 // index is within the width by construction — while the vectors are still produced: the
 // chunk is stored as several windows.
 func TestTheBoundIsABound_TheBackstopIsSilentOnAChunkWiderThanTheWidth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheBoundIsABound_TheBackstopIsSilentOnAChunkWiderThanTheWidth")()
 	e := &limitedEmbedder{maxTokens: 1 << 20, bytesPerToken: 3, dims: 8}
 	files := map[string]string{"wide.md": oversizedDoc("alpha", 1, 60, 220)}
 	s := narrowStore(t, e, files)
@@ -216,6 +232,7 @@ func TestTheBoundIsABound_TheBackstopIsSilentOnAChunkWiderThanTheWidth(t *testin
 // the document is its heading paragraph and the line, whole, and the line's record
 // carries several WINDOWS, each within the bound; that is what is asserted.
 func TestTheBoundIsABound_TheIndexedProjectHoldsThePiecesOfTheLine(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheBoundIsABound_TheIndexedProjectHoldsThePiecesOfTheLine")()
 	e := &askEndpoint{bytesPerToken: 4, maxTokens: 300}
 	files := map[string]string{"long.md": longLineDoc("灯台", 24)}
 	s, bound := askedStore(t, e, files)
@@ -277,6 +294,7 @@ func TestTheBoundIsABound_TheIndexedProjectHoldsThePiecesOfTheLine(t *testing.T)
 // own bytes and then grows into its neighbour. The prefix is in neither, and the two
 // pieces still show different text. It asks the chunk, which is where the excerpt is.
 func TestTheBoundIsABound_TheExcerptIsThePiecesOwnText(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheBoundIsABound_TheExcerptIsThePiecesOwnText")()
 	doc := longLineDoc("灯台", 24)
 	pieces := chunking.SplitHeadings(doc)
 	require.Len(t, pieces, 2, "the fixture is a heading paragraph and the line")

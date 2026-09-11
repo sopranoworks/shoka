@@ -2,13 +2,14 @@ package storage
 
 import (
 	"bytes"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"log/slog"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestStorage_LogsCommitOnWrite_NotContent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStorage_LogsCommitOnWrite_NotContent")()
 	dir := t.TempDir()
 	s, err := NewFSGitStorage(dir)
 	if err != nil {
@@ -25,7 +26,7 @@ func TestStorage_LogsCommitOnWrite_NotContent(t *testing.T) {
 	if _, err := s.WriteFileVersioned("ns", "proj", "a.md", secret, ""); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(WALDrainCeiling) {
 		t.Fatal("WAL did not drain")
 	}
 	// The commit hash is now a git hash assigned by the background worker; fetch it.
