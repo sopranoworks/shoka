@@ -257,7 +257,7 @@ func TestSearchFilesHybrid_AnEmptyAnswerStatesItself(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, res.Matches, "the fixture must produce an EMPTY answer, or this measures nothing")
 	require.False(t, res.Degraded, "both derivations ran")
-	assert.Equal(t, "No document contains all of the query's words, and none resembled the "+
+	assert.Equal(t, "No document contains any of the query's words, and none resembled the "+
 		"query closely enough to return.", res.Notice)
 }
 
