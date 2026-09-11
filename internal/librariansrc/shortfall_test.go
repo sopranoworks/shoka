@@ -28,12 +28,12 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -100,7 +100,7 @@ func shortfallProject(t *testing.T, refuse string) (*storage.FSGitStorage, strin
 	write(t, s, ns, proj, "guide/envelopes.md",
 		"# Envelopes "+shortfallRefusal+"\n\nAn envelope carries the routing address, the "+
 			"office it is bound for and the receipt it will produce.\n")
-	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
 	s.SetVectorConfig(&storage.VectorIndexConfig{
 		Embedder: shortfallEmbedder{refuse: refuse}, Model: "ak-shortfall-64", Dimensions: 64,
@@ -146,6 +146,7 @@ func askOverShortfallProject(t *testing.T, s *storage.FSGitStorage, ns, proj, qu
 // arrive at the same answer by a second route to pass, and a consumer that dropped the
 // field cannot pass at all.
 func TestTheShortfallReachesTheLibrariansAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheShortfallReachesTheLibrariansAnswer")()
 	s, ns, proj, short := shortfallProject(t, shortfallRefusal)
 	require.Equal(t, 1, short,
 		"FIXTURE: the sweep was meant to leave exactly the refused document out, and left %d", short)
@@ -179,6 +180,7 @@ func TestTheShortfallReachesTheLibrariansAnswer(t *testing.T) {
 // the pin above being satisfiable by a field that is always set: the same corpus, the same
 // question, the same loop, and an embedder that refuses nothing.
 func TestAWholeProjectCarriesNoShortfallToTheAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAWholeProjectCarriesNoShortfallToTheAnswer")()
 	s, ns, proj, short := shortfallProject(t, "")
 	require.Zero(t, short,
 		"FIXTURE: nothing was refused, so the index holds every document; the store says %d", short)

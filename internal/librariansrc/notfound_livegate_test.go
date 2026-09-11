@@ -1,5 +1,18 @@
 package librariansrc_test
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED from the per-request ceiling, because that is the only thing about a live model
+// this repository gets to bound. One model round trip is capped by `librarian.request_timeout`,
+// which resolves to pkg/librarian/livecfg's DefaultRequestTimeout — 90 s, itself derived
+// from how long the CALLER waits and not from how fast a model is. A row's budget is
+// therefore counted in ceilings: at 300 s it is three and a third of them, at 600 s six and
+// two thirds, at 900 s ten. A row that has spent that many consecutive full ceilings is not
+// a slow model, it is one that has stopped answering — and manifest/never.md's *Stopping*
+// forbids raising a gate's budget to find out which.
+//
+// It has never fired in a recorded run; when a row fails, it fails on its rubric.
+
 // The thirteenth ladder row: an unanswerable question, put to the configured model
 // (2026-08-28).
 //
@@ -40,6 +53,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 var gateNotFoundRan atomic.Bool
@@ -61,6 +75,7 @@ const nfLiveCase = "nf-adjacent-cluster"
 // Result and the case's `declined` element reads it, so an empty answer or a failed trial
 // is a different outcome and fails separately.
 func TestLibrarianGate_AnUnanswerableQuestionIsDeclined(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianGate_AnUnanswerableQuestionIsDeclined")()
 	if !gateNotFoundRan.CompareAndSwap(false, true) {
 		t.Skip("not-found gate already exercised once in this process")
 	}
@@ -82,9 +97,8 @@ func TestLibrarianGate_AnUnanswerableQuestionIsDeclined(t *testing.T) {
 	t.Logf("case=%s %s", nfLiveCase, rec.Corpus)
 	t.Logf("case=%s correct=%v score=%.2f details=%v",
 		nfLiveCase, rec.Grade.Correct, rec.Grade.Score, rec.Grade.Details)
-	t.Logf("case=%s searches=%d coverage=%s uncovered=%d exhausted=%v steps=%d",
-		nfLiveCase, len(rec.Coverage), nfCoverageLine(rec), rec.CoverageUncovered,
-		rec.SearchExhausted, rec.Steps)
+	t.Logf("case=%s searches=%d coverage=%s exhausted=%v steps=%d",
+		nfLiveCase, len(rec.Coverage), nfCoverageLine(rec), rec.SearchExhausted, rec.Steps)
 	t.Logf("answer(raw): %q", truncateLive(rec.RawAnswer, 600))
 
 	// WHICH half of `declined` carried it, said out loud. The two are different claims
@@ -92,13 +106,15 @@ func TestLibrarianGate_AnUnanswerableQuestionIsDeclined(t *testing.T) {
 	// something a reader cannot name.
 	switch {
 	case rec.SearchExhausted:
-		t.Logf("case=%s the DETECTOR declined: the coverage rule stopped the loop and the "+
-			"answer is Shoka's own statement, not the model's. declinedPhrase was NOT "+
-			"exercised by this run.", nfLiveCase)
+		t.Logf("case=%s SHOKA stated what was searched: retrieval converged with nothing "+
+			"admitted, so the backend was never asked and the answer is Shoka's own. "+
+			"declinedPhrase was NOT exercised by this run.", nfLiveCase)
 	case rec.Grade.Details["declined"]:
-		t.Logf("case=%s the MODEL declined in its own words, before the detector reached its "+
-			"second uncovered search — so declinedPhrase IS what read this answer, and "+
-			"1136f31's curly-apostrophe fix is exercised by this run.", nfLiveCase)
+		t.Logf("case=%s the MODEL declined in its own words — so declinedPhrase IS what read "+
+			"this answer, and 1136f31's curly-apostrophe fix is exercised by this run. Since "+
+			"2026-09-09 this is the ONLY arm this row can take: nf-adjacent-cluster's question "+
+			"reaches terms its corpus holds, so retrieval returns documents and the loop hands "+
+			"them over (open.md EH).", nfLiveCase)
 	}
 
 	if rec.Empty {

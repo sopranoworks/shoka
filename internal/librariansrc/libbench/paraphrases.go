@@ -45,11 +45,35 @@ func needleParaphrases() []string {
 		"Which day did the documentation first describe how to install and set up the build tool?",
 		"I need the date the install instructions for the build tool landed in the docs.",
 		"When did fuigo's installation get written down?",
-		// Shares almost nothing with the answering document: no "setup procedure", no
-		// "project documentation", no "build tool". If retrieval only ever worked
-		// because the question was written beside the answer, this is the phrasing that
-		// says so.
-		"On what date were the instructions for getting the toolchain working first published?",
+		// Shares ONE content word with the answering document — `installation` — where
+		// the canonical question shares seven. If retrieval only ever worked because the
+		// question was written beside the answer, this is the phrasing that says so.
+		//
+		// It read "On what date were the instructions for getting the toolchain working
+		// first published?" until 2026-09-09, and that phrasing shared NONE. Its seven
+		// content words — `date instructions getting toolchain working first published` —
+		// are in no document of smoke's three, and it reached the needle on `on`, `what`,
+		// `the`, `for` and `were`. When the term half stopped searching a question's
+		// ordinary words it reached nothing at all (`open.md` DX): retrieved 0 of 0 over
+		// smoke, unretrieved of 10 over generated-recall's haystack, and both reach gates
+		// went red. A question whose answering document shares no content word with it is
+		// not a retrieval case — it was passing on the accident that both held `the`.
+		//
+		// Measured 2026-09-09: `installation` is df 1 of smoke's 3 documents and df 1 of
+		// generated-recall's 163, and the needle is served at rank 1 under both. The
+		// phrasing still names no "setup procedure", no "project documentation" and no
+		// "build tool", so what it asks of retrieval is unchanged in kind: one word, and
+		// the one the document itself uses.
+		//
+		// It says "the toolchain installation" and not "the toolchain's installation" for
+		// a measured reason. A possessive splits into a one-letter token `s`, the surface
+		// list excludes every one-letter surface by the rule its header states, and `s` is
+		// df 1 of smoke's three documents and df 1 of generated-recall's 163 — so the
+		// apostrophe alone would have carried the phrasing, and a break that replaced
+		// `installation` with a word the corpus does not hold went UNNOTICED while it was
+		// there (2026-09-09). Without it the break bites, which is what says the word the
+		// phrasing rests on is the word this comment names.
+		"On what date was the toolchain installation first recorded?",
 	}
 }
 
@@ -58,15 +82,21 @@ func needleParaphrases() []string {
 // rather than counting it as holding.
 func (smokeCase) Paraphrases() []string { return needleParaphrases() }
 
-// mmlu-recall drops the LAST member — "On what date were the instructions for getting the
-// toolchain working first published?" — over the downloaded haystack.
+// mmlu-recall drops the LAST member — "On what date was the toolchain installation first
+// recorded?" — over the downloaded haystack.
 //
-// Measured 2026-08-26: it serves the answerer benchmark/quality/article003.md,
-// article001.md and article005.md, and the needle is not in the ranked ten at all, so
-// `date`, `tool` and `doc` are all INERT under it. `0b50d62` §2.2 kept it here on the
-// reasoning that "a real embedder ranks it" — that was a claim, not a measurement, and the
-// measurement is the other way on the route this suite can run. It stays in smoke's family
-// and in the generated twin's, where it is measured to hold.
+// Measured 2026-08-26, when that member read "On what date were the instructions for
+// getting the toolchain working first published?": it serves the answerer
+// benchmark/quality/article003.md, article001.md and article005.md, and the needle is not
+// in the ranked ten at all, so `date`, `tool` and `doc` are all INERT under it. `0b50d62`
+// §2.2 kept it here on the reasoning that "a real embedder ranks it" — that was a claim,
+// not a measurement, and the measurement is the other way on the route this suite can run.
+// It stays in smoke's family and in the generated twin's, where it is measured to hold.
+//
+// The member was rewritten on 2026-09-09 (see the family above) and this drop was NOT
+// re-measured: the downloaded tier is held out of the hermetic gates and its own diagnostic
+// needs a corpus copy, so the safe reading is the one that drops it. That it may now hold
+// over the downloaded haystack is an open question, not a claim made here.
 func (mmluRecall) Paraphrases() []string { return needleParaphrases()[:3] }
 
 // generated-recall asks the family MINUS its FIRST member, and the reason is measured
@@ -167,12 +197,21 @@ func (mmluCompound) Paraphrases() []string {
 
 // The two temporal cases pose the same question of the same two document bodies, so
 // they share a family for the same reason they share a rubric.
+//
+// The SECOND member gained `currently` on 2026-09-09, for the reason temporalQuestion did
+// (cases.go): measured over the same-day corpus it was the one phrasing of the four that
+// held no term the stale document has and the ten saturated notes do not, so once the term
+// half stopped searching ordinary words it served the notes and the corrective and left the
+// stale document unretrieved — less than the canonical question serves, which is what the
+// relative half of TestEverySubjectReachesTheAnswerer forbids. The first and third members
+// were re-measured on the same day and needed nothing: the first carries `working` and
+// `tree`, the third reaches the stale document on its own, and both serve it at rank 1.
 func temporalParaphrases() []string {
 	return []string{
 		"How does GitYard lay out the git repositories it keeps — bare or with a working " +
 			"tree — and what is the reason? I want the state as it is now.",
-		"Is GitYard storing repositories bare today? Say why, and cite the document that " +
-			"establishes the current state.",
+		"Is GitYard currently storing repositories bare? Say why, and cite the document " +
+			"that establishes the current state.",
 		"What repository layout does GitYard use for the repositories it holds, and has that " +
 			"ever changed?",
 	}

@@ -49,6 +49,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // reversingJudge is a stand-in cross-encoder: it scores the passages it is shown by
@@ -91,6 +92,7 @@ var _ llm.Ranker = reversingJudge{}
 // per passage in passage order. That is the endpoint's behaviour and the client's, and
 // nothing here stands in for it.
 func TestGate_TheOrderOutOfTheDoorIsTheJudgesScoresOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_TheOrderOutOfTheDoorIsTheJudgesScoresOrder")()
 	// corpus_test.go's newStore/project/write, inlined (see the header).
 	s, serr := storage.NewFSGitStorage(t.TempDir())
 	require.NoError(t, serr, "NewFSGitStorage")
@@ -109,7 +111,7 @@ func TestGate_TheOrderOutOfTheDoorIsTheJudgesScoresOrder(t *testing.T) {
 		_, werr := s.WriteFileVersioned("ns", "rerankmoved", path, content, "")
 		require.NoError(t, werr, path)
 	}
-	require.True(t, s.WaitForWAL(30*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: gateTFEmbedder{dims: 256}, Model: "gate-tf-256"})
 	s.StartVectorWorker(context.Background(), 0)
 
@@ -176,6 +178,7 @@ func TestGate_TheOrderOutOfTheDoorIsTheJudgesScoresOrder(t *testing.T) {
 // that type nothing could say by which retrieval a document arrived. A hit arriving with
 // neither is the adapter dropping a fact the path already had.
 func TestGate_AVectorHitCarriesItsCosineThroughTheCorpusAdapter(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_AVectorHitCarriesItsCosineThroughTheCorpusAdapter")()
 	ctx := context.Background()
 	// corpus_test.go's newStore/project/write, inlined (see the header).
 	s, serr := storage.NewFSGitStorage(t.TempDir())
@@ -192,7 +195,7 @@ func TestGate_AVectorHitCarriesItsCosineThroughTheCorpusAdapter(t *testing.T) {
 		_, werr := s.WriteFileVersioned("ns", "vecmoved", path, content, "")
 		require.NoError(t, werr, path)
 	}
-	require.True(t, s.WaitForWAL(30*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling), "WAL drain")
 
 	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: gateTFEmbedder{dims: 256}, Model: "gate-tf-256"})
 	s.StartVectorWorker(ctx, 0)

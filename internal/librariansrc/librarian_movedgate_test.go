@@ -1,5 +1,16 @@
 package librariansrc_test
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED from the per-request ceiling, counted in ceilings. One model round trip is capped
+// by `librarian.request_timeout`, which resolves to pkg/librarian/livecfg's
+// DefaultRequestTimeout (90 s — itself derived from the caller's patience, not the model's
+// speed). Three hundred seconds is three and a third of those. This file drives a STAND-IN,
+// which answers in this process and makes no model call at all, so the budget covers only
+// the corpus build, the retrieval and the ranking: it cannot be reached by a slow model
+// because there is none, only by a build that has stopped. It has never fired in a recorded
+// run.
+
 // The quality gates that do not need a deployment (the 2026-08-26 directive "the
 // quality gates run without a deployment").
 //
@@ -45,6 +56,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // --- the config these gates run at -------------------------------------------
@@ -196,6 +208,7 @@ func runStandInTrial(t *testing.T, cfg libbench.Config, c libbench.Case, r *libb
 // The elements it does not assert are logged and left to the live gate: date, tool and
 // doc read the answer's prose, and this answer's prose is the served text.
 func TestGate_TheNeedleIsRetrievedAndCredited(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_TheNeedleIsRetrievedAndCredited")()
 	cfg := standInConfig("needle-gate", false)
 	c := libbench.Cases["generated-recall"]
 
@@ -254,6 +267,7 @@ func TestGate_TheNeedleIsRetrievedAndCredited(t *testing.T) {
 // path three separate runs cited on 2026-08-05 — a real file in Shoka's SOURCE tree and
 // in no corpus any of those questions were asked about (pkg/librarian/citations.go).
 func TestGate_AnInventedSourceIsMarked(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_AnInventedSourceIsMarked")()
 	cfg := standInConfig("fabrication-gate", false)
 	c := libbench.Cases["generated-recall"]
 	const invented = "docs/OPERATIONS.md"
@@ -281,6 +295,7 @@ func TestGate_AnInventedSourceIsMarked(t *testing.T) {
 // cites_needle. Without it, a citation check that silently stopped extracting would
 // leave every gate above green.
 func TestGate_AnAnswerThatCreditsNothingFailsTheRubric(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_AnAnswerThatCreditsNothingFailsTheRubric")()
 	cfg := standInConfig("no-credit-gate", false)
 	c := libbench.Cases["generated-recall"]
 
@@ -310,6 +325,7 @@ func TestGate_AnAnswerThatCreditsNothingFailsTheRubric(t *testing.T) {
 // and the KV-cache displacement the live gate performs are absent because both exist
 // only to survive a model's nondeterminism, and there is no model here.
 func TestGate_TheSameDayCorrectiveReachesTheAnswerer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_TheSameDayCorrectiveReachesTheAnswerer")()
 	cfg := standInConfig("same-day-gate", true)
 	c := libbench.Cases["temporal-same-day"]
 
@@ -364,6 +380,7 @@ func dateOfPath(p string) string {
 // needle case is run three times and the whole observable outcome is compared: what the
 // search served, in order, the rubric element by element, and the answer byte for byte.
 func TestGate_TheMovedGatesAreDeterministic(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_TheMovedGatesAreDeterministic")()
 	cfg := standInConfig("determinism", false)
 	c := libbench.Cases["generated-recall"]
 

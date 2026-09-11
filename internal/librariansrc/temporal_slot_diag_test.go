@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // What should the recency slot be allowed to promote? (2026-08-06)
 //
 // The 2026-08-06 bisection found the slot is awarded to the newest document in the result
@@ -35,6 +49,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // slotAutoReadN was `const slotAutoReadN = 3`, with the comment "mirrors pkg/librarian's
@@ -151,6 +166,7 @@ var slotQueries = []string{
 }
 
 func TestSlotConstraintDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSlotConstraintDiag")()
 	if os.Getenv("SHOKA_SLOT_DIAG") == "" {
 		t.Skip("SHOKA_SLOT_DIAG unset — retrieval-only diagnostic, not part of the gate")
 	}
@@ -245,6 +261,7 @@ func TestSlotConstraintDiag(t *testing.T) {
 // reproduction pair, under the production code as it stands. It is the before/after
 // instrument for the one pair whose correct outcome is known.
 func TestSlotReproductionDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSlotReproductionDiag")()
 	if os.Getenv("SHOKA_SLOT_DIAG") == "" {
 		t.Skip("SHOKA_SLOT_DIAG unset — retrieval-only diagnostic, not part of the gate")
 	}
@@ -328,6 +345,7 @@ func TestSlotReproductionDiag(t *testing.T) {
 //	SHOKA_SLOT_ASK=1 SHOKA_DIAG_DATA=/path/to/copy \
 //	  go test ./internal/librariansrc/ -run TestSlotAskDiag -v -count=1 -timeout 40m
 func TestSlotAskDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSlotAskDiag")()
 	if os.Getenv("SHOKA_SLOT_ASK") == "" {
 		t.Skip("SHOKA_SLOT_ASK unset — behavioural diagnostic, not part of the gate")
 	}

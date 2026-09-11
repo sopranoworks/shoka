@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func newStore(t *testing.T) *storage.FSGitStorage {
@@ -44,6 +44,7 @@ func project(t *testing.T, s *storage.FSGitStorage, ns, proj string) {
 // report §1.3): a file-level hit must not pour the whole file into the
 // librarian's context.
 func TestCorpus_GranularityFix(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorpus_GranularityFix")()
 	s := newStore(t)
 	ns, proj := "ns", "backlog"
 	project(t, s, ns, proj)
@@ -63,7 +64,7 @@ func TestCorpus_GranularityFix(t *testing.T) {
 		t.Fatalf("fixture too small (%d bytes); need a genuinely large file", len(big))
 	}
 	write(t, s, ns, proj, "backlog.md", big)
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatalf("WAL did not drain")
 	}
 
@@ -102,12 +103,13 @@ func TestCorpus_GranularityFix(t *testing.T) {
 // TestCorpus_ListAndRead covers the List mapping (leaf names, dirs trailing "/")
 // and full-file Read.
 func TestCorpus_ListAndRead(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorpus_ListAndRead")()
 	s := newStore(t)
 	ns, proj := "ns", "docs"
 	project(t, s, ns, proj)
 	write(t, s, ns, proj, "a.md", "alpha\nbeta\ngamma")
 	write(t, s, ns, proj, "guide/b.md", "in a subdir")
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatalf("WAL did not drain")
 	}
 	corpus := NewCorpus(s, ns, proj)
@@ -160,12 +162,13 @@ func (c *scriptedClient) CreateMessage(_ context.Context, p llm.CreateMessagePar
 // librarian with Shoka's ignore patterns, a search never surfaces an ignored
 // file even though it contains the query — the guard drops the hit.
 func TestCorpus_IgnoredExcludedThroughLibrarian(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorpus_IgnoredExcludedThroughLibrarian")()
 	s := newStore(t)
 	ns, proj := "ns", "mixed"
 	project(t, s, ns, proj)
 	write(t, s, ns, proj, "public.md", "the token of interest is FINDME")
 	write(t, s, ns, proj, "secrets.shoka", "FINDME lives in an ignored file too")
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatalf("WAL did not drain")
 	}
 

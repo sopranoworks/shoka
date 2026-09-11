@@ -1,5 +1,18 @@
 package librariansrc_test
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED from the per-request ceiling, because that is the only thing about a live model
+// this repository gets to bound. One model round trip is capped by `librarian.request_timeout`,
+// which resolves to pkg/librarian/livecfg's DefaultRequestTimeout — 90 s, itself derived
+// from how long the CALLER waits and not from how fast a model is. A row's budget is
+// therefore counted in ceilings: at 300 s it is three and a third of them, at 600 s six and
+// two thirds, at 900 s ten. A row that has spent that many consecutive full ceilings is not
+// a slow model, it is one that has stopped answering — and manifest/never.md's *Stopping*
+// forbids raising a gate's budget to find out which.
+//
+// It has never fired in a recorded run; when a row fails, it fails on its rubric.
+
 import (
 	"context"
 	"fmt"
@@ -10,6 +23,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // These TestLibrarianGate_* tests run a controlled model + embedder over an
@@ -179,6 +193,7 @@ func assertNoFabricatedCitation(t *testing.T, caseName string, rec libbench.Tria
 // TestLibrarianGate_ProductionPath: single-fact recall of a planted needle in an
 // MMLU/QuALITY/legal haystack via the production corpus (vector + chunk filter).
 func TestLibrarianGate_ProductionPath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianGate_ProductionPath")()
 	if !gateProductionRan.CompareAndSwap(false, true) {
 		t.Skip("production path gate already exercised once in this process")
 	}
@@ -188,6 +203,7 @@ func TestLibrarianGate_ProductionPath(t *testing.T) {
 // TestLibrarianGate_SynthesisCases: the three synthesis failure modes — multi-fact
 // synthesis, decoy-confusion resistance, and compound multi-part queries.
 func TestLibrarianGate_SynthesisCases(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianGate_SynthesisCases")()
 	if !gateSynthesisRan.CompareAndSwap(false, true) {
 		t.Skip("synthesis cases already exercised once in this process")
 	}

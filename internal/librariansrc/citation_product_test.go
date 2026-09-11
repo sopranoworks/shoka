@@ -17,7 +17,6 @@ import (
 	"io"
 	"log/slog"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,6 +25,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // citingClient searches once (so the loop admits a document and the corpus teaches its
@@ -62,7 +62,7 @@ func citationProductCorpus(t *testing.T) (*storage.FSGitStorage, string, string)
 			"# doc\n\nredaction dump body of "+p+"\n", "")
 		require.NoError(t, werr)
 	}
-	require.True(t, s.WaitForWAL(120*time.Second))
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling))
 	return s, ns, proj
 }
 
@@ -82,6 +82,7 @@ func askCiting(t *testing.T, answer string) librarian.Result {
 // TestProductCitations_AbsentPathIsCaughtAndMarked is the recorded fabrication, run
 // through the storage-backed corpus a server uses.
 func TestProductCitations_AbsentPathIsCaughtAndMarked(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProductCitations_AbsentPathIsCaughtAndMarked")()
 	res := askCiting(t, "Redaction was removed; see docs/OPERATIONS.md for the switch.")
 
 	var found bool
@@ -108,6 +109,7 @@ func TestProductCitations_AbsentPathIsCaughtAndMarked(t *testing.T) {
 // through the same path. Without this, "catches fabrications" could be satisfied by a
 // corpus that reports everything missing.
 func TestProductCitations_RealPathSurvives(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProductCitations_RealPathSurvives")()
 	answer := "See reports/2026-06-12-shoka-b59-dump-everything-no-redaction-complete.md."
 	res := askCiting(t, answer)
 
@@ -121,6 +123,7 @@ func TestProductCitations_RealPathSurvives(t *testing.T) {
 // document, so the invented sibling differs from a genuine citation only in the filename.
 // Nothing short of asking the corpus separates them.
 func TestProductCitations_TheDirectoryNearMiss(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProductCitations_TheDirectoryNearMiss")()
 	res := askCiting(t,
 		"Confirmed in reports/progress/2026-06-12-b60-remove-dead-sse-leftovers-complete.md, "+
 			"alongside reports/progress/2026-06-12-b60-sse-inventory-and-premise-mismatch.md.")
@@ -149,6 +152,7 @@ func TestProductCitations_TheDirectoryNearMiss(t *testing.T) {
 // run, reported `absent` or unread because the spelling missed an exact map key while the
 // store's own relWithin cleaned it and found the file.
 func TestProductCitations_ALeadingSeparatorIsStillTheSameDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProductCitations_ALeadingSeparatorIsStillTheSameDocument")()
 	// The fabrication, spelled with a leading separator: caught, and marked where the
 	// reader sees it, with the separator the answer wrote.
 	res := askCiting(t, "Redaction was removed; see /docs/OPERATIONS.md for the switch.")

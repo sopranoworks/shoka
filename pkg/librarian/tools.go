@@ -74,7 +74,7 @@ type searchArgs struct {
 // write/delete/move (B-49 — an out-of-bounds operation is not a registered
 // hand). Every dispatch runs through the guard BEFORE the corpus is touched,
 // and every search hit is guard-filtered before the model sees it.
-func buildTools(g *Guard, c Corpus, sx *searchExhaustion, mem *servedMemo) []tool {
+func buildTools(g *Guard, c Corpus, mem *servedMemo) []tool {
 	return []tool{
 		{
 			def: llm.ToolDef{
@@ -122,7 +122,7 @@ func buildTools(g *Guard, c Corpus, sx *searchExhaustion, mem *servedMemo) []too
 				},
 				Required: []string{"query"},
 			},
-			dispatch: searchDispatch(g, c, sx, mem),
+			dispatch: searchDispatch(g, c, mem),
 		},
 	}
 }
@@ -354,7 +354,7 @@ func dateStatusMeta(date, order, status string) string {
 	return " [" + strings.Join(parts, ", ") + "]"
 }
 
-func searchDispatch(g *Guard, c Corpus, sx *searchExhaustion, mem *servedMemo) toolFunc {
+func searchDispatch(g *Guard, c Corpus, mem *servedMemo) toolFunc {
 	return func(ctx context.Context, input json.RawMessage) toolResult {
 		var args searchArgs
 		if err := json.Unmarshal(input, &args); err != nil {
@@ -393,12 +393,10 @@ func searchDispatch(g *Guard, c Corpus, sx *searchExhaustion, mem *servedMemo) t
 		// Search again — the corpus holds it for its most recent call only.
 		//
 		// A corpus without the capability yields the ZERO SearchCoverage, i.e. Known
-		// false, which never extends a run. That is the whole safety property now that
-		// a refusal is wired: an absent measurement must not be readable as "found
-		// nothing".
-		// The window is the CALLER'S limit, and now so is the search's, so the
-		// not-found detector's verdict cannot depend on whether a reranker happens to
-		// be configured — which is a property of the deployment and not of the corpus.
+		// false, which is recorded as "no measurement was possible". Nothing decides on
+		// it since 2026-09-09 (coverage.go); it is carried to the trace and the log line
+		// so the distribution stays readable off a real deployment.
+		// The window is the CALLER'S limit, and now so is the search's.
 		cov := coverageOfLastSearch(c, args.Limit)
 		// And what that same search's meaning half did not hold, read at the same moment
 		// and for the same reason: the corpus holds it for its most recent call only.
@@ -420,21 +418,20 @@ func searchDispatch(g *Guard, c Corpus, sx *searchExhaustion, mem *servedMemo) t
 			approved = append(approved, h)
 		}
 
-		// Record the search: the query, what the model was given, and the coverage read
-		// above. The coverage describes what RETRIEVAL found, which is why it is taken
-		// at the corpus call rather than here — the guard drops paths for access reasons
-		// that have nothing to do with whether the query's terms appear in the corpus.
-		sx.observe(args.Query, approved, cov)
-
 		// Record the RANKED set — not the auto-read subset — against everything
-		// retrieval has surfaced in this attempt. A search that returns ten documents
-		// all of which were already surfaced has told the loop nothing new, whatever
-		// words produced it.
+		// retrieval has surfaced in this attempt, with the coverage read above. A search
+		// that returns ten documents all of which were already surfaced has told the loop
+		// nothing new, whatever words produced it.
+		//
+		// The coverage describes what RETRIEVAL found, which is why it is taken at the
+		// corpus call rather than here — the guard drops paths for access reasons that
+		// have nothing to do with whether the query's terms appear in the corpus. The
+		// PATHS are the guard-approved ones, because they are what the model was given.
 		var approvedPaths []string
 		for _, h := range approved {
 			approvedPaths = append(approvedPaths, h.Path)
 		}
-		mem.noteSearch(approvedPaths)
+		mem.noteSearch(approvedPaths, cov)
 
 		if len(approved) == 0 {
 			res.content = "(no matches)"

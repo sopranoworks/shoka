@@ -449,6 +449,11 @@ func askOne(
 		lib.WithSystemSuffix(cfg.SystemSuffix)
 	}
 
+	// CONFIGURED: the timeout is the run's `librarian.request_timeout`, resolved by
+	// pkg/librarian/livecfg to DefaultRequestTimeout (90s) when the operator states none.
+	// Its derivation lives on that constant — the caller's own patience, not the model's
+	// speed — and a bench that used a different number would not be measuring what the
+	// server does.
 	askCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 

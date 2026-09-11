@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -48,10 +48,11 @@ func answered(ms ...storage.SearchMatch) storage.HybridSearchResult {
 }
 
 func TestSearch_WithoutVector_FulltextOnly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearch_WithoutVector_FulltextOnly")()
 	s := newStore(t)
 	project(t, s, "ns", "proj")
 	write(t, s, "ns", "proj", "readme.md", "hello world from the readme file")
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL drain")
 	}
 
@@ -73,11 +74,12 @@ func TestSearch_WithoutVector_FulltextOnly(t *testing.T) {
 // once) is the gate's and is pinned where the merge happens:
 // pkg/search/exact_test.go's TestThenIsTheGatesOwnMerge.
 func TestSearch_ReadsWhatThePathAnswered(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearch_ReadsWhatThePathAnswered")()
 	s := newStore(t)
 	project(t, s, "ns", "proj")
 	write(t, s, "ns", "proj", "a.md", "hello world exact match")
 	write(t, s, "ns", "proj", "b.md", "totally different content no keyword overlap")
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL drain")
 	}
 
@@ -119,10 +121,11 @@ func TestSearch_ReadsWhatThePathAnswered(t *testing.T) {
 // asserts the rule: a degraded answer whose Terms were measured (`Known`) carries that
 // measurement through, and one whose Terms were NOT measured still reports unknown.
 func TestSearch_ADegradedAnswerIsStillAnAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearch_ADegradedAnswerIsStillAnAnswer")()
 	s := newStore(t)
 	project(t, s, "ns", "proj")
 	write(t, s, "ns", "proj", "x.md", "findable content here")
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL drain")
 	}
 
@@ -159,12 +162,13 @@ func TestSearch_ADegradedAnswerIsStillAnAnswer(t *testing.T) {
 // still applies to an answer — it has a context window to fit and the path does not.
 // TestSearch_ResultLimit is now about where the limit is APPLIED, which is the door.
 func TestSearch_ResultLimit(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearch_ResultLimit")()
 	s := newStore(t)
 	project(t, s, "ns", "proj")
 	for i := 0; i < 5; i++ {
 		write(t, s, "ns", "proj", fmt.Sprintf("file%d.md", i), "common keyword")
 	}
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL drain")
 	}
 

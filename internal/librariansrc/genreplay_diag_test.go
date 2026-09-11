@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Replay one generated-corpus question with the reranker off and on, and show the
 // reranker's view of every search the reranked trajectory issued (2026-08-10).
 //
@@ -34,9 +48,11 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func TestGenReplay(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenReplay")()
 	if os.Getenv("SHOKA_REPLAY") == "" {
 		t.Skip("SHOKA_REPLAY unset — ablation replay, not part of the gate")
 	}
@@ -66,7 +82,7 @@ func TestGenReplay(t *testing.T) {
 		_, werr := s.WriteFileVersioned(ns, proj, d.Path, d.Text(), "")
 		require.NoError(t, werr)
 	}
-	require.True(t, s.WaitForWAL(20*time.Minute))
+	require.True(t, s.WaitForWAL(storage.WALDrainCeilingBulk))
 
 	if os.Getenv("OPENAI_API_KEY") == "" {
 		diagKey(t)

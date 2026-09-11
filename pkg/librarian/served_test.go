@@ -28,11 +28,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // --- the memo's own rules ---
 
 func TestServed_SameBytesTwiceIsSuppressed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestServed_SameBytesTwiceIsSuppressed")()
 	m := newServedMemo()
 	body := []byte(strings.Repeat("x", 100))
 	assert.True(t, m.admit("a.md", body), "first admission is real")
@@ -46,6 +48,7 @@ func TestServed_SameBytesTwiceIsSuppressed(t *testing.T) {
 // TestServed_ADifferentSpanIsNewMaterial is the boundary that keeps this from becoming a
 // path-level cache: reading a different part of a large document is not a repeat.
 func TestServed_ADifferentSpanIsNewMaterial(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestServed_ADifferentSpanIsNewMaterial")()
 	m := newServedMemo()
 	head := []byte("the first section of a long document")
 	tail := []byte("a later section, about something else entirely")
@@ -64,6 +67,7 @@ func TestServed_ADifferentSpanIsNewMaterial(t *testing.T) {
 // delivered the whole file, and on a document shorter than 200 lines that is the same
 // text. Three copies of one document reached the transcript that way.
 func TestServed_TheSameBytesUnderDifferentArgumentsAreOneAdmission(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestServed_TheSameBytesUnderDifferentArgumentsAreOneAdmission")()
 	m := newServedMemo()
 	whole := []byte("# Unify minting\n\nORD-<second>-<seq>\n")
 	require.True(t, m.admit("r.md", whole), "the auto-read, whole file")
@@ -72,6 +76,7 @@ func TestServed_TheSameBytesUnderDifferentArgumentsAreOneAdmission(t *testing.T)
 }
 
 func TestServed_HeldTracksDocumentsNotSpans(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestServed_HeldTracksDocumentsNotSpans")()
 	m := newServedMemo()
 	assert.False(t, m.held("a.md"))
 	m.admit("a.md", []byte("a fragment"))
@@ -79,49 +84,123 @@ func TestServed_HeldTracksDocumentsNotSpans(t *testing.T) {
 }
 
 func TestServed_BarrenIsASearchThatSurfacedNothingNew(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestServed_BarrenIsASearchThatSurfacedNothingNew")()
 	m := newServedMemo()
-	assert.Equal(t, 3, m.noteSearch([]string{"a", "b", "c"}))
+	assert.Equal(t, 3, m.noteSearch([]string{"a", "b", "c"}, SearchCoverage{}))
 	assert.False(t, m.converged(), "one search cannot converge")
 
-	assert.Equal(t, 0, m.noteSearch([]string{"c", "b", "a"}), "the same set, reordered")
+	assert.Equal(t, 0, m.noteSearch([]string{"c", "b", "a"}, SearchCoverage{}), "the same set, reordered")
 	assert.True(t, m.converged(), "a fully-contained result set means retrieval has stopped moving")
 }
 
 // TestServed_OneNewDocumentIsEnoughToKeepGoing: the rule is "nothing new", not "little
 // new". A search that surfaces even one unseen document is progress.
 func TestServed_OneNewDocumentIsEnoughToKeepGoing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestServed_OneNewDocumentIsEnoughToKeepGoing")()
 	m := newServedMemo()
-	m.noteSearch([]string{"a", "b", "c"})
-	m.noteSearch([]string{"a", "b", "c", "d"})
+	m.noteSearch([]string{"a", "b", "c"}, SearchCoverage{})
+	m.noteSearch([]string{"a", "b", "c", "d"}, SearchCoverage{})
 	assert.False(t, m.converged())
 
-	m.noteSearch([]string{"d", "a"})
+	m.noteSearch([]string{"d", "a"}, SearchCoverage{})
 	assert.True(t, m.converged(), "and the run resumes when nothing new arrives")
 }
 
-// TestServed_EmptySearchIsNotConvergence: an empty result set says the corpus has no
-// match — searchExhaustion's question, with a better answer than "here is what I found"
-// over a transcript holding nothing.
-func TestServed_EmptySearchIsNotConvergence(t *testing.T) {
-	m := newServedMemo()
-	m.noteSearch(nil)
-	m.noteSearch(nil)
-	m.noteSearch(nil)
-	assert.False(t, m.converged(), "empty results never converge, however many there are")
+// TestServed_EmptySearchesNeedARunOfTwo is where the stopping moved on 2026-09-09.
+//
+// This test used to be TestServed_EmptySearchIsNotConvergence, and it asserted the
+// opposite: "empty results never converge, however many there are", because an empty result
+// set was the deleted predicate's question and it had "a better answer". That answer is
+// gone, so emptiness is convergence — and it is the STRONGEST instance of what this counts,
+// a search that offered nothing new because it offered nothing.
+//
+// What it does not get is barrenRun. One empty search is a fact about the phrasing (measured
+// on `nf-adjacent-cluster`: the second phrasing returns nothing, the third returns eight
+// documents never seen before), so emptiness needs a run of two.
+func TestServed_EmptySearchesNeedARunOfTwo(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestServed_EmptySearchesNeedARunOfTwo")()
+	one := newServedMemo()
+	one.noteSearch([]string{"a"}, SearchCoverage{})
+	one.noteSearch(nil, SearchCoverage{})
+	assert.False(t, one.converged(), "one empty search is one observation about one phrasing")
 
-	// Nor does an empty search BREAK a run: the searches on each side stay adjacent.
-	m2 := newServedMemo()
-	m2.noteSearch([]string{"a"})
-	m2.noteSearch(nil)
-	m2.noteSearch([]string{"a"})
-	assert.True(t, m2.converged())
+	two := newServedMemo()
+	two.noteSearch(nil, SearchCoverage{})
+	two.noteSearch(nil, SearchCoverage{})
+	assert.True(t, two.converged(), "two, and the loop has read what there is")
+
+	// A search that returns something new resets it, empties included.
+	recovered := newServedMemo()
+	recovered.noteSearch(nil, SearchCoverage{})
+	recovered.noteSearch([]string{"a", "b"}, SearchCoverage{})
+	assert.False(t, recovered.converged())
+	recovered.noteSearch(nil, SearchCoverage{})
+	assert.False(t, recovered.converged(), "the run starts again from the empty one")
+	recovered.noteSearch(nil, SearchCoverage{})
+	assert.True(t, recovered.converged())
+
+	// And a BARREN non-empty search still needs only one: every path of the set had
+	// already been surfaced, which is the strictness barrenRun rests on.
+	mixed := newServedMemo()
+	mixed.noteSearch([]string{"a"}, SearchCoverage{})
+	mixed.noteSearch(nil, SearchCoverage{})
+	assert.False(t, mixed.converged())
+	mixed.noteSearch([]string{"a"}, SearchCoverage{})
+	assert.True(t, mixed.converged(), "the run holds one search that returned a set, in full")
+}
+
+// TestServed_ConvergenceReadsNoTermStatistic: the same path sequences under coverages that
+// could not differ more must converge identically. Nothing decides not-found — or anything
+// else — from a statistic about terms (2026-09-09).
+func TestServed_ConvergenceReadsNoTermStatistic(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestServed_ConvergenceReadsNoTermStatistic")()
+	uncovered := SearchCoverage{Covered: 0, Total: 10, Known: true}
+	covered := SearchCoverage{Covered: 10, Total: 10, Known: true, IDFPresent: 9, IDFHalf: 0.69, IDFTop: 9}
+	unknown := SearchCoverage{}
+
+	for _, seq := range [][][]string{
+		{{"a", "b"}, {"a", "b"}},
+		{nil, nil},
+		{{"a"}, nil, {"a"}},
+		{{"a"}, {"b"}, {"c"}},
+	} {
+		var got []bool
+		for _, cov := range []SearchCoverage{uncovered, covered, unknown} {
+			m := newServedMemo()
+			for _, paths := range seq {
+				m.noteSearch(paths, cov)
+			}
+			got = append(got, m.converged())
+		}
+		assert.Equal(t, []bool{got[0], got[0], got[0]}, got,
+			"%v converges the same way whatever the coverage says", seq)
+	}
+}
+
+// TestServed_CoverageIsRecordedInOrder: the observation moved here when searchExhaustion
+// was deleted, and it is kept exactly as it arrives — one per search, in order, including
+// the unmeasurable ones.
+func TestServed_CoverageIsRecordedInOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestServed_CoverageIsRecordedInOrder")()
+	m := newServedMemo()
+	m.noteSearch([]string{"a"}, SearchCoverage{Covered: 1, Total: 2, Known: true})
+	m.noteSearch(nil, SearchCoverage{})
+	m.noteSearch([]string{"b"}, SearchCoverage{Covered: 0, Total: 3, Known: true})
+
+	got := m.coverage()
+	require.Len(t, got, 3)
+	assert.Equal(t, "1/2 ? 0/3", formatCoverage(got))
+
+	var nilMemo *servedMemo
+	assert.Nil(t, nilMemo.coverage(), "nil-safe like everything else here")
 }
 
 func TestServed_NilMemoIsInert(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestServed_NilMemoIsInert")()
 	var m *servedMemo
 	assert.True(t, m.admit("a.md", []byte("x")), "a nil memo admits everything")
 	assert.False(t, m.held("a.md"))
-	assert.Equal(t, 0, m.noteSearch([]string{"a"}))
+	assert.Equal(t, 0, m.noteSearch([]string{"a"}, SearchCoverage{}))
 	assert.False(t, m.converged())
 	m.suppress()
 	distinct, searches, redundant, suppressed := m.stat()
@@ -160,10 +239,11 @@ func (c *fixedHitsCorpus) Read(_ context.Context, path string, _, _ int) ([]byte
 func (c *fixedHitsCorpus) List(context.Context, string) ([]Entry, error) { return nil, nil }
 
 func TestServed_SecondAutoReadOfTheSameDocumentIsAMarker(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestServed_SecondAutoReadOfTheSameDocumentIsAMarker")()
 	root := servedCorpusRoot(t)
 	c := &fixedHitsCorpus{root: root}
 	mem := newServedMemo()
-	search := searchDispatch(NewGuard(root, nil), c, nil, mem)
+	search := searchDispatch(NewGuard(root, nil), c, mem)
 
 	first := search(context.Background(), json.RawMessage(`{"query":"alpha","limit":10}`))
 	require.False(t, first.isError)
@@ -189,6 +269,7 @@ func TestServed_SecondAutoReadOfTheSameDocumentIsAMarker(t *testing.T) {
 // before, then emitted no text and no further tool call, three attempts running. Only
 // Shoka's own auto-reads are suppressed.
 func TestServed_AnExplicitReadIsAlwaysServed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestServed_AnExplicitReadIsAlwaysServed")()
 	root := servedCorpusRoot(t)
 	mem := newServedMemo()
 	read := readDispatch(NewGuard(root, nil), NewFSCorpus(root), mem)
@@ -219,9 +300,10 @@ func TestServed_AnExplicitReadIsAlwaysServed(t *testing.T) {
 // TestServed_WithoutTheMemoNothingChanges is the fail-open property: every call site takes
 // a nil memo and behaves exactly as it did before this existed.
 func TestServed_WithoutTheMemoNothingChanges(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestServed_WithoutTheMemoNothingChanges")()
 	root := servedCorpusRoot(t)
 	c := &fixedHitsCorpus{root: root}
-	search := searchDispatch(NewGuard(root, nil), c, nil, nil)
+	search := searchDispatch(NewGuard(root, nil), c, nil)
 
 	a := search(context.Background(), json.RawMessage(`{"query":"alpha","limit":10}`))
 	b := search(context.Background(), json.RawMessage(`{"query":"alpha","limit":10}`))
@@ -232,6 +314,7 @@ func TestServed_WithoutTheMemoNothingChanges(t *testing.T) {
 // --- a leaked tool-call argument blob is not an answer ---
 
 func TestLeak_ToolArgumentBlobIsRecognised(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLeak_ToolArgumentBlobIsRecognised")()
 	defs := []llm.ToolDef{
 		{Name: "search", Properties: map[string]any{"query": nil, "limit": nil}},
 		{Name: "read", Properties: map[string]any{"path": nil, "offset": nil, "limit": nil}},
@@ -277,6 +360,7 @@ func (c *leaksThenAnswers) CreateMessage(_ context.Context, _ llm.CreateMessageP
 // asked for a search, so the loop runs that search and carries on. No round-trip is
 // wasted, nothing is degraded, and the blob never reaches the caller.
 func TestLeak_TheCallIsRecoveredAndExecuted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLeak_TheCallIsRecoveredAndExecuted")()
 	root := servedCorpusRoot(t)
 	c := &fixedHitsCorpus{root: root}
 	client := &leaksThenAnswers{}
@@ -292,6 +376,7 @@ func TestLeak_TheCallIsRecoveredAndExecuted(t *testing.T) {
 }
 
 func TestLeak_WhichToolIsReadFromTheSchemas(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLeak_WhichToolIsReadFromTheSchemas")()
 	defs := []llm.ToolDef{
 		{Name: "search", Properties: map[string]any{"query": nil, "limit": nil}, Required: []string{"query"}},
 		{Name: "read", Properties: map[string]any{"path": nil, "offset": nil, "limit": nil}, Required: []string{"path"}},
@@ -330,6 +415,7 @@ func TestLeak_WhichToolIsReadFromTheSchemas(t *testing.T) {
 // TestLeak_UnrecoverableBlobStillNeverBecomesTheAnswer keeps the guard behind the repair:
 // when no tool can be identified, the text is still not an answer.
 func TestLeak_UnrecoverableBlobStillNeverBecomesTheAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLeak_UnrecoverableBlobStillNeverBecomesTheAnswer")()
 	root := servedCorpusRoot(t)
 	c := &fixedHitsCorpus{root: root}
 	client := &leaksAmbiguously{}
@@ -413,6 +499,7 @@ func askServed(t *testing.T, client llm.Client, c Corpus, root string) (Result, 
 // directive asks for: the model would have searched eight times; it searches twice,
 // because the second search returned a set the first had already returned in full.
 func TestConverge_LoopAnswersInsteadOfRetrievingTheSameSetAgain(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConverge_LoopAnswersInsteadOfRetrievingTheSameSetAgain")()
 	root := servedCorpusRoot(t)
 	c := &fixedHitsCorpus{root: root}
 	client := &searchesForever{answer: "ORD-<second>-<seq>, minted by internal/orderid.New"}
@@ -493,6 +580,7 @@ func (c *readsTheSameFileTwice) CreateMessage(_ context.Context, p llm.CreateMes
 //   - What is NOT unchanged: the trace no longer reports the re-served bytes as bytes the
 //     transcript was spared. That was a saving that did not happen, counted as one.
 func TestRepeat_AnExplicitReReadIsServedAndCostsAStep(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRepeat_AnExplicitReReadIsServedAndCostsAStep")()
 	root := servedCorpusRoot(t)
 	c := &fixedHitsCorpus{root: root}
 	client := &readsTheSameFileTwice{answer: "The first line is ALPHA."}
@@ -527,6 +615,7 @@ func TestRepeat_AnExplicitReReadIsServedAndCostsAStep(t *testing.T) {
 // echoes back whatever material it is finally given, so the assertion is simply whether
 // the format survived to the synthesis.
 func TestConverge_AnswersFromTheVerbatimMaterialNotADigest(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConverge_AnswersFromTheVerbatimMaterialNotADigest")()
 	root := t.TempDir()
 	// Big enough that the admitted total spends a small budget, so the reduce ladder
 	// would fire on this step if it were reached first.
@@ -558,6 +647,7 @@ func TestConverge_AnswersFromTheVerbatimMaterialNotADigest(t *testing.T) {
 // The pre-reduction transcript is kept for precisely this, and convergence is what makes
 // using it sound — the searches since the snapshot returned nothing the snapshot lacks.
 func TestConverge_LiteralSurvivesAReductionOnAnEarlierStep(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConverge_LiteralSurvivesAReductionOnAnEarlierStep")()
 	root := t.TempDir()
 	c := &wideningCorpus{}
 	client := &echoesMaterial{}
@@ -636,6 +726,7 @@ func (c *echoesMaterial) CreateMessage(_ context.Context, p llm.CreateMessagePar
 // retrieval, not a licence to return nothing. If the forced synthesis comes back empty
 // the loop carries on with the steps it has left.
 func TestConverge_EmptySynthesisDoesNotEndTheLoop(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConverge_EmptySynthesisDoesNotEndTheLoop")()
 	root := servedCorpusRoot(t)
 	c := &fixedHitsCorpus{root: root}
 	// The first two force-final attempts answer with a tool call instead of text.
@@ -652,6 +743,7 @@ func TestConverge_EmptySynthesisDoesNotEndTheLoop(t *testing.T) {
 // TestConverge_NovelRetrievalIsNeverCutShort is the other direction, and the one that
 // protects real exploration: while searches keep surfacing documents, nothing stops.
 func TestConverge_NovelRetrievalIsNeverCutShort(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestConverge_NovelRetrievalIsNeverCutShort")()
 	root := servedCorpusRoot(t)
 	// A corpus that returns a fresh document every time — a model working through a
 	// broad question, which must not be interrupted.
@@ -690,6 +782,7 @@ func (c *freshHitsCorpus) List(context.Context, string) ([]Entry, error) { retur
 // "12 documents were relevant … narrow the question" on a question whose answering
 // document had been auto-read by the FIRST search.
 func TestReduce_DepthExhaustionAnswersInsteadOfRefusing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReduce_DepthExhaustionAnswersInsteadOfRefusing")()
 	// Six documents far larger than a 4k window, read one per step: each read is
 	// truncated to its share, the total spends the budget repeatedly, and the ladder
 	// runs to its depth limit.
@@ -712,6 +805,7 @@ func TestReduce_DepthExhaustionAnswersInsteadOfRefusing(t *testing.T) {
 // halves of the split are visible together — if a later change makes depth exhaustion and
 // document count share a path again, one of these two fails.
 func TestReduce_TooManyDocumentsStillRefuses(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReduce_TooManyDocumentsStillRefuses")()
 	root, paths := budgetCorpus(t, 60, 5000)
 	c := &multiReadClient{paths: paths}
 	res := askWithWindow(t, c, root, 4096, "")
@@ -728,6 +822,7 @@ func TestReduce_TooManyDocumentsStillRefuses(t *testing.T) {
 // two. The assertion is on AdmittedChars rather than on the answer text, because that is
 // the quantity Layer 3 refuses on.
 func TestServed_RepeatedRetrievalNoLongerSpendsTheBudget(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestServed_RepeatedRetrievalNoLongerSpendsTheBudget")()
 	root := servedCorpusRoot(t)
 	c := &fixedHitsCorpus{root: root}
 	client := &searchesForever{answer: "done"}

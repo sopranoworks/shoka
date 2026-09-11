@@ -2,8 +2,10 @@ package libbench
 
 import (
 	"context"
+	"fmt"
 	"hash/fnv"
 	"math"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -103,6 +106,7 @@ func spreadPinCorpus(t *testing.T, seed uint64, answerDups int) (*indexedCorpus,
 // carry only its background. This is the pin the "stop carrying the figure"
 // break turns red, on both corpora at once.
 func TestSpread_SeparatesARedundantAnswerFromADiverseOne(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSpread_SeparatesARedundantAnswerFromADiverseOne")()
 	ctx := context.Background()
 
 	count := func(seed uint64, answerDups int) (high, rowsWithValue, rows int) {
@@ -168,7 +172,79 @@ func TestSpread_SeparatesARedundantAnswerFromADiverseOne(t *testing.T) {
 // that is no longer one population.
 const spreadPinInputTokens = 8192
 
+// spreadPinLimit is the limit the graded pin asks its answers at.
+const spreadPinLimit = 10
+
+// spreadPinMentions is how many of the graded pin's filler documents name the question's
+// subject once, in passing.
+//
+// # Why the pin needs them at all (2026-09-09)
+//
+// The pin compares two answers of ten rows. Until 2026-09-09 the corpus planted nothing
+// that mentioned the question's subject except the answering document and its restatements,
+// and the other rows arrived because the term half searched the question's ORDINARY words,
+// which every generated document holds. When it stopped, the diverse corpus's answer came
+// back as ONE row — the answering document, the only document in the corpus holding either
+// of the question's two minted content words — so it carried no figure at all and the pin
+// went red (`open.md` DX). The meaning half does not fill the gap: under the tf stand-in an
+// unrelated forty-line document is nowhere near the normal band's floor.
+//
+// # Why the number is 2*limit
+//
+// It is the seats a ranked half opens at the pin's limit (derive.go): the number at which
+// the answer's ten rows can be filled by documents that carry the question's terms rather
+// than by whatever the meaning half's tail reaches. It is a derivation and not a value
+// chosen for its effect, and the measurement says the pin does not sit on an edge either
+// way. Measured 2026-09-09 over all four seeds and both arms, the separation is disjoint at
+// 16, 18, 20, 24 and 28 mentions alike — min-few 0.0734 / 0.0710 / 0.0788 / 0.0793 / 0.0795
+// against max-none 0.0444 / 0.0483 / 0.0473 / 0.0469 / 0.0519.
+//
+// It is disjoint at 2 as well: a break that lowered this constant from 20 to 2 went
+// UNNOTICED (2026-09-09), so the claim here is NOT that fewer mentions fail. What fails is
+// none — see the break that plants the sentence without the subject in it, and the one that
+// plants no sentence at all. The number states the condition the pin wants to be in, which
+// is an answer whose rows the question reached; it is not the smallest number that passes,
+// and nothing here should be read as saying it is.
+//
+// # Why a mention and not a near-miss
+//
+// A near-miss document is drawn from the topic's OWN pool (gencorpus.go), so a corpus of
+// near-misses is a corpus of documents that resemble each other — and measured at levels 2
+// through 40 the resulting background is not one population across the four seeds: the
+// no-restatement arm reads 0.013 at one seed and 0.21 at another, and the separation stops
+// being disjoint. A mention leaves the filler's own body exactly as the generator drew it —
+// the background the pin already held to one population — and adds only the sentence that
+// makes it reachable, which is what a passing reference is in a real corpus.
+const spreadPinMentions = 2 * spreadPinLimit
+
+// mentionInPassing appends one sentence naming the question's subject and relation to the
+// first n filler documents in path order, leaving their bodies as the generator drew them.
+//
+// Path order rather than any other, for writeAll's reason: it is the one order the corpus
+// already carries and a reader can reconstruct it from the manifest.
+func mentionInPassing(t *testing.T, corpus *GenCorpus, n int) {
+	t.Helper()
+	subject, relation := topicWords(t, corpus)
+	var fillers []int
+	for i, d := range corpus.Docs {
+		if d.Kind == "filler" {
+			fillers = append(fillers, i)
+		}
+	}
+	sort.Slice(fillers, func(a, b int) bool {
+		return corpus.Docs[fillers[a]].Path < corpus.Docs[fillers[b]].Path
+	})
+	require.GreaterOrEqual(t, len(fillers), n,
+		"the pin needs %d filler documents to mention the subject and the corpus holds %d", n, len(fillers))
+	for k := 0; k < n; k++ {
+		i := fillers[k]
+		corpus.Docs[i].Lines = append(corpus.Docs[i].Lines, fmt.Sprintf(
+			"This note names the %s and its %s in passing and records neither.", subject, relation))
+	}
+}
+
 func TestSpread_TheAnswersFigureSeparatesAFewRestatementsFromNone(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSpread_TheAnswersFigureSeparatesAFewRestatementsFromNone")()
 	ctx := context.Background()
 
 	// The graded pin's corpus holds the no-restatement background to ONE
@@ -215,6 +291,9 @@ func TestSpread_TheAnswersFigureSeparatesAFewRestatementsFromNone(t *testing.T) 
 		require.NoError(t, err)
 		require.Len(t, corpus.Questions, 1)
 		require.True(t, corpus.Questions[0].Answerable)
+		//   - A BACKGROUND THE QUESTION REACHES, planted rather than borrowed from
+		//     the question's ordinary words. See spreadPinMentions.
+		mentionInPassing(t, corpus, spreadPinMentions)
 		//   - ONE REQUEST WIDTH, stated by the stand-in rather than inherited. The
 		//     width decides whether a chunk is one index or several, and a chunk
 		//     embedded as several is a different population from one that is not.
@@ -255,7 +334,7 @@ func TestSpread_TheAnswersFigureSeparatesAFewRestatementsFromNone(t *testing.T) 
 		var out []float64
 		for _, seed := range seeds {
 			ic, query := gradedPin(seed, answerDups)
-			res, err := ic.store.SearchFilesHybrid(ctx, genRunNS, genRunProject, query, "content", 10, "", "")
+			res, err := ic.store.SearchFilesHybrid(ctx, genRunNS, genRunProject, query, "content", spreadPinLimit, "", "")
 			require.NoError(t, err)
 			require.NotNil(t, res.Spread,
 				"an answer whose rows carry values carries its figure: %q", query)

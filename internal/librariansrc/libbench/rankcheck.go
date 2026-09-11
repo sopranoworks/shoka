@@ -408,7 +408,7 @@ func buildIndexedCorpus(
 			// corpus in the thousands — which is what lands exist to provide — fills
 			// it mid-burst. Drain and retry the one refused write; a corpus that
 			// cannot be written is not a smaller corpus.
-			if !s.WaitForWAL(20 * time.Minute) {
+			if !s.WaitForWAL(storage.WALDrainCeilingBulk) {
 				ic.Close()
 				return nil, fmt.Errorf("write %s: WAL did not drain", d.Path)
 			}
@@ -420,7 +420,7 @@ func buildIndexedCorpus(
 		}
 		ic.written++
 	}
-	if !s.WaitForWAL(20 * time.Minute) {
+	if !s.WaitForWAL(storage.WALDrainCeilingBulk) {
 		ic.Close()
 		return nil, errors.New("WAL drain timed out")
 	}

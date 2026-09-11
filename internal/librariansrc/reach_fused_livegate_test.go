@@ -1,5 +1,18 @@
 package librariansrc_test
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED from the per-request ceiling, because that is the only thing about a live model
+// this repository gets to bound. One model round trip is capped by `librarian.request_timeout`,
+// which resolves to pkg/librarian/livecfg's DefaultRequestTimeout — 90 s, itself derived
+// from how long the CALLER waits and not from how fast a model is. A row's budget is
+// therefore counted in ceilings: at 300 s it is three and a third of them, at 600 s six and
+// two thirds, at 900 s ten. A row that has spent that many consecutive full ceilings is not
+// a slow model, it is one that has stopped answering — and manifest/never.md's *Stopping*
+// forbids raising a gate's budget to find out which.
+//
+// It has never fired in a recorded run; when a row fails, it fails on its rubric.
+
 // The reach check's FUSED column, measured with the embedder the configuration names
 // (the 2026-08-27 directive "The reach check runs on the fused route with the real
 // embedder", §1 and §3).
@@ -85,6 +98,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -105,6 +119,7 @@ const fusedReachLimit = 10
 // derivation because that is what a session with no backend can run; nothing had ever
 // applied it to the fused one.
 func TestLibrarianGate_SubjectReachOnTheFusedRoute(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianGate_SubjectReachOnTheFusedRoute")()
 	const unchecked = "whether every rubric element's subject reaches the answerer on the FUSED " +
 		"route — the derivation production takes — with the embedder the configuration names, " +
 		"and so whether the fifty-four crossings 10bfb23 measured were the stand-in hash's " +

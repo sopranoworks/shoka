@@ -1,5 +1,19 @@
 package librariansrc_test
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED from the campaign, not from a request. This is an OPT-IN DIAGNOSTIC: no scope runs
+// it, it is started by hand with its own build tag or -run pattern, and what it drives is a
+// live model over many trials rather than one call. So its budget is the product of two
+// things the file itself states — how many trials it runs, and what one trial is bounded by,
+// which is `librarian.request_timeout` (pkg/librarian/livecfg's DefaultRequestTimeout, 90 s
+// by default, derived from the caller's patience). A budget of hours here is that product and
+// not a ceiling anybody chose in the abstract.
+//
+// It is also the one class of wait in this tree that nothing else can bound: manifest's
+// *Stopping* forbids cutting a live run short to find out how long it needed, and an operator
+// who started a nine-hour sweep by hand is the only party entitled to end it.
+
 // Where the index build's time actually goes, and whether anything overlaps (2026-08-30
 // directives "where-the-build-spends-its-time" and "dispatch-the-work").
 //
@@ -87,6 +101,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -491,7 +506,7 @@ func buildtimeMeasure(t *testing.T, ctx context.Context, arm string, e llm.Embed
 	wStart := time.Now()
 	require.NoError(t, c.Build(ctx, w))
 	wBuilt := time.Now()
-	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain timeout")
+	require.True(t, s.WaitForWAL(storage.WALDrainCeilingBulk), "WAL drain timeout")
 	wDrained := time.Now()
 	target := w.Count()
 	manifest := w.Manifest()
@@ -851,6 +866,7 @@ func buildtimeMeasure(t *testing.T, ctx context.Context, arm string, e llm.Embed
 // llm.NewEmbedder — the queue with its default consumer count, the client, the wire — and
 // the same wrappers the gate uses.
 func TestDiagBuildTime_StandIn(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiagBuildTime_StandIn")()
 	endpoint := &buildtimeEndpoint{delay: buildtimeStandInDelay}
 	srv := httptest.NewServer(endpoint)
 	t.Cleanup(srv.Close)
@@ -880,6 +896,7 @@ func TestDiagBuildTime_StandIn(t *testing.T) {
 // llm.NewEmbedder with the ceiling buildTrialEnv gives it, behind the same wrappers the
 // fused-reach gate uses. Inert unless SHOKA_BUILDTIME_LIVE is set in the invocation.
 func TestDiagBuildTime_Live(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDiagBuildTime_Live")()
 	if os.Getenv("SHOKA_BUILDTIME_LIVE") == "" {
 		t.Skip("SHOKA_BUILDTIME_LIVE unset — one live build-time measurement, declared in the invocation; not part of the gate")
 	}

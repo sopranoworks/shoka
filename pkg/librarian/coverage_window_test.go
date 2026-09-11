@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -127,8 +128,8 @@ func theBiteCase() []bool {
 
 func runSearch(t *testing.T, c Corpus) SearchCoverage {
 	t.Helper()
-	sx := newSearchExhaustion()
-	tools := buildTools(NewGuard(".", nil), c, sx, newServedMemo())
+	mem := newServedMemo()
+	tools := buildTools(NewGuard(".", nil), c, mem)
 	var search tool
 	for _, tl := range tools {
 		if tl.def.Name == "search" {
@@ -138,15 +139,19 @@ func runSearch(t *testing.T, c Corpus) SearchCoverage {
 	require.NotNil(t, search.dispatch, "the search tool must exist")
 	res := search.dispatch(context.Background(), []byte(`{"query":"anything","limit":10}`))
 	require.False(t, res.isError, "search must succeed: %s", res.content)
-	obs, _, _ := sx.stat()
+	obs := mem.coverage()
 	require.Len(t, obs, 1)
 	return obs[0]
 }
 
-// TestCoverageWindow_SameRetrievalSameVerdictWithAndWithoutAReranker is §2.2 of the
-// directive: the detector's behaviour must be identical either way for the same
-// retrieval.
-func TestCoverageWindow_SameRetrievalSameVerdictWithAndWithoutAReranker(t *testing.T) {
+// TestCoverageWindow_SameRetrievalSameObservationWithAndWithoutAReranker was
+// ...SameVerdict... until 2026-09-09, and the rename is the whole of what changed here.
+// There is no verdict: nothing reads this. What it pins is unchanged and is now the
+// reason the observation is worth recording at all — the same retrieval must be
+// OBSERVED identically whether or not a reranker is configured, so two log lines from
+// two deployments are comparable.
+func TestCoverageWindow_SameRetrievalSameObservationWithAndWithoutAReranker(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCoverageWindow_SameRetrievalSameObservationWithAndWithoutAReranker")()
 	plain := &covCorpus{lexical: theBiteCase(), known: true}
 	off := runSearch(t, plain)
 
@@ -161,7 +166,8 @@ func TestCoverageWindow_SameRetrievalSameVerdictWithAndWithoutAReranker(t *testi
 
 	assert.Equal(t, off, on,
 		"the same retrieval must yield the same coverage in either arm")
-	assert.True(t, off.Uncovered(), "and the verdict is retrieval's: nothing in the top ten matched")
+	assert.Zero(t, off.Covered, "and the observation is retrieval's: nothing in the top ten matched")
+	assert.True(t, off.Known)
 	assert.Equal(t, 10, on.Total, "the window is the caller's limit")
 	assert.Positive(t, reranked.windowCall, "the windowed capability is the one consulted")
 }
@@ -172,6 +178,7 @@ func TestCoverageWindow_SameRetrievalSameVerdictWithAndWithoutAReranker(t *testi
 // unreranked and over the widened fetch reranked. The window for n <= 0 has to be the
 // default, not "everything that came back".
 func TestCoverageWindow_ALimitlessSearchIsObservedTheSameWay(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCoverageWindow_ALimitlessSearchIsObservedTheSameWay")()
 	// Uncovered through the default window, covered only beyond it.
 	lex := make([]bool, 30)
 	lex[25] = true
@@ -183,14 +190,14 @@ func TestCoverageWindow_ALimitlessSearchIsObservedTheSameWay(t *testing.T) {
 	on := runSearchNoLimit(t, reranked)
 
 	assert.Equal(t, off, on, "a limit-less search must be observed identically in both arms")
-	assert.True(t, off.Uncovered(), "and uncovered, because nothing in the default window matched")
+	assert.Zero(t, off.Covered, "nothing in the default window matched")
 	assert.Equal(t, covCorpusDefaultLimit, on.Total)
 }
 
 func runSearchNoLimit(t *testing.T, c Corpus) SearchCoverage {
 	t.Helper()
-	sx := newSearchExhaustion()
-	tools := buildTools(NewGuard(".", nil), c, sx, newServedMemo())
+	mem := newServedMemo()
+	tools := buildTools(NewGuard(".", nil), c, mem)
 	var search tool
 	for _, tl := range tools {
 		if tl.def.Name == "search" {
@@ -200,23 +207,26 @@ func runSearchNoLimit(t *testing.T, c Corpus) SearchCoverage {
 	require.NotNil(t, search.dispatch)
 	res := search.dispatch(context.Background(), []byte(`{"query":"anything"}`))
 	require.False(t, res.isError, "search must succeed: %s", res.content)
-	obs, _, _ := sx.stat()
+	obs := mem.coverage()
 	require.Len(t, obs, 1)
 	return obs[0]
 }
 
 // TestCoverageWindow_UnknownStaysUnknownAtEveryWindow: narrowing must never turn "no
-// measurement was possible" into "found nothing", which is byte-identical to the firing
-// condition.
+// measurement was possible" into "found nothing". Nothing fires on that any more; a reader
+// of the trace still must not be able to confuse the two (coverage.go, Known).
 func TestCoverageWindow_UnknownStaysUnknownAtEveryWindow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCoverageWindow_UnknownStaysUnknownAtEveryWindow")()
 	c := &covCorpus{lexical: theBiteCase(), known: false}
 	got := runSearch(t, c)
 	assert.False(t, got.Known)
-	assert.False(t, got.Uncovered(), "an unmeasurable search is never uncovered")
+	assert.Equal(t, "?", formatCoverage([]SearchCoverage{got}),
+		"an unmeasurable search never renders as a covered count")
 }
 
 // TestCoverageWindow_CorpusWithoutTheCapabilityFallsBack: optional-by-absence, both ways.
 func TestCoverageWindow_CorpusWithoutTheCapability(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCoverageWindow_CorpusWithoutTheCapability")()
 	t.Run("neither capability yields no signal", func(t *testing.T) {
 		got := coverageOfLastSearch(&plainCoverageless{}, 10)
 		assert.False(t, got.Known)

@@ -1,5 +1,16 @@
 package librariansrc_test
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED from the per-request ceiling, counted in ceilings. One model round trip is capped
+// by `librarian.request_timeout`, which resolves to pkg/librarian/livecfg's
+// DefaultRequestTimeout (90 s — itself derived from the caller's patience, not the model's
+// speed). Three hundred seconds is three and a third of those. This file drives a STAND-IN,
+// which answers in this process and makes no model call at all, so the budget covers only
+// the corpus build, the retrieval and the ranking: it cannot be reached by a slow model
+// because there is none, only by a build that has stopped. It has never fired in a recorded
+// run.
+
 import (
 	"context"
 	"os"
@@ -7,6 +18,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // TestReproSynthesisFiller reproduces the generation-stage failure the
@@ -19,6 +31,7 @@ import (
 // Gated behind SHOKA_REPRO=1 (needs the local LLM); a diagnostic harness, not part
 // of the normal gate.
 func TestReproSynthesisFiller(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReproSynthesisFiller")()
 	if os.Getenv("SHOKA_REPRO") != "1" {
 		t.Skip("set SHOKA_REPRO=1 to run the live synthesis-filler reproduction")
 	}
