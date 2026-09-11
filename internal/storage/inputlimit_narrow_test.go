@@ -351,8 +351,14 @@ func TestVectorIndex_AnEndpointThatStatesNothingIsRetriedAndStillMayFail(t *test
 }
 
 // wFiveDocuments are the five that failed on 2026-09-02 with `max_input_tokens` set by hand:
-// real documents, named by the run that could not embed them, COPIED here (never opened in
-// place) so the decision is held against the material that exposed it.
+// real documents, named by the run that could not embed them.
+//
+// CORRECTED 2026-09-11 (open.md item BN): this comment said COPIED here, never opened in
+// place. They are not copied — TestVectorIndex_TheFiveDocumentsThatFailedAreStored below reads
+// them from `test_data` at run time, on every run of this package, via os.ReadFile. Reading
+// changes no mtime and damages nothing, but the package's green depends on a directory the
+// repository does not carry: if `test_data` is absent or these five paths move, the pin FAILS
+// (not skips) with "the fixture document %s is gone".
 var wFiveDocuments = []string{
 	"reports/2026-05-29-rohrpost-initial-complete.md",
 	"reports/2026-07-17-handler-experiment-followups-complete.md",
