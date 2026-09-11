@@ -2,9 +2,9 @@ package storage
 
 import (
 	"errors"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"testing"
-	"time"
 )
 
 func newTestStorage(t *testing.T) *FSGitStorage {
@@ -32,12 +32,13 @@ func newTestStorage(t *testing.T) *FSGitStorage {
 // asynchronous.
 func drain(t *testing.T, s *FSGitStorage) {
 	t.Helper()
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(WALDrainCeiling) {
 		t.Fatalf("WAL did not drain within 10s (pending=%d)", s.WALPending())
 	}
 }
 
 func TestGetCurrentVersion_NoHistory(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGetCurrentVersion_NoHistory")()
 	s := newTestStorage(t)
 	v, err := s.GetCurrentVersion("ns", "proj", "missing.md")
 	if err != nil {
@@ -49,6 +50,7 @@ func TestGetCurrentVersion_NoHistory(t *testing.T) {
 }
 
 func TestWriteFileVersioned_ReturnsHashAndTracksVersion(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWriteFileVersioned_ReturnsHashAndTracksVersion")()
 	s := newTestStorage(t)
 	h1, err := s.WriteFileVersioned("ns", "proj", "a.md", "v1", "")
 	if err != nil {
@@ -76,6 +78,7 @@ func TestWriteFileVersioned_ReturnsHashAndTracksVersion(t *testing.T) {
 }
 
 func TestWriteFileVersioned_ConflictOnStaleExpected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWriteFileVersioned_ConflictOnStaleExpected")()
 	s := newTestStorage(t)
 	h1, _ := s.WriteFileVersioned("ns", "proj", "a.md", "v1", "")
 	h2, _ := s.WriteFileVersioned("ns", "proj", "a.md", "v2", "") // current is now h2
@@ -95,6 +98,7 @@ func TestWriteFileVersioned_ConflictOnStaleExpected(t *testing.T) {
 }
 
 func TestWriteFileVersioned_SucceedsWhenExpectedMatches(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWriteFileVersioned_SucceedsWhenExpectedMatches")()
 	s := newTestStorage(t)
 	h1, _ := s.WriteFileVersioned("ns", "proj", "a.md", "v1", "")
 	h2, err := s.WriteFileVersioned("ns", "proj", "a.md", "v2", h1)
@@ -107,6 +111,7 @@ func TestWriteFileVersioned_SucceedsWhenExpectedMatches(t *testing.T) {
 }
 
 func TestDeleteFileVersioned_ConflictOnStaleExpected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeleteFileVersioned_ConflictOnStaleExpected")()
 	s := newTestStorage(t)
 	h1, _ := s.WriteFileVersioned("ns", "proj", "a.md", "v1", "")
 	s.WriteFileVersioned("ns", "proj", "a.md", "v2", "") // current is h2
@@ -121,6 +126,7 @@ func TestDeleteFileVersioned_ConflictOnStaleExpected(t *testing.T) {
 }
 
 func TestDeleteFileVersioned_SucceedsWhenExpectedMatches(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeleteFileVersioned_SucceedsWhenExpectedMatches")()
 	s := newTestStorage(t)
 	s.WriteFileVersioned("ns", "proj", "a.md", "v1", "")
 	cur, _ := s.GetCurrentVersion("ns", "proj", "a.md")

@@ -1,7 +1,5 @@
 package storage
 
-//go:generate go run gen_nonspacing.go
-
 import (
 	"fmt"
 	"io/fs"
@@ -10,8 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"unicode"
 
+	"github.com/sopranoworks/shoka/internal/lexeme"
 	"github.com/sopranoworks/shoka/internal/storage/index"
 	"github.com/sopranoworks/shoka/pkg/recency"
 	"github.com/sopranoworks/shoka/pkg/search"
@@ -35,42 +33,43 @@ import (
 // byte. This scoring exists only inside the hybrid path.
 
 const (
-	// bm25K1 and bm25B are the parameters the design measured with. They are not
-	// tuning knobs to reach for: the design established that no constant closes
-	// this gap, and these are simply the standard values the measurement used.
-	bm25K1 = 1.5
+	// bm25B is the standard b of Robertson's TREC setting and of every reference
+	// implementation named below. Nothing about it is in question.
+	//
+	// bm25K1 is 1.2, and the comment that used to stand here was wrong about it. It said
+	// both were "the parameters the design measured with … the standard values the
+	// measurement used". That is true of b. Of k1 it asserts a provenance the design does
+	// not contain: reports/2026-08-04-design-c5-ranking-complete.md mentions k1 exactly
+	// once, in a parenthesis stating what the scoring was run WITH, and no arm of that
+	// design and no measurement anywhere in this tree has ever varied it. The number went
+	// INTO the measurement; it did not come out of one.
+	//
+	// What k1 does is set one thing: where repetition stops paying. Divide the score by
+	// (k1+1) — a factor identical for every term and document, so it changes no order —
+	// and what is left is idf(t)·f/(f+K). At average length the 25th occurrence of a term
+	// is worth 2.10× the 1st at k1=1.2 and 2.36× at 1.5, and that difference is the
+	// entirety of the choice. It changes no idf, no admission, no dl and nothing stored.
+	//
+	// So the argument from what k1 does reaches the band [1.2, 2.0] and stops; anything
+	// finer would be an argument about one corpus. The tie-break is therefore provenance,
+	// and there the two are not equal. 1.2 is Lucene's, Elasticsearch's and the classic
+	// TREC setting in Robertson & Zaragoza. 1.5's actual provenance is that a Python
+	// harness defaulted to it — which is not a reason. This carries NO claim about
+	// retrieval quality: none can be made without a measurement, and none is needed, because
+	// the field's default is the right place for a number nobody here chose.
+	//
+	// Cost, exactly: none that is stored. k1 is read at search time; a posting holds count
+	// and DL and no score. Not a re-index, not a schema change, reversible on the next
+	// search.
+	bm25K1 = 1.2
 	bm25B  = 0.75
 )
 
-// lexicalTokens splits text into scoring terms: runs of letters and digits,
-// lower-cased. Everything else — including the underscore — is a separator.
+// lexicalTokens splits text into the scoring terms of the ONE tokenizer, which lives
+// behind internal/lexeme.Tokens. It is that, with the span and the flag dropped.
 //
-// Splitting on "_" is deliberate. "handler_agent" was one of the queries the model
-// actually issued, and as a single token it appears in NO document in the measured
-// corpus, so it scored nothing at all; split, its "handler" and "agent" contribute
-// and the answering document's BM25 rank improves from 18 to 13. An identifier is
-// searched for by the words it is made of far more often than a corpus contains
-// that exact identifier as prose.
-//
-// # Scripts that do not delimit words with whitespace
-//
-// The rule above assumes a separator exists between words. For a large part of the
-// world's text it does not: a Japanese title is one uninterrupted run of letters, so it
-// became ONE token that matched nothing, and the same is true of Thai, Lao, Khmer and
-// Burmese, which share the property and share no Unicode block with each other or with
-// Japanese. A rule that named CJK would have to be extended once per language.
-//
-// So the switch is the PROPERTY, taken from the Unicode Character Database: a character
-// belongs to a script without word delimiters when its Line_Break class is ID
-// (ideographic — breaks are permitted between any two, because there is nothing to break
-// at), SA (complex context — UAX #14 states these require a dictionary to find breaks, the
-// same statement) or CJ (defined as resolving to ID; the small kana and the prolonged
-// sound mark). See gen_nonspacing.go. Nothing detects a language, nothing lists a script,
-// and scripts nobody here has considered are covered because the standard classifies them.
-//
-// A run of such characters is emitted as BIGRAMS; a run of anything else keeps exactly the
-// treatment above, byte for byte. The boundary between them is a token boundary, so
-// "Rohrpostの実装" yields "rohrpost" plus the bigrams of "の実装".
+// It stays here because its callers want strings; nothing about what a word IS is decided
+// in this package any more.
 func lexicalTokens(text string) []string {
 	var out []string
 	lexicalScan(text, func(term string, _ int) { out = append(out, term) })
@@ -84,156 +83,121 @@ func lexicalTokens(text string) []string {
 	return out
 }
 
-// lexicalScan is the tokenizer itself: it yields every term with the 0-based LINE on
-// which it begins, in the document's own text. lexicalTokens is this, with the line
-// dropped.
+// lexQuery is one question's terms, derived ONCE.
 //
-// # It is the one place a line is counted
+// # Why the two lists are one object
 //
-// The counter here is the only one in this package, and it runs on the WRITE side, over a
-// document that has just landed. Nothing on the search path counts: the substring walk
-// finds its match in the document's lines and reports the line it found it on, and every
-// other position a search reports is a part's own recorded span.
-//
-// # Why the line, and where the counter is affordable
-//
-// Because a line is what a position IS everywhere it is reported — the result's offset,
-// the auto-read's seek, the judge's window — and a scan that yielded anything else would
-// oblige something downstream to convert, which means opening the document and counting
-// from zero, per candidate, per search.
-//
-// A line number is CUMULATIVE: the counter has to run over every rune before the term.
-// That was the objection when this scan ran on the SEARCH path, over every file in the
-// corpus, on every query. It does not run there any more. The statistics are maintained
-// at write time (internal/storage/index/lexical.go) and a search reads them, so this pass
-// happens once, when a document lands — the same move the commit time made. The counter
-// is one comparison per rune on a loop that is already visiting every rune, and it is
-// paid once per document instead of once per document per search.
-//
-// buildLexicalStats still runs it over a whole project, but only as the FALLBACK for a
-// project with no statistics to read, which already reads and tokenises every file.
-//
-// # The line is a line of the ORIGINAL text
-//
-// The loop lower-cases rune by rune rather than lower-casing the document first, which
-// is not a micro-optimisation but a correctness requirement: strings.ToLower is
-// Map(unicode.ToLower) and can change a rune's byte length (U+0130 becomes two runes'
-// worth of bytes), so a position into the lower-cased copy is not a position into the
-// file. The rune sequence this produces is the same one, term for term, and '\n' is
-// unaffected by ToLower — so the count is the file's own.
-//
-// It also stops the walk copying every document to lower-case it.
-//
-// A term is reported on the line it BEGINS on.
-//
-// # Why it yields rather than returning a slice
-//
-// So buildLexicalStats — which reads and tokenises every document in the project when it
-// runs — can count terms without materialising a []string of every token in the corpus
-// first. That slice was the walk's largest single allocation and nothing but the counting
-// loop ever looked at it.
-func lexicalScan(text string, yield func(term string, at int)) {
-	var word, run []rune
-	// line is the line the scan is on. wordAt and runAt are the line a term BEGAN on,
-	// which is not always the current one — a token cannot span a line break (a
-	// newline is neither a letter nor a digit, so it ends every token), but the flush
-	// happens after the break has been seen.
-	line := 0
-	wordAt, runAt := 0, 0
+// Because every consumer of a question's terms must read the same derivation, and the way
+// to guarantee that is not a rule anyone has to remember but a value they are all handed.
+// requiredTerms and coverageOf filtering independently is how the coverage record comes to
+// describe a search that was not run; idfsOf and scoreOver disagreeing is worse, because a
+// term missing from the idf table is scored at Go's zero value — weight 0.0, invisible at
+// the call site and indistinguishable from a term that was dropped.
+type lexQuery struct {
+	// all is every token of the question, in the question's own order, repeats
+	// included. It is what the term SOURCE is opened over, so that no term any consumer
+	// could reach lacks a df, and it is what QueryTermStats reports: that is an
+	// instrument for a reader asking what this corpus makes of these words, and filtering
+	// it would make it a report of Shoka's own rule instead — hiding precisely the
+	// reading that would show the rule was wrong here.
+	all []string
+	// content is what the search reads: the terms that are not Ordinary. scoreOver,
+	// idfsOf, coverageOf and the ranking all take this.
+	content []string
+}
 
-	flushWord := func() {
-		if len(word) > 0 {
-			yield(string(word), wordAt)
-			word = word[:0]
+// lexicalQuery derives both lists from one pass of the tokenizer.
+//
+// # The question with no content terms
+//
+// When nothing survives the flag, content is all. That is not convenience: a question that
+// is entirely ordinary is one the flag has no opinion about, and the flag's promise is that
+// adopting an analyser changes what is FLAGGED, never what is REACHABLE. Falling back
+// restores exactly the pre-flag behaviour for exactly the questions the flag has nothing to
+// say about, and it is the only reading under which
+// principles/gate-test-acceptance.md §11 — no query term is dropped for being a common word
+// — continues to hold observationally, because for an all-ordinary question "dropped from
+// the requirement" and "dropped by name from the search" are the same behaviour.
+//
+// Without it, "what is this for" retrieves nothing at all: every one of its terms is
+// ordinary, and a term half with no terms yields the empty set while the coverage record
+// says the corpus holds none of them.
+func lexicalQuery(text string) lexQuery {
+	q := lexQuery{}
+	for tok := range lexeme.Tokens(text) {
+		q.all = append(q.all, tok.Text)
+		if !tok.Ordinary {
+			q.content = append(q.content, tok.Text)
 		}
 	}
-	flushRun := func() {
-		if len(run) > 0 {
-			for _, g := range lexicalNGrams(run) {
-				yield(g, runAt)
-			}
-			run = run[:0]
-		}
+	if len(q.content) == 0 {
+		q.content = q.all
 	}
-	for _, r := range text {
-		r = unicode.ToLower(r)
-		switch {
-		case unicode.Is(nonSpacingScript, r):
-			flushWord()
-			if len(run) == 0 {
-				runAt = line
-			}
-			run = append(run, r)
-		case unicode.IsLetter(r) || unicode.IsDigit(r):
-			flushRun()
-			if len(word) == 0 {
-				wordAt = line
-			}
-			word = append(word, r)
-		default:
-			flushWord()
-			flushRun()
-			if r == '\n' {
+	return q
+}
+
+// lexicalScan is the write side's reading of the seam: every term with the 0-based LINE on
+// which it begins, in the document's own text.
+//
+// # It is the one place a line is counted, and the line does not cross the seam
+//
+// lexeme.Token carries a byte SPAN, because that is what a span is everywhere else on this
+// path (chunking.IndexSpan, bestCut, document.Part, the vector record's StartByte) and
+// because the seam is handed a document, a path, a chunk's text or a question — and a line
+// is meaningless for three of those four. The line is this package's, derived here from the
+// span, and it exists for one reason: it is written into every posting a store already
+// holds (index.LexTerm.Line, schema version 2). Nothing reads it.
+//
+// So the counter stays where internal/storage/byte_position_test.go's anchor already
+// allowlists it by name, and the anchor is unchanged. The seam counts no lines at all and
+// the anchor's walk was widened to it with NO exception, which is strictly stronger than
+// what stood before.
+//
+// The counter advances only up to the token's own start, so a term is reported on the line
+// it BEGINS on. It is a byte scan, which is safe because UTF-8 is self-synchronising and no
+// continuation byte is 0x0A; and it is monotonic because the seam yields tokens in text
+// order.
+func lexicalScan(text string, yield func(term string, at int)) {
+	line, at := 0, 0
+	for tok := range lexeme.Tokens(text) {
+		for at < tok.Off {
+			if text[at] == '\n' {
 				line++
 			}
+			at++
 		}
+		yield(tok.Text, line)
 	}
-	flushWord()
-	flushRun()
 }
 
-// lexicalLength is a document's length for BM25's length normalisation, counted as the
-// number of whitespace-delimited runs — which is exactly what len(lexicalTokens(text))
-// was before this change, and therefore exactly what every recorded measurement was taken
-// against.
+// lexicalLength is a document's length for BM25's length normalisation, and it is now the
+// number of TERMS.
 //
-// It is deliberately NOT the number of terms. The bigrams of a non-spacing run are
-// OVERLAPPING VIEWS OF ONE RUN, not n-1 independent pieces of content, so counting them as
-// length would inflate every document containing such a run — and because BM25 normalises
-// against the corpus average, that inflation reaches every OTHER document's score too.
-// That is not hypothetical: measured on the rohrpost corpus, which contains Japanese, five
-// of the thirteen recorded phrasing ranks moved when dl was the term count (the fused
-// rank<=3 count went 2/13 to 5/13) purely through avgdl, with no English document's terms
-// having changed at all. A change to how one script is indexed must not move scores in a
-// language it never touched.
+// # It used to be a run count, and that was the unit mismatch
+//
+// It counted maximal runs of letters and digits — one for an unbroken run of a script with
+// no spaces, while that same run contributed n-1 bigrams to tf. So dl and tf were in
+// different units wherever the two disagreed, and the consequence is not cosmetic: in a
+// corpus whose average length is set by spaced text, such a document's dl/avgdl is small,
+// K → k1·(1-b), and f/(f+K) is near 1 for every term it holds. A mixed-language corpus
+// favoured its non-spacing documents on the term half, and b — the length normalisation —
+// is what made the mismatch bite, doing exactly its job on a length measured in the wrong
+// unit.
+//
+// The old comment recorded the evidence for keeping the run count: counting terms instead
+// moved five of the thirteen recorded phrasing ranks on the rohrpost corpus, purely through
+// avgdl. That is evidence the change moves ranks; it was never an argument that the
+// mismatch was right. The argument that WAS given — that the bigrams of a run are
+// overlapping views of one run rather than n-1 independent pieces of content — is true, and
+// is refuted by tf, which counts them as n-1 pieces. Whatever the right unit is, tf and dl
+// must be counted in it.
+//
+// It counts the seam's yields, which is the same thing lexicalDoc's counter counts, so the
+// two cannot mean different things. TestDLAndTFAreInTheSameUnit pins that they agree.
 func lexicalLength(text string) int {
 	n := 0
-	inRun := false
-	for _, r := range text {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			if !inRun {
-				n++
-				inRun = true
-			}
-			continue
-		}
-		inRun = false
-	}
+	lexicalScan(text, func(string, int) { n++ })
 	return n
-}
-
-// lexicalNGrams turns one run of non-spacing script into terms.
-//
-// BIGRAMS, and the choice is not arbitrary. Unigrams over-match: a single ideograph occurs
-// in a large fraction of documents, so its idf collapses and it discriminates nothing —
-// which is the failure BM25 was introduced to fix, reintroduced from the other side.
-// Trigrams miss the two-character compounds that make up most of the vocabulary in these
-// scripts, so a two-character query would find nothing at all. Bigrams index every
-// adjacent pair, so any query of two or more characters has a term in common with a
-// document containing it, and the cost is bounded: a run of n characters yields n-1 terms
-// against 1 today.
-//
-// A run of ONE character yields that character, so a single-character query is still
-// searchable rather than silently dropped.
-func lexicalNGrams(run []rune) []string {
-	if len(run) < 2 {
-		return []string{string(run)}
-	}
-	out := make([]string, 0, len(run)-1)
-	for i := 0; i+1 < len(run); i++ {
-		out = append(out, string(run[i:i+2]))
-	}
-	return out
 }
 
 // termStat is what one walk learns about one term in one document: how often it occurs,
@@ -306,7 +270,13 @@ func lexicalDoc(rel string, data []byte, ord recency.Order) index.LexDoc {
 	text := string(data)
 
 	counts := make(map[string]termStat)
+	// dl is counted HERE, as the terms go by, rather than by a second pass over the same
+	// bytes: it is the number of tokens, which is the sum of the counts, which is the unit
+	// tf is in. lexicalLength is the same count expressed for a caller that has only text,
+	// and the two agree by construction rather than by agreement.
+	dl := 0
 	add := func(t string, line int) {
+		dl++
 		ts, seen := counts[t]
 		ts.count++
 		if !seen {
@@ -330,7 +300,7 @@ func lexicalDoc(rel string, data []byte, ord recency.Order) index.LexDoc {
 	// that built it, which is what makes two builds comparable at all.
 	sort.Slice(terms, func(i, j int) bool { return terms[i].Term < terms[j].Term })
 	return index.LexDoc{
-		DL: lexicalLength(rel) + lexicalLength(text),
+		DL: dl,
 		// Where this document's postings sit in each of its terms' ranges. It is
 		// HANDED here, not derived: the order belongs to the module that decides what
 		// an order is, and its input is the instant the document's commit landed —
@@ -610,7 +580,9 @@ type TermStat struct {
 // It builds the same tables BM25 builds and splits with the same tokenizer; nothing extra
 // is scanned and there is no second splitter.
 func (s *FSGitStorage) QueryTermStats(namespace, projectName, query string) ([]TermStat, error) {
-	qterms := lexicalTokens(query)
+	// The whole question, ordinary terms included — see lexQuery.all for why an
+	// instrument is not filtered by the rule it exists to let a reader check.
+	qterms := lexicalQuery(query).all
 	src := s.termSourceFor(namespace, projectName, qterms)
 	if src == nil {
 		return nil, fmt.Errorf("lexical statistics unavailable for %s", projectKey(namespace, projectName))
@@ -623,11 +595,16 @@ func (s *FSGitStorage) QueryTermStats(namespace, projectName, query string) ([]T
 // Ties break on the term text so the order is deterministic: a refusal that depended on map
 // iteration order would be unreproducible from its own trace.
 func (st *lexicalStats) rankedTerms(query string) []TermStat {
-	return rankedTermsOf(st, lexicalTokens(query))
+	return rankedTermsOf(st, lexicalQuery(query).content)
 }
 
 // rankedTermsOf orders a query's distinct terms by idf, most informative first, over
 // whichever source answered. It is the order the term retrieval streams them in.
+//
+// It takes a slice and decides nothing about WHICH terms, because it has two callers with
+// two sets: the retrieval hands it the question's content terms, and QueryTermStats hands
+// it the whole question. A set-agnostic function is what lets those be different without a
+// second ordering existing.
 func rankedTermsOf(src termSource, qterms []string) []TermStat {
 	seen := map[string]bool{}
 	var out []TermStat

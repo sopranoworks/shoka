@@ -1,5 +1,17 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the multi-second `time.After` in every select is a HANG bound on an in-process
+// handoff: a sweep goroutine reaching a channel, whose worst measured latency here is
+// testspan.InProcessLatency (81µs under -race), after at most one WAL drain, whose worst
+// measured value is storage.walDrainMeasured (9.581s, from 738 instrumented drains on
+// 2026-09-11). It cannot be reached by a slow pass, only by one that stopped, and no
+// recorded run has reached it.
+//
+// NOT A CEILING — a sub-second `time.After` that follows a negative check is how long the
+// test is willing to say the thing did NOT happen. That number is part of the subject.
+
 // The sweep holds handles (2026-08-30 directive "dispatch the work").
 //
 // At da8a46db a cold build of 157 documents had ONE request at the endpoint for the whole
@@ -23,6 +35,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -146,7 +159,7 @@ func dispatchStore(t *testing.T, n int) (*FSGitStorage, *holdingDispatcher, []st
 		require.NoError(t, err)
 		paths = append(paths, p)
 	}
-	require.True(t, s.WaitForWAL(30*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 	d := newHoldingDispatcher(4)
 	s.SetVectorConfig(&VectorIndexConfig{Embedder: d, Model: "test-model", Dimensions: 4})
 	t.Cleanup(func() {
@@ -169,11 +182,23 @@ func dispatchStore(t *testing.T, n int) (*FSGitStorage, *holdingDispatcher, []st
 // answer that never comes.
 func TestVectorSweep_HandsInEveryFileBeforeAnyIsAnswered(t *testing.T) {
 	const n = 6
-	s, d, paths := dispatchStore(t, n)
+	var s *FSGitStorage
+	var d *holdingDispatcher
+	var paths []string
+	// The corpus this claim is made against is a fixture, not the claim. Recorded as one,
+	// so it is never added into the figure a reader compares.
+	testspan.Measure(t, testspan.Fixture, "six files written and the WAL drained", func() {
+		s, d, paths = dispatchStore(t, n)
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	d.started = time.Now()
 	s.StartVectorWorker(ctx, 0)
+
+	// THE ASSERTED BLOCK: the sweep hands in every file before any is answered. The wait
+	// below has a twenty-second ceiling, and what this records is what the sweep actually
+	// took, not the ceiling.
+	defer testspan.Open(t, testspan.Assert, "the sweep hands in every file before any is answered")()
 
 	d.awaitSubmissions(t, s, n, 20*time.Second)
 	_, _, embedded, failed, _, _ := s.VectorCounters()
@@ -208,6 +233,7 @@ func TestVectorSweep_HandsInEveryFileBeforeAnyIsAnswered(t *testing.T) {
 // and every held request saw its caller go, so nothing it holds is left for an endpoint
 // to answer to nobody.
 func TestVectorSweep_ACancelledSweepDropsWhatItHolds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorSweep_ACancelledSweepDropsWhatItHolds")()
 	const n = 4
 	s, d, _ := dispatchStore(t, n)
 	ctx, cancel := context.WithCancel(context.Background())

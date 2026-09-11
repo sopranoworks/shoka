@@ -10,6 +10,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/recency"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The pins for "the score decides, the date breaks ties".
@@ -50,7 +51,7 @@ func scoreFixture(t *testing.T) *FSGitStorage {
 	}
 	write("2020-01-01-oldest-answer.md",
 		"this document mentions the beacon and the lantern and says nothing further")
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain: the postings must hold the writes")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain: the postings must hold the writes")
 	return s
 }
 
@@ -64,6 +65,7 @@ func scoreFixture(t *testing.T) *FSGitStorage {
 // (search's keepArrival), the document is offered at position 101 of the most informative
 // term's stream, thirty seats are already taken by then, and it is not held at all.
 func TestAnOldDocumentCarryingEveryTermIsSeated(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnOldDocumentCarryingEveryTermIsSeated")()
 	s := scoreFixture(t)
 	const answer = "2020-01-01-oldest-answer.md"
 
@@ -100,6 +102,7 @@ func TestAnOldDocumentCarryingEveryTermIsSeated(t *testing.T) {
 // Either form holds the same thing, which is the second assertion: what a reader does to
 // reach that document is ADD A TERM, and the score must answer.
 func TestAddingATermRaisesADocumentsRank(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAddingATermRaisesADocumentsRank")()
 	s := scoreFixture(t)
 	const answer = "2020-01-01-oldest-answer.md"
 
@@ -120,6 +123,7 @@ func TestAddingATermRaisesADocumentsRank(t *testing.T) {
 // The lantern documents are identical but for their dates, so BM25 scores them alike to
 // the bit. The seats go to the newest of them, in date order.
 func TestTheDateBreaksATieAndOnlyATie(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDateBreaksATieAndOnlyATie")()
 	s := scoreFixture(t)
 	c := termsOf(t, s, "ns", "proj", "lantern")
 
@@ -163,6 +167,7 @@ func TestTheDateBreaksATieAndOnlyATie(t *testing.T) {
 // them. b.md landed later, so the answer is b.md first, and a comparison that fell
 // through to the path leaves them exactly as they arrived.
 func TestTheDateBreaksATieBetweenTwoNamesThatSayTheSameDay(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDateBreaksATieBetweenTwoNamesThatSayTheSameDay")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	const text = "this document mentions the lantern and says nothing further"
@@ -170,7 +175,7 @@ func TestTheDateBreaksATieBetweenTwoNamesThatSayTheSameDay(t *testing.T) {
 		_, err := s.Write(context.Background(), "sess", "ns", "proj", p, text, nil)
 		require.NoError(t, err)
 	}
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	markComplete(t, s)
 	// The one that sorts LAST by path landed LATEST, so "newest first" and "by path"
 	// give opposite answers and the assertion can only pass one way.
@@ -196,6 +201,7 @@ func TestTheDateBreaksATieBetweenTwoNamesThatSayTheSameDay(t *testing.T) {
 // is the seats, and what it READS — the document, to find the part that answers — is one
 // per seat. The report states both; this pins both.
 func TestTheTermRetrievalDecodesTheTermsPostingsAndReadsOnlyItsSeats(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheTermRetrievalDecodesTheTermsPostingsAndReadsOnlyItsSeats")()
 	const docs = 200
 	s := termFixture(t, docs, func(i int) (string, string) {
 		text := "the beacon is mentioned here, and nothing else is"
@@ -233,6 +239,7 @@ func TestTheTermRetrievalDecodesTheTermsPostingsAndReadsOnlyItsSeats(t *testing.
 // instrument for the rows the answer holds, so the clause and the code say the same
 // thing.
 func TestLexicalIsPresentForExactlyTheDocumentsAQueryTermOccursIn(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLexicalIsPresentForExactlyTheDocumentsAQueryTermOccursIn")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	write := func(path, text string) {
@@ -246,7 +253,7 @@ func TestLexicalIsPresentForExactlyTheDocumentsAQueryTermOccursIn(t *testing.T) 
 			"the beacon is mentioned here and nothing else is")
 	}
 	write("2026-08-01-none.md", "nothing of the sort is written in this document")
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
 	require.NoError(t, err)

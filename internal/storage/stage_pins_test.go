@@ -10,6 +10,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The rest of the path, pinned as it is WIRED (2026-08-22 "every stage is used").
@@ -71,7 +72,7 @@ func stagePinCorpus(t *testing.T) *FSGitStorage {
 	index("filler-a.md", 0.70, 3)
 	index("filler-b.md", 0.60, 4)
 	s.concludeVectorPass("ns", "proj", 0, 0)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	return s
 }
 
@@ -106,6 +107,7 @@ func stagePinRow(res HybridSearchResult, path string) (search.Match, bool) {
 //	    Error: Should be true
 //	    Messages: terms-only.md carries both query words and is in the rows
 func TestADocumentThatAnswersOnlyByItsWordsIsInTheRows(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestADocumentThatAnswersOnlyByItsWordsIsInTheRows")()
 	s := stagePinCorpus(t)
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", stagePinQuery, "content", 10, "", "")
 	require.NoError(t, err)
@@ -147,6 +149,7 @@ func TestADocumentThatAnswersOnlyByItsWordsIsInTheRows(t *testing.T) {
 //	    Error: Should be true
 //	    Messages: meaning-only.md shares no word with the question and is in the rows
 func TestADocumentThatAnswersOnlyByMeaningIsInTheRows(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestADocumentThatAnswersOnlyByMeaningIsInTheRows")()
 	s := stagePinCorpus(t)
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", stagePinQuery, "content", 10, "", "")
 	require.NoError(t, err)
@@ -190,6 +193,7 @@ const stageWalkQuery = "lanternwick"
 //	    Messages: the question is a literal substring of walk-only.md, and nothing else
 //	              in the path can return it
 func TestADocumentOnlyTheWalkCanFindIsInTheRows(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestADocumentOnlyTheWalkCanFindIsInTheRows")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
@@ -216,7 +220,7 @@ func TestADocumentOnlyTheWalkCanFindIsInTheRows(t *testing.T) {
 				document.Span{StartLine: 0, EndLine: 1}, pinConeVec(stagePinDims, 2, 0.8))}))
 	}
 	s.concludeVectorPass("ns", "proj", 0, 0)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", stageWalkQuery, "content", 10, "", "")
 	require.NoError(t, err)
@@ -274,6 +278,7 @@ const stageLimitQuery = "lantern"
 //	--- FAIL: .../the_additions_stop_at_the_limit   Not equal: expected: 3 actual: 1
 //	--- FAIL: .../and_the_answer_says_it_stopped    Should be true
 func TestTheAnswerStopsAtTheLimitAndTheWalkIsExemptFromIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheAnswerStopsAtTheLimitAndTheWalkIsExemptFromIt")()
 	const (
 		walked    = 12
 		additions = 8
@@ -307,7 +312,7 @@ func TestTheAnswerStopsAtTheLimitAndTheWalkIsExemptFromIt(t *testing.T) {
 				pinConeVec(stagePinDims, 2, 0.95-0.01*float64(i)))}))
 	}
 	s.concludeVectorPass("ns", "proj", 0, 0)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	res, err := s.SearchFilesHybrid(ctx, "ns", "proj", stageLimitQuery, "content", limit, "", "")
 	require.NoError(t, err)
@@ -395,6 +400,7 @@ const (
 // undated document becomes UNLANDED and so sorts first rather than last, and the one a
 // step-1 answer placed is no longer at the head.
 func TestTheRowsAreInTheCorpusOwnOrderWhereTheScoreCannotSeparate(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRowsAreInTheCorpusOwnOrderWhereTheScoreCannotSeparate")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
@@ -414,7 +420,7 @@ func TestTheRowsAreInTheCorpusOwnOrderWhereTheScoreCannotSeparate(t *testing.T) 
 		require.NoError(t, werr)
 	}
 	s.concludeVectorPass("ns", "proj", 0, 0)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	markComplete(t, s)
 	landedAt(t, s, stageDateLater, time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC))
@@ -477,7 +483,7 @@ func stageBulkCorpus(t *testing.T, older, newer int) *FSGitStorage {
 			fmt.Sprintf("2027-01-01-late%04d.md", i), stageBulkText, nil)
 		require.NoError(t, err)
 	}
-	require.True(t, s.WaitForWAL(180*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	markComplete(t, s)
 	return s
 }
@@ -531,6 +537,7 @@ func stageWalkedRows(res HybridSearchResult) int {
 // it was: 206 at 7290a03 (PhraseSeats + 2×the halves' seats), a row count at c384542 (the
 // ranked side uncut, so the sum could never refuse), and 202 now.
 func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus")()
 	const corpus = search.PhraseSeats + 13
 	s := stageBulkCorpus(t, corpus, 0)
 
@@ -597,6 +604,7 @@ func TestTheAnswersSizeFollowsTheSeatsAndNotTheCorpus(t *testing.T) {
 //	    Error: Not equal: expected: 8 actual: 0
 //	    Messages: the walk spent its seats inside the range
 func TestARangeBoundsTheWalkRatherThanFilteringItsOutput(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestARangeBoundsTheWalkRatherThanFilteringItsOutput")()
 	const (
 		older = search.PhraseSeats + 5
 		newer = 8

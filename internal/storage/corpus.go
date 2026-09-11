@@ -217,8 +217,14 @@ func (c *projectCorpus) Terms(q search.Q) (iter.Seq[search.Retrieved], search.Co
 	// The ONE split of the question's text on the term side, and the ONE opening of
 	// the term table: the coverage and the stream are two readings of that one
 	// instrument, taken here, before either is pulled.
-	qterms := lexicalTokens(q.Text())
-	src := c.s.termSourceFor(c.namespace, c.project, qterms)
+	//
+	// The derivation carries two lists (lexQuery) and every consumer below reads the
+	// same one. The SOURCE is opened over q.all — the union of every consumer's set —
+	// so that no term anything could score lacks a df; the coverage, the idfs and the
+	// stream all take q.content, so the set the search admits, the order it puts them
+	// in and the record of what it did are three statements about one question.
+	q2 := lexicalQuery(q.Text())
+	src := c.s.termSourceFor(c.namespace, c.project, q2.all)
 	if src == nil {
 		// No term table means no measurement — NOT "every term is absent". Reporting
 		// the latter would make an unavailable index indistinguishable from a query
@@ -226,15 +232,23 @@ func (c *projectCorpus) Terms(q search.Q) (iter.Seq[search.Retrieved], search.Co
 		// says it measured nothing.
 		return func(func(search.Retrieved) bool) {}, search.Coverage{}
 	}
-	c.termSrc, c.qterms = src, qterms
+	c.termSrc, c.qterms = src, q2.content
 	// The idfs, built once, here: they are a function of the query terms and the
 	// corpus, both settled at this line, and scoring a path rebuilt them per ask.
-	c.qidfs = idfsOf(src, qterms)
+	c.qidfs = idfsOf(src, q2.content)
 	// Read off the same df map the stream is about to be pulled from — no second
 	// traversal, and nothing walked that the retrieval was not going to walk.
-	cov := coverageOf(src, qterms)
+	//
+	// Over the content terms, and that is the correction rather than an aesthetic: a
+	// corpus that holds English covers "the", so a coverage counted over the whole
+	// question acquires a floor equal to its function-word share and Covered == 0 —
+	// whose stated meaning is "no term of the question is present anywhere" — becomes
+	// unreachable for any corpus containing prose. Coverage's own type comment says it
+	// is a statement about the QUERY, whether the words searched for appear here; the
+	// words searched for are these.
+	cov := coverageOf(src, q2.content)
 	return func(yield func(search.Retrieved) bool) {
-		for h := range termStream(src, qterms, rangeOf(q.Within())) {
+		for h := range termStream(src, q2.content, rangeOf(q.Within())) {
 			at, err := document.NewChunk(document.NewFileRef(h.Path), document.Part{}, 0, "")
 			if err != nil {
 				// The only way this can fail is an empty path, which the scoring

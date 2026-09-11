@@ -12,6 +12,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/recency"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // markComplete forces the commit-times completeness marker, so a fixture that then edits
@@ -90,7 +91,7 @@ func rangeFixture(t *testing.T) *FSGitStorage {
 	}
 	write(undatedLandedDoc, text)
 	write(neverLandedDoc, text)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	markComplete(t, s)
 	for _, l := range landings {
@@ -113,6 +114,7 @@ const neverLandedDoc = "no-landed-commit.md"
 // the rule's two steps are visible side by side, because the fixture's names and landings
 // deliberately disagree.
 func TestTheRangeBoundsThePostingsWalk(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRangeBoundsThePostingsWalk")()
 	s := rangeFixture(t)
 	qterms := lexicalTokens("beacon")
 	src := s.termSourceFor("ns", "proj", qterms)
@@ -161,6 +163,7 @@ func TestTheRangeBoundsThePostingsWalk(t *testing.T) {
 // known to be in one, so it is not in it — in the postings walk and in the substring
 // walk, by the same comparison rather than by two rules. Unnarrowed, it is ordinary.
 func TestAnUnlandedDocumentIsOutsideEveryRange(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnUnlandedDocumentIsOutsideEveryRange")()
 	s := rangeFixture(t)
 	qterms := lexicalTokens("beacon")
 	src := s.termSourceFor("ns", "proj", qterms)
@@ -210,6 +213,7 @@ func TestAnUnlandedDocumentIsOutsideEveryRange(t *testing.T) {
 // thing in the corpus, because in a healthy store the only way to be in that state is to
 // have just been written.
 func TestAnUnlandedDocumentSortsFirst(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnUnlandedDocumentSortsFirst")()
 	s := rangeFixture(t)
 	qterms := lexicalTokens("beacon")
 	src := s.termSourceFor("ns", "proj", qterms)
@@ -232,6 +236,7 @@ func TestAnUnlandedDocumentSortsFirst(t *testing.T) {
 // TestANarrowedSearchNarrowsTheWholeAnswer is the range at the door: every derivation
 // reads it, so no half can return what another excluded.
 func TestANarrowedSearchNarrowsTheWholeAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestANarrowedSearchNarrowsTheWholeAnswer")()
 	s := rangeFixture(t)
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 50,
 		"2026-01-01", "2026-12-31")
@@ -256,6 +261,7 @@ func TestANarrowedSearchNarrowsTheWholeAnswer(t *testing.T) {
 // TestAnInvalidRangeIsRefused: a mistyped date is REFUSED and not ignored. A caller that
 // got the whole corpus back would be reading an answer to a different question.
 func TestAnInvalidRangeIsRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnInvalidRangeIsRefused")()
 	s := rangeFixture(t)
 	for _, c := range []struct{ from, to string }{
 		{"2026-13-01", ""},
@@ -275,6 +281,7 @@ func TestAnInvalidRangeIsRefused(t *testing.T) {
 // It is the whole difference between "these are the matches" and "these are two hundred
 // of the matches".
 func TestACutAnswerSaysItWasCut(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestACutAnswerSaysItWasCut")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	const many = search.PhraseSeats + 25
@@ -284,7 +291,7 @@ func TestACutAnswerSaysItWasCut(t *testing.T) {
 			"the beacon is mentioned here and nothing else is", nil)
 		require.NoError(t, err)
 	}
-	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 
 	cut, err := s.SearchFiles("ns", "proj", "beacon", "content", "", "")
 	require.NoError(t, err)

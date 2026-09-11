@@ -17,6 +17,10 @@ import (
 // counts.
 type Answer = search.R
 
+// emptyHybridNotice is what an undegraded hybrid answer with no rows says. One sentence,
+// stating what happened: both derivations ran, neither returned a row.
+const emptyHybridNotice = "No document contains all of the query's words, and none resembled the query closely enough to return."
+
 // HybridSearchResult is the result of a hybrid (lexical + semantic) search_files call.
 //
 // # It is the ANSWER, plus what only the door knows
@@ -361,6 +365,21 @@ func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName,
 	if !res.Degraded && !s.vectorProjectReady(namespace, projectName) {
 		res.Degraded = true
 		res.Notice = "Semantic index is still building; results are partial."
+	}
+	// AN EMPTY ANSWER STATES ITSELF (2026-09-09, docs/contracts/mcp-v1.md
+	// clause-search-empty-hybrid). `exact` has said so since 2026-07-26
+	// (internal/tools/discovery.go); hybrid said nothing, because until the term half
+	// could return nothing an empty hybrid answer was not a state this door really
+	// produced. It is now, and the not-found predicate that used to stand in for it is
+	// deleted (pkg/librarian/coverage.go).
+	//
+	// Only when Degraded is FALSE. A degraded empty answer is empty because a half did
+	// not run, and telling that caller "nothing resembled it" would be false; the degrade
+	// sentence keeps the field, exactly as it does above. It says what is true and it is
+	// not a verdict: not "searched and not found", and no statement about what the
+	// project contains.
+	if !res.Degraded && len(res.Matches) == 0 {
+		res.Notice = emptyHybridNotice
 	}
 	// What the last concluded pass left. Read, never derived — and read whatever Degraded
 	// says, because the two are different facts: an answer can be degraded over a whole

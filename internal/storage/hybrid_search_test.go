@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,6 +49,7 @@ func (e *scriptedEmbedder) callCount() int {
 // exact match staying visible, a not-yet-embedded exact hit with nil similarity,
 // the semantic floor excluding off-topic files, and the similarity-desc ordering.
 func TestSearchFilesHybrid(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHybrid")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 
@@ -92,7 +94,7 @@ func TestSearchFilesHybrid(t *testing.T) {
 	// The fixture settles that rather than letting the walworker's timing settle it:
 	// without this the two would be ordered by whichever landed in the later second,
 	// which is not a property of anything this test is about.
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	markComplete(t, s)
 	landedAt(t, s, "notembedded.md", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	landedAt(t, s, "semantic.md", time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC))
@@ -152,6 +154,7 @@ func TestSearchFilesHybrid(t *testing.T) {
 // TestSearchFilesHybrid_DegradesWhenNotConfigured: no classifier → exact-only,
 // Degraded=true, a notice, and no similarity — never an error.
 func TestSearchFilesHybrid_DegradesWhenNotConfigured(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHybrid_DegradesWhenNotConfigured")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "beacon here", nil)
@@ -169,6 +172,7 @@ func TestSearchFilesHybrid_DegradesWhenNotConfigured(t *testing.T) {
 // TestSearchFilesHybrid_DegradesWhenEmbedFails: backend down (embed errors) →
 // exact matches with Degraded=true, not an error and not empty.
 func TestSearchFilesHybrid_DegradesWhenEmbedFails(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHybrid_DegradesWhenEmbedFails")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "beacon here", nil)
@@ -190,6 +194,7 @@ func TestSearchFilesHybrid_DegradesWhenEmbedFails(t *testing.T) {
 // exact-mode shape is unchanged, and Similarity as *float64 distinguishes "no
 // vector" (absent) from a genuine 0.0 cosine (present).
 func TestSearchMatch_JSON(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchMatch_JSON")()
 	b, err := json.Marshal(SearchMatch{Path: "a.md", Snippet: "x", Offset: 3})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"path":"a.md","snippet":"x","offset":3}`, string(b))
@@ -217,4 +222,60 @@ func TestSearchMatch_JSON(t *testing.T) {
 	b, err = json.Marshal(SearchMatch{Path: "a.md", Match: "lexical"})
 	require.NoError(t, err)
 	assert.NotContains(t, string(b), "window_offset", "nil window offset is absent")
+}
+
+// TestSearchFilesHybrid_AnEmptyAnswerStatesItself is clause-search-empty-hybrid
+// (2026-09-09): both derivations ran, neither returned a row, and the answer says so.
+//
+// `exact` has carried an empty-answer notice since 2026-07-26. Hybrid carried none, because
+// until the not-found predicate was deleted an empty hybrid answer was the case a rule in
+// the librarian stood in for. It is a state this door produces, and the door is what knows
+// it.
+func TestSearchFilesHybrid_AnEmptyAnswerStatesItself(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHybrid_AnEmptyAnswerStatesItself")()
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	const body = "beacon is the very topic here"
+	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", body, nil)
+	require.NoError(t, err)
+
+	// The query embeds to the OPPOSITE of the one stored document, so the meaning half
+	// has nothing to return under any band; and its word occurs in no document, so the
+	// term half and the substring walk have nothing either.
+	emb := &scriptedEmbedder{dims: 4, vec: map[string][]float64{"qzzwx": {-1, 0, 0, 0}}}
+	s.SetVectorConfig(&VectorIndexConfig{Embedder: emb, Model: "test-model", Dimensions: 4})
+	st, verr := s.vectorFor("ns", "proj")
+	require.NoError(t, verr)
+	require.NoError(t, st.PutFileChunks("a.md", []byte("a.md"),
+		[]document.Chunk{mustStoredChunk(t, "a.md", 0, document.Span{
+			StartLine: 0, EndLine: 1, StartByte: 0, EndByte: len(body),
+		}, []float64{1, 0, 0, 0})}))
+	s.concludeVectorPass("ns", "proj", 0, 0)
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
+
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "qzzwx", "content", 10, "", "")
+	require.NoError(t, err)
+	require.Empty(t, res.Matches, "the fixture must produce an EMPTY answer, or this measures nothing")
+	require.False(t, res.Degraded, "both derivations ran")
+	assert.Equal(t, "No document contains all of the query's words, and none resembled the "+
+		"query closely enough to return.", res.Notice)
+}
+
+// TestSearchFilesHybrid_ADegradedEmptyAnswerKeepsTheDegradeSentence is the other half of the
+// clause, and the reason the notice is conditional. A degraded answer is empty because a
+// HALF DID NOT RUN; telling that caller "nothing resembled it" would be false.
+func TestSearchFilesHybrid_ADegradedEmptyAnswerKeepsTheDegradeSentence(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHybrid_ADegradedEmptyAnswerKeepsTheDegradeSentence")()
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "beacon here", nil)
+	require.NoError(t, err)
+
+	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "qzzwx", "content", 10, "", "")
+	require.NoError(t, err)
+	require.Empty(t, res.Matches)
+	require.True(t, res.Degraded, "no embedder is configured, so the meaning half did not run")
+	assert.Equal(t, "Semantic search is not configured; returning exact and term matches only.",
+		res.Notice)
+	assert.NotContains(t, res.Notice, "resembled")
 }

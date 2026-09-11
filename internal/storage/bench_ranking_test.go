@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 )
 
 // A second benchmark, for the half the inherited fixture cannot reach.
@@ -42,7 +41,7 @@ func benchSemanticFixture(b *testing.B) *FSGitStorage {
 			b.Fatalf("write %s: %v", paths[i], werr)
 		}
 	}
-	if !s.WaitForWAL(120 * time.Second) {
+	if !s.WaitForWAL(WALDrainCeiling) {
 		b.Fatal("WAL did not drain")
 	}
 

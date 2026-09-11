@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,6 +22,7 @@ import (
 // number away. So a document with a stored vector and a measured cosine reported none,
 // which is the one thing a nil similarity is not allowed to mean.
 func TestATermOnlyRowCarriesTheCosineMeasuredForIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestATermOnlyRowCarriesTheCosineMeasuredForIt")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	write := func(path, content string) {
@@ -50,7 +51,7 @@ func TestATermOnlyRowCarriesTheCosineMeasuredForIt(t *testing.T) {
 	// honest absence.
 	putVec("lamp.md", "the lantern hangs quietly here", []float64{0, 0, 0, 1})
 	s.concludeVectorPass("ns", "proj", 0, 0)
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	markComplete(t, s)
 
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon lantern", "content", 10, "", "")
@@ -91,6 +92,7 @@ func TestATermOnlyRowCarriesTheCosineMeasuredForIt(t *testing.T) {
 // mark is one bit with two sources now: the gate refusing a seat, and the boundary
 // refusing a row.
 func TestAnAnswerThatStoppedAtItsLimitSaysSo(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnAnswerThatStoppedAtItsLimitSaysSo")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	for i := 0; i < 40; i++ {
@@ -99,7 +101,7 @@ func TestAnAnswerThatStoppedAtItsLimitSaysSo(t *testing.T) {
 			"the lantern hangs quietly in the hall", nil)
 		require.NoError(t, err)
 	}
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	markComplete(t, s)
 
 	// Two words, and no document carries them as a phrase — so every row is an ADDITION
@@ -119,6 +121,7 @@ func TestAnAnswerThatStoppedAtItsLimitSaysSo(t *testing.T) {
 // (docs/contracts/mcp-v1.md#clause-search-superset). A substring match past `limit` is still offered,
 // and an answer that offered every match still reports nothing.
 func TestTheLimitDoesNotBoundTheSubstringHalf(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheLimitDoesNotBoundTheSubstringHalf")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	const substringMatches = 12
@@ -128,7 +131,7 @@ func TestTheLimitDoesNotBoundTheSubstringHalf(t *testing.T) {
 			"the lantern hangs quietly in the hall", nil)
 		require.NoError(t, err)
 	}
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	markComplete(t, s)
 
 	// A one-word query every document contains: every row is a substring match, so

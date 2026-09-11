@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The two arithmetic fixes of 2026-08-22, pinned at R.
@@ -82,7 +82,7 @@ func seatPinCorpus(t *testing.T) *FSGitStorage {
 	}
 	markComplete(t, s)
 	s.concludeVectorPass("ns", "proj", 0, 0)
-	require.True(t, s.WaitForWAL(120*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	return s
 }
 
@@ -137,6 +137,7 @@ func seatPinCorpus(t *testing.T) *FSGitStorage {
 // two places that make it true. With only the pool widened the judge is handed empty
 // passages for the candidates whose words were never read, which is the cut still holding.
 func TestTheJudgeIsNotAskedAboutADocumentTheAnswerCannotHold(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheJudgeIsNotAskedAboutADocumentTheAnswerCannotHold")()
 	s := seatPinCorpus(t)
 	ctx := context.Background()
 	const limit = 3
@@ -222,7 +223,7 @@ func seatWalkCorpus(t *testing.T) *FSGitStorage {
 		[]document.Chunk{mustStoredChunk(t, seatWalkTarget, 0,
 			document.Span{StartLine: 0, EndLine: 1}, pinConeVec(seatPinDims, 2, 0.9))}))
 	s.concludeVectorPass("ns", "proj", 0, 0)
-	require.True(t, s.WaitForWAL(180*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	markComplete(t, s)
 	return s
 }
@@ -253,6 +254,7 @@ func seatWalkCorpus(t *testing.T) *FSGitStorage {
 //	    Error: Not equal: expected: 200 actual  : 201
 //	    Messages: 201 documents match and the derivation seats 200 of them
 func TestProvenanceDoesNotRunPastTheSeats(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenanceDoesNotRunPastTheSeats")()
 	s := seatWalkCorpus(t)
 
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj",

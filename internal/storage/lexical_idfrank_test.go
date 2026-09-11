@@ -2,8 +2,8 @@ package storage
 
 import (
 	"testing"
-	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,7 +32,7 @@ func idfProject(t *testing.T, docs map[string]string) *FSGitStorage {
 	for p, body := range docs {
 		nsWrite(t, s, "ns", "proj", p, body)
 	}
-	require.True(t, s.WaitForWAL(10*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	return s
 }
 
@@ -40,6 +40,7 @@ func idfProject(t *testing.T, docs map[string]string) *FSGitStorage {
 // property of any corpus: df = 0 gives the same idf for every term, so ordering by
 // informativeness cannot separate a meaningful missing word from a missing stopword.
 func TestRankedTerms_EveryAbsentTermTiesAtTheTop(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRankedTerms_EveryAbsentTermTiesAtTheTop")()
 	s := idfProject(t, map[string]string{
 		"a.md": "Shoka stores documents and serves them.",
 		"b.md": "Shoka has a web UI.",
@@ -65,6 +66,7 @@ func TestRankedTerms_EveryAbsentTermTiesAtTheTop(t *testing.T) {
 
 // TestRankedTerms_TopPresentIsAllPresent: the rule collapses into one already rejected.
 func TestRankedTerms_TopPresentIsAllPresent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRankedTerms_TopPresentIsAllPresent")()
 	s := idfProject(t, map[string]string{"a.md": "Shoka stores documents."})
 	for _, q := range []string{
 		"shoka kubernetes", "kubernetes shoka", "shoka documents helm", "shoka documents",
@@ -87,6 +89,7 @@ func TestRankedTerms_TopPresentIsAllPresent(t *testing.T) {
 // TestRankedTerms_OrderingIsDeterministic: a refusal has to be reproducible from its own
 // trace, so the order must not depend on map iteration.
 func TestRankedTerms_OrderingIsDeterministic(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRankedTerms_OrderingIsDeterministic")()
 	s := idfProject(t, map[string]string{
 		"a.md": "alpha beta gamma delta", "b.md": "alpha beta", "c.md": "alpha",
 	})
@@ -103,6 +106,7 @@ func TestRankedTerms_OrderingIsDeterministic(t *testing.T) {
 
 // TestRankedTerms_UsesTheSharedTokenizer: no second splitter, here either.
 func TestRankedTerms_UsesTheSharedTokenizer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRankedTerms_UsesTheSharedTokenizer")()
 	s := idfProject(t, map[string]string{"a.md": "The handler agent runs per order."})
 	terms, err := s.QueryTermStats("ns", "proj", "handler_agent")
 	require.NoError(t, err)

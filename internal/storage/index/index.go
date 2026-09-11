@@ -167,7 +167,47 @@ const (
 // Its removal alone did not need a bump — a version-3 store's file_lines bucket is simply
 // never opened — and it did not get one. What DOES need one is the posting key below, and
 // the rebuild that triggers drops the dead bucket with everything else (ReplaceAll).
-const CurrentSchemaVersion = "5"
+//
+// 6 is THE TERM ITSELF, and the unit DL is counted in. The tokenizer moved behind
+// internal/lexeme: a run of a script with no spaces used to become overlapping character
+// bigrams and, where the run is written with kana, is now segmented into words; and DL,
+// which used to be a count of letter-and-digit RUNS, is now a count of the terms it is
+// summed against, so that tf and dl are in one unit. A version-5 posting decodes perfectly
+// and yields the OLD terms and the OLD length: a Japanese query for a word finds nothing
+// while that word's bigrams sit in the index under keys nothing will ask for, and avgdl
+// mixes two units across the documents of one corpus. Silently wrong rather than absent,
+// exactly the shape versions 2, 4 and 5 were bumped for — and there is no narrow trigger
+// that could see it, because a store at version 5 is complete and self-consistent and its
+// records are simply about a different question.
+//
+// A SECOND change to the term lands inside this same bump rather than asking for a seventh:
+// a run now ends at a separator and not at a change of script (2026-09-09), so "案A" is one
+// term instead of two and "項目ANを実装" holds "an" as a word instead of losing it. It is the
+// same kind of incompatibility for the same reason — a version-5 posting is about the old
+// terms — and a store that has to be rebuilt for one of them is rebuilt for both. Bumping
+// twice would throw the same records away twice.
+//
+// A THIRD lands in it on the same day and for the same reason: a run is offered to the
+// analyser when it holds any character from a script that does not delimit its words, and
+// no longer only when it holds kana (2026-09-09), so "保持期間" is two words instead of
+// three bigrams and "MCP設定" holds "mcp". A FOURTH, the same day again: what the analyser
+// returns UNKNOWN takes its whole non-delimiting neighbourhood into one bigram stretch
+// rather than only the unknown tokens beside it, so a Chinese compound is its bigrams again
+// instead of single ideographs. A FIFTH narrows that neighbourhood to ONE SCRIPT, so a
+// Japanese sentence holding one unseen loanword keeps its words and its dropped particles.
+// These five are one change to what a term IS, they are uncommitted together, and no store
+// has ever been written at any intermediate state of them — a seventh version would name a
+// shape that never existed on disk.
+//
+// The rebuild is the one those bumps triggered and nothing more: recreate, walk the
+// project, retokenise, with NO embedding of any kind — reconcileIndex touches the lexical
+// and bigram buckets only, and the vector store is a different database that is not opened.
+// The bigram records are re-derived unchanged with the rest (index.Bigrams is the verifier's
+// contiguity feature and this change does not touch it). While the rebuild runs, exact
+// search reads every file and the term retrieval answers from the corpus walk — both
+// correct, both slower, both already the "no index yet" path. An existing store meets the
+// new tokenizer by failing Open with ErrSchemaMismatch, which the caller treats as absent.
+const CurrentSchemaVersion = "6"
 
 const (
 	metaBucket  = "_meta"

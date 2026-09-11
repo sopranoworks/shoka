@@ -1,10 +1,23 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the multi-second `time.After` in every select is a HANG bound on an in-process
+// handoff: a sweep goroutine reaching a channel, whose worst measured latency here is
+// testspan.InProcessLatency (81µs under -race), after at most one WAL drain, whose worst
+// measured value is storage.walDrainMeasured (9.581s, from 738 instrumented drains on
+// 2026-09-11). It cannot be reached by a slow pass, only by one that stopped, and no
+// recorded run has reached it.
+//
+// NOT A CEILING — a sub-second `time.After` that follows a negative check is how long the
+// test is willing to say the thing did NOT happen. That number is part of the subject.
+
 import (
 	"context"
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -13,6 +26,7 @@ import (
 // fix_links kick carrying (ns, proj, src, dst); the move itself stays a pure
 // rename. The kick is the only trigger (no periodic backstop).
 func TestMove_EnqueuesFixLinksKick(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMove_EnqueuesFixLinksKick")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "src.md", "body", nil)
@@ -33,6 +47,7 @@ func TestMove_EnqueuesFixLinksKick(t *testing.T) {
 // (move stays a pure rename); the surplus kick is dropped (a missed kick leaves a
 // stale-but-recoverable link, absorbed by the tenets — there is no backstop).
 func TestMove_EnqueueNeverBlocksWhenKickChannelFull(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMove_EnqueueNeverBlocksWhenKickChannelFull")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "src.md", "body", nil)
@@ -59,6 +74,7 @@ func TestMove_EnqueueNeverBlocksWhenKickChannelFull(t *testing.T) {
 // The StartIndexSweep goroutine drains kicks via its select loop and repairs the
 // referrers — wiring the kick path end to end (enqueue → drain → fix_links).
 func TestIndexSweep_DrainsFixLinksKickAndRepairs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexSweep_DrainsFixLinksKickAndRepairs")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "ref.md", "[t](old.md)", nil)

@@ -17,6 +17,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/require"
 )
@@ -270,6 +271,7 @@ func boundBytes(tokens int) int {
 }
 
 func TestCarryCostMeasurement(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCarryCostMeasurement")()
 	if os.Getenv("SHOKA_CARRYCOST") != "1" {
 		t.Skip("set SHOKA_CARRYCOST=1 to run the carry-cost measurement")
 	}
@@ -328,7 +330,7 @@ func measureCorpus(t *testing.T, corpus string) {
 		})
 		require.NoError(t, err)
 	}
-	require.True(t, s.WaitForWAL(600*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeilingBulk), "WAL drain")
 
 	docBytes := make([]int, 0, len(content))
 	docLines := 0

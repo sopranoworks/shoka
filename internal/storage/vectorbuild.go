@@ -111,6 +111,13 @@ func isOfficialEndpoint(cfg *VectorIndexConfig) bool {
 // backend which cannot answer one metadata read and one embedding request in this long is
 // not a backend an index build would have finished against either. Exceeding it costs the
 // blind fallback bound, which is exactly where this rung stood before it was asked.
+//
+// DERIVED from the caller's patience, which is the same anchor internal/config uses for
+// defaultLibrarianRequestTimeout. Installing a vector configuration happens under an
+// operator's MCP tool call, and a Claude Code client abandons a call that has sent no byte
+// after 60 s (internal/config's callerFirstByteTimeout). Thirty seconds is half of it: the
+// ask gets one half and the build that follows gets the other, so a backend that is merely
+// slow to answer cannot spend the whole of a patience that has work to do after it.
 const inputAskBudget = 30 * time.Second
 
 // inputBound is the request width and where it came from. The source is carried rather
@@ -120,6 +127,20 @@ type inputBound struct {
 	MaxBytes int
 	Tokens   int // 0 when the bound is a size the endpoint accepted rather than a limit
 	Source   string
+}
+
+// bytesFor is the CEILING, and it is the only place in this package a token limit becomes
+// a byte width. A token spans at least one byte, so a text of at most N bytes is at most N
+// tokens — there is no ratio, no discount and no margin, and every rung of the ladder
+// below converts by this one function, the operator's rung included.
+//
+// It is package-level rather than a closure inside deriveInputBound because it has a
+// second caller: a limit the endpoint states DURING a build is adopted as the bound by
+// the same arithmetic (vector_store.go, adoptStatedInputLimit). Two spellings of one
+// conversion is `manifest/never.md`'s *Shape*, and one of them would eventually be the
+// one with a ratio in it.
+func bytesFor(toks int) inputBound {
+	return inputBound{MaxBytes: toks, Tokens: toks}
 }
 
 // deriveInputBound ASKS the configured embedder what it will take, and derives the
@@ -133,21 +154,38 @@ type inputBound struct {
 //     even asked, and that is what keeps it no harder to use than it was.
 //
 //     It is in TOKENS, like every rung below it, and it reaches bytes by the same
-//     ceiling they do. That is the point of the ceiling: four rungs state the same kind
-//     of number and one conversion serves all four, so the operator's rung is not a
+//     ceiling they do. That is the point of the ceiling: five rungs state the same kind
+//     of number and one conversion serves all five, so the operator's rung is not a
 //     special case and cannot drift from the rest.
 //
-//  2. The endpoint's own METADATA (llm.InputCapacityAsker.StatedInputCapacity). Nothing is
+//  2. A limit THIS ENDPOINT ALREADY STATED, in a refusal of real work, remembered since
+//     (statedbound.go). It sits here — under the operator and over everything else —
+//     because of what it is: the endpoint's own context, said by the endpoint, about an
+//     input it actually refused. Rung 4 is what a table says a NAME means and rung 5 is
+//     what one text of one density demonstrated; a refusal is neither a claim about a
+//     model nor a fact about a probe's prose, and it is the only rung below the operator
+//     that has ever been observed to be right when the rungs under it were wrong. It
+//     outranks rung 3's metadata for the same reason at one remove: metadata describes
+//     the MODEL, and a local runtime's context is set when the server is launched, so a
+//     server that publishes 8192 and was started with 2048 states one number in its
+//     metadata and the other in its refusals. The refusal is the one that decides
+//     whether a document is indexed.
+//
+//     It is 0 — not consulted at all — whenever the endpoint's identity has changed, so
+//     nothing here is carried across a different server, a different model or a
+//     different declared identity.
+//
+//  3. The endpoint's own METADATA (llm.InputCapacityAsker.StatedInputCapacity). Nothing is
 //     sent to be embedded. On the backend this was written against it answers nothing —
 //     which is a measurement, not a shortcoming of the read.
 //
-//  3. A PUBLISHED NAME, for a managed API only. This is the former vendor branch, and the
+//  4. A PUBLISHED NAME, for a managed API only. This is the former vendor branch, and the
 //     condition it now carries is the one that makes a table legitimate at all: the name
 //     must be a stable identifier, which is what isOfficialEndpoint already decides here.
 //     The 8191 itself lives beside the chat window's table in llm, so there is one home
 //     for "what a vendor publishes about a model" and no second copy.
 //
-//  4. A PROBE (llm.InputCapacityAsker.ProbeInputCapacity), asked about the RESTING WIDTH —
+//  5. A PROBE (llm.InputCapacityAsker.ProbeInputCapacity), asked about the RESTING WIDTH —
 //     the widest limit the repository documents. This is the rung the whole change is for:
 //     the endpoint is asked a question at construction instead of being handed a document
 //     and refusing it. A backend that states its own context ends the probe at the first
@@ -155,28 +193,38 @@ type inputBound struct {
 //     from the resting width; one that takes the resting width gets it, which is the case
 //     that was unreachable while the probe asked about a small constant.
 //
-//  5. The RESTING WIDTH itself, for an endpoint that answered nothing at all — and for an
+//     What it is STILL for, now that rung 2 exists: the endpoints that never state a
+//     limit at all. An acceptance is worth exactly what it says — this many bytes of
+//     THIS text were taken — and rung 2 can only ever hold a number for an endpoint that
+//     has refused something, which an endpoint wide enough for everything never will. So
+//     the probe is not replaced; it is demoted below the endpoint's own words, which is
+//     where an acceptance of one text's density always belonged. It is also, once rung 2
+//     has an answer, no longer asked at all — which is the whole saving on a restart:
+//     the requests it spends are spent on the endpoints that would not have refused.
+//
+//  6. The RESTING WIDTH itself, for an endpoint that answered nothing at all — and for an
 //     embedder that is not an asker, which has no endpoint to refuse.
 //
 // # A wrong answer here is corrected, not fatal
 //
-// Rungs 3 and 5 can still overstate — a local runtime serving a model NAMED
+// Rungs 4 and 6 can still overstate — a local runtime serving a model NAMED
 // text-embedding-3, an endpoint that answers nothing and takes less than the resting
 // width. What happens then is what happened before this existed and no worse: the file's
 // chunks are embedded again as narrower windows at a width the refusal gives
 // (embedNarrowed). Asking first removes the need for that in the common case; it does not
 // remove the case, which is why the narrowing stays.
-func deriveInputBound(cfg *VectorIndexConfig) inputBound {
-	// The CEILING. A token spans at least one byte, so at most N bytes is at most N
-	// tokens — there is no ratio and no discount, and every rung that states a token
-	// limit is converted by this one function, the operator's included.
-	bytesFor := func(toks int) inputBound {
-		return inputBound{MaxBytes: toks, Tokens: toks}
-	}
-
+// stated is rung 2: a limit this endpoint stated in a refusal, remembered from before —
+// 0 when nothing was remembered for THIS endpoint, which is the ordinary first answer.
+func deriveInputBound(cfg *VectorIndexConfig, stated int) inputBound {
 	if cfg.MaxInputTokens > 0 {
 		b := bytesFor(cfg.MaxInputTokens)
 		b.Source = llm.InputSourceConfig
+		return b
+	}
+
+	if stated > 0 {
+		b := bytesFor(stated)
+		b.Source = llm.InputSourceRemembered
 		return b
 	}
 
@@ -219,7 +267,7 @@ func deriveInputBound(cfg *VectorIndexConfig) inputBound {
 // deriveMaxBytes is deriveInputBound's number alone, for the callers that want the bound
 // and not the story of where it came from.
 func deriveMaxBytes(cfg *VectorIndexConfig) int {
-	return deriveInputBound(cfg).MaxBytes
+	return deriveInputBound(cfg, 0).MaxBytes
 }
 
 // deriveModelIdentity composes the kind-aware identity per refine-model-identity

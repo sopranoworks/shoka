@@ -9,10 +9,10 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage/index"
 	"github.com/sopranoworks/shoka/pkg/recency"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -36,7 +36,7 @@ func lexIndexFixture(t *testing.T, docs map[string]string) *FSGitStorage {
 	// write API from the record as it stands, and again at commit-land from the record
 	// the commit produced. A fixture that read between the two would be reading a
 	// provisional key.
-	require.True(t, s.WaitForWAL(60*time.Second), "WAL drain")
+	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	return s
 }
 
@@ -87,6 +87,7 @@ func streamOf(src termSource, qterms []string) []lexicalHit {
 // by a filename, and a run of non-delimiting script — the case where dl and the term
 // count are different quantities.
 func TestStoredStatisticsScoreIdenticallyToTheWalk(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStoredStatisticsScoreIdenticallyToTheWalk")()
 	s := lexIndexFixture(t, map[string]string{
 		"beacon-notes.md":    "the keeper trims the lamp; the lamp is trimmed at dusk and the lamp again at dawn",
 		"harbour.md":         "the harbour was rebuilt last spring, and the harbour wall with it",
@@ -155,6 +156,7 @@ func TestStoredStatisticsScoreIdenticallyToTheWalk(t *testing.T) {
 // by one lowers that term's idf for every OTHER document in the project, so a single
 // file's stale write silently rescales scores it has nothing to do with.
 func TestARewriteDropsTheTermsThatLeftTheDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestARewriteDropsTheTermsThatLeftTheDocument")()
 	s := lexIndexFixture(t, map[string]string{
 		"notes.md": "the lighthouse keeper trims the lamp at dusk",
 		"other.md": "the keeper of the tide tables writes at dawn",
@@ -200,6 +202,7 @@ func TestARewriteDropsTheTermsThatLeftTheDocument(t *testing.T) {
 // TestDeleteRemovesADocumentFromTheStatistics covers the delete path: the document, its
 // postings, and its contribution to n and to the total length all go.
 func TestDeleteRemovesADocumentFromTheStatistics(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDeleteRemovesADocumentFromTheStatistics")()
 	s := lexIndexFixture(t, map[string]string{
 		"notes.md": "the lighthouse keeper trims the lamp at dusk",
 		"other.md": "the keeper of the tide tables writes at dawn",
@@ -234,6 +237,7 @@ func TestDeleteRemovesADocumentFromTheStatistics(t *testing.T) {
 // Copying the source's record to the destination would pass every body-term assertion and
 // fail this one.
 func TestMoveRedirectsTheStatisticsIncludingTheFilenamesTerms(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMoveRedirectsTheStatisticsIncludingTheFilenamesTerms")()
 	body := "the keeper trims the lamp at dusk"
 	s := lexIndexFixture(t, map[string]string{"lighthouse-notes.md": body})
 
@@ -257,6 +261,7 @@ func TestMoveRedirectsTheStatisticsIncludingTheFilenamesTerms(t *testing.T) {
 // state a project is in between a corrupt store being discarded and the repair sweep
 // rebuilding it.
 func TestSearchFallsBackToTheWalkWhenThereAreNoStatistics(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFallsBackToTheWalkWhenThereAreNoStatistics")()
 	s := lexIndexFixture(t, map[string]string{
 		"notes.md": "the lighthouse keeper trims the lamp at dusk",
 		"other.md": "the keeper of the tide tables writes at dawn",
@@ -288,10 +293,11 @@ func TestSearchFallsBackToTheWalkWhenThereAreNoStatistics(t *testing.T) {
 // every project's bigram and outbound-link records to re-derive data that was never
 // wrong.
 func TestTheSweepRebuildsStatisticsThatAreMissingAtHEAD(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheSweepRebuildsStatisticsThatAreMissingAtHEAD")()
 	s := lexIndexFixture(t, map[string]string{
 		"notes.md": "the lighthouse keeper trims the lamp at dusk",
 	})
-	require.True(t, s.WaitForWAL(60*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 
 	ix := s.indexForRead("ns", "proj")
 	require.NotNil(t, ix)
@@ -324,6 +330,7 @@ func TestTheSweepRebuildsStatisticsThatAreMissingAtHEAD(t *testing.T) {
 // benchmark reports as a mysterious slowdown three commits later; this reports it by
 // name.
 func TestASearchWalksNoFilesForItsTermStatistics(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestASearchWalksNoFilesForItsTermStatistics")()
 	const (
 		theWalk    = "buildLexicalStats"
 		soleCaller = "termSourceFor"

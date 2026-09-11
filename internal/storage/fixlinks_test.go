@@ -1,11 +1,24 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the multi-second `time.After` in every select is a HANG bound on an in-process
+// handoff: a sweep goroutine reaching a channel, whose worst measured latency here is
+// testspan.InProcessLatency (81µs under -race), after at most one WAL drain, whose worst
+// measured value is storage.walDrainMeasured (9.581s, from 738 instrumented drains on
+// 2026-09-11). It cannot be reached by a slow pass, only by one that stopped, and no
+// recorded run has reached it.
+//
+// NOT A CEILING — a sub-second `time.After` that follows a negative check is how long the
+// test is willing to say the thing did NOT happen. That number is part of the subject.
+
 import (
 	"context"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,6 +49,7 @@ func makeIndexHealthy(t *testing.T, s *FSGitStorage, ns, proj string) {
 // Healthy path: a post-move fix_links finds referrers via the reverse-link index
 // and rewrites each one's link to point at the destination.
 func TestFixLinks_HealthyIndexRepairsReferrers(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFixLinks_HealthyIndexRepairsReferrers")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "ref.md", "see [t](old.md)", nil)
@@ -58,6 +72,7 @@ func TestFixLinks_HealthyIndexRepairsReferrers(t *testing.T) {
 // via discoverReferrers and repairs correctly — repair is independent of index
 // health (the index is an optional speedup, never a precondition).
 func TestFixLinks_NotHealthyTruthScanRepairs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFixLinks_NotHealthyTruthScanRepairs")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "ref.md", "see [t](old.md)", nil)
@@ -85,6 +100,7 @@ func TestFixLinks_NotHealthyTruthScanRepairs(t *testing.T) {
 // rewrite: fix_links falls to the truth-scan and repairs correctly, never missing
 // or over-rewriting from partial referrer knowledge.
 func TestFixLinks_BrokenIndexNeverRewritesWrong(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFixLinks_BrokenIndexNeverRewritesWrong")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "ref.md", "[t](old.md)", nil)
@@ -110,6 +126,7 @@ func TestFixLinks_BrokenIndexNeverRewritesWrong(t *testing.T) {
 // Idempotent: re-running fix_links after the links already point at the
 // destination rewrites nothing.
 func TestFixLinks_Idempotent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFixLinks_Idempotent")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "ref.md", "[t](old.md)", nil)
@@ -140,6 +157,7 @@ func TestFixLinks_Idempotent(t *testing.T) {
 // write-ordering guarantee; the brief pause only lets fix_links' lock-free read
 // complete first.
 func TestFixLinks_ConflictDoesNotClobberConcurrentEdit(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFixLinks_ConflictDoesNotClobberConcurrentEdit")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "ref.md", "[t](old.md)", nil)
@@ -184,6 +202,7 @@ func TestFixLinks_ConflictDoesNotClobberConcurrentEdit(t *testing.T) {
 // both kicked. fix_links must converge (no kick spawns another kick, rewriteLinks
 // is idempotent), so the calls return and the final links are correct.
 func TestFixLinks_CircularReferencesTerminate(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFixLinks_CircularReferencesTerminate")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "to [b](b.md)", nil)

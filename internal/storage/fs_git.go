@@ -216,6 +216,11 @@ type FSGitStorage struct {
 	vecMaxBytes       int
 	vecPass           map[string]vecPassResult
 	vecIdentityWarned atomic.Bool
+	// vecEndpoint is WHICH endpoint the current bound was derived against — the subset
+	// of the build conditions that describes the backend rather than the process. It is
+	// what a limit the endpoint states is remembered under and looked up by
+	// (statedbound.go), so a number one server said is never handed to another.
+	vecEndpoint endpointIdentity
 	// vecVerdict holds, per project, the content hash of every document the ENDPOINT
 	// gave a verdict on — it answered, and its answer was about that document rather
 	// than a failure to serve it (llm.Served). A document in here is not handed in
@@ -1447,6 +1452,6 @@ func (s *FSGitStorage) WaitForWAL(timeout time.Duration) bool {
 		if time.Now().After(deadline) {
 			return false
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(walPollInterval)
 	}
 }

@@ -3,8 +3,8 @@ package storage
 import (
 	"context"
 	"testing"
-	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -54,6 +54,7 @@ func hybridHasPath(r HybridSearchResult, path string) bool {
 // worker processes the stale queued embed. Pre-guard, X resurfaces as a semantic hit
 // for a path that no longer exists; with the guard it is skipped and dropped.
 func TestVectorDeleteEmbedRace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorDeleteEmbedRace")()
 	s, _ := setupVectorStore(t)
 	ctx := context.Background()
 
@@ -87,6 +88,7 @@ func TestVectorDeleteEmbedRace(t *testing.T) {
 // TestVectorMoveSourceEmbedRace reproduces the §2.4 variant: an embed queued for a
 // path by an earlier write, processed AFTER move_file removed that source path.
 func TestVectorMoveSourceEmbedRace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorMoveSourceEmbedRace")()
 	s, _ := setupVectorStore(t)
 	ctx := context.Background()
 
@@ -120,6 +122,7 @@ func TestVectorMoveSourceEmbedRace(t *testing.T) {
 // investigation established as real: mode:"exact" reflects a write/delete/move
 // immediately (it reads the working tree; no worker involved).
 func TestExactImmediacyPreserved(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExactImmediacyPreserved")()
 	s, _ := setupVectorStore(t)
 	ctx := context.Background()
 
@@ -148,6 +151,7 @@ func TestExactImmediacyPreserved(t *testing.T) {
 // relocated (intact) vector store's readiness travels to the new key, so hybrid is
 // not needlessly "still building", and the stale old-key entry is removed.
 func TestVecReadyTransferOnRelocation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVecReadyTransferOnRelocation")()
 	build := func(t *testing.T) *FSGitStorage {
 		t.Helper()
 		s := newEmptyStorage(t)
@@ -155,7 +159,7 @@ func TestVecReadyTransferOnRelocation(t *testing.T) {
 		require.NoError(t, s.CreateProject("ns1", "old"))
 		_, err := s.Write(context.Background(), "", "ns1", "old", "a.md", "abcd body content", nil)
 		require.NoError(t, err)
-		require.True(t, s.WaitForWAL(10*time.Second))
+		require.True(t, s.WaitForWAL(WALDrainCeiling))
 		s.reconcileProjectVectors(context.Background(), "ns1", "old")
 		require.True(t, s.vectorProjectReady("ns1", "old"))
 		return s

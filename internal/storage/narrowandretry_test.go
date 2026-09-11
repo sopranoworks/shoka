@@ -1,5 +1,16 @@
 package storage
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED. Every `context.WithTimeout` here bounds a wait for the in-process index worker to
+// finish embedding a fixture corpus against a stand-in embedder that answers immediately —
+// no network, no model. What it is really waiting for is a goroutine reaching a channel,
+// whose worst measured latency in this repository is testspan.InProcessLatency (81µs under
+// -race), plus the store's own WAL drain, whose worst measured value is
+// storage.walDrainMeasured (9.581s, from 738 instrumented drains on 2026-09-11). A minute is
+// 6.3 times that worst drain and it is a HANG bound, not a budget: a run that is merely slow
+// still finishes inside it, and no recorded run has reached it.
+
 import (
 	"bytes"
 	"context"
@@ -16,6 +27,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/chunking"
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -98,6 +110,7 @@ func (l *lockedBuffer) String() string {
 // refusal to retry — when it is absent, when it is zero, or when its arithmetic does not
 // narrow at all.
 func TestNarrowAndRetry_TheWidthRuleHalvesAndTakesAHintOnlyWhenItNarrows(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNarrowAndRetry_TheWidthRuleHalvesAndTakesAHintOnlyWhenItNarrows")()
 	const width = 5529
 	// The hint's own arithmetic: refused × MaxTokens / PromptTokens × margin.
 	hinted := func(refused, maxTok, promptTok int) int {
@@ -191,6 +204,7 @@ func bareRefusalProject(t *testing.T) (*FSGitStorage, *limitedEmbedder, map[stri
 // the case the product dropped: a bare error, no JSON, nothing to parse — and the file
 // narrows, retries and indexes.
 func TestNarrowAndRetry_ARefusalWithNoFieldsAtAllStillNarrowsAndIndexes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNarrowAndRetry_ARefusalWithNoFieldsAtAllStillNarrowsAndIndexes")()
 	s, e, files := bareRefusalProject(t)
 
 	// The refusal really did state nothing: the production reader finds no limit in it.
@@ -243,6 +257,7 @@ func TestNarrowAndRetry_ARefusalWithNoFieldsAtAllStillNarrowsAndIndexes(t *testi
 // of adjacent sentences that fits the width is whole in some index (P2). The stride is not
 // computed anywhere in this file any more.
 func TestNarrowAndRetry_TheWindowsOfAnUnguidedNarrowingAreTheSameWindows(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNarrowAndRetry_TheWindowsOfAnUnguidedNarrowingAreTheSameWindows")()
 	s, e, files := bareRefusalProject(t)
 	st := s.vectorForRead("ns", "proj")
 	require.NotNil(t, st)
@@ -312,6 +327,7 @@ func TestNarrowAndRetry_TheWindowsOfAnUnguidedNarrowingAreTheSameWindows(t *test
 // TestNarrowAndRetry_TheWinningWindowOfAnUnguidedNarrowingReachesR is the rest of §5's fourth
 // pin: a non-zero `WindowOffset` on a row, from windows no refusal named a width for.
 func TestNarrowAndRetry_TheWinningWindowOfAnUnguidedNarrowingReachesR(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNarrowAndRetry_TheWinningWindowOfAnUnguidedNarrowingReachesR")()
 	s, e, _ := bareRefusalProject(t)
 	ctx := context.Background()
 	past := 0
@@ -345,6 +361,7 @@ func TestNarrowAndRetry_TheWinningWindowOfAnUnguidedNarrowingReachesR(t *testing
 // its own — a second request; it is one paragraph with no heading now. The require below
 // is what says the fixture is posed.
 func TestNarrowAndRetry_AStatedLimitIsTakenAtTheFirstRetryRatherThanAHalving(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNarrowAndRetry_AStatedLimitIsTakenAtTheFirstRetryRatherThanAHalving")()
 	e := &limitedEmbedder{maxTokens: 120, bytesPerToken: 3, dims: 8}
 	var body strings.Builder
 	for l := 0; l < 30; l++ {
@@ -388,6 +405,7 @@ func TestNarrowAndRetry_AStatedLimitIsTakenAtTheFirstRetryRatherThanAHalving(t *
 // for a reason no width can fix is asked once and then `vectorNarrowAttempts` more times, and
 // then the file fails with the endpoint's own error in front of the operator.
 func TestNarrowAndRetry_ARefusalThatIsNotAboutSizeCostsTheAttemptsAndNamesItself(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNarrowAndRetry_ARefusalThatIsNotAboutSizeCostsTheAttemptsAndNamesItself")()
 	const credential = "401 Unauthorized: incorrect api key provided"
 	e := &alwaysRefusingEmbedder{err: fmt.Errorf(`POST "/v1/embeddings": %s`, credential)}
 	files := map[string]string{"a.md": "# A\n\nOne short section, one chunk, so the count is the rule's own.\n"}
@@ -398,7 +416,7 @@ func TestNarrowAndRetry_ARefusalThatIsNotAboutSizeCostsTheAttemptsAndNamesItself
 		_, err := s.WriteFileVersioned("ns", "proj", p, c, "")
 		require.NoError(t, err)
 	}
-	require.True(t, s.WaitForWAL(60*time.Second))
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
 	logs := &lockedBuffer{}
 	s.SetLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	s.SetVectorConfig(&VectorIndexConfig{Embedder: e, Model: "refusing", Dimensions: 8})

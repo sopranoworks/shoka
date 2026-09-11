@@ -26,6 +26,16 @@ const (
 	maxDiffLines = 20000
 	// diffTimeout bounds the heavy diff.Do work via context cancellation
 	// (go-git honours ctx mid-diff); a hit sets Suppressed="timeout".
+	//
+	// DERIVED from the caller, not from the diff. get_diff is an MCP tool call, and a
+	// Claude Code client abandons a call whose server has sent no byte after 60 s — see
+	// internal/config's callerFirstByteTimeout, which records that number and what it is
+	// derived from. A diff that spends the caller's whole patience and then answers has
+	// answered nobody, so the cap is a twelfth of it, leaving the rest for the eleven
+	// other things get_diff does. What it protects is already bounded independently:
+	// maxDiffInputBytes caps either side at 512 KiB and maxDiffLines at 20,000, so the
+	// work this ceiling covers has a size limit as well as a time limit, and a hit is
+	// reported as Suppressed="timeout" rather than failing the call.
 	diffTimeout = 5 * time.Second
 	// diffContextLines is the number of unchanged lines kept around each change
 	// (git's default).

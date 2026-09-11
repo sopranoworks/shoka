@@ -5,8 +5,8 @@ import (
 	"errors"
 	"sync"
 	"testing"
-	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,6 +22,7 @@ func historyLen(t *testing.T, s *FSGitStorage, path string) int {
 // matches (and a write WOULD occur) is rejected with a *VersionConflictError, and NO
 // commit is made (§3.2).
 func TestRestoreFileToVersion_IfMatch_StaleConflict(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRestoreFileToVersion_IfMatch_StaleConflict")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 	v1 := writeCommitted(t, s, "a.md", "V1")
@@ -34,7 +35,7 @@ func TestRestoreFileToVersion_IfMatch_StaleConflict(t *testing.T) {
 	var vce *VersionConflictError
 	require.True(t, errors.As(err, &vce), "stale if_match must be a *VersionConflictError, got %v", err)
 	assert.False(t, changed)
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(WALDrainCeiling)
 	assert.Equal(t, before, historyLen(t, s, "a.md"), "a rejected conditional restore must make NO commit")
 	cur, _, _ := s.ReadFileWithETag("ns", "proj", "a.md")
 	assert.Equal(t, "V2", cur, "content unchanged after the conflict")
@@ -42,6 +43,7 @@ func TestRestoreFileToVersion_IfMatch_StaleConflict(t *testing.T) {
 
 // TestRestoreFileToVersion_IfMatch_FreshSucceeds: the current etag lets the restore land.
 func TestRestoreFileToVersion_IfMatch_FreshSucceeds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRestoreFileToVersion_IfMatch_FreshSucceeds")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 	v1 := writeCommitted(t, s, "a.md", "V1")
@@ -51,7 +53,7 @@ func TestRestoreFileToVersion_IfMatch_FreshSucceeds(t *testing.T) {
 	_, changed, err := s.RestoreFileToVersion(ctx, "", "ns", "proj", "a.md", v1, &cur)
 	require.NoError(t, err)
 	assert.True(t, changed)
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(WALDrainCeiling)
 	got, _, _ := s.ReadFileWithETag("ns", "proj", "a.md")
 	assert.Equal(t, "V1", got)
 }
@@ -61,6 +63,7 @@ func TestRestoreFileToVersion_IfMatch_FreshSucceeds(t *testing.T) {
 // succeeds REGARDLESS of a stale if_match — because no overwrite occurs, so there is
 // nothing for if_match to guard.
 func TestRestoreFileToVersion_IfMatch_NoOpIgnoresStale(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRestoreFileToVersion_IfMatch_NoOpIgnoresStale")()
 	s := newTestStorage(t)
 	ctx := context.Background()
 	v1 := writeCommitted(t, s, "a.md", "V1") // current content == V1 already
@@ -71,7 +74,7 @@ func TestRestoreFileToVersion_IfMatch_NoOpIgnoresStale(t *testing.T) {
 	require.NoError(t, err, "a no-op restore must succeed even with a stale if_match (no overwrite to guard)")
 	assert.False(t, changed, "already at that version → no_change")
 	assert.NotEmpty(t, etag)
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(WALDrainCeiling)
 	assert.Equal(t, before, historyLen(t, s, "a.md"), "no-op makes no commit")
 }
 
@@ -79,6 +82,7 @@ func TestRestoreFileToVersion_IfMatch_NoOpIgnoresStale(t *testing.T) {
 // exists to enable (§3.5): where an unconditional restore would SILENTLY overwrite a
 // concurrent write, a conditional one now loses cleanly with a conflict.
 func TestRestoreFileToVersion_IfMatch_RaceCleanConflict(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRestoreFileToVersion_IfMatch_RaceCleanConflict")()
 	// Deterministic form: the concurrent write has already landed, so the restore's
 	// if_match is stale — it must conflict and write nothing, rather than clobber.
 	{
@@ -93,7 +97,7 @@ func TestRestoreFileToVersion_IfMatch_RaceCleanConflict(t *testing.T) {
 		var vce *VersionConflictError
 		require.True(t, errors.As(err, &vce), "restore must lose cleanly with a conflict, got %v", err)
 		assert.False(t, changed)
-		s.WaitForWAL(10 * time.Second)
+		s.WaitForWAL(WALDrainCeiling)
 		assert.Equal(t, before, historyLen(t, s, "r.md"), "the losing restore must NOT overwrite (no commit)")
 		cur, _, _ := s.ReadFileWithETag("ns", "proj", "r.md")
 		assert.Equal(t, "EDITED", cur, "the concurrent write survives; the restore did not clobber it")
@@ -119,7 +123,7 @@ func TestRestoreFileToVersion_IfMatch_RaceCleanConflict(t *testing.T) {
 			_, writeErr = s.Write(ctx, "", "ns", "proj", "c.md", "CONCURRENT", nil)
 		}()
 		wg.Wait()
-		s.WaitForWAL(10 * time.Second)
+		s.WaitForWAL(WALDrainCeiling)
 		if restoreErr != nil {
 			var vce *VersionConflictError
 			assert.True(t, errors.As(restoreErr, &vce), "restore may only fail with a conflict, got %v", restoreErr)
@@ -131,6 +135,7 @@ func TestRestoreFileToVersion_IfMatch_RaceCleanConflict(t *testing.T) {
 // TestReviveFile_IfMatch: the empty-content etag asserts "still deleted"; a wrong or
 // re-created target conflicts instead of overwriting.
 func TestReviveFile_IfMatch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReviveFile_IfMatch")()
 	ctx := context.Background()
 	s := newDeletedLogStorage(t, DeletedLogOptions{})
 	mustWrite(t, s, "a.md", "alpha")
