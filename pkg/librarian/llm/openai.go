@@ -61,9 +61,13 @@ func newOpenAIClient(cfg LLMConfig) Client {
 // neutral params in and the SDK reply out. It does NOT set tool_choice — ollama
 // does not support it; the loop lets the model choose to call a tool or answer.
 func (o *openaiClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
+	maxTokens := o.maxTokens
+	if params.MaxTokens > 0 {
+		maxTokens = int64(params.MaxTokens)
+	}
 	body := openai.ChatCompletionNewParams{
 		Model:               o.model,
-		MaxCompletionTokens: openai.Int(o.maxTokens),
+		MaxCompletionTokens: openai.Int(maxTokens),
 		Temperature:         openai.Float(o.temperature),
 		Messages:            toOpenAIMessages(params.System, params.Messages),
 	}

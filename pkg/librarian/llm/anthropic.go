@@ -64,9 +64,13 @@ func newAnthropicClient(cfg LLMConfig) Client {
 // ollama does not support it (design report §3.2); the loop lets the model
 // choose to call a tool or answer.
 func (a *anthropicClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
+	maxTokens := a.maxTokens
+	if params.MaxTokens > 0 {
+		maxTokens = int64(params.MaxTokens)
+	}
 	body := anthropic.MessageNewParams{
 		Model:       a.model,
-		MaxTokens:   a.maxTokens,
+		MaxTokens:   maxTokens,
 		Temperature: anthropic.Float(a.temperature),
 		Messages:    toSDKMessages(params.Messages),
 	}

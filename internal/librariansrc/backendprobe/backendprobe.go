@@ -111,6 +111,11 @@ func ProbeContextWindow(ctx context.Context, baseURL, model string) (ContextProb
 	}
 	reply, err := client.CreateMessage(ctx, llm.CreateMessageParams{
 		Messages: []llm.Message{{Role: llm.RoleUser, Content: []llm.Block{{Type: llm.BlockText, Text: needle}}}},
+		// The probe reads reply.Overflow.PromptTokens; it never reads the
+		// completion. One token is the smallest bound every provider's SDK
+		// accepts, so the backend pays one prefill and (at most) one generated
+		// token instead of up to defaultMaxTokens (open.md item CI).
+		MaxTokens: 1,
 	})
 	if err != nil {
 		return ContextProbe{}, fmt.Errorf("probe context at %s: %w", baseURL, err)
