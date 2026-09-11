@@ -22,9 +22,9 @@ import (
 // whole-file score buries it, but whose best heading section scores well.
 //
 // Gated behind SHOKA_HYBRID_LIVE=1, so the hermetic -race gate stays LLM-free. The
-// embedder is the one the DEPLOYMENT configures under librarian.classifier, read
-// from the server's own config file, so nothing is written down here that could
-// stop matching. Run explicitly:
+// embedder is the one the DEPLOYMENT configures under librarian.embedding, read
+// from the server's own config file, so what is written here cannot drift from it.
+// Run explicitly:
 //
 //	SHOKA_HYBRID_LIVE=1 SHOKA_HYBRID_LIVE_CORPUS=<corpus dir> SHOKA_CONFIG=<the server's config> OPENAI_API_KEY=… \
 //	  go test ./internal/storage/ -run TestSearchFilesHybrid_LiveNomic -v -count=1 -timeout 900s
