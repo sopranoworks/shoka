@@ -6,8 +6,18 @@
 // control token leak status, unload model. Print per-model and per-test tables.
 package main
 
+// WHERE THE WAIT IN THIS FILE COMES FROM.
+//
+// DERIVED from the per-request ceiling, counted in ceilings. One model round trip is capped
+// by `librarian.request_timeout`, resolved to pkg/librarian/livecfg's DefaultRequestTimeout
+// (90 s — derived from the caller's patience, not the model's speed). This gate's budget is
+// a small multiple of that: a run that has spent several consecutive full ceilings is not a
+// slow model but one that has stopped answering, and raising a gate's budget to find out
+// which would only hide the difference.
+
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -226,7 +236,15 @@ func runTest(round, rep int, model string, t testSpec) runResult {
 	}
 	defer func() { _ = os.RemoveAll(filepath.Dir(cfgPath)) }()
 
-	cmd := exec.Command("go", "test", t.Package,
+	// The parent's bound must exceed the sum of this command's two costs: the child's
+	// own -timeout below is 600s, and the build in front of it takes about 16 s against
+	// an empty GOCACHE (bounded at two minutes everywhere else in this tree). A shorter
+	// bound would kill the child before the child's own timeout could print the
+	// goroutine dump that says WHERE it hung — which is the whole reason the child
+	// carries one.
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "test", t.Package,
 		"-run", "^"+t.Name+"$",
 		"-v", "-count=1", "-timeout=600s")
 	cmd.Env = append(os.Environ(), "SHOKA_CONFIG="+cfgPath)
@@ -330,7 +348,11 @@ func preflightTests(specs []testSpec) error {
 		byPkg[s.Package] = append(byPkg[s.Package], s.Name)
 	}
 	for pkg, want := range byPkg {
-		out, err := exec.Command("go", "test", pkg, "-list", ".*").CombinedOutput()
+		// -list compiles the package and runs nothing, so its cost is a build's: about
+		// 16 s against an empty GOCACHE, and the two-minute bound is far above it.
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		out, err := exec.CommandContext(ctx, "go", "test", pkg, "-list", ".*").CombinedOutput()
+		cancel()
 		if err != nil {
 			return fmt.Errorf("preflight: go test %s -list: %v\n%s", pkg, err, out)
 		}

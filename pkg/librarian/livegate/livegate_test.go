@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"context"
 	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"time"
 )
 
 // TestAMissingPreconditionIsAFailure pins the rule itself: with no operator
@@ -19,6 +22,7 @@ import (
 // declared, and that is exactly the state of a plain process. There is nothing to
 // arrange.
 func TestAMissingPreconditionIsAFailure(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAMissingPreconditionIsAFailure")()
 	out := livegate.Decide(false, "no credential for provider \"openai\" (the SDK reads OPENAI_API_KEY)", "the tool-call loop against the deployment's own model")
 	if !out.Fatal {
 		t.Fatalf("Decide(declared=false) must be FATAL; a gate that could not run is not a gate that passed\ngot: %s", out.Message)
@@ -42,6 +46,7 @@ func TestAMissingPreconditionIsAFailure(t *testing.T) {
 // takes the declaration as an argument precisely so that this test can observe
 // the opt-out branch without manufacturing the declaration.
 func TestADeclaredOptOutSkipsAndSaysWhatItDidNotCheck(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestADeclaredOptOutSkipsAndSaysWhatItDidNotCheck")()
 	out := livegate.Decide(true, "the configured model \"gpt-oss:20b\" is not resident", "the tool-call loop against the deployment's own model")
 	if out.Fatal {
 		t.Fatalf("Decide(declared=true) must not be fatal: the operator declared the opt-out\ngot: %s", out.Message)
@@ -68,9 +73,22 @@ func TestADeclaredOptOutSkipsAndSaysWhatItDidNotCheck(t *testing.T) {
 // "1")` never contains the string "SHOKA_GATE_ALLOW_SKIP", and a grep that missed
 // that would be a check with no failing case. It also passes --untracked, because a
 // not-yet-committed file is exactly where such a line would first appear.
+// hostGitDeadline bounds a host `git` invocation. DERIVED: the heaviest of them in this
+// repository — `git grep` over every tracked and untracked .go/.sh/.yaml/.yml/.json file —
+// takes under a tenth of a second, and a scratch add-and-commit about a hundredth. Four
+// times that is far below the
+// thirty-second floor cmd/shoka-test's own deadlineFor puts under every derived deadline,
+// and that floor is what this takes: below it a loaded machine becomes a failure rather than
+// a delay. It bounds a git that has WEDGED — on a lock, on a credential prompt — and nothing
+// else.
+const hostGitDeadline = 30 * time.Second
+
 func TestTheOptOutIsReadAndNeverWritten(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheOptOutIsReadAndNeverWritten")()
 	root := repoRoot(t)
-	out, err := exec.Command("git", "-C", root, "grep", "-n", "--untracked", "--exclude-standard",
+	ctx, cancel := context.WithTimeout(context.Background(), hostGitDeadline)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "grep", "-n", "--untracked", "--exclude-standard",
 		"-e", livegate.AllowSkipEnv, "-e", "AllowSkipEnv",
 		"--", "*.go", "*.sh", "*.yaml", "*.yml", "*.json", "Makefile").CombinedOutput()
 	if err != nil && len(out) == 0 {

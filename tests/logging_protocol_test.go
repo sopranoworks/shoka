@@ -13,6 +13,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/internal/tools"
 	"github.com/sopranoworks/shoka/pkg/auth"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,6 +23,7 @@ import (
 // applied to write_file content and read_file result content. The secret
 // invariant (content + token never logged) is also re-checked here.
 func TestLogging_Protocol(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLogging_Protocol")()
 	const (
 		token   = "PROTO-SECRET-BEARER-7e8f9a"
 		content = "PROTOCOL-TEST-FILE-BODY-never-log-44d1c2"
@@ -49,7 +51,7 @@ func TestLogging_Protocol(t *testing.T) {
 	httpSrv := httptest.NewServer(handler)
 	defer httpSrv.Close()
 
-	client := &http.Client{Transport: bearerRT{base: http.DefaultTransport, token: token}}
+	client := &http.Client{Transport: testspan.Transport(t, "mcp", bearerRT{base: http.DefaultTransport, token: token})}
 	cli := mcp.NewClient(&mcp.Implementation{Name: "proto-test-client", Version: "0.0.0"}, nil)
 	sess, err := cli.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: httpSrv.URL, HTTPClient: client}, nil)
 	require.NoError(t, err)

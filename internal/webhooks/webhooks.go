@@ -151,6 +151,13 @@ func (n *Notifier) deliver(h hook, body []byte) {
 		}
 
 		if attempt < attempts {
+			// DERIVED. The first wait is 200ms and it doubles, and both ends come from the
+			// same place: the delivery whose failure is being retried is bounded by this
+			// notifier's own http.Client.Timeout of 10s (see New). A first retry sooner
+			// than a fiftieth of that would re-ask an endpoint that has had no time to
+			// recover from whatever refused it; doubling means the whole retry sequence
+			// stays inside the same order of magnitude as one attempt's own ceiling rather
+			// than becoming a second, longer wait behind it.
 			time.Sleep(backoff)
 			backoff *= 2
 		}

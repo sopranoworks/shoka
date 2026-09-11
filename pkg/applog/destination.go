@@ -28,6 +28,13 @@ const (
 // dailyRotationInterval is how often the at-least-daily time-trigger fires.
 // lumberjack rotates on size alone; this drives a Rotate() so the active file
 // cycles at least once per day even with no size pressure.
+// dailyRotationInterval is the cadence of the size-independent log rotation.
+//
+// DERIVED, and the derivation is that it is not this code's number at all: the unit the log
+// is read in is the day, because that is the unit the operator asks questions in ("what
+// happened yesterday"). One day is that unit exactly. It is not a bound on anything and
+// cannot be reached or missed; it is a period, and the only thing that would make a
+// different number right is a different question being asked of the log.
 const dailyRotationInterval = 24 * time.Hour
 
 // FileConfig describes a bounded file log destination. It is the dependency-free

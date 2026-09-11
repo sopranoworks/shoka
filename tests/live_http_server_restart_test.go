@@ -1,5 +1,21 @@
 package tests
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the `context.WithTimeout` around a live MCP session is a HANG bound on a real
+// HTTP round trip to a server in another process. Such a round trip takes tens of
+// milliseconds at most, and every budget here is three to four orders of magnitude above
+// that, so it cannot be reached by a slow server, only by one that stopped answering.
+//
+// DERIVED — the settle sleeps (20ms, 50ms, 100ms) exist where the thing being waited for
+// announces nothing, and their floor is testspan.InProcessLatency (81µs, the worst goroutine
+// start-to-run measured here under -race): fifty milliseconds is 617 times it.
+//
+// DERIVED — the sub-second net.DialTimeout is a bound on a LOOPBACK connect, not on a
+// server: a connect to 127.0.0.1 completes in microseconds or is refused immediately, so
+// 100–200ms is three orders of magnitude of headroom and a longer value would only make a
+// port probe slower to say "nothing is there".
+
 // Server-restart recovery: the exact failure that motivated the SSE → Streamable
 // HTTP migration.
 //
@@ -35,6 +51,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // startProc starts the built binary with cfgPath, awaits readiness on every port
@@ -82,6 +99,7 @@ func callFirstNoArgTool(ctx context.Context, t *testing.T, sess *mcp.ClientSessi
 }
 
 func TestLiveHTTPServerRestart(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLiveHTTPServerRestart")()
 	// Both server processes deliberately bind the SAME reused port, so a fresh-port
 	// retry (the freePort close-before-rebind TOCTOU fix) must restart the WHOLE
 	// scenario, not an individual launch. runRestartScenario returns false only when

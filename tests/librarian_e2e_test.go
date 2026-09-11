@@ -19,6 +19,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 var librarianE2ERan atomic.Bool
@@ -78,6 +79,7 @@ var librarianE2ERan atomic.Bool
 // function's syntax tree: no transport call may sit downstream of the rung, and no leak
 // assertion may sit anywhere else.
 func TestLibrarianE2E_MCP(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLibrarianE2E_MCP")()
 	if !librarianE2ERan.CompareAndSwap(false, true) {
 		t.Skip("librarian E2E already exercised once in this process")
 	}
@@ -119,7 +121,7 @@ func TestLibrarianE2E_MCP(t *testing.T) {
 			t.Fatalf("write mixed doc %d: %v", i+1, err)
 		}
 	}
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatal("WAL drain timeout")
 	}
 

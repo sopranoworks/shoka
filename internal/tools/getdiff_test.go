@@ -4,10 +4,10 @@ import (
 	"context"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // wireToolText extracts the concatenated text of a tool result's content (for
@@ -48,7 +48,7 @@ func writeDrain(t *testing.T, s *storage.FSGitStorage, path, content string) {
 	if _, err := s.Write(context.Background(), "", "ns", "proj", path, content, nil); err != nil {
 		t.Fatalf("write %s: %v", path, err)
 	}
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatalf("WAL did not drain after writing %s", path)
 	}
 }
@@ -58,7 +58,7 @@ func deleteDrain(t *testing.T, s *storage.FSGitStorage, path string) {
 	if err := s.Delete(context.Background(), "", "ns", "proj", path, nil); err != nil {
 		t.Fatalf("delete %s: %v", path, err)
 	}
-	if !s.WaitForWAL(10 * time.Second) {
+	if !s.WaitForWAL(storage.WALDrainCeiling) {
 		t.Fatalf("WAL did not drain after deleting %s", path)
 	}
 }
@@ -81,6 +81,7 @@ func commitHashes(t *testing.T, s *storage.FSGitStorage, path string) []string {
 // TestGetDiffHandler_Modified — happy path: a file committed twice, diffed
 // oldest→newest, returns status="modified" with the expected hunk lines.
 func TestGetDiffHandler_Modified(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGetDiffHandler_Modified")()
 	s := newDiffStorage(t)
 	writeDrain(t, s, "doc.md", "line1\nline2\n")
 	writeDrain(t, s, "doc.md", "line1\nCHANGED\n")
@@ -122,6 +123,7 @@ func TestGetDiffHandler_Modified(t *testing.T) {
 
 // TestGetDiffHandler_Added — file present only on the to side ⇒ status "added".
 func TestGetDiffHandler_Added(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGetDiffHandler_Added")()
 	s := newDiffStorage(t)
 	writeDrain(t, s, "other.md", "x\n") // commit where doc.md is absent
 	writeDrain(t, s, "doc.md", "n1\nn2\n")
@@ -143,6 +145,7 @@ func TestGetDiffHandler_Added(t *testing.T) {
 
 // TestGetDiffHandler_Deleted — file present only on the from side ⇒ "deleted".
 func TestGetDiffHandler_Deleted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGetDiffHandler_Deleted")()
 	s := newDiffStorage(t)
 	writeDrain(t, s, "keep.md", "k\n") // leaves a non-empty tree after delete
 	writeDrain(t, s, "doc.md", "d1\nd2\n")
@@ -166,6 +169,7 @@ func TestGetDiffHandler_Deleted(t *testing.T) {
 // TestGetDiffHandler_SuppressedBinary — a binary version ⇒ the tool conveys
 // binary=true / suppressed="binary" (not an empty diff).
 func TestGetDiffHandler_SuppressedBinary(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGetDiffHandler_SuppressedBinary")()
 	s := newDiffStorage(t)
 	writeDrain(t, s, "b.md", "before text\n")
 	writeDrain(t, s, "b.md", "with a \x00 nul byte\n")
@@ -188,6 +192,7 @@ func TestGetDiffHandler_SuppressedBinary(t *testing.T) {
 // TestGetDiffHandler_BadInput — a bad hash and a missing path each yield a clean
 // tool error (IsError), no panic.
 func TestGetDiffHandler_BadInput(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGetDiffHandler_BadInput")()
 	s := newDiffStorage(t)
 	writeDrain(t, s, "doc.md", "v1\n")
 	h := commitHashes(t, s, "doc.md")

@@ -1,5 +1,21 @@
 package tests
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the `context.WithTimeout` around a live MCP session is a HANG bound on a real
+// HTTP round trip to a server in another process. Such a round trip takes tens of
+// milliseconds at most, and every budget here is three to four orders of magnitude above
+// that, so it cannot be reached by a slow server, only by one that stopped answering.
+//
+// DERIVED — the settle sleeps (20ms, 50ms, 100ms) exist where the thing being waited for
+// announces nothing, and their floor is testspan.InProcessLatency (81µs, the worst goroutine
+// start-to-run measured here under -race): fifty milliseconds is 617 times it.
+//
+// DERIVED — the sub-second net.DialTimeout is a bound on a LOOPBACK connect, not on a
+// server: a connect to 127.0.0.1 completes in microseconds or is refused immediately, so
+// 100–200ms is three orders of magnitude of headroom and a longer value would only make a
+// port probe slower to say "nothing is there".
+
 import (
 	"context"
 	"crypto/sha256"
@@ -22,6 +38,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/mcpclient"
 	"github.com/sopranoworks/shoka/pkg/oauth"
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // End-to-end through the REAL test MCP client: pkg/mcpclient, the thin Bearer-injecting
@@ -217,6 +234,7 @@ func connectAndCall(t *testing.T, mcpURL, token, tool string, args map[string]an
 
 // (a) self-issued parity: the operator self-issued bearer still connects + calls a tool.
 func TestRealClient_SelfIssued(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRealClient_SelfIssued")()
 	env := newRealClientEnv(t)
 	rec, err := env.store.NewSeries(oauthstore.SelfIssuedClientID,
 		oauthstore.Principal{Name: "Op Erator", Email: "op@example.test"},
@@ -236,6 +254,7 @@ func TestRealClient_SelfIssued(t *testing.T) {
 // (b) confidential (Client ID + Secret + PKCE): the real client connects with a token acquired via
 // the confidential OAuth flow and calls a tool.
 func TestRealClient_Confidential(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRealClient_Confidential")()
 	env := newRealClientEnv(t)
 	entry, secret, err := env.store.IssueConfidentialClient("*", "", time.Hour, time.Now())
 	if err != nil {
@@ -259,6 +278,7 @@ func TestRealClient_Confidential(t *testing.T) {
 // RED proof: widen the issued scope to "*" → the bar call would be ALLOWED → the deny assertion
 // below fails. The all-access (a)/(b) tokens demonstrate exactly that contrast.
 func TestRealClient_ScopedAllowedVsDenied(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRealClient_ScopedAllowedVsDenied")()
 	env := newRealClientEnv(t)
 	entry, secret, err := env.store.IssueConfidentialClient("namespace:foo:rw", "", time.Hour, time.Now())
 	if err != nil {
@@ -287,6 +307,7 @@ func TestRealClient_ScopedAllowedVsDenied(t *testing.T) {
 // RED proof: if there were no finite floor / the token never expired, the post-expiry connect
 // would succeed → this fails.
 func TestRealClient_FiniteExpiry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRealClient_FiniteExpiry")()
 	env := newRealClientEnv(t)
 	rec, err := env.store.NewSeries(oauthstore.SelfIssuedClientID,
 		oauthstore.Principal{Name: "Op Erator", Email: "op@example.test"},
@@ -309,6 +330,7 @@ func TestRealClient_FiniteExpiry(t *testing.T) {
 // flow and the real client calls a tool; an UNTRUSTED domain is rejected at /register, so no token
 // is ever issued.
 func TestRealClient_DynamicDomainTrust(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRealClient_DynamicDomainTrust")()
 	env := newRealClientEnv(t)
 	now := time.Now()
 

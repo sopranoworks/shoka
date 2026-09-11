@@ -11,11 +11,13 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestAdminAPI_StatusRescanRecover(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAdminAPI_StatusRescanRecover")()
 	dir := t.TempDir()
 	s, err := storage.NewFSGitStorage(dir)
 	require.NoError(t, err)
@@ -23,14 +25,14 @@ func TestAdminAPI_StatusRescanRecover(t *testing.T) {
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err = s.Write(context.Background(), "", "ns", "proj", "a.md", "original", nil)
 	require.NoError(t, err)
-	require.True(t, s.WaitForWAL(10*1e9))
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling))
 
 	srv := httptest.NewServer(New(s, storage.SnapshotSweepConfig{}))
 	defer srv.Close()
 
 	get := func(method, path string) (int, map[string]any) {
 		req, _ := http.NewRequest(method, srv.URL+path, nil)
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testspan.Client(t, "admin").Do(req)
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
@@ -69,6 +71,7 @@ func TestAdminAPI_StatusRescanRecover(t *testing.T) {
 // running server (no second storage instance) and returns the written/pruned
 // summary; an unconfigured output_dir is a clean 400.
 func TestAdminAPI_Snapshot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAdminAPI_Snapshot")()
 	dir := t.TempDir()
 	s, err := storage.NewFSGitStorage(dir)
 	require.NoError(t, err)
@@ -76,7 +79,7 @@ func TestAdminAPI_Snapshot(t *testing.T) {
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err = s.Write(context.Background(), "", "ns", "proj", "a.md", "hello\n", nil)
 	require.NoError(t, err)
-	require.True(t, s.WaitForWAL(10*1e9))
+	require.True(t, s.WaitForWAL(storage.WALDrainCeiling))
 
 	out := t.TempDir()
 	backup := storage.SnapshotSweepConfig{OutputDir: out, Scope: storage.Scope{}, RetentionCount: 7}
@@ -85,7 +88,7 @@ func TestAdminAPI_Snapshot(t *testing.T) {
 
 	post := func(path string) (int, map[string]any) {
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+path, nil)
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testspan.Client(t, "admin").Do(req)
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
@@ -106,7 +109,7 @@ func TestAdminAPI_Snapshot(t *testing.T) {
 	srvNoDir := httptest.NewServer(New(s, storage.SnapshotSweepConfig{}))
 	defer srvNoDir.Close()
 	req, _ := http.NewRequest(http.MethodPost, srvNoDir.URL+"/api/snapshot", nil)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testspan.Client(t, "admin").Do(req)
 	require.NoError(t, err)
 	resp.Body.Close()
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)

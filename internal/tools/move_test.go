@@ -4,9 +4,9 @@ import (
 	"context"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/sopranoworks/shoka/internal/storage"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func newMoveStorage(t *testing.T) (*storage.FSGitStorage, string) {
@@ -28,6 +28,7 @@ func newMoveStorage(t *testing.T) (*storage.FSGitStorage, string) {
 }
 
 func TestMoveFileHandler_Success(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMoveFileHandler_Success")()
 	s, _ := newMoveStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "old.md", "# Old\n", nil); err != nil {
 		t.Fatal(err)
@@ -35,7 +36,7 @@ func TestMoveFileHandler_Success(t *testing.T) {
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "ref.md", "[x](old.md)\n", nil); err != nil {
 		t.Fatal(err)
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(storage.WALDrainCeiling)
 
 	h := MoveFileHandler(s)
 	res, out, err := h(context.Background(), nil, MoveFileInput{Namespace: "ns",
@@ -61,6 +62,7 @@ func TestMoveFileHandler_Success(t *testing.T) {
 }
 
 func TestMoveFileHandler_TargetExistsConflict(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMoveFileHandler_TargetExistsConflict")()
 	s, _ := newMoveStorage(t)
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "a.md", "AAA", nil); err != nil {
 		t.Fatal(err)
@@ -68,7 +70,7 @@ func TestMoveFileHandler_TargetExistsConflict(t *testing.T) {
 	if _, err := s.Write(context.Background(), "", "ns", "proj", "b.md", "BBB", nil); err != nil {
 		t.Fatal(err)
 	}
-	s.WaitForWAL(10 * time.Second)
+	s.WaitForWAL(storage.WALDrainCeiling)
 
 	h := MoveFileHandler(s)
 	res, out, err := h(context.Background(), nil, MoveFileInput{Namespace: "ns",
@@ -86,6 +88,7 @@ func TestMoveFileHandler_TargetExistsConflict(t *testing.T) {
 }
 
 func TestMoveFileHandler_Validation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMoveFileHandler_Validation")()
 	s, _ := newMoveStorage(t)
 	h := MoveFileHandler(s)
 	res, _, err := h(context.Background(), nil, MoveFileInput{Namespace: "ns", ProjectName: "proj", SourcePath: "a.md"})

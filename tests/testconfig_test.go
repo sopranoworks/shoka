@@ -129,6 +129,12 @@ func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	}
 
 	host := livecfg.HostPort(cfg.BaseURL)
+	// DERIVED, and it is the same number for the same reason as pkg/librarian/livegate's
+	// Reachable and internal/librariansrc's testConfiguredBackend: a TCP connect to an
+	// address the operator's config names completes in microseconds on loopback and under a
+	// millisecond on a LAN, and one second is many times what a whole HTTP round trip to a
+	// live Shoka server takes. Only an address that is not answering reaches it, which is what
+	// the gate reports.
 	conn, derr := net.DialTimeout("tcp", host, 1*time.Second)
 	if derr != nil {
 		livegate.Unmet(t, fmt.Sprintf(
