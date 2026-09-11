@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -58,6 +59,7 @@ func geminiClientForTest(t *testing.T, base, model string) *geminiClient {
 // backend that states nothing anywhere — so every rung of the ladder is reached and
 // therefore recorded.
 func TestContextWindow_WhatEachStyleRequests(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestContextWindow_WhatEachStyleRequests")()
 	silent := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }
 
 	t.Run("openai", func(t *testing.T) {
@@ -107,6 +109,7 @@ func TestContextWindow_WhatEachStyleRequests(t *testing.T) {
 // specific statement available, so when it answers, nothing further is asked. In
 // particular /api/show must not be touched.
 func TestContextWindow_TypedAnswerWins(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestContextWindow_TypedAnswerWins")()
 	t.Run("anthropic max_input_tokens", func(t *testing.T) {
 		s := newSwapServer(t, func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, map[string]any{
@@ -146,6 +149,7 @@ func TestContextWindow_TypedAnswerWins(t *testing.T) {
 // 131,072. Both styles must now reach the same number, because it is the same
 // server, the same model and the same served window.
 func TestContextWindow_CompatibleServerReachesTheLadder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestContextWindow_CompatibleServerReachesTheLadder")()
 	// The Anthropic/Gemini styles take a bare host, so the shaped handler has to
 	// answer their versioned models paths as well as ollama's own /api/show.
 	shaped := func(w http.ResponseWriter, r *http.Request) {
@@ -190,6 +194,7 @@ func TestContextWindow_CompatibleServerReachesTheLadder(t *testing.T) {
 // error rather than inventing a number. DeriveWindow then leaves the floor in
 // place.
 func TestContextWindow_DegradesWhenNothingAnswers(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestContextWindow_DegradesWhenNothingAnswers")()
 	silent := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }
 
 	t.Run("anthropic", func(t *testing.T) {
@@ -213,6 +218,7 @@ func TestContextWindow_DegradesWhenNothingAnswers(t *testing.T) {
 // openai style's refusal to take a number that is not one, for every style now
 // using it.
 func TestContextWindow_LadderNeverWidensOnNonsense(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestContextWindow_LadderNeverWidensOnNonsense")()
 	nonsense := func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/show" {
 			w.WriteHeader(http.StatusNotFound)
@@ -238,6 +244,7 @@ func TestContextWindow_LadderNeverWidensOnNonsense(t *testing.T) {
 // happens — and before 2026-08-05 that meant the derivation had nothing at all and
 // went to the floor. The ladder is the only read that occurs.
 func TestContextWindow_NoKeyMeansTheLadderIsTheOnlyRead(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestContextWindow_NoKeyMeansTheLadderIsTheOnlyRead")()
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	s := newSwapServer(t, ollamaShaped(131072))
 	c := newAnthropicClient(LLMConfig{Provider: "anthropic", BaseURL: s.srv.URL, Model: "the-model"}).(*anthropicClient)
@@ -267,6 +274,7 @@ func TestContextWindow_NoKeyMeansTheLadderIsTheOnlyRead(t *testing.T) {
 //	SHOKA_CONFIG=/path/to/config.yaml SHOKA_LIVE_OLLAMA=1 \
 //	  go test ./pkg/librarian/llm/ -run TestContextWindow_LiveOllamaAnthropicStyle -v -count=1
 func TestContextWindow_LiveOllamaAnthropicStyle(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestContextWindow_LiveOllamaAnthropicStyle")()
 	declared := os.Getenv("SHOKA_LIVE_OLLAMA")
 	if declared == "" {
 		t.Skip("SHOKA_LIVE_OLLAMA unset — needs a running ollama, not part of the gate")

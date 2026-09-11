@@ -176,6 +176,23 @@ func RankProviders() []string {
 // Its argument is the wire — `librarian.rerank_provider`, which IS the wire: the argument
 // for the number is about what a server of that family does with two rankings at once, and
 // a server of that family is what a wire names, wherever it is served.
+//
+// # What it means since 2026-09-10, and what the cross-encoder's one does to the level
+//
+// It is a CEILING (LLMConfig.InFlight): the pool runs at a level that starts at one and
+// moves within it on what the endpoint does. For the cross-encoder that ceiling is one, so
+// floor and ceiling coincide and the level cannot move at all — which is the right answer,
+// because the operator's one is already the whole statement and there is nothing for a
+// measurement to add to it.
+//
+// And the UNIT the level moves on is the JOB, which for this provider is a whole ranking:
+// N+1 sequential round trips inside one job (rank_crossencoder.go). So a rank pool's
+// evidence is N+1 times coarser than a chat pool's — one report per ranking rather than one
+// per request. That does not need a second mechanism: the job is what the pool bounds, so
+// the job is what its arithmetic is about, and for the hosted providers a job IS one round
+// trip, so their level moves on exactly the same unit chat's does. A ranking that is not
+// served falls the level once and not N+1 times, which falls out of the unit rather than
+// needing a case.
 func DefaultRankInFlight(wire string) int {
 	if wire == RankProviderCrossEncoder {
 		return 1
@@ -263,8 +280,8 @@ func NewRanker(cfg LLMConfig) (Ranker, error) {
 		return nil, err
 	}
 	rankingPool.setConsumers(orDefault(cfg.InFlight, DefaultRankInFlight(wire)))
-	rankingPool.clientBuilt(cfg.RequestTimeout)
-	return ranked(wire, inner, rankingPool.door(serviceOf), cfg.InputTokens), nil
+	rankingPool.builtFor(endpointID(wire, cfg.BaseURL))
+	return ranked(wire, inner, rankingPool.door(serviceOf, cfg.RequestTimeout), cfg.InputTokens), nil
 }
 
 // queuedRanker is what NewRanker returns: a provider behind a door onto the ranking pool.
@@ -320,7 +337,8 @@ func (r *queuedRanker) Rerank(ctx context.Context, query string, passages []stri
 	return h.Resolve(ctx)
 }
 
-// Holding implements Held: whether the ranking endpoint has stopped serving.
+// Holding implements Held: whether the ranking endpoint has been measured to have stopped
+// serving.
 func (r *queuedRanker) Holding() (Failing, bool) { return r.door.holding() }
 
 // Close retires this ranker's door: a ranking still queued through it fails without

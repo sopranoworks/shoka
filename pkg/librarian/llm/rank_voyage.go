@@ -55,7 +55,7 @@ func newVoyageRanker(cfg LLMConfig) (*listRanker, error) {
 			model: model,
 			cred:  credentialFor(cfg, fromEnv(RankProviderVoyage, VoyageKeyEnv)),
 		},
-		t: newRankTransport(RankProviderVoyage, cfg.RequestTimeout),
+		t: newRankTransport(RankProviderVoyage),
 	}, nil
 }
 

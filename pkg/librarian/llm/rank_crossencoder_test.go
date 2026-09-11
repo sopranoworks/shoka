@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -118,14 +119,18 @@ func (s *rerankServer) sent() []string {
 }
 
 func TestCrossEncoder_NeedsAnAddress(t *testing.T) {
-	for _, u := range []string{"", "   "} {
-		_, err := NewRanker(LLMConfig{Provider: RankProviderCrossEncoder, BaseURL: u, Model: "m"})
-		require.Error(t, err, "rerank_url %q", u)
-		assert.Contains(t, err.Error(), "rerank_url")
-	}
+	defer testspan.Open(t, testspan.Assert, "TestCrossEncoder_NeedsAnAddress")()
+	testspan.Repeatable(t, "TestCrossEncoder_NeedsAnAddress", func() {
+		for _, u := range []string{"", "   "} {
+			_, err := NewRanker(LLMConfig{Provider: RankProviderCrossEncoder, BaseURL: u, Model: "m"})
+			require.Error(t, err, "rerank_url %q", u)
+			assert.Contains(t, err.Error(), "rerank_url")
+		}
+	})
 }
 
 func TestCrossEncoder_ScoresAreReturnedInPassageOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCrossEncoder_ScoresAreReturnedInPassageOrder")()
 	s := newRerankServer(t)
 	// Deliberately not sorted, and deliberately not alphabetical.
 	s.scores = map[string]float64{"a": -3, "b": 9, "c": 1}
@@ -142,6 +147,7 @@ func TestCrossEncoder_ScoresAreReturnedInPassageOrder(t *testing.T) {
 // batch dimension is what made the endpoint's scores position-dependent (d09e40b), so a
 // request that carries two documents is the regression this test exists to catch.
 func TestCrossEncoder_OnePairPerRequest(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCrossEncoder_OnePairPerRequest")()
 	s := newRerankServer(t)
 	_, err := s.ranker(t).Rerank(context.Background(), "q", []string{"a", "b", "c"})
 	require.NoError(t, err)
@@ -158,6 +164,7 @@ func TestCrossEncoder_OnePairPerRequest(t *testing.T) {
 // AS THE CLIENT CAN GUARANTEE IT: the bytes sent for a passage do not depend on what
 // else is being scored, in what order, or how much of it.
 func TestCrossEncoder_RequestForAPassageIsIndependentOfItsCompany(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCrossEncoder_RequestForAPassageIsIndependentOfItsCompany")()
 	requestFor := func(passages []string, at int) map[string]any {
 		s := newRerankServer(t)
 		_, err := s.ranker(t).Rerank(context.Background(), "q", passages)
@@ -173,6 +180,7 @@ func TestCrossEncoder_RequestForAPassageIsIndependentOfItsCompany(t *testing.T) 
 }
 
 func TestCrossEncoder_ModelIsSentOnlyWhenConfigured(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCrossEncoder_ModelIsSentOnlyWhenConfigured")()
 	s := newRerankServer(t)
 	s.scores = map[string]float64{"a": 1}
 	ce := crossEncoderAt(t, s.URL+"/v1/rerank", "bge-reranker-v2-m3")
@@ -186,6 +194,7 @@ func TestCrossEncoder_ModelIsSentOnlyWhenConfigured(t *testing.T) {
 // Authorization header at all, and a set one sends it as a bearer. And the key never
 // comes back in an error, whatever the server answers.
 func TestCrossEncoder_TheKeyIsSentOnlyWhenSet(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCrossEncoder_TheKeyIsSentOnlyWhenSet")()
 	t.Run("unset: no header", func(t *testing.T) {
 		s := newRerankServer(t)
 		_, err := s.ranker(t).Rerank(context.Background(), "q", []string{"a"})
@@ -235,6 +244,7 @@ func TestCrossEncoder_TheKeyIsSentOnlyWhenSet(t *testing.T) {
 // the reading recognises "not served" positively instead of treating every unrecognised
 // error as one (service.go, didNotServe).
 func TestCrossEncoder_EveryFailureDegradesRatherThanFails(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCrossEncoder_EveryFailureDegradesRatherThanFails")()
 	cases := []struct {
 		name  string
 		setup func(*rerankServer)
@@ -284,6 +294,7 @@ func TestCrossEncoder_EveryFailureDegradesRatherThanFails(t *testing.T) {
 // TestCrossEncoder_AStatusIsAValue: the status a server answers is readable as a number,
 // which is what lets the classifier tell a 503 from a 401. Until 2026-09-07 it was text.
 func TestCrossEncoder_AStatusIsAValue(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCrossEncoder_AStatusIsAValue")()
 	for _, tc := range []struct {
 		status int
 		kind   HealthKind
@@ -309,6 +320,7 @@ func TestCrossEncoder_AStatusIsAValue(t *testing.T) {
 // TestCrossEncoder_UnreachableEndpointDegrades covers the case no test server can serve:
 // nothing listening at all. The error names the host and not the whole address.
 func TestCrossEncoder_UnreachableEndpointDegrades(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCrossEncoder_UnreachableEndpointDegrades")()
 	s := newRerankServer(t)
 	url := s.URL + "/v1/rerank"
 	s.Close() // now nothing is listening
@@ -321,6 +333,7 @@ func TestCrossEncoder_UnreachableEndpointDegrades(t *testing.T) {
 }
 
 func TestCrossEncoder_EmptyPassagesIsNotACall(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCrossEncoder_EmptyPassagesIsNotACall")()
 	s := newRerankServer(t)
 	got, err := s.ranker(t).Rerank(context.Background(), "q", nil)
 	require.NoError(t, err)
@@ -332,6 +345,7 @@ func TestCrossEncoder_EmptyPassagesIsNotACall(t *testing.T) {
 // operator's `request_timeout`, applied per request, named when it fires. Until
 // 2026-09-07 it was a five-minute constant no configuration reached.
 func TestCrossEncoder_TheCeilingIsRequestTimeoutAndNamesItself(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCrossEncoder_TheCeilingIsRequestTimeoutAndNamesItself")()
 	stop := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -388,6 +402,7 @@ func newDriftingRerankServer(t *testing.T) *driftingRerankServer {
 // TestCrossEncoder_VerifiesItsOwnReading pins the 2026-08-11 fix at the provider: the
 // ranking is handed back only if the server reproduces one of its own scores.
 func TestCrossEncoder_VerifiesItsOwnReading(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCrossEncoder_VerifiesItsOwnReading")()
 	s := newDriftingRerankServer(t)
 	ce := crossEncoderAt(t, s.URL+"/v1/rerank", "")
 	_, err := ce.Rerank(context.Background(), "q", []string{"a", "b", "c"})
@@ -404,6 +419,7 @@ func TestCrossEncoder_VerifiesItsOwnReading(t *testing.T) {
 // changed for anybody. Every deployment today has no such key, and a long passage must
 // arrive at the endpoint entire.
 func TestABoundPerRole_AnUnsetRerankBoundSendsThePassageWhole(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABoundPerRole_AnUnsetRerankBoundSendsThePassageWhole")()
 	s := newRerankServer(t)
 	long := strings.Repeat("ordinary words to fill a passage out. ", 200)
 	s.scores[long] = 0.5
@@ -423,6 +439,7 @@ func TestABoundPerRole_AnUnsetRerankBoundSendsThePassageWhole(t *testing.T) {
 // bytes" is asserted in the bytes rather than in prose: no request exceeds the bound; what
 // was sent is a PREFIX of the passage; and the cut leaves whole runes.
 func TestABoundPerRole_ARerankPassageIsCutToTheBound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABoundPerRole_ARerankPassageIsCutToTheBound")()
 	s := newRerankServer(t)
 	long := strings.Repeat("日本語の文がここに続きます。", 200)
 	const bound = 100
@@ -457,6 +474,7 @@ func TestABoundPerRole_ARerankPassageIsCutToTheBound(t *testing.T) {
 // TestABoundPerRole_APassageWithinTheBoundIsUntouched: the bound cuts what exceeds it and
 // nothing else.
 func TestABoundPerRole_APassageWithinTheBoundIsUntouched(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABoundPerRole_APassageWithinTheBoundIsUntouched")()
 	s := newRerankServer(t)
 	short := "a passage well inside any bound"
 	s.scores[short] = 0.25
@@ -478,6 +496,7 @@ func TestABoundPerRole_APassageWithinTheBoundIsUntouched(t *testing.T) {
 // passage after having sent a bounded one would report ErrJudgeNotReproducible on a
 // server that is behaving perfectly.
 func TestABoundPerRole_TheVerificationReReadsWhatWasSent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestABoundPerRole_TheVerificationReReadsWhatWasSent")()
 	s := newRerankServer(t)
 	long := strings.Repeat("alpha beta gamma delta ", 100)
 	const bound = 64

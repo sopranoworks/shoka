@@ -1,5 +1,13 @@
 package llm
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// DERIVED — the ten-second `time.After` is a HANG bound on an in-process channel handoff,
+// 123,000 times testspan.InProcessLatency (81µs, the worst measured here under -race).
+//
+// NOT A CEILING — the 200ms `time.After` following a negative check is how long the test is
+// willing to say the thing did not happen. That number is the subject.
+
 import (
 	"context"
 	"encoding/json"
@@ -13,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
@@ -160,6 +169,7 @@ func stubGoogleTokens(t *testing.T, token string, fail error) {
 var hostedPassages = []string{"first c", "second a", "third b"}
 
 func TestVoyage_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVoyage_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder")()
 	s := newHostedServer(t, voyageReplyFor)
 	const key = "operator-key-that-must-not-leak"
 	const vendorKey = "voyage-key-that-must-not-leak"
@@ -182,6 +192,7 @@ func TestVoyage_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder(t 
 }
 
 func TestCohere_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCohere_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder")()
 	s := newHostedServer(t, cohereReplyFor)
 	const key = "operator-key-that-must-not-leak"
 	const vendorKey = "cohere-key-that-must-not-leak"
@@ -202,6 +213,7 @@ func TestCohere_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder(t 
 }
 
 func TestGoogle_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGoogle_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder")()
 	s := newHostedServer(t, googleReplyFor)
 	const token = "ya29.access-token-that-must-not-leak"
 	const project = "my-cloud-project-that-must-not-leak"
@@ -242,6 +254,7 @@ func TestGoogle_SendsWhatTheDocumentationSaysAndReadsScoresBackInPassageOrder(t 
 // TestGoogle_TheDocumentedEndpointIsBuiltFromTheProject: with no rerank_url the address
 // is the Ranking API's, under the project, at the default ranking config.
 func TestGoogle_TheDocumentedEndpointIsBuiltFromTheProject(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGoogle_TheDocumentedEndpointIsBuiltFromTheProject")()
 	g, err := newGoogleRanker(LLMConfig{Provider: RankProviderGoogle, Project: "proj-1"})
 	require.NoError(t, err)
 	assert.Equal(t, "https://discoveryengine.googleapis.com/v1/projects/proj-1/locations/global/rankingConfigs/default_ranking_config:rank", g.svc.endpoint())
@@ -273,7 +286,7 @@ func atItsOwnEndpoint(t *testing.T, build func(LLMConfig) (*listRanker, error), 
 	require.Empty(t, cfg.BaseURL, "this helper is for the vendor's own endpoint")
 	l, err := build(cfg)
 	require.NoError(t, err)
-	l.t.client = &http.Client{Transport: refusingTransport{t: t}}
+	l.t.client = &http.Client{Transport: testspan.Transport(t, "ranker", refusingTransport{t: t})}
 	return l
 }
 
@@ -290,6 +303,7 @@ func atItsOwnEndpoint(t *testing.T, build func(LLMConfig) (*listRanker, error), 
 // does not own. The requirement is the vendor endpoint's, so the pin is now taken there,
 // and the second arm is TestHosted_AnOperatorsAddressCarriesTheOperatorsCredential.
 func TestHosted_TheVendorsCredentialIsRequiredAtTheVendorsOwnEndpoint(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHosted_TheVendorsCredentialIsRequiredAtTheVendorsOwnEndpoint")()
 	t.Run("voyage", func(t *testing.T) {
 		t.Setenv(VoyageKeyEnv, "")
 		t.Setenv(RerankKeyEnv, "an-operator-key-that-is-not-voyages")
@@ -348,6 +362,7 @@ func TestHosted_TheVendorsCredentialIsRequiredAtTheVendorsOwnEndpoint(t *testing
 // of being that one's peculiarity, and nothing about it reads the address: no localhost
 // check, no hostname match, no scheme test.
 func TestHosted_AnOperatorsAddressCarriesTheOperatorsCredential(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHosted_AnOperatorsAddressCarriesTheOperatorsCredential")()
 	for _, tc := range []struct {
 		name  string
 		reply func(map[string]any) string
@@ -391,6 +406,7 @@ func TestHosted_AnOperatorsAddressCarriesTheOperatorsCredential(t *testing.T) {
 // TestHosted_ARefusalIsAStatusAndCarriesNoSecret: a 401 is a RankError with the status a
 // classifier reads, issued ONCE, and neither the key, the token nor the project is in it.
 func TestHosted_ARefusalIsAStatusAndCarriesNoSecret(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHosted_ARefusalIsAStatusAndCarriesNoSecret")()
 	const secret = "credential-that-must-not-leak"
 	const project = "project-that-must-not-leak"
 	for _, tc := range []struct {
@@ -462,6 +478,7 @@ func TestHosted_ARefusalIsAStatusAndCarriesNoSecret(t *testing.T) {
 // 2026-09-08 the same eight lines stood in each provider's own rank method, and a defect
 // repaired in one copy stayed in the other two.
 func TestHosted_AShortOrMisindexedReplyIsRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHosted_AShortOrMisindexedReplyIsRefused")()
 	// Each service's spelling of the same three broken replies. Only the field name and
 	// the way a position is written differ; what is wrong with them does not.
 	for _, svc := range []struct {
@@ -536,6 +553,7 @@ func TestHosted_AShortOrMisindexedReplyIsRefused(t *testing.T) {
 // TestHosted_TheBoundIsTheRoles: rerank_input_tokens cuts a passage before ANY provider
 // sees it, not only the cross-encoder.
 func TestHosted_TheBoundIsTheRoles(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHosted_TheBoundIsTheRoles")()
 	s := newHostedServer(t, cohereReplyFor)
 	long := strings.Repeat("words ", 100)
 	r := mustRanker(t, LLMConfig{Provider: RankProviderCohere, BaseURL: s.URL, Model: "m", InputTokens: 32})
@@ -551,6 +569,7 @@ func TestHosted_TheBoundIsTheRoles(t *testing.T) {
 // TestHosted_TheCeilingIsRequestTimeoutAndNamesItself: one ranking request is bounded by
 // the operator's ceiling and the error says which bound fired.
 func TestHosted_TheCeilingIsRequestTimeoutAndNamesItself(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHosted_TheCeilingIsRequestTimeoutAndNamesItself")()
 	stop := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -575,69 +594,95 @@ func TestHosted_TheCeilingIsRequestTimeoutAndNamesItself(t *testing.T) {
 // PROVIDER's — two for a hosted service, by the chat role's argument — and the
 // cross-encoder's one is not carried to a service it was never measured against.
 func TestHosted_TwoRankingsAreAtTheServiceAtOnceByDefault(t *testing.T) {
-	events := make(chan holdEvent)
-	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		doc := documents(body)[0]
-		events <- holdEvent{doc: doc, enter: true}
-		select {
-		case <-release:
-		case <-r.Context().Done():
+	defer testspan.Open(t, testspan.Assert, "TestHosted_TwoRankingsAreAtTheServiceAtOnceByDefault")()
+	testspan.Repeatable(t, "TestHosted_TwoRankingsAreAtTheServiceAtOnceByDefault", func() {
+		events := make(chan holdEvent)
+		release := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			doc := documents(body)[0]
+			events <- holdEvent{doc: doc, enter: true}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				events <- holdEvent{doc: doc, enter: false}
+				return
+			}
 			events <- holdEvent{doc: doc, enter: false}
-			return
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(voyageReplyFor(body)))
+		}))
+		t.Cleanup(srv.Close)
+		next := func() holdEvent {
+			select {
+			case ev := <-events:
+				return ev
+			case <-time.After(10 * time.Second):
+				t.Fatalf("no event for 10s")
+				return holdEvent{}
+			}
 		}
-		events <- holdEvent{doc: doc, enter: false}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(voyageReplyFor(body)))
-	}))
-	t.Cleanup(srv.Close)
-	next := func() holdEvent {
-		select {
-		case ev := <-events:
-			return ev
-		case <-time.After(10 * time.Second):
-			t.Fatalf("no event for 10s")
-			return holdEvent{}
+
+		r := mustRanker(t, LLMConfig{Provider: RankProviderVoyage, BaseURL: srv.URL, Model: "m"})
+		require.Equal(t, 2, DefaultRankInFlight(RankProviderVoyage))
+		require.Equal(t, 1, DefaultRankInFlight(RankProviderCrossEncoder))
+
+		var wg sync.WaitGroup
+		const rankings = 4
+		for k := 0; k < rankings; k++ {
+			wg.Add(1)
+			go func(k int) {
+				defer wg.Done()
+				_, err := r.Rerank(context.Background(), "q", []string{fmt.Sprintf("r%d a", k)})
+				assert.NoError(t, err)
+			}(k)
 		}
-	}
 
-	r := mustRanker(t, LLMConfig{Provider: RankProviderVoyage, BaseURL: srv.URL, Model: "m"})
-	require.Equal(t, 2, DefaultRankInFlight(RankProviderVoyage))
-	require.Equal(t, 1, DefaultRankInFlight(RankProviderCrossEncoder))
-
-	var wg sync.WaitGroup
-	for k := 0; k < 3; k++ {
-		wg.Add(1)
-		go func(k int) {
-			defer wg.Done()
-			_, err := r.Rerank(context.Background(), "q", []string{fmt.Sprintf("r%d a", k)})
-			assert.NoError(t, err)
-		}(k)
-	}
-	for i := 0; i < 2; i++ {
+		// RE-PINNED 2026-09-10. What stood here asserted that two rankings were at the
+		// service at once FROM THE FIRST, because the pool ran at the configured number from
+		// its first request. It no longer does and must not: the number is a ceiling, the
+		// level starts at one, and it rises when the endpoint has served a request the level
+		// itself was holding work back from (pool.go). So the FIRST ranking is alone — which
+		// is asserted here and was not asserted before — and two are at the service once the
+		// service has shown it serves one.
 		if ev := next(); !ev.enter {
 			t.Fatalf("expected an entry, got %+v", ev)
 		}
-	}
-	select {
-	case ev := <-events:
-		t.Fatalf("a third ranking entered at the hosted default of two: %+v", ev)
-	case <-time.After(200 * time.Millisecond):
-	}
-	for i := 0; i < 3; i++ {
+		select {
+		case ev := <-events:
+			t.Fatalf("a second ranking entered before the service had served anything: %+v", ev)
+		case <-time.After(200 * time.Millisecond):
+		}
 		release <- struct{}{}
 		if ev := next(); ev.enter {
 			t.Fatalf("expected an exit, got %+v", ev)
 		}
-		if i == 0 {
+
+		// The service served one, so the level rises to the hosted default of two.
+		for i := 0; i < 2; i++ {
 			if ev := next(); !ev.enter {
-				t.Fatalf("expected the third to enter, got %+v", ev)
+				t.Fatalf("expected an entry, got %+v", ev)
 			}
 		}
-	}
-	wg.Wait()
+		select {
+		case ev := <-events:
+			t.Fatalf("a third ranking entered at the hosted default of two: %+v", ev)
+		case <-time.After(200 * time.Millisecond):
+		}
+		for i := 0; i < 3; i++ {
+			release <- struct{}{}
+			if ev := next(); ev.enter {
+				t.Fatalf("expected an exit, got %+v", ev)
+			}
+			if i == 0 {
+				if ev := next(); !ev.enter {
+					t.Fatalf("expected the fourth to enter on the freed slot, got %+v", ev)
+				}
+			}
+		}
+		wg.Wait()
+	})
 }
 
 // TestHosted_AServerOfTheOperatorsIsAWireNameAndAnAddress (2026-09-08) is §4's first pin:
@@ -649,6 +694,7 @@ func TestHosted_TwoRankingsAreAtTheServiceAtOnceByDefault(t *testing.T) {
 // address given, nothing of the vendor is in play: not its endpoint, not its credential
 // variable, not any model of its catalogue.
 func TestHosted_AServerOfTheOperatorsIsAWireNameAndAnAddress(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHosted_AServerOfTheOperatorsIsAWireNameAndAnAddress")()
 	// The vendors' own variables are exported throughout, so that "the vendor is not in
 	// play" is observed rather than arranged.
 	t.Setenv(VoyageKeyEnv, "a-voyage-key")
@@ -716,6 +762,7 @@ func TestHosted_AServerOfTheOperatorsIsAWireNameAndAnAddress(t *testing.T) {
 // `rerank_wire`. Both are gone with the free-word premise: a name IS a wire, `Wire` is
 // removed from LLMConfig, and there is one name in the refusal because there is one name.
 func TestNewRanker_RefusesWhatItCannotBuild(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNewRanker_RefusesWhatItCannotBuild")()
 	_, err := NewRanker(LLMConfig{Provider: "rank-box", BaseURL: "http://127.0.0.1:1/v1/rerank", Model: "m"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "rank-box", "the refusal names what the operator wrote")
@@ -784,38 +831,42 @@ func TestNewRanker_RefusesWhatItCannotBuild(t *testing.T) {
 // that says `openai` is not a typo — it is a correct configuration reaching the wrong
 // constructor, and the message is what tells the two apart.
 func TestNewRanker_RefusesAChatWireBecauseItIsNotARankingService(t *testing.T) {
-	for _, prov := range RankChatWires() {
-		t.Run(prov, func(t *testing.T) {
-			// A complete configuration in every other respect, so that what is
-			// refused is the NAME and not a missing key.
-			_, err := NewRanker(LLMConfig{Provider: prov, BaseURL: "http://127.0.0.1:1/v1",
-				Model: "a-writer", Project: "p"})
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), prov)
-			assert.Contains(t, err.Error(), "not a ranking service")
-			assert.Contains(t, err.Error(), "pkg/search")
+	defer testspan.Open(t, testspan.Assert, "TestNewRanker_RefusesAChatWireBecauseItIsNotARankingService")()
+	testspan.Repeatable(t, "TestNewRanker_RefusesAChatWireBecauseItIsNotARankingService", func() {
+		for _, prov := range RankChatWires() {
+			t.Run(prov, func(t *testing.T) {
+				// A complete configuration in every other respect, so that what is
+				// refused is the NAME and not a missing key.
+				_, err := NewRanker(LLMConfig{Provider: prov, BaseURL: "http://127.0.0.1:1/v1",
+					Model: "a-writer", Project: "p"})
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), prov)
+				assert.Contains(t, err.Error(), "not a ranking service")
+				assert.Contains(t, err.Error(), "pkg/search")
 
-			assert.NotContains(t, RankProviders(), prov,
-				"it is not one of the ranking wires, and nothing that lists them may offer it")
-			assert.True(t, RanksWithOwnModels(prov))
-		})
-	}
-	assert.False(t, RanksWithOwnModels(RankProviderGoogle),
-		"the Cloud Ranking API is a ranking wire; only the CHAT spelling of that vendor is one of these")
-	for _, w := range RankProviders() {
-		assert.False(t, RanksWithOwnModels(w), "wire %q", w)
-	}
-	// `self` is not a name here at all any more: it is neither a chat wire nor a ranking
-	// one, so it is refused as a shape this module does not speak. internal/config
-	// refuses it earlier, and by name, which is where an operator meets it.
-	_, err := NewRanker(LLMConfig{Provider: "self", BaseURL: "http://127.0.0.1:1/v1", Model: "m"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not a wire this module speaks")
-	assert.False(t, RanksWithOwnModels("self"))
+				assert.NotContains(t, RankProviders(), prov,
+					"it is not one of the ranking wires, and nothing that lists them may offer it")
+				assert.True(t, RanksWithOwnModels(prov))
+			})
+		}
+		assert.False(t, RanksWithOwnModels(RankProviderGoogle),
+			"the Cloud Ranking API is a ranking wire; only the CHAT spelling of that vendor is one of these")
+		for _, w := range RankProviders() {
+			assert.False(t, RanksWithOwnModels(w), "wire %q", w)
+		}
+		// `self` is not a name here at all any more: it is neither a chat wire nor a ranking
+		// one, so it is refused as a shape this module does not speak. internal/config
+		// refuses it earlier, and by name, which is where an operator meets it.
+		_, err := NewRanker(LLMConfig{Provider: "self", BaseURL: "http://127.0.0.1:1/v1", Model: "m"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "not a wire this module speaks")
+		assert.False(t, RanksWithOwnModels("self"))
+	})
 }
 
 // TestRankError_ClassifiesByStatus is the classifier's reading of the role's own errors.
 func TestRankError_ClassifiesByStatus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRankError_ClassifiesByStatus")()
 	assert.Equal(t, HealthUnreachable, classifyError(&RankError{Provider: "voyage", StatusCode: 503}).Kind)
 	assert.Equal(t, HealthAuthFailed, classifyError(&RankError{Provider: "voyage", StatusCode: 403}).Kind)
 	assert.Equal(t, HealthModelNotFound, classifyError(&RankError{Provider: "voyage", StatusCode: 400, Body: "unknown model"}).Kind)

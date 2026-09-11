@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -34,6 +35,7 @@ const transcript500 = `POST "http://localhost:11434/v1/embeddings": 500 Internal
 	`physical batch size (current batch size: 2048)","type":"server_error"}}`
 
 func TestInputLimitFrom_ReadsTheRefusalTheEndpointStatesALimitIn(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInputLimitFrom_ReadsTheRefusalTheEndpointStatesALimitIn")()
 	lim := InputLimitFrom(errors.New(transcript400))
 	require.NotNil(t, lim, "the endpoint stated both of its numbers and nothing read them:\n%s", transcript400)
 	assert.Equal(t, 1747, lim.PromptTokens, "the count the endpoint made of what it was sent")
@@ -43,6 +45,7 @@ func TestInputLimitFrom_ReadsTheRefusalTheEndpointStatesALimitIn(t *testing.T) {
 }
 
 func TestInputLimitFrom_ReportsNothingWhenTheEndpointStatedNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInputLimitFrom_ReportsNothingWhenTheEndpointStatedNothing")()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -65,6 +68,7 @@ func TestInputLimitFrom_ReportsNothingWhenTheEndpointStatedNothing(t *testing.T)
 }
 
 func TestInputLimitFrom_ReadsABareBodyAndAWrappedOne(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestInputLimitFrom_ReadsABareBodyAndAWrappedOne")()
 	bare := errors.New(`{"n_prompt_tokens":600,"n_ctx":512}`)
 	lim := InputLimitFrom(bare)
 	require.NotNil(t, lim, "a body that names the fields at the top level was not read")

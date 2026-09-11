@@ -1,8 +1,6 @@
 package llm
 
 import (
-	"time"
-
 	"context"
 	"encoding/json"
 	"fmt"
@@ -30,9 +28,6 @@ type openaiClient struct {
 	// local runtime whose name is not a stable identifier and which must be asked
 	// directly. The SDK bakes the URL into its own client, so it is kept here too.
 	baseURL string
-	// requestTimeout is the per-round-trip ceiling from LLMConfig.RequestTimeout.
-	// Zero means none; see requestBound.
-	requestTimeout time.Duration
 }
 
 // newOpenAIClient builds a Client over the OpenAI SDK. A non-empty BaseURL
@@ -54,12 +49,11 @@ func newOpenAIClient(cfg LLMConfig) Client {
 	// and countable by a pin.
 	opts = append(opts, option.WithMaxRetries(0))
 	return &openaiClient{
-		client:         openai.NewClient(opts...),
-		model:          cfg.Model,
-		maxTokens:      defaultMaxTokens,
-		temperature:    cfg.Temperature,
-		baseURL:        cfg.BaseURL,
-		requestTimeout: cfg.RequestTimeout,
+		client:      openai.NewClient(opts...),
+		model:       cfg.Model,
+		maxTokens:   defaultMaxTokens,
+		temperature: cfg.Temperature,
+		baseURL:     cfg.BaseURL,
 	}
 }
 
@@ -67,8 +61,6 @@ func newOpenAIClient(cfg LLMConfig) Client {
 // neutral params in and the SDK reply out. It does NOT set tool_choice — ollama
 // does not support it; the loop lets the model choose to call a tool or answer.
 func (o *openaiClient) CreateMessage(ctx context.Context, params CreateMessageParams) (Message, error) {
-	ctx, cancel := requestBound(ctx, o.requestTimeout)
-	defer cancel()
 	body := openai.ChatCompletionNewParams{
 		Model:               o.model,
 		MaxCompletionTokens: openai.Int(o.maxTokens),
@@ -175,13 +167,6 @@ type openaiEmbedder struct {
 	// endpoint's own metadata is read from when it is asked what input it will take
 	// (statedInputCapacity). An empty value means the SDK's default, hosted OpenAI.
 	baseURL string
-	// requestTimeout is the per-request ceiling from LLMConfig.RequestTimeout — the SAME
-	// field, applied the same way, as openaiClient.requestTimeout above. Until 2026-08-30
-	// this struct had no such field: newOpenAIEmbedder built its client from the base URL
-	// alone and dropped the value, so an embedding request ran for as long as its caller's
-	// context allowed, and on 2026-08-29 the same unanswered probe cost one gate 90s,
-	// another 600s, another 900s and another 1801s. Zero means none; see requestBound.
-	requestTimeout time.Duration
 }
 
 func newOpenAIEmbedder(cfg LLMConfig) Embedder {
@@ -199,10 +184,9 @@ func newOpenAIEmbedder(cfg LLMConfig) Embedder {
 	// and countable by a pin.
 	opts = append(opts, option.WithMaxRetries(0))
 	return &openaiEmbedder{
-		client:         openai.NewClient(opts...),
-		model:          cfg.Model,
-		baseURL:        cfg.BaseURL,
-		requestTimeout: cfg.RequestTimeout,
+		client:  openai.NewClient(opts...),
+		model:   cfg.Model,
+		baseURL: cfg.BaseURL,
 	}
 }
 
@@ -235,17 +219,17 @@ func (e *openaiEmbedder) statedInputCapacity(ctx context.Context) InputCapacity 
 }
 
 func (e *openaiEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
-	// The ceiling starts HERE, when the request is issued, and not when the caller asked
-	// for it: a wait in the embedding pool (pool.go) is bounded by the caller's
-	// context alone, and a request that had to wait its turn still gets the whole ceiling.
-	rctx, cancel := requestBound(ctx, e.requestTimeout)
-	defer cancel()
-	resp, err := e.client.Embeddings.New(rctx, openai.EmbeddingNewParams{
+	// No ceiling here. `request_timeout` is applied ONCE, where the caller's wait begins
+	// — at submission, in the pool (pool.go, submit) — and it covers the wait at the
+	// door, the queue, this request and the one retry together. Until 2026-09-10 it was
+	// armed here, which left everything before the request unbounded and gave a retried
+	// request a second full ceiling; see LLMConfig.RequestTimeout.
+	resp, err := e.client.Embeddings.New(ctx, openai.EmbeddingNewParams{
 		Model: openai.EmbeddingModel(e.model),
 		Input: openai.EmbeddingNewParamsInputUnion{OfString: openai.String(text)},
 	})
 	if err != nil {
-		return nil, ceilingError(ctx, e.requestTimeout, err)
+		return nil, err
 	}
 	if len(resp.Data) == 0 {
 		return nil, fmt.Errorf("embedding response contained no data")
@@ -271,16 +255,14 @@ func (e *openaiEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vec
 	if len(texts) == 0 {
 		return nil, nil
 	}
-	// One batch is one request, so it gets one ceiling — the same as a single text. See
-	// Embed for when it starts.
-	rctx, cancel := requestBound(ctx, e.requestTimeout)
-	defer cancel()
-	resp, err := e.client.Embeddings.New(rctx, openai.EmbeddingNewParams{
+	// One batch is one request and one submission, so it is bounded exactly as a single
+	// text is: once, in the pool. See Embed.
+	resp, err := e.client.Embeddings.New(ctx, openai.EmbeddingNewParams{
 		Model: openai.EmbeddingModel(e.model),
 		Input: openai.EmbeddingNewParamsInputUnion{OfArrayOfStrings: texts},
 	})
 	if err != nil {
-		return nil, ceilingError(ctx, e.requestTimeout, err)
+		return nil, err
 	}
 	if len(resp.Data) != len(texts) {
 		return nil, fmt.Errorf("embedding response carried %d vectors for %d inputs", len(resp.Data), len(texts))

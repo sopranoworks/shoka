@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/openai/openai-go/v3"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // TestClassifyError_ThroughWrapping is the load-bearing property behind the curated
@@ -16,6 +17,7 @@ import (
 // wrapping. If errors.As did not reach the SDK error here, ask_the_librarian would
 // have to make a second network call just to label a failure.
 func TestClassifyError_ThroughWrapping(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifyError_ThroughWrapping")()
 	cases := []struct {
 		name string
 		err  error
@@ -43,6 +45,7 @@ func TestClassifyError_ThroughWrapping(t *testing.T) {
 // TestClassifyError_NonSDKAndNil: a transport error with no HTTP status is
 // unreachable (the retryable kind), and nil is not a failure.
 func TestClassifyError_NonSDKAndNil(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifyError_NonSDKAndNil")()
 	if got := ClassifyError(errors.New("dial tcp 127.0.0.1:1: connect: connection refused")); got.Kind != HealthUnreachable {
 		t.Fatalf("a dial failure must be unreachable, got %q", got.Kind)
 	}
@@ -55,6 +58,7 @@ func TestClassifyError_NonSDKAndNil(t *testing.T) {
 // unusable config WITHOUT making any call — so a misconfigured classifier aborts
 // startup immediately rather than waiting out the unreachable retry budget.
 func TestCheckEmbedHealth_NoRoundTripCases(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCheckEmbedHealth_NoRoundTripCases")()
 	ctx := context.Background()
 
 	if got := CheckEmbedHealth(ctx, LLMConfig{Provider: "openai"}); got.Kind != HealthMisconfigured {

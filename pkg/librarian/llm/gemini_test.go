@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"google.golang.org/genai"
 )
 
@@ -13,6 +14,7 @@ import (
 // Gemini requires, correlated from the earlier tool_use (the neutral result block
 // carries only the ID).
 func TestToGeminiContents(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToGeminiContents")()
 	msgs := []Message{
 		{Role: RoleUser, Content: []Block{{Type: BlockText, Text: "q"}}},
 		{Role: RoleAssistant, Content: []Block{
@@ -58,6 +60,7 @@ func TestToGeminiContents(t *testing.T) {
 // An error tool_result wraps under "error", and an empty function-call ID (which
 // Gemini's Developer API may emit) still correlates the name by call order.
 func TestToGeminiContents_ErrorAndEmptyID(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToGeminiContents_ErrorAndEmptyID")()
 	msgs := []Message{
 		{Role: RoleAssistant, Content: []Block{
 			{Type: BlockToolUse, ID: "", Name: "list", Input: json.RawMessage(`{}`)},
@@ -79,6 +82,7 @@ func TestToGeminiContents_ErrorAndEmptyID(t *testing.T) {
 // fromGeminiResponse keeps the answer text and the function calls, skips thought
 // parts, and survives an empty/blank response without panicking.
 func TestFromGeminiResponse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFromGeminiResponse")()
 	resp := &genai.GenerateContentResponse{
 		Candidates: []*genai.Candidate{{
 			Content: &genai.Content{
@@ -118,6 +122,7 @@ func TestFromGeminiResponse(t *testing.T) {
 // toGeminiTools wraps the neutral defs in a single Tool of function declarations,
 // passing the object schema straight through as ParametersJsonSchema.
 func TestToGeminiTools(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToGeminiTools")()
 	tools := []ToolDef{{
 		Name:        "read",
 		Description: "read a file",
@@ -144,6 +149,7 @@ func TestToGeminiTools(t *testing.T) {
 // classifyError maps the genai SDK's APIError to the same five kinds, with a
 // non-empty, secret-free detail on every non-ready outcome.
 func TestClassifyError_Gemini(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifyError_Gemini")()
 	cases := []struct {
 		name string
 		err  genai.APIError
@@ -176,6 +182,7 @@ func TestClassifyError_Gemini(t *testing.T) {
 // A missing Gemini key (BOTH accepted env vars empty) is auth_failed with NO
 // network call; the detail names both variables and never a value.
 func TestCheckHealth_MissingKey_Gemini(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCheckHealth_MissingKey_Gemini")()
 	t.Setenv("GEMINI_API_KEY", "")
 	t.Setenv("GOOGLE_API_KEY", "")
 	got := CheckHealth(t.Context(), LLMConfig{Provider: ProviderGemini, Model: "gemini-x"})
@@ -191,6 +198,7 @@ func TestCheckHealth_MissingKey_Gemini(t *testing.T) {
 // environment is NOT reported as a missing key (verified without a network call
 // via the presence helper the gate uses).
 func TestApiKeyPresence_Gemini(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestApiKeyPresence_Gemini")()
 	envs := apiKeyEnvVars(ProviderGemini)
 	t.Run("both empty ⇒ missing", func(t *testing.T) {
 		t.Setenv("GEMINI_API_KEY", "")
@@ -216,6 +224,7 @@ func TestApiKeyPresence_Gemini(t *testing.T) {
 }
 
 func TestMissingKeyDetail(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMissingKeyDetail")()
 	if got := missingKeyDetail([]string{"ANTHROPIC_API_KEY"}); got != "ANTHROPIC_API_KEY is empty or unset" {
 		t.Errorf("single var = %q", got)
 	}

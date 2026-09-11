@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -66,6 +67,7 @@ func lmStudioShapedFull(loadedContext int) func(http.ResponseWriter, *http.Reque
 // it, LM Studio landed on the floor because the only endpoint Shoka asked states
 // nothing.
 func TestLMStudio_WindowComesFromItsOwnRoute(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLMStudio_WindowComesFromItsOwnRoute")()
 	s := newSwapServer(t, lmStudioShapedFull(4096))
 	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
 
@@ -89,6 +91,7 @@ func TestLMStudio_WindowComesFromItsOwnRoute(t *testing.T) {
 // different context must move the derived window, and the model's ceiling must never
 // be taken while a loaded value exists — it overstated by 64x on the real server.
 func TestLMStudio_LoadedBeatsTheCeiling(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLMStudio_LoadedBeatsTheCeiling")()
 	for _, loaded := range []int{4096, 16384} {
 		s := newSwapServer(t, lmStudioShapedFull(loaded))
 		c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
@@ -103,6 +106,7 @@ func TestLMStudio_LoadedBeatsTheCeiling(t *testing.T) {
 // position ollama's /api/show occupies, where the reported length is used as
 // reported rather than clamped.
 func TestLMStudio_NotLoadedFallsBackToTheCeiling(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLMStudio_NotLoadedFallsBackToTheCeiling")()
 	s := newSwapServer(t, lmStudioShapedFull(0))
 	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
 	tokens, source, err := c.ContextWindow(context.Background())
@@ -115,6 +119,7 @@ func TestLMStudio_NotLoadedFallsBackToTheCeiling(t *testing.T) {
 // nor LM Studio pays one 404 per probe and falls through to the floor — the same
 // cost /api/show already had against a non-ollama server.
 func TestLMStudio_ProbeCostsOneRequestOnAnythingElse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLMStudio_ProbeCostsOneRequestOnAnythingElse")()
 	s := newSwapServer(t, openAIShaped) // answers the models path, 404s everything else
 	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
 
@@ -130,6 +135,7 @@ func TestLMStudio_ProbeCostsOneRequestOnAnythingElse(t *testing.T) {
 // TestLMStudio_OllamaStillAnswersFirst: adding a probe must not change what an
 // ollama deployment does. /api/show answers, so LM Studio's route is never asked.
 func TestLMStudio_OllamaStillAnswersFirst(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLMStudio_OllamaStillAnswersFirst")()
 	s := newSwapServer(t, ollamaShaped(131072))
 	c := newOpenAIClientForWindowTest(s.srv.URL+"/v1", "the-model")
 
@@ -156,6 +162,7 @@ const lmStudioRefusal = `{"error":"The number of tokens to keep from the initial
 	`load the model with a larger context length, or provide a shorter input."}`
 
 func TestClassifyOverflow_LMStudioRefusal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifyOverflow_LMStudioRefusal")()
 	o, ok := ClassifyOverflow(errAs(lmStudioRefusal))
 	require.True(t, ok, "LM Studio's refusal was invisible to the oracle before this change")
 	assert.Equal(t, Yes, o.Truncated)
@@ -167,6 +174,7 @@ func TestClassifyOverflow_LMStudioRefusal(t *testing.T) {
 // number records the CONDITION and no number. Narrowing on the fact is allowed;
 // inventing a size never is.
 func TestClassifyOverflow_LMStudioWordingWithoutNumbers(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifyOverflow_LMStudioWordingWithoutNumbers")()
 	o, ok := ClassifyOverflow(errAs(
 		`{"error":"The prompt is greater than the context length. Load a larger context."}`))
 	require.True(t, ok)
@@ -180,6 +188,7 @@ func TestClassifyOverflow_LMStudioWordingWithoutNumbers(t *testing.T) {
 // including LM Studio's own advice sentence, which is why the phrase is the whole
 // comparison and not just "context length".
 func TestClassifyOverflow_NewMarkerDoesNotOverreach(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifyOverflow_NewMarkerDoesNotOverreach")()
 	for _, msg := range []string{
 		`{"error":"Try to load the model with a larger context length."}`,
 		`{"error":"Failed to load model: insufficient memory for context length 131072"}`,
@@ -195,6 +204,7 @@ func TestClassifyOverflow_NewMarkerDoesNotOverreach(t *testing.T) {
 // field and keeps its own path; the bare-prose regexes must not poach it or change
 // what it yields.
 func TestClassifyOverflow_OllamaStructuredStillWins(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifyOverflow_OllamaStructuredStillWins")()
 	o, ok := ClassifyOverflow(errAs(`{"error":{"code":400,"type":"exceed_context_size_error",` +
 		`"message":"request (72106 tokens) exceeds the available context size (65536 tokens)",` +
 		`"n_prompt_tokens":72106,"n_ctx":65536}}`))
@@ -209,6 +219,7 @@ func TestClassifyOverflow_OllamaStructuredStillWins(t *testing.T) {
 // "you requested N output tokens", which openAIRequested does not match — recorded
 // rather than papered over.
 func TestClassifyOverflow_VLLMRefusal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClassifyOverflow_VLLMRefusal")()
 	o, ok := ClassifyOverflow(errAs(`{"error":{"message":"This model's maximum context ` +
 		`length is 1024 tokens. However, you requested 8 output tokens and your prompt ` +
 		`contains at least 1017 input tokens, for a total of at least 1025 tokens.",` +
@@ -230,6 +241,7 @@ func TestClassifyOverflow_VLLMRefusal(t *testing.T) {
 //	SHOKA_LIVE_LMSTUDIO_CTX=4096 \
 //	  go test ./pkg/librarian/llm/ -run TestLMStudio_Live -v -count=1
 func TestLMStudio_Live(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLMStudio_Live")()
 	base := os.Getenv("SHOKA_LIVE_LMSTUDIO")
 	if base == "" {
 		t.Skip("SHOKA_LIVE_LMSTUDIO unset — needs a running LM Studio, not part of the gate")
@@ -265,7 +277,7 @@ func TestLMStudio_Live(t *testing.T) {
 		base+"/v1/chat/completions", bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Timeout: 120 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 120 * time.Second, Transport: testspan.Transport(t, "lmstudio", nil)}).Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)

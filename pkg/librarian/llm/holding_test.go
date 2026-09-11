@@ -1,5 +1,27 @@
 package llm
 
+// WHERE THE WAITS IN THIS FILE COME FROM.
+//
+// Three kinds, and they are not the same thing.
+//
+// DERIVED — the ten-second `time.After` in every select that waits for something to have
+// happened. What is being waited for is a goroutine in this process reaching a channel, and
+// testspan.InProcessLatency records the worst that was ever measured here: 81µs under the
+// race detector. Ten seconds is 123,000 times it. It is a HANG bound, not a budget: it
+// cannot be reached by a pool that is merely slow, only by one that has stopped, and it has
+// never been reached in any recorded run.
+//
+// DERIVED — the twenty-millisecond `time.Sleep` used to let a goroutine that was just
+// started reach the point the next assertion depends on. There is no signal to wait on
+// (the thing being observed is an absence, or an ordering), so the test sleeps, and twenty
+// milliseconds is 247 times the same worst-measured 81µs.
+//
+// NOT A CEILING AT ALL — the sub-second deadlines (`context.WithTimeout(…, 50ms)`, the
+// 200ms `time.After` after a negative check). Those are the SUBJECT: the test is about a
+// caller's own deadline being honoured, or about something NOT returning within a stated
+// window. Their numbers are part of what the test asserts, and §4 of the directive that
+// wrote this comment forbids changing them.
+
 import (
 	"context"
 	"encoding/json"
@@ -17,6 +39,7 @@ import (
 	"time"
 
 	"github.com/openai/openai-go/v3"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -103,17 +126,31 @@ var errRefused error = &url.Error{
 	Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED},
 }
 
-// neverElapses is a probe cadence no test waits out, so "not dispatched" is a state the
-// test can observe rather than a race it has to win.
-const neverElapses = time.Hour
+// standIn is the endpoint identity these pools are built for. It is a string because that
+// is what identifies an endpoint to a pool (client.go, endpointID: the wire and the
+// address); the pins here never re-point a pool, so any one value serves, and the pin that
+// IS about re-pointing supplies two of its own.
+const standIn = "stand-in @ nowhere"
 
 // holdingPool is a pool of the test's own with the SHIPPED reading on its door.
-func holdingPool(t *testing.T, consumers int, cadence time.Duration) (*pool, *door) {
+//
+// It no longer takes a cadence. There is none: until 2026-09-10 a pool that had measured
+// its endpoint not serving armed a timer for one `request_timeout` and dispatched nothing
+// at all until it fired, and every pin here had to pass a duration long enough not to
+// elapse so that "not dispatched" was observable. What replaced it is the level (pool.go),
+// which needs no clock: at its floor the pool dispatches the head of the queue and nothing
+// else, and the head's outcome is what decides the next.
+func holdingPool(t *testing.T, consumers int) (*pool, *door) {
+	return holdingPoolCeiling(t, consumers, 0)
+}
+
+// holdingPoolCeiling is the same with the role's request ceiling on the door.
+func holdingPoolCeiling(t *testing.T, consumers int, ceiling time.Duration) (*pool, *door) {
 	t.Helper()
 	p := newPool("embedding request", consumers)
 	t.Cleanup(p.close)
-	p.clientBuilt(cadence)
-	return p, p.door(serviceOf)
+	p.builtFor(standIn)
+	return p, p.door(serviceOf, ceiling)
 }
 
 // call issues one Embed on its own goroutine and returns the channel its outcome
@@ -146,8 +183,9 @@ func waitErr(t *testing.T, out chan error) error {
 // It also pins what the retry is: the SAME request, on the same slot, without going back
 // into the queue — the stand-in sees the same text twice with no other request between.
 func TestTheEndpointUnservedTwiceOnOneRequestHolds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheEndpointUnservedTwiceOnOneRequestHolds")()
 	g := newGate()
-	_, d := holdingPool(t, 1, neverElapses)
+	_, d := holdingPool(t, 1)
 	e := queued(g, d)
 
 	out := call(e, "A")
@@ -168,6 +206,29 @@ func TestTheEndpointUnservedTwiceOnOneRequestHolds(t *testing.T) {
 	if err := waitErr(t, out); !errors.Is(err, errRefused) {
 		t.Fatalf("the caller gets the last attempt's error, got %v", err)
 	}
+
+	// RE-PINNED 2026-09-10. What stood here asserted "and a third submission is not
+	// sent": the next request was held, never reached the endpoint, and its own context
+	// ended its wait. That is no longer right and was the defect this directive removes —
+	// the pool armed a timer for one `request_timeout` and dispatched NOTHING to anybody
+	// until it fired, so the caller that paid was the next one, with no ceiling of its
+	// own and nothing telling it what it was waiting for
+	// (reports/2026-09-10-inside-the-pool.md §3).
+	//
+	// What is asserted instead is what the mechanism that replaced it does: the level is
+	// at its floor, so the next request IS sent — one, alone, as the head of the queue,
+	// which is the probe the old mechanism dispatched anyway after waiting a cadence for
+	// no derivable reason. A caller BEHIND it waits, and that caller is the one told it
+	// was held.
+	out = call(e, "B")
+	if got := g.took(t); got != "B" {
+		t.Fatalf("the next request is the probe and must be sent; the stand-in saw %q", got)
+	}
+	// B's DISPATCH is the barrier for reading what the pool believes. A caller's error
+	// is delivered from inside job.exec, before the worker sends its report to the
+	// owner, so a read taken straight after A returned would be a read taken
+	// mid-message — and under load it is. The owner cannot dispatch B without having
+	// processed A's report first, so once B has reached the stand-in the belief is in.
 	f, holding := d.holding()
 	if !holding {
 		t.Fatalf("one request unserved twice: the pool is not holding")
@@ -178,20 +239,21 @@ func TestTheEndpointUnservedTwiceOnOneRequestHolds(t *testing.T) {
 	if f.Since.IsZero() {
 		t.Fatalf("holding since when? %+v", f)
 	}
-
-	// "and a third submission is not sent" — the directive's words. The next request is
-	// held: its own context is what ends its wait, and it never reaches the endpoint.
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	_, err := e.Embed(ctx, "B")
+	_, err := e.Embed(ctx, "C")
 	var hb *held
 	if !errors.As(err, &hb) {
-		t.Fatalf("a request submitted while holding got %T: %v", err, err)
+		t.Fatalf("a request queued behind the probe got %T: %v", err, err)
 	}
 	if n := len(g.arrived); n != 0 {
-		t.Fatalf("%d requests reached the endpoint while the pool was holding", n)
+		t.Fatalf("%d further requests reached the endpoint beside the probe", n)
 	}
-	t.Logf("unserved twice on one request; holding since %s, cause %v; the next request was %v",
+	g.serve(t)
+	if err := waitErr(t, out); err != nil {
+		t.Fatalf("the probe was served, so its caller gets the answer: %v", err)
+	}
+	t.Logf("unserved twice on one request; holding since %s, cause %v; the next request was sent as the probe and the one behind it was %v",
 		f.Since.Format(time.RFC3339Nano), f.Cause, err)
 }
 
@@ -200,8 +262,9 @@ func TestTheEndpointUnservedTwiceOnOneRequestHolds(t *testing.T) {
 // one request and answered its retry is working, and a pool that held on the first
 // failure would stop feeding an endpoint that is serving.
 func TestTheEndpointUnservedOnceThenServingDoesNotHold(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheEndpointUnservedOnceThenServingDoesNotHold")()
 	g := newGate()
-	_, d := holdingPool(t, 1, neverElapses)
+	_, d := holdingPool(t, 1)
 	e := queued(g, d)
 
 	out := call(e, "A")
@@ -241,11 +304,10 @@ func TestTheEndpointUnservedOnceThenServingDoesNotHold(t *testing.T) {
 // will not use and answered by a different path than the one being watched. This pin
 // fails if one is used: B's own caller would not get B's vector.
 func TestTheProbeIsACallersOwnRequestAndRecoveryReleasesTheRestInOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheProbeIsACallersOwnRequestAndRecoveryReleasesTheRestInOrder")()
 	g := newGate()
-	// Cadence zero: no interval between probes, so the probe is dispatched as soon as
-	// nothing else is in flight. What is being pinned here is WHICH request is sent and
-	// to whom its answer goes, not the interval.
-	_, d := holdingPool(t, 1, 0)
+	// What is being pinned here is WHICH request is sent and to whom its answer goes.
+	_, d := holdingPool(t, 1)
 	e := queued(g, d)
 
 	failing := call(e, "A")
@@ -308,8 +370,9 @@ func TestTheProbeIsACallersOwnRequestAndRecoveryReleasesTheRestInOrder(t *testin
 // a backend verdict rather than as a cancellation, because the reason it never left is a
 // measurement the probe made and the caller is entitled to it.
 func TestAHeldSubmittersOwnContextStillBoundsItAndItsErrorSaysHeld(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAHeldSubmittersOwnContextStillBoundsItAndItsErrorSaysHeld")()
 	g := newGate()
-	_, d := holdingPool(t, 1, neverElapses)
+	_, d := holdingPool(t, 1)
 	e := queued(g, d)
 
 	out := call(e, "A")
@@ -318,14 +381,23 @@ func TestAHeldSubmittersOwnContextStillBoundsItAndItsErrorSaysHeld(t *testing.T)
 	g.took(t)
 	g.refuse(t)
 	waitErr(t, out)
+
+	// The level is at its floor, so ONE request is dispatched: B is it, and it sits at
+	// the stand-in. Its dispatch is also the barrier for reading the pool's belief (see
+	// TestTheEndpointUnservedTwiceOnOneRequestHolds). C is the subject — queued behind
+	// an endpoint the pool has measured not serving, which is the interval this pin is
+	// about.
+	probe := call(e, "B")
+	if got := g.took(t); got != "B" {
+		t.Fatalf("the head must be dispatched as the probe; the stand-in saw %q", got)
+	}
 	if _, holding := d.holding(); !holding {
 		t.Fatalf("setup: the pool is not holding")
 	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	_, err := e.Embed(ctx, "B")
+	_, err := e.Embed(ctx, "C")
 	waited := time.Since(started)
 
 	var hb *held
@@ -359,18 +431,31 @@ func TestAHeldSubmittersOwnContextStillBoundsItAndItsErrorSaysHeld(t *testing.T)
 	if k := classifyError(p.abandonedQueued(2, context.DeadlineExceeded)); k.Kind != HealthCancelled {
 		t.Fatalf("a queue that was merely full measures nothing; got %s", k.Kind)
 	}
+	g.serve(t)
+	if err := waitErr(t, probe); err != nil {
+		t.Fatalf("the probe: %v", err)
+	}
 	t.Logf("held error: %v", err)
 }
 
-// TestNothingIsDispatchedWhileHolding counts what reaches the stand-in, which is the only
-// way to assert it: reading the pool's own state back would ask the mechanism whether it
-// did what it says it does.
+// TestAtMostOneIsDispatchedWhileTheEndpointIsNotServing counts what reaches the stand-in,
+// which is the only way to assert it: reading the pool's own state back would ask the
+// mechanism whether it did what it says it does.
 //
-// The bound is two, so a pool that had merely serialised its work — rather than stopped —
-// would send two of the four at once and be caught.
-func TestNothingIsDispatchedWhileHolding(t *testing.T) {
+// The bound is two and the level has fallen to one, so a pool that had ignored the outcome
+// would send two of the four at once and be caught, and one that had stopped entirely
+// would send none — which is what it used to do.
+//
+// RE-PINNED 2026-09-10. It was TestNothingIsDispatchedWhileHolding, and it asserted that
+// ZERO of four requests reached the endpoint while the pool was holding. That is what this
+// directive removes: nothing decided the cadence those four were waiting for, none of them
+// was told what it was waiting for, and the endpoint in the run that exposed it was
+// answering throughout. The floor of one is what replaced the stop, so the assertion moves
+// from "none" to "exactly one, and the other three are told why they are behind it".
+func TestAtMostOneIsDispatchedWhileTheEndpointIsNotServing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAtMostOneIsDispatchedWhileTheEndpointIsNotServing")()
 	g := newGate()
-	_, d := holdingPool(t, 2, neverElapses)
+	_, d := holdingPool(t, 2)
 	e := queued(g, d)
 
 	out := call(e, "A")
@@ -383,17 +468,25 @@ func TestNothingIsDispatchedWhileHolding(t *testing.T) {
 	}
 	g.refuse(t)
 	waitErr(t, out)
+
+	// Four callers arrive. The first is the head and is dispatched; it sits at the
+	// stand-in unanswered for the whole of the rest of this pin, and its dispatch is the
+	// barrier for reading the pool's belief (see
+	// TestTheEndpointUnservedTwiceOnOneRequestHolds).
+	probe := call(e, "probe")
+	if got := g.took(t); got != "probe" {
+		t.Fatalf("the head must be dispatched; the stand-in saw %q", got)
+	}
 	if _, holding := d.holding(); !holding {
 		t.Fatalf("setup: the pool is not holding")
 	}
-
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 3; i++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-		_, err := e.Embed(ctx, fmt.Sprintf("held-%d", i))
+		_, err := e.Embed(ctx, fmt.Sprintf("behind-%d", i))
 		cancel()
 		var hb *held
 		if !errors.As(err, &hb) {
-			t.Fatalf("request %d while holding got %T: %v", i, err, err)
+			t.Fatalf("request %d queued behind the probe got %T: %v", i, err, err)
 		}
 	}
 	if n := len(g.arrived); n != 0 {
@@ -401,61 +494,73 @@ func TestNothingIsDispatchedWhileHolding(t *testing.T) {
 		for len(g.arrived) > 0 {
 			saw = append(saw, <-g.arrived)
 		}
-		t.Fatalf("%d requests reached the endpoint while holding: %v", n, saw)
+		t.Fatalf("%d requests reached the endpoint beside the probe, with the level at its floor and the bound 2: %v", n, saw)
 	}
-	t.Logf("four requests submitted while holding, none dispatched, each told it was held")
+	g.serve(t)
+	if err := waitErr(t, probe); err != nil {
+		t.Fatalf("the probe: %v", err)
+	}
+	t.Logf("bound 2, level at its floor: one request dispatched, three behind it each told it was held")
 }
 
 // TestTheThreeRolesHoldIndependently: the state is a pool's, and there are three pools.
 // A chat endpoint that has stopped serving must not stop a project being indexed.
 func TestTheThreeRolesHoldIndependently(t *testing.T) {
-	if chatPool == embedPool || embedPool == rankingPool || chatPool == rankingPool {
-		t.Fatalf("the three roles must be three pools")
-	}
-	gs := map[string]*gate{}
-	ds := map[string]*door{}
-	es := map[string]Embedder{}
-	for _, role := range []string{"chat request", "embedding request", "ranking"} {
-		g := newGate()
-		p := newPool(role, 1)
-		t.Cleanup(p.close)
-		p.clientBuilt(neverElapses)
-		d := p.door(serviceOf)
-		gs[role], ds[role], es[role] = g, d, queued(g, d)
-	}
+	defer testspan.Open(t, testspan.Assert, "TestTheThreeRolesHoldIndependently")()
+	testspan.Repeatable(t, "TestTheThreeRolesHoldIndependently", func() {
+		if chatPool == embedPool || embedPool == rankingPool || chatPool == rankingPool {
+			t.Fatalf("the three roles must be three pools")
+		}
+		gs := map[string]*gate{}
+		ds := map[string]*door{}
+		es := map[string]Embedder{}
+		for _, role := range []string{"chat request", "embedding request", "ranking"} {
+			g := newGate()
+			p := newPool(role, 1)
+			t.Cleanup(p.close)
+			p.builtFor(standIn)
+			d := p.door(serviceOf, 0)
+			gs[role], ds[role], es[role] = g, d, queued(g, d)
+		}
 
-	// One role's endpoint stops serving.
-	failing := "chat request"
-	out := call(es[failing], "A")
-	gs[failing].took(t)
-	gs[failing].refuse(t)
-	gs[failing].took(t)
-	gs[failing].refuse(t)
-	waitErr(t, out)
-	if _, holding := ds[failing].holding(); !holding {
-		t.Fatalf("%s: not holding", failing)
-	}
+		// One role's endpoint stops serving.
+		failing := "chat request"
+		out := call(es[failing], "A")
+		gs[failing].took(t)
+		gs[failing].refuse(t)
+		gs[failing].took(t)
+		gs[failing].refuse(t)
+		waitErr(t, out)
+		// The next dispatch on the failing role is the barrier (see
+		// TestTheEndpointUnservedTwiceOnOneRequestHolds); it is left at the stand-in.
+		go func() { _, _ = es[failing].Embed(context.Background(), "probe") }()
+		gs[failing].took(t)
+		if _, holding := ds[failing].holding(); !holding {
+			t.Fatalf("%s: not holding", failing)
+		}
 
-	// The other two are untouched, and their requests go out and are served.
-	for _, role := range []string{"embedding request", "ranking"} {
-		if f, holding := ds[role].holding(); holding {
-			t.Fatalf("%s is holding because %s is; since %v: %v", role, failing, f.Since, f.Cause)
+		// The other two are untouched, and their requests go out and are served.
+		for _, role := range []string{"embedding request", "ranking"} {
+			if f, holding := ds[role].holding(); holding {
+				t.Fatalf("%s is holding because %s is; since %v: %v", role, failing, f.Since, f.Cause)
+			}
+			o := call(es[role], "B")
+			if got := gs[role].took(t); got != "B" {
+				t.Fatalf("%s: %q", role, got)
+			}
+			gs[role].serve(t)
+			if err := waitErr(t, o); err != nil {
+				t.Fatalf("%s: %v", role, err)
+			}
 		}
-		o := call(es[role], "B")
-		if got := gs[role].took(t); got != "B" {
-			t.Fatalf("%s: %q", role, got)
-		}
-		gs[role].serve(t)
-		if err := waitErr(t, o); err != nil {
-			t.Fatalf("%s: %v", role, err)
-		}
-	}
+	})
 }
 
 // TestTheDispatchersReadingIsNotTheStatusCards pins the two rows where the two readings
 // of one error differ, which is the whole reason serviceOf exists beside classifyError.
 // A single function with a flag would let these two drift into one.
 func TestTheDispatchersReadingIsNotTheStatusCards(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDispatchersReadingIsNotTheStatusCards")()
 	rateLimited := &openai.Error{StatusCode: 429}
 	if got := classifyError(rateLimited); got.Kind != HealthReady {
 		t.Fatalf("the card reads a 429 as %s; it has always read it as %s (auth and model are valid)", got.Kind, HealthReady)
@@ -537,6 +642,7 @@ func TestTheDispatchersReadingIsNotTheStatusCards(t *testing.T) {
 // is one the endpoint named. There is no backoff, no jitter and no default, because a
 // wait of a length this process invents is a number from nowhere.
 func TestTheRetryHonoursTheWaitTheEndpointStatedAndNoOther(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRetryHonoursTheWaitTheEndpointStatedAndNoOther")()
 	// Seconds, the common form.
 	resp := &http.Response{Header: http.Header{}}
 	resp.Header.Set("Retry-After", "3")
@@ -594,6 +700,7 @@ func TestTheRetryHonoursTheWaitTheEndpointStatedAndNoOther(t *testing.T) {
 // that never serves is exactly two requests. Six would be the SDK still retrying inside
 // each of ours; one would be nothing retrying at all.
 func TestTheShippedRolesRetryOnceAndTheSDKsDoNot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheShippedRolesRetryOnceAndTheSDKsDoNot")()
 	var seen atomic.Int64
 	var refuseFirst atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -637,13 +744,22 @@ func TestTheShippedRolesRetryOnceAndTheSDKsDoNot(t *testing.T) {
 
 	t.Run("unserved twice: two requests, not six, and the role holds", func(t *testing.T) {
 		seen.Store(0)
-		refuseFirst.Store(2)
+		// Four, not two: the first Embed's attempt and retry are the subject, and the
+		// barrier call below is two more that must also be refused — a served one
+		// would clear the very belief this subtest is about.
+		refuseFirst.Store(4)
 		if _, err := e.Embed(context.Background(), "two"); err == nil {
 			t.Fatalf("both attempts were refused; the caller must get the endpoint's error")
 		}
 		if got := seen.Load(); got != 2 {
 			t.Fatalf("the endpoint saw %d requests for one Embed: with the SDK's own two retries on it is six, "+
 				"with nothing retrying it is one, and with the dispatcher's one it is two", got)
+		}
+		// A further call is the barrier for reading the pool's belief: it can only have
+		// been dispatched after the first one's report reached the owner (see
+		// TestTheEndpointUnservedTwiceOnOneRequestHolds).
+		if _, err := e.Embed(context.Background(), "again"); err == nil {
+			t.Fatalf("the endpoint refuses every request in this subtest")
 		}
 		f, holding := d.holding()
 		if !holding {
@@ -680,6 +796,7 @@ func TestTheShippedRolesRetryOnceAndTheSDKsDoNot(t *testing.T) {
 // constructor hands out, by the type assertion Dispatcher and BatchEmbedder are reached
 // by. A caller with something better to do than wait has to be able to ask.
 func TestEveryRolesClientAnswersHeld(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryRolesClientAnswersHeld")()
 	emb, err := NewEmbedder(LLMConfig{Provider: ProviderOpenAI, BaseURL: "http://127.0.0.1:1", Model: "m"})
 	if err != nil {
 		t.Fatal(err)
