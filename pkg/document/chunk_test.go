@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -53,6 +54,7 @@ func provisionalOf(path string, at int) Chunk {
 // produces a chunk exactly when its arguments name something, and the zero value — which
 // is not a chunk — when they do not.
 func TestNewChunkIsTheOnlyWayToNameAPosition(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNewChunkIsTheOnlyWayToNameAPosition")()
 	part, err := NewPart(7)
 	require.NoError(t, err)
 
@@ -91,6 +93,7 @@ func TestNewChunkIsTheOnlyWayToNameAPosition(t *testing.T) {
 // The unknown part is a VALUE, not an absence: Part{} is the only Part another package can
 // build, and it is what every provisional chunk holds.
 func TestProvisionalIsLegibleFromTheValue(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvisionalIsLegibleFromTheValue")()
 	prov := provisionalOf("a.md", 12)
 	res := chunkOf("a.md", 4)
 
@@ -113,6 +116,7 @@ func TestProvisionalIsLegibleFromTheValue(t *testing.T) {
 // is given, and the vector's own backing array is the producer's — pkg/vector's
 // same-named test pins the constructor half, and this pins the carry.
 func TestTheVectorIsSharedNotCopied(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheVectorIsSharedNotCopied")()
 	v := []float64{1, 2, 3}
 	ev := mustVec(v)
 	ch, err := NewStoredChunk(NewFileRef("a.md"), 0, Span{}, []Window{{Vec: ev}}, "", false)

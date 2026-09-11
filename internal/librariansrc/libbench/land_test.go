@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -50,6 +51,7 @@ func writeTestLand(t *testing.T) (string, *GenCorpus, *LandManifest) {
 // TestLand_RoundTripsExactly — a loaded land must be the same corpus, document for document
 // and question for question, or every measurement against it is against something else.
 func TestLand_RoundTripsExactly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLand_RoundTripsExactly")()
 	dir, orig, man := writeTestLand(t)
 
 	loaded, lman, err := LoadLand(dir)
@@ -85,6 +87,7 @@ func TestLand_RoundTripsExactly(t *testing.T) {
 // TestLand_RefusesAnEditedDocument is THE test. Change one byte of one document and the
 // loader must refuse — otherwise "measured against land X" means nothing.
 func TestLand_RefusesAnEditedDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLand_RefusesAnEditedDocument")()
 	dir, orig, _ := writeTestLand(t)
 
 	victim := filepath.Join(dir, LandDocumentsDir, filepath.FromSlash(orig.Docs[3].Path))
@@ -100,6 +103,7 @@ func TestLand_RefusesAnEditedDocument(t *testing.T) {
 // TestLand_RefusesAMissingDocument — a truncated land is a different corpus, not a smaller
 // one, and it must not quietly measure as one.
 func TestLand_RefusesAMissingDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLand_RefusesAMissingDocument")()
 	dir, orig, _ := writeTestLand(t)
 	require.NoError(t, os.Remove(filepath.Join(dir, LandDocumentsDir, filepath.FromSlash(orig.Docs[0].Path))))
 
@@ -112,6 +116,7 @@ func TestLand_RefusesAMissingDocument(t *testing.T) {
 // TestLand_RefusesAnEditedManifest — the ground truth is as much of the land as the
 // documents are, and a question edited after the fact would regrade a recorded run.
 func TestLand_RefusesAnEditedManifest(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLand_RefusesAnEditedManifest")()
 	dir, _, _ := writeTestLand(t)
 	path := filepath.Join(dir, LandManifestName)
 	blob, err := os.ReadFile(path)
@@ -138,6 +143,7 @@ func TestLand_RefusesAnEditedManifest(t *testing.T) {
 // that fell back to generating from the spec would return a corpus for a land whose
 // documents are gone — and would then reproduce every number and prove nothing.
 func TestLand_NeverRegenerates(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLand_NeverRegenerates")()
 	dir, _, _ := writeTestLand(t)
 	require.NoError(t, os.RemoveAll(filepath.Join(dir, LandDocumentsDir)))
 
@@ -148,6 +154,7 @@ func TestLand_NeverRegenerates(t *testing.T) {
 
 // TestLand_IsImmutable — changing a land means a new name.
 func TestLand_IsImmutable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLand_IsImmutable")()
 	dir, c, _ := writeTestLand(t)
 	_, err := WriteLand(dir, "land-under-test", "deadbeef", c)
 	require.Error(t, err)
@@ -158,6 +165,7 @@ func TestLand_IsImmutable(t *testing.T) {
 // check must not reach disk, because everything downstream treats a land on disk as vouched
 // for.
 func TestLand_RefusesToWriteACorpusThatFailsItsCheck(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLand_RefusesToWriteACorpusThatFailsItsCheck")()
 	c, err := Generate(landTestSpec())
 	require.NoError(t, err)
 
@@ -193,6 +201,7 @@ func TestLand_RefusesToWriteACorpusThatFailsItsCheck(t *testing.T) {
 // TestLand_RejectsUnsafeDocumentPaths — a land read from disk is input, and a path escaping
 // the land directory would have the loader read, and the writer write, outside it.
 func TestLand_RejectsUnsafeDocumentPaths(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLand_RejectsUnsafeDocumentPaths")()
 	for _, bad := range []string{"../escape.md", "/etc/passwd", "a/../../b.md", ""} {
 		assert.Errorf(t, landSafePath(bad), "path %q must be rejected", bad)
 	}
@@ -204,6 +213,7 @@ func TestLand_RejectsUnsafeDocumentPaths(t *testing.T) {
 // TestLand_HashCoversDocumentsAndQuestions pins what the hash is OVER, because a hash that
 // silently ignored part of the land would refuse nothing that mattered.
 func TestLand_HashCoversDocumentsAndQuestions(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLand_HashCoversDocumentsAndQuestions")()
 	c, err := Generate(landTestSpec())
 	require.NoError(t, err)
 	base, err := landContentHash(c.Docs, c.Questions)

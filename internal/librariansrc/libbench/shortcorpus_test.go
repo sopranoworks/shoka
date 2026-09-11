@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -58,6 +59,7 @@ func isolate(t *testing.T, srv *httptest.Server) *http.Client {
 }
 
 func TestQualityShortResponseIsAHardFailure(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestQualityShortResponseIsAHardFailure")()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		// Four rows where ten were asked for: the shape of a dataset that moved.
 		_, _ = w.Write([]byte(rowsBody(t, 4, qualityRow{Article: "a", Question: "q", Options: []string{"x"}})))
@@ -72,6 +74,7 @@ func TestQualityShortResponseIsAHardFailure(t *testing.T) {
 }
 
 func TestLegalShortResponseIsAHardFailure(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLegalShortResponseIsAHardFailure")()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(rowsBody(t, 0, legalRow{BillTitle: "t"})))
 	}))
@@ -86,6 +89,7 @@ func TestLegalShortResponseIsAHardFailure(t *testing.T) {
 // TestDownloadFailureIsAHardFailure covers the case the two writers were explicitly
 // written to swallow: the request itself does not succeed.
 func TestDownloadFailureIsAHardFailure(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDownloadFailureIsAHardFailure")()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
@@ -112,6 +116,7 @@ func TestDownloadFailureIsAHardFailure(t *testing.T) {
 // file holding fewer rows than the corpus is defined to contain. It used to be accepted
 // on the sole ground of being non-empty.
 func TestShortCacheIsAMiss(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestShortCacheIsAMiss")()
 	dir := t.TempDir()
 	short, err := json.Marshal([]mmluRow{{Question: "q", Subject: "s", Choices: []string{"a"}}})
 	require.NoError(t, err)
@@ -132,6 +137,7 @@ func TestShortCacheIsAMiss(t *testing.T) {
 // TestShortCorpusNamesBothNumbers is the readability half of the rule: an error that
 // says only "download failed" leaves the reader to work out how much is missing.
 func TestShortCorpusNamesBothNumbers(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestShortCorpusNamesBothNumbers")()
 	err := shortCorpus("mmlu", 121, 141)
 	require.ErrorIs(t, err, ErrShortCorpus)
 	require.True(t, strings.Contains(err.Error(), "121") && strings.Contains(err.Error(), "141"),
@@ -142,6 +148,7 @@ func TestShortCorpusNamesBothNumbers(t *testing.T) {
 // for vectors and gets none used to run on the lexical half and be recorded as though it
 // had the index its config named.
 func TestVectorConfigWithoutEmbedModelFails(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVectorConfigWithoutEmbedModelFails")()
 	_, err := buildTrialEnv(context.Background(), Config{Vector: true}, Cases["smoke"], StandIn{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "names no embed model")
@@ -151,6 +158,7 @@ func TestVectorConfigWithoutEmbedModelFails(t *testing.T) {
 // a failed request, but a request that SUCCEEDED with fewer rows than a category holds
 // was written straight into the cache and used.
 func TestMMLUShortCategoryIsAHardFailure(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMLUShortCategoryIsAHardFailure")()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(rowsBody(t, 3, mmluRow{Question: "q", Subject: "anatomy", Choices: []string{"a", "b", "c", "d"}})))
 	}))

@@ -2,6 +2,7 @@ package reqtrace
 
 import (
 	"context"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ func jsonLogger() (*slog.Logger, *strings.Builder) {
 }
 
 func TestMiddleware_EntryAndResponse_ShareOneID(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_EntryAndResponse_ShareOneID")()
 	logger, buf := jsonLogger()
 	h := Middleware(logger, "mcp-oauth", false)(Route("mcp-dispatch", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -44,6 +46,7 @@ func TestMiddleware_EntryAndResponse_ShareOneID(t *testing.T) {
 }
 
 func TestMiddleware_RejectCarriesReasonAndID(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_RejectCarriesReasonAndID")()
 	logger, buf := jsonLogger()
 	// Handler that 401s WITHOUT being tagged → response must show route=unrouted +
 	// reason=unauthorized (the live pre-routing 401 shape).
@@ -62,6 +65,7 @@ func TestMiddleware_RejectCarriesReasonAndID(t *testing.T) {
 }
 
 func TestMiddleware_NeverLogsAuthHeaderOrToken(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_NeverLogsAuthHeaderOrToken")()
 	logger, buf := jsonLogger()
 	h := Middleware(logger, "web", false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -84,6 +88,7 @@ func TestMiddleware_NeverLogsAuthHeaderOrToken(t *testing.T) {
 }
 
 func TestMiddleware_StaleSessionRejectNamesSession(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_StaleSessionRejectNamesSession")()
 	// The restart-recovery case: a POST echoing a stale Mcp-Session-Id that the
 	// server 404s. The response line must name the stale session (recovering what
 	// httplog's removed reject line carried) under the shared id.
@@ -105,6 +110,7 @@ func TestMiddleware_StaleSessionRejectNamesSession(t *testing.T) {
 }
 
 func TestID_RoundTripsThroughContext(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestID_RoundTripsThroughContext")()
 	var seen string
 	h := Middleware(slog.New(slog.DiscardHandler), "mcp-plain", false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = ID(r.Context())
@@ -116,17 +122,20 @@ func TestID_RoundTripsThroughContext(t *testing.T) {
 }
 
 func TestID_EmptyWithoutMiddleware(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestID_EmptyWithoutMiddleware")()
 	if ID(context.Background()) != "" {
 		t.Error("expected empty id when the request never passed through Middleware")
 	}
 }
 
 func TestSetRoute_NoopWithoutCell(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSetRoute_NoopWithoutCell")()
 	// Must not panic when called on a bare context (inner handler in isolation).
 	SetRoute(context.Background(), "x")
 }
 
 func TestMiddleware_PreservesFlusher(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_PreservesFlusher")()
 	flushed := false
 	h := Middleware(slog.New(slog.DiscardHandler), "mcp-oauth", false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f, ok := w.(http.Flusher); ok {
@@ -141,6 +150,7 @@ func TestMiddleware_PreservesFlusher(t *testing.T) {
 }
 
 func TestMiddleware_PreservesHijacker(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_PreservesHijacker")()
 	// The WebSocket-upgrade contract (B-31): the ResponseWriter the inner handler
 	// receives must expose http.Hijacker, or gorilla/websocket's Upgrade (a direct
 	// w.(http.Hijacker) assertion) 500s and /ws/ui + /drafts/ break. Sibling of
@@ -156,6 +166,7 @@ func TestMiddleware_PreservesHijacker(t *testing.T) {
 }
 
 func TestMiddleware_NilLoggerDoesNotPanic(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_NilLoggerDoesNotPanic")()
 	h := Middleware(nil, "web", false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 }

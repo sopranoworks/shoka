@@ -50,6 +50,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // standInEndpoint is an OpenAI-compatible chat-completions handler that replies with one
@@ -89,6 +90,7 @@ func (e *standInEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // TestGate_TheBytesThisLoopSendsAreWellFormed runs the loop against a loopback endpoint
 // and asserts the shape of every request it produced.
 func TestGate_TheBytesThisLoopSendsAreWellFormed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_TheBytesThisLoopSendsAreWellFormed")()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "doc.md"),
 		"# Doc\nfuigo installation was added to README.md on July 3, 2026.\n")

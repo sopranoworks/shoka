@@ -28,6 +28,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,6 +39,7 @@ import (
 // this asserts where the capture WOULD go without going near the live environment or the
 // filesystem outside the tree.
 func TestTheWireCaptureIsWrittenInsideTheRepository(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheWireCaptureIsWrittenInsideTheRepository")()
 	dest, err := filepath.Abs(captureDestination())
 	require.NoError(t, err)
 
@@ -81,6 +83,7 @@ func TestTheWireCaptureIsWrittenInsideTheRepository(t *testing.T) {
 // Comments are stripped before matching, as testconfig_test.go does, because the prose here
 // legitimately says what this file used to do.
 func TestTheWireCaptureRowDoesNotReachForATemporaryDirectory(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheWireCaptureRowDoesNotReachForATemporaryDirectory")()
 	const file = "librarian_wirecapture_test.go"
 	data, err := os.ReadFile(file)
 	require.NoError(t, err)

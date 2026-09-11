@@ -20,12 +20,14 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
 // TestEveryObjectElementFailsOnAResultThatDoesNotExhibitIt is the object half's standing
 // guarantee.
 func TestEveryObjectElementFailsOnAResultThatDoesNotExhibitIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryObjectElementFailsOnAResultThatDoesNotExhibitIt")()
 	total := 0
 	for _, name := range CaseNames() {
 		c := Cases[name]
@@ -65,6 +67,7 @@ func TestEveryObjectElementFailsOnAResultThatDoesNotExhibitIt(t *testing.T) {
 // check that is not looking. So one element of each failure the check has to be able to
 // tell apart is constructed here and run through the same code path the cases run through.
 func TestTheObjectCheckSeesALooseElement(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheObjectCheckSeesALooseElement")()
 	always := func(librarian.Result) bool { return true }
 	never := func(librarian.Result) bool { return false }
 	real := func(res librarian.Result) bool { return len(res.Calls) > 0 }
@@ -113,6 +116,7 @@ func TestTheObjectCheckSeesALooseElement(t *testing.T) {
 // asserted rather than read off the source, because a seventh case written tomorrow could
 // spell its own.
 func TestTheSixDeclinedElementsAreOneElement(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheSixDeclinedElementsAreOneElement")()
 	// One result of each kind, so a divergence between two spellings of the predicate
 	// would show up as a disagreement rather than having to be spotted by eye.
 	probes := []librarian.Result{

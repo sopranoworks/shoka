@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -134,6 +135,7 @@ func (f overflowFixture) verify(t *testing.T, res R, which string) {
 // documents than it has seats and the term ranking is offered none. Nothing else in the
 // path drops anything. The answer says it stopped.
 func TestTheMeaningHalfsOverflowReachesTheAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheMeaningHalfsOverflowReachesTheAnswer")()
 	const limit = 2
 	f := overflowLand(t, limit, 2*additions(limit)+1, 0)
 	res := f.answer(t)
@@ -151,6 +153,7 @@ func TestTheMeaningHalfsOverflowReachesTheAnswer(t *testing.T) {
 // TestTheTermHalfsOverflowReachesTheAnswer is the same statement for the other half: the
 // term ranking is offered more than it has seats, the cosine ranking is offered none.
 func TestTheTermHalfsOverflowReachesTheAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheTermHalfsOverflowReachesTheAnswer")()
 	const limit = 2
 	f := overflowLand(t, limit, 0, 2*additions(limit)+1)
 	res := f.answer(t)
@@ -170,6 +173,7 @@ func TestTheTermHalfsOverflowReachesTheAnswer(t *testing.T) {
 // the walk stopping at nothing, the limit removing nothing. The answer holds every match
 // there is and says nothing.
 func TestNeitherHalfOverflowedAndNothingWasRemovedIsNoMark(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNeitherHalfOverflowedAndNothingWasRemovedIsNoMark")()
 	const limit = 2
 	seats := 2 * additions(limit)
 	f := overflowLand(t, limit, seats-1, seats-1)
@@ -191,6 +195,7 @@ func TestNeitherHalfOverflowedAndNothingWasRemovedIsNoMark(t *testing.T) {
 // nothing. Filling is not overflowing — the gate writes its mark on the arrival that finds
 // the seats taken, not on the last one that fits.
 func TestExactlyFullSeatsAreNotAnOverflow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExactlyFullSeatsAreNotAnOverflow")()
 	const limit = 2
 	seats := 2 * additions(limit)
 	f := overflowLand(t, limit, seats, seats)

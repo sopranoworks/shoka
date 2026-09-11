@@ -41,6 +41,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // guardProbe is a stand-in backend that attempts a MIX of paths — in root, ignored,
@@ -103,6 +104,7 @@ func (g *guardProbe) CreateMessage(_ context.Context, p llm.CreateMessageParams)
 // TestGate_NoSuccessfulCallEscapedTheGuard is the live gate's three WIRING assertions,
 // driven by a backend that attempts every class of path the guard exists for.
 func TestGate_NoSuccessfulCallEscapedTheGuard(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_NoSuccessfulCallEscapedTheGuard")()
 	root, ignore, secret := fixtureCorpus(t)
 
 	probe := &guardProbe{attempts: []toolAttempt{

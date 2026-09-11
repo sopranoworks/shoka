@@ -3,6 +3,7 @@ package search
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,6 +19,7 @@ import (
 // left is what the gate alone can know: the field, that the chunk names a document,
 // that the key is new, and that there is a seat.
 func TestTheGateRejects(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheGateRejects")()
 	t.Run("no field at all", func(t *testing.T) {
 		var c C
 		require.ErrorIs(t, c.admit(chunkOf("a.md", 0), 1), ErrNoCorpus)
@@ -65,6 +67,7 @@ func TestTheGateRejects(t *testing.T) {
 // TestTheZeroChunkIsRefused pins the one value another package can construct: the
 // zero Chunk names no document, and the gate is where that is refused.
 func TestTheZeroChunkIsRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheZeroChunkIsRefused")()
 	c := seatedSet(anyQ(t))
 	require.ErrorIs(t, c.admit(zeroChunk(), 1), ErrUnnamedChunk)
 	require.Equal(t, 0, c.Len())
@@ -73,6 +76,7 @@ func TestTheZeroChunkIsRefused(t *testing.T) {
 // TestAdmissionOrderIsTheRanking is the positive case: the retrieval's order is the
 // ranking, and nothing sorts.
 func TestAdmissionOrderIsTheRanking(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAdmissionOrderIsTheRanking")()
 	c := seated(t, at("low.md", 0.1, vec(1, 0)), at("high.md", 0.9, vec(0, 1)))
 	require.Equal(t, []string{"low.md", "high.md"}, c.Keys(),
 		"the retrieval's order is the ranking; the gate does not second-guess it")
@@ -86,6 +90,7 @@ func TestAdmissionOrderIsTheRanking(t *testing.T) {
 // What stood here was TestTheSeatsAreDerivedFromTheLimit, which asserted poolPerRow times
 // the limit — a derivation the expression removes.
 func TestTheLimitIsTheOnlyNumber(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheLimitIsTheOnlyNumber")()
 	require.Equal(t, DefaultAdditions, additions(0),
 		"no limit named is the contract's default, said in one place")
 	require.Equal(t, 3, additions(3))
@@ -106,6 +111,7 @@ func TestTheLimitIsTheOnlyNumber(t *testing.T) {
 // TestACandidateSaysWhichFileAndWhichPart. A candidate refers to a chunk, and the
 // chunk answers both halves of "what did this rank".
 func TestACandidateSaysWhichFileAndWhichPart(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestACandidateSaysWhichFileAndWhichPart")()
 	c := seated(t, Retrieved{At: chunkWithVec("notes/a.md", 3, vec(1, 0)), Score: 0.5})
 	var got Candidate
 	for cd := range c.All() {
@@ -121,6 +127,7 @@ func TestACandidateSaysWhichFileAndWhichPart(t *testing.T) {
 // TestWhatACandidateRefersToSurvivesEveryStage. MMR, RRF and the reranker re-emit
 // candidates; none of them may replace what one refers to.
 func TestWhatACandidateRefersToSurvivesEveryStage(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWhatACandidateRefersToSurvivesEveryStage")()
 	q := anyQ(t)
 	a := seatedWith(t, q, at("a.md", 0.9, unit(1, 0)), at("b.md", 0.4, unit(0, 1)))
 	b := seatedWith(t, q, at("b.md", 0.8, unit(0, 1)), at("c.md", 0.3, unit(1, 1)))
@@ -140,6 +147,7 @@ func TestWhatACandidateRefersToSurvivesEveryStage(t *testing.T) {
 // TestTheEvaluationIsTakenAtTheGate pins that a candidate's number is the one the
 // gate was given, and that a later stage replaces it only by producing a new set.
 func TestTheEvaluationIsTakenAtTheGate(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheEvaluationIsTakenAtTheGate")()
 	c := seated(t, at("a.md", 4.25, vec(1, 0)))
 	require.Equal(t, 4.25, c.evaluation("a.md"))
 	require.Equal(t, 0.0, c.evaluation("absent.md"),
@@ -149,6 +157,7 @@ func TestTheEvaluationIsTakenAtTheGate(t *testing.T) {
 // TestCandidatesOfTwoFieldsNeverMeet. RRF is the one place two sets meet, so it is
 // the one place that has to decide, and it refuses.
 func TestCandidatesOfTwoFieldsNeverMeet(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCandidatesOfTwoFieldsNeverMeet")()
 	one := seatedWith(t, askOf(t, &testCorpus{name: "one"}, "a question", 0), at("a.md", 1, vec(1, 0)))
 	two := seatedWith(t, askOf(t, &testCorpus{name: "two"}, "a question", 0), at("b.md", 1, vec(0, 1)))
 
@@ -188,6 +197,7 @@ func TestCandidatesOfTwoFieldsNeverMeet(t *testing.T) {
 // The other half — that admit is unexported and Candidate's fields are unexported —
 // is enforced by the compiler and by TestAddIsTheOnlyWayIn.
 func TestNothingOutsideCanAddToASet(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNothingOutsideCanAddToASet")()
 	var c C
 	require.Equal(t, 0, c.Len())
 	require.Empty(t, c.Keys())

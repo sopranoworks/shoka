@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -50,6 +51,7 @@ func redQuestions(c *GenCorpus) (factorial, controls []GenQuestion) {
 // to `whole`, so the factorial has six cells, and generating eight would report two pairs of
 // indistinguishable cells as if they were different conditions.
 func TestGenRed_SixCellsNotEight(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRed_SixCellsNotEight")()
 	c, err := Generate(redTestSpec())
 	require.NoError(t, err)
 
@@ -79,6 +81,7 @@ func TestGenRed_SixCellsNotEight(t *testing.T) {
 // from a string-deduplication test: several CORRECT documents saying the same thing in
 // DIFFERENT words.
 func TestGenRed_DuplicatesAreParaphrasesNotCopies(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRed_DuplicatesAreParaphrasesNotCopies")()
 	spec := redTestSpec()
 	c, err := Generate(spec)
 	require.NoError(t, err)
@@ -125,6 +128,7 @@ func TestGenRed_DuplicatesAreParaphrasesNotCopies(t *testing.T) {
 // carries both facts, a single seat answers and the seat budget never binds — the whole
 // experiment would be measuring nothing.
 func TestGenRed_SplitMeansNoSingleDocumentAnswers(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRed_SplitMeansNoSingleDocumentAnswers")()
 	c, err := Generate(redTestSpec())
 	require.NoError(t, err)
 
@@ -170,6 +174,7 @@ func TestGenRed_SplitMeansNoSingleDocumentAnswers(t *testing.T) {
 // What the generator controls is whether the complement carries the question's own words;
 // where that lands is measured, not set. So the check here is on the WORDING.
 func TestGenRed_ProximityIsAWordingProperty(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRed_ProximityIsAWordingProperty")()
 	c, err := Generate(redTestSpec())
 	require.NoError(t, err)
 	byPath := map[string]GenDocument{}
@@ -207,6 +212,7 @@ func TestGenRed_ProximityIsAWordingProperty(t *testing.T) {
 // difference smaller than it is not a finding, so the controls must genuinely lack the
 // condition.
 func TestGenRed_ControlsCarryNoStructure(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRed_ControlsCarryNoStructure")()
 	c, err := Generate(redTestSpec())
 	require.NoError(t, err)
 	_, controls := redQuestions(c)
@@ -235,6 +241,7 @@ func TestGenRed_ControlsCarryNoStructure(t *testing.T) {
 // byte-identically, which they only do if no qualifier is minted from the shared word table
 // when the factorial is off.
 func TestGenRed_ASpecWithoutTheAxesIsUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRed_ASpecWithoutTheAxesIsUnchanged")()
 	spec := DefaultSpec()
 	spec.Seed = 0x51EED01
 	spec.Documents = 400
@@ -274,6 +281,7 @@ func TestGenRed_ASpecWithoutTheAxesIsUnchanged(t *testing.T) {
 // TestGenRed_ARejectedSpecIsRejectedEarly — a `duplicated` level with one document is
 // `single` under another name and would be reported as a measured difference of zero.
 func TestGenRed_ARejectedSpecIsRejectedEarly(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRed_ARejectedSpecIsRejectedEarly")()
 	spec := redTestSpec()
 	spec.RedundancyDuplicates = 1
 	_, err := Generate(spec)
@@ -295,6 +303,7 @@ func TestGenRed_ARejectedSpecIsRejectedEarly(t *testing.T) {
 
 // TestGenRed_TheSameSeedRebuildsTheSameCorpus — every number is keyed to a seed.
 func TestGenRed_TheSameSeedRebuildsTheSameCorpus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRed_TheSameSeedRebuildsTheSameCorpus")()
 	a, err := Generate(redTestSpec())
 	require.NoError(t, err)
 	b, err := Generate(redTestSpec())
@@ -329,6 +338,7 @@ func redExtremeSpec() Spec {
 // copies really are copies. Different filler sentences or different dates would make this the
 // paraphrase condition under another name, and the run would answer a question nobody asked.
 func TestGenRed_IdenticalCopiesAreByteIdentical(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRed_IdenticalCopiesAreByteIdentical")()
 	spec := redExtremeSpec()
 	c, err := Generate(spec)
 	require.NoError(t, err)
@@ -371,6 +381,7 @@ func TestGenRed_IdenticalCopiesAreByteIdentical(t *testing.T) {
 // TestGenRed_ExtremeSpecIsRejectedWhenNotExtreme — a copy count at or below the seat budget
 // would generate a corpus and report a cell whose premise the corpus does not carry.
 func TestGenRed_ExtremeSpecIsRejectedWhenNotExtreme(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRed_ExtremeSpecIsRejectedWhenNotExtreme")()
 	spec := redExtremeSpec()
 	spec.RedundancyIdenticalCopies = redSeatCount
 	_, err := Generate(spec)
@@ -384,6 +395,7 @@ func TestGenRed_ExtremeSpecIsRejectedWhenNotExtreme(t *testing.T) {
 // subject's document. A "foreign" host still titled and named after the subject would be the
 // `own` level under a second name, and the cell comparison would be measuring nothing.
 func TestGenRed_ForeignHostIsForeign(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRed_ForeignHostIsForeign")()
 	s := redTestSpec()
 	s.Seed = 0xF0BE19
 	s.RedundancyDuplication = []string{RedDupSingle}
@@ -435,6 +447,7 @@ func TestGenRed_ForeignHostIsForeign(t *testing.T) {
 // TestGenRed_DecoysCompeteWithoutAnswering — a decoy that carried the complement's value
 // would be a second complement, and the cell would report one document where it has two.
 func TestGenRed_DecoysCompeteWithoutAnswering(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRed_DecoysCompeteWithoutAnswering")()
 	s := redTestSpec()
 	s.Seed = 0xDEC0
 	s.RedundancyDuplication = []string{RedDupSingle}
@@ -466,6 +479,7 @@ func TestGenRed_DecoysCompeteWithoutAnswering(t *testing.T) {
 // TestGenRed_FillerDilutesWithoutMovingTheFact — the dilution knob must grow the document
 // around the statement and leave the statement alone.
 func TestGenRed_FillerDilutesWithoutMovingTheFact(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenRed_FillerDilutesWithoutMovingTheFact")()
 	base := redTestSpec()
 	base.Seed = 0xF111E5
 	base.RedundancyDuplication = []string{RedDupSingle}

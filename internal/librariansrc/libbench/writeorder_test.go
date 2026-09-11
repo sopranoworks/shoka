@@ -5,6 +5,7 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -44,6 +45,7 @@ func buildOrder(t *testing.T, name string) []string {
 var hermeticCases = []string{"smoke", "harmony-exercise", "synthesis-6doc"}
 
 func TestCaseBuildOrderIsDetermined(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCaseBuildOrderIsDetermined")()
 	const rounds = 8
 	for _, name := range hermeticCases {
 		first := buildOrder(t, name)
@@ -60,6 +62,7 @@ func TestCaseBuildOrderIsDetermined(t *testing.T) {
 // write their planted documents through. A map big enough that Go's randomisation
 // cannot coincide with path order by luck.
 func TestWriteAllIsPathOrdered(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWriteAllIsPathOrdered")()
 	files := map[string]string{}
 	var want []string
 	for _, p := range []string{
@@ -80,6 +83,7 @@ func TestWriteAllIsPathOrdered(t *testing.T) {
 // TestCaseNamesAreSorted pins the registry listing, which is walked out of a map and
 // reaches a help screen and a report.
 func TestCaseNamesAreSorted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCaseNamesAreSorted")()
 	for i := 0; i < 8; i++ {
 		got := CaseNames()
 		want := append([]string(nil), got...)

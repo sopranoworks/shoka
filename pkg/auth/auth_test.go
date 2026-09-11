@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -42,6 +43,7 @@ func serveMiddlewareWS(a *Authenticator, r *http.Request) int {
 }
 
 func TestDisabledAllowsMissingToken(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDisabledAllowsMissingToken")()
 	a := New(Config{Enabled: false})
 	if !a.Authenticate(newReq("", "", "")) {
 		t.Fatal("disabled authenticator should allow requests without a token")
@@ -52,6 +54,7 @@ func TestDisabledAllowsMissingToken(t *testing.T) {
 }
 
 func TestEnabledMissingTokenRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEnabledMissingTokenRejected")()
 	a := New(Config{Enabled: true, Tokens: []string{"secret"}})
 	if code := serveMiddleware(a, newReq("", "", "")); code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 for missing token, got %d", code)
@@ -59,6 +62,7 @@ func TestEnabledMissingTokenRejected(t *testing.T) {
 }
 
 func TestEnabledUnknownTokenRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEnabledUnknownTokenRejected")()
 	a := New(Config{Enabled: true, Tokens: []string{"secret"}})
 	if code := serveMiddleware(a, newReq("Bearer wrong", "", "")); code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 for unknown token, got %d", code)
@@ -66,6 +70,7 @@ func TestEnabledUnknownTokenRejected(t *testing.T) {
 }
 
 func TestEnabledValidTokenHeaderAccepted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEnabledValidTokenHeaderAccepted")()
 	a := New(Config{Enabled: true, Tokens: []string{"secret", "second"}})
 	if code := serveMiddleware(a, newReq("Bearer second", "", "")); code != http.StatusOK {
 		t.Fatalf("expected 200 for valid token, got %d", code)
@@ -75,6 +80,7 @@ func TestEnabledValidTokenHeaderAccepted(t *testing.T) {
 // Browsers cannot set an Authorization header on a WebSocket handshake, so the
 // token is accepted via a `token` query parameter on the WS middleware only.
 func TestEnabledValidTokenQueryParamAcceptedOnWS(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEnabledValidTokenQueryParamAcceptedOnWS")()
 	a := New(Config{Enabled: true, Tokens: []string{"secret"}})
 	if code := serveMiddlewareWS(a, newReq("", "token=secret", "")); code != http.StatusOK {
 		t.Fatalf("expected 200 for valid token via query param on WS middleware, got %d", code)
@@ -83,6 +89,7 @@ func TestEnabledValidTokenQueryParamAcceptedOnWS(t *testing.T) {
 
 // F1: the header-only Middleware (MCP/SSE) must NOT honor a query-param token.
 func TestQueryParamRejectedByHeaderOnlyMiddleware(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestQueryParamRejectedByHeaderOnlyMiddleware")()
 	a := New(Config{Enabled: true, Tokens: []string{"secret"}})
 	if code := serveMiddleware(a, newReq("", "token=secret", "")); code != http.StatusUnauthorized {
 		t.Fatalf("expected 401: query token must not authenticate on header-only middleware, got %d", code)
@@ -94,6 +101,7 @@ func TestQueryParamRejectedByHeaderOnlyMiddleware(t *testing.T) {
 }
 
 func TestTokenOfDifferentLengthRejected(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTokenOfDifferentLengthRejected")()
 	a := New(Config{Enabled: true, Tokens: []string{"secret"}})
 	if a.Authenticate(newReq("Bearer secretlonger", "", "")) {
 		t.Fatal("longer token must be rejected")
@@ -116,6 +124,7 @@ func serveChallenge(a *Authenticator, r *http.Request) (int, string) {
 // When OAuth discovery is wired, the 401 challenge carries the resource_metadata
 // parameter so a client can discover the authorization server (RFC 9728 §5.1).
 func TestChallengeCarriesResourceMetadataWhenConfigured(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestChallengeCarriesResourceMetadataWhenConfigured")()
 	const prm = "https://public.example/.well-known/oauth-protected-resource/mcp"
 	a := New(Config{
 		Enabled:             true,
@@ -135,6 +144,7 @@ func TestChallengeCarriesResourceMetadataWhenConfigured(t *testing.T) {
 // Without OAuth discovery the challenge stays the bare bearer it has always been —
 // byte-for-byte unchanged.
 func TestChallengeBareBearerWhenNotConfigured(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestChallengeBareBearerWhenNotConfigured")()
 	a := New(Config{Enabled: true, Tokens: []string{"secret"}})
 	_, hdr := serveChallenge(a, newReq("", "", ""))
 	if hdr != "Bearer" {
@@ -143,6 +153,7 @@ func TestChallengeBareBearerWhenNotConfigured(t *testing.T) {
 }
 
 func TestOriginAllowedWhenDisabled(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOriginAllowedWhenDisabled")()
 	a := New(Config{Enabled: false})
 	if !a.OriginAllowed(newReq("", "", "")) {
 		t.Fatal("disabled authenticator should allow any origin")
@@ -150,6 +161,7 @@ func TestOriginAllowedWhenDisabled(t *testing.T) {
 }
 
 func TestOriginRestrictedWhenEnabled(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOriginRestrictedWhenEnabled")()
 	a := New(Config{
 		Enabled:        true,
 		Tokens:         []string{"x"},
@@ -169,6 +181,7 @@ func TestOriginRestrictedWhenEnabled(t *testing.T) {
 // --- OAuth token enforcement (B-39 (b)) -------------------------------------
 
 func TestMiddleware_OAuthEnforcement_RejectsAbsentAndInvalid(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_OAuthEnforcement_RejectsAbsentAndInvalid")()
 	a := New(Config{
 		ValidateToken: func(token string) (Principal, RejectReason, bool) {
 			if token == "good" {
@@ -203,6 +216,7 @@ func TestMiddleware_OAuthEnforcement_RejectsAbsentAndInvalid(t *testing.T) {
 }
 
 func TestMiddleware_OAuthEnforcement_AcceptsAndAttachesPrincipal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_OAuthEnforcement_AcceptsAndAttachesPrincipal")()
 	a := New(Config{
 		ValidateToken: func(token string) (Principal, RejectReason, bool) {
 			if token == "good" {
@@ -229,6 +243,7 @@ func TestMiddleware_OAuthEnforcement_AcceptsAndAttachesPrincipal(t *testing.T) {
 // OAuth enforcement supersedes static-bearer: a valid static token is NOT
 // accepted when an OAuth validator is present; only a valid OAuth token is.
 func TestMiddleware_OAuthSupersedesStaticBearer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMiddleware_OAuthSupersedesStaticBearer")()
 	a := New(Config{
 		Enabled: true,
 		Tokens:  []string{"static-secret"},

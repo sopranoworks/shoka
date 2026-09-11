@@ -1,6 +1,7 @@
 package archlint
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -32,6 +33,7 @@ const judgeInstaller = "SetRerankJudge"
 // that the stage works when a judge is installed. What has to be observed is that
 // somebody in PRODUCTION code installs one, which is a fact about the source.
 func TestTheRankingsJudgeIsInstalledByProductionCode(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRankingsJudgeIsInstalledByProductionCode")()
 	root := moduleRoot(t)
 	callers := scanCallsTo(t, root, judgeInstaller)
 	var production []string
@@ -98,6 +100,7 @@ var sortAllowlist = map[string]string{
 // permutes nothing — and neither would have been caught by this rule. It catches the shape
 // that has not happened yet.
 func TestNoConsumerSortsWhatItWasGiven(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoConsumerSortsWhatItWasGiven")()
 	root := moduleRoot(t)
 	for _, pkg := range consumerPackages {
 		for _, found := range scanSortCalls(t, filepath.Join(root, pkg), root) {

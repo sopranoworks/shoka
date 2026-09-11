@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"testing"
 )
 
@@ -15,6 +16,7 @@ import (
 // verification names, through the exact Write(...,*string) signature the handler
 // calls.
 func TestWriteFile_OverwritesExistingPath_B68(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWriteFile_OverwritesExistingPath_B68")()
 	s := newTestStorage(t) // git-inits ns/proj
 	ctx := context.Background()
 	const path = "doc.md"

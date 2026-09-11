@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/internal/storage/index"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,6 +27,7 @@ func idxRecord(t *testing.T, s *FSGitStorage, ns, proj, rel string) (index.Index
 }
 
 func TestIndexUpdate_WriteTracksTheRecord(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexUpdate_WriteTracksTheRecord")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 
@@ -38,6 +40,7 @@ func TestIndexUpdate_WriteTracksTheRecord(t *testing.T) {
 }
 
 func TestIndexUpdate_DeleteRemovesTheRecord(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexUpdate_DeleteRemovesTheRecord")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "x", nil)
@@ -53,6 +56,7 @@ func TestIndexUpdate_DeleteRemovesTheRecord(t *testing.T) {
 }
 
 func TestIndexUpdate_MoveDisownsSourceAdoptsDest(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexUpdate_MoveDisownsSourceAdoptsDest")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "src.md", "body", nil)
@@ -72,6 +76,7 @@ func TestIndexUpdate_MoveDisownsSourceAdoptsDest(t *testing.T) {
 // A corrupt index.db makes every indexFor fail, but the write still succeeds and
 // the working tree/catalog are intact. The failure is counted, not surfaced.
 func TestIndexUpdate_FailureNeverFailsTheWrite(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexUpdate_FailureNeverFailsTheWrite")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 
@@ -96,6 +101,7 @@ func TestIndexUpdate_FailureNeverFailsTheWrite(t *testing.T) {
 // The catalog op runs and is authoritative even when the index update fails: with
 // the index corrupt, list_files (catalog-backed) still shows the written file.
 func TestIndexUpdate_CatalogStaysAuthoritativeWhenIndexBroken(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexUpdate_CatalogStaysAuthoritativeWhenIndexBroken")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	require.NoError(t, os.WriteFile(s.indexPath("ns", "proj"), []byte("garbage"), 0o600))
@@ -111,6 +117,7 @@ func TestIndexUpdate_CatalogStaysAuthoritativeWhenIndexBroken(t *testing.T) {
 // TestIndexUpdate_WriteStoresBigrams (I2 §3.2) — the write hook derives the file's
 // full-text bigram set from the content it already carries, matching index.Bigrams.
 func TestIndexUpdate_WriteStoresBigrams(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexUpdate_WriteStoresBigrams")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", "hello world", nil)

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 )
@@ -140,6 +141,7 @@ const goldenOneChunkSnapshot = `#0 [0,3) b[0,24) fm=true closed=false 3533581b11
 `
 
 func TestSplitHeadingsGolden(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSplitHeadingsGolden")()
 	if RuleVersion != wantRuleVersion {
 		t.Fatalf("RuleVersion=%d but the golden snapshot corresponds to %d — update the "+
 			"snapshot and wantRuleVersion together, or revert the version", RuleVersion, wantRuleVersion)
@@ -157,6 +159,7 @@ func TestSplitHeadingsGolden(t *testing.T) {
 }
 
 func TestSplitHeadingsBehavior(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSplitHeadingsBehavior")()
 	chunks := SplitHeadings(goldenFixture)
 
 	// Frontmatter is chunk 0.
@@ -220,6 +223,7 @@ func TestSplitHeadingsBehavior(t *testing.T) {
 // divided; a document that is frontmatter only is not divided; a document of two chunks
 // keeps them however large.
 func TestOneChunkIsDividedAtParagraphs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOneChunkIsDividedAtParagraphs")()
 	chunks := SplitHeadings(goldenOneChunkFixture)
 	if len(chunks) < 4 || !chunks[0].IsFrontmatter {
 		t.Fatalf("the one-chunk fixture yielded %d chunks", len(chunks))
@@ -253,6 +257,7 @@ func TestOneChunkIsDividedAtParagraphs(t *testing.T) {
 }
 
 func TestSplitHeadingsEmpty(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSplitHeadingsEmpty")()
 	if SplitHeadings("") != nil {
 		t.Errorf("empty content must yield nil")
 	}

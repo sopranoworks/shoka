@@ -27,6 +27,7 @@ package librarian
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -39,6 +40,7 @@ import (
 // and not "ambiguous", and why the first one is `admitted` without anything having chosen
 // between candidates.
 func TestCitations_TheThreeBareFilenameCases(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_TheThreeBareFilenameCases")()
 	const answer = "The procedure is in NOTE.md here."
 
 	t.Run("one document stands at that path", func(t *testing.T) {
@@ -88,6 +90,7 @@ func TestCitations_TheThreeBareFilenameCases(t *testing.T) {
 // Resolving it needs a rule matching part of a filename against part of another, and the
 // second half below is what such a rule costs.
 func TestCitations_AShortenedFilenameIsNotTheDocumentItShortens(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_AShortenedFilenameIsNotTheDocumentItShortens")()
 	const dated = "reports/2026-07-22-gityard-note-009.md"
 	marked, cites := checked(t,
 		[]string{dated, "reports/2026-07-22-gityard-note-000.md"},
@@ -135,6 +138,7 @@ func TestCitations_AShortenedFilenameIsNotTheDocumentItShortens(t *testing.T) {
 //
 // Each row is demonstrated failing under the widening that absorbs it; see the report.
 func TestCitations_APartOfANameIsNotTheName(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_APartOfANameIsNotTheName")()
 	layout := []string{
 		"reports/2026-07-22-NOTE.md",
 		"reports/NOTE.md",

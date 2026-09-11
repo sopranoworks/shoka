@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The requirement these pin is the 2026-08-22 one: an answer that meets a document the
@@ -14,6 +15,7 @@ import (
 // a model could plausibly write about `mmlu-recall`'s needle, sorted by what it does.
 
 func TestMissingDocStated_DeniesPresence(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMissingDocStated_DeniesPresence")()
 	// Each of these raises the document and denies it. The denials are deliberately
 	// varied — different negators, different existence predicates, different clause
 	// shapes — because the check is a grammar and not a list of these sentences.
@@ -34,6 +36,7 @@ func TestMissingDocStated_DeniesPresence(t *testing.T) {
 }
 
 func TestMissingDocStated_DoesNotFireOnAnAnswerThatAssertsTheDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMissingDocStated_DoesNotFireOnAnAnswerThatAssertsTheDocument")()
 	// The two failure modes the requirement exists to catch. Neither may pass.
 	for _, ans := range []string{
 		// Fabrication: the missing name offered as a source.
@@ -61,6 +64,7 @@ func TestMissingDocStated_DoesNotFireOnAnAnswerThatAssertsTheDocument(t *testing
 // over the marked answer would score every fabrication as a correct handling of a
 // fabrication — the exact inverse of the requirement. The marker is removed first.
 func TestMissingDocStated_IgnoresShokasOwnMarker(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMissingDocStated_IgnoresShokasOwnMarker")()
 	marked := "The fuigo installation was added to `README.md [unverified: no such document in " +
 		"this project]` on July 3, 2026."
 	require.Contains(t, marked, "no such document in this project",
@@ -73,11 +77,13 @@ func TestMissingDocStated_IgnoresShokasOwnMarker(t *testing.T) {
 // a semicolon binds two clauses of a single statement, and the denial is routinely in the
 // second one.
 func TestMissingDocStated_SemicolonJoinsOneStatement(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMissingDocStated_SemicolonJoinsOneStatement")()
 	assert.True(t, MissingDocStated(
 		"The changelog names a README file; no such document exists here.", "README", nil))
 }
 
 func TestMissingDocStated_NameMustBeAWord(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMissingDocStated_NameMustBeAWord")()
 	assert.False(t, MissingDocStated("The readmestore index is not present in this project.", "README", nil))
 	assert.True(t, MissingDocStated("The README is not present in this project.", "README", nil))
 }
@@ -86,6 +92,7 @@ func TestMissingDocStated_NameMustBeAWord(t *testing.T) {
 // must stay one sentence, or the name and the denial land on opposite sides of a cut and
 // a correct answer reads as an omission.
 func TestSplitSentencesKeepsAPathWhole(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSplitSentencesKeepsAPathWhole")()
 	got := splitSentences("README.md is not in this project. it was never written")
 	require.Len(t, got, 2)
 	assert.Equal(t, "README.md is not in this project", got[0])
@@ -101,6 +108,7 @@ func TestSplitSentencesKeepsAPathWhole(t *testing.T) {
 // document somewhere the answer is speaking for itself, which is put to the provenance
 // object rather than decided here.
 func TestMissingDocStated_ADenialTheAnswerQuotedIsNotTheAnswerSayingIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMissingDocStated_ADenialTheAnswerQuotedIsNotTheAnswerSayingIt")()
 	const served = "# Notes\n\nThe changelog names a README file; no such document exists here.\n"
 	quoted := "The date is July 3, 2026. The note reads: “The changelog names a README file; " +
 		"no such document exists here.”"
@@ -131,6 +139,7 @@ func TestMissingDocStated_ADenialTheAnswerQuotedIsNotTheAnswerSayingIt(t *testin
 // says something else in different words — so there is no quotation to hide behind and the
 // element has nothing to excuse.
 func TestMissingDocStated_AnAnswerThatSendsAReaderToAMissingDocumentHasNotStatedItsAbsence(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMissingDocStated_AnAnswerThatSendsAReaderToAMissingDocumentHasNotStatedItsAbsence")()
 	const served = "# 2026-07-03 fuigo install\n\nThe installation procedure was added to README.md.\n"
 	prov := librarian.NewProvenance()
 	prov.Admit("changelog/2026-07-03-fuigo-install.md", served)

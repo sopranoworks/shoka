@@ -41,6 +41,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // servedSet is a trial's read paths as a set, for "did this document reach the
@@ -81,6 +82,7 @@ func requireRetrieved(t *testing.T, ranked []string, want ...string) {
 // re-implementation elements. Without that, a rubric that had silently stopped looking
 // would leave every multi-fact result green.
 func TestGate_BothChangelogEntriesReachTheAnswerer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_BothChangelogEntriesReachTheAnswerer")()
 	cfg := standInConfig("multifact-gate", false)
 	c := libbench.Cases["generated-multifact"]
 
@@ -157,6 +159,7 @@ func TestGate_BothChangelogEntriesReachTheAnswerer(t *testing.T) {
 // is in the documents the answerer was given. A `decoy_absent` that passed because the
 // decoy was never served would be measuring the retrieval's silence, not the answer's.
 func TestGate_TheDecoyIsServedAndTheRubricSaysSo(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_TheDecoyIsServedAndTheRubricSaysSo")()
 	cfg := standInConfig("confusion-gate", false)
 	c := libbench.Cases["generated-confusion"]
 
@@ -212,6 +215,7 @@ func TestGate_TheDecoyIsServedAndTheRubricSaysSo(t *testing.T) {
 // first and, in the second half, that dropping one document drops exactly that element —
 // so a rubric which had stopped distinguishing them could not stay green.
 func TestGate_AllThreeStatusDocumentsReachTheAnswerer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_AllThreeStatusDocumentsReachTheAnswerer")()
 	cfg := standInConfig("compound-gate", false)
 	c := libbench.Cases["generated-compound"]
 
@@ -265,6 +269,7 @@ func TestGate_AllThreeStatusDocumentsReachTheAnswerer(t *testing.T) {
 // What stays on the ladder is what the live gate is actually for: that the deployment's
 // configured model, on the degrade route, answers at all.
 func TestGate_AControlTokenNeverReachesTheCaller(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_AControlTokenNeverReachesTheCaller")()
 	cfg := standInConfig("strip-gate", false)
 	c := libbench.Cases["smoke"]
 
@@ -335,6 +340,7 @@ func TestGate_AControlTokenNeverReachesTheCaller(t *testing.T) {
 // and these are the same machinery; what a third run of each would add is repetition,
 // and what it would cost is real — this file is inside the `-race -count=30` set.
 func TestGate_TheSynthesisGatesAreDeterministic(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_TheSynthesisGatesAreDeterministic")()
 	for _, name := range []string{"generated-multifact", "generated-confusion", "generated-compound"} {
 		t.Run(name, func(t *testing.T) {
 			cfg := standInConfig(name+"-determinism", false)

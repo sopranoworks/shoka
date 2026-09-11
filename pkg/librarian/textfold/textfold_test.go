@@ -10,6 +10,7 @@ package textfold
 // Two of them assert the opposite of what they used to, and each says so at its head.
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 )
@@ -34,6 +35,7 @@ import (
 // list and a citation checker's dash list are two questions. They are one question, and the
 // answer is Unicode's — see IsDash.
 func TestTheDashFamilyIsWhatItIsAndNothingElse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDashFamilyIsWhatItIsAndNothingElse")()
 	for _, c := range []struct{ in, why string }{
 		{"‐", "U+2010 HYPHEN"},
 		{"‑", "U+2011 NON-BREAKING HYPHEN — the one this model actually types"},
@@ -88,6 +90,7 @@ func TestTheDashFamilyIsWhatItIsAndNothingElse(t *testing.T) {
 //
 // The exclusions below are NOT counts. Each is a statement about what the character is.
 func TestTheQuoteFamilyIsWhatItIsAndNothingElse(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheQuoteFamilyIsWhatItIsAndNothingElse")()
 	for _, c := range []struct{ in, want, why string }{
 		{"a‘b", "a'b", "U+2018 LEFT SINGLE QUOTATION MARK"},
 		{"a’b", "a'b", "U+2019 RIGHT SINGLE QUOTATION MARK — the one this model types"},
@@ -148,6 +151,7 @@ func TestTheQuoteFamilyIsWhatItIsAndNothingElse(t *testing.T) {
 // equality holds only because no rune is in both families — which is asserted here rather
 // than assumed, so that adding a rune to one family and forgetting the other cannot pass.
 func TestTheTwoFoldsAreOnePass(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheTwoFoldsAreOnePass")()
 	for _, s := range []string{
 		"", "nothing to fold",
 		"out‑of‑memory", "‘quoted’ and —dashed—", "it isn’t a “bare” repo",
@@ -168,6 +172,7 @@ func TestTheTwoFoldsAreOnePass(t *testing.T) {
 // are one rule. provenance.go walks a document rune by rune with FoldRune and folds the
 // window with a string fold; if the two disagreed, a quotation would stop reproducing.
 func TestTheRuneFoldAndTheStringFoldAgree(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRuneFoldAndTheStringFoldAgree")()
 	for r := rune(0); r < 0xFFFF; r++ {
 		var want rune
 		switch {
@@ -202,6 +207,7 @@ func TestTheRuneFoldAndTheStringFoldAgree(t *testing.T) {
 // would satisfy the first half alone — the same shape as the break that got past two
 // positive assertions in the previous sweep.
 func TestTheNeedleIsFoldedByTheHaystack(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheNeedleIsFoldedByTheHaystack")()
 	// The answer is typed the way this model types; the alternative is the ASCII spelling
 	// a case file carries.
 	answer := "The revert was applied because out‑of‑memory crashes appeared on 2026‑07‑06."
@@ -249,6 +255,7 @@ func TestTheNeedleIsFoldedByTheHaystack(t *testing.T) {
 // literals — so dropping its spaces would stop "out of memory", "rolled back" and "phase 2"
 // matching anything at all.
 func TestLowerKeepsWhatLooseDrops(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLowerKeepsWhatLooseDrops")()
 	const s = "The **build** ran out of memory."
 	if got := Lower(s).String(); got != "the **build** ran out of memory." {
 		t.Errorf("Lower(%q) = %q; it folds and lowercases, it does not drop", s, got)
@@ -266,6 +273,7 @@ func TestLowerKeepsWhatLooseDrops(t *testing.T) {
 // The measured case: a window carrying U+202F inside a date, U+2019 for an apostrophe and a
 // paragraph break rendered as one space, against a document holding ASCII throughout.
 func TestAQuotationIsFoldedAndTheDocumentIsNot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAQuotationIsFoldedAndTheDocumentIsNot")()
 	const document = "The migration completed on July 3, 2026.\n\nIt isn't finished yet, the team said."
 	for _, window := range []string{
 		"completed on July 3, 2026",
@@ -297,6 +305,7 @@ func TestAQuotationIsFoldedAndTheDocumentIsNot(t *testing.T) {
 // asked about a string the corpus does not contain and a correct citation was reported as a
 // fabrication. The fold is now what constructs the value Ext is a method on.
 func TestAWrittenPathIsFoldedBeforeItsExtensionIsTaken(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAWrittenPathIsFoldedBeforeItsExtensionIsTaken")()
 	for _, c := range []struct{ in, path, ext string }{
 		{"changelog/2026-07-06-scoring-revert.md", "changelog/2026-07-06-scoring-revert.md", "md"},
 		{"changelog/2026‑07‑06‑scoring‑revert.md", "changelog/2026-07-06-scoring-revert.md", "md"},
@@ -322,6 +331,7 @@ func TestAWrittenPathIsFoldedBeforeItsExtensionIsTaken(t *testing.T) {
 
 // TestProseFindsPathTokensAndSplitsOnlyWhereItShould pins the tokenizer in both directions.
 func TestProseFindsPathTokensAndSplitsOnlyWhereItShould(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProseFindsPathTokensAndSplitsOnlyWhereItShould")()
 	const answer = "See `changelog/a‑b‑c.md` and docs/OPERATIONS.md—then stop."
 	p := PathsIn(answer)
 

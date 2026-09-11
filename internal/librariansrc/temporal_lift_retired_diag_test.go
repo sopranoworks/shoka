@@ -66,6 +66,7 @@ package librariansrc_test
 //	  -run TestTemporalScaleRequiresALift -v -count=1 -timeout 20m
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -80,6 +81,7 @@ var temporalScaleRan atomic.Bool
 // something surfaces it on the strength of its date. See this file's header for why that is
 // no longer something the path is asked to do.
 func TestTemporalScaleRequiresALift(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTemporalScaleRequiresALift")()
 	if os.Getenv("SHOKA_TEMPORAL_LIFT") != "1" {
 		t.Skip("retired 2026-08-25: temporal-scale requires a date-weighted lift, which was rejected " +
 			"(shoka/maintenance/reports/2026-08-25-recency-weighting-rejected.md). " +

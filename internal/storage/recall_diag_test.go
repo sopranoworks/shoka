@@ -21,6 +21,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/document"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,6 +36,7 @@ func recallEnv(key, def string) string {
 // best-chunk cosine with NO floor and NO truncation, so the target's true rank
 // and score are visible even when the production floor would have dropped it.
 func TestRecallDiag_RankAndScore(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRecallDiag_RankAndScore")()
 	base := os.Getenv("SHOKA_RECALL_CORPUS")
 	if base == "" {
 		t.Skip("SHOKA_RECALL_CORPUS unset — diagnostic harness, not part of the gate")
@@ -165,6 +167,7 @@ const vectorDiagLimit = 5
 // TestRecallDiag_HybridComparison is §1.2: does search_files' hybrid path do
 // better on the same queries than the librarian's own merge?
 func TestRecallDiag_HybridComparison(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRecallDiag_HybridComparison")()
 	base := os.Getenv("SHOKA_RECALL_CORPUS")
 	if base == "" {
 		t.Skip("SHOKA_RECALL_CORPUS unset — diagnostic harness, not part of the gate")

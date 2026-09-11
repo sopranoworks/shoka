@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -82,6 +83,7 @@ var open3 = []bool{false, false, false}
 // the head excerpt every one-index chunk over the cap has always had — and the
 // neighbours, whatever they scored, are not considered.
 func TestExcerpt_TheWinnerAloneWhenItFillsTheCap(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExcerpt_TheWinnerAloneWhenItFillsTheCap")()
 	long := strings.Repeat("灯台の記録。", 70) // 420 runes
 	l := layout(t, "a.md", open3, []string{"前。"}, []string{long}, []string{"後。"})
 	parts, win := l.met(t, 0.9, 1, 0.9)
@@ -101,6 +103,7 @@ func TestExcerpt_TheWinnerAloneWhenItFillsTheCap(t *testing.T) {
 // one that scored higher is taken — in either direction — and the cap then bounds how
 // far, cutting the side just extended.
 func TestExcerpt_TakesTheHigherScoringSide(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExcerpt_TakesTheHigherScoringSide")()
 	l := layout(t, "a.md", open3, []string{"AAAA."}, []string{"BBBB."}, []string{"CCCC."})
 
 	parts, win := l.met(t, 0.8, 1, 0.5)
@@ -125,6 +128,7 @@ func TestExcerpt_TakesTheHigherScoringSide(t *testing.T) {
 // TestExcerpt_ForwardOnATie: equal scores go forward, so the excerpt is reproducible
 // from the chunk and the question alone, as the representative is.
 func TestExcerpt_ForwardOnATie(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExcerpt_ForwardOnATie")()
 	l := layout(t, "a.md", open3, []string{"AAAA."}, []string{"BBBB."}, []string{"CCCC."})
 	parts, win := l.met(t, 0.7, 1, 0.7)
 	require.Equal(t, "BBBB.\nCCCC.", win.Excerpt(l.doc, parts, 11))
@@ -134,6 +138,7 @@ func TestExcerpt_ForwardOnATie(t *testing.T) {
 // last no forward one; the side that exists is taken whatever it scored, and a file of
 // one index is that index. No clause names the end.
 func TestExcerpt_AnEndIsNoCandidate(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExcerpt_AnEndIsNoCandidate")()
 	l := layout(t, "a.md", open3, []string{"AAAA."}, []string{"BBBB."}, []string{"CCCC."})
 	parts, win := l.met(t, 1, 0.1, 0.1)
 	require.Equal(t, "AAAA.\nBBBB.", win.Excerpt(l.doc, parts, 11), "the first index grows forward, its only side")
@@ -150,6 +155,7 @@ func TestExcerpt_AnEndIsNoCandidate(t *testing.T) {
 // open part's excerpt does not enter a closed neighbour. Neither is a clause — a
 // candidate across a wall does not exist.
 func TestExcerpt_AWallStopsTheGrowth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExcerpt_AWallStopsTheGrowth")()
 	// Open, closed (two indexes), open.
 	l := layout(t, "a.yaml", []bool{false, true, false},
 		[]string{"AAAA."}, []string{"BBBB.", "bbbb."}, []string{"CCCC."})
@@ -174,6 +180,7 @@ func TestExcerpt_AWallStopsTheGrowth(t *testing.T) {
 // scores, and its indexes are not candidates — not crossed blindly, not scored on the
 // spot. The excerpt is of what was measured.
 func TestExcerpt_AnUnscoredIndexIsNotEntered(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExcerpt_AnUnscoredIndexIsNotEntered")()
 	l := layout(t, "a.md", open3, []string{"AAAA."}, []string{"BBBB."}, []string{"CCCC."})
 	parts, win := l.met(t, 0.5, 1, 0.9)
 	parts[2] = l.parts[2] // as read: no question has met it
@@ -185,6 +192,7 @@ func TestExcerpt_AnUnscoredIndexIsNotEntered(t *testing.T) {
 // TestExcerpt_ASliceThatIsNotTheFilesIsRefused: parts of another file, out of order, or
 // not holding the chunk are refused, and the walk is over the chunk's own indexes.
 func TestExcerpt_ASliceThatIsNotTheFilesIsRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestExcerpt_ASliceThatIsNotTheFilesIsRefused")()
 	l := layout(t, "a.md", open3, []string{"AAAA."}, []string{"BBBB.", "bbbb."}, []string{"CCCC."})
 	parts, win := l.met(t, 0.5, 1, 0.9, 0.5)
 	own := "BBBB.bbbb."
@@ -203,6 +211,7 @@ func TestExcerpt_ASliceThatIsNotTheFilesIsRefused(t *testing.T) {
 // maximum are kept on the chunk it returns, one per window, and Worded carries them —
 // the one place they are written and the one place they are copied.
 func TestMeetsKeepsEveryScoreAndWordedCopiesThem(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMeetsKeepsEveryScoreAndWordedCopiesThem")()
 	c := windowed(t, "a.md", []int{0, 40, 80}, []float64{1, 0, 0}, []float64{0, 1, 0}, []float64{0, 0, 1})
 	require.Nil(t, c.scores, "a chunk no question has met carries no score")
 	q := mustVec([]float64{0.2, 1, 0.5})

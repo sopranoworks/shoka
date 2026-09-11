@@ -1,6 +1,7 @@
 package chunking
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 )
@@ -50,6 +51,7 @@ import (
 // positive statement that the splitter emits whole lines — rather than deleted, so that a
 // splitter that began dividing lines into chunks again would fail here and say so.
 func TestByteContainmentPicksTheSamePartLineContainmentDid(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestByteContainmentPicksTheSamePartLineContainmentDid")()
 	for name, content := range map[string]string{
 		"golden fixture":   goldenFixture,
 		"no heading":       "just prose across\nseveral lines\n\nand a second paragraph\n",
@@ -159,6 +161,7 @@ func linesHoldingSeveralParts(chunks []Chunk) map[int]bool {
 // says so: over both golden fixtures no two parts are adjacent, and every non-final
 // chunk ends on a separator. The arm stays in the code as the fault it would report.
 func TestTheSeparatorIsTheOnlyByteInNoPart(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheSeparatorIsTheOnlyByteInNoPart")()
 	for _, content := range []string{goldenFixture, goldenOneChunkFixture} {
 		testSeparatorIsTheOnlyByteInNoPart(t, content)
 	}

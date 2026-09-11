@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -32,6 +33,7 @@ func windowed(t *testing.T, path string, offsets []int, vecs ...[]float64) Chunk
 // representative — Vector returns its vector, WindowOffset its offset — and a caller that
 // asked nothing sees the first window, which is what "no question has met it" means.
 func TestMeetsIsTheMaximumOverTheWindowsAndTheWinnerRepresents(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMeetsIsTheMaximumOverTheWindowsAndTheWinnerRepresents")()
 	c := windowed(t, "a.md", []int{0, 40, 80},
 		[]float64{1, 0, 0}, // window 0: along x
 		[]float64{0, 1, 0}, // window 1: along y
@@ -67,6 +69,7 @@ func TestMeetsIsTheMaximumOverTheWindowsAndTheWinnerRepresents(t *testing.T) {
 // TestMeetsKeepsTheEarliestWindowOnATie: reproducible from the chunk and the question
 // alone — two windows that score alike are represented by the earlier.
 func TestMeetsKeepsTheEarliestWindowOnATie(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMeetsKeepsTheEarliestWindowOnATie")()
 	c := windowed(t, "a.md", []int{0, 50}, []float64{1, 0}, []float64{1, 0})
 	met, _, err := c.Meets(mustVec([]float64{1, 0}))
 	require.NoError(t, err)
@@ -78,6 +81,7 @@ func TestMeetsKeepsTheEarliestWindowOnATie(t *testing.T) {
 // itself, and carries offset 0 — and nothing about the call says how many windows there
 // were, because nothing can.
 func TestAOneWindowChunkAnswersIdentically(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAOneWindowChunkAnswersIdentically")()
 	v := mustVec([]float64{0.3, 0.4, 0.5})
 	one, err := NewStoredChunk(NewFileRef("a.md"), 3, Span{StartLine: 2, EndLine: 3}, []Window{{Vec: v}}, "", false)
 	require.NoError(t, err)
@@ -93,6 +97,7 @@ func TestAOneWindowChunkAnswersIdentically(t *testing.T) {
 // TestMeetsRefusesWhatCosineRefuses: the judgements are vector.Cosine's, unchanged, and
 // the chunk comes back as it was rather than as a zero value.
 func TestMeetsRefusesWhatCosineRefuses(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMeetsRefusesWhatCosineRefuses")()
 	c := windowed(t, "a.md", []int{0, 40}, []float64{1, 0}, []float64{0, 1})
 
 	_, _, err := c.Meets(nil)
@@ -112,6 +117,7 @@ func TestMeetsRefusesWhatCosineRefuses(t *testing.T) {
 // window won — the shape Locate rebuilt a chunk in before, through the constructor with
 // one vector, would have.
 func TestWordedKeepsTheRepresentative(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWordedKeepsTheRepresentative")()
 	c := windowed(t, "a.md", []int{0, 40}, []float64{1, 0}, []float64{0, 1})
 	met, _, err := c.Meets(mustVec([]float64{0, 1}))
 	require.NoError(t, err)
@@ -126,6 +132,7 @@ func TestWordedKeepsTheRepresentative(t *testing.T) {
 // TestNewStoredChunkRequiresAnOrderedWindowSet: at least one window, every one with a
 // vector, the first at the part's start, the rest in text order.
 func TestNewStoredChunkRequiresAnOrderedWindowSet(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNewStoredChunkRequiresAnOrderedWindowSet")()
 	f := NewFileRef("a.md")
 	v := mustVec([]float64{1})
 	_, err := NewStoredChunk(f, 0, Span{}, nil, "", false)
@@ -147,6 +154,7 @@ func TestNewStoredChunkRequiresAnOrderedWindowSet(t *testing.T) {
 // chunk from a chunk — Meets, Worded — carries it; a provisional chunk, which has no ends,
 // is never closed.
 func TestClosedIsTheChunksAndEveryMakerKeepsIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestClosedIsTheChunksAndEveryMakerKeepsIt")()
 	v := mustVec([]float64{1, 0})
 	closed, err := NewStoredChunk(NewFileRef("a.yaml"), 2, Span{EndLine: 1, EndByte: 40}, []Window{{Length: 40, Vec: v}}, "", true)
 	require.NoError(t, err)
@@ -167,6 +175,7 @@ func TestClosedIsTheChunksAndEveryMakerKeepsIt(t *testing.T) {
 // TestEachWindowIsInTextOrder is the store's view, the one exported walk: every window,
 // in the order they were given.
 func TestEachWindowIsInTextOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEachWindowIsInTextOrder")()
 	c := windowed(t, "a.md", []int{0, 40, 80}, []float64{1, 0, 0}, []float64{0, 1, 0}, []float64{0, 0, 1})
 	var offs []int
 	c.EachWindow(func(w Window) { offs = append(offs, w.Offset) })

@@ -23,6 +23,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -74,6 +75,7 @@ func verifyQuoted(t *testing.T, answer string) (string, []Citation, *Provenance)
 // TestProvenance_ACarriedNameIsNotAClaimedSource: the answer reproduces the needle's own
 // sentence, so the name inside it is the DOCUMENT's, and the object says so.
 func TestProvenance_ACarriedNameIsNotAClaimedSource(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_ACarriedNameIsNotAClaimedSource")()
 	marked, cites, p := verifyQuoted(t, carriedAnswer)
 
 	// The verdict is untouched. README.md is not a document of this corpus and the
@@ -109,6 +111,7 @@ func TestProvenance_ACarriedNameIsNotAClaimedSource(t *testing.T) {
 // the sentence is the answer's own, so nothing it read put those words in front of the
 // model, and the claim is withdrawn exactly as before.
 func TestProvenance_AClaimedSourceIsStillMarked(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_AClaimedSourceIsStillMarked")()
 	marked, cites, p := verifyQuoted(t, claimedAnswer)
 
 	assert.Equal(t, CitationAbsent, statusOf(cites, "README.md"))
@@ -141,6 +144,7 @@ func fabricatedOf(cites []Citation, path string) bool {
 // same thing — the marker annotates the claimed place and leaves the quoted one alone — so
 // what a gate fails on and what a caller reads cannot disagree about one answer.
 func TestProvenance_OneClaimedOccurrenceIsEnough(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_OneClaimedOccurrenceIsEnough")()
 	answer := carriedAnswer + "\n\nFor the prerequisites and the configuration options, see README.md."
 	marked, cites, p := verifyQuoted(t, answer)
 
@@ -161,6 +165,7 @@ func TestProvenance_OneClaimedOccurrenceIsEnough(t *testing.T) {
 // new field. The document is in the project; the answer named something real, and the fault
 // — that the loop never opened it — is what CitationPresent is for.
 func TestProvenance_APresentButUnreadPathIsNotAFabrication(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_APresentButUnreadPathIsNotAFabrication")()
 	c, g, p := quotedCorpus(t)
 	answer := "The procedure is described in " + quotedNeedlePath + "."
 	// A run that admitted NOTHING, so the corpus resolves the path and the transcript
@@ -186,6 +191,7 @@ func TestProvenance_APresentButUnreadPathIsNotAFabrication(t *testing.T) {
 // in a date, a typographic apostrophe, a paragraph break rendered as one space — are folded;
 // a difference in a WORD is not, because a quotation that differs in a word is not one.
 func TestProvenance_ReproductionIsDecidedByTheWordsAroundIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_ReproductionIsDecidedByTheWordsAroundIt")()
 	p := NewProvenance()
 	p.Admit("a.md", "fuigo installation was added to README.md on July 3, 2026.")
 
@@ -211,6 +217,7 @@ func TestProvenance_ReproductionIsDecidedByTheWordsAroundIt(t *testing.T) {
 // TestProvenance_TheWindowIsTheWordEitherSide pins wordWindow itself, including the edges,
 // because the rule above is only as good as the piece it is asked about.
 func TestProvenance_TheWindowIsTheWordEitherSide(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_TheWindowIsTheWordEitherSide")()
 	const s = "see `docs/OPERATIONS.md` now please"
 	i := strings.Index(s, "docs/OPERATIONS.md")
 	assert.Equal(t, "see `docs/OPERATIONS.md` now", wordWindow(s, i, i+len("docs/OPERATIONS.md")),
@@ -229,6 +236,7 @@ func TestProvenance_TheWindowIsTheWordEitherSide(t *testing.T) {
 // TestProvenance_TheObjectIsWhatTheLoopServed pins the construction rule the four
 // derivations used to disagree about, at the seam the loop actually uses.
 func TestProvenance_TheObjectIsWhatTheLoopServed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_TheObjectIsWhatTheLoopServed")()
 	m := newServedMemo()
 	require.True(t, m.admit("a.md", []byte("body one")))
 	require.False(t, m.admit("a.md", []byte("body one")), "the same bytes twice is one admission")

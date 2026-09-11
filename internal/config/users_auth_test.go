@@ -1,6 +1,7 @@
 package config
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"testing"
 	"time"
 )
@@ -11,6 +12,7 @@ import (
 // to 30 days, and passkeys are gated on a non-empty rp_id.
 
 func TestUsersAuthConfig_FirstRunDefaultsTrue(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestUsersAuthConfig_FirstRunDefaultsTrue")()
 	c := baseValidConfig()
 	c.applyDefaults()
 	if !c.Server.Auth.Users.FirstRunAdminAllowed() {
@@ -22,6 +24,7 @@ func TestUsersAuthConfig_FirstRunDefaultsTrue(t *testing.T) {
 }
 
 func TestUsersAuthConfig_ExplicitDisableKept(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestUsersAuthConfig_ExplicitDisableKept")()
 	c := baseValidConfig()
 	off := false
 	c.Server.Auth.Users.AllowFirstRunAdmin = &off
@@ -32,6 +35,7 @@ func TestUsersAuthConfig_ExplicitDisableKept(t *testing.T) {
 }
 
 func TestWebAuthnConfig_EnabledOnRPID(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWebAuthnConfig_EnabledOnRPID")()
 	var w WebAuthnConfig
 	if w.Enabled() {
 		t.Error("empty rp_id must disable passkeys (the password/TOTP floor still works)")

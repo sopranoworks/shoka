@@ -2,6 +2,7 @@ package identity
 
 import (
 	"context"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 )
@@ -14,6 +15,7 @@ var defaults = Defaults{
 }
 
 func TestResolve_DefaultAgentWhenNoneDeclared(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolve_DefaultAgentWhenNoneDeclared")()
 	id := Resolve(context.Background(), defaults)
 	if id.UserName != "Osamu Takahashi" || id.UserEmail != "operator@example.invalid" {
 		t.Fatalf("user not from defaults: %+v", id)
@@ -24,6 +26,7 @@ func TestResolve_DefaultAgentWhenNoneDeclared(t *testing.T) {
 }
 
 func TestResolve_DeclaredAgentOverridesDefault(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolve_DeclaredAgentOverridesDefault")()
 	ctx := WithAgent(context.Background(), Agent{Name: "claude-code", Worker: "w-42"})
 	id := Resolve(ctx, defaults)
 	if id.AgentName != "claude-code" {
@@ -39,6 +42,7 @@ func TestResolve_DeclaredAgentOverridesDefault(t *testing.T) {
 }
 
 func TestResolve_PartialDeclarationKeepsDefaults(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolve_PartialDeclarationKeepsDefaults")()
 	ctx := WithAgent(context.Background(), Agent{Name: "", Worker: "w-9"})
 	id := Resolve(ctx, defaults)
 	if id.AgentName != "shoka-agent" {
@@ -50,6 +54,7 @@ func TestResolve_PartialDeclarationKeepsDefaults(t *testing.T) {
 }
 
 func TestResolve_WithUserEmptyMakesConfiguredUserAuthor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolve_WithUserEmptyMakesConfiguredUserAuthor")()
 	// The web /ws/ui SAVE_FILE path: empty User in single-user mode. The owning
 	// user becomes the Author (AuthorIsUser), falling back to the configured user.
 	ctx := WithUser(context.Background(), User{})
@@ -66,6 +71,7 @@ func TestResolve_WithUserEmptyMakesConfiguredUserAuthor(t *testing.T) {
 }
 
 func TestResolve_WithUserPopulatedSubstitutesActor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolve_WithUserPopulatedSubstitutesActor")()
 	// The future-auth seam (feasibility check 1): a populated User substitutes the
 	// authenticated actor at this single resolution site, no redesign.
 	ctx := WithUser(context.Background(), User{Name: "alice", Email: "alice@example.com"})
@@ -79,6 +85,7 @@ func TestResolve_WithUserPopulatedSubstitutesActor(t *testing.T) {
 }
 
 func TestResolve_NoUserKeepsAgentAuthor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolve_NoUserKeepsAgentAuthor")()
 	// The MCP / default path: no WithUser, so the agent stays the Author.
 	id := Resolve(context.Background(), defaults)
 	if id.AuthorIsUser {
@@ -87,6 +94,7 @@ func TestResolve_NoUserKeepsAgentAuthor(t *testing.T) {
 }
 
 func TestWithDefaults_FillsEmptyFromOlderEntry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWithDefaults_FillsEmptyFromOlderEntry")()
 	// An empty identity (an older WAL entry) gets an intentional author.
 	got := CommitIdentity{}.WithDefaults(defaults)
 	if got.AgentName != "shoka-agent" || got.UserName != "Osamu Takahashi" {
@@ -98,6 +106,7 @@ func TestWithDefaults_FillsEmptyFromOlderEntry(t *testing.T) {
 }
 
 func TestAgentEmail_Sanitizes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAgentEmail_Sanitizes")()
 	if got := AgentEmail("claude-code"); got != "claude-code@agents.shoka.local" {
 		t.Fatalf("unexpected: %q", got)
 	}
@@ -107,6 +116,7 @@ func TestAgentEmail_Sanitizes(t *testing.T) {
 }
 
 func TestTrailers(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTrailers")()
 	// No worker -> no Shoka-Worker line.
 	id := CommitIdentity{
 		UserName:  "Osamu Takahashi",
@@ -135,6 +145,7 @@ func TestTrailers(t *testing.T) {
 // AuthorIsUser — so the agent stays the git Author (the OAuth+MCP case). This is
 // the AuthorIsUser decoupling (B-39 §2.5).
 func TestResolve_WithCommitterDoesNotFlipAuthor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolve_WithCommitterDoesNotFlipAuthor")()
 	ctx := WithAgent(context.Background(), Agent{Name: "claude-code"})
 	ctx = WithCommitter(ctx, User{Name: "Alice", Email: "alice@example.test"})
 	id := Resolve(ctx, defaults)
@@ -152,6 +163,7 @@ func TestResolve_WithCommitterDoesNotFlipAuthor(t *testing.T) {
 // WithUser still wins and is byte-for-byte unchanged (AuthorIsUser=true) even if a
 // committer is also present — the web path is the precedence and stays untouched.
 func TestResolve_WithUserTakesPrecedenceOverCommitter(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolve_WithUserTakesPrecedenceOverCommitter")()
 	ctx := WithCommitter(context.Background(), User{Name: "Alice", Email: "alice@example.test"})
 	ctx = WithUser(ctx, User{})
 	id := Resolve(ctx, defaults)

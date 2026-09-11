@@ -2,6 +2,7 @@ package index
 
 import (
 	"errors"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +16,7 @@ func tmpIndexPath(t *testing.T) string {
 }
 
 func TestCreateOpenClose(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreateOpenClose")()
 	p := tmpIndexPath(t)
 	idx, err := Create(p, "ns", "proj", testOrderLen)
 	if err != nil {
@@ -46,6 +48,7 @@ func TestCreateOpenClose(t *testing.T) {
 }
 
 func TestCreateRejectsExisting(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCreateRejectsExisting")()
 	p := tmpIndexPath(t)
 	idx, err := Create(p, "ns", "proj", testOrderLen)
 	if err != nil {
@@ -58,6 +61,7 @@ func TestCreateRejectsExisting(t *testing.T) {
 }
 
 func TestOpenMissingIsErrNotFound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpenMissingIsErrNotFound")()
 	_, err := Open(filepath.Join(t.TempDir(), "absent.index.db"), testOrderLen)
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Open(missing) = %v, want ErrNotFound", err)
@@ -65,6 +69,7 @@ func TestOpenMissingIsErrNotFound(t *testing.T) {
 }
 
 func TestOpenGarbageIsErrCorrupt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpenGarbageIsErrCorrupt")()
 	p := tmpIndexPath(t)
 	if err := os.WriteFile(p, []byte("this is not a bbolt database"), 0o600); err != nil {
 		t.Fatal(err)
@@ -76,6 +81,7 @@ func TestOpenGarbageIsErrCorrupt(t *testing.T) {
 }
 
 func TestOpenSchemaMismatch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestOpenSchemaMismatch")()
 	p := tmpIndexPath(t)
 	idx, err := Create(p, "ns", "proj", testOrderLen)
 	if err != nil {
@@ -93,6 +99,7 @@ func TestOpenSchemaMismatch(t *testing.T) {
 }
 
 func TestPutGetDeleteRecord(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPutGetDeleteRecord")()
 	idx, err := Create(tmpIndexPath(t), "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatal(err)
@@ -136,6 +143,7 @@ func TestPutGetDeleteRecord(t *testing.T) {
 }
 
 func TestReplaceAllRebuildsWholesaleAndAdvancesMarker(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReplaceAllRebuildsWholesaleAndAdvancesMarker")()
 	idx, err := Create(tmpIndexPath(t), "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatal(err)
@@ -172,6 +180,7 @@ func TestReplaceAllRebuildsWholesaleAndAdvancesMarker(t *testing.T) {
 }
 
 func TestMarkerRoundTrip(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMarkerRoundTrip")()
 	idx, err := Create(tmpIndexPath(t), "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatal(err)
@@ -189,6 +198,7 @@ func TestMarkerRoundTrip(t *testing.T) {
 // cleanly — the property that lets I2/I3 add fields without a migration. After I2
 // added Bigrams, an I1-era record must still decode with Bigrams nil.
 func TestRecordForwardCompatibleDecode(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRecordForwardCompatibleDecode")()
 	idx, err := Create(tmpIndexPath(t), "ns", "proj", testOrderLen)
 	if err != nil {
 		t.Fatal(err)
@@ -209,6 +219,7 @@ func TestRecordForwardCompatibleDecode(t *testing.T) {
 // TestBigrams_OverlappingSortedDeduped pins the bigram set: overlapping rune
 // 2-grams, lowercased, deduplicated, sorted.
 func TestBigrams_OverlappingSortedDeduped(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBigrams_OverlappingSortedDeduped")()
 	// "abab" → {"ab","ba"} (ab appears twice, deduped); sorted.
 	got := Bigrams("abab")
 	want := []string{"ab", "ba"}
@@ -220,6 +231,7 @@ func TestBigrams_OverlappingSortedDeduped(t *testing.T) {
 // TestBigrams_CaseFolded pins that Bigrams lowercases exactly like the verifier,
 // so the index's "contains" equals SearchFiles' case-insensitive match.
 func TestBigrams_CaseFolded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBigrams_CaseFolded")()
 	if !reflect.DeepEqual(Bigrams("HEllo"), Bigrams("hello")) {
 		t.Fatalf("Bigrams must be case-folded: %v vs %v", Bigrams("HEllo"), Bigrams("hello"))
 	}
@@ -229,6 +241,7 @@ func TestBigrams_CaseFolded(t *testing.T) {
 // bytes, so a 3-rune Japanese word yields 2 multibyte 2-grams (never a split
 // mid-rune).
 func TestBigrams_JapaneseRuneAware(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBigrams_JapaneseRuneAware")()
 	got := Bigrams("日本語") // runes: 日 本 語 → bigrams 日本, 本語
 	want := []string{"日本", "本語"}
 	if !reflect.DeepEqual(got, want) {
@@ -244,6 +257,7 @@ func TestBigrams_JapaneseRuneAware(t *testing.T) {
 // TestBigrams_ShortQueryHasNone pins the short-query rule's basis: a query shorter
 // than 2 runes has no bigram (the caller then falls back to the full scan).
 func TestBigrams_ShortQueryHasNone(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBigrams_ShortQueryHasNone")()
 	if Bigrams("a") != nil {
 		t.Errorf("a 1-rune string must have no bigram, got %v", Bigrams("a"))
 	}
@@ -258,6 +272,7 @@ func TestBigrams_ShortQueryHasNone(t *testing.T) {
 // TestContainsAllBigrams pins the narrowing test: a record contains all of a
 // query's bigrams iff every query bigram is present (the no-false-negative gate).
 func TestContainsAllBigrams(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestContainsAllBigrams")()
 	rec := IndexRecord{Bigrams: Bigrams("the quick brown fox")}
 	if !rec.ContainsAllBigrams(Bigrams("quick")) {
 		t.Error("a substring's bigrams must all be present")
@@ -278,6 +293,7 @@ func TestContainsAllBigrams(t *testing.T) {
 // the content's bigrams contain all the query's bigrams. (Truth-verify handles the
 // converse — false positives.)
 func TestBigrams_NoFalseNegativeOverCorpus(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBigrams_NoFalseNegativeOverCorpus")()
 	contents := []string{"Hello, World", "日本語のテスト文書", "mixed 日本 and ASCII", "aaaa"}
 	for _, c := range contents {
 		rec := IndexRecord{Bigrams: Bigrams(c)}
@@ -303,6 +319,7 @@ func TestBigrams_NoFalseNegativeOverCorpus(t *testing.T) {
 // document — silently wrong rather than absent. Open refuses it, the caller treats that as
 // "absent", and the sweep rebuilds.
 func TestAVersionFourStoreIsRefused(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAVersionFourStoreIsRefused")()
 	p := tmpIndexPath(t)
 	idx, err := Create(p, "ns", "proj", testOrderLen)
 	if err != nil {

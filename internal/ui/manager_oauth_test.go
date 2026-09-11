@@ -14,6 +14,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -200,6 +201,7 @@ func decodeOAuthDenied(t *testing.T, resp uiws.WSMessage) uiws.OAuthDeniedPayloa
 }
 
 func TestWSUI_OAuthListReturnsSummaries(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthListReturnsSummaries")()
 	store := &fakeOAuthStore{series: seedConnections()}
 	conn := newOAuthManager(t, "", store) // default single-user admin
 
@@ -226,6 +228,7 @@ func TestWSUI_OAuthListReturnsSummaries(t *testing.T) {
 // (replacing Store.List()'s random bbolt-key order) and the wire DTO carries the
 // token Scope so the admin page can show it.
 func TestWSUI_OAuthListSortedNewestFirstAndCarriesScope(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthListSortedNewestFirstAndCarriesScope")()
 	base := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
 	// Seed deliberately OUT OF ORDER (oldest first) so a no-sort handler would fail.
 	store := &fakeOAuthStore{series: []oauthstore.SeriesInfo{
@@ -259,6 +262,7 @@ func TestWSUI_OAuthListSortedNewestFirstAndCarriesScope(t *testing.T) {
 }
 
 func TestWSUI_OAuthListEmptyReturnsEmptySlice(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthListEmptyReturnsEmptySlice")()
 	store := &fakeOAuthStore{} // no connections
 	conn := newOAuthManager(t, "", store)
 
@@ -278,6 +282,7 @@ func TestWSUI_OAuthListEmptyReturnsEmptySlice(t *testing.T) {
 // view structurally cannot carry a token, but this guards the DTO against ever
 // reintroducing one (e.g. a future widening that leaks a field).
 func TestWSUI_OAuthListCarriesNoSecretFields(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthListCarriesNoSecretFields")()
 	store := &fakeOAuthStore{series: seedConnections()}
 	conn := newOAuthManager(t, "", store)
 
@@ -291,6 +296,7 @@ func TestWSUI_OAuthListCarriesNoSecretFields(t *testing.T) {
 }
 
 func TestWSUI_OAuthRevokeTargetsOneSeries(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthRevokeTargetsOneSeries")()
 	store := &fakeOAuthStore{series: seedConnections()}
 	conn := newOAuthManager(t, "", store)
 
@@ -317,6 +323,7 @@ func TestWSUI_OAuthRevokeTargetsOneSeries(t *testing.T) {
 }
 
 func TestWSUI_OAuthRevokeEmptyIDIsError(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthRevokeEmptyIDIsError")()
 	store := &fakeOAuthStore{series: seedConnections()}
 	conn := newOAuthManager(t, "", store)
 
@@ -333,6 +340,7 @@ func TestWSUI_OAuthRevokeEmptyIDIsError(t *testing.T) {
 // dispatch authzGate — with a PERMISSION_DENIED frame, BEFORE the handler runs (the
 // retired adminGate/singleUserAdmin seam's OAUTH_DENIED "forbidden" is gone).
 func TestWSUI_OAuthListRefusedForNonAdmin(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthListRefusedForNonAdmin")()
 	store := &fakeOAuthStore{series: seedConnections()}
 	conn := newOAuthManager(t, "namespace:foo:r", store)
 
@@ -343,6 +351,7 @@ func TestWSUI_OAuthListRefusedForNonAdmin(t *testing.T) {
 }
 
 func TestWSUI_OAuthRevokeRefusedForNonAdmin(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthRevokeRefusedForNonAdmin")()
 	store := &fakeOAuthStore{series: seedConnections()}
 	conn := newOAuthManager(t, "namespace:foo:r", store)
 
@@ -358,6 +367,7 @@ func TestWSUI_OAuthRevokeRefusedForNonAdmin(t *testing.T) {
 }
 
 func TestWSUI_OAuthRefusedWhenOAuthDisabled(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthRefusedWhenOAuthDisabled")()
 	// No store wired (OAuth off) but admin is the default single-user (true), so the
 	// refusal must be the distinct "oauth_disabled" reason, not "forbidden".
 	conn := newOAuthManager(t, "", nil)
@@ -376,6 +386,7 @@ func TestWSUI_OAuthRefusedWhenOAuthDisabled(t *testing.T) {
 // dispatch gate even when OAuth is also disabled, so a non-admin never learns the OAuth
 // state (the capability check never runs).
 func TestWSUI_OAuthNonAdminTakesPrecedenceOverDisabled(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_OAuthNonAdminTakesPrecedenceOverDisabled")()
 	conn := newOAuthManager(t, "namespace:foo:r", nil) // non-admin AND no store
 
 	resp := roundTrip(t, conn, uiws.MsgOAuthList, `{}`)

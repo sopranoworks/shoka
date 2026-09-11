@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // TestTheWaitIsDerivedFromTheCountAndTheCeiling is the whole of §2 as a property. A
@@ -23,6 +24,7 @@ import (
 // three: it does not grow with the corpus, it does not grow with the ceiling, and it does
 // not cover the requests it is supposed to be a budget for.
 func TestTheWaitIsDerivedFromTheCountAndTheCeiling(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheWaitIsDerivedFromTheCountAndTheCeiling")()
 	const ceiling = 30 * time.Second
 
 	// It covers what it is a budget for: one request per document, each priced at the
@@ -56,6 +58,7 @@ func TestTheWaitIsDerivedFromTheCountAndTheCeiling(t *testing.T) {
 // librarian.request_timeout to, read from where that default is declared — not a second
 // number written here.
 func TestAnUnstatedCeilingIsPricedAtTheServersDefault(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnUnstatedCeilingIsPricedAtTheServersDefault")()
 	for _, unstated := range []time.Duration{0, -time.Second} {
 		if got, want := embeddingCeiling(unstated), livecfg.DefaultRequestTimeout; got != want {
 			t.Errorf("embeddingCeiling(%v) = %v; want the server's own default %v", unstated, got, want)
@@ -74,6 +77,7 @@ func TestAnUnstatedCeilingIsPricedAtTheServersDefault(t *testing.T) {
 // parts to look at — and it distinguishes a build that is slow from one that has stopped,
 // which a flat timer cannot do at all.
 func TestTheExpiredWaitNamesItsPartsAndTellsStuckFromSlow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheExpiredWaitNamesItsPartsAndTellsStuckFromSlow")()
 	base := embedWaitOutcome{
 		embedded: 119, target: 157, docs: 157,
 		ceiling: 90 * time.Second, waited: 4 * time.Minute,

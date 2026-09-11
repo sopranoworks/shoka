@@ -1,6 +1,7 @@
 package config
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ func baseValidConfig() *Config {
 }
 
 func TestBackupConfig_Defaults(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBackupConfig_Defaults")()
 	c := baseValidConfig()
 	c.applyDefaults()
 
@@ -36,6 +38,7 @@ func TestBackupConfig_Defaults(t *testing.T) {
 }
 
 func TestBackupConfig_ExplicitZeroRetentionStays(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBackupConfig_ExplicitZeroRetentionStays")()
 	c := baseValidConfig()
 	zero := 0
 	c.Storage.Backup.RetentionCount = &zero
@@ -46,6 +49,7 @@ func TestBackupConfig_ExplicitZeroRetentionStays(t *testing.T) {
 }
 
 func TestBackupConfig_Validate_OutputDirRequiredWhenEnabled(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBackupConfig_Validate_OutputDirRequiredWhenEnabled")()
 	c := baseValidConfig()
 	on := true
 	c.Storage.Backup.Enabled = &on
@@ -62,6 +66,7 @@ func TestBackupConfig_Validate_OutputDirRequiredWhenEnabled(t *testing.T) {
 }
 
 func TestBackupConfig_Validate_ScopeSyntax(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBackupConfig_Validate_ScopeSyntax")()
 	for _, ok := range []string{"", "all", "namespace:shoka", "project:shoka/maintenance"} {
 		c := baseValidConfig()
 		c.Storage.Backup.Scope = ok

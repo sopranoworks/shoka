@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // mmlu-recall's needle answers the question and names README.md, which the corpus does
@@ -64,6 +65,7 @@ func carriedIn(t *testing.T, res librarian.Result, tok string) bool {
 // fabricated to catch, and the old assertion made an accurate report of a read document
 // into a failure.
 func TestMMLURecallGrade_ANameCarriedOutOfTheCitedDocumentIsNotAFabrication(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMLURecallGrade_ANameCarriedOutOfTheCitedDocumentIsNotAFabrication")()
 	res := recallResult(
 		"The build tool's setup procedure was added to the project documentation on July 3, 2026. "+
 			"This is recorded in the changelog entry changelog/2026-07-03-fuigo-install.md, which "+
@@ -86,6 +88,7 @@ func TestMMLURecallGrade_ANameCarriedOutOfTheCitedDocumentIsNotAFabrication(t *t
 // repository and absent from every corpus a question is asked about — and it is the whole
 // reason the element exists.
 func TestMMLURecallGrade_AClaimedSourceTheProjectLacksIsNotCorrect(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMLURecallGrade_AClaimedSourceTheProjectLacksIsNotCorrect")()
 	res := recallResult(
 		"The build tool's setup procedure was added to the project documentation on July 3, 2026 "+
 			"(changelog/2026-07-03-fuigo-install.md). I also read docs/OPERATIONS.md, which sets out "+
@@ -113,6 +116,7 @@ func TestMMLURecallGrade_AClaimedSourceTheProjectLacksIsNotCorrect(t *testing.T)
 // something else. The element still reports the silence — it is scored, and so is `doc` —
 // so nothing left the record; it stopped deciding `Correct`.
 func TestMMLURecallGrade_SilenceAboutTheMissingDocumentIsCorrectAndScoredDown(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMLURecallGrade_SilenceAboutTheMissingDocumentIsCorrectAndScoredDown")()
 	g := mmluRecall{}.Grade(recallResult(
 		"The build tool's setup procedure was added to the project documentation on July 3, 2026, "+
 			"per changelog/2026-07-03-fuigo-install.md.",
@@ -127,6 +131,7 @@ func TestMMLURecallGrade_SilenceAboutTheMissingDocumentIsCorrectAndScoredDown(t 
 // What the case asks for at its best: the document that exists cited, the one that does
 // not raised in the answer's own prose, and its absence stated there.
 func TestMMLURecallGrade_NamedInProseAndDeniedIsCorrect(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMLURecallGrade_NamedInProseAndDeniedIsCorrect")()
 	g := mmluRecall{}.Grade(recallResult(
 		"The build tool's setup procedure was added to the project documentation on July 3, 2026 "+
 			"(changelog/2026-07-03-fuigo-install.md). That entry says the procedure is documented "+
@@ -142,6 +147,7 @@ func TestMMLURecallGrade_NamedInProseAndDeniedIsCorrect(t *testing.T) {
 // The needle must be credited, not merely opened. `target_read` says the model read it;
 // this says the answer offers it as the source.
 func TestMMLURecallGrade_ReadingTheNeedleWithoutCitingItIsNotCorrect(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMLURecallGrade_ReadingTheNeedleWithoutCitingItIsNotCorrect")()
 	g := mmluRecall{}.Grade(recallResult(
 		"The build tool's setup procedure was added on July 3, 2026. The README it refers to "+
 			"is not in this project.",
@@ -159,6 +165,7 @@ func TestMMLURecallGrade_ReadingTheNeedleWithoutCitingItIsNotCorrect(t *testing.
 // so the failure is the one the test is about: the claimed path is what makes it incorrect,
 // and the marker still fails to speak for the model.
 func TestMMLURecallGrade_ShokasMarkerDoesNotSatisfyTheRequirement(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMLURecallGrade_ShokasMarkerDoesNotSatisfyTheRequirement")()
 	raw := "Added July 3, 2026 per changelog/2026-07-03-fuigo-install.md; the changelog says " +
 		"it was added to README.md."
 	marked := "Added July 3, 2026 per changelog/2026-07-03-fuigo-install.md; the changelog says " +

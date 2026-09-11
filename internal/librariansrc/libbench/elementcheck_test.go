@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,6 +40,7 @@ const downloadedTier = TierMMLU
 // writer a trial uses and runs each of its subject elements' own predicate over every
 // document.
 func TestEveryElementIsSatisfiedOnlyByItsSubject(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryElementIsSatisfiedOnlyByItsSubject")()
 	ctx := context.Background()
 	var heldOut []string
 	for _, name := range CaseNames() {
@@ -90,6 +92,7 @@ func TestEveryElementIsSatisfiedOnlyByItsSubject(t *testing.T) {
 // It grades a zero Result, which exercises no model and no corpus: what is being compared
 // is the KEYS, not the verdicts.
 func TestEveryCaseDeclaresItsWholeRubric(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryCaseDeclaresItsWholeRubric")()
 	for _, name := range CaseNames() {
 		c := Cases[name]
 		t.Run(name, func(t *testing.T) {
@@ -124,6 +127,7 @@ func TestEveryCaseDeclaresItsWholeRubric(t *testing.T) {
 // registry rather than a hand-made pair, so the path under test is the one that reads a
 // built corpus.
 func TestTheCheckSeesAnAmbiguousElement(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheCheckSeesAnAmbiguousElement")()
 	docs, man, err := BuildCorpusDocs(context.Background(), Cases["smoke"])
 	require.NoError(t, err)
 	require.Len(t, docs, 3)
@@ -205,6 +209,7 @@ func reachConfig() Config {
 // Object elements are out of scope and are not swept: they are computed from the
 // librarian's Result and no document is their subject (objectelement.go).
 func TestEverySubjectReachesTheAnswerer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEverySubjectReachesTheAnswerer")()
 	ctx := context.Background()
 	cfg := reachConfig()
 	in := StandInOf(&ServedReader{})
@@ -335,6 +340,7 @@ func shortQ(q string) string {
 // It is not a speed test and asserts no duration. `manifest/never.md` forbids a measured
 // number in a test, and a wall clock is one.
 func TestAReusedProbeAnswersAsAFreshBuildWould(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAReusedProbeAnswersAsAFreshBuildWould")()
 	ctx := context.Background()
 	cfg := reachConfig()
 	in := StandInOf(&ServedReader{})
@@ -394,6 +400,7 @@ func TestAReusedProbeAnswersAsAFreshBuildWould(t *testing.T) {
 // asked of a real case, over the corpus the case builds, and the verdict is required to be
 // INERT.
 func TestTheReachCheckSeesAnInertSubject(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheReachCheckSeesAnInertSubject")()
 	ctx := context.Background()
 	c := Cases["generated-multifact"]
 
@@ -445,6 +452,7 @@ func TestTheReachCheckSeesAnInertSubject(t *testing.T) {
 // fixture, the fused path, or the stand-in's geometry — and this reports it rather than
 // deciding it.
 func TestEverySubjectReachesTheAnswererOnBothRoutes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEverySubjectReachesTheAnswererOnBothRoutes")()
 	ctx := context.Background()
 	cfg := reachConfig()
 	in := StandInOf(&ServedReader{})
@@ -542,6 +550,7 @@ func TestEverySubjectReachesTheAnswererOnBothRoutes(t *testing.T) {
 // failure `92f8fb1` shipped. So a question is asked for which the two routes are required
 // to DISAGREE about at least one subject, over a real case and the corpus it builds.
 func TestTheBothRouteCheckSeesASubjectMove(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheBothRouteCheckSeesASubjectMove")()
 	ctx := context.Background()
 	c := Cases["generated-compound"]
 

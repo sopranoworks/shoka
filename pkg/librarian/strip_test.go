@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/chatleak"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // TestStripModelArtifacts covers the gpt-oss harmony/control-token leaks that
@@ -21,6 +22,7 @@ import (
 // prove the patterns anchor on prose-impossible harmony syntax (to=functions /
 // <|…|>), not on the ordinary English words "commentary" / "analysis".
 func TestStripModelArtifacts(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStripModelArtifacts")()
 	cases := []struct {
 		name string
 		in   string

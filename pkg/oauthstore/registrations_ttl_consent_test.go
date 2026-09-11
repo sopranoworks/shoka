@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -15,6 +16,7 @@ import (
 // finite default. RED proof: drop the `d > 0` floor (use the per-domain value unconditionally)
 // → a 0 per-domain access TTL yields 0 → this test fails.
 func TestEntryTTL_EffectiveTTL(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEntryTTL_EffectiveTTL")()
 	defA, defR := time.Hour, 90*24*time.Hour
 
 	// Positive per-domain values win.
@@ -48,6 +50,7 @@ func TestEntryTTL_EffectiveTTL(t *testing.T) {
 // wrong/empty one; a no-consent entry denies (explicit). RED proof: hash it / hide it from
 // ConsentValue → the value is not readable → this fails.
 func TestEntryConsent_PlaintextAndVerify(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEntryConsent_PlaintextAndVerify")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	const value = "the-per-domain-consent-value"
@@ -103,6 +106,7 @@ func TestEntryConsent_PlaintextAndVerify(t *testing.T) {
 // TestRegistrations_DecodeSafe_NoTTLConsent: a Stage-1/2a-vintage entry (no ttl/consent keys)
 // decodes safely; EffectiveTTL falls back to the global defaults and VerifyConsent denies.
 func TestRegistrations_DecodeSafe_NoTTLConsent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistrations_DecodeSafe_NoTTLConsent")()
 	s := openTemp(t)
 	old := `{"id":"old","registration_mode":"domain","identifier":"old.example","created_at":"2026-06-19T00:00:00Z"}`
 	if err := s.db.Update(func(tx *bolt.Tx) error {
@@ -129,6 +133,7 @@ func TestRegistrations_DecodeSafe_NoTTLConsent(t *testing.T) {
 // on a second call, and errors on an unknown/non-domain id. RED proof: have it hash the value (or
 // not persist) → the value is not readable back / VerifyConsent fails → this fails.
 func TestGenerateDomainConsent(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGenerateDomainConsent")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	dom, err := s.CreateRegistration(RegistrationModeDomain, "connector.example", now)
@@ -174,6 +179,7 @@ func TestGenerateDomainConsent(t *testing.T) {
 // readable consent and denies at /authorize until the operator regenerates. Acceptable per the
 // threat model.
 func TestEntryConsent_HashedRecordMigratesToNoValue(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEntryConsent_HashedRecordMigratesToNoValue")()
 	s := openTemp(t)
 	old := `{"id":"h","registration_mode":"domain","identifier":"h.example","created_at":"2026-06-19T00:00:00Z","consent":{"hash":"deadbeef"}}`
 	if err := s.db.Update(func(tx *bolt.Tx) error {

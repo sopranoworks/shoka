@@ -7,11 +7,13 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // --- Case grading rubrics (hermetic: canned answers, no backend) ---
 
 func TestCaseGrading(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCaseGrading")()
 	readCall := librarian.ToolCall{Tool: "read", Path: "changelog/2026-07-03-fuigo-install.md"}
 	// The needle, as a run that read it would have recorded it: the provenance object is
 	// what `target_read` asks now, and a fixture builds it the way the loop does — by
@@ -126,6 +128,7 @@ func TestCaseGrading(t *testing.T) {
 // --- Axes expansion (cheap cross-product over an EXPLICIT model list) ---
 
 func TestAxesExpand(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAxesExpand")()
 	a := Axes{
 		Base:     Config{Provider: "openai", BaseURL: "u"},
 		Models:   []string{"m1", "m2"},
@@ -149,6 +152,7 @@ func TestAxesExpand(t *testing.T) {
 // --- Summarize + baseline diff (epsilon / new classification) ---
 
 func TestSummarizeAndDiff(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSummarizeAndDiff")()
 	cfg := Config{Name: "c1", Provider: "openai", BaseURL: "u", Model: "m", MaxSteps: 12}
 	records := []TrialRecord{
 		{Config: cfg, Case: "smoke", Grade: Grade{Correct: true, Score: 1}, StrippedClean: true},
@@ -201,6 +205,7 @@ func TestSummarizeAndDiff(t *testing.T) {
 // inside a date, the no-break space inside a version — and it asks through the normalizer
 // this package actually grades with.
 func TestNormalizeSpaces(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNormalizeSpaces")()
 	if got := lowerNorm("July\u202f3, 2026"); got != "july 3, 2026" {
 		t.Errorf("U+202F not normalized: %q", got)
 	}
@@ -219,6 +224,7 @@ func TestNormalizeSpaces(t *testing.T) {
 // is the rule — "default" is whatever the config file names, and NO configuration
 // is an error, never a name nobody checked.
 func TestLoadConfigsDefaultIsTheDeploymentsBackend(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoadConfigsDefaultIsTheDeploymentsBackend")()
 	t.Setenv(livecfg.PathEnv, "")
 	if got, err := LoadConfigs("default"); err == nil {
 		t.Fatalf("with nothing configured, LoadConfigs(default) = %+v, want an error", got)

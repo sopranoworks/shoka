@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/livecfg"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // liveDoc is a config document of the shape a deployment actually has: the
@@ -40,6 +41,7 @@ func write(t *testing.T, body string) string {
 }
 
 func TestReadTakesTheLibrarianBlockOutOfAWholeDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReadTakesTheLibrarianBlockOutOfAWholeDocument")()
 	b, err := livecfg.Read(write(t, liveDoc))
 	if err != nil {
 		t.Fatalf("Read: %v", err)
@@ -61,6 +63,7 @@ func TestReadTakesTheLibrarianBlockOutOfAWholeDocument(t *testing.T) {
 // This is the assertion that makes "no fallback chain" a property rather than a
 // claim: if any default model name were compiled in, Read would return it here.
 func TestAConfigThatNamesNoModelIsNotADefault(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAConfigThatNamesNoModelIsNotADefault")()
 	_, err := livecfg.Read(write(t, "storage:\n  base_dir: \"./data\"\n"))
 	if !errors.Is(err, livecfg.ErrNoModel) {
 		t.Fatalf("err = %v, want ErrNoModel", err)
@@ -73,6 +76,7 @@ func TestAConfigThatNamesNoModelIsNotADefault(t *testing.T) {
 }
 
 func TestResolveWithoutAPathNamesTheVariable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolveWithoutAPathNamesTheVariable")()
 	t.Setenv(livecfg.PathEnv, "")
 	_, err := livecfg.Resolve()
 	if !errors.Is(err, livecfg.ErrNoPath) {
@@ -84,6 +88,7 @@ func TestResolveWithoutAPathNamesTheVariable(t *testing.T) {
 }
 
 func TestResolveReadsThePathTheVariableNames(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestResolveReadsThePathTheVariableNames")()
 	p := write(t, liveDoc)
 	t.Setenv(livecfg.PathEnv, p)
 	b, err := livecfg.Resolve()
@@ -96,6 +101,7 @@ func TestResolveReadsThePathTheVariableNames(t *testing.T) {
 }
 
 func TestKeyEnvsFollowTheProvider(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestKeyEnvsFollowTheProvider")()
 	for _, tc := range []struct {
 		provider string
 		want     []string
@@ -113,6 +119,7 @@ func TestKeyEnvsFollowTheProvider(t *testing.T) {
 }
 
 func TestHostPortAndOrigin(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHostPortAndOrigin")()
 	for _, tc := range []struct{ in, host, origin string }{
 		{"http://localhost:11434/v1", "localhost:11434", "http://localhost:11434"},
 		{"http://localhost:11434", "localhost:11434", "http://localhost:11434"},
@@ -156,6 +163,7 @@ func TestHostPortAndOrigin(t *testing.T) {
 // applyDefaults. internal/config's TestLivecfgResolvesTheSameRequestTimeoutDefault
 // holds the two resolutions to the same number.
 func TestTheCeilingIsResolvedNotPassedThrough(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheCeilingIsResolvedNotPassedThrough")()
 	t.Run("absent is the default, not zero", func(t *testing.T) {
 		b, err := livecfg.Read(write(t, liveDoc)) // liveDoc states no request_timeout
 		if err != nil {

@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -169,6 +170,7 @@ func snapshotIndex(t *testing.T, s *FSGitStorage, paths []string) map[string][]s
 // THE PROPERTY: same spans, same vectors, same search results — and the batched run really
 // did batch.
 func TestEmbedBatch_IndexIsIdenticalToTheOnePerRequestPath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBatch_IndexIsIdenticalToTheOnePerRequestPath")()
 	const dims = 8
 	docs := map[string]string{
 		"a.md": sectionedDoc("alpha", 20), // 21 chunks: crosses the batch bound twice
@@ -208,6 +210,7 @@ func TestEmbedBatch_IndexIsIdenticalToTheOnePerRequestPath(t *testing.T) {
 // The bound is a bound: a file with many chunks is split into requests of at most
 // vectorEmbedBatch, never one enormous payload.
 func TestEmbedBatch_GroupsAtTheBound(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBatch_GroupsAtTheBound")()
 	const dims = 4
 	e := &batchingEmbedder{dims: dims}
 	buildIndexed(t, e, dims, map[string]string{"big.md": sectionedDoc("delta", 39)}) // 40 chunks
@@ -229,6 +232,7 @@ func TestEmbedBatch_GroupsAtTheBound(t *testing.T) {
 // (embedTextsAttributed), so what the two halves below pin is that a batch-only failure is
 // recovered and a failure on both surfaces still stores nothing.
 func TestEmbedBatch_AFailedBatchIsRetriedOneAtATime(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBatch_AFailedBatchIsRetriedOneAtATime")()
 	const dims = 4
 	e := &batchingEmbedder{dims: dims, failBatch: errors.New("backend said no")}
 
@@ -260,6 +264,7 @@ func TestEmbedBatch_AFailedBatchIsRetriedOneAtATime(t *testing.T) {
 // retrying cannot get past it either, the file fails and leaves no chunks behind — the
 // outcome a failing embed has always had.
 func TestEmbedBatch_AFailureOnBothSurfacesStoresNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBatch_AFailureOnBothSurfacesStoresNothing")()
 	const dims = 4
 	e := &batchingEmbedder{dims: dims,
 		failBatch:  errors.New("backend said no"),

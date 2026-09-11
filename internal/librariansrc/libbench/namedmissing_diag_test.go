@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -25,6 +26,7 @@ import (
 //
 //	SHOKA_NAMEDMISSING=1 go test ./internal/librariansrc/libbench/ -run TestCorpusDocumentsNamingAbsentPaths -v
 func TestCorpusDocumentsNamingAbsentPaths(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorpusDocumentsNamingAbsentPaths")()
 	if os.Getenv("SHOKA_NAMEDMISSING") == "" {
 		t.Skip("SHOKA_NAMEDMISSING unset — corpus inventory, not part of the gate")
 	}

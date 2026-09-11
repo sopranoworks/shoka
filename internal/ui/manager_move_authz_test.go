@@ -4,6 +4,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/uiws"
 )
 
@@ -11,6 +12,7 @@ import (
 // a namespace-admin — even on BOTH the source and the target — is refused; a super-user
 // passes and the project actually relocates.
 func TestWSUI_MoveProject_Authz(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestWSUI_MoveProject_Authz")()
 	m, s, _ := newSharedCenterManager(t)
 	if err := s.CreateProject("src", "proj"); err != nil {
 		t.Fatalf("seed src/proj: %v", err)

@@ -2,6 +2,7 @@ package webhooks
 
 import (
 	"bytes"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 )
 
 func TestNotifier_LogsDeliveryOutcome(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifier_LogsDeliveryOutcome")()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -30,6 +32,7 @@ func TestNotifier_LogsDeliveryOutcome(t *testing.T) {
 }
 
 func TestNotifier_NilLoggerSafe(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNotifier_NilLoggerSafe")()
 	n := New([]Config{{Name: "h1", URL: "http://127.0.0.1:0", Events: []string{"file_written"}}})
 	n.Emit(Event{Event: "file_written", Timestamp: time.Now()}) // must not panic with nil logger
 	n.Wait()

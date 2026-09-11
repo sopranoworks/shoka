@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -12,6 +13,7 @@ import (
 // was one of the queries a model actually issued; as a single token it matched no
 // document in the measured corpus and scored nothing at all.
 func TestLexicalTokens_SplitsUnderscore(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLexicalTokens_SplitsUnderscore")()
 	assert.Equal(t, []string{"handler", "agent"}, lexicalTokens("handler_agent"))
 	assert.Equal(t, []string{"model", "haiku"}, lexicalTokens("--model haiku"))
 	assert.Equal(t, []string{"handler", "agent", "per", "order"}, lexicalTokens("Handler agent per Order"))
@@ -24,6 +26,7 @@ func TestLexicalTokens_SplitsUnderscore(t *testing.T) {
 // its terms is present — over the measured corpus "Handler agent per Order"
 // matched 0 of 113 files.
 func TestSearchFilesHybrid_MultiWordQueryFindsWhatSubstringCannot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHybrid_MultiWordQueryFindsWhatSubstringCannot")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()
@@ -59,6 +62,7 @@ func TestSearchFilesHybrid_MultiWordQueryFindsWhatSubstringCannot(t *testing.T) 
 // hybrid recall is a strict superset of exact recall. The wider candidate pool the
 // fusion ranks over must not change that.
 func TestSearchFilesHybrid_ExactMatchesSurviveTheTrim(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHybrid_ExactMatchesSurviveTheTrim")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()

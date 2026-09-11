@@ -34,6 +34,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -74,6 +75,7 @@ func only(t *testing.T, cites []Citation) Citation {
 // Each "not folded" row is there for one reason: folding it would name a DIFFERENT
 // document, which is the one thing this must never do.
 func TestCorpusPath_TheRule(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCorpusPath_TheRule")()
 	for _, c := range []struct{ wrote, names, why string }{
 		{"README.md", "README.md", "the ordinary spelling is untouched"},
 		{"/README.md", "README.md", "a project path carries no leading separator"},
@@ -108,6 +110,7 @@ func TestCorpusPath_TheRule(t *testing.T) {
 // relWithin, and the corpus read is os.ReadFile. If this test ever fails because a basename
 // match was added, the basename match is the defect.
 func TestCitations_TheMatchIsExactAndNotByBasename(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_TheMatchIsExactAndNotByBasename")()
 	_, cites := checked(t,
 		[]string{"reports/2026-06-12-b60-remove-dead-sse-leftovers-complete.md"},
 		[]string{"reports/2026-06-12-b60-remove-dead-sse-leftovers-complete.md"},
@@ -129,6 +132,7 @@ func TestCitations_TheMatchIsExactAndNotByBasename(t *testing.T) {
 // Both spellings now reach the same verdict, and the marker lands after the path AS THE
 // ANSWER WROTE IT — the separator included, because the prose keeps the model's spelling.
 func TestCitations_ALeadingSeparatorNoLongerHidesAFabrication(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_ALeadingSeparatorNoLongerHidesAFabrication")()
 	const layout = "backlog.md"
 	slashed, cites := checked(t, []string{layout}, []string{layout},
 		"The verbatim HTTP debug output is described in /docs/OPERATIONS.md, which covers it.")
@@ -156,6 +160,7 @@ func TestCitations_ALeadingSeparatorNoLongerHidesAFabrication(t *testing.T) {
 // cleans, so the document WAS found. The verdict that came out was `present_not_read`: "the
 // path is real; the implied I-read-this is not", said of a document the run had just read.
 func TestCitations_ARelativeMarkerIsNotAnUnreadDocument(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_ARelativeMarkerIsNotAnUnreadDocument")()
 	for _, wrote := range []string{"./README.md", "/README.md", "README.md"} {
 		_, cites := checked(t, []string{"README.md"}, []string{"README.md"},
 			"The procedure is in "+wrote+" here.")
@@ -170,6 +175,7 @@ func TestCitations_ARelativeMarkerIsNotAnUnreadDocument(t *testing.T) {
 // one definition: the READ tool admits the path the MODEL asked for, so the folding has to
 // happen where the document is keyed, not only where the citation is looked up.
 func TestProvenance_ADocumentIsTheSameDocumentHoweverItWasAskedFor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestProvenance_ADocumentIsTheSameDocumentHoweverItWasAskedFor")()
 	p := NewProvenance()
 	require.True(t, p.Admit("./docs/x.md", "body"), "first admission")
 	assert.False(t, p.Admit("docs/x.md", "body"),
@@ -193,6 +199,7 @@ func TestProvenance_ADocumentIsTheSameDocumentHoweverItWasAskedFor(t *testing.T)
 // verdict to depend on. Whether one of the two was read changes nothing, which is what the
 // second half asserts.
 func TestCitations_ANameThatFitsSeveralResolvesToNone(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_ANameThatFitsSeveralResolvesToNone")()
 	layout := []string{"docs/README.md", "web/README.md"}
 	const answer = "The procedure is in README.md here."
 
@@ -222,6 +229,7 @@ func TestCitations_ANameThatFitsSeveralResolvesToNone(t *testing.T) {
 // the check never report a name it CANNOT resolve as a citation of a document the run read,
 // and the first half is that requirement.
 func TestCitations_TheCheckDoesNotFailOpenOnAName(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_TheCheckDoesNotFailOpenOnAName")()
 	const answer = "The procedure is in README.md here."
 
 	// The name fits two documents the project holds and means neither.
@@ -248,6 +256,7 @@ func TestCitations_TheCheckDoesNotFailOpenOnAName(t *testing.T) {
 // external link into a citation of a document this project does not hold, and bracket a
 // correct sentence as an invention. The cost is asymmetric and this is the expensive side.
 func TestCitations_AUrlIsNotACitation(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_AUrlIsNotACitation")()
 	marked, cites := checked(t, []string{"backlog.md"}, []string{"backlog.md"},
 		"See https://example.com/docs/OPERATIONS.md for details.")
 	assert.Empty(t, cites, "an external link is not a document here, and not a fabrication either")
@@ -257,6 +266,7 @@ func TestCitations_AUrlIsNotACitation(t *testing.T) {
 // TestCitations_CaseIsPartOfADocumentsIdentity. A store may hold both spellings, so folding
 // case would let a citation of one pass as a citation of the other.
 func TestCitations_CaseIsPartOfADocumentsIdentity(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_CaseIsPartOfADocumentsIdentity")()
 	_, cites := checked(t, []string{"README.md"}, []string{"README.md"},
 		"See readme.md for details.")
 	c := only(t, cites)
@@ -267,6 +277,7 @@ func TestCitations_CaseIsPartOfADocumentsIdentity(t *testing.T) {
 // TestCitations_ANameThatFitsNothing confirms the unchanged case: no document, no
 // near-miss, nothing read that mentions it.
 func TestCitations_ANameThatFitsNothing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_ANameThatFitsNothing")()
 	marked, cites := checked(t, []string{"docs/README.md"}, []string{"docs/README.md"},
 		"The procedure is in NOTHING.md here.")
 	c := only(t, cites)

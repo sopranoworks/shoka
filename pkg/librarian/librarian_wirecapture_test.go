@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 var wireCaptureRan atomic.Bool
@@ -47,6 +48,7 @@ var wireCaptureRan atomic.Bool
 // says what consequently goes unchecked, because an inapplicable test is still a
 // gap in what the suite confirms.
 func TestAsk_ConfiguredBackendWireCapture(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAsk_ConfiguredBackendWireCapture")()
 	if !wireCaptureRan.CompareAndSwap(false, true) {
 		t.Skip("wire capture already exercised once in this process")
 	}

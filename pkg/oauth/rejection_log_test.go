@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // B-51: every OAuth/CIMD client-verification rejection must log (server-side,
@@ -68,6 +69,7 @@ func loggedAS(t *testing.T, trusted []string) (testAS, *bytes.Buffer) {
 // client_id, reason trusted-list-empty, and trusted-count 0 — an operator reading
 // it learns exactly what to add. The wire response is unchanged (400 invalid_client).
 func TestVerificationLog_EmptyTrustedList(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerificationLog_EmptyTrustedList")()
 	h, buf := loggedAS(t, nil)
 	_, challenge := pkcePair()
 	clientID := "https://connector.example/meta"
@@ -95,6 +97,7 @@ func TestVerificationLog_EmptyTrustedList(t *testing.T) {
 // the log shows the received client_id, the evaluated domain, reason
 // domain-not-in-trusted-list, and the count (>0) — and never the trusted VALUE.
 func TestVerificationLog_WrongDomain(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerificationLog_WrongDomain")()
 	// A distinctive trusted value with no substring overlap with the client's
 	// domain, so a Contains check can prove the value is not in the log.
 	const trustedValue = "allowed-partner.example"
@@ -132,6 +135,7 @@ func TestVerificationLog_WrongDomain(t *testing.T) {
 // Success path is equally observable: an accepted client logs (info) the accepted
 // client_id/domain, and no token/secret appears in the log.
 func TestVerificationLog_SuccessAccepted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestVerificationLog_SuccessAccepted")()
 	cimd := newTLSCIMD(t)
 	store, err := oauthstore.Open(filepath.Join(t.TempDir(), "oauth.db"))
 	if err != nil {

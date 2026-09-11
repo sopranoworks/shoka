@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,6 +14,7 @@ import (
 // and confirm there is no "quarantined" action (the sweep never quarantines).
 
 func TestLostFoundMetrics_SweepCounterCountsPasses(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLostFoundMetrics_SweepCounterCountsPasses")()
 	s, _ := newWorkerStorage(t)
 	if got := s.LostFoundSweeps(); got != 0 {
 		t.Fatalf("expected 0 sweeps before any pass, got %d", got)
@@ -26,6 +28,7 @@ func TestLostFoundMetrics_SweepCounterCountsPasses(t *testing.T) {
 }
 
 func TestLostFoundMetrics_DisposedAndMovedCounted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLostFoundMetrics_DisposedAndMovedCounted")()
 	s, _ := newWorkerStorage(t)
 	ctx := context.Background()
 	if _, err := s.Write(ctx, "", "ns", "proj", "real.md", "content", nil); err != nil {
@@ -56,6 +59,7 @@ func TestLostFoundMetrics_DisposedAndMovedCounted(t *testing.T) {
 }
 
 func TestLostFoundMetrics_SkipCorruptedCounted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLostFoundMetrics_SkipCorruptedCounted")()
 	s, _ := newWorkerStorage(t)
 	ctx := context.Background()
 	if _, err := s.Write(ctx, "", "ns", "proj", "real.md", "v1", nil); err != nil {
@@ -85,6 +89,7 @@ func TestLostFoundMetrics_SkipCorruptedCounted(t *testing.T) {
 }
 
 func TestLostFoundMetrics_SkipDangerousCounted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLostFoundMetrics_SkipDangerousCounted")()
 	s, _ := newWorkerStorage(t)
 	ctx := context.Background()
 	if _, err := s.Write(ctx, "", "ns", "proj", "real.md", "v1", nil); err != nil {

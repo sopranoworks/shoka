@@ -28,6 +28,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,6 +43,7 @@ func (w *pathWriter) Count() int              { return len(w.paths) }
 // ran against, what the written name `gityard-note-009.md` matches under each rule that
 // could be proposed for it.
 func TestTheSameDayCorpusHoldsNoDocumentOfThatName(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheSameDayCorpusHoldsNoDocumentOfThatName")()
 	var w pathWriter
 	require.NoError(t, buildTemporalSameDayCorpus(&w))
 	t.Logf("temporal-same-day corpus: %d documents", len(w.paths))

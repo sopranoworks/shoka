@@ -4,11 +4,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestLoad_LostFoundDefaults(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_LostFoundDefaults")()
 	cfg, err := Load(writeConfig(t, minimalServerStorage))
 	require.NoError(t, err)
 
@@ -18,6 +20,7 @@ func TestLoad_LostFoundDefaults(t *testing.T) {
 }
 
 func TestLoad_LostFoundDisabledOverride(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoad_LostFoundDisabledOverride")()
 	body := minimalServerStorage + `  lost_found:
     enabled: false
     interval: 10m

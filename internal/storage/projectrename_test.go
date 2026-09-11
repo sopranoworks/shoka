@@ -10,12 +10,14 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage/nsregistry"
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/userstore"
 )
 
 // #1 (core) — RenameProject relocates the 3 artefacts as-is within the namespace, preserves
 // git history, re-keys the registry to the new name, and leaves the project healthy.
 func TestRenameProject_HappyPath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRenameProject_HappyPath")()
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 	seedProject(t, s, "ns1", "old", "a.md", "v1")
@@ -63,6 +65,7 @@ func TestRenameProject_HappyPath(t *testing.T) {
 // move: every project dir + sibling DB now lives under the new namespace; the registry
 // namespace record is re-keyed carrying its projects; git history of each is intact.
 func TestRenameNamespace_HappyPath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRenameNamespace_HappyPath")()
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 	seedProject(t, s, "src", "p1", "a.md", "one")
@@ -108,6 +111,7 @@ func TestRenameNamespace_HappyPath(t *testing.T) {
 // project-specific grant naming the old namespace follow it; wildcard + other-namespace grants
 // are untouched; across user + oauth + invite scopes.
 func TestRenameNamespace_DualGrantRewrite(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRenameNamespace_DualGrantRewrite")()
 	s, us, oas := storageWithStores(t)
 	ctx := context.Background()
 	now := time.Now()
@@ -166,6 +170,7 @@ func TestRenameNamespace_DualGrantRewrite(t *testing.T) {
 // #4 — the project-rename grant rewrite: the project-specific grant follows the new name; the
 // namespace-wide grant is untouched.
 func TestRenameProject_GrantRewrite(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRenameProject_GrantRewrite")()
 	s, us, _ := storageWithStores(t)
 	ctx := context.Background()
 
@@ -191,6 +196,7 @@ func TestRenameProject_GrantRewrite(t *testing.T) {
 
 // #5 — collision + `default` protection + non-empty-allowed + validity.
 func TestRename_CollisionProtectionValidity(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRename_CollisionProtectionValidity")()
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 	seedProject(t, s, "src", "old", "a.md", "x")
@@ -250,6 +256,7 @@ func TestRename_CollisionProtectionValidity(t *testing.T) {
 // #6 (core) — locking + AUTOMATIC interrupted-rename recovery for BOTH ops, plus the legacy
 // move-journal still recovering as a move.
 func TestRename_LockingAndAutoRecovery(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRename_LockingAndAutoRecovery")()
 	t.Run("namespace quiesce fences writes", func(t *testing.T) {
 		s := newEmptyStorage(t)
 		seedProject(t, s, "src", "p1", "a.md", "x")

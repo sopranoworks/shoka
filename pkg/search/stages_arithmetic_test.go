@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The three stages' arithmetic, checked against each definition — not that a stage
@@ -51,6 +52,7 @@ func mmrObjective(lambda float64, cd Candidate, selected []Candidate) float64 {
 // candidate (a near-duplicate declined for what it resembles) and a step where it
 // is (nothing redundant left near the top, so relevance decides).
 func TestMMR_SelectsTheObjectivesArgmaxAtEveryStep(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestMMR_SelectsTheObjectivesArgmaxAtEveryStep")()
 	q := anyQ(t)
 	c := seatedSet(q)
 
@@ -171,6 +173,7 @@ func (j *captureJudge) Rank(_ context.Context, phrase string, cs []Candidate) ([
 // descending, then key ascending), and a document held by one half only scores its
 // single term.
 func TestRRF_EveryFusedScoreIsTheReciprocalRankSumOfTheHalves(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRRF_EveryFusedScoreIsTheReciprocalRankSumOfTheHalves")()
 	const dims = 8
 	qvec := unit(axis(dims, 0)...)
 
@@ -298,6 +301,7 @@ func TestRRF_EveryFusedScoreIsTheReciprocalRankSumOfTheHalves(t *testing.T) {
 //   - every other candidate — scored but unpromoted, and unscored beyond the pool
 //     alike — keeps its place relative to the rest: the receiver's own order.
 func TestRerank_TheOrderOutIsTheScoresOrderOverThePoolItWasGiven(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerank_TheOrderOutIsTheScoresOrderOverThePoolItWasGiven")()
 	const limit = 7
 	keys := []string{"a.md", "b.md", "c.md", "d.md", "e.md", "f.md", "g.md", "h.md", "i.md"}
 	c := rerankFixtureAt(t, limit, keys...)

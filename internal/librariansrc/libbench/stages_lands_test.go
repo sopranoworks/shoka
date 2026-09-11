@@ -14,6 +14,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -163,6 +164,7 @@ func topicWords(t *testing.T, c *GenCorpus) (subject, relation string) {
 // values, at the shipped lambda (derive.go's mmrLambda, 0.7 — the shipped
 // configuration referenced, not a number measured here).
 func TestStageLand_MMR_TheTradeoffIsLiveInWhatTheQuestionRetrieves(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStageLand_MMR_TheTradeoffIsLiveInWhatTheQuestionRetrieves")()
 	ic, q, corpus := stageLand(t, 0x57A6E001, func(s *Spec) {
 		s.Documents = 24
 		s.NearMissLevels = []int{4}
@@ -265,6 +267,7 @@ func TestStageLand_MMR_TheTradeoffIsLiveInWhatTheQuestionRetrieves(t *testing.T)
 // other's. The fused SCORES are not a wire fact; their arithmetic is held where the
 // halves are visible (stages_arithmetic_test.go).
 func TestStageLand_RRF_TheHalvesDisagreeAndBothReachTheRows(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStageLand_RRF_TheHalvesDisagreeAndBothReachTheRows")()
 	var stuffed = "plants/2026-06-01-stuffed-decoy.md"
 	var meaning = "plants/2026-06-05-meaning-sibling.md"
 	ic, q, _ := stageLand(t, 0x57A6E002, func(s *Spec) {
@@ -415,6 +418,7 @@ func (j *recordingJudge) Rerank(_ context.Context, query string, passages []stri
 // limit cuts nothing: the whole permutation is then visible in the rows, and the
 // expected order is computable with nothing hidden.
 func TestStageLand_Rerank_TheJudgeMovesTheOrderItWasGiven(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStageLand_Rerank_TheJudgeMovesTheOrderItWasGiven")()
 	ic, q, _ := stageLand(t, 0x57A6E003, func(s *Spec) {
 		s.Documents = 10
 		s.NearMissLevels = []int{4}

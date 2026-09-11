@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,6 +24,7 @@ import (
 // so neither is a ranking candidate, and both are ranked by nothing and sort after
 // the ranked material — present, labelled, and carrying no invented similarity.
 func TestNewlyWrittenFileIsFindableBySubstringAndByBM25(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNewlyWrittenFileIsFindableBySubstringAndByBM25")()
 	s, _ := newStore(t, Options{})
 	require.NoError(t, s.CreateProject("ns", "proj"))
 	ctx := context.Background()

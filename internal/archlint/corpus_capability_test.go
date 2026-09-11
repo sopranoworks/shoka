@@ -1,6 +1,7 @@
 package archlint
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -84,6 +85,7 @@ const corpusIface = "Corpus"
 // they say at the wrapper what the wrapper owes. What they could not do is speak for a
 // wrapper nobody had written yet, and that is this rule's job rather than theirs.
 func TestEveryCorpusWrapperForwardsEveryCapability(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryCorpusWrapperForwardsEveryCapability")()
 	root := moduleRoot(t)
 
 	ifaces := scanInterfaceDecls(t, filepath.Join(root, librarianPkgDir))

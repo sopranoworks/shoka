@@ -3,6 +3,7 @@ package search
 import (
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -13,6 +14,7 @@ func rr(i int) float64 { return 1.0 / float64(rrfK+i+1) }
 // scale survives — and it is the same C, so it can go straight back into MMR or the
 // reranker.
 func TestRRF_FusesByRank(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRRF_FusesByRank")()
 	q := anyQ(t)
 	sem, lex := seatedSet(q), seatedSet(q)
 	mustSeat(t, &sem, "a.md", 0.90, unit(1, 0))
@@ -33,6 +35,7 @@ func TestRRF_FusesByRank(t *testing.T) {
 // than as whatever the loop happened to do. It is positional so that the fused set's
 // contents never depend on which retrieval measured a document better.
 func TestRRF_SharedKeyTakesTheFirstInputsCandidate(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRRF_SharedKeyTakesTheFirstInputsCandidate")()
 	q := anyQ(t)
 	a, b := seatedSet(q), seatedSet(q)
 	mustSeat(t, &a, "shared.md", 0.9, unit(1, 0))
@@ -54,6 +57,7 @@ func TestRRF_SharedKeyTakesTheFirstInputsCandidate(t *testing.T) {
 // TestRRF_OrdersByScoreThenKey. The tie-break is the key, not the input position,
 // so a.RRF(b) and b.RRF(a) agree wherever their scores do.
 func TestRRF_OrdersByScoreThenKey(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRRF_OrdersByScoreThenKey")()
 	q := anyQ(t)
 	a, b := seatedSet(q), seatedSet(q)
 	mustSeat(t, &a, "z.md", 0.9, unit(1, 0))
@@ -76,6 +80,7 @@ func TestRRF_OrdersByScoreThenKey(t *testing.T) {
 // one weight its own position earned it — 1/(rrfK+i+1), strictly decreasing in i — and
 // the fused order is therefore the input's order, member for member.
 func TestRRFOfNothingWithSomethingIsThatSomething(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRRFOfNothingWithSomethingIsThatSomething")()
 	q := anyQ(t)
 	lex, empty := seatedSet(q), seatedSet(q)
 	mustSeatNoVector(t, &lex, "a.md", 12.0)
@@ -112,6 +117,7 @@ func TestRRFOfNothingWithSomethingIsThatSomething(t *testing.T) {
 // TestRRFNeedsNoVector. The fusion reads positions; the candidates here carry none
 // and the fusion is unaffected. It is what lets one C serve both derivations.
 func TestRRFNeedsNoVector(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRRFNeedsNoVector")()
 	q := anyQ(t)
 	a, b := seatedSet(q), seatedSet(q)
 	mustSeatNoVector(t, &a, "a.md", 5)

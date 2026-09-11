@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -27,6 +28,7 @@ func locatedChunk(t *testing.T, path string) document.Chunk {
 // was a boundary the answer built every row — one BestPart per candidate — ordered them
 // and dropped the surplus, so the count was the SET's size. It is the ANSWER's size now.
 func TestTheAnswerNeverMakesARowItWillNotOffer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheAnswerNeverMakesARowItWillNotOffer")()
 	corpus := &testCorpus{
 		name:      "boundary",
 		byTerms:   map[string]float64{},
@@ -53,6 +55,7 @@ func TestTheAnswerNeverMakesARowItWillNotOffer(t *testing.T) {
 // than in a cutting loop (docs/contracts/mcp-v1.md#clause-search-superset). Substring matches past the
 // limit are received; additions past it are not; and the mark reports only the second.
 func TestALimitedAnswerStillHoldsEverySubstringMatch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestALimitedAnswerStillHoldsEverySubstringMatch")()
 	corpus := &testCorpus{name: "exempt", byPhrase: map[string]Retrieved{}, byTerms: map[string]float64{}}
 	q := askOf(t, corpus, "beacon", 1)
 	set := q.candidates(10, aPool)
@@ -101,6 +104,7 @@ func TestALimitedAnswerStillHoldsEverySubstringMatch(t *testing.T) {
 // arrangement restores. `truncated` is the one thing cd8fe4e did NOT report here and 9ba4bf3
 // added: three candidates matched and two are offered.
 func TestTheOrderingsSwitchIsSettledByEveryCandidate(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheOrderingsSwitchIsSettledByEveryCandidate")()
 	corpus := &testCorpus{
 		name:     "tiers",
 		byTerms:  map[string]float64{"2026-01-01-late.md": 4},

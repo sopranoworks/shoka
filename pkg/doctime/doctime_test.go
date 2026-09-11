@@ -1,6 +1,7 @@
 package doctime
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"go/parser"
 	"go/token"
 	"os"
@@ -28,6 +29,7 @@ var landing = time.Date(2026, 8, 19, 17, 4, 5, 0, time.UTC)
 // implementation of it. That is the difference the move makes: there is no second
 // implementation left to compare with, so the expectation is written down.
 func TestTheNameIsReadInEveryFormTheRuleAccepts(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheNameIsReadInEveryFormTheRuleAccepts")()
 	cases := []struct {
 		name string
 		path string
@@ -110,6 +112,7 @@ func TestTheNameIsReadInEveryFormTheRuleAccepts(t *testing.T) {
 // TestTheNameAnswersFirstAndForFree is step 1's primacy, and the "for free" half is
 // what makes it worth a test: the record's lookup is not called at all.
 func TestTheNameAnswersFirstAndForFree(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheNameAnswersFirstAndForFree")()
 	reads := 0
 	when := Of("2026-08-19", true, FromTheName, func() (time.Time, bool) {
 		reads++
@@ -133,6 +136,7 @@ func TestTheNameAnswersFirstAndForFree(t *testing.T) {
 // TestTheRecordAnswersWhenTheNameCannot covers both of step 2's conditions — a name
 // with no date, and a caller that has already found a day is not enough.
 func TestTheRecordAnswersWhenTheNameCannot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRecordAnswersWhenTheNameCannot")()
 	for _, tc := range []struct {
 		name  string
 		day   string
@@ -160,6 +164,7 @@ func TestTheRecordAnswersWhenTheNameCannot(t *testing.T) {
 // case an "ask the record when the day is not enough" rule would drop if it forgot the
 // fallback, which is why the fallback is inside the rule and not at the callers.
 func TestTheNameIsWhatIsLeftWhenTheRecordCannotPlaceIt(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheNameIsWhatIsLeftWhenTheRecordCannotPlaceIt")()
 	when := Of("2026-08-19", true, ToTheInstant, never)
 	day, ok := when.Named()
 	if !ok || day != "2026-08-19" {
@@ -170,6 +175,7 @@ func TestTheNameIsWhatIsLeftWhenTheRecordCannotPlaceIt(t *testing.T) {
 // TestPlacedByNeitherIsAnAnswer is the third state: no date in the name, nothing in
 // the record. The zero Time, and it is reached only after both steps have run.
 func TestPlacedByNeitherIsAnAnswer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestPlacedByNeitherIsAnAnswer")()
 	when := Of("", false, FromTheName, never)
 	if when.Placed() {
 		t.Fatal("a document neither step could place must not report itself placed")
@@ -189,6 +195,7 @@ func TestPlacedByNeitherIsAnAnswer(t *testing.T) {
 // outcome. A caller that memoises gets "resolved once per document" from this; a
 // caller that does not still never pays twice for one derivation.
 func TestTheRecordIsAskedAtMostOnce(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRecordIsAskedAtMostOnce")()
 	for _, tc := range []struct {
 		name   string
 		day    string
@@ -220,6 +227,7 @@ func TestTheRecordIsAskedAtMostOnce(t *testing.T) {
 // would become a dependency of both. A third-party import here is a defect in the
 // placement, not in the import.
 func TestTheRuleImportsNothingButTheStandardLibrary(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRuleImportsNothingButTheStandardLibrary")()
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(".")
 	if err != nil {

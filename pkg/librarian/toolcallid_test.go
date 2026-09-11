@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // Deterministic tool-call IDs (2026-08-06).
@@ -24,6 +25,7 @@ import (
 // call-to-result binding must survive, including when one reply carries several calls.
 
 func TestToolCallID_IsDerivedFromPosition(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToolCallID_IsDerivedFromPosition")()
 	reply := llm.Message{Role: llm.RoleAssistant, Content: []llm.Block{
 		{Type: llm.BlockText, Text: "thinking"},
 		{Type: llm.BlockToolUse, ID: "call_zzzzzzzz", Name: "search"},
@@ -40,6 +42,7 @@ func TestToolCallID_IsDerivedFromPosition(t *testing.T) {
 // TestToolCallID_IsStableAcrossBackendIDs is the whole point: whatever the backend mints,
 // the same conversation produces the same ids.
 func TestToolCallID_IsStableAcrossBackendIDs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToolCallID_IsStableAcrossBackendIDs")()
 	mk := func(a, b string) llm.Message {
 		return llm.Message{Role: llm.RoleAssistant, Content: []llm.Block{
 			{Type: llm.BlockToolUse, ID: a, Name: "search"},
@@ -56,6 +59,7 @@ func TestToolCallID_IsStableAcrossBackendIDs(t *testing.T) {
 // cause: step 0's first call and step 1's first call must not share an id, because both end
 // up in the same transcript.
 func TestToolCallID_UniqueAcrossSteps(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToolCallID_UniqueAcrossSteps")()
 	seen := map[string]bool{}
 	for step := 0; step < 5; step++ {
 		reply := llm.Message{Content: []llm.Block{
@@ -73,6 +77,7 @@ func TestToolCallID_UniqueAcrossSteps(t *testing.T) {
 // TestToolCallID_CharacterSetIsPortable: the value goes back to every provider, so keep it
 // to what any server will accept as an identifier.
 func TestToolCallID_CharacterSetIsPortable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToolCallID_CharacterSetIsPortable")()
 	id := deterministicToolCallID(12, 3)
 	assert.Equal(t, "call_12_3", id)
 	for _, r := range id {
@@ -131,6 +136,7 @@ func bindingCorpusRoot(t *testing.T) string {
 // TestToolCallID_BindingSurvivesMultiCall drives the real loop: two calls in one reply must
 // come back as two DISTINCT results, each bound to the right document.
 func TestToolCallID_BindingSurvivesMultiCall(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToolCallID_BindingSurvivesMultiCall")()
 	root := bindingCorpusRoot(t)
 	for _, tc := range []struct {
 		name    string
@@ -161,6 +167,7 @@ func TestToolCallID_BindingSurvivesMultiCall(t *testing.T) {
 // TestToolCallID_NoBackendIDReachesTheWire is the regression this whole change exists to
 // prevent: after normalisation, nothing the backend minted survives into the transcript.
 func TestToolCallID_NoBackendIDReachesTheWire(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestToolCallID_NoBackendIDReachesTheWire")()
 	root := bindingCorpusRoot(t)
 	c := &twoCallClient{replyID: func(i int) string {
 		return fmt.Sprintf("call_backend%d", i)

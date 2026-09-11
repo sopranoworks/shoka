@@ -4,12 +4,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	bolt "go.etcd.io/bbolt"
 )
 
 // B-71 Stage 2a: DCR domain attribution + the SeriesDomain helper.
 
 func TestDomainFromRedirectURIs(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDomainFromRedirectURIs")()
 	cases := []struct {
 		name string
 		uris []string
@@ -33,6 +35,7 @@ func TestDomainFromRedirectURIs(t *testing.T) {
 // A RegisteredClient.Domain round-trips, and a pre-Stage-2a record (no "domain" key) decodes
 // safely to "" — no breaking migration.
 func TestRegisteredClient_DomainRoundTripAndDecodeSafe(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegisteredClient_DomainRoundTripAndDecodeSafe")()
 	s := openTemp(t)
 	if err := s.PutClient(RegisteredClient{ClientID: "h1", RedirectURIs: []string{"https://app.example/cb"}, Domain: "app.example"}); err != nil {
 		t.Fatalf("PutClient: %v", err)
@@ -58,6 +61,7 @@ func TestRegisteredClient_DomainRoundTripAndDecodeSafe(t *testing.T) {
 // client_id) → the CIMD case returns the wrong domain; or skip the recorded-domain read in
 // SeriesDomain → the DCR case returns the redirect host instead of the recorded domain.
 func TestSeriesDomain(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSeriesDomain")()
 	s := openTemp(t)
 
 	// CIMD: client_id is the metadata URL; domain = its host (lowercased, port-stripped).
@@ -110,6 +114,7 @@ func TestSeriesDomain(t *testing.T) {
 // B-71 Stage 2c: TrustedDomain + DomainEntryForHost/ForClient read the dynamic "domain" store.
 
 func TestTrustedDomain_AndEntryForHost(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTrustedDomain_AndEntryForHost")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	if _, err := s.CreateRegistration(RegistrationModeDomain, "trusted.example", now); err != nil {
@@ -144,6 +149,7 @@ func TestTrustedDomain_AndEntryForHost(t *testing.T) {
 }
 
 func TestDomainEntryForClient(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestDomainEntryForClient")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 	dom, err := s.CreateRegistration(RegistrationModeDomain, "connector.example", now)
@@ -176,6 +182,7 @@ func TestDomainEntryForClient(t *testing.T) {
 // TestRevokeByDomain (B-71 Stage 2d): revokes series under a domain (exact + subdomain), leaves
 // other domains' and self-issued series alone.
 func TestRevokeByDomain(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRevokeByDomain")()
 	s := openTemp(t)
 	now := time.Now()
 	p := Principal{Name: "Op"}

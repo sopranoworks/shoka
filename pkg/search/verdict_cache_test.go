@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,6 +33,7 @@ var errFixtureJudge = errors.New("the fixture's judge refuses")
 //	    Error: Not equal: expected: 1 actual: 2
 //	    Messages: the judge said what it had to say the first time
 func TestTheJudgeIsNotAskedTwiceForOneQuestion(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheJudgeIsNotAskedTwiceForOneQuestion")()
 	build := func() (*testCorpus, *int) {
 		asked := 0
 		corpus := &testCorpus{name: "verdict-pin", vec: mustVec(unit(1, 0, 0, 0, 0, 0, 0, 0))}

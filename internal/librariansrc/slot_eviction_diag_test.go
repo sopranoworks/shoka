@@ -25,6 +25,7 @@ import (
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // evictionQueries are the queries the two 2026-08-07 cold batches actually issued, taken
@@ -73,6 +74,7 @@ func simOf(h librarian.Hit) string {
 }
 
 func TestSlotEvictionDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSlotEvictionDiag")()
 	if os.Getenv("SHOKA_EVICT") == "" {
 		t.Skip("SHOKA_EVICT unset — retrieval diagnostic, not part of the gate")
 	}
@@ -140,6 +142,7 @@ func TestSlotEvictionDiag(t *testing.T) {
 // on-query/off-query counts cannot move and are reported by TestSlotConstraintDiag; what
 // moves is how often the promotion throws out the newest hit inside the top N.
 func TestSlotEvictionCountsDiag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSlotEvictionCountsDiag")()
 	if os.Getenv("SHOKA_EVICT") == "" {
 		t.Skip("SHOKA_EVICT unset — retrieval diagnostic, not part of the gate")
 	}

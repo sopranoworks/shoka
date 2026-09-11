@@ -47,6 +47,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // testLadderPath is the ladder registry, relative to this package's directory — which is
@@ -98,6 +99,7 @@ func readRepoFile(t *testing.T, rel string) string {
 // a package, a file, a ladder head, at least one configuration key and what only a
 // deployment can answer for it, and the file it names exists.
 func TestTheLadderRegistryIsWellFormed(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheLadderRegistryIsWellFormed")()
 	l := loadLadderRegistry(t)
 
 	require.Emptyf(t, l.Malformed(), "the ladder registry is malformed:\n  %s",
@@ -125,6 +127,7 @@ func TestTheLadderRegistryIsWellFormed(t *testing.T) {
 // only walks the tree goes green on a stale entry naming a function that was renamed. Both
 // are asserted.
 func TestEveryLadderRowIsRegisteredAndEveryRegisteredRowExists(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryLadderRowIsRegisteredAndEveryRegisteredRowExists")()
 	l := loadLadderRegistry(t)
 
 	// Forward: every registered row is declared where it says it is. The predicate is
@@ -254,6 +257,7 @@ func ladderFuncBody(src string, fset *token.FileSet, fd *ast.FuncDecl) string {
 // absence from a run is then indistinguishable from a run where the backend was reachable
 // and the row said nothing.
 func TestNoLadderRowIsBehindAnEnvironmentOptIn(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoLadderRowIsBehindAnEnvironmentOptIn")()
 	l := loadLadderRegistry(t)
 	for _, r := range l.Rows {
 		src := readRepoFile(t, r.File)
@@ -289,6 +293,7 @@ func TestNoLadderRowIsBehindAnEnvironmentOptIn(t *testing.T) {
 // field's. A `needs:` entry nothing enforces is a line in a file that would let a row run
 // with the key empty and report the emptiness as the subject failing.
 func TestEveryLadderRowEnforcesWhatItDeclaresItNeeds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryLadderRowEnforcesWhatItDeclaresItNeeds")()
 	l := loadLadderRegistry(t)
 	// The Go field each configuration key is read through, so the check accepts either
 	// spelling. Both are the same fact; which one a file writes is the file's business.
@@ -323,6 +328,7 @@ func TestEveryLadderRowEnforcesWhatItDeclaresItNeeds(t *testing.T) {
 // It asserts about SELECTION and nothing about reachability: a selected row on a machine
 // with no backend still fails on the ladder, which is the correct output and is unchanged.
 func TestTheOrdinarySuiteSelectsEveryLadderRow(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheOrdinarySuiteSelectsEveryLadderRow")()
 	l := loadLadderRegistry(t)
 	script := readRepoFile(t, "scripts/ci/go-test.sh")
 
@@ -413,6 +419,7 @@ func ordinarySuiteSelection(t *testing.T, pkgDir string, skips map[string]bool) 
 // committed configuration. What varies is the argument, which is why the decision is a
 // function.
 func TestTheActivationIsDecidedByTheConfiguration(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheActivationIsDecidedByTheConfiguration")()
 	l := loadLadderRegistry(t)
 
 	full := libbench.Config{
@@ -475,6 +482,7 @@ func TestTheActivationIsDecidedByTheConfiguration(t *testing.T) {
 // inactive. What it asserts is that every row's activation was DECIDED: a row the plan
 // cannot place is a registry the run cannot use.
 func TestTheLadderActivationPlan(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheLadderActivationPlan")()
 	l := loadLadderRegistry(t)
 
 	configs, err := libbench.LoadConfigs(testBackendConfigPath)
@@ -746,6 +754,7 @@ func calibrationRungDefinedIn(t *testing.T, pkgDir string) bool {
 // Offline: it loads three committed files and reads sources by path. Nothing dials, nothing
 // reads the environment, nothing is set.
 func TestThePlanSaysWhatEachRowWillDoOnAMismatch(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestThePlanSaysWhatEachRowWillDoOnAMismatch")()
 	l := loadLadderRegistry(t)
 	cal := loadCalibrationRegistry(t)
 
@@ -905,6 +914,7 @@ const mcpRoundTripRow = "TestLibrarianE2E_MCP"
 //
 // Offline: two committed registries and the committed arm. Nothing dials, nothing is set.
 func TestTheMCPRoundTripIsTunedAndThePlanSaysSo(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheMCPRoundTripIsTunedAndThePlanSaysSo")()
 	l := loadLadderRegistry(t)
 	cal := loadCalibrationRegistry(t)
 
@@ -1025,6 +1035,7 @@ const (
 //
 // Offline: it reads three committed sources by path. Nothing dials, nothing is set.
 func TestEveryChatLadderHeadWalksTheToolRung(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryChatLadderHeadWalksTheToolRung")()
 	l := loadLadderRegistry(t)
 
 	// The head each row names, taken from the registry rather than from a list here.

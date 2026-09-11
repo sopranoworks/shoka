@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 // namespace and records the project; DeleteProject removes the project but the namespace
 // record survives; CreateNamespace registers an empty namespace; DeleteNamespace deregisters.
 func TestRegistry_LifecycleThroughStorage(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistry_LifecycleThroughStorage")()
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 
@@ -63,6 +65,7 @@ func TestRegistry_LifecycleThroughStorage(t *testing.T) {
 // #3 — the default namespace is always managed (registered at StartupInit) and is
 // delete-protected.
 func TestRegistry_DefaultAlwaysManaged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistry_DefaultAlwaysManaged")()
 	s := newEmptyStorage(t)
 	ctx := context.Background()
 	s.StartupInit(ctx)
@@ -83,6 +86,7 @@ func TestRegistry_DefaultAlwaysManaged(t *testing.T) {
 // but NO registry adopts them on the first StartupInit; default is ensured; repo-less /
 // empty dirs are NOT adopted; re-running does not re-run the rescue or double-register.
 func TestRegistry_RescueMigration(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRegistry_RescueMigration")()
 	dir := t.TempDir()
 	ctx := context.Background()
 

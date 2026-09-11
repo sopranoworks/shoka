@@ -36,6 +36,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // citedOnly is the answer a model would produce if it wrote nothing but its sources: every
@@ -82,6 +83,7 @@ func subjectPaths(r Rubric) []string {
 //	--- FAIL: TestNoElementIsSatisfiedByACitationAlone/mmlu-recall
 //	    Error: element "tool" passes on an answer that cites its sources and claims nothing
 func TestNoElementIsSatisfiedByACitationAlone(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNoElementIsSatisfiedByACitationAlone")()
 	swept := 0
 	for _, name := range CaseNames() {
 		c := Cases[name]
@@ -128,6 +130,7 @@ func TestNoElementIsSatisfiedByACitationAlone(t *testing.T) {
 // the citations undeclared and FALSE with them declared — the strip doing the work, on a
 // real element, rather than on a fixture written to be caught.
 func TestTheVoiceCheckSeesAnElementThatReadsThePath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheVoiceCheckSeesAnElementThatReadsThePath")()
 	type found struct{ caseName, element, subject string }
 	var reads []found
 

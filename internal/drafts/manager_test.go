@@ -6,10 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 )
 
 func TestGetDraftPath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGetDraftPath")()
 	tempDir, err := os.MkdirTemp("", "shoka-drafts-test-*")
 	assert.NoError(t, err)
 	defer os.RemoveAll(tempDir)

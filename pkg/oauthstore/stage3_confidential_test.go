@@ -2,6 +2,7 @@ package oauthstore
 
 import (
 	"encoding/json"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 // hashed. RED proof: store the raw secret (e.g. set entry.Secret.Hash = raw) → it appears at rest →
 // this test fails.
 func TestStage3_IssueConfidentialClient_HashedNotRaw(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStage3_IssueConfidentialClient_HashedNotRaw")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 
@@ -63,6 +65,7 @@ func TestStage3_IssueConfidentialClient_HashedNotRaw(t *testing.T) {
 
 // TestStage3_ConfidentialClientLookupAndExpiry: resolve by client_id; expiry is reported.
 func TestStage3_ConfidentialClientLookupAndExpiry(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStage3_ConfidentialClientLookupAndExpiry")()
 	s := openTemp(t)
 	now := time.Unix(1_700_000_000, 0).UTC()
 
@@ -89,6 +92,7 @@ func TestStage3_ConfidentialClientLookupAndExpiry(t *testing.T) {
 // TestStage3_RevokeByClientID_Cascade: revoking a confidential credential cuts the tokens it
 // issued and leaves other clients' tokens alone.
 func TestStage3_RevokeByClientID_Cascade(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStage3_RevokeByClientID_Cascade")()
 	s := openTemp(t)
 	now := time.Now()
 	p := Principal{Name: "Op"}

@@ -1,6 +1,7 @@
 package webspa
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"io"
 	"io/fs"
 	"net/http"
@@ -28,6 +29,7 @@ func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 
 // A real asset path is served verbatim, not the fallback index.
 func TestHandlerServesRealAsset(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHandlerServesRealAsset")()
 	rec := get(t, Handler(sampleFS()), "/app.js")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
@@ -39,6 +41,7 @@ func TestHandlerServesRealAsset(t *testing.T) {
 
 // The root path serves the index document.
 func TestHandlerServesIndexAtRoot(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHandlerServesIndexAtRoot")()
 	rec := get(t, Handler(sampleFS()), "/")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
@@ -51,6 +54,7 @@ func TestHandlerServesIndexAtRoot(t *testing.T) {
 // An unknown path (a client-side SPA route) falls back to the index document
 // instead of 404ing, so the browser can load the app and route client-side.
 func TestHandlerFallsBackToIndex(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHandlerFallsBackToIndex")()
 	rec := get(t, Handler(sampleFS()), "/o/ns/proj/123")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (SPA fallback)", rec.Code)
@@ -119,6 +123,7 @@ func (f *countingFile) ReadDir(n int) ([]fs.DirEntry, error) {
 // probe. Serving a real asset makes the probe Open succeed — the buggy form
 // left that handle open (opens > closes); the fixed form closes it (balanced).
 func TestHandlerDoesNotLeakProbedHandle(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHandlerDoesNotLeakProbedHandle")()
 	cfs := &countingFS{fsys: sampleFS()}
 	h := Handler(cfs)
 

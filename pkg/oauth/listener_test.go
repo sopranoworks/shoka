@@ -11,6 +11,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/auth"
 	"github.com/sopranoworks/shoka/pkg/oauth"
 	"github.com/sopranoworks/shoka/pkg/oauthstore"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 func mcpProbe(t *testing.T, h http.Handler, path string) int {
@@ -28,6 +29,7 @@ func okHandler() http.Handler {
 // token while the MCP catch-all stays auth-enforced. (Moved verbatim from
 // cmd/shoka when oauthListenerHandler was promoted to oauth.ListenerHandler.)
 func TestListenerHandlerDiscoveryReachable(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListenerHandlerDiscoveryReachable")()
 	a := auth.New(auth.Config{Enabled: true, Tokens: []string{"secret"}})
 	h := oauth.ListenerHandler(oauth.DiscoveryConfig{ExternalURL: "https://public.example"}, nil, okHandler(), a, "mcp-dispatch")
 
@@ -49,6 +51,7 @@ func TestListenerHandlerDiscoveryReachable(t *testing.T) {
 // auth-enforced catch-all: they are reachable without a bearer (they are how a
 // token is obtained), so they never return the 401 the catch-all would.
 func TestListenerHandlerMountsAuthServer(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListenerHandlerMountsAuthServer")()
 	a := auth.New(auth.Config{Enabled: true, Tokens: []string{"secret"}})
 	store, err := oauthstore.Open(filepath.Join(t.TempDir(), "oauth.db"))
 	if err != nil {
@@ -73,6 +76,7 @@ func TestListenerHandlerMountsAuthServer(t *testing.T) {
 // GitCote-side call form. Behaviour on the wire is unchanged: discovery is still
 // open, the catch-all still enforces auth.
 func TestListenerHandlerEmptyRouteTag(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListenerHandlerEmptyRouteTag")()
 	a := auth.New(auth.Config{Enabled: true, Tokens: []string{"secret"}})
 	h := oauth.ListenerHandler(oauth.DiscoveryConfig{ExternalURL: "https://public.example"}, nil, okHandler(), a, "")
 	if code := mcpProbe(t, h, "/.well-known/oauth-protected-resource"); code != http.StatusOK {
@@ -90,6 +94,7 @@ func TestListenerHandlerEmptyRouteTag(t *testing.T) {
 // unauthenticated call 401s. This exercises the promoted code path issue→enforce,
 // not just the isolated validator.
 func TestListenerHandlerEndToEndWithSetup(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestListenerHandlerEndToEndWithSetup")()
 	setup, err := oauth.NewSetup(context.Background(), oauth.SetupConfig{
 		StorePath:      filepath.Join(t.TempDir(), "oauth.db"),
 		ExternalURL:    "https://public.example",
@@ -176,6 +181,7 @@ func newTokenStore(t *testing.T) (*oauthstore.Store, string) {
 // NewTokenValidator preserves the exact reject-reason taxonomy and principal
 // mapping the cmd-inline closure had (audit D3 — the security-sensitive core).
 func TestNewTokenValidator(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNewTokenValidator")()
 	store, token := newTokenStore(t)
 	validate := oauth.NewTokenValidator(store)
 
@@ -216,6 +222,7 @@ func TestNewTokenValidator(t *testing.T) {
 // An expired access token is reported with ReasonExpired (distinct from
 // invalid-token), preserving the store's ErrExpired branch.
 func TestNewTokenValidatorExpired(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNewTokenValidatorExpired")()
 	store, err := oauthstore.Open(filepath.Join(t.TempDir(), "oauth.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -255,6 +262,7 @@ func TestNewTokenValidatorExpired(t *testing.T) {
 // success path (GitCote's agent-activity divergence), and the AuthServer +
 // ResourceMetadataURL composer are wired.
 func TestNewSetup(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNewSetup")()
 	dir := t.TempDir()
 	var hookToken string
 	var hookName string

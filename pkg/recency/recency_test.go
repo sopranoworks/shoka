@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -16,6 +17,7 @@ func at(y int, mo time.Month, d, h, mi, se int) time.Time {
 // TestALaterInstantSortsFirst is the whole reason the key is what it is: bbolt walks a
 // range ascending, so "newest first" has to be an ascending order over something.
 func TestALaterInstantSortsFirst(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestALaterInstantSortsFirst")()
 	older := At(at(2024, 6, 1, 12, 0, 0))
 	newer := At(at(2026, 8, 19, 12, 0, 0))
 	require.Less(t, newer.Key(), older.Key(), "the later instant produces the smaller key")
@@ -31,6 +33,7 @@ func TestALaterInstantSortsFirst(t *testing.T) {
 // every reader, and that is only true if no key this module can produce is a different
 // length. The index is TOLD this number; it does not check it against one of its own.
 func TestEveryKeyIsTheDeclaredWidth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryKeyIsTheDeclaredWidth")()
 	for _, o := range []Order{
 		Unlanded(),
 		Order{},
@@ -50,6 +53,7 @@ func TestEveryKeyIsTheDeclaredWidth(t *testing.T) {
 // with no landed commit. It is the newest thing in the corpus, because the state it
 // actually occupies in a healthy store is the window between its write and its commit.
 func TestAnUnlandedDocumentSortsBeforeEveryLandedOne(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnUnlandedDocumentSortsBeforeEveryLandedOne")()
 	u := Unlanded()
 	require.False(t, u.Landed())
 	require.True(t, At(at(2026, 8, 19, 0, 0, 0)).Landed())
@@ -70,6 +74,7 @@ func TestAnUnlandedDocumentSortsBeforeEveryLandedOne(t *testing.T) {
 // the posting cursor makes rather than a second rule: the widest range a label pair can
 // name still starts after the unlanded key.
 func TestAnUnlandedDocumentIsInsideNoRange(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnUnlandedDocumentIsInsideNoRange")()
 	widest := RangeOf(EarliestLabel, LatestLabel)
 	lo, hi := widest.Bounds()
 	require.Less(t, Unlanded().Key(), lo, "the widest range begins after the unlanded key")
@@ -92,6 +97,7 @@ func TestAnUnlandedDocumentIsInsideNoRange(t *testing.T) {
 // where the walk STARTS. Getting this backwards produces an empty walk, not a wrong one,
 // which is why it is pinned rather than left to the reader.
 func TestTheEndsSwap(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheEndsSwap")()
 	r := RangeOf("2025-01-01", "2025-12-31")
 	lo, hi := r.Bounds()
 	require.True(t, r.Set())
@@ -109,6 +115,7 @@ func TestTheEndsSwap(t *testing.T) {
 // TestAnOpenEndIsFilled: an absent end is not a sentinel downstream. It is the
 // corresponding end of what this key can express, decided here and nowhere else.
 func TestAnOpenEndIsFilled(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnOpenEndIsFilled")()
 	from := RangeOf("2025-01-01", "")
 	full := RangeOf("2025-01-01", LatestLabel)
 	require.Equal(t, full, from)
@@ -123,6 +130,7 @@ func TestAnOpenEndIsFilled(t *testing.T) {
 // so a range end that could not become a bound is refused before anything downstream sees
 // it.
 func TestALabelThisModuleCannotPlaceIsNotALabel(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestALabelThisModuleCannotPlaceIsNotALabel")()
 	for _, good := range []string{EarliestLabel, LatestLabel, "2026-08-19", "1970-01-01"} {
 		require.True(t, ValidLabel(good), good)
 	}
@@ -136,6 +144,7 @@ func TestALabelThisModuleCannotPlaceIsNotALabel(t *testing.T) {
 // order another package can produce without calling At is the zero value, and the zero
 // value is the unlanded document — a defined position, not an unexamined state.
 func TestNothingOutsideCanDeriveAnOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNothingOutsideCanDeriveAnOrder")()
 	var zero Order
 	require.Equal(t, unlandedKey, zero.Key())
 	require.Equal(t, zero.Key(), zero.String())

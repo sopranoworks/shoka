@@ -1,6 +1,7 @@
 package chunking
 
 import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"math/rand"
 	"strings"
 	"testing"
@@ -52,6 +53,7 @@ func contains(ws []IndexSpan, start, end int) bool {
 // is wider than the width (P3). Where the text has no sentence boundary at all, the
 // ladder's pieces stand in for sentences and the same three hold over them.
 func TestIndexes_EverySentenceAndEveryAdjacentPairIsWholeInSomeIndex(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexes_EverySentenceAndEveryAdjacentPairIsWholeInSomeIndex")()
 	for name, text := range indexShapes() {
 		for _, width := range []int{7, 16, 64, 100, 257, 1000} {
 			ws := Indexes(text, width)
@@ -128,6 +130,7 @@ func TestIndexes_EverySentenceAndEveryAdjacentPairIsWholeInSomeIndex(t *testing.
 // half-window in exactly two windows — the same "at most two" is kept, and what is
 // repeated is now a sentence and not an arithmetic half.
 func TestIndexes_EveryJoinRepeatsExactlyOneSentence(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexes_EveryJoinRepeatsExactlyOneSentence")()
 	for name, text := range indexShapes() {
 		for _, width := range []int{64, 257, 1000} {
 			ws := Indexes(text, width)
@@ -161,6 +164,7 @@ func TestIndexes_EveryJoinRepeatsExactlyOneSentence(t *testing.T) {
 // width, one for a text exactly at it, and several past it — and the one index IS the
 // whole text at offset 0. No bound at all is one index too, whatever the length.
 func TestIndexes_OneIndexIsWhatTheRuleProducesForATextThatFits(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexes_OneIndexIsWhatTheRuleProducesForATextThatFits")()
 	for _, text := range []string{"", "x", strings.Repeat("y", 63), strings.Repeat("z", 64), "灯台の記録"} {
 		ws := Indexes(text, 64)
 		if len(ws) != 1 || ws[0] != (IndexSpan{Off: 0, Len: len(text)}) {
@@ -190,6 +194,7 @@ func TestIndexes_OneIndexIsWhatTheRuleProducesForATextThatFits(t *testing.T) {
 // rung, now inside the index rule — and only a line with no break is divided inside
 // itself by bestCut's ranks.
 func TestIndexes_TheLadderDescendsAtALineBeforeInsideOne(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestIndexes_TheLadderDescendsAtALineBeforeInsideOne")()
 	text := strings.Repeat("a table row | with cells, and commas | and no stop\n", 40)
 	if n := len(Sentences(text)); n != 1 {
 		t.Fatalf("the fixture has %d sentences; it must have one, so the ladder is the whole rule", n)

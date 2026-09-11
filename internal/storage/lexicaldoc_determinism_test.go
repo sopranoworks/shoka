@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/pkg/recency"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // A document's lexical record must encode the same way every time it is derived (the
@@ -18,6 +19,7 @@ import (
 // a ranking. It is here because "nothing reads it in order" is exactly the argument
 // that stops being true quietly.
 func TestLexicalDocTermsAreSorted(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLexicalDocTermsAreSorted")()
 	// Enough distinct terms that Go's map randomisation cannot coincide with sorted
 	// order by luck, and deliberately not written in sorted order in the source.
 	const body = "zulu yankee xray whiskey victor uniform tango sierra romeo quebec " +

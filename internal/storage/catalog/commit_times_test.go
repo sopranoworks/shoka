@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 	bolt "go.etcd.io/bbolt"
 )
@@ -18,6 +19,7 @@ func newTestCatalog(t *testing.T) *Catalog {
 }
 
 func TestCommitTimes_PutReadDrop(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCommitTimes_PutReadDrop")()
 	c := newTestCatalog(t)
 	t1 := time.Date(2026, 8, 17, 10, 0, 0, 12345, time.UTC)
 
@@ -35,6 +37,7 @@ func TestCommitTimes_PutReadDrop(t *testing.T) {
 }
 
 func TestCommitTimes_MarkerIsAbsentUntilBackfill(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCommitTimes_MarkerIsAbsentUntilBackfill")()
 	c := newTestCatalog(t)
 	done, err := c.CommitTimesComplete()
 	require.NoError(t, err)
@@ -50,6 +53,7 @@ func TestCommitTimes_MarkerIsAbsentUntilBackfill(t *testing.T) {
 // runs stamps its own newer record, and the walk's older first-sighting must
 // not overwrite it.
 func TestCommitTimes_BackfillDoesNotOverwriteANewerStamp(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCommitTimes_BackfillDoesNotOverwriteANewerStamp")()
 	c := newTestCatalog(t)
 	older := time.Date(2026, 8, 16, 0, 0, 0, 0, time.UTC)
 	newer := time.Date(2026, 8, 17, 0, 0, 0, 0, time.UTC)
@@ -69,6 +73,7 @@ func TestCommitTimes_BackfillDoesNotOverwriteANewerStamp(t *testing.T) {
 // A corrupt stored value must degrade to the caller's slow-but-correct
 // fallback (an error), never silently read as "no landed commit".
 func TestCommitTimes_CorruptValueIsAnErrorNotAnAbsence(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCommitTimes_CorruptValueIsAnErrorNotAnAbsence")()
 	c := newTestCatalog(t)
 	require.NoError(t, c.PutCommitTime("a.md", time.Now()))
 	// Corrupt the record through the same bucket the reader uses.
@@ -82,6 +87,7 @@ func TestCommitTimes_CorruptValueIsAnErrorNotAnAbsence(t *testing.T) {
 // The _commit_times bucket is not a directory: the walkers that iterate
 // directory buckets must skip it, so records never surface as phantom files.
 func TestCommitTimes_BucketIsInvisibleToDirectoryWalkers(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCommitTimes_BucketIsInvisibleToDirectoryWalkers")()
 	c := newTestCatalog(t)
 	require.NoError(t, c.PutFile("real.md", FileEntry{Etag: "e", Size: 1, ModifiedAt: time.Now()}))
 	require.NoError(t, c.PutCommitTime("real.md", time.Now()))

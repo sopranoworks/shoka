@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"testing"
+)
 
 // The sweep driver's whole output is an accounting of what was confirmed, so the
 // step where it decides what one `go test` invocation confirmed is the step worth
@@ -29,6 +32,7 @@ ok  	github.com/sopranoworks/shoka/internal/librariansrc	0.310s [no tests to run
 // this driver read every zero exit as a pass. It is the assertion that would have
 // been red for eight months.
 func TestAMatchedNothingRunIsNotAPass(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAMatchedNothingRunIsNotAPass")()
 	v := readRun("TestLibrarianGate_Scale", matchedNothingOutput, true)
 	if v.Passed {
 		t.Fatalf("a run that executed nothing was read as PASSED; exit 0 means both "+
@@ -51,6 +55,7 @@ func TestAMatchedNothingRunIsNotAPass(t *testing.T) {
 // TestARunWithEvidenceIsAPass is the other half: the driver must still read a real
 // pass as a pass, so the evidence rule is not simply "fail everything".
 func TestARunWithEvidenceIsAPass(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestARunWithEvidenceIsAPass")()
 	v := readRun("TestLibrarianGate_ProductionPath", ranOutput, true)
 	if !v.Passed {
 		t.Fatalf("a run whose output carries `--- PASS: <name>` must be a pass; got %+v", v)
@@ -64,6 +69,7 @@ func TestARunWithEvidenceIsAPass(t *testing.T) {
 // Passed=true alongside Skipped=true, so a host where the backend was absent
 // produced a table of passes.
 func TestASkipIsNotCountedAsAPass(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestASkipIsNotCountedAsAPass")()
 	const skipped = `=== RUN   TestLibrarianE2E_MCP
     librarian_e2e_test.go:49: SKIPPED under SHOKA_GATE_ALLOW_SKIP=1 (operator-declared opt-out)
 --- SKIP: TestLibrarianE2E_MCP (0.00s)
@@ -85,6 +91,7 @@ ok  	github.com/sopranoworks/shoka/tests	0.204s
 // TestAFailIsAFail — and a nonzero exit with no result line (a panic, a build
 // failure) is a failure too, not a NoRun: NoRun is specifically the silent case.
 func TestAFailIsAFail(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAFailIsAFail")()
 	const failed = `=== RUN   TestLibrarianGate_LiveBackend
     librarian_livegate_test.go:170: LIVE GATE FAIL: empty answer (raw="")
 --- FAIL: TestLibrarianGate_LiveBackend (3.10s)
@@ -116,6 +123,7 @@ FAIL	github.com/sopranoworks/shoka/internal/librariansrc [build failed]
 // are indented, and matching them would let a passing subtest of a FAILING test
 // report a pass.
 func TestASubtestResultIsNotTheTopLevelResult(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestASubtestResultIsNotTheTopLevelResult")()
 	const withSubtests = `=== RUN   TestLibrarianGate_SynthesisCases
 === RUN   TestLibrarianGate_SynthesisCases/MultiFact
     --- PASS: TestLibrarianGate_SynthesisCases/MultiFact (20.10s)
@@ -136,6 +144,7 @@ FAIL
 // this is what refuses a table row naming a test that no longer exists, before a
 // sweep spends thousands of invocations recording it as green.
 func TestNamesFromListReadsTheTestBinarysOwnInventory(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNamesFromListReadsTheTestBinarysOwnInventory")()
 	const listOutput = `TestLibrarianGate_ProductionPath
 TestLibrarianGate_SynthesisCases
 TestLibrarianGate_LiveBackend

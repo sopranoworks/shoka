@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
@@ -26,6 +27,7 @@ import (
 // does; nothing under test_data is opened for writing and no content is reproduced —
 // the log carries counts.
 func TestTheExcerptOfAOneIndexChunkAtTheCapIsTheHeadOverTheOperatorsProjects(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheExcerptOfAOneIndexChunkAtTheCapIsTheHeadOverTheOperatorsProjects")()
 	src := filepath.Join("..", "..", "test_data", "data")
 	if _, err := os.Stat(src); err != nil {
 		t.Skipf("test_data is not beside the repository: %v", err)

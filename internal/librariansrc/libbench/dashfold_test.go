@@ -7,6 +7,7 @@ import (
 	"github.com/sopranoworks/shoka/pkg/librarian"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/textfold"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // The dash fold, demonstrated on the answer that found the defect.
@@ -39,6 +40,7 @@ const gateAnswer2026_08_27 = "**2026‑07‑06 – Scoring Algorithm Revert**  \
 // below is spelled `strings.ToLower` alone: the space fold is not what either assertion is
 // about, and the date in question carries U+2011, not a space.
 func TestTheRubricReadsANonBreakingHyphen(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheRubricReadsANonBreakingHyphen")()
 	// The typography this is about, asserted rather than assumed: if a future edit
 	// "tidies" the fixture to ASCII, the test would pass while checking nothing.
 	if !strings.Contains(gateAnswer2026_08_27, "out\u2011of\u2011memory") {
@@ -66,6 +68,7 @@ func TestTheRubricReadsANonBreakingHyphen(t *testing.T) {
 // 2026-08-27 by a filename, not by the date the answer states — and a run whose model
 // cited no path would have failed it. Both halves are pinned so neither can drift.
 func TestTheDateWasTrueOnlyByTheFilePath(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDateWasTrueOnlyByTheFilePath")()
 	const heading = "**2026\u201107\u201106 \u2013 Scoring Algorithm Revert**"
 	const path = "`changelog/2026-07-06-scoring-revert.md`"
 
@@ -94,6 +97,7 @@ func TestTheDateWasTrueOnlyByTheFilePath(t *testing.T) {
 // alternative, and the element came back TRUE. A missed match in a negated element is not
 // a false red — it is a false green, on the one thing the temporal cases exist to catch.
 func TestTheTemporalNormalizerSeesANonBreakingHyphen(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheTemporalNormalizerSeesANonBreakingHyphen")()
 	const stale = "GitYard stores its repositories as non\u2011bare checkouts, with a working tree."
 
 	d := map[string]bool{}
@@ -152,6 +156,7 @@ func TestTheTemporalNormalizerSeesANonBreakingHyphen(t *testing.T) {
 // it is kept, because renaming it a second time would lose the thread a reader follows from
 // TestLoosenIsUnchangedByTheSharedFold.
 func TestLoosenIsUnchangedExceptForTheQuoteFamily(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestLoosenIsUnchangedExceptForTheQuoteFamily")()
 	cases := []struct{ in, want string }{
 		// Unchanged from the version this replaces.
 		{"Siala\u20118978", "siala-8978"},             // the dash family, folded

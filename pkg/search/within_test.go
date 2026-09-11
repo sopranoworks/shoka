@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/recency"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -14,6 +15,7 @@ import (
 // It is the same mechanism that keeps two corpora's candidates apart, applied to the
 // member that was added to the field.
 func TestANarrowedSearchIsADifferentField(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestANarrowedSearchIsADifferentField")()
 	corpus := &testCorpus{name: "one"}
 	corpus.terms = []Retrieved{atNoVector("a.md", 3), atNoVector("b.md", 2)}
 
@@ -40,6 +42,7 @@ func TestANarrowedSearchIsADifferentField(t *testing.T) {
 // the corresponding end of what the ordering can express, so every consumer compares two
 // bounds and none branches on absence.
 func TestAnOpenEndIsFilledAtTheDoor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAnOpenEndIsFilledAtTheDoor")()
 	w, err := ParseWithin("", "2026-08-19")
 	require.NoError(t, err)
 	require.True(t, w.Set())
@@ -59,6 +62,7 @@ func TestAnOpenEndIsFilledAtTheDoor(t *testing.T) {
 
 // TestARangeRefusesWhatItCannotMean: a mistyped date is refused rather than ignored.
 func TestARangeRefusesWhatItCannotMean(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestARangeRefusesWhatItCannotMean")()
 	for _, c := range []struct{ from, to string }{
 		{"2026-13-01", ""},
 		{"2026-08-32", ""},
@@ -75,6 +79,7 @@ func TestARangeRefusesWhatItCannotMean(t *testing.T) {
 // module's, not a second statement of it, so a range end that recency could not turn into
 // a bound never reaches a stage that would have to guess.
 func TestTheDoorRefusesWhatTheOrderingCouldNotPlace(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDoorRefusesWhatTheOrderingCouldNotPlace")()
 	require.True(t, recency.ValidLabel(recency.EarliestLabel))
 	require.True(t, recency.ValidLabel(recency.LatestLabel))
 	for _, bad := range []string{"0000-01-01", "2026-13-01", "2026-08-32", "20260819"} {

@@ -43,6 +43,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
+	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
 // gradedText names whose text a trial's assertions were applied to.
@@ -176,6 +177,7 @@ func temporalDrawOutcome(rec libbench.TrialRecord) drawOutcome {
 // whose subject is the model's own output report the two halves differently. Same fact, two
 // unrelated questions about it.
 func TestGate_ALiveRowSaysWhoseTextItGraded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_ALiveRowSaysWhoseTextItGraded")()
 	// Both records are the shape `populate` builds. Only the one field differs, which is
 	// the point: nothing else in a trial says whose text the answer is.
 	answered := libbench.TrialRecord{
@@ -249,6 +251,7 @@ func liveGateFunctionBody(t *testing.T, fn string) string {
 }
 
 func TestGate_BothLiveRowsAskWhoseTextTheyGraded(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestGate_BothLiveRowsAskWhoseTextTheyGraded")()
 	body := func(fn string) string { return liveGateFunctionBody(t, fn) }
 
 	for _, c := range []struct{ fn, calls, why string }{
