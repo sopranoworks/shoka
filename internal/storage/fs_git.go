@@ -216,6 +216,12 @@ type FSGitStorage struct {
 	vecMaxBytes       int
 	vecPass           map[string]vecPassResult
 	vecIdentityWarned atomic.Bool
+	// vecWriteHeldLogged makes processVectorItem's "the write path met a held endpoint"
+	// warning fire once per hold episode rather than once per queued file (open.md item
+	// DL): set when a file is skipped because the pool reports the endpoint holding,
+	// cleared the next time a file is NOT skipped for that reason, so a later episode
+	// warns again. Read and written only from the single vector-worker goroutine.
+	vecWriteHeldLogged bool
 	// vecEndpoint is WHICH endpoint the current bound was derived against — the subset
 	// of the build conditions that describes the backend rather than the process. It is
 	// what a limit the endpoint states is remembered under and looked up by

@@ -621,3 +621,65 @@ func TestARunOfRefusalsAtTheHeadOfAPassDoesNotStopTheRest(t *testing.T) {
 			"document %d was never handed in: the pass stopped before it", i)
 	}
 }
+
+// TestTheWritePathMeetsAHeldEndpointTheSameWayTheSweepDoes is open.md item DL's pin.
+//
+// The sweep asks llm.Held and stops the REST of a pass rather than spending a request
+// plus vectorNarrowAttempts more against an endpoint that has already stopped serving.
+// The write path had no such rule at all: each queued file cost one request set
+// regardless. This asks the same question before the write path's own attempt, so a
+// held endpoint costs a queued file nothing rather than 1+vectorNarrowAttempts requests.
+func TestTheWritePathMeetsAHeldEndpointTheSameWayTheSweepDoes(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheWritePathMeetsAHeldEndpointTheSameWayTheSweepDoes")()
+	const corpus = 5
+	files := doorDocs(corpus)
+	e := newStandInEndpoint(4)
+	for i := range corpus {
+		e.track(doorMarker(i))
+	}
+	e.stopsServing(errNotServed)
+
+	s, _ := newStore(t, Options{})
+	require.NoError(t, s.CreateProject("ns", "proj"))
+	// Installed BEFORE the writes, unlike doorStore: the write path is what is under
+	// test here, so its enqueue must fire.
+	s.SetVectorConfig(&VectorIndexConfig{Embedder: e, Model: "test-model", Dimensions: e.dims})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.StartVectorWorker(ctx, 0)
+	waitForSweep(t, s, 1)
+
+	for p, body := range files {
+		_, werr := s.WriteFileVersioned("ns", "proj", p, body, "")
+		require.NoError(t, werr)
+	}
+	require.True(t, s.WaitForWAL(WALDrainCeiling))
+	// The write path's own enqueue is asynchronous; give it a moment to have drained the
+	// queue (or not, which is exactly what this test checks) rather than racing it.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if enq, _, _, _, _, _ := s.VectorCounters(); enq >= corpus {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	_, _, embedded, failed, _, _ := s.VectorCounters()
+	assert.Zero(t, embedded, "nothing should have embedded against a held endpoint")
+	assert.Zero(t, failed, "a held endpoint gives no verdict, so nothing here is a failure")
+	handed := 0
+	for i := range corpus {
+		if e.callsFor(doorMarker(i)) > 0 {
+			handed++
+		}
+	}
+	assert.Zero(t, handed,
+		"the write path sent %d of %d queued files to an endpoint that had already stopped serving",
+		handed, corpus)
+
+	// And it recovers: once the endpoint serves again, the files it never sent are still
+	// only in the WORKING TREE's queue, not the store — the next sweep picks them up.
+	e.servesAgain(make(chan struct{}))
+	unindexed, _ := pass(t, s)
+	assert.Zero(t, unindexed, "the sweep did not pick up what the held write path left behind")
+}
