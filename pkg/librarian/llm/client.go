@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/vector"
@@ -255,11 +256,26 @@ type LLMConfig struct {
 	// deterministic default.
 	Temperature float64
 
-	// RequestTimeout is the CEILING on one model round-trip. Zero means no ceiling
-	// of its own, which is what every caller that does not set it gets and what the
-	// offline tests in this package rely on; the SERVER always sets it, from the
-	// config file (internal/config, `librarian.request_timeout`), so a deployment
-	// never runs unbounded.
+	// RequestTimeout is the CEILING on ONE REQUEST THROUGH THE POOL: the wait at the
+	// door, the wait in the queue, the request itself, a wait the endpoint stated, and
+	// the one retry — all of it, together, once. Zero means no ceiling of its own, which
+	// is what every caller that does not set it gets and what the offline tests in this
+	// package rely on; the SERVER always sets it, from the config file
+	// (internal/config, `librarian.request_timeout`), so a deployment never runs
+	// unbounded.
+	//
+	// # Why it is not armed inside the provider call
+	//
+	// Armed inside each provider call (openai.go, anthropic.go, gemini.go, rankhttp.go), it
+	// would be a ceiling on one model round-trip only: the interval before the request
+	// leaves — waiting at the door, waiting in the queue — would be covered by nothing but
+	// the caller's own context, which for an MCP client that set no deadline is not a bound
+	// at all. And the pool's one retry would arm it AGAIN, so that an operator's 1m30s was
+	// a caller's 3m0s.
+	//
+	// An operator who writes 1m30s is saying what one request may cost a caller, and a
+	// caller's cost is the wait. So it is applied where the caller's wait begins — at
+	// submission, in the pool (pool.go, submit) — and it is the only place it is applied.
 	//
 	// # Why the generation needed one at all
 	//
@@ -282,41 +298,41 @@ type LLMConfig struct {
 	// deadline and this one. A caller that asked for 200ms still gets 200ms; this can
 	// only ever cut a call short, never extend one.
 	//
-	// # Per request, not per Ask
+	// # Per request through the pool, not per Ask and not per round trip
 	//
-	// It is applied inside CreateMessage, so a tool-call loop of eight round-trips
-	// gets the ceiling eight times rather than sharing one. That is the right unit
-	// because the thing being bounded is a backend that stopped answering, which is a
-	// property of one request; a loop that legitimately needs nine minutes of model
-	// time across nine calls is not a hung backend.
+	// A tool-call loop of eight round trips is eight submissions and gets the ceiling
+	// eight times rather than sharing one: the thing being bounded is a backend that
+	// stopped answering, which is a property of one request, and a loop that
+	// legitimately needs nine minutes of model time across nine calls is not a hung
+	// backend. In the other direction, one submission
+	// gets it ONCE however many attempts and waits it contains, not once
+	// per attempt.
 	//
-	// # What keeps "one round trip" true
-	//
-	// openai-go and anthropic-sdk-go both retried twice inside the context handed to
-	// them, which is this ceiling — so against an endpoint that dropped connections
-	// three 30 s dials filled a 90 s ceiling exactly, and nothing above the SDK could
-	// tell a first attempt from a third. The SDKs' retries are therefore off
-	// (WithMaxRetries(0), openai.go and anthropic.go), the genai SDK and the ranking
-	// role never retry, and the ONE retry is the pool worker's — a second attempt of the
-	// same request, which takes its own ceiling. So this bounds one round trip in every
-	// role, and a caller reading "the request exceeded its 90s request_timeout ceiling"
-	// knows it was one request the endpoint held.
-	//
-	// It is also what the pool waits between probes while an endpoint is failing
-	// (pool.clientBuilt): the operator has stated how long an unanswered request may
-	// cost, and a second key saying it again would only repeat it.
+	// A cross-encoder ranking is the one place this bites, and it is stated rather than
+	// hidden: that provider issues N+1 sequential round trips inside ONE job
+	// (rank_crossencoder.go), so a ranking of N passages must now fit all of them inside
+	// one ceiling. It used to get one ceiling each, which is why an operator's number
+	// said nothing about what a ranking could cost.
 	RequestTimeout time.Duration
 
-	// InFlight is how many requests the client built from this configuration has at its
-	// endpoint at once — the consumer count of the ROLE's pool (pool.go): NewEmbedder hands
-	// it to the embedding pool, NewClient to the chat pool, NewRanker to the ranking pool.
-	// Zero or negative resolves to the role's argued default (DefaultEmbedInFlight,
-	// DefaultChatInFlight, DefaultRankInFlight for the ranking provider), which is what
-	// every caller that does not set it gets; the SERVER sets it from
-	// `librarian.classifier.in_flight`, `librarian.in_flight` and
+	// InFlight is the CEILING on how many requests this process has at this role's
+	// endpoint at once — the consumer count of the ROLE's pool (pool.go): NewEmbedder
+	// hands it to the embedding pool, NewClient to the chat pool, NewRanker to the
+	// ranking pool. Zero or negative resolves to the role's argued default
+	// (DefaultEmbedInFlight, DefaultChatInFlight, DefaultRankInFlight for the ranking
+	// provider), which is what every caller that does not set it gets; the SERVER sets
+	// it from `librarian.classifier.in_flight`, `librarian.in_flight` and
 	// `librarian.rerank_in_flight` through internal/libconfig.
+	//
+	// **A ceiling, not a target.** The pool runs at a LEVEL that starts
+	// at one and moves within this number on what the endpoint does — up when a request
+	// is served and the level was what held work back, down when one is not served. An
+	// operator who writes 4 is saying never more than four, and a pool that always ran at
+	// four against a server that serves one would merely have moved the queue to the
+	// server, where it is invisible and cannot be withdrawn from.
+	//
 	// The pool is the process's, so the count is the last one handed in: two clients
-	// against one role share the bound, and a reload does not double it.
+	// against one role share the bound and the level, and a reload does not double either.
 	InFlight int
 }
 
@@ -326,6 +342,10 @@ type LLMConfig struct {
 //
 // context.WithTimeout is what makes the ceiling a ceiling: it derives from the
 // parent, so a caller whose own deadline is sooner keeps it.
+//
+// CONFIGURED. There is no number here: d is `librarian.request_timeout` (or the classifier's
+// own), and internal/config's defaultLibrarianRequestTimeout argues the default it resolves
+// to and names what it is derived from — the caller's own patience, not the model's speed.
 func requestBound(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
 	if d <= 0 {
 		return ctx, func() {}
@@ -392,8 +412,22 @@ func NewClient(cfg LLMConfig) (Client, error) {
 		return nil, err
 	}
 	chatPool.setConsumers(orDefault(cfg.InFlight, DefaultChatInFlight))
-	chatPool.clientBuilt(cfg.RequestTimeout)
-	return pooled(inner), nil
+	chatPool.builtFor(endpointID(cfg.Provider, cfg.BaseURL))
+	return pooled(inner, cfg.RequestTimeout), nil
+}
+
+// endpointID names WHERE a role's requests go: the wire they are spoken in and the address
+// that answers them, which are the two things that decide who is asked. It is what a pool
+// compares to know whether a rebuilt client re-pointed the role (pool.go, builtFor) — and
+// it is the only thing that legitimately discards what the pool has measured.
+//
+// An empty address is the SDK's own production default for that provider, and it is a
+// different endpoint from any address an operator gave, which is why the provider is half
+// of the identity and not decoration. Nothing else about a configuration enters: a model
+// changed at the same address is the same endpoint, and what the pool measured about it —
+// that it answered, or did not — is still about it.
+func endpointID(provider, baseURL string) string {
+	return strings.TrimSpace(provider) + " @ " + strings.TrimSpace(baseURL)
 }
 
 // newProviderClient is the provider switch: the one place a provider's chat client is
@@ -474,6 +508,6 @@ func NewEmbedder(cfg LLMConfig) (Embedder, error) {
 		return nil, fmt.Errorf("unknown llm provider %q (want %q, %q or %q)", cfg.Provider, ProviderAnthropic, ProviderOpenAI, ProviderGemini)
 	}
 	embedPool.setConsumers(orDefault(cfg.InFlight, DefaultEmbedInFlight))
-	embedPool.clientBuilt(cfg.RequestTimeout)
-	return queued(inner, embedPool.door(serviceOf)), nil
+	embedPool.builtFor(endpointID(cfg.Provider, cfg.BaseURL))
+	return queued(inner, embedPool.door(serviceOf, cfg.RequestTimeout)), nil
 }

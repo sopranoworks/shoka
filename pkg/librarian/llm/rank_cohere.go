@@ -49,7 +49,7 @@ func newCohereRanker(cfg LLMConfig) (*listRanker, error) {
 			model: model,
 			cred:  credentialFor(cfg, fromEnv(RankProviderCohere, CohereKeyEnv)),
 		},
-		t: newRankTransport(RankProviderCohere, cfg.RequestTimeout),
+		t: newRankTransport(RankProviderCohere),
 	}, nil
 }
 

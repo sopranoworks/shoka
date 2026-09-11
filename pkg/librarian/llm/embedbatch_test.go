@@ -20,6 +20,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -88,6 +89,7 @@ func batchEmbedder(t *testing.T, url string) BatchEmbedder {
 
 // THE CONTRACT: one request, and entry i is the embedding of texts[i].
 func TestEmbedBatch_OneRequestInInputOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBatch_OneRequestInInputOrder")()
 	srv := &embedServer{body: okBody([]int{0, 1, 2, 3})}
 	e := batchEmbedder(t, srv.start(t))
 
@@ -108,6 +110,7 @@ func TestEmbedBatch_OneRequestInInputOrder(t *testing.T) {
 // otherwise be invisible: a backend free to answer out of order would silently swap two
 // documents' vectors.
 func TestEmbedBatch_PlacesByIndexNotByArrivalOrder(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBatch_PlacesByIndexNotByArrivalOrder")()
 	srv := &embedServer{body: okBody([]int{3, 0, 2, 1})}
 	e := batchEmbedder(t, srv.start(t))
 
@@ -122,6 +125,7 @@ func TestEmbedBatch_PlacesByIndexNotByArrivalOrder(t *testing.T) {
 
 // A response that does not describe the request is an error, never a guess.
 func TestEmbedBatch_RejectsAResponseThatDoesNotDescribeTheRequest(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBatch_RejectsAResponseThatDoesNotDescribeTheRequest")()
 	cases := map[string]struct {
 		body func([]string) any
 		want string
@@ -159,6 +163,7 @@ func TestEmbedBatch_RejectsAResponseThatDoesNotDescribeTheRequest(t *testing.T) 
 
 // An empty batch makes no request. A caller looping over groups must not have to guard it.
 func TestEmbedBatch_EmptyMakesNoRequest(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBatch_EmptyMakesNoRequest")()
 	srv := &embedServer{body: okBody(nil)}
 	e := batchEmbedder(t, srv.start(t))
 	out, err := e.EmbedBatch(context.Background(), nil)
@@ -170,6 +175,7 @@ func TestEmbedBatch_EmptyMakesNoRequest(t *testing.T) {
 // Embed and EmbedBatch send the same text and read the same vector out, so a caller can
 // use either without knowing which it got.
 func TestEmbedBatch_AgreesWithEmbedOnOneText(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEmbedBatch_AgreesWithEmbedOnOneText")()
 	srv := &embedServer{body: okBody([]int{0})}
 	e := batchEmbedder(t, srv.start(t))
 

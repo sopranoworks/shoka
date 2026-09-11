@@ -20,9 +20,12 @@ import (
 // layer the chat and embedding roles get from their SDKs is written here once and every
 // ranking provider sends through it. What it does, and what a bare HTTP client does not:
 //
-//   - the request CEILING is `request_timeout` (LLMConfig.RequestTimeout), applied to each
-//     request with requestBound and named by ceilingError when it fires — not a
-//     five-minute constant nothing could reach from configuration;
+//   - the request CEILING is `request_timeout` (LLMConfig.RequestTimeout) — not a
+//     five-minute constant nothing could reach from configuration. It is applied ONCE,
+//     at submission, in the pool (pool.go, submit), and NOT here: a ranking is one job,
+//     the cross-encoder provider issues N+1 round trips inside it, and giving each of
+//     them its own ceiling is what made an operator's number say nothing about what a
+//     ranking could cost. See LLMConfig.RequestTimeout;
 //   - a status is a VALUE (RankError.StatusCode) that the health classifier reads
 //     (health.go, classifyError), not text nothing can tell a 503 from a 401 in;
 //   - the provider's headers carry its CREDENTIAL, and no credential, token, project or
@@ -31,8 +34,8 @@ import (
 //     names is the provider and the host;
 //   - the reply is read under a size cap, so a page of HTML from a misaddressed server
 //     cannot fill the log;
-//   - NO RETRY. The dispatcher's retry is the only retry: one call here is one request, so
-//     the ceiling bounds exactly one attempt and a refusal is seen once, by the pool.
+//   - NO RETRY. The dispatcher's retry is the only retry: one call here is one request,
+//     so the ceiling bounds exactly one attempt and a refusal is seen once, by the pool.
 
 // rankReplyMax caps how much of a reply is read. A ranking reply is a few hundred bytes;
 // this is generous by design and exists only so a wrong address cannot stream a body of
@@ -40,22 +43,21 @@ import (
 const rankReplyMax = 8 << 20
 
 // rankTransport issues a provider's requests. One per ranker; it carries the provider's
-// name for messages, the ceiling, and the http.Client whose connections the provider
-// reuses.
+// name for messages and the http.Client whose connections the provider reuses. It carries
+// no ceiling: the pool applies the caller's one to the whole job.
 type rankTransport struct {
 	provider string
-	ceiling  time.Duration
 	client   *http.Client
 }
 
-func newRankTransport(provider string, ceiling time.Duration) *rankTransport {
-	return &rankTransport{provider: provider, ceiling: ceiling, client: &http.Client{}}
+func newRankTransport(provider string) *rankTransport {
+	return &rankTransport{provider: provider, client: &http.Client{}}
 }
 
 // post sends body as JSON to endpoint with the provider's headers and decodes a 200 reply
 // into out. Every other outcome is an error: a transport failure (wrapped without its URL),
-// the ceiling (named), a non-200 status (a RankError carrying it), or a reply that does not
-// parse (a RankError saying so).
+// a non-200 status (a RankError carrying it), or a reply that does not parse (a RankError
+// saying so). The ceiling is the pool's and is not named here.
 //
 // It is send followed by decodeReply, and the two are separable because a provider that
 // scores a whole list reads its OWN reply (rank_list.go, listService.read): the bytes are
@@ -70,10 +72,6 @@ func (t *rankTransport) post(ctx context.Context, endpoint string, headers http.
 
 // send issues one request and returns the bytes of a 200 reply, read under the size cap.
 func (t *rankTransport) send(ctx context.Context, endpoint string, headers http.Header, body any) ([]byte, error) {
-	parent := ctx
-	ctx, cancel := requestBound(ctx, t.ceiling)
-	defer cancel()
-
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("%s ranking: encode request: %w", t.provider, err)
@@ -90,7 +88,7 @@ func (t *rankTransport) send(ctx context.Context, endpoint string, headers http.
 
 	resp, err := t.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%s ranking at %s: %w", t.provider, req.URL.Host, ceilingError(parent, t.ceiling, withoutURL(err)))
+		return nil, fmt.Errorf("%s ranking at %s: %w", t.provider, req.URL.Host, withoutURL(err))
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, rankReplyMax))

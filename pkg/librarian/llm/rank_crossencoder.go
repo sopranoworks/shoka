@@ -70,7 +70,7 @@ func newCrossEncoderRanker(cfg LLMConfig) (*crossEncoderRanker, error) {
 		// rule (rank_credential.go) — the same one voyage, cohere and google meet at
 		// an address the operator gave.
 		cred: credentialFor(cfg, nil),
-		t:    newRankTransport(RankProviderCrossEncoder, cfg.RequestTimeout),
+		t:    newRankTransport(RankProviderCrossEncoder),
 	}, nil
 }
 
