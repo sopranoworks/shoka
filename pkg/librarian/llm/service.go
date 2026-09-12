@@ -123,11 +123,13 @@ func serviceOf(err error) (endpointReading, time.Duration) {
 	var gerr genai.APIError
 	if errors.As(err, &gerr) {
 		// genai.APIError carries a code, a message, a status and details, and NO
-		// headers — so a Gemini 429's Retry-After is not reachable from an error this
-		// module receives. It is stated here rather than substituted for: the wait is
-		// zero and the retry is immediate, which is what an endpoint that stated
-		// nothing gets.
-		return byStatus(gerr.Code, 0)
+		// headers — so a Gemini 429's Retry-After header is not reachable from an
+		// error this module receives. Google's standard error model states the same
+		// fact a different way for a caller who has no header to read: a
+		// google.rpc.RetryInfo entry in Details, carrying retryDelay as a protobuf
+		// Duration string (item DO). Read it if it is there; an endpoint that stated
+		// nothing this way either gets an immediate retry, as before.
+		return byStatus(gerr.Code, retryInfoWait(gerr.Details))
 	}
 	var rerr *RankError
 	if errors.As(err, &rerr) {
@@ -232,6 +234,29 @@ func statedWait(resp *http.Response) time.Duration {
 		if d := time.Until(t); d > 0 {
 			return d
 		}
+	}
+	return 0
+}
+
+// retryInfoWait reads a google.rpc.RetryInfo entry out of a genai.APIError's Details, per
+// Google's standard error model (https://cloud.google.com/apis/design/errors#error_details):
+// an error's `details` array may carry `{"@type": ".../google.rpc.RetryInfo", "retryDelay":
+// "<seconds>s"}`. retryDelay is a protobuf Duration, always serialised as a bare seconds
+// string (e.g. "30s", "5.5s") that time.ParseDuration reads directly. Absent, malformed, or
+// carrying no positive delay all return zero — the wire's existing behaviour for an endpoint
+// that stated nothing this way either.
+func retryInfoWait(details []map[string]any) time.Duration {
+	for _, d := range details {
+		t, _ := d["@type"].(string)
+		if !strings.HasSuffix(t, "google.rpc.RetryInfo") {
+			continue
+		}
+		s, _ := d["retryDelay"].(string)
+		dur, err := time.ParseDuration(s)
+		if err != nil || dur <= 0 {
+			return 0
+		}
+		return dur
 	}
 	return 0
 }
