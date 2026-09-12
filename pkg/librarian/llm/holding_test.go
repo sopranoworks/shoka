@@ -41,6 +41,7 @@ import (
 	"github.com/openai/openai-go/v3"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/sopranoworks/shoka/pkg/vector"
+	"google.golang.org/genai"
 )
 
 // The holding state, pinned with NO endpoint and NO model: a stand-in the TEST answers
@@ -684,6 +685,37 @@ func TestTheRetryHonoursTheWaitTheEndpointStatedAndNoOther(t *testing.T) {
 	// it into the error instead.
 	if read, wait := serviceOf(&RankError{StatusCode: 503, RetryAfter: 5 * time.Second}); read != endpointUnserved || wait != 5*time.Second {
 		t.Fatalf("the ranking role's stated wait read as (%v, %v)", read, wait)
+	}
+}
+
+// TestAGeminiRateLimitsStatedWaitIsReachedThroughDetails is item DO: genai.APIError
+// carries no headers, so a Gemini 429's Retry-After is unreachable that way — but Google's
+// standard error model states the same fact in the error BODY, as a google.rpc.RetryInfo
+// entry in Details carrying retryDelay (a protobuf Duration string). That is reachable, and
+// now read.
+func TestAGeminiRateLimitsStatedWaitIsReachedThroughDetails(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAGeminiRateLimitsStatedWaitIsReachedThroughDetails")()
+	stated := genai.APIError{Code: 429, Status: "RESOURCE_EXHAUSTED", Details: []map[string]any{
+		{"@type": "type.googleapis.com/google.rpc.Help"}, // a real error carries more than one
+		{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "30s"},
+	}}
+	if read, wait := serviceOf(stated); read != endpointUnserved || wait != 30*time.Second {
+		t.Fatalf("a Gemini 429 with a RetryInfo detail read as (%v, %v)", read, wait)
+	}
+	// Absent, malformed, or a non-positive delay all state nothing — the wire's
+	// pre-existing behaviour, not a new failure mode.
+	unstated := genai.APIError{Code: 429, Status: "RESOURCE_EXHAUSTED"}
+	if read, wait := serviceOf(unstated); read != endpointUnserved || wait != 0 {
+		t.Fatalf("a Gemini 429 with no RetryInfo detail read as (%v, %v), want an immediate retry", read, wait)
+	}
+	malformed := genai.APIError{Code: 429, Details: []map[string]any{
+		{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "not a duration"},
+	}}
+	if read, wait := serviceOf(malformed); read != endpointUnserved || wait != 0 {
+		t.Fatalf("an unparseable retryDelay read as (%v, %v), want it to state nothing", read, wait)
+	}
+	if got := retryInfoWait(nil); got != 0 {
+		t.Fatalf("no details states nothing, got %v", got)
 	}
 }
 
