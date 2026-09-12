@@ -29,6 +29,11 @@ package search
 // It is kept because the rule it enforces is needed and
 // the seats cannot enforce it; its value is provisional rather than a calibrated
 // property.
+//
+// # A fixed midpoint, not a spread-derived band
+//
+// A provisional constant, stated as provisional, is the more honest form
+// until a second, independent measurement exists to argue a function from.
 const slotRelevanceBand = 0.10
 
 // slotBandEpsilon absorbs binary floating-point representation error at the band's edge.
