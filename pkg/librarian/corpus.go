@@ -33,9 +33,10 @@ type Hit struct {
 	Offset   int
 	Modified time.Time
 
-	// Match is WHICH RETRIEVAL found this document — "lexical", "semantic", "exact" or
-	// "both" — as the search answer's own row reported it (search.Match.Match, whose
-	// doc comment names it the row's provenance).
+	// Match is WHICH RETRIEVAL found this document — "lexical", "semantic", "exact",
+	// "both" or "lexical_semantic" (term AND meaning, no phrase walk) — as the search
+	// answer's own row reported it (search.Match.Match, whose doc comment names it
+	// the row's provenance).
 	//
 	// It did not cross this boundary until 2026-08-26. The adapter read it to reshape a
 	// semantic snippet and dropped it, so past this type nothing could say by which

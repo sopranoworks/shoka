@@ -105,7 +105,11 @@ func TestStructured_AProjectOfJSONAndYAMLIndexesClosedChunks(t *testing.T) {
 			continue
 		}
 		found = true
-		require.Equal(t, "semantic", m.Match)
+		// The question is the element's own indexed text, so the term retrieval
+		// measures it too (real vocabulary overlap, not incidental) even though
+		// the meaning retrieval is what actually seats it here — item GP's own
+		// case, not a phrase match, which is what this guard actually checks.
+		require.Equal(t, "lexical_semantic", m.Match)
 		require.Contains(t, m.Snippet, "host:", "the excerpt is not the element's raw source")
 		require.NotContains(t, m.Snippet, "librarian:", "the excerpt grew past the element's end into the next element")
 		require.NotContains(t, m.Snippet, "trailing note", "the excerpt grew past the element's end")

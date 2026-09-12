@@ -271,7 +271,11 @@ func TestProvenanceDoesNotRunPastTheSeats(t *testing.T) {
 		row, ok := stagePinRow(res, seatWalkTarget)
 		require.True(t, ok,
 			"%s is in the answer: the meaning retrieval seated it", seatWalkTarget)
-		require.Equal(t, "semantic", row.Match,
+		// The target document matches the phrase word-for-word, so the term
+		// retrieval measures it too (item GP's own case) even though the seats
+		// refused the phrase walk's OWN seat for it — which is the fact this
+		// guard actually checks.
+		require.Equal(t, "lexical_semantic", row.Match,
 			"the walk offered %s and the seats refused it, so the walk did not find it",
 			seatWalkTarget)
 	})

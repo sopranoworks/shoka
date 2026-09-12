@@ -53,7 +53,11 @@ func TestExcerpt_TheWinnersTextReachesTheRow(t *testing.T) {
 			if m.Path != "long.md" || m.WindowOffset == nil || *m.WindowOffset == 0 {
 				continue
 			}
-			require.Equal(t, "semantic", m.Match, "%s: the row is not a meaning row", query)
+			// The query words ("alphaN") are the document's own filler vocabulary,
+			// so the term retrieval measures this row too — item GP's own case —
+			// even though it is not a substring/phrase match, which is what this
+			// guard actually checks.
+			require.Equal(t, "lexical_semantic", m.Match, "%s: the row is not a phrase match", query)
 			past++
 			// The pointer, in the document: the part's start plus the winner's offset.
 			parts := chunking.SplitHeadings(doc)
@@ -118,7 +122,9 @@ func TestExcerpt_MarkdownCrossesThePartBoundary(t *testing.T) {
 	require.False(t, res.Degraded, res.Notice)
 	require.Len(t, res.Matches, 1)
 	m := res.Matches[0]
-	require.Equal(t, "semantic", m.Match)
+	// The query is the part's own source words, so the term retrieval measures this
+	// row too (item GP's own case) even though it is not a substring/phrase match.
+	require.Equal(t, "lexical_semantic", m.Match)
 	require.NotNil(t, m.ChunkOffset)
 	require.Equal(t, parts[2].StartLine, *m.ChunkOffset, "the row does not point at the short part")
 	require.Contains(t, m.Snippet, "One line, and the cap is far away.")

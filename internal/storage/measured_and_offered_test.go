@@ -86,10 +86,15 @@ func TestATermOnlyRowCarriesTheCosineMeasuredForIt(t *testing.T) {
 		"and it is the real cosine — orthogonal is 0.0, which is not the same as absent")
 
 	// The other half of the clause is unchanged: the meaning retrieval's own row keeps
-	// its own number, and the provenance of neither row moved.
+	// its own number, and its cosine did not move.
 	require.NotNil(t, byPath["high.md"].Similarity)
 	assert.InDelta(t, 1.0, *byPath["high.md"].Similarity, 1e-9)
-	assert.Equal(t, "semantic", byPath["high.md"].Match)
+	// high.md shares "beacon" with the query, so the term retrieval measures it too
+	// (a real, positive BM25 score) even though the meaning retrieval is what actually
+	// seats it here — which makes this row item GP's own case, not a plain semantic
+	// one: the label must say both rather than silently dropping the term half's fact.
+	require.NotNil(t, byPath["high.md"].Lexical, "guard: the term retrieval measures high.md too (it shares \"beacon\")")
+	assert.Equal(t, "lexical_semantic", byPath["high.md"].Match)
 }
 
 // TestAnAnswerThatStoppedAtItsLimitSaysSo is docs/contracts/mcp-v1.md#clause-search-truncated held on the
