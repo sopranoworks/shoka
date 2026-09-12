@@ -13,7 +13,6 @@ package storage
 // test is willing to say the thing did NOT happen. That number is part of the subject.
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -584,8 +583,12 @@ func TestVector_ConfigClearedMidPass_LogsOnce(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestVector_ConfigClearedMidPass_LogsOnce")()
 	s, embedder := setupVectorStore(t)
 
-	var buf bytes.Buffer
-	s.SetLogger(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	// A lockedBuffer, not a bare bytes.Buffer (open.md item GO): a background
+	// walworker commit goroutine, not yet joined when this test reads the log below,
+	// calls s.log().Info/Warn (FSGitStorage.emit) into the same sink slog writes
+	// through, and slog serialises neither side.
+	buf := &lockedBuffer{}
+	s.SetLogger(slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 
 	// Six documents: comfortably more than three, so a per-file warning would be
 	// unmistakable from a once-per-pass one.
