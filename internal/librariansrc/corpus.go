@@ -97,6 +97,13 @@ type Corpus struct {
 	// MEANING half did not hold (storage.HybridSearchResult.Unindexed). Same lock, same
 	// lifetime, same reason.
 	lastUnindexed int
+	// lastDegraded, lastNotice and lastCause are the most recent answer's own degrade
+	// facts (storage.HybridSearchResult.Degraded/Notice/Cause), carried the same way
+	// as the four above rather than re-derived — item CK. lastCause is nil whenever
+	// lastDegraded is false.
+	lastDegraded bool
+	lastNotice   string
+	lastCause    error
 }
 
 // CoverageOfLastSearch implements librarian.LexicalCoverage — observing-only. Nothing in
@@ -174,6 +181,28 @@ func (c *Corpus) UnindexedOfLastSearch() int {
 func (c *Corpus) noteUnindexed(n int) {
 	c.covMu.Lock()
 	c.lastUnindexed = n
+	c.covMu.Unlock()
+}
+
+// DegradedLastSearch is the most recent answer's own degrade facts, exactly as
+// storage.HybridSearchResult reported them (item CK): whether the meaning half ran, the
+// reader-facing notice, and the derivation's own cause behind it (nil unless degraded).
+//
+// Observing-only, like TruncatedLastSearch and SpreadOfLastSearch: an internal fact about
+// one adapter's last call, kept so it is not lost at this boundary rather than because the
+// loop acts on it. A caller that wants it as a product decision (a reach probe printing it,
+// a trial record keeping it) reads it here rather than parsing a log line, which is what
+// libbench's own corpus logger being discarded used to cost (item CM).
+func (c *Corpus) DegradedLastSearch() (degraded bool, notice string, cause error) {
+	c.covMu.Lock()
+	defer c.covMu.Unlock()
+	return c.lastDegraded, c.lastNotice, c.lastCause
+}
+
+// noteDegraded records one search answer's degrade facts.
+func (c *Corpus) noteDegraded(degraded bool, notice string, cause error) {
+	c.covMu.Lock()
+	c.lastDegraded, c.lastNotice, c.lastCause = degraded, notice, cause
 	c.covMu.Unlock()
 }
 
@@ -427,6 +456,7 @@ func (c *Corpus) hybridSearch(ctx context.Context, hs HybridSearcher, query stri
 	// answer reported it. Read and carried — never counted here — and it is the one of
 	// these three the loop acts on (UnindexedOfLastSearch says why).
 	c.noteUnindexed(res.Unindexed)
+	c.noteDegraded(res.Degraded, res.Notice, res.Cause)
 	hits := hitsFromMatches(res.Matches)
 	c.populateModified(hits)
 	// NOT cut here. The answer arrived bounded — the question carried the bound — so

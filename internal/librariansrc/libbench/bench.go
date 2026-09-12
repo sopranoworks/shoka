@@ -235,6 +235,18 @@ type TrialRecord struct {
 	// judgewatch.go for why the record carries it rather than a log a gate greps.
 	Rerank JudgeOutcome `json:"rerank"`
 
+	// Degraded, DegradeNotice and DegradeCause are the trial's own search's degrade
+	// facts (2026-09-12, item CK/CM): whether the meaning half ran, the reader-facing
+	// notice, and the derivation's own error behind it. Read directly off the corpus's
+	// record (Corpus.DegradedLastSearch) rather than from a discarded log line — the
+	// corpus's own "corpus search" line already stated `degraded`, and until this field
+	// nothing kept it: the bench gives the corpus a discard logger (buildTrialEnv) for
+	// the same reason it gives the librarian one, and the fused route's own degrades
+	// were invisible to every consumer of a trial record because of it.
+	Degraded      bool   `json:"degraded,omitempty"`
+	DegradeNotice string `json:"degrade_notice,omitempty"`
+	DegradeCause  string `json:"degrade_cause,omitempty"`
+
 	WallMS   int64  `json:"wall_ms"`
 	Empty    bool   `json:"empty"`
 	Excluded bool   `json:"excluded"` // environmental (setup/backend/timeout) — dropped from scoring
@@ -814,6 +826,12 @@ func runTrial(ctx context.Context, cfg Config, c Case, in StandIn) TrialRecord {
 
 	populate(&rec, res)
 	rec.Rerank = env.judge.Outcome()
+	if degraded, notice, cause := corpus.DegradedLastSearch(); degraded {
+		rec.Degraded, rec.DegradeNotice = degraded, notice
+		if cause != nil {
+			rec.DegradeCause = cause.Error()
+		}
+	}
 	rec.Searches = obs.Events()
 	rec.Grade = c.Grade(res)
 	return rec
