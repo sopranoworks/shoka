@@ -298,6 +298,14 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 	for rel := range files {
 		unvisited[rel] = true
 	}
+	// verdictSkipped is the set this pass did not hand in because the endpoint's
+	// standing verdict on their exact content already stands (verdictStands, below).
+	// They ARE on the record — named, with the endpoint's own refusal text, on the
+	// pass that first attempted them — but that pass is not this one, and nothing
+	// since has said the set once for a reader who only sees the passes after it
+	// (item DP). Reported once here, at the level below a failure: a per-pass line is
+	// exactly the noise the skip exists to remove.
+	var verdictSkipped []string
 
 	concluded := false
 	// notConfiguredLogged bounds the burst a mid-pass configuration clear would
@@ -311,6 +319,11 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 			return
 		}
 		concluded = true
+		if len(verdictSkipped) > 0 {
+			s.log().Debug("vector sweep: skipped on the endpoint's standing verdict",
+				"namespace", namespace, "project", projectName,
+				"count", len(verdictSkipped), "paths", verdictSkipped)
+		}
 		s.concludeVectorPass(namespace, projectName,
 			unindexedIn(s.vectorForRead(namespace, projectName), names), len(unvisited))
 		// Broadcast AFTER the state is written, so a waiter woken here observes the
@@ -420,6 +433,7 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 		// a transport failure, a 5xx or the request ceiling leaves nothing here and the
 		// next pass hands the document in again.
 		if s.verdictStands(namespace, projectName, rel, hash) {
+			verdictSkipped = append(verdictSkipped, rel)
 			continue
 		}
 		p, perr := s.vectorSubmit(sctx, namespace, projectName, rel, content)
