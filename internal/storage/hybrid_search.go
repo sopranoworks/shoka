@@ -47,6 +47,13 @@ type HybridSearchResult struct {
 	Answer
 	Degraded bool
 	Notice   string
+	// Cause is the derivation's own error behind a degrade, carried from where it is
+	// known (this function's own switch) rather than re-derived — nil whenever
+	// Degraded is false. It is not serialised to the MCP surface: a cause
+	// can carry an endpoint's URL and body, and whether that belongs on the wire is a
+	// separate decision from whether an in-process reader (a reach probe, a trial
+	// record) can see it at all, which is why it is carried here.
+	Cause error
 	// Unindexed is how many of this project's documents the chunk index does not hold,
 	// as of the pass that last concluded. Zero is a whole index, and it is also what a
 	// project whose first build has not finished reports — that state is Degraded's
@@ -314,6 +321,7 @@ func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName,
 	// why none of it reaches the caller.
 	s.noteJudgeOutcome(outcome, query, q.Corpus().String())
 	degraded, notice := false, ""
+	var cause error
 	switch {
 	case derr == nil:
 		// Nothing. The judge is spent above and is deliberately not this answer's
@@ -327,6 +335,11 @@ func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName,
 			return HybridSearchResult{}, err
 		}
 		degraded = true
+		// Carried from where it is known, never re-derived — nil when
+		// !VectorConfigured, since that is a configuration fact and not a cause.
+		if s.VectorConfigured() {
+			cause = derr
+		}
 		var held *embedderHeldError
 		switch {
 		case errors.Is(derr, search.ErrNotRetrieved):
@@ -371,6 +384,7 @@ func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName,
 		Answer:   held.MakeResult(),
 		Degraded: degraded,
 		Notice:   notice,
+		Cause:    cause,
 	}
 	// During migration a project's chunk index may be incomplete: results are partial
 	// (whatever is built so far). Flag it so the caller knows recall is reduced;

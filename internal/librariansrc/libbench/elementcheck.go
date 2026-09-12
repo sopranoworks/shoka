@@ -231,6 +231,12 @@ type ReachFinding struct {
 	// is the evidence that the route named actually ran: zero on the fused route means
 	// the door degraded to the term derivation and the two tables are the same table.
 	Scored int
+	// DegradeCause is the derivation's own error text behind a degrade,
+	// carried from the corpus's own record (librariansrc.Corpus.DegradedLastSearch)
+	// rather than re-derived from Scored == 0 — empty whenever the search did not
+	// degrade. It is what lets a "carried no scored hit" failure say WHY rather than
+	// only THAT.
+	DegradeCause string
 }
 
 // Inert reports that the element's subject never reaches the answerer, so the element
@@ -250,6 +256,11 @@ func (f ReachFinding) String() string {
 	route := string(f.Route)
 	if f.Route == RouteFused {
 		route = fmt.Sprintf("fused/%d scored", f.Scored)
+		if f.Scored == 0 && f.DegradeCause != "" {
+			// The door degraded to the term derivation, and this is WHY —
+			// not just that Scored is zero.
+			route += ": " + f.DegradeCause
+		}
 	}
 	return fmt.Sprintf("%-22s %-22s %s  <- %s  [%s]", f.Case, f.Element, verdict, f.Subject, route)
 }
@@ -382,6 +393,12 @@ func (p *ReachProbe) Subjects(ctx context.Context, question string, limit int) (
 	for _, path := range read {
 		served[path] = true
 	}
+	// The cause behind THIS search's own degrade, if any — read once, off the corpus's
+	// own record, rather than re-derived per element below.
+	var degradeCause string
+	if degraded, _, cause := p.env.corpus.DegradedLastSearch(); degraded && cause != nil {
+		degradeCause = cause.Error()
+	}
 
 	seen := map[string]bool{}
 	var out []ReachFinding
@@ -394,7 +411,7 @@ func (p *ReachProbe) Subjects(ctx context.Context, question string, limit int) (
 			Case: p.name, Element: e.Name, Subject: e.Subject, Question: question,
 			Rank: rank[e.Subject], Retrieved: len(hits),
 			Served: read, Reached: served[e.Subject],
-			Route: p.route, Scored: scored,
+			Route: p.route, Scored: scored, DegradeCause: degradeCause,
 		})
 	}
 	return out, nil
