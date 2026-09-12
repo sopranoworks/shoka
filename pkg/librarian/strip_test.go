@@ -113,6 +113,25 @@ func TestStripModelArtifacts(t *testing.T) {
 			in:   "The build tool was added on July 3, 2026.",
 			want: "The build tool was added on July 3, 2026.",
 		},
+		// The three qwen3.8-27b reasoning-block fixtures (open.md item BE, 2026-09-12),
+		// the same bodies pkg/librarian/chatleak/chatleak_test.go's
+		// TestEveryRemovableFormIsAlsoReported already carries for this template: the
+		// paired block, the block whose close never arrived, and the orphaned tag.
+		{
+			name: "qwen reasoning block, paired",
+			in:   "The answer.<think>\nWe need answer user: \"Two trains leave at the same time.\"</think>",
+			want: "The answer.",
+		},
+		{
+			name: "qwen reasoning block, close never arrived",
+			in:   "The answer.<think>\nWe need answer user: the close never arrived",
+			want: "The answer.",
+		},
+		{
+			name: "qwen reasoning block, orphaned closing tag",
+			in:   "The answer.</think>",
+			want: "The answer.",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
