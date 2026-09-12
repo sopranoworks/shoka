@@ -317,21 +317,22 @@ tuned:
       The catalogue's own comment at the `bracket-keyword` form, which holds up "[analysis
       of the tradeoffs]" as content that must survive.
 
-  # Three more, one directory up. pkg/librarian's TestStripModelArtifacts and
-  # strip_log_test.go's two perPatternCases-driven tests
-  # (TestStripModelArtifactsReport_PerPattern, TestAsk_WarnsPerPattern) walk the SAME
-  # catalogue over the SAME harmony fixtures as the three above, asserting the exact
-  # output of Strip on each rather than a relation across the whole catalogue. A per-case
-  # exact-output check is not more "general" than a whole-catalogue relation: both kinds
-  # read the SAME committed fixtures, and both would need to be WRITTEN AGAIN — not
-  # merely re-pointed — for a model whose leaks are not harmony syntax. There is one
-  # classification for all five (this file's three plus these three): hermetic,
-  # fixture-anchored, needing rewriting when a second template enters scope. Registered
-  # under gpt-oss:20b ONLY, not example-model unlike the three above (which the logprob
-  # entries later in this file re-declare with a SECOND, example-model fixture set for
-  # the reasoning-block form), these three carry no logprob fixtures at all — there is
-  # no "think>" or reasoning-block form anywhere in strip_test.go or strip_log_test.go —
-  # so a logprob entry for them would claim coverage that does not exist.
+  # One more, one directory up.
+  # pkg/librarian's TestStripModelArtifacts walks the same catalogue
+  # over the same kind of fixture as TestEveryRemovableFormIsAlsoReported above — real
+  # observed leak shapes, asserting the exact output of Strip on each. A per-case
+  # exact-output check is not
+  # somehow more "general" than a whole-catalogue relation: both read
+  # fixtures anchored to what a specific template actually emits.
+  # TestNoModelInScopeIsBetterCoveredThanAnother's Skew check requires
+  # every model in scope to carry the SAME test count per property — the mechanism this
+  # registry uses to make "a second model's tests are missing" a red rather than a
+  # silent gap — and TestStripModelArtifacts
+  # carries example-model's three reasoning-block cases too (the same bodies
+  # chatleak_test.go's TestEveryRemovableFormIsAlsoReported proves Strip
+  # handles for this template — paired block, unclosed block, orphaned tag), so the
+  # symmetric registration below is true of what the test actually exercises, not
+  # merely numerically balanced.
   - kind: row
     role: llm
     model: "gpt-oss:20b"
@@ -342,33 +343,35 @@ tuned:
       Hermetic: exact-output cases over the harmony catalogue's fixtures (ollama's CJK
       brackets, llama.cpp/LM Studio's angle brackets, bare routing, the standalone
       control token), plus cases proving ordinary prose containing "functions"/"think"/a
-      bracketed reference is NOT stripped. Same catalogue and same kind of fixture as
-      TestEveryRemovableFormIsAlsoReported above; the per-case exact-output shape does
-      not make it a property of the fixture as committed rather than of this template.
+      bracketed reference is NOT stripped, plus example-model's
+      three reasoning-block cases below.
     measured: >-
       as above.
   - kind: row
     role: llm
-    model: "gpt-oss:20b"
+    model: "example-model"
     property: control-token-leak
-    file: pkg/librarian/strip_log_test.go
-    func: TestStripModelArtifactsReport_PerPattern
+    file: pkg/librarian/strip_test.go
+    func: TestStripModelArtifacts
     reason: >-
-      Hermetic, as above: perPatternCases exercises each of the five strip patterns
-      individually against harmony fixtures, by diagnostic name.
+      Hermetic, as above: three cases for this template's reasoning
+      block — the paired form, the block whose close never arrived, and the orphaned
+      closing tag — the same bodies as chatleak_test.go's registered entry above.
     measured: >-
-      as above.
-  - kind: row
-    role: llm
-    model: "gpt-oss:20b"
-    property: control-token-leak
-    file: pkg/librarian/strip_log_test.go
-    func: TestAsk_WarnsPerPattern
-    reason: >-
-      Hermetic, as above: the same perPatternCases catalogue, asserting the loop's own
-      Warn-level log line names the pattern that fired.
-    measured: >-
-      as above.
+      The same observation as above.
+
+  # strip_log_test.go's two perPatternCases-driven tests (TestStripModelArtifactsReport_PerPattern,
+  # TestAsk_WarnsPerPattern) are NOT registered.
+  # Unlike TestStripModelArtifacts (real observed leak shapes) and the three
+  # above (a whole-catalogue relation over real fixtures), perPatternCases asserts the
+  # MACHINERY's own internal consistency — that pattern P's own name reaches the
+  # diagnostic log line, and that pattern P removes what pattern P's own case says it
+  # removes — a property of the mapping between a pattern and its own declared
+  # behaviour, checkable without asking whether the fixture is a real leak any template
+  # emits. Extending it with template-specific fixtures would test the same mapping
+  # again on different input, not a new property. If perPatternCases ever grows a case
+  # whose assertion is about a REAL observed shape rather than the pattern/diagnostic
+  # mapping, that case's own test should move to this file's registered company.
 
   # --- llm / control-token-leak, the MCP round-trip ---
   #
