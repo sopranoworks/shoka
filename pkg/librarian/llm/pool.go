@@ -256,6 +256,15 @@ type pool struct {
 // owner's own arithmetic, readable so that a pin can say what the level did; no caller
 // outside this package can reach them, and the pins that matter count what arrives at a
 // stand-in rather than reading a number back out of the mechanism.
+//
+// DECIDED, 2026-09-12 (open.md item EV): level stays unexported and unreadable from
+// outside this package. It is the owner's own dispatch arithmetic, not a fact a caller
+// needs to act on — the one caller-facing question, "is the endpoint failing", is Held's
+// — and a reader of it would be a second consumer of a number that exists only to bound
+// dispatch. No live run can therefore report what the level did over the network; what a
+// run with one sequential caller can still say is DERIVED, not observed: with inFlight
+// never exceeding 1 and the queue never non-empty, the rise condition is never satisfied
+// and the level stays at 1 throughout.
 type state struct {
 	Failing
 	failing bool
