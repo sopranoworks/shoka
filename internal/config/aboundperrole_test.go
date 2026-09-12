@@ -629,6 +629,32 @@ func TestRerankProvider_EachProvidersRequiredKeyIsRefusedAtLoad(t *testing.T) {
 	})
 }
 
+// TestRerankInFlight_IsRefusedForAChatWire pins open.md items DE and ES: a chat-wire judge
+// sends no ranking request, so `rerank_in_flight` bounds nothing for it — llm.NewRanker is
+// never called on that arm — and the key is refused at load rather than resolved to a
+// number that governs nothing, the same shape `rerank_project` is refused in for a
+// non-google wire (TestRerankProvider_EachProvidersRequiredKeyIsRefusedAtLoad above).
+func TestRerankInFlight_IsRefusedForAChatWire(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankInFlight_IsRefusedForAChatWire")()
+	on := ClassifierConfig{Enabled: true, EmbeddingModel: "embed-m"}
+
+	c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "openai",
+		RerankModel: "a-writer", Classifier: on, RerankInFlight: 3}
+	err := c.Validate()
+	require.Error(t, err, "rerank_in_flight must be refused for a chat-wire judge")
+	assert.Contains(t, err.Error(), "rerank_in_flight")
+	assert.Contains(t, err.Error(), "librarian.in_flight")
+
+	// Absent (zero) is the ordinary case and must still pass.
+	c.RerankInFlight = 0
+	require.NoError(t, c.Validate())
+
+	// A RANKING wire is unaffected: the key bounds its own pool and is not refused.
+	c2 := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "voyage",
+		RerankURL: "https://rerank.example.invalid/v1/rerank", RerankModel: "rerank-2.5", RerankInFlight: 3}
+	require.NoError(t, c2.Validate())
+}
+
 // TestRerankProvider_IsValidatedWhateverTheChatToolIs: the judge applies to every search,
 // with the librarian off and no classifier included, so its keys are checked in that cell
 // too — the way the classifier's are checked alone in its own.

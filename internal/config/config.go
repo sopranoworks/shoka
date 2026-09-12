@@ -753,6 +753,10 @@ type LLMConfig struct {
 	// the claim is wrong the verification re-read says so — a ranking whose first pair
 	// does not reproduce is refused, and the search keeps the order it had — so the cost
 	// of being wrong is a search's ranking, never its results.
+	//
+	// Refused at load for a CHAT wire (open.md items DE/ES): that judge sends no ranking
+	// request at all — llm.NewRanker is never called on that arm — so there is no
+	// ranking-role pool for this key to size. See validateRerank.
 	RerankInFlight int              `yaml:"rerank_in_flight"`
 	Classifier     ClassifierConfig `yaml:"embedding"`
 }
@@ -1016,6 +1020,19 @@ func (c LLMConfig) validateRerank() error {
 			return fmt.Errorf("librarian.rerank_model is required for rerank_provider %q when librarian.provider is not %q: "+
 				"set it to the model that writes the hypothetical answer — it falls back to librarian.model only when "+
 				"that is the same wire", prov, prov)
+		}
+		// A chat wire sends no ranking request (open.md items DE/ES): it ranks by the
+		// cosine between the hypothetical answer and a vector the index already holds,
+		// so there is no ranking-role pool for this key to size — `llm.NewRanker` is
+		// never called on this arm at all. What actually bounds such a ranking is the
+		// CHAT pool (the hypothetical answer's completion) and the EMBED pool (nothing
+		// further, since the candidate vectors are already indexed), neither the
+		// ranking role's. Refused here rather than resolved to a number that governs
+		// nothing, the same shape rerank_project is refused in for a non-google wire.
+		if c.RerankInFlight != 0 {
+			return fmt.Errorf("librarian.rerank_in_flight has no effect for rerank_provider %q: it is a chat wire, "+
+				"so no ranking request is ever sent — librarian.in_flight, the writer's own chat-pool key, "+
+				"is what bounds this instead", prov)
 		}
 	} else {
 		// A RANKING wire. It is nobody's chat block, so there is nothing for an
