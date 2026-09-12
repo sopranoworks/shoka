@@ -94,6 +94,20 @@ func newDiscardDoorDispatcher(dims int) *discardDoorDispatcher {
 }
 
 func (d *discardDoorDispatcher) Submit(_ context.Context, texts []string) llm.Pending {
+	// item AD's own once-per-config probe (probeConfigOnce) travels through this SAME
+	// Submit, exactly as a file's chunks do — but it is not a file, so it is answered at
+	// once rather than joining the held prefix this test's counts and indices are about.
+	if len(texts) > 0 && isTruncationProbeText(texts[0]) {
+		vecs := make([]*vector.EvaluationVector, len(texts))
+		for i, t := range texts {
+			v, err := vector.New(batchTestVector(t, d.dims))
+			if err != nil {
+				return llm.Resolved(nil, err)
+			}
+			vecs[i] = v
+		}
+		return llm.Resolved(vecs, nil)
+	}
 	// This fixture's files are one chunk each at the derived width, so one Submit
 	// carries one text; asserted rather than assumed.
 	if len(texts) != 1 {

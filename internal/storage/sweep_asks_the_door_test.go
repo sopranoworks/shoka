@@ -92,6 +92,18 @@ var errNotServed error = &url.Error{
 }
 
 func (e *standInEndpoint) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
+	// item AD's once-per-config probe (probeConfigOnce) calls Embed exactly as a document
+	// does — but it is not a document, and this fixture's refuseFirst/calls are a claim
+	// about the PASS's own documents, so the probe is answered without spending either.
+	if isTruncationProbeText(text) {
+		vec := make([]float64, e.dims)
+		for i := range vec {
+			if i < len(text) {
+				vec[i] = float64(text[i]) / 255.0
+			}
+		}
+		return vector.New(vec)
+	}
 	e.mu.Lock()
 	marker := ""
 	for m := range e.calls {

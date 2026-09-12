@@ -68,6 +68,20 @@ func (b *batchingEmbedder) Embed(_ context.Context, text string) (*vector.Evalua
 }
 
 func (b *batchingEmbedder) EmbedBatch(_ context.Context, texts []string) ([]*vector.EvaluationVector, error) {
+	// item AD's once-per-config probe (probeConfigOnce) is handed to EmbedBatch, exactly as
+	// a file's own windows are — but it is not a file, and this fixture's sizes/singles are
+	// a claim about DOCUMENT traffic, so the probe is answered without joining either count.
+	if len(texts) > 0 && isTruncationProbeText(texts[0]) {
+		vecs := make([]*vector.EvaluationVector, len(texts))
+		for i, t := range texts {
+			v, err := vector.New(batchTestVector(t, b.dims))
+			if err != nil {
+				return nil, err
+			}
+			vecs[i] = v
+		}
+		return vecs, nil
+	}
 	b.mu.Lock()
 	b.sizes = append(b.sizes, len(texts))
 	fail := b.failBatch

@@ -267,6 +267,14 @@ type FSGitStorage struct {
 	vecQueue         chan vectorWorkItem
 	vecWorkerStarted atomic.Bool
 
+	// vecProbedConfig is the last *VectorIndexConfig probeConfigOnce ran the
+	// silent-truncation check (item AD) for, by pointer identity — guarded by vecMu.
+	// Read and set only from the vector worker's own goroutine (reconcileProjectVectors,
+	// processVectorItem), never from SetVectorConfig's own caller: a first attempt ran
+	// the probe from an unawaited goroutine there and raced the worker's concurrent use
+	// of the SAME embedder instance.
+	vecProbedConfig *VectorIndexConfig
+
 	// Vector index observability counters.
 	vecEnqueued           atomic.Int64
 	vecDropped            atomic.Int64
