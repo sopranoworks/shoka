@@ -298,6 +298,17 @@ type Held interface {
 	// probe it always dispatched — it means the endpoint's last two answers on one
 	// request were both failures. A caller that has something better to do reads it and
 	// does that thing; a caller that has not submits and waits, bounded.
+	//
+	// A caller's own answer and the pool's belief update are not atomic (open.md item
+	// ET): a failed request is delivered from inside job.exec, and the worker's report
+	// to the owner is sent afterwards, so a caller that reads Holding immediately after
+	// its own failure can still see the belief as it was. DECIDED, 2026-09-12: the
+	// window is accepted rather than closed. Closing it would have the worker report to
+	// the owner BEFORE delivering the caller's outcome — a channel hop on every request,
+	// paid so that a caller which asks Holding in the instant after its own failure
+	// reads the updated belief instead of the stale one. Nothing in this tree does that
+	// today; the window is real but unexploited, and the price is not argued by a caller
+	// that does not exist.
 	Holding() (Failing, bool)
 }
 
