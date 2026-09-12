@@ -1330,7 +1330,8 @@ func (s *FSGitStorage) embedNarrowed(ctx context.Context, cfg *VectorIndexConfig
 		vecs, err := s.embedTextsAttributed(ctx, cfg, texts)
 		if err == nil {
 			s.log().Info("vector index: a file the endpoint refused was embedded as windows at a narrower width",
-				"width", width, "chunks", len(chunks), "windows", len(texts), "attempt", attempt+1)
+				"width", width, "chunks", len(chunks), "windows", len(texts), "attempt", attempt+1,
+				"cause", cause)
 			return layout, vecs, nil
 		}
 		cause = err
