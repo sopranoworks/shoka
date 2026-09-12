@@ -377,6 +377,15 @@ var wFiveDocuments = []string{
 func TestVectorIndex_TheFiveDocumentsThatFailedAreStored(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestVectorIndex_TheFiveDocumentsThatFailedAreStored")()
 	const root = "../../test_data/data/rohrpost/rohrpost-dev"
+	// open.md item CE: a pin over test_data is a NOT CHECKED skip when the material is
+	// absent, never a hard failure — the rule
+	// TestNoIndexExceedsTheWidthOverTheOperatorsProjects (internal/chunking) already
+	// follows, applied here for the first time. Failing every clone without the
+	// operator's own projects would be red on a fact about that machine, not about a
+	// defect; a loud, unmissable skip says exactly what went unchecked instead.
+	if _, err := os.Stat(root); err != nil {
+		t.Skipf("NOT CHECKED: %s is absent, so W's five real documents were never posed (%v)", root, err)
+	}
 	files := map[string]string{}
 	for _, rel := range wFiveDocuments {
 		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))

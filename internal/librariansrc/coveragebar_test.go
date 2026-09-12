@@ -117,6 +117,17 @@ func TestGate_ARealProjectAnswersAQuestionAboutItsOwnSubject(t *testing.T) {
 	const root = "../../test_data/data/rohrpost/rohrpost-dev"
 	const question = "What is the recommended agent harness?"
 
+	// open.md item CE: a pin over test_data is a NOT CHECKED skip when the material is
+	// absent, never a hard failure — the same rule
+	// TestNoIndexExceedsTheWidthOverTheOperatorsProjects and
+	// TestTheExcerptOfAOneIndexChunkAtTheCapIsTheHeadOverTheOperatorsProjects already
+	// follow, applied here for the first time. Failing every clone without the
+	// operator's own projects would be red on a fact about that machine, not about a
+	// defect; a loud, unmissable skip says exactly what went unchecked instead.
+	if _, err := os.Stat(root); err != nil {
+		t.Skipf("NOT CHECKED: %s is absent, so this project's own subject was never asked (%v)", root, err)
+	}
+
 	var all []string
 	require.NoError(t, filepath.Walk(root, func(p string, fi os.FileInfo, err error) error {
 		if err != nil || fi.IsDir() || !strings.HasSuffix(p, ".md") {
