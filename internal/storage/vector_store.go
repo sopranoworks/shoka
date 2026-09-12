@@ -1054,6 +1054,17 @@ func (s *FSGitStorage) vectorWrite(ctx context.Context, namespace, projectName s
 			// width and three narrowing attempts for it every five minutes buys
 			// nothing. A request that was NOT SERVED is remembered by nothing and the
 			// next pass hands it in again, exactly as before 2026-09-08.
+			//
+			// DECIDED, 2026-09-12 (open.md item EY): a 5xx is never treated as a
+			// verdict, even on the one endpoint observed to misuse it for "your
+			// input is too large" (`byStatus`, `pkg/librarian/llm/service.go`).
+			// Reading the response BODY to tell that shape apart from a genuine
+			// server failure is exactly what embedNarrowed's own comment refuses —
+			// "a rule whose correctness nobody can check is a rule that is wrong
+			// silently" — and this endpoint's narrowing already succeeds before a
+			// verdict would ever be needed for it, so the gap costs nothing here.
+			// llm.Served's reading stays as it is: a 5xx means the endpoint failed
+			// to serve, never that it decided.
 			if llm.Served(nerr) {
 				s.recordVerdict(namespace, projectName, rel, contentHash(content))
 			}
