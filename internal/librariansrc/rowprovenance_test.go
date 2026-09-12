@@ -37,12 +37,18 @@ func TestRowProvenanceCrossesIntoTheHit(t *testing.T) {
 			Lexical: &lex, Similarity: &sim},
 		{Path: "d.md", Snippet: "a\npassage\nover lines", Offset: 2, Match: "semantic",
 			Similarity: &sim},
+		// A row the term retrieval measured (Lexical present) that the meaning
+		// retrieval also admitted, with no phrase walk (open.md item GP): the
+		// term half's own fact must stay visible in Match rather than being
+		// silently overwritten by the meaning half's "semantic".
+		{Path: "e.md", Snippet: "raw\nchunk\ntext", Offset: 5, Match: "lexical_semantic",
+			Lexical: &lex, Similarity: &sim},
 	}
 
 	hits := hitsFromMatches(rows)
 	require.Len(t, hits, len(rows))
 
-	for i, want := range []string{"exact", "lexical", "both", "semantic"} {
+	for i, want := range []string{"exact", "lexical", "both", "semantic", "lexical_semantic"} {
 		assert.Equal(t, want, hits[i].Match,
 			"row %d: which retrieval found %s must survive the conversion", i, rows[i].Path)
 	}
@@ -64,6 +70,14 @@ func TestRowProvenanceCrossesIntoTheHit(t *testing.T) {
 	// per line and an embedded newline would read as two.
 	assert.Equal(t, "a passage over lines", hits[3].Snippet)
 	assert.Equal(t, "semantic", hits[3].Match, "collapsing the snippet must not consume the provenance")
+
+	// A lexical_semantic row's snippet comes from the same raw-chunk source as a
+	// semantic-only row's (no phrase walk touched it), so it collapses the same way
+	// — and the term half's fact (Lexical) and the distinguishing label both survive.
+	assert.Equal(t, "raw chunk text", hits[4].Snippet)
+	assert.Equal(t, "lexical_semantic", hits[4].Match,
+		"collapsing the snippet must not consume the term retrieval's own fact")
+	assert.Equal(t, &lex, hits[4].Lexical, "the term half's measured score stays visible")
 }
 
 // TestRowProvenanceIsAbsentWhenTheCorpusHasNone: an empty Match is a corpus with no such

@@ -510,7 +510,9 @@ func hitsFromMatches(ms []storage.SearchMatch) []librarian.Hit {
 		if m.Resembles != nil {
 			h.Resembles = &librarian.HitResemblance{Path: m.Resembles.Path, Similarity: m.Resembles.Similarity}
 		}
-		if m.Match == "semantic" {
+		if m.Match == "semantic" || m.Match == "lexical_semantic" {
+			// Both labels share the same snippet source: the candidate's raw chunk
+			// text, never a phrase walk's — so both need the same collapse.
 			h.Snippet = strings.Join(strings.Fields(m.Snippet), " ")
 			if h.Snippet == "" {
 				h.Snippet = "(semantic match)"

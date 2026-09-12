@@ -237,8 +237,8 @@ func TestGate_AVectorHitCarriesItsCosineThroughTheCorpusAdapter(t *testing.T) {
 	require.NotNil(t, target.Similarity,
 		"the document has a stored vector and the query was compared to it, so the cosine is a fact "+
 			"the path computed; a nil here is the adapter dropping it")
-	require.Contains(t, []string{"semantic", "both", "exact", "lexical"}, target.Match,
-		"Match is one of the four names search.Match defines")
+	require.Contains(t, []string{"semantic", "both", "exact", "lexical", "lexical_semantic"}, target.Match,
+		"Match is one of the five names search.Match defines")
 }
 
 // fmtPtr renders an optional float for a log line without asserting anything about it.

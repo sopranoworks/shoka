@@ -290,7 +290,12 @@ func (c C) MakeResult() R {
 //     retrieval that found it from the document it had open.
 //   - match — the provenance, asked of the retrievals that remember what they
 //     retrieved. A candidate names no retrieval, which is what keeps adding one from
-//     changing its declaration.
+//     changing its declaration. One of "lexical", "semantic", "exact", "both" or
+//     "lexical_semantic" — the last for a row the term retrieval measured (lexical
+//     is present) that the meaning retrieval also admitted, with no phrase walk: the
+//     term half's fact must stay visible rather than being overwritten by the
+//     meaning half's, the way "exact"/"both" already keep it visible for a phrase
+//     walk (open.md item GP).
 //   - lexical — what the TERM retrieval's instrument measures, asked of it. Present for
 //     exactly the documents a query term occurs in; absent is "not measured", which is
 //     not zero.
@@ -330,6 +335,13 @@ func (c C) rows(items []Candidate) []Match {
 		if byMeaning {
 			sim := meant.Score
 			m.Match, m.Similarity = "semantic", &sim
+			if m.Lexical != nil {
+				// The term retrieval measured this same row too (item GP): its
+				// own fact must not be discarded by the meaning half's
+				// overwrite, so the label says both rather than just one. A
+				// phrase walk (below) still takes precedence, unchanged.
+				m.Match = "lexical_semantic"
+			}
 			m.ChunkOffset = lineOfChunk(meant.At.Span().StartLine)
 		}
 		if walked, byPhrase := corpus.RetrievedByPhrase(m.Path); byPhrase {

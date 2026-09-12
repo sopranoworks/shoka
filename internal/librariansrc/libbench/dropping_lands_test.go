@@ -259,12 +259,14 @@ func TestDroppingLand_ARefusedSeatIsWhatTheAnswerSays(t *testing.T) {
 		}
 	}
 	// And WHICH half overflowed, measured on the same answer: a row the meaning
-	// retrieval returned carries `semantic` or `both`. This land is the term half's
-	// overflow alone — the cosine half was offered fewer documents than it has seats,
-	// so it refused nobody and cannot be what marks the answer.
+	// retrieval returned carries `semantic`, `both` or `lexical_semantic` (item GP —
+	// the meaning half admitted it AND the term half separately measured it). This
+	// land is the term half's overflow alone — the cosine half was offered fewer
+	// documents than it has seats, so it refused nobody and cannot be what marks the
+	// answer.
 	byMeaning := 0
 	for _, m := range res.Matches {
-		if m.Match == "semantic" || m.Match == "both" {
+		if m.Match == "semantic" || m.Match == "both" || m.Match == "lexical_semantic" {
 			byMeaning++
 		}
 	}
