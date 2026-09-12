@@ -328,13 +328,16 @@ func TestDiagTermSearchOrderAcrossTwoIndependentCorpusBuildsNoBackend(t *testing
 		}
 	}
 
-	// The RANK label is a different matter: two documents whose date is a git-commit-time
-	// FALLBACK (no parseable date in the filename) tie at the day their independent builds'
-	// commits happen to land on, and the tie-break below that (instantOf, temporalorder.go)
-	// is the commit's real wall-clock instant — which is not a function of the documents'
-	// content when the corpus is rebuilt from scratch, only of scheduling. That is expected,
-	// correct behaviour for the SAME corpus asked twice (the commits do not move), and not a
-	// property that holds across two SEPARATE corpus builds.
+	// The RANK label is a different matter: any two documents that tie at the DAY —
+	// whether both fall back to git-commit time (no parseable filename date) or both simply
+	// carry the same filename-embedded date — break that tie on the commit's real wall-clock
+	// instant (instantOf, temporalorder.go), or, where instants also tie, on whatever order
+	// the search that produced the hit list happened to present them in. Neither quantity is
+	// a function of the documents' content once the corpus is rebuilt from scratch: it is a
+	// fact about THIS build's real-time git history. That is expected, correct behaviour for
+	// the SAME corpus asked twice (the commits do not move), and not a property that holds
+	// across two SEPARATE corpus builds — confirmed below across repeated runs to affect both
+	// the two undated documents AND several of the ones sharing one filename-embedded date.
 	diverged := false
 	for i := range descA {
 		if descA[i] != descB[i] {
@@ -345,15 +348,13 @@ func TestDiagTermSearchOrderAcrossTwoIndependentCorpusBuildsNoBackend(t *testing
 	}
 	if diverged {
 		t.Logf("MEASURED: this is the mechanism EM's three separate-build runs actually exercised " +
-			"— pkg/librarian/corpus.go's DateLabel falls back to git commit time for a filename " +
-			"with no parseable date, and pkg/librarian/temporalorder.go's HitLater ties same-day " +
-			"hits on that commit instant. Two documents in this corpus (design-rohrpost-design-log.md " +
-			"and .claude-skills-shoka-directive-onboarding-SKILL.md) carry no filename date, both " +
-			"fall back to \"today\" and tie, and which one a REBUILT process happened to commit " +
-			"first decides their relative rank — a fact about build scheduling, not about the " +
-			"documents. Confirmed here with NO backend involved: the instability is one layer " +
-			"below the model, in what two independent corpus builds record as \"today\", not in " +
-			"anything the model does.")
+			"— pkg/librarian/temporalorder.go's HitLater ties every hit that shares a day (whether " +
+			"the day comes from a filename or, for design-rohrpost-design-log.md and " +
+			".claude-skills-shoka-directive-onboarding-SKILL.md, from corpus.go's DateLabel falling " +
+			"back to git commit time) and breaks the tie on the commit instant or the search's own " +
+			"presentation order — neither of which a REBUILT process reproduces. Confirmed here with " +
+			"NO backend involved: the instability is one layer below the model, in what two " +
+			"independent corpus builds record about time and order, not in anything the model does.")
 	} else {
 		t.Logf("MEASURED: term search's hit order and temporal-rank annotations are identical " +
 			"across two independent builds of the same 40-document corpus this run, though the " +
