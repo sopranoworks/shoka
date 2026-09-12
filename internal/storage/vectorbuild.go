@@ -264,6 +264,82 @@ func deriveInputBound(cfg *VectorIndexConfig, stated int) inputBound {
 	return blind
 }
 
+// truncationProbeFiller is ordinary ASCII prose, the same shape probeText builds a probe
+// from (pkg/librarian/llm/inputcapacity.go) — this package has its own copy because that
+// one is unexported and the two probes serve different questions: that one asks how many
+// bytes an endpoint will TAKE, this one asks whether an endpoint that already said it
+// takes N bytes actually EMBEDS all N rather than silently stopping early.
+const truncationProbeFiller = "the quick brown fox jumps over the lazy dog. "
+
+// truncationProbeText builds ordinary prose of exactly n bytes.
+func truncationProbeText(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(n)
+	for b.Len()+len(truncationProbeFiller) <= n {
+		b.WriteString(truncationProbeFiller)
+	}
+	for b.Len() < n {
+		b.WriteByte('.')
+	}
+	return b.String()
+}
+
+// truncationProbeMarker is content appended after the adopted bound. It shares no
+// substring with truncationProbeFiller, so an endpoint that embeds even one byte of it
+// cannot coincidentally reproduce the un-appended vector.
+const truncationProbeMarker = " ZQXJVKPW-DISTINCT-MARKER-ZQXJVKPW"
+
+// detectSilentTruncation asks the configured embedder to embed two texts identical up to
+// bound.MaxBytes and differing only after it — a bare probe of exactly bound.MaxBytes
+// bytes, and the same probe with truncationProbeMarker appended. An endpoint that embeds
+// the whole of both must return two different vectors: the appended text changes what
+// there is to embed. An endpoint that silently truncates AT OR BEFORE bound.MaxBytes
+// returns the identical vector for both, because the truncation point never reaches what
+// differs between them (open.md item AD).
+//
+// It is one extra probe pair, asked once per configuration (SetVectorConfig) — the same
+// cadence deriveInputBound's own probe already runs at, and bounded by the same
+// inputAskBudget: this is a second ask of the same endpoint deriveInputBound just asked,
+// not a request a document's own caller is waiting on, and it must not be able to hang
+// SetVectorConfig on an endpoint that never answers.
+//
+// A pair that cannot be evaluated (either embed erred — the appended text may simply be
+// refused, which is itself evidence the endpoint is NOT silently truncating — or the
+// budget expired) answers "not detected", not "truncating": an absence of evidence is not
+// evidence of truncation, and only an identical pair of successful embeds is.
+func detectSilentTruncation(ctx context.Context, cfg *VectorIndexConfig, bound inputBound) bool {
+	if cfg == nil || cfg.Embedder == nil || bound.MaxBytes <= 0 {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, inputAskBudget)
+	defer cancel()
+
+	base := truncationProbeText(bound.MaxBytes)
+	appended := base + truncationProbeMarker
+
+	baseVec, err := cfg.Embedder.Embed(ctx, base)
+	if err != nil || baseVec == nil {
+		return false
+	}
+	appendedVec, err := cfg.Embedder.Embed(ctx, appended)
+	if err != nil || appendedVec == nil {
+		return false
+	}
+	bv, av := baseVec.Values(), appendedVec.Values()
+	if len(bv) != len(av) {
+		return false
+	}
+	for i := range bv {
+		if bv[i] != av[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // deriveMaxBytes is deriveInputBound's number alone, for the callers that want the bound
 // and not the story of where it came from.
 func deriveMaxBytes(cfg *VectorIndexConfig) int {
