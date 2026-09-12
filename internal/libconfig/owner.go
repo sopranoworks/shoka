@@ -737,6 +737,22 @@ func judgeDescription(st State) string {
 	return st.JudgeProvider + ", " + st.JudgeModel
 }
 
+// judgeKind names the mechanism judge_provider resolves to, because two providers a letter
+// apart resolve to entirely different judges (open.md item DB): `gemini` is self-rerank — no
+// ranking request, one chat generation per search — and `google` is the Cloud Ranking API — a
+// dedicated ranking request, an OAuth credential, a bill. judge_provider alone does not say
+// which an operator is reading; this does. Empty when no judge is configured, so the field is
+// never misread as describing an installed judge.
+func judgeKind(st State) string {
+	if !st.JudgeConfigured {
+		return ""
+	}
+	if llm.RanksWithOwnModels(st.JudgeProvider) {
+		return "self-rerank"
+	}
+	return "ranking-service"
+}
+
 // vectorSweepInterval is how often the vector worker re-sweeps. It was written twice,
 // identically, in the startup path and the reload hook.
 //
@@ -760,6 +776,7 @@ func (o *Owner) report(st State) {
 		slog.Bool("librarian_configured", st.LibrarianConfigured),
 		slog.Bool("judge_configured", st.JudgeConfigured),
 		slog.String("judge_provider", st.JudgeProvider),
+		slog.String("judge_kind", judgeKind(st)),
 		slog.Bool("classifier_enabled", st.ClassifierEnabled),
 		slog.Int("max_steps", st.MaxSteps),
 		slog.String("model", st.Model),

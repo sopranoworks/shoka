@@ -1107,6 +1107,20 @@ func TestAProviderNamedAloneConfiguresAJudge(t *testing.T) {
 	require.True(t, o.JudgeConfigured())
 }
 
+func TestJudgeKindDistinguishesGeminiFromGoogle(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestJudgeKindDistinguishesGeminiFromGoogle")()
+	// open.md item DB: "gemini" and "google" are one word apart and load entirely different
+	// judges. judge_provider alone does not say which; judge_kind must.
+	require.Equal(t, "self-rerank", judgeKind(State{JudgeConfigured: true, JudgeProvider: "gemini"}))
+	require.Equal(t, "ranking-service", judgeKind(State{JudgeConfigured: true, JudgeProvider: "google"}))
+	require.NotEqual(t,
+		judgeKind(State{JudgeConfigured: true, JudgeProvider: "gemini"}),
+		judgeKind(State{JudgeConfigured: true, JudgeProvider: "google"}),
+	)
+	require.Empty(t, judgeKind(State{JudgeConfigured: false, JudgeProvider: llm.RankProviderCrossEncoder}),
+		"a provider name is resolved even with no judge configured; judge_kind must not describe a judge that was not installed")
+}
+
 func TestResolveJudgeCarriesEveryKeyOfTheBlockToTheSeam(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestResolveJudgeCarriesEveryKeyOfTheBlockToTheSeam")()
 	o, _, _, _ := owned(t)
