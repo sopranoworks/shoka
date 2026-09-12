@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -689,10 +690,15 @@ func (c *wideningCorpus) List(context.Context, string) ([]Entry, error) { return
 // echoesMaterial searches twice, then returns whatever tool-result text it was given —
 // standing in for a model synthesising from what it holds. If the material has been
 // summarised away, the literal is not there to echo.
-type echoesMaterial struct{ calls int }
+//
+// calls is an atomic counter, not a plain int: TestConverge_LiteralSurvivesAReductionOnAnEarlierStep
+// drives it through a reduction, and the reduce ladder issues its per-document summaries
+// concurrently (loop.go, reduceTranscript) — this stand-in is called from several goroutines
+// at once during that phase, same as any real chat client behind the pool.
+type echoesMaterial struct{ calls atomic.Int64 }
 
 func (c *echoesMaterial) CreateMessage(_ context.Context, p llm.CreateMessageParams) (llm.Message, error) {
-	c.calls++
+	calls := c.calls.Add(1)
 	nudged := false
 	if n := len(p.Messages); n > 0 {
 		for _, b := range p.Messages[n-1].Content {
@@ -717,8 +723,8 @@ func (c *echoesMaterial) CreateMessage(_ context.Context, p llm.CreateMessagePar
 		}}, nil
 	}
 	return llm.Message{Role: llm.RoleAssistant, Content: []llm.Block{{
-		Type: llm.BlockToolUse, ID: fmt.Sprintf("t%d", c.calls), Name: "search",
-		Input: json.RawMessage(fmt.Sprintf(`{"query":"format %d","limit":10}`, c.calls)),
+		Type: llm.BlockToolUse, ID: fmt.Sprintf("t%d", calls), Name: "search",
+		Input: json.RawMessage(fmt.Sprintf(`{"query":"format %d","limit":10}`, calls)),
 	}}}, nil
 }
 

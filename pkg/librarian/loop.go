@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 )
@@ -648,6 +649,13 @@ const (
 	// reduceTooManyDocuments: so many documents that each one's summary would be too
 	// short to say anything. This is the genuine refusal.
 	reduceTooManyDocuments
+	// reduceAllFailed: every one of the concurrent per-document summaries failed or
+	// was cut off by the caller's own bound before any of them produced text. Treated
+	// the same as reduceDepthExhausted by the caller (answer from the unreduced,
+	// still-held transcript) rather than as a refusal: the material is still there,
+	// unsummarised, and refusing it because summarising it failed would throw away
+	// documents the loop had already gathered.
+	reduceAllFailed
 )
 
 func (r reduceOutcome) String() string {
@@ -660,6 +668,8 @@ func (r reduceOutcome) String() string {
 		return "nothing-to-summarise"
 	case reduceTooManyDocuments:
 		return "too-many-documents"
+	case reduceAllFailed:
+		return "all-failed"
 	}
 	return "unknown"
 }
@@ -708,52 +718,110 @@ func reduceTranscript(ctx context.Context, client llm.Client, system, question s
 		slog.Int("documents", len(bodies)),
 		slog.Int("sub_budget_chars", sub))
 
-	summaries := make([]string, 0, len(bodies))
+	// Issued TOGETHER, not one after another: none of these reductions reads another's
+	// output, so there is no reason for the loop to serialise them and every reason not
+	// to — a caller's ctx is the one budget for the whole reduce pass (it is the SAME
+	// ctx every other request in this loop already answers to; nothing here invents a
+	// second one), and seven sequential ceilings for six reductions plus a forced final
+	// is seven times the wait a concurrent pass costs. The chat pool (llm/pool.go)
+	// decides how many of these actually reach the endpoint at once — that is what the
+	// pool is for — so this does not, and must not, throttle them itself.
+	//
+	// A per-document result is written to its OWN slot by its OWN goroutine and read
+	// back only after every goroutine has returned (Wait, below), so no two goroutines
+	// ever touch the same memory and the aggregation itself is single-threaded.
+	type reduced struct {
+		summary string
+		dropped int
+		err     error
+	}
+	results := make([]reduced, len(bodies))
+	var wg sync.WaitGroup
 	for i, body := range bodies {
-		src, _ := TruncateToChars(body, b.AdmissibleChars)
-		reply, err := client.CreateMessage(ctx, llm.CreateMessageParams{
-			System: system,
-			Messages: []llm.Message{{Role: llm.RoleUser, Content: []llm.Block{{
-				Type: llm.BlockText,
-				// "Reproduce verbatim" is not a style preference. Measured 2026-08-07:
-				// asked what format a rohrpost Order ID has, the runs that answered from
-				// the VERBATIM transcript gave `ORD-<YYYYMMDD-HHMMSS>-<sequence>` with the
-				// document's own example, and the runs that answered from a DIGEST of the
-				// same document invented one — a UUID, a hex string, a timestamp form —
-				// each run a different invention. The summariser had paraphrased away the
-				// one string the question was about. A summary is the last time that text
-				// exists in the conversation, so anything the question could be asking for
-				// literally has to survive it intact.
-				Text: fmt.Sprintf(
-					"Summarise the material below, keeping only what bears on this question: %s\n\n"+
-						"Be specific and keep concrete details (names, dates, decisions). "+
-						"Reproduce VERBATIM any literal the question could be asking for — an "+
-						"identifier, a format or pattern, an example value, a path, a command, "+
-						"a version, a number. Quote it exactly rather than describing it: this "+
-						"summary replaces the original text, which will not be available again, "+
-						"and a paraphrase of a literal is not an answer. "+
-						"Answer in at most %d characters.\n\n---\n%s", question, sub, src),
-			}}}},
-		})
-		if err != nil {
-			return nil, 0, reduceOK, fmt.Errorf("reduce (document %d of %d): %w", i+1, len(bodies), err)
+		wg.Add(1)
+		go func(i int, body string) {
+			defer wg.Done()
+			src, _ := TruncateToChars(body, b.AdmissibleChars)
+			reply, err := client.CreateMessage(ctx, llm.CreateMessageParams{
+				System: system,
+				Messages: []llm.Message{{Role: llm.RoleUser, Content: []llm.Block{{
+					Type: llm.BlockText,
+					// "Reproduce verbatim" is not a style preference. Measured 2026-08-07:
+					// asked what format a rohrpost Order ID has, the runs that answered from
+					// the VERBATIM transcript gave `ORD-<YYYYMMDD-HHMMSS>-<sequence>` with the
+					// document's own example, and the runs that answered from a DIGEST of the
+					// same document invented one — a UUID, a hex string, a timestamp form —
+					// each run a different invention. The summariser had paraphrased away the
+					// one string the question was about. A summary is the last time that text
+					// exists in the conversation, so anything the question could be asking for
+					// literally has to survive it intact.
+					Text: fmt.Sprintf(
+						"Summarise the material below, keeping only what bears on this question: %s\n\n"+
+							"Be specific and keep concrete details (names, dates, decisions). "+
+							"Reproduce VERBATIM any literal the question could be asking for — an "+
+							"identifier, a format or pattern, an example value, a path, a command, "+
+							"a version, a number. Quote it exactly rather than describing it: this "+
+							"summary replaces the original text, which will not be available again, "+
+							"and a paraphrase of a literal is not an answer. "+
+							"Answer in at most %d characters.\n\n---\n%s", question, sub, src),
+				}}}},
+			})
+			if err != nil {
+				results[i] = reduced{err: fmt.Errorf("reduce (document %d of %d): %w", i+1, len(bodies), err)}
+				return
+			}
+			s := extractText(reply)
+			if s == "" {
+				// A document that summarises to nothing contributes nothing; say so
+				// rather than dropping it silently.
+				s = "(no relevant content)"
+			}
+			s, dropped := TruncateToChars(s, sub)
+			results[i] = reduced{summary: s, dropped: dropped}
+		}(i, body)
+	}
+	wg.Wait()
+
+	// The budget ended, or the backend failed, partway through: build the digest from
+	// whichever documents came back rather than discarding all of them for the one (or
+	// five) that did not. Only when NONE arrived is there nothing to summarise from —
+	// the same "some is material, none is not" line the retrieval side already draws
+	// (2026-09-08-no-candidates-is-no-candidates.md) — and that is reduceAllFailed, not
+	// reduceOK with an empty digest.
+	summaries := make([]string, len(bodies))
+	var firstErr error
+	ok := 0
+	for i, r := range results {
+		if r.err != nil {
+			if firstErr == nil {
+				firstErr = r.err
+			}
+			// Named as missing, not omitted: a digest one document short of what was
+			// admitted must say so, the same way a dropped chunk already does
+			// (DroppedDocs), rather than silently reading as a corpus with less in it.
+			summaries[i] = fmt.Sprintf("(not summarised: %v)", r.err)
+			continue
 		}
-		s := extractText(reply)
-		if s == "" {
-			// A document that summarises to nothing contributes nothing; say so
-			// rather than dropping it silently.
-			s = "(no relevant content)"
-		}
-		s, dropped := TruncateToChars(s, sub)
-		if dropped > 0 {
+		ok++
+		summaries[i] = r.summary
+		if r.dropped > 0 {
 			tr.TruncatedChunks++
-			tr.TruncatedChars += dropped
+			tr.TruncatedChars += r.dropped
 		}
-		summaries = append(summaries, s)
+	}
+	if ok == 0 {
+		log.Debug("librarian: every reduction failed", slog.Int("documents", len(bodies)), slog.Any("error", firstErr))
+		return nil, 0, reduceAllFailed, firstErr
 	}
 
-	digest := "Summarised material (the corpus exceeded the context budget, so each " +
-		"document was condensed; nothing was discarded):\n\n" + strings.Join(summaries, "\n\n---\n\n")
+	digestIntro := "Summarised material (the corpus exceeded the context budget, so each " +
+		"document was condensed; nothing was discarded):"
+	if ok < len(bodies) {
+		digestIntro = fmt.Sprintf("Summarised material (the corpus exceeded the context budget, so "+
+			"each document was condensed; %d of %d could not be condensed in time and are marked "+
+			"below rather than dropped silently):", len(bodies)-ok, len(bodies))
+	}
+	digest := digestIntro + "\n\n" + strings.Join(summaries, "\n\n---\n\n")
 
 	rebuilt := []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Block{{Type: llm.BlockText, Text: question}}},
