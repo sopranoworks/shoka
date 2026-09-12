@@ -33,9 +33,10 @@ type Hit struct {
 	Offset   int
 	Modified time.Time
 
-	// Match is WHICH RETRIEVAL found this document — "lexical", "semantic", "exact" or
-	// "both" — as the search answer's own row reported it (search.Match.Match, whose
-	// doc comment names it the row's provenance).
+	// Match is WHICH RETRIEVAL found this document — "lexical", "semantic", "exact",
+	// "both" or "lexical_semantic" (term AND meaning, no phrase walk) — as the search
+	// answer's own row reported it (search.Match.Match, whose doc comment names it
+	// the row's provenance).
 	//
 	// Without it, nothing past this type could say by which retrieval a document
 	// arrived — a fact the path computes once. It is carried on exactly the terms

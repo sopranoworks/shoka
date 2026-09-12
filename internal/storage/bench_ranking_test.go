@@ -88,7 +88,7 @@ func BenchmarkSearchFilesHybrid_SemanticLive(b *testing.B) {
 	}
 	semantic := 0
 	for _, m := range probe.Matches {
-		if m.Match == "semantic" || m.Match == "both" {
+		if m.Match == "semantic" || m.Match == "both" || m.Match == "lexical_semantic" {
 			semantic++
 		}
 	}
