@@ -154,6 +154,18 @@ func (c *projectCorpus) Open() (search.Identity, error) {
 	return search.Identity{Namespace: c.namespace, Project: c.project, Dir: dir}, nil
 }
 
+// embedderHeldError is what Embedding returns when the pool has already measured the
+// embedding endpoint as not serving (item DN). It carries the probe's own cause so a
+// reader is told what actually failed rather than a generic "unavailable".
+type embedderHeldError struct {
+	cause error
+}
+
+func (e *embedderHeldError) Error() string {
+	return "embedder: the endpoint has stopped serving: " + e.cause.Error()
+}
+func (e *embedderHeldError) Unwrap() error { return e.cause }
+
 // Embedding is what the question's phrase embeds to.
 //
 // A corpus with no embedder configured returns (nil, nil): not an error, and not a
@@ -164,6 +176,15 @@ func (c *projectCorpus) Embedding(ctx context.Context, q search.Q) (*vector.Eval
 		return nil, nil
 	}
 	cfg := c.s.currentVecConfig()
+	// The pool already knows, from an earlier request, that this endpoint is not
+	// serving (llm.Held, asked the way the vector sweep already asks it —
+	// endpointHolding). Asking again here would submit the query embedding and pay a
+	// whole ceiling to learn what is already known, which is the exact case this state
+	// was built to let a search skip: it degrades to the term half AT ONCE instead,
+	// with the probe's own cause carried rather than a generic notice (item DN).
+	if f, holding := endpointHolding(cfg); holding {
+		return nil, &embedderHeldError{cause: f.Cause}
+	}
 	v, err := cfg.Embedder.Embed(ctx, q.Text())
 	if err != nil {
 		return nil, err
