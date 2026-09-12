@@ -202,6 +202,12 @@ const spreadPinLimit = 10
 // which is an answer whose rows the question reached; it is not the smallest number that
 // passes, and nothing here should be read as saying it is.
 //
+// # Where it starts to hold: there is no clean threshold to find
+//
+// The outcome is not monotone in the number of mentions, so this number is not the smallest
+// one that passes, reasoned forward from a threshold. It is one value, chosen for its
+// derivation.
+//
 // # Why a mention and not a near-miss
 //
 // A near-miss document is drawn from the topic's OWN pool (gencorpus.go), so a corpus of
