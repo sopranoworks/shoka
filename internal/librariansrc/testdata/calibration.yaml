@@ -338,6 +338,60 @@ tuned:
       of the tradeoffs]" as content that must survive, and reports/2026-07-24-investigate-
       harmony-leak-origin-complete.md behind it.
 
+  # Three more, one directory up — DECIDED 2026-09-12, open.md item BE. pkg/librarian's
+  # TestStripModelArtifacts and strip_log_test.go's two perPatternCases-driven tests
+  # (TestStripModelArtifactsReport_PerPattern, TestAsk_WarnsPerPattern) walk the SAME
+  # catalogue over the SAME harmony fixtures as the three above, asserting the exact
+  # output of Strip on each rather than a relation across the whole catalogue — and had
+  # never been registered, on the unstated (and never argued) premise that a per-case
+  # exact-output check is somehow more "general" than a whole-catalogue relation. It is
+  # not: both kinds read the SAME committed fixtures, and both would need to be WRITTEN
+  # AGAIN — not merely re-pointed — for a model whose leaks are not harmony syntax. There
+  # is one classification for all five (this file's three plus these three): hermetic,
+  # fixture-anchored, needing rewriting when a second template enters scope. Registered
+  # under gpt-oss:20b ONLY, not qwen3.8-27b: unlike the three above (which the qwen
+  # entries later in this file re-declare with a SECOND, qwen-specific fixture set for
+  # the reasoning-block form), these three carry no qwen fixtures at all — grep confirms
+  # no "think>" or reasoning-block form anywhere in strip_test.go or strip_log_test.go —
+  # so a qwen entry for them would claim coverage that does not exist.
+  - kind: row
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    file: pkg/librarian/strip_test.go
+    func: TestStripModelArtifacts
+    reason: >-
+      Hermetic: exact-output cases over the harmony catalogue's fixtures (ollama's CJK
+      brackets, llama.cpp/LM Studio's angle brackets, bare routing, the standalone
+      control token), plus cases proving ordinary prose containing "functions"/"think"/a
+      bracketed reference is NOT stripped. Same catalogue and same kind of fixture as
+      TestEveryRemovableFormIsAlsoReported above; the per-case exact-output shape does
+      not make it a property of the fixture as committed rather than of this template.
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above.
+  - kind: row
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    file: pkg/librarian/strip_log_test.go
+    func: TestStripModelArtifactsReport_PerPattern
+    reason: >-
+      Hermetic, as above: perPatternCases exercises each of the five strip patterns
+      individually against harmony fixtures, by diagnostic name.
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above.
+  - kind: row
+    role: llm
+    model: "gpt-oss:20b"
+    property: control-token-leak
+    file: pkg/librarian/strip_log_test.go
+    func: TestAsk_WarnsPerPattern
+    reason: >-
+      Hermetic, as above: the same perPatternCases catalogue, asserting the loop's own
+      Warn-level log line names the pattern that fired.
+    measured: >-
+      reports/2026-07-24-investigate-harmony-leak-origin-complete.md, as above.
+
   # --- llm / control-token-leak, the MCP round-trip — ADDED 2026-09-04, open.md item C ---
   #
   # The FOURTH row entry for this property, and the first that is a LADDER row. The three
