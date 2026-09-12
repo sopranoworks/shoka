@@ -400,6 +400,36 @@ func TestNarrowAndRetry_AStatedLimitIsTakenAtTheFirstRetryRatherThanAHalving(t *
 		bound, refused, bound/2, first, e.refused, e.calls)
 }
 
+// TestNarrowAndRetry_ARescuedFilesSuccessLineNamesTheRefusal is open.md item CG's pin. A file
+// the endpoint refused and the narrowing then rescued used to log success with no trace of
+// what the endpoint said — an operator's only route to the refusal's own words was to make the
+// file FAIL outright. The success line now carries `cause`, the same error the failure path
+// already quoted.
+func TestNarrowAndRetry_ARescuedFilesSuccessLineNamesTheRefusal(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestNarrowAndRetry_ARescuedFilesSuccessLineNamesTheRefusal")()
+	e := &limitedEmbedder{maxTokens: 1000, bytesPerToken: 3, dims: 8, silent: true}
+	files := map[string]string{"long.md": oversizedDoc("alpha", 3, 60, 70)}
+	s := narrowStore(t, e, files)
+
+	logs := &lockedBuffer{}
+	s.SetLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.StartVectorWorker(ctx, 0)
+	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
+	defer wcancel()
+	short, werr := s.WaitVectorReady(wctx, "ns", "proj")
+	require.NoError(t, werr)
+	require.Zero(t, short, "the file was not rescued: this pin needs the success path")
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(logs.String(), "was embedded as windows at a narrower width") &&
+			strings.Contains(logs.String(), "server_error")
+	}, 30*time.Second, 10*time.Millisecond,
+		"the rescued file's success line does not name the endpoint's own refusal: %s", logs.String())
+}
+
 // TestNarrowAndRetry_ARefusalThatIsNotAboutSizeCostsTheAttemptsAndNamesItself is §5's third
 // pin, and it is the PRICE of not parsing rather than a benefit of it: an endpoint refusing
 // for a reason no width can fix is asked once and then `vectorNarrowAttempts` more times, and
