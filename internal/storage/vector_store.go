@@ -43,6 +43,15 @@ var errVectorNotConfigured = errors.New("vectorindex: not configured")
 // CALLER's coarse choice now, carried in the question and read by the meaning
 // retrieval to bound its own scan (search.Band, search.Q.AtBand, projectCorpus.Meanings).
 type VectorIndexConfig struct {
+	// Embedder is asked, via an OPTIONAL llm.InputCapacityAsker type assertion inside
+	// deriveInputBound, what input width it will take (open.md item BP). The interface
+	// stays optional by design — a stand-in embedder in a test has no endpoint to ask —
+	// but a WRAPPER around a real embedder (a cache, a timer, a rate limiter) must forward
+	// it or deriveInputBound silently falls to the blind resting-width fallback for every
+	// corpus built through it, with nothing red to say so. internal/librariansrc/libbench's
+	// two production wrappers (CachingEmbedder, timedEmbedder) forward it for this reason;
+	// a new wrapper written anywhere in this repository should do the same, the way it
+	// already must forward llm.BatchEmbedder and llm.Dispatcher.
 	Embedder   llm.Embedder
 	Model      string
 	Dimensions int // 0 = determine lazily from first embed response

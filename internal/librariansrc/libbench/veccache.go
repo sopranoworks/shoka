@@ -200,6 +200,26 @@ func (e *CachingEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*ve
 	return out, nil
 }
 
+// StatedInputCapacity forwards to inner when it can answer, and reports nothing otherwise —
+// the same forwarding EmbedBatch and Submit do for their own optional capabilities, and for
+// the same reason (open.md item BP): a wrapper exposing only Embed/EmbedBatch would silently
+// drop llm.InputCapacityAsker, and deriveInputBound would fall straight to the blind resting
+// width for every corpus built through this cache, with nothing red to say so.
+func (e *CachingEmbedder) StatedInputCapacity(ctx context.Context) llm.InputCapacity {
+	if a, ok := e.inner.(llm.InputCapacityAsker); ok {
+		return a.StatedInputCapacity(ctx)
+	}
+	return llm.InputCapacity{Source: llm.InputSourceNone}
+}
+
+// ProbeInputCapacity forwards for the same reason StatedInputCapacity does.
+func (e *CachingEmbedder) ProbeInputCapacity(ctx context.Context, probeBytes int) llm.InputCapacity {
+	if a, ok := e.inner.(llm.InputCapacityAsker); ok {
+		return a.ProbeInputCapacity(ctx, probeBytes)
+	}
+	return llm.InputCapacity{Source: llm.InputSourceNone}
+}
+
 // Submit forwards the dispatcher surface (2026-08-30, "dispatch the work") the way
 // EmbedBatch forwards the batch one, and for the same reason: the index build now hands
 // a file's chunks in and goes on to the next file, and it can only do that through a
