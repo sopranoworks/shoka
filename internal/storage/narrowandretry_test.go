@@ -69,6 +69,12 @@ type alwaysRefusingEmbedder struct {
 }
 
 func (e *alwaysRefusingEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
+	// The once-per-config probe (probeConfigOnce) calls Embed exactly as a chunk
+	// does — but it is not a chunk, and this fixture's calls/sizes are a claim about the
+	// FILE's own cost, so the probe is refused the same way without joining that count.
+	if isTruncationProbeText(text) {
+		return nil, e.err
+	}
 	e.mu.Lock()
 	e.calls++
 	e.sizes = append(e.sizes, len(text))
