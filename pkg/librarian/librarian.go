@@ -165,6 +165,13 @@ type Trace struct {
 	RedundantAdmissions int // admissions suppressed as already held
 	SuppressedChars     int // characters not re-sent (counted where the size was known)
 
+	// NoRetrieval reports that Searches is zero: the loop never issued a search, so
+	// whatever Answer holds was not built from anything the corpus supplied. It is the
+	// fact a caller needs to tell "this answer cited nothing because it read nothing"
+	// apart from "this answer cited nothing and that is fine" — Citations being nil is
+	// the same value in both states.
+	NoRetrieval bool
+
 	// Coverage is the per-search lexical coverage, in order. It is OBSERVATION and
 	// nothing else: no field here is decided by it, and no branch in either module
 	// reads it. It is surfaced for the same reason as every other field here — a fact
@@ -802,6 +809,7 @@ func (l *Librarian) askOnce(ctx context.Context, sp, question string, tools []to
 			Searches:            lt.Searches,
 			RedundantAdmissions: lt.RedundantAdmissions,
 			SuppressedChars:     lt.SuppressedChars,
+			NoRetrieval:         lt.NoRetrieval,
 
 			BudgetChars:     lt.Budget.AdmissibleChars,
 			BudgetTokens:    lt.Budget.WindowTokens,
