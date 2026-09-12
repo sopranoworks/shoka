@@ -1121,6 +1121,48 @@ func TestJudgeKindDistinguishesGeminiFromGoogle(t *testing.T) {
 		"a provider name is resolved even with no judge configured; judge_kind must not describe a judge that was not installed")
 }
 
+// TestStateCarriesTheThreePoolsResolvedBounds is open.md item CL: nothing in a run stated
+// the three request pools' RESOLVED bounds — a row or a caller that built its own client
+// with no in_flight key set ran at its default silently, and the owner's own report line
+// carried generation, provider, model and more, but not one of the three numbers that
+// actually bound how many requests each pool sends at once.
+func TestStateCarriesTheThreePoolsResolvedBounds(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestStateCarriesTheThreePoolsResolvedBounds")()
+	ctx := context.Background()
+
+	t.Run("a configuration naming none of the three keys reports each role's own default", func(t *testing.T) {
+		o, _, _, _ := owned(t)
+		cfg := cfgWith("gpt", deadEndpoint(t), deadEndpoint(t), true)
+		st := o.Apply(ctx, cfg)
+		require.Equal(t, llm.DefaultChatInFlight, st.ChatInFlight)
+		require.Equal(t, llm.DefaultEmbedInFlight, st.EmbedInFlight)
+		require.Equal(t, llm.DefaultRankInFlight(llm.RankProviderCrossEncoder), st.RerankInFlight)
+	})
+
+	t.Run("a configuration naming a non-default value for each key reports THAT, not the default", func(t *testing.T) {
+		o, _, _, _ := owned(t)
+		cfg := cfgWith("gpt", deadEndpoint(t), deadEndpoint(t), true)
+		cfg.Librarian.InFlight = 5
+		cfg.Librarian.Classifier.InFlight = 9
+		cfg.Librarian.RerankInFlight = 7
+		st := o.Apply(ctx, cfg)
+		require.Equal(t, 5, st.ChatInFlight,
+			"the chat pool's resolved bound must be the configured 5, not the default %d", llm.DefaultChatInFlight)
+		require.Equal(t, 9, st.EmbedInFlight,
+			"the embed pool's resolved bound must be the configured 9, not the default %d", llm.DefaultEmbedInFlight)
+		require.Equal(t, 7, st.RerankInFlight,
+			"the rerank pool's resolved bound must be the configured 7, not the default")
+	})
+
+	t.Run("a chat backend that is not configured at all reports zero, not the chat default", func(t *testing.T) {
+		o, _, _, _ := owned(t)
+		st := o.Apply(ctx, &config.Config{})
+		require.False(t, st.LibrarianConfigured)
+		require.Zero(t, st.ChatInFlight,
+			"an unconfigured pool must report zero rather than a default nothing resolved")
+	})
+}
+
 func TestResolveJudgeCarriesEveryKeyOfTheBlockToTheSeam(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestResolveJudgeCarriesEveryKeyOfTheBlockToTheSeam")()
 	o, _, _, _ := owned(t)

@@ -126,6 +126,18 @@ type State struct {
 	// application with failures still happened: the destinations it could reach were
 	// updated, and the generation rose.
 	Failures []string
+
+	// ChatInFlight, EmbedInFlight and RerankInFlight are the three request pools'
+	// RESOLVED bounds (item CL) — what inFlightOr actually returned, read from the
+	// operator's own key when it named one and from the argued default otherwise. A
+	// row or a caller that built its own client through libbench with no InFlight set
+	// ran at its default silently until this was reported; the ladder is the one run
+	// against the real backend, and a run whose bound nobody can quote is a run whose
+	// figures cannot be set beside the next one's. Zero for a pool this configuration
+	// never resolves (no chat backend, no judge, no classifier).
+	ChatInFlight   int
+	EmbedInFlight  int
+	RerankInFlight int
 }
 
 // Owner holds the librarian's configuration, the implementation of applying it, and the
@@ -474,7 +486,7 @@ func (o *Owner) apply(ctx context.Context, cfg *config.Config, backendUsable boo
 // from what a constructor returned.
 func (o *Owner) resolved(cfg *config.Config) State {
 	lc, active := o.chatBackend(cfg)
-	return State{
+	next := State{
 		Generation:          o.at.Generation + 1,
 		LibrarianConfigured: active,
 		Provider:            lc.Provider,
@@ -487,6 +499,12 @@ func (o *Owner) resolved(cfg *config.Config) State {
 		JudgeModel:          strings.TrimSpace(cfg.Librarian.RerankModel),
 		ClassifierDeclared:  cfg.Librarian.Classifier.Enabled,
 	}
+	if active {
+		// The resolved bound, not the source's default (item CL) — lc is already
+		// inFlightOr's answer, read here rather than re-derived.
+		next.ChatInFlight = lc.InFlight
+	}
+	return next
 }
 
 // chatBackend is the loop's resolved configuration and whether there is one to install: a
@@ -591,6 +609,7 @@ func (o *Owner) installJudge(cfg *config.Config, emb llm.Embedder, next *State) 
 		return
 	}
 	next.JudgeModel = jc.judgeModel()
+	next.RerankInFlight = jc.InFlight
 	o.store.SetRerankJudge(judge)
 	o.retireJudge(retire)
 }
@@ -689,6 +708,7 @@ func (o *Owner) installClassifier(ctx context.Context, cfg *config.Config, next 
 	o.store.StartVectorWorker(ctx, vectorSweepInterval)
 	next.ClassifierEnabled = true
 	next.ClassifierModel = ec.Model
+	next.EmbedInFlight = ec.InFlight
 	// Returned so the judge can be handed it: the `self` judge scores against the
 	// vectors THIS embedder produced, and there is no second way to reach the one the
 	// index is built with.
@@ -780,6 +800,9 @@ func (o *Owner) report(st State) {
 		slog.Bool("classifier_enabled", st.ClassifierEnabled),
 		slog.Int("max_steps", st.MaxSteps),
 		slog.String("model", st.Model),
+		slog.Int("chat_in_flight", st.ChatInFlight),
+		slog.Int("embed_in_flight", st.EmbedInFlight),
+		slog.Int("rerank_in_flight", st.RerankInFlight),
 		slog.Any("failures", st.Failures))
 }
 
