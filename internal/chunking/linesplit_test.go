@@ -191,6 +191,40 @@ func TestTheDivisionLandsOnABoundaryRatherThanAnOffset(t *testing.T) {
 	}
 }
 
+// TestBoundaryRankOrdersEveryRung is direct coverage of `boundaryRank`'s five rungs plus
+// its zero (open.md item BZ). Real material this product indexes reaches almost none of
+// them — measured on `test_data`'s 1,004 Markdown documents, every cut lands at rank 1 or
+// off the ladder entirely, and ranks 2 through 5 (the clause end, the word gap, the
+// structural rung, the script-transition rung) are never exercised. That is recorded as a
+// coverage fact in `manifest/closed.md`'s BZ entry, not as a defect: `boundaryRank`'s own
+// doc comment states what each rung is for, independent of whether this operator's
+// material ever reaches it. What was NOT true until this test is that the rungs are
+// "tested as such" (BZ's own second closing option) rather than merely documented — this
+// asks each one directly, by the pair of runes its own doc comment names, so a change to
+// the ranking is caught here rather than only by a document nobody has that reaches rung 4.
+func TestBoundaryRankOrdersEveryRung(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBoundaryRankOrdersEveryRung")()
+	cases := []struct {
+		name       string
+		prev, next rune
+		want       int
+	}{
+		{"sentence end", '。', 'X', 1},
+		{"clause end", '、', 'X', 2},
+		{"word gap", ' ', 'X', 3},
+		{"structural", ')', 'X', 4},
+		{"script change (han to hiragana is excluded, so kanji to katakana)", '記', 'カ', 5},
+		{"nothing to recommend the boundary", 'a', 'b', 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := boundaryRank(tc.prev, tc.next); got != tc.want {
+				t.Errorf("boundaryRank(%q, %q) = %d, want %d", tc.prev, tc.next, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestAnIndivisibleRuneIsNeverCut states the one thing the width does NOT survive, so it is
 // a recorded property rather than a surprise: when the width leaves less room than a single
 // rune needs, that rune is emitted whole and the index is wider than the width by less than
