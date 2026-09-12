@@ -54,7 +54,16 @@ func TestATermOnlyRowCarriesTheCosineMeasuredForIt(t *testing.T) {
 	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 	markComplete(t, s)
 
-	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon lantern", "content", 10, "", "")
+	// Asked directly at search.BandNormal, not through SearchFilesHybrid: since open.md
+	// item BC (2026-09-12) that door asks at BandLoose, which admits every document the
+	// index holds — including lamp.md's orthogonal (cosine 0.0) vector — so lamp.md
+	// would no longer be term-only THROUGH THAT DOOR. The clause this test holds
+	// (a stored, measured cosine is never dropped from a term-only row) is a property
+	// of the fusion itself and is still reachable by any caller who asks at a band that
+	// excludes a low-cosine row — SearchFilesForAnswer's callers may choose BandNormal
+	// or BandStrong — so it is exercised here at the band that actually produces a
+	// term-only row, independent of what search_files itself now defaults to.
+	res, err := s.searchHybrid(context.Background(), "ns", "proj", "beacon lantern", "content", 10, "", "", search.BandNormal, false, 0, nil)
 	require.NoError(t, err)
 	require.False(t, res.Degraded)
 
