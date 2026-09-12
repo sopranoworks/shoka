@@ -187,6 +187,36 @@ func TestTheDivisionLandsOnABoundaryRatherThanAnOffset(t *testing.T) {
 	}
 }
 
+// TestBoundaryRankOrdersEveryRung is direct coverage of `boundaryRank`'s five rungs plus
+// its zero. Ordinary material may reach few of them (ranks 2 through 5 are the clause
+// end, the word gap, the structural rung and the script-transition rung):
+// `boundaryRank`'s own doc comment states what each rung is for, independent of
+// whether any given material ever reaches it. This test
+// asks each one directly, by the pair of runes its own doc comment names, so a change to
+// the ranking is caught here rather than only by a document that happens to reach rung 4.
+func TestBoundaryRankOrdersEveryRung(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestBoundaryRankOrdersEveryRung")()
+	cases := []struct {
+		name       string
+		prev, next rune
+		want       int
+	}{
+		{"sentence end", '。', 'X', 1},
+		{"clause end", '、', 'X', 2},
+		{"word gap", ' ', 'X', 3},
+		{"structural", ')', 'X', 4},
+		{"script change (han to hiragana is excluded, so kanji to katakana)", '記', 'カ', 5},
+		{"nothing to recommend the boundary", 'a', 'b', 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := boundaryRank(tc.prev, tc.next); got != tc.want {
+				t.Errorf("boundaryRank(%q, %q) = %d, want %d", tc.prev, tc.next, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestAnIndivisibleRuneIsNeverCut states the one thing the width does NOT survive, so it is
 // a recorded property rather than a surprise: when the width leaves less room than a single
 // rune needs, that rune is emitted whole and the index is wider than the width by less than
