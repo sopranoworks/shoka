@@ -109,12 +109,21 @@ func TestSearchFilesHybrid(t *testing.T) {
 		byPath[m.Path] = m
 	}
 
-	// Provenance labels.
+	// Provenance labels. Both follow from this door asking at search.BandLoose, which
+	// "admits every document the index holds", so there is no floor left for a cosine of
+	// 0.0 to sit below.
+	//   - lowexact.md is "both" rather than "exact": it is a phrase (substring)
+	//     hit for "beacon" AND, now that its cos 0.0 is admitted, a meaning hit too —
+	//     pkg/search/answer.go's C.rows has always set "both" for phrase+meaning;
+	//     what BandLoose adds is that the meaning half admits it at all.
+	//   - offtopic.md — cos 0.0, no query term at all — is PRESENT, labelled
+	//     "semantic": the meaning channel admits it and neither the phrase walk nor
+	//     the term retrieval found it.
 	assert.Equal(t, "both", byPath["high.md"].Match, "exact AND a top semantic hit")
-	assert.Equal(t, "exact", byPath["lowexact.md"].Match)
+	assert.Equal(t, "both", byPath["lowexact.md"].Match, "exact hit, and now also the meaning channel's own admission of a 0.0 cosine under BandLoose")
 	assert.Equal(t, "exact", byPath["notembedded.md"].Match)
 	assert.Equal(t, "semantic", byPath["semantic.md"].Match)
-	assert.NotContains(t, byPath, "offtopic.md", "below the semantic floor and not an exact match")
+	assert.Equal(t, "semantic", byPath["offtopic.md"].Match, "BandLoose admits it: no floor excludes a 0.0 cosine any more")
 
 	// Two-axis: a low-similarity exact match is visible and distinguishable from an
 	// on-topic hit — an exact match is NEVER given a fake 1.0.
@@ -122,33 +131,34 @@ func TestSearchFilesHybrid(t *testing.T) {
 	assert.InDelta(t, 0.0, *byPath["lowexact.md"].Similarity, 1e-9)
 	require.NotNil(t, byPath["high.md"].Similarity)
 	assert.InDelta(t, 1.0, *byPath["high.md"].Similarity, 1e-9)
+	require.NotNil(t, byPath["offtopic.md"].Similarity)
+	assert.InDelta(t, 0.0, *byPath["offtopic.md"].Similarity, 1e-9)
 
 	// Not-yet-embedded exact hit: similarity absent (nil), never a genuine 0.0.
 	assert.Nil(t, byPath["notembedded.md"].Similarity)
 
 	// Term-level scoring is the THIRD signal: every file containing "beacon" now
-	// carries a BM25 score, and the one that does not carries none.
+	// carries a BM25 score, and the ones that do not carry none.
 	require.NotNil(t, byPath["high.md"].Lexical)
 	require.NotNil(t, byPath["lowexact.md"].Lexical)
 	require.NotNil(t, byPath["notembedded.md"].Lexical)
 	assert.Nil(t, byPath["semantic.md"].Lexical, "no query term occurs in it")
+	assert.Nil(t, byPath["offtopic.md"].Lexical, "no query term occurs in it")
 
-	// Ordering is RRF over the similarity ranking and the lexical ranking, and
-	// that decides this case deliberately: lowexact.md — which contains the term but
-	// is semantically unrelated — sorts ahead of semantic.md, which is on-topic but
-	// contains no query term. Two signals agreeing beats one signal alone. That is
-	// the trade term-level scoring exists to make, and it is what brings an answering
-	// document into the result list under more phrasings of a question. The two-axis
-	// principle holds: every entry carries its
-	// own provenance and its own true (possibly 0.0) similarity, so a caller can
-	// tell "contains the word" from "is about the subject".
-	require.Len(t, res.Matches, 4)
-	paths := []string{res.Matches[0].Path, res.Matches[1].Path, res.Matches[2].Path, res.Matches[3].Path}
-	assert.Equal(t, []string{"high.md", "lowexact.md", "semantic.md", "notembedded.md"}, paths,
-		"high.md leads on both signals; lowexact.md scores on both (a 0.0 cosine is "+
-			"still a rank) and so precedes the single-signal entries; the last two tie on "+
-			"the fused score and neither names a date, so the RECORD orders them and "+
-			"semantic.md landed later; nothing is dropped")
+	// Ordering is RRF over the similarity ranking and the lexical ranking. high.md
+	// leads on both signals; lowexact.md scores on both (a 0.0 cosine is still a
+	// rank) and so precedes the single-signal entries; semantic.md and notembedded.md
+	// tie on the fused score and neither names a date, so the RECORD orders them and
+	// semantic.md landed later; offtopic.md — the weakest possible row, admitted only
+	// because BandLoose excludes nothing — is last. Nothing is dropped: `limit` and
+	// the seats are this caller's own cut, not a floor upstream of
+	// them.
+	require.Len(t, res.Matches, 5)
+	paths := make([]string, len(res.Matches))
+	for i, m := range res.Matches {
+		paths[i] = m.Path
+	}
+	assert.Equal(t, []string{"high.md", "lowexact.md", "semantic.md", "notembedded.md", "offtopic.md"}, paths)
 }
 
 // TestSearchFilesHybrid_DegradesWhenNotConfigured: no classifier → exact-only,
@@ -237,17 +247,17 @@ func TestSearchFilesHybrid_AnEmptyAnswerStatesItself(t *testing.T) {
 	_, err := s.Write(context.Background(), "sess", "ns", "proj", "a.md", body, nil)
 	require.NoError(t, err)
 
-	// The query embeds to the OPPOSITE of the one stored document, so the meaning half
-	// has nothing to return under any band; and its word occurs in no document, so the
-	// term half and the substring walk have nothing either.
+	// a.md carries NO vector at all — not even a poorly-matching one — so the meaning
+	// half has nothing to admit whatever band it asks at. This door used to ask at
+	// BandNormal, where a low-cosine document was excluded by the FLOOR; it now asks at
+	// BandLoose, which admits every document the index holds, so the only way this fixture
+	// still produces an empty answer is if nothing was ever embedded for the meaning half
+	// to admit. Its word occurs in no document, so the term half and the substring walk
+	// have nothing either.
 	emb := &scriptedEmbedder{dims: 4, vec: map[string][]float64{"qzzwx": {-1, 0, 0, 0}}}
 	s.SetVectorConfig(&VectorIndexConfig{Embedder: emb, Model: "test-model", Dimensions: 4})
-	st, verr := s.vectorFor("ns", "proj")
+	_, verr := s.vectorFor("ns", "proj")
 	require.NoError(t, verr)
-	require.NoError(t, st.PutFileChunks("a.md", []byte("a.md"),
-		[]document.Chunk{mustStoredChunk(t, "a.md", 0, document.Span{
-			StartLine: 0, EndLine: 1, StartByte: 0, EndByte: len(body),
-		}, []float64{1, 0, 0, 0})}))
 	s.concludeVectorPass("ns", "proj", 0, 0)
 	require.True(t, s.WaitForWAL(WALDrainCeiling), "WAL drain")
 

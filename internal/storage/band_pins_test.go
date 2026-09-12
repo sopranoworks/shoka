@@ -122,11 +122,14 @@ func TestARequestThatNamesNoBandIsARequestAtNormal(t *testing.T) {
 		"a question that names no band is a question at normal")
 }
 
-// TestSearchFilesHybridStillAsksAtNormal pins that `search_files`' door asks at normal.
-// The door takes no band, so what it returns must be exactly what the band it asks at
-// returns — and if somebody gives it a different one, this goes red naming the two sets.
-func TestSearchFilesHybridStillAsksAtNormal(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHybridStillAsksAtNormal")()
+// TestSearchFilesHybridAsksAtLoose pins the band `search_files` asks at, replacing
+// TestSearchFilesHybridStillAsksAtNormal: `search_files`' caller sees every row it gets and
+// can judge it, so the argument for keeping a floor OFF this tool's parameter now applies
+// to the band this tool asks at too. The door takes no band parameter, so what it returns
+// must be exactly what the band it asks at returns — and if somebody changes what it asks
+// at, this goes red naming the two sets.
+func TestSearchFilesHybridAsksAtLoose(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSearchFilesHybridAsksAtLoose")()
 	s := bandFixture(t)
 	res, err := s.SearchFilesHybrid(context.Background(), "ns", "proj", "beacon", "content", 10, "", "")
 	require.NoError(t, err)
@@ -137,6 +140,8 @@ func TestSearchFilesHybridStillAsksAtNormal(t *testing.T) {
 	}
 	sort.Strings(got)
 	t.Logf("search_files door=%v", got)
-	require.Equal(t, bandRows(t, s, search.BandNormal), got,
-		"search_files' door asks at normal — the band a request naming none asks at, and the value the retired floor carried")
+	require.Equal(t, bandRows(t, s, search.BandLoose), got,
+		"search_files' door asks at loose — every document the index holds is a candidate, and limit/the seats are this caller's own cut")
+	require.NotEqual(t, bandRows(t, s, search.BandNormal), got,
+		"this pin exists to catch a return to normal, so the fixture must actually distinguish the two bands")
 }

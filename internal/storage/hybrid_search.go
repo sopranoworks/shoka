@@ -136,9 +136,17 @@ type HybridSearchResult struct {
 // `ask_the_librarian`, whose reader is the judge and then a model, and that is the door
 // that takes the band.
 //
-// So this door asks at the band a request naming none asks at — search.BandNormal.
+// # It asks at BandLoose instead
+//
+// Applied to its own conclusion: a caller who sees every row and can judge it needs
+// nothing excluded before it gets a chance to look, so this door now asks as loose as
+// meaning retrieval goes; `limit` and the seats are this caller's own cut, exactly as
+// they always were for the substring and term halves. Nothing changes about what those
+// two halves return — only the meaning half's gathering widens, so a
+// semantically-related-but-weak candidate that BandNormal excluded before fusion can
+// now reach this caller's rows for it to judge.
 func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string) (HybridSearchResult, error) {
-	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, search.BandNormal, false, 0, nil)
+	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, search.BandLoose, false, 0, nil)
 }
 
 // SearchFilesForAnswer is SearchFilesHybrid for a caller whose `limit` bounds the whole
