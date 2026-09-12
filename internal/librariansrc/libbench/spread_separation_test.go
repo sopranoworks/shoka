@@ -206,6 +206,23 @@ const spreadPinLimit = 10
 // is an answer whose rows the question reached; it is not the smallest number that passes,
 // and nothing here should be read as saying it is.
 //
+// # Where between 0 and 16 it starts to hold — measured 2026-09-12 (open.md item EE), and
+// the answer is that there is no clean threshold to find
+//
+// Swept 1, 4, 8, 12, 16, over the same four seeds, both arms: FAIL at 1 (min-few 0.0649 <
+// max-none 0.0747), PASS at 4 (0.0754 vs 0.0668), PASS at 8 (0.0722 vs 0.0559), FAIL at 12
+// (0.0734 vs 0.0782 — the SAME range as the passing 4 and 8, and worse than either), PASS
+// at 16 (0.0691 vs 0.0558). A value between two passing ones failing rules out "the
+// condition starts to hold at N and holds above it": whatever this background-size knob
+// does to the separation is not monotone, and 12's failure is not an outlier the sequence
+// explains — it is evidence the four seeds are not one population's worth of draws at every
+// size, exactly as the near-miss background (rejected above) was not. This does not move
+// the constant: 20 is comfortably clear of every value swept, both directions, and DX's §5
+// forbids fixing what a measurement here exposes. What it settles is the question EE asked:
+// the separation at 20 is not "the smallest number that passes" reasoned forward from a
+// threshold — it is one value, chosen for a derivation (2*limit) unrelated to this
+// sensitivity, that happens to sit in a region four seeds pass at.
+//
 // # Why a mention and not a near-miss
 //
 // A near-miss document is drawn from the topic's OWN pool (gencorpus.go), so a corpus of
