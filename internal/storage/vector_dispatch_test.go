@@ -178,11 +178,9 @@ func dispatchStore(t *testing.T, n int) (*FSGitStorage, *holdingDispatcher, []st
 	d := newHoldingDispatcher(4)
 	s.SetVectorConfig(&VectorIndexConfig{Embedder: d, Model: "test-model", Dimensions: 4})
 	t.Cleanup(func() {
-		done := make(chan struct{})
-		go func() { s.vecWorkerWG.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(30 * time.Second):
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if !s.WaitVectorWorkerStopped(ctx) {
 			t.Error("vector worker did not exit after its context was cancelled")
 		}
 	})
@@ -258,11 +256,9 @@ func TestVectorSweep_ACancelledSweepDropsWhatItHolds(t *testing.T) {
 	d.awaitSubmissions(t, s, n, 20*time.Second)
 
 	cancel()
-	exited := make(chan struct{})
-	go func() { s.vecWorkerWG.Wait(); close(exited) }()
-	select {
-	case <-exited:
-	case <-time.After(20 * time.Second):
+	joinCtx, joinCancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer joinCancel()
+	if !s.WaitVectorWorkerStopped(joinCtx) {
 		t.Fatalf("the worker did not exit within 20s of its context ending, with %d files held", n)
 	}
 	for i, r := range d.snapshot() {

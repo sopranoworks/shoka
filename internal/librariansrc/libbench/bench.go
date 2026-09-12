@@ -528,11 +528,35 @@ type trialEnv struct {
 	// queue with goroutines of its own, and a trial that builds one per run and never
 	// closes it accumulates them.
 	embedder io.Closer
+	// stopWorker cancels the (private, trialEnv-owned) context StartVectorWorker was given,
+	// set only when a vector index was actually built. nil otherwise, so close() has
+	// nothing to cancel or join for a trial with no worker.
+	stopWorker context.CancelFunc
 }
+
+// vecWorkerJoinCeiling bounds close()'s wait for the vector worker to exit after
+// stopWorker cancels it — a HANG bound (item F), not a performance budget: the worker's
+// own loop returns as soon as it observes ctx.Done, which every recorded run does well
+// inside a second.
+const vecWorkerJoinCeiling = 30 * time.Second
 
 func (e *trialEnv) close() {
 	if e == nil {
 		return
+	}
+	if e.stopWorker != nil {
+		// Cancel-then-join, in that order, BEFORE removing the directory the worker
+		// writes into (open.md item F): storage.FSGitStorage.Close deliberately does not
+		// await the worker itself (it makes no cancel-before-Close ordering guarantee),
+		// so without this join, os.RemoveAll below could race the worker's own write —
+		// exactly the "directory not empty" failure internal/storage's own tests hit
+		// under -race -count=30 before THEY started joining it.
+		e.stopWorker()
+		if e.s != nil {
+			joinCtx, cancel := context.WithTimeout(context.Background(), vecWorkerJoinCeiling)
+			e.s.WaitVectorWorkerStopped(joinCtx)
+			cancel()
+		}
 	}
 	if e.s != nil {
 		e.s.Close()
@@ -659,7 +683,14 @@ func buildTrialEnv(ctx context.Context, cfg Config, c Case, in StandIn) (*trialE
 			return nil, fmt.Errorf("vector index: embedder %q would not answer a probe: %w", cfg.EmbedModel, probeErr)
 		}
 		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: e, Model: cfg.EmbedModel})
-		s.StartVectorWorker(ctx, 0)
+		// A PRIVATE context, derived from the caller's rather than the caller's own: the
+		// worker must outlive whatever the caller's ctx does (a search after the trial's
+		// own ctx passed to buildTrialEnv has nothing more to wait on) and must stop, on
+		// env.close()'s own terms, before env.close() removes the directory it writes
+		// into (open.md item F) — a guarantee the caller's ctx cannot make on its own.
+		workerCtx, stopWorker := context.WithCancel(context.Background())
+		env.stopWorker = stopWorker
+		s.StartVectorWorker(workerCtx, 0)
 		if err := waitIndexBuilt(ctx, s, benchNS, benchProject, w.Count(), cfg.RequestTimeout, 0); err != nil {
 			env.close()
 			return nil, err

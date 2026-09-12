@@ -126,11 +126,9 @@ func setupVectorStore(t *testing.T) (*FSGitStorage, *fakeEmbedder) {
 	// never cancels would otherwise hang here, and a hang is a worse failure than a
 	// message naming the goroutine that would not leave.
 	t.Cleanup(func() {
-		done := make(chan struct{})
-		go func() { s.vecWorkerWG.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(30 * time.Second):
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if !s.WaitVectorWorkerStopped(ctx) {
 			t.Error("vector worker did not exit after its context was cancelled; " +
 				"TempDir cleanup would race its writes")
 		}

@@ -50,6 +50,30 @@ func (s *FSGitStorage) StartVectorWorker(ctx context.Context, interval time.Dura
 	}()
 }
 
+// WaitVectorWorkerStopped blocks until the goroutine StartVectorWorker started has
+// returned, or ctx ends first, and reports which. It never starts or cancels the worker
+// itself — cancel the context given to StartVectorWorker first — and is a no-op wait (true
+// at once) if the worker was never started.
+//
+// It exists for a caller OUTSIDE this package that owns a directory the worker writes
+// into and must remove it once the worker has genuinely stopped, not merely once its
+// readiness signal fired (open.md item F): `internal/storage`'s own tests already do this
+// by reaching `vecWorkerWG` directly, which an out-of-package caller cannot. Without an
+// exported join, `internal/librariansrc/libbench` cancelled the worker's context and
+// removed its temp directory in the same breath — os.RemoveAll racing whatever write the
+// worker's goroutine was still mid-flight on, the identical "directory not empty" failure
+// this package's own tests hit under `-race -count=30` before they started joining it.
+func (s *FSGitStorage) WaitVectorWorkerStopped(ctx context.Context) bool {
+	done := make(chan struct{})
+	go func() { s.vecWorkerWG.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 func (s *FSGitStorage) vectorWorkerLoop(ctx context.Context, interval time.Duration) {
 	// Initial reconcile: vectorize all pre-existing project files that have no
 	// vector entry yet (mirrors StartIndexSweep's immediate reconcileAllIndexes).
