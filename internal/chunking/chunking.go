@@ -263,6 +263,14 @@ func SplitHeadings(content string) []Chunk {
 // (if any) and a newline, so each keeps its topical anchor. It is the first rung of the
 // ladder subSplit used to apply under a budget, applied to the whole chunk with none.
 //
+// # A fenced code block is not recognised, and is divided (open.md item CA)
+//
+// This function does not track ``` fences: a blank line INSIDE a fenced block ends a group
+// exactly as a blank line between paragraphs does, over budget or not. That is the stated
+// rule — divided, not kept whole — because a fence spans an unbounded number of lines and
+// this ladder's every other rung already accepts dividing a structure (a heading section,
+// a sentence) to stay under a budget; a fence is not special-cased above them.
+//
 // # It and emit are the only places a Chunk is made
 //
 // So the byte span is set here rather than derived afterwards. A whole-line piece's span
