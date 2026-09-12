@@ -99,6 +99,9 @@ func (s *FSGitStorage) processVectorItem(ctx context.Context, item vectorWorkIte
 	if ctx.Err() != nil {
 		return
 	}
+	if cfg := s.currentVecConfig(); cfg != nil {
+		s.probeConfigOnce(ctx, cfg)
+	}
 	// Meet a failing endpoint the way the sweep does (open.md item DL), rather than
 	// spending one request plus vectorNarrowAttempts more against it per queued file.
 	// The sweep asks llm.Held AFTER a failure, to decide whether to stop the REST of a
@@ -202,6 +205,7 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 	if cfg == nil {
 		return
 	}
+	s.probeConfigOnce(ctx, cfg)
 	projectPath, err := s.getProjectPath(namespace, projectName)
 	if err != nil {
 		return

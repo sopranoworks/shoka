@@ -154,6 +154,11 @@ func (s *FSGitStorage) SetVectorConfig(cfg *VectorIndexConfig) {
 	if cfg != nil {
 		s.log().Info("vector index: the embedder's input bound",
 			"max_bytes", bound.MaxBytes, "source", bound.Source, "stated_tokens", bound.Tokens)
+		// The silent-truncation check (item AD) is deliberately NOT run here: this call
+		// is a live-reload caller's, and it must not pay a second network round trip,
+		// nor call Embed on an embedder the vector worker may already be using
+		// concurrently. probeConfigOnce runs it lazily, on the worker's own goroutine,
+		// the first time the sweep or the write path touches this exact configuration.
 	}
 
 	// One-time WARN when identity cannot be guaranteed (unrecognized endpoint):

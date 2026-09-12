@@ -79,6 +79,21 @@ func newHoldingDispatcher(dims int) *holdingDispatcher {
 }
 
 func (d *holdingDispatcher) Submit(ctx context.Context, texts []string) llm.Pending {
+	// item AD's once-per-config probe (probeConfigOnce) travels through this SAME Submit,
+	// exactly as a file's chunks do — but it is not a file, and this fixture's whole point
+	// is counting how many files the sweep holds, so the probe answers at once rather than
+	// joining that count.
+	if len(texts) > 0 && isTruncationProbeText(texts[0]) {
+		vecs := make([]*vector.EvaluationVector, len(texts))
+		for i, t := range texts {
+			v, err := vector.New(batchTestVector(t, d.dims))
+			if err != nil {
+				return llm.Resolved(nil, err)
+			}
+			vecs[i] = v
+		}
+		return llm.Resolved(vecs, nil)
+	}
 	r := &heldRequest{texts: texts, release: make(chan struct{}), started: make(chan struct{}), done: make(chan struct{})}
 	d.mu.Lock()
 	d.held = append(d.held, r)

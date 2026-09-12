@@ -11,6 +11,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage/vectorindex"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 // embedInputVersion identifies how chunk text is presented to the embedder before
@@ -292,6 +293,15 @@ func truncationProbeText(n int) string {
 // cannot coincidentally reproduce the un-appended vector.
 const truncationProbeMarker = " ZQXJVKPW-DISTINCT-MARKER-ZQXJVKPW"
 
+// isTruncationProbeText reports whether text is one of probeConfigOnce's own two requests
+// rather than a document's. truncationProbeFiller is ordinary prose no real document in
+// this codebase's tests is built from, so its presence is conclusive; a stand-in that
+// counts or orders per-document requests uses this to leave the once-per-config probe out
+// of that accounting, the same way production code never mistakes it for a chunk.
+func isTruncationProbeText(text string) bool {
+	return strings.Contains(text, truncationProbeFiller)
+}
+
 // detectSilentTruncation asks the configured embedder to embed two texts identical up to
 // bound.MaxBytes and differing only after it — a bare probe of exactly bound.MaxBytes
 // bytes, and the same probe with truncationProbeMarker appended. An endpoint that embeds
@@ -338,6 +348,137 @@ func detectSilentTruncation(ctx context.Context, cfg *VectorIndexConfig, bound i
 		}
 	}
 	return true
+}
+
+// probeConfigOnce runs the silent-truncation check (item AD) for cfg exactly once, the
+// first time either the sweep (reconcileProjectVectors) or the write path
+// (processVectorItem) touches it after a SetVectorConfig — never from SetVectorConfig's
+// own caller, and never from a second, concurrent goroutine racing a plain embedder.
+//
+// # Why here, and why "once by pointer"
+//
+// A first attempt called this from an unawaited goroutine inside SetVectorConfig, racing
+// the vector worker's own concurrent use of the SAME embedder instance the moment a
+// reload pointed the store at a new one — caught by -race against a test stand-in that
+// keeps unsynchronised state on the assumption nothing calls Embed concurrently. Both
+// callers of this function already run on the vector worker's own single goroutine, before
+// that goroutine embeds anything else for the pass it is about to run — so for a PLAIN
+// embedder (below) the probe is strictly ordered before any document's own Embed call
+// under the SAME configuration, on the SAME goroutine, with no second caller anywhere.
+//
+// A Dispatcher-backed embedder is a different case: it is already built to answer
+// concurrent Submit calls — that is the contract the worker's own per-document requests
+// already lean on (vectorSubmit, submitTexts). detectSilentTruncation's two SEQUENTIAL
+// Embed calls are each Submit+Resolve (llm.Dispatcher.Embed): run inline, the second waits
+// on the first's own answer before it is even sent, stalling this goroutine — and with it
+// the pass's real documents — behind a check that has nothing to do with them. So for a
+// Dispatcher the pair is handed in as ONE Submit of both texts together (dispatchProbePair
+// below), the same call shape submitTexts gives real per-file requests, and resolved on a
+// separate goroutine so a slow or held endpoint cannot stall the sweep behind its own
+// answer.
+//
+// A BatchEmbedder that is not also a Dispatcher answers EmbedBatch synchronously, the same
+// as Embed — so, like the plain case, it runs inline on the worker's own goroutine — but
+// through EmbedBatch (batchProbePair below), never through Embed: embedTexts never drives
+// a batching embedder one text at a time (embed_batch_test.go pins this), and the probe
+// must keep that promise too.
+//
+// "Once" is by POINTER identity: SetVectorConfig installs a new *VectorIndexConfig value
+// every time it is called, even when every field is unchanged, so comparing pointers
+// costs nothing extra to derive and cannot mistake an old probe for a new configuration's
+// answer the way a value-equality check reusing stale fields could.
+func (s *FSGitStorage) probeConfigOnce(ctx context.Context, cfg *VectorIndexConfig) {
+	s.vecMu.Lock()
+	if cfg == s.vecProbedConfig {
+		s.vecMu.Unlock()
+		return
+	}
+	s.vecProbedConfig = cfg
+	s.vecMu.Unlock()
+
+	if d, dispatched := cfg.Embedder.(llm.Dispatcher); dispatched {
+		go s.dispatchProbePair(ctx, d)
+		return
+	}
+	if b, canBatch := cfg.Embedder.(llm.BatchEmbedder); canBatch {
+		s.batchProbePair(ctx, b)
+		return
+	}
+	s.warnIfSilentlyTruncating(ctx, cfg)
+}
+
+func (s *FSGitStorage) warnIfSilentlyTruncating(ctx context.Context, cfg *VectorIndexConfig) {
+	maxBytes := s.vectorMaxBytes()
+	if detectSilentTruncation(ctx, cfg, inputBound{MaxBytes: maxBytes}) {
+		s.warnSilentTruncation(maxBytes)
+	}
+}
+
+// dispatchProbePair is detectSilentTruncation's own comparison, against a Dispatcher: the
+// base/appended pair is handed in as ONE Submit — the shape submitTexts gives a real
+// file's own windows — instead of two sequential Embed calls, so the pass's real per-file
+// Submits are never queued behind the probe's own answer.
+func (s *FSGitStorage) dispatchProbePair(ctx context.Context, d llm.Dispatcher) {
+	maxBytes := s.vectorMaxBytes()
+	if maxBytes <= 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, inputAskBudget)
+	defer cancel()
+
+	base, appended := truncationProbeText(maxBytes), truncationProbeText(maxBytes)+truncationProbeMarker
+	vecs, err := d.Submit(ctx, []string{base, appended}).Resolve(ctx)
+	if err != nil || len(vecs) != 2 {
+		return
+	}
+	if sameVectorValues(vecs[0], vecs[1]) {
+		s.warnSilentTruncation(maxBytes)
+	}
+}
+
+// batchProbePair is detectSilentTruncation's own comparison, against a BatchEmbedder: the
+// pair travels in ONE EmbedBatch call, the shape embedTexts gives a real file's own
+// windows, instead of two Embed calls a batching embedder is never meant to see.
+func (s *FSGitStorage) batchProbePair(ctx context.Context, b llm.BatchEmbedder) {
+	maxBytes := s.vectorMaxBytes()
+	if maxBytes <= 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, inputAskBudget)
+	defer cancel()
+
+	base, appended := truncationProbeText(maxBytes), truncationProbeText(maxBytes)+truncationProbeMarker
+	vecs, err := b.EmbedBatch(ctx, []string{base, appended})
+	if err != nil || len(vecs) != 2 {
+		return
+	}
+	if sameVectorValues(vecs[0], vecs[1]) {
+		s.warnSilentTruncation(maxBytes)
+	}
+}
+
+func sameVectorValues(a, b *vector.EvaluationVector) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	av, bv := a.Values(), b.Values()
+	if len(av) != len(bv) {
+		return false
+	}
+	for i := range av {
+		if av[i] != bv[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *FSGitStorage) warnSilentTruncation(maxBytes int) {
+	s.log().Warn("vector index: the embedder appears to silently truncate an over-long input "+
+		"instead of refusing it — the index may hold vectors of TRUNCATED documents past the "+
+		"adopted bound with nothing else able to detect it; see docs/OPERATIONS.md's key "+
+		"librarian.classifier.embedding_input_tokens for the documented remedy",
+		"max_bytes", maxBytes)
 }
 
 // deriveMaxBytes is deriveInputBound's number alone, for the callers that want the bound

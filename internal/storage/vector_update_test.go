@@ -49,6 +49,18 @@ func newFakeEmbedder(dims int) *fakeEmbedder {
 }
 
 func (f *fakeEmbedder) Embed(_ context.Context, text string) (*vector.EvaluationVector, error) {
+	// item AD's once-per-config probe (probeConfigOnce) calls Embed exactly as a chunk
+	// does — but it is not a chunk, and this fixture's calls/onCall are a claim about
+	// DOCUMENT traffic, so the probe is answered without joining either.
+	if isTruncationProbeText(text) {
+		vec := make([]float64, f.dimensions)
+		for i := range vec {
+			if i < len(text) {
+				vec[i] = float64(text[i]) / 255.0
+			}
+		}
+		return vector.New(vec)
+	}
 	f.mu.Lock()
 	f.calls++
 	n := f.calls
