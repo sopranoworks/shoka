@@ -246,6 +246,16 @@ type FSGitStorage struct {
 	// can be embedded has no store to write into (and no resolved dimensions to create
 	// one with), so a record living in the store would be unavailable exactly where the
 	// repetition is worst. A restart is not every five minutes.
+	//
+	// DECIDED, 2026-09-12 (open.md item DQ): the cost is accepted rather than moved. A
+	// home that survives a restart, is per-project, is discarded by whatever discards
+	// the store, AND exists for a project with no store is a fourth requirement neither
+	// in-memory nor the store's own file meets today — the store's file fails exactly
+	// the "no store to write into" case this exists for, and nothing else in the tree
+	// is both per-project and restart-durable without being the store. A restart is
+	// not every five minutes; paying the narrowing once per restart for the documents
+	// that were already unembeddable is the honest form of this record's tradeoff, not
+	// a gap to be engineered around with a fourth requirement satisfied by nothing.
 	vecVerdict map[string]map[string]string
 	// vecCond is the current BuildConditions (Dimensions may be 0 until resolved);
 	// vecExtraMeta is its non-Create-owned meta keys, written to a store on Create.
