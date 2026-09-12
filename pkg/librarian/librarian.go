@@ -10,6 +10,16 @@
 // pkg/librarian imports no internal/storage, internal/config, internal/ui, and
 // no go-git (the dependency-free IgnoreMatcher keeps the archlint boundary
 // green).
+//
+// # A bare package run reaches a real backend
+//
+// TestAsk_ConfiguredBackendEndToEnd (librarian_configured_backend_test.go) and
+// TestAsk_ConfiguredBackendWireCapture (librarian_wirecapture_test.go) carry no `-run`
+// guard of their own: `go test -C pkg ./...` and `go test -C pkg ./pkg/librarian` both
+// activate them, and both dial the backend internal/librariansrc/testdata/embedder.yaml
+// names — never SHOKA_CONFIG, never a deployment's own configuration. A run that
+// must make no backend contact must scope with `-run` or skip this package; there is no
+// package-level guard that does it for you.
 package librarian
 
 import (
