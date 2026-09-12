@@ -412,6 +412,16 @@ func declinedPhrase(norm string) bool {
 		"did not find", "could not find", "couldn't find", "cannot find", "can't find",
 		"no information", "none contain", "not documented", "does not contain",
 		"nothing in the corpus", "no mention", "unable to find",
+		// Added 2026-09-12 (open.md item GN), from a real model's real decline
+		// phrasings that named substance rather than absence-of-a-document: "I cannot
+		// answer this question", "I don't have enough information to answer this
+		// question" (TestDiagUnanswerableHandoverIsDeclinedByTheRealModel,
+		// notfound_replay_diag_test.go). One model, one run — widened conservatively to
+		// the two phrasings actually observed rather than a broader guess at what else
+		// might decline this way (manifest/never.md's *One deployment's shape is not
+		// the product's*).
+		"cannot answer", "can't answer", "don't have enough information",
+		"do not have enough information",
 	} {
 		if strings.Contains(norm, p) {
 			return true
