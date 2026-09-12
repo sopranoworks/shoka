@@ -215,13 +215,23 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 		// cannot read (old schema / corrupt). If a file exists on disk it is the
 		// latter — discard it so the loop below rebuilds a fresh v2 store (fixes the
 		// gap where an ErrSchemaMismatch store was never auto-rebuilt).
+		//
+		// Readiness is cleared ONLY here, when a store that existed is being thrown
+		// away: THAT is what falsifies the previous pass's conclusion (item DI). A
+		// project whose store has never existed at all has nothing to falsify — the
+		// previous pass's own concludeVectorPass call already recorded the true
+		// shortfall, and a pass that has begun does not un-know it merely by
+		// starting. Clearing unconditionally here made VectorUnindexed alternate
+		// between "still building" (0, false) during every such pass and the real
+		// count between passes, on a five-minute clock, forever, for a project
+		// that will never finish building.
 		if _, statErr := os.Stat(s.vectorPath(namespace, projectName)); statErr == nil {
 			s.log().Info("vector index: discarding unreadable/old store to rebuild",
 				"namespace", namespace, "project", projectName)
 			s.removeVectorFile(namespace, projectName)
 			s.vecRebuilds.Add(1)
+			s.clearVectorProjectReady(namespace, projectName)
 		}
-		s.clearVectorProjectReady(namespace, projectName)
 	} else {
 		stored := storedBuildConditions(st)
 		cur := s.currentConditions()
