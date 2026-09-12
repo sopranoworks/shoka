@@ -362,10 +362,14 @@ func (s *fusedReachSweep) run(t *testing.T, c libbench.Case, questions []string)
 			// at the first row reports one element of one phrasing of one case, which is
 			// the shape of red that gets called a flake.
 			if p.Fused.Scored == 0 {
+				cause := p.Fused.DegradeCause
+				if cause == "" {
+					cause = "no cause recorded"
+				}
 				t.Errorf("the fused route carried no scored hit for %q of %q: not one of the %d "+
 					"retrieved rows had a stored vector, so the door degraded to the term "+
-					"derivation and this table is the term table twice",
-					p.Fused.Element, p.Fused.Case, p.Fused.Retrieved)
+					"derivation and this table is the term table twice (%s)",
+					p.Fused.Element, p.Fused.Case, p.Fused.Retrieved, cause)
 				continue
 			}
 			s.fusedRows++

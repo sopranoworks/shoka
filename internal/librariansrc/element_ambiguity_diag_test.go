@@ -186,9 +186,13 @@ func TestDiagSubjectReachOnBothRoutesOverTheDownloadedHaystack(t *testing.T) {
 					// uses it: the reader needs the whole table, and a stop at the first row
 					// reports one phrasing.
 					if p.Fused.Scored == 0 {
+						cause := p.Fused.DegradeCause
+						if cause == "" {
+							cause = "no cause recorded"
+						}
 						t.Errorf("the fused route carried no scored hit for %q of %q: the door "+
-							"degraded to the term derivation and this table is the term table twice",
-							p.Fused.Element, p.Fused.Case)
+							"degraded to the term derivation and this table is the term table twice (%s)",
+							p.Fused.Element, p.Fused.Case, cause)
 					}
 					if p.Moved() {
 						moved = append(moved, p.String())
