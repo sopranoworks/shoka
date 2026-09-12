@@ -166,6 +166,20 @@ func (s *FSGitStorage) SearchFilesHybrid(ctx context.Context, namespace, project
 	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, search.BandLoose, false, 0, nil)
 }
 
+// SearchFilesHybridAtBand is SearchFilesHybrid with the band exposed, added 2026-09-12
+// (open.md item BC) for the one caller that needs to isolate a specific band's
+// behaviour rather than take the door's own default: internal/librariansrc/libbench's
+// TestDroppingLand_ARefusedSeatIsWhatTheAnswerSays constructs a corpus where the term
+// half overflows and the meaning half does not, a separation BandLoose (this door's own
+// default) makes unconstructible for any corpus large enough to overflow the term half,
+// since Loose admits every document a vector was ever stored for. No production caller
+// uses this; it exists so a test that needs "additions-only" semantics (not
+// SearchFilesForAnswer's answer-bounding ones) at a band OTHER than this door's default
+// does not have to reach past the package boundary for an unexported method.
+func (s *FSGitStorage) SearchFilesHybridAtBand(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, band search.Band) (HybridSearchResult, error) {
+	return s.searchHybrid(ctx, namespace, projectName, query, searchIn, limit, from, to, band, false, 0, nil)
+}
+
 // SearchFilesForAnswer is SearchFilesHybrid for a caller whose `limit` bounds the whole
 // ANSWER rather than the additions alone — the librarian, whose reader is a context
 // window rather than a person who can scroll.

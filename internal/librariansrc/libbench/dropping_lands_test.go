@@ -11,6 +11,7 @@ import (
 
 	"github.com/sopranoworks/shoka/internal/storage"
 	"github.com/sopranoworks/shoka/pkg/document"
+	"github.com/sopranoworks/shoka/pkg/search"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
@@ -225,7 +226,24 @@ func TestDroppingLand_ARefusedSeatIsWhatTheAnswerSays(t *testing.T) {
 	ic, _, corpus := refusingLand(t)
 	word := aWordEveryDocumentHolds(t, corpus)
 
-	res := ask(t, ic, word, landLimit)
+	// Asked at search.BandNormal, not through ask()'s SearchFilesHybrid: since open.md
+	// item BC (2026-09-12) that door asks at BandLoose, which admits every document
+	// with a vector — and every document in this land has one (Config{Vector: true}
+	// embeds the whole corpus with no per-document opt-out). This land's whole point
+	// is a corpus where the TERM half overflows and the MEANING half does not, and
+	// under BandLoose that separation is no longer constructible: the meaning half
+	// would be offered all 14 documents regardless of any of them being unrelated. The
+	// property this test holds — that the fusion's own refusal-mark (C.admit) travels
+	// through to R whichever half wrote it — does not depend on search_files' own
+	// default; it is exercised at the band that actually isolates the term half's
+	// overflow, exactly as internal/storage's TestATermOnlyRowCarriesTheCosineMeasuredForIt
+	// now does for the same reason. Every row here is a substring match (exemptFrom
+	// true), so `boundAnswer`'s additions-vs-answer distinction does not affect what is
+	// asserted below.
+	res, err := ic.store.SearchFilesHybridAtBand(context.Background(), genRunNS, genRunProject,
+		word, "content", landLimit, "", "", search.BandNormal)
+	require.NoError(t, err)
+	require.False(t, res.Degraded, "the land's answer is the built path's, not the degrade's")
 
 	// ---- the land, verified, before the answer's mark is read ----
 	scored := scoredRows(res.Matches)
