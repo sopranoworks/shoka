@@ -237,10 +237,6 @@ func launchProc(t *testing.T, cfgPath, logPath string) *liveProc {
 	if err != nil {
 		t.Fatalf("launchProc: create log: %v", err)
 	}
-	// NO CONTEXT, and the reason is that this one is ALREADY bounded: stop() below signals
-	// the process and gives it five seconds before it kills it, and every caller runs stop()
-	// through the cleanup startLiveServer returns. cmd/shoka/main.go's srv.Shutdown carries
-	// the server's own grace.
 	cmd := exec.Command(builtServerBin, "-config", cfgPath)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
