@@ -298,12 +298,14 @@ func TestEveryLadderRowEnforcesWhatItDeclaresItNeeds(t *testing.T) {
 	// The Go field each configuration key is read through, so the check accepts either
 	// spelling. Both are the same fact; which one a file writes is the file's business.
 	field := map[string]string{
-		"provider":     "Provider",
-		"base_url":     "BaseURL",
-		"model":        "Model",
-		"embed_model":  "EmbedModel",
-		"rerank_url":   "RerankURL",
-		"rerank_model": "RerankModel",
+		"provider":        "Provider",
+		"base_url":        "BaseURL",
+		"model":           "Model",
+		"embed_model":     "EmbedModel",
+		"rerank_url":      "RerankURL",
+		"rerank_model":    "RerankModel",
+		"rerank_provider": "RerankProvider",
+		"rerank_project":  "RerankProject",
 	}
 	for _, r := range l.Rows {
 		enforcement := readRepoFile(t, r.File) + "\n" + readRepoFile(t, r.Package+"/testconfig_test.go")
@@ -451,6 +453,10 @@ func TestTheActivationIsDecidedByTheConfiguration(t *testing.T) {
 				thin.RerankURL = ""
 			case "rerank_model":
 				thin.RerankModel = ""
+			case "rerank_provider":
+				thin.RerankProvider = ""
+			case "rerank_project":
+				thin.RerankProject = ""
 			}
 			b := libbench.Activates(thin, r)
 			require.Falsef(t, b.Active, "%s: an arm naming no %s must not activate it", r.Site(), key)
