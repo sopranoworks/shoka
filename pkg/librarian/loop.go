@@ -65,6 +65,10 @@ type loopTrace struct {
 	RedundantAdmissions int
 	SuppressedChars     int
 
+	// NoRetrieval reports that the loop issued no search at all, so the answer — if
+	// any — was synthesised from nothing the corpus supplied. See Trace.NoRetrieval.
+	NoRetrieval bool
+
 	// Context-budget facts (2026-07-31). Strategy is `direct` on the overwhelming
 	// majority of queries, and that is also the metric proving the direct path
 	// still costs what it always did.
@@ -113,6 +117,7 @@ func runLoop(ctx context.Context, client llm.Client, system, question string, to
 	// counters are final whichever way the loop ended, and a per-return copy is the
 	// kind of bookkeeping that goes stale the next time a return is added.
 	tr.DistinctDocs, tr.Searches, tr.RedundantAdmissions, tr.SuppressedChars = mem.stat()
+	tr.NoRetrieval = tr.Searches == 0
 	return answer, calls, tr, err
 }
 
