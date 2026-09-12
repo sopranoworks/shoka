@@ -340,6 +340,12 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 	// files and no fact about the fourth. What bounds the repetition instead is content
 	// identity — vectorWrite records the endpoint's verdict and the loop below does not
 	// hand the same content in again.
+	// Declared here, ahead of `failed` below, so that closure can read how many
+	// dispatched-but-unwritten files an abort discards (open.md item DJ) — the files
+	// still in `held` at the moment it decides to stop, some of which the endpoint may
+	// already have served. Nothing about the loop's own order changes; only WHEN the
+	// count exists.
+	var held []*vectorPending
 	failed := func(rel string, eerr error) bool {
 		if errors.Is(eerr, vectorindex.ErrModelMismatch) {
 			s.removeVectorFile(namespace, projectName)
@@ -367,10 +373,16 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 		// three every pass (the hash skip does not reset a counter, so the rule bit
 		// hardest when the index was most complete), and the hundred the pass never
 		// reached left no line anywhere. That is open.md's BM.
+		// discarded_in_flight is what `held` still carries at this moment — every file
+		// already dispatched to the embedder but not yet written, including any the
+		// endpoint had already served. `sctx`'s cancellation (this function's own
+		// `defer release()`) aborts every one of those requests on the way out, and
+		// until now nothing counted them: `vecFailedEmbed` counts only files that
+		// reached `vectorWrite`, and a held prefix never does.
 		s.log().Warn("vector sweep: the endpoint has stopped serving; this project's pass ends here",
 			"namespace", namespace, "project", projectName, "path", rel,
 			"failing_since", f.Since, "cause", f.Cause,
-			"never_reached", len(unvisited))
+			"never_reached", len(unvisited), "discarded_in_flight", len(held))
 		return true
 	}
 	// write commits one held file — waiting for its vectors if they are not in yet —
@@ -384,7 +396,6 @@ func (s *FSGitStorage) reconcileProjectVectors(ctx context.Context, namespace, p
 		}
 		return false
 	}
-	var held []*vectorPending
 	for rel, content := range files {
 		if ctx.Err() != nil {
 			return
