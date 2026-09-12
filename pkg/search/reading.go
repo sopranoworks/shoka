@@ -45,6 +45,22 @@ package search
 // to it as much as to any cosine. It is kept because the rule it enforces is needed and
 // the seats cannot enforce it; its value is provisional and is recorded as such in
 // open.md rather than promoted to a calibrated property.
+//
+// # Decided 2026-09-12 (open.md item BA): the fixed midpoint stays; a spread-derived band
+// was considered and rejected
+//
+// The one candidate for "what the gap is a function of" is the answer's own dispersion
+// (spreadOf, spread.go) — a band of, say, some multiple of the answer's spread instead of
+// a fixed 0.10. It was rejected here, not adopted, because it does not remove the
+// measurement problem it was meant to fix: it moves the single number this comment already
+// admits is provisional (0.10, one reproduction pair's midpoint) onto a NEW single number
+// (a coefficient on spreadOf) that would need grounding from the same one pair — no
+// second corpus, no second failure mode, and no argument from what a slot IS rather than
+// from what one pair measured. never.md's *Numbers and measurement* forbids tuning a
+// constant to make a case pass; deriving a spread coefficient from the same case that
+// produced 0.10 would be exactly that, wearing a relative shape instead of an absolute
+// one. A provisional constant, stated as provisional and dated, is the more honest form
+// until a second, independent measurement exists to argue a function from.
 const slotRelevanceBand = 0.10
 
 // slotBandEpsilon absorbs binary floating-point representation error at the band's edge.
