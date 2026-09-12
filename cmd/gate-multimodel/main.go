@@ -25,9 +25,11 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/sopranoworks/shoka/pkg/librarian"
@@ -87,12 +89,20 @@ func (r gateResult) pass() bool {
 
 func main() {
 	flag.Parse()
+	// open.md item GJ: listModels/loadModel/unloadModel talk to LM Studio's control API
+	// with no context at all — not bounded by a duration (a models/load legitimately
+	// takes minutes, and no number here is derived from anything measured) but at least
+	// reachable by an operator's own interrupt, which nothing reached before this ctx
+	// existed. SIGINT/SIGTERM now cancel an in-flight control-API request cleanly
+	// instead of leaving the process deaf to everything but SIGKILL.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	if os.Getenv("OPENAI_API_KEY") == "" {
 		fmt.Fprintln(os.Stderr, "refusing to run: OPENAI_API_KEY is unset.")
 		fmt.Fprintln(os.Stderr, "the SDK reads the key from the environment; export a real key, or the placeholder your local backend ignores.")
 		os.Exit(2)
 	}
-	models, err := listModels()
+	models, err := listModels(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to query LM Studio: %v\n", err)
 		os.Exit(1)
@@ -156,7 +166,7 @@ func main() {
 		fmt.Printf("━━━ [%d/%d] %s (%s) ━━━\n", i+1, len(candidates), m.Key, m.DisplayName)
 
 		fmt.Printf("  Loading model...")
-		if err := loadModel(m.Key); err != nil {
+		if err := loadModel(ctx, m.Key); err != nil {
 			fmt.Printf(" FAILED: %v\n\n", err)
 			results = append(results, gateResult{
 				Model:       m.Key,
@@ -195,7 +205,7 @@ func main() {
 		}
 
 		fmt.Printf("  Unloading model...")
-		if err := unloadModel(m.Key); err != nil {
+		if err := unloadModel(ctx, m.Key); err != nil {
 			fmt.Printf(" WARN: %v\n", err)
 		} else {
 			fmt.Println(" OK")
@@ -355,8 +365,12 @@ func boolMark(val bool, isErr bool) string {
 
 // --- LM Studio API ---
 
-func listModels() ([]lmsModel, error) {
-	resp, err := http.Get(*lmsBaseURL + "/api/v1/models")
+func listModels(ctx context.Context) ([]lmsModel, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, *lmsBaseURL+"/api/v1/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -374,9 +388,14 @@ func listModels() ([]lmsModel, error) {
 	return data.Models, nil
 }
 
-func loadModel(key string) error {
+func loadModel(ctx context.Context, key string) error {
 	payload, _ := json.Marshal(map[string]string{"model": key})
-	resp, err := http.Post(*lmsBaseURL+"/api/v1/models/load", "application/json", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, *lmsBaseURL+"/api/v1/models/load", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -399,9 +418,14 @@ func loadModel(key string) error {
 	return nil
 }
 
-func unloadModel(key string) error {
+func unloadModel(ctx context.Context, key string) error {
 	payload, _ := json.Marshal(map[string]string{"instance_id": key})
-	resp, err := http.Post(*lmsBaseURL+"/api/v1/models/unload", "application/json", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, *lmsBaseURL+"/api/v1/models/unload", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}

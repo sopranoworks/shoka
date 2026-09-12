@@ -25,8 +25,10 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -100,6 +102,15 @@ type runResult struct {
 func main() {
 	flag.Parse()
 
+	// open.md item GJ: listModels/loadModel/unloadModel talk to LM Studio's control API
+	// with no context at all — not bounded by a duration (a models/load legitimately
+	// takes minutes, and no number here is derived from anything measured) but at least
+	// reachable by an operator's own interrupt, which nothing reached before this ctx
+	// existed. SIGINT/SIGTERM now cancel an in-flight control-API request cleanly
+	// instead of leaving the process deaf to everything but SIGKILL.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	// Preflight: every name in the table must exist. This is the structural half
 	// of the 2026-08-20 defect — a row naming a deleted test — and it is caught
 	// once, before the sweep, rather than 3000 invocations later in a summary that
@@ -109,7 +120,7 @@ func main() {
 		os.Exit(5)
 	}
 
-	models, err := listModels()
+	models, err := listModels(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to query LM Studio: %v\n", err)
 		os.Exit(1)
@@ -153,7 +164,7 @@ func main() {
 
 		for _, m := range candidates {
 			fmt.Printf("  ▸ %s: loading...", m.Key)
-			if err := loadModel(m.Key); err != nil {
+			if err := loadModel(ctx, m.Key); err != nil {
 				fmt.Printf(" FAILED: %v\n", err)
 				for _, t := range tests {
 					for rep := 1; rep <= repsPerRun; rep++ {
@@ -195,7 +206,7 @@ func main() {
 			}
 
 			fmt.Printf("  ▸ %s: unloading...", m.Key)
-			if err := unloadModel(m.Key); err != nil {
+			if err := unloadModel(ctx, m.Key); err != nil {
 				fmt.Printf(" WARN: %v\n", err)
 			} else {
 				fmt.Print(" OK\n")
@@ -569,8 +580,12 @@ func printSummary(results []runResult, models []lmsModel) {
 
 // --- LM Studio API ---
 
-func listModels() ([]lmsModel, error) {
-	resp, err := http.Get(*lmsBaseURL + "/api/v1/models")
+func listModels(ctx context.Context) ([]lmsModel, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, *lmsBaseURL+"/api/v1/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -605,9 +620,14 @@ func warmupModel(key string) error {
 	return nil
 }
 
-func loadModel(key string) error {
+func loadModel(ctx context.Context, key string) error {
 	payload, _ := json.Marshal(map[string]string{"model": key})
-	resp, err := http.Post(*lmsBaseURL+"/api/v1/models/load", "application/json", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, *lmsBaseURL+"/api/v1/models/load", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -628,9 +648,14 @@ func loadModel(key string) error {
 	return nil
 }
 
-func unloadModel(key string) error {
+func unloadModel(ctx context.Context, key string) error {
 	payload, _ := json.Marshal(map[string]string{"instance_id": key})
-	resp, err := http.Post(*lmsBaseURL+"/api/v1/models/unload", "application/json", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, *lmsBaseURL+"/api/v1/models/unload", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}
