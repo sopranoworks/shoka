@@ -235,6 +235,26 @@ func (e *timedEmbedder) Submit(ctx context.Context, texts []string) llm.Pending 
 	return &timedPending{inner: d.Submit(ctx, texts), rec: e.rec, start: time.Now()}
 }
 
+// StatedInputCapacity forwards to inner when it can answer, and reports nothing otherwise —
+// the same forwarding EmbedBatch and Submit do above, and for the same reason (open.md item
+// BP): a wrapper exposing only Embed would silently drop llm.InputCapacityAsker, and
+// deriveInputBound would fall straight to the blind resting width for every corpus timed
+// through this wrapper, with nothing red to say so.
+func (e *timedEmbedder) StatedInputCapacity(ctx context.Context) llm.InputCapacity {
+	if a, ok := e.inner.(llm.InputCapacityAsker); ok {
+		return a.StatedInputCapacity(ctx)
+	}
+	return llm.InputCapacity{Source: llm.InputSourceNone}
+}
+
+// ProbeInputCapacity forwards for the same reason StatedInputCapacity does.
+func (e *timedEmbedder) ProbeInputCapacity(ctx context.Context, probeBytes int) llm.InputCapacity {
+	if a, ok := e.inner.(llm.InputCapacityAsker); ok {
+		return a.ProbeInputCapacity(ctx, probeBytes)
+	}
+	return llm.InputCapacity{Source: llm.InputSourceNone}
+}
+
 type timedPending struct {
 	inner llm.Pending
 	rec   *phaseRecorder
