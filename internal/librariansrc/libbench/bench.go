@@ -68,6 +68,16 @@ type Config struct {
 
 	RerankURL   string `yaml:"rerank_url" json:"rerank_url"`
 	RerankModel string `yaml:"rerank_model" json:"rerank_model"`
+	// RerankProvider names the ranking wire a trial's judge speaks — one of
+	// llm.RankProviders' four ranking shapes or one of llm.RankChatWires' three chat
+	// shapes, agreed with internal/config's own `librarian.rerank_provider` key
+	// (TestLivecfgAgreesWithTheServersRerankKeys). Empty — the default — resolves to
+	// `crossencoder`, matching config.LLMConfig.ResolvedRerankProvider, so every
+	// existing arm naming only RerankURL/RerankModel is unchanged (open.md item CV).
+	RerankProvider string `yaml:"rerank_provider" json:"rerank_provider,omitempty"`
+	// RerankProject is the ranking service's project, sent for providers that need one
+	// (google). Inert for every other provider, the same as the server's own key.
+	RerankProject string `yaml:"rerank_project" json:"rerank_project,omitempty"`
 	// RequestTimeout is the CEILING on one model round-trip, the same one the server
 	// applies from librarian.request_timeout. Zero — the default — is no ceiling,
 	// which is what an offline or sweep trial wants and what every trial had until
@@ -1111,19 +1121,32 @@ func waitEmbeddings(s *storage.FSGitStorage, target int, ceiling time.Duration) 
 	}
 }
 
-// Judge is the ranking judge a trial installs for cfg's reranker: the `crossencoder`
-// provider of the ranking role (pkg/librarian/llm, NewRanker) at cfg.RerankURL, built
-// exactly as the server builds it (internal/libconfig, installJudge) — through the one
-// constructor, behind the ranking pool, under cfg's request ceiling. An empty RerankURL
-// is NO judge, nil, and the trial ranks by the fusion alone, which is the "reranker off"
-// arm.
+// resolvedRerankProvider is the ranking provider a trial's judge is built for: the
+// field's value, or `crossencoder` when it is absent — the same default
+// config.LLMConfig.ResolvedRerankProvider resolves to on the server, duplicated for the
+// reason internal/config's own copy of the wire names is duplicated: libbench does not
+// import internal/config.
+func resolvedRerankProvider(cfg Config) string {
+	if p := strings.TrimSpace(cfg.RerankProvider); p != "" {
+		return p
+	}
+	return llm.RankProviderCrossEncoder
+}
+
+// Judge is the ranking judge a trial installs for cfg's reranker, built through the one
+// constructor (pkg/librarian/llm, NewRanker) exactly as the server builds it
+// (internal/libconfig, installJudge) — behind the ranking pool, under cfg's request
+// ceiling. No judge is configured, and Judge returns nil, nil, only when BOTH
+// RerankProvider and RerankURL are empty (config.LLMConfig.JudgeConfigured's own
+// condition) — a hosted provider needs no address, the same as on the server.
 //
-// The bench addresses a self-hosted cross-encoder and nothing else: the test
-// configuration's keys are rerank_url and rerank_model (testdata/embedder.yaml), which is
-// that provider's shape, and a hosted provider's credential is not something a gate may
-// go looking for.
+// Until open.md item CV, the bench could address only a self-hosted cross-encoder at
+// cfg.RerankURL; RerankProvider now lets a trial, an arm or a gate name any of the seven
+// wires the server can. A gate reaching a hosted provider still needs a credential in the
+// environment — manifest/never.md forbids a gate from seeking one — so naming `voyage`
+// without VOYAGE_API_KEY set fails exactly where the server's own constructor would.
 func Judge(cfg Config) (search.Judge, error) {
-	if strings.TrimSpace(cfg.RerankURL) == "" {
+	if strings.TrimSpace(cfg.RerankProvider) == "" && strings.TrimSpace(cfg.RerankURL) == "" {
 		return nil, nil
 	}
 	// The provider speaks the ranking SERVICE's seam — a query and passages in, a score
@@ -1146,9 +1169,10 @@ func Judge(cfg Config) (search.Judge, error) {
 // any of those can build.
 func RankingService(cfg Config) (llm.Ranker, error) {
 	return llm.NewRanker(llm.LLMConfig{
-		Provider:       llm.RankProviderCrossEncoder,
+		Provider:       resolvedRerankProvider(cfg),
 		BaseURL:        cfg.RerankURL,
 		Model:          cfg.RerankModel,
+		Project:        cfg.RerankProject,
 		RequestTimeout: cfg.RequestTimeout,
 	})
 }

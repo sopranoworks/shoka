@@ -110,6 +110,12 @@ type Doc struct {
 		MaxSteps    int    `yaml:"max_steps"`
 		RerankURL   string `yaml:"rerank_url"`
 		RerankModel string `yaml:"rerank_model"`
+		// RerankProvider / RerankProject name the ranking WIRE and its project, agreed
+		// with internal/config's own keys (open.md item CV): without them a gate could
+		// only ever express the self-hosted cross-encoder shape rerank_url/rerank_model
+		// carry, never one of the server's other six wires.
+		RerankProvider string `yaml:"rerank_provider"`
+		RerankProject  string `yaml:"rerank_project"`
 		// RequestTimeout is the deployment's per-round-trip ceiling. It is decoded
 		// here because a gate that runs a generation the server would have cut off
 		// is grading an answer the deployment could never deliver: until 2026-08-26
@@ -140,6 +146,12 @@ type Backend struct {
 	// configures no reranker.
 	RerankURL   string
 	RerankModel string
+	// RerankProvider / RerankProject name the ranking wire and its project, the same
+	// two keys that let a deployment address any of the server's seven wires rather
+	// than only a self-hosted cross-encoder. Both empty resolves to `crossencoder` at
+	// RerankURL, exactly as it always has.
+	RerankProvider string
+	RerankProject  string
 
 	// RequestTimeout is the RESOLVED per-round-trip ceiling: the file's value when
 	// it states a positive one, else DefaultRequestTimeout — the same resolution
@@ -193,13 +205,15 @@ func Read(path string) (Backend, error) {
 		return Backend{}, fmt.Errorf("%s: %w", path, ErrNoModel)
 	}
 	b := Backend{
-		Source:      path,
-		Provider:    lib.Provider,
-		BaseURL:     lib.BaseURL,
-		Model:       lib.Model,
-		MaxSteps:    lib.MaxSteps,
-		RerankURL:   lib.RerankURL,
-		RerankModel: lib.RerankModel,
+		Source:         path,
+		Provider:       lib.Provider,
+		BaseURL:        lib.BaseURL,
+		Model:          lib.Model,
+		MaxSteps:       lib.MaxSteps,
+		RerankURL:      lib.RerankURL,
+		RerankModel:    lib.RerankModel,
+		RerankProvider: lib.RerankProvider,
+		RerankProject:  lib.RerankProject,
 		// Absent, zero and negative all resolve to the default, which is what
 		// applyDefaults does for the server. A gate must not run unbounded because
 		// the deployment left a key out.
