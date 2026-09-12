@@ -243,10 +243,12 @@ func launchProc(t *testing.T, cfgPath, logPath string) *liveProc {
 		t.Fatalf("launchProc: create log: %v", err)
 	}
 	// NO CONTEXT, and the reason is that this one is ALREADY bounded: stop() below signals
-	// the process and gives it five seconds before it kills it, and every caller runs stop()
-	// through the cleanup startLiveServer returns. Whether that five is the right five is a
-	// live question on this branch and is not this change's to answer — see
-	// cmd/shoka/main.go's srv.Shutdown, which carries the other one.
+	// the process and gives it liveStopGrace before it kills it, and every caller runs
+	// stop() through the cleanup startLiveServer returns. liveStopGrace is DERIVED from
+	// the server's own shutdown grace (4x it, config.DefaultShutdownGrace) rather than a
+	// second, independent five seconds — the two ceilings meeting at the same number (open
+	// item FH) was the defect a prior commit (30ddf9b3) fixed, so this comment no longer
+	// names an open question.
 	cmd := exec.Command(builtServerBin, "-config", cfgPath)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
