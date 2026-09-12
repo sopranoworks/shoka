@@ -9,10 +9,12 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -134,6 +136,27 @@ func TestPlaywrightE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), dockerSuiteDeadline)
 	defer cancel()
 	defer removeContainerByID(t, cidPath)
+
+	// PROVED NECESSARY, not theoretical: cmd/shoka-test's own supervisor (the orchestrator
+	// that bounds this suite in CI) kills an overrunning unit by SIGINT to the whole
+	// process GROUP, SIGKILL after a grace period. A signal this process does not catch
+	// terminates it at once — Go runs no deferred function on that path — so the
+	// `removeContainerByID` deferred above never fires against a real orchestrator kill.
+	// Demonstrated directly: a supervised run of this test, killed at its deadline while
+	// the container was up, left it running afterward (`docker ps` still showed it).
+	// Catching the signal here is the one chance this process has to remove the container
+	// before SIGKILL ends it, inside the orchestrator's own grace window — the same
+	// `docker rm -f` by cidfile identity, just run from the signal instead of a return.
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+	go func() {
+		if _, ok := <-sigCh; ok {
+			removeContainerByPath(cidPath)
+			os.Exit(1)
+		}
+	}()
+
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	output, dockerErr := cmd.CombinedOutput()
 	if len(output) > 0 {
@@ -228,7 +251,9 @@ func containerMemory(t *testing.T) string {
 	return "4096m"
 }
 
-// removeContainerByID stops the container this test started, BY THE ID DOCKER WROTE DOWN.
+// removeContainerByPath is removeContainerByID's actual work, without a *testing.T: it
+// also runs from the SIGINT handler below, on a goroutine that outlives this test the
+// moment the orchestrator's kill arrives, where there is no *testing.T left to log to.
 //
 // It exists because --rm is not a bound: a docker client killed at its deadline leaves the
 // container running, and `docker run --rm` only removes it when the client is there to ask.
@@ -236,18 +261,23 @@ func containerMemory(t *testing.T) string {
 // matches an image, matches a name or reads `docker ps` — the same rule cmd/shoka-test holds
 // to, for the same reason: a process that goes looking for things that resemble what it
 // started will eventually find one that is not.
-func removeContainerByID(t *testing.T, cidPath string) {
-	t.Helper()
-	b, err := os.ReadFile(cidPath)
-	id := strings.TrimSpace(string(b))
-	if err != nil || id == "" {
-		return // the container never started; there is nothing to identify
+func removeContainerByPath(cidPath string) (id string, out []byte, err error) {
+	b, rerr := os.ReadFile(cidPath)
+	id = strings.TrimSpace(string(b))
+	if rerr != nil || id == "" {
+		return "", nil, nil // the container never started; there is nothing to identify
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), dockerHelperDeadline)
 	defer cancel()
-	if out, rerr := exec.CommandContext(ctx, "docker", "rm", "-f", id).CombinedOutput(); rerr != nil {
+	out, err = exec.CommandContext(ctx, "docker", "rm", "-f", id).CombinedOutput()
+	return id, out, err
+}
+
+func removeContainerByID(t *testing.T, cidPath string) {
+	t.Helper()
+	if id, out, err := removeContainerByPath(cidPath); err != nil {
 		// Already gone is the ordinary case, because --rm usually wins the race.
-		t.Logf("docker rm -f %s: %v\n%s", id, rerr, out)
+		t.Logf("docker rm -f %s: %v\n%s", id, err, out)
 	}
 }
 
