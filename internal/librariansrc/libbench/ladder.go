@@ -135,6 +135,10 @@ func ConfigValue(c Config, key string) (string, bool) {
 		return c.BaseURL, true
 	case "rerank_url":
 		return c.RerankURL, true
+	case "rerank_provider":
+		return c.RerankProvider, true
+	case "rerank_project":
+		return c.RerankProject, true
 	}
 	return "", false
 }
