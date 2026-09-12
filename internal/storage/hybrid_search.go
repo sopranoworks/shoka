@@ -349,11 +349,16 @@ func (s *FSGitStorage) searchHybrid(ctx context.Context, namespace, projectName,
 			return HybridSearchResult{}, err
 		}
 		degraded = true
+		var held *embedderHeldError
 		switch {
 		case errors.Is(derr, search.ErrNotRetrieved):
 			notice = "Semantic search index could not be read; returning exact and term matches only."
 		case !s.VectorConfigured():
 			notice = "Semantic search is not configured; returning exact and term matches only."
+		case errors.As(derr, &held):
+			// The pool already knew, before this search ever asked — named rather
+			// than a generic notice (item DN).
+			notice = "Semantic search backend is unavailable (" + held.cause.Error() + "); returning exact and term matches only."
 		default:
 			notice = "Semantic search backend is unavailable; returning exact and term matches only."
 		}
