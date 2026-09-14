@@ -179,6 +179,15 @@ type Owner struct {
 	inForce   llm.LLMConfig
 	health    llm.HealthResult
 	checkedAt time.Time
+	// embedHealth and rankHealth are the embedding and ranking roles' own last
+	// observations, held beside the chat role's above rather than folded into it: three
+	// roles, three probes, three independent observations (2026-09-12,
+	// every-role-is-probed). Neither is ever asked for a decision the way the chat
+	// role's gates installLoop — a probe here only records and reports.
+	embedHealth    llm.HealthResult
+	embedCheckedAt time.Time
+	rankHealth     llm.HealthResult
+	rankCheckedAt  time.Time
 
 	// classifier, chat and judge are the three clients currently installed, kept so that
 	// the next installation can RETIRE each. The three constructors return doors onto the
@@ -423,6 +432,19 @@ func (o *Owner) CheckBackend(ctx context.Context, lc llm.LLMConfig) llm.HealthRe
 // CheckEmbedBackend is CheckBackend for the classifier's embedding endpoint.
 func (o *Owner) CheckEmbedBackend(ctx context.Context, lc llm.LLMConfig) llm.HealthResult {
 	return llm.CheckEmbedHealth(ctx, lc)
+}
+
+// CheckRankBackend is CheckBackend for the ranking role: a ranking SERVICE's own
+// smallest request for a RANKING WIRE, or the chat role's probe against the judge's own
+// resolved WRITER configuration for a CHAT wire (RanksWithOwnModels) — which may name a
+// different address or model than the chat role's own (a rerank_model/rerank_url
+// override), so this is a second call and never a reuse of the chat role's last
+// observation. It records nothing.
+func (o *Owner) CheckRankBackend(ctx context.Context, jc JudgeConfig) llm.HealthResult {
+	if llm.RanksWithOwnModels(jc.Provider) {
+		return llm.CheckHealth(ctx, jc.Writer)
+	}
+	return llm.CheckRankHealth(ctx, jc.llmConfig())
 }
 
 // Apply installs everything cfg's librarian block determines, and is the only way in.
@@ -869,14 +891,55 @@ func (o *Owner) reload(ctx context.Context) libstatus.Snapshot {
 	lc, active := o.chatBackend(cfg)
 	if !active {
 		st := o.apply(ctx, cfg, false)
+		o.probeNonChatRoles(ctx, cfg, st)
 		return o.record(llm.HealthResult{Detail: chatToolOffDetail(st)})
 	}
 	res := o.CheckBackend(ctx, lc)
+	o.logRoleHealth("librarian", res, lc.Provider, lc.Model)
 	st := o.apply(ctx, cfg, res.Kind == llm.HealthReady)
+	o.probeNonChatRoles(ctx, cfg, st)
 	if res.Kind == llm.HealthReady && len(st.Failures) > 0 {
 		res = llm.HealthResult{Kind: llm.HealthMisconfigured, Detail: strings.Join(st.Failures, "; ")}
 	}
 	return o.record(res)
+}
+
+// probeNonChatRoles re-probes the embedding and ranking roles on every reload — a
+// configuration that has just been applied is exactly when its reachability is in
+// question (2026-09-12, every-role-is-probed) — independently of the chat role's own
+// check above and of one another. Neither outcome changes what apply already installed:
+// a probe here only records and reports (§2 of that directive). st is what apply just
+// resolved, so an undeclared role is never asked.
+func (o *Owner) probeNonChatRoles(ctx context.Context, cfg *config.Config, st State) {
+	if st.ClassifierDeclared {
+		ec := o.ResolveClassifier(cfg)
+		res := o.CheckEmbedBackend(ctx, ec)
+		o.recordEmbed(res)
+		o.logRoleHealth("classifier", res, ec.Provider, ec.Model)
+	} else {
+		o.recordEmbed(llm.HealthResult{})
+	}
+	if st.JudgeConfigured {
+		jc := o.ResolveJudge(cfg)
+		res := o.CheckRankBackend(ctx, jc)
+		o.recordRank(res)
+		o.logRoleHealth("ranking judge", res, jc.Provider, jc.judgeModel())
+	} else {
+		o.recordRank(llm.HealthResult{})
+	}
+}
+
+// logRoleHealth is the log line one role's probe writes, on start (seedRankStartupHealth)
+// and on every reload (probeNonChatRoles) alike — so "what did the last probe find" is
+// answerable from the log without opening the web UI, which is what 2026-09-12's
+// every-role-is-probed directive found missing for the embedding and ranking roles.
+func (o *Owner) logRoleHealth(role string, res llm.HealthResult, provider, model string) {
+	if res.Kind == llm.HealthReady {
+		o.log.Info(role+": ready", slog.String("provider", provider), slog.String("model", model))
+		return
+	}
+	o.log.Warn(role+": not ready", slog.String("kind", string(res.Kind)),
+		slog.String("provider", provider), slog.String("model", model), slog.String("detail", res.Detail))
 }
 
 // chatToolOffDetail is what the UI is told when the reloaded file has no chat backend. The
@@ -936,6 +999,40 @@ func (o *Owner) SeedStartupHealth(ctx context.Context, cfg *config.Config) {
 				slog.String("model", snap.Model), slog.String("detail", snap.Detail))
 		}()
 	}
+	o.seedEmbedStartupHealth(cfg)
+	o.seedRankStartupHealth(ctx, cfg)
+}
+
+// seedEmbedStartupHealth records the embedding role's startup observation without
+// originating a call of its own. A DECLARED classifier has already passed
+// verifyDeclaredCapabilities's synchronous, blocking probe before any listener was bound
+// (cmd/shoka/startup_probe.go, declaredProbes) — unlike the chat role, the classifier has
+// no non-blocking "inferred" leniency, so reaching here at all means it was Ready.
+func (o *Owner) seedEmbedStartupHealth(cfg *config.Config) {
+	if !cfg.Librarian.Classifier.Enabled {
+		o.recordEmbed(llm.HealthResult{})
+		return
+	}
+	o.recordEmbed(llm.HealthResult{Kind: llm.HealthReady})
+}
+
+// seedRankStartupHealth probes the ranking role at startup. Unlike chat and the
+// classifier it has no synchronous, blocking gate — verifyDeclaredCapabilities never
+// named it, and §3 of 2026-09-12-every-role-is-probed keeps it that way: a server that
+// will not start because a ranking service is unreachable is worse than one that says
+// so. So this makes the one request itself, off the startup path, the same non-blocking
+// shape the legacy INFERRED chat probe above already uses.
+func (o *Owner) seedRankStartupHealth(ctx context.Context, cfg *config.Config) {
+	if !cfg.Librarian.JudgeConfigured() {
+		o.recordRank(llm.HealthResult{})
+		return
+	}
+	jc := o.ResolveJudge(cfg)
+	go func() {
+		res := o.CheckRankBackend(ctx, jc)
+		o.recordRank(res)
+		o.logRoleHealth("ranking judge", res, jc.Provider, jc.judgeModel())
+	}()
 }
 
 // RecordHealth stores a health result observed elsewhere — the startup capability probe, or
@@ -943,6 +1040,31 @@ func (o *Owner) SeedStartupHealth(ctx context.Context, cfg *config.Config) {
 // force. It originates no call of its own.
 func (o *Owner) RecordHealth(res llm.HealthResult) libstatus.Snapshot {
 	return o.record(res)
+}
+
+// roleObservation is one role's last health check and when it was made, read together
+// under one lock so a snapshot's classifier and ranking sections are never a torn pair of
+// the two (2026-09-12, every-role-is-probed).
+type roleObservation struct {
+	res llm.HealthResult
+	at  time.Time
+}
+
+// recordEmbed and recordRank store an observation of the embedding and ranking roles —
+// the equivalent of record, above, for the two roles that are never the chat card's own
+// Kind/Detail.
+func (o *Owner) recordEmbed(res llm.HealthResult) {
+	o.mu.Lock()
+	o.embedHealth = res
+	o.embedCheckedAt = time.Now()
+	o.mu.Unlock()
+}
+
+func (o *Owner) recordRank(res llm.HealthResult) {
+	o.mu.Lock()
+	o.rankHealth = res
+	o.rankCheckedAt = time.Now()
+	o.mu.Unlock()
 }
 
 // record stores an observation and answers with the status it makes. The snapshot is built
@@ -953,8 +1075,10 @@ func (o *Owner) record(res llm.HealthResult) libstatus.Snapshot {
 	o.health = res
 	o.checkedAt = time.Now()
 	at, checked := o.at, o.checkedAt
+	embed := roleObservation{o.embedHealth, o.embedCheckedAt}
+	rank := roleObservation{o.rankHealth, o.rankCheckedAt}
 	o.mu.Unlock()
-	return o.snapshot(at, res, checked)
+	return o.snapshot(at, res, checked, embed, rank)
 }
 
 // Status is what the web UI's card shows: the configuration in force, the last health
@@ -963,14 +1087,16 @@ func (o *Owner) record(res llm.HealthResult) libstatus.Snapshot {
 func (o *Owner) Status() libstatus.Snapshot {
 	o.mu.RLock()
 	at, res, checked := o.at, o.health, o.checkedAt
+	embed := roleObservation{o.embedHealth, o.embedCheckedAt}
+	rank := roleObservation{o.rankHealth, o.rankCheckedAt}
 	o.mu.RUnlock()
-	return o.snapshot(at, res, checked)
+	return o.snapshot(at, res, checked, embed, rank)
 }
 
 // snapshot composes the view. An unobserved backend is "unknown" when one is configured and
 // "unconfigured" when none is — the same two words libstatus.New used to seed, decided from
 // the configuration rather than from a constructor's return.
-func (o *Owner) snapshot(at State, res llm.HealthResult, checked time.Time) libstatus.Snapshot {
+func (o *Owner) snapshot(at State, res llm.HealthResult, checked time.Time, embed, rank roleObservation) libstatus.Snapshot {
 	kind := string(res.Kind)
 	if kind == "" {
 		kind = "unknown"
@@ -986,7 +1112,8 @@ func (o *Owner) snapshot(at State, res llm.HealthResult, checked time.Time) libs
 		Kind:       kind,
 		Detail:     res.Detail,
 		MaxSteps:   at.MaxSteps,
-		Classifier: o.classifierStatus(),
+		Classifier: o.classifierStatus(embed),
+		Ranking:    rankingStatus(at, rank),
 	}
 	if !checked.IsZero() {
 		snap.CheckedAt = checked.UTC().Format(time.RFC3339)
@@ -996,8 +1123,11 @@ func (o *Owner) snapshot(at State, res llm.HealthResult, checked time.Time) libs
 
 // classifierStatus reads the LIVE vector config from the store — the one the vector worker
 // is actually embedding with — rather than the configuration that was last asked for. The
-// panel can then never claim an endpoint the server is not using.
-func (o *Owner) classifierStatus() *libstatus.ClassifierStatus {
+// panel can then never claim an endpoint the server is not using. embed is the embedding
+// role's own last probe, read under the same lock as everything else in the snapshot it
+// joins (2026-09-12, every-role-is-probed) — it is not read from the store, which holds no
+// health of its own.
+func (o *Owner) classifierStatus(embed roleObservation) *libstatus.ClassifierStatus {
 	if o.store == nil {
 		return nil
 	}
@@ -1005,13 +1135,41 @@ func (o *Owner) classifierStatus() *libstatus.ClassifierStatus {
 	if !vs.Configured {
 		return &libstatus.ClassifierStatus{Enabled: false}
 	}
-	return &libstatus.ClassifierStatus{
+	cs := &libstatus.ClassifierStatus{
 		Enabled:      true,
 		Provider:     vs.Provider,
 		Model:        vs.Model,
 		BaseURL:      vs.BaseURL,
 		ProjectCount: o.store.VectorProjectCount(),
+		Kind:         string(embed.res.Kind),
 	}
+	if embed.res.Kind != "" && embed.res.Kind != llm.HealthReady {
+		cs.Error = embed.res.Detail
+	}
+	if !embed.at.IsZero() {
+		cs.CheckedAt = embed.at.UTC().Format(time.RFC3339)
+	}
+	return cs
+}
+
+// rankingStatus is the ranking judge's own view, on the same terms as classifierStatus's
+// Enabled: Configured is false for no judge, and Kind/Detail/CheckedAt are only ever set
+// beside Configured:true — a judge that is not there was never asked.
+func rankingStatus(at State, rank roleObservation) *libstatus.RankingStatus {
+	if !at.JudgeConfigured {
+		return &libstatus.RankingStatus{Configured: false}
+	}
+	rs := &libstatus.RankingStatus{
+		Configured: true,
+		Provider:   at.JudgeProvider,
+		Model:      at.JudgeModel,
+		Kind:       string(rank.res.Kind),
+		Detail:     rank.res.Detail,
+	}
+	if !rank.at.IsZero() {
+		rs.CheckedAt = rank.at.UTC().Format(time.RFC3339)
+	}
+	return rs
 }
 
 // SetMaxSteps persists the web UI's step-budget override and installs it.
@@ -1032,6 +1190,8 @@ func (o *Owner) SetMaxSteps(n int) libstatus.Snapshot {
 	o.at.MaxSteps = n
 	o.inForce.MaxSteps = n
 	at, res, checked := o.at, o.health, o.checkedAt
+	embed := roleObservation{o.embedHealth, o.embedCheckedAt}
+	rank := roleObservation{o.rankHealth, o.rankCheckedAt}
 	o.mu.Unlock()
 
 	if err != nil {
@@ -1041,7 +1201,7 @@ func (o *Owner) SetMaxSteps(n int) libstatus.Snapshot {
 	o.log.Info("librarian configuration applied",
 		slog.Uint64("generation", at.Generation),
 		slog.Int("max_steps", n))
-	return o.snapshot(at, res, checked)
+	return o.snapshot(at, res, checked, embed, rank)
 }
 
 // State is what is in force now.

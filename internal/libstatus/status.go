@@ -29,6 +29,12 @@ type Snapshot struct {
 
 	// Classifier fields — populated when the classifier is wired.
 	Classifier *ClassifierStatus `json:"classifier,omitempty"`
+
+	// Ranking is the ranking judge's own health, alongside the chat and classifier
+	// roles above (2026-09-12, every-role-is-probed): nil answers "is a judge
+	// configured" the way Classifier==nil never does for the classifier, because an
+	// absent judge is absent — not a role reporting "unconfigured" about itself.
+	Ranking *RankingStatus `json:"ranking,omitempty"`
 }
 
 // ClassifierStatus is the JSON-safe view of classifier health for the WebUI.
@@ -38,5 +44,24 @@ type ClassifierStatus struct {
 	Model        string `json:"model,omitempty"`
 	BaseURL      string `json:"baseUrl,omitempty"`
 	ProjectCount int    `json:"projectCount"` // projects with vector indices
-	Error        string `json:"error,omitempty"`
+	// Kind and CheckedAt are the embedding role's own probe outcome, on the same terms
+	// as Snapshot's own Kind/CheckedAt for the chat role — populated at start and on
+	// every reload (2026-09-12, every-role-is-probed). Kind is "" until the first
+	// observation.
+	Kind      string `json:"kind,omitempty"`
+	CheckedAt string `json:"checkedAt,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// RankingStatus is the JSON-safe view of the ranking judge's health for the WebUI, on the
+// same terms as ClassifierStatus. Provider/Model name the WIRE that is configured — a
+// ranking service's own, or (for a CHAT-wire judge) the writer's — never a request body
+// or a project id.
+type RankingStatus struct {
+	Configured bool   `json:"configured"`
+	Provider   string `json:"provider,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Kind       string `json:"kind,omitempty"` // "" until the first observation
+	Detail     string `json:"detail,omitempty"`
+	CheckedAt  string `json:"checkedAt,omitempty"`
 }
