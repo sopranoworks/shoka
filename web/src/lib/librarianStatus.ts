@@ -7,7 +7,24 @@ export interface ClassifierStatus {
   model?: string
   baseUrl?: string
   projectCount: number
+  // kind and checkedAt are the embedding role's own probe outcome, run at start and on
+  // every reload (2026-09-12, every-role-is-probed) — the same taxonomy as the
+  // top-level kind below.
+  kind?: string
+  checkedAt?: string
   error?: string
+}
+
+// RankingStatus is the ranking judge's own health, on the same terms as
+// ClassifierStatus (2026-09-12, every-role-is-probed). provider/model name the WIRE
+// that is configured — a ranking service's own, or a CHAT-wire judge's writer.
+export interface RankingStatus {
+  configured: boolean
+  provider?: string
+  model?: string
+  kind?: string
+  detail?: string
+  checkedAt?: string
 }
 
 // LibrarianStatus is the ask_the_librarian health snapshot (B-73). It carries
@@ -24,6 +41,7 @@ export interface LibrarianStatus {
   checkedAt?: string
   maxSteps?: number
   classifier?: ClassifierStatus
+  ranking?: RankingStatus
 }
 
 // librarianStatus reads the cached snapshot (a cheap read; does NOT make an LLM
