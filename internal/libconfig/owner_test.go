@@ -1485,3 +1485,162 @@ func TestAChatWireNamedIsTheWriter(t *testing.T) {
 		require.Equal(t, 5, o.ResolveJudge(cfg).Writer.InFlight)
 	})
 }
+
+// Every role is probed, at start and at every reload (2026-09-12).
+//
+// pkg/librarian/llm.CheckRankHealth and Owner.CheckRankBackend give the ranking role the
+// probe the chat and embedding roles already had. These pins are the owner's half: that a
+// reload asks all three roles, that a failing probe never undoes what apply already
+// installed, that the ranking judge's status is visible on the same terms as the
+// classifier's, and that startup seeds an observation for every role — not only chat's.
+
+// libBlockWithEmbedURL is libBlock with the one key none of its callers needed: the
+// classifier's own embedding_base_url, so a test can point the classifier at a DIFFERENT
+// fixture than the chat and ranking roles use.
+func libBlockWithEmbedURL(chatURL, rerankURL, embedURL string) string {
+	return fmt.Sprintf(`librarian:
+  enabled: true
+  provider: "openai"
+  model: "gpt-a"
+  base_url: %q
+  max_steps: 7
+  rerank_url: %q
+  rerank_model: "bge-reranker"
+  classifier:
+    enabled: true
+    embedding_model: "embed-x"
+    embedding_base_url: %q
+`, chatURL, rerankURL, embedURL)
+}
+
+// TestReloadProbesAllThreeRolesAndRecordsReady is the happy path: every role reachable,
+// every role's own Kind/CheckedAt populated by the SAME reload that installed it.
+func TestReloadProbesAllThreeRolesAndRecordsReady(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestReloadProbesAllThreeRolesAndRecordsReady")()
+	o, _, _, path := owned(t)
+	ctx := context.Background()
+	chatEP, _ := liveEndpoint(t)
+	embedEP := flatEmbedEndpoint(t)
+	rr := newBoundedRerankServer(t)
+
+	writeCfg(t, path, libBlockWithEmbedURL(chatEP, rr.URL+"/v1/rerank", embedEP))
+	snap := o.Reload(ctx)
+	require.Equal(t, string(llm.HealthReady), snap.Kind, "detail=%q", snap.Detail)
+
+	require.NotNil(t, snap.Classifier)
+	require.Equal(t, string(llm.HealthReady), snap.Classifier.Kind,
+		"the embedding role's own probe result")
+	require.NotEmpty(t, snap.Classifier.CheckedAt)
+	require.Empty(t, snap.Classifier.Error)
+
+	require.NotNil(t, snap.Ranking)
+	require.True(t, snap.Ranking.Configured)
+	require.Equal(t, string(llm.HealthReady), snap.Ranking.Kind, "detail=%q", snap.Ranking.Detail)
+	require.NotEmpty(t, snap.Ranking.CheckedAt)
+	require.Equal(t, llm.RankProviderCrossEncoder, snap.Ranking.Provider)
+}
+
+// TestAFailingRoleProbeNeverUndoesWhatApplyInstalled is §3's "nothing blocks on a probe",
+// pinned at the owner: an unreachable embedding endpoint and an unreachable ranking
+// service are both still INSTALLED — the same property keepLoop already gives the chat
+// role a failure message for, without keepLoop's veto, because apply's install decision
+// for these two roles was never gated on reachability and this directive does not change
+// that.
+func TestAFailingRoleProbeNeverUndoesWhatApplyInstalled(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAFailingRoleProbeNeverUndoesWhatApplyInstalled")()
+	o, _, store, path := owned(t)
+	ctx := context.Background()
+	chatEP, _ := liveEndpoint(t)
+	dead := deadEndpoint(t)
+
+	writeCfg(t, path, libBlockWithEmbedURL(chatEP, dead+"/v1/rerank", dead))
+	snap := o.Reload(ctx)
+
+	// Installed regardless — a probe records and reports, it does not refuse.
+	require.True(t, store.RerankJudgeInstalled())
+	require.True(t, o.State().ClassifierEnabled)
+	require.True(t, store.VectorStatus().Configured)
+
+	// And the failure is what is recorded, not silence.
+	require.NotEqual(t, string(llm.HealthReady), snap.Classifier.Kind)
+	require.NotEmpty(t, snap.Classifier.Error)
+	require.NotEqual(t, string(llm.HealthReady), snap.Ranking.Kind)
+	require.NotEmpty(t, snap.Ranking.Detail)
+
+	// The chat role's own decision is untouched by the other two roles' failures: chatEP
+	// still answers, so the client the operator asked for is still the one installed.
+	require.Equal(t, string(llm.HealthReady), snap.Kind, "detail=%q", snap.Detail)
+	require.Equal(t, "gpt-a", o.State().Model)
+}
+
+// TestRankingStatusIsUnconfiguredWithNoJudge: no rerank_url and no rerank_provider is no
+// judge, and the status says so plainly rather than describing a role nothing asked for.
+func TestRankingStatusIsUnconfiguredWithNoJudge(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRankingStatusIsUnconfiguredWithNoJudge")()
+	o, _, _, path := owned(t)
+	ctx := context.Background()
+	chatEP, _ := liveEndpoint(t)
+
+	writeCfg(t, path, libBlock(true, "gpt-a", chatEP, "", false))
+	snap := o.Reload(ctx)
+
+	require.NotNil(t, snap.Ranking)
+	require.False(t, snap.Ranking.Configured)
+	require.Empty(t, snap.Ranking.Kind)
+}
+
+// TestSeedStartupHealthRecordsAllThreeRoles pins the "on start" half: SeedStartupHealth is
+// the one call cmd/shoka makes after Apply, and it now seeds an observation for the
+// embedding and ranking roles too, not only chat's.
+func TestSeedStartupHealthRecordsAllThreeRoles(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestSeedStartupHealthRecordsAllThreeRoles")()
+	o, _, _, path := owned(t)
+	ctx := context.Background()
+	chatEP, _ := liveEndpoint(t)
+	embedEP := flatEmbedEndpoint(t)
+	rr := newBoundedRerankServer(t)
+
+	writeCfg(t, path, libBlockWithEmbedURL(chatEP, rr.URL+"/v1/rerank", embedEP))
+	cfg := mustLoad(t, path)
+	o.Apply(ctx, cfg)
+	o.SeedStartupHealth(ctx, cfg)
+
+	// The embedding role's declared probe already ran, synchronously, before any listener
+	// is bound (cmd/shoka's verifyDeclaredCapabilities) — SeedStartupHealth records that
+	// without asking again.
+	require.Equal(t, string(llm.HealthReady), o.Status().Classifier.Kind)
+
+	// The ranking role has no such gate, so SeedStartupHealth makes the call itself, off
+	// the startup path — this is that call landing.
+	require.Eventually(t, func() bool {
+		return o.Status().Ranking.Kind == string(llm.HealthReady)
+	}, 5*time.Second, 5*time.Millisecond, "the ranking role's own startup probe never completed")
+}
+
+// TestCheckRankBackendRoutesTheTwoJudgeShapesDifferently pins Owner.CheckRankBackend's
+// dispatch: a CHAT wire is probed through CheckHealth against its own resolved writer
+// (the ranking role sends no request of its own), and a ranking SERVICE wire is probed
+// through CheckRankHealth exactly as llm.NewRanker would build it.
+func TestCheckRankBackendRoutesTheTwoJudgeShapesDifferently(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCheckRankBackendRoutesTheTwoJudgeShapesDifferently")()
+	o, _, _, _ := owned(t)
+	ctx := context.Background()
+	ep, calls := liveEndpoint(t)
+
+	t.Run("a chat wire is probed through the chat check against its own writer", func(t *testing.T) {
+		cfg := cfgWith("gpt-a", ep, "", false)
+		cfg.Librarian.RerankProvider = "openai"
+		jc := o.ResolveJudge(cfg)
+		res := o.CheckRankBackend(ctx, jc)
+		require.Equal(t, llm.HealthReady, res.Kind, "detail=%q", res.Detail)
+		require.Greater(t, calls.Load(), int64(0), "a chat-wire probe must reach the chat endpoint")
+	})
+
+	t.Run("a ranking service wire is refused with no address, exactly as NewRanker refuses it", func(t *testing.T) {
+		cfg := cfgWith("gpt-a", ep, "", false) // no rerank_url: crossencoder needs an address
+		jc := o.ResolveJudge(cfg)
+		require.Equal(t, llm.RankProviderCrossEncoder, jc.Provider)
+		res := o.CheckRankBackend(ctx, jc)
+		require.Equal(t, llm.HealthMisconfigured, res.Kind)
+	})
+}
