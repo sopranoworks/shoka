@@ -216,6 +216,39 @@ describe('LibrarianStatusPage', () => {
     expect(screen.getByTestId('classifier-section')).not.toHaveTextContent('http://old:11434/v1')
   })
 
+  it('shows the ranking judge status, provider and model (2026-09-12, every-role-is-probed)', async () => {
+    librarianStatus.mockResolvedValue({
+      configured: true, provider: 'openai', model: 'gpt-4o', kind: 'ready',
+      ranking: { configured: true, provider: 'crossencoder', model: 'bge-reranker', kind: 'ready', checkedAt: '2026-09-12T00:00:00Z' },
+    })
+    render(wrap(<LibrarianStatusPage />))
+    await waitFor(() => expect(screen.getByTestId('ranking-status')).toHaveTextContent('Ready'))
+    expect(screen.getByTestId('ranking-model')).toHaveTextContent('bge-reranker')
+    expect(screen.getByTestId('ranking-section')).toHaveTextContent('crossencoder')
+  })
+
+  it('shows the ranking judge as not configured when no judge is set', async () => {
+    librarianStatus.mockResolvedValue({
+      configured: true, provider: 'openai', model: 'gpt-4o', kind: 'ready',
+      ranking: { configured: false },
+    })
+    render(wrap(<LibrarianStatusPage />))
+    await waitFor(() => expect(screen.getByTestId('ranking-status')).toHaveTextContent('Not configured'))
+  })
+
+  it('shows the ranking judge failure detail without stopping on it', async () => {
+    librarianStatus.mockResolvedValue({
+      configured: true, provider: 'openai', model: 'gpt-4o', kind: 'ready',
+      ranking: { configured: true, provider: 'crossencoder', kind: 'unreachable', detail: 'dial tcp: connection refused' },
+    })
+    render(wrap(<LibrarianStatusPage />))
+    await waitFor(() => expect(screen.getByTestId('ranking-status')).toHaveTextContent('Endpoint unreachable'))
+    expect(screen.getByTestId('ranking-section')).toHaveTextContent('connection refused')
+    // The librarian card itself is unaffected: a ranking failure records and reports,
+    // it does not veto the chat backend that answered.
+    expect(screen.getByTestId('librarian-kind')).toHaveTextContent('Ready')
+  })
+
   it('never renders an API key', async () => {
     librarianStatus.mockResolvedValue({ configured: true, provider: 'anthropic', model: 'claude-x', kind: 'auth_failed', detail: 'the API key (environment variable) is missing or invalid' })
     render(wrap(<LibrarianStatusPage />))
