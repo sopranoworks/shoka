@@ -135,6 +135,44 @@ func CheckEmbedHealth(ctx context.Context, cfg LLMConfig) HealthResult {
 	return HealthResult{Kind: HealthReady}
 }
 
+// CheckRankHealth is CheckHealth for a RANKING SERVICE (one of RankProviders' wires): it
+// makes ONE minimal RERANK call — a single query against a single passage — to verify the
+// ranking config end to end (provider + model/project + the env credential + endpoint
+// reachability). It goes through the SAME ranking pool every real ranking does
+// (NewRanker), so a probe is a request like any other, and it reuses CheckHealth's
+// error→kind classification — classifyError already reads *RankError and
+// *MissingCredentialError — so the same taxonomy applies to every role. It never returns
+// the key or any secret.
+//
+// It is not the probe for a CHAT-wire judge (RanksWithOwnModels): that judge sends no
+// ranking request at all, so there is nothing here to send it. Its own probe is
+// CheckHealth against its resolved writer configuration, made by the caller that holds
+// it (internal/libconfig, Owner.CheckRankBackend) — handing that provider name here is a
+// configuration error, reported without a call.
+func CheckRankHealth(ctx context.Context, cfg LLMConfig) HealthResult {
+	if RanksWithOwnModels(strings.TrimSpace(cfg.Provider)) {
+		return HealthResult{Kind: HealthMisconfigured,
+			Detail: "this provider is a chat wire, not a ranking service; it is probed against the chat role's own check"}
+	}
+	ranker, err := NewRanker(cfg)
+	if err != nil {
+		return HealthResult{Kind: HealthMisconfigured, Detail: clip(err.Error())}
+	}
+	// This ranker lives for one probe, like CheckEmbedHealth's embedder: its door onto the
+	// ranking pool closes when the probe returns, and a health check runs on every reload.
+	if c, ok := ranker.(io.Closer); ok {
+		defer c.Close()
+	}
+	scores, err := ranker.Rerank(ctx, "ping", []string{"ping"})
+	if err != nil {
+		return classifyError(err)
+	}
+	if len(scores) != 1 {
+		return HealthResult{Kind: HealthMisconfigured, Detail: "the ranking endpoint returned an unexpected number of scores"}
+	}
+	return HealthResult{Kind: HealthReady}
+}
+
 // ClassifyError exposes the same error→HealthResult mapping the health-checks use,
 // for callers that already HAVE a failed call and must classify it WITHOUT making
 // another request. ask_the_librarian uses it to turn a call-time failure into the
