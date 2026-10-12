@@ -47,7 +47,7 @@ type AskTheLibrarianSource = librarian.Document
 //
 // An ALIAS for librarian.Citation, for the same reason and on the same terms: the verdict
 // is reached where the corpus and the transcript are, and this layer carries it rather than
-// re-typing it. `status` is one of admitted | present_not_read | absent, unchanged; the
+// re-typing it. `status` is one of admitted | present_not_read | absent | ambiguous; the
 // alias is also why the `fabricated` field added on 2026-08-26 reached this surface without
 // anything here being edited to carry it.
 type AskTheLibrarianCitation = librarian.Citation
@@ -80,6 +80,11 @@ type AskTheLibrarianOutput struct {
 	//   admitted         — the document was read into this answer's transcript
 	//   present_not_read — the document is in the project, but was not read here
 	//   absent           — no such document in the project
+	//   ambiguous        — the name stands at no path, and several documents served to
+	//                      this answer end with it (Candidates lists them)
+	//
+	// A name that stands at no path and ends exactly one served document is that
+	// document: Path is its path, Cited is what the answer wrote, and Status is admitted.
 	//
 	// Fabricated is the narrower fact and the one to branch on: the answer OFFERED
 	// this path as a source in its own voice and the project holds no such document.

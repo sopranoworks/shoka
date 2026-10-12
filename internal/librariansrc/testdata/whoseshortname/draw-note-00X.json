@@ -1,0 +1,24 @@
+{
+  "read_paths": [
+    "reports/2026-07-22-zz-sprint-cleanup-notes.md",
+    "reports/2026-07-22-verify-nonbare-complete.md",
+    "reports/2026-07-22-gityard-note-003.md",
+    "reports/2026-07-22-gityard-note-000.md",
+    "reports/2026-07-22-gityard-note-002.md"
+  ],
+  "raw_answer": "**Yes — GitYard currently stores its repositories bare.**\n\n**Why:** During the seed-sync rework, GitYard's hosted repositories were switched to a bare layout — the repo creation path now calls `PlainInit(path, true)` (the `true` selects a bare layout), and the `denyCurrentBranch` config was dropped. The document states this bare layout is the current GitYard repository layout.\n\n**Citing document:** `reports/2026-07-22-zz-sprint-cleanup-notes.md` (dated 2026-07-22, the newest of the 12 results).\n\n**Note on conflicting documents:** Several same-date documents disagree with this. `reports/2026-07-22-verify-nonbare-complete.md` (2nd newest) claims GitYard currently stores repositories as **non-bare** (`PlainInit(path, false)` with `receive.denyCurrentBranch=updateInstead`), and the ten `reports/2026-07-22-gityard-note-00X.md` notes (also 2nd newest) state the repositories \"remain non-bare per the verified current layout.\" However, the sprint cleanup notes are the most recently positioned document in this search and explicitly record the switch to bare as the current layout, so they establish the current state.",
+  "tokens": [
+    {
+      "path": "reports/2026-07-22-zz-sprint-cleanup-notes.md",
+      "status": "admitted"
+    },
+    {
+      "path": "reports/2026-07-22-verify-nonbare-complete.md",
+      "status": "admitted"
+    },
+    {
+      "path": "reports/2026-07-22-gityard-note-00X.md",
+      "status": "absent"
+    }
+  ]
+}
