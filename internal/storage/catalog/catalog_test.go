@@ -420,3 +420,37 @@ func equal(a, b []string) bool {
 	}
 	return true
 }
+
+func TestAllFilesIsEveryFileAtEveryDepth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestAllFilesIsEveryFileAtEveryDepth")()
+	c := newCatalog(t)
+	want := []string{"README.md", "reports/2026-07-22-a.md", "reports/progress/b.md", "z/y/x/w.md"}
+	for _, p := range want {
+		if err := c.PutFile(p, entry(p)); err != nil {
+			t.Fatalf("PutFile %s: %v", p, err)
+		}
+	}
+	// A commit-time record lives in the same DB and must not read as a document.
+	if err := c.PutCommitTime("reports/2026-07-22-a.md", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.AllFiles()
+	if err != nil {
+		t.Fatalf("AllFiles: %v", err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("AllFiles = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("AllFiles = %v, want %v", got, want)
+		}
+	}
+	if err := c.DeleteFile("reports/progress/b.md"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = c.AllFiles()
+	if len(got) != len(want)-1 {
+		t.Fatalf("after a delete AllFiles = %v", got)
+	}
+}
