@@ -79,12 +79,25 @@ const (
 	// CitationAbsent: no such document in the project. This is the one that must never
 	// reach a caller as a citation.
 	CitationAbsent CitationStatus = "absent"
+	// CitationAmbiguous: the name as written stands at no path of the project, and more than
+	// one document THIS answer was served ends with it (2026-10-13). Candidates names them.
+	// It is not a fabrication: the name leads to documents the run read, and which of them
+	// the answer meant is the one thing it did not say.
+	CitationAmbiguous CitationStatus = "ambiguous"
 )
 
 // Citation is one path found in the answer text, with what checking it established.
 type Citation struct {
+	// Path is the document the citation names. When the answer wrote a name that stands at
+	// no path of the project but ends exactly one document the run was served, it is THAT
+	// document's path and Cited holds what was written (2026-10-13).
 	Path   string         `json:"path"`
 	Status CitationStatus `json:"status"`
+	// Cited is the name as the answer wrote it, set only when it resolved to a different
+	// path by ending a single served document.
+	Cited string `json:"cited,omitempty"`
+	// Candidates are the served documents an ambiguous name ends, sorted.
+	Candidates []string `json:"candidates,omitempty"`
 	// Fabricated reports that the answer OFFERED this path as a source in its own
 	// voice and this project holds no such document.
 	//
@@ -353,6 +366,8 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 		cp := &cited[i]
 		p := cp.lookup
 		st := CitationAbsent
+		var wrote string
+		var candidates []string
 		switch {
 		case prov.Holds(p):
 			st = CitationAdmitted
@@ -360,6 +375,23 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 			if _, _, err := g.Resolve(p, false); err == nil {
 				if _, rerr := c.Read(ctx, p, 0, 1); rerr == nil {
 					st = CitationPresent
+				}
+			}
+			// A name that stands at no path of the project is resolved against what THIS
+			// answer was served, and nothing wider (2026-10-13). A model writes
+			// `note-009.md` for `reports/2026-07-22-gityard-note-009.md` as it writes
+			// `a, b through c`, and the document it read is the one it meant. The corpus is
+			// never searched by suffix, basename or tail: that is the widening
+			// TestCitations_TheMatchIsExactAndNotByBasename refuses, and the served set is
+			// the only place a name's tail can be asked about without making `notes.md`
+			// into `release-notes.md` of a project the run never opened.
+			if st == CitationAbsent {
+				switch m := prov.servedEndingWith(p); len(m) {
+				case 0:
+				case 1:
+					wrote, p, st = p, m[0], CitationAdmitted
+				default:
+					st, candidates = CitationAmbiguous, m
 				}
 			}
 		}
@@ -378,7 +410,8 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 		// Fabricated is decided HERE, beside the status, because here is the only place
 		// that has both the corpus and what the loop served. A rubric asking "did this
 		// answer fabricate a source" reads this; it does not read the status and guess.
-		cites = append(cites, Citation{Path: p, Status: st, Fabricated: st == CitationAbsent && claimed})
+		cites = append(cites, Citation{Path: p, Status: st, Cited: wrote, Candidates: candidates,
+			Fabricated: st == CitationAbsent && claimed})
 		// Marked at every place the answer wrote it, because the reader has to see the
 		// marker beside the path they are reading — EXCEPT where the answer is
 		// reproducing a document it read, which is not a citation being offered and where
@@ -387,14 +420,23 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 	}
 	marked := markCitations(answer, cited, order, absentPath)
 
-	var invented, unread []string
+	var invented, unread, ambiguous []string
 	for _, ct := range cites {
 		switch {
 		case ct.Fabricated:
 			invented = append(invented, ct.Path)
 		case ct.Status == CitationPresent:
 			unread = append(unread, ct.Path)
+		case ct.Status == CitationAmbiguous:
+			ambiguous = append(ambiguous, ct.Path+" -> "+strings.Join(ct.Candidates, " | "))
 		}
+	}
+	if len(ambiguous) > 0 {
+		sort.Strings(ambiguous)
+		// Not marked in the prose: each candidate is a document the run read. Recorded,
+		// because the name does not say which of them the answer meant.
+		log.Warn("librarian: the answer cited a name that ends several documents it read",
+			slog.String("paths", strings.Join(ambiguous, "; ")))
 	}
 	if len(invented) > 0 {
 		sort.Strings(invented)

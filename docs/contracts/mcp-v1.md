@@ -1316,8 +1316,8 @@ Apply to every tool unless noted:
   when they apply:
   - `answer` (string) — the synthesized answer.
   - `sources` (array of `{path, snippet?}`) — the documents the answer drew on.
-  - `citations` (array of `{path, status, fabricated?}`, `status` ∈
-    `admitted | present_not_read | absent`) — every document path the answer
+  - `citations` (array of `{path, status, cited?, candidates?, fabricated?}`, `status` ∈
+    `admitted | present_not_read | absent | ambiguous`) — every document path the answer
     *names*, checked against what retrieval actually admitted. `absent` marks a
     path the answer named that is not in the project; `fabricated` (bool, omitted
     when false) marks the narrower and more serious case — the answer *offered*
@@ -1329,10 +1329,16 @@ Apply to every tool unless noted:
     `status`. `path` is the **document** the answer named, not the spelling it
     used: a leading `/` and a `./` are removed and the path is cleaned, so
     `/README.md`, `./README.md` and `README.md` are one citation of one document.
-    Resolution is **exact** — a basename is never matched, so a path naming a
-    real document under the wrong directory is `absent`, and a bare name that
-    several documents share resolves to none of them and is `absent` too. The
+    Resolution against the **project** is exact — a basename or tail is never
+    matched there, so a path naming a real document under the wrong directory is
+    `absent`, and a bare name that several documents share resolves to none of
+    them unless the answer was served them (below). The
     `answer` text always keeps the spelling the model wrote.
+    A name that stands at no path of the project is resolved against the documents
+    served to *this* answer and nothing wider: exactly one served document whose path
+    ends with it makes the citation that document (`path` is its path, `cited` is what
+    the answer wrote, `status` is `admitted`); more than one makes it `ambiguous`, with
+    `candidates` listing them sorted; none leaves it `absent`.
   - `kind` (string) — the classification when the call did not produce a clean
     answer: `ready | model_not_found | auth_failed | unreachable | misconfigured |
     empty_answer`.

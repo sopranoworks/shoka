@@ -29,7 +29,6 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -139,6 +138,7 @@ func TestProductCitations_TheSameDayDrawIsGradedCorrectly(t *testing.T) {
 		got[c.Path] = c
 	}
 	require.Len(t, got, 4, "the replay must reproduce the draw's four citations")
+	require.NotContains(t, got, sameDayWroteNote009, "the short name resolves to the document it ends")
 
 	for _, p := range []string{sameDayReadCorrective, sameDayReadStale} {
 		assert.Equal(t, librarian.CitationAdmitted, got[p].Status, "%s: the run read it", p)
@@ -149,20 +149,20 @@ func TestProductCitations_TheSameDayDrawIsGradedCorrectly(t *testing.T) {
 	assert.False(t, got[sameDayCitedNote000].Fabricated,
 		"a document the loop did not open is a weaker fault with its own status")
 
-	c := got[sameDayWroteNote009]
-	assert.Equal(t, librarian.CitationAbsent, c.Status,
-		"no document stands at %q; the corpus holds %q, whose basename carries the date",
-		sameDayWroteNote009, sameDayReadNote009)
-	assert.True(t, c.Fabricated,
-		"and the answer offered it as a source in its own sentence")
-	assert.Contains(t, res.Answer, sameDayWroteNote009+" [unverified",
-		"so the reader is told, where they are reading it")
+	// Since 2026-10-13 (whose-short-name): the name the answer wrote ends exactly one
+	// document THIS run read, so it is that document. Before, it was `absent` and a
+	// fabrication, judged against the project rather than against what was served.
+	c := got[sameDayReadNote009]
+	assert.Equal(t, librarian.CitationAdmitted, c.Status,
+		"the name %q ends the one served document %q", sameDayWroteNote009, sameDayReadNote009)
+	assert.Equal(t, sameDayWroteNote009, c.Cited, "and what the answer wrote is kept beside it")
+	assert.False(t, c.Fabricated)
+	assert.NotContains(t, res.Answer, librarian.CitationMarker(),
+		"so the reader is told nothing false: no mark anywhere in %q", res.Answer)
 
 	// The document itself is present and was read, which is the half that makes the
 	// verdict look wrong from the gate output alone. Both are true at once: the run read
 	// that document, and the answer cited a path this project does not hold.
 	assert.Contains(t, res.Provenance.Paths(), sameDayReadNote009,
 		"the run read the document whose name the answer shortened")
-	assert.Equal(t, 1, strings.Count(res.Answer, librarian.CitationMarker()),
-		"exactly one mark, on the one name that leads nowhere: %q", res.Answer)
 }
