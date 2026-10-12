@@ -86,6 +86,11 @@ const (
 	// It is not a fabrication: the name leads to real documents, and which of them
 	// the answer meant is the one thing it did not say.
 	CitationAmbiguous CitationStatus = "ambiguous"
+	// CitationUnresolved: the name stands at no path of the project and the set of the
+	// project's documents could not be read in full, so whether a document ends with it is not
+	// known (2026-10-13). It is not `absent`: a search that stopped is not a search that found
+	// nothing, and it is never a fabrication.
+	CitationUnresolved CitationStatus = "unresolved"
 )
 
 // Citation is one path found in the answer text, with what checking it established.
@@ -362,7 +367,7 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 		cited = cited[:maxCheckedCitations]
 	}
 
-	var projectDocs []string
+	var pdocs projectDocs
 	cites := make([]Citation, 0, len(cited))
 	absentPath := make(map[int]bool, len(cited))
 	for i := range cited {
@@ -392,19 +397,39 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 			// meant (pinned by TestCitations_AProjectDocumentThatEndsTheSameWayIsTheCostOfTheRule).
 			// An opened-only match calls a real document a fabrication, a false accusation
 			// and not an imprecision. The first is chosen: its wrong answer is still a
-			// document that exists, and is `ambiguous` the moment two do.
+			// document that exists, and when two do the run's own trace decides (below).
 			if st == CitationAbsent {
-				switch m := projectEndingWith(ctx, c, g, p, &projectDocs); len(m) {
-				case 0:
-				case 1:
+				m, merr := pdocs.endingWith(ctx, c, g, p)
+				switch {
+				case merr != nil:
+					// The set could not be read in full: say so, as itself.
+					st = CitationUnresolved
+					log.Warn("librarian: a cited name could not be resolved; the project's documents were not read in full",
+						slog.String("name", p), slog.Any("err", merr))
+				case len(m) == 1:
 					wrote, p = p, m[0]
 					if prov.Holds(p) {
 						st = CitationAdmitted
 					} else {
 						st = CitationPresent
 					}
-				default:
-					st, candidates = CitationAmbiguous, m
+				case len(m) > 1:
+					// What the run read decides between them: it is a fact of this answer's
+					// own trace. One read -> that one; several -> those; none -> all.
+					var read []string
+					for _, d := range m {
+						if prov.Holds(d) {
+							read = append(read, d)
+						}
+					}
+					switch {
+					case len(read) == 1:
+						wrote, p, st = p, read[0], CitationAdmitted
+					case len(read) > 1:
+						st, candidates = CitationAmbiguous, read
+					default:
+						st, candidates = CitationAmbiguous, m
+					}
 				}
 			}
 		}
@@ -528,30 +553,57 @@ func CitationSummary(cites []Citation) string {
 	return strings.Join(parts, " ")
 }
 
-// maxProjectWalk bounds the entries one answer's tail resolution lists.
-const maxProjectWalk = 50000
+// projectDocs is the project's documents, read at most once per answer and only when a name
+// needs them.
+type projectDocs struct {
+	docs []string
+	err  error
+	done bool
+}
 
-// projectEndingWith is the documents of the project whose path ends with name, sorted, never
-// name itself. It walks the corpus once per answer (memo) through the same guard the tools
-// use; a walk cut by the bound answers from what it listed.
-func projectEndingWith(ctx context.Context, c Corpus, g *Guard, name string, memo *[]string) []string {
+// endingWith is the documents of the project whose path ends with name, sorted, never name
+// itself. The set comes from the corpus when it can give it whole (DocumentSet), and otherwise
+// from listing every directory under the guard. Either way it is the whole set or an error:
+// there is no bound, and a listing that fails is returned as the error, not as a shorter set.
+func (pd *projectDocs) endingWith(ctx context.Context, c Corpus, g *Guard, name string) ([]string, error) {
 	if name == "" {
-		return nil
+		return nil, nil
 	}
-	if *memo == nil {
-		*memo = []string{}
-		n := 0
-		var walk func(dir string)
-		walk = func(dir string) {
-			if n >= maxProjectWalk || ctx.Err() != nil {
-				return
+	if !pd.done {
+		pd.done = true
+		pd.docs, pd.err = projectDocuments(ctx, c, g)
+	}
+	if pd.err != nil {
+		return nil, pd.err
+	}
+	var out []string
+	for _, d := range pd.docs {
+		if d != name && strings.HasSuffix(d, name) {
+			out = append(out, d)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func projectDocuments(ctx context.Context, c Corpus, g *Guard) ([]string, error) {
+	var all []string
+	if ds, ok := c.(DocumentSet); ok {
+		var err error
+		if all, err = ds.ProjectDocuments(ctx); err != nil {
+			return nil, err
+		}
+	} else {
+		var walk func(dir string) error
+		walk = func(dir string) error {
+			if err := ctx.Err(); err != nil {
+				return err
 			}
 			entries, err := c.List(ctx, dir)
 			if err != nil {
-				return
+				return fmt.Errorf("listing %q: %w", dir, err)
 			}
 			for _, e := range entries {
-				n++
 				rel := e.Name
 				if dir != "." && dir != "" {
 					rel = dir + "/" + e.Name
@@ -560,20 +612,25 @@ func projectEndingWith(ctx context.Context, c Corpus, g *Guard, name string, mem
 					continue
 				}
 				if e.IsDir {
-					walk(rel)
+					if err := walk(rel); err != nil {
+						return err
+					}
 				} else {
-					*memo = append(*memo, rel)
+					all = append(all, rel)
 				}
 			}
+			return nil
 		}
-		walk(".")
+		if err := walk("."); err != nil {
+			return nil, err
+		}
+		return all, nil
 	}
-	var out []string
-	for _, d := range *memo {
-		if d != name && strings.HasSuffix(d, name) {
+	out := all[:0:0]
+	for _, d := range all {
+		if _, _, err := g.Resolve(d, false); err == nil {
 			out = append(out, d)
 		}
 	}
-	sort.Strings(out)
-	return out
+	return out, nil
 }

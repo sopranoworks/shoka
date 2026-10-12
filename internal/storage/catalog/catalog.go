@@ -331,6 +331,37 @@ func (c *Catalog) List(p string) (files []ListEntry, subdirs []string, err error
 	return files, subdirs, nil
 }
 
+// AllFiles returns the path of every file the catalog holds, sorted ascending, in one read
+// transaction. It is the whole set, not a bounded sample: List answers one directory, and a
+// caller that needs the project's documents should not rebuild this from a walk of List.
+func (c *Catalog) AllFiles() ([]string, error) {
+	var out []string
+	err := c.db.View(func(tx *bolt.Tx) error {
+		return tx.ForEach(func(name []byte, b *bolt.Bucket) error {
+			n := string(name)
+			if !isDirectoryBucket(n) || b == nil {
+				return nil // _meta, _commit_times: not directories, not documents
+			}
+			prefix := ""
+			if n != rootBucket {
+				prefix = strings.TrimPrefix(n, "/") + "/"
+			}
+			return b.ForEach(func(k, v []byte) error {
+				if v == nil {
+					return nil // a nested bucket, not a file
+				}
+				out = append(out, prefix+string(k))
+				return nil
+			})
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 // Meta returns a meta-bucket value. Returns "" if unset.
 func (c *Catalog) Meta(key string) (string, error) {
 	var val string

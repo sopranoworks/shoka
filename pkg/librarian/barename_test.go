@@ -25,6 +25,10 @@ package librarian
 // an inherited one.
 
 import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/testspan"
@@ -57,22 +61,23 @@ func TestCitations_TheThreeBareFilenameCases(t *testing.T) {
 	})
 
 	t.Run("several documents carry that name and the run read one", func(t *testing.T) {
-		// The project holds two and the run read one. A name is resolved against the PROJECT
-		// (2026-10-13, second ruling): two documents end it, so it is ambiguous, and the one
-		// the run read is not a tie-break, because that would be the model's reading guessed.
+		// The project holds two and the run read one. What the run read is a fact of its own
+		// trace, so it decides between them (2026-10-13, third ruling): the one it read.
 		marked, cites := checked(t,
 			[]string{"docs/NOTE.md", "web/NOTE.md"},
 			[]string{"docs/NOTE.md"}, answer)
 		c := only(t, cites)
-		assert.Equal(t, CitationAmbiguous, c.Status)
-		assert.Equal(t, []string{"docs/NOTE.md", "web/NOTE.md"}, c.Candidates)
+		assert.Equal(t, "docs/NOTE.md", c.Path)
+		assert.Equal(t, "NOTE.md", c.Cited)
+		assert.Equal(t, CitationAdmitted, c.Status)
 		assert.False(t, c.Fabricated)
 		assert.NotContains(t, marked, citationMarker)
 	})
 
 	t.Run("several documents carry that name and the run read two", func(t *testing.T) {
+		// Three carry it; the run read two of them, so the candidates are the READ ones.
 		marked, cites := checked(t,
-			[]string{"docs/NOTE.md", "web/NOTE.md"},
+			[]string{"docs/NOTE.md", "web/NOTE.md", "api/NOTE.md"},
 			[]string{"docs/NOTE.md", "web/NOTE.md"}, answer)
 		c := only(t, cites)
 		assert.Equal(t, CitationAmbiguous, c.Status)
@@ -228,4 +233,24 @@ func TestCitations_AProjectDocumentThatEndsTheSameWayIsTheCostOfTheRule(t *testi
 	_, two := checked(t, []string{"reports/release-notes.md", "docs/design-notes.md", "docs/other.md"},
 		[]string{"docs/other.md"}, "See notes.md for the layout.")
 	assert.Equal(t, CitationAmbiguous, only(t, two).Status)
+}
+
+// failingList is a corpus whose listing fails partway: the project's set cannot be read in
+// full, and a name that ends no document SEEN must not be reported as one that ends none.
+type failingList struct{ Corpus }
+
+func (failingList) List(context.Context, string) ([]Entry, error) {
+	return nil, errors.New("listing unavailable")
+}
+
+func TestCitations_ASetThatCannotBeReadInFullIsNotAnAbsence(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_ASetThatCannotBeReadInFullIsNotAnAbsence")()
+	c, g, _ := citationCorpus(t)
+	prov := admitting("backlog.md")
+	marked, cites := verifyCitations(context.Background(), failingList{c}, g,
+		"See missing-note.md for it.", prov, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	got := only(t, cites)
+	assert.Equal(t, CitationUnresolved, got.Status)
+	assert.False(t, got.Fabricated, "a search that stopped is not an accusation")
+	assert.NotContains(t, marked, citationMarker)
 }

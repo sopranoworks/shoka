@@ -90,7 +90,7 @@ func TestWhoseShortName_TheModelWroteItShort(t *testing.T) {
 				}
 			}
 			require.NotNil(t, got, "the replay cites it: %s", librarian.CitationSummary(res.Citations))
-			assert.Equal(t, row.status, got.Status)
+			assert.Equal(t, row.status, got.Status, "candidates=%v", got.Candidates)
 			if row.path != "" {
 				assert.Equal(t, row.path, got.Path)
 				assert.False(t, got.Fabricated)

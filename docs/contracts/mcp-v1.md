@@ -1317,7 +1317,7 @@ Apply to every tool unless noted:
   - `answer` (string) — the synthesized answer.
   - `sources` (array of `{path, snippet?}`) — the documents the answer drew on.
   - `citations` (array of `{path, status, cited?, candidates?, fabricated?}`, `status` ∈
-    `admitted | present_not_read | absent | ambiguous`) — every document path the answer
+    `admitted | present_not_read | absent | ambiguous | unresolved`) — every document path the answer
     *names*, checked against what retrieval actually admitted. `absent` marks a
     path the answer named that is not in the project; `fabricated` (bool, omitted
     when false) marks the narrower and more serious case — the answer *offered*
@@ -1338,8 +1338,12 @@ Apply to every tool unless noted:
     documents by the tail of their whole path: exactly one document ending with it
     makes the citation that document (`path` is its path, `cited` is what the answer
     wrote, `status` is `admitted` if the run read it, `present_not_read` if not);
-    more than one makes it `ambiguous`, with `candidates` listing them sorted; none
-    leaves it `absent`. A real document is therefore never reported `absent`. The
+    more than one makes it `ambiguous`, with `candidates` listing them sorted —
+    except that when the run read exactly one of them, that one is the citation
+    (`admitted`), and when it read several, `candidates` lists only the ones it read;
+    none leaves it `absent`. The set is the store's own list of the project's
+    documents, whole and unbounded. If it cannot be read in full the status is
+    `unresolved`, never `absent`, and never `fabricated`. A real document is therefore never reported `absent`. The
     cost: a name such as `notes.md` identifies `release-notes.md` when that is the
     only document ending so.
   - `kind` (string) — the classification when the call did not produce a clean

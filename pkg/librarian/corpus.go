@@ -199,6 +199,15 @@ type Corpus interface {
 	List(ctx context.Context, dir string) ([]Entry, error)
 }
 
+// DocumentSet is a Corpus that can say, whole, which documents the project holds. The citation
+// check resolves a name written without its head against it. It is optional: a corpus that does
+// not implement it is listed directory by directory, which is the same set read more slowly.
+type DocumentSet interface {
+	// ProjectDocuments is every document of the project, as paths from its root. An error
+	// means the set is not known, never that it is empty.
+	ProjectDocuments(ctx context.Context) ([]string, error)
+}
+
 // ReadingCorpus is a Corpus whose ANSWER says which of its rows are the READ PLACES.
 //
 // # Why the answer decides and this package does not
