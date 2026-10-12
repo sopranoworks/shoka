@@ -194,26 +194,35 @@ func TestProvenance_ADocumentIsTheSameDocumentHoweverItWasAskedFor(t *testing.T)
 //
 // A project holding docs/README.md and web/README.md, and an answer that writes README.md:
 // there is no document AT that path. Since 2026-10-13 (second ruling) it is resolved against
-// the PROJECT whatever the run read: two documents end it, so it is `ambiguous` and names
-// both sorted, so there is still no first-match, no last-match and NO ITERATION ORDER for the
-// verdict to depend on. What the run read changes nothing here; it is not a tie-break.
+// the PROJECT: two documents end it, so it is `ambiguous` and names
+// both sorted unless the run read exactly one, so there is still no first-match, no last-match and NO ITERATION ORDER for the
+// verdict to depend on. What the run read DOES decide between them (third ruling, 2026-10-13):
+// exactly one read -> that one; several -> those; none -> all.
 func TestCitations_ANameThatFitsSeveralResolvesToNone(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_ANameThatFitsSeveralResolvesToNone")()
 	layout := []string{"docs/README.md", "web/README.md"}
 	const answer = "The procedure is in README.md here."
 
+	// Neither read: ambiguous, all of them. Both read: ambiguous, the read ones (both).
 	for name, read := range map[string][]string{
 		"none": {"docs/OTHER.md"},
-		"one":  {"docs/README.md"},
 		"both": {"docs/README.md", "web/README.md"},
 	} {
-		marked, cites := checked(t, layout, read, answer)
+		marked, cites := checked(t, append(layout, "docs/OTHER.md"), read, answer)
 		c := only(t, cites)
 		assert.Equal(t, CitationAmbiguous, c.Status, "run read %s", name)
 		assert.Equal(t, []string{"docs/README.md", "web/README.md"}, c.Candidates, "run read %s", name)
 		assert.False(t, c.Fabricated, "run read %s", name)
 		assert.NotContains(t, marked, citationMarker, "run read %s", name)
 	}
+
+	// One read: that one is the document, and no iteration order decided it.
+	marked, cites := checked(t, layout, []string{"docs/README.md"}, answer)
+	c := only(t, cites)
+	assert.Equal(t, CitationAdmitted, c.Status)
+	assert.Equal(t, "docs/README.md", c.Path)
+	assert.Equal(t, "README.md", c.Cited)
+	assert.NotContains(t, marked, citationMarker)
 }
 
 // TestCitations_TheCheckDoesNotFailOpenOnAName is §1a. A name that fits two documents is

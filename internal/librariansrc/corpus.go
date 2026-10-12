@@ -31,6 +31,9 @@ type Store interface {
 	SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, band search.Band, places int, alreadyRead []string) (storage.HybridSearchResult, error)
 	ReadFile(namespace, projectName, path string) (string, error)
 	ListFiles(namespace, projectName, path string) ([]string, map[string]time.Time, error)
+	// ProjectDocuments is every document the store holds for the project, as paths from its
+	// root: the set the citation check resolves a written name against.
+	ProjectDocuments(namespace, projectName string) ([]string, error)
 	// LastCommitTimes returns each path's last-modifying commit time — the recency
 	// signal for the bounded recency-slot selection (redesign §2). Prefix-less docs
 	// rely on it; the librarian prefers a YYYY-MM-DD filename prefix when present.
@@ -320,6 +323,7 @@ var (
 	_ librarian.Corpus         = (*Corpus)(nil)
 	_ librarian.ReadingCorpus  = (*Corpus)(nil)
 	_ librarian.IndexShortfall = (*Corpus)(nil)
+	_ librarian.DocumentSet    = (*Corpus)(nil)
 )
 
 // Search returns the project's best matches for a query, ranked across BOTH the
@@ -587,6 +591,11 @@ func (c *Corpus) Read(_ context.Context, path string, offset, limit int) ([]byte
 		return nil, err
 	}
 	return []byte(librarian.SliceLines(content, offset, limit)), nil
+}
+
+// ProjectDocuments implements librarian.DocumentSet from the store's own set.
+func (c *Corpus) ProjectDocuments(_ context.Context) ([]string, error) {
+	return c.store.ProjectDocuments(c.namespace, c.project)
 }
 
 // List maps Shoka's catalog listing (leaf names; directories carry a trailing

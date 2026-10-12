@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -220,4 +221,22 @@ func splitProjectKeyLocal(key string) (namespace, project string) {
 		}
 	}
 	return "", key
+}
+
+// ProjectDocuments is every document the catalog holds for a project — the set of files Shoka
+// manages (see ListFiles) — as paths from the project root, sorted. It is the whole set: the
+// librarian's citation check asks it which documents end with a cited name, and a set that
+// stopped early would report a real document as absent.
+func (s *FSGitStorage) ProjectDocuments(namespace, projectName string) ([]string, error) {
+	if _, err := s.getProjectPath(namespace, projectName); err != nil {
+		return nil, err
+	}
+	if s.State(namespace, projectName) == StateDangerous {
+		return nil, ErrProjectDangerous
+	}
+	cat, err := s.catalogFor(namespace, projectName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open catalog: %w", err)
+	}
+	return cat.AllFiles()
 }
