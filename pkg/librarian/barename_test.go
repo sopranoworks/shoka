@@ -55,17 +55,15 @@ func TestCitations_TheThreeBareFilenameCases(t *testing.T) {
 	})
 
 	t.Run("several documents carry that name and the run read one", func(t *testing.T) {
-		// The project holds two and the run read one. A name that stands at
-		// no path is resolved against what THIS answer was served, so the one it read is
-		// the one it names. The corpus is not consulted by suffix: web/NOTE.md is a
-		// document the run never opened and takes no part in the verdict.
+		// The project holds two and the run read one. A name is resolved against the PROJECT:
+		// two documents end it, so it is ambiguous, and the one
+		// the run read is not a tie-break, because that would be the model's reading guessed.
 		marked, cites := checked(t,
 			[]string{"docs/NOTE.md", "web/NOTE.md"},
 			[]string{"docs/NOTE.md"}, answer)
 		c := only(t, cites)
-		assert.Equal(t, "docs/NOTE.md", c.Path, "the one served document that ends the name")
-		assert.Equal(t, "NOTE.md", c.Cited, "and what the answer wrote is kept")
-		assert.Equal(t, CitationAdmitted, c.Status)
+		assert.Equal(t, CitationAmbiguous, c.Status)
+		assert.Equal(t, []string{"docs/NOTE.md", "web/NOTE.md"}, c.Candidates)
 		assert.False(t, c.Fabricated)
 		assert.NotContains(t, marked, citationMarker)
 	})
@@ -77,7 +75,7 @@ func TestCitations_TheThreeBareFilenameCases(t *testing.T) {
 		c := only(t, cites)
 		assert.Equal(t, CitationAmbiguous, c.Status)
 		assert.Equal(t, []string{"docs/NOTE.md", "web/NOTE.md"}, c.Candidates)
-		assert.False(t, c.Fabricated, "it names documents the run read; which is the open part")
+		assert.False(t, c.Fabricated, "it names real documents; which is the open part")
 		assert.NotContains(t, marked, citationMarker)
 	})
 
@@ -86,10 +84,22 @@ func TestCitations_TheThreeBareFilenameCases(t *testing.T) {
 			[]string{"docs/NOTE.md", "web/NOTE.md", "docs/OTHER.md"},
 			[]string{"docs/OTHER.md"}, answer)
 		c := only(t, cites)
-		assert.Equal(t, CitationAbsent, c.Status,
-			"the corpus holds two that end it, and the corpus is not what a name is resolved against")
-		assert.True(t, c.Fabricated)
-		assert.Contains(t, marked, "NOTE.md"+citationMarker)
+		assert.Equal(t, CitationAmbiguous, c.Status,
+			"two real documents end it; reading neither does not make the name a fabrication")
+		assert.Equal(t, []string{"docs/NOTE.md", "web/NOTE.md"}, c.Candidates)
+		assert.False(t, c.Fabricated)
+		assert.NotContains(t, marked, citationMarker)
+	})
+
+	t.Run("exactly one document carries that name and the run read none", func(t *testing.T) {
+		marked, cites := checked(t,
+			[]string{"docs/NOTE.md", "docs/OTHER.md"}, []string{"docs/OTHER.md"}, answer)
+		c := only(t, cites)
+		assert.Equal(t, "docs/NOTE.md", c.Path)
+		assert.Equal(t, "NOTE.md", c.Cited)
+		assert.Equal(t, CitationPresent, c.Status, "a real document the run did not open")
+		assert.False(t, c.Fabricated)
+		assert.NotContains(t, marked, citationMarker)
 	})
 
 	t.Run("nothing carries that name at all", func(t *testing.T) {
@@ -102,43 +112,45 @@ func TestCitations_TheThreeBareFilenameCases(t *testing.T) {
 	})
 }
 
-// TestCitations_AShortenedFilenameResolvesAgainstWhatWasServed covers a shortened name:
-// a corpus of dated report filenames, and an answer that read one of
-// them and wrote its name with the date dropped.
+// TestCitations_AShortenedFilenameResolvesAgainstTheProject covers a shortened name:
+// a corpus of dated report filenames, and an answer that wrote the name
+// of one of them with the date dropped.
 //
-// A short name is judged against the documents served to that answer, not against the whole
-// project: the model writes the short name itself, in plain ASCII, about what it was
-// served, and the extraction reports it faithfully. Exactly one served document ends
-// with the name, so the name is that document.
-func TestCitations_AShortenedFilenameResolvesAgainstWhatWasServed(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestCitations_AShortenedFilenameResolvesAgainstWhatWasServed")()
+// Such a name is written by the model itself, in plain ASCII. Resolving it only against
+// the documents the run opened would keep a real
+// document the run did not open `absent` — a false accusation. A name that identifies one
+// document of the project is that document: admitted if read, present_not_read if not.
+func TestCitations_AShortenedFilenameResolvesAgainstTheProject(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_AShortenedFilenameResolvesAgainstTheProject")()
 	const dated = "reports/2026-07-22-sample-00079.md"
-	marked, cites := checked(t,
-		[]string{dated, "reports/2026-07-22-sample-00075.md"},
-		[]string{dated},
+	layout := []string{dated, "reports/2026-07-22-sample-00075.md"}
+	marked, cites := checked(t, layout, []string{dated},
 		"The layout is recorded in thicket-note-009.md, which this run read.")
 	c := only(t, cites)
-	assert.Equal(t, dated, c.Path, "the document the run read that the name ends")
-	assert.Equal(t, "thicket-note-009.md", c.Cited, "and what the answer wrote")
+	assert.Equal(t, dated, c.Path)
+	assert.Equal(t, "thicket-note-009.md", c.Cited, "what the answer wrote is kept")
 	assert.Equal(t, CitationAdmitted, c.Status)
 	assert.False(t, c.Fabricated)
 	assert.NotContains(t, marked, citationMarker)
 
-	// The same name where the run did NOT read that document: the corpus holds it, the
-	// served set does not, and the name stays absent. This is the line the rule draws.
-	unread, unreadCites := checked(t,
-		[]string{dated, "reports/2026-07-22-sample-00075.md"},
+	// The document exists and the run did NOT read it: not a fabrication. This row must not
+	// assert `absent`, which was the defect.
+	unread, unreadCites := checked(t, layout,
 		[]string{"reports/2026-07-22-sample-00075.md"},
 		"The layout is recorded in thicket-note-009.md.")
 	uc := only(t, unreadCites)
-	assert.Equal(t, CitationAbsent, uc.Status, "the corpus is not searched by suffix")
-	assert.True(t, uc.Fabricated)
-	assert.Contains(t, unread, "thicket-note-009.md"+citationMarker)
+	assert.Equal(t, dated, uc.Path)
+	assert.Equal(t, CitationPresent, uc.Status, "a real document the run did not open")
+	assert.False(t, uc.Fabricated)
+	assert.NotContains(t, unread, citationMarker)
 
-	// The same answer written with the document's actual name is untouched.
-	whole, wholeCites := checked(t,
-		[]string{dated, "reports/2026-07-22-sample-00075.md"},
-		[]string{dated},
+	// A name that ends no document of the project is still a fabrication.
+	_, noneCites := checked(t, layout, []string{dated}, "See thicket-note-077.md.")
+	nc := only(t, noneCites)
+	assert.Equal(t, CitationAbsent, nc.Status)
+	assert.True(t, nc.Fabricated)
+
+	whole, wholeCites := checked(t, layout, []string{dated},
 		"The layout is recorded in "+dated+", which this run read.")
 	wc := only(t, wholeCites)
 	assert.Equal(t, CitationAdmitted, wc.Status)
@@ -147,48 +159,32 @@ func TestCitations_AShortenedFilenameResolvesAgainstWhatWasServed(t *testing.T) 
 	assert.NotContains(t, whole, citationMarker)
 }
 
-// TestCitations_APartOfANameIsNotTheName states the two widenings this case invites and
-// what each one costs, in one place, so the decision at corpusPath is checkable rather than
-// argued.
-//
-// Each row is a written name that stands in some part-of relation to a document the run
-// read, and each is `absent`. The rows differ in WHICH widening would absorb them, and that
-// is the point: there is no single rule to reject, there are two, and they fail for
-// different reasons.
-//
-//   - The directory near-miss is absorbed by a BASENAME match — which is refused because
-//     this row names no document.
-//   - The shortening is absorbed by a TAIL match. That match is
-//     bounded to the documents served to the answer, so the rows below are read-or-not:
-//     the corpus is never searched by tail, and `reports/progress/NOTE.md` is still not
-//     `reports/NOTE.md`.
-//   - The shared tail is a DIFFERENT document that a tail match swallows when the run read
-//     it. That cost is stated in the last test of this file rather than hidden.
-//
-// Each row is a name the SERVED set does not end, which is what keeps it absent.
+// TestCitations_APartOfANameIsNotTheName states what is NOT resolved: a name that ends
+// no document of the project, and a directory near-miss. A basename match is refused:
+// `reports/progress/NOTE.md` names no document there and must not become
+// `reports/NOTE.md`. Only a name that ENDS a document's whole path identifies it.
 func TestCitations_APartOfANameIsNotTheName(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_APartOfANameIsNotTheName")()
 	layout := []string{
-		"reports/2026-07-22-NOTE.md",
 		"reports/NOTE.md",
 		"reports/progress/OTHER.md",
 		"reports/release-notes.md",
 	}
 	for _, row := range []struct{ what, read, wrote string }{
 		{
-			what:  "a name shortened past its date prefix, the document not read",
-			read:  "reports/progress/OTHER.md",
-			wrote: "NOTE.md",
-		},
-		{
 			what:  "a real report cited under a directory it is not in",
 			read:  "reports/NOTE.md",
 			wrote: "reports/progress/NOTE.md",
 		},
 		{
-			what:  "a different document that ends the same way, not read",
+			what:  "the head of a name, not its tail",
 			read:  "reports/progress/OTHER.md",
-			wrote: "notes.md",
+			wrote: "reports/release.md",
+		},
+		{
+			what:  "a name that ends no document at all",
+			read:  "reports/progress/OTHER.md",
+			wrote: "missing-note.md",
 		},
 	} {
 		t.Run(row.what, func(t *testing.T) {
@@ -196,26 +192,35 @@ func TestCitations_APartOfANameIsNotTheName(t *testing.T) {
 				"See "+row.wrote+" for the layout.")
 			c := only(t, cites)
 			assert.Equal(t, row.wrote, c.Path, "the verdict names what the answer wrote")
-			assert.Equal(t, CitationAbsent, c.Status,
-				"no document stands at %q; the run read %q", row.wrote, row.read)
+			assert.Equal(t, CitationAbsent, c.Status, "no document of the project ends %q", row.wrote)
 			assert.True(t, c.Fabricated, "and the answer offered it as a source")
 			assert.Contains(t, marked, row.wrote+citationMarker)
 		})
 	}
 }
 
-// TestCitations_AServedDocumentThatEndsTheSameWayIsTheCostOfTheRule states what resolving
-// against the served set costs, so it is a pinned decision and not a surprise: `notes.md`
-// resolves to `reports/release-notes.md` when the run read that document and read no other
-// that ends it. Nothing in the name separates the two. Resolving against the WHOLE corpus
-// is refused, because there the run's having opened nothing makes it a guess; here the
-// document is one the answer was given, and a name that ends it is, of the candidates there
-// are, the likeliest meant.
-func TestCitations_AServedDocumentThatEndsTheSameWayIsTheCostOfTheRule(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestCitations_AServedDocumentThatEndsTheSameWayIsTheCostOfTheRule")()
-	_, cites := checked(t, []string{"reports/release-notes.md"},
-		[]string{"reports/release-notes.md"}, "See notes.md for the layout.")
+// TestCitations_AProjectDocumentThatEndsTheSameWayIsTheCostOfTheRule states what resolving
+// against the project costs, so it is a pinned decision and not a surprise: `notes.md`
+// identifies `reports/release-notes.md` when that is the only document ending so, whether or
+// not the run read it. Nothing in the name separates the two. The alternative calls a real
+// document a fabrication, which is worse. The wrong
+// answer here is a real document, `present_not_read` when unread and so not a claim that the
+// run saw it, and it is `ambiguous` the moment a second one exists.
+func TestCitations_AProjectDocumentThatEndsTheSameWayIsTheCostOfTheRule(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_AProjectDocumentThatEndsTheSameWayIsTheCostOfTheRule")()
+	_, cites := checked(t, []string{"reports/release-notes.md", "docs/other.md"},
+		[]string{"docs/other.md"}, "See notes.md for the layout.")
 	c := only(t, cites)
 	assert.Equal(t, "reports/release-notes.md", c.Path)
-	assert.Equal(t, CitationAdmitted, c.Status)
+	assert.Equal(t, "notes.md", c.Cited)
+	assert.Equal(t, CitationPresent, c.Status)
+	assert.False(t, c.Fabricated)
+
+	_, read := checked(t, []string{"reports/release-notes.md"},
+		[]string{"reports/release-notes.md"}, "See notes.md for the layout.")
+	assert.Equal(t, CitationAdmitted, only(t, read).Status)
+
+	_, two := checked(t, []string{"reports/release-notes.md", "docs/design-notes.md", "docs/other.md"},
+		[]string{"docs/other.md"}, "See notes.md for the layout.")
+	assert.Equal(t, CitationAmbiguous, only(t, two).Status)
 }
