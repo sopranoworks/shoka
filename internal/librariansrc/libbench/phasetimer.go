@@ -32,7 +32,6 @@ package libbench
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
@@ -279,7 +278,6 @@ var (
 	_ librarian.LexicalCoverage       = (*timedCorpus)(nil)
 	_ librarian.LexicalCoverageWindow = (*timedCorpus)(nil)
 	_ librarian.IndexShortfall        = (*timedCorpus)(nil)
-	_ librarian.DocumentSet           = (*timedCorpus)(nil)
 )
 
 type timedCorpus struct {
@@ -310,15 +308,10 @@ func (c *timedCorpus) SearchReading(ctx context.Context, q string, limit, places
 	return hits, read, err
 }
 
-// ProjectDocuments forwards librarian.DocumentSet. A wrapper that dropped it would make the
-// citation check list the project directory by directory instead of asking the store, and a
-// wrapper around a corpus without it can say only that the set is not known.
+// ProjectDocuments forwards the port's document set. It is part of librarian.Corpus, so a
+// wrapper that did not supply it would not compile.
 func (c *timedCorpus) ProjectDocuments(ctx context.Context) ([]string, error) {
-	ds, ok := c.inner.(librarian.DocumentSet)
-	if !ok {
-		return nil, errors.New("the wrapped corpus cannot give the project's documents")
-	}
-	return ds.ProjectDocuments(ctx)
+	return c.inner.ProjectDocuments(ctx)
 }
 
 func (c *timedCorpus) Read(ctx context.Context, path string, offset, limit int) ([]byte, error) {

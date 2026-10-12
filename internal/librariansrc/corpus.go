@@ -323,7 +323,6 @@ var (
 	_ librarian.Corpus         = (*Corpus)(nil)
 	_ librarian.ReadingCorpus  = (*Corpus)(nil)
 	_ librarian.IndexShortfall = (*Corpus)(nil)
-	_ librarian.DocumentSet    = (*Corpus)(nil)
 )
 
 // Search returns the project's best matches for a query, ranked across BOTH the
@@ -593,7 +592,7 @@ func (c *Corpus) Read(_ context.Context, path string, offset, limit int) ([]byte
 	return []byte(librarian.SliceLines(content, offset, limit)), nil
 }
 
-// ProjectDocuments implements librarian.DocumentSet from the store's own set.
+// ProjectDocuments is librarian.Corpus's set, from the store's own catalog.
 func (c *Corpus) ProjectDocuments(_ context.Context) ([]string, error) {
 	return c.store.ProjectDocuments(c.namespace, c.project)
 }

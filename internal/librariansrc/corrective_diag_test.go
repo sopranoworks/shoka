@@ -537,3 +537,6 @@ func TestCorrectiveSynthesis(t *testing.T) {
 	}
 	t.Logf("\ncaptures written under %s", outDir)
 }
+
+// ProjectDocuments: this stand-in's project holds no documents.
+func (c *pinnedCorpus) ProjectDocuments(context.Context) ([]string, error) { return nil, nil }

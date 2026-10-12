@@ -197,14 +197,11 @@ type Corpus interface {
 	Search(ctx context.Context, query string, limit int) ([]Hit, error)
 	Read(ctx context.Context, path string, offset, limit int) ([]byte, error)
 	List(ctx context.Context, dir string) ([]Entry, error)
-}
-
-// DocumentSet is a Corpus that can say, whole, which documents the project holds. The citation
-// check resolves a name written without its head against it. It is optional: a corpus that does
-// not implement it is listed directory by directory, which is the same set read more slowly.
-type DocumentSet interface {
-	// ProjectDocuments is every document of the project, as paths from its root. An error
-	// means the set is not known, never that it is empty.
+	// ProjectDocuments is every document of the project, whole, as paths from its root. The
+	// citation check resolves a name written without its head against it, so it is part of the
+	// port and not an optional capability: a corpus or a wrapper that does not supply it does
+	// not compile, and cannot silently fall back to listing the tree. An error means the set
+	// is not known, never that it is empty; the check then reports `unresolved`, not `absent`.
 	ProjectDocuments(ctx context.Context) ([]string, error)
 }
 
@@ -354,6 +351,34 @@ func (c *fsCorpus) List(_ context.Context, dir string) ([]Entry, error) {
 	out := make([]Entry, 0, len(entries))
 	for _, e := range entries {
 		out = append(out, Entry{Name: e.Name(), IsDir: e.IsDir()})
+	}
+	return out, nil
+}
+
+// ProjectDocuments is the files under the root. The built-in filesystem corpus has no catalog;
+// its set IS its tree, so this is a walk — unbounded, and an error if any directory cannot be
+// read. Symlinks are not followed (WalkDir does not).
+func (c *fsCorpus) ProjectDocuments(ctx context.Context) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(c.root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		if d.IsDir() || !d.Type().IsRegular() {
+			return nil
+		}
+		rel, rerr := filepath.Rel(c.root, p)
+		if rerr != nil {
+			return rerr
+		}
+		out = append(out, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }

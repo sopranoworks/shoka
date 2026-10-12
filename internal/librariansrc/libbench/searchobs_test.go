@@ -29,7 +29,10 @@ func TestSearchObserver_ForwardsEveryOptionalCapability(t *testing.T) {
 
 // stubCorpus returns a fixed hit list, so the observer's bookkeeping is the only thing under
 // test.
-type stubCorpus struct{ paths [][]string }
+type stubCorpus struct {
+	paths [][]string
+	docs  []string // the project's set, for the wrappers' forwarding pin
+}
 
 func (s *stubCorpus) Search(_ context.Context, _ string, _ int) ([]librarian.Hit, error) {
 	if len(s.paths) == 0 {
@@ -86,4 +89,25 @@ func TestSearchObserver_RecordsEachSearchsQueryAndRanks(t *testing.T) {
 	// exactly these values.
 	require.Equal(t, 1, o.bestRank("complement"))
 	require.Equal(t, 3, o.searchCount())
+}
+
+func (c *stubCorpus) ProjectDocuments(context.Context) ([]string, error) { return c.docs, nil }
+
+// TestEveryWrapperOnTheProductionPathSuppliesTheProjectSet pins, by behaviour, what the port
+// already enforces at compile time: the project's document set is part of librarian.Corpus, and
+// the two wrappers the bench puts around the production corpus hand back the INNER corpus's
+// set, not an empty one. The citation check resolves a written name against it; a wrapper that
+// answered with nothing would turn every shortened name into an absence.
+func TestEveryWrapperOnTheProductionPathSuppliesTheProjectSet(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryWrapperOnTheProductionPathSuppliesTheProjectSet")()
+	want := []string{"reports/2026-07-22-gityard-note-009.md", "reports/x.md"}
+	inner := &stubCorpus{docs: want}
+	for name, c := range map[string]librarian.Corpus{
+		"searchObserver": newSearchObserver(inner, nil, "ns", "proj"),
+		"timedCorpus":    &timedCorpus{inner: inner, rec: newPhaseRecorder()},
+	} {
+		got, err := c.ProjectDocuments(context.Background())
+		require.NoError(t, err, name)
+		require.Equal(t, want, got, name)
+	}
 }
