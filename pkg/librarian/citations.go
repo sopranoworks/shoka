@@ -56,8 +56,10 @@ import (
 // The repair that suggests itself is to match by basename, and it is the wrong one. It
 // would report `reports/progress/<slug>.md` — the second of the two 2026-08-05
 // fabrications, a real report cited under the wrong directory — as a citation of a document
-// the run read, which is precisely the class this check exists to catch. So the match stays
-// exact, a name that stands at no path stays `absent`, and the residue above is stated
+// the run read, which is precisely the class this check exists to catch. So the match on a
+// path stays exact. A name that stands at no path and ends the whole path of project
+// documents is resolved by that tail alone (2026-10-13; see verifyCitations): a
+// basename or directory near-miss is still `absent`, and the residue above is stated
 // rather than traded for a worse one. TestCitations_TheMatchIsExactAndNotByBasename pins
 // that, with this reason attached.
 
@@ -80,8 +82,8 @@ const (
 	// reach a caller as a citation.
 	CitationAbsent CitationStatus = "absent"
 	// CitationAmbiguous: the name as written stands at no path of the project, and more than
-	// one document THIS answer was served ends with it (2026-10-13). Candidates names them.
-	// It is not a fabrication: the name leads to documents the run read, and which of them
+	// one document of the project ends with it (2026-10-13). Candidates names them.
+	// It is not a fabrication: the name leads to real documents, and which of them
 	// the answer meant is the one thing it did not say.
 	CitationAmbiguous CitationStatus = "ambiguous"
 )
@@ -89,14 +91,14 @@ const (
 // Citation is one path found in the answer text, with what checking it established.
 type Citation struct {
 	// Path is the document the citation names. When the answer wrote a name that stands at
-	// no path of the project but ends exactly one document the run was served, it is THAT
+	// no path of the project but ends exactly one document of the project, it is THAT
 	// document's path and Cited holds what was written (2026-10-13).
 	Path   string         `json:"path"`
 	Status CitationStatus `json:"status"`
 	// Cited is the name as the answer wrote it, set only when it resolved to a different
-	// path by ending a single served document.
+	// path by ending a single document of the project.
 	Cited string `json:"cited,omitempty"`
-	// Candidates are the served documents an ambiguous name ends, sorted.
+	// Candidates are the documents of the project an ambiguous name ends, sorted.
 	Candidates []string `json:"candidates,omitempty"`
 	// Fabricated reports that the answer OFFERED this path as a source in its own
 	// voice and this project holds no such document.
@@ -360,6 +362,7 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 		cited = cited[:maxCheckedCitations]
 	}
 
+	var projectDocs []string
 	cites := make([]Citation, 0, len(cited))
 	absentPath := make(map[int]bool, len(cited))
 	for i := range cited {
@@ -377,19 +380,29 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 					st = CitationPresent
 				}
 			}
-			// A name that stands at no path of the project is resolved against what THIS
-			// answer was served, and nothing wider (2026-10-13). A model writes
-			// `note-009.md` for `reports/2026-07-22-gityard-note-009.md` as it writes
-			// `a, b through c`, and the document it read is the one it meant. The corpus is
-			// never searched by suffix, basename or tail: that is the widening
-			// TestCitations_TheMatchIsExactAndNotByBasename refuses, and the served set is
-			// the only place a name's tail can be asked about without making `notes.md`
-			// into `release-notes.md` of a project the run never opened.
+			// A name that stands at no path of the project is resolved against the
+			// PROJECT'S documents (2026-10-13, withdrawing the first 2026-10-13 restriction to
+			// what the run opened). A model writes `note-009.md` for
+			// `reports/2026-07-22-gityard-note-009.md` as it writes `a, b through c`, and a
+			// real document the run did not open is `present_not_read`, never `absent`.
+			//
+			// The two costs, stated. A project-wide tail match can name the wrong real
+			// document: `notes.md` identifies `release-notes.md` when that is the only
+			// document ending so, and the answer is credited with a source it may not have
+			// meant (pinned by TestCitations_AProjectDocumentThatEndsTheSameWayIsTheCostOfTheRule).
+			// An opened-only match calls a real document a fabrication, a false accusation
+			// and not an imprecision. The first is chosen: its wrong answer is still a
+			// document that exists, and is `ambiguous` the moment two do.
 			if st == CitationAbsent {
-				switch m := prov.servedEndingWith(p); len(m) {
+				switch m := projectEndingWith(ctx, c, g, p, &projectDocs); len(m) {
 				case 0:
 				case 1:
-					wrote, p, st = p, m[0], CitationAdmitted
+					wrote, p = p, m[0]
+					if prov.Holds(p) {
+						st = CitationAdmitted
+					} else {
+						st = CitationPresent
+					}
 				default:
 					st, candidates = CitationAmbiguous, m
 				}
@@ -433,9 +446,9 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 	}
 	if len(ambiguous) > 0 {
 		sort.Strings(ambiguous)
-		// Not marked in the prose: each candidate is a document the run read. Recorded,
+		// Not marked in the prose: each candidate is a document of the project. Recorded,
 		// because the name does not say which of them the answer meant.
-		log.Warn("librarian: the answer cited a name that ends several documents it read",
+		log.Warn("librarian: the answer cited a name that ends several documents of the project",
 			slog.String("paths", strings.Join(ambiguous, "; ")))
 	}
 	if len(invented) > 0 {
@@ -513,4 +526,54 @@ func CitationSummary(cites []Citation) string {
 		parts = append(parts, fmt.Sprintf("%s=%s", c.Path, c.Status))
 	}
 	return strings.Join(parts, " ")
+}
+
+// maxProjectWalk bounds the entries one answer's tail resolution lists.
+const maxProjectWalk = 50000
+
+// projectEndingWith is the documents of the project whose path ends with name, sorted, never
+// name itself. It walks the corpus once per answer (memo) through the same guard the tools
+// use; a walk cut by the bound answers from what it listed.
+func projectEndingWith(ctx context.Context, c Corpus, g *Guard, name string, memo *[]string) []string {
+	if name == "" {
+		return nil
+	}
+	if *memo == nil {
+		*memo = []string{}
+		n := 0
+		var walk func(dir string)
+		walk = func(dir string) {
+			if n >= maxProjectWalk || ctx.Err() != nil {
+				return
+			}
+			entries, err := c.List(ctx, dir)
+			if err != nil {
+				return
+			}
+			for _, e := range entries {
+				n++
+				rel := e.Name
+				if dir != "." && dir != "" {
+					rel = dir + "/" + e.Name
+				}
+				if _, _, gerr := g.Resolve(rel, e.IsDir); gerr != nil {
+					continue
+				}
+				if e.IsDir {
+					walk(rel)
+				} else {
+					*memo = append(*memo, rel)
+				}
+			}
+		}
+		walk(".")
+	}
+	var out []string
+	for _, d := range *memo {
+		if d != name && strings.HasSuffix(d, name) {
+			out = append(out, d)
+		}
+	}
+	sort.Strings(out)
+	return out
 }

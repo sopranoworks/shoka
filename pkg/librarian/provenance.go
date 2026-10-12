@@ -2,7 +2,6 @@ package librarian
 
 import (
 	"path"
-	"sort"
 	"strings"
 	"sync"
 	"unicode"
@@ -358,27 +357,6 @@ func (p *Provenance) Served(docPath string) []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.served[corpusPath(docPath)]
-}
-
-// servedEndingWith is the documents this run admitted whose path ends with name, sorted.
-//
-// The only suffix match in the citation check, and it is bounded by what the answer was
-// served: a name is never asked of the corpus this way (2026-10-13). A path equal to name is
-// not a match here — that is Holds', and the caller asks it first.
-func (p *Provenance) servedEndingWith(name string) []string {
-	if p == nil || name == "" {
-		return nil
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var out []string
-	for _, d := range p.docs {
-		if d.Path != name && strings.HasSuffix(d.Path, name) {
-			out = append(out, d.Path)
-		}
-	}
-	sort.Strings(out)
-	return out
 }
 
 // record stores where each occurrence of a cited path stood.

@@ -48,14 +48,18 @@ func loadShortNameDraw(t *testing.T, name string) shortNameDraw {
 
 func TestWhoseShortName_TheModelWroteItShort(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestWhoseShortName_TheModelWroteItShort")()
+	const n009 = "reports/2026-07-22-gityard-note-009.md"
 	for _, row := range []struct {
 		fixture, short string // short: the token the run recorded as absent
-		resolvesTo     string // the served document it now resolves to, "" when none was served
+		path           string // the document it now identifies, "" when none
+		status         librarian.CitationStatus
 	}{
-		{"draw-note-009", "note-009.md", "reports/2026-07-22-gityard-note-009.md"},
-		{"draw-gityard-note-009", "gityard-note-009.md", ""},
-		{"draw-gityard-note-009-b", "gityard-note-009.md", ""},
-		{"draw-note-00X", "reports/2026-07-22-gityard-note-00X.md", ""}, // a placeholder, not a shortening
+		{"draw-note-009", "note-009.md", n009, librarian.CitationAdmitted}, // the run read it
+		// The document exists and the run did not open it: present_not_read, not a fabrication.
+		{"draw-gityard-note-009", "gityard-note-009.md", n009, librarian.CitationPresent},
+		{"draw-gityard-note-009-b", "gityard-note-009.md", n009, librarian.CitationPresent},
+		// A placeholder digit, not a shortening: no such document.
+		{"draw-note-00X", "reports/2026-07-22-gityard-note-00X.md", "", librarian.CitationAbsent},
 	} {
 		t.Run(row.fixture, func(t *testing.T) {
 			d := loadShortNameDraw(t, row.fixture)
@@ -86,14 +90,12 @@ func TestWhoseShortName_TheModelWroteItShort(t *testing.T) {
 				}
 			}
 			require.NotNil(t, got, "the replay cites it: %s", librarian.CitationSummary(res.Citations))
-			if row.resolvesTo != "" {
-				assert.Equal(t, row.resolvesTo, got.Path)
-				assert.Equal(t, librarian.CitationAdmitted, got.Status)
+			assert.Equal(t, row.status, got.Status)
+			if row.path != "" {
+				assert.Equal(t, row.path, got.Path)
 				assert.False(t, got.Fabricated)
 				assert.NotContains(t, res.Answer, librarian.CitationMarker())
 			} else {
-				assert.Equal(t, librarian.CitationAbsent, got.Status,
-					"the run did not read a document that ends %q", row.short)
 				assert.True(t, got.Fabricated)
 			}
 		})

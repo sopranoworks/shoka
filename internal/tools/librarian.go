@@ -80,11 +80,12 @@ type AskTheLibrarianOutput struct {
 	//   admitted         — the document was read into this answer's transcript
 	//   present_not_read — the document is in the project, but was not read here
 	//   absent           — no such document in the project
-	//   ambiguous        — the name stands at no path, and several documents served to
-	//                      this answer end with it (Candidates lists them)
+	//   ambiguous        — the name stands at no path, and several documents of the
+	//                      project end with it (Candidates lists them)
 	//
-	// A name that stands at no path and ends exactly one served document is that
-	// document: Path is its path, Cited is what the answer wrote, and Status is admitted.
+	// A name that stands at no path and ends exactly one document of the project is
+	// that document: Path is its path, Cited is what the answer wrote, and Status is
+	// admitted if the run read it and present_not_read if not.
 	//
 	// Fabricated is the narrower fact and the one to branch on: the answer OFFERED
 	// this path as a source in its own voice and the project holds no such document.
