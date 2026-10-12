@@ -261,3 +261,12 @@ func (o *onlyUnwindowed) List(ctx context.Context, d string) ([]Entry, error) {
 	return o.c.List(ctx, d)
 }
 func (o *onlyUnwindowed) CoverageOfLastSearch() SearchCoverage { return o.c.CoverageOfLastSearch() }
+
+// ProjectDocuments: this stand-in's project holds no documents.
+func (c *covCorpus) ProjectDocuments(context.Context) ([]string, error) { return nil, nil }
+
+// ProjectDocuments: this stand-in's project holds no documents.
+func (c *plainCoverageless) ProjectDocuments(context.Context) ([]string, error) { return nil, nil }
+
+// ProjectDocuments: this stand-in's project holds no documents.
+func (c *onlyUnwindowed) ProjectDocuments(context.Context) ([]string, error) { return nil, nil }

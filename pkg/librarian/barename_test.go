@@ -235,22 +235,38 @@ func TestCitations_AProjectDocumentThatEndsTheSameWayIsTheCostOfTheRule(t *testi
 	assert.Equal(t, CitationAmbiguous, only(t, two).Status)
 }
 
-// failingList is a corpus whose listing fails partway: the project's set cannot be read in
-// full, and a name that ends no document SEEN must not be reported as one that ends none.
-type failingList struct{ Corpus }
+// unreadableSet is a corpus whose document set cannot be read: the project's documents are not
+// known, and a name that ends no document SEEN must not be reported as one that ends none.
+type unreadableSet struct{ Corpus }
 
-func (failingList) List(context.Context, string) ([]Entry, error) {
-	return nil, errors.New("listing unavailable")
+func (unreadableSet) ProjectDocuments(context.Context) ([]string, error) {
+	return nil, errors.New("document set unavailable")
 }
 
 func TestCitations_ASetThatCannotBeReadInFullIsNotAnAbsence(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_ASetThatCannotBeReadInFullIsNotAnAbsence")()
 	c, g, _ := citationCorpus(t)
 	prov := admitting("backlog.md")
-	marked, cites := verifyCitations(context.Background(), failingList{c}, g,
+	marked, cites := verifyCitations(context.Background(), unreadableSet{c}, g,
 		"See missing-note.md for it.", prov, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	got := only(t, cites)
 	assert.Equal(t, CitationUnresolved, got.Status)
 	assert.False(t, got.Fabricated, "a search that stopped is not an accusation")
 	assert.NotContains(t, marked, citationMarker)
+}
+
+// TestFSCorpus_ProjectDocumentsIsTheWholeTree: the built-in corpus has no catalog, so its set
+// is its tree — the one place a walk remains, because there is nothing else to ask. It is
+// whole and unbounded.
+func TestFSCorpus_ProjectDocumentsIsTheWholeTree(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFSCorpus_ProjectDocumentsIsTheWholeTree")()
+	c, _, _ := citationCorpus(t)
+	got, err := c.ProjectDocuments(context.Background())
+	assert.NoError(t, err)
+	assert.ElementsMatch(t, []string{
+		"reports/2026-06-12-b60-remove-dead-sse-leftovers-complete.md",
+		"reports/2026-07-22-unify-order-id-minting-complete.md",
+		"directives/2026-07-22-unify-order-id-minting.md",
+		"backlog.md",
+	}, got)
 }

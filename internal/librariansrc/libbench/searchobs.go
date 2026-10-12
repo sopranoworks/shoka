@@ -2,7 +2,6 @@ package libbench
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
@@ -107,7 +106,6 @@ var (
 	_ librarian.Corpus                = (*searchObserver)(nil)
 	_ librarian.IndexShortfall        = (*searchObserver)(nil)
 	_ librarian.ReadingCorpus         = (*searchObserver)(nil)
-	_ librarian.DocumentSet           = (*searchObserver)(nil)
 	_ librarian.LexicalCoverage       = (*searchObserver)(nil)
 	_ librarian.LexicalCoverageWindow = (*searchObserver)(nil)
 )
@@ -249,15 +247,10 @@ func (o *searchObserver) List(ctx context.Context, dir string) ([]librarian.Entr
 	return o.inner.List(ctx, dir)
 }
 
-// ProjectDocuments forwards librarian.DocumentSet. A wrapper that dropped it would make the
-// citation check list the project directory by directory instead of asking the store, and a
-// wrapper around a corpus without it can say only that the set is not known.
+// ProjectDocuments forwards the port's document set. It is part of librarian.Corpus, so a
+// wrapper that did not supply it would not compile.
 func (o *searchObserver) ProjectDocuments(ctx context.Context) ([]string, error) {
-	ds, ok := o.inner.(librarian.DocumentSet)
-	if !ok {
-		return nil, errors.New("the wrapped corpus cannot give the project's documents")
-	}
-	return ds.ProjectDocuments(ctx)
+	return o.inner.ProjectDocuments(ctx)
 }
 
 // CoverageOfLastSearch forwards librarian.LexicalCoverage.

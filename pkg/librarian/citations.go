@@ -562,16 +562,24 @@ type projectDocs struct {
 }
 
 // endingWith is the documents of the project whose path ends with name, sorted, never name
-// itself. The set comes from the corpus when it can give it whole (DocumentSet), and otherwise
-// from listing every directory under the guard. Either way it is the whole set or an error:
-// there is no bound, and a listing that fails is returned as the error, not as a shorter set.
+// itself. The set is the corpus's own (Corpus.ProjectDocuments), whole: there is no bound, and
+// a set that could not be read is returned as the error, not as a shorter set.
 func (pd *projectDocs) endingWith(ctx context.Context, c Corpus, g *Guard, name string) ([]string, error) {
 	if name == "" {
 		return nil, nil
 	}
 	if !pd.done {
 		pd.done = true
-		pd.docs, pd.err = projectDocuments(ctx, c, g)
+		var all []string
+		if all, pd.err = c.ProjectDocuments(ctx); pd.err == nil {
+			// The same guard the tools use: an ignored or escaping path is not a document
+			// the librarian could have cited.
+			for _, d := range all {
+				if _, _, err := g.Resolve(d, false); err == nil {
+					pd.docs = append(pd.docs, d)
+				}
+			}
+		}
 	}
 	if pd.err != nil {
 		return nil, pd.err
@@ -583,54 +591,5 @@ func (pd *projectDocs) endingWith(ctx context.Context, c Corpus, g *Guard, name 
 		}
 	}
 	sort.Strings(out)
-	return out, nil
-}
-
-func projectDocuments(ctx context.Context, c Corpus, g *Guard) ([]string, error) {
-	var all []string
-	if ds, ok := c.(DocumentSet); ok {
-		var err error
-		if all, err = ds.ProjectDocuments(ctx); err != nil {
-			return nil, err
-		}
-	} else {
-		var walk func(dir string) error
-		walk = func(dir string) error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			entries, err := c.List(ctx, dir)
-			if err != nil {
-				return fmt.Errorf("listing %q: %w", dir, err)
-			}
-			for _, e := range entries {
-				rel := e.Name
-				if dir != "." && dir != "" {
-					rel = dir + "/" + e.Name
-				}
-				if _, _, gerr := g.Resolve(rel, e.IsDir); gerr != nil {
-					continue
-				}
-				if e.IsDir {
-					if err := walk(rel); err != nil {
-						return err
-					}
-				} else {
-					all = append(all, rel)
-				}
-			}
-			return nil
-		}
-		if err := walk("."); err != nil {
-			return nil, err
-		}
-		return all, nil
-	}
-	out := all[:0:0]
-	for _, d := range all {
-		if _, _, err := g.Resolve(d, false); err == nil {
-			out = append(out, d)
-		}
-	}
 	return out, nil
 }

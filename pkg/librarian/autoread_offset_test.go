@@ -111,3 +111,6 @@ func TestAutoRead_DocumentThatFitsIsKeptWholeEvenWithAnOffset(t *testing.T) {
 	require.Len(t, c.reads, 1, "one whole read; no seek, no head re-read")
 	assert.Equal(t, 0, c.reads[0].Offset)
 }
+
+// ProjectDocuments: this stand-in's project holds no documents.
+func (c *offsetCorpus) ProjectDocuments(context.Context) ([]string, error) { return nil, nil }

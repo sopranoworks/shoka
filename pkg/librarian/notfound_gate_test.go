@@ -458,3 +458,20 @@ func TestGate_AnAbsentWordAmongSearchesThatReturnedDocumentsDoesNotDecline(t *te
 		assert.Zero(t, cv.Covered, "search %d holds none of the query's terms", i)
 	}
 }
+
+// ProjectDocuments: this stand-in's project holds no documents.
+func (c *wanderingCorpus) ProjectDocuments(context.Context) ([]string, error) { return nil, nil }
+
+// ProjectDocuments forwards: the port requires it, and a wrapper cannot drop it.
+func (c forgetfulWrapper) ProjectDocuments(ctx context.Context) ([]string, error) {
+	return c.inner.ProjectDocuments(ctx)
+}
+
+// ProjectDocuments: this stand-in's project holds no documents.
+func (c *barrenCorpus) ProjectDocuments(context.Context) ([]string, error) { return nil, nil }
+
+// ProjectDocuments: this stand-in's project holds no documents.
+func (c *recoveringCorpus) ProjectDocuments(context.Context) ([]string, error) { return nil, nil }
+
+// ProjectDocuments: this stand-in's project holds no documents.
+func (c *mixedCorpus) ProjectDocuments(context.Context) ([]string, error) { return nil, nil }
