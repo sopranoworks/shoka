@@ -1332,13 +1332,16 @@ Apply to every tool unless noted:
     Resolution against the **project** is exact — a basename or tail is never
     matched there, so a path naming a real document under the wrong directory is
     `absent`, and a bare name that several documents share resolves to none of
-    them unless the answer was served them (below). The
+    them (below). The
     `answer` text always keeps the spelling the model wrote.
-    A name that stands at no path of the project is resolved against the documents
-    served to *this* answer and nothing wider: exactly one served document whose path
-    ends with it makes the citation that document (`path` is its path, `cited` is what
-    the answer wrote, `status` is `admitted`); more than one makes it `ambiguous`, with
-    `candidates` listing them sorted; none leaves it `absent`.
+    A name that stands at no path of the project is resolved against the project's
+    documents by the tail of their whole path: exactly one document ending with it
+    makes the citation that document (`path` is its path, `cited` is what the answer
+    wrote, `status` is `admitted` if the run read it, `present_not_read` if not);
+    more than one makes it `ambiguous`, with `candidates` listing them sorted; none
+    leaves it `absent`. A real document is therefore never reported `absent`. The
+    cost: a name such as `notes.md` identifies `release-notes.md` when that is the
+    only document ending so.
   - `kind` (string) — the classification when the call did not produce a clean
     answer: `ready | model_not_found | auth_failed | unreachable | misconfigured |
     empty_answer`.

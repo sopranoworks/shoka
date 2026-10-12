@@ -193,57 +193,47 @@ func TestProvenance_ADocumentIsTheSameDocumentHoweverItWasAskedFor(t *testing.T)
 // TestCitations_ANameThatFitsSeveralResolvesToNone is §1 of the directive, measured.
 //
 // A project holding docs/README.md and web/README.md, and an answer that writes README.md:
-// there is no document AT that path. With neither read it is `absent`. Since 2026-10-13 it
-// is resolved against what the run was served: with one read it is that one, with both read
-// it is `ambiguous` and names both sorted, so there is still no first-match, no last-match
-// and NO ITERATION ORDER for the verdict to depend on.
+// there is no document AT that path. Since 2026-10-13 (second ruling) it is resolved against
+// the PROJECT whatever the run read: two documents end it, so it is `ambiguous` and names
+// both sorted, so there is still no first-match, no last-match and NO ITERATION ORDER for the
+// verdict to depend on. What the run read changes nothing here; it is not a tie-break.
 func TestCitations_ANameThatFitsSeveralResolvesToNone(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_ANameThatFitsSeveralResolvesToNone")()
 	layout := []string{"docs/README.md", "web/README.md"}
 	const answer = "The procedure is in README.md here."
 
-	noneRead, a := checked(t, layout, []string{"docs/OTHER.md"}, answer)
-	oneRead, b := checked(t, layout, []string{"docs/README.md"}, answer)
-	bothRead, c := checked(t, layout, []string{"docs/README.md", "web/README.md"}, answer)
-
-	ca, cb, cc := only(t, a), only(t, b), only(t, c)
-	assert.Equal(t, CitationAbsent, ca.Status, "this project holds no document at README.md")
-	assert.True(t, ca.Fabricated, "and the answer offered it as a source in its own voice")
-	assert.Contains(t, noneRead, "README.md"+citationMarker)
-
-	assert.Equal(t, CitationAdmitted, cb.Status, "one served document ends the name")
-	assert.Equal(t, "docs/README.md", cb.Path)
-	assert.NotContains(t, oneRead, citationMarker)
-
-	assert.Equal(t, CitationAmbiguous, cc.Status, "two served documents end it")
-	assert.Equal(t, []string{"docs/README.md", "web/README.md"}, cc.Candidates)
-	assert.False(t, cc.Fabricated)
-	assert.NotContains(t, bothRead, citationMarker)
+	for name, read := range map[string][]string{
+		"none": {"docs/OTHER.md"},
+		"one":  {"docs/README.md"},
+		"both": {"docs/README.md", "web/README.md"},
+	} {
+		marked, cites := checked(t, layout, read, answer)
+		c := only(t, cites)
+		assert.Equal(t, CitationAmbiguous, c.Status, "run read %s", name)
+		assert.Equal(t, []string{"docs/README.md", "web/README.md"}, c.Candidates, "run read %s", name)
+		assert.False(t, c.Fabricated, "run read %s", name)
+		assert.NotContains(t, marked, citationMarker, "run read %s", name)
+	}
 }
 
-// TestCitations_TheCheckDoesNotFailOpenOnAName is §1a, and it does not say what §1a
-// predicted.
-//
-// §1a expects two same-named documents to ABSORB a reference to a third one outside the
-// project, and a unique basename to catch it. Measured, the opposite holds, because the
-// match is exact and a basename is never consulted: the two-same-named layout CATCHES the
-// reference, and the layout that lets it through is the one with a document sitting at
-// exactly the path the answer wrote.
-//
-// Both halves are quoted here because that residue is real and is not fixable by looking
-// harder at the answer: when a token resolves exactly and the model meant another document
-// of the same name elsewhere, nothing in the answer settles it. What §1a requires is that
-// the check never report a name it CANNOT resolve as a citation of a document the run read,
-// and the first half is that requirement.
+// TestCitations_TheCheckDoesNotFailOpenOnAName is §1a. A name that fits two documents is
+// ambiguous, never admitted as one the run read, and a name that fits none is caught.
 func TestCitations_TheCheckDoesNotFailOpenOnAName(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestCitations_TheCheckDoesNotFailOpenOnAName")()
 	const answer = "The procedure is in README.md here."
 
-	// The name fits two documents the project holds and the run read neither.
-	marked, cites := checked(t, []string{"docs/README.md", "web/README.md", "docs/OTHER.md"}, []string{"docs/OTHER.md"}, answer)
+	// The name fits two documents the project holds and the run read neither: it is not
+	// admitted (the run read neither), and it is not a fabrication (both exist).
+	_, cites := checked(t, []string{"docs/README.md", "web/README.md", "docs/OTHER.md"}, []string{"docs/OTHER.md"}, answer)
 	c := only(t, cites)
-	assert.Equal(t, CitationAbsent, c.Status, "no document stands at the path the answer wrote")
-	assert.True(t, c.Fabricated)
+	assert.Equal(t, CitationAmbiguous, c.Status)
+	assert.False(t, c.Fabricated)
+
+	// A name no document of the project ends is caught.
+	marked, gone := checked(t, []string{"docs/OTHER.md"}, []string{"docs/OTHER.md"}, answer)
+	g := only(t, gone)
+	assert.Equal(t, CitationAbsent, g.Status)
+	assert.True(t, g.Fabricated)
 	assert.Contains(t, marked, citationMarker, "and the reader is told")
 
 	// The same answer where a document DOES stand at that path, and the run read it.
