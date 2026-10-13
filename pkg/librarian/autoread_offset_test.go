@@ -112,5 +112,5 @@ func TestAutoRead_DocumentThatFitsIsKeptWholeEvenWithAnOffset(t *testing.T) {
 	assert.Equal(t, 0, c.reads[0].Offset)
 }
 
-// ProjectDocuments: this stand-in's project holds no documents.
-func (c *offsetCorpus) ProjectDocuments(context.Context) ([]string, error) { return nil, nil }
+// Identify: this stand-in's project holds no documents.
+func (c *offsetCorpus) Identify(context.Context, string, Hints) ([]string, error) { return nil, nil }

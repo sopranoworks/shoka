@@ -235,12 +235,13 @@ func TestCitations_AProjectDocumentThatEndsTheSameWayIsTheCostOfTheRule(t *testi
 	assert.Equal(t, CitationAmbiguous, only(t, two).Status)
 }
 
-// unreadableSet is a corpus whose document set cannot be read: the project's documents are not
-// known, and a name that ends no document SEEN must not be reported as one that ends none.
+// unreadableSet is a corpus that cannot answer which documents a name identifies: whether a
+// document ends with it is not known, and a name that ends no document SEEN must not be
+// reported as one that ends none.
 type unreadableSet struct{ Corpus }
 
-func (unreadableSet) ProjectDocuments(context.Context) ([]string, error) {
-	return nil, errors.New("document set unavailable")
+func (unreadableSet) Identify(context.Context, string, Hints) ([]string, error) {
+	return nil, errors.New("the question could not be answered")
 }
 
 func TestCitations_ASetThatCannotBeReadInFullIsNotAnAbsence(t *testing.T) {
@@ -255,18 +256,90 @@ func TestCitations_ASetThatCannotBeReadInFullIsNotAnAbsence(t *testing.T) {
 	assert.NotContains(t, marked, citationMarker)
 }
 
-// TestFSCorpus_ProjectDocumentsIsTheWholeTree: the built-in corpus has no catalog, so its set
-// is its tree — the one place a walk remains, because there is nothing else to ask. It is
-// whole and unbounded.
-func TestFSCorpus_ProjectDocumentsIsTheWholeTree(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestFSCorpus_ProjectDocumentsIsTheWholeTree")()
+// TestFSCorpus_IdentifyReturnsTheMatchesAndNotTheListing: the built-in corpus has no catalog,
+// so it answers by looking at its tree per question — and what leaves is the documents the
+// fragment ends, never the listing. Hintless, which is a complete question.
+func TestFSCorpus_IdentifyReturnsTheMatchesAndNotTheListing(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestFSCorpus_IdentifyReturnsTheMatchesAndNotTheListing")()
 	c, _, _ := citationCorpus(t)
-	got, err := c.ProjectDocuments(context.Background())
+	ctx := context.Background()
+
+	got, err := c.Identify(ctx, "unify-order-id-minting-complete.md", Hints{})
 	assert.NoError(t, err)
-	assert.ElementsMatch(t, []string{
-		"reports/2026-06-12-b60-remove-dead-sse-leftovers-complete.md",
-		"reports/2026-07-22-unify-order-id-minting-complete.md",
-		"directives/2026-07-22-unify-order-id-minting.md",
-		"backlog.md",
-	}, got)
+	assert.Equal(t, []string{"reports/2026-07-22-unify-order-id-minting-complete.md"}, got)
+
+	got, err = c.Identify(ctx, "backlog.md", Hints{})
+	assert.NoError(t, err)
+	assert.Empty(t, got, "a name that stands at that very path is not what it identifies")
+
+	got, err = c.Identify(ctx, "no-such-document.md", Hints{Read: []string{"backlog.md"}, Named: []string{"reports/x.md"}})
+	assert.NoError(t, err)
+	assert.Empty(t, got, "a hint never makes a fragment identify a document, nor turns nothing into something")
+
+	got, err = c.Identify(ctx, "", Hints{})
+	assert.NoError(t, err)
+	assert.Empty(t, got)
+}
+
+// TestHints_NarrowWeighsReadThenLocationAndNeverMatches pins how the hints are weighed, one
+// rule for every corpus: the read set first, the directory of a path the answer named in full
+// second, and each only ever narrows.
+func TestHints_NarrowWeighsReadThenLocationAndNeverMatches(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestHints_NarrowWeighsReadThenLocationAndNeverMatches")()
+	cands := []string{"web/N.md", "docs/N.md", "api/N.md"}
+
+	assert.Equal(t, []string{"api/N.md", "docs/N.md", "web/N.md"}, Hints{}.Narrow(cands), "hintless: all, sorted")
+	assert.Equal(t, []string{"docs/N.md"}, Hints{Read: []string{"docs/N.md"}}.Narrow(cands), "one read -> that one")
+	assert.Equal(t, []string{"docs/N.md", "web/N.md"},
+		Hints{Read: []string{"docs/N.md", "web/N.md", "elsewhere/N.md"}}.Narrow(cands), "several read -> those")
+	assert.Equal(t, []string{"api/N.md", "docs/N.md", "web/N.md"},
+		Hints{Read: []string{"nothing/here.md"}}.Narrow(cands), "a read that is none of them narrows nothing")
+	assert.Equal(t, []string{"web/N.md"}, Hints{Named: []string{"web/other.md"}}.Narrow(cands), "a named path's directory")
+	assert.Equal(t, []string{"api/N.md", "docs/N.md", "web/N.md"},
+		Hints{Named: []string{"other.md", "nowhere/x.md"}}.Narrow(cands),
+		"a path with no directory says nothing about location, and a directory holding none narrows nothing")
+	assert.Equal(t, []string{"docs/N.md"},
+		Hints{Read: []string{"docs/N.md", "web/N.md"}, Named: []string{"docs/x.md"}}.Narrow(cands),
+		"read first, then location within what was read")
+	assert.Equal(t, []string{"docs/N.md"}, Hints{Read: []string{"web/N.md"}}.Narrow([]string{"docs/N.md"}),
+		"a hint never removes the only candidate")
+	assert.Empty(t, Hints{Read: []string{"x.md"}, Named: []string{"a/b.md"}}.Narrow(nil), "no candidates stay none")
+}
+
+// TestCitations_TheObservedRangeIsResolvedByWhereTheAnswerNamedItsStart pins the observed
+// shape: `reports/2026-07-22-gityard-note-000.md through note-009.md`. Two documents end with
+// `note-009.md`; the answer named its start in `reports/`, so the end is the one there. With
+// no hint it is ambiguous, and the hinted case is not read-dependent.
+func TestCitations_TheObservedRangeIsResolvedByWhereTheAnswerNamedItsStart(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_TheObservedRangeIsResolvedByWhereTheAnswerNamedItsStart")()
+	docs := []string{
+		"reports/2026-07-22-gityard-note-000.md",
+		"reports/2026-07-22-gityard-note-009.md",
+		"archive/2026-07-22-gityard-note-009.md",
+	}
+	_, cites := checked(t, docs, []string{"reports/2026-07-22-gityard-note-000.md"},
+		"The notes run from `reports/2026-07-22-gityard-note-000.md` through note-009.md.")
+	var end Citation
+	for _, c := range cites {
+		if c.Cited == "note-009.md" {
+			end = c
+		}
+	}
+	assert.Equal(t, "reports/2026-07-22-gityard-note-009.md", end.Path)
+	assert.Equal(t, CitationPresent, end.Status, "the document exists and the run did not read it")
+	assert.False(t, end.Fabricated)
+
+	// The same name with nothing else in the answer to say where: ambiguous between both.
+	_, alone := checked(t, docs, []string{"reports/2026-07-22-gityard-note-000.md"}, "See note-009.md for it.")
+	got := only(t, alone)
+	assert.Equal(t, CitationAmbiguous, got.Status)
+	assert.Equal(t, []string{"archive/2026-07-22-gityard-note-009.md", "reports/2026-07-22-gityard-note-009.md"}, got.Candidates)
+
+	// A hint never turns absent into anything: a range end no document carries stays absent.
+	_, none := checked(t, docs, nil, "From `reports/2026-07-22-gityard-note-000.md` through note-0X9.md.")
+	for _, c := range none {
+		if c.Cited == "note-0X9.md" || c.Path == "note-0X9.md" {
+			assert.Equal(t, CitationAbsent, c.Status)
+		}
+	}
 }

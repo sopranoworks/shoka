@@ -31,9 +31,9 @@ type Store interface {
 	SearchFilesForAnswer(ctx context.Context, namespace, projectName, query, searchIn string, limit int, from, to string, band search.Band, places int, alreadyRead []string) (storage.HybridSearchResult, error)
 	ReadFile(namespace, projectName, path string) (string, error)
 	ListFiles(namespace, projectName, path string) ([]string, map[string]time.Time, error)
-	// ProjectDocuments is every document the store holds for the project, as paths from its
-	// root: the set the citation check resolves a written name against.
-	ProjectDocuments(namespace, projectName string) ([]string, error)
+	// DocumentsEndingWith is the project's documents whose path ends with the fragment,
+	// answered from the store's own catalog: only the matches leave the store.
+	DocumentsEndingWith(namespace, projectName, fragment string) ([]string, error)
 	// LastCommitTimes returns each path's last-modifying commit time — the recency
 	// signal for the bounded recency-slot selection (redesign §2). Prefix-less docs
 	// rely on it; the librarian prefers a YYYY-MM-DD filename prefix when present.
@@ -592,9 +592,15 @@ func (c *Corpus) Read(_ context.Context, path string, offset, limit int) ([]byte
 	return []byte(librarian.SliceLines(content, offset, limit)), nil
 }
 
-// ProjectDocuments is librarian.Corpus's set, from the store's own catalog.
-func (c *Corpus) ProjectDocuments(_ context.Context) ([]string, error) {
-	return c.store.ProjectDocuments(c.namespace, c.project)
+// Identify is librarian.Corpus's question: the store finds the documents the fragment ends,
+// from its catalog, and the hints choose among them with the one rule every implementer
+// shares (librarian.Hints.Narrow).
+func (c *Corpus) Identify(_ context.Context, fragment string, hints librarian.Hints) ([]string, error) {
+	m, err := c.store.DocumentsEndingWith(c.namespace, c.project, fragment)
+	if err != nil {
+		return nil, err
+	}
+	return hints.Narrow(m), nil
 }
 
 // List maps Shoka's catalog listing (leaf names; directories carry a trailing

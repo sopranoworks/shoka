@@ -1341,8 +1341,12 @@ Apply to every tool unless noted:
     more than one makes it `ambiguous`, with `candidates` listing them sorted —
     except that when the run read exactly one of them, that one is the citation
     (`admitted`), and when it read several, `candidates` lists only the ones it read;
-    none leaves it `absent`. The set is the store's own list of the project's
-    documents, whole and unbounded. If it cannot be read in full the status is
+    none leaves it `absent`. Which documents a name identifies is the store's own
+    answer, from its catalog, unbounded; the citation check asks per name and does not
+    receive the project's document list. When several end with the name the store
+    narrows by what the answer and the run hold (the paths the run read, then the
+    directory of a path the answer named in full), and the above applies to what
+    remains. If the question cannot be answered in full the status is
     `unresolved`, never `absent`, and never `fabricated`. A real document is therefore never reported `absent`. The
     cost: a name such as `notes.md` identifies `release-notes.md` when that is the
     only document ending so.

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -197,12 +198,83 @@ type Corpus interface {
 	Search(ctx context.Context, query string, limit int) ([]Hit, error)
 	Read(ctx context.Context, path string, offset, limit int) ([]byte, error)
 	List(ctx context.Context, dir string) ([]Entry, error)
-	// ProjectDocuments is every document of the project, whole, as paths from its root. The
-	// citation check resolves a name written without its head against it, so it is part of the
-	// port and not an optional capability: a corpus or a wrapper that does not supply it does
-	// not compile, and cannot silently fall back to listing the tree. An error means the set
-	// is not known, never that it is empty; the check then reports `unresolved`, not `absent`.
-	ProjectDocuments(ctx context.Context) ([]string, error)
+	// Identify answers which documents of the project a written name identifies: the ones
+	// whose path ends with the fragment, narrowed by the hints (see Hints). It is part of the
+	// port and not an optional capability — a corpus or a wrapper that does not supply it
+	// does not compile — and it carries a QUESTION, not a dump: the caller never receives the
+	// project's document list and does no matching of its own. An error means the question
+	// could not be answered completely, never "nothing"; the check then reports
+	// `unresolved`, not `absent`. The zero Hints is a complete question.
+	Identify(ctx context.Context, fragment string, hints Hints) ([]string, error)
+}
+
+// Hints are facts the caller holds that may help a corpus choose between documents a
+// fragment identifies. They narrow and never match: a hint cannot make a fragment identify a
+// document whose path does not end with it, cannot remove the only candidate, and cannot
+// turn "no document" into anything. They are facts of the answer and of its trace, not a
+// reading of the model's wording. The zero value is no hints, and a lookup with none is
+// complete.
+type Hints struct {
+	// Named are the paths the same answer named in full.
+	Named []string
+	// Read are the paths the run read.
+	Read []string
+}
+
+// Narrow chooses among candidates (documents already known to end with the fragment) by the
+// hints, and is the one statement of how they are weighed, shared by every implementer so a
+// corpus cannot weigh them differently:
+//
+//  1. One candidate, or none: returned as it is. A hint never removes the only document.
+//  2. Of several, those the run READ, when any were: what the run read is the answer's own
+//     grounding, the strongest fact available, and this is the read-set rule of 2026-10-13
+//     (one read -> that one; several read -> those; none read -> go on).
+//  3. Of several still, those in the DIRECTORY of a path the answer named in full, when any
+//     are: `reports/…-note-000.md through note-009.md` names its end in the directory it
+//     names its start in. A path with no directory says nothing about location and is
+//     ignored here. This is weaker than a read, so it is applied second and only narrows.
+//  4. Otherwise all of them.
+//
+// The order is argued, not measured: a fact about what the run opened outranks an inference
+// from where the answer wrote its other paths. The result is sorted.
+func (h Hints) Narrow(candidates []string) []string {
+	out := append([]string(nil), candidates...)
+	sort.Strings(out)
+	if len(out) < 2 {
+		return out
+	}
+	if r := keepIn(out, h.Read, func(c, h string) bool { return c == h }); len(r) > 0 {
+		out = r
+	}
+	if len(out) < 2 {
+		return out
+	}
+	var dirs []string
+	for _, n := range h.Named {
+		if i := strings.LastIndex(n, "/"); i > 0 {
+			dirs = append(dirs, n[:i])
+		}
+	}
+	if r := keepIn(out, dirs, func(c, d string) bool {
+		i := strings.LastIndex(c, "/")
+		return i > 0 && c[:i] == d
+	}); len(r) > 0 {
+		out = r
+	}
+	return out
+}
+
+func keepIn(cands, with []string, same func(c, w string) bool) []string {
+	var out []string
+	for _, c := range cands {
+		for _, w := range with {
+			if same(c, w) {
+				out = append(out, c)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // ReadingCorpus is a Corpus whose ANSWER says which of its rows are the READ PLACES.
@@ -355,10 +427,15 @@ func (c *fsCorpus) List(_ context.Context, dir string) ([]Entry, error) {
 	return out, nil
 }
 
-// ProjectDocuments is the files under the root. The built-in filesystem corpus has no catalog;
-// its set IS its tree, so this is a walk — unbounded, and an error if any directory cannot be
-// read. Symlinks are not followed (WalkDir does not).
-func (c *fsCorpus) ProjectDocuments(ctx context.Context) ([]string, error) {
+// Identify answers from the tree. The built-in filesystem corpus has no catalog, so the only
+// way it can know which files end with a fragment is to look: it walks its root per question
+// — a question asked only for a name that stands at no path — and returns the matches, not the
+// listing. An unreadable directory is an error, never a shorter answer. Symlinks are not
+// followed (WalkDir does not).
+func (c *fsCorpus) Identify(ctx context.Context, fragment string, hints Hints) ([]string, error) {
+	if fragment == "" {
+		return nil, nil
+	}
 	var out []string
 	err := filepath.WalkDir(c.root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -374,13 +451,15 @@ func (c *fsCorpus) ProjectDocuments(ctx context.Context) ([]string, error) {
 		if rerr != nil {
 			return rerr
 		}
-		out = append(out, filepath.ToSlash(rel))
+		if rel = filepath.ToSlash(rel); rel != fragment && strings.HasSuffix(rel, fragment) {
+			out = append(out, rel)
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	return hints.Narrow(out), nil
 }
 
 func (c *fsCorpus) Search(_ context.Context, query string, limit int) ([]Hit, error) {

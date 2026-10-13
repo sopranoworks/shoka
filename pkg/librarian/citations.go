@@ -86,8 +86,8 @@ const (
 	// It is not a fabrication: the name leads to real documents, and which of them
 	// the answer meant is the one thing it did not say.
 	CitationAmbiguous CitationStatus = "ambiguous"
-	// CitationUnresolved: the name stands at no path of the project and the set of the
-	// project's documents could not be read in full, so whether a document ends with it is not
+	// CitationUnresolved: the name stands at no path of the project and the corpus could
+	// not answer in full which documents it identifies, so whether a document ends with it is not
 	// known (2026-10-13). It is not `absent`: a search that stopped is not a search that found
 	// nothing, and it is never a fabrication.
 	CitationUnresolved CitationStatus = "unresolved"
@@ -367,7 +367,6 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 		cited = cited[:maxCheckedCitations]
 	}
 
-	var pdocs projectDocs
 	cites := make([]Citation, 0, len(cited))
 	absentPath := make(map[int]bool, len(cited))
 	for i := range cited {
@@ -399,12 +398,35 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 			// and not an imprecision. The first is chosen: its wrong answer is still a
 			// document that exists, and when two do the run's own trace decides (below).
 			if st == CitationAbsent {
-				m, merr := pdocs.endingWith(ctx, c, g, p)
+				// ASKED, not matched: the corpus says which documents this name identifies,
+				// from its own catalog, and this check does no matching of its own. It
+				// hands over the name as written and two facts that may help choose —
+				// the paths this same answer named, and the paths the run read — and keeps
+				// only what is its own: whether the run read what came back, and the
+				// outcome the count of candidates means.
+				hints := Hints{Read: prov.Paths()}
+				for j := range cited {
+					if j != i {
+						hints.Named = append(hints.Named, cited[j].lookup)
+					}
+				}
+				m, merr := c.Identify(ctx, p, hints)
+				if merr == nil {
+					// The same guard the tools use: an ignored or escaping path is not a
+					// document the librarian could have cited.
+					kept := m[:0:0]
+					for _, d := range m {
+						if _, _, gerr := g.Resolve(d, false); gerr == nil {
+							kept = append(kept, d)
+						}
+					}
+					m = kept
+				}
 				switch {
 				case merr != nil:
-					// The set could not be read in full: say so, as itself.
+					// The question could not be answered completely: say so, as itself.
 					st = CitationUnresolved
-					log.Warn("librarian: a cited name could not be resolved; the project's documents were not read in full",
+					log.Warn("librarian: a cited name could not be resolved; the corpus could not answer in full",
 						slog.String("name", p), slog.Any("err", merr))
 				case len(m) == 1:
 					wrote, p = p, m[0]
@@ -414,22 +436,9 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 						st = CitationPresent
 					}
 				case len(m) > 1:
-					// What the run read decides between them: it is a fact of this answer's
-					// own trace. One read -> that one; several -> those; none -> all.
-					var read []string
-					for _, d := range m {
-						if prov.Holds(d) {
-							read = append(read, d)
-						}
-					}
-					switch {
-					case len(read) == 1:
-						wrote, p, st = p, read[0], CitationAdmitted
-					case len(read) > 1:
-						st, candidates = CitationAmbiguous, read
-					default:
-						st, candidates = CitationAmbiguous, m
-					}
+					// Several remain after the corpus weighed the hints: the name does not
+					// say which, and the answer is not credited with any of them.
+					st, candidates = CitationAmbiguous, m
 				}
 			}
 		}
@@ -551,45 +560,4 @@ func CitationSummary(cites []Citation) string {
 		parts = append(parts, fmt.Sprintf("%s=%s", c.Path, c.Status))
 	}
 	return strings.Join(parts, " ")
-}
-
-// projectDocs is the project's documents, read at most once per answer and only when a name
-// needs them.
-type projectDocs struct {
-	docs []string
-	err  error
-	done bool
-}
-
-// endingWith is the documents of the project whose path ends with name, sorted, never name
-// itself. The set is the corpus's own (Corpus.ProjectDocuments), whole: there is no bound, and
-// a set that could not be read is returned as the error, not as a shorter set.
-func (pd *projectDocs) endingWith(ctx context.Context, c Corpus, g *Guard, name string) ([]string, error) {
-	if name == "" {
-		return nil, nil
-	}
-	if !pd.done {
-		pd.done = true
-		var all []string
-		if all, pd.err = c.ProjectDocuments(ctx); pd.err == nil {
-			// The same guard the tools use: an ignored or escaping path is not a document
-			// the librarian could have cited.
-			for _, d := range all {
-				if _, _, err := g.Resolve(d, false); err == nil {
-					pd.docs = append(pd.docs, d)
-				}
-			}
-		}
-	}
-	if pd.err != nil {
-		return nil, pd.err
-	}
-	var out []string
-	for _, d := range pd.docs {
-		if d != name && strings.HasSuffix(d, name) {
-			out = append(out, d)
-		}
-	}
-	sort.Strings(out)
-	return out, nil
 }

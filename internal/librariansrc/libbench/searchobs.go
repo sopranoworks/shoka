@@ -247,10 +247,10 @@ func (o *searchObserver) List(ctx context.Context, dir string) ([]librarian.Entr
 	return o.inner.List(ctx, dir)
 }
 
-// ProjectDocuments forwards the port's document set. It is part of librarian.Corpus, so a
-// wrapper that did not supply it would not compile.
-func (o *searchObserver) ProjectDocuments(ctx context.Context) ([]string, error) {
-	return o.inner.ProjectDocuments(ctx)
+// Identify forwards the port's question. It is part of librarian.Corpus, so a wrapper that
+// does not forward it does not compile.
+func (o *searchObserver) Identify(ctx context.Context, fragment string, hints librarian.Hints) ([]string, error) {
+	return o.inner.Identify(ctx, fragment, hints)
 }
 
 // CoverageOfLastSearch forwards librarian.LexicalCoverage.

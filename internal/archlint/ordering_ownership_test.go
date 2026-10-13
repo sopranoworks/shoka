@@ -74,6 +74,7 @@ var consumerPackages = []string{"pkg/librarian", "internal/librariansrc"}
 var sortAllowlist = map[string]string{
 	"pkg/librarian/tools.go:sort.Strings":             "the tool NAMES in a listing, not results",
 	"pkg/librarian/citations.go:sort.Strings":         "the absent/unread PATH LISTS in a citation report",
+	"pkg/librarian/corpus.go:sort.Strings":            "the candidate PATHS a written name identifies (Hints.Narrow), so the question's answer has one order whatever the walk or the catalog gave; document paths, not a search answer",
 	"pkg/librarian/served.go:sort.Strings":            "the set of paths already served, handed to the QUESTION (search.Q.Reading) so its order is a fact and not a map's iteration accident; it is an input, not an answer",
 	"pkg/librarian/temporalorder.go:sort.SliceStable": "an index slice, to compute each hit's temporal RANK LABEL; the hits are not moved",
 	// The livegate entry that stood here was added 2026-09-03 (item M) for the model
