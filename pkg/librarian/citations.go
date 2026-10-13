@@ -404,7 +404,12 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 				// the paths this same answer named, and the paths the run read — and keeps
 				// only what is its own: whether the run read what came back, and the
 				// outcome the count of candidates means.
-				hints := Hints{Read: prov.Paths()}
+				// Admit is the guard, so the corpus drops what the librarian could not cite
+				// BEFORE it weighs the hints: a hint never ends in a refused document.
+				hints := Hints{Read: prov.Paths(), Admit: func(d string) bool {
+					_, _, gerr := g.Resolve(d, false)
+					return gerr == nil
+				}}
 				for j := range cited {
 					if j != i {
 						hints.Named = append(hints.Named, cited[j].lookup)
@@ -412,8 +417,9 @@ func verifyCitations(ctx context.Context, c Corpus, g *Guard, answer string, pro
 				}
 				m, merr := c.Identify(ctx, p, hints)
 				if merr == nil {
-					// The same guard the tools use: an ignored or escaping path is not a
-					// document the librarian could have cited.
+					// The same guard the tools use, applied again for a corpus that does not
+					// weigh Hints.Admit: an ignored or escaping path is not a document the
+					// librarian could have cited.
 					kept := m[:0:0]
 					for _, d := range m {
 						if _, _, gerr := g.Resolve(d, false); gerr == nil {

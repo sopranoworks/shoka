@@ -29,10 +29,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/sopranoworks/shoka/pkg/testspan"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestCitations_TheThreeBareFilenameCases is the whole of what a filename written without
@@ -288,14 +291,14 @@ func TestHints_NarrowWeighsReadThenLocationAndNeverMatches(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestHints_NarrowWeighsReadThenLocationAndNeverMatches")()
 	cands := []string{"web/N.md", "docs/N.md", "api/N.md"}
 
-	assert.Equal(t, []string{"api/N.md", "docs/N.md", "web/N.md"}, Hints{}.Narrow(cands), "hintless: all, sorted")
+	assert.Equal(t, cands, Hints{}.Narrow(cands), "hintless: all, in the order given — Narrow orders nothing")
 	assert.Equal(t, []string{"docs/N.md"}, Hints{Read: []string{"docs/N.md"}}.Narrow(cands), "one read -> that one")
-	assert.Equal(t, []string{"docs/N.md", "web/N.md"},
-		Hints{Read: []string{"docs/N.md", "web/N.md", "elsewhere/N.md"}}.Narrow(cands), "several read -> those")
-	assert.Equal(t, []string{"api/N.md", "docs/N.md", "web/N.md"},
+	assert.Equal(t, []string{"web/N.md", "docs/N.md"},
+		Hints{Read: []string{"docs/N.md", "web/N.md", "elsewhere/N.md"}}.Narrow(cands), "several read -> those, in the order given")
+	assert.Equal(t, cands,
 		Hints{Read: []string{"nothing/here.md"}}.Narrow(cands), "a read that is none of them narrows nothing")
 	assert.Equal(t, []string{"web/N.md"}, Hints{Named: []string{"web/other.md"}}.Narrow(cands), "a named path's directory")
-	assert.Equal(t, []string{"api/N.md", "docs/N.md", "web/N.md"},
+	assert.Equal(t, cands,
 		Hints{Named: []string{"other.md", "nowhere/x.md"}}.Narrow(cands),
 		"a path with no directory says nothing about location, and a directory holding none narrows nothing")
 	assert.Equal(t, []string{"docs/N.md"},
@@ -304,6 +307,49 @@ func TestHints_NarrowWeighsReadThenLocationAndNeverMatches(t *testing.T) {
 	assert.Equal(t, []string{"docs/N.md"}, Hints{Read: []string{"web/N.md"}}.Narrow([]string{"docs/N.md"}),
 		"a hint never removes the only candidate")
 	assert.Empty(t, Hints{Read: []string{"x.md"}, Named: []string{"a/b.md"}}.Narrow(nil), "no candidates stay none")
+
+	// The guard comes before the hints: a refused candidate is not a candidate, so the hint
+	// that favoured it narrows among what is left, and a refused only-candidate leaves none.
+	refuse := func(refused string) func(string) bool { return func(p string) bool { return p != refused } }
+	assert.Equal(t, []string{"web/N.md", "api/N.md"},
+		Hints{Read: []string{"docs/N.md"}, Admit: refuse("docs/N.md")}.Narrow(cands),
+		"the read one is refused: it is removed first, and the rest are all that remain")
+	assert.Equal(t, []string{"api/N.md"},
+		Hints{Named: []string{"docs/x.md"}, Admit: refuse("web/N.md")}.Narrow([]string{"web/N.md", "api/N.md"}),
+		"one admissible candidate left is the answer")
+	assert.Empty(t, Hints{Admit: refuse("docs/N.md")}.Narrow([]string{"docs/N.md"}), "the only candidate, refused")
+}
+
+// TestCitations_AHintNeverProducesAbsentThroughTheGuard: two documents end with the name; the
+// one the hint favours is refused by the guard and the other is admissible. The result is the
+// admissible one. Before the guard moved ahead of the hints the favoured document won the
+// narrowing, was discarded, and the name came back `absent` though a citable document existed.
+func TestCitations_AHintNeverProducesAbsentThroughTheGuard(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestCitations_AHintNeverProducesAbsentThroughTheGuard")()
+	root := t.TempDir()
+	for _, p := range []string{
+		"reports/2026-07-22-gityard-note-009.md",
+		"archive/2026-07-22-gityard-note-009.md",
+		"notes/start.md",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(p)), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, p), []byte(citationBody(p)), 0o644))
+	}
+	c, g := NewFSCorpus(root), NewGuard(root, []string{"reports/"})
+	// The answer named `reports/…` as where it writes (so the location hint favours the
+	// refused directory); the run read an unrelated .md, which only tells the check the
+	// extension.
+	_, cites := verifyCitations(context.Background(), c, g,
+		"See `reports/2026-07-22-gityard-note-000.md` and note-009.md.",
+		admitting("notes/start.md"), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	var end Citation
+	for _, ct := range cites {
+		if ct.Cited == "note-009.md" {
+			end = ct
+		}
+	}
+	assert.Equal(t, "archive/2026-07-22-gityard-note-009.md", end.Path)
+	assert.Equal(t, CitationPresent, end.Status, "the admissible document, not absent")
 }
 
 // TestCitations_TheObservedRangeIsResolvedByWhereTheAnswerNamedItsStart pins the observed
