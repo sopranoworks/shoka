@@ -82,6 +82,24 @@ func execute(o options, stdout, stderr *os.File) int {
 			o.only, len(kept), sc.Name, len(units))
 		units = kept
 	}
+	if o.run != "" {
+		if sc.Name != "hermetic" {
+			fmt.Fprintf(stderr, "shoka-test: refusing: -run narrows the hermetic scope only (this is %q). A test that reaches a "+
+				"backend is a ladder row and is selected by name in -scope live\n", sc.Name)
+			return 3
+		}
+		if o.only == "" {
+			fmt.Fprintf(stderr, "shoka-test: refusing: -run needs -only, so the packages that hold the named tests are named too; "+
+				"over 75 units a pattern would run nothing in most of them\n")
+			return 3
+		}
+		var rnotes []string
+		if units, rnotes, err = narrowByRun(units, o.run); err != nil {
+			fmt.Fprintf(stderr, "shoka-test: refusing: %v\n", err)
+			return 3
+		}
+		e.Notes = append(e.Notes, rnotes...)
+	}
 	if o.count < 1 {
 		fmt.Fprintf(stderr, "shoka-test: refusing: -count %d. A run that runs a claim less than once is a "+
 			"refusal, not a pass.\n", o.count)
@@ -128,7 +146,11 @@ func execute(o options, stdout, stderr *os.File) int {
 		return 3
 	}
 
-	bound := resolveBound(o, stderr)
+	bound, err := resolveBound(o, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "shoka-test: refusing: %v\n", err)
+		return 3
+	}
 	statePlan(stderr, sc, units, o, bound, spanDir, e.Notes)
 	if o.dryRun {
 		return 0
@@ -150,7 +172,7 @@ func execute(o options, stdout, stderr *os.File) int {
 	// PREPARE. `-exec=/bin/true` compiles and links every test binary and runs none of
 	// them, so the compile is timed on its own and the units that follow are warm. This is
 	// the one figure in the overhead that can be separated without asking the tests for it.
-	rec.CompileNS = prepare(units, spanDir, stderr, o).Nanoseconds()
+	rec.CompileNS = prepare(units, spanDir, stderr, o, bound).Nanoseconds()
 
 	totalDeadline := runStart.Add(o.totalDeadline)
 	for i, u := range units {
@@ -166,6 +188,10 @@ func execute(o options, stdout, stderr *os.File) int {
 			break
 		}
 		ur := runUnit(u, spanDir, o, bound, stderr)
+		if o.run != "" && ur.Outcome == "pass" && len(ur.Tests) == 0 {
+			ur.Outcome = "empty"
+			ur.Detail = fmt.Sprintf("-run %q selected no test in this package. A run that ran nothing is not a pass", o.run)
+		}
 		rec.Units = append(rec.Units, ur)
 		fmt.Fprintf(stderr, "  %-9s %-52s wall %8s  real %8s  %s\n",
 			ur.Outcome, u.Short(), dur(ur.WallNS), dur(ur.RealNS), ur.Detail)
@@ -402,18 +428,29 @@ type Bound struct {
 	NoFile    uint64 `json:"rlimit_nofile"`
 	FileSize  uint64 `json:"rlimit_fsize"`
 	Why       string `json:"why,omitempty"`
+	// Derived says where MemoryMax came from when it was not given: the machine's own
+	// figures, read at the start of this run.
+	Derived string `json:"derived,omitempty"`
 }
 
 func (b Bound) Describe() string {
 	s := fmt.Sprintf("RLIMIT_CPU %ds/process (SIGKILL at the limit), RLIMIT_NOFILE %d, RLIMIT_FSIZE %dGiB, RLIMIT_CORE 0",
 		b.CPUSecs, b.NoFile, b.FileSize>>30)
 	if b.Cgroup {
-		return s + fmt.Sprintf("; cgroup MemoryMax=%s MemorySwapMax=0 TasksMax=%s (the process is killed and its unit fails; the machine does not stall)", b.MemoryMax, b.TasksMax)
+		s += fmt.Sprintf("; cgroup MemoryMax=%s MemorySwapMax=0 TasksMax=%s (the process is killed and its unit fails; the machine does not stall)", b.MemoryMax, b.TasksMax)
+		if b.Derived != "" {
+			s += "; MemoryMax " + b.Derived
+		}
+		return s + "; units run one scope at a time, so the total held is this one bound and not a sum"
 	}
 	return s + "; NO MEMORY BOUND: " + b.Why
 }
 
-func resolveBound(o options, w io.Writer) Bound {
+// resolveBound decides what a launched unit may hold, and REFUSES when the bound cannot be
+// applied: this orchestrator exists so that a launched test cannot eat the machine, and a
+// run that quietly carries no bound is the one that did. The only way to run without one is
+// to say so, with -cgroup=off and the acknowledgement that names what it is.
+func resolveBound(o options, w io.Writer) (Bound, error) {
 	cpuFactor := o.cpuFactor
 	if cpuFactor == 0 {
 		cpuFactor = float64(runtime.NumCPU())
@@ -425,28 +462,91 @@ func resolveBound(o options, w io.Writer) Bound {
 	}
 	switch o.cgroup {
 	case "off":
-		b.Why = "-cgroup=off"
-		return b
+		if !o.ackUnbounded {
+			return b, fmt.Errorf("-cgroup=off runs with no memory bound at all, and needs -i-understand-this-is-unbounded")
+		}
+		b.Why = "-cgroup=off with -i-understand-this-is-unbounded"
+		return b, nil
 	case "on", "auto":
 	default:
-		b.Why = "-cgroup must be auto, on or off"
-		return b
+		return b, fmt.Errorf("-cgroup must be auto, on or off")
 	}
 	if err := probeCgroup(); err != nil {
-		b.Why = "no delegated cgroup could be obtained here (" + err.Error() + "), so memory is unbounded and this run says so rather than implying a bound"
-		if o.cgroup == "on" {
-			fmt.Fprintf(w, "shoka-test: -cgroup=on but %v\n", err)
-		}
-		return b
+		return b, fmt.Errorf("no memory bound can be applied here (%v); not running unbounded", err)
 	}
-	b.Cgroup, b.MemoryMax, b.TasksMax = true, o.memMax, o.tasksMax
-	return b
+	mem := o.memMax
+	if mem == "" {
+		bytes, why, err := deriveMemMax(readMeminfo())
+		if err != nil {
+			return b, err
+		}
+		mem, b.Derived = strconv.FormatUint(bytes, 10), why
+	}
+	b.Cgroup, b.MemoryMax, b.TasksMax = true, mem, o.tasksMax
+	return b, nil
 }
 
-// probeCgroup asks whether a transient scope can be created for this user. It creates one
+// deriveMemMax is the default memory bound, and it is derived from the machine and not
+// chosen: the kernel's own estimate of what can be allocated without swapping
+// (MemAvailable, which already excludes what every other process holds right now) LESS a
+// quarter of the machine's memory kept back for what else runs on it and grows after this
+// reading — a model server loading, another session, the page cache's own floor. An
+// operator can give -mem-max to raise or lower it; nothing can forget it.
+//
+// The quarter is a declared headroom, not a measurement: nothing in the tree says how much
+// the rest of a machine will want, and it is argued only as the share at which a unit
+// holding all of its bound still leaves three quarters of the machine to everything else
+// that was already there plus what has been set aside. A reading that leaves nothing is a
+// refusal.
+func deriveMemMax(m meminfo) (uint64, string, error) {
+	if m.totalKiB == 0 || m.availKiB == 0 {
+		return 0, "", fmt.Errorf("the machine's memory could not be read from /proc/meminfo; pass -mem-max")
+	}
+	reserve := m.totalKiB / 4
+	if m.availKiB <= reserve {
+		return 0, "", fmt.Errorf("MemAvailable %d MiB is not above the %d MiB held back for what else runs; "+
+			"nothing is left to bound a unit to. Free memory or pass -mem-max", m.availKiB>>10, reserve>>10)
+	}
+	bytes := (m.availKiB - reserve) << 10
+	return bytes, fmt.Sprintf("= MemAvailable %d MiB - %d MiB (a quarter of MemTotal %d MiB held back), read at start", m.availKiB>>10, reserve>>10, m.totalKiB>>10), nil
+}
+
+type meminfo struct{ totalKiB, availKiB uint64 }
+
+func readMeminfo() meminfo {
+	b, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return meminfo{}
+	}
+	return parseMeminfo(string(b))
+}
+
+func parseMeminfo(s string) meminfo {
+	var m meminfo
+	for _, l := range strings.Split(s, "\n") {
+		f := strings.Fields(l)
+		if len(f) < 2 {
+			continue
+		}
+		v, _ := strconv.ParseUint(f[1], 10, 64)
+		switch f[0] {
+		case "MemTotal:":
+			m.totalKiB = v
+		case "MemAvailable:":
+			m.availKiB = v
+		}
+	}
+	return m
+}
+
+// probeCgroup is a variable only so the refusal below can be tested without breaking
+// systemd; nothing else replaces it.
+var probeCgroup = probeCgroupNow
+
+// probeCgroupNow asks whether a transient scope can be created for this user. It creates one
 // around /bin/true and lets it go; nothing of the deployment is touched, no unit of anyone
 // else's is read, and a failure is an answer rather than an error.
-func probeCgroup() error {
+func probeCgroupNow() error {
 	ctx, cancel := context.WithTimeout(context.Background(), probeDeadline)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "systemd-run", "--user", "--scope", "-q", "--collect",
@@ -459,7 +559,7 @@ func probeCgroup() error {
 
 // --- prepare -----------------------------------------------------------------
 
-func prepare(units []Unit, spanDir string, w io.Writer, o options) time.Duration {
+func prepare(units []Unit, spanDir string, w io.Writer, o options, b Bound) time.Duration {
 	byDir := map[string][]string{}
 	cmds := 0
 	for _, u := range units {
@@ -490,7 +590,15 @@ func prepare(units []Unit, spanDir string, w io.Writer, o options) time.Duration
 		}
 		args = append(args, byDir[d]...)
 		ctx, cancel := context.WithTimeout(context.Background(), compileDeadline)
-		cmd := exec.CommandContext(ctx, "go", args...)
+		// The compile is a launch like any other. Linking a race binary of a large package is
+		// the heaviest thing this run does before a test starts, so it is held to the same
+		// scope bound; outside it, the bound was a promise about the tests only.
+		argv := append([]string{"go"}, args...)
+		if b.Cgroup {
+			argv = append([]string{"systemd-run", "--user", "--scope", "-q", "--collect",
+				"-p", "MemoryMax=" + b.MemoryMax, "-p", "MemorySwapMax=0", "-p", "TasksMax=" + b.TasksMax, "--"}, argv...)
+		}
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.Dir = d
 		out, err := cmd.CombinedOutput()
 		cancel()

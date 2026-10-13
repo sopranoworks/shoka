@@ -15,6 +15,7 @@ package main
 // repository under -race). They bound nothing; they are how often the kernel is asked.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -785,7 +786,7 @@ func TestACommandUnitIsNotHandedToTheCompiler(t *testing.T) {
 		t.Fatalf("a command unit must carry no package: %+v", u)
 	}
 	var out strings.Builder
-	if d := prepare([]Unit{u}, t.TempDir(), &out, options{}); d != 0 {
+	if d := prepare([]Unit{u}, t.TempDir(), &out, options{}, Bound{}); d != 0 {
 		t.Errorf("prepare spent %s on a scope with nothing to compile", d)
 	}
 	if !strings.Contains(out.String(), "nothing to compile") {
@@ -1327,5 +1328,87 @@ func TestMemorySummary_ReportsTheFirstAndLastThirdAndNeverZeroForUnmeasured(t *t
 	}
 	if got := memorySummary([]Attempt{{PeakBytes: 8 * mib, OOMKills: 2}}); !strings.Contains(got, "2 OOM kills") {
 		t.Errorf("an OOM kill at the bound must be reported, got %q", got)
+	}
+}
+
+func TestDeriveMemMax_IsAvailableLessAQuarterOfTheMachine(t *testing.T) {
+	m := parseMeminfo("MemTotal:       32000000 kB\nMemFree: 1 kB\nMemAvailable:   20000000 kB\n")
+	got, why, err := deriveMemMax(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := uint64(20000000-8000000) << 10; got != want {
+		t.Errorf("deriveMemMax = %d, want %d (MemAvailable less a quarter of MemTotal)", got, want)
+	}
+	if !strings.Contains(why, "MemAvailable") || !strings.Contains(why, "quarter") {
+		t.Errorf("the derivation must say what it came from, got %q", why)
+	}
+}
+
+func TestDeriveMemMax_RefusesWhenNothingIsLeftOrUnreadable(t *testing.T) {
+	for name, m := range map[string]meminfo{
+		"unreadable":                   {},
+		"available at the headroom":    {totalKiB: 1000, availKiB: 250},
+		"available below the headroom": {totalKiB: 1000, availKiB: 100},
+	} {
+		if _, _, err := deriveMemMax(m); err == nil {
+			t.Errorf("%s: want a refusal, got a bound", name)
+		}
+	}
+}
+
+func TestResolveBound_NeverReturnsAnUnboundedRunWithoutBeingTold(t *testing.T) {
+	var sink bytes.Buffer
+	// -cgroup=off without the acknowledgement is a refusal.
+	if _, err := resolveBound(options{cgroup: "off", unitDeadline: time.Minute}, &sink); err == nil {
+		t.Fatal("-cgroup=off with no acknowledgement must refuse")
+	}
+	// A value that is none of auto|on|off is a refusal, not a silent fall-through to unbounded.
+	if _, err := resolveBound(options{cgroup: "maybe", unitDeadline: time.Minute}, &sink); err == nil {
+		t.Fatal("an unknown -cgroup value must refuse")
+	}
+	// With the acknowledgement the run is unbounded and the record SAYS so.
+	b, err := resolveBound(options{cgroup: "off", ackUnbounded: true, unitDeadline: time.Minute}, &sink)
+	if err != nil || b.Cgroup || b.Why == "" {
+		t.Fatalf("acknowledged off: bound %+v err %v; want unbounded with a stated reason", b, err)
+	}
+}
+
+func TestResolveBound_RefusesWhenNoScopeCanBeObtained(t *testing.T) {
+	saved := probeCgroup
+	defer func() { probeCgroup = saved }()
+	probeCgroup = func() error { return errors.New("no delegation") }
+	var sink bytes.Buffer
+	for _, mode := range []string{"auto", "on"} {
+		if _, err := resolveBound(options{cgroup: mode, memMax: "1G", unitDeadline: time.Minute}, &sink); err == nil {
+			t.Errorf("-cgroup=%s with no obtainable scope must refuse, not run unbounded", mode)
+		}
+	}
+}
+
+func TestNarrowByRun_CanOnlyNarrowAndNeverSelectWhatTheScopeDeselected(t *testing.T) {
+	libsrc := Unit{Name: "root:x/internal/librariansrc", Package: "x/internal/librariansrc",
+		Argv: []string{"go", "test", "-json", "-count=1", "-run", "^(TestA_One|TestA_Two|TestB_Three)$", "-skip", "^(TestLadder)$", "x/internal/librariansrc"}}
+	plain := Unit{Name: "pkg:x/pkg/librarian", Package: "x/pkg/librarian",
+		Argv: []string{"go", "test", "-json", "-count=1", "-skip", "^(TestAsk_ConfiguredBackendWireCapture)$", "x/pkg/librarian"}}
+
+	got, _, err := narrowByRun([]Unit{libsrc, plain}, "^TestA_")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := func(u Unit) string { return strings.Join(u.Argv, " ") }
+	if !strings.Contains(joined(got[0]), "-run ^(TestA_One|TestA_Two)$") || strings.Contains(joined(got[0]), "TestB_Three") {
+		t.Errorf("the CI list must be intersected, got %s", joined(got[0]))
+	}
+	// Naming a test the list never held selects nothing from it: the list is the ceiling.
+	if _, _, err := narrowByRun([]Unit{libsrc}, "TestDiagFetches"); err == nil {
+		t.Error("a pattern that matches nothing in the list must refuse")
+	}
+	// A unit without a list keeps its -skip, which wins over -run in go test.
+	if !strings.Contains(joined(got[1]), "-skip ^(TestAsk_ConfiguredBackendWireCapture)$") || !strings.Contains(joined(got[1]), "-run ^TestA_") {
+		t.Errorf("-skip must stay beside the -run, got %s", joined(got[1]))
+	}
+	if _, _, err := narrowByRun([]Unit{plain}, "TestX/sub"); err == nil {
+		t.Error("a subtest pattern must refuse")
 	}
 }

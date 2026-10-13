@@ -31,6 +31,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -193,4 +194,64 @@ func withRun(argv []string, pattern string) []string {
 	}
 	out := append([]string(nil), argv[:len(argv)-1]...)
 	return append(out, "-run", pattern, argv[len(argv)-1])
+}
+
+// narrowByRun is -run: the way a hermetic verification names the tests it wants, so that
+// nothing needs `go test` outside this program to iterate on a few of them.
+//
+// It can only NARROW. A unit that already carries a -run — internal/librariansrc, whose
+// pattern is the CI script's derivation and is a static list of names — keeps exactly the
+// names of that list the pattern matches, so the pattern can never select a test the scope
+// had deselected (its diagnostics, which fetch, and its ladder rows, which reach a
+// backend). A unit with none gets the pattern as its -run, and the scope's -skip stays on
+// it, and -skip wins over -run in go test: a ladder row is not reachable by naming it here.
+// A unit with a list that the pattern leaves empty is dropped, and the plan says which.
+func narrowByRun(units []Unit, pattern string) ([]Unit, []string, error) {
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, nil, fmt.Errorf("-run %q is not a regular expression: %v", pattern, err)
+	}
+	if strings.Contains(pattern, "/") {
+		return nil, nil, fmt.Errorf("-run %q names a subtest; name the top-level test, the way a unit's own list does", pattern)
+	}
+	list := regexp.MustCompile(`^\^\(([A-Za-z0-9_|]+)\)\$$`)
+	var kept []Unit
+	var notes []string
+	for _, u := range units {
+		if u.IsCommand() {
+			continue
+		}
+		cur := ""
+		for i, a := range u.Argv {
+			if a == "-run" && i+1 < len(u.Argv) {
+				cur = u.Argv[i+1]
+			}
+		}
+		if cur == "" {
+			u.Argv = withRun(u.Argv, pattern)
+			kept = append(kept, u)
+			continue
+		}
+		m := list.FindStringSubmatch(cur)
+		if m == nil {
+			return nil, nil, fmt.Errorf("%s carries a -run (%q) that is not a plain list of names, so -run cannot intersect it", u.Short(), cur)
+		}
+		var names []string
+		for _, n := range strings.Split(m[1], "|") {
+			if re.MatchString(n) {
+				names = append(names, n)
+			}
+		}
+		if len(names) == 0 {
+			notes = append(notes, fmt.Sprintf("-run %q: %s dropped, none of its %d selected tests match", pattern, u.Short(), len(strings.Split(m[1], "|"))))
+			continue
+		}
+		u.Argv = withRun(u.Argv, "^("+strings.Join(names, "|")+")$")
+		notes = append(notes, fmt.Sprintf("-run %q: %s keeps %d of its selected tests", pattern, u.Short(), len(names)))
+		kept = append(kept, u)
+	}
+	if len(kept) == 0 {
+		return nil, nil, fmt.Errorf("-run %q left no unit. A run that would run nothing is a refusal, not a pass", pattern)
+	}
+	return kept, notes, nil
 }

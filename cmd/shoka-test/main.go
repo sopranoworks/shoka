@@ -80,6 +80,10 @@ type options struct {
 	// into the record, so a narrowed run can never be compared with a whole one by
 	// accident. A filter that leaves nothing is a refusal, like an empty scope.
 	only string
+	// run narrows the hermetic scope to the tests whose name matches, and only that scope: it
+	// is what a person iterating on three tests uses INSTEAD OF a bare `go test`, which
+	// cannot be told from the one that reaches the backend. See narrowByRun.
+	run string
 
 	// unitDeadline is DECLARED, not derived: nothing in the tree says what a package
 	// ought to cost, and inventing a per-package budget from a measurement would put a
@@ -132,11 +136,16 @@ type options struct {
 	ackBackend bool
 	ackDocker  bool
 	ackFetch   bool
+	// ackUnbounded is the only way to run with no memory bound: -cgroup=off says the bound is
+	// not wanted, and this says the operator knows what that is.
+	ackUnbounded bool
 }
 
 func (o *options) bind(fs *flag.FlagSet) {
 	fs.StringVar(&o.scope, "scope", "changed", "which named scope to run; `shoka-test scopes` lists them")
 	fs.StringVar(&o.only, "only", "", "narrow the chosen scope to the units whose name contains this; recorded beside the scope")
+	fs.StringVar(&o.run, "run", "", "narrow the hermetic scope to the tests whose name matches (a top-level test regexp); needs -only, "+
+		"can only narrow, and the ladder rows stay deselected whatever it names")
 	fs.DurationVar(&o.unitDeadline, "unit-deadline", 10*time.Minute, "declared per-unit deadline where no baseline supplies one")
 	fs.DurationVar(&o.totalDeadline, "total-deadline", 60*time.Minute, "the run's own bound; reaching it is a reported outcome, not a silent stop")
 	fs.DurationVar(&o.grace, "grace", 10*time.Second, "what a unit's process group gets between SIGINT and SIGKILL")
@@ -145,9 +154,12 @@ func (o *options) bind(fs *flag.FlagSet) {
 	fs.Float64Var(&o.cpuFactor, "cpu-factor", 0, "RLIMIT_CPU = deadline x this, per process (0 = the machine's CPU count)")
 	fs.Uint64Var(&o.noFile, "rlimit-nofile", 8192, "RLIMIT_NOFILE for a unit")
 	fs.Uint64Var(&o.fileSize, "rlimit-fsize", 8<<30, "RLIMIT_FSIZE for a unit, in bytes")
-	fs.StringVar(&o.memMax, "mem-max", "8G", "cgroup MemoryMax for a unit, when a cgroup can be obtained")
+	fs.StringVar(&o.memMax, "mem-max", "", "cgroup MemoryMax for a unit; default DERIVED at start: MemAvailable less a quarter of MemTotal held back. "+
+		"Raise or lower it here; it cannot be left off")
 	fs.StringVar(&o.tasksMax, "tasks-max", "4096", "cgroup TasksMax for a unit, when a cgroup can be obtained")
-	fs.StringVar(&o.cgroup, "cgroup", "auto", "auto|on|off: put each unit in its own cgroup scope for the memory bound")
+	fs.StringVar(&o.cgroup, "cgroup", "auto", "auto|on: each unit runs in its own cgroup scope for the memory bound, and the run REFUSES if none can be obtained; "+
+		"off runs unbounded and needs -i-understand-this-is-unbounded")
+	fs.BoolVar(&o.ackUnbounded, "i-understand-this-is-unbounded", false, "required by -cgroup=off")
 	fs.BoolVar(&o.race, "race", false, "add -race to every go test unit; manifest/always-run.md §2 asks for it over the packages a change touched")
 	fs.IntVar(&o.count, "count", 1, "how many times each unit's claim is run; a declared core repeats in process, "+
 		"a package that declared nothing has its whole process repeated. NEVER passed to go test as -count=N")
