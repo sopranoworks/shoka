@@ -186,6 +186,7 @@ func loopbackEndpoint(baseURL string) bool {
 // has.
 func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, string) {
 	t.Helper()
+	livegate.RefuseInHermeticScope(t, "testEmbedderBackend") // before the configuration is read or anything dialled
 
 	bcfg, source := testBackendConfig(t, unchecked)
 
@@ -284,6 +285,7 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 // a backend, it was not one value in `34e5c42^`, and every gate here states its own.
 func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	t.Helper()
+	livegate.RefuseInHermeticScope(t, "testConfiguredBackend") // before the configuration is read or anything dialled
 
 	bcfg, source := testBackendConfig(t, unchecked)
 

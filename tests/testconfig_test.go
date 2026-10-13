@@ -113,6 +113,7 @@ func testBackendConfig(t *testing.T, unchecked string) (libbench.Config, string)
 // `internal/librariansrc/testdata/embedder.yaml` holds the values and the whole account.
 func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	t.Helper()
+	livegate.RefuseInHermeticScope(t, "testConfiguredBackend") // before the configuration is read or anything dialled
 
 	cfg, source := testBackendConfig(t, unchecked)
 
