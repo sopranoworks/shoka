@@ -223,11 +223,10 @@ func splitProjectKeyLocal(key string) (namespace, project string) {
 	return "", key
 }
 
-// ProjectDocuments is every document the catalog holds for a project — the set of files Shoka
-// manages (see ListFiles) — as paths from the project root, sorted. It is the whole set: the
-// librarian's citation check asks it which documents end with a cited name, and a set that
-// stopped early would report a real document as absent.
-func (s *FSGitStorage) ProjectDocuments(namespace, projectName string) ([]string, error) {
+// DocumentsEndingWith is the documents of a project, among those Shoka manages (see
+// ListFiles), whose path ends with fragment — the store's answer to which documents a written
+// name identifies, from its own catalog. Only the matches leave the store.
+func (s *FSGitStorage) DocumentsEndingWith(namespace, projectName, fragment string) ([]string, error) {
 	if _, err := s.getProjectPath(namespace, projectName); err != nil {
 		return nil, err
 	}
@@ -238,5 +237,5 @@ func (s *FSGitStorage) ProjectDocuments(namespace, projectName string) ([]string
 	if err != nil {
 		return nil, fmt.Errorf("failed to open catalog: %w", err)
 	}
-	return cat.AllFiles()
+	return cat.EndingWith(fragment)
 }

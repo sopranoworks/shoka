@@ -331,10 +331,18 @@ func (c *Catalog) List(p string) (files []ListEntry, subdirs []string, err error
 	return files, subdirs, nil
 }
 
-// AllFiles returns the path of every file the catalog holds, sorted ascending, in one read
-// transaction. It is the whole set, not a bounded sample: List answers one directory, and a
-// caller that needs the project's documents should not rebuild this from a walk of List.
-func (c *Catalog) AllFiles() ([]string, error) {
+// EndingWith returns the path of every file the catalog holds whose path ends with fragment
+// (and is not fragment itself), sorted, in one read transaction. It is the store's answer to
+// "which documents does this written name identify": the name rule, the document whose path
+// ends with the name, lives here with the paths. Nothing is listed out — the scan compares
+// each key where it lies and only a match is copied — so what leaves is the matches. A
+// catalog keys files by directory bucket and filename, with no suffix index, so finding a
+// tail is a scan of the keys; that cost stays inside the store and is paid only for a name
+// that stands at no path.
+func (c *Catalog) EndingWith(fragment string) ([]string, error) {
+	if fragment == "" {
+		return nil, nil
+	}
 	var out []string
 	err := c.db.View(func(tx *bolt.Tx) error {
 		return tx.ForEach(func(name []byte, b *bolt.Bucket) error {
@@ -350,7 +358,9 @@ func (c *Catalog) AllFiles() ([]string, error) {
 				if v == nil {
 					return nil // a nested bucket, not a file
 				}
-				out = append(out, prefix+string(k))
+				if full := prefix + string(k); full != fragment && strings.HasSuffix(full, fragment) {
+					out = append(out, full)
+				}
 				return nil
 			})
 		})
