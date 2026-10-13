@@ -1309,3 +1309,23 @@ func TestADerivationSaysSomethingAndNotJustTheWord(t *testing.T) {
 		}
 	}
 }
+
+func TestMemorySummary_ReportsTheFirstAndLastThirdAndNeverZeroForUnmeasured(t *testing.T) {
+	const mib = 1 << 20
+	var at []Attempt
+	for i := 0; i < 30; i++ {
+		at = append(at, Attempt{PeakBytes: uint64(100+i) * mib})
+	}
+	got := memorySummary(at)
+	for _, want := range []string{"peak 129 MiB over 30 scopes", "first 10 max 109 MiB", "last 10 max 129 MiB"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("memorySummary = %q, want it to contain %q", got, want)
+		}
+	}
+	if got := memorySummary([]Attempt{{}, {}}); got != "" {
+		t.Errorf("attempts that were not measured must summarise to nothing, got %q", got)
+	}
+	if got := memorySummary([]Attempt{{PeakBytes: 8 * mib, OOMKills: 2}}); !strings.Contains(got, "2 OOM kills") {
+		t.Errorf("an OOM kill at the bound must be reported, got %q", got)
+	}
+}

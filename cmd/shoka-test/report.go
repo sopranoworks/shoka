@@ -86,6 +86,10 @@ type Attempt struct {
 	GroupEmptyAfter bool     `json:"group_empty_after,omitempty"`
 	OuterKill       bool     `json:"outer_kill,omitempty"`
 	FailedTests     []string `json:"failed_tests,omitempty"`
+	// PeakBytes is the unit's cgroup memory.peak; 0 is NOT MEASURED. OOMKills is the
+	// cgroup's own count of kills at its MemoryMax.
+	PeakBytes uint64 `json:"peak_bytes,omitempty"`
+	OOMKills  int    `json:"oom_kills,omitempty"`
 }
 
 // classify turns one attempt's exit code into its own outcome, by the same rules a whole unit
@@ -517,4 +521,41 @@ func (r *Record) exitCode() int {
 		worst = 1
 	}
 	return worst
+}
+
+// memorySummary says what a unit held across its iterations, or "" when nothing was
+// measured. For a process-repeated unit every iteration is its own scope, so the peaks are
+// independent samples and a trend across them is real: the maximum over the first third of
+// the iterations beside the maximum over the last third is reported, and a reader decides
+// whether the second is larger. It does not call a trend a leak; it reports the two figures.
+func memorySummary(at []Attempt) string {
+	var peaks []uint64
+	kills := 0
+	for _, a := range at {
+		kills += a.OOMKills
+		if a.PeakBytes > 0 {
+			peaks = append(peaks, a.PeakBytes)
+		}
+	}
+	if len(peaks) == 0 {
+		return ""
+	}
+	maxOf := func(p []uint64) uint64 {
+		var m uint64
+		for _, v := range p {
+			if v > m {
+				m = v
+			}
+		}
+		return m
+	}
+	mib := func(v uint64) string { return fmt.Sprintf("%d MiB", v>>20) }
+	s := fmt.Sprintf("peak %s over %d scopes", mib(maxOf(peaks)), len(peaks))
+	if n := len(peaks) / 3; n > 0 {
+		s += fmt.Sprintf(" (first %d max %s, last %d max %s)", n, mib(maxOf(peaks[:n])), n, mib(maxOf(peaks[len(peaks)-n:])))
+	}
+	if kills > 0 {
+		s += fmt.Sprintf("; %d OOM kills at the bound", kills)
+	}
+	return s
 }

@@ -47,6 +47,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -67,6 +68,7 @@ type superviseOpts struct {
 	deadline  time.Duration
 	grace     time.Duration
 	pgidFile  string
+	memFile   string
 	cpuSecs   uint64
 	noFile    uint64
 	fileSize  uint64
@@ -80,6 +82,7 @@ func runSupervise(argv []string) int {
 	fs.DurationVar(&o.deadline, "deadline", 10*time.Minute, "kill the unit's process group after this much wall time")
 	fs.DurationVar(&o.grace, "grace", 10*time.Second, "how long the group has between SIGINT and SIGKILL")
 	fs.StringVar(&o.pgidFile, "pgid-file", "", "write the created process group id here, immediately")
+	fs.StringVar(&o.memFile, "mem-file", "", "write the unit's cgroup peak memory and OOM-kill count here when it ends")
 	fs.Uint64Var(&o.cpuSecs, "rlimit-cpu", 0, "RLIMIT_CPU in seconds, applied to every process in the unit (0 = unset)")
 	fs.Uint64Var(&o.noFile, "rlimit-nofile", 0, "RLIMIT_NOFILE (0 = unset)")
 	fs.Uint64Var(&o.fileSize, "rlimit-fsize", 0, "RLIMIT_FSIZE in bytes (0 = unset)")
@@ -101,6 +104,10 @@ func supervise(o superviseOpts) int {
 	// or from the orchestrator, and both are handled below.
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
+
+	// Read what the unit held, on every way out. The scope this supervisor was launched in
+	// is the unit's whole tree and nothing else, so its own peak IS the unit's.
+	defer writeMemory(o.memFile)
 
 	cmd := childCommand(o)
 	if err := cmd.Start(); err != nil {
@@ -276,4 +283,43 @@ func childExit(err error) int {
 		}
 	}
 	return exitLaunch
+}
+
+// writeMemory records the peak memory and the OOM-kill count of the cgroup this process is
+// in, as "<peak bytes> <oom kills>". It is a measurement and not an enforcement: the bound
+// is the scope's MemoryMax, and this says how near to it the unit came. Where there is no
+// cgroup v2 file to read — no scope was obtained — nothing is written, and the orchestrator
+// reads the absence as "not measured", never as zero.
+func writeMemory(path string) {
+	if path == "" {
+		return
+	}
+	b, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return
+	}
+	var rel string
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(l, "0::") {
+			rel = strings.TrimPrefix(l, "0::")
+		}
+	}
+	if rel == "" || rel == "/" {
+		return
+	}
+	dir := "/sys/fs/cgroup" + rel
+	pb, err := os.ReadFile(dir + "/memory.peak")
+	if err != nil {
+		return
+	}
+	peak := strings.TrimSpace(string(pb))
+	kills := "0"
+	if eb, err := os.ReadFile(dir + "/memory.events"); err == nil {
+		for _, l := range strings.Split(string(eb), "\n") {
+			if f := strings.Fields(l); len(f) == 2 && f[0] == "oom_kill" {
+				kills = f[1]
+			}
+		}
+	}
+	_ = os.WriteFile(path, []byte(peak+" "+kills+"\n"), 0o644)
 }
