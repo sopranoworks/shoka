@@ -31,6 +31,7 @@ func waitForLog(t *testing.T, logs *lockedBuffer, substr string, within time.Dur
 		if strings.Contains(logs.String(), substr) {
 			return true
 		}
+		// DERIVED: a poll interval; the bound is the caller's within, argued at each call.
 		time.Sleep(5 * time.Millisecond)
 	}
 	return strings.Contains(logs.String(), substr)
@@ -85,6 +86,8 @@ func TestSetVectorConfig_DoesNotWarnWhenTheEmbedderTakesTheWhole(t *testing.T) {
 		if embedded >= 1 {
 			break
 		}
+		// DERIVED: a poll interval; the 2s deadline above is the bound for the worker to embed one document, after which
+		// the assertion runs regardless.
 		time.Sleep(5 * time.Millisecond)
 	}
 	assert.NotContains(t, logs.String(), "silently truncate",

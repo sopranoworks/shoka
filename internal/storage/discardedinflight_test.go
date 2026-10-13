@@ -145,6 +145,8 @@ func (d *discardDoorDispatcher) stopsServing(cause error) {
 // waitForSubmissions blocks until n requests have been submitted.
 func (d *discardDoorDispatcher) waitForSubmissions(t *testing.T, n int, within time.Duration) {
 	t.Helper()
+	// DERIVED: the caller's own bound, passed as within; each caller names how long its fixture should need to
+	// admit its submissions and the wait fails the test rather than outlasting it.
 	deadline := time.After(within)
 	for {
 		d.mu.Lock()
@@ -154,6 +156,7 @@ func (d *discardDoorDispatcher) waitForSubmissions(t *testing.T, n int, within t
 			return
 		}
 		select {
+		// DERIVED: a poll interval for the submission count; the bound is the within deadline above, not this.
 		case <-time.After(2 * time.Millisecond):
 		case <-deadline:
 			t.Fatalf("only %d of %d files were submitted before the wait ran out", got, n)
@@ -215,6 +218,8 @@ func TestVector_AnAbortDiscardsTheHeldPrefixAndCountsIt(t *testing.T) {
 
 	select {
 	case <-done:
+	// DERIVED: a hang bound for a pass that must conclude as soon as the abort cancels sctx; all the fixture's
+	// requests are already released or failed, so reaching it means the pass is stuck and the test fails.
 	case <-time.After(30 * time.Second):
 		t.Fatal("the pass never concluded after the endpoint stopped serving")
 	}
