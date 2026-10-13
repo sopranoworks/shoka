@@ -2,6 +2,7 @@ package libbench
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"testing"
 
@@ -99,6 +100,8 @@ func (c *stubCorpus) Identify(_ context.Context, fragment string, hints libraria
 			m = append(m, d)
 		}
 	}
+	// The producer states its order, as Catalog.EndingWith does: sorted by full path.
+	sort.Strings(m)
 	return hints.Narrow(m), nil
 }
 
