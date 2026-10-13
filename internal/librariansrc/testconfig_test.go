@@ -178,6 +178,7 @@ func loopbackEndpoint(baseURL string) bool {
 // the provider which variable the SDK reads, and reads no file to do it.
 func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, string) {
 	t.Helper()
+	livegate.RefuseInHermeticScope(t, "testEmbedderBackend") // before the configuration is read or anything dialled
 
 	bcfg, source := testBackendConfig(t, unchecked)
 
@@ -243,6 +244,7 @@ func testEmbedderBackend(t *testing.T, unchecked string) (libbench.Config, strin
 // such endpoint.
 func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	t.Helper()
+	livegate.RefuseInHermeticScope(t, "testConfiguredBackend") // before the configuration is read or anything dialled
 
 	bcfg, source := testBackendConfig(t, unchecked)
 

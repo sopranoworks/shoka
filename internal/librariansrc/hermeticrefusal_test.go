@@ -1,0 +1,97 @@
+package librariansrc_test
+
+import (
+	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
+	"github.com/sopranoworks/shoka/pkg/testspan"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const hermeticChildEnv = "SHOKA_TEST_HERMETIC_CHILD"
+
+// TestALiveTestPlacedWhereTheOldNamingAdmittedItDoesNotReachTheBackendInTheHermeticScope runs
+// this package's own test binary as a child, in the hermetic scope's environment, selecting a
+// test in a `*_live_test.go` file that calls a ladder head. The child must FAIL with the
+// scope's refusal and must not have got as far as the rungs behind it: the messages those
+// rungs produce (no test configuration, unreachable, no credential) are absent, and so is
+// the pass that a contact with the backend ends in.
+//
+// There is no wall-clock wait here: the child is bounded by go's own -test.timeout, a flag of
+// the binary, and this process waits on it.
+func TestALiveTestPlacedWhereTheOldNamingAdmittedItDoesNotReachTheBackendInTheHermeticScope(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestALiveTestPlacedWhereTheOldNamingAdmittedItDoesNotReachTheBackendInTheHermeticScope")()
+	// NO CONTEXT, deliberately: what ends the child is its own -test.timeout=60s (go's test
+	// binary exits when it fires), and this process waits on the child with Run.
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHermeticChildCallsALadderHead$", "-test.count=1", "-test.timeout=60s", "-test.v")
+	cmd.Env = append(os.Environ(), hermeticChildEnv+"=1", livegate.ScopeEnv+"="+livegate.HermeticScope)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	text := out.String()
+
+	require.Error(t, err, "the child must fail; output:\n%s", text)
+	assert.Contains(t, text, "reaches a backend and was selected into the hermetic scope", text)
+	assert.Contains(t, text, "Nothing was read and nothing was dialled")
+	assert.NotContains(t, text, "PASS: TestHermeticChildCallsALadderHead")
+	for _, rung := range []string{"no test configuration", "is unreachable at", "no credential", "TEST CONFIG INVALID"} {
+		assert.NotContains(t, text, rung, "the child went past the refusal into a rung")
+	}
+}
+
+// TestEveryLadderHeadRefusesBeforeItDoesAnything is the structural half: in each package that
+// has a ladder head, the head's first statement after t.Helper() is the refusal. Parsing, so
+// a mention in a comment is not a call and an order cannot be faked by prose.
+func TestEveryLadderHeadRefusesBeforeItDoesAnything(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEveryLadderHeadRefusesBeforeItDoesAnything")()
+	for _, h := range []struct{ file, fn string }{
+		{"internal/librariansrc/testconfig_test.go", "testConfiguredBackend"},
+		{"internal/librariansrc/testconfig_test.go", "testEmbedderBackend"},
+		{"tests/testconfig_test.go", "testConfiguredBackend"},
+		{"pkg/librarian/testconfig_test.go", "testConfiguredBackend"},
+	} {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, filepath.Join(ladderRepoRoot, h.file), nil, 0)
+		require.NoError(t, err, h.file)
+		found := false
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Recv != nil || fd.Name.Name != h.fn {
+				continue
+			}
+			found = true
+			require.GreaterOrEqual(t, len(fd.Body.List), 2, "%s:%s", h.file, h.fn)
+			assert.Equal(t, "t.Helper", callName(fd.Body.List[0]), "%s:%s first", h.file, h.fn)
+			assert.Equal(t, "livegate.RefuseInHermeticScope", callName(fd.Body.List[1]),
+				"%s:%s must refuse before it reads a configuration or dials", h.file, h.fn)
+		}
+		assert.True(t, found, "%s has no %s", h.file, h.fn)
+	}
+}
+
+func callName(s ast.Stmt) string {
+	es, ok := s.(*ast.ExprStmt)
+	if !ok {
+		return ""
+	}
+	ce, ok := es.X.(*ast.CallExpr)
+	if !ok {
+		return ""
+	}
+	se, ok := ce.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	if x, ok := se.X.(*ast.Ident); ok {
+		return x.Name + "." + se.Sel.Name
+	}
+	return ""
+}
