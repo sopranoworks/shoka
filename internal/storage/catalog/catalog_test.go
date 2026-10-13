@@ -421,36 +421,43 @@ func equal(a, b []string) bool {
 	return true
 }
 
-func TestAllFilesIsEveryFileAtEveryDepth(t *testing.T) {
-	defer testspan.Open(t, testspan.Assert, "TestAllFilesIsEveryFileAtEveryDepth")()
+func TestEndingWithIsTheDocumentsAFragmentIdentifiesAtEveryDepth(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestEndingWithIsTheDocumentsAFragmentIdentifiesAtEveryDepth")()
 	c := newCatalog(t)
-	want := []string{"README.md", "reports/2026-07-22-a.md", "reports/progress/b.md", "z/y/x/w.md"}
-	for _, p := range want {
+	for _, p := range []string{"README.md", "reports/2026-07-22-note-009.md", "reports/progress/2026-07-22-note-009.md",
+		"z/y/x/release-notes.md", "note-009.md"} {
 		if err := c.PutFile(p, entry(p)); err != nil {
 			t.Fatalf("PutFile %s: %v", p, err)
 		}
 	}
 	// A commit-time record lives in the same DB and must not read as a document.
-	if err := c.PutCommitTime("reports/2026-07-22-a.md", time.Now()); err != nil {
+	if err := c.PutCommitTime("reports/2026-07-22-note-009.md", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	got, err := c.AllFiles()
-	if err != nil {
-		t.Fatalf("AllFiles: %v", err)
-	}
-	if len(got) != len(want) {
-		t.Fatalf("AllFiles = %v, want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("AllFiles = %v, want %v", got, want)
+	eq := func(frag string, want ...string) {
+		t.Helper()
+		got, err := c.EndingWith(frag)
+		if err != nil {
+			t.Fatalf("EndingWith(%q): %v", frag, err)
+		}
+		if len(got) != len(want) {
+			t.Fatalf("EndingWith(%q) = %v, want %v", frag, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("EndingWith(%q) = %v, want %v", frag, got, want)
+			}
 		}
 	}
-	if err := c.DeleteFile("reports/progress/b.md"); err != nil {
+	// The tail of the whole path, at any depth, sorted; the fragment itself is not what it identifies.
+	eq("note-009.md", "reports/2026-07-22-note-009.md", "reports/progress/2026-07-22-note-009.md")
+	eq("notes.md", "z/y/x/release-notes.md")
+	eq("progress/2026-07-22-note-009.md", "reports/progress/2026-07-22-note-009.md")
+	eq("no-such.md")
+	eq("")
+	eq("_commit_times")
+	if err := c.DeleteFile("reports/progress/2026-07-22-note-009.md"); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = c.AllFiles()
-	if len(got) != len(want)-1 {
-		t.Fatalf("after a delete AllFiles = %v", got)
-	}
+	eq("note-009.md", "reports/2026-07-22-note-009.md")
 }

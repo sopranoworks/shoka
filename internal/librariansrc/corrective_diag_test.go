@@ -2,7 +2,11 @@ package librariansrc_test
 
 import (
 	"context"
+
+	"github.com/sopranoworks/shoka/pkg/librarian"
 )
 
-// ProjectDocuments: this stand-in's project holds no documents.
-func (c *pinnedCorpus) ProjectDocuments(context.Context) ([]string, error) { return nil, nil }
+// Identify: this stand-in's project holds no documents.
+func (c *pinnedCorpus) Identify(context.Context, string, librarian.Hints) ([]string, error) {
+	return nil, nil
+}

@@ -83,8 +83,9 @@ type AskTheLibrarianOutput struct {
 	//   ambiguous        — the name stands at no path, and several documents of the
 	//                      project end with it (Candidates lists them; the ones the
 	//                      run read, when it read more than one)
-	//   unresolved       — the name stands at no path and the project's documents
-	//                      could not be read in full, so the name is not judged
+	//   unresolved       — the name stands at no path and the corpus could
+	//                      not answer in full which documents it identifies, so the
+	//                      name is not judged
 	//
 	// A name that stands at no path and ends exactly one document of the project is
 	// that document: Path is its path, Cited is what the answer wrote, and Status is
