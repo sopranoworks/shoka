@@ -70,6 +70,8 @@ func askWireOnce(t *testing.T, ns, proj string, cfg wireBenchConfig) (librarian.
 	t.Cleanup(stopWorker)
 	s.StartVectorWorker(workerCtx, 0)
 	{
+		// DERIVED: a hang bound, not a performance budget: WaitVectorReady returns as soon as the index is ready,
+		// so the two minutes are only how long a live embedder is allowed to be silent before the diagnostic fails rather than waits.
 		rctx, rcancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		short, rerr := s.WaitVectorReady(rctx, ns, proj)
 		rcancel()
@@ -89,6 +91,8 @@ func askWireOnce(t *testing.T, ns, proj string, cfg wireBenchConfig) (librarian.
 	})
 	lib := librarian.New(client, 0) // 0: librarian's own default
 
+	// DERIVED: a hang bound for one live lib.Ask (a bounded search loop of chat round trips): the diagnostic
+	// fails rather than waits longer, and it is deliberately not the librarian's own request timeout, which it is measuring.
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
 	defer cancel()
 	res, aerr := lib.Ask(ctx, librarian.Request{Question: askWireQuestion, Root: root2, Corpus: corpus})
@@ -136,6 +140,8 @@ func TestDiagAskFirstRequestIsIdenticalAcrossTwoCallsOverOneCorpusBuild(t *testi
 	defer stopWorker()
 	s.StartVectorWorker(workerCtx, 0)
 	{
+		// DERIVED: a hang bound, not a performance budget: WaitVectorReady returns as soon as the index is ready,
+		// so the two minutes are only how long a live embedder is allowed to be silent before the diagnostic fails rather than waits.
 		rctx, rcancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		short, rerr := s.WaitVectorReady(rctx, ns, proj)
 		rcancel()
@@ -156,6 +162,8 @@ func TestDiagAskFirstRequestIsIdenticalAcrossTwoCallsOverOneCorpusBuild(t *testi
 
 	call := func(n int) (librarian.Result, []llm.CapturedExchange) {
 		before := len(client.Exchanges)
+		// DERIVED: a hang bound for one live lib.Ask (a bounded search loop of chat round trips): the diagnostic
+		// fails rather than waits longer, and it is deliberately not the librarian's own request timeout, which it is measuring.
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
 		defer cancel()
 		res, aerr := lib.Ask(ctx, req)

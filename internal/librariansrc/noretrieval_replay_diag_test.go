@@ -94,6 +94,8 @@ func TestDiagNoRetrievalWhatAReaderIsHandedByTheRealModel(t *testing.T) {
 	cfg := gateBenchConfig(t)
 	cfg.Question = emCase{}.Question()
 
+	// DERIVED: a hang bound for one live trial (a bounded loop of real chat and search round trips); the replay
+	// fails rather than waits longer, and the figure is a ceiling, not an expected duration.
 	ctx, cancel := context.WithTimeout(context.Background(), 900*time.Second)
 	defer cancel()
 	rec := libbench.RunTrial(ctx, cfg, emCase{})

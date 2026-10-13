@@ -55,6 +55,8 @@ func TestDiagUnanswerableHandoverIsDeclinedByTheRealModel(t *testing.T) {
 		name := name
 		t.Run(name, func(t *testing.T) {
 			c := libbench.Cases[name]
+			// DERIVED: a hang bound for one live trial per case (a bounded loop of real chat and search round trips); the
+			// replay fails rather than waits longer, and the figure is a ceiling, not an expected duration.
 			ctx, cancel := context.WithTimeout(context.Background(), 900*time.Second)
 			defer cancel()
 			rec := libbench.RunTrial(ctx, cfg, c)
