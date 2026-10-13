@@ -79,6 +79,8 @@ func TestDiagHypotheticalJudgeVerdictOrderUnderRepetition(t *testing.T) {
 		t.Fatalf("DIAG FAIL: building the hypothetical judge: %v", err)
 	}
 
+	// DERIVED: a hang bound over the live probe embed and the repeated judge calls that share this context; the
+	// diagnostic fails rather than waits longer.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	if _, perr := embedder.Embed(ctx, "probe"); perr != nil {
@@ -119,6 +121,8 @@ func TestDiagHypotheticalJudgeVerdictOrderUnderRepetition(t *testing.T) {
 	workerCtx, stopWorker := context.WithCancel(context.Background())
 	defer stopWorker()
 	s.StartVectorWorker(workerCtx, 0)
+	// DERIVED: a hang bound for the live embedder to index the corpus (derived from ctx above, so never longer than it);
+	// WaitVectorReady returns the moment the index is ready.
 	rctx, rcancel := context.WithTimeout(ctx, 2*time.Minute)
 	short, rerr := s.WaitVectorReady(rctx, ns, proj)
 	rcancel()

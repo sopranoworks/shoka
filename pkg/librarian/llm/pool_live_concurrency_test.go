@@ -85,6 +85,8 @@ func TestASecondRealCallerIsNotChargedForTheFirstsFailure(t *testing.T) {
 	// says no harness in the tree drives.
 	select {
 	case <-firstArrived:
+	// DERIVED: a hang bound against a loopback server of this test's own: A's request reaches it in milliseconds,
+	// so reaching the bound means it never arrived and the test fails.
 	case <-time.After(10 * time.Second):
 		t.Fatal("caller A's request never reached the server")
 	}
@@ -96,6 +98,8 @@ func TestASecondRealCallerIsNotChargedForTheFirstsFailure(t *testing.T) {
 	var aErr error
 	select {
 	case aErr = <-aDone:
+	// DERIVED: a hang bound against the loopback server's failure of A; B's wait is measured above and A resolving
+	// is bounded by the pool's own ceiling, so this only stops a stuck test.
 	case <-time.After(10 * time.Second):
 		t.Fatal("caller A never resolved")
 	}

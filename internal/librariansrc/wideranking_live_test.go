@@ -54,6 +54,8 @@ func TestDiagWideCrossEncoderRankingAgainstRequestTimeout(t *testing.T) {
 	}
 	// A little headroom over the ceiling so a REAL expiry is observed as an error rather
 	// than the test's own context racing the pool's.
+	// DERIVED: from ceiling, the deployment's own configured request_timeout, which this diagnostic measures a wide
+	// ranking against; the 30s is headroom so a real expiry is seen as the pool's error, not as this context's.
 	ctx, cancel := context.WithTimeout(context.Background(), ceiling+30*time.Second)
 	defer cancel()
 

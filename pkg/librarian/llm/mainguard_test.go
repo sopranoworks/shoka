@@ -80,6 +80,8 @@ func TestPackageGuard_ARequestToTheVendorsOwnEndpointIsRefused(t *testing.T) {
 	l, err := newVoyageRanker(LLMConfig{Provider: RankProviderVoyage, Model: "m"})
 	require.NoError(t, err)
 
+	// DERIVED: a hang bound only: the guard refuses the request before any network use, so nothing is waited for
+	// and a request that escaped the guard would fail the test rather than wait.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, err = l.rank(ctx, "q", hostedPassages)

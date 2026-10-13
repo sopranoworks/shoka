@@ -537,7 +537,7 @@ type trialEnv struct {
 // vecWorkerJoinCeiling bounds close()'s wait for the vector worker to exit after
 // stopWorker cancels it — a HANG bound (item F), not a performance budget: the worker's
 // own loop returns as soon as it observes ctx.Done, which every recorded run does well
-// inside a second.
+// inside a second. DERIVED: from that recorded sub-second exit, with generous headroom, so it fires only on a hang.
 const vecWorkerJoinCeiling = 30 * time.Second
 
 func (e *trialEnv) close() {

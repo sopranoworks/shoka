@@ -77,6 +77,8 @@ func TestCorpusRecordsTheDegradeCauseOfItsOwnSearch(t *testing.T) {
 			break
 		}
 		require.False(t, time.Now().After(deadline), "timed out waiting for the corpus to index")
+		// DERIVED: a poll interval, not a measurement: the 30s deadline above is the hang bound and this only sets how
+		// often the hermetic two-document index is re-read for its counters.
 		time.Sleep(20 * time.Millisecond)
 	}
 

@@ -68,6 +68,8 @@ func TestDiagChatWireTimingsAtConcurrencyOneAndTwo(t *testing.T) {
 	const qA = "In one short sentence, what does a queue do?"
 	const qB = "In one short sentence, what does a cache do?"
 
+	// DERIVED: a hang bound for the live chat endpoint, covering the single call and the pair of concurrent calls
+	// measured below; a one-slot server queues the second, so it is the sum of two generations, and past it the diagnostic fails.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
