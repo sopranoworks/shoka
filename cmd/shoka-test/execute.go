@@ -169,6 +169,9 @@ func execute(o options, stdout, stderr *os.File) int {
 		rec.Units = append(rec.Units, ur)
 		fmt.Fprintf(stderr, "  %-9s %-52s wall %8s  real %8s  %s\n",
 			ur.Outcome, u.Short(), dur(ur.WallNS), dur(ur.RealNS), ur.Detail)
+		if m := memorySummary(ur.Attempts); m != "" {
+			fmt.Fprintf(stderr, "            memory: %s\n", m)
+		}
 	}
 	rec.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	rec.TotalNS = time.Since(runStart).Nanoseconds()
@@ -571,11 +574,13 @@ func runAttempt(u Unit, iter, iters int, spanDir string, o options, b Bound, w i
 	}
 	spanFile := filepath.Join(spanDir, safe+".spans")
 	pgidFile := filepath.Join(spanDir, safe+".pgid")
+	memFile := filepath.Join(spanDir, safe+".mem")
 
 	sup := []string{"supervise",
 		"--deadline", u.Deadline.String(),
 		"--grace", o.grace.String(),
 		"--pgid-file", pgidFile,
+		"--mem-file", memFile,
 		"--rlimit-cpu", strconv.FormatUint(b.CPUSecs, 10),
 		"--rlimit-nofile", strconv.FormatUint(b.NoFile, 10),
 		"--rlimit-fsize", strconv.FormatUint(b.FileSize, 10),
@@ -671,6 +676,7 @@ func runAttempt(u Unit, iter, iters int, spanDir string, o options, b Bound, w i
 	at.WallNS = time.Since(start).Nanoseconds()
 	at.ExitCode = exitCodeOf(err2)
 	at.Pgid = readPgid(pgidFile)
+	at.PeakBytes, at.OOMKills = readMemory(memFile)
 	col.drainSpanFile(spanFile)
 	for _, t := range col.records() {
 		if t.Action == "fail" {
@@ -736,6 +742,22 @@ func insertTimeout(sup []string, d time.Duration) []string {
 		}
 	}
 	return out
+}
+
+// readMemory returns what the supervisor measured of the unit's cgroup. PeakBytes 0 means
+// NOT MEASURED (no scope, or the file was not written), never "used nothing".
+func readMemory(path string) (peak uint64, kills int) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0, 0
+	}
+	f := strings.Fields(string(b))
+	if len(f) != 2 {
+		return 0, 0
+	}
+	peak, _ = strconv.ParseUint(f[0], 10, 64)
+	kills, _ = strconv.Atoi(f[1])
+	return peak, kills
 }
 
 func readPgid(path string) int {
