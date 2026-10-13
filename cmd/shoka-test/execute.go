@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"context"
+	"github.com/sopranoworks/shoka/pkg/librarian/livegate"
 	"github.com/sopranoworks/shoka/pkg/testspan"
 )
 
@@ -57,6 +58,9 @@ func execute(o options, stdout, stderr *os.File) int {
 		e.Notes = append(e.Notes, "-race: every go test unit in this scope carries it, and the record says so")
 	}
 	units, err := sc.Build(e, o)
+	if err == nil && scopeIsHermetic(sc.Name) {
+		units = markHermetic(units)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "shoka-test: refusing scope %q: %v\n", sc.Name, err)
 		return 3
@@ -724,7 +728,8 @@ func runAttempt(u Unit, iter, iters int, spanDir string, o options, b Bound, w i
 	// signals only the direct child, which is the one case already covered twice.
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = u.Dir
-	env := append(os.Environ(), testspan.FileEnv+"="+spanFile)
+	env := unitEnviron(os.Environ(), u)
+	env = append(env, testspan.FileEnv+"="+spanFile)
 	if u.RepeatKind == "core" && u.Repeat > 1 {
 		// THE ONLY PLACE THE REPETITION IS ASKED FOR. It goes to the test binary, never to
 		// `go test` as -count=N: the argv keeps -count=1 and the cache defence with it.
@@ -908,4 +913,34 @@ func writeRecord(r Record, out string, stdout, stderr *os.File) {
 	if err := os.WriteFile(out, b, 0o644); err != nil {
 		fmt.Fprintf(stderr, "shoka-test: writing %s: %v\n", out, err)
 	}
+}
+
+// scopeIsHermetic says which scopes promise to reach no backend: the two that deselect the
+// ladder rows. Every other scope either reaches one by design or is not a test run.
+func scopeIsHermetic(name string) bool { return name == "hermetic" || name == "changed" }
+
+// markHermetic marks the units a scope that reaches no backend runs.
+func markHermetic(units []Unit) []Unit {
+	out := append([]Unit(nil), units...)
+	for i := range out {
+		out[i].Hermetic = true
+	}
+	return out
+}
+
+// unitEnviron is the environment a unit starts with. livegate.ScopeEnv is removed from what the
+// operator exported and set again only for a hermetic unit, so the marker is a fact of the unit
+// the orchestrator planned: an exported value cannot make a live row refuse, and nothing but
+// this function can make a unit hermetic.
+func unitEnviron(base []string, u Unit) []string {
+	out := make([]string, 0, len(base)+1)
+	for _, kv := range base {
+		if !strings.HasPrefix(kv, livegate.ScopeEnv+"=") {
+			out = append(out, kv)
+		}
+	}
+	if u.Hermetic {
+		out = append(out, livegate.ScopeEnv+"="+livegate.HermeticScope)
+	}
+	return out
 }

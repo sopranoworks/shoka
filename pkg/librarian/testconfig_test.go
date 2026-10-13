@@ -230,6 +230,7 @@ func loopbackEndpoint(baseURL string) bool {
 // server, so a gate is bounded the way the deployment is.
 func testConfiguredBackend(t *testing.T, unchecked string) livecfg.Backend {
 	t.Helper()
+	livegate.RefuseInHermeticScope(t, "testConfiguredBackend") // before the configuration is read or anything dialled
 
 	arm, source := testBackendConfig(t, unchecked)
 

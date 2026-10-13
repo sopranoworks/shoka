@@ -53,6 +53,44 @@ import (
 // answer to "was this gate allowed to be absent", not a taxonomy.
 const AllowSkipEnv = "SHOKA_GATE_ALLOW_SKIP"
 
+// ScopeEnv names the scope a test run belongs to, and HermeticScope is the value that says it
+// reaches no backend. The orchestrator (cmd/shoka-test) sets it for every unit of the
+// `hermetic` and `changed` scopes; nothing in the tree sets it otherwise.
+//
+// It exists because the hermetic scope's guarantee used to rest on a FILENAME. From 2026-09-12
+// to 17423d39 three tests that call a ladder head sat in `*_live_test.go` files, which the
+// scope's selection does not exclude (only `*_diag_test.go` is), and the scope reached the
+// configured backend thirty times each in its last run. A filename is not a construction: the
+// next file named the same way would have done it again. So the heads refuse instead — see
+// [RefuseInHermeticScope] — and a test that reaches a backend cannot run in the scope whatever
+// it is called or where it sits.
+const (
+	ScopeEnv      = "SHOKA_TEST_SCOPE"
+	HermeticScope = "hermetic"
+)
+
+// InHermeticScope reports whether this process was started by a scope that reaches no
+// backend.
+func InHermeticScope() bool { return os.Getenv(ScopeEnv) == HermeticScope }
+
+// RefuseInHermeticScope is the first line of every function that walks the reachability
+// rungs (a "ladder head"): in the hermetic scope it FAILS the test, before the configuration
+// is read and before any address is dialled. It is a failure and never a skip, and it does not
+// consult [AllowSkipEnv]: a skip would hide that a live test was selected into a scope whose
+// whole claim is that none is, and the opt-out is for a host that cannot run a gate, not for a
+// scope that must not. It reports whether it refused, so a [Reporter] whose Fatalf does not
+// stop the caller still gets no further.
+func RefuseInHermeticScope(t Reporter, what string) bool {
+	t.Helper()
+	if InHermeticScope() {
+		t.Fatalf("%s reaches a backend and was selected into the hermetic scope (%s=%s). "+
+			"Nothing was read and nothing was dialled. A test that reaches a backend is a ladder row "+
+			"and runs by name in `-scope live`, never in this scope.", what, ScopeEnv, HermeticScope)
+		return true
+	}
+	return false
+}
+
 // Declared reports whether the operator declared the opt-out. This is the ONLY
 // read of AllowSkipEnv in the tree, and there is no write of it anywhere.
 func Declared() bool { return os.Getenv(AllowSkipEnv) == "1" }
@@ -139,6 +177,9 @@ func Unmet(t Reporter, missing, unchecked string) {
 // rows downstream of a tool call actually walk it.
 func Backend(t Reporter, unchecked string) livecfg.Backend {
 	t.Helper()
+	if RefuseInHermeticScope(t, "livegate.Backend") {
+		return livecfg.Backend{}
+	}
 
 	backend, err := livecfg.Resolve()
 	if err != nil {

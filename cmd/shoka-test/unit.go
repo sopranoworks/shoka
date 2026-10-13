@@ -20,7 +20,12 @@ type Unit struct {
 	// Package is the import path this unit tests, and it is EMPTY for a unit whose argv is
 	// a command rather than a package's test run. It is what tells the compile step which
 	// units it can pre-build; a command unit has nothing to pre-build and is not asked to.
-	Package  string
+	Package string
+	// Hermetic marks a unit run by a scope that reaches no backend. The supervisor starts it
+	// with livegate.ScopeEnv set, so every function that walks the reachability rungs refuses
+	// (livegate.RefuseInHermeticScope) — the guarantee is the process's environment, not a
+	// file's name.
+	Hermetic bool
 	Deadline time.Duration // filled in by the planner
 	// DeadlineFrom says where the deadline came from, and is printed in the plan. A number
 	// nobody can trace is the thing this program exists to stop producing.
