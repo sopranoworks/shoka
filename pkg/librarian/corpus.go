@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -219,12 +218,19 @@ type Hints struct {
 	Named []string
 	// Read are the paths the run read.
 	Read []string
+	// Admit says whether the guard lets the librarian cite a path. A path it refuses is not
+	// a candidate at all: it is removed BEFORE the hints weigh anything, so a hint can never
+	// narrow to a document the caller will then discard and so produce `absent` while an
+	// admissible document existed. Nil admits every path.
+	Admit func(path string) bool
 }
 
 // Narrow chooses among candidates (documents already known to end with the fragment) by the
 // hints, and is the one statement of how they are weighed, shared by every implementer so a
 // corpus cannot weigh them differently:
 //
+//  0. The candidates Admit refuses are removed first. Weighing is among what the caller can
+//     use, so a hint never ends in a document that is then discarded.
 //  1. One candidate, or none: returned as it is. A hint never removes the only document.
 //  2. Of several, those the run READ, when any were: what the run read is the answer's own
 //     grounding, the strongest fact available, and this is the read-set rule of 2026-10-13
@@ -236,10 +242,19 @@ type Hints struct {
 //  4. Otherwise all of them.
 //
 // The order is argued, not measured: a fact about what the run opened outranks an inference
-// from where the answer wrote its other paths. The result is sorted.
+// from where the answer wrote its other paths.
+//
+// The result keeps the order the candidates were GIVEN: this function does not order what it
+// was handed. Each producer states the order it returns (Catalog.EndingWith: sorted by full
+// path; fsCorpus.Identify: the walk's, lexical within each directory), so a tie's candidate
+// list has one order because its source defines one, not because a consumer repaired it.
 func (h Hints) Narrow(candidates []string) []string {
-	out := append([]string(nil), candidates...)
-	sort.Strings(out)
+	var out []string
+	for _, c := range candidates {
+		if h.Admit == nil || h.Admit(c) {
+			out = append(out, c)
+		}
+	}
 	if len(out) < 2 {
 		return out
 	}
@@ -430,7 +445,16 @@ func (c *fsCorpus) List(_ context.Context, dir string) ([]Entry, error) {
 // Identify answers from the tree. The built-in filesystem corpus has no catalog, so the only
 // way it can know which files end with a fragment is to look: it walks its root per question
 // — a question asked only for a name that stands at no path — and returns the matches, not the
-// listing. An unreadable directory is an error, never a shorter answer. Symlinks are not
+// listing, in the walk's order (lexical within each directory; filepath.WalkDir's contract).
+//
+// WHO USES THIS CORPUS (2026-10-13): only a Request that sets no Corpus — Ask's default
+// (librarian.go) — gets it. The server (internal/tools/librarian.go) and the bench
+// (internal/librariansrc/libbench) always pass the store's corpus, which answers from the
+// catalog; the one non-test caller that leaves it nil is cmd/gate-multimodel, a manual gate
+// tool over a temporary tree. So the walk is not on the production path. It stays a walk
+// because this corpus has no catalog, and an index of its own would be a second copy of the
+// tree that goes stale with it. The cost: one WalkDir of the root per name standing at no
+// path, at most maxCheckedCitations (64) per answer. An unreadable directory is an error, never a shorter answer. Symlinks are not
 // followed (WalkDir does not).
 func (c *fsCorpus) Identify(ctx context.Context, fragment string, hints Hints) ([]string, error) {
 	if fragment == "" {
