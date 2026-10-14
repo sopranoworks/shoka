@@ -87,6 +87,12 @@ type decisionConfig struct {
 	Permutations int    `yaml:"permutations"`
 	Repeats      int    `yaml:"repeats"`
 	Seed         int64  `yaml:"seed"`
+	// Read by TestDiagDecisionLayouts only: the decision models to run (a third one is a line
+	// here), the rank check's attempts whose candidate sets are the wrong-retrieval material,
+	// and the rank check's seed.
+	Models      []string `yaml:"models"`
+	HardCorpora []string `yaml:"hard_corpora"`
+	HardSeed    uint64   `yaml:"hard_seed"`
 }
 
 func loadDecisionConfig(t *testing.T) decisionConfig {
@@ -539,83 +545,7 @@ func TestDiagDecisionModel(t *testing.T) {
 		t.Fatalf("DIAG FAIL: ranking service: %v", err)
 	}
 
-	// The path's own material: the four hand-planted generated cases (each its own corpus, one
-	// question, known answering documents) and the generated haystack's own planted questions (one
-	// corpus, many questions, each with its answering document and, where there is one, the
-	// superseded document that carries a stale value). Every query is asked as written.
-	type family struct {
-		name    string
-		c       libbench.Case
-		queries []dmQuery
-	}
-	var families []family
-	for _, h := range []struct {
-		name  string
-		known []string
-		decoy string
-	}{
-		{"generated-recall", []string{libbench.NeedlePath}, ""},
-		{"generated-multifact", []string{libbench.SynthRevertPath, libbench.SynthReaddPath}, ""},
-		{"generated-confusion", []string{libbench.SynthStackPath}, libbench.SynthDecoyPath},
-		{"generated-compound", []string{libbench.SynthMigrationPath, libbench.SynthRebuildPath, libbench.SynthReviewPath}, ""},
-	} {
-		c, ok := libbench.Cases[h.name]
-		if !ok {
-			t.Fatalf("DIAG FAIL: no case %q", h.name)
-		}
-		families = append(families, family{h.name, c, []dmQuery{{h.name, c.Question(), h.known, h.decoy}}})
-	}
-	hay, herr := libbench.GeneratedHaystack()
-	if herr != nil {
-		t.Fatalf("DIAG FAIL: generated haystack: %v", herr)
-	}
-	if gcs := hay.Cases(); len(gcs) > 0 {
-		var qs []dmQuery
-		for _, q := range hay.Questions {
-			if !q.Answerable {
-				continue
-			}
-			qs = append(qs, dmQuery{"gen-" + q.ID, q.Text, []string{q.AnswerPath}, q.SupersededPath})
-		}
-		families = append(families, family{"generated-haystack", gcs[0], qs})
-	}
-
-	var sets []dmSetRec
-	for _, fam := range families {
-		// DERIVED: a hang bound for one family's capture: an index build, then per query one search
-		// whose judge is a cross-encoder (N+1 round trips) and a hypothetical writer (a generation
-		// and an embedding).
-		cctx, ccancel := context.WithTimeout(ctx, (10+30*time.Duration(len(fam.queries)))*cfg.RequestTimeout)
-		got, manifest, perr := dmCapture(cctx, cfg, fam.c, embedder, ce, self, fam.queries)
-		ccancel()
-		if perr != nil {
-			t.Fatalf("DIAG FAIL: capture of %s: %v", fam.name, perr)
-		}
-		for i, q := range fam.queries {
-			if len(got[i].calls) == 0 {
-				t.Fatalf("DIAG FAIL: %s: the ranking judge was never asked, so there is no candidate set to measure", q.Label)
-			}
-			best := got[i].calls[0]
-			for _, call := range got[i].calls {
-				if len(call.Cands) > len(best.Cands) {
-					best = call
-				}
-			}
-			sr := dmSetRec{Case: q.Label, Query: q.Text, Known: q.Known, Decoy: q.Decoy, Corpus: manifest.String(), Call: best}
-			for _, h := range got[i].hits {
-				sr.FinalTop = append(sr.FinalTop, h.Path)
-			}
-			sets = append(sets, sr)
-			var lens []float64
-			for _, cd := range best.Cands {
-				lens = append(lens, float64(len([]rune(cd.Text))))
-			}
-			sort.Float64s(lens)
-			t.Logf("captured %-24s %s: %d judge call(s), %d candidates in the largest; candidate text chars min/median/max = %.0f/%.0f/%.0f; ce %.0f ms (err=%q) self %.0f ms (err=%q, unscored=%d)",
-				q.Label, manifest, len(got[i].calls), len(best.Cands), lens[0], dmMedian(lens), lens[len(lens)-1],
-				best.CELatMS, best.CEErr, best.SelfLatMS, best.SelfErr, dmCountNil(best.Self))
-		}
-	}
+	sets := dmCollectSets(t, ctx, cfg, embedder, ce, self)
 	summary["sets"] = sets
 	sort.Slice(sets, func(i, j int) bool { return sets[i].Case < sets[j].Case })
 
@@ -1256,4 +1186,88 @@ func dmCapture(ctx context.Context, cfg libbench.Config, c libbench.Case, embedd
 		out[i] = dmCaptured{hits: hits, calls: tee.calls}
 	}
 	return out, manifest, nil
+}
+
+// dmCollectSets captures the path's own EASY material: the candidate sets of the first measurement
+// (ten sets, each with its answering document already in the fused top three).
+func dmCollectSets(t *testing.T, ctx context.Context, cfg libbench.Config, embedder llm.Embedder, ce, self search.Judge) []dmSetRec {
+	t.Helper()
+	// The path's own material: the four hand-planted generated cases (each its own corpus, one
+	// question, known answering documents) and the generated haystack's own planted questions (one
+	// corpus, many questions, each with its answering document and, where there is one, the
+	// superseded document that carries a stale value). Every query is asked as written.
+	type family struct {
+		name    string
+		c       libbench.Case
+		queries []dmQuery
+	}
+	var families []family
+	for _, h := range []struct {
+		name  string
+		known []string
+		decoy string
+	}{
+		{"generated-recall", []string{libbench.NeedlePath}, ""},
+		{"generated-multifact", []string{libbench.SynthRevertPath, libbench.SynthReaddPath}, ""},
+		{"generated-confusion", []string{libbench.SynthStackPath}, libbench.SynthDecoyPath},
+		{"generated-compound", []string{libbench.SynthMigrationPath, libbench.SynthRebuildPath, libbench.SynthReviewPath}, ""},
+	} {
+		c, ok := libbench.Cases[h.name]
+		if !ok {
+			t.Fatalf("DIAG FAIL: no case %q", h.name)
+		}
+		families = append(families, family{h.name, c, []dmQuery{{h.name, c.Question(), h.known, h.decoy}}})
+	}
+	hay, herr := libbench.GeneratedHaystack()
+	if herr != nil {
+		t.Fatalf("DIAG FAIL: generated haystack: %v", herr)
+	}
+	if gcs := hay.Cases(); len(gcs) > 0 {
+		var qs []dmQuery
+		for _, q := range hay.Questions {
+			if !q.Answerable {
+				continue
+			}
+			qs = append(qs, dmQuery{"gen-" + q.ID, q.Text, []string{q.AnswerPath}, q.SupersededPath})
+		}
+		families = append(families, family{"generated-haystack", gcs[0], qs})
+	}
+
+	var sets []dmSetRec
+	for _, fam := range families {
+		// DERIVED: a hang bound for one family's capture: an index build, then per query one search
+		// whose judge is a cross-encoder (N+1 round trips) and a hypothetical writer (a generation
+		// and an embedding).
+		cctx, ccancel := context.WithTimeout(ctx, (10+30*time.Duration(len(fam.queries)))*cfg.RequestTimeout)
+		got, manifest, perr := dmCapture(cctx, cfg, fam.c, embedder, ce, self, fam.queries)
+		ccancel()
+		if perr != nil {
+			t.Fatalf("DIAG FAIL: capture of %s: %v", fam.name, perr)
+		}
+		for i, q := range fam.queries {
+			if len(got[i].calls) == 0 {
+				t.Fatalf("DIAG FAIL: %s: the ranking judge was never asked, so there is no candidate set to measure", q.Label)
+			}
+			best := got[i].calls[0]
+			for _, call := range got[i].calls {
+				if len(call.Cands) > len(best.Cands) {
+					best = call
+				}
+			}
+			sr := dmSetRec{Case: q.Label, Query: q.Text, Known: q.Known, Decoy: q.Decoy, Corpus: manifest.String(), Call: best}
+			for _, h := range got[i].hits {
+				sr.FinalTop = append(sr.FinalTop, h.Path)
+			}
+			sets = append(sets, sr)
+			var lens []float64
+			for _, cd := range best.Cands {
+				lens = append(lens, float64(len([]rune(cd.Text))))
+			}
+			sort.Float64s(lens)
+			t.Logf("captured %-24s %s: %d judge call(s), %d candidates in the largest; candidate text chars min/median/max = %.0f/%.0f/%.0f; ce %.0f ms (err=%q) self %.0f ms (err=%q, unscored=%d)",
+				q.Label, manifest, len(got[i].calls), len(best.Cands), lens[0], dmMedian(lens), lens[len(lens)-1],
+				best.CELatMS, best.CEErr, best.SelfLatMS, best.SelfErr, dmCountNil(best.Self))
+		}
+	}
+	return sets
 }

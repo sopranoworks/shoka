@@ -28,3 +28,17 @@ excerpt_chars: [0, 1500, 600, 300, 150]
 permutations: 8
 repeats: 5
 seed: 20261014
+
+# Read by TestDiagDecisionLayouts (decisionlayouts_diag_test.go), declared before any figure was taken.
+#
+# models         the decision models, each sent as "model" on the same url. This is how two models are
+#                named: a third is one more line here and a re-run. `d1-3b` and `clef-flash` are the two
+#                the operator's own account (~/yellowfish-setup/llama/systemone.md) says are decision
+#                models behind this endpoint; any other name is routed to the chat server, which refuses.
+# hard_corpora   the rank check's own attempts (rank_check_diag_test.go, rankAttempts) whose generated
+#                corpora supply the WRONG-RETRIEVAL candidate sets. Not constructed for this measurement:
+#                they are the path's own specs, which that check built to put the complement low.
+# hard_seed      the rank check's own seed (0x2A11C4).
+models: ["d1-3b", "clef-flash"]
+hard_corpora: ["calibration-land", "calibration", "host", "diluted", "crowded", "far-own-wide", "decoys-2-wide", "decoys-4-wide"]
+hard_seed: 0x2A11C4
