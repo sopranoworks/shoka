@@ -95,3 +95,30 @@ func callName(s ast.Stmt) string {
 	}
 	return ""
 }
+
+// TestTheDecisionModelDiagnosticStartsAtALadderHead: the decision-model measurement is a
+// `*_diag_test.go`, which the hermetic selection excludes by name, and its first statement is
+// the ladder head — so were it ever selected into the hermetic scope it would stop at the
+// refusal before reading a configuration or sending a request. Parsed, not grepped: a mention
+// in a comment is not a call.
+func TestTheDecisionModelDiagnosticStartsAtALadderHead(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDecisionModelDiagnosticStartsAtALadderHead")()
+	f, err := parser.ParseFile(token.NewFileSet(), "decisionmodel_diag_test.go", nil, 0)
+	require.NoError(t, err)
+	found := false
+	for _, d := range f.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || fd.Name.Name != "TestDiagDecisionModel" {
+			continue
+		}
+		found = true
+		as, ok := fd.Body.List[0].(*ast.AssignStmt)
+		require.True(t, ok, "the first statement must be the head's assignment")
+		call, ok := as.Rhs[0].(*ast.CallExpr)
+		require.True(t, ok)
+		id, ok := call.Fun.(*ast.Ident)
+		require.True(t, ok)
+		assert.Equal(t, "gateBenchConfig", id.Name)
+	}
+	assert.True(t, found, "TestDiagDecisionModel is gone")
+}
