@@ -1,0 +1,30 @@
+# The decision-model diagnostic's configuration (decisionmodel_diag_test.go).
+#
+# The subject of that diagnostic is the decision-model SHAPE (one request returns a probability
+# distribution over options the caller defines, and writes no text); d1 is the instrument. So
+# the instrument is configuration: another decision model behind another address is a change to
+# this file and a re-run, not a rewrite.
+#
+# url     the model's decision endpoint. 127.0.0.1:11434 is the same proxy that
+#         testdata/embedder.yaml names for chat, embedding and rerank; the proxy routes
+#         `POST /v1/systemone` to the decision instance. Where this came from: the machine
+#         maintainer's account of its own model routing, 2026-10-14.
+# model   sent as "model" when non-empty. d1's endpoint accepts it omitted or as "d1-3b", and
+#         routes any other name to the chat model, which refuses it (501).
+#
+# The four keys below are the MEASUREMENT's own axes, declared before any figure was taken. They
+# are not rules and nothing outside the diagnostic reads them.
+#
+# excerpt_chars   how many characters of a candidate's text are offered as its description
+#                 (0 = the whole of what the ranking role is handed). A sweep, because "how much
+#                 of a candidate fits" is a question for the figures, not a number to choose.
+# permutations    how many seeded presentation orders of one candidate set (section 3.2).
+# repeats         how many times one identical request is repeated (section 3.3), and the
+#                 repeats behind each latency figure.
+# seed            the permutations' seed, so a re-run permutes the same way.
+url: "http://127.0.0.1:11434/v1/systemone"
+model: "d1-3b"
+excerpt_chars: [0, 1500, 600, 300, 150]
+permutations: 8
+repeats: 5
+seed: 20261014
