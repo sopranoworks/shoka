@@ -103,22 +103,27 @@ func callName(s ast.Stmt) string {
 // in a comment is not a call.
 func TestTheDecisionModelDiagnosticStartsAtALadderHead(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestTheDecisionModelDiagnosticStartsAtALadderHead")()
-	f, err := parser.ParseFile(token.NewFileSet(), "decisionmodel_diag_test.go", nil, 0)
-	require.NoError(t, err)
-	found := false
-	for _, d := range f.Decls {
-		fd, ok := d.(*ast.FuncDecl)
-		if !ok || fd.Name.Name != "TestDiagDecisionModel" {
-			continue
+	for _, d := range []struct{ file, fn string }{
+		{"decisionmodel_diag_test.go", "TestDiagDecisionModel"},
+		{"decisionlayouts_diag_test.go", "TestDiagDecisionLayouts"},
+	} {
+		f, err := parser.ParseFile(token.NewFileSet(), d.file, nil, 0)
+		require.NoError(t, err)
+		found := false
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Name.Name != d.fn {
+				continue
+			}
+			found = true
+			as, ok := fd.Body.List[0].(*ast.AssignStmt)
+			require.True(t, ok, "%s: the first statement must be the head's assignment", d.fn)
+			call, ok := as.Rhs[0].(*ast.CallExpr)
+			require.True(t, ok)
+			id, ok := call.Fun.(*ast.Ident)
+			require.True(t, ok)
+			assert.Equal(t, "gateBenchConfig", id.Name, d.fn)
 		}
-		found = true
-		as, ok := fd.Body.List[0].(*ast.AssignStmt)
-		require.True(t, ok, "the first statement must be the head's assignment")
-		call, ok := as.Rhs[0].(*ast.CallExpr)
-		require.True(t, ok)
-		id, ok := call.Fun.(*ast.Ident)
-		require.True(t, ok)
-		assert.Equal(t, "gateBenchConfig", id.Name)
+		assert.True(t, found, "%s is gone", d.fn)
 	}
-	assert.True(t, found, "TestDiagDecisionModel is gone")
 }
