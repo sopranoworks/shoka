@@ -31,14 +31,30 @@ seed: 20261014
 
 # Read by TestDiagDecisionLayouts (decisionlayouts_diag_test.go), declared before any figure was taken.
 #
-# models         the decision models, each sent as "model" on the same url. This is how two models are
-#                named: a third is one more line here and a re-run. `d1-3b` and `clef-flash` are the two
-#                the operator's own account (~/yellowfish-setup/llama/systemone.md) says are decision
-#                models behind this endpoint; any other name is routed to the chat server, which refuses.
+# models         the decision models, each sent as "model" on the same url. Clef-flash was dropped by the
+#                operator on 2026-10-16 (directive 2026-10-16-the-new-models) and is not to be sent a request.
+#                d1-3b is the one decision model; since the same date it is served at its highest
+#                quantisation under the SAME alias, so what the endpoint identifies it as is recorded in
+#                each run and the quantisation itself is not readable without /v1/models, which is not called.
 # hard_corpora   the rank check's own attempts (rank_check_diag_test.go, rankAttempts) whose generated
 #                corpora supply the WRONG-RETRIEVAL candidate sets. Not constructed for this measurement:
 #                they are the path's own specs, which that check built to put the complement low.
 # hard_seed      the rank check's own seed (0x2A11C4).
-models: ["d1-3b", "clef-flash"]
+#
+# extra_embed_models   embedding models measured IN ADDITION to the one testdata/embedder.yaml names
+#                      (embed_model). The name is the operator's: directive 2026-10-16-the-new-models and
+#                      ~/yellowfish-setup/llama/tests/routecheck.py ("POST /v1/embeddings
+#                      model=embeddinggemma-2"), served on the same endpoint as base_url, selected by the
+#                      request's "model".
+# extra_rerank_models  ranking models measured IN ADDITION to the cross-encoder embedder.yaml names
+#                      (rerank_model). The name is the operator's: directive 2026-10-16-the-new-models and
+#                      ~/yellowfish-setup/llama/swap-models.sh ("model":"qwen3-reranker-0.6b" on
+#                      /v1/rerank; bge stays the default), on the same rerank_url.
+# shuffles             how many seeded shuffles of a candidate set's order are handed to every ranker, besides
+#                      the reversed order and the identity order once more (the section 3 stage).
+models: ["d1-3b"]
 hard_corpora: ["calibration-land", "calibration", "host", "diluted", "crowded", "far-own-wide", "decoys-2-wide", "decoys-4-wide"]
 hard_seed: 0x2A11C4
+extra_embed_models: ["embeddinggemma-2"]
+extra_rerank_models: ["qwen3-reranker-0.6b"]
+shuffles: 2

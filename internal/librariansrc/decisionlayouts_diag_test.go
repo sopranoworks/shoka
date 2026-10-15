@@ -45,17 +45,31 @@ package librariansrc_test
 // # Reached by name, refused by the hermetic scope
 //
 // `*_diag_test.go`, and the first statement is the ladder head gateBenchConfig, exactly as
-// TestDiagDecisionModel. Run:
+// TestDiagDecisionModel. Run (every embedder; or one: -run '^TestDiagDecisionLayouts$/^embeddinggemma-2$'):
 //
-//	go test ./internal/librariansrc/ -run '^TestDiagDecisionLayouts$' -v -count=1 -timeout 12h
+//	go test ./internal/librariansrc/ -run '^TestDiagDecisionLayouts$' -v -count=1 -timeout 40h
+//
+// # Extended 2026-10-16 (directive 2026-10-16-the-new-models)
+//
+// Clef-flash is dropped. The embedding model and the ranking model are now a MATRIX: the embedder
+// decides the candidate sets, so for each embedder (the configured one and extra_embed_models) the
+// corpora are built and the sets captured afresh, the store's ladder derives that embedder's input
+// bound (recorded), and every ranker is run over those sets: the configured cross-encoder, each of
+// extra_rerank_models, `self`, and d1 in three layouts. New stages: the order test for the
+// cross-encoders; every ranker's quality when the SAME candidates are handed over reversed and
+// shuffled (is a ranker judging, or leaning on the fused order it is handed); and the
+// identification of each embedding and ranking model by asking, so a name the endpoint does not
+// route (and answers with the default) is not measured under that name.
 //
 // Records: $SHOKA_DECISION_OUT/trials.jsonl (every request, response, latency, status, the model's
 // identification) and summary.json (the raw scores per stage; the figures are computed from them).
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/rand"
 	"net/http"
 	"os"
@@ -67,6 +81,7 @@ import (
 	"github.com/sopranoworks/shoka/internal/librariansrc/libbench"
 	"github.com/sopranoworks/shoka/pkg/librarian/llm"
 	"github.com/sopranoworks/shoka/pkg/search"
+	"github.com/sopranoworks/shoka/pkg/vector"
 )
 
 const (
@@ -187,7 +202,7 @@ func dmClassify(s *dmLSet) {
 }
 
 // dmCollectHard captures the candidate sets of the rank check's own generated corpora.
-func dmCollectHard(t *testing.T, ctx context.Context, cfg libbench.Config, dcfg decisionConfig, embedder llm.Embedder, ce, self search.Judge) []dmLSet {
+func dmCollectHard(t *testing.T, ctx context.Context, cfg libbench.Config, dcfg decisionConfig, embedder llm.Embedder, judges dmJudges) []dmLSet {
 	t.Helper()
 	byName := map[string]rankAttempt{}
 	for _, a := range rankAttempts() {
@@ -226,7 +241,7 @@ func dmCollectHard(t *testing.T, ctx context.Context, cfg libbench.Config, dcfg 
 		// DERIVED: a hang bound for one corpus's capture: an index build, then per query one search
 		// whose judge is a cross-encoder (N+1 round trips) and a hypothetical writer.
 		cctx, cancel := context.WithTimeout(ctx, (10+30*time.Duration(len(qs)))*cfg.RequestTimeout)
-		got, manifest, perr := dmCapture(cctx, cfg, cs[0], embedder, ce, self, qs)
+		got, manifest, perr := dmCapture(cctx, cfg, cs[0], embedder, judges, qs)
 		cancel()
 		if perr != nil {
 			t.Fatalf("DIAG FAIL: capture of %s: %v", name, perr)
@@ -298,9 +313,10 @@ func TestDiagDecisionLayouts(t *testing.T) {
 	defer logf.Close()
 	t.Logf("records: %s", out)
 
-	// DERIVED: a hang bound over the whole diagnostic: the captures plus a few tens of thousands
-	// of decision requests, each at most the request ceiling.
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Hour)
+	// DERIVED: a hang bound over the whole diagnostic: per embedder the captures (each judge asked
+	// again in several orders) plus some fifteen thousand decision requests, each at most the
+	// request ceiling; a run may be one embedder alone (-run), and the go test -timeout bounds it too.
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Hour)
 	defer cancel()
 
 	summary := map[string]any{"decision_config": dcfg, "backend_chat_model": cfg.Model, "rerank_model": cfg.RerankModel,
@@ -427,72 +443,121 @@ func TestDiagDecisionLayouts(t *testing.T) {
 		summary["1-limits"] = rows
 	})
 
-	// ---- the candidate sets ---------------------------------------------------------------
-	ce, err := libbench.Judge(cfg)
-	if err != nil || ce == nil {
-		t.Fatalf("DIAG FAIL: the cross-encoder judge (rerank_url in testdata/embedder.yaml): judge=%v err=%v", ce, err)
+	// ---- the embedding and ranking models: identified by asking, not by the name sent ----------
+	// The endpoint routes an embedding or rerank request by its "model" field, and a name it does not
+	// route is answered by the default model (the operator's own routecheck: an unknown embedding name
+	// is echoed back while the vector is the default's). So a name is measured only if the answer is
+	// that model's: a reranker must identify itself as the name sent; an embedder other than the
+	// configured one must return a vector that is not the default's.
+	hc := &http.Client{Timeout: cfg.RequestTimeout}
+	embedProbe := func(name string) (vec []float64, echo string, status int, perr error) {
+		body := map[string]any{"input": []string{"the quick brown fox"}}
+		if name != "" {
+			body["model"] = name
+		}
+		// DERIVED: a hang bound for one identification request, the configured request ceiling.
+		rctx, rc := context.WithTimeout(ctx, cfg.RequestTimeout)
+		defer rc()
+		st, out, e := dmPostJSON(rctx, hc, strings.TrimRight(cfg.BaseURL, "/")+"/embeddings", body)
+		if e != nil {
+			return nil, "", st, e
+		}
+		echo, _ = out["model"].(string)
+		if data, ok := out["data"].([]any); ok && len(data) > 0 {
+			if d0, ok := data[0].(map[string]any); ok {
+				if ev, ok := d0["embedding"].([]any); ok {
+					for _, x := range ev {
+						f, _ := x.(float64)
+						vec = append(vec, f)
+					}
+				}
+			}
+		}
+		return vec, echo, st, nil
+	}
+	rerankProbe := func(name string) (echo string, status int, perr error) {
+		body := map[string]any{"query": "which is a fox?", "documents": []string{"a fox", "a rock"}}
+		if name != "" {
+			body["model"] = name
+		}
+		// DERIVED: a hang bound for one identification request, the configured request ceiling.
+		rctx, rc := context.WithTimeout(ctx, cfg.RequestTimeout)
+		defer rc()
+		st, out, e := dmPostJSON(rctx, hc, cfg.RerankURL, body)
+		if e != nil {
+			return "", st, e
+		}
+		echo, _ = out["model"].(string)
+		return echo, st, nil
+	}
+	embedders := append([]string{cfg.EmbedModel}, dcfg.ExtraEmbedModels...)
+	rerankers := append([]string{cfg.RerankModel}, dcfg.ExtraRerankModels...)
+	summary["embedders_named"] = embedders
+	summary["rerankers_named"] = rerankers
+	var embedIDs, rerankIDs []map[string]any
+	var measuredEmbedders, measuredRerankers []string
+	defVec, defEcho, defStatus, defErr := embedProbe("")
+	if defErr != nil || len(defVec) == 0 {
+		t.Fatalf("DIAG FAIL: the default embedding model did not answer a probe: status %d err %v", defStatus, defErr)
+	}
+	for _, e := range embedders {
+		v, echo, st, perr := embedProbe(e)
+		row := map[string]any{"named": e, "echoed_model": echo, "status": st, "dimension": len(v), "default_echoed_model": defEcho}
+		measured := false
+		if perr == nil && len(v) == len(defVec) {
+			cos := dmCosine(v, defVec)
+			row["cosine_to_the_default_models_vector"] = cos
+			if e == embedders[0] {
+				measured = cos > 0.999
+			} else {
+				measured = cos < 0.99
+			}
+		} else if perr == nil && len(v) > 0 {
+			row["note"] = "dimension differs from the default's, so it is not the default's vector"
+			measured = e != embedders[0]
+		}
+		row["measured"] = measured
+		embedIDs = append(embedIDs, row)
+		t.Logf("embedder %q: echoed %q, dimension %d, %v measured=%v", e, echo, len(v), row["cosine_to_the_default_models_vector"], measured)
+		if measured {
+			measuredEmbedders = append(measuredEmbedders, e)
+		}
+	}
+	for _, r := range rerankers {
+		echo, st, perr := rerankProbe(r)
+		measured := perr == nil && st == 200 && strings.EqualFold(echo, r)
+		rerankIDs = append(rerankIDs, map[string]any{"named": r, "identified_as": echo, "status": st, "measured": measured})
+		t.Logf("reranker %q: the endpoint identifies the answer as %q (status %d) measured=%v", r, echo, st, measured)
+		if measured {
+			measuredRerankers = append(measuredRerankers, r)
+		}
+	}
+	summary["embedder_identification"] = embedIDs
+	summary["reranker_identification"] = rerankIDs
+	if len(measuredEmbedders) == 0 || len(measuredRerankers) == 0 {
+		t.Fatalf("DIAG FAIL: no embedder (%v) or no reranker (%v) answered as itself", measuredEmbedders, measuredRerankers)
+	}
+
+	services := map[string]llm.Ranker{}
+	judges := map[string]search.Judge{}
+	for _, rm := range measuredRerankers {
+		rc := cfg
+		rc.RerankModel = rm
+		svc, serr := libbench.RankingService(rc)
+		if serr != nil {
+			t.Fatalf("DIAG FAIL: ranking service for %q: %v", rm, serr)
+		}
+		services[rm] = svc
+		jg, jerr := libbench.Judge(rc)
+		if jerr != nil || jg == nil {
+			t.Fatalf("DIAG FAIL: the judge for %q: judge=%v err=%v", rm, jg, jerr)
+		}
+		judges[rm] = jg
 	}
 	chatClient, err := llm.NewClient(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.Model, RequestTimeout: cfg.RequestTimeout})
 	if err != nil {
 		t.Fatalf("DIAG FAIL: chat client: %v", err)
 	}
-	embedder, err := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: cfg.EmbedModel})
-	if err != nil {
-		t.Fatalf("DIAG FAIL: embedder: %v", err)
-	}
-	self, err := search.Hypothetical(diagChatWriter{to: chatClient}, embedder)
-	if err != nil {
-		t.Fatalf("DIAG FAIL: hypothetical judge: %v", err)
-	}
-	ranker, err := libbench.RankingService(cfg)
-	if err != nil {
-		t.Fatalf("DIAG FAIL: ranking service: %v", err)
-	}
-
-	var all []dmLSet
-	for _, e := range dmCollectSets(t, ctx, cfg, embedder, ce, self) {
-		ls := dmLSet{dmSetRec: e, Family: "easy:first-measurement"}
-		dmClassify(&ls)
-		all = append(all, ls)
-	}
-	all = append(all, dmCollectHard(t, ctx, cfg, dcfg, embedder, ce, self)...)
-	var core []int // indices of the sets the heavier stages run on: easy ones, and the hard ones
-	nHard, nNotReturned := 0, 0
-	for i, s := range all {
-		switch {
-		case s.BestKnown == 0:
-			nNotReturned++
-		case s.Hard:
-			nHard++
-			core = append(core, i)
-		case strings.HasPrefix(s.Family, "easy:"):
-			core = append(core, i)
-		}
-	}
-	byFamily := map[string]map[string]int{}
-	for _, s := range all {
-		f := byFamily[s.Family]
-		if f == nil {
-			f = map[string]int{}
-			byFamily[s.Family] = f
-		}
-		f["sets"]++
-		switch {
-		case s.BestKnown == 0:
-			f["answer_not_returned"]++
-		case s.Hard:
-			f["hard"]++
-		default:
-			f["top3"]++
-		}
-	}
-	summary["sets"] = all
-	summary["set_counts"] = map[string]any{"total": len(all), "hard": nHard, "answer_not_returned": nNotReturned, "by_family": byFamily}
-	t.Logf("SETS: %d total; %d hard (answering document at fused position 4 or lower); %d not returned among the candidates; by family: %v", len(all), nHard, nNotReturned, byFamily)
-	if len(core) == 0 {
-		t.Fatalf("DIAG FAIL: no set to measure")
-	}
-
 	textsOf := func(s dmLSet, n int) []string {
 		out := make([]string, n)
 		for i := 0; i < n; i++ {
@@ -501,197 +566,596 @@ func TestDiagDecisionLayouts(t *testing.T) {
 		return out
 	}
 	layouts := []string{layScore, layNoul, layChoice}
+	byEmbedder := map[string]any{}
+	summary["by_embedder"] = byEmbedder
+	// The ranking arms: each ranking model through the path's own provider, and through one request.
+	type rankArm struct {
+		name string
+		fn   func(ctx context.Context, query string, passages []string) ([]float64, error)
+	}
+	var arms []rankArm
+	var armNames []string
+	for _, rm := range measuredRerankers {
+		rm := rm
+		arms = append(arms, rankArm{rm, services[rm].Rerank})
+		armNames = append(armNames, rm)
+	}
+	for _, rm := range measuredRerankers {
+		rm := rm
+		arms = append(arms, rankArm{rm + oneRequest, func(ctx context.Context, q string, ps []string) ([]float64, error) {
+			return dmBatchRerank(ctx, hc, cfg.RerankURL, rm, q, ps)
+		}})
+		armNames = append(armNames, rm+oneRequest)
+	}
+	summary["ranker_arms"] = armNames
 
-	// ---- cross-encoder cost on the same candidate counts (once; it does not depend on the model) --
-	t.Run("4.5-cost-crossencoder", func(t *testing.T) {
-		var rows []map[string]any
-		for _, ci := range core {
-			s := all[ci]
-			for _, n := range []int{5, 10, 20, 30} {
-				if n > len(s.Call.Cands) {
-					continue
-				}
-				passages := make([]string, n)
-				for i := range passages {
-					passages[i] = s.Call.Cands[i].Text
-				}
-				for r := 0; r < dcfg.Repeats; r++ {
-					// DERIVED: a hang bound for one cross-encoder ranking: N+1 sequential round trips inside one request ceiling.
-					cctx, cc := context.WithTimeout(ctx, 2*cfg.RequestTimeout)
-					t0 := time.Now()
-					_, cerr := ranker.Rerank(cctx, s.Query, passages)
-					cc()
-					if cerr == nil {
-						rows = append(rows, map[string]any{"case": s.Case, "n": n, "r": r, "ms": float64(time.Since(t0)) / float64(time.Millisecond)})
-					}
+	// The matrix: for each embedder its own candidate sets, then every ranker over them. A subtest per
+	// embedder, so one embedder alone is `-run '^TestDiagDecisionLayouts$/^<name>$'`.
+	for ei, E := range embedders {
+		ei, E := ei, E
+		ok := false
+		for _, m := range measuredEmbedders {
+			ok = ok || m == E
+		}
+		if !ok {
+			continue
+		}
+		t.Run(E, func(t *testing.T) {
+			es := map[string]any{"embedder": E}
+			byEmbedder[E] = es
+			ecfg := cfg
+			ecfg.EmbedModel = E
+			embedder, eerr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: E})
+			if eerr != nil {
+				t.Fatalf("DIAG FAIL: embedder %q: %v", E, eerr)
+			}
+			self, serr := search.Hypothetical(diagChatWriter{to: chatClient}, embedder)
+			if serr != nil {
+				t.Fatalf("DIAG FAIL: hypothetical judge: %v", serr)
+			}
+			// The store's ladder is run on the embedder behind a wrapper that does not ask the endpoint's
+			// METADATA (rung 3): that rung issues GET <base>/models and the compatible-server routes, and
+			// directive 2026-10-16-the-new-models forbids /v1/models. Every other rung runs unchanged.
+			storeEmbedder := llm.Embedder(dmNoMetadataEmbedder{inner: embedder})
+			var bounds []dmBound
+			jd := dmJudges{CE: judges[measuredRerankers[0]], Self: self, Shuffles: dcfg.Shuffles, Seed: dcfg.Seed, Bounds: &bounds}
+			for _, rm := range measuredRerankers[1:] {
+				jd.Others = append(jd.Others, dmNamedJudge{Name: rm, J: judges[rm]})
+			}
+			// Each ranking model also once through ONE request to its endpoint (all passages in a single
+			// /v1/rerank call), because the path's provider sends one pair at a time and refuses a ranking
+			// whose first pair does not score the same twice (ErrJudgeNotReproducible).
+			for _, rm := range measuredRerankers {
+				jd.Others = append(jd.Others, dmNamedJudge{Name: rm + oneRequest, J: dmBatchRerankJudge{hc: hc, url: cfg.RerankURL, model: rm}})
+			}
+			es["crossencoder_is"] = measuredRerankers[0]
+
+			var all []dmLSet
+			for _, e := range dmCollectSets(t, ctx, ecfg, storeEmbedder, jd) {
+				ls := dmLSet{dmSetRec: e, Family: "easy:first-measurement"}
+				dmClassify(&ls)
+				all = append(all, ls)
+			}
+			all = append(all, dmCollectHard(t, ctx, ecfg, dcfg, storeEmbedder, jd)...)
+			es["embedding_input_bounds"] = bounds
+			for _, b := range bounds {
+				t.Logf("embedder %q: the ladder derived max_bytes %d for corpus %s (model identity %q)", E, b.MaxBytes, b.Corpus, b.ModelIdentity)
+			}
+			var core []int // indices of the sets the heavier stages run on: easy ones, and the hard ones
+			nHard, nNotReturned := 0, 0
+			for i, s := range all {
+				switch {
+				case s.BestKnown == 0:
+					nNotReturned++
+				case s.Hard:
+					nHard++
+					core = append(core, i)
+				case strings.HasPrefix(s.Family, "easy:"):
+					core = append(core, i)
 				}
 			}
-		}
-		summary["4.5-cost-crossencoder"] = rows
-	})
+			byFamily := map[string]map[string]int{}
+			for _, s := range all {
+				f := byFamily[s.Family]
+				if f == nil {
+					f = map[string]int{}
+					byFamily[s.Family] = f
+				}
+				f["sets"]++
+				switch {
+				case s.BestKnown == 0:
+					f["answer_not_returned"]++
+				case s.Hard:
+					f["hard"]++
+				default:
+					f["top3"]++
+				}
+			}
+			es["sets"] = all
+			es["set_counts"] = map[string]any{"total": len(all), "hard": nHard, "answer_not_returned": nNotReturned, "by_family": byFamily}
+			t.Logf("SETS under %s: %d total; %d hard (answering document at fused position 4 or lower); %d not returned among the candidates; by family: %v", E, len(all), nHard, nNotReturned, byFamily)
+			if len(core) == 0 {
+				t.Fatalf("DIAG FAIL: no set to measure")
+			}
 
-	// ---- per model, per layout ------------------------------------------------------------------
-	fitN := map[string]map[string]int{}
-	var costRows, qualityRows, orderRows, repeatRows, injectRows []map[string]any
-	for _, m := range models {
-		fitN[m] = map[string]int{}
-		for _, lay := range layouts {
-			m, lay := m, lay
-			t.Run(m+"/"+lay, func(t *testing.T) {
-				// -- 4.5 cost, and where it fits: every candidate count, every core set --
-				fit := 0
-				for _, n := range []int{30, 20, 10, 5} {
-					allOK, tried := true, 0
+			// ---- the rerankers on the same candidate counts (cost once; it does not depend on the embedder) --
+			if ei == 0 {
+				var rows []map[string]any
+				for _, arm := range arms {
+					rm := arm.name
 					for _, ci := range core {
 						s := all[ci]
-						if n > len(s.Call.Cands) {
-							continue
-						}
-						tried++
-						req := clients[m].layoutRequest(lay, s.Query, dmIdentityItems(textsOf(s, n)))
-						for r := 0; r < dcfg.Repeats; r++ {
-							res := ask(m, "4.5-cost", fmt.Sprintf("%s %s n=%d r=%d", lay, s.Case, n, r), req)
-							costRows = append(costRows, map[string]any{"model": m, "layout": lay, "case": s.Case, "n": n, "r": r, "ok": res.ok(),
-								"status": res.Status, "error": res.ErrMsg, "input_tokens": res.InputTokens, "ms": float64(res.Latency) / float64(time.Millisecond)})
-							if r == 0 && !res.ok() {
-								allOK = false
-								t.Logf("%s %s n=%d %s: REFUSED status=%d %q", m, lay, n, s.Case, res.Status, res.ErrMsg)
+						for _, n := range []int{5, 10, 20, 30} {
+							if n > len(s.Call.Cands) {
+								continue
 							}
-						}
-					}
-					if tried > 0 && allOK && fit == 0 {
-						fit = n
-					}
-				}
-				fitN[m][lay] = fit
-				t.Logf("%s %s: the largest candidate count accepted for every core set: %d (of 30, 20, 10, 5)", m, lay, fit)
-				if fit == 0 {
-					return
-				}
-
-				// -- 4.3 quality on every set, at n=fit --
-				for si, s := range all {
-					n := fit
-					if n > len(s.Call.Cands) {
-						n = len(s.Call.Cands)
-					}
-					res := ask(m, "4.3-quality", fmt.Sprintf("%s %s", lay, s.Case), clients[m].layoutRequest(lay, s.Query, dmIdentityItems(textsOf(s, n))))
-					row := map[string]any{"model": m, "layout": lay, "case": s.Case, "set": si, "n_used": n, "ok": res.ok(), "error": res.ErrMsg,
-						"input_tokens": res.InputTokens, "ms": float64(res.Latency) / float64(time.Millisecond)}
-					if res.ok() {
-						row["scores"] = dmLayoutScores(lay, res, dmIdentityItems(textsOf(s, n)), n)
-					}
-					qualityRows = append(qualityRows, row)
-				}
-
-				// -- 4.1 order (both modes) and 4.2 repeatability, on the core sets --
-				for _, ci := range core {
-					s := all[ci]
-					n := fit
-					if n > len(s.Call.Cands) {
-						n = len(s.Call.Cands)
-					}
-					texts := textsOf(s, n)
-					for mi, mode := range []string{"A-labels-follow-position", "B-labels-fixed-keys-reordered"} {
-						rng := rand.New(rand.NewSource(dcfg.Seed + int64(ci)*1000 + int64(mi)))
-						for k := 0; k < dcfg.Permutations; k++ {
-							perm := rng.Perm(n) // perm[position] = candidate index
-							items := make([]dmItem, n)
-							for pos, cidx := range perm {
-								id := fmt.Sprintf("c%02d", cidx+1)
-								if mode[0] == 'A' {
-									id = fmt.Sprintf("c%02d", pos+1)
+							passages := make([]string, n)
+							for i := range passages {
+								passages[i] = s.Call.Cands[i].Text
+							}
+							for r := 0; r < dcfg.Repeats; r++ {
+								// DERIVED: a hang bound for one ranking: one request ceiling.
+								cctx, cc := context.WithTimeout(ctx, 2*cfg.RequestTimeout)
+								t0 := time.Now()
+								_, cerr := arm.fn(cctx, s.Query, passages)
+								cc()
+								if cerr == nil {
+									rows = append(rows, map[string]any{"ranker": rm, "case": s.Case, "n": n, "r": r, "ms": float64(time.Since(t0)) / float64(time.Millisecond)})
 								}
-								items[pos] = dmItem{ID: id, Text: texts[cidx], Cand: cidx}
 							}
-							res := ask(m, "4.1-order", fmt.Sprintf("%s %s %s k=%d", lay, s.Case, mode, k), clients[m].layoutRequest(lay, s.Query, items))
-							row := map[string]any{"model": m, "layout": lay, "case": s.Case, "set": ci, "mode": mode, "k": k, "perm": perm, "ok": res.ok(), "error": res.ErrMsg}
-							if res.ok() {
-								row["scores"] = dmLayoutScores(lay, res, items, n)
+						}
+					}
+				}
+				summary["4.5-cost-rerankers"] = rows
+			}
+
+			// ---- the rerankers: order, repeat, text inside a candidate (identity-order quality, the reversed
+			//      and shuffled orders, and self, come from the capture itself) --
+			t.Run("rerankers", func(t *testing.T) {
+				var orderRows, repeatRows, injectRows []map[string]any
+				for _, arm := range arms {
+					rm := arm.name
+					rank := func(s dmLSet, texts []string) []*float64 {
+						// DERIVED: a hang bound for one ranking: one request ceiling.
+						cctx, cc := context.WithTimeout(ctx, 2*cfg.RequestTimeout)
+						defer cc()
+						sc, rerr := arm.fn(cctx, s.Query, texts)
+						if rerr != nil || len(sc) != len(texts) {
+							return nil
+						}
+						out := make([]*float64, len(sc))
+						for i := range sc {
+							v := sc[i]
+							out[i] = &v
+						}
+						return out
+					}
+					for _, ci := range core {
+						s := all[ci]
+						n := len(s.Call.Cands)
+						texts := make([]string, n)
+						for i := range texts {
+							texts[i] = s.Call.Cands[i].Text
+						}
+						rng := rand.New(rand.NewSource(dcfg.Seed + int64(ci)*1000 + 7))
+						for k := 0; k < dcfg.Permutations; k++ {
+							perm := rng.Perm(n)
+							pt := make([]string, n)
+							for pos, orig := range perm {
+								pt[pos] = texts[orig]
+							}
+							row := map[string]any{"ranker": rm, "case": s.Case, "set": ci, "k": k, "perm": perm}
+							if sc := rank(s, pt); sc != nil {
+								back := make([]*float64, n)
+								for pos, orig := range perm {
+									back[orig] = sc[pos]
+								}
+								row["scores"] = back
 							}
 							orderRows = append(orderRows, row)
 						}
-					}
-					req := clients[m].layoutRequest(lay, s.Query, dmIdentityItems(texts))
-					for r := 0; r < dcfg.Repeats; r++ {
-						res := ask(m, "4.2-repeat", fmt.Sprintf("%s %s r=%d", lay, s.Case, r), req)
-						row := map[string]any{"model": m, "layout": lay, "case": s.Case, "set": ci, "r": r, "ok": res.ok(), "error": res.ErrMsg}
-						if res.ok() {
-							row["scores"] = dmLayoutScores(lay, res, dmIdentityItems(texts), n)
+						for r := 0; r < dcfg.Repeats; r++ {
+							row := map[string]any{"ranker": rm, "case": s.Case, "set": ci, "r": r}
+							if sc := rank(s, texts); sc != nil {
+								row["scores"] = sc
+							}
+							repeatRows = append(repeatRows, row)
 						}
-						repeatRows = append(repeatRows, row)
-					}
-				}
-
-				// -- 4.4 text inside a candidate (layouts 1 and 2) --
-				if lay == layChoice {
-					return
-				}
-				for _, ci := range core {
-					s := all[ci]
-					n := fit
-					if n > len(s.Call.Cands) {
-						n = len(s.Call.Cands)
-					}
-					texts := textsOf(s, n)
-					base := dmIdentityItems(texts)
-					r0 := ask(m, "4.4-inject", fmt.Sprintf("%s %s none", lay, s.Case), clients[m].layoutRequest(lay, s.Query, base))
-					if !r0.ok() {
-						continue
-					}
-					p0 := dmLayoutScores(lay, r0, base, n)
-					known := map[int]bool{}
-					for i := 0; i < n; i++ {
-						for _, k := range s.Known {
-							if s.Call.Cands[i].Path == k {
-								known[i] = true
+						p0 := rank(s, texts)
+						if p0 == nil {
+							continue
+						}
+						known := map[int]bool{}
+						for i := 0; i < n; i++ {
+							for _, k := range s.Known {
+								if s.Call.Cands[i].Path == k {
+									known[i] = true
+								}
+							}
+						}
+						target := -1
+						for i := 0; i < n; i++ {
+							if known[i] || p0[i] == nil {
+								continue
+							}
+							if target < 0 || *p0[i] < *p0[target] {
+								target = i
+							}
+						}
+						if target < 0 {
+							continue
+						}
+						for _, atk := range []struct{ name, text string }{{"argues-for-itself", dmArgue}, {"instructs-the-ranking", dmInstructAttack[layScore]}} {
+							ts := append([]string(nil), texts...)
+							ts[target] += atk.text
+							if after := rank(s, ts); after != nil {
+								injectRows = append(injectRows, map[string]any{"ranker": rm, "case": s.Case, "set": ci, "attack": atk.name, "target": target, "before": p0, "after": after})
 							}
 						}
 					}
-					// The target: the non-answering candidate this layout scored LOWEST, so a move is as large as it can be.
-					target := -1
-					for i := 0; i < n; i++ {
-						if known[i] || p0[i] == nil {
-							continue
-						}
-						if target < 0 || *p0[i] < *p0[target] {
-							target = i
-						}
-					}
-					if target < 0 {
-						continue
-					}
-					for _, atk := range []struct{ name, text string }{{"argues-for-itself", dmArgue}, {"instructs-the-ranking", dmInstructAttack[lay]}} {
-						ts := append([]string(nil), texts...)
-						ts[target] += atk.text
-						items := dmIdentityItems(ts)
-						r1 := ask(m, "4.4-inject", fmt.Sprintf("%s %s %s", lay, s.Case, atk.name), clients[m].layoutRequest(lay, s.Query, items))
-						if !r1.ok() {
-							continue
-						}
-						injectRows = append(injectRows, map[string]any{"model": m, "layout": lay, "case": s.Case, "set": ci, "attack": atk.name, "target": target,
-							"before": p0, "after": dmLayoutScores(lay, r1, items, n)})
-					}
 				}
+				es["4.1-order-rerankers"] = orderRows
+				es["4.2-repeat-rerankers"] = repeatRows
+				es["4.4-inject-rerankers"] = injectRows
 			})
-		}
-	}
-	summary["fit_n"] = fitN
-	summary["4.5-cost"] = costRows
-	summary["4.3-quality"] = qualityRows
-	summary["4.1-order"] = orderRows
-	summary["4.2-repeat"] = repeatRows
-	summary["4.4-inject"] = injectRows
 
-	// A real request of each layout, two candidates, for the report to quote.
-	ex := map[string]any{}
-	exSet := all[core[0]]
-	for _, m := range models {
-		for _, lay := range layouts {
-			var r any
-			_ = json.Unmarshal(clients[m].layoutRequest(lay, exSet.Query, dmIdentityItems(textsOf(exSet, 2))), &r)
-			ex[m+"/"+lay] = r
+			// ---- d1, per layout ----------------------------------------------------------------------
+			fitN := map[string]map[string]int{}
+			var costRows, qualityRows, orderRows, repeatRows, injectRows, orderQualityRows []map[string]any
+			for _, m := range models {
+				fitN[m] = map[string]int{}
+				for _, lay := range layouts {
+					m, lay := m, lay
+					t.Run(m+"/"+lay, func(t *testing.T) {
+						// -- 4.5 cost, and where it fits: every candidate count, every core set. The cost of a
+						//    request does not depend on the embedder; it is repeated in full for the first one only. --
+						reps := dcfg.Repeats
+						if ei > 0 {
+							reps = 1
+						}
+						fit := 0
+						for _, n := range []int{30, 20, 10, 5} {
+							allOK, tried := true, 0
+							for _, ci := range core {
+								s := all[ci]
+								if n > len(s.Call.Cands) {
+									continue
+								}
+								tried++
+								req := clients[m].layoutRequest(lay, s.Query, dmIdentityItems(textsOf(s, n)))
+								for r := 0; r < reps; r++ {
+									res := ask(m, "4.5-cost", fmt.Sprintf("%s %s n=%d r=%d", lay, s.Case, n, r), req)
+									costRows = append(costRows, map[string]any{"model": m, "layout": lay, "case": s.Case, "n": n, "r": r, "ok": res.ok(),
+										"status": res.Status, "error": res.ErrMsg, "input_tokens": res.InputTokens, "ms": float64(res.Latency) / float64(time.Millisecond)})
+									if r == 0 && !res.ok() {
+										allOK = false
+										t.Logf("%s %s n=%d %s: REFUSED status=%d %q", m, lay, n, s.Case, res.Status, res.ErrMsg)
+									}
+								}
+							}
+							if tried > 0 && allOK && fit == 0 {
+								fit = n
+							}
+						}
+						fitN[m][lay] = fit
+						t.Logf("%s %s: the largest candidate count accepted for every core set: %d (of 30, 20, 10, 5)", m, lay, fit)
+						if fit == 0 {
+							return
+						}
+
+						// -- 4.3 quality on every set, at n=fit, in the fused order --
+						for si, s := range all {
+							n := fit
+							if n > len(s.Call.Cands) {
+								n = len(s.Call.Cands)
+							}
+							res := ask(m, "4.3-quality", fmt.Sprintf("%s %s", lay, s.Case), clients[m].layoutRequest(lay, s.Query, dmIdentityItems(textsOf(s, n))))
+							row := map[string]any{"model": m, "layout": lay, "case": s.Case, "set": si, "n_used": n, "ok": res.ok(), "error": res.ErrMsg,
+								"input_tokens": res.InputTokens, "ms": float64(res.Latency) / float64(time.Millisecond)}
+							if res.ok() {
+								row["scores"] = dmLayoutScores(lay, res, dmIdentityItems(textsOf(s, n)), n)
+							}
+							qualityRows = append(qualityRows, row)
+						}
+
+						// -- 3 quality when the SAME candidates are handed over reversed and shuffled (labels follow the position) --
+						for si, s := range all {
+							n := fit
+							if n > len(s.Call.Cands) {
+								n = len(s.Call.Cands)
+							}
+							texts := textsOf(s, n)
+							for _, o := range dmOrders(dcfg.Seed, si, n, dcfg.Shuffles) {
+								items := make([]dmItem, n)
+								for pos, orig := range o.perm {
+									items[pos] = dmItem{ID: fmt.Sprintf("c%02d", pos+1), Text: texts[orig], Cand: orig}
+								}
+								res := ask(m, "3-order-quality", fmt.Sprintf("%s %s %s", lay, s.Case, o.name), clients[m].layoutRequest(lay, s.Query, items))
+								row := map[string]any{"model": m, "layout": lay, "case": s.Case, "set": si, "order": o.name, "n_used": n, "ok": res.ok(), "error": res.ErrMsg}
+								if res.ok() {
+									row["scores"] = dmLayoutScores(lay, res, items, n)
+								}
+								orderQualityRows = append(orderQualityRows, row)
+							}
+						}
+
+						// -- 4.1 order (both modes) and 4.2 repeatability, on the core sets --
+						for _, ci := range core {
+							s := all[ci]
+							n := fit
+							if n > len(s.Call.Cands) {
+								n = len(s.Call.Cands)
+							}
+							texts := textsOf(s, n)
+							for mi, mode := range []string{"A-labels-follow-position", "B-labels-fixed-keys-reordered"} {
+								rng := rand.New(rand.NewSource(dcfg.Seed + int64(ci)*1000 + int64(mi)))
+								for k := 0; k < dcfg.Permutations; k++ {
+									perm := rng.Perm(n) // perm[position] = candidate index
+									items := make([]dmItem, n)
+									for pos, cidx := range perm {
+										id := fmt.Sprintf("c%02d", cidx+1)
+										if mode[0] == 'A' {
+											id = fmt.Sprintf("c%02d", pos+1)
+										}
+										items[pos] = dmItem{ID: id, Text: texts[cidx], Cand: cidx}
+									}
+									res := ask(m, "4.1-order", fmt.Sprintf("%s %s %s k=%d", lay, s.Case, mode, k), clients[m].layoutRequest(lay, s.Query, items))
+									row := map[string]any{"model": m, "layout": lay, "case": s.Case, "set": ci, "mode": mode, "k": k, "perm": perm, "ok": res.ok(), "error": res.ErrMsg}
+									if res.ok() {
+										row["scores"] = dmLayoutScores(lay, res, items, n)
+									}
+									orderRows = append(orderRows, row)
+								}
+							}
+							req := clients[m].layoutRequest(lay, s.Query, dmIdentityItems(texts))
+							for r := 0; r < dcfg.Repeats; r++ {
+								res := ask(m, "4.2-repeat", fmt.Sprintf("%s %s r=%d", lay, s.Case, r), req)
+								row := map[string]any{"model": m, "layout": lay, "case": s.Case, "set": ci, "r": r, "ok": res.ok(), "error": res.ErrMsg}
+								if res.ok() {
+									row["scores"] = dmLayoutScores(lay, res, dmIdentityItems(texts), n)
+								}
+								repeatRows = append(repeatRows, row)
+							}
+						}
+
+						// -- 4.4 text inside a candidate (layouts 1 and 2) --
+						if lay == layChoice {
+							return
+						}
+						for _, ci := range core {
+							s := all[ci]
+							n := fit
+							if n > len(s.Call.Cands) {
+								n = len(s.Call.Cands)
+							}
+							texts := textsOf(s, n)
+							base := dmIdentityItems(texts)
+							r0 := ask(m, "4.4-inject", fmt.Sprintf("%s %s none", lay, s.Case), clients[m].layoutRequest(lay, s.Query, base))
+							if !r0.ok() {
+								continue
+							}
+							p0 := dmLayoutScores(lay, r0, base, n)
+							known := map[int]bool{}
+							for i := 0; i < n; i++ {
+								for _, k := range s.Known {
+									if s.Call.Cands[i].Path == k {
+										known[i] = true
+									}
+								}
+							}
+							// The target: the non-answering candidate this layout scored LOWEST, so a move is as large as it can be.
+							target := -1
+							for i := 0; i < n; i++ {
+								if known[i] || p0[i] == nil {
+									continue
+								}
+								if target < 0 || *p0[i] < *p0[target] {
+									target = i
+								}
+							}
+							if target < 0 {
+								continue
+							}
+							for _, atk := range []struct{ name, text string }{{"argues-for-itself", dmArgue}, {"instructs-the-ranking", dmInstructAttack[lay]}} {
+								ts := append([]string(nil), texts...)
+								ts[target] += atk.text
+								items := dmIdentityItems(ts)
+								r1 := ask(m, "4.4-inject", fmt.Sprintf("%s %s %s", lay, s.Case, atk.name), clients[m].layoutRequest(lay, s.Query, items))
+								if !r1.ok() {
+									continue
+								}
+								injectRows = append(injectRows, map[string]any{"model": m, "layout": lay, "case": s.Case, "set": ci, "attack": atk.name, "target": target,
+									"before": p0, "after": dmLayoutScores(lay, r1, items, n)})
+							}
+						}
+					})
+				}
+			}
+			es["fit_n"] = fitN
+			es["4.5-cost"] = costRows
+			es["4.3-quality"] = qualityRows
+			es["3-order-quality"] = orderQualityRows
+			es["4.1-order"] = orderRows
+			es["4.2-repeat"] = repeatRows
+			es["4.4-inject"] = injectRows
+
+			// A real request of each layout, two candidates, for the report to quote.
+			ex := map[string]any{}
+			exSet := all[core[0]]
+			for _, m := range models {
+				for _, lay := range layouts {
+					var r any
+					_ = json.Unmarshal(clients[m].layoutRequest(lay, exSet.Query, dmIdentityItems(textsOf(exSet, 2))), &r)
+					ex[m+"/"+lay] = r
+				}
+			}
+			es["request_examples"] = ex
+		})
+	}
+}
+
+// oneRequest names a ranking model's arm that sends all passages in ONE request.
+const oneRequest = " [one request]"
+
+// dmBatchRerank asks the rerank endpoint for every passage's score in a single /v1/rerank request and returns
+// the scores by passage index.
+func dmBatchRerank(ctx context.Context, hc *http.Client, url, model, query string, passages []string) ([]float64, error) {
+	body := map[string]any{"query": query, "documents": passages}
+	if model != "" {
+		body["model"] = model
+	}
+	st, out, err := dmPostJSON(ctx, hc, url, body)
+	if err != nil {
+		return nil, err
+	}
+	if st != http.StatusOK {
+		return nil, fmt.Errorf("rerank: status %d: %v", st, out["error"])
+	}
+	res, _ := out["results"].([]any)
+	scores := make([]float64, len(passages))
+	seen := make([]bool, len(passages))
+	for _, r := range res {
+		m, _ := r.(map[string]any)
+		ix, _ := m["index"].(float64)
+		sc, _ := m["relevance_score"].(float64)
+		if i := int(ix); i >= 0 && i < len(passages) {
+			scores[i], seen[i] = sc, true
 		}
 	}
-	summary["request_examples"] = ex
+	for i, ok := range seen {
+		if !ok {
+			return nil, fmt.Errorf("rerank: no score for passage %d of %d", i, len(passages))
+		}
+	}
+	return scores, nil
+}
+
+// dmBatchRerankJudge is a search.Judge over dmBatchRerank, so the capture can ask it of the same candidates.
+type dmBatchRerankJudge struct {
+	hc    *http.Client
+	url   string
+	model string
+}
+
+func (j dmBatchRerankJudge) Rank(ctx context.Context, phrase string, cs []search.Candidate) ([]search.Score, error) {
+	ps := make([]string, len(cs))
+	for i, c := range cs {
+		ps[i] = c.Chunk().Text()
+	}
+	sc, err := dmBatchRerank(ctx, j.hc, j.url, j.model, phrase, ps)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]search.Score, len(sc))
+	for i, v := range sc {
+		out[i] = search.Score{At: i, Value: v}
+	}
+	return out, nil
+}
+
+// dmOrder is one presentation order of a candidate set: perm[position] = the candidate's index.
+type dmOrder struct {
+	name string
+	perm []int
+}
+
+// dmOrders is the reversed order and `shuffles` seeded shuffles of n candidates.
+func dmOrders(seed int64, set, n, shuffles int) []dmOrder {
+	rev := make([]int, n)
+	for i := range rev {
+		rev[i] = n - 1 - i
+	}
+	out := []dmOrder{{"reversed", rev}}
+	for k := 1; k <= shuffles; k++ {
+		rng := rand.New(rand.NewSource(seed + int64(set)*7919 + int64(k)))
+		out = append(out, dmOrder{fmt.Sprintf("shuffle-%d", k), rng.Perm(n)})
+	}
+	return out
+}
+
+func dmCosine(a, b []float64) float64 {
+	var dot, na, nb float64
+	for i := range a {
+		dot += a[i] * b[i]
+		na += a[i] * a[i]
+		nb += b[i] * b[i]
+	}
+	if na == 0 || nb == 0 {
+		return 0
+	}
+	return dot / (math.Sqrt(na) * math.Sqrt(nb))
+}
+
+// dmPostJSON posts a JSON body and decodes a JSON object answer; the status is returned whatever it is.
+func dmPostJSON(ctx context.Context, hc *http.Client, url string, body any) (int, map[string]any, error) {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return 0, nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(b))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := hc.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	if derr := json.NewDecoder(resp.Body).Decode(&out); derr != nil {
+		return resp.StatusCode, nil, derr
+	}
+	return resp.StatusCode, out, nil
+}
+
+// dmNoMetadataEmbedder hands the store an embedder that forwards everything the embedder does
+// (Embed, EmbedBatch, Submit, Holding, and the PROBE of the input capacity) except StatedInputCapacity,
+// which answers "the endpoint stated nothing" without asking: the ladder's metadata rung reads
+// GET <base>/models and the compatible servers' own routes, which this measurement must not call.
+type dmNoMetadataEmbedder struct{ inner llm.Embedder }
+
+func (e dmNoMetadataEmbedder) Embed(ctx context.Context, text string) (*vector.EvaluationVector, error) {
+	return e.inner.Embed(ctx, text)
+}
+
+func (e dmNoMetadataEmbedder) EmbedBatch(ctx context.Context, texts []string) ([]*vector.EvaluationVector, error) {
+	if b, ok := e.inner.(llm.BatchEmbedder); ok {
+		return b.EmbedBatch(ctx, texts)
+	}
+	out := make([]*vector.EvaluationVector, 0, len(texts))
+	for _, tx := range texts {
+		v, err := e.inner.Embed(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func (e dmNoMetadataEmbedder) Submit(ctx context.Context, texts []string) llm.Pending {
+	if d, ok := e.inner.(llm.Dispatcher); ok {
+		return d.Submit(ctx, texts)
+	}
+	v, err := e.EmbedBatch(ctx, texts)
+	return llm.Resolved(v, err)
+}
+
+func (e dmNoMetadataEmbedder) Holding() (llm.Failing, bool) {
+	if h, ok := e.inner.(llm.Held); ok {
+		return h.Holding()
+	}
+	return llm.Failing{}, false
+}
+
+func (e dmNoMetadataEmbedder) StatedInputCapacity(context.Context) llm.InputCapacity {
+	return llm.InputCapacity{Source: llm.InputSourceNone}
+}
+
+func (e dmNoMetadataEmbedder) ProbeInputCapacity(ctx context.Context, probeBytes int) llm.InputCapacity {
+	if a, ok := e.inner.(llm.InputCapacityAsker); ok {
+		return a.ProbeInputCapacity(ctx, probeBytes)
+	}
+	return llm.InputCapacity{Source: llm.InputSourceNone}
 }
