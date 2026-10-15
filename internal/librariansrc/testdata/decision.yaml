@@ -30,13 +30,25 @@ seed: 20261014
 
 # Read by TestDiagDecisionLayouts (decisionlayouts_diag_test.go), declared before any figure was taken.
 #
-# models         the decision models, each sent as "model" on the same url. This is how two models are
-#                named: a third is one more line here and a re-run. `d1-3b` and `clef-flash` are the two
-#                decision models behind this endpoint; any other name is routed to the chat server, which refuses.
+# models         the decision models, each sent as "model" on the same url.
 # hard_corpora   the rank check's own attempts (rank_check_diag_test.go, rankAttempts) whose generated
 #                corpora supply the WRONG-RETRIEVAL candidate sets. Not constructed for this measurement:
 #                they are the path's own specs, which that check built to put the complement low.
 # hard_seed      the rank check's own seed (0x2A11C4).
-models: ["d1-3b", "clef-flash"]
+#
+# extra_embed_models   embedding models measured IN ADDITION to the one testdata/embedder.yaml names
+#                      (embed_model). The name is the one the endpoint serves ("POST /v1/embeddings
+#                      model=embeddinggemma-2"), on the same endpoint as base_url, selected by the
+#                      request's "model".
+# extra_rerank_models  ranking models measured IN ADDITION to the cross-encoder embedder.yaml names
+#                      (rerank_model), on the same rerank_url (bge stays the default). A name is
+#                      measured only if the endpoint's /v1/rerank answer identifies itself by it; the
+#                      name written below is a placeholder, to be replaced with a served model's.
+# shuffles             how many seeded shuffles of a candidate set's order are handed to every ranker, besides
+#                      the reversed order and the identity order once more.
+models: ["d1-3b"]
 hard_corpora: ["calibration-land", "calibration", "host", "diluted", "crowded", "far-own-wide", "decoys-2-wide", "decoys-4-wide"]
 hard_seed: 0x2A11C4
+extra_embed_models: ["embeddinggemma-2"]
+extra_rerank_models: ["example-reranker-0.6b"]
+shuffles: 2
