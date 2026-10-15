@@ -54,6 +54,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"math"
 	"math/rand"
@@ -93,6 +94,12 @@ type decisionConfig struct {
 	Models      []string `yaml:"models"`
 	HardCorpora []string `yaml:"hard_corpora"`
 	HardSeed    uint64   `yaml:"hard_seed"`
+	// The embedding and ranking models measured IN ADDITION to the ones testdata/embedder.yaml
+	// names, and how many seeded shuffles of the candidate order the order-sensitivity-of-quality
+	// stage adds to the reversed order (directive 2026-10-16-the-new-models).
+	ExtraEmbedModels  []string `yaml:"extra_embed_models"`
+	ExtraRerankModels []string `yaml:"extra_rerank_models"`
+	Shuffles          int      `yaml:"shuffles"`
 }
 
 func loadDecisionConfig(t *testing.T) decisionConfig {
@@ -286,6 +293,45 @@ type dmRankCall struct {
 	Self      []*float64  `json:"self_scores"`
 	SelfLatMS float64     `json:"self_latency_ms"`
 	SelfErr   string      `json:"self_error,omitempty"`
+	// Others are the further ranking judges asked about the SAME candidates in the same call
+	// (a second cross-encoder), by name; Orders is what every judge said when the same candidates
+	// were handed over in another order — reversed, shuffled, and the identity order again (the
+	// judge's own repeat noise) — each score put back at the ORIGINAL candidate's index.
+	Others map[string]dmJudged              `json:"other_judges,omitempty"`
+	Orders map[string]map[string][]*float64 `json:"orders,omitempty"`
+}
+
+// dmJudged is one judge's answer to a candidate set.
+type dmJudged struct {
+	Scores []*float64 `json:"scores"`
+	LatMS  float64    `json:"latency_ms"`
+	Err    string     `json:"error,omitempty"`
+}
+
+// dmNamedJudge is a ranking judge with the name its figures are reported under.
+type dmNamedJudge struct {
+	Name string
+	J    search.Judge
+}
+
+// dmBound is what the vector store's ladder derived for the embedder, for one captured corpus.
+type dmBound struct {
+	Corpus        string `json:"corpus"`
+	MaxBytes      int    `json:"derived_max_bytes"`
+	ModelIdentity string `json:"model_identity"`
+}
+
+// dmJudges is everything a capture asks about each candidate set. Zero Shuffles and no Others is
+// the first measurement's capture exactly.
+type dmJudges struct {
+	CE, Self search.Judge
+	Others   []dmNamedJudge
+	// Shuffles > 0 also hands every judge the candidates reversed, shuffled that many times
+	// (seeded by Seed and the phrase) and in the identity order once more.
+	Shuffles int
+	Seed     int64
+	// Bounds, when non-nil, receives the bound the store derived for each captured corpus.
+	Bounds *[]dmBound
 }
 
 // dmTeeJudge is installed where the store installs its ranking judge. It hands the SAME
@@ -293,9 +339,9 @@ type dmRankCall struct {
 // how long it took, and answers with the cross-encoder's verdict — the deployment's configured
 // arm — so the search proceeds as it does in production. Nothing in it ranks.
 type dmTeeJudge struct {
-	ce, self search.Judge
-	mu       sync.Mutex
-	calls    []dmRankCall
+	j     dmJudges
+	mu    sync.Mutex
+	calls []dmRankCall
 }
 
 func dmScoresAligned(n int, sc []search.Score) []*float64 {
@@ -315,23 +361,83 @@ func (j *dmTeeJudge) Rank(ctx context.Context, phrase string, cs []search.Candid
 		rc.Cands = append(rc.Cands, dmCandRec{Path: c.Key(), Text: c.Chunk().Text(), HasVec: c.Chunk().Vector() != nil})
 	}
 	t0 := time.Now()
-	ceScores, ceErr := j.ce.Rank(ctx, phrase, cs)
+	ceScores, ceErr := j.j.CE.Rank(ctx, phrase, cs)
 	rc.CELatMS = float64(time.Since(t0)) / float64(time.Millisecond)
 	if ceErr != nil {
 		rc.CEErr = ceErr.Error()
 	}
 	rc.CE = dmScoresAligned(len(cs), ceScores)
 	t1 := time.Now()
-	selfScores, selfErr := j.self.Rank(ctx, phrase, cs)
+	selfScores, selfErr := j.j.Self.Rank(ctx, phrase, cs)
 	rc.SelfLatMS = float64(time.Since(t1)) / float64(time.Millisecond)
 	if selfErr != nil {
 		rc.SelfErr = selfErr.Error()
 	}
 	rc.Self = dmScoresAligned(len(cs), selfScores)
+	if len(j.j.Others) > 0 {
+		rc.Others = map[string]dmJudged{}
+		for _, o := range j.j.Others {
+			t2 := time.Now()
+			sc, err := o.J.Rank(ctx, phrase, cs)
+			d := dmJudged{Scores: dmScoresAligned(len(cs), sc), LatMS: float64(time.Since(t2)) / float64(time.Millisecond)}
+			if err != nil {
+				d.Err = err.Error()
+			}
+			rc.Others[o.Name] = d
+		}
+	}
+	if j.j.Shuffles > 0 {
+		rc.Orders = j.orders(ctx, phrase, cs)
+	}
 	j.mu.Lock()
 	j.calls = append(j.calls, rc)
 	j.mu.Unlock()
 	return ceScores, ceErr
+}
+
+// orders hands every judge the same candidates in other orders and puts each answer back at the
+// original candidate's index, so a score can be compared with the identity-order one.
+func (j *dmTeeJudge) orders(ctx context.Context, phrase string, cs []search.Candidate) map[string]map[string][]*float64 {
+	n := len(cs)
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(phrase))
+	rng := rand.New(rand.NewSource(j.j.Seed ^ int64(h.Sum64())))
+	type ord struct {
+		name string
+		perm []int // perm[position] = original candidate index
+	}
+	ident := make([]int, n)
+	rev := make([]int, n)
+	for i := range ident {
+		ident[i] = i
+		rev[i] = n - 1 - i
+	}
+	ords := []ord{{"reversed", rev}}
+	for k := 1; k <= j.j.Shuffles; k++ {
+		ords = append(ords, ord{fmt.Sprintf("shuffle-%d", k), rng.Perm(n)})
+	}
+	ords = append(ords, ord{"identity-again", ident})
+	judges := []dmNamedJudge{{"crossencoder", j.j.CE}, {"self", j.j.Self}}
+	judges = append(judges, j.j.Others...)
+	out := map[string]map[string][]*float64{}
+	for _, o := range ords {
+		pcs := make([]search.Candidate, n)
+		for pos, orig := range o.perm {
+			pcs[pos] = cs[orig]
+		}
+		out[o.name] = map[string][]*float64{}
+		for _, jd := range judges {
+			sc, err := jd.J.Rank(ctx, phrase, pcs)
+			back := make([]*float64, n)
+			if err == nil {
+				for pos, v := range dmScoresAligned(n, sc) {
+					back[o.perm[pos]] = v
+				}
+			}
+			out[o.name][jd.Name] = back
+		}
+	}
+	return out
 }
 
 type dmSetRec struct {
@@ -545,7 +651,7 @@ func TestDiagDecisionModel(t *testing.T) {
 		t.Fatalf("DIAG FAIL: ranking service: %v", err)
 	}
 
-	sets := dmCollectSets(t, ctx, cfg, embedder, ce, self)
+	sets := dmCollectSets(t, ctx, cfg, embedder, dmJudges{CE: ce, Self: self})
 	summary["sets"] = sets
 	sort.Slice(sets, func(i, j int) bool { return sets[i].Case < sets[j].Case })
 
@@ -1136,7 +1242,7 @@ type dmCaptured struct {
 // probe never reaches the judge. Here the judge is installed, so the candidate sets it is handed
 // are the ones the search makes. The other difference is that no fixed commit clock is set:
 // recency does not reach a judge, which sees candidates and not their dates.
-func dmCapture(ctx context.Context, cfg libbench.Config, c libbench.Case, embedder llm.Embedder, ce, self search.Judge, queries []dmQuery) ([]dmCaptured, libbench.TrialCorpus, error) {
+func dmCapture(ctx context.Context, cfg libbench.Config, c libbench.Case, embedder llm.Embedder, judges dmJudges, queries []dmQuery) ([]dmCaptured, libbench.TrialCorpus, error) {
 	const ns, proj = "bench", "corpus"
 	dir, err := os.MkdirTemp("", "decision-capture-*")
 	if err != nil {
@@ -1174,10 +1280,14 @@ func dmCapture(ctx context.Context, cfg libbench.Config, c libbench.Case, embedd
 	if werr != nil || short != 0 {
 		return nil, manifest, fmt.Errorf("vector index not ready: err=%v short=%d", werr, short)
 	}
+	if judges.Bounds != nil {
+		st := s.VectorStatus()
+		*judges.Bounds = append(*judges.Bounds, dmBound{Corpus: manifest.String(), MaxBytes: st.MaxBytes, ModelIdentity: st.ModelIdentity})
+	}
 	corpus := librariansrc.NewCorpus(s, ns, proj).WithVectorSearch(s)
 	out := make([]dmCaptured, len(queries))
 	for i, q := range queries {
-		tee := &dmTeeJudge{ce: ce, self: self}
+		tee := &dmTeeJudge{j: judges}
 		s.SetRerankJudge(tee)
 		hits, serr := corpus.Search(ctx, q.Text, libbench.RankLimit())
 		if serr != nil {
@@ -1190,7 +1300,7 @@ func dmCapture(ctx context.Context, cfg libbench.Config, c libbench.Case, embedd
 
 // dmCollectSets captures the path's own EASY material: the candidate sets of the first measurement
 // (ten sets, each with its answering document already in the fused top three).
-func dmCollectSets(t *testing.T, ctx context.Context, cfg libbench.Config, embedder llm.Embedder, ce, self search.Judge) []dmSetRec {
+func dmCollectSets(t *testing.T, ctx context.Context, cfg libbench.Config, embedder llm.Embedder, judges dmJudges) []dmSetRec {
 	t.Helper()
 	// The path's own material: the four hand-planted generated cases (each its own corpus, one
 	// question, known answering documents) and the generated haystack's own planted questions (one
@@ -1239,7 +1349,7 @@ func dmCollectSets(t *testing.T, ctx context.Context, cfg libbench.Config, embed
 		// whose judge is a cross-encoder (N+1 round trips) and a hypothetical writer (a generation
 		// and an embedding).
 		cctx, ccancel := context.WithTimeout(ctx, (10+30*time.Duration(len(fam.queries)))*cfg.RequestTimeout)
-		got, manifest, perr := dmCapture(cctx, cfg, fam.c, embedder, ce, self, fam.queries)
+		got, manifest, perr := dmCapture(cctx, cfg, fam.c, embedder, judges, fam.queries)
 		ccancel()
 		if perr != nil {
 			t.Fatalf("DIAG FAIL: capture of %s: %v", fam.name, perr)
