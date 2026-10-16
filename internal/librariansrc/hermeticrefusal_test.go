@@ -96,7 +96,8 @@ func callName(s ast.Stmt) string {
 	return ""
 }
 
-// TestTheDecisionModelDiagnosticStartsAtALadderHead: the decision-model measurement is a
+// TestTheDecisionModelDiagnosticStartsAtALadderHead: the decision-model measurements (and the
+// cross-encoder wire diagnostic, which reads the same recorded sets) are each a
 // `*_diag_test.go`, which the hermetic selection excludes by name, and its first statement is
 // the ladder head — so were it ever selected into the hermetic scope it would stop at the
 // refusal before reading a configuration or sending a request. Parsed, not grepped: a mention
@@ -106,6 +107,7 @@ func TestTheDecisionModelDiagnosticStartsAtALadderHead(t *testing.T) {
 	for _, d := range []struct{ file, fn string }{
 		{"decisionmodel_diag_test.go", "TestDiagDecisionModel"},
 		{"decisionlayouts_diag_test.go", "TestDiagDecisionLayouts"},
+		{"qwenwire_diag_test.go", "TestDiagQwenWire"},
 	} {
 		f, err := parser.ParseFile(token.NewFileSet(), d.file, nil, 0)
 		require.NoError(t, err)
