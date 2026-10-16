@@ -1200,6 +1200,21 @@ func TestResolveJudgeCarriesEveryKeyOfTheBlockToTheSeam(t *testing.T) {
 	})
 }
 
+// TestTheSystemOneWireIsABuiltJudge: configuration selects the decision-model wire and the
+// owner puts the judge in force - the name is a wire pkg/librarian/llm speaks, so it is
+// neither a recorded failure nor the default.
+func TestTheSystemOneWireIsABuiltJudge(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheSystemOneWireIsABuiltJudge")()
+	o, _, store, _ := owned(t)
+	cfg := cfgWith("gpt", deadEndpoint(t), "http://decision.invalid:11434/v1/systemone", false)
+	cfg.Librarian.RerankProvider = "systemone"
+	require.NoError(t, cfg.Librarian.Validate())
+	st := o.Apply(context.Background(), cfg)
+	require.True(t, st.JudgeConfigured)
+	require.Empty(t, st.Failures, "the wire is served")
+	require.True(t, store.RerankJudgeInstalled())
+}
+
 func TestAJudgeTheConstructorRefusesIsAFailureAndNoJudgeIsInstalled(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestAJudgeTheConstructorRefusesIsAFailureAndNoJudgeIsInstalled")()
 	o, _, store, _ := owned(t)
