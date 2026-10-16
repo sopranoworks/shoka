@@ -86,7 +86,11 @@ const (
 	// RankProviderGoogle is Google Cloud's Ranking API (Discovery Engine). See
 	// rank_google.go.
 	RankProviderGoogle = "google"
-	// The four above are WIRES: request shapes. `librarian.rerank_provider` also takes
+	// RankProviderSystemOne is a decision-model server: one request carries the query as
+	// the state and the candidates as the options of one choice, and the probabilities
+	// are the scores. See rank_systemone.go.
+	RankProviderSystemOne = "systemone"
+	// The five above are WIRES: request shapes. `librarian.rerank_provider` also takes
 	// the three CHAT wire names (RankChatWires), which name the judge that sends no
 	// ranking request at all, and this constructor refuses those. There is no fifth
 	// ranking name and no name outside these seven: see RankProviders.
@@ -111,7 +115,7 @@ const (
 // **A NAME IS A WIRE AND NOT A VENDOR**, here and on the ranking side alike. `openai` with
 // an address of the operator's selects the OpenAI chat SHAPE spoken by whoever is at that
 // address — a gateway, a third party, a local server — and `crossencoder`, `voyage`,
-// `cohere` and `google` do the same for their four ranking shapes. That is what makes a
+// `cohere`, `google` and `systemone` do the same for their five ranking shapes. That is what makes a
 // server of the operator's expressible with no second key: the name says the shape, the
 // address says who answers, and given an address the name contributes no endpoint and no
 // vendor at all. Until 2026-09-08 this module also took `librarian.rerank_wire` beside the
@@ -145,11 +149,11 @@ func RanksWithOwnModels(provider string) bool {
 // is a shape and an address says who speaks it.
 //
 // It is also, since 2026-09-08, the whole of what `librarian.rerank_provider` may be
-// besides a chat wire. A name outside these four leaves the request shape undefined —
+// besides a chat wire. A name outside these five leaves the request shape undefined —
 // there is nothing to send — so it is refused by NewRanker, which is the layer that cannot
 // serve it, rather than by any configuration layer above.
 func RankProviders() []string {
-	return []string{RankProviderCrossEncoder, RankProviderVoyage, RankProviderCohere, RankProviderGoogle}
+	return []string{RankProviderCrossEncoder, RankProviderVoyage, RankProviderCohere, RankProviderGoogle, RankProviderSystemOne}
 }
 
 // DefaultRankInFlight is how many rankings this process has at the ranking endpoint at
@@ -165,6 +169,14 @@ func RankProviders() []string {
 // Above one is a claim that the server isolates its slots, which the operator may have
 // and this package does not; the verification re-read (rank_crossencoder.go) is what
 // tells an operator who raised it that they were wrong.
+//
+// For RankProviderSystemOne it is one as well, for a different reason: not a measured
+// interference but a measurement not taken. A ranking there is one request, so the
+// cross-encoder's interleaving of pairs cannot happen, but nothing has been measured of two
+// of this process's rankings at the decision endpoint together (the scatter measurement,
+// reports/2026-10-17-does-d1s-scatter-matter.md, was of one serial client). One is the
+// claim that stays inside what was measured; above one is the operator's, who knows the
+// endpoint.
 //
 // For the hosted providers it is two, by the chat role's argument (DefaultChatInFlight):
 // a hosted service scores each request on its own, so the smallest count at which a
@@ -194,7 +206,7 @@ func RankProviders() []string {
 // served falls the level once and not N+1 times, which falls out of the unit rather than
 // needing a case.
 func DefaultRankInFlight(wire string) int {
-	if wire == RankProviderCrossEncoder {
+	if wire == RankProviderCrossEncoder || wire == RankProviderSystemOne {
 		return 1
 	}
 	return 2
@@ -221,7 +233,7 @@ var rankingPool = newPool("ranking", DefaultRankInFlight(RankProviderCrossEncode
 //
 // **cfg.Provider is a free word and cfg.Wire is what is built.** The service is whatever
 // the operator stood up and called something; the wire is which of RankProviders' shapes
-// it speaks, and an absent cfg.Wire is the provider's own name, which is why the four
+// it speaks, and an absent cfg.Wire is the provider's own name, which is why the five
 // wire names work as provider names with nothing else said. A name whose wire this module
 // does not speak is refused HERE — the layer that cannot serve it — and by no
 // configuration layer above, which is why an operator's own ranker needs no permission
@@ -266,6 +278,8 @@ func NewRanker(cfg LLMConfig) (Ranker, error) {
 		inner, err = newCohereRanker(cfg)
 	case RankProviderGoogle:
 		inner, err = newGoogleRanker(cfg)
+	case RankProviderSystemOne:
+		inner, err = newSystemOneRanker(cfg)
 	default:
 		// The name reached here because no configuration layer refuses a ranking
 		// name: whether a shape is servable is this module's business and not the
