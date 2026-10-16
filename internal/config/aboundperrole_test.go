@@ -266,6 +266,30 @@ func TestRerankProvider_AbsentIsCrossEncoderAndAnAddressAloneIsAJudge(t *testing
 	assert.False(t, ws.JudgeConfigured(), "whitespace is neither a provider nor an address")
 }
 
+// TestRerankProvider_SystemOneIsSelectedByConfigurationAndTheDefaultIsUnchanged: the
+// decision-model wire is a ranking wire like the others - it takes an address, its model is
+// optional (the endpoint has a default of its own and the field is left out when empty) - and
+// naming it is the only way to it: an address alone is still `crossencoder`.
+func TestRerankProvider_SystemOneIsSelectedByConfigurationAndTheDefaultIsUnchanged(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestRerankProvider_SystemOneIsSelectedByConfigurationAndTheDefaultIsUnchanged")()
+	const addr = "http://127.0.0.1:11434/v1/systemone"
+	c := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "systemone", RerankURL: addr}
+	require.NoError(t, c.Validate(), "an address and nothing else, as for crossencoder")
+	assert.True(t, c.JudgeConfigured())
+	assert.Equal(t, "systemone", c.ResolvedRerankProvider())
+
+	c.RerankModel = "d1-3b"
+	require.NoError(t, c.Validate())
+
+	noAddr := LLMConfig{Provider: "openai", Model: "m", RerankProvider: "systemone", RerankModel: "d1-3b"}
+	err := noAddr.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "librarian.rerank_url")
+
+	byAddress := LLMConfig{Provider: "openai", Model: "m", RerankURL: addr}
+	assert.Equal(t, "crossencoder", byAddress.ResolvedRerankProvider(), "the default does not change")
+}
+
 func TestRerankProvider_AProviderNamedAloneIsAJudge(t *testing.T) {
 	defer testspan.Open(t, testspan.Assert, "TestRerankProvider_AProviderNamedAloneIsAJudge")()
 	c := LLMConfig{Provider: "anthropic", Model: "m", RerankProvider: "voyage",

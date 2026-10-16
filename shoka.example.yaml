@@ -476,7 +476,7 @@ catalog: {}
 # docs/OPERATIONS.md, "Ranking wires", is the table to choose from and carries two
 # worked configurations for a server of your own.
 #
-#   A RANKING WIRE — crossencoder, voyage, cohere, google — takes your query and a
+#   A RANKING WIRE — crossencoder, voyage, cohere, google, systemone — takes your query and a
 #   list of passages and scores each one. It has an address, sometimes a model, and a
 #   credential that follows its address.
 #
@@ -498,6 +498,10 @@ catalog: {}
 #   rerank_provider: "crossencoder"
 #                                      # (string) Which wire this judge speaks.
 #                                      # RANKING WIRES:
+#                                      #   systemone     a decision model's /v1/systemone
+#                                      #                 shape: the query is the state, the
+#                                      #                 candidates are one choice's options.
+#                                      #                 One request, no re-read; rerank_in_flight 1.
 #                                      #   crossencoder  the plain /v1/rerank shape
 #                                      #                 (llama.cpp --reranking, TEI,
 #                                      #                 vLLM). One pair per request
