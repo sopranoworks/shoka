@@ -122,6 +122,10 @@ func (c *crossEncoderRanker) rank(ctx context.Context, query string, passages []
 
 // verify re-scores one pair and compares it with the reading taken a moment ago.
 //
+// Only this provider has one. A ranking that is ONE request (the hosted list services and
+// the systemone provider, rank_systemone.go) answers every candidate together, so there is
+// no second reading of the same thing in the same call to compare, and none is made.
+//
 // ONE extra request per ranking, not one per pair: the condition being detected is a
 // property of the server's traffic during the call, not of a particular passage, so a
 // second reading of any pair samples it. A comparison on exact bits is the right test —
