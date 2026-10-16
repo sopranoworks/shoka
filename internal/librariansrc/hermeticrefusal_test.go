@@ -108,6 +108,7 @@ func TestTheDecisionModelDiagnosticStartsAtALadderHead(t *testing.T) {
 		{"decisionmodel_diag_test.go", "TestDiagDecisionModel"},
 		{"decisionlayouts_diag_test.go", "TestDiagDecisionLayouts"},
 		{"logprobwire_diag_test.go", "TestDiagLogprobWire"},
+		{"dscatter_diag_test.go", "TestDiagDScatter"},
 	} {
 		f, err := parser.ParseFile(token.NewFileSet(), d.file, nil, 0)
 		require.NoError(t, err)
