@@ -113,6 +113,24 @@ var scopes = []Scope{
 		Build: buildHaystack,
 	},
 	{
+		Name: "diag",
+		Doc:  "one or more diagnostics of internal/librariansrc, named with -diag, as one unit",
+		Long: "REACHES A BACKEND, and fetches wherever the diagnostic does. A diagnostic is entered by\n" +
+			"name and no other scope names one: `hermetic` refuses them, `live` runs the ladder rows,\n" +
+			"and `haystack` is the manifest's four. Until this scope existed a measurement was\n" +
+			"`go test -run` typed by hand, which is the bare invocation this program stands against.\n" +
+			"-diag takes the Test function names, comma separated. A name is refused unless it\n" +
+			"begins `TestDiag`, is declared in a *_diag_test.go file of internal/librariansrc, and\n" +
+			"is in hermeticrefusal_test.go's pin (the list of tests that must begin at a ladder\n" +
+			"head), so a name this scope accepts is a test the hermetic scope cannot reach by\n" +
+			"construction. The run is one unit whose -run pattern is anchored on exactly the names\n" +
+			"given. The diagnostic's own settings are the SHOKA_* variables it documents; they pass\n" +
+			"through the environment unchanged. A measurement outlasts the default deadlines, so\n" +
+			"-unit-deadline and -total-deadline are the caller's to state.",
+		Ack:   "i-understand-this-reaches-a-backend",
+		Build: buildDiag,
+	},
+	{
 		Name: "ci-script",
 		Doc:  "manifest/always-run.md §5: scripts/ci/go-test.sh itself, as one unit",
 		Long: "REACHES A BACKEND, for the reason the script's own comment gives: its root list holds\n" +
@@ -468,6 +486,72 @@ func buildHaystack(e *Env, o options) ([]Unit, error) {
 			"A scope that would run less than it says is a refusal", haystackDiags, missing)
 	}
 	names := append([]string(nil), haystackDiags...)
+	sort.Strings(names)
+	return []Unit{goTestUnit(e, "root", libsrc, []string{"-run", "^(" + strings.Join(names, "|") + ")$"}, "")}, nil
+}
+
+// --- diag: a named diagnostic of internal/librariansrc ------------------------
+
+// diagDeclaredIn reports, for each Test function declared in a *_diag_test.go file of dir,
+// which file declares it.
+func diagDeclaredIn(dir string) (map[string]string, error) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	fn := regexp.MustCompile(`(?m)^func (Test[A-Za-z0-9_]*)`)
+	out := map[string]string{}
+	for _, en := range ents {
+		if en.IsDir() || !strings.HasSuffix(en.Name(), "_diag_test.go") {
+			continue
+		}
+		b, rerr := os.ReadFile(filepath.Join(dir, en.Name()))
+		if rerr != nil {
+			return nil, rerr
+		}
+		for _, m := range fn.FindAllStringSubmatch(string(b), -1) {
+			out[m[1]] = en.Name()
+		}
+	}
+	return out, nil
+}
+
+func buildDiag(e *Env, o options) ([]Unit, error) {
+	const libsrc = "github.com/sopranoworks/shoka/internal/librariansrc"
+	var names []string
+	for _, n := range strings.Split(o.diag, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("the diag scope runs the diagnostics it is NAMED, and -diag names none. " +
+			"Give the Test function names, comma separated")
+	}
+	dir := filepath.Join(e.Root, "internal", "librariansrc")
+	declared, err := diagDeclaredIn(dir)
+	if err != nil {
+		return nil, err
+	}
+	pin, err := os.ReadFile(filepath.Join(dir, "hermeticrefusal_test.go"))
+	if err != nil {
+		return nil, err
+	}
+	var bad []string
+	for _, n := range names {
+		switch {
+		case !strings.HasPrefix(n, "TestDiag"):
+			bad = append(bad, n+" (does not begin TestDiag)")
+		case declared[n] == "":
+			bad = append(bad, n+" (not declared in a *_diag_test.go file of internal/librariansrc)")
+		case !strings.Contains(string(pin), `"`+n+`"`):
+			bad = append(bad, n+" (not in hermeticrefusal_test.go's pin, so nothing shows the hermetic scope cannot reach it)")
+		}
+	}
+	if len(bad) > 0 {
+		return nil, fmt.Errorf("the diag scope refuses: %s", strings.Join(bad, "; "))
+	}
+	names = dedupe(names)
 	sort.Strings(names)
 	return []Unit{goTestUnit(e, "root", libsrc, []string{"-run", "^(" + strings.Join(names, "|") + ")$"}, "")}, nil
 }

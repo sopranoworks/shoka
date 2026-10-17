@@ -84,6 +84,8 @@ type options struct {
 	// is what a person iterating on three tests uses INSTEAD OF a bare `go test`, which
 	// cannot be told from the one that reaches the backend. See narrowByRun.
 	run string
+	// diag names the diagnostics the diag scope runs, and that scope only.
+	diag string
 
 	// unitDeadline is DECLARED, not derived: nothing in the tree says what a package
 	// ought to cost, and inventing a per-package budget from a measurement would put a
@@ -146,6 +148,7 @@ func (o *options) bind(fs *flag.FlagSet) {
 	fs.StringVar(&o.only, "only", "", "narrow the chosen scope to the units whose name contains this; recorded beside the scope")
 	fs.StringVar(&o.run, "run", "", "narrow the hermetic scope to the tests whose name matches (a top-level test regexp); needs -only, "+
 		"can only narrow, and the ladder rows stay deselected whatever it names")
+	fs.StringVar(&o.diag, "diag", "", "the diag scope's diagnostics, by Test function name, comma separated; no other scope reads it")
 	fs.DurationVar(&o.unitDeadline, "unit-deadline", 10*time.Minute, "declared per-unit deadline where no baseline supplies one")
 	fs.DurationVar(&o.totalDeadline, "total-deadline", 60*time.Minute, "the run's own bound; reaching it is a reported outcome, not a silent stop")
 	fs.DurationVar(&o.grace, "grace", 10*time.Second, "what a unit's process group gets between SIGINT and SIGKILL")
