@@ -6,7 +6,8 @@ package librariansrc_test
 // The vector store derives how much text one embedding request may carry, and one rung of that
 // derivation (storage.deriveInputBound, llm.InputCapacityAsker.StatedInputCapacity) reads the
 // endpoint's metadata: GET <base>/models/<id>, GET <base>/models, POST /api/show and GET
-// /api/v0/models. A diagnostic that hands the store the embedder it built asks all four of the
+// /api/v0/models. Separately the store derives the model's IDENTITY (storage.deriveModelIdentity)
+// and, unless one is declared (VectorIndexConfig.ModelIdentity), reads GET /api/tags for it. A diagnostic that hands the store the embedder it built asks all four of the
 // operator's endpoint. Two diagnostics of this branch did exactly that (TestDiagRealCorpora,
 // TestDiagRankersOnDatasets) while their reports said no /v1/models had been called; measured
 // against a stand-in server, the unwrapped embedder asks the four and the wrapped one asks none.
@@ -36,7 +37,7 @@ import (
 )
 
 // metadataPaths are the paths the store's metadata rung asks.
-var metadataPaths = []string{"/v1/models", "/v1/models/m", "/api/show", "/api/v0/models"}
+var metadataPaths = []string{"/v1/models", "/v1/models/m", "/api/show", "/api/v0/models", "/api/tags"}
 
 // noMetadataDiagFiles are the diagnostics that build a store over an embedder of their own.
 var noMetadataDiagFiles = []string{
@@ -90,7 +91,8 @@ func TestTheWrapperKeepsTheStoreFromTheEndpointsMetadata(t *testing.T) {
 	}
 	s.WaitForWAL(storage.WALDrainCeiling)
 	ctx := context.Background()
-	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: dmNoMetadataEmbedder{inner: built}, Model: "m", Provider: "openai", BaseURL: srv.URL + "/v1"})
+	s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: dmNoMetadataEmbedder{inner: built}, Model: "m", Provider: "openai", BaseURL: srv.URL + "/v1",
+		ModelIdentity: "diagnostic:m"})
 	s.StartVectorWorker(ctx, 0)
 	if _, err := s.WaitVectorReady(ctx, "ns", "p"); err != nil {
 		t.Fatal(err)
@@ -138,6 +140,9 @@ func TestEveryDiagnosticThatBuildsAStoreOverItsOwnEmbedderHandsItTheWrapper(t *t
 		}
 		if !strings.Contains(string(b), "dmNoMetadataEmbedder{inner:") {
 			t.Errorf("%s never builds the wrapper", f)
+		}
+		if got, want := strings.Count(string(b), `ModelIdentity: "diagnostic:" + E`), len(ms); got != want {
+			t.Errorf("%s sets a declared ModelIdentity on %d of its %d vector configs; without one the store reads GET /api/tags", f, got, want)
 		}
 	}
 	if len(listed) != len(noMetadataDiagFiles) {
