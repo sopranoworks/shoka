@@ -64,10 +64,33 @@ func main() {
 		os.Exit(1)
 	}
 
+	// The two datasets the question set adds (libbench/passages.go): the same rule, the same cache.
+	for _, dir := range libbench.QuestionSetCacheDirs() {
+		fmt.Printf("cache dir: %s\n", dir)
+	}
+	added, aerr := libbench.FetchQuestionSetDatasets()
+	for _, f := range added {
+		how := "already cached"
+		if f.Downloaded {
+			how = "downloaded"
+		}
+		fmt.Printf("  %-28s %4d rows  %-12s %s/%s.json\n", f.Name, f.Rows, how, f.Dir, f.Key)
+	}
+	if aerr != nil {
+		fmt.Fprintf(os.Stderr, "FAILED: %v\n", aerr)
+		os.Exit(1)
+	}
+
 	cachedAfter, whatAfter := libbench.DatasetCached()
 	fmt.Printf("after:  cached=%v — %s\n", cachedAfter, whatAfter)
 	if !cachedAfter {
 		fmt.Fprintln(os.Stderr, "FAILED: every dataset reported full, and DatasetCached still says no")
+		os.Exit(1)
+	}
+	qsCached, qsWhat := libbench.QuestionSetCached()
+	fmt.Printf("question set: cached=%v — %s\n", qsCached, qsWhat)
+	if !qsCached {
+		fmt.Fprintln(os.Stderr, "FAILED: every dataset reported full, and QuestionSetCached still says no")
 		os.Exit(1)
 	}
 }
