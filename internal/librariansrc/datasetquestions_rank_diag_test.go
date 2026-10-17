@@ -166,7 +166,8 @@ func TestDiagRankersOnDatasetQuestions(t *testing.T) {
 			}
 		}
 		storeEmbedder := llm.Embedder(dmNoMetadataEmbedder{inner: built})
-		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: storeEmbedder, Model: E, Provider: cfg.Provider, BaseURL: cfg.BaseURL})
+		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: storeEmbedder, Model: E, Provider: cfg.Provider, BaseURL: cfg.BaseURL,
+			ModelIdentity: "diagnostic:" + E})
 		s.StartVectorWorker(ctx, 0)
 		t0 := time.Now()
 		unindexed, werr := s.WaitVectorReady(ctx, ns, proj)
