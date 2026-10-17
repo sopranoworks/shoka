@@ -826,6 +826,53 @@ func TestTheHaystackScopeIsTheManifestsFourAndRefusesIfOneIsGone(t *testing.T) {
 	}
 }
 
+// --- the diag scope: a diagnostic is named, and only a diagnostic ------------
+
+func TestTheDiagScopeRunsTheNamedDiagnosticsAndRefusesWhatItCannotVouchFor(t *testing.T) {
+	defer testspan.Open(t, testspan.Assert, "TestTheDiagScopeRunsTheNamedDiagnosticsAndRefusesWhatItCannotVouchFor")()
+	root, err := repoRoot()
+	if err != nil {
+		t.Skipf("no git worktree here: %v", err)
+	}
+	e, err := newEnv(root)
+	if err != nil {
+		t.Fatalf("newEnv: %v", err)
+	}
+	sc, ok := scopeByName("diag")
+	if !ok || sc.Ack != "i-understand-this-reaches-a-backend" {
+		t.Fatalf("the diag scope must exist and sit behind the backend acknowledgement; it is %q", sc.Ack)
+	}
+	if scopeIsHermetic("diag") {
+		t.Errorf("the diag scope reaches a backend; it must not be marked hermetic")
+	}
+
+	units, err := buildDiag(e, options{diag: "TestDiagRankersOnDatasets, TestDiagDScatter"})
+	if err != nil {
+		t.Fatalf("buildDiag: %v", err)
+	}
+	if len(units) != 1 {
+		t.Fatalf("want one unit, got %d", len(units))
+	}
+	argv := strings.Join(units[0].Argv, " ")
+	if !strings.Contains(argv, "-run ^(TestDiagDScatter|TestDiagRankersOnDatasets)$") || !strings.Contains(argv, "-count=1") {
+		t.Errorf("the unit does not run exactly the two named diagnostics once: %s", argv)
+	}
+
+	for name, diag := range map[string]string{
+		"none named":                 "",
+		"not a diagnostic by name":   "TestTheHaystackScopeIsTheManifestsFourAndRefusesIfOneIsGone",
+		"does not exist":             "TestDiagThereIsNoSuchThing",
+		"one good, one that is not":  "TestDiagDScatter,TestDiagThereIsNoSuchThing",
+		"a ladder row, not a diag":   "TestLibrarianGate_ProductionPath",
+		"a pattern, not a name":      "TestDiag.*",
+		"a name with an alternation": "TestDiagDScatter|TestDiagQwenWire",
+	} {
+		if _, err := buildDiag(e, options{diag: diag}); err == nil {
+			t.Errorf("%s: buildDiag(%q) did not refuse", name, diag)
+		}
+	}
+}
+
 // --- the tally: a fixture inside an asserted block is not the work -----------
 
 // TestAFixtureInsideAnAssertedBlockIsNotCountedAsWork is the arithmetic §0 of the
