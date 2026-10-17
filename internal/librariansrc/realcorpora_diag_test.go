@@ -34,8 +34,10 @@ package librariansrc_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -224,3 +226,264 @@ func TestDiagRealCorpora(t *testing.T) {
 		s.SetRerankJudge(nil)
 	}
 }
+
+// The rankers over the downloaded datasets (directive 2026-10-17-the-rankers-on-the-datasets)
+//
+// The same three arms, through the same door, over the corpora the bench builds from downloaded
+// datasets (libbench.Cases["mmlu-recall"] and ["mmlu-multifact"], built into a store by the same
+// writer a trial uses). Two question sets, never merged:
+//
+//	bench    the four questions the mmlu-* cases ask (planted; the answering documents are the ones
+//	         the case plants and names)
+//	mmlu     every MMLU row's own question, as the dataset gives it; the answering document is that
+//	         row's own rendering
+//	quality  every QuALITY row's own question, as the dataset gives it; the answering documents are
+//	         the documents holding that row's article (the dataset states the article answers it;
+//	         10 rows are two articles), and the row's own document is recorded beside them
+//
+// No question is written, rephrased or filtered. The datasets are READ from the cache under
+// os.TempDir() (libbench.DatasetCached); a cache that is not there is NOT RUN and never a fetch -
+// cmd/bench-datasets is the setup step.
+//
+//	TMPDIR=<root holding shoka-*-cache> SHOKA_DS_WORK=<dir for the stores> SHOKA_DS_EMBEDDERS=a,b \
+//	SHOKA_DS_OUT=<dir> SHOKA_DS_REPEATS=3 \
+//	go test ./internal/librariansrc -run '^TestDiagRankersOnDatasets$' -count=1 -v -timeout 6h
+
+type dsQuestion struct {
+	Set     string   `json:"set"`
+	ID      string   `json:"id"`
+	Corpus  string   `json:"corpus"`
+	Query   string   `json:"query"`
+	Answers []string `json:"answers"`
+	Own     string   `json:"own,omitempty"`
+}
+
+type dsRow struct {
+	Embedder string    `json:"embedder"`
+	Set      string    `json:"set"`
+	ID       string    `json:"id"`
+	Arm      string    `json:"arm"`
+	Repeat   int       `json:"repeat"`
+	At       string    `json:"at"`
+	Paths    []string  `json:"paths"`
+	AnswerAt int       `json:"answer_rank"` // 1-based, best among Answers; 0 = not returned
+	OwnAt    int       `json:"own_rank,omitempty"`
+	Read     []string  `json:"read"`
+	Asked    int       `json:"judge_asked"`
+	Scores   []float64 `json:"judge_scores,omitempty"`
+	Refusal  string    `json:"judge_refusal,omitempty"`
+	JudgeMS  float64   `json:"judge_ms,omitempty"`
+	TotalMS  float64   `json:"search_ms"`
+	Degraded bool      `json:"degraded"`
+	Notice   string    `json:"notice,omitempty"`
+}
+
+func dsReadJSON(t *testing.T, path string, into any) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("DIAG FAIL: %v", err)
+	}
+	if err := json.Unmarshal(b, into); err != nil {
+		t.Fatalf("DIAG FAIL: %s: %v", path, err)
+	}
+}
+
+func TestDiagRankersOnDatasets(t *testing.T) {
+	cfg := gateBenchConfig(t) // a ladder head: refuses in the hermetic scope by construction
+	dcfg := loadDecisionConfig(t)
+	work, out := os.Getenv("SHOKA_DS_WORK"), os.Getenv("SHOKA_DS_OUT")
+	embs := strings.Split(os.Getenv("SHOKA_DS_EMBEDDERS"), ",")
+	repeats, err := strconv.Atoi(os.Getenv("SHOKA_DS_REPEATS"))
+	if work == "" || out == "" || os.Getenv("SHOKA_DS_EMBEDDERS") == "" || err != nil || repeats < 1 {
+		t.Fatalf("DIAG FAIL: SHOKA_DS_WORK, SHOKA_DS_EMBEDDERS, SHOKA_DS_OUT and SHOKA_DS_REPEATS (>= 1) are all required")
+	}
+	if len(dcfg.Models) != 1 {
+		t.Fatalf("DIAG FAIL: testdata/decision.yaml names %d decision models, want the one", len(dcfg.Models))
+	}
+	if cached, what := libbench.DatasetCached(); !cached {
+		t.Fatalf("NOT RUN: the downloaded datasets are not cached - %s. This diagnostic never fetches; "+
+			"run cmd/bench-datasets with the TMPDIR it will be given.", what)
+	}
+	for _, d := range []string{work, out} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatalf("DIAG FAIL: %v", err)
+		}
+	}
+
+	// ---- the questions ------------------------------------------------------------------------
+	dirs := libbench.DatasetCacheDirs() // mmlu, quality, legal
+	var qs []dsQuestion
+	qs = append(qs,
+		dsQuestion{"bench", "mmlu-recall", "recall", libbench.Cases["mmlu-recall"].Question(), []string{libbench.NeedlePath}, ""},
+		dsQuestion{"bench", "mmlu-multifact", "synth", libbench.Cases["mmlu-multifact"].Question(), []string{libbench.SynthRevertPath, libbench.SynthReaddPath}, ""},
+		dsQuestion{"bench", "mmlu-confusion", "synth", libbench.Cases["mmlu-confusion"].Question(), []string{libbench.SynthStackPath}, ""},
+		dsQuestion{"bench", "mmlu-compound", "synth", libbench.Cases["mmlu-compound"].Question(),
+			[]string{libbench.SynthMigrationPath, libbench.SynthRebuildPath, libbench.SynthReviewPath}, ""},
+	)
+	cats, _ := filepath.Glob(filepath.Join(dirs[0], "*.json"))
+	sort.Strings(cats)
+	if len(cats) != 6 {
+		t.Fatalf("DIAG FAIL: %d mmlu category files in %s, want 6", len(cats), dirs[0])
+	}
+	for _, f := range cats {
+		cat := strings.TrimSuffix(filepath.Base(f), ".json")
+		var rows []struct {
+			Question string `json:"question"`
+		}
+		dsReadJSON(t, f, &rows)
+		for i, r := range rows {
+			p := "benchmark/" + cat + "/q" + fmt3(i+1) + ".md"
+			qs = append(qs, dsQuestion{"mmlu", cat + "/q" + fmt3(i+1), "recall", r.Question, []string{p}, p})
+		}
+	}
+	var qrows []struct {
+		Article  string `json:"article"`
+		Question string `json:"question"`
+	}
+	dsReadJSON(t, filepath.Join(dirs[1], "quality-10.json"), &qrows)
+	for i, r := range qrows {
+		var same []string
+		for j, o := range qrows {
+			if o.Article == r.Article {
+				same = append(same, "benchmark/quality/article"+fmt3(j+1)+".md")
+			}
+		}
+		qs = append(qs, dsQuestion{"quality", "article" + fmt3(i+1), "recall", r.Question, same, "benchmark/quality/article" + fmt3(i+1) + ".md"})
+	}
+	qf, _ := json.MarshalIndent(qs, "", " ")
+	if err := os.WriteFile(filepath.Join(out, "questions.json"), qf, 0o644); err != nil {
+		t.Fatalf("DIAG FAIL: %v", err)
+	}
+	t.Logf("questions: %d (bench %d, mmlu %d, quality %d)", len(qs), 4, 120, len(qrows))
+
+	rowsf, err := os.Create(filepath.Join(out, "rows.jsonl"))
+	if err != nil {
+		t.Fatalf("DIAG FAIL: %v", err)
+	}
+	defer rowsf.Close()
+	enc := json.NewEncoder(rowsf)
+
+	// DERIVED: a hang bound over the whole diagnostic; go test -timeout bounds it too.
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Hour)
+	defer cancel()
+
+	bgeSvc, err := libbench.RankingService(cfg)
+	if err != nil {
+		t.Fatalf("DIAG FAIL: the configured cross-encoder: %v", err)
+	}
+	d1Svc, err := llm.NewRanker(llm.LLMConfig{Provider: llm.RankProviderSystemOne, BaseURL: dcfg.URL, Model: dcfg.Models[0],
+		RequestTimeout: cfg.RequestTimeout})
+	if err != nil {
+		t.Fatalf("DIAG FAIL: the systemone provider: %v", err)
+	}
+	bge, d1 := &recordingRanker{inner: bgeSvc}, &recordingRanker{inner: d1Svc}
+	arms := []struct {
+		name string
+		rec  *recordingRanker
+	}{{"fused", nil}, {"bge", bge}, {"systemone", d1}}
+	places, limit := librarian.AutoReadPlaces(), libbench.RankLimit()
+	t.Logf("configured: embed endpoint %s, cross-encoder %q, decision wire %s model %q; limit %d, read places %d, repeats %d",
+		cfg.BaseURL, cfg.RerankModel, llm.RankProviderSystemOne, dcfg.Models[0], limit, places, repeats)
+
+	const ns = "ds"
+	corpora := map[string]string{"recall": "mmlu-recall", "synth": "mmlu-multifact"}
+	for _, E := range embs {
+		built, berr := llm.NewEmbedder(llm.LLMConfig{Provider: cfg.Provider, BaseURL: cfg.BaseURL, Model: E, RequestTimeout: cfg.RequestTimeout})
+		if berr != nil {
+			t.Fatalf("DIAG FAIL: embedder %q: %v", E, berr)
+		}
+		if _, perr := built.Embed(ctx, "probe"); perr != nil {
+			t.Fatalf("STOP (never.md, Stopping): embedder %q did not answer a probe: %v", E, perr)
+		}
+		s, serr := storage.NewFSGitStorage(filepath.Join(work, E))
+		if serr != nil {
+			t.Fatalf("DIAG FAIL: store: %v", serr)
+		}
+		defer s.Close()
+		for proj, cs := range corpora {
+			if err := s.CreateProject(ns, proj); err != nil {
+				t.Fatalf("DIAG FAIL: %v", err)
+			}
+			w := libbench.NewStoreWriter(s, ns, proj)
+			if err := libbench.Cases[cs].Build(ctx, w); err != nil {
+				t.Fatalf("DIAG FAIL: building %s: %v", cs, err)
+			}
+			t.Logf("%-18s corpus %-6s (%s): %d documents written", E, proj, cs, w.Count())
+		}
+		if !s.WaitForWAL(storage.WALDrainCeiling) {
+			t.Fatalf("DIAG FAIL: the WAL did not drain")
+		}
+		for _, q := range qs { // every answering path is a document the corpus holds
+			for _, a := range q.Answers {
+				if _, rerr := s.ReadFile(ns, q.Corpus, a); rerr != nil {
+					t.Fatalf("DIAG FAIL: %s %s: answering document %s is not in the %s corpus: %v", q.Set, q.ID, a, q.Corpus, rerr)
+				}
+			}
+		}
+		s.SetVectorConfig(&storage.VectorIndexConfig{Embedder: built, Model: E, Provider: cfg.Provider, BaseURL: cfg.BaseURL})
+		s.StartVectorWorker(ctx, 0)
+		for proj := range corpora {
+			t0 := time.Now()
+			unindexed, werr := s.WaitVectorReady(ctx, ns, proj)
+			t.Logf("%-18s %s index ready after %s: unindexed=%d err=%v", E, proj, time.Since(t0).Round(time.Second), unindexed, werr)
+			if werr != nil || unindexed != 0 {
+				t.Fatalf("DIAG FAIL: index build %s: unindexed=%d err=%v", proj, unindexed, werr)
+			}
+		}
+		for qi, q := range qs {
+			for _, arm := range arms {
+				for r := 0; r < repeats; r++ {
+					if arm.rec == nil {
+						s.SetRerankJudge(nil)
+					} else {
+						arm.rec.reset()
+						s.SetRerankJudge(search.Sending(arm.rec))
+					}
+					t0 := time.Now()
+					res, qerr := s.SearchFilesForAnswer(ctx, ns, q.Corpus, q.Query, "content", limit, "", "", search.Band(""), places, nil)
+					row := dsRow{Embedder: E, Set: q.Set, ID: q.ID, Arm: arm.name, Repeat: r, At: time.Now().Format(time.RFC3339),
+						TotalMS: float64(time.Since(t0)) / float64(time.Millisecond), Degraded: res.Degraded, Notice: res.Notice}
+					if qerr != nil {
+						row.Refusal = "SEARCH: " + qerr.Error()
+					}
+					isAnswer := map[string]bool{}
+					for _, a := range q.Answers {
+						isAnswer[a] = true
+					}
+					for i, m := range res.Matches {
+						row.Paths = append(row.Paths, m.Path)
+						if isAnswer[m.Path] && row.AnswerAt == 0 {
+							row.AnswerAt = i + 1
+						}
+						if q.Own != "" && m.Path == q.Own && row.OwnAt == 0 {
+							row.OwnAt = i + 1
+						}
+					}
+					for _, i := range res.Reading {
+						if i >= 0 && i < len(res.Matches) {
+							row.Read = append(row.Read, res.Matches[i].Path)
+						}
+					}
+					if arm.rec != nil {
+						arm.rec.mu.Lock()
+						row.Asked, row.Scores, row.JudgeMS = arm.rec.asked, arm.rec.last, arm.rec.ms
+						if arm.rec.err != "" {
+							row.Refusal = arm.rec.err
+						}
+						arm.rec.mu.Unlock()
+					}
+					if err := enc.Encode(row); err != nil {
+						t.Fatalf("DIAG FAIL: %v", err)
+					}
+				}
+			}
+			if (qi+1)%20 == 0 || qi == len(qs)-1 {
+				t.Logf("%-18s %d of %d questions done", E, qi+1, len(qs))
+			}
+		}
+		s.SetRerankJudge(nil)
+	}
+}
+
+func fmt3(n int) string { return fmt.Sprintf("%03d", n) }
