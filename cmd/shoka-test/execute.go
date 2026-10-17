@@ -48,6 +48,16 @@ func execute(o options, stdout, stderr *os.File) int {
 			return 3
 		}
 	}
+	if o.diag != "" && sc.Name != "diag" {
+		fmt.Fprintf(stderr, "shoka-test: refusing: -diag names the diag scope's diagnostics and this is scope %q. "+
+			"What is missing is -scope diag.\n", sc.Name)
+		return 3
+	}
+	if sc.Name == "diag" && o.count != 1 {
+		fmt.Fprintf(stderr, "shoka-test: refusing: -count %d on the diag scope. A diagnostic is a measurement taken once "+
+			"and its repeats are its own setting; repeating the process would ask the endpoint again for the same record.\n", o.count)
+		return 3
+	}
 	e, err := newEnv(root)
 	if err != nil {
 		fmt.Fprintf(stderr, "shoka-test: refusing: %v\n", err)
